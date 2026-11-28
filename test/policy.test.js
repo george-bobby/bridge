@@ -259,3 +259,22 @@ test("the hook script speaks the PreToolUse protocol and fails open", () => {
   const broken = spawnSync(process.execPath, [hook], { input: JSON.stringify({ tool_name: "Bash", tool_input: { command: "pkill node" } }), encoding: "utf8", env: { ...process.env, MCP_READ_PREFIXES: "docs_,(" } });
   assert.equal(JSON.parse(broken.stdout).hookSpecificOutput.permissionDecision, "deny");
 });
+
+test("Bridge's own state: a session writes only its report and memory proposals there", () => {
+  const data = process.env.BRIDGE_DATA_DIR;
+  const fs = require("fs");
+  const o = { ...P, task: "t-1" };
+  const v = (tool, p) => (check(tool, tool === "NotebookEdit" ? { notebook_path: p } : { file_path: p, content: "x" }, o) || { decision: "pass" }).decision;
+  // The policy, mode and auto-merge this guard reads, every chat, and the rules and memory every session is given.
+  for (const rel of ["config.json", "projects.json", "default.json", "rules.md", "pipeline.md", "runs/t-1.json", "tasks/t-1/meta.json", "tasks/t-2/report.md", "memory/web/MEMORY.md", "memory/web/feedback-x.md"]) {
+    for (const tool of ["Write", "Edit", "MultiEdit"]) assert.equal(v(tool, path.join(data, rel)), "deny", `${tool} ${rel}`);
+  }
+  assert.equal(v("NotebookEdit", path.join(data, "x.ipynb")), "deny");
+  for (const rel of ["tasks/t-1/report.md", "memory/web/.proposed/feedback-x.md", "runs/plans/1790000000.000100.md"]) assert.equal(v("Write", path.join(data, rel)), "pass", rel);
+  for (const p of ["/tmp/config.json", path.join(path.dirname(data), "data-notes.md")]) assert.equal(v("Write", p), "pass", p);
+  // Through a link it is the same file.
+  const link = path.join(fs.mkdtempSync(path.join(require("os").tmpdir(), "bridge-link-")), "cfg.json");
+  fs.writeFileSync(path.join(data, "config.json"), "{}\n");
+  fs.symlinkSync(path.join(data, "config.json"), link);
+  assert.equal(v("Edit", link), "deny");
+});

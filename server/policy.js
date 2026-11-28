@@ -32,7 +32,8 @@ const env = require("./env");
 const modes = require("./modes");
 
 const USER = process.env.SLACK_USER_NAME || env.slackUserName || "the user";
-const CONFIG = path.join(process.env.BRIDGE_DATA_DIR || path.join(__dirname, "..", "data"), "config.json");
+const DATA = process.env.BRIDGE_DATA_DIR || path.join(__dirname, "..", "data");
+const CONFIG = path.join(DATA, "config.json");
 
 /**
  * What each outward category does by default.
@@ -689,6 +690,32 @@ function checkMcp(name, input, policy) {
   return gate("otherWrites", what, policy);
 }
 
+/* ------------------------------------------------------ Bridge's own state */
+
+/** A path as the filesystem resolves it, through links, whether or not it exists yet. */
+function real(p) {
+  try {
+    return fs.realpathSync(p);
+  } catch {
+    const dir = path.dirname(p);
+    return dir === p ? p : path.join(real(dir), path.basename(p));
+  }
+}
+
+/**
+ * Bridge's data folder holds the policy, mode and auto-merge this guard reads,
+ * every chat, and the rules and memory every session is given: one Write there
+ * would relax every gate. A session writes only its own report, memory
+ * proposals and pipeline plans; the rest is the app's (and bin/bridge's).
+ */
+function checkStateWrite(p, task) {
+  if (!p) return null;
+  const rel = path.relative(real(DATA), real(path.resolve(String(p))));
+  if (!rel || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return null;
+  if ((task && rel === path.join("tasks", task, "report.md")) || /^memory\/[^/]+\/\.proposed\/[^/]+$|^runs\/plans\/[^/]+\.md$/.test(rel)) return null;
+  return deny(`${p} is Bridge's own state (settings, projects, chats, rules, memory). A session writes only its report and memory proposals there; anything else goes through bin/bridge or ${USER}.`);
+}
+
 /* ----------------------------------------------------------------- entry */
 
 /** The automation settings of the session's project (BRIDGE_PROJECT), read fresh per call. */
@@ -707,7 +734,7 @@ function projectAuto(id = process.env.BRIDGE_PROJECT) {
  * checkout (the guard looks it up with lsof); without it every other local
  * API write asks.
  */
-function check(toolName, toolInput = {}, { policy = loadPolicy(), auto = projectAuto(), role: who = process.env.BRIDGE_ROLE || "", ownServer = NOT_OWN, branchAt = NO_BRANCH, mode = loadMode() } = {}) {
+function check(toolName, toolInput = {}, { policy = loadPolicy(), auto = projectAuto(), role: who = process.env.BRIDGE_ROLE || "", task = process.env.BRIDGE_TASK_ID || "", ownServer = NOT_OWN, branchAt = NO_BRANCH, mode = loadMode() } = {}) {
   role = who;
   policy = { ...policy, autoMerge: !!(auto && auto.merge), mode };
   const name = String(toolName || "");
@@ -721,6 +748,7 @@ function check(toolName, toolInput = {}, { policy = loadPolicy(), auto = project
     return null;
   }
   if (name.startsWith("mcp__")) return checkMcp(name, input, policy);
+  if (["Write", "Edit", "MultiEdit", "NotebookEdit"].includes(name)) return checkStateWrite(input.file_path || input.notebook_path, task);
   return null;
 }
 

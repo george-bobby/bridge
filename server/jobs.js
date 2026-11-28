@@ -1503,7 +1503,7 @@ function wire(child, runId, msgId, kind) {
     // permission mode (never one the guard raised). See server/modes.js.
     const mode = (store.readConfig().harness || {}).mode;
     const picks = tool === "AskUserQuestion" ? modes.autoQuestions(mode, input.questions) : null;
-    const guarded = tool !== "AskUserQuestion" && !!require("./policy").check(tool, input);
+    const guarded = tool !== "AskUserQuestion" && !!require("./policy").check(tool, input, { task: runId });
     if (picks || (tool !== "AskUserQuestion" && tool !== "ExitPlanMode" && !ask.requiresUser && modes.autoAllow(mode, { tool, input, guarded }))) {
       setImmediate(() => {
         try {
