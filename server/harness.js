@@ -329,8 +329,8 @@ async function merge(taskId, { by = "", gh = ghJson } = {}) {
   const project = projects.get(projects.of(store.loadRun(taskId) || {}, meta));
   const early = modes.modeMergeRefusal(mode, project) || (!url && "the task has no PR");
   if (early) return refuse(early);
-  const pr = await gh(["pr", "view", url, "--json", "state,isDraft,mergeable,headRefName,statusCheckRollup,number"]);
-  const why = modes.mergeRefusal(mode, { pr, project });
+  const pr = await gh(["pr", "view", url, "--json", "state,isDraft,mergeable,headRefName,isCrossRepository,statusCheckRollup,number"]);
+  const why = modes.mergeRefusal(mode, { pr, project }) || (await notOwnPr(meta, url, pr));
   if (why) return refuse(why);
   await gh(["pr", "merge", url, "--merge"], { raw: true });
   tasks.writeMeta(taskId, { status: "merged", mergedAt: now() });
@@ -339,7 +339,7 @@ async function merge(taskId, { by = "", gh = ghJson } = {}) {
   let archived = false;
   if (modes.runsThings(mode) && !jobs.isRunning(taskId)) {
     try {
-      archived = archive(taskId, true).archived;
+      archived = (await archive(taskId, true)).archived;
     } catch {}
   }
   return { merged: true, url, archived };
@@ -349,6 +349,20 @@ async function merge(taskId, { by = "", gh = ghJson } = {}) {
     err.refused = true;
     throw err;
   }
+}
+
+/**
+ * Why a PR isn't the task's own, or "": the worker writes the report that
+ * names it, so it must be in the repo the task's checkout pushes to and come
+ * from the task's branch, not a fork.
+ */
+async function notOwnPr(meta, url, pr) {
+  const repo = (/^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/pull\/\d+/.exec(url) || [])[1] || "";
+  const origin = meta.worktree ? await tasks.git(["remote", "get-url", "origin"], meta.worktree).catch(() => "") : "";
+  const ours = (/[/:]([^/:]+\/[^/]+?)(?:\.git)?\/?$/.exec(origin) || [])[1] || "";
+  if (!repo || repo.toLowerCase() !== ours.toLowerCase()) return `${url} isn't in this task's repo (${ours || "its checkout has no origin"})`;
+  if (pr.isCrossRepository || !meta.branch || pr.headRefName !== meta.branch) return `${url} isn't from this task's branch (${meta.branch || "none"})`;
+  return "";
 }
 
 function ghJson(args, { raw = false } = {}) {
