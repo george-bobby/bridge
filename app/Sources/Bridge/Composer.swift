@@ -977,7 +977,9 @@ struct PromptEditor: View {
         ctl.choose = { item in choose(item) }
         ctl.attach = attach
         ctl.onReturn = onReturn
-        if ctl.highlight >= items.count { DispatchQueue.main.async { ctl.highlight = 0 } }
+        // Only when it is out of range: a @Published set always redraws, so
+        // resetting 0 to 0 with no menu open re-ran this body in a loop.
+        if ctl.highlight > 0, ctl.highlight >= items.count { DispatchQueue.main.async { ctl.highlight = 0 } }
     }
 
     func menu(_ t: Trigger, _ items: [TriggerItem]) -> some View {
