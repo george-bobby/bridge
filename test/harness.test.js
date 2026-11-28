@@ -159,6 +159,14 @@ test("spawn → worker in its own worktree → report → relayed, main checkout
   }, 10000, "relay");
   const o = (await api("GET", `/api/runs/${orchId}`)).run;
   assert.equal(o.kind, "orchestrator");
+
+  // MCP servers per role (Settings › Tokens): workers load yours, the orchestrator none.
+  const settingsOf = (id) => JSON.parse(((l) => l.argv[l.argv.indexOf("--settings") + 1])(fs.readFileSync(ENV.STUB_LOG, "utf8").trim().split("\n").map(JSON.parse).filter((l) => l.argv && l.env.BRIDGE_TASK_ID === id).pop()));
+  assert.equal(settingsOf(t.taskId).allowedMcpServers, undefined, "a worker keeps every server");
+  await waitFor(async () => fs.readFileSync(ENV.STUB_LOG, "utf8").includes(`"BRIDGE_TASK_ID":"${orchId}"`), 10000, "orchestrator launched");
+  const os_ = settingsOf(orchId);
+  assert.deepEqual([os_.allowedMcpServers, os_.disableClaudeAiConnectors], [[], true]);
+  assert.ok(os_.hooks.PreToolUse[0].hooks[0].command.includes("guard.js"));
 });
 
 test("per-project automation: saved per project, rendered for its workers, exported to the guard", async () => {
@@ -347,6 +355,9 @@ test("a follow-up on a chat with a report isn't nudged to rewrite it", async () 
   const run = (await api("GET", `/api/runs/${t.taskId}`)).run;
   assert.ok(!run.messages.some((m) => m.role === "harness"), "no nudge");
   assert.equal(meta(t.taskId).status, "ready-for-review");
+  // Only the resumed turn waits for MCP servers, so their tools aren't dropped and re-added.
+  const waits = fs.readFileSync(ENV.STUB_LOG, "utf8").trim().split("\n").map(JSON.parse).filter((l) => l.argv && l.env.BRIDGE_TASK_ID === t.taskId).map((l) => l.env.CLAUDE_CODE_MCP_STARTUP_WAIT_MS);
+  assert.deepEqual(waits, [undefined, "30000"]);
 });
 
 test("a chat you started yourself isn't relayed to the orchestrator", async () => {
