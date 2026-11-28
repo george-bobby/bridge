@@ -47,6 +47,14 @@ test("MCP servers per role: the orchestrator loads none, workers all of yours, a
   store.writeConfig({ harness: { mcp: { orchestrator: "none", worker: "all" } } });
 });
 
+test("a server's cost per call is its tool names, ~1.9 characters a token", () => {
+  const { toolTokens } = require("../server/mcp");
+  assert.equal(toolTokens("mercor-mcp", [{ name: "linear_get_issue" }]), Math.round("mcp__mercor-mcp__linear_get_issue\n".length / 1.9));
+  assert.equal(toolTokens("claude.ai Claude Docs", [{ name: "guide" }]), Math.round("mcp__claude_ai_Claude_Docs__guide\n".length / 1.9));
+  // 2,147 names like the measured gateway's (~45 characters each) are ~52k tokens.
+  assert.ok(Math.abs(toolTokens("mercor-mcp", Array.from({ length: 2147 }, (_, i) => ({ name: `linear_prepare_save_issue_${i}`.slice(0, 27) }))) - 52000) < 3000);
+});
+
 test("only a resumed turn that loads MCP servers waits for them", () => {
   const config = store.readConfig();
   assert.equal(config.harness.mcpWaitSec, 30);
