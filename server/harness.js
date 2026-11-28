@@ -756,6 +756,13 @@ async function cleanup(taskId, { force = false } = {}) {
     return { removed: false, note: meta.adopted ? `${meta.adopted === "local" ? "the main checkout" : "an existing worktree"} isn't Bridge's to remove: left in place` : "no worktree recorded" };
   }
   const insp = await tasks.inspectWorktree(meta.worktree);
+  // Anything but a linked worktree (a main checkout, a plain folder, home or /)
+  // stays, and nobody working in it is stopped, forced or not.
+  if (insp.exists && !(await tasks.linkedWorktree(meta.worktree))) {
+    const err = new Error(`refusing: ${meta.worktree} isn't a git worktree, so it isn't Bridge's to remove`);
+    err.refused = true;
+    throw err;
+  }
   if (insp.exists && (insp.dirty || insp.unpushed) && !force) {
     const why = [insp.dirty ? `${insp.dirtyFiles} uncommitted change(s)` : "", insp.unpushed ? `${insp.unpushed} unpushed commit(s)` : ""].filter(Boolean).join(" and ");
     const err = new Error(`refusing: ${meta.worktree} has ${why}. Push or commit first, or clean up with force.`);
@@ -818,6 +825,7 @@ async function worktreeState(id) {
   if (borrower) return { ...base, owned: false, exists: true, reason: `${borrower.id} is working in it` };
   const insp = await tasks.inspectWorktree(meta.worktree);
   if (!insp.exists) return { ...base, owned: false, exists: false, reason: "already removed" };
+  if (!(await tasks.linkedWorktree(meta.worktree))) return { ...base, owned: false, exists: true, reason: "not a git worktree, not Bridge's to delete" };
   return { ...base, owned: true, ...insp };
 }
 

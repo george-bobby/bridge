@@ -637,6 +637,17 @@ async function inspectWorktree(dir) {
   return { exists: true, dirty: !!status, dirtyFiles: status.split("\n").filter(Boolean).length, unpushed };
 }
 
+/** Whether `dir` is the top of a linked worktree (`git worktree add`): never a main checkout, a folder inside one or a plain folder. */
+async function linkedWorktree(dir) {
+  if (!dir || !path.isAbsolute(dir) || !fs.existsSync(dir)) return false;
+  const [top, own, common] = (await git(["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir"], dir).catch(() => "")).split("\n");
+  try {
+    return !!top && own !== common && fs.realpathSync(top) === fs.realpathSync(dir);
+  } catch {
+    return false;
+  }
+}
+
 /** PIDs of processes whose cwd is inside `dir`, via lsof. Exact PIDs only. */
 function pidsInside(dir) {
   return new Promise((resolve) => {
@@ -717,6 +728,7 @@ module.exports = {
   branches,
   copyIncludes,
   inspectWorktree,
+  linkedWorktree,
   pidsInside,
   removeWorktree,
   hash,
