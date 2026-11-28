@@ -2159,10 +2159,12 @@ function terminalCommand(run, config) {
   if (run.sessionId) argv.push("--resume", run.sessionId);
 
   const workdir = sessionWorkdir(run, config);
+  // What the guard tells this task's own report from the rest of the data folder by.
+  const vars = `BRIDGE_TASK_ID=${shellQuote(run.runId)} BRIDGE_DATA_DIR=${shellQuote(env.dataDir)}`;
   return {
     workdir,
     resumed: !!run.sessionId,
-    command: `cd ${shellQuote(workdir)} && ${argv.map(shellQuote).join(" ")}`,
+    command: `cd ${shellQuote(workdir)} && ${vars} ${argv.map(shellQuote).join(" ")}`,
   };
 }
 
