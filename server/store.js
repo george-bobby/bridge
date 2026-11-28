@@ -136,6 +136,9 @@ function jobOpts(config, run) {
  * mcpWaitSec   how long a resumed Claude turn that loads MCP servers waits for
  *              them before its first request (0 = don't): connecting after it
  *              drops and re-adds their tools, which stays in the context
+ * orchestratorCompactK  the orchestrator's auto-compact window in thousands of
+ *              tokens (0 = Claude's own): a long-lived chat re-reads its whole
+ *              context on every call, so it is summarized well before 1M
  */
 // slackWatch: "off" | "watch" (file mentions in the Inbox) | "triage" (and let
 // the orchestrator decide which ones to start); server/watch.js.
@@ -143,7 +146,7 @@ const DEFAULT_HARNESS = {
   mode: "normal", relay: true, stallMinutes: 15, autoArchiveDays: 1, policy: {},
   slackWatch: "watch", slackPollSec: 120, slackChannels: [],
   failover: false, failoverThreshold: 95, failoverOrder: ["devin", "codex", "cursor"],
-  mcp: { orchestrator: "none", worker: "all" }, mcpWaitSec: 30,
+  mcp: { orchestrator: "none", worker: "all" }, mcpWaitSec: 30, orchestratorCompactK: 200,
 };
 const MCP_ROLES = ["orchestrator", "worker"];
 
@@ -187,6 +190,8 @@ function sanitizeHarness(patch, base) {
   if (patch.pipelineModel != null && /^[\w.:\[\]-]{0,64}$/.test(String(patch.pipelineModel))) out.pipelineModel = String(patch.pipelineModel);
   if (Number.isFinite(Number(patch.slackPollSec)) && patch.slackPollSec !== "") out.slackPollSec = int(patch.slackPollSec, 30, 3600);
   if (Number.isFinite(Number(patch.mcpWaitSec)) && patch.mcpWaitSec !== "") out.mcpWaitSec = int(patch.mcpWaitSec, 0, 120);
+  // Claude takes a window of at least 100k tokens.
+  if (Number.isFinite(Number(patch.orchestratorCompactK)) && patch.orchestratorCompactK !== "") out.orchestratorCompactK = Number(patch.orchestratorCompactK) <= 0 ? 0 : int(patch.orchestratorCompactK, 100, 1000);
   if (Array.isArray(patch.slackChannels)) out.slackChannels = [...new Set(patch.slackChannels.map(String).filter((c) => /^[CG][A-Z0-9]{4,}$/.test(c)))].slice(0, 20);
   if (patch.policy && typeof patch.policy === "object") {
     for (const k of POLICY_KEYS) if (patch.policy[k] === "ask" || patch.policy[k] === "allow") out.policy[k] = patch.policy[k];

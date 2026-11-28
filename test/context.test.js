@@ -36,7 +36,7 @@ test("MCP servers per role: the orchestrator loads none, workers all of yours, a
   store.writeConfig({ harness: { mcp: { worker: ["chrome-devtools", "mercor-mcp", "chrome-devtools", ""], orchestrator: "all" } } });
   assert.deepEqual(settings("task").allowedMcpServers, [{ serverName: "chrome-devtools" }, { serverName: "mercor-mcp" }]);
   assert.equal(settings("task").disableClaudeAiConnectors, true, "no connector listed: none fetched");
-  assert.deepEqual(Object.keys(settings("orchestrator")), ["hooks"]);
+  assert.equal(settings("orchestrator").allowedMcpServers, undefined);
 
   store.writeConfig({ harness: { mcp: { worker: ["claude.ai Linear"] } } });
   assert.deepEqual(settings("slack"), { allowedMcpServers: [{ serverName: "claude.ai Linear" }], hooks: settings("slack").hooks });
@@ -53,6 +53,16 @@ test("a server's cost per call is its tool names, ~1.9 characters a token", () =
   assert.equal(toolTokens("claude.ai Claude Docs", [{ name: "guide" }]), Math.round("mcp__claude_ai_Claude_Docs__guide\n".length / 1.9));
   // 2,147 names like the measured gateway's (~45 characters each) are ~52k tokens.
   assert.ok(Math.abs(toolTokens("mercor-mcp", Array.from({ length: 2147 }, (_, i) => ({ name: `linear_prepare_save_issue_${i}`.slice(0, 27) }))) - 52000) < 3000);
+});
+
+test("the orchestrator compacts at a 200k window; workers keep Claude's own", () => {
+  assert.equal(settings("orchestrator").autoCompactWindow, 200000);
+  assert.equal(settings("task").autoCompactWindow, undefined);
+  store.writeConfig({ harness: { orchestratorCompactK: 50 } });
+  assert.equal(settings("orchestrator").autoCompactWindow, 100000, "Claude's minimum");
+  store.writeConfig({ harness: { orchestratorCompactK: 0 } });
+  assert.equal(settings("orchestrator").autoCompactWindow, undefined);
+  store.writeConfig({ harness: { orchestratorCompactK: 200 } });
 });
 
 test("only a resumed turn that loads MCP servers waits for them", () => {

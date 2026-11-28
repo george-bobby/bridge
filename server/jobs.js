@@ -243,14 +243,17 @@ function mcpSettings(policy) {
 }
 
 /**
- * A session's inline settings for `--settings`: its role's MCP servers and the
+ * A session's inline settings for `--settings`: its role's MCP servers, the
+ * orchestrator's auto-compact window (harness `orchestratorCompactK`) and the
  * guard hook. Loaded per session so it never touches ~/.claude/settings.json,
  * and so a session the harness didn't start is never affected by it. See
  * server/policy.js for what the guard decides.
  */
 function sessionSettings(role, config) {
   const cmd = `${shellQuote(process.execPath)} ${shellQuote(path.join(ROOT, "hooks", "guard.js"))}`;
-  return JSON.stringify({ ...mcpSettings(mcpPolicy(role, config)), hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: cmd, timeout: 10 }] }] } });
+  const h = (config && config.harness) || store.readConfig().harness || {};
+  const compact = role === "orchestrator" && Number(h.orchestratorCompactK) > 0 ? { autoCompactWindow: Number(h.orchestratorCompactK) * 1000 } : {};
+  return JSON.stringify({ ...mcpSettings(mcpPolicy(role, config)), ...compact, hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: cmd, timeout: 10 }] }] } });
 }
 
 function fill(text, values) {
