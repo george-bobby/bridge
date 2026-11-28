@@ -319,10 +319,9 @@ function systemPrompt(run, config) {
   const where =
     role === "task"
       ? [
-          `- Main checkout (read-only for you; never edit it): ${meta.repo || "(unknown)"}`,
-          `- Your worktree (you are in it): ${meta.worktree || "(none)"}`,
-          `- Your branch: ${meta.branch || "(none)"}, from ${meta.from || "the default branch"}`,
-          "- If the repo needs setup in a fresh worktree (dependency install, env files), follow its CLAUDE.md. Copy env files by name; never print them.",
+          `- Main checkout (read-only for you): ${meta.repo || "(unknown)"}`,
+          `- Your worktree (you're in it): ${meta.worktree || "(none)"}, branch ${meta.branch || "(none)"} from ${meta.from || "the default branch"}`,
+          "- A fresh worktree may need setup (dependencies, env files): follow the repo's CLAUDE.md; copy env files by name, never print them.",
           ...(ident ? [ident] : []),
           "",
           memory.block(projects.of(run, meta)),

@@ -231,8 +231,7 @@ function relayText(taskId, name, { status, text, title, parsed, decisions, auto 
     if (parsed.yours.length) lines.push(`for ${USER} to do: ${parsed.yours.length} (in To-dos)`);
   }
   if (decisions && decisions.length) lines.push(`Inbox: ${decisions.map((d) => `${d.id} (${d.kind}${auto && auto.has(d.id) ? `, Bridge answered ${auto.get(d.id)}` : ""})`).join(", ")}`);
-  lines.push(`Report: ${tasks.paths(taskId).report}`);
-  lines.push(`Relay this to ${USER} in 1-3 lines, leading with anything they need to do.`);
+  // How to relay, and where the report is, are in the orchestrator's prompt.
   return lines.join("\n");
 }
 

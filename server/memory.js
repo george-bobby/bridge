@@ -212,9 +212,11 @@ function remove(projectId, name) {
 /* ------------------------------------------------------------- sessions */
 
 const HOW_TO_PROPOSE = (dir) =>
-  `To remember something durable (it generalises beyond this task, isn't in the repo, and was non-obvious), don't edit these files: write the whole topic file, frontmatter \`name\`, \`description\` (one sentence) and \`metadata.type\` (user | feedback | project | reference), to \`${path.join(dir, PROPOSED)}/<kebab-name>.md\`. Reuse an existing file's name to amend it. It is used once approved in Bridge.`;
+  `To remember something durable (beyond this task, not in the repo, non-obvious), never edit these files: write the whole topic file (frontmatter \`name\`, a one-sentence \`description\`, \`metadata.type\` user | feedback | project | reference) to \`${path.join(dir, PROPOSED)}/<kebab-name>.md\`; an existing file's name amends it. It's used once approved in Bridge.`;
 
-/** What a session is told: the index, capped, and how to propose. */
+/** What a session is told: the index, capped, and how to propose. The index
+ *  is the MEMORY.md the home pointer (`connect`) sends agents to read, so the
+ *  block says it's already here. */
 function block(projectId) {
   let dir;
   try {
@@ -224,7 +226,7 @@ function block(projectId) {
   }
   let index = readIndex(dir).trim();
   if (index.length > INDEX_CAP) index = `${index.slice(0, INDEX_CAP)}\n(index cut short)`;
-  const head = `## This project's memory\nShared by every agent. Topic files are in ${dir}: open one when its line below bears on the task.`;
+  const head = `## This project's memory\nIts MEMORY.md, shared by every agent, is below: no need to read it. Topic files are in ${dir}: open one when its line bears on the task.`;
   return `${head}\n\n${index || "(empty so far)"}\n\n${HOW_TO_PROPOSE(dir)}\n`;
 }
 

@@ -100,3 +100,16 @@ test("a later turn carries only the chats that changed", () => {
   const lots = roster.rows(Array.from({ length: 20 }, (_, i) => session(`n${i}`)));
   assert.match(roster.diff({}, lots, { cap: 15 }), /- and 5 more\)$/);
 });
+
+test("what Bridge adds to every call stays small", () => {
+  const config = store.readConfig();
+  const worker = jobs.systemPrompt({ runId: "t-size-worker", kind: "task" }, config);
+  const orch = jobs.systemPrompt({ runId: "orchestrator", kind: "orchestrator" }, config);
+  const pipeline = require("../server/pipeline").prompt({ task: "Fix the export.", values: { URL: "https://linear.app/acme/issue/WEB-1/x", BRIEF: "/x/brief.md", USER: "Ada", BRIDGE: "/x/bin/bridge" }, rules: "" });
+  // Paths here are a scratch data dir's; a real home's are about as long.
+  assert.ok(worker.length < 6400, `worker system prompt: ${worker.length} chars`);
+  assert.ok(orch.length < 9400, `orchestrator system prompt (no sessions yet): ${orch.length} chars`);
+  assert.ok(pipeline.length < 8200, `worker's first message: ${pipeline.length} chars`);
+  // The memory index is delivered once: Bridge's prompt says it's already here.
+  assert.match(worker, /## This project's memory\nIts MEMORY\.md, shared by every agent, is below: no need to read it\./);
+});

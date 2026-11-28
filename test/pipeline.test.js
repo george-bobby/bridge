@@ -96,8 +96,8 @@ test("a worker from a Linear brief opens with its task, then the pipeline", asyn
   const prompt = await promptOf(t.taskId);
   assert.ok(prompt.startsWith(`# Task\n\nLinear issue ABC-12: Fix the export\n${LINEAR}`), prompt.slice(0, 200));
   assert.ok(prompt.includes(`\n\n${PIPELINE_HEAD}\n`), "the default pipeline follows the task");
-  assert.ok(prompt.includes(`The source\nis ${LINEAR}; the full brief is at \`${path.join(DATA, "tasks", t.taskId, "brief.md")}\``), "{{URL}} and {{BRIEF}} filled");
-  assert.match(prompt, /plan a large change with\nAlex /, "{{USER}} filled");
+  assert.ok(prompt.replace(/\s+/g, " ").includes(`The source is ${LINEAR}; the full brief is at \`${path.join(DATA, "tasks", t.taskId, "brief.md")}\``), "{{URL}} and {{BRIEF}} filled");
+  assert.match(prompt, /plan a large change with Alex\s/, "{{USER}} filled");
   assert.doesNotMatch(prompt, /\{\{[A-Z_]+\}\}/);
   await waitFor(idle(t.taskId), 15000, "worker idle");
   const run = await api("GET", `/api/runs/${t.taskId}`);
