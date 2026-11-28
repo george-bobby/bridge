@@ -104,7 +104,7 @@ struct OpenPlaces {
             guard let app = t.appURL else { return }
             NSWorkspace.shared.open([URL(fileURLWithPath: folder)], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
         case .finder:
-            NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: folder)
+            showFolder(folder)
         case .github:
             openURL(github)
         case .linear:

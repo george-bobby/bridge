@@ -286,6 +286,13 @@ func openURL(_ s: String) {
     if let u = URL(string: s), isWebLink(u) { NSWorkspace.shared.open(u) }
 }
 
+/// Shows a folder in Finder. A package (an .app: a repo can ship a skill folder
+/// named like one) is revealed instead, since opening it launches it.
+func showFolder(_ path: String) {
+    let u = URL(fileURLWithPath: path)
+    if NSWorkspace.shared.isFilePackage(atPath: path) { NSWorkspace.shared.activateFileViewerSelecting([u]) } else { NSWorkspace.shared.open(u) }
+}
+
 func copyToPasteboard(_ s: String) {
     NSPasteboard.general.clearContents()
     NSPasteboard.general.setString(s, forType: .string)

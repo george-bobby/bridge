@@ -221,7 +221,7 @@ struct SkillRow: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             Button("Edit", action: edit).buttonStyle(LButton(small: true))
-            IconButton(icon: "folder", help: "Open the skill's folder", size: B.small) { NSWorkspace.shared.open(URL(fileURLWithPath: skill.dir)) }
+            IconButton(icon: "folder", help: "Open the skill's folder", size: B.small) { showFolder(skill.dir) }
             MoreMenu(size: B.small) {
                 Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: skill.file)]) } label: { Label("Reveal SKILL.md in Finder", systemImage: "doc.text.magnifyingglass") }
                 Button { copyToPasteboard(skill.dir) } label: { Label("Copy Path", systemImage: "doc.on.doc") }
@@ -262,7 +262,7 @@ struct SkillEditor: View {
                     Text(skill.file.replacingOccurrences(of: NSHomeDirectory(), with: "~")).font(T.mono(11)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.middle)
                 }
                 Spacer()
-                IconButton(icon: "folder", help: "Open the skill's folder") { NSWorkspace.shared.open(URL(fileURLWithPath: skill.dir)) }
+                IconButton(icon: "folder", help: "Open the skill's folder") { showFolder(skill.dir) }
                 if dirty { Button("Revert") { text.v = saved.v }.buttonStyle(LButton()) }
                 Button("Save") { save() }.buttonStyle(LButton(primary: true)).keyboardShortcut("s").disabled(!dirty || loading.v)
             }
@@ -485,7 +485,7 @@ struct PluginsSettings: View {
                 SToggle(on: Binding(get: { p["enabled"].bool }, set: { on in act("claude", on ? "enable" : "disable", id) }))
                     .help(p["enabled"].bool ? "Turn off" : "Turn on")
                 MoreMenu(size: B.small) {
-                    if let d = p["dir"].nonEmpty { Button { NSWorkspace.shared.open(URL(fileURLWithPath: d)) } label: { Label("Open Folder", systemImage: "folder") } }
+                    if let d = p["dir"].nonEmpty { Button { showFolder(d) } label: { Label("Open Folder", systemImage: "folder") } }
                     Button { copyToPasteboard(id) } label: { Label("Copy Plugin ID", systemImage: "doc.on.doc") }
                     Divider()
                     Button(role: .destructive) { confirmRemove(p, agent: "claude", action: "uninstall") } label: { Label("Uninstall…", systemImage: "trash") }
@@ -502,7 +502,7 @@ struct PluginsSettings: View {
                 ForEach(chips, id: \.self) { Chip(text: $0) }
                 if busy.v.contains(id) { ProgressView().controlSize(.small) }
                 MoreMenu(size: B.small) {
-                    if let d = p["dir"].nonEmpty { Button { NSWorkspace.shared.open(URL(fileURLWithPath: d)) } label: { Label("Open Folder", systemImage: "folder") } }
+                    if let d = p["dir"].nonEmpty { Button { showFolder(d) } label: { Label("Open Folder", systemImage: "folder") } }
                     Button { copyToPasteboard(id) } label: { Label("Copy Plugin ID", systemImage: "doc.on.doc") }
                     Divider()
                     Button(role: .destructive) { confirmRemove(p, agent: agent, action: "remove") } label: { Label("Remove…", systemImage: "trash") }
@@ -527,7 +527,7 @@ struct PluginsSettings: View {
             HStack(spacing: 6) {
                 if p["mcp"].bool { Chip(text: "MCP") }
                 if p["skills"].int > 0 { Chip(text: "\(p["skills"].int) skills") }
-                if let d = p["dir"].nonEmpty { IconButton(icon: "folder", help: "Open the plugin's folder", size: B.small) { NSWorkspace.shared.open(URL(fileURLWithPath: d)) } }
+                if let d = p["dir"].nonEmpty { IconButton(icon: "folder", help: "Open the plugin's folder", size: B.small) { showFolder(d) } }
                 if let h = p["homepage"].nonEmpty { IconButton(icon: "arrow.up.right", help: h, size: B.small) { openURL(h) } }
             }
         }
