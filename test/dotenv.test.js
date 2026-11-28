@@ -23,3 +23,18 @@ test("dotenv edits values in place and keeps comments and unknown keys", () => {
   assert.throws(() => dotenv.save({ X: "a\nb" }), /one line/);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test("every key kept out of sessions' environment is write-only through Settings too", () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-env-"));
+  const file = path.join(dir, ".env");
+  const stripped = [...fs.readFileSync(path.join(__dirname, "..", "server", "env.js"), "utf8").matchAll(/^delete process\.env\.(\w+);/gm)].map((m) => m[1]);
+  assert.ok(stripped.includes("MODAL_TOKEN_ID") && stripped.includes("SLACK_USER_TOKEN"));
+  fs.writeFileSync(file, stripped.map((k) => `${k}=value-of-${k}`).join("\n") + "\n");
+  process.env.BRIDGE_ENV_FILE = file;
+  delete require.cache[require.resolve("../server/env")];
+  delete require.cache[require.resolve("../server/dotenv")];
+  const { entries } = require("../server/dotenv").describe();
+  for (const k of stripped) assert.deepStrictEqual(entries.filter((e) => e.key === k).map((e) => [e.secret, e.set, e.value]), [[true, true, ""]], k);
+  assert.ok(!JSON.stringify(entries).includes("value-of-"));
+  fs.rmSync(dir, { recursive: true, force: true });
+});

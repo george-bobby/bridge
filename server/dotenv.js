@@ -17,7 +17,7 @@ const env = require("./env");
 const ROOT = path.join(__dirname, "..");
 const EXAMPLE = path.join(ROOT, ".env.example");
 const KEY = /^[A-Za-z_][A-Za-z0-9_]*$/;
-const isSecret = (k) => /(TOKEN|SECRET|PASSWORD|API_KEY|_KEY)$/i.test(k);
+const isSecret = (k) => /(TOKEN|TOKEN_ID|SECRET|PASSWORD|API_KEY|_KEY)$/i.test(k);
 
 const LINE = /^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=(.*)$/;
 
