@@ -331,8 +331,8 @@ func copyToPasteboard(_ s: String) {
 /// Applies one `delta` event (server/jobs.js `push`) to a run held in memory:
 /// the same patch vocabulary the stream writes to disk, so a streaming chat
 /// updates per token without re-fetching its transcript. nil means "can't
-/// apply here" (an ask, a task, the turn's end, a step not seen yet): the
-/// caller re-fetches.
+/// apply here" (an ask, the turn's end, a step not seen yet): the caller
+/// re-fetches.
 enum Delta {
     static func apply(_ d: JSON, to run: JSON) -> JSON? {
         guard case .obj(var r) = run, case .arr(var msgs)? = r["messages"] else { return nil }
@@ -377,6 +377,15 @@ enum Delta {
             if !ok { return nil }
         } else if !d["usage"].isNull, d["done"].isNull {
             m["usage"] = d["usage"]
+            msgs[k] = .obj(m)
+            r["messages"] = .arr(msgs)
+            return .obj(r)
+        } else if case .obj(let t) = d["record"] {
+            // A subagent or background task, whole: matched like the server's taskFor.
+            var tasks = (m["tasks"] ?? .null).array
+            let id = (t["id"] ?? .null).string, use = (t["toolUseId"] ?? .null).string
+            if let i = tasks.firstIndex(where: { $0["id"].string == id || (!use.isEmpty && $0["toolUseId"].string == use) }) { tasks[i] = .obj(t) } else { tasks.append(.obj(t)) }
+            m["tasks"] = .arr(tasks)
             msgs[k] = .obj(m)
             r["messages"] = .arr(msgs)
             return .obj(r)

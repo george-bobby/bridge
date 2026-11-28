@@ -1259,14 +1259,15 @@ function wire(child, runId, msgId, kind) {
     if (toolUseId && !t.toolUseId) t.toolUseId = toolUseId;
     return t;
   };
+  // The whole record rides along (about a kilobyte): the app swaps its copy
+  // by id instead of re-fetching a transcript that can be megabytes.
   const taskPatch = (key, fn) => {
-    let id = "";
+    let task = null;
     patch((m) => {
-      const t = taskFor(m, key);
-      fn(t, m);
-      id = t.id;
+      task = taskFor(m, key);
+      fn(task, m);
     });
-    if (id) push({ task: id });
+    if (task && task.id) push({ task: task.id, record: task });
   };
   const clip = (v, n) => String(v == null ? "" : v).slice(0, n);
   const TASK_STATUS = { completed: "completed", failed: "failed", killed: "stopped", stopped: "stopped", cancelled: "stopped" };

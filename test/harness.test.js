@@ -496,11 +496,17 @@ function applyDelta(d, run) {
     Object.assign(st, { result: d.blockResult.result, ok: d.blockResult.ok, resultLines: d.blockResult.resultLines });
   } else if (d.usage && !d.done) {
     m.usage = d.usage;
+  } else if (d.record) {
+    const tasks = (m.tasks = m.tasks || []);
+    const i = tasks.findIndex((t) => t.id === d.record.id || (d.record.toolUseId && t.toolUseId === d.record.toolUseId));
+    if (i >= 0) tasks[i] = structuredClone(d.record);
+    else tasks.push(structuredClone(d.record));
   } else return false;
   return true;
 }
 
-test("a chat fetched mid-stream plus the deltas after its seq equals the saved transcript", async () => {
+/** Every `delta` event on the stream from now until `stop()`. */
+async function collectDeltas() {
   const controller = new AbortController();
   const res = await fetch(URL_ + "/api/events", { signal: controller.signal });
   const reader = res.body.getReader();
@@ -524,6 +530,11 @@ test("a chat fetched mid-stream plus the deltas after its seq equals the saved t
       if (!controller.signal.aborted) throw e;
     }
   })();
+  return { deltas, stop: () => (controller.abort(), reading) };
+}
+
+test("a chat fetched mid-stream plus the deltas after its seq equals the saved transcript", async () => {
+  const { deltas, stop } = await collectDeltas();
   try {
     const t = await spawnTask("streamy", "stub:stream=60\nstub:report=ready-for-review");
     const mine = () => deltas.filter((d) => d.runId === t.taskId);
@@ -537,7 +548,7 @@ test("a chat fetched mid-stream plus the deltas after its seq equals the saved t
     const after = mine().filter((d) => d.seq > snap.seq);
     assert.ok(after.length > 5, "the snapshot was taken mid-stream");
     assert.ok(mine().every((d, i, all) => i === 0 || d.seq > all[i - 1].seq), "deltas are numbered in order");
-    for (const d of after) if (!d.done && !d.task && !d.blockAsk && !d.blockAskState) assert.ok(applyDelta(d, local), `applies ${Object.keys(d).join(",")}`);
+    for (const d of after) if (!d.done && !d.blockAsk && !d.blockAskState) assert.ok(applyDelta(d, local), `applies ${Object.keys(d).join(",")}`);
     const saved = (await api("GET", `/api/runs/${t.taskId}`)).run;
     const reply = (run) => run.messages.find((x) => x.role === "assistant" && (x.steps || []).some((s) => s.id === "tu-stream"));
     const want = reply(saved), got = reply(local);
@@ -549,8 +560,27 @@ test("a chat fetched mid-stream plus the deltas after its seq equals the saved t
     assert.equal(want.usage.context, 9705);
     assert.equal(want.usage.cacheRead, 18500);
   } finally {
-    controller.abort();
-    await reading;
+    await stop();
+  }
+});
+
+test("task deltas carry the whole task, so replaying them rebuilds a chat's tasks", async () => {
+  const { deltas, stop } = await collectDeltas();
+  try {
+    const t = await spawnTask("tasks-replayed", "stub:tasks\nstub:report=ready-for-review");
+    await waitFor(idle(t.taskId), 15000, "the turn to end");
+    await new Promise((r) => setTimeout(r, 200));
+    const saved = (await api("GET", `/api/runs/${t.taskId}`)).run;
+    const m = saved.messages.find((x) => x.role === "assistant" && x.tasks);
+    const mine = deltas.filter((d) => d.runId === t.taskId && d.msgId === m.id && d.task);
+    assert.ok(mine.length >= 4, "every task event is a delta");
+    assert.ok(mine.every((d) => d.record && d.record.id === d.task), "each names its task and carries it");
+    const local = structuredClone(saved);
+    delete local.messages.find((x) => x.id === m.id).tasks;
+    for (const d of mine) assert.ok(applyDelta(d, local));
+    assert.deepEqual(local.messages.find((x) => x.id === m.id).tasks, m.tasks);
+  } finally {
+    await stop();
   }
 });
 
