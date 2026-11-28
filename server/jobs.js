@@ -344,19 +344,23 @@ const modeLines = (mode) => modes.orchestratorLines(mode, { user: USER, bridge: 
 
 /* ------------------------------------------------------- orchestrator roster */
 
-/** The sessions an orchestrator sees, as markdown, also written next to its
- *  system prompt (`data/tasks/<id>.sessions.md`) for agents that only get
- *  their instructions on the first turn. */
+/** The sessions an orchestrator sees, compact, for its system prompt; the
+ *  full list (TL;DRs too) goes next to it, `data/tasks/<id>.sessions.md`. */
 function orchestratorRoster(run) {
   const { sessions, scope } = roster.forOrchestrator(run, { isRunning });
-  const text = roster.markdown(sessions, { scope, bridge: BRIDGE });
   try {
     fs.mkdirSync(tasks.DIR, { recursive: true });
-    fs.writeFileSync(rosterFile(run.runId), text + "\n");
+    fs.writeFileSync(rosterFile(run.runId), roster.markdown(sessions, { scope, bridge: BRIDGE }) + "\n");
   } catch {}
-  return text;
+  return roster.markdown(sessions, { scope, bridge: BRIDGE, compact: true });
 }
 const rosterFile = (runId) => path.join(tasks.DIR, `${runId}.sessions.md`);
+
+/** The prompt rows of every session the orchestrator sees, to diff turn to turn. */
+function rosterRows(run) {
+  const { sessions, scope } = roster.forOrchestrator(run, { isRunning });
+  return roster.rows(sessions, { scope });
+}
 
 /** A note Bridge adds to a message: before it, or after a slash command,
  *  which only runs when it opens the message. */
@@ -556,18 +560,23 @@ function launch(run, { prompt: ask, kind, config, label }) {
       briefingImport.add(run.runId);
     } catch {}
   }
-  // The orchestrator's system prompt (mode lines, MCP line) is kept for the
-  // whole chat: a later turn carries what changed since, once.
-  if (roleOf(run) === "orchestrator" && kind !== "compact") {
+  // The orchestrator's system prompt (mode lines, MCP line, roster) is kept
+  // for the whole chat: a later turn carries what changed since, once.
+  if (roleOf(run) === "orchestrator") {
     const firstTurn = agent === "claude" ? fresh : !(run.agentSessions || {})[agent];
-    const mode = modes.mode(((config && config.harness) || {}).mode);
-    const mcp = mcpPolicy("orchestrator", config);
-    const notes = [];
-    if (!firstTurn && !run.imported && run.modeSeen !== mode) notes.push(`(Bridge: the relay mode changed.\n${modeLines(mode)})`);
-    if (!firstTurn && JSON.stringify(run.mcpSeen || "all") !== JSON.stringify(mcp)) notes.push(mcp === "none" ? `(Bridge: ${MCP_OFF})` : `(Bridge: this chat's MCP servers are now ${mcpLabel(mcp)}.)`);
-    prompt = lead(prompt, notes.join("\n\n"));
-    run.modeSeen = mode;
-    run.mcpSeen = mcp;
+    const now = rosterRows(run);
+    if (kind !== "compact") {
+      const mode = modes.mode(((config && config.harness) || {}).mode);
+      const mcp = mcpPolicy("orchestrator", config);
+      const notes = [];
+      if (!firstTurn && !run.imported && run.modeSeen !== mode) notes.push(`(Bridge: the relay mode changed.\n${modeLines(mode)})`);
+      if (!firstTurn && JSON.stringify(run.mcpSeen || "all") !== JSON.stringify(mcp)) notes.push(mcp === "none" ? `(Bridge: ${MCP_OFF})` : `(Bridge: this chat's MCP servers are now ${mcpLabel(mcp)}.)`);
+      if (!firstTurn) notes.push(run.rosterSeen ? roster.diff(run.rosterSeen, now, { bridge: BRIDGE }) : `(Bridge: where every chat stands now.\n${orchestratorRoster(run)})`);
+      prompt = lead(prompt, notes.filter(Boolean).join("\n\n"));
+      run.modeSeen = mode;
+      run.mcpSeen = mcp;
+    }
+    run.rosterSeen = now;
   }
   const reply = store.appendMessage(run, {
     role: "assistant",
@@ -690,11 +699,7 @@ function launch(run, { prompt: ask, kind, config, label }) {
   // it answers with the session's command list, which we don't need — but
   // skipping the handshake is not a documented option, so send it.
   writeLine(child, { type: "control_request", request_id: "init", request: { subtype: "initialize", hooks: {} } });
-  // A resumed Claude session keeps the system prompt its first turn had (the
-  // file appended above is read, then ignored), so the orchestrator's roster
-  // of sessions, rebuilt every turn, is pointed at in the message instead.
-  const fresher = !fresh && role === "orchestrator" ? `(Bridge: the roster of every session you can see was rebuilt for this turn at ${rosterFile(run.runId)}; read it when the question touches other chats.)\n\n` : "";
-  writeLine(child, { type: "user", message: { role: "user", content: fresher + prompt } });
+  writeLine(child, { type: "user", message: { role: "user", content: prompt } });
   return reply;
 }
 
@@ -758,10 +763,7 @@ function launchAgent(run, { agent, opts, workdir, reply, prompt, kind, role, sys
       instructions = fs.readFileSync(sysFile, "utf8");
     } catch {}
   }
-  // Resumed turns don't get the instructions again: point at the roster,
-  // rewritten for this turn, so the orchestrator's view of the sessions is fresh.
-  const fresher = role === "orchestrator" && sessionId ? `(Bridge: the roster of every session you can see was rebuilt for this turn at ${rosterFile(run.runId)}; read it when the question touches other chats.)` : "";
-  const text = [instructions && `<instructions>\n${instructions}\n</instructions>`, fresher, prompt].filter(Boolean).join("\n\n");
+  const text = [instructions && `<instructions>\n${instructions}\n</instructions>`, prompt].filter(Boolean).join("\n\n");
   const dir = tasks.paths(run.runId).dir;
   fs.mkdirSync(dir, { recursive: true });
   const promptFile = path.join(dir, `prompt-${agent}.md`);

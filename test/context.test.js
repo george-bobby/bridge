@@ -1,6 +1,7 @@
 /**
  * What Bridge adds to every API call of a session: each role's MCP servers
- * (the `--settings` JSON) and how long a resumed turn waits for them.
+ * (the `--settings` JSON), the orchestrator's roster (compact once, then only
+ * what changed) and the size of the prompts themselves.
  */
 
 const test = require("node:test");
@@ -16,6 +17,7 @@ process.env.SLACK_USER_NAME = "Ada";
 
 const jobs = require("../server/jobs");
 const store = require("../server/store");
+const roster = require("../server/roster");
 
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
@@ -55,4 +57,38 @@ test("only a resumed turn that loads MCP servers waits for them", () => {
   store.writeConfig({ harness: { mcpWaitSec: 999 } });
   assert.equal(store.readConfig().harness.mcpWaitSec, 120);
   store.writeConfig({ harness: { mcpWaitSec: 30 } });
+});
+
+const session = (id, over = {}) => ({ id, title: `Task ${id}`, kind: "task", project: "web", status: "working", live: false, awaiting: false, agent: "claude", branch: `me/${id}`, pr: "", linearKey: "", linearUrl: "", slack: "", report: "", reportStatus: "", tldr: "Did a thing.", updatedAt: 1700000000, ...over });
+
+test("the prompt's roster is compact: no times or TL;DRs, defaults left out", () => {
+  const list = [session("a", { pr: "https://github.com/o/r/pull/7", status: "ready-for-review", reportStatus: "ready-for-review", linearKey: "WEB-1", linearUrl: "https://linear.app/o/issue/WEB-1/x" }), session("b", { live: true, agent: "codex" })];
+  const md = roster.markdown(list, { scope: "all projects", bridge: "bridge", compact: true });
+  assert.match(md, /- `a` \*\*Task a\*\* \(ready-for-review, project web\) PR https:\/\/github\.com\/o\/r\/pull\/7 · WEB-1$/m);
+  assert.match(md, /- `b` \*\*Task b\*\* \(working, LIVE, codex, project web\) branch `me\/b`$/m);
+  assert.doesNotMatch(md, /TL;DR:|updated|linear\.app|idle/);
+  const full = roster.markdown(list, { scope: "all projects", bridge: "bridge" });
+  assert.match(full, /TL;DR: Did a thing\./);
+  assert.match(full, /linear\.app/);
+  // At most PROMPT_MAX rows in the prompt; `bridge sessions` has the rest.
+  const many = Array.from({ length: roster.PROMPT_MAX + 5 }, (_, i) => session(`s${i}`));
+  const capped = roster.markdown(many, { compact: true });
+  assert.equal(capped.split("\n").filter((l) => l.startsWith("- `")).length, roster.PROMPT_MAX);
+  assert.match(capped, /5 older sessions not listed: `bridge sessions` has them all/);
+});
+
+test("a later turn carries only the chats that changed", () => {
+  const before = roster.rows([session("a"), session("b"), session("c")]);
+  assert.equal(roster.diff(before, before), "", "nothing changed, nothing said");
+  // A touch (time) or a new TL;DR alone isn't news; status, LIVE and PR are.
+  assert.equal(roster.diff(before, roster.rows([session("a", { updatedAt: 1800000000, tldr: "Other." }), session("b"), session("c")])), "");
+  const after = roster.rows([session("a", { status: "ready-for-review", pr: "https://github.com/o/r/pull/9" }), session("c", { live: true }), session("d")]);
+  const note = roster.diff(before, after, { bridge: "bridge" });
+  assert.match(note, /^\(Bridge: chats that changed since your last turn; `bridge sessions` lists them all\./);
+  assert.match(note, /- `a` \*\*Task a\*\* \(ready-for-review\) PR https:\/\/github\.com\/o\/r\/pull\/9/);
+  assert.match(note, /- `c` \*\*Task c\*\* \(working, LIVE\)/);
+  assert.match(note, /- `d` \*\*Task d\*\* \(working\) branch `me\/d` · new/);
+  assert.match(note, /- archived or gone: `b`\)$/);
+  const lots = roster.rows(Array.from({ length: 20 }, (_, i) => session(`n${i}`)));
+  assert.match(roster.diff({}, lots, { cap: 15 }), /- and 5 more\)$/);
 });
