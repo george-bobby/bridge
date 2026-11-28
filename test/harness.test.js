@@ -584,6 +584,17 @@ test("task deltas carry the whole task, so replaying them rebuilds a chat's task
   }
 });
 
+test("a write to a chat mid-stream survives the stream's next flush", async () => {
+  const t = await spawnTask("pinned-mid-stream", "stub:stream=150\nstub:report=ready-for-review");
+  const reply = (run) => run.messages.find((x) => x.role === "assistant" && (x.steps || []).some((s) => s.kind === "text"));
+  await waitFor(async () => reply((await api("GET", `/api/runs/${t.taskId}`)).run), 10000, "the reply to start streaming");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/pin`, { pinned: true })).pinned, true);
+  await waitFor(idle(t.taskId), 15000, "the turn to end");
+  const run = (await api("GET", `/api/runs/${t.taskId}`)).run;
+  assert.equal(run.pinned, true, "the pin outlived the flushes after it");
+  assert.ok(reply(run).steps.some((s) => (s.text || "").includes("tok149 ")), "and so did everything that streamed");
+});
+
 test("workspaces: a worktree from any branch, or the main checkout, which cleanup leaves alone", async () => {
   git(["branch", "feature"]);
   git(["commit", "-q", "--allow-empty", "-m", "feature work"], REPO);
