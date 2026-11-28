@@ -123,6 +123,19 @@ test("Bridge's own API: a session writes only what bin/bridge sends; reads pass"
   assert.equal(verdict("curl -X POST http://localhost:39999/api/login -d x"), "ask", "another local server's API asks");
 });
 
+test("Bridge's own API under another spelling of loopback is still Bridge's", () => {
+  // Each reaches the server (curl and getaddrinfo read numeric IPv4 like the URL parser does) with a Host header added.
+  const port = require("../server/env").port;
+  for (const host of ["2130706433", "0x7f000001", "0177.0.0.1", "localhost.", "[::ffff:127.0.0.1]", "[::ffff:7f00:1]"]) {
+    for (const c of [`curl -X POST http://${host}:${port}/api/config -H 'Host: localhost' -d '{}'`, `curl -XPOST ${host}:${port}/api/env -d x`, `python3 -c "urlopen(Request('http://${host}:${port}/api/config', data=b'x', headers={'Host': 'localhost'}))"`]) {
+      assert.equal(verdict(c), "deny", c);
+    }
+  }
+  assert.equal(verdict(`curl -X POST http://2130706433:${port}/api/runs/t-1/event -d '{}'`), "pass", "bin/bridge's routes stay open");
+  assert.equal(verdict("curl -X POST https://example.com/hook -d x"), "ask", "an outward write still asks");
+  assert.equal(verdict(`node -e "fetch('https://example.com/x', { method: 'POST' })"`), "pass", "a script's outward call isn't this rule's");
+});
+
 test("archive, stop and rename (bridge archive|unarchive|stop|rename) are an orchestrator's writes only", () => {
   const port = require("../server/env").port;
   const as = (role, p) => (check("Bash", { command: `curl -X POST http://127.0.0.1:${port}${p} -d '{}'` }, { ...P, role }) || { decision: "pass" }).decision;

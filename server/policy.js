@@ -507,11 +507,11 @@ const ORCHESTRATOR_WRITES = [/^\/api\/runs\/[^/]+\/(archive|stop|title)$/];
 /** The calling session's role (`BRIDGE_ROLE`), set per check(). */
 let role = "";
 
-const LOOP_HOST = String.raw`(?:127(?:\.\d{1,3}){0,3}|localhost|[\w.-]+\.localhost|\[::1?\]|\[::ffff:127(?:\.\d{1,3}){3}\]|0\.0\.0\.0|0)`;
+const LOOP_HOST = String.raw`(?:127(?:\.\d{1,3}){0,3}|localhost|[\w.-]+\.localhost|\[::1?\]|\[::ffff:127(?:\.\d{1,3}){3}\]|\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\]|0\.0\.0\.0|0)`;
 const LOOP_URL = new RegExp(String.raw`^(?:(https?):\/\/)?(?:[^@\/\s]*@)?${LOOP_HOST}(?=[:/]|$)(?::(\d+))?(\/[^\s?#]*)?`, "i");
 const BRIDGE_VAR = /^\$\{?BRIDGE_URL\}?(\/[^\s?#'"]*)?/;
-// Loopback URLs inside a script (node -e, python -c, a heredoc).
-const LOOP_IN_TEXT = new RegExp(String.raw`(?:https?:\/\/(?:[^@\/\s'"]*@)?${LOOP_HOST}(?=[:/'"\s]|$)(?::\d+)?|\$\{?BRIDGE_URL\}?)(?:\/[^\s?#'"\x60)]*)?`, "gi");
+// URLs inside a script (node -e, python -c, a heredoc); loopTarget picks the loopback ones.
+const URL_IN_TEXT = new RegExp(String.raw`(?:https?:\/\/[^\s\/?#'"\x60)]+|\$\{?BRIDGE_URL\}?)(?:\/[^\s?#'"\x60)]*)?`, "gi");
 const WRITE_HINT = /\b(POST|PUT|PATCH|DELETE)\b|\bmethod\s*[:=]|\.(post|put|patch|delete)\s*\(|\bdata\s*=|\bbody\s*:|--data|\s-d\s/i;
 const INTERPRETER = /(^|[\s;&|(/])(node|nodejs|python[\d.]*|ruby|perl|php|deno|bun|osascript)(\s|$)/;
 
@@ -522,11 +522,22 @@ try {
   PORTS.add(u.port || "80");
 } catch {}
 
+/** `s` with its host read the way curl reaches it (the URL parser agrees with getaddrinfo):
+ *  2130706433, 0x7f000001 and 0177.0.0.1 are 127.0.0.1, `localhost.` is localhost. */
+function canonical(s) {
+  try {
+    const u = new URL(/^[a-z][\w+.-]*:\/\//i.test(s) ? s : `http://${s}`);
+    return `${u.protocol}//${u.hostname.replace(/\.$/, "")}${u.port ? `:${u.port}` : ""}${u.pathname}`;
+  } catch {
+    return "";
+  }
+}
+
 /** A URL aimed at this machine, as { path, bridge }, or null. */
 function loopTarget(a) {
   const s = String(a || "");
   const v = BRIDGE_VAR.exec(s);
-  const m = v ? null : LOOP_URL.exec(s);
+  const m = v ? null : LOOP_URL.exec(s) || LOOP_URL.exec(canonical(s));
   if (!v && (!m || (!m[1] && !m[2] && !m[3]))) return null;
   let p = (v ? v[1] : m[3]) || "/";
   try {
@@ -605,7 +616,7 @@ function checkLoopScript(c, httpSegs, policy, own) {
   const dev = new RegExp(String.raw`/dev/(?:tcp|udp)/${LOOP_HOST}/(\d+)`, "gi");
   for (const m of c.matchAll(dev)) if (PORTS.has(m[1])) return deny("a /dev/tcp connection to Bridge's own port can make any request to its API. A session's writes go through bin/bridge.");
   if (!INTERPRETER.test(c) || !WRITE_HINT.test(c)) return null;
-  for (const m of c.matchAll(LOOP_IN_TEXT)) {
+  for (const m of c.matchAll(URL_IN_TEXT)) {
     if (httpSegs.some((s) => s.includes(m[0]))) continue;
     const target = loopTarget(m[0]);
     const v = target && loopWrite(target, `a script writing to ${m[0]}`.slice(0, 140), policy, own);
