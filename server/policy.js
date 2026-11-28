@@ -425,8 +425,38 @@ function checkGit(t, policy, branchAt = NO_BRANCH) {
   return null;
 }
 
+/** `gh api`'s flags that take a value: what each one tells (the method, a field that makes it a POST) or "". */
+const GH_API_FLAGS = new Map([["X", "method"], ["method", "method"], ["f", "field"], ["F", "field"], ["field", "field"], ["raw-field", "field"], ["input", "field"], ...["H", "header", "q", "jq", "t", "template", "p", "preview", "hostname", "cache"].map((k) => [k, ""])]);
+
+/** A `gh api` call's method, whether it sends fields, and its endpoint, read the way pflag does (`-XPUT`, `-X=PUT`, `--method=PUT`, `-iXPUT`). */
+function ghApi(t) {
+  const out = { method: "", fields: false, endpoint: "" };
+  const take = (flag, value) => {
+    if (GH_API_FLAGS.get(flag) === "method") out.method = String(value).toUpperCase();
+    if (GH_API_FLAGS.get(flag) === "field") out.fields = true;
+  };
+  for (let i = t.indexOf("api") + 1; i < t.length; i++) {
+    const a = t[i];
+    const long = /^--([\w-]+)(?:=([\s\S]*))?$/.exec(a);
+    if (long) {
+      if (GH_API_FLAGS.has(long[1])) take(long[1], long[2] ?? t[++i] ?? "");
+    } else if (/^-\w/.test(a)) {
+      // A cluster of switches ends at the first flag that takes a value: the rest is its value.
+      const j = [...a.slice(1)].findIndex((c) => GH_API_FLAGS.has(c)) + 1;
+      if (j > 0) take(a[j], a.slice(j + 1).replace(/^=/, "") || t[++i] || "");
+    } else if (!out.endpoint) out.endpoint = a;
+  }
+  return out;
+}
+
 function checkGh(t, policy) {
-  const [, group, verb] = t;
+  // `gh pr -R o/r merge 1` merges as surely as `gh pr merge 1`: the repo flag can sit before the command.
+  const words = [];
+  for (let i = 1; i < t.length; i++) {
+    if (t[i] === "-R" || t[i] === "--repo") i++;
+    else if (!t[i].startsWith("-")) words.push(t[i]);
+  }
+  const [group, verb] = words;
   const what = t.join(" ").slice(0, 140);
   if (group === "pr") {
     // A project with auto-merge on lets its sessions merge without asking;
@@ -442,11 +472,8 @@ function checkGh(t, policy) {
   if (group === "release" && ["create", "edit", "delete", "upload"].includes(verb)) return gate("otherWrites", what, policy);
   if (group === "repo" && ["create", "delete", "edit", "rename", "archive"].includes(verb)) return gate("otherWrites", what, policy);
   if (group === "api") {
-    const method = (t.find((a, n) => (t[n - 1] === "-X" || t[n - 1] === "--method")) || "").toUpperCase();
-    const implicitPost = t.some((a) => /^(-f|-F|--field|--raw-field|--input)$/.test(a));
-    const write = (method && method !== "GET") || (!method && implicitPost);
-    if (!write) return null;
-    const endpoint = t.slice(2).find((a) => !a.startsWith("-") && /\//.test(a)) || "";
+    const { method, fields, endpoint } = ghApi(t);
+    if (method ? method === "GET" : !fields) return null;
     if (/graphql/.test(endpoint)) return gate("otherWrites", what, policy);
     if (/\/merge\b/.test(endpoint)) return gate("prMerge", what, policy);
     if (/\/pulls\/\d+\/(comments|reviews)|\/comments\/\d+\/replies|\/pulls\/comments/.test(endpoint)) return gate("prComments", what, policy);

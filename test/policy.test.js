@@ -168,6 +168,16 @@ test("gh: PR workflow passes, merges and issue writes ask, review replies follow
   assert.equal(verdict("curl -s http://127.0.0.1:4319/api/state"), "pass");
 });
 
+test("gh: a flag before the command or a method spelled another way still asks", () => {
+  // gh (cobra/pflag) runs every one of these as the merge, close, ticket or delete it is.
+  for (const ask of ["gh pr -R o/r merge 12 --admin", "gh pr --repo o/r merge 12", "gh pr --repo=o/r close 12", "gh -R o/r pr merge 12", "gh issue -R o/r create -t x", "gh api -XPUT repos/o/r/pulls/12/merge", "gh api -X=PUT repos/o/r/pulls/12/merge", "gh api --method=PUT repos/o/r/pulls/12/merge", "gh api repos/o/r/pulls/12/merge -iXPUT", "gh api -fmerge_method=squash repos/o/r/pulls/12/merge", "gh api --field=title=x repos/o/r/issues", "gh api --method=DELETE repos/o/r"]) {
+    assert.equal(verdict(ask), "ask", ask);
+  }
+  // A header value is not the endpoint: this is still the merge, not "another write".
+  assert.equal(bash('gh api -H "Accept: application/vnd.github+json" -X PUT repos/o/r/pulls/12/merge').category, "prMerge");
+  for (const ok of ["gh pr -R o/r view 12", "gh api --method=GET search/issues -f q=x", "gh api -H 'Accept: application/json' repos/o/r/pulls/12", "gh pr -R o/r create --fill"]) assert.equal(verdict(ok), "pass", ok);
+});
+
 test("a project with auto-merge on merges without asking; admin merges and closes still ask", () => {
   const on = { policy: { ...DEFAULT_POLICY }, auto: { merge: true } };
   const v = (command, o) => (check("Bash", { command }, o) || { decision: "pass" }).decision;
