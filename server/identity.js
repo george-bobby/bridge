@@ -6,7 +6,7 @@
  *   GitHub   `gh api user` (the gh CLI's own login)
  *   Slack    auth.test + users.info on SLACK_USER_TOKEN
  *   Linear   viewer, organization and teams on LINEAR_API_KEY
- *   Repo     the project picked in Settings › Integrations › Slack
+ *   Repo     the project picked in Settings › Sources › Slack
  *            (config.harness.pipelineProject), its `origin` remote
  *   PATH     `$SHELL -ilc 'echo $PATH'`
  *

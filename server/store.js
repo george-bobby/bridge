@@ -175,7 +175,7 @@ function sanitizeHarness(patch, base) {
   // Up to two weeks: the merged search covers 14 days (a chat's own PR is looked up by URL).
   if (Number.isFinite(Number(patch.autoArchiveDays)) && patch.autoArchiveDays !== "") out.autoArchiveDays = int(patch.autoArchiveDays, 0, 14);
   if (["off", "watch", "triage"].includes(patch.slackWatch)) out.slackWatch = patch.slackWatch;
-  // Granola: list only the notes you own (Settings › Integrations › Granola).
+  // Granola: list only the notes you own (Settings › Sources › Granola).
   if (patch.granolaMine != null) out.granolaMine = Boolean(patch.granolaMine);
   // Picked in Settings instead of typed into .env (server/identity.js): the
   // project Slack threads are worked in, the Linear team tickets go to, and the
