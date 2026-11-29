@@ -10,6 +10,10 @@ Settings opens in the window (`⌘,`, or Settings at the bottom of the sidebar),
 - **Keep the Mac awake**: so sessions keep working while you're away from it.
 - **Auto-archive merged chats**: archive a chat once its PR has been merged for the days you set (up to 14). Its worktree stays.
 
+## Docs
+
+This guide.
+
 ## Agents
 
 - **Installed agents**: Claude Code, Codex, Cursor and Devin as found on your `PATH`, with their versions.
@@ -52,10 +56,6 @@ The macOS notifications Bridge sends: when a session needs you, when a worker re
 ## Shortcuts
 
 Every keyboard shortcut, and a way to change each one. See [Keyboard shortcuts](shortcuts.md).
-
-## Docs
-
-This guide.
 
 ## Advanced
 

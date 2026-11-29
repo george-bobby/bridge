@@ -7,7 +7,7 @@ import SwiftUI
 // save bar. Secrets are write-only: the server only says whether one is set.
 
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, agents, instructions, mcp, plugins, tokens, sources, projects, notifications, shortcuts, advanced, docs
+    case general, docs, agents, instructions, mcp, plugins, tokens, sources, projects, notifications, shortcuts, advanced
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -59,6 +59,8 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     }
     /// Fills the page (its own columns and scrolling) rather than a column of cards.
     var fills: Bool { self == .instructions || self == .docs }
+    /// A search's results: the settings, then the guide's pages that mention it.
+    static let searchOrder = allCases.filter { $0 != .docs } + [.docs]
 }
 
 // MARK: - .env state
@@ -235,7 +237,7 @@ struct SettingsView: View {
             if model.envNeedsRestart { RestartBanner().padding(.bottom, 24) }
             if searching {
                 Text("Results for “\(query.v.trimmingCharacters(in: .whitespaces))”").font(T.ui(13)).foregroundStyle(T.text3).padding(.bottom, 20)
-                ForEach(SettingsPane.allCases) { p in
+                ForEach(SettingsPane.searchOrder) { p in
                     paneBody(p).environment(\.settingsPrefix, p.label)
                 }
             } else {
