@@ -116,7 +116,6 @@ bin/bridge plan set "Reproduce" "Fix" "Test" && bin/bridge plan done 1
 app/      SwiftUI app (SwiftPM)          server/   the Node server (stdlib only)
 bin/      bridge, the agents' tool       prompts/  orchestrator, worker and common-rules prompts
 hooks/    guard.js                       test/     npm test, against a stub agent
-legacy/   the old web UI, off unless BRIDGE_LEGACY_WEB=1
 ```
 
 ```bash

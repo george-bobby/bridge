@@ -849,7 +849,6 @@ module.exports = {
   PATHS,
   sanitizeJobOpts,
   jobOpts,
-  isDir,
   readConfig,
   writeConfig,
   summariseCost,

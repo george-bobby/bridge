@@ -1,25 +1,14 @@
 #!/usr/bin/env node
 /**
- * bridge dashboard
+ * Bridge's server: the HTTP API and event stream the app talks to, and the
+ * harness that runs every session (server/jobs.js, server/harness.js). State
+ * is plain files under data/ (server/store.js, server/tasks.js).
  *
- * A zero-dependency local control panel for the Slack -> Claude Code fetch
- * pipeline. You paste a Slack thread link; a Claude Code session reads the thread, replies and
- * files Linear tickets through the Slack / Linear MCP connectors it already
- * has. The one timer that reads Slack (server/watch.js) files what it finds
- * in the Inbox and the chats; a job starts only when you (or, in triage mode,
- * the orchestrator) start one.
+ * A session can run with permissions skipped, so the listener is pinned to
+ * loopback and every request is origin-checked (sameOrigin below): a page on
+ * the open web must never reach a route that starts or steers one.
  *
- * What it owns:
- *   data/config.json    pipeline gates + job defaults (Settings writes it)
- *   data/runs/<id>.json one chat per Slack thread: transcript, phases, follow-ups
- *
- * Every chat has a composer: replying spawns a real Claude session against
- * the repo (see server/jobs.js). That is why every mutating route below is
- * origin-checked and the listener is pinned to loopback — a page on the open
- * web must not be able to POST a follow-up into a session that runs with
- * permissions skipped.
- *
- * Run:  node server          (open http://localhost:4319)
+ * Run:  node server
  */
 
 const http = require("http");
@@ -55,10 +44,6 @@ const HEAD = (() => {
     return "";
   }
 })();
-// The old browser UI (legacy/web) is served only with BRIDGE_LEGACY_WEB=1;
-// otherwise the server answers the API alone and the native app is the client.
-const PUBLIC = path.join(ROOT, "legacy", "web");
-const LEGACY_WEB = process.env.BRIDGE_LEGACY_WEB === "1";
 
 /* ------------------------------------------------------------- http utils */
 
@@ -88,7 +73,7 @@ function readBody(req) {
 }
 
 /**
- * Who may talk to this server: this machine, and pages served by this server.
+ * Who may talk to this server: programs on this machine, never a web page.
  *
  * Binding 127.0.0.1 stops remote connections but not a browser. Any page you
  * visit can send requests to http://localhost:4319, DNS rebinding can make
@@ -112,38 +97,6 @@ function sameOrigin(req) {
   if (origin) return new RegExp(`^https?://(127\\.0\\.0\\.1|\\[::1\\]|localhost):${PORT}$`, "i").test(origin);
   const site = req.headers["sec-fetch-site"];
   return !site || site === "same-origin" || site === "none";
-}
-
-const MIME = {
-  ".html": "text/html; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".js": "text/javascript; charset=utf-8",
-  // The vendored editor is an ES module, and a browser refuses to run one
-  // served as anything but a JavaScript type.
-  ".mjs": "text/javascript; charset=utf-8",
-  ".svg": "image/svg+xml",
-  ".png": "image/png",
-  ".json": "application/json",
-};
-
-function serveStatic(res, urlPath) {
-  const rel = urlPath === "/" ? "/index.html" : urlPath;
-  const file = path.join(PUBLIC, path.normalize(rel).replace(/^(\.\.[/\\])+/, ""));
-  if (file !== PUBLIC && !file.startsWith(PUBLIC + path.sep)) {
-    res.writeHead(403).end("forbidden");
-    return;
-  }
-  fs.readFile(file, (err, buf) => {
-    if (err) {
-      res.writeHead(404, { "Content-Type": "text/plain" }).end("not found: " + rel);
-      return;
-    }
-    res.writeHead(200, {
-      "Content-Type": MIME[path.extname(file)] || "application/octet-stream",
-      "Cache-Control": "no-store",
-    });
-    res.end(buf);
-  });
 }
 
 /* -------------------------------------------------------------- job opts */
@@ -182,46 +135,6 @@ function applyOpts(id, opts) {
   if (!run) return;
   run.opts = { ...run.opts, ...clean };
   store.saveRun(run);
-}
-
-/* ------------------------------------------------------------ dir picker */
-
-/**
- * Directory listing for the composer's working-directory picker.
- *
- * A browser cannot hand back an absolute path — `webkitdirectory` gives
- * relative names and the File System Access API gives an opaque handle — so
- * the picker walks the real filesystem through here instead. Read-only, names
- * only, and it never reads a file: it answers "what folders are inside this
- * one", which is exactly what the picker draws.
- */
-function listDirs(dir) {
-  const target = path.resolve(dir && dir !== "~" ? dir : os.homedir());
-  if (!store.isDir(target)) throw new Error("not a directory");
-  const dirs = [];
-  for (const name of fs.readdirSync(target)) {
-    if (name.startsWith(".")) continue; // .git, .venv, node_modules noise
-    if (name === "node_modules") continue;
-    const full = path.join(target, name);
-    let stat;
-    try {
-      stat = fs.lstatSync(full);
-    } catch {
-      continue; // a broken symlink or something we cannot see
-    }
-    // Don't follow symlinks: a link into / would make the picker look infinite.
-    if (!stat.isDirectory()) continue;
-    dirs.push({ name, path: full, repo: fs.existsSync(path.join(full, ".git")) });
-  }
-  dirs.sort((a, b) => a.name.localeCompare(b.name));
-  const parent = path.dirname(target);
-  return {
-    path: target,
-    parent: parent === target ? null : parent,
-    home: os.homedir(),
-    repo: fs.existsSync(path.join(target, ".git")),
-    dirs: dirs.slice(0, 500),
-  };
 }
 
 /* ---------------------------------------------------------------- payload */
@@ -731,16 +644,6 @@ async function handle(req, res) {
       sendJson(res, 200, { ok: true, ...data });
     } catch (e) {
       sendJson(res, 502, { ok: false, error: String(e.message || e) });
-    }
-    return;
-  }
-
-  // --- working-directory picker --------------------------------------------
-  if (req.method === "GET" && p === "/api/dirs") {
-    try {
-      sendJson(res, 200, { ok: true, ...listDirs(url.searchParams.get("path")) });
-    } catch (e) {
-      sendJson(res, 400, { ok: false, error: String(e.message || e) });
     }
     return;
   }
@@ -1331,12 +1234,6 @@ async function handle(req, res) {
     return;
   }
 
-  // --- static --------------------------------------------------------------
-  if (req.method === "GET" && LEGACY_WEB) {
-    serveStatic(res, p);
-    return;
-  }
-
   res.writeHead(404, { "Content-Type": "text/plain" });
   res.end("not found");
 }
@@ -1409,7 +1306,7 @@ server.listen(PORT, "127.0.0.1", () => {
   // An older checkout's test run can still overwrite them: put them back.
   setInterval(pointers, 5 * 60 * 1000).unref();
   const config = store.readConfig();
-  console.log(`bridge server  ->  http://localhost:${PORT}/api${LEGACY_WEB ? `  (legacy web UI: http://localhost:${PORT})` : ""}`);
+  console.log(`bridge server  ->  http://localhost:${PORT}/api`);
   console.log(`  runs:      ${store.PATHS.runs}`);
   console.log(`  config:    ${store.PATHS.config}`);
   console.log(`  follow-up: ${jobs.resolveWorkdir(config)}  (model: ${config.followup.model})`);

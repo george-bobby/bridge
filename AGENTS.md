@@ -2,19 +2,18 @@
 
 Zero-dependency Node dashboard (no `npm install`) plus a Swift WKWebView shell.
 
-- Layout (README › Development): one-word folders `app/ bin/ data/ docs/ hooks/ legacy/ prompts/ scripts/ server/ skills/ test/`, one-word file names; keep it that way when adding files
-- `bin/bridge` (was `sb`, from the project's old name slack-bridge) and every `BRIDGE_*` env var (`BRIDGE_URL`, `BRIDGE_ROLE`, `BRIDGE_TASK_ID`, `BRIDGE_REPORT`, `BRIDGE_GUARD`, `BRIDGE_DATA_DIR`, `BRIDGE_LEGACY_WEB`, `BRIDGE_WRITE_HOME`, test knobs `BRIDGE_TICK_MS`, `BRIDGE_STALL_SEC`); prompts take its path as `{{BRIDGE}}`
+- Layout (README › Development): one-word folders `app/ bin/ data/ docs/ hooks/ prompts/ scripts/ server/ skills/ test/`, one-word file names; keep it that way when adding files
+- `bin/bridge` and every `BRIDGE_*` env var (`BRIDGE_URL`, `BRIDGE_ROLE`, `BRIDGE_TASK_ID`, `BRIDGE_REPORT`, `BRIDGE_GUARD`, `BRIDGE_DATA_DIR`, `BRIDGE_WRITE_HOME`, test knobs `BRIDGE_TICK_MS`, `BRIDGE_STALL_SEC`); prompts take its path as `{{BRIDGE}}`
 - `npm run lint`: `node --check` on every server script, JSON parse, and fails on any non-builtin `require` (zero-dependency rule)
 - CI (`.github/workflows/ci.yml`): lint + shellcheck + actionlint, `npm test` on Node 20/22/24 Linux and 22 macOS, `scripts/build.sh` on macos-15, then `scripts/smoke.sh` (the built app renders its main pages against the demo; a missing or blank page fails). Run it locally with `./scripts/smoke.sh app/.build/release/Bridge`. The runner's Swift type-checker is slower than a local Mac: keep SwiftUI `body`s split into small computed views or it times out there while building fine locally
 - Releases: bump `package.json` version, merge, push tag `v<version>`; `release.yml` reruns CI, checks the tag matches and creates the GitHub release
 - `npm test` (`scripts/test.js`): policy, report parsing, end-to-end harness and workspace tests (stub agent, scratch data dir, scratch `HOME`; never touches `data/` or your home)
 - After every change, apply it to the installed app before calling the task done: Swift edits (`app/`) → `npm run app`; server edits (`server/`, `prompts/`, `hooks/`, `.env`, `skills/`) → `npm restart` (skip if `npm run dev` is running and only `server/` changed; it reloads those on save)
 - `npm run dev`: server in the foreground, restarting on `server/` saves (stops the launchd server first; `npm start` to go back). No watcher exists for the Swift app
-- `npm restart`: pick up server edits (`server/`, `.env`). `legacy/web` is served only with `BRIDGE_LEGACY_WEB=1` and read from disk per request, so legacy UI edits need only a reload
+- `npm restart`: pick up server edits (`server/`, `.env`)
 - `npm run app`: rebuild `dist/Bridge.app` and install it to `~/Applications` (rebuild after moving the repo; its path is baked in)
 - Try UI changes against scratch data: `BRIDGE_DATA_DIR=/tmp/x BRIDGE_PORT=4400 node server` (`BRIDGE_PORT` only; a stray `PORT` is ignored)
 - `LINEAR_API_KEY` lives in `.env` only; `server/env.js` deletes it from `process.env` so sessions never inherit it
-- UI layers wrap app.js globals in load order: `app.js` → `harness.js` → `workspace.js`
 
 
 ## Native app (`app/`)
@@ -45,7 +44,7 @@ Zero-dependency Node dashboard (no `npm install`) plus a Swift WKWebView shell.
 - Send modes (`Queue.swift`, `PromptEditor(onReturn:)`): ↩ sends, ⇧↩ is a new line; while a turn runs ↩ steers it (`jobs.steer`: written to Claude's live stdin, a `steer` step in the reply, `read` once `--replay-user-messages` echoes it; a steer read after the `result` holds the turn open for it; Codex/Cursor/Devin and slash commands fall back to the queue), ⌘↩ queues (`jobs.pending`, each message you queue is its own turn; `QueueStrip` over the composer, `queue` bus event, `/api/runs/:id/queue/:qid[/send]`), ⌥↩ interrupts and sends (`jobs.interrupt`: front of the queue, then a stop; the harness drains after a stop). Send button tooltip: `SendKeys.help`
 - Composer: while a turn runs the send button becomes a stop square (⌘.); the app turns off smart dashes/quotes/text replacement (prompts are code). Esc on the New task page closes an open picker first; closing the page keeps the draft (`model.composeText`/`composeDirect`)
 - ⌘K palette (`CommandPalette`, `PaletteRow` in Panels.swift) groups results by `PaletteItem.group` in `CommandPalette.groups` order; sources that are hidden or not connected (`model.sourceLive`/`routeLive`) stay out of it; its Settings group comes from `SettingEntry.all` (Settings.swift: keep it in step with the rows' `Prefs.hit` words) and opens the pane with that search (`model.openSettings`, `model.settingsQuery`); `BRIDGE_SNAPSHOT_PALETTE_QUERY` snapshots a palette search; page filters use the SwiftUI `SearchField` in Theme.swift (⌘F focuses, Esc clears)
-- The old web UI is kept, untouched, in `legacy/`. It is off: the server serves it only with `BRIDGE_LEGACY_WEB=1` (else every non-API path is a 404) and the app has no link to it. Don't add compat shims for it or for old data/config/names elsewhere: clean cutover, delete what's superseded
+- The server answers only `/api/*` (anything else is a 404) and the app is its only client. No compat shims for old data, config or names: clean cutover, delete what's superseded
 - The only terminals are in-app: a chat's Terminal tab (resumes the agent's session) and the VS Code-style panel under every page (`Console.swift`: `ConsoleStore.shared`, plain login shells started in `model.contextFolder`, ⌃` toggle, ⌃⇧` new, ⌘J panel, drag the top edge to resize, double-click to maximize; snapshot page `console`). No external-terminal hand-off
 - VS Code key bindings live in `Keys.swift` (one local key monitor, installed by `RootView`, which also steps messages with ⌥↑/⌥↓ via `model.messageKey`): ⌃Tab/⌃⇧Tab and ⇧⌘]/⇧⌘[ step the focused pane's tabs (`model.stepTab`), ⌘W closes a browser/terminal/task tab or a split pane (`model.closeFocusedTab`), ⌃-/⌃⇧- back/forward, ⌘P/⇧⌘P/⇧⌘F the palette, ⌘B sidebar (⌃⌘S too), ⇧⌘G Changes, ⇧⌘E Sessions, ⌘K clears a focused panel terminal. ⌃ keys a shell needs (⌃-) pass through when a terminal has focus; add new bindings there, not as bare menu shortcuts
 
