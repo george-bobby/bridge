@@ -10,6 +10,10 @@ Settings opens in the window (`⌘,`, or Settings at the bottom of the sidebar),
 - **Keep the Mac awake**: so sessions keep working while you're away from it.
 - **Auto-archive merged chats**: archive a chat once its PR has been merged for the days you set (up to 14). Its worktree stays.
 
+## Docs
+
+This guide.
+
 ## Agents
 
 - **Installed agents**: Claude Code, Codex, Cursor and Devin as found on your `PATH`, with their versions.
@@ -24,10 +28,10 @@ The house rules and the pipeline, side by side, both in plain Markdown. Leave on
 
 ## Customize
 
-What each agent loads, written to the agent's own folders and config, so it applies outside Bridge too:
+What each agent loads, side by side, written to the agent's own folders and config, so it applies outside Bridge too:
 
 - **MCP servers**: every agent's servers: add or edit one, turn it on or off per project, and see its tools.
-- **Skills**: every agent's skills: edit one, create one, open its folder, or delete it (to the Trash).
+- **Skills**: every agent's skills, yours or a project's: edit one, create one, open its folder, or delete it (to the Trash).
 
 ## Plugins
 
@@ -52,10 +56,6 @@ The macOS notifications Bridge sends: when a session needs you, when a worker re
 ## Shortcuts
 
 Every keyboard shortcut, and a way to change each one. See [Keyboard shortcuts](shortcuts.md).
-
-## Docs
-
-This guide.
 
 ## Advanced
 

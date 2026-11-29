@@ -22,9 +22,7 @@ final class Shell: ObservableObject, Identifiable, @preconcurrency LocalProcessT
         self.dir = dir
         self.store = store
         view.processDelegate = self
-        let shell = TermSession.shell
-        view.startProcess(executable: shell, args: ["-l", "-i"], environment: TermSession.environment(),
-                          execName: "-" + URL(fileURLWithPath: shell).lastPathComponent, currentDirectory: dir)
+        view.run(TermSession.shell, ["-l", "-i"], environment: TermSession.environment(), in: dir)
     }
 
     var label: String {
@@ -33,7 +31,7 @@ final class Shell: ObservableObject, Identifiable, @preconcurrency LocalProcessT
         return dir == NSHomeDirectory() ? name : "\(name) · \(URL(fileURLWithPath: dir).lastPathComponent)"
     }
 
-    func kill() { view.terminate() }
+    func kill() { view.stop() }
 
     /// VS Code's Clear: wipe the buffer and scrollback, and let the shell redraw its prompt.
     func clear() {
@@ -47,7 +45,7 @@ final class Shell: ObservableObject, Identifiable, @preconcurrency LocalProcessT
         guard let d = directory, !d.isEmpty else { return }
         dir = d.hasPrefix("file://") ? (URL(string: d)?.path ?? d) : d
     }
-    /// A shell that exits closes its tab, as in VS Code.
+    /// A shell that exits (`exit`, ⌃D) closes its tab, as in VS Code.
     func processTerminated(source: TerminalView, exitCode: Int32?) {
         Task { @MainActor in self.store?.remove(self.id) }
     }
@@ -56,6 +54,9 @@ final class Shell: ObservableObject, Identifiable, @preconcurrency LocalProcessT
 @MainActor
 final class ConsoleStore: ObservableObject {
     static let shared = ConsoleStore()
+    /// The app, for the folder a new shell starts in and the composer the
+    /// keyboard goes back to when the panel goes (set by RootView).
+    weak var model: AppModel?
 
     @Published var open = false
     @Published var maximized = false
@@ -76,16 +77,19 @@ final class ConsoleStore: ObservableObject {
         return shells.contains { r === $0.view || r.isDescendant(of: $0.view) }
     }
 
+    /// Where a new shell starts: what's on screen (`AppModel.contextFolder`).
+    var folder: String { model?.contextFolder ?? NSHomeDirectory() }
+
     /// ⌃`: open the panel and focus its terminal; from inside the terminal, hide it.
-    func toggle(_ model: AppModel) {
-        if focused { return hide(model) }
-        if shells.isEmpty { return add(model.contextFolder) }
+    func toggle() {
+        if focused { return hide() }
+        if shells.isEmpty { return add(folder) }
         show()
     }
 
     /// ⌘J: the panel itself, focus aside.
-    func togglePanel(_ model: AppModel) {
-        if open { hide(model) } else if shells.isEmpty { add(model.contextFolder) } else { show() }
+    func togglePanel() {
+        if open { hide() } else if shells.isEmpty { add(folder) } else { show() }
     }
 
     func show() {
@@ -93,13 +97,16 @@ final class ConsoleStore: ObservableObject {
         focus()
     }
 
-    func hide(_ model: AppModel) {
+    func hide() {
         let had = focused
         withAnimation(M.snappy) { open = false; maximized = false }
-        if had {
-            NSApp.keyWindow?.makeFirstResponder(nil)
-            if model.isChatRoute { model.focusComposer += 1 }
-        }
+        if had { handBack() }
+    }
+
+    /// The keyboard leaves the panel for the chat's composer, if one is open.
+    private func handBack() {
+        NSApp.keyWindow?.makeFirstResponder(nil)
+        if let model, model.isChatRoute { model.focusComposer += 1 }
     }
 
     /// A new shell in `dir`, shown and focused.
@@ -120,19 +127,22 @@ final class ConsoleStore: ObservableObject {
 
     func kill(_ id: String? = nil) {
         guard let s = id.flatMap({ i in shells.first { $0.id == i } }) ?? active else { return }
-        s.store = nil
         s.kill()
         remove(s.id)
     }
 
+    /// A shell gone (killed, or it exited): its tab closes, and the panel
+    /// with the last one. The keyboard stays in the panel if it was there,
+    /// else goes back to the composer.
     func remove(_ id: String) {
         guard let i = shells.firstIndex(where: { $0.id == id }) else { return }
+        let had = focused
         withAnimation(M.snappy) {
             shells.remove(at: i)
             if current == id { current = shells.indices.contains(i) ? shells[i].id : shells.last?.id }
             if shells.isEmpty { open = false; maximized = false }
         }
-        if open { focus() }
+        if had { if open { focus() } else { handBack() } }
     }
 
     func step(_ d: Int) {
@@ -193,7 +203,6 @@ struct Workbench<Content: View>: View {
 struct ConsolePanel: View {
     @ObservedObject var console: ConsoleStore
     let room: CGFloat
-    @Environment(AppModel.self) var model
     @StateObject private var dragStart = Box<CGFloat?>(nil)
 
     var body: some View {
@@ -246,12 +255,12 @@ struct ConsolePanel: View {
             }
             .scrollIndicators(.never)
             Spacer(minLength: 8)
-            IconButton(icon: "plus", help: "New terminal (⌃⇧`)", size: B.small) { console.add(model.contextFolder) }
+            IconButton(icon: "plus", help: "New terminal (\(KeyMap.shared.label("new-terminal")))", size: B.small) { console.add(console.folder) }
             IconButton(icon: "trash", help: "Kill terminal", size: B.small) { console.kill() }
             IconButton(icon: console.maximized ? "chevron.down" : "chevron.up", help: console.maximized ? "Restore panel size" : "Maximize panel size", size: B.small) {
                 console.toggleMaximized()
             }
-            IconButton(icon: "xmark", help: "Hide panel (⌘J)", size: B.small) { console.hide(model) }
+            IconButton(icon: "xmark", help: "Hide panel (\(KeyMap.shared.label("terminal-panel")))", size: B.small) { console.hide() }
         }
         .padding(.leading, 14).padding(.trailing, 8)
         .frame(height: 34)

@@ -7,7 +7,7 @@ import SwiftUI
 // save bar. Secrets are write-only: the server only says whether one is set.
 
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, agents, instructions, mcp, plugins, tokens, sources, projects, notifications, shortcuts, advanced, docs
+    case general, docs, agents, instructions, mcp, plugins, tokens, sources, projects, notifications, shortcuts, advanced
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -58,7 +58,9 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         }
     }
     /// Fills the page (its own columns and scrolling) rather than a column of cards.
-    var fills: Bool { self == .instructions || self == .docs }
+    var fills: Bool { self == .instructions || self == .mcp || self == .docs }
+    /// A search's results: the settings, then the guide's pages that mention it.
+    static let searchOrder = allCases.filter { $0 != .docs } + [.docs]
 }
 
 // MARK: - .env state
@@ -140,6 +142,7 @@ struct SettingEntry {
         .init(pane: .instructions, title: "Common rules", words: "common rules house rules instructions prompt worktree rebase branch pr markdown edit", query: "common rules"),
         .init(pane: .instructions, title: "Pipeline", words: "pipeline opening fetch new session first message plan build pr review markdown edit", query: "pipeline"),
         .init(pane: .mcp, title: "MCP servers", words: "mcp server tools customize", query: ""),
+        .init(pane: .mcp, title: "Skills", words: "skills skill.md agents customize new skill", query: ""),
         .init(pane: .plugins, title: "Plugins", words: "plugins plugin claude code codex cursor devin marketplace install remove", query: ""),
         .init(pane: .tokens, title: "MCP servers in Bridge sessions", words: "mcp servers tools tokens bridge sessions orchestrator workers", query: "mcp servers"),
         .init(pane: .sources, title: "GitHub", words: "github pull requests gh login checks", query: "github"),
@@ -235,7 +238,7 @@ struct SettingsView: View {
             if model.envNeedsRestart { RestartBanner().padding(.bottom, 24) }
             if searching {
                 Text("Results for “\(query.v.trimmingCharacters(in: .whitespaces))”").font(T.ui(13)).foregroundStyle(T.text3).padding(.bottom, 20)
-                ForEach(SettingsPane.allCases) { p in
+                ForEach(SettingsPane.searchOrder) { p in
                     paneBody(p).environment(\.settingsPrefix, p.label)
                 }
             } else {
@@ -257,7 +260,7 @@ struct SettingsView: View {
         }
     }
 
-    /// Instructions and Docs: the whole page, below the title.
+    /// Instructions, Customize and Docs: the whole page, below the title.
     var filled: some View {
         VStack(alignment: .leading, spacing: 0) {
             if model.envNeedsRestart { RestartBanner().padding(.bottom, 20) }

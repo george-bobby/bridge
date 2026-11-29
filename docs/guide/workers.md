@@ -41,6 +41,7 @@ The transcript streams as the agent works: its replies, the tools it runs with t
 - `⌘↩` queues the message as its own turn, after the current one.
 - `⌥↩` interrupts the turn and sends.
 - `⌘.`, or the stop square, stops the turn.
+- Hover the send button to see these keys for the chat as it is.
 
 The pickers under the message box set the chat's agent, model and thinking, and its permissions (see [Inbox and relay](inbox.md)). The context meter shows how full the chat's context is, and compacts it (see [Tokens and usage](tokens.md)).
 
@@ -74,6 +75,8 @@ The pickers under the message box set the chat's agent, model and thinking, and 
 ## Terminals
 
 Besides a chat's Terminal tab, a terminal panel opens under any page (`` ⌃` ``): plain login shells in the folder you're in, with VS Code's keys. `` ⌃⇧` `` opens another and `⌘J` hides the panel; drag its top edge to resize it, or double-click it to maximize it.
+
+Type `exit` (or press `⌃D`) to close a terminal; when the last one closes, the panel hides. In a chat's Terminal tab, once the shell ends you can restart it or close the tab.
 
 ## The Sessions page
 

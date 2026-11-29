@@ -963,7 +963,7 @@ struct Composer: View {
 
     var stopAndSendButton: some View {
         Button { send(.interrupt) } label: { Label("Stop & send", systemImage: "bolt.fill").font(T.ui(11.5, .medium)) }
-            .buttonStyle(LButton()).help("Stop the running turn and send this now (⌥↩)")
+            .buttonStyle(LButton()).tooltip("Stop the running turn and send this now (⌥↩)")
     }
 
     var keyHint: String {
@@ -980,7 +980,7 @@ struct Composer: View {
                 .overlay(Circle().stroke(T.text.opacity(0.25), lineWidth: 3).scaleEffect(1.18).opacity(0.6))
         }
         .buttonStyle(Pressable(scale: 0.88))
-        .help("Stop the running turn (\(KeyMap.shared.label("stop")))")
+        .tooltip("Stop the running turn (\(KeyMap.shared.label("stop")))")
     }
 
     var sendButton: some View {
@@ -1001,7 +1001,7 @@ struct Composer: View {
         // side and beside the panel); the New task page and ⌘K keep theirs.
         .keyboardShortcut(runId == model.openId ? KeyboardShortcut(.return, modifiers: .command) : nil)
         .disabled(sending.v || model.composeOpen || model.importOpen || model.paletteOpen)
-        .help(SendKeys.help(live: live, steers: model.canSteer(runId)))
+        .tooltip(SendKeys.help(live: live, steers: model.canSteer(runId)))
     }
 
     @ViewBuilder var dropOverlay: some View {

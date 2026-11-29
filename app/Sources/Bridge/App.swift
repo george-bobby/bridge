@@ -25,7 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// Dev aid: render every page of the window to PNGs, for checking the UI
     /// without screen-recording permission. `BRIDGE_SNAPSHOT_DIR=/tmp/x Bridge`.
     private func snapshots(to dir: String) {
-        let routes: [(String, Route)] = [("home", .home), ("board", .board), ("sessions", .sessions), ("archived", .sessions), ("pulls", .pulls), ("linear", .linear), ("vercel", .vercel), ("incidents", .incidents), ("granola", .granola), ("datadog", .datadog), ("modal", .modal), ("inbox", .inbox), ("inbox-decisions", .inbox), ("inbox-activity", .inbox), ("memory", .memory), ("slack", .slack), ("usage", .usage), ("settings", .settings), ("compose", .compose), ("settings-general", .settings), ("settings-agents", .settings), ("settings-instructions", .settings), ("settings-mcp", .settings), ("settings-skills", .settings), ("skill-edit", .settings), ("settings-plugins", .settings), ("settings-tokens", .settings), ("tokens-mcp", .settings), ("mcp-tools", .settings), ("mcp-add", .settings), ("settings-sources", .settings), ("settings-projects", .settings), ("settings-notifications", .settings), ("settings-shortcuts", .settings), ("settings-advanced", .settings), ("settings-docs", .settings)]
+        let routes: [(String, Route)] = [("home", .home), ("board", .board), ("sessions", .sessions), ("archived", .sessions), ("pulls", .pulls), ("linear", .linear), ("vercel", .vercel), ("incidents", .incidents), ("granola", .granola), ("datadog", .datadog), ("modal", .modal), ("inbox", .inbox), ("inbox-decisions", .inbox), ("inbox-activity", .inbox), ("memory", .memory), ("slack", .slack), ("usage", .usage), ("settings", .settings), ("compose", .compose), ("settings-general", .settings), ("settings-agents", .settings), ("settings-instructions", .settings), ("settings-mcp", .settings), ("skill-edit", .settings), ("settings-plugins", .settings), ("settings-tokens", .settings), ("tokens-mcp", .settings), ("mcp-tools", .settings), ("mcp-add", .settings), ("settings-sources", .settings), ("settings-projects", .settings), ("settings-notifications", .settings), ("settings-shortcuts", .settings), ("settings-advanced", .settings), ("settings-docs", .settings)]
         let browser = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_URL"]
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 8_000_000_000)
@@ -39,13 +39,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 pages.append(("collapsed", last.1))
                 if browser != nil { pages.append(("browser", last.1)) }
                 pages.append(("preview", last.1))
-                pages += [("split", last.1), ("split-details", last.1), ("split-wide", last.1), ("split4", last.1), ("messages", last.1), ("messages-split", last.1), ("messages-list", last.1), ("drop", last.1), ("terminal", last.1), ("console", last.1), ("task", last.1), ("task-live", last.1), ("task-bash", last.1), ("tasks", last.1), ("panel-collapsed", last.1), ("split-props", last.1)]
+                pages += [("split", last.1), ("split-details", last.1), ("split-wide", last.1), ("split4", last.1), ("messages", last.1), ("messages-split", last.1), ("messages-list", last.1), ("drop", last.1), ("terminal", last.1), ("console", last.1), ("task", last.1), ("task-live", last.1), ("task-bash", last.1), ("tasks", last.1), ("panel-collapsed", last.1), ("panel-narrow", last.1), ("split-props", last.1)]
             }
             // A worker's Changes tree; a project's page with no chat open and its Source Control (the panel's Git).
             if let last = pages.first(where: { $0.0 == "chat" }) { pages.append(("changes", last.1)) }
             if let o = model.sessions.filter(\.isOrchestrator).max(by: { $0.j["messages"].int < $1.j["messages"].int }) { pages += [("project", .project(o.project)), ("git", .git(o.project))] }
             let hidden = model.sidebarHidden
             let folded = model.panelCollapsed
+            let share = model.panelShare
             if let only = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_PAGES"]?.split(separator: ",").map(String.init) {
                 pages = pages.filter { only.contains($0.0) }
             }
@@ -57,6 +58,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 if route == .inbox { model.inboxTab = name.hasPrefix("inbox-") ? String(name.dropFirst(6)) : "asks" }
                 if route == .settings { model.settingsPane = name.hasPrefix("settings-") ? String(name.dropFirst(9)) : "general" }
                 model.panelCollapsed = name == "panel-collapsed"
+                // The orchestrator panel at its narrowest.
+                model.panelShare = name == "panel-narrow" ? AppModel.panelShareRange.lowerBound : share
                 if name == "browser", case .session(let id) = route, let browser { model.open(id); model.openBrowser(id, url: browser) }
                 // A PR's preview deployment, opened the way a click on it does.
                 if name == "preview", case .session(let id) = route, let s = model.sessions.first(where: { $0.id == id }), let p = model.previews(for: s).first {
@@ -91,7 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 if name == "console" {
                     if ConsoleStore.shared.shells.isEmpty { ConsoleStore.shared.add(model.contextFolder); ConsoleStore.shared.add(NSHomeDirectory()) }
                     ConsoleStore.shared.show()
-                } else if ConsoleStore.shared.open { ConsoleStore.shared.hide(model) }
+                } else if ConsoleStore.shared.open { ConsoleStore.shared.hide() }
                 // A finished subagent, a running one and a background command, each in its tab.
                 if name == "task" || name.hasPrefix("task-"), case .session(let id) = route {
                     let tasks = model.agentTasks(id)
@@ -103,12 +106,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 // Settings › Tokens with the Workers' MCP picker open.
                 if name == "tokens-mcp" { model.settingsPane = "tokens" }
                 if name == "tokens-mcp" || ComposerData.shared.snapshotOpen == "mcp-worker" { ComposerData.shared.snapshotOpen = name == "tokens-mcp" ? "mcp-worker" : "" }
-                // Customize's tabs: settings-skills and a skill open in the editor (settings-plugins is its own pane).
-                if route == .settings && name.hasPrefix("settings-") || name == "skill-edit" || name.hasPrefix("mcp-") {
-                    model.customizeTab = name == "settings-skills" || name == "skill-edit" ? "skills" : "mcp"
-                    if name == "settings-skills" || name == "skill-edit" { model.settingsPane = "mcp" }
-                    model.snapshotSkillEdit = name == "skill-edit"
-                }
+                // Customize with a skill open in its editor.
+                if name == "skill-edit" { model.settingsPane = "mcp" }
+                if route == .settings { model.snapshotSkillEdit = name == "skill-edit" }
                 model.mcpSheet = name == "mcp-add" ? .add(.claude) : nil
                 // The archive dialog: a clean worktree (box on), then one with work that isn't pushed (box off, warning).
                 if name.hasPrefix("archive-"), let s = model.sessions.first(where: { $0.id.contains(name == "archive-dirty" ? "web-131" : "web-124") }) { model.confirmArchive(s.id) } else { model.archiveAsk = nil }
@@ -148,6 +148,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             }
             model.sidebarHidden = hidden
             model.panelCollapsed = folded
+            model.panelShare = share
             // The sidebar's usage popover lives in its own window: render it directly.
             let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             let card = ImageRenderer(content: UsageCard(providers: model.usageProviders) {}.background(T.raised).environment(\.colorScheme, dark ? .dark : .light))
@@ -252,8 +253,8 @@ struct BridgeCommands: Commands {
             HotkeyItem(model: model, id: "next-chat", title: "Next Chat", icon: "chevron.down")
             Divider()
             HotkeyItem(model: model, id: "orchestrator", title: "Ask the Orchestrator", icon: "sparkles")
-            HotkeyItem(model: model, id: "brief", title: "Brief Me", icon: "sparkles.rectangle.stack")
-            HotkeyItem(model: model, id: "catch-up", title: "Catch Up", icon: "text.bubble")
+            HotkeyItem(model: model, id: "brief", title: "Ask for a Summary", icon: "sparkles.rectangle.stack")
+            HotkeyItem(model: model, id: "catch-up", title: "Ask for the Status", icon: "text.bubble")
             Divider()
             Button { model.addProject() } label: { Label("Add Project…", systemImage: "folder.badge.plus") }
             HotkeyItem(model: model, id: "refresh", title: "Refresh", icon: "arrow.clockwise")
@@ -294,7 +295,7 @@ struct RootView: View {
             .padding(.trailing, T.panelInset)
             .padding(.leading, model.sidebarHidden ? T.panelInset : 0)
         }
-        .onAppear { Keys.install(model) }
+        .onAppear { Keys.install(model); ConsoleStore.shared.model = model }
         .onReceive(NotificationCenter.default.publisher(for: .richDocLink)) { model.openDocs($0.object as? String ?? "") }
         .background(VisualEffect(material: .sidebar))
         .background(T.bg.opacity(0.55))

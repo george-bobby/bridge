@@ -324,11 +324,11 @@ struct MCPSettings: View {
                 }
             }
             Spacer()
-            IconButton(icon: "arrow.clockwise", help: "Check every server again", spinning: store.checking(agent)) {
+            IconButton(icon: "arrow.clockwise", help: "Check every server again", spinning: store.checking(agent), size: B.small) {
                 Task { await store.load(agent, refresh: true) }
             }
             Button { model.mcpSheet = .add(agent) } label: { Label("Add server", systemImage: "plus") }
-                .buttonStyle(LButton(.primary))
+                .buttonStyle(LButton(.primary, small: true))
                 .disabled(!l["installed"].bool && !l.isNull)
         }
         .padding(.horizontal, 2)
@@ -336,17 +336,28 @@ struct MCPSettings: View {
     }
 }
 
-/// The four agents side by side: how many servers each loads and how they're doing.
+/// The four agents side by side (two by two in a narrow column): how many
+/// servers each loads and how they're doing.
 struct AgentCards: View {
     @ObservedObject var store: MCPStore
 
     var body: some View {
-        HStack(spacing: 10) {
-            ForEach(AgentKind.allCases) { a in
-                AgentCard(agent: a, list: store.list(a), checking: store.checking(a), on: store.selected == a.rawValue) {
-                    store.selected = a.rawValue
-                }
+        let all = AgentKind.allCases
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) { cards(all, min: 130) }
+            VStack(spacing: 10) {
+                HStack(spacing: 10) { cards(Array(all.prefix(2))) }
+                HStack(spacing: 10) { cards(Array(all.dropFirst(2))) }
             }
+        }
+    }
+
+    func cards(_ agents: [AgentKind], min: CGFloat? = nil) -> some View {
+        ForEach(agents) { a in
+            AgentCard(agent: a, list: store.list(a), checking: store.checking(a), on: store.selected == a.rawValue) {
+                store.selected = a.rawValue
+            }
+            .frame(minWidth: min)
         }
     }
 }

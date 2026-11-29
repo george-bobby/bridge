@@ -190,12 +190,12 @@ struct Hotkey: Identifiable {
             if m.onChatPage { m.togglePanel() } else { m.showOrchestrator(focus: false) }
             return true
         },
-        Hotkey("brief", "Brief me", "Orchestrator", ["⇧⌘B"], note: "The last 8 hours, from the project's orchestrator") { $0.quickAsk(brief: true); return true },
-        Hotkey("catch-up", "Catch up", "Orchestrator", ["⇧⌘U"], note: "Asks the project's orchestrator where things stand") { $0.quickAsk(brief: false); return true },
+        Hotkey("brief", "Ask for a summary", "Orchestrator", ["⇧⌘B"], note: "Summary: the project's orchestrator briefs you on the last 8 hours") { $0.quickAsk(brief: true); return true },
+        Hotkey("catch-up", "Ask for the status", "Orchestrator", ["⇧⌘U"], note: "Status: asks the project's orchestrator “\(AppModel.catchUpPrompt)”") { $0.quickAsk(brief: false); return true },
 
         Hotkey("terminal", "Show or hide the terminal", "Terminal", ["⌃`"], scope: .global) { m in
             m.paletteOpen = false
-            ConsoleStore.shared.toggle(m)
+            ConsoleStore.shared.toggle()
             return true
         },
         Hotkey("new-terminal", "New terminal", "Terminal", ["⌃⇧`"], scope: .global) { m in
@@ -203,7 +203,7 @@ struct Hotkey: Identifiable {
             ConsoleStore.shared.add(m.contextFolder)
             return true
         },
-        Hotkey("terminal-panel", "Show or hide the panel", "Terminal", ["⌘J"]) { ConsoleStore.shared.togglePanel($0); return true },
+        Hotkey("terminal-panel", "Show or hide the panel", "Terminal", ["⌘J"]) { _ in ConsoleStore.shared.togglePanel(); return true },
         Hotkey("clear-terminal", "Clear the terminal", "Terminal", ["⌘K"], scope: .panel, note: "In the terminal panel") { _ in
             ConsoleStore.shared.active?.clear()
             return true
@@ -333,7 +333,7 @@ extension AppModel {
         return true
     }
 
-    /// Brief me / Catch up from a key or a menu: the project's orchestrator.
+    /// Status or Summary from a key or a menu: the project's orchestrator.
     func quickAsk(brief b: Bool) {
         let pid = contextProject ?? panelProject, run = orchestratorId(pid)
         Task {

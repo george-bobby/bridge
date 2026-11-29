@@ -62,8 +62,8 @@ struct ChatPage: View {
 }
 
 /// The project's orchestrator: its header (project, Git, Relay), then its chat
-/// and composer, with Brief me and Catch up over it. Like every orchestrator
-/// chat it has no tabs or Details.
+/// and composer, with Status and Summary on the composer's top edge. Like every
+/// orchestrator chat it has no tabs or Details.
 struct OrchestratorPanel: View {
     @Environment(AppModel.self) var model
 
@@ -301,60 +301,56 @@ struct GitPage: View {
     }
 }
 
-// MARK: - Asks over the composer
+// MARK: - Status and Summary over the composer
 
-/// The orchestrator's brief: the last 8 hours on a click, another window from the arrow.
-struct BriefButton: View {
-    @Environment(AppModel.self) var model
-    let orchestrator: String
-    var small = false
-
-    var body: some View {
-        Menu { windows } label: { Label("Brief me", systemImage: "sparkles") } primaryAction: {
-            Task { await model.brief(orchestrator) }
-        }
-        .menuStyle(.button).buttonStyle(LButton(small: small)).fixedSize()
-        .contextMenu { windows }
-        .help("A full brief of the last 8 hours: what needs you, Slack, decisions, workers, what moved (/brief, \(KeyMap.shared.label("brief"))). Hold or right-click for another window")
-    }
-
-    @ViewBuilder var windows: some View {
-        ForEach(["3h", "8h", "24h", "3d"], id: \.self) { w in
-            Button { Task { await model.brief(orchestrator, since: w) } } label: { Label("The Last \(w)", systemImage: "clock.arrow.circlepath") }
-        }
-    }
-}
-
-/// Asks the orchestrator where things stand, in one plain question.
-struct CatchUpButton: View {
-    @Environment(AppModel.self) var model
-    let orchestrator: String
-    var small = false
-
-    var body: some View {
-        Button { Task { await model.catchUp(orchestrator) } } label: { Label("Catch up", systemImage: "text.bubble") }
-            .buttonStyle(LButton(small: small)).fixedSize()
-            .help("Ask “\(AppModel.catchUpPrompt)” (\(KeyMap.shared.label("catch-up")))")
-    }
-}
-
-/// An orchestrator's two quick asks, attached just above its composer's right
-/// edge; a worker's composer has none.
+/// The orchestrator's two asks, one pill resting on its composer's top edge:
+/// Status sends a plain question; Summary has the server gather the catch-up
+/// (`/api/brief`) of the last 8 hours, or of the window its chevron picks.
+/// A worker's composer has none.
 struct OrchestratorAsks: View {
     @Environment(AppModel.self) var model
     let runId: String
 
+    static let windows = [("3h", "Last 3 Hours"), ("8h", "Last 8 Hours"), ("24h", "Last 24 Hours"), ("3d", "Last 3 Days")]
+    static var statusHelp: String { "Sends “\(AppModel.catchUpPrompt)” to the orchestrator, after its current turn if one is running (\(KeyMap.shared.label("catch-up")))" }
+    static var summaryHelp: String {
+        "Sends the orchestrator what's waiting on you, Slack not yet started, to-dos, workers and the last 8 hours of events, and asks for a brief in a few lines (\(KeyMap.shared.label("brief")))"
+    }
+
     var body: some View {
         if model.isOrchestratorRun(runId) {
-            HStack(spacing: 6) {
+            HStack(spacing: 0) {
                 Spacer(minLength: 0)
-                BriefButton(orchestrator: runId, small: true)
-                CatchUpButton(orchestrator: runId, small: true)
+                pill
             }
-            // The composer's frame is inset 32 with 8 above: these sit just over its top-right corner.
-            .padding(.horizontal, 40).padding(.top, 6).padding(.bottom, -4)
+            // The composer's frame is inset 32 with 8 above it: the pill sits
+            // clear of its corner, its lower edge under the composer's border.
+            .padding(.horizontal, 44).padding(.top, 6).padding(.bottom, -9)
             .frame(maxWidth: 920)
             .frame(maxWidth: .infinity)
         }
     }
+
+    var pill: some View {
+        HStack(spacing: 0) {
+            Button("Status") { Task { await model.catchUp(runId) } }.tooltip(Self.statusHelp)
+            divider
+            Button("Summary") { Task { await model.brief(runId) } }.tooltip(Self.summaryHelp)
+            divider
+            MoreMenu(help: "", size: B.small, icon: "chevron.down") {
+                ForEach(Self.windows, id: \.0) { w in
+                    Button(w.1) { Task { await model.brief(runId, since: w.0) } }
+                }
+            }
+            .tooltip("A summary of another window: the last 3 hours, 8 hours, 24 hours or 3 days")
+        }
+        .buttonStyle(LButton(.ghost, small: true))
+        // Circular: a continuous capsule's border flattens its ends.
+        .background(Capsule(style: .circular).fill(T.raised))
+        .clipShape(Capsule(style: .circular))
+        .overlay(Capsule(style: .circular).stroke(T.line, lineWidth: 1))
+        .fixedSize()
+    }
+
+    var divider: some View { Rectangle().fill(T.line).frame(width: 1, height: 12) }
 }

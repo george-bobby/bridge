@@ -34,13 +34,8 @@ extension AppModel {
 /// What the send button's tooltip says: the keys, for this chat as it is now.
 enum SendKeys {
     static func help(live: Bool, steers: Bool) -> String {
-        guard live else { return "↩  Send\n⇧↩  New line\n⌘↩ or ⌥↩  Send too" }
-        return [
-            steers ? "↩  Steer: add to the running turn" : "↩  Queue (this agent can't take a message mid-turn)",
-            "⇧↩  New line",
-            "⌘↩  Queue: run after this turn",
-            "⌥↩  Stop the turn and send now",
-        ].joined(separator: "\n")
+        guard live else { return "↩ Send · ⇧↩ New line · ⌘↩ Queue" }
+        return [steers ? "↩ Steer" : "↩ Queue (this agent can't steer)", "⇧↩ New line", "⌘↩ Queue for after this turn", "⌥↩ Stop and send"].joined(separator: " · ")
     }
 }
 
