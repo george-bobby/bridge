@@ -210,11 +210,11 @@ test("a project's GitHub account and Linear team reach its workers", async () =>
   const project = (await api("GET", "/api/projects")).projects.find((p) => !p.root);
   assert.deepEqual((await api("GET", "/api/github/accounts")).accounts.map((a) => a.login), ["alex", "alex-work"]);
   assert.equal((await api("POST", `/api/projects/${project.id}`, { github: "stranger" })).ok, false, "an account gh doesn't know");
-  assert.equal((await api("POST", `/api/projects/${project.id}`, { linear: "R-LS!" })).ok, false, "not a team key");
+  assert.equal((await api("POST", `/api/projects/${project.id}`, { linear: "W-EB!" })).ok, false, "not a team key");
 
-  const saved = (await api("POST", `/api/projects/${project.id}`, { github: "alex-work", linear: "rls" })).project;
+  const saved = (await api("POST", `/api/projects/${project.id}`, { github: "alex-work", linear: "web" })).project;
   assert.deepEqual(saved.github, { login: "alex-work", host: "github.com", name: "alex-work", email: "42+alex-work@users.noreply.github.com" });
-  assert.equal(saved.linear, "RLS");
+  assert.equal(saved.linear, "WEB");
 
   const t = await spawnTask("as work", "Commit as work.\nstub:report=ready-for-review");
   await waitFor(idle(t.taskId), 15000, "idle");
@@ -224,13 +224,13 @@ test("a project's GitHub account and Linear team reach its workers", async () =>
   const sys = fs.readFileSync(line.argv[line.argv.indexOf("--append-system-prompt-file") + 1], "utf8");
   assert.equal(sys.match(/^- This project: .*$/gm).length, 1, "one line");
   assert.match(sys, /GitHub `alex-work`/);
-  assert.match(sys, /Linear team is `RLS`/);
+  assert.match(sys, /Linear team is `WEB`/);
 
   // Linear keys are checked against the teams Bridge resolved, when it has some.
   const idFile = path.join(DATA, "identity.json");
   const before = fs.existsSync(idFile) ? fs.readFileSync(idFile, "utf8") : null;
-  fs.writeFileSync(idFile, JSON.stringify({ ...(before ? JSON.parse(before) : {}), linear: { teams: [{ key: "RLS", name: "Studio" }] } }));
-  assert.equal((await api("POST", `/api/projects/${project.id}`, { linear: "DEEP" })).ok, false, "not one of your teams");
+  fs.writeFileSync(idFile, JSON.stringify({ ...(before ? JSON.parse(before) : {}), linear: { teams: [{ key: "WEB", name: "Web" }] } }));
+  assert.equal((await api("POST", `/api/projects/${project.id}`, { linear: "OPS" })).ok, false, "not one of your teams");
   if (before == null) fs.rmSync(idFile);
   else fs.writeFileSync(idFile, before);
 
@@ -1077,13 +1077,13 @@ test("archiving a chat clears its Inbox items and hides it; unarchiving brings i
 
 test("worktrees live at <repo>-worktrees/<branch minus user/>; a taken name moves on to -2", async () => {
   const WT = ENV.WORKTREE_ROOT;
-  const named = await spawnTask("named", "x", { branch: "george-mercor/foo", start: false });
+  const named = await spawnTask("named", "x", { branch: "alex/foo", start: false });
   assert.equal(named.worktree, path.join(WT, "foo"));
-  assert.equal(named.branch, "george-mercor/foo");
-  assert.equal(git(["rev-parse", "--abbrev-ref", "HEAD"], named.worktree), "george-mercor/foo");
+  assert.equal(named.branch, "alex/foo");
+  assert.equal(git(["rev-parse", "--abbrev-ref", "HEAD"], named.worktree), "alex/foo");
 
   // A named branch must be free; only its folder moves on when one is in the way.
-  assert.equal((await api("POST", "/api/tasks", { repo: REPO, title: "x", brief: "x", branch: "george-mercor/foo", start: false })).ok, false);
+  assert.equal((await api("POST", "/api/tasks", { repo: REPO, title: "x", brief: "x", branch: "alex/foo", start: false })).ok, false);
   const other = await spawnTask("other user", "x", { branch: "someone/foo", start: false });
   assert.equal(other.worktree, path.join(WT, "foo-2"));
 

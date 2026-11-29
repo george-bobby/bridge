@@ -238,7 +238,7 @@ test("policy overrides relax a category without touching the rails", () => {
 
 test("mcp: reads pass, outward writes ask, local servers pass", () => {
   const ask = (n) => (check(n, {}, P) || { decision: "pass" }).decision;
-  for (const n of ["mcp__acme__slack_send_message", "mcp__acme__slack_add_reaction", "mcp__acme__linear_save_issue", "mcp__acme__linear_save_comment", "mcp__acme__github_merge_pull_request", "mcp__acme__notion_notion-update-page", "mcp__acme__create_campaign", "mcp__mcp-modal__deploy_modal_app", "mcp__acme__send_slack_dm_as_bot"]) {
+  for (const n of ["mcp__acme__slack_send_message", "mcp__acme__slack_add_reaction", "mcp__acme__linear_save_issue", "mcp__acme__linear_save_comment", "mcp__acme__github_merge_pull_request", "mcp__acme__notion_notion-update-page", "mcp__acme__create_campaign", "mcp__modal-tools__deploy_modal_app", "mcp__acme__send_slack_dm_as_bot"]) {
     assert.equal(ask(n), "ask", n);
   }
   for (const n of ["mcp__acme__slack_read_thread", "mcp__acme__slack_search_public_and_private", "mcp__acme__linear_get_issue", "mcp__acme__linear_list_issues", "mcp__acme__github_get_file_contents", "mcp__acme__github_create_pull_request", "mcp__datadog__search_datadog_logs", "mcp__acme__execute_sql", "mcp__chrome-devtools__click", "mcp__acme__slack_create-message-draft", "mcp__acme__get_project"]) {

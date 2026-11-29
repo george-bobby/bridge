@@ -40,8 +40,9 @@ What you ran and saw; mark anything unverified.
 Each bullet becomes its own Inbox item (a question's options are buttons). A
 follow-up that changes nothing leaves the report alone.
 
-A fork only {{USER}} can settle: ask with `AskUserQuestion` (it reaches them
-live) or end the turn with it under Open questions. Never invent the answer.
+A fork only {{USER}} can settle: ask with your question tool where you have
+one (it reaches them live), else end the turn with it under Open questions.
+Never invent the answer.
 
 ## Rails (a hook enforces these)
 

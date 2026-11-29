@@ -474,9 +474,8 @@ function worktreeRootFor(repo) {
 }
 
 /**
- * A worktree's folder name, laid out like the gym and studio worktrees:
- * the branch without its leading `user/`, one level deep
- * (`george/fix-login` → `fix-login`, `a/b/c` → `b-c`).
+ * A worktree's folder name: the branch without its leading `user/`, one
+ * level deep (`alex/fix-login` → `fix-login`, `a/b/c` → `b-c`).
  */
 function worktreeName(branch) {
   const parts = String(branch || "").split("/").filter(Boolean);

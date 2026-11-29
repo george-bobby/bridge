@@ -244,7 +244,7 @@ function permissionRule(mode) {
  * pipeline prompt still tells it to finish what it starts — this is the escape
  * hatch for the genuine fork in the road, not an invitation to check in.
  */
-const ASK_RULE = `If you hit a decision only ${USER} can make — an ambiguous requirement, a destructive step, a fork with no defensible default — use the AskUserQuestion tool. It reaches ${USER} live at the dashboard and fires a notification, so it is a real question to a real person, not a formality. Use it sparingly and never for something you can determine yourself; a blocked run costs ${USER} an interruption.`;
+const ASK_RULE = `If you hit a decision only ${USER} can make — an ambiguous requirement, a destructive step, a fork with no defensible default — ask with your question tool where you have one (AskUserQuestion): it reaches ${USER} live at the dashboard and fires a notification, so it is a real question to a real person, not a formality; without one, put it under Open questions and end the turn. Use it sparingly and never for something you can determine yourself; a blocked run costs ${USER} an interruption.`;
 
 /* ------------------------------------------------------------------- roles */
 
