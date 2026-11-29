@@ -160,6 +160,12 @@ function readReport(id) {
   }
 }
 
+/** The first http(s) URL in a value: `pr: <url> (merged)` is still just the URL. */
+function firstUrl(v) {
+  const m = /https?:\/\/[^\s<>"'`)\]]+/.exec(String(v || ""));
+  return m ? m[0].replace(/[.,;:]+$/, "") : "";
+}
+
 /**
  * Parse the report contract.
  *
@@ -177,12 +183,6 @@ function readReport(id) {
  * Lenient on purpose: a report a worker got slightly wrong is still a report,
  * and the watcher would rather relay it with `status: unknown` than drop it.
  */
-/** The first http(s) URL in a value: `pr: <url> (merged)` is still just the URL. */
-function firstUrl(v) {
-  const m = /https?:\/\/[^\s<>"'`)\]]+/.exec(String(v || ""));
-  return m ? m[0].replace(/[.,;:]+$/, "") : "";
-}
-
 function parseReport(text) {
   const src = String(text || "");
   const fields = {};
@@ -585,13 +585,6 @@ async function branches(repo) {
   return { repo, default: def, current, branches: list, worktrees: worktrees.filter((w) => !w.prunable).map((w) => ({ ...w, path: w.path, name: path.basename(w.path) })) };
 }
 
-/**
- * `.worktreeinclude` at the repo root lists, in .gitignore syntax, the
- * untracked files a fresh worktree needs and git won't bring (`.env`, local
- * certs, `.claude/settings.local.json`). Each match is copied from the main
- * checkout into the new worktree. Files only: a pattern naming a directory
- * copies what's in it, never a symlink out of the repo.
- */
 /** Is anything from `root` down to `file` (inclusive) a symlink, or does
  *  `file` already exist? Missing pieces are fine: they get created. */
 function linkOnPath(root, file) {
@@ -609,6 +602,13 @@ function linkOnPath(root, file) {
   return false;
 }
 
+/**
+ * `.worktreeinclude` at the repo root lists, in .gitignore syntax, the
+ * untracked files a fresh worktree needs and git won't bring (`.env`, local
+ * certs, `.claude/settings.local.json`). Each match is copied from the main
+ * checkout into the new worktree. Files only: a pattern naming a directory
+ * copies what's in it, never a symlink out of the repo.
+ */
 async function copyIncludes(repo, dir) {
   const list = path.join(repo, ".worktreeinclude");
   if (!fs.existsSync(list)) return 0;

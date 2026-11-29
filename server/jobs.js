@@ -1106,18 +1106,6 @@ function blockSize(step) {
 }
 
 /**
- * Read the NDJSON stream and fold it into the assistant message.
- *
- * The parser is a small state machine rather than a switch over event types,
- * because with `--include-partial-messages` a turn arrives as interleaved
- * fragments: a block opens, deltas dribble in, token counters land out of band,
- * the block closes, and only then does the call report what it actually spent.
- * Every fragment is pushed to the app the instant it lands — that is what
- * makes it feel live — while the disk write is debounced, because a chatty
- * session emits dozens of events a second and each one would otherwise rewrite
- * the whole run file.
- */
-/**
  * Deltas are numbered, one counter for the whole server, and GET
  * /api/runs/:id answers with the number it was taken at (after flushing the
  * live message, so the file is current). The app applies deltas to the chat
@@ -1135,6 +1123,18 @@ function flushLive(runId) {
   return deltaSeq;
 }
 
+/**
+ * Read the NDJSON stream and fold it into the assistant message.
+ *
+ * The parser is a small state machine rather than a switch over event types,
+ * because with `--include-partial-messages` a turn arrives as interleaved
+ * fragments: a block opens, deltas dribble in, token counters land out of band,
+ * the block closes, and only then does the call report what it actually spent.
+ * Every fragment is pushed to the app the instant it lands — that is what
+ * makes it feel live — while the disk write is debounced, because a chatty
+ * session emits dozens of events a second and each one would otherwise rewrite
+ * the whole run file.
+ */
 function wire(child, runId, msgId, kind) {
   let buf = "";
   let pendingWrite = null;
@@ -2066,7 +2066,6 @@ function parseVerdict(result) {
   }
 }
 
-/** A one-line, human-readable version of a tool call for the timeline. */
 /** Imported chats whose current turn carries Bridge's instructions inline. */
 const briefingImport = new Set();
 
@@ -2074,6 +2073,7 @@ const briefingImport = new Set();
 const TODO_TOOLS = new Set(["TodoWrite", "todo_write", "update_plan"]);
 const rawInput = (name, input) => JSON.stringify(input || {}).slice(0, TODO_TOOLS.has(name) ? 40000 : 4000);
 
+/** A one-line, human-readable version of a tool call for the timeline. */
 function describeTool(block) {
   const i = block.input || {};
   switch (block.name) {
