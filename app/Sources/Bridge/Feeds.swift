@@ -22,16 +22,17 @@ enum SourceKind: String, CaseIterable, Identifiable {
         case .modal: return "Modal"
         }
     }
+    /// Its mark (Brand.swift), or a symbol where Simple Icons has none.
     var icon: String {
         switch self {
-        case .slack: return "number"
-        case .github: return "arrow.triangle.pull"
-        case .linear: return "circle.lefthalf.filled"
-        case .vercel: return "triangle"
+        case .slack: return Brand.slack.icon
+        case .github: return Brand.github.icon
+        case .linear: return Brand.linear.icon
+        case .vercel: return Brand.vercel.icon
         case .incidents: return "flame"
         case .granola: return "note.text"
-        case .datadog: return "waveform.path.ecg"
-        case .modal: return "server.rack"
+        case .datadog: return Brand.datadog.icon
+        case .modal: return Brand.modal.icon
         }
     }
     var route: Route {
@@ -132,7 +133,7 @@ struct VercelView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader(title: "Vercel", subtitle: model.vercel["user"].nonEmpty.map { "@\($0)" + (model.vercel["teams"].array.isEmpty ? "" : " · " + model.vercel["teams"].array.map(\.string).joined(separator: ", ")) } ?? "", icon: "triangle") {
+            PageHeader(title: "Vercel", subtitle: model.vercel["user"].nonEmpty.map { "@\($0)" + (model.vercel["teams"].array.isEmpty ? "" : " · " + model.vercel["teams"].array.map(\.string).joined(separator: ", ")) } ?? "", icon: SourceKind.vercel.icon) {
                 if model.vercel["configured"].bool {
                     SlidingTabs(tabs: [
                         .init(id: "all", label: "All"),
@@ -256,7 +257,7 @@ struct IncidentsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader(title: "incident.io", subtitle: model.incidents["configured"].bool ? "Live and recent incidents" : "", icon: "flame") {
+            PageHeader(title: "incident.io", subtitle: model.incidents["configured"].bool ? "Live and recent incidents" : "", icon: SourceKind.incidents.icon) {
                 IconButton(icon: "arrow.clockwise", help: "Refresh", spinning: model.refreshing.contains("incidents")) { Task { await model.load("incidents", refresh: true) } }
             }
             if let e = model.errors["incidents"], !e.isEmpty { ErrorBar(text: e) }
@@ -341,7 +342,7 @@ struct GranolaView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader(title: "Granola", subtitle: model.granola["configured"].bool ? "Your meeting notes" : "", icon: "note.text") {
+            PageHeader(title: "Granola", subtitle: model.granola["configured"].bool ? "Your meeting notes" : "", icon: SourceKind.granola.icon) {
                 IconButton(icon: "arrow.clockwise", help: "Refresh", spinning: model.refreshing.contains("granola")) { Task { await model.load("granola", refresh: true) } }
             }
             if let e = model.errors["granola"], !e.isEmpty { ErrorBar(text: e) }
@@ -440,7 +441,7 @@ struct DatadogView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader(title: "Datadog", subtitle: model.datadog["site"].string, icon: "waveform.path.ecg") {
+            PageHeader(title: "Datadog", subtitle: model.datadog["site"].string, icon: SourceKind.datadog.icon) {
                 if model.datadog["configured"].bool {
                     SlidingTabs(tabs: [
                         .init(id: "monitors", label: "Monitors", count: model.alertingMonitors.count, hot: true),
