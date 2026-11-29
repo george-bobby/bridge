@@ -121,7 +121,7 @@ async function chatFromLink(link, { project, opts, start } = {}) {
   applyOpts(run.runId, opts);
   let started = false;
   const fresh = store.loadRun(run.runId);
-  if (start && !jobs.isRunning(run.runId) && !fresh.sessionId && fresh.action !== "running") {
+  if (start && !jobs.isRunning(run.runId) && !store.hasSession(fresh) && fresh.action !== "running") {
     started = harness.startSlack(run.runId).state === "started";
   }
   return { runId: run.runId, created, started };
@@ -197,7 +197,7 @@ async function handle(req, res) {
   // --- live stream ---------------------------------------------------------
   if (req.method === "GET" && p === "/api/events") {
     bus.subscribe(req, res);
-    // Seed the new tab so it never renders an empty shell waiting for a push.
+    // Seed the new stream so the app never renders an empty shell waiting for a push.
     res.write(`event: state\ndata: ${json(snapshot())}\n\n`);
     res.write(`event: runs\ndata: ${json({ runs: store.listRunSummaries() })}\n\n`);
     res.write(`event: inbox\ndata: ${json(harness.inbox())}\n\n`);
@@ -773,7 +773,7 @@ async function handle(req, res) {
         sendJson(res, 404, { ok: false, error: "no such run" });
         return;
       }
-      // No `running` alongside it: the page tracks live jobs through the
+      // No `running` alongside it: the app tracks live jobs through the
       // `jobs` event on the SSE stream, which is pushed the moment one starts
       // or ends rather than only when a chat happens to be fetched.
       res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
@@ -955,7 +955,7 @@ async function handle(req, res) {
         });
         sendJson(res, 200, out);
       } catch (e) {
-        // 409, not 400: the usual cause is a second tab (or a stale one) having
+        // 409, not 400: the usual cause is another window (or a stale one) having
         // answered it already, which is a race rather than a bad request.
         sendJson(res, 409, { ok: false, error: String(e.message || e) });
       }
@@ -1234,7 +1234,7 @@ async function handle(req, res) {
 /* ---------------------------------------------------- watching the files */
 
 // config.json can be edited by hand while the dashboard is open; stat-polling
-// one small file costs nothing and keeps every tab honest.
+// one small file costs nothing and keeps the app honest.
 let configStamp = 0;
 
 function pollFiles() {

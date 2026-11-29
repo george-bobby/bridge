@@ -77,3 +77,22 @@ test("the Inbox files are capped by dropping closed items, never an open one", (
   assert.ok(tasks.todos().some((t) => t.key === todo.key && !t.done), "the old open to-do too");
   assert.ok(tasks.decisions().length <= 500 && tasks.todos().length <= 500);
 });
+
+test("moving a chat that ran on another agent keeps its folder, like a Claude one", () => {
+  const store = require("../server/store");
+  const projects = require("../server/projects");
+  const repo = path.join(tmp, "other-repo");
+  fs.mkdirSync(repo, { recursive: true });
+  execFileSync("git", ["init", "-q"], { cwd: repo });
+  const p = projects.add({ path: repo, name: "Other" });
+  const run = store.blankRun("codex-chat");
+  run.opts = { agent: "codex", workdir: tmp };
+  run.agentSessions = { codex: "th-1" };
+  store.saveRun(run);
+  store.setProject("codex-chat", p.id);
+  assert.equal(store.loadRun("codex-chat").opts.workdir, tmp, "its session lives there");
+  const fresh = store.blankRun("never-ran");
+  store.saveRun(fresh);
+  store.setProject("never-ran", p.id);
+  assert.equal(store.loadRun("never-ran").opts.workdir, repo);
+});

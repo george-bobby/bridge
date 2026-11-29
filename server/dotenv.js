@@ -4,7 +4,7 @@
  * `.env.example` is the schema: every key it documents is listed, in its
  * order, under its section heading, with its comment as the hint. Keys that
  * are only in `.env` come after, under "Other". Secrets (tokens, keys,
- * passwords) never leave this module: the page learns only whether one is set.
+ * passwords) never leave this module: the app learns only whether one is set.
  *
  * Writes edit the file in place, line by line, so your comments, order and
  * untouched values survive. A change takes effect on the next server start.

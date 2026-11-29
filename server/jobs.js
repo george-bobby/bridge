@@ -102,7 +102,7 @@ function activity(runId) {
   };
 }
 /** Chats with a session sitting blocked on a question. Drives the top-bar
- *  indicator without the browser having to scan every run summary. */
+ *  indicator without the app having to scan every run summary. */
 const awaitingIds = () =>
   [...running.entries()].filter(([, j]) => j.asks && j.asks.size).map(([id]) => id);
 
@@ -854,7 +854,7 @@ function startFollowup(runId, text, { config, label = "follow-up", role = "user"
   }
   const run = store.loadRun(runId);
   if (!run) throw new Error("unknown run");
-  const fresh = !run.sessionId;
+  const fresh = !store.hasSession(run);
 
   // Replies the Slack watcher filed into this chat since the agent's last turn.
   const unseen = run.messages.filter((m) => m.role === "slack" && m.undelivered);
@@ -1112,7 +1112,7 @@ function blockSize(step) {
  * because with `--include-partial-messages` a turn arrives as interleaved
  * fragments: a block opens, deltas dribble in, token counters land out of band,
  * the block closes, and only then does the call report what it actually spent.
- * Every fragment is pushed to the browser the instant it lands — that is what
+ * Every fragment is pushed to the app the instant it lands — that is what
  * makes it feel live — while the disk write is debounced, because a chatty
  * session emits dozens of events a second and each one would otherwise rewrite
  * the whole run file.
@@ -1204,7 +1204,7 @@ function wire(child, runId, msgId, kind) {
 
   /* -- state --------------------------------------------------------------
    * `openBlock` maps the API's content-block index (which restarts at 0 every
-   * call) onto our flat, append-only step list — the index the browser patches
+   * call) onto our flat, append-only step list — the index the app patches
    * by. `call` is the step list for the API call in flight, so `message_delta`
    * can spread its usage over exactly the blocks that earned it. */
   let sawPartial = false; // did --include-partial-messages actually take
@@ -1224,7 +1224,7 @@ function wire(child, runId, msgId, kind) {
 
   const stepAt = (i) => (live && live.steps && i >= 0 ? live.steps[i] : null);
 
-  /** Append a step and tell the browser where it landed. -1 means "at the cap,
+  /** Append a step and tell the app where it landed. -1 means "at the cap,
    *  dropped" — the callers all no-op on it rather than patching step -1. */
   const addStep = (step) => {
     let i = -1;
@@ -1522,7 +1522,7 @@ function wire(child, runId, msgId, kind) {
       description: String(req.description || ""),
       // AskUserQuestion and ExitPlanMode are the two the UI renders as
       // something other than allow/deny, so their payloads are lifted out of
-      // the raw input rather than left for the browser to go looking for.
+      // the raw input rather than left for the app to go looking for.
       questions: tool === "AskUserQuestion" ? (input.questions || []).slice(0, 4) : null,
       plan: tool === "ExitPlanMode" ? String(input.plan || "").slice(0, 20000) : "",
       raw: JSON.stringify(input).slice(0, 4000),
@@ -1543,7 +1543,7 @@ function wire(child, runId, msgId, kind) {
     push({ blockAsk: { i, ask } });
 
     // Written through to disk immediately, not on the debounce: this is the
-    // one piece of run state a reload has to find, because the browser cannot
+    // one piece of run state a reload has to find, because the app cannot
     // rebuild a question it never saw and the session will wait forever.
     commit((m, run) => {
       run.pendingAsk = { id: askId, msgId, tool, summary: askSummary(ask), askedAt: ask.askedAt };
@@ -1565,8 +1565,8 @@ function wire(child, runId, msgId, kind) {
       return;
     }
 
-    // Everything the browser needs to raise a notification without going back
-    // to the server for it: who is waiting, where, and what for. The page turns
+    // Everything the app needs to raise a notification without going back
+    // to the server for it: who is waiting, where, and what for. The app turns
     // this into a desktop notification that deep-links to this exact chat.
     const run = store.loadRun(runId);
     bus.broadcast("ask", {
@@ -1897,7 +1897,7 @@ function wire(child, runId, msgId, kind) {
         state: failed ? "error" : "done",
         cost: Number(ev.total_cost_usd) || 0,
         // The final answer replaces the streamed text, so hand it over rather
-        // than leaving the browser showing the last thing that happened to
+        // than leaving the app showing the last thing that happened to
         // stream past before the model summed up.
         text: live ? live.text || "" : "",
         usage: final,
@@ -2018,8 +2018,8 @@ function askSummary(ask) {
  * which is folded into the tool's input rather than sent alongside it (that is
  * how the CLI expects the answer: as an amended call, not as a reply).
  *
- * Deliberately keyed by askId as well as runId. The browser can be a few
- * hundred ms behind — a stale tab clicking Allow on the question *before* the
+ * Deliberately keyed by askId as well as runId. The app can be a few
+ * hundred ms behind — a stale window clicking Allow on the question *before* the
  * one now on screen would otherwise approve something you never looked at.
  */
 function answerAsk(runId, askId, decision) {

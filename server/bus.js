@@ -19,7 +19,7 @@ function subscribe(req, res) {
   clients.add(res);
 
   // Proxies and sleeping laptops drop idle streams silently; a comment every
-  // 20s keeps the connection warm and lets the browser notice a dead one.
+  // 20s keeps the connection warm and lets the app notice a dead one.
   const ping = setInterval(() => {
     try {
       res.write(": ping\n\n");

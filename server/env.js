@@ -121,7 +121,7 @@ const env = {
   linearProject: str("LINEAR_PROJECT"),
   linearIssuePrefix: str("LINEAR_ISSUE_PREFIX", "ISSUE"),
   // Personal API key for the Linear view. Read by the server only, never sent
-  // to the page or a session; empty hides the view's data.
+  // to the app or a session; empty hides the view's data.
   linearApiKey: str("LINEAR_API_KEY"),
   vercelToken: str("VERCEL_TOKEN"),
   vercelTeamId: str("VERCEL_TEAM_ID"),

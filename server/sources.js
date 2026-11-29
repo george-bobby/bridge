@@ -237,7 +237,7 @@ function lsof(args) {
 const DEV_SERVER = /^(node|bun|deno|python[\d.]*|Python|ruby|java|uvicorn|gunicorn|next-server.*|vite|php|rails|beam\.smp|dotnet|air|hugo)$/i;
 
 /** Every TCP port your processes listen on, with the folder each process runs
- *  in, so the page can tie a dev server to the worktree it was started from. */
+ *  in, so the app can tie a dev server to the worktree it was started from. */
 async function loadPorts() {
   const listen = await lsof(["-a", "-iTCP", "-sTCP:LISTEN", "-P", "-n", "-F", "pcn", "-u", String(process.getuid())]);
   const byPid = new Map();

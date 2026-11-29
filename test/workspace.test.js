@@ -413,3 +413,24 @@ test("relaunching a worker that ran on Codex resumes its session instead of star
   assert.match(prompt, /You were interrupted/);
   assert.doesNotMatch(prompt, /# Task/);
 });
+
+test("a Slack chat on Codex gets the thread preamble once, not on every turn", async () => {
+  const id = "1700000004.000400";
+  fs.writeFileSync(path.join(DATA, "runs", `${id}.json`), JSON.stringify({ runId: id, createdAt: 1700000000, updatedAt: 1700000000, who: "Sam", text: "the export is slow", permalink: "https://acme.slack.com/archives/C1/p1700000004000400", action: "pending", opts: { agent: "codex" }, messages: [] }));
+  const turn = async (text) => {
+    fs.writeFileSync(path.join(tmp, "codex-prompt.txt"), "");
+    const before = (await get(`/api/runs/${id}`)).run.messages.length;
+    assert.strictEqual((await post(`/api/runs/${id}/followup`, { text })).ok, true);
+    await waitFor(async () => {
+      const r = (await get(`/api/runs/${id}`)).run;
+      const m = r.messages.slice(before).filter((x) => x.role === "assistant").pop();
+      return m && m.state === "done" && !(await get("/api/state")).jobs.running.includes(id);
+    });
+    return fs.readFileSync(path.join(tmp, "codex-prompt.txt"), "utf8");
+  };
+  assert.match(await turn("Why is it slow?"), /continuing work on one Slack thread/);
+  const second = await turn("And the fix?");
+  assert.doesNotMatch(second, /continuing work on one Slack thread/);
+  assert.match(second, /And the fix\?/);
+  assert.strictEqual((await get("/api/runs")).runs.find((r) => r.runId === id).worked, true, "a chat Codex worked on counts as worked");
+});

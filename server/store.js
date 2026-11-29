@@ -216,7 +216,7 @@ function readJson(file, fallback) {
   }
 }
 
-// Atomic write so a reader (a job, another tab, us) never sees a
+// Atomic write so a reader (a job, the app, us) never sees a
 // half-written file. The mkdir is here rather than at boot because a fresh
 // clone has no data/ at all, and the first thing to touch it may as well be
 // whichever writer got there first.
@@ -337,7 +337,7 @@ function summariseUsage() {
 /* -------------------------------------------------------------------- runs */
 
 // runId is a Slack ts ("1784560120.179279"). Never trust it as a filename —
-// it arrives over HTTP from emit.sh and from the browser.
+// it arrives over HTTP from emit.sh and the app.
 function safeId(runId) {
   const id = String(runId || "").trim();
   return /^[A-Za-z0-9._-]{1,80}$/.test(id) && !id.startsWith(".") ? id : null;
@@ -459,6 +459,9 @@ function setArchived(id, archived) {
   return !!run.archivedAt;
 }
 
+/** Whether any agent has a session for this chat: Claude's id, or another agent's. */
+const hasSession = (run) => !!(run.sessionId || Object.values(run.agentSessions || {}).some(Boolean));
+
 /** Move a chat to another project. A chat that has never run also takes the
  *  project's checkout as its workdir; one that has keeps its session's. */
 function setProject(id, project) {
@@ -467,7 +470,7 @@ function setProject(id, project) {
   const p = require("./projects").get(project);
   if (!p) throw new Error(`no such project: ${project}`);
   run.project = p.id;
-  if (!run.sessionId) run.opts = { ...run.opts, workdir: p.path };
+  if (!hasSession(run)) run.opts = { ...run.opts, workdir: p.path };
   writeRun(run);
   return p.id;
 }
@@ -688,7 +691,7 @@ function appendMessage(run, msg) {
 /** Has a pipeline or a job actually run against this thread? */
 function hasWorked(run) {
   return (
-    !!run.sessionId ||
+    hasSession(run) ||
     ["acted", "running", "error"].includes(run.action) ||
     !!run.prUrl ||
     !!run.linearUrl
@@ -783,6 +786,7 @@ module.exports = {
   setPinned,
   setArchived,
   setProject,
+  hasSession,
   settleInterrupted,
   listRunSummaries,
   runSummary,

@@ -55,10 +55,10 @@ function ensureOrchestrator(projectId = projects.DEFAULT) {
   const p = projects.get(projectId);
   const home = p && p.path && fs.existsSync(p.path) ? p.path : ROOT;
   if (run && run.kind === "orchestrator") {
-    const fix = run.project !== projectId || (!run.sessionId && (run.opts || {}).workdir !== home);
+    const fix = run.project !== projectId || (!store.hasSession(run) && (run.opts || {}).workdir !== home);
     if (fix) {
       run.project = projectId;
-      if (!run.sessionId) run.opts = { ...run.opts, workdir: home };
+      if (!store.hasSession(run)) run.opts = { ...run.opts, workdir: home };
       store.saveRun(run);
     }
     return run;
@@ -664,7 +664,7 @@ async function relaunch(taskId, note = "") {
   await autoFailover(taskId);
   // Any agent's session carries on with a note (another agent's gets a handoff);
   // with none at all the task starts over.
-  if (!run.sessionId && !Object.values(run.agentSessions || {}).some(Boolean)) {
+  if (!store.hasSession(run)) {
     if (run.kind === "task") return jobs.startTask(taskId, { config: store.readConfig(), note: "Relaunched." });
     return jobs.startPipeline(taskId, { config: store.readConfig() });
   }
