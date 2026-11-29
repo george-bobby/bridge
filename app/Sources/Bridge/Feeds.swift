@@ -46,21 +46,10 @@ enum SourceKind: String, CaseIterable, Identifiable {
         case .modal: return .modal
         }
     }
-    var detail: String {
-        switch self {
-        case .slack: return "Mentions, watched channels and threads"
-        case .github: return "Your pull requests and review requests"
-        case .linear: return "Issues assigned to you"
-        case .vercel: return "Deployments across your account and teams"
-        case .incidents: return "incident.io: live and recent incidents"
-        case .granola: return "Granola: your meeting notes"
-        case .datadog: return "Datadog: alerting monitors and error issues"
-        case .modal: return "Modal: apps, live containers, GPUs and spend"
-        }
-    }
     /// The .env key that connects it, for the ones that need one.
     var key: String? {
         switch self {
+        case .linear: return "LINEAR_API_KEY"
         case .vercel: return "VERCEL_TOKEN"
         case .incidents: return "INCIDENT_API_KEY"
         case .granola: return "GRANOLA_API_KEY"
@@ -246,11 +235,11 @@ struct DeploymentRow: View {
         }
         .onTapGesture { open() }
         .contextMenu {
-            Button { open() } label: { Label(session == nil ? "Open Deployment" : "Open in Bridge", systemImage: "globe") }
+            if session != nil { Button { open() } label: { Label("Open in Bridge", systemImage: "globe") } }
             Button { openURL(d["url"].string) } label: { Label("Open in Default Browser", systemImage: "safari") }
-            if !d["inspect"].string.isEmpty { Button { openURL(d["inspect"].string) } label: { Label("Inspect on Vercel", systemImage: "triangle") } }
+            if !d["inspect"].string.isEmpty { Button { openURL(d["inspect"].string) } label: { Label("Open in Vercel", systemImage: "triangle") } }
             Divider()
-            Button { copyToPasteboard(d["url"].string) } label: { Label("Copy URL", systemImage: "link") }
+            Button { copyToPasteboard(d["url"].string) } label: { Label("Copy Link", systemImage: "link") }
         }
     }
 
@@ -267,7 +256,7 @@ struct IncidentsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader(title: "incident.io", subtitle: model.incidents["configured"].bool ? "live and recent incidents" : "", icon: "flame") {
+            PageHeader(title: "incident.io", subtitle: model.incidents["configured"].bool ? "Live and recent incidents" : "", icon: "flame") {
                 IconButton(icon: "arrow.clockwise", help: "Refresh", spinning: model.refreshing.contains("incidents")) { Task { await model.load("incidents", refresh: true) } }
             }
             if let e = model.errors["incidents"], !e.isEmpty { ErrorBar(text: e) }
@@ -352,7 +341,7 @@ struct GranolaView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader(title: "Granola", subtitle: model.granola["configured"].bool ? "your meeting notes" : "", icon: "note.text") {
+            PageHeader(title: "Granola", subtitle: model.granola["configured"].bool ? "Your meeting notes" : "", icon: "note.text") {
                 IconButton(icon: "arrow.clockwise", help: "Refresh", spinning: model.refreshing.contains("granola")) { Task { await model.load("granola", refresh: true) } }
             }
             if let e = model.errors["granola"], !e.isEmpty { ErrorBar(text: e) }
@@ -721,7 +710,7 @@ struct ModalAppRow: View {
     var subtitle: String {
         var parts = [a["state"].string]
         if a["tasks"].int > 0 { parts.append(a["tasks"].int == 1 ? "1 container" : "\(a["tasks"].int) containers") }
-        if a["createdAt"].double > 0 { parts.append("created \(Fmt.ago(a["createdAt"].double / 1000))") }
+        if a["createdAt"].double > 0 { parts.append("created \(Fmt.since(a["createdAt"].double / 1000))") }
         return parts.joined(separator: " · ")
     }
 }
@@ -767,10 +756,11 @@ struct ModalAppDetail: View {
     var lifecycle: String {
         var parts = [d["state"].string, app["env"].string]
         if d["version"].int > 0 { parts.append("v\(d["version"].int)") }
-        if d["deployedAt"].double > 0 { parts.append("deployed \(Fmt.ago(d["deployedAt"].double / 1000)) ago by \(d["deployedBy"].string)") }
-        if d["stoppedAt"].double > 0 { parts.append("stopped \(Fmt.ago(d["stoppedAt"].double / 1000)) ago" + (d["stoppedBy"].string.isEmpty ? "" : " by \(d["stoppedBy"].string)")) }
+        if d["deployedAt"].double > 0 { parts.append("deployed \(Fmt.since(d["deployedAt"].double / 1000))" + by(d["deployedBy"].string)) }
+        if d["stoppedAt"].double > 0 { parts.append("stopped \(Fmt.since(d["stoppedAt"].double / 1000))" + by(d["stoppedBy"].string)) }
         return parts.filter { !$0.isEmpty }.joined(separator: " · ")
     }
+    func by(_ who: String) -> String { who.isEmpty ? "" : " by \(who)" }
 
     @ViewBuilder var functions: some View {
         let fns = d["functions"].array

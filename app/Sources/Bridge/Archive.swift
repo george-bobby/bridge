@@ -113,7 +113,7 @@ struct ArchiveSheet: View {
                     model.archiveAsk = nil
                 }
             }
-            .buttonStyle(LButton(kind: deleting && ask.risky ? .danger : .primary))
+            .buttonStyle(LButton(deleting && ask.risky ? .danger : .primary))
             .keyboardShortcut(.defaultAction)
             .disabled(!ask.loaded || busy.v)
         }

@@ -100,8 +100,8 @@ struct BrowserView: View {
     var body: some View {
         VStack(spacing: 0) {
             HStack(spacing: 6) {
-                IconButton(icon: "chevron.left", help: "Back") { page.view.goBack() }.disabled(!page.canGoBack).opacity(page.canGoBack ? 1 : 0.4)
-                IconButton(icon: "chevron.right", help: "Forward") { page.view.goForward() }.disabled(!page.canGoForward).opacity(page.canGoForward ? 1 : 0.4)
+                IconButton(icon: "chevron.left", help: "Back") { page.view.goBack() }.disabled(!page.canGoBack)
+                IconButton(icon: "chevron.right", help: "Forward") { page.view.goForward() }.disabled(!page.canGoForward)
                 IconButton(icon: page.loading ? "xmark" : "arrow.clockwise", help: page.loading ? "Stop" : "Reload") {
                     if page.loading { page.view.stopLoading() } else { page.view.reload() }
                 }
@@ -124,8 +124,8 @@ struct BrowserView: View {
                     }
                 }
                 .animation(M.hover, value: editing)
-                IconButton(icon: "safari", help: "Open in your browser") { openURL(page.url) }
-                IconButton(icon: "doc.on.doc", help: "Copy address") { copyToPasteboard(page.url) }
+                IconButton(icon: "safari", help: "Open in default browser") { openURL(page.url) }
+                IconButton(icon: "doc.on.doc", help: "Copy link") { copyToPasteboard(page.url) }
             }
             .padding(.horizontal, 14).frame(height: 48)
             Hairline()
@@ -199,6 +199,15 @@ struct Attachment: Identifiable, Hashable {
 
     static func file(_ url: URL) -> Attachment {
         Attachment(id: UUID().uuidString, kind: isImage(url.path) ? .image : .file, name: url.lastPathComponent, path: url.path)
+    }
+
+    /// Files chosen in an open panel (the composers' paperclip).
+    @MainActor static func pick() -> [Attachment] {
+        let p = NSOpenPanel()
+        p.allowsMultipleSelection = true
+        p.canChooseDirectories = false
+        p.prompt = "Attach"
+        return p.runModal() == .OK ? p.urls.map(file) : []
     }
 
     /// Text that is nothing but existing file paths (one per line, `~` or
@@ -413,11 +422,7 @@ struct ImageTile: View {
         .onTapGesture(perform: open)
         .hoverBox(hover)
         .help("Click to preview")
-        .contextMenu {
-            Button { NSWorkspace.shared.open(URL(fileURLWithPath: item.path)) } label: { Label("Open", systemImage: "arrow.up.forward.app") }
-            Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: item.path)]) } label: { Label("Reveal in Finder", systemImage: "folder") }
-            Button { copyToPasteboard(item.path) } label: { Label("Copy Path", systemImage: "doc.on.doc") }
-        }
+        .contextMenu { FileMenu(path: item.path) }
         .task(id: item.path) {
             img.v = await Thumbs.load(item.path, max: 260)
             missing.v = img.v == nil
@@ -448,10 +453,20 @@ struct FileTile: View {
         .onTapGesture(perform: open)
         .hoverBox(hover)
         .help(item.path)
-        .contextMenu {
-            Button { NSWorkspace.shared.open(URL(fileURLWithPath: item.path)) } label: { Label("Open", systemImage: "arrow.up.forward.app") }
-            Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: item.path)]) } label: { Label("Reveal in Finder", systemImage: "folder") }
-            Button { copyToPasteboard(item.path) } label: { Label("Copy Path", systemImage: "doc.on.doc") }
-        }
+        .contextMenu { FileMenu(path: item.path) }
+    }
+}
+
+/// A file's right-click menu: open it, reveal it, copy its path.
+struct FileMenu: View {
+    let path: String
+    var body: some View {
+        let exists = FileManager.default.fileExists(atPath: path)
+        Button { NSWorkspace.shared.open(URL(fileURLWithPath: path)) } label: { Label("Open", systemImage: "arrow.up.forward.app") }
+            .disabled(!exists)
+        Button { revealInFinder(path) } label: { Label("Reveal in Finder", systemImage: "folder") }
+            .disabled(!exists)
+        Divider()
+        Button { copyToPasteboard(path) } label: { Label("Copy Path", systemImage: "doc.on.doc") }
     }
 }

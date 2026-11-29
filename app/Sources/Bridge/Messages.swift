@@ -148,7 +148,8 @@ struct MessageStepper: View {
         let prev = nav.target(-1).flatMap { $0 }
         let next = nav.target(1)
         return VStack(spacing: 0) {
-            StepButton(icon: "chevron.up", help: "Previous prompt (⌥↑, ⌥⇧↑ for any message)" + (prev.map { ": " + nav.excerpt(messages, $0) } ?? ""), enabled: prev != nil) { nav.step(-1) }
+            IconButton(icon: "chevron.up", help: "Previous prompt (⌥↑, ⌥⇧↑ for any message)" + (prev.map { ": " + nav.excerpt(messages, $0) } ?? ""), size: B.small) { nav.step(-1) }
+                .disabled(prev == nil)
             Text(verbatim: cur.map { "\($0 + 1)" } ?? "–")
                 .font(T.ui(11, .semibold)).foregroundStyle(T.text)
                 .monospacedDigit().contentTransition(.numericText())
@@ -157,7 +158,8 @@ struct MessageStepper: View {
                 .font(T.ui(9.5)).foregroundStyle(T.text3).monospacedDigit()
                 .overlay(alignment: .top) { Rectangle().fill(T.line).frame(width: 12, height: 1).offset(y: -1) }
                 .padding(.top, 2).padding(.bottom, 1)
-            StepButton(icon: "chevron.down", help: next == .some(nil) ? "Jump to the latest" : "Next prompt (⌥↓, ⌥⇧↓ for any message)" + (next.flatMap { $0 }.map { ": " + nav.excerpt(messages, $0) } ?? ""), enabled: next != nil) { nav.step(1) }
+            IconButton(icon: "chevron.down", help: next == .some(nil) ? "Jump to the latest" : "Next prompt (⌥↓, ⌥⇧↓ for any message)" + (next.flatMap { $0 }.map { ": " + nav.excerpt(messages, $0) } ?? ""), size: B.small) { nav.step(1) }
+                .disabled(next == nil)
         }
         .padding(3)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(T.raised.opacity(0.92)))

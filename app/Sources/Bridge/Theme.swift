@@ -473,12 +473,7 @@ struct LButton: ButtonStyle {
     var small = false
     /// Icon only: as wide as it is tall.
     var square = false
-    init(kind: Kind = .secondary, small: Bool = false, square: Bool = false) { self.kind = kind; self.small = small; self.square = square }
-    init(primary: Bool = false, danger: Bool = false, small: Bool = false, square: Bool = false) {
-        kind = primary ? .primary : danger ? .danger : .secondary
-        self.small = small
-        self.square = square
-    }
+    init(_ kind: Kind = .secondary, small: Bool = false, square: Bool = false) { self.kind = kind; self.small = small; self.square = square }
     func makeBody(configuration: Configuration) -> some View {
         LButtonBody(label: configuration.label, pressed: configuration.isPressed, kind: kind, height: small ? B.small : B.regular, square: square)
     }

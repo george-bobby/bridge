@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-// The composer's pieces, shared by the chat composer and the New task sheet:
+// The composer's pieces, shared by the chat composer and the New task page:
 // the agent + model picker, the access-mode picker, the context meter with
 // its compact action, and the prompt editor whose `@` / `#` / `/` menus list
 // files, sessions and skills.
@@ -785,7 +785,7 @@ struct ContextButton: View {
                 if live { Text("Waits for the running turn to finish").font(T.ui(11)).foregroundStyle(T.text3) }
                 Spacer()
                 Button { go() } label: { Label("Compact now", systemImage: "arrow.down.right.and.arrow.up.left").font(T.ui(12.5, .medium)) }
-                    .buttonStyle(LButton(primary: true))
+                    .buttonStyle(LButton(.primary))
                     .disabled(live)
             }
         }
@@ -823,7 +823,7 @@ struct Trigger: Equatable {
 }
 
 struct TriggerItem: Identifiable {
-    enum Lead { case symbol(String, Color), session(Session), agent(AgentKind) }
+    enum Lead { case symbol(String, Color), file(String, folder: Bool), session(Session) }
     let id: String
     let lead: Lead
     let title: String
@@ -959,10 +959,11 @@ struct PromptEditor: View {
         .onAppear {
             ctl.focused = focused.wrappedValue
             guard ctl.monitor == nil else { return }
-            // `ctl?.handle(e) ?? e` would hand back the very key handle() swallowed.
-            ctl.monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak ctl] e in
-                guard let ctl else { return e }
-                return ctl.handle(e)
+            let controller = ctl
+            // `controller?.handle(e) ?? e` would hand back the very key handle() swallowed.
+            controller.monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak controller] e in
+                guard let controller else { return e }
+                return controller.handle(e)
             }
         }
         .onDisappear { if let m = ctl.monitor { NSEvent.removeMonitor(m); ctl.monitor = nil } }
@@ -1079,7 +1080,7 @@ struct PromptEditor: View {
             let p = e.dir ? String(e.path.dropLast()) : e.path
             let base = URL(fileURLWithPath: p).lastPathComponent
             let dir = (p as NSString).deletingLastPathComponent
-            return TriggerItem(id: e.path, lead: .symbol(e.dir ? "folder" : FileIcon.symbol(base), e.dir ? T.accent : T.text2), title: base + (e.dir ? "/" : ""), subtitle: dir.isEmpty ? "" : dir, insert: "@\(e.path) ")
+            return TriggerItem(id: e.path, lead: .file(p, folder: e.dir), title: base + (e.dir ? "/" : ""), subtitle: dir.isEmpty ? "" : dir, insert: "@\(e.path) ")
         }
     }
 
@@ -1137,22 +1138,6 @@ struct PromptEditor: View {
             return TriggerItem(id: c["name"].string, lead: .symbol(icon, tint), title: "/" + c["name"].string, subtitle: c["description"].string,
                                trailing: [c["hint"].string.count < 28 ? c["hint"].string : "", scope == "built-in" ? "" : scope].filter { !$0.isEmpty }.joined(separator: "  "),
                                mono: true, insert: "/\(c["name"].string) ")
-        }
-    }
-}
-
-enum FileIcon {
-    static func symbol(_ name: String) -> String {
-        switch (name as NSString).pathExtension.lowercased() {
-        case "swift": return "swift"
-        case "js", "ts", "tsx", "jsx", "mjs", "cjs", "py", "rb", "go", "rs", "java", "kt", "c", "h", "m", "cpp": return "chevron.left.forwardslash.chevron.right"
-        case "json", "yml", "yaml", "toml", "plist", "xml": return "curlybraces"
-        case "md", "txt", "rst": return "doc.text"
-        case "png", "jpg", "jpeg", "gif", "svg", "webp", "heic", "ico": return "photo"
-        case "sh", "zsh", "bash": return "terminal"
-        case "css", "scss", "html": return "paintbrush"
-        case "lock": return "lock"
-        default: return "doc"
         }
     }
 }
@@ -1222,8 +1207,8 @@ struct TriggerMenu: View {
         PickRow(title: it.title, subtitle: it.subtitle, mono: it.mono, highlighted: on, height: 38) {
             switch it.lead {
             case .symbol(let s, let c): Image(systemName: s).font(.system(size: 12, weight: .medium)).foregroundStyle(c)
+            case .file(let path, let folder): FileGlyph(name: path, folder: folder, size: 16)
             case .session(let s): SessionIcon(session: s, size: 13)
-            case .agent(let a): AgentMark(agent: a, size: 16)
             }
         } trail: {
             if it.session != nil {
@@ -1235,16 +1220,16 @@ struct TriggerMenu: View {
     }
 }
 
-// MARK: - New task sheet
+// MARK: - New task page
 
 extension AppModel {
-    /// The sheet's create: like `create(_:direct:project:)`, plus the
-    /// worker's job options for a worker started directly.
+    /// The New task page's create: like `create(_:direct:project:)`, plus the
+    /// worker's job options and workspace for a worker started directly.
     func createTask(_ text: String, direct: Bool, project: String?, opts: [String: Any], workspace: [String: Any] = [:]) async -> Bool {
         let repo = project.flatMap { self.project($0)?.path } ?? ""
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return false }
-        if !direct || t.range(of: #"^https://[^/]*slack\.com/archives/"#, options: .regularExpression) != nil {
+        if !direct || Self.isSlackThread(t) {
             return await create(t, direct: direct, project: project)
         }
         var ok = false
@@ -1264,7 +1249,7 @@ extension AppModel {
 /// ⌘N: the New task page, opened like a fresh chat. Project in the header, the brief in
 /// a roomy editor with `@` `#` `/`, who writes the brief as two cards, and
 /// the worker's agent, model and access in the footer.
-struct ComposeSheet: View {
+struct ComposePage: View {
     @Environment(AppModel.self) var model
     @StateObject private var text = Box("")
     @StateObject private var direct = Box(false)
@@ -1285,7 +1270,7 @@ struct ComposeSheet: View {
 
     var popoverShown: Bool { NSApp.windows.contains { $0.isVisible && String(describing: type(of: $0)).contains("Popover") } }
 
-    var isSlack: Bool { text.v.trimmingCharacters(in: .whitespaces).range(of: #"^https://[^/]*slack\.com/archives/"#, options: .regularExpression) != nil }
+    var isSlack: Bool { AppModel.isSlackThread(text.v) }
     var empty: Bool { text.v.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && items.v.isEmpty }
 
     var body: some View {
@@ -1322,7 +1307,7 @@ struct ComposeSheet: View {
             effort.v = d["effort"].string
             mode.v = d["permissionMode"].nonEmpty ?? "bypassPermissions"
         }
-        // A picker's popover takes Esc for itself; the sheet only closes on the next one.
+        // A picker's popover takes Esc for itself; the page only closes on the next one.
         .onKeyPress(.escape) { if popoverShown { return .ignored }; model.composeOpen = false; return .handled }
         // Closing keeps what you typed for next time; sending clears it.
         .onDisappear { model.composeText = text.v; model.composeDirect = direct.v }
@@ -1376,18 +1361,16 @@ struct ComposeSheet: View {
 
     var header: some View {
         HStack(spacing: 8) {
-            if !model.projects.isEmpty {
-                Button { projectOpen.v.toggle() } label: {
-                    PickerChip(text: model.project(project.v)?.name ?? "Project", open: projectOpen.v) {
-                        Image(systemName: "square.stack.3d.up").font(.system(size: 11)).foregroundStyle(T.accent)
-                    }
+            Button { projectOpen.v.toggle() } label: {
+                PickerChip(text: model.project(project.v)?.name ?? "Project", open: projectOpen.v) {
+                    Image(systemName: "square.stack.3d.up").font(.system(size: 11)).foregroundStyle(T.accent)
                 }
-                .buttonStyle(Pressable(scale: 0.97))
-                .help(model.project(project.v)?.path ?? "Project")
-                .popover(isPresented: $projectOpen.v, arrowEdge: .bottom) {
-                    ProjectPanel(current: project.v) { id in projectOpen.v = false; project.v = id } add: { projectOpen.v = false; model.addProject() }
-                        .environment(model)
-                }
+            }
+            .buttonStyle(Pressable(scale: 0.97))
+            .help(model.project(project.v)?.path ?? "Project")
+            .popover(isPresented: $projectOpen.v, arrowEdge: .bottom) {
+                ProjectPanel(current: project.v) { id in projectOpen.v = false; project.v = id } add: { projectOpen.v = false; model.addProject() }
+                    .environment(model)
             }
             Spacer()
             // Carry on a chat from Claude Code, Codex, Cursor or Devin in this project.
@@ -1421,7 +1404,7 @@ struct ComposeSheet: View {
 
     var footer: some View {
         HStack(spacing: 4) {
-            Button { pickFiles() } label: { ComposerChip(icon: "paperclip", text: "") }
+            Button { withAnimation(M.snappy) { items.v += Attachment.pick() } } label: { ComposerChip(icon: "paperclip", text: "") }
                 .buttonStyle(.plain).help("Attach images or files")
             if direct.v && !isSlack {
                 let a = AgentKind.of(agent.v)
@@ -1445,7 +1428,7 @@ struct ComposeSheet: View {
                     Image(systemName: "arrow.up").font(.system(size: 10, weight: .bold))
                 }
             }
-            .buttonStyle(LButton(primary: true))
+            .buttonStyle(LButton(.primary))
             .keyboardShortcut(.return, modifiers: .command)
             .disabled(busy.v || empty)
         }
@@ -1475,15 +1458,6 @@ struct ComposeSheet: View {
             }
             busy.v = false
         }
-    }
-
-    func pickFiles() {
-        let p = NSOpenPanel()
-        p.allowsMultipleSelection = true
-        p.canChooseDirectories = false
-        p.prompt = "Attach"
-        guard p.runModal() == .OK else { return }
-        withAnimation(M.snappy) { items.v += p.urls.map { Attachment.file($0) } }
     }
 }
 
@@ -1576,7 +1550,7 @@ struct ProjectPanel: View {
 
 /// `BRIDGE_SNAPSHOT_COMPOSER=/tmp/dir`: with a chat open, render the
 /// composer's menus and pickers (popovers are their own windows, so the
-/// page snapshots can't see them) and the New task sheet to PNGs.
+/// page snapshots can't see them) and the New task page to PNGs.
 enum ComposerSnapshots {
     @MainActor static func run(model: AppModel, setText: @escaping (String) -> Void) {
         guard let dir = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_COMPOSER"], !started else { return }

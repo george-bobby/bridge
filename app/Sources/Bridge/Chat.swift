@@ -11,10 +11,6 @@ struct ChatView: View {
     var session: Session? { model.sessions.first { $0.id == id } }
     var run: JSON { model.openRun }
 
-    /// The details panel is for the chat and its changes; a browser or
-    /// terminal wants the width.
-    var showsInspector: Bool { model.showsDetails }
-
     var body: some View {
         VStack(spacing: 0) {
             // Side by side, each pane carries its own header and tabs; the
@@ -30,7 +26,7 @@ struct ChatView: View {
                     .frame(maxWidth: .infinity)
                 // One pane: a trailing column. Side by side, each pane has
                 // its own (PaneView).
-                if showsInspector && !model.isSplit {
+                if model.showsDetails && !model.isSplit {
                     HStack(spacing: 0) {
                         DetailsResizer(maxWidth: nil)
                         PropertiesPanel(id: id).frame(width: model.detailsWidth)
@@ -42,7 +38,7 @@ struct ChatView: View {
             }
             .clipped()
         }
-        .animation(M.snappy, value: showsInspector)
+        .animation(M.snappy, value: model.showsDetails)
         .animation(M.snappy, value: model.isSplit)
         .onReceive(NotificationCenter.default.publisher(for: .richQuote)) { n in
             if let t = n.object as? String { model.quoteIntoComposer(t) }
@@ -134,14 +130,6 @@ struct ChatView: View {
         .frame(height: T.headerHeight)
         .animation(M.snappy, value: session.map(model.isLive) ?? false)
     }
-}
-
-struct StepButton: View {
-    let icon: String
-    let help: String
-    let enabled: Bool
-    let action: () -> Void
-    var body: some View { IconButton(icon: icon, help: help, size: B.small, action: action).disabled(!enabled) }
 }
 
 struct SessionTabs: View {
@@ -423,7 +411,7 @@ struct UserMessage: View {
     @StateObject private var hover = Box(false)
     var body: some View {
         let role = m["role"].string
-        let fromSlack = role == "slack" || role == "thread"
+        let fromSlack = role == "slack"
         let name = fromSlack ? (m["who"].nonEmpty ?? (who.isEmpty ? nil : who) ?? "Slack") : "You"
         let raw = fromSlack ? Session.plain(m["text"].string) : m["text"].string
         let (text, files) = fromSlack ? (raw, []) : Attachment.split(raw)
@@ -456,36 +444,16 @@ struct MessageActions: View {
 
     var body: some View {
         HStack(spacing: 2) {
-            MiniAction(icon: copied.v ? "checkmark" : "doc.on.doc", help: "Copy message") {
+            IconButton(icon: copied.v ? "checkmark" : "doc.on.doc", help: "Copy message", size: B.mini) {
                 copyToPasteboard(text)
                 withAnimation(M.pop) { copied.v = true }
                 DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { withAnimation(M.hover) { copied.v = false } }
             }
-            MiniAction(icon: "text.quote", help: "Quote in your reply (select text and press ⌘L to quote just that)") { model.quoteIntoComposer(text) }
+            IconButton(icon: "text.quote", help: "Quote in reply (select text and press ⌘L to quote just that)", size: B.mini) { model.quoteIntoComposer(text) }
         }
         .opacity(shown && !text.isEmpty ? 1 : 0)
         .allowsHitTesting(shown && !text.isEmpty)
         .animation(M.hover, value: shown)
-    }
-}
-
-struct MiniAction: View {
-    let icon: String
-    let help: String
-    let action: () -> Void
-    @StateObject private var hover = Box(false)
-    var body: some View {
-        Button(action: action) {
-            Image(systemName: icon).font(.system(size: 11, weight: .medium))
-                .foregroundStyle(hover.v ? T.text : T.text3)
-                .frame(width: 24, height: 20)
-                .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(hover.v ? T.hover : .clear))
-                .contentShape(Rectangle())
-                .contentTransition(.symbolEffect(.replace))
-        }
-        .buttonStyle(Pressable(scale: 0.88))
-        .help(help)
-        .hoverBox(hover)
     }
 }
 
@@ -525,7 +493,7 @@ struct AssistantMessage: View {
     @ViewBuilder func footer(_ state: String) -> some View {
         if state == "running" {
             HStack(spacing: 7) { LiveIcon(size: 11); Text("Working…").font(T.ui(12)).foregroundStyle(T.text3).shimmer() }
-        } else if state == "error" || state == "failed" {
+        } else if state == "error" {
             Label(m["error"].nonEmpty ?? "The session ended with an error", systemImage: "exclamationmark.triangle.fill")
                 .font(T.ui(12)).foregroundStyle(T.red)
         } else if state == "stopped" && m["durationMs"].double == 0 && m["turns"].int == 0 {
@@ -804,8 +772,8 @@ struct AskCard: View {
     func decision(yes: String, no: String, why: String) -> some View {
         HStack(spacing: 8) {
             LField(placeholder: why, text: $note.v)
-            Button(no) { reply("deny") }.buttonStyle(LButton(danger: true))
-            Button(yes) { reply("allow") }.buttonStyle(LButton(primary: true)).keyboardShortcut(.return, modifiers: [.command, .shift])
+            Button(no) { reply("deny") }.buttonStyle(LButton(.danger))
+            Button(yes) { reply("allow") }.buttonStyle(LButton(.primary)).keyboardShortcut(.return, modifiers: [.command, .shift])
         }
     }
 
@@ -857,7 +825,7 @@ struct AskCard: View {
             }
             HStack(spacing: 8) {
                 LField(placeholder: "Or answer in your own words…", text: $note.v) { sendTyped(qs) }
-                Button("Send") { sendTyped(qs) }.buttonStyle(LButton(primary: true))
+                Button("Send") { sendTyped(qs) }.buttonStyle(LButton(.primary))
             }
         }
     }
@@ -889,19 +857,6 @@ struct AskCard: View {
 }
 
 // MARK: - Composer
-
-struct JobOption {
-    let key: String
-    let label: String
-    let icon: String
-    let choices: [(String, String)]
-
-    static let all: [JobOption] = [
-        JobOption(key: "permissionMode", label: "Mode", icon: "lock.shield", choices: [("plan", "Plan mode"), ("manual", "Ask before acting"), ("acceptEdits", "Accept edits"), ("bypassPermissions", "Bypass permissions")]),
-        JobOption(key: "model", label: "Model", icon: "cpu", choices: [("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku"), ("fable", "Fable")]),
-        JobOption(key: "effort", label: "Thinking", icon: "brain", choices: [("", "Auto"), ("low", "Low"), ("medium", "Medium"), ("high", "High"), ("xhigh", "X-High"), ("max", "Max")]),
-    ]
-}
 
 struct Composer: View {
     @Environment(AppModel.self) var model
@@ -994,7 +949,7 @@ struct Composer: View {
 
     func toolbarChips(_ agent: AgentKind, compact: Bool) -> some View {
         HStack(spacing: 4) {
-            Button { pickFiles() } label: { ComposerChip(icon: "paperclip", text: "") }
+            Button { Attachment.pick().forEach { add($0) } } label: { ComposerChip(icon: "paperclip", text: "") }
                 .buttonStyle(.plain).help("Attach images or files (or paste / drop them here)")
             AgentModelPicker(agent: agent, modelId: value(agent == .claude ? "model" : "agentModel").string, effort: value("effort").string,
                              pick: { a, m in pickModel(a, m, was: agent) }, setEffort: { e in Task { await model.setOpts(runId, ["effort": e]) } }, compact: compact)
@@ -1040,7 +995,7 @@ struct Composer: View {
         }
         .buttonStyle(Pressable(scale: 0.88))
         .keyboardShortcut(.return, modifiers: .command)
-        // Covered by the New Task sheet or ⌘K: ⌘↩ belongs to them.
+        // Covered by the New task page or ⌘K: ⌘↩ belongs to them.
         // ⌘↩ belongs to the focused pane's composer when chats are side by side.
         .disabled(sending.v || model.composeOpen || model.importOpen || model.paletteOpen || runId != model.openId)
         .help(SendKeys.help(live: live, steers: model.canSteer(runId)))
@@ -1105,16 +1060,6 @@ struct Composer: View {
     }
 
     func remove(_ a: Attachment) { model.attachments[runId]?.removeAll { $0.id == a.id } }
-
-    func pickFiles() {
-        let p = NSOpenPanel()
-        p.allowsMultipleSelection = true
-        p.canChooseDirectories = false
-        p.prompt = "Attach"
-        guard p.runModal() == .OK else { return }
-        p.urls.forEach { add(.file($0)) }
-    }
-
 }
 
 struct ComposerChip: View {
@@ -1133,8 +1078,6 @@ struct ComposerChip: View {
         .hoverBox(hover)
     }
 }
-
-// MARK: - Properties
 
 // MARK: - Markdown
 
@@ -1216,7 +1159,6 @@ private struct ComposerFrame: ViewModifier {
     }
 }
 
-/// The orchestrator's catch-up: the last 8 hours on a click, another window from the arrow.
 /// The project an orchestrator runs for, as a chip beside its title; another
 /// pick opens that project's orchestrator (in the dock: pins it there).
 struct OrchestratorProjectPicker: View {
@@ -1243,6 +1185,7 @@ struct OrchestratorProjectPicker: View {
     }
 }
 
+/// The orchestrator's brief: the last 8 hours on a click, another window from the arrow.
 struct BriefButton: View {
     @Environment(AppModel.self) var model
     let orchestrator: String

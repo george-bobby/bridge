@@ -369,7 +369,7 @@ struct RootView: View {
         case .modal: ModalView()
         case .memory: MemoryView()
         case .settings: SettingsView()
-        case .compose: ComposeSheet()
+        case .compose: ComposePage()
         case .session(let id): DockedChat(id: id)
         }
     }

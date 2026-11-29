@@ -98,7 +98,7 @@ struct QueueRow: View {
                     .onSubmit(save)
                     .onExitCommand { editing.v = nil }
                     .onAppear { focused = true }
-                Button("Save", action: save).buttonStyle(LButton(primary: true, small: true))
+                Button("Save", action: save).buttonStyle(LButton(.primary, small: true))
                 IconButton(icon: "xmark", help: "Cancel (esc)", size: B.small) { editing.v = nil }
             } else {
                 Text(item["text"].string).font(T.ui(12.5)).foregroundStyle(T.text).lineLimit(2).truncationMode(.tail)

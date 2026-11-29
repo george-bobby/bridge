@@ -260,7 +260,7 @@ struct ImportSheet: View {
                         Image(systemName: c.runId.isEmpty ? "arrow.down.circle" : "arrow.up.forward").font(.system(size: 11, weight: .semibold))
                     }
                 }
-                .buttonStyle(LButton(primary: true))
+                .buttonStyle(LButton(.primary))
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(busy.v || (c.gone && c.runId.isEmpty))
             }

@@ -43,13 +43,25 @@ struct ChecksIcon: View {
     }
 }
 
+extension PullRequest {
+    /// GitHub's state glyph and colour: merged purple, closed red, draft grey, open green.
+    var stateSymbol: String { state == "MERGED" ? "arrow.triangle.merge" : state == "CLOSED" ? "xmark.circle" : "arrow.triangle.pull" }
+    var stateTint: Color { state == "MERGED" ? T.purple : state == "CLOSED" ? T.red : draft ? T.text3 : T.green }
+}
+
 struct PRStateIcon: View {
     let pr: PullRequest
     var body: some View {
-        let (icon, color): (String, Color) = pr.state == "MERGED" ? ("arrow.triangle.merge", T.purple)
-            : pr.state == "CLOSED" ? ("xmark.circle", T.red)
-            : pr.draft ? ("arrow.triangle.pull", T.text3) : ("arrow.triangle.pull", T.green)
-        Image(systemName: icon).font(.system(size: 12, weight: .semibold)).foregroundStyle(color).frame(width: 16)
+        Image(systemName: pr.stateSymbol).font(.system(size: 12, weight: .semibold)).foregroundStyle(pr.stateTint).frame(width: 16)
+    }
+}
+
+/// "#482" with its state glyph, opening the PR.
+struct PRChip: View {
+    let pr: PullRequest
+    var body: some View {
+        Button { openURL(pr.url) } label: { Chip(text: "#\(pr.number)", icon: pr.stateSymbol, tint: pr.state == "MERGED" ? T.purple : nil, mono: true) }
+            .buttonStyle(.plain)
     }
 }
 
@@ -61,16 +73,13 @@ struct PRBadge: View {
 
     var body: some View {
         HStack(spacing: 3) {
-            Image(systemName: icon).font(.system(size: size - 1.5, weight: .semibold)).foregroundStyle(tint)
+            Image(systemName: pr.stateSymbol).font(.system(size: size - 1.5, weight: .semibold)).foregroundStyle(pr.stateTint)
             Text(verbatim: "\(pr.number)").font(T.ui(size)).foregroundStyle(T.text3).monospacedDigit()
-            if !pr.open || pr.draft { Text(pr.stateLabel).font(T.ui(size)).foregroundStyle(tint) }
+            if !pr.open || pr.draft { Text(pr.stateLabel).font(T.ui(size)).foregroundStyle(pr.stateTint) }
         }
         .fixedSize()
         .help("\(pr.stateLabel) pull request #\(pr.number)")
     }
-
-    var icon: String { pr.state == "MERGED" ? "arrow.triangle.merge" : pr.state == "CLOSED" ? "xmark.circle" : "arrow.triangle.pull" }
-    var tint: Color { pr.state == "MERGED" ? T.purple : pr.state == "CLOSED" ? T.red : pr.draft ? T.text3 : T.green }
 }
 
 /// The head commit's CI in one word ("passed", "2 failing", "running"),
@@ -978,10 +987,7 @@ struct IssueRow: View {
                 Spacer(minLength: 8)
                 if props.contains("labels") { ForEach(issue.labels.prefix(2), id: \.0) { l in Chip(text: l.0, dot: hexColor(l.1)) } }
                 ForEach(props.contains("prs") ? Array(model.pulls(forIssue: issue.key).prefix(2)) : []) { pr in
-                    Button { openURL(pr.url) } label: {
-                        HStack(spacing: 4) { Chip(text: "#\(pr.number)", icon: pr.state == "MERGED" ? "arrow.triangle.merge" : "arrow.triangle.pull", tint: pr.state == "MERGED" ? T.purple : nil, mono: true) }
-                    }
-                    .buttonStyle(.plain)
+                    PRChip(pr: pr)
                     if pr.open { ChecksIcon(pr: pr).font(.system(size: 11.5)) }
                 }
                 if props.contains("project") && !issue.project.isEmpty { Chip(text: issue.project, icon: "cube") }
@@ -1018,7 +1024,7 @@ struct SubIssueRow: View {
                     .strikethrough(child.status == .canceled, color: T.text3)
                 Spacer(minLength: 8)
                 ForEach(model.pulls(forIssue: child.key).prefix(1)) { pr in
-                    Button { openURL(pr.url) } label: { Chip(text: "#\(pr.number)", icon: pr.state == "MERGED" ? "arrow.triangle.merge" : "arrow.triangle.pull", tint: pr.state == "MERGED" ? T.purple : nil, mono: true) }.buttonStyle(.plain)
+                    PRChip(pr: pr)
                     if pr.open { ChecksIcon(pr: pr).font(.system(size: 11.5)) }
                 }
                 if let mine { IssueSessionButton(issue: mine) }

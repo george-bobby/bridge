@@ -288,7 +288,7 @@ struct TaskListRow: View {
             Spacer(minLength: 6)
             if t.running && hover.v {
                 Button { Task { await model.stopAgentTask(runId, t) } } label: { Image(systemName: "stop.fill").font(.system(size: 9)) }
-                    .buttonStyle(LButton(danger: true)).help("Stop this task")
+                    .buttonStyle(LButton(.danger, square: true)).help("Stop this task")
                     .transition(.opacity)
             }
             Image(systemName: "arrow.up.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(hover.v ? T.text2 : T.text3)
@@ -430,7 +430,7 @@ struct TaskHeader: View {
                 IconButton(icon: "stop.fill", help: "Stop this task", tint: T.red) { Task { await model.stopAgentTask(runId, t) } }
             } else {
                 Button { Task { await model.stopAgentTask(runId, t) } } label: { Label("Stop", systemImage: "stop.fill") }
-                    .buttonStyle(LButton(danger: true)).fixedSize()
+                    .buttonStyle(LButton(.danger)).fixedSize()
             }
         }
     }
@@ -540,7 +540,7 @@ struct CommandTaskBody: View {
                         Text("$").font(T.mono(12, .bold)).foregroundStyle(T.green)
                         Text(t.command).font(T.mono(12)).foregroundStyle(T.text).textSelection(.enabled)
                         Spacer(minLength: 6)
-                        IconButton(icon: "doc.on.doc", help: "Copy", size: 24) { copyToPasteboard(t.command) }
+                        IconButton(icon: "doc.on.doc", help: "Copy", size: B.small) { copyToPasteboard(t.command) }
                     }
                     .padding(.horizontal, 12).padding(.vertical, 8)
                     .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(T.bg.opacity(0.7)))
@@ -552,7 +552,7 @@ struct CommandTaskBody: View {
                     SectionTitle(text: "Output")
                     if output.v["truncated"].bool { Text("· last 256 KB").font(T.ui(11.5)).foregroundStyle(T.text3) }
                     Spacer()
-                    if !output.v["text"].string.isEmpty { IconButton(icon: "doc.on.doc", help: "Copy output", size: 24) { copyToPasteboard(output.v["text"].string) } }
+                    if !output.v["text"].string.isEmpty { IconButton(icon: "doc.on.doc", help: "Copy output", size: B.small) { copyToPasteboard(output.v["text"].string) } }
                 }
                 if !failed.v.isEmpty && !t.running {
                     MCPLoadError(title: "Couldn't read the output", message: failed.v) { attempt.v += 1 }

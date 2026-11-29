@@ -34,7 +34,7 @@ struct PipelineSettings: View {
             if dirty { Button("Revert") { text.v = saved.v }.buttonStyle(LButton(small: true)) }
             else if custom.v { Button("Reset to Default") { post(["reset": true], done: "Pipeline reset") }.buttonStyle(LButton(small: true)) }
             Button("Save") { post(["text": text.v], done: "Pipeline saved") }
-                .buttonStyle(LButton(primary: true, small: true)).keyboardShortcut("s").disabled(!dirty)
+                .buttonStyle(LButton(.primary, small: true)).keyboardShortcut("s").disabled(!dirty)
         }
     }
 

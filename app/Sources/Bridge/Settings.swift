@@ -98,7 +98,6 @@ enum Prefs {
     /// The connection keys: edited in Integrations. Everything else in .env is
     /// an override for something Bridge works out itself, under Advanced.
     static let connectionKeys = ["SLACK_USER_TOKEN", "LINEAR_API_KEY", "VERCEL_TOKEN", "INCIDENT_API_KEY", "GRANOLA_API_KEY", "DD_API_KEY", "DD_APP_KEY", "DD_SITE", "MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET"]
-    static var placed: Set<String> { Set(connectionKeys) }
 }
 
 extension AppModel {
@@ -125,7 +124,8 @@ struct SettingEntry {
         .init(pane: .agents, title: "Installed agents", words: "agent installed version claude codex cursor devin", query: "agent installed"),
         .init(pane: .agents, title: "Default agent", words: "default agent new sessions", query: "default agent"),
         .init(pane: .agents, title: "Default model", words: "default model new sessions", query: "default model"),
-        .init(pane: .agents, title: "Default permissions and thinking", words: "default permission thinking effort mode", query: "default permission"),
+        .init(pane: .agents, title: "Default permissions", words: "default permissions permission mode access", query: "default permissions"),
+        .init(pane: .agents, title: "Default thinking", words: "default thinking effort reasoning", query: "default thinking"),
         .init(pane: .agents, title: "Automatic failover", words: "automatic failover claude usage threshold preference order", query: "automatic failover"),
         .init(pane: .agents, title: "Opening skill", words: "opening skill worker skill fetch new session", query: "opening skill"),
         .init(pane: .agents, title: "Stalled after", words: "stalled silence minutes stall", query: "stalled"),
@@ -381,15 +381,15 @@ struct SSection<Content: View, Trailing: View>: View {
             if !rows.isEmpty {
                 VStack(alignment: .leading, spacing: 10) {
                     if !title.isEmpty || !detail.isEmpty {
-                    HStack(alignment: .lastTextBaseline, spacing: 8) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text(prefix.isEmpty ? title : "\(prefix) · \(title)").font(T.ui(13, .semibold)).foregroundStyle(T.text)
-                            if !detail.isEmpty { Text(detail).font(T.ui(12)).foregroundStyle(T.text3).fixedSize(horizontal: false, vertical: true) }
+                        HStack(alignment: .lastTextBaseline, spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(prefix.isEmpty ? title : "\(prefix) · \(title)").font(T.ui(13, .semibold)).foregroundStyle(T.text)
+                                if !detail.isEmpty { Text(detail).font(T.ui(12)).foregroundStyle(T.text3).fixedSize(horizontal: false, vertical: true) }
+                            }
+                            Spacer()
+                            trailing()
                         }
-                        Spacer()
-                        trailing()
-                    }
-                    .padding(.horizontal, 2)
+                        .padding(.horizontal, 2)
                     }
                     VStack(spacing: 0) {
                         ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in
@@ -609,7 +609,7 @@ struct EnvField: View {
                 Dots(width: 160)
                 Button("Replace") { withAnimation(M.snappy) { _ = env.replacing.insert(key) } }.buttonStyle(LButton())
                 Button { env.edits[key] = "" } label: { Image(systemName: "trash").font(.system(size: 11)) }
-                    .buttonStyle(LButton(danger: true, square: true)).help("Remove from .env")
+                    .buttonStyle(LButton(.danger, square: true)).help("Remove from .env")
             }
         } else if set && env.edits[key] == "" {
             HStack(spacing: 8) {
@@ -621,7 +621,7 @@ struct EnvField: View {
                 Chip(text: "Set", dot: T.green)
                 Button("Replace") { withAnimation(M.snappy) { _ = env.replacing.insert(key) } }.buttonStyle(LButton())
                 Button { env.edits[key] = "" } label: { Image(systemName: "trash").font(.system(size: 11)) }
-                    .buttonStyle(LButton(danger: true, square: true)).help("Remove from .env")
+                    .buttonStyle(LButton(.danger, square: true)).help("Remove from .env")
             }
         } else {
             HStack(spacing: 8) {
@@ -655,8 +655,6 @@ struct SaveBar: View {
     @Environment(AppModel.self) var model
     @ObservedObject var env: EnvStore
 
-    init(env: EnvStore) { self.env = env }
-
     var body: some View {
         HStack(spacing: 10) {
             Image(systemName: "pencil.circle.fill").font(.system(size: 14)).foregroundStyle(T.accent)
@@ -667,7 +665,7 @@ struct SaveBar: View {
             Spacer()
             Button("Discard") { withAnimation(M.snappy) { env.discard() } }.buttonStyle(LButton())
             Button("Save") { save(restart: false) }.buttonStyle(LButton())
-            Button("Save & Restart") { save(restart: true) }.buttonStyle(LButton(primary: true)).keyboardShortcut(.defaultAction)
+            Button("Save & restart") { save(restart: true) }.buttonStyle(LButton(.primary)).keyboardShortcut(.defaultAction)
         }
         .padding(.horizontal, 14).padding(.vertical, 10)
         .frame(maxWidth: 688)
@@ -698,7 +696,7 @@ struct RestartBanner: View {
             }
             Spacer()
             Button("Later") { withAnimation(M.snappy) { model.envNeedsRestart = false } }.buttonStyle(LButton())
-            Button("Restart now") { Task { await model.restartServer() } }.buttonStyle(LButton(primary: true))
+            Button("Restart now") { Task { await model.restartServer() } }.buttonStyle(LButton(.primary))
         }
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(T.orange.opacity(0.07)))
@@ -857,9 +855,14 @@ struct DefaultsSettings: View {
                     SSelect(value: model.config["followup"][key].string, choices: modelChoices) { save([key: $0]) }
                 }
             }
-            ForEach(JobOption.all.filter { $0.key != "model" && Prefs.hit(q, $0.label, "default permission thinking effort mode") }, id: \.key) { opt in
-                SRow(title: opt.key == "permissionMode" ? "Permissions" : opt.label, detail: opt.key == "permissionMode" ? "How much a session may do unattended" : "Reasoning effort, where the model supports it") {
-                    SSelect(value: model.config["followup"][opt.key].string, choices: opt.choices) { save([opt.key: $0]) }
+            if Prefs.hit(q, "default permissions permission mode access") {
+                SRow(title: "Permissions", detail: "How much a session may do unattended") {
+                    SSelect(value: model.config["followup"]["permissionMode"].string, choices: AccessMode.allCases.map { ($0.rawValue, $0.label) }) { save(["permissionMode": $0]) }
+                }
+            }
+            if Prefs.hit(q, "default thinking effort reasoning") {
+                SRow(title: "Thinking", detail: "Reasoning effort, where the model supports it") {
+                    SSelect(value: model.config["followup"]["effort"].string, choices: ([""] + Effort.levels).map { ($0, Effort.label($0)) }) { save(["effort": $0]) }
                 }
             }
         }
@@ -867,7 +870,7 @@ struct DefaultsSettings: View {
 
     var modelChoices: [(String, String)] {
         let catalog = model.models(for: agent).map { ($0["id"].string, $0["label"].nonEmpty ?? $0["id"].string) }
-        if agent == .claude { return catalog.isEmpty ? JobOption.all.first { $0.key == "model" }?.choices ?? [] : catalog }
+        if agent == .claude { return catalog.isEmpty ? [("opus", "Opus"), ("sonnet", "Sonnet"), ("haiku", "Haiku"), ("fable", "Fable")] : catalog }
         return [("", "Default")] + catalog
     }
 
@@ -905,9 +908,9 @@ struct CommonRulesSettings: View {
     var actions: some View {
         HStack(spacing: 8) {
             if dirty { Button("Revert") { text.v = saved.v }.buttonStyle(LButton(small: true)) }
-            else if custom.v { Button("Reset to Default") { post(["reset": true], done: "Common rules reset") }.buttonStyle(LButton(small: true)) }
+            else if custom.v { Button("Reset to default") { post(["reset": true], done: "Common rules reset") }.buttonStyle(LButton(small: true)) }
             Button("Save") { post(["text": text.v], done: "Common rules saved") }
-                .buttonStyle(LButton(primary: true, small: true)).keyboardShortcut("s").disabled(!dirty)
+                .buttonStyle(LButton(.primary, small: true)).keyboardShortcut("s").disabled(!dirty)
         }
     }
 
@@ -1032,7 +1035,7 @@ struct IntegrationSettings: View {
             SSection(title: "") {
                 SRow(title: login == nil ? "Not signed in" : "Signed in with gh", detail: login == nil ? "Run gh auth login in a terminal, then refresh" : "Bridge reads and opens PRs as @\(login!); branches start with \(id["derived"]["BRANCH_PREFIX"].nonEmpty ?? login!)/") {
                     if login == nil {
-                        Button { ConsoleStore.shared.add(NSHomeDirectory()); ConsoleStore.shared.show() } label: { Label("Open Terminal", systemImage: "terminal") }.buttonStyle(LButton())
+                        Button { ConsoleStore.shared.add(NSHomeDirectory()) } label: { Label("Open terminal", systemImage: "terminal") }.buttonStyle(LButton())
                     } else {
                         IconButton(icon: "arrow.clockwise", help: "Check again", size: B.small) { Task { await model.load("pulls", refresh: true); await model.loadIdentity(refresh: true) } }
                     }
@@ -1071,14 +1074,14 @@ struct IntegrationSettings: View {
                 if !on {
                     SRow(title: "Set up the Slack app", detail: "Create it from the manifest once, install it to yourself, and paste its xoxp- token above") {
                         HStack(spacing: 8) {
-                            Button { openURL("https://github.com/george-bobby/bridge/blob/main/docs/slack.md") } label: { Label("Guide", systemImage: "book") }.buttonStyle(LButton())
-                            Button { openURL("https://api.slack.com/apps?new_app=1") } label: { Label("Create app", systemImage: "arrow.up.right") }.buttonStyle(LButton())
+                            Button { openURL("https://api.slack.com/apps?new_app=1") } label: { Label("Create the app", systemImage: "arrow.up.right") }.buttonStyle(LButton())
+                            Button { openURL("https://github.com/george-bobby/bridge/blob/main/docs/slack.md") } label: { Label("Step-by-step guide", systemImage: "book") }.buttonStyle(LButton())
                         }
                     }
                 }
             }
             if on {
-                SlackWatchSettings(q: "")
+                SlackWatchSettings()
                 SlackPipelineSettings()
             }
         }
@@ -1191,7 +1194,6 @@ struct SlackPipelineSettings: View {
 /// server/watch.js: what Bridge reads from Slack on its own, and how often.
 struct SlackWatchSettings: View {
     @Environment(AppModel.self) var model
-    let q: String
     @StateObject private var channels = Box(JSON.null)
     @StateObject private var channelsError = Box("")
 
@@ -1200,24 +1202,18 @@ struct SlackWatchSettings: View {
 
     var body: some View {
         SSection(title: "Slack watch", detail: "Mentions, watched channels and replies in threads that have a chat, read on a timer with your token. No agent runs unless you start one, or triage is on") {
-            if Prefs.hit(q, "slack watch mentions mode off triage orchestrator") {
-                SRow(title: "Watch", detail: "Off; Watch files them in the Inbox; Triage also lets the orchestrator start the real work and skip the rest") {
-                    SlidingTabs(tabs: [
-                        .init(id: "off", label: "Off", icon: "pause"),
-                        .init(id: "watch", label: "Watch", icon: "eye"),
-                        .init(id: "triage", label: "Triage", icon: "sparkles"),
-                    ], selection: Binding(get: { h["slackWatch"].nonEmpty ?? "watch" }, set: { v in save(["slackWatch": v]) }))
-                }
+            SRow(title: "Watch", detail: "Off; Watch lists them on the Slack page; Triage also lets the orchestrator start the real work and skip the rest") {
+                SlidingTabs(tabs: [
+                    .init(id: "off", label: "Off", icon: "pause"),
+                    .init(id: "watch", label: "Watch", icon: "eye"),
+                    .init(id: "triage", label: "Triage", icon: "sparkles"),
+                ], selection: Binding(get: { h["slackWatch"].nonEmpty ?? "watch" }, set: { v in save(["slackWatch": v]) }))
             }
-            if Prefs.hit(q, "slack poll interval check every minutes") {
-                SRow(title: "Check every", detail: Fmt.checked(model.slackWatch["lastPollAt"].double)) {
-                    SStepper(value: max(1, (h["slackPollSec"].int == 0 ? 120 : h["slackPollSec"].int) / 60), range: 1...60, unit: "min") { save(["slackPollSec": $0 * 60]) }
-                }
+            SRow(title: "Check every", detail: Fmt.checked(model.slackWatch["lastPollAt"].double)) {
+                SStepper(value: max(1, (h["slackPollSec"].int == 0 ? 120 : h["slackPollSec"].int) / 60), range: 1...60, unit: "min") { save(["slackPollSec": $0 * 60]) }
             }
-            if Prefs.hit(q, "slack watched channels channel posts") {
-                SRow(title: "Watched channels", detail: watched.isEmpty ? "New top-level posts in these land in the Inbox too" : watched.map(name).joined(separator: ", ")) {
-                    channelMenu
-                }
+            SRow(title: "Watched channels", detail: watched.isEmpty ? "New top-level posts in these land on the Slack page too" : watched.map(name).joined(separator: ", ")) {
+                channelMenu
             }
         }
         .task(id: model.slack["configured"].bool) { await loadChannels() }

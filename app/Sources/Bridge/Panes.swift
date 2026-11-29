@@ -719,7 +719,7 @@ struct PaneHeader: View {
     @ViewBuilder func controls(_ s: Session?, live: Bool) -> some View {
         HStack(spacing: 1) {
             if pane.tab == "chat" || pane.tab == "changes" {
-                IconButton(icon: "sidebar.right", help: pane.details ? "Hide details (⌥⌘I)" : "Show details (⌥⌘I)", size: 24, on: pane.details) {
+                IconButton(icon: "sidebar.right", help: pane.details ? "Hide details (⌥⌘I)" : "Show details (⌥⌘I)", size: B.small, on: pane.details) {
                     model.toggleDetails(pane.id)
                 }
             }
@@ -741,10 +741,10 @@ struct PaneHeader: View {
                 }
             }
             if !narrow {
-                IconButton(icon: "minus", help: "Minimize pane", size: 24) { model.collapsePane(pane.id) }
+                IconButton(icon: "minus", help: "Minimize pane", size: B.small) { model.collapsePane(pane.id) }
                     .disabled(model.panes.filter { !$0.collapsed }.count < 2)
             }
-            IconButton(icon: "xmark", help: "Close pane (⌘⇧W): the session stays in the sidebar", size: 24) { model.closePane(pane.id) }
+            IconButton(icon: "xmark", help: "Close pane (⌘⇧W): the session stays in the sidebar", size: B.small) { model.closePane(pane.id) }
         }
     }
 }
@@ -761,7 +761,7 @@ struct CollapsedPane: View {
         let s = model.sessions.first { $0.id == pane.run }
         let t = model.tabLabel(pane.tab, of: pane.run)
         VStack(spacing: 10) {
-            IconButton(icon: "arrow.left.and.right", help: "Expand pane", size: 24) { expand() }
+            IconButton(icon: "arrow.left.and.right", help: "Expand pane", size: B.small) { expand() }
                 .padding(.top, 8)
             if let s {
                 if s.isOrchestrator { Image(systemName: "sparkles").font(.system(size: 12)).foregroundStyle(T.purple) } else { SessionIcon(session: s, size: 13) }
@@ -776,7 +776,7 @@ struct CollapsedPane: View {
                     .rotationEffect(.degrees(90))
                     .frame(width: g.size.width, height: g.size.height)
             }
-            IconButton(icon: "xmark", help: "Close pane", size: 24) { model.closePane(pane.id) }
+            IconButton(icon: "xmark", help: "Close pane", size: B.small) { model.closePane(pane.id) }
                 .padding(.bottom, 8)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -867,7 +867,7 @@ struct PinnedDock: View {
                 } label: { Label(model.pinnedDetails ? "Hide Properties" : "Properties", systemImage: "sidebar.right") }
                 Button { model.unpinOrchestrator() } label: { Label("Unpin", systemImage: "pin.slash") }
             }
-            IconButton(icon: "arrow.right.to.line", help: "Collapse (⌥⌘O): it stays pinned", size: 24) { model.toggleDock() }
+            IconButton(icon: "arrow.right.to.line", help: "Collapse (⌥⌘O): it stays pinned", size: B.small) { model.toggleDock() }
         }
         .padding(.leading, 14).padding(.trailing, 8)
         .frame(height: T.headerHeight)
@@ -884,7 +884,7 @@ struct DockStrip: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            IconButton(icon: "arrow.left.to.line", help: "Expand the orchestrator (⌥⌘O)", size: 24) { model.toggleDock() }
+            IconButton(icon: "arrow.left.to.line", help: "Expand the orchestrator (⌥⌘O)", size: B.small) { model.toggleDock() }
                 .padding(.top, 10)
             ZStack {
                 if model.isLive(session) && !model.isAwaiting(session) { LiveIcon(size: 11) }

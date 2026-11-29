@@ -229,7 +229,7 @@ struct TerminalPane: View {
         case .busy:
             notice(icon: "hourglass", title: "A job is running in this chat",
                    detail: "Two processes on one session corrupt it. Stop the job to continue here; the terminal starts when it ends.") {
-                Button { Task { await model.stop(runId) } } label: { Label("Stop the job", systemImage: "stop.fill") }.buttonStyle(LButton(danger: true))
+                Button { Task { await model.stop(runId) } } label: { Label("Stop the job", systemImage: "stop.fill") }.buttonStyle(LButton(.danger))
             }
         case .failed(let why):
             notice(icon: "exclamationmark.triangle", title: "Couldn't start the terminal", detail: why) {
@@ -240,7 +240,7 @@ struct TerminalPane: View {
                 Spacer()
                 HStack(spacing: 10) {
                     Text(code.map { "Exited with code \($0)" } ?? "Exited").font(T.ui(12)).foregroundStyle(T.text2)
-                    Button { session.restart() } label: { Label("Restart", systemImage: "arrow.clockwise") }.buttonStyle(LButton(primary: true))
+                    Button { session.restart() } label: { Label("Restart", systemImage: "arrow.clockwise") }.buttonStyle(LButton(.primary))
                     Button("Close Tab") { model.closeTerminalTab(runId) }.buttonStyle(LButton())
                 }
                 .padding(.horizontal, 14).frame(height: 44)

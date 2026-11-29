@@ -22,10 +22,10 @@ struct MemoryView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader(title: "Memory", subtitle: "shared by Claude, Codex, Cursor and Devin in \(model.project(model.memoryProject)?.name ?? "this project")", icon: "book.closed") {
+            PageHeader(title: "Memory", subtitle: "Shared by Claude Code, Codex, Cursor and Devin in \(model.project(model.memoryProject)?.name ?? "this project")", icon: "book.closed") {
                 projectPicker
                 actions
-                IconButton(icon: "folder", help: "Show in Finder") { if let d = list.v["dir"].nonEmpty { showFolder(d) } }
+                IconButton(icon: "folder", help: "Reveal in Finder") { if let d = list.v["dir"].nonEmpty { showFolder(d) } }
             }
             HStack(spacing: 0) {
                 sidebar.frame(width: 300)
@@ -53,12 +53,12 @@ struct MemoryView: View {
     @ViewBuilder var actions: some View {
         if !selected.v.isEmpty && !loading.v {
             if isProposal {
-                Button("Discard") { discard() }.buttonStyle(LButton(kind: .danger))
-                Button("Approve") { approve() }.buttonStyle(LButton(kind: .primary)).keyboardShortcut("s")
+                Button("Discard") { discard() }.buttonStyle(LButton(.danger))
+                Button("Approve") { approve() }.buttonStyle(LButton(.primary)).keyboardShortcut("s")
             } else {
                 if dirty {
                     Button("Revert") { text.v = saved.v }.buttonStyle(LButton())
-                    Button("Save") { save() }.buttonStyle(LButton(kind: .primary)).keyboardShortcut("s")
+                    Button("Save") { save() }.buttonStyle(LButton(.primary)).keyboardShortcut("s")
                 }
                 if name != "MEMORY.md" { IconButton(icon: "trash", help: "Delete this memory") { delete() } }
             }
@@ -119,14 +119,7 @@ struct MemoryView: View {
     }
 
     /// Asks before throwing away unsaved edits; true when it's fine to move on.
-    func leave() -> Bool {
-        guard dirty else { return true }
-        let a = NSAlert()
-        a.messageText = "Discard your changes to \(name)?"
-        a.addButton(withTitle: "Discard")
-        a.addButton(withTitle: "Keep Editing")
-        return a.runModal() == .alertFirstButtonReturn
-    }
+    func leave() -> Bool { !dirty || confirmDiscard(name) }
 
     func clear() { selected.v = ""; text.v = ""; saved.v = "" }
 
@@ -340,10 +333,10 @@ struct CommandPalette: View {
         let q = query.v.lowercased().trimmingCharacters(in: .whitespaces)
         func sym(_ s: String, _ c: Color = T.text2) -> AnyView { AnyView(Image(systemName: s).font(.system(size: 12, weight: .medium)).foregroundStyle(c)) }
         var all: [PaletteItem] = [
-            PaletteItem(id: "new", icon: sym("square.and.pencil"), title: "New task", hint: "⌘N", group: "Suggestions") { model.composeOpen = true },
+            PaletteItem(id: "new", icon: sym("square.and.pencil"), title: "New task", hint: "⌘N", group: "Suggestions") { model.compose(in: model.contextProject) },
             PaletteItem(id: "import", icon: sym("square.and.arrow.down.on.square"), title: "Import chat", detail: "Claude Code, Codex, Cursor or Devin", hint: "⇧⌘I", group: "Suggestions") { model.openImport() },
             PaletteItem(id: "project", icon: sym("folder.badge.plus"), title: "Add a project…") { model.addProject() },
-            PaletteItem(id: "refresh", icon: sym("arrow.clockwise"), title: "Refresh GitHub and Linear", hint: "⌘R") { Task { await model.loadSources(refresh: true) } },
+            PaletteItem(id: "refresh", icon: sym("arrow.clockwise"), title: "Refresh", hint: "⌘R") { Task { await model.refreshAll() } },
         ]
         all.append(PaletteItem(id: "term-toggle", icon: sym("terminal"), title: "Toggle terminal", hint: "⌃`", group: "Suggestions") { ConsoleStore.shared.toggle(model) })
         all.append(PaletteItem(id: "term-new", icon: sym("plus.rectangle"), title: "New terminal", hint: "⌃⇧`") { ConsoleStore.shared.add(model.contextFolder) })
@@ -367,7 +360,7 @@ struct CommandPalette: View {
             all.append(PaletteItem(id: "split", icon: sym("rectangle.split.2x1"), title: "Split right", hint: "⌘\\") { model.splitRight() })
             all.append(PaletteItem(id: "details", icon: sym("sidebar.right"), title: "Toggle details", hint: "⌥⌘I") { model.toggleDetails() })
             if let s = model.sessions.first(where: { $0.id == id }), !s.isOrchestrator {
-                all.append(PaletteItem(id: "pin", icon: sym(s.pinned ? "pin.slash" : "pin"), title: s.pinned ? "Unpin this chat" : "Pin this chat") { Task { await model.setPinned(id, !s.pinned) } })
+                all.append(PaletteItem(id: "pin", icon: sym(s.pinned ? "star.slash" : "star"), title: s.pinned ? "Unpin from sidebar" : "Pin to sidebar") { Task { await model.setPinned(id, !s.pinned) } })
             }
             all.append(PaletteItem(id: "web", icon: sym("globe"), title: "New browser tab", hint: "⌘T") { model.openBrowser(id, url: "") })
             all.append(PaletteItem(id: "prev", icon: sym("chevron.up"), title: "Previous chat", hint: "⌥⌘↑") { model.stepChat(-1) })
@@ -375,7 +368,7 @@ struct CommandPalette: View {
             all.append(PaletteItem(id: "next-tab", icon: sym("arrow.right.square"), title: "Next tab", hint: "⌃⇥") { model.stepTab(1) })
             all.append(PaletteItem(id: "prev-tab", icon: sym("arrow.left.square"), title: "Previous tab", hint: "⌃⇧⇥") { model.stepTab(-1) })
             all.append(PaletteItem(id: "changes", icon: sym("plusminus"), title: "Show changes", hint: "⇧⌘G") { withAnimation(M.snappy) { model.showTab("changes", of: id) } })
-            all.append(PaletteItem(id: "session-term", icon: sym("terminal.fill"), title: "Resume this session in a Terminal tab") { model.openTerminalTab(id) })
+            all.append(PaletteItem(id: "session-term", icon: sym("terminal"), title: "Show Terminal tab", detail: "Resumes this session") { model.openTerminalTab(id) })
             if let s = model.sessions.first(where: { $0.id == id }), model.isLive(s) {
                 all.insert(PaletteItem(id: "stop", icon: sym("stop.circle", T.red), title: "Stop the running turn", hint: "⌘.", group: "Suggestions") { Task { await model.stop(id) } }, at: 0)
             }
@@ -477,7 +470,3 @@ struct PaletteRow: View {
         return out
     }
 }
-
-// MARK: - New task
-
-// ComposeSheet lives in Composer.swift.

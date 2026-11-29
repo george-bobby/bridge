@@ -252,10 +252,10 @@ struct CopyValue: View {
             .help("\(text)\nClick to copy")
             .layoutPriority(1)
             if reveal {
-                Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: text)]) } label: {
+                Button { revealInFinder(text) } label: {
                     Image(systemName: "folder").font(.system(size: 10, weight: .medium)).foregroundStyle(T.text3)
                 }
-                .buttonStyle(.plain).help("Show in Finder").opacity(hover.v ? 1 : 0)
+                .buttonStyle(.plain).help("Reveal in Finder").opacity(hover.v ? 1 : 0)
             }
         }
         .hoverBox(hover)
@@ -279,7 +279,7 @@ struct LinkRows: View {
         VStack(alignment: .leading, spacing: 4) {
             if !s.prUrl.isEmpty {
                 let pr = model.pr(for: s.prUrl)
-                LinkRow(icon: "arrow.triangle.pull", tint: pr.map(prTint) ?? T.text3, title: "Pull request", detail: "#\(s.prNumber)", url: s.prUrl)
+                LinkRow(icon: "arrow.triangle.pull", tint: pr?.stateTint ?? T.text3, title: "Pull request", detail: "#\(s.prNumber)", url: s.prUrl)
                 PreviewRows(session: s)
             }
             if let url = linearURL {
@@ -305,10 +305,6 @@ struct LinkRows: View {
     var linearURL: String? {
         if !session.linearUrl.isEmpty { return session.linearUrl }
         return model.linkedIssue(session)?.url
-    }
-
-    func prTint(_ pr: PullRequest) -> Color {
-        pr.state == "MERGED" ? T.purple : pr.state == "CLOSED" ? T.red : pr.draft ? T.text3 : T.green
     }
 }
 
@@ -600,10 +596,10 @@ struct CommentCard: View {
             Text(Fmt.ago(Fmt.iso(item["at"].string))).font(T.ui(11)).foregroundStyle(T.text3)
             Spacer(minLength: 2)
             HStack(spacing: 0) {
-                MiniButton(icon: "text.quote", help: "Add to chat") {
+                IconButton(icon: "text.quote", help: "Quote in reply", size: B.mini) {
                     model.quoteIntoComposer("\(who) on the PR\(item["path"].nonEmpty.map { " (\($0))" } ?? ""):\n\(item["body"].string)")
                 }
-                if !item["url"].string.isEmpty { MiniButton(icon: "arrow.up.right", help: "Open on GitHub") { openURL(item["url"].string) } }
+                if !item["url"].string.isEmpty { IconButton(icon: "arrow.up.right", help: "Open in GitHub", size: B.mini) { openURL(item["url"].string) } }
             }
             .opacity(hover.v ? 1 : 0)
         }
@@ -618,13 +614,6 @@ struct CommentCard: View {
         default: return ("commented", T.text3)
         }
     }
-}
-
-struct MiniButton: View {
-    let icon: String
-    let help: String
-    let action: () -> Void
-    var body: some View { IconButton(icon: icon, help: help, size: B.mini, action: action) }
 }
 
 // MARK: report
@@ -720,7 +709,7 @@ struct NextStep: View {
             PropSection(title: "Next step") {
                 VStack(alignment: .leading, spacing: 6) {
                     if run {
-                        Button { Task { await model.start(s.id) } } label: { Label("Run the pipeline", systemImage: "play.fill").frame(maxWidth: .infinity) }.buttonStyle(LButton(primary: true))
+                        Button { Task { await model.start(s.id) } } label: { Label("Run the pipeline", systemImage: "play.fill").frame(maxWidth: .infinity) }.buttonStyle(LButton(.primary))
                     }
                     if worker {
                         HStack(spacing: 6) {

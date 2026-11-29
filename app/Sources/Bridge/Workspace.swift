@@ -445,7 +445,7 @@ struct SlackView: View {
                         } label: { Label("Hand to Claude", systemImage: "sparkles") } primaryAction: {
                             Task { await model.runPipeline(model.slackSelected, project: model.projectFilter) }
                         }
-                        .menuStyle(.button).buttonStyle(LButton(primary: true)).fixedSize()
+                        .menuStyle(.button).buttonStyle(LButton(.primary)).fixedSize()
                     }
                 }
                 .padding(.horizontal, 16).frame(height: 48)
@@ -472,7 +472,7 @@ struct SlackView: View {
                 .defaultScrollAnchor(.bottom)
                 HStack(spacing: 8) {
                     LField(placeholder: "Reply in the thread as @\(model.slack["user"].string)…", text: $reply.v) { send() }
-                    Button("Reply") { send() }.buttonStyle(LButton(primary: true)).disabled(reply.v.trimmingCharacters(in: .whitespaces).isEmpty || sending.v)
+                    Button("Reply") { send() }.buttonStyle(LButton(.primary)).disabled(reply.v.trimmingCharacters(in: .whitespaces).isEmpty || sending.v)
                 }
                 .padding(12)
                 .overlay(alignment: .top) { Hairline() }
@@ -525,7 +525,7 @@ struct SlackSetup: View {
             Text("Bridge reads Slack as you, with a user token: no bot to invite and nothing to add to any channel. Create a small Slack app from the manifest once, install it to yourself, and paste its User OAuth Token (xoxp-…) into Settings → Integrations → Slack.")
                 .font(T.ui(13)).foregroundStyle(T.text2).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
-                Button { openURL("https://api.slack.com/apps?new_app=1") } label: { Label("Create the app", systemImage: "arrow.up.right") }.buttonStyle(LButton(primary: true))
+                Button { openURL("https://api.slack.com/apps?new_app=1") } label: { Label("Create the app", systemImage: "arrow.up.right") }.buttonStyle(LButton(.primary))
                 Button { openURL("https://github.com/george-bobby/bridge/blob/main/docs/slack.md") } label: { Label("Step-by-step guide", systemImage: "book") }.buttonStyle(LButton())
                 OpenSettingsButton(pane: "integrations")
             }
@@ -609,7 +609,7 @@ struct SlackItemRow: View {
                 } label: { Label("Hand to Claude", systemImage: "sparkles") } primaryAction: {
                     Task { await model.slackItem(item["id"].string, "start", model.projectFilter.map { ["project": $0] } ?? [:]) }
                 }
-                .menuStyle(.button).buttonStyle(LButton(primary: true)).fixedSize()
+                .menuStyle(.button).buttonStyle(LButton(.primary)).fixedSize()
                 .help("Run the Slack pipeline on this thread (pick a project from the arrow)")
             }
         }

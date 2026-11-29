@@ -390,7 +390,7 @@ struct SaversSection: View {
         let a = NSAlert()
         a.messageText = "\(on ? "Turn on" : "Turn off") \(s["name"].string)?"
         a.informativeText = "Bridge will run:\n\n" + cmds.joined(separator: "\n") + "\n\n" + s["changes"].string
-        a.addButton(withTitle: on ? "Turn On" : "Turn Off")
+        a.addButton(withTitle: on ? "Turn on" : "Turn off")
         a.addButton(withTitle: "Cancel")
         guard a.runModal() == .alertFirstButtonReturn else { return }
         let id = s["id"].string

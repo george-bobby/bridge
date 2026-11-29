@@ -117,7 +117,7 @@ struct SkillsSettings: View {
                 Spacer()
                 IconButton(icon: "arrow.clockwise", help: "Read the folders again") { Task { await load() } }
                 Button { newOpen.v = true } label: { Label("New skill", systemImage: "plus") }
-                    .buttonStyle(LButton(primary: true))
+                    .buttonStyle(LButton(.primary))
                     .popover(isPresented: $newOpen.v, arrowEdge: .bottom) {
                         NewSkillForm(project: project.v) { made in
                             newOpen.v = false
@@ -176,7 +176,7 @@ struct SkillsSettings: View {
                 Text(verbatim: "\(count)").foregroundStyle(T.text3).monospacedDigit()
             }
         }
-        .buttonStyle(LButton(kind: on ? .secondary : .ghost, small: true))
+        .buttonStyle(LButton(on ? .secondary : .ghost, small: true))
         .opacity(count == 0 && !id.isEmpty ? 0.45 : 1)
     }
 
@@ -189,7 +189,7 @@ struct SkillsSettings: View {
         let a = NSAlert()
         a.messageText = s.link.isEmpty ? "Delete the \(s.name) skill?" : "Remove the link to \(s.name)?"
         a.informativeText = s.link.isEmpty ? "Its folder (\(s.shown)) moves to the Trash, so you can put it back from Finder." : "Only the link in \(s.shown) goes; the skill itself stays in \(s.link)."
-        a.addButton(withTitle: s.link.isEmpty ? "Move to Trash" : "Remove Link")
+        a.addButton(withTitle: s.link.isEmpty ? "Move to Trash" : "Remove link")
         a.addButton(withTitle: "Cancel")
         guard a.runModal() == .alertFirstButtonReturn else { return }
         Task {
@@ -223,7 +223,7 @@ struct SkillRow: View {
             Button("Edit", action: edit).buttonStyle(LButton(small: true))
             IconButton(icon: "folder", help: "Open the skill's folder", size: B.small) { showFolder(skill.dir) }
             MoreMenu(size: B.small) {
-                Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: skill.file)]) } label: { Label("Reveal SKILL.md in Finder", systemImage: "doc.text.magnifyingglass") }
+                Button { revealInFinder(skill.file) } label: { Label("Reveal SKILL.md in Finder", systemImage: "doc.text.magnifyingglass") }
                 Button { copyToPasteboard(skill.dir) } label: { Label("Copy Path", systemImage: "doc.on.doc") }
                 Divider()
                 Button(role: .destructive, action: delete) { Label(skill.link.isEmpty ? "Move to Trash…" : "Remove Link…", systemImage: "trash") }
@@ -264,7 +264,7 @@ struct SkillEditor: View {
                 Spacer()
                 IconButton(icon: "folder", help: "Open the skill's folder") { showFolder(skill.dir) }
                 if dirty { Button("Revert") { text.v = saved.v }.buttonStyle(LButton()) }
-                Button("Save") { save() }.buttonStyle(LButton(primary: true)).keyboardShortcut("s").disabled(!dirty || loading.v)
+                Button("Save") { save() }.buttonStyle(LButton(.primary)).keyboardShortcut("s").disabled(!dirty || loading.v)
             }
             TextEditor(text: $text.v)
                 .font(T.mono(12.5))
@@ -302,13 +302,7 @@ struct SkillEditor: View {
     }
 
     func leave() {
-        if dirty {
-            let a = NSAlert()
-            a.messageText = "Discard your changes to \(skill.name)?"
-            a.addButton(withTitle: "Discard")
-            a.addButton(withTitle: "Keep Editing")
-            if a.runModal() != .alertFirstButtonReturn { return }
-        }
+        if dirty && !confirmDiscard(skill.name) { return }
         close()
     }
 }
@@ -338,7 +332,7 @@ struct NewSkillForm: View {
                         Button { agent.v = a } label: {
                             HStack(spacing: 5) { SkillAgentMark(agent: a, size: 14); Text(a == "shared" ? "Shared" : AgentKind.of(a).label) }
                         }
-                        .buttonStyle(LButton(kind: agent.v == a ? .secondary : .ghost, small: true))
+                        .buttonStyle(LButton(agent.v == a ? .secondary : .ghost, small: true))
                     }
                 }
             }
@@ -362,7 +356,7 @@ struct NewSkillForm: View {
                         if !made.isEmpty { self.made(made) }
                     }
                 } label: { Text("Create") }
-                .buttonStyle(LButton(primary: true))
+                .buttonStyle(LButton(.primary))
                 .disabled(name.v.trimmingCharacters(in: .whitespaces).isEmpty || busy.v)
                 .keyboardShortcut(.return, modifiers: .command)
             }

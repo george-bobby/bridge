@@ -402,12 +402,7 @@ struct IssueCard: View {
                 if props.contains("labels") { ForEach(issue.labels.prefix(3), id: \.0) { l in Chip(text: l.0, dot: hexColor(l.1)) } }
                 if props.contains("project") && !issue.project.isEmpty { Chip(text: issue.project, icon: "cube") }
                 if props.contains("cycle"), let c = issue.cycle { Chip(text: "Cycle \(c)", icon: "arrow.triangle.2.circlepath") }
-                ForEach(prs) { pr in
-                    Button { openURL(pr.url) } label: {
-                        Chip(text: "#\(pr.number)", icon: pr.state == "MERGED" ? "arrow.triangle.merge" : "arrow.triangle.pull", tint: pr.state == "MERGED" ? T.purple : nil, mono: true)
-                    }
-                    .buttonStyle(.plain)
-                }
+                ForEach(prs) { PRChip(pr: $0) }
             }
             if subsOpen.v && !issue.children.isEmpty {
                 VStack(alignment: .leading, spacing: 5) {

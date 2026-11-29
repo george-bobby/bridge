@@ -77,7 +77,7 @@ struct ChangesView: View {
             LField(placeholder: "Commit message", text: $message.v) { commit() }
             HStack(spacing: 6) {
                 Button(busy.v == "commit" ? "Committing…" : "Commit all") { commit() }
-                    .buttonStyle(LButton(primary: true)).disabled(!busy.v.isEmpty || s["files"].array.isEmpty || message.v.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .buttonStyle(LButton(.primary)).disabled(!busy.v.isEmpty || s["files"].array.isEmpty || message.v.trimmingCharacters(in: .whitespaces).isEmpty)
                 Button(busy.v == "push" ? "Pushing…" : "Push") { act("push") }
                     .buttonStyle(LButton()).disabled(!busy.v.isEmpty || s["unpushed"].int == 0 && !s["upstream"].string.isEmpty)
                 if let pr = session?.prUrl, !pr.isEmpty {
