@@ -934,7 +934,7 @@ struct IntegrationHeader: View {
                 Text("In sidebar").font(T.ui(12)).foregroundStyle(T.text2)
                 SToggle(on: Binding(get: { model.sourceShown(kind) }, set: { model.setSource(kind, shown: $0) }))
             }
-            .help("Show \(kind.label) in the sidebar's Sources. Hidden, it's still in ⌘K")
+            .help("Show \(kind.label) in the sidebar's Sources and in ⌘K")
         }
         .padding(.bottom, 12)
     }
