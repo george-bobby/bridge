@@ -1,0 +1,75 @@
+# Getting started
+
+Bridge runs coding agents for you on your Mac. Hand it a task and a worker (Claude Code, Codex, Cursor or Devin) does it in its own git worktree, opens the pull request and stops to ask you only where a decision is yours. Each project has an orchestrator you talk to: it writes the briefs, starts the workers and tells you what came back.
+
+Everything stays on your Mac: a small Node server on `127.0.0.1` and the app that talks to it. There's no account and no cloud, and Bridge's state is plain files in its folder.
+
+## What you need
+
+- macOS 15 or later
+- The Xcode Command Line Tools: `xcode-select --install`
+- Node 18 or later (22.5 or later, or the `sqlite3` tool, to import Cursor and Devin chats)
+- Claude Code, signed in
+- The GitHub CLI, `gh`, signed in
+
+Codex, Cursor's agent CLI (`cursor-agent`) and the Devin CLI are optional: install and sign in to the ones you want workers on. Keys for Linear, Slack and the other sources are optional too (see [Sources](sources.md)).
+
+## Install
+
+```bash
+git clone https://github.com/george-bobby/bridge.git && cd bridge
+cp .env.example .env      # your keys go here; it can stay empty
+npm start                 # starts the server under launchd
+npm run app               # builds Bridge.app, installs it to ~/Applications and opens it
+```
+
+There's no `npm install`: the server uses only Node's standard library. The app and the server are set up for this folder, so if you move it, run `npm start` and `npm run app` again.
+
+The server keeps running when the app is closed, and restarts if it stops. If the app can't reach it, the app starts it.
+
+## Sign in
+
+Bridge uses the logins already on your Mac and never asks for a password.
+
+- **GitHub**: run `gh auth login` in a terminal. Settings › Sources › GitHub then says "Signed in with gh". Bridge reads and opens pull requests as that account, and its branches start with your login.
+- **Claude Code**: run `claude` once and log in.
+- **Other agents**: log in to each one's CLI.
+
+Settings › Agents lists the agents Bridge finds on your `PATH`, with their versions.
+
+## Your first project
+
+1. Click **+** next to Projects in the sidebar and choose a git checkout.
+2. A project with no chats yet shows "Start a worker with the orchestrator": the orchestrator is the panel on the right.
+3. Tell it what you want built. Or press `⌘N` for a new task and start a worker yourself.
+
+**Default**, first in the sidebar, is for work outside a repository: its sessions run in your home folder. See [Projects and orchestrators](projects.md).
+
+## Find your way around
+
+- **Sidebar**: New task, Search, Home, Inbox, Sessions, the sources you connected, pinned chats, your projects with their chats, and Settings. The gauge at the bottom is your plan usage.
+- **Home**: what needs you, what's running, pull requests that are failing or waiting on your review, your Linear issues and the dev servers running on your Mac.
+- **Inbox**: questions and approvals waiting on you. See [Inbox and relay](inbox.md).
+- **Sessions**: every worker as a card on a board, or as a list.
+- **Orchestrator panel**: on the right, for the project you're in.
+- **Search** (`⌘K`): commands, chats, pull requests, issues and settings, and full-text search over every transcript.
+
+## Try the demo
+
+The demo is a separate server with a fictional team and a stub agent: it doesn't touch your data or spend any usage.
+
+```bash
+npm run demo
+BRIDGE_PORT=4420 ~/Applications/Bridge.app/Contents/MacOS/Bridge
+```
+
+## Update
+
+The Relaunch button in Settings brings Bridge's folder up to the latest `main`, rebuilds the app if it changed, restarts the server and reopens the app. It tells you first what it will do, including any chat a restart would interrupt. By hand: `git pull`, then `npm restart` and `npm run app`.
+
+## Where things live
+
+- `.env`: your keys and overrides, edited from Settings › Sources and Settings › Advanced
+- `data/`: chats, tasks, reports, memories and settings
+- `logs/`: the server's logs
+- Worktrees: beside each repository, in `<repo>-worktrees/<branch>`

@@ -1,0 +1,58 @@
+# Keyboard shortcuts
+
+These are the defaults. Settings › Shortcuts lists every shortcut and lets you change any of them. Where VS Code has a key for something, Bridge uses the same one.
+
+## Anywhere
+
+- `⌘K`: search and commands (also `⌘P`, `⇧⌘P` and `⇧⌘F`)
+- `⌘N`: new task
+- `⇧⌘I`: import a chat
+- `⌘,`: Settings
+- `⌘1` to `⌘9`: Home, Inbox, Sessions, Slack, GitHub, Linear, Vercel, incident.io, Granola
+- `⇧⌘E`: Sessions
+- `⌘[` and `⌘]`: back and forward (also `⌃-` and `⌃⇧-`)
+- `⌘B`: show or hide the sidebar (also `⌃⌘S`)
+- `⌘O`: the orchestrator of the project you're in
+- `⌥⌘O`: collapse or expand the orchestrator panel
+- `⌘R`: refresh every source
+- `⌘F`: filter the page; `Esc` clears the filter
+
+## Chats
+
+- `⌥⌘↑` and `⌥⌘↓`: previous and next chat
+- `⌥↑` and `⌥↓`: previous and next prompt in the transcript (`⌥⇧↑` and `⌥⇧↓` for any message)
+- `⌘L`: quote the selected text in your reply
+- `⌥⌘I`: show or hide Details
+- `⇧⌘G`: the Changes tab
+- `⌘T`: new browser tab
+- `⌃Tab` and `⌃⇧Tab`: next and previous tab (also `⇧⌘]` and `⇧⌘[`)
+- `⌘W`: close the browser, terminal or task tab, or the pane
+- `⌘.`: stop the turn
+
+## Message box
+
+- `↩`: send; while a turn runs, steer it
+- `⇧↩`: new line
+- `⌘↩`: queue the message as its own turn
+- `⌥↩`: interrupt the turn and send
+- `@`, `#` and `/`: add a file, another session or a skill
+- `⇧⌘↩`: Allow on an approval card
+
+## Panes
+
+- `⌘\`: split right
+- `⇧⌘W`: close the pane
+- `⌥⌘←` and `⌥⌘→`: focus the previous and next pane
+
+## Terminal panel
+
+- `` ⌃` ``: show or hide the terminal
+- `` ⌃⇧` ``: new terminal
+- `⌘J`: show or hide the panel
+- `⌘K`: clear the terminal (when the panel has focus)
+- `⌘W`: close the terminal (when the panel has focus)
+
+## Editing
+
+- `⌘S`: save a memory note, a skill or Instructions
+- `⌘↩`: send or start, on the New task page, in Import a chat and in dialogs

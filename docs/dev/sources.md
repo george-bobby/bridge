@@ -1,6 +1,6 @@
 # Sources: feeds and connections
 
-The feeds behind the sidebar's Sources (`SourceKind`, docs/app.md › Navigation) and what Bridge works out from each connection. Their keys never reach sessions (AGENTS.md › Security). Setting up the Slack app: docs/slack.md.
+The feeds behind the sidebar's Sources (`SourceKind`, docs/dev/app.md › Navigation) and what Bridge works out from each connection. Their keys never reach sessions (AGENTS.md › Security). Setting up the Slack app: docs/guide/slack.md.
 
 ## Feeds
 
@@ -12,7 +12,7 @@ The feeds behind the sidebar's Sources (`SourceKind`, docs/app.md › Navigation
 - GitHub (`sources.pulls`, `GET /api/sources/pulls[?account=<login>&refresh=1]`): the account's open PRs, reviews asked of it and PRs merged in the last 14 days (search pages of 50, 30 and 100; `totals` has each search's full count), read as `account` (a login gh is logged in to: its `gh auth token --user` as `GH_TOKEN`, never switching gh's active account; any other is a 400), else harness `githubAccount` (Settings › Sources; `POST /api/config` takes only a login gh holds, `""` is gh's active one), else gh's active account (`GET /api/github/accounts` lists them); cached a minute per account, `login` is the account it was read as. The PRs the sidebar's chats link to that the searches miss (another account's, or past a page) are looked up by URL, `resource(url:)` in one query per 40, as the feed's account and then gh's other accounts for what it can't see, and filed by state: open in `mine`, merged in `merged`, closed in `closed`; merged ones are kept, closed and unreadable ones looked at again after 10 minutes. The sidebar's column (`autoColumn`) and auto-archive (`harness.autoArchive`) read a chat's PR from this feed; a run summary's `prUrl` is the PR's own URL however it was linked. `BRIDGE_GH` is the tests' fake gh (`test/gh.js`, `test/pulls.test.js`)
 - Preview deployments: `server/previews.js` turns a PR head commit's GitHub deployments, preview-host commit statuses and vercel[bot]/netlify[bot] comments into `previews: [{provider, url, state, env}]` on the pulls feed and PR activity (`test/previews.test.js`). App: `Previews.swift` (`PreviewChip`, `PreviewRows` in the Details panel's links, `model.openPreview` opens it in a browser tab of the PR's session, reusing one on that URL; no session → default browser). Snapshot page `preview`
 - Dev servers (`sources.js` `loadPorts`): `POST /api/servers/:pid/stop` stops only a pid the fresh listing returns, never Bridge's own (SIGTERM, SIGKILL after 4s); the app confirms first; app-only, so it stays out of `BRIDGE_WRITES`. App: `StopServerButton` (Home's Dev servers card, the Details panel's links), `model.stopServer`; the demo only drops the row (`test/servers.test.js`)
-- A Linear issue's `slackUrl` (a Slack attachment or a permalink in the description) comes from `sources.js`; Open in › Slack uses it (docs/agents.md)
+- A Linear issue's `slackUrl` (a Slack attachment or a permalink in the description) comes from `sources.js`; Open in › Slack uses it (docs/dev/agents.md)
 
 ## Slack
 
