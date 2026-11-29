@@ -119,7 +119,7 @@ function main() {
     try {
       out = render(text, values, rel);
     } catch (e) {
-      console.warn(`  skipped ${e.message.replace(/ — set .*$/, "")}. Connect Linear and GitHub and pick the pipeline's project in Settings › Integrations, or set them in .env.`);
+      console.warn(`  skipped ${e.message.replace(/ — set .*$/, "")}. Connect Linear and GitHub and pick the pipeline's project in Settings › Sources, or set them in .env.`);
       continue;
     }
     fs.mkdirSync(path.dirname(dest), { recursive: true });
