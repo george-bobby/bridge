@@ -359,7 +359,7 @@ function permalinkOf(id) {
 
 function schedule() {
   clearTimeout(timer);
-  const sec = Number(process.env.BRIDGE_SLACK_POLL_MS) / 1000 || cfg().slackPollSec || 120;
+  const sec = cfg().slackPollSec || 120;
   timer = setTimeout(async () => {
     try {
       await poll();

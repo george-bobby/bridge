@@ -466,9 +466,10 @@ async function defaultBranch(repo) {
   }
 }
 
+/** Where `repo`'s worktrees go: WORKTREE_ROOT for the target repo, else `<repo>-worktrees`. */
 function worktreeRootFor(repo) {
   const clean = repo.replace(/\/+$/, "");
-  if (env.worktreeRoot && env.targetRepo && path.resolve(env.targetRepo) === path.resolve(clean)) return env.worktreeRoot;
+  if (env.worktreeRoot && env.targetRepo && path.resolve(env.targetRepo) === path.resolve(clean)) return path.resolve(env.worktreeRoot);
   return `${clean}-worktrees`;
 }
 
@@ -735,6 +736,7 @@ module.exports = {
   parseSince,
   git,
   createWorktree,
+  worktreeRootFor,
   branches,
   copyIncludes,
   inspectWorktree,

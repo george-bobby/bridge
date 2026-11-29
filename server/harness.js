@@ -646,7 +646,7 @@ function startSlack(runId) {
   const run = store.loadRun(runId);
   if (!run) throw new Error("unknown run");
   // The chat's project (Hand to Claude in a project) decides the repo.
-  const repo = jobs.resolveWorkdir(store.readConfig(), run);
+  const repo = jobs.resolveWorkdir(run);
   tasks.writeMeta(runId, { kind: "slack", repo, title: run.text || run.permalink || runId });
   jobs.startPipeline(runId, { config: store.readConfig() });
   return { state: "started" };

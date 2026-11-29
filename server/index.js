@@ -147,7 +147,7 @@ function snapshot() {
   return {
     config,
     jobs: { running: jobs.runningIds(), awaiting: jobs.awaitingIds() },
-    meta: { workdir: jobs.resolveWorkdir(config), root: ROOT, head: HEAD, projects: projects.withRoot() },
+    meta: { workdir: jobs.resolveWorkdir(), root: ROOT, head: HEAD, projects: projects.withRoot() },
   };
 }
 
@@ -303,7 +303,7 @@ async function handle(req, res) {
     const runId = store.safeId(url.searchParams.get("runId") || "");
     const run = runId ? store.loadRun(runId) : null;
     const proj = url.searchParams.get("project") ? projects.get(String(url.searchParams.get("project"))) : null;
-    const dir = run ? jobs.resolveWorkdir(store.readConfig(), run) : proj && proj.path && fs.existsSync(proj.path) ? proj.path : jobs.resolveWorkdir(store.readConfig());
+    const dir = run ? jobs.resolveWorkdir(run) : proj && proj.path && fs.existsSync(proj.path) ? proj.path : jobs.resolveWorkdir();
     const out = new Map();
     const frontmatter = (text) => {
       const fm = /^---\n([\s\S]*?)\n---/.exec(text);
@@ -383,7 +383,7 @@ async function handle(req, res) {
   if (req.method === "GET" && p === "/api/files") {
     try {
       const proj = projects.get(String(url.searchParams.get("project") || ""));
-      const dir = proj && proj.path ? proj.path : jobs.resolveWorkdir(store.readConfig());
+      const dir = proj && proj.path ? proj.path : jobs.resolveWorkdir();
       return sendJson(res, 200, { ok: true, ...(await require("./files").list(dir)) });
     } catch (e) {
       return sendJson(res, 400, { ok: false, error: String(e.message || e) });
@@ -455,7 +455,7 @@ async function handle(req, res) {
   if (req.method === "GET" && p === "/api/git") {
     try {
       const proj = projects.get(String(url.searchParams.get("project") || ""));
-      const repo = proj && proj.path ? proj.path : jobs.resolveWorkdir(store.readConfig());
+      const repo = proj && proj.path ? proj.path : jobs.resolveWorkdir();
       return sendJson(res, 200, { ok: true, ...(env.demo ? require("./demo").git() : await tasks.branches(repo)) });
     } catch (e) {
       return sendJson(res, 400, { ok: false, error: String(e.message || e) });
@@ -472,7 +472,7 @@ async function handle(req, res) {
       const proj = projects.get(String(url.searchParams.get("project") || body.project || ""));
       const run = runId ? store.loadRun(runId) : null;
       // Where the chat's next turn runs: that's what its agent loads servers for.
-      const dir = run ? jobs.resolveWorkdir(store.readConfig(), run) : proj && proj.path ? proj.path : jobs.resolveWorkdir(store.readConfig());
+      const dir = run ? jobs.resolveWorkdir(run) : proj && proj.path ? proj.path : jobs.resolveWorkdir();
       const refresh = url.searchParams.get("refresh") === "1";
       const ok = (extra) => sendJson(res, 200, { ok: true, dir, ...extra });
       if (req.method === "GET" && p === "/api/mcp") return ok(await mcp.all({ dir, refresh }));
@@ -822,7 +822,7 @@ async function handle(req, res) {
           if (worktree) patch.worktree = worktree;
           if (body.branch) patch.branch = String(body.branch).slice(0, 120);
           if (body.prUrl) patch.prUrl = String(body.prUrl);
-          if (Object.keys(patch).length && tasks.safeTaskId(id)) tasks.writeMeta(id, { kind: "slack", repo: jobs.resolveWorkdir(store.readConfig(), run), ...patch });
+          if (Object.keys(patch).length && tasks.safeTaskId(id)) tasks.writeMeta(id, { kind: "slack", repo: jobs.resolveWorkdir(run), ...patch });
         }
 
         const msg = store.appendMessage(run, {
@@ -968,7 +968,7 @@ async function handle(req, res) {
         const run = store.loadRun(id);
         if (!run) throw new Error("no such run");
         const meta = tasks.exists(id) ? tasks.readMeta(id) || {} : {};
-        const dir = meta.worktree && fs.existsSync(meta.worktree) ? meta.worktree : jobs.resolveWorkdir(store.readConfig(), run);
+        const dir = meta.worktree && fs.existsSync(meta.worktree) ? meta.worktree : jobs.resolveWorkdir(run);
         return sendJson(res, 200, { ok: true, ...(await require("./files").list(dir)) });
       } catch (e) {
         return sendJson(res, 400, { ok: false, error: String(e.message || e) });
@@ -1081,7 +1081,7 @@ async function handle(req, res) {
         if (!run) throw new Error("no such run");
         const meta = tasks.exists(id) ? tasks.readMeta(id) || {} : {};
         const project = run.kind === "orchestrator" ? projects.get(run.project) : null;
-        const dir = env.demo ? (project ? require("./demo").REPO : meta.worktree) || "" : project && project.path && fs.existsSync(project.path) ? project.path : meta.worktree && fs.existsSync(meta.worktree) ? meta.worktree : jobs.resolveWorkdir(store.readConfig(), run);
+        const dir = env.demo ? (project ? require("./demo").REPO : meta.worktree) || "" : project && project.path && fs.existsSync(project.path) ? project.path : meta.worktree && fs.existsSync(meta.worktree) ? meta.worktree : jobs.resolveWorkdir(run);
         const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
         if (req.method === "GET" && verb === "pr") {
           return sendJson(res, 200, { ok: true, ...(await changes.activity(run.prUrl || meta.prUrl, { refresh: url.searchParams.get("refresh") === "1" })) });
@@ -1288,5 +1288,5 @@ server.listen(PORT, "127.0.0.1", () => {
   console.log(`bridge server  ->  http://localhost:${PORT}/api`);
   console.log(`  runs:      ${store.PATHS.runs}`);
   console.log(`  config:    ${store.PATHS.config}`);
-  console.log(`  follow-up: ${jobs.resolveWorkdir(config)}  (model: ${config.followup.model})`);
+  console.log(`  follow-up: ${jobs.resolveWorkdir()}  (model: ${config.followup.model})`);
 });
