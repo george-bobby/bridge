@@ -39,13 +39,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 pages.append(("collapsed", last.1))
                 if browser != nil { pages.append(("browser", last.1)) }
                 pages.append(("preview", last.1))
-                pages += [("split", last.1), ("split-details", last.1), ("split-wide", last.1), ("split4", last.1), ("messages", last.1), ("messages-split", last.1), ("messages-list", last.1), ("drop", last.1), ("terminal", last.1), ("console", last.1), ("task", last.1), ("task-live", last.1), ("task-bash", last.1), ("tasks", last.1), ("panel-collapsed", last.1), ("split-props", last.1)]
+                pages += [("split", last.1), ("split-details", last.1), ("split-wide", last.1), ("split4", last.1), ("messages", last.1), ("messages-split", last.1), ("messages-list", last.1), ("drop", last.1), ("terminal", last.1), ("console", last.1), ("task", last.1), ("task-live", last.1), ("task-bash", last.1), ("tasks", last.1), ("panel-collapsed", last.1), ("panel-narrow", last.1), ("split-props", last.1)]
             }
             // A worker's Changes tree; a project's page with no chat open and its Source Control (the panel's Git).
             if let last = pages.first(where: { $0.0 == "chat" }) { pages.append(("changes", last.1)) }
             if let o = model.sessions.filter(\.isOrchestrator).max(by: { $0.j["messages"].int < $1.j["messages"].int }) { pages += [("project", .project(o.project)), ("git", .git(o.project))] }
             let hidden = model.sidebarHidden
             let folded = model.panelCollapsed
+            let share = model.panelShare
             if let only = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_PAGES"]?.split(separator: ",").map(String.init) {
                 pages = pages.filter { only.contains($0.0) }
             }
@@ -57,6 +58,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 if route == .inbox { model.inboxTab = name.hasPrefix("inbox-") ? String(name.dropFirst(6)) : "asks" }
                 if route == .settings { model.settingsPane = name.hasPrefix("settings-") ? String(name.dropFirst(9)) : "general" }
                 model.panelCollapsed = name == "panel-collapsed"
+                // The orchestrator panel at its narrowest.
+                model.panelShare = name == "panel-narrow" ? AppModel.panelShareRange.lowerBound : share
                 if name == "browser", case .session(let id) = route, let browser { model.open(id); model.openBrowser(id, url: browser) }
                 // A PR's preview deployment, opened the way a click on it does.
                 if name == "preview", case .session(let id) = route, let s = model.sessions.first(where: { $0.id == id }), let p = model.previews(for: s).first {
@@ -148,6 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             }
             model.sidebarHidden = hidden
             model.panelCollapsed = folded
+            model.panelShare = share
             // The sidebar's usage popover lives in its own window: render it directly.
             let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             let card = ImageRenderer(content: UsageCard(providers: model.usageProviders) {}.background(T.raised).environment(\.colorScheme, dark ? .dark : .light))
@@ -252,8 +256,8 @@ struct BridgeCommands: Commands {
             HotkeyItem(model: model, id: "next-chat", title: "Next Chat", icon: "chevron.down")
             Divider()
             HotkeyItem(model: model, id: "orchestrator", title: "Ask the Orchestrator", icon: "sparkles")
-            HotkeyItem(model: model, id: "brief", title: "Brief Me", icon: "sparkles.rectangle.stack")
-            HotkeyItem(model: model, id: "catch-up", title: "Catch Up", icon: "text.bubble")
+            HotkeyItem(model: model, id: "brief", title: "Ask for a Summary", icon: "sparkles.rectangle.stack")
+            HotkeyItem(model: model, id: "catch-up", title: "Ask for the Status", icon: "text.bubble")
             Divider()
             Button { model.addProject() } label: { Label("Add Project…", systemImage: "folder.badge.plus") }
             HotkeyItem(model: model, id: "refresh", title: "Refresh", icon: "arrow.clockwise")

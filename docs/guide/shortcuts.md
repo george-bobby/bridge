@@ -14,8 +14,8 @@ These are the defaults. Settings › Shortcuts lists every shortcut and lets you
 - `⌘B`: show or hide the sidebar (also `⌃⌘S`)
 - `⌘O`: ask the orchestrator of the project you're in
 - `⌥⌘O`: collapse or expand the orchestrator panel
-- `⇧⌘B`: Brief me
-- `⇧⌘U`: Catch up
+- `⇧⌘B`: ask the orchestrator for a summary (Summary)
+- `⇧⌘U`: ask the orchestrator for the status (Status)
 - `⌥⌘1`, `⌥⌘2`, `⌥⌘3`: the Inbox's Asks, Decisions and Activity tabs
 - `⌘R`: refresh every source
 - `⌘F`: filter the page; `Esc` clears the filter

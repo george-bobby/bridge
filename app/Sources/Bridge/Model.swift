@@ -1610,15 +1610,17 @@ final class AppModel {
         }
     }
 
-    /// The server gathers the catch-up and hands it to the orchestrator in one turn.
-    static let catchUpPrompt = "What's the status now?"
+    /// What Status asks.
+    nonisolated static let catchUpPrompt = "What's the status now?"
 
-    /// Catch up: the short question, sent to the orchestrator (after its turn, if one runs).
+    /// Status: the one question, sent to the orchestrator (after its turn, if one runs).
     func catchUp(_ orchestrator: String) async {
         open(orchestrator)
         await send(Self.catchUpPrompt, to: orchestrator, mode: .queue)
     }
 
+    /// Summary: the server gathers the catch-up of the last `since` and hands
+    /// it to the orchestrator in one turn.
     func brief(_ orchestrator: String = "orchestrator", since: String = "8h") async {
         await act {
             let out = try await API.post("/api/brief", ["since": since, "orchestrator": orchestrator])

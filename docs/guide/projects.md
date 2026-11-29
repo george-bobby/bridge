@@ -32,12 +32,14 @@ Its header has:
 
 A project with no chats yet shows a page that says "Start a worker with the orchestrator": the panel beside it is where you start.
 
-### Brief me and Catch up
+### Status and Summary
 
-Two buttons sit above the orchestrator's message box:
+A pill on top of the orchestrator's message box asks it for one of two things:
 
-- **Brief me**: a full catch-up on the last 8 hours: what needs you, Slack, your workers and what moved. Hold it or right-click it for the last 3 hours, 24 hours or 3 days. Typing `/brief 24h` does the same.
-- **Catch up**: asks "What's the status now?" for a short answer.
+- **Status** (`⇧⌘U`): asks "What's the status now?" for a short answer.
+- **Summary** (`⇧⌘B`): a full catch-up on the last 8 hours: what needs you, Slack, your workers and what moved. Its arrow picks the last 3 hours, 24 hours or 3 days instead. Typing `/brief 24h` does the same.
+
+Hover either one to see exactly what it sends.
 
 `/clear` in the orchestrator's message box (or Clear Chat… in its menu) starts it over with an empty chat, once you confirm. `/compact` shrinks its context instead (see [Tokens and usage](tokens.md)).
 

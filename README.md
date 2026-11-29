@@ -19,7 +19,7 @@ only where a decision is yours. Each project's orchestrator writes the briefs,
 starts the workers and tells you what came back. The SwiftUI app is where you
 watch and steer all of it.
 
-- **An orchestrator beside every chat**: a panel on the right that follows the chat's project, with its Source Control a click away, **Brief me** for the full catch-up and **Catch up** for where things stand.
+- **An orchestrator beside every chat**: a panel on the right that follows the chat's project, with its Source Control a click away, **Status** for where things stand and **Summary** for the full catch-up.
 - **Relay**: one switch hands the orchestrator its workers' outcomes and routine approvals, and leaves you one digest.
 - **An Inbox for what's yours**: Asks waiting on you, Decisions you set aside to tick off later, and Activity.
 - **A board of sessions** that move on their own: Backlog, In Progress, Needs You, In Review, Done.
@@ -47,7 +47,7 @@ watch and steer all of it.
 | ![Home](docs/screenshots/home.png) **Home**: what's running, what needs you, PRs and issues | ![Inbox](docs/screenshots/inbox.png) **Inbox**: asks waiting on you, decisions to tick off, activity |
 | ![Linear](docs/screenshots/linear.png) **Linear**: your issues with sub-issues as a tree | ![Command menu](docs/screenshots/palette.png) **⌘K**: commands and full-text search |
 | ![Light mode](docs/screenshots/light.png) **Light mode**: the whole app, terminals included | ![Vercel](docs/screenshots/vercel.png) **Vercel**: deployments across your teams, opened next to the session on that branch |
-| ![Orchestrator](docs/screenshots/orchestrator.png) **Orchestrator**: one per project, beside every chat, with Brief me and Catch up over its message box | ![Instructions](docs/screenshots/rules.png) **Instructions**: house rules and the pipeline every session follows |
+| ![Orchestrator](docs/screenshots/orchestrator.png) **Orchestrator**: one per project, beside every chat, with Status and Summary on its message box | ![Instructions](docs/screenshots/rules.png) **Instructions**: house rules and the pipeline every session follows |
 
 Every screenshot is the built-in demo (`npm run demo`): a fictional team, no real data.
 
