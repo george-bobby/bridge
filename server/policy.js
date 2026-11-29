@@ -694,11 +694,15 @@ function checkMcp(name, input, policy) {
 
 /* ------------------------------------------------------ Bridge's own state */
 
-/** Where a write to `p` lands: through every link, even one to a file that isn't there yet. null when the links never end. */
+/**
+ * Where a write to `p` lands: through every link, even one to a file that isn't
+ * there yet, in the case the volume stores (the native realpath: a
+ * case-insensitive volume's DATA is data). null when the links never end.
+ */
 function real(p, hops = 0) {
   if (hops > 40) return null;
   try {
-    return fs.realpathSync(p);
+    return fs.realpathSync.native(p);
   } catch {
     const dir = path.dirname(p);
     if (dir === p) return p;

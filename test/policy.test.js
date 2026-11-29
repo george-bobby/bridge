@@ -287,6 +287,9 @@ test("Bridge's own state: a session writes only its report and memory proposals 
   assert.equal(v("Write", path.join(dir, "notes.md")), "deny");
   fs.symlinkSync(path.join(dir, "elsewhere.md"), path.join(dir, "draft.md"));
   assert.equal(v("Write", path.join(dir, "draft.md")), "pass", "a dangling link that stays outside");
+  // Another spelling of the folder on a case-insensitive volume is the folder; on a case-sensitive one it is another folder.
+  const shout = path.join(path.dirname(data), path.basename(data).toUpperCase(), "CONFIG.JSON");
+  assert.equal(v("Edit", shout), fs.existsSync(shout) ? "deny" : "pass", shout);
   // Links that never end fail closed.
   fs.symlinkSync(path.join(dir, "loop-b"), path.join(dir, "loop-a"));
   fs.symlinkSync(path.join(dir, "loop-a"), path.join(dir, "loop-b"));
