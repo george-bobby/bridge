@@ -37,6 +37,11 @@ struct AgentTask: Identifiable, Hashable {
 
     var icon: String { isAgent ? "person.crop.rectangle.stack" : "terminal" }
 
+    /// A background command that's done (a test run, an `until …; do sleep`
+    /// poll): the strip doesn't count it and its list folds it away. Subagents
+    /// and anything still running always show.
+    var finishedCommand: Bool { !isAgent && !running }
+
     func elapsed(_ now: Date = Date()) -> Double {
         guard startedAt > 0 else { return j["durationMs"].double / 1000 }
         return max(0, (endedAt > 0 ? endedAt : running ? now.timeIntervalSince1970 : startedAt + j["durationMs"].double / 1000) - startedAt)
@@ -163,7 +168,8 @@ struct TaskMetrics: View {
 
 // MARK: - Strip over the composer
 
-/// What's running beside the chat, one click from the list.
+/// What's running beside the chat, one click from the list. Subagents lead;
+/// a background command counts only while it runs.
 struct TaskStrip: View {
     @Environment(AppModel.self) var model
     let runId: String
@@ -172,11 +178,10 @@ struct TaskStrip: View {
     @ObservedObject private var data = ComposerData.shared
 
     var body: some View {
-        let all = model.agentTasks(runId)
-        let running = all.filter(\.running)
-        let lastTurn = model.runData(runId)["messages"].array.last { $0["role"].string == "assistant" }?["tasks"].array.count ?? 0
-        if !running.isEmpty || lastTurn > 0 {
-            Button { open.v.toggle() } label: { bar(all: all, running: running) }
+        let shown = TaskStrip.counted(model.agentTasks(runId))
+        let lastTurn = model.runData(runId)["messages"].array.last { $0["role"].string == "assistant" }?["tasks"].array.map(AgentTask.init) ?? []
+        if !shown.commands.isEmpty || shown.agents.contains(where: \.running) || lastTurn.contains(where: \.isAgent) {
+            Button { open.v.toggle() } label: { bar(agents: shown.agents, commands: shown.commands) }
                 .buttonStyle(Pressable(scale: 0.99))
                 .hoverBox(hover)
                 .popover(isPresented: $open.v, arrowEdge: .top) { TaskListPanel(runId: runId) { open.v = false }.environment(model) }
@@ -188,26 +193,31 @@ struct TaskStrip: View {
         }
     }
 
-    /// "2 subagents finished", "1 background command finished", or both.
-    func finishedLabel(_ all: [AgentTask]) -> String {
-        let a = all.filter(\.isAgent).count, c = all.count - a
-        return [a > 0 ? (a == 1 ? "1 subagent" : "\(a) subagents") : "", c > 0 ? (c == 1 ? "1 background command" : "\(c) background commands") : ""].filter { !$0.isEmpty }.joined(separator: " · ") + " finished"
+    /// What the strip counts, subagents first: the running ones, else every
+    /// one (newest first); then the background commands still running.
+    static func counted(_ all: [AgentTask]) -> (agents: [AgentTask], commands: [AgentTask]) {
+        let agents = all.filter(\.isAgent), live = agents.filter(\.running)
+        return (live.isEmpty ? Array(agents.reversed()) : live, all.filter { !$0.isAgent && $0.running })
     }
 
-    func bar(all: [AgentTask], running: [AgentTask]) -> some View {
-        let agents = running.filter(\.isAgent).count, cmds = running.count - agents
-        let head = running.isEmpty
-            ? finishedLabel(all)
-            : [agents > 0 ? (agents == 1 ? "1 subagent" : "\(agents) subagents") : "", cmds > 0 ? (cmds == 1 ? "1 background command" : "\(cmds) background commands") : ""].filter { !$0.isEmpty }.joined(separator: " · ") + " running"
-        let lead = running.first ?? all.last
+    /// "2 subagents · 1 background command running", "1 subagent finished",
+    /// "1 subagent finished · 1 background command running".
+    static func summary(agents: [AgentTask], commands: [AgentTask]) -> String {
+        func n(_ k: Int, _ what: String) -> String { k == 1 ? "1 \(what)" : "\(k) \(what)s" }
+        let a = agents.isEmpty ? "" : n(agents.count, "subagent"), c = commands.isEmpty ? "" : n(commands.count, "background command")
+        if let first = agents.first, !first.running { return c.isEmpty ? "\(a) finished" : "\(a) finished · \(c) running" }
+        return [a, c].filter { !$0.isEmpty }.joined(separator: " · ") + " running"
+    }
+
+    func bar(agents: [AgentTask], commands: [AgentTask]) -> some View {
+        let shown = agents + commands
+        let live = shown.filter(\.running)
         return HStack(spacing: 10) {
             HStack(spacing: -6) {
-                ForEach(Array((running.isEmpty ? Array(all.suffix(3)) : Array(running.prefix(3))).enumerated()), id: \.element.id) { _, t in
-                    TaskMark(task: t, size: 20)
-                }
+                ForEach(Array(shown.prefix(3))) { t in TaskMark(task: t, size: 20) }
             }
-            Text(head).font(T.ui(12, .medium)).foregroundStyle(running.isEmpty ? T.text2 : T.text).lineLimit(1).layoutPriority(1)
-            if let t = lead, t.running {
+            Text(TaskStrip.summary(agents: agents, commands: commands)).font(T.ui(12, .medium)).foregroundStyle(live.isEmpty ? T.text2 : T.text).lineLimit(1).layoutPriority(1)
+            if let t = live.first {
                 Text(t.activity.isEmpty ? t.title : t.activity).font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.tail).shimmer()
             }
             Spacer(minLength: 8)
@@ -217,45 +227,61 @@ struct TaskStrip: View {
         }
         .padding(.horizontal, 12).frame(height: 34)
         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(hover.v || open.v ? T.hover : T.raised.opacity(0.85)))
-        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(running.isEmpty ? T.line : T.yellow.opacity(0.25), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(live.isEmpty ? T.line : T.yellow.opacity(0.25), lineWidth: 1))
         .contentShape(Rectangle())
-        .animation(M.snappy, value: running.count)
+        .animation(M.snappy, value: live.count)
     }
 }
 
+/// The strip's list, newest first: what's running (subagents first), then
+/// the finished subagents; finished background commands wait behind a link.
 struct TaskListPanel: View {
     @Environment(AppModel.self) var model
     let runId: String
     let dismiss: () -> Void
+    @StateObject private var showCommands = Box(false)
 
     var body: some View {
-        let all = model.agentTasks(runId)
-        let running = all.filter(\.running).reversed()
-        let done = all.filter { !$0.running }.reversed()
+        let all = Array(model.agentTasks(runId).reversed())
+        let running = all.filter { $0.running && $0.isAgent } + all.filter { $0.running && !$0.isAgent }
+        let folded = all.filter(\.finishedCommand)
+        let done = all.filter { $0.isAgent && !$0.running } + (showCommands.v ? folded : [])
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "square.stack.3d.down.right").font(.system(size: 12, weight: .medium)).foregroundStyle(T.text2)
-                Text("Tasks").font(T.ui(13, .semibold))
-                Text(verbatim: "\(all.count)").font(T.ui(12)).foregroundStyle(T.text3).monospacedDigit()
-                Spacer()
-                Text("Subagents and background commands").font(T.ui(11)).foregroundStyle(T.text3)
-            }
-            .padding(.horizontal, 14).frame(height: 40)
+            header(count: running.count + done.count)
             Hairline()
-            ScrollView {
-                VStack(spacing: 1) {
-                    if !running.isEmpty { SectionLabel(text: "Running", count: running.count) }
-                    ForEach(Array(running)) { t in row(t) }
-                    if !done.isEmpty { SectionLabel(text: "Finished", count: done.count) }
-                    ForEach(Array(done)) { t in row(t) }
-                }
-                .padding(5)
-            }
-            .scrollIndicators(.never)
-            .frame(maxHeight: 420)
+            ScrollView { list(running: running, done: done, folded: showCommands.v ? 0 : folded.count) }
+                .scrollIndicators(.never)
+                .frame(maxHeight: 420)
         }
         .frame(width: 440)
         .background(T.raised)
+    }
+
+    func header(count: Int) -> some View {
+        HStack(spacing: 8) {
+            Image(systemName: "square.stack.3d.down.right").font(.system(size: 12, weight: .medium)).foregroundStyle(T.text2)
+            Text("Tasks").font(T.ui(13, .semibold))
+            Text(verbatim: "\(count)").font(T.ui(12)).foregroundStyle(T.text3).monospacedDigit()
+            Spacer()
+            Text("Subagents and background commands").font(T.ui(11)).foregroundStyle(T.text3)
+        }
+        .padding(.horizontal, 14).frame(height: 40)
+    }
+
+    /// `folded`: the finished commands still behind "Show N finished commands".
+    func list(running: [AgentTask], done: [AgentTask], folded: Int) -> some View {
+        VStack(spacing: 1) {
+            if !running.isEmpty { SectionLabel(text: "Running", count: running.count) }
+            ForEach(running) { t in row(t) }
+            if !done.isEmpty { SectionLabel(text: "Finished", count: done.count) }
+            ForEach(done) { t in row(t) }
+            if folded > 0 {
+                LinkButton(folded == 1 ? "Show 1 finished command" : "Show \(folded) finished commands") { withAnimation(M.snappy) { showCommands.v = true } }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .padding(.horizontal, 10).frame(height: 30)
+            }
+        }
+        .padding(5)
     }
 
     func row(_ t: AgentTask) -> some View {

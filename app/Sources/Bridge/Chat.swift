@@ -102,7 +102,12 @@ struct ChatView: View {
                 if s.isOrchestrator { Image(systemName: "sparkles").foregroundStyle(T.purple) } else { SessionIcon(session: s, size: 14) }
                 if !s.issueKey.isEmpty && !s.title.hasPrefix(s.issueKey) { Text(s.issueKey).font(T.mono(12.5)).foregroundStyle(T.text3) }
                 Text(s.isOrchestrator ? "Orchestrator" : s.title).font(T.ui(14, .semibold)).foregroundStyle(T.text).lineLimit(1)
-                if s.isOrchestrator { OrchestratorProjectPicker(session: s) }
+                if s.isOrchestrator {
+                    OrchestratorProjectPicker(session: s)
+                    SourceControlButton(on: model.chatTab == "changes") {
+                        withAnimation(M.snappy) { model.showTab(model.chatTab == "changes" ? "chat" : "changes", of: s.id) }
+                    }
+                }
                 if model.isLive(s) && !model.isAwaiting(s) { LiveBadge().transition(.scale.combined(with: .opacity)) }
             } else {
                 Text(run["who"].nonEmpty ?? id).font(T.ui(14, .semibold))
@@ -123,8 +128,10 @@ struct ChatView: View {
                     SessionMenu(session: s, inChat: true)
                 }
             }
-            IconButton(icon: "sidebar.right", help: model.inspectorShown ? "Hide details (⌥⌘I)" : "Show details (⌥⌘I)") {
-                model.toggleDetails()
+            if session?.isOrchestrator != true {
+                IconButton(icon: "sidebar.right", help: model.inspectorShown ? "Hide details (⌥⌘I)" : "Show details (⌥⌘I)") {
+                    model.toggleDetails()
+                }
             }
         }
         .padding(.horizontal, 20)
@@ -150,8 +157,8 @@ struct SessionTabs: View {
         let webTabs = model.browserTabs[runId] ?? []
         HStack(spacing: pane == nil ? 4 : 2) {
             tab("chat", icon: "bubble.left", label: "Chat")
-            let scm = session?.isOrchestrator == true
-            tab("changes", icon: scm ? "arrow.triangle.branch" : "plusminus", label: scm ? "Source Control" : "Changes")
+            // An orchestrator's Source Control is its header's button, not a tab.
+            if session?.isOrchestrator != true { tab("changes", icon: "plusminus", label: "Changes") }
             if model.terminalTabs.contains(runId) {
                 tab("term", icon: "terminal", label: "Terminal", close: { model.closeTerminalTab(runId) })
                     .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .leading)))
@@ -212,8 +219,10 @@ struct SessionTabs: View {
             }
             Section {
                 Button { model.openTerminalTab(runId) } label: { Label("Terminal", systemImage: "terminal") }
-                Button { model.toggleDetails(pane?.id) } label: {
-                    Label(model.detailsShown(pane?.id) ? "Hide Details" : "Show Details", systemImage: "sidebar.right")
+                if s?.isOrchestrator != true {
+                    Button { model.toggleDetails(pane?.id) } label: {
+                        Label(model.detailsShown(pane?.id) ? "Hide Details" : "Show Details", systemImage: "sidebar.right")
+                    }
                 }
                 Button { model.splitRight() } label: { Label("Split Right", systemImage: "rectangle.split.2x1") }
             }
@@ -371,7 +380,7 @@ struct Transcript: View {
                 if nav.following { DispatchQueue.main.async { proxy.scrollTo("end", anchor: .bottom) } }
             }
             .onDisappear { if model.messageNavs[runId] === nav { model.messageNavs[runId] = nil } }
-            .onChange(of: messages.count, initial: true) { nav.update(messages) }
+            .onChange(of: messages.count, initial: true) { nav.update(messages, jumpOnSend: model.jumpOnSend) }
         }
     }
 }
@@ -1191,19 +1200,21 @@ struct OrchestratorProjectPicker: View {
 struct BriefButton: View {
     @Environment(AppModel.self) var model
     let orchestrator: String
-    /// Fills its row, beside Catch up in the orchestrator's details.
-    var fill = false
+    var small = false
 
     var body: some View {
-        Menu {
-            ForEach(["3h", "8h", "24h", "3d"], id: \.self) { w in
-                Button { Task { await model.brief(orchestrator, since: w) } } label: { Label("The last \(w)", systemImage: "clock.arrow.circlepath") }
-            }
-        } label: { Label("Brief me", systemImage: "sparkles").frame(maxWidth: fill ? .infinity : nil) } primaryAction: {
+        Menu { windows } label: { Label("Brief me", systemImage: "sparkles") } primaryAction: {
             Task { await model.brief(orchestrator) }
         }
-        .menuStyle(.button).buttonStyle(LButton()).fixedSize(horizontal: !fill, vertical: false)
-        .help("A full brief of the last 8 hours: what needs you, Slack, to-dos, workers, what moved (/brief). The arrow picks another window")
+        .menuStyle(.button).buttonStyle(LButton(small: small)).fixedSize()
+        .contextMenu { windows }
+        .help("A full brief of the last 8 hours: what needs you, Slack, to-dos, workers, what moved (/brief). Hold or right-click for another window")
+    }
+
+    @ViewBuilder var windows: some View {
+        ForEach(["3h", "8h", "24h", "3d"], id: \.self) { w in
+            Button { Task { await model.brief(orchestrator, since: w) } } label: { Label("The Last \(w)", systemImage: "clock.arrow.circlepath") }
+        }
     }
 }
 
@@ -1211,12 +1222,44 @@ struct BriefButton: View {
 struct CatchUpButton: View {
     @Environment(AppModel.self) var model
     let orchestrator: String
+    var small = false
 
     var body: some View {
-        Button { Task { await model.catchUp(orchestrator) } } label: {
-            Label("Catch up", systemImage: "text.bubble").frame(maxWidth: .infinity)
+        Button { Task { await model.catchUp(orchestrator) } } label: { Label("Catch up", systemImage: "text.bubble") }
+            .buttonStyle(LButton(small: small)).fixedSize()
+            .help("Ask “\(AppModel.catchUpPrompt)”")
+    }
+}
+
+/// An orchestrator's two quick asks, attached just above its composer's right
+/// edge (the full page and the pinned dock alike); a worker's composer has none.
+struct OrchestratorAsks: View {
+    @Environment(AppModel.self) var model
+    let runId: String
+
+    var body: some View {
+        if model.isOrchestratorRun(runId) {
+            HStack(spacing: 6) {
+                Spacer(minLength: 0)
+                BriefButton(orchestrator: runId, small: true)
+                CatchUpButton(orchestrator: runId, small: true)
+            }
+            // The composer's frame is inset 32 with 8 above: these sit just over its top-right corner.
+            .padding(.horizontal, 40).padding(.top, 6).padding(.bottom, -4)
+            .frame(maxWidth: 920)
+            .frame(maxWidth: .infinity)
         }
-        .buttonStyle(LButton())
-        .help("Ask “\(AppModel.catchUpPrompt)”")
+    }
+}
+
+/// An orchestrator's Source Control (its project's checkout), opened in place
+/// of the chat and back: beside its project chip, where workers have tabs.
+struct SourceControlButton: View {
+    let on: Bool
+    var size: CGFloat = B.regular
+    let toggle: () -> Void
+
+    var body: some View {
+        IconButton(icon: "arrow.triangle.branch", help: on ? "Back to the chat" : "Source Control: the project's checkout", size: size, on: on, action: toggle)
     }
 }

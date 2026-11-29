@@ -62,9 +62,9 @@ struct DetailsPanel: View {
         }
     }
 
+    /// A worker's: an orchestrator has no Details (`paneShowsDetails`).
     @ViewBuilder func sections(_ s: Session?) -> some View {
-        if let s, s.isOrchestrator { OrchestratorPanel(session: s) }
-        if let s, !s.isOrchestrator {
+        if let s {
             PropSection(title: "Properties") { PropertyRows(session: s) }
             PropSection(title: "Links") { LinkRows(session: s) }
             if !s.prUrl.isEmpty { PRActivitySection(runId: id, url: s.prUrl) }
@@ -75,72 +75,6 @@ struct DetailsPanel: View {
             PropSection(title: "Report") { ReportView(parsed: parsed) }
         }
         if let s { NextStep(session: s) }
-    }
-}
-
-// MARK: orchestrator
-
-/// The orchestrator's column: where it works, its workers, quick actions.
-struct OrchestratorPanel: View {
-    @Environment(AppModel.self) var model
-    let session: Session
-
-    var body: some View {
-        let p = model.project(session.project) ?? model.projects.first
-        // Default's orchestrator oversees every session; a project's, its own.
-        let workers = model.boardSessions.filter { p == nil || p!.root || $0.project == p!.id }
-        let live = workers.filter { model.isLive($0) && model.column(of: $0) != .needs }
-        PropSection(title: "Orchestrator") {
-            VStack(alignment: .leading, spacing: 2) {
-                if let p {
-                    PropRow(label: "Project") {
-                        HStack(spacing: 6) { ProjectBadge(project: p, size: 14); Text(p.name).font(T.ui(12.5)) }
-                    }
-                    if !p.path.isEmpty {
-                        PropRow(label: p.root ? "Folder" : "Repo") { CopyValue(text: p.path, shown: p.root ? p.shortPath : (p.path as NSString).lastPathComponent, what: "Path", reveal: true) }
-                    }
-                }
-                PropRow(label: "Sessions") {
-                    Text(verbatim: live.isEmpty ? "\(workers.count)" : "\(live.count) running · \(workers.count)").font(T.ui(12.5)).monospacedDigit()
-                }
-            }
-        }
-        PropSection(title: "Actions") {
-            HStack(spacing: 6) {
-                BriefButton(orchestrator: session.id, fill: true)
-                CatchUpButton(orchestrator: session.id)
-            }
-        }
-        if !workers.isEmpty {
-            PropSection(title: "Recent sessions") {
-                VStack(alignment: .leading, spacing: 1) {
-                    ForEach(Array(workers.prefix(8))) { w in WorkerRow(session: w) }
-                }
-            }
-        }
-    }
-}
-
-private struct WorkerRow: View {
-    @Environment(AppModel.self) var model
-    let session: Session
-    @StateObject private var hover = Box(false)
-    var body: some View {
-        Button { model.open(session.id) } label: {
-            HStack(spacing: 8) {
-                SessionIcon(session: session, size: 13)
-                Text(session.title).font(T.ui(12.5)).foregroundStyle(T.text).lineLimit(1)
-                Spacer(minLength: 4)
-                if model.isLive(session) { LiveIcon(size: 10) }
-            }
-            .padding(.horizontal, 8).frame(height: 28)
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(hover.v ? T.hover : .clear))
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .padding(.horizontal, -8)
-        .hoverBox(hover)
-        .contextMenu { SessionMenu(session: session) }
     }
 }
 
@@ -686,7 +620,7 @@ struct NextStep: View {
 
     var body: some View {
         let s = session
-        let run = !s.isTask && !s.worked && !s.isOrchestrator
+        let run = !s.isTask && !s.worked
         let worker = s.isTask && !model.isLive(s) && s.taskStatus != "cleaned" && s.taskStatus != "imported"
         if run || worker {
             PropSection(title: "Next step") {
@@ -767,7 +701,7 @@ struct DrawerStrip: View {
         let s = model.sessions.first { $0.id == id }
         HStack(spacing: 10) {
             Text("Details").font(T.ui(12, .semibold)).foregroundStyle(T.text2)
-            if let s, !s.isOrchestrator {
+            if let s {
                 let d = model.statusDisplay(s)
                 HStack(spacing: 5) {
                     StatusIcon(kind: d.kind, color: d.color, size: 11)

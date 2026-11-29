@@ -863,6 +863,7 @@ struct PullsView: View {
     var body: some View {
         VStack(spacing: 0) {
             PageHeader(title: "GitHub", subtitle: model.pulls["login"].nonEmpty.map { "@\($0)" } ?? "", icon: "arrow.triangle.pull") {
+                if model.githubAccounts.count > 1 { GithubAccountPicker() }
                 SlidingTabs(tabs: [
                     .init(id: "all", label: "All"),
                     .init(id: "attention", label: "Needs attention", count: attention.count, hot: true),
@@ -889,6 +890,7 @@ struct PullsView: View {
                 }
             }
         }
+        .task { await model.loadGithubAccounts() }
     }
 
     var attention: [PullRequest] { model.openPulls.filter(\.needsAttention) }
@@ -912,6 +914,30 @@ struct PullsView: View {
                 GroupHeader(title: title, count: prs.count, icon: icon)
             }
         }
+    }
+}
+
+/// Which of gh's accounts the GitHub page reads as, for this app session;
+/// the default is Settings › Sources › GitHub. Shown with two or more.
+struct GithubAccountPicker: View {
+    @Environment(AppModel.self) var model
+
+    var body: some View {
+        let current = model.pulls["login"].string
+        Menu {
+            Section("GitHub Account") {
+                ForEach(model.githubAccounts, id: \.self) { a in
+                    Button { model.readPulls(as: a) } label: {
+                        if a == current { Label(a, systemImage: "checkmark") } else { Text(a) }
+                    }
+                }
+            }
+            Button { model.openSettings(.sources) } label: { Label("Default Account in Settings…", systemImage: "gearshape") }
+        } label: {
+            PickerChip(text: "") { Image(systemName: "person.crop.circle").font(.system(size: 12, weight: .medium)) }
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        .help("Read GitHub as another of gh's accounts, for this app session")
     }
 }
 

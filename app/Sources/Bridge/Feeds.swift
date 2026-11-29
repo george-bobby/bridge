@@ -108,7 +108,7 @@ struct SourceSetup: View {
         VStack(spacing: 12) {
             EmptyState(icon: kind.icon, title: "Connect \(kind.label)", detail: how)
                 .frame(maxHeight: 260)
-            OpenSettingsButton(pane: "integrations", label: "Add \(kind.key ?? "the key") in Settings")
+            OpenSettingsButton(pane: "sources", label: "Add \(kind.key ?? "the key") in Settings")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -323,7 +323,7 @@ struct IncidentRow: View {
 // MARK: Granola
 
 extension AppModel {
-    /// Granola's notes, only your own when Settings › Integrations › Granola says so
+    /// Granola's notes, only your own when Settings › Sources › Granola says so
     /// (and the server knew who you are: git's user.email).
     var granolaNotes: [JSON] {
         let all = granola["notes"].array
@@ -350,7 +350,7 @@ struct GranolaView: View {
             } else if !model.granola["configured"].bool {
                 SourceSetup(kind: .granola, how: "In the Granola app: Settings › Connectors › API keys › Create new key (Business and Enterprise plans; on Enterprise an admin turns API access on first). Paste it as GRANOLA_API_KEY.")
             } else if notes.isEmpty {
-                EmptyState(icon: "note.text", title: "No notes yet", detail: model.granola["notes"].array.isEmpty ? "Notes show up here once Granola has summarised them." : "Only my notes is on (Settings › Integrations › Granola): the recent ones are all shared with you.")
+                EmptyState(icon: "note.text", title: "No notes yet", detail: model.granola["notes"].array.isEmpty ? "Notes show up here once Granola has summarised them." : "Only my notes is on (Settings › Sources › Granola): the recent ones are all shared with you.")
             } else {
                 HStack(spacing: 0) {
                     ScrollView {

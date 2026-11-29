@@ -372,9 +372,6 @@ final class AppModel {
     var pinnedCollapsed = UserDefaults.standard.bool(forKey: "pin.collapsed") {
         didSet { UserDefaults.standard.set(pinnedCollapsed, forKey: "pin.collapsed") }
     }
-    /// The pinned orchestrator's properties: a drawer under its chat, and folded to its strip.
-    var pinnedDetails = false
-    var pinnedDrawerFolded = false
     /// A session or tab is being dragged: panes show their drop zones.
     var paneDragActive = false
     /// The pane and edge a drag would land on, for the highlight.
@@ -434,6 +431,14 @@ final class AppModel {
     private(set) var issues: [Issue] = []
     @ObservationIgnored private var pullsByURL: [String: PullRequest] = [:]
     @ObservationIgnored private(set) var issuesByKey: [String: Issue] = [:]
+    /// gh's github.com accounts (`/api/github/accounts`): the GitHub page's
+    /// account picker and Settings › Sources' default.
+    var githubAccounts: [String] = []
+    /// The account the pulls feed reads as for this app session, picked on the
+    /// GitHub page; "" is the default (harness `githubAccount`, else gh's active one).
+    var pullsAccount = ""
+    /// Bumped when the feed's account changes: an answer asked for before it is dropped.
+    @ObservationIgnored private var pullsGen = 0
     var ports: JSON = .null
     /// Vercel deployments, incident.io incidents, Granola notes, Datadog monitors and errors (Feeds.swift).
     var vercel: JSON = .null
@@ -442,7 +447,7 @@ final class AppModel {
     var datadog: JSON = .null
     /// Modal apps, containers and spend, through the modal CLI (Feeds.swift `ModalView`).
     var modal: JSON = .null
-    /// Sources hidden from the sidebar (Settings › Integrations).
+    /// Sources hidden from the sidebar (each Settings › Sources group's "In sidebar").
     var hiddenSources = Sources.hidden
     var loading: Set<String> = []
     /// Sources a refresh button asked for; background polls never spin a button.
@@ -460,9 +465,17 @@ final class AppModel {
     @ObservationIgnored var messageNavs: [String: MessageNav] = [:]
     func taskData(_ id: String) -> JSON { id == openId ? openTask : taskCache[id] ?? .null }
 
-    /// "system", "light" or "dark" (Settings › General › Appearance).
+    /// "system", "light" or "dark" (Settings › Appearance › Theme).
     var appearance = Appearance.current {
         didSet { Appearance.save(appearance) }
+    }
+    /// Settings › Appearance › Hide merged chats: they leave the sidebar's projects (`isMerged`).
+    var hideMerged = UserDefaults.standard.object(forKey: "sidebar.hideMerged") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(hideMerged, forKey: "sidebar.hideMerged") }
+    }
+    /// Settings › Appearance › Jump to the latest message when I send (`MessageNav.update`).
+    var jumpOnSend = UserDefaults.standard.bool(forKey: "chat.jumpOnSend") {
+        didSet { UserDefaults.standard.set(jumpOnSend, forKey: "chat.jumpOnSend") }
     }
     var sidebarHidden = UserDefaults.standard.bool(forKey: "sidebar.hidden") {
         didSet { UserDefaults.standard.set(sidebarHidden, forKey: "sidebar.hidden") }
@@ -508,9 +521,10 @@ final class AppModel {
 
     /// A project's chats in three groups, newest first within each: waiting on
     /// you (an ask, or the board's Needs You), then in progress or in review,
-    /// then done (PR merged or closed, cleaned up) at the bottom.
+    /// then done (PR merged or closed, cleaned up) at the bottom. Merged ones
+    /// leave it while `hideMerged` is on; Sessions and ⌘K still list them.
     func sidebarSessions(in projectId: String) -> [Session] {
-        sessions(in: projectId).filter { !$0.pinned }
+        sessions(in: projectId).filter { !$0.pinned && !(hideMerged && isMerged($0)) }
             .map { ($0, attentionRank($0)) }
             .sorted { $0.1 != $1.1 ? $0.1 < $1.1 : $0.0.updatedAt > $1.0.updatedAt }
             .map(\.0)
@@ -652,6 +666,15 @@ final class AppModel {
     func isLive(_ s: Session) -> Bool { running.contains(s.id) || s.action == "running" || s.j["live"].bool }
     func isAwaiting(_ s: Session) -> Bool { awaiting.contains(s.id) || s.j["awaiting"].bool }
 
+    /// In Done because its PR merged, with nothing live or waiting on you
+    /// since. A PR no gh account can read counts as landed after 14 days, as
+    /// on the board.
+    func isMerged(_ s: Session) -> Bool {
+        guard !s.prUrl.isEmpty, !isLive(s), !isAwaiting(s), column(of: s) == .done else { return false }
+        if let p = pr(for: s.prUrl) { return p.state == "MERGED" }
+        return Date().timeIntervalSince1970 - s.updatedAt > 14 * 86400
+    }
+
     /// A URL without its query or fragment, trailing slashes or case.
     func norm(_ u: String) -> String {
         Memo.string(Memo.urls, u) {
@@ -678,9 +701,9 @@ final class AppModel {
         if st == "cleaned" || st == "stopped" { return .done }
         // Brought in from an agent's own history: nothing has run here yet.
         if st == "imported" && !isLive(s) { return .backlog }
-        // A PR missing from the feed is unknown, not closed: the feed holds only
-        // your PRs and reviews asked of you, so stay in review until it's seen.
-        // Past the feed's 14-day merged window, an unseen PR is taken as landed.
+        // The feed looks up every chat's PR, closed ones too, so one missing from
+        // it is one no gh account can read (or a feed not loaded yet): stay in
+        // review, and past 14 days without a word take it as landed.
         if !s.prUrl.isEmpty { return Date().timeIntervalSince1970 - s.updatedAt > 14 * 86400 ? .done : .review }
         // "idle": it answered and stopped without code to report.
         if st == "ready-for-review" || st == "pushed-follow-up" || st == "idle" { return .review }
@@ -1197,8 +1220,13 @@ final class AppModel {
         loading.insert(name)
         if refresh { refreshing.insert(name) }
         defer { loading.remove(name); refreshing.remove(name) }
+        let account = name == "pulls" ? pullsAccount : "", gen = pullsGen
+        let query = [refresh ? "refresh=1" : "", account.isEmpty ? "" : "account=\(API.q(account))"].filter { !$0.isEmpty }.joined(separator: "&")
+        // The account changed while this feed was on its way: read the new one instead.
+        let switched = { name == "pulls" && gen != self.pullsGen }
         do {
-            let out = try await API.get("/api/sources/\(name)\(refresh ? "?refresh=1" : "")")
+            let out = try await API.get("/api/sources/\(name)\(query.isEmpty ? "" : "?" + query)")
+            if switched() { Task { await self.load(name) }; return }
             switch name {
             case "pulls": pulls = out
             case "linear": linear = out
@@ -1211,8 +1239,32 @@ final class AppModel {
             }
             errors[name] = out["stale"].nonEmpty
         } catch {
+            if switched() { Task { await self.load(name) }; return }
             errors[name] = error.localizedDescription
         }
+    }
+
+    func loadGithubAccounts() async {
+        guard let out = try? await API.get("/api/github/accounts") else { return }
+        let logins = out["accounts"].array.filter { $0["host"].string == "github.com" }.map { $0["login"].string }
+        if logins != githubAccounts { githubAccounts = logins }
+    }
+
+    /// The GitHub page (and the PRs every chat links to) as another of gh's accounts, for this app session.
+    func readPulls(as login: String) {
+        guard login != pullsAccount else { return }
+        pullsAccount = login
+        pullsGen += 1
+        Task { await load("pulls") }
+    }
+
+    /// Settings › Sources › GitHub's default account ("" is gh's active one); once
+    /// saved, the GitHub page goes back to it (a refused pick leaves the page as it was).
+    func setDefaultGithubAccount(_ login: String) async {
+        guard await saveConfig(["harness": ["githubAccount": login]]) else { return }
+        pullsAccount = ""
+        pullsGen += 1
+        await load("pulls")
     }
 
     private func applyState(_ s: JSON) {
@@ -1610,10 +1662,15 @@ final class AppModel {
 
     func setMode(_ mode: String) async { await act { try await API.post("/api/mode", ["mode": mode]) } }
 
-    func saveConfig(_ patch: [String: Any]) async {
-        await act {
+    /// False when the server refused it (said in a toast).
+    @discardableResult func saveConfig(_ patch: [String: Any]) async -> Bool {
+        do {
             try await API.post("/api/config", patch)
-            if let s = try? await API.get("/api/state") { self.applyState(s) }
+            if let s = try? await API.get("/api/state") { applyState(s) }
+            return true
+        } catch {
+            say(error.localizedDescription, bad: true)
+            return false
         }
     }
 

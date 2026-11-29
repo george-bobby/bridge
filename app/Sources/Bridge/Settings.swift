@@ -7,18 +7,19 @@ import SwiftUI
 // save bar. Secrets are write-only: the server only says whether one is set.
 
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, agents, rules, pipeline, mcp, plugins, tokens, integrations, projects, notifications, advanced
+    case general, appearance, agents, rules, pipeline, mcp, plugins, tokens, sources, projects, notifications, advanced
     var id: String { rawValue }
     var label: String {
         switch self {
         case .general: return "General"
+        case .appearance: return "Appearance"
         case .agents: return "Agents"
         case .rules: return "Rules"
         case .pipeline: return "Pipeline"
         case .mcp: return "Customize"
         case .plugins: return "Plugins"
         case .tokens: return "Tokens"
-        case .integrations: return "Integrations"
+        case .sources: return "Sources"
         case .projects: return "Projects"
         case .notifications: return "Notifications"
         case .advanced: return "Advanced"
@@ -27,13 +28,14 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .general: return "gearshape"
+        case .appearance: return "paintbrush"
         case .agents: return "cpu"
         case .rules: return "checklist"
         case .pipeline: return "arrow.triangle.branch"
         case .mcp: return "wrench.and.screwdriver"
         case .plugins: return "puzzlepiece.extension"
         case .tokens: return "flame"
-        case .integrations: return "square.stack.3d.up"
+        case .sources: return "square.stack.3d.up"
         case .projects: return "folder"
         case .notifications: return "bell"
         case .advanced: return "slider.horizontal.3"
@@ -41,14 +43,15 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     }
     var blurb: String {
         switch self {
-        case .general: return "Appearance, the server, and how much Bridge asks you."
+        case .general: return "The server, and how much Bridge asks you."
+        case .appearance: return "Light or dark, which chats the sidebar keeps, and where a chat scrolls when you send."
         case .agents: return "The agents on this Mac, and what a new session starts with."
         case .rules: return "House rules every session follows, in every repo: added to each worker's and orchestrator's instructions."
         case .pipeline: return "How every new session works its task: gather context, check it isn't built, plan or build, verify, open the PR and see it through review and CI."
         case .mcp: return "What each agent loads: MCP servers and skills. Changes go into the agent's own folders and config."
         case .plugins: return "Plugins for every agent on this Mac, by agent. Changes go through each agent's own CLI."
         case .tokens: return "What the agents on this Mac spent, from CodeBurn, which MCP servers Bridge's sessions load, and the token savers you can switch on for them."
-        case .integrations: return "Connect your tools. Bridge works out who you are and which repo from each connection; nothing else to type. Keys are stored in .env and never shown again."
+        case .sources: return "The sidebar's Sources: connect each tool and pick which ones show. Bridge works out who you are and which repo from each connection; keys are stored in .env and never shown again."
         case .projects: return "Default and your repositories, each with its own orchestrator, and what workers in each may do on their own."
         case .notifications: return "When Bridge interrupts you, on this Mac."
         case .advanced: return "Every key set in your .env. Values stay hidden until you reveal them; secrets can only be replaced."
@@ -95,7 +98,7 @@ enum Prefs {
         return words.allSatisfy { hay.contains($0) }
     }
 
-    /// The connection keys: edited in Integrations. Everything else in .env is
+    /// The connection keys: edited in Sources. Everything else in .env is
     /// an override for something Bridge works out itself, under Advanced.
     static let connectionKeys = ["SLACK_USER_TOKEN", "LINEAR_API_KEY", "VERCEL_TOKEN", "INCIDENT_API_KEY", "GRANOLA_API_KEY", "DD_API_KEY", "DD_APP_KEY", "DD_SITE", "MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET"]
 }
@@ -118,9 +121,11 @@ struct SettingEntry {
     let query: String
 
     static let all: [SettingEntry] = [
-        .init(pane: .general, title: "Theme", words: "appearance theme light dark mode system color", query: "theme"),
         .init(pane: .general, title: "Restart the server", words: "restart server reload", query: "restart server"),
         .init(pane: .general, title: "Relay mode", words: "relay mode normal quiet away off inbox outcomes orchestrator workers", query: "relay mode"),
+        .init(pane: .appearance, title: "Theme", words: "appearance theme light dark mode system color", query: "theme"),
+        .init(pane: .appearance, title: "Hide merged chats", words: "appearance hide merged chats sidebar projects pr done", query: "hide merged"),
+        .init(pane: .appearance, title: "Jump to the latest message when I send", words: "appearance jump latest message send scroll end follow chat transcript", query: "jump latest"),
         .init(pane: .agents, title: "Installed agents", words: "agent installed version claude codex cursor devin", query: "agent installed"),
         .init(pane: .agents, title: "Default agent", words: "default agent new sessions", query: "default agent"),
         .init(pane: .agents, title: "Default model", words: "default model new sessions", query: "default model"),
@@ -136,16 +141,17 @@ struct SettingEntry {
         .init(pane: .mcp, title: "MCP servers", words: "mcp server tools customize", query: ""),
         .init(pane: .plugins, title: "Plugins", words: "plugins plugin claude code codex cursor devin marketplace install remove", query: ""),
         .init(pane: .tokens, title: "MCP servers in Bridge sessions", words: "mcp servers tools tokens bridge sessions orchestrator workers", query: "mcp servers"),
-        .init(pane: .integrations, title: "GitHub", words: "github pull requests gh login checks", query: "github"),
-        .init(pane: .integrations, title: "Linear", words: "linear issues api key team tickets", query: "linear"),
-        .init(pane: .integrations, title: "Slack", words: "slack token mentions channels threads", query: "slack"),
-        .init(pane: .integrations, title: "Slack watch", words: "slack watch mentions mode off triage poll interval check every minutes watched channels", query: "slack watch"),
-        .init(pane: .integrations, title: "Slack pipeline", words: "slack pipeline works in model reply linear ticket bot review memories", query: "slack pipeline"),
-        .init(pane: .integrations, title: "Vercel", words: "vercel deployments token", query: "vercel"),
-        .init(pane: .integrations, title: "incident.io", words: "incident.io incidents api key", query: "incidents"),
-        .init(pane: .integrations, title: "Granola", words: "granola meeting notes api key", query: "granola"),
-        .init(pane: .integrations, title: "Modal", words: "modal apps containers gpu inference billing spend token", query: "modal"),
-        .init(pane: .integrations, title: "Only my Granola notes", words: "granola only my notes private shared public hide", query: "granola"),
+        .init(pane: .sources, title: "GitHub", words: "github pull requests gh login checks", query: "github"),
+        .init(pane: .sources, title: "GitHub default account", words: "github default account accounts gh login", query: "github account"),
+        .init(pane: .sources, title: "Linear", words: "linear issues api key team tickets", query: "linear"),
+        .init(pane: .sources, title: "Slack", words: "slack token mentions channels threads", query: "slack"),
+        .init(pane: .sources, title: "Slack watch", words: "slack watch mentions mode off triage poll interval check every minutes watched channels", query: "slack watch"),
+        .init(pane: .sources, title: "Slack pipeline", words: "slack pipeline works in model reply linear ticket bot review memories", query: "slack pipeline"),
+        .init(pane: .sources, title: "Vercel", words: "vercel deployments token", query: "vercel"),
+        .init(pane: .sources, title: "incident.io", words: "incident.io incidents api key", query: "incidents"),
+        .init(pane: .sources, title: "Granola", words: "granola meeting notes api key", query: "granola"),
+        .init(pane: .sources, title: "Modal", words: "modal apps containers gpu inference billing spend token", query: "modal"),
+        .init(pane: .sources, title: "Only my Granola notes", words: "granola only my notes private shared public hide", query: "granola"),
         .init(pane: .notifications, title: "When a session needs you", words: "notify session needs you question ask", query: "notify ask"),
         .init(pane: .notifications, title: "When a worker reports", words: "notify worker outcome finished blocked stalled review", query: "notify worker"),
         .init(pane: .notifications, title: "When something new reaches you on Slack", words: "notify slack mention message", query: "notify slack"),
@@ -250,13 +256,14 @@ struct SettingsView: View {
         let q = searching ? query.v : ""
         switch p {
         case .general: GeneralSettings(q: q)
+        case .appearance: AppearanceSettings(q: q)
         case .agents: AgentSettings(env: env, q: q)
         case .rules: CommonRulesSettings(q: q)
         case .pipeline: PipelineSettings(q: q)
         case .mcp: CustomizeSettings(q: q)
         case .plugins: PluginsSettings(q: q)
         case .tokens: TokensSettings(q: q)
-        case .integrations: IntegrationSettings(env: env, q: q)
+        case .sources: SourceSettings(env: env, q: q)
         case .projects: ProjectSettings(q: q)
         case .notifications: NotificationSettings(q: q)
         case .advanced: AdvancedSettings(env: env, q: q)
@@ -720,17 +727,6 @@ struct GeneralSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SSection(title: "Appearance") {
-                if Prefs.hit(q, "appearance theme light dark mode system color") {
-                    SRow(title: "Theme", detail: "Light, dark, or follow macOS") {
-                        SlidingTabs(tabs: [
-                            .init(id: "system", label: "System", icon: "circle.lefthalf.filled"),
-                            .init(id: "light", label: "Light", icon: "sun.max"),
-                            .init(id: "dark", label: "Dark", icon: "moon"),
-                        ], selection: Binding(get: { model.appearance }, set: { v in model.appearance = v }))
-                    }
-                }
-            }
             SSection(title: "Server") {
                 if Prefs.hit(q, "restart server reload") {
                     SRow(title: "Restart the server", detail: "Reloads server/, .env and the skills. Running sessions restart with it.") {
@@ -744,6 +740,49 @@ struct GeneralSettings: View {
                         RelayModePicker()
                     }
                 }
+            }
+        }
+    }
+}
+
+// MARK: - Appearance
+
+struct AppearanceSettings: View {
+    @Environment(AppModel.self) var model
+    let q: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SSection(title: "Colors") { theme }
+            SSection(title: "Sidebar") { sidebar }
+            SSection(title: "Chat") { chat }
+        }
+    }
+
+    @ViewBuilder var theme: some View {
+        if Prefs.hit(q, "appearance theme light dark mode system color") {
+            SRow(title: "Theme", detail: "Light, dark, or follow macOS") {
+                SlidingTabs(tabs: [
+                    .init(id: "system", label: "System", icon: "circle.lefthalf.filled"),
+                    .init(id: "light", label: "Light", icon: "sun.max"),
+                    .init(id: "dark", label: "Dark", icon: "moon"),
+                ], selection: Binding(get: { model.appearance }, set: { v in model.appearance = v }))
+            }
+        }
+    }
+
+    @ViewBuilder var sidebar: some View {
+        if Prefs.hit(q, "appearance hide merged chats sidebar projects pr done") {
+            SRow(title: "Hide merged chats", detail: "Merged chats leave their project in the sidebar; Sessions and ⌘K still list them, and pinned ones stay pinned") {
+                SToggle(on: Binding(get: { model.hideMerged }, set: { v in withAnimation(M.snappy) { model.hideMerged = v } }))
+            }
+        }
+    }
+
+    @ViewBuilder var chat: some View {
+        if Prefs.hit(q, "appearance jump latest message send scroll end follow chat transcript") {
+            SRow(title: "Jump to the latest message when I send", detail: "When off, sending keeps your place; the chat follows the reply only if you were already at the end") {
+                SToggle(on: Binding(get: { model.jumpOnSend }, set: { v in model.jumpOnSend = v }))
             }
         }
     }
@@ -900,7 +939,7 @@ struct WorkerSettings: View {
     func save(_ patch: [String: Any]) { Task { await model.saveConfig(["harness": patch]) } }
 }
 
-// MARK: - Integrations
+// MARK: - Sources
 //
 // One group per service: a header with its status and "In sidebar" switch,
 // then only what that service needs. Identities, teams and repos are worked
@@ -908,7 +947,7 @@ struct WorkerSettings: View {
 // and the raw keys live under Advanced as overrides.
 
 /// A service's header: icon, name, what it powers, status, and the sidebar switch.
-struct IntegrationHeader: View {
+struct SourceHeader: View {
     @Environment(AppModel.self) var model
     let kind: SourceKind
     let title: String
@@ -940,7 +979,7 @@ struct IntegrationHeader: View {
     }
 }
 
-struct IntegrationSettings: View {
+struct SourceSettings: View {
     @Environment(AppModel.self) var model
     @ObservedObject var env: EnvStore
     let q: String
@@ -950,7 +989,7 @@ struct IntegrationSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if show("github pull requests gh login checks") { github }
+            if show("github pull requests gh login checks default account accounts") { github }
             if show("linear issues api key team tickets") { linear }
             if show("slack token watch mentions channels pipeline threads triage") { slack }
             if show("vercel deployments token") { vercel }
@@ -965,24 +1004,45 @@ struct IntegrationSettings: View {
     var github: some View {
         let login = model.pulls["login"].nonEmpty ?? id["github"]["login"].nonEmpty
         return VStack(alignment: .leading, spacing: 0) {
-            IntegrationHeader(kind: .github, title: "GitHub", detail: "Your pull requests, checks and reviews, through the gh CLI's login. Each project's repo comes from its own git remote.", connected: login != nil, status: login.map { "@\($0)" } ?? "")
+            SourceHeader(kind: .github, title: "GitHub", detail: "Your pull requests, checks and reviews, through the gh CLI's login. Each project's repo comes from its own git remote.", connected: login != nil, status: login.map { "@\($0)" } ?? "")
             SSection(title: "") {
                 SRow(title: login == nil ? "Not signed in" : "Signed in with gh", detail: login == nil ? "Run gh auth login in a terminal, then refresh" : "Bridge reads and opens PRs as @\(login!); branches start with \(id["derived"]["BRANCH_PREFIX"].nonEmpty ?? login!)/") {
                     if login == nil {
                         Button { ConsoleStore.shared.add(NSHomeDirectory()) } label: { Label("Open terminal", systemImage: "terminal") }.buttonStyle(LButton())
                     } else {
-                        IconButton(icon: "arrow.clockwise", help: "Check again", size: B.small) { Task { await model.load("pulls", refresh: true); await model.loadIdentity(refresh: true) } }
+                        IconButton(icon: "arrow.clockwise", help: "Check again", size: B.small) { Task { await model.load("pulls", refresh: true); await model.loadIdentity(refresh: true); await model.loadGithubAccounts() } }
                     }
+                }
+                defaultAccount
+            }
+        }
+        .task { await model.loadGithubAccounts() }
+    }
+
+    /// With two or more gh accounts: the one the feed reads as unless the GitHub page picks another.
+    @ViewBuilder var defaultAccount: some View {
+        let pick = model.config["harness"]["githubAccount"].string
+        if model.githubAccounts.count > 1 || !pick.isEmpty {
+            SRow(title: "Default account", detail: "What the GitHub page and the chats' PRs read as; the GitHub page can switch for a session") {
+                SSelect(value: pick, choices: accountChoices(pick)) { v in
+                    Task { await model.setDefaultGithubAccount(v) }
                 }
             }
         }
+    }
+
+    func accountChoices(_ pick: String) -> [(String, String)] {
+        var out: [(String, String)] = [("", "gh's active account")]
+        for a in model.githubAccounts { out.append((a, a)) }
+        if !pick.isEmpty && !model.githubAccounts.contains(pick) { out.append((pick, pick)) }
+        return out
     }
 
     var linear: some View {
         let teams = id["linear"]["teams"].array
         let on = model.linear["configured"].bool
         return VStack(alignment: .leading, spacing: 0) {
-            IntegrationHeader(kind: .linear, title: "Linear", detail: "Issues assigned to you, cross-linked to the sessions working on them. Sessions never see the key.", connected: on, status: id["linear"]["org"].nonEmpty ?? model.linear["viewer"].nonEmpty ?? "")
+            SourceHeader(kind: .linear, title: "Linear", detail: "Issues assigned to you, cross-linked to the sessions working on them. Sessions never see the key.", connected: on, status: id["linear"]["org"].nonEmpty ?? model.linear["viewer"].nonEmpty ?? "")
             SSection(title: "") {
                 ForEach(env.rows(["LINEAR_API_KEY"], ""), id: \.self) { EnvField(env: env, e: $0) }
                 if on && !teams.isEmpty {
@@ -999,7 +1059,7 @@ struct IntegrationSettings: View {
         let on = model.slack["configured"].bool
         let me = id["slack"]
         return VStack(alignment: .leading, spacing: 0) {
-            IntegrationHeader(kind: .slack, title: "Slack", detail: "Mentions, watched channels and threads, read as you with a user token: no bot to invite.", connected: on, status: model.slack["team"].nonEmpty ?? "")
+            SourceHeader(kind: .slack, title: "Slack", detail: "Mentions, watched channels and threads, read as you with a user token: no bot to invite.", connected: on, status: model.slack["team"].nonEmpty ?? "")
             SSection(title: "") {
                 ForEach(env.rows(["SLACK_USER_TOKEN"], ""), id: \.self) { EnvField(env: env, e: $0) }
                 if on, let name = me["name"].nonEmpty {
@@ -1009,7 +1069,7 @@ struct IntegrationSettings: View {
                     SRow(title: "Set up the Slack app", detail: "Create it from the manifest once, install it to yourself, and paste its xoxp- token above") {
                         HStack(spacing: 8) {
                             Button { openURL("https://api.slack.com/apps?new_app=1") } label: { Label("Create the app", systemImage: "arrow.up.right") }.buttonStyle(LButton())
-                            Button { openURL("https://github.com/george-bobby/bridge/blob/main/docs/slack.md") } label: { Label("Step-by-step guide", systemImage: "book") }.buttonStyle(LButton())
+                            SlackGuideButton()
                         }
                     }
                 }
@@ -1023,7 +1083,7 @@ struct IntegrationSettings: View {
 
     func keyGroup(_ kind: SourceKind, _ title: String, _ detail: String, _ keys: [String], on: Bool, status: String = "", link: (String, String)?) -> some View {
         VStack(alignment: .leading, spacing: 0) {
-            IntegrationHeader(kind: kind, title: title, detail: detail, connected: on, status: status)
+            SourceHeader(kind: kind, title: title, detail: detail, connected: on, status: status)
             SSection(title: "") {
                 ForEach(env.rows(keys, ""), id: \.self) { EnvField(env: env, e: $0) }
                 if !on, let link {

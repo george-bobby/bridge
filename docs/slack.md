@@ -12,7 +12,7 @@ it to yourself:
 3. **Install to Workspace** and allow it. (Some workspaces require an admin to
    approve new apps first; it's then approved once, for you.)
 4. Copy the **User OAuth Token** (`xoxp-…`) from **OAuth & Permissions**.
-5. In Bridge: **Settings › Integrations › Slack**, paste it, save and restart.
+5. In Bridge: **Settings › Sources › Slack**, paste it, save and restart.
 
 What the scopes are for:
 

@@ -29,7 +29,7 @@ watch and steer all of it.
 - **Archive, don't delete**: done chats leave the sidebar and board and come back from Sessions › Archived.
 - **Sources**: GitHub, Linear, Slack, Vercel deployments, incident.io incidents, Granola meeting notes, Datadog monitors and errors, and Modal apps, containers, GPUs and spend, cross-linked to the sessions working on them; pick which ones the sidebar shows.
 - **Preview deployments**: each PR's Vercel or Netlify preview in the sidebar, the PR list and the details panel; a click opens it in a browser tab next to the chat.
-- **Light and dark**: follows macOS, or pick one in Settings › General.
+- **Light and dark**: follows macOS, or pick one in Settings › Appearance.
 - **Projects**: an orchestrator and a memory per project (shared by Claude, Codex, Cursor and Devin; agents propose, you approve), plus **Default** for anything that isn't in a repo (it runs in your home folder).
 - **Customize** each agent: MCP servers, skills (edit, create, delete) and plugins, in one Settings pane.
 - **An orchestrator per project** that writes briefs, spawns workers and relays what they report; its header names the project, **Brief me** gives the full catch-up and **Catch up** asks where things stand.
@@ -46,7 +46,7 @@ watch and steer all of it.
 | ![Home](docs/screenshots/home.png) **Home**: what's running, what needs you, PRs and issues | ![Inbox](docs/screenshots/inbox.png) **Inbox**: workers' questions, Slack, to-dos, activity |
 | ![Linear](docs/screenshots/linear.png) **Linear**: your issues with sub-issues as a tree | ![Command menu](docs/screenshots/palette.png) **⌘K**: commands and full-text search |
 | ![Light mode](docs/screenshots/light.png) **Light mode**: the whole app, terminals included | ![Vercel](docs/screenshots/vercel.png) **Vercel**: deployments across your teams, opened next to the session on that branch |
-| ![Orchestrator](docs/screenshots/orchestrator.png) **Orchestrator**: one per project, with Brief me and Catch up beside its sessions | ![Rules](docs/screenshots/rules.png) **Rules**: house rules added to every worker's and orchestrator's instructions |
+| ![Orchestrator](docs/screenshots/orchestrator.png) **Orchestrator**: one per project, with Brief me and Catch up over its composer | ![Rules](docs/screenshots/rules.png) **Rules**: house rules added to every worker's and orchestrator's instructions |
 
 Every screenshot is the built-in demo (`npm run demo`): a fictional team, no real data.
 
@@ -59,7 +59,7 @@ in, and [`gh`](https://cli.github.com) signed in. A Linear API key and a
 
 ```bash
 git clone https://github.com/george-bobby/bridge.git && cd bridge
-cp .env.example .env      # or leave it empty and connect things in Settings › Integrations
+cp .env.example .env      # or leave it empty and connect things in Settings › Sources
 npm start                 # the server, under launchd
 npm run app               # build Bridge.app, install it to ~/Applications, open it
 ```
