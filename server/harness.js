@@ -237,7 +237,8 @@ function note(text) {
  * place until you dismiss it. Never a notification.
  */
 function log(text, { taskId = "", by = "bridge" } = {}) {
-  const t = one(text, 300);
+  // Long enough for a write's exact payload (relay.live: up to 2000 characters).
+  const t = one(text, 2400);
   if (!t) throw new Error("a log line needs text");
   const entries = readJson(DIGEST, []);
   const entry = { at: now(), taskId, by, text: t };
@@ -254,10 +255,19 @@ function log(text, { taskId = "", by = "bridge" } = {}) {
 
 function digestText(entries) {
   const clock = (at) => new Date(at * 1000).toTimeString().slice(0, 5);
-  const shown = entries.slice(-25);
+  const line = (e) => `· ${clock(e.at)}${e.taskId ? ` ${one(titleOf(e.taskId), 40)}` : ""}${e.by === "orchestrator" ? " (orchestrator)" : ""}: ${e.text}`;
+  // The newest 25 that fit the Inbox item (4,000 characters), oldest first.
+  const shown = [];
+  let size = 0;
+  for (const e of entries.slice(-25).reverse()) {
+    const l = line(e);
+    if (shown.length && size + l.length > 3700) break;
+    shown.unshift(l);
+    size += l.length + 1;
+  }
   const head = `Handled for you while relay was on: ${entries.length} thing${entries.length === 1 ? "" : "s"}`;
   const more = entries.length > shown.length ? [`· ${entries.length - shown.length} earlier ones in ${DIGEST}`] : [];
-  return [head, ...more, ...shown.map((e) => `· ${clock(e.at)}${e.taskId ? ` ${one(titleOf(e.taskId), 40)}` : ""}${e.by === "orchestrator" ? " (orchestrator)" : ""}: ${e.text}`)].join("\n").slice(0, 4000);
+  return [head, ...more, ...shown].join("\n").slice(0, 4000);
 }
 
 /* ----------------------------------------------------------------- merge */
@@ -349,7 +359,7 @@ function ghJson(args, { raw = false } = {}) {
 const LIMIT = /(usage limit|rate[ -]?limit(ed)?|limit reached|quota exceeded|credit balance is too low|out of (extra )?usage|5-hour limit|weekly limit)/i;
 
 async function onJobEnd(e) {
-  const { runId, role, why, result, stderr, reportHashBefore } = e;
+  const { runId, role, why, result, stderr, reportHashBefore, mode } = e;
 
   if (role === "orchestrator" || e.kind === "compact") {
     jobs.drain(runId);
@@ -375,6 +385,7 @@ async function onJobEnd(e) {
   // A queued follow-up goes in before judging this turn: the worker is about
   // to get another turn, and it will report at the end of that one.
   if (jobs.drain(runId)) return;
+  if (mode === "plan" && result && !result.failed && approvePlan(runId)) return;
 
   const r = tasks.readReport(runId);
   const changedThisTurn = r && r.hash !== reportHashBefore;
@@ -420,6 +431,30 @@ async function hasWork(meta) {
   if (await git(["status", "--porcelain"])) return true;
   const base = meta.from || meta.base;
   return !!base && Number(await git(["rev-list", "--count", `${base}..HEAD`])) > 0;
+}
+
+/**
+ * A plan-mode turn of a worker relay covers ended still in plan mode: its
+ * plan is in its last reply (Codex, Cursor and Devin have no live approval;
+ * Claude's comes as ExitPlanMode, approved mid-turn in jobs.js). Bridge
+ * approves it: the chat goes to its working mode and builds. False when it
+ * isn't relay's to approve, or the chat left plan mode meanwhile.
+ */
+function approvePlan(taskId) {
+  const run = store.loadRun(taskId);
+  if (!run || !covered(taskId) || store.jobOpts(store.readConfig(), run).permissionMode !== "plan") return false;
+  const mode = jobs.workingMode(taskId, projectOf(taskId));
+  run.opts = { ...run.opts, permissionMode: mode };
+  store.saveRun(run);
+  bus.broadcast("run-updated", { runId: taskId });
+  log(`approved the plan; building in ${mode}`, { taskId });
+  try {
+    jobs.startFollowup(taskId, `[harness] Relay is on, so Bridge approved your plan. Build it now, then update your report.`, { config: store.readConfig(), role: "harness", label: "plan approved", queue: true });
+    return true;
+  } catch (e) {
+    tasks.appendEvent({ taskId, name: "followup-failed", text: e.message });
+    return false;
+  }
 }
 
 /* -------------------------------------------------------------- capacity */
@@ -475,6 +510,9 @@ async function spawnTask({ repo, title, brief, branch, base = "", workspace = ""
   const run = store.blankRun(id, { who: t, text: text.slice(0, 400), action: "pending", phase: "queued" });
   run.kind = "task";
   run.opts = { ...store.sanitizeJobOpts(opts), workdir: wt.worktree };
+  // With relay on in its project, a worker starts in accept-edits unless asked for another mode.
+  const mode = jobs.startMode(run, store.readConfig());
+  if (mode) run.opts.permissionMode = mode;
   store.appendMessage(run, { role: "user", text });
   store.saveRun(run);
   tasks.appendEvent({ taskId: id, name: "spawned", text: `${t} · ${wt.branch} in ${wt.worktree}${wt.copied ? ` · ${wt.copied} file(s) from .worktreeinclude` : ""}` });
@@ -549,6 +587,11 @@ function startSlack(runId) {
   // The chat's project (Hand to Claude in a project) decides the repo.
   const repo = jobs.resolveWorkdir(run);
   tasks.writeMeta(runId, { kind: "slack", repo, title: run.text || run.permalink || runId });
+  const mode = jobs.startMode(run, store.readConfig());
+  if (mode && mode !== (run.opts || {}).permissionMode) {
+    run.opts = { ...run.opts, permissionMode: mode };
+    store.saveRun(run);
+  }
   jobs.startPipeline(runId, { config: store.readConfig() });
   return { state: "started" };
 }

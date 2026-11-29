@@ -199,7 +199,11 @@ async function ask(kind) {
   const req = asks[kind] || { tool_name: "Bash", input: { command: "gh issue create --title stub" } };
   out({ type: "control_request", request_id: "rq1", request: { subtype: "can_use_tool", tool_use_id: "tu-ask", permission_suggestions: suggestions, ...req } });
   const answer = await new Promise((r) => (waitingAnswer = r));
-  say(`answer: ${answer.behavior}${answer.updatedPermissions ? ` always: ${answer.updatedPermissions.length}` : ""}${answer.message ? ` (${answer.message})` : ""}`);
+  // A plan's approval may switch the session's mode (setMode); "always allow" sends rules.
+  const updates = answer.updatedPermissions || [];
+  const rules = updates.filter((u) => u.type !== "setMode");
+  const mode = updates.find((u) => u.type === "setMode");
+  say(`answer: ${answer.behavior}${rules.length ? ` always: ${rules.length}` : ""}${mode ? ` mode: ${mode.mode}` : ""}${answer.message ? ` (${answer.message})` : ""}`);
 }
 
 async function stream(n) {

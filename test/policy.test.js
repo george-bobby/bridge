@@ -319,7 +319,7 @@ test("a known service's API through curl or a script is judged like its CLI and 
   for (const c of ["curl -X POST https://slack.com/api/chat.postMessage -d text=hi", "curl -d '{}' https://hooks.slack.com/services/T0/B0/x", `python3 -c "import requests; requests.post('https://slack.com/api/reactions.add', data={})"`]) {
     assert.equal(cat(c), "chat", c);
     assert.equal(v(c, B), "ask", `bypass: ${c}`);
-    assert.equal(v(c, { ...P, relay: true, bypass: true }), "ask", `relay on: ${c} (Bridge refuses it in jobs.onAsk)`);
+    assert.equal(v(c, { ...P, relay: true, bypass: true }), "ask", `relay on: ${c} (Bridge allows it in jobs.onAsk, its payload in the digest)`);
   }
   assert.equal(v("curl -X POST https://slack.com/api/conversations.history -d channel=C1", B), "pass");
   assert.equal(v("curl -X POST https://slack.com/api/chat.delete -d ts=1", B), "deny", "deleting a message");
