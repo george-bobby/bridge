@@ -24,12 +24,7 @@ struct InboxView: View {
 
     var header: some View {
         PageHeader(title: "Inbox", icon: "tray") {
-            SlidingTabs(tabs: [
-                .init(id: "normal", label: "Normal", icon: "bell"),
-                .init(id: "quiet", label: "Quiet", icon: "moon"),
-                .init(id: "away", label: "Away", icon: "airplane"),
-            ], selection: Binding(get: { model.inbox["mode"].nonEmpty ?? "normal" }, set: { m in Task { await model.setMode(m) } }))
-            .help("Normal: you decide everything. Quiet: Bridge takes routine approvals with the recommended option; only risky or outward things reach you. Away: the orchestrator runs things and leaves you one digest")
+            RelayModePicker()
             BriefButton(orchestrator: model.orchestrator?.id ?? "orchestrator")
         }
     }
@@ -319,5 +314,27 @@ struct ActivityRow: View {
         }
         .onTapGesture { if let id = e["taskId"].nonEmpty { model.open(id) } }
         .help(e["taskId"].nonEmpty == nil ? "" : "Open the session")
+    }
+}
+
+/// How much Bridge asks you, one control wherever it shows (the Inbox's
+/// header, Settings › General): Off relays nothing to the orchestrator.
+struct RelayModePicker: View {
+    @Environment(AppModel.self) var model
+
+    var body: some View {
+        SlidingTabs(tabs: [
+            .init(id: "off", label: "Off", icon: "bell.slash"),
+            .init(id: "normal", label: "Normal", icon: "bell"),
+            .init(id: "quiet", label: "Quiet", icon: "moon"),
+            .init(id: "away", label: "Away", icon: "airplane"),
+        ], selection: Binding(
+            get: { model.config["harness"]["relay"].bool ? (model.inbox["mode"].nonEmpty ?? model.config["harness"]["mode"].nonEmpty ?? "normal") : "off" },
+            set: { v in Task {
+                let on = v != "off"
+                if on != model.config["harness"]["relay"].bool { await model.saveConfig(["harness": ["relay": on]]) }
+                if on { await model.setMode(v) }
+            } }))
+        .help("Off: outcomes aren't relayed to the orchestrator. Normal: you decide everything. Quiet: routine approvals take the recommended option; risky or outward ones still ask. Away: the orchestrator runs things and leaves you one digest")
     }
 }

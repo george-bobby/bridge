@@ -741,18 +741,7 @@ struct GeneralSettings: View {
             SSection(title: "Inbox", detail: "How much Bridge asks you, and how much the orchestrator does on its own") {
                 if Prefs.hit(q, "relay mode normal quiet away off inbox outcomes orchestrator workers") {
                     SRow(title: "Relay mode", detail: "Normal: you decide everything. Quiet: routine approvals take the recommended option; risky or outward ones still ask. Away: the orchestrator runs things and leaves one digest. Off relays nothing") {
-                        SlidingTabs(tabs: [
-                            .init(id: "off", label: "Off", icon: "bell.slash"),
-                            .init(id: "normal", label: "Normal", icon: "bell"),
-                            .init(id: "quiet", label: "Quiet", icon: "moon"),
-                            .init(id: "away", label: "Away", icon: "airplane"),
-                        ], selection: Binding(
-                            get: { model.config["harness"]["relay"].bool ? (model.inbox["mode"].nonEmpty ?? model.config["harness"]["mode"].nonEmpty ?? "normal") : "off" },
-                            set: { v in Task {
-                                let on = v != "off"
-                                if on != model.config["harness"]["relay"].bool { await model.saveConfig(["harness": ["relay": on]]) }
-                                if on { await model.setMode(v) }
-                            } }))
+                        RelayModePicker()
                     }
                 }
             }
