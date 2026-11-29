@@ -101,7 +101,7 @@ function gate(category, what, policy, { hard = "" } = {}) {
   if (policy[category] !== "ask" && (!hard || category === "destructiveGit")) return null;
   const m = relay.gate(policy.relay, { category, hard, bypass: policy.bypass });
   if (m === "allow") return null;
-  if (m === "deny") return { decision: "deny", category, reason: relay.denyReason(category, USER, { hard, what, relay: policy.relay }) };
+  if (m === "deny") return { decision: "deny", category, reason: relay.denyReason(USER, { hard, what, relay: policy.relay }) };
   return {
     decision: "ask",
     category,

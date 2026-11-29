@@ -13,13 +13,14 @@
  *   stub:report-on-nudge      write a ready-for-review report when nudged
  *   stub:edit                 leave an uncommitted file in the worktree (real work to report)
  *   stub:wait=<seconds>       open a Bash call, go silent, then end
- *   stub:limit                end with a usage-limit error
+ *   stub:limit                end with a usage-limit error (after any wait)
  *   stub:exit                 die without a result
  *   stub:ask                  ask to run a ticket write (the guard's kind of prompt,
  *                             which waits for you in normal mode even on full access)
  *                             and wait for the answer
  *   stub:ask=suggest          the same, offering an "always allow" rule
  *   stub:ask=routine          ask for a routine outward write (a POST)
+ *   stub:ask=slack            ask to post to Slack (an MCP tool)
  *   stub:ask=rm               Claude Code's own prompt for an rm it can't resolve
  *   stub:ask=question         a live AskUserQuestion with no recommended option
  *   stub:ask=plan             an ExitPlanMode plan approval
@@ -36,6 +37,10 @@
  * at the wait's end (echoed back with --replay-user-messages, then "Steered:
  * <text>"); otherwise it runs as a further turn once this one's result is out.
  *
+ * Run as `codex exec …` (CODEX_BIN) it is Codex instead: the prompt on
+ * stdin, `codex exec --json` events out, one process per turn; it honours
+ * stub:wait and stub:report, and its thread id comes back on `resume <id>`.
+ *
  * `/compact` compacts (a compact_boundary event); the initialize handshake
  * answers with a small command and model list; `mcp_status` lists one
  * connected stdio server and one claude.ai connector; `mcp_toggle` and
@@ -44,12 +49,16 @@
  * Follow-up turns: an "[harness] <name> answered" message writes a
  * ready-for-review report; anything else repeats the brief's directives.
  * Every argv and every prompt is appended to $STUB_LOG, so tests can check
- * the flags and what each turn was told.
+ * the flags and what each turn was told; so is each process's exit, with
+ * its pid and time like its argv line, so tests can tell turns never overlap.
  */
 
 const fs = require("fs");
 
-if (process.env.STUB_LOG) fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ argv: process.argv.slice(2), env: { BRIDGE_ROLE: process.env.BRIDGE_ROLE, BRIDGE_TASK_ID: process.env.BRIDGE_TASK_ID, BRIDGE_GUARD: process.env.BRIDGE_GUARD, BRIDGE_PROJECT: process.env.BRIDGE_PROJECT, GIT_AUTHOR_EMAIL: process.env.GIT_AUTHOR_EMAIL, GH_TOKEN: process.env.GH_TOKEN, CLAUDE_CODE_MCP_STARTUP_WAIT_MS: process.env.CLAUDE_CODE_MCP_STARTUP_WAIT_MS } }) + "\n");
+if (process.env.STUB_LOG) {
+  fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ argv: process.argv.slice(2), pid: process.pid, at: Date.now(), env: { BRIDGE_ROLE: process.env.BRIDGE_ROLE, BRIDGE_TASK_ID: process.env.BRIDGE_TASK_ID, BRIDGE_GUARD: process.env.BRIDGE_GUARD, BRIDGE_PROJECT: process.env.BRIDGE_PROJECT, GIT_AUTHOR_EMAIL: process.env.GIT_AUTHOR_EMAIL, GH_TOKEN: process.env.GH_TOKEN, CLAUDE_CODE_MCP_STARTUP_WAIT_MS: process.env.CLAUDE_CODE_MCP_STARTUP_WAIT_MS } }) + "\n");
+  process.on("exit", () => fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ exit: true, pid: process.pid, at: Date.now(), env: { BRIDGE_TASK_ID: process.env.BRIDGE_TASK_ID } }) + "\n"));
+}
 
 if (process.argv.includes("--version")) {
   process.stdout.write("0.0.0 (stub)\n");
@@ -152,10 +161,6 @@ async function turn(prompt) {
   }
   if (d.exit) process.exit(1);
   if (d.orphan) require("child_process").spawn("sleep", [String([].concat(d.orphan)[0])], { stdio: ["ignore", "inherit", "ignore"], detached: true }).unref();
-  if (d.limit) {
-    say("You've hit your usage limit. Resets at 5pm.");
-    return done("You've hit your usage limit", { subtype: "error_during_execution" });
-  }
   if (d.wait) {
     out({ type: "stream_event", event: { type: "message_start" } });
     out({ type: "stream_event", event: { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "tu1", name: "Bash" } } });
@@ -168,6 +173,10 @@ async function turn(prompt) {
       echo(t);
       say(`Steered: ${t}`);
     }
+  }
+  if (d.limit) {
+    say("You've hit your usage limit. Resets at 5pm.");
+    return done("You've hit your usage limit", { subtype: "error_during_execution" });
   }
   if (d.ask) await ask(d.ask);
   if (d.tasks) await tasks();
@@ -184,6 +193,7 @@ async function ask(kind) {
   const suggestions = kind === "suggest" ? [{ type: "addRules", rules: [{ toolName: "Bash", ruleContent: "npm test:*" }], behavior: "allow", destination: "localSettings" }] : undefined;
   const asks = {
     routine: { tool_name: "Bash", input: { command: "curl -X POST https://api.example.com/hook -d x" } },
+    slack: { tool_name: "mcp__slack__slack_send_message", input: { channel_id: "C123", text: "Shipped the export fix" } },
     rm: { tool_name: "Bash", input: { command: 'rm -rf "$(mktemp -d)/x"' }, decision_reason: "Dangerous rm operation on statically-unresolvable target: command substitution output" },
     question: { tool_name: "AskUserQuestion", input: { questions: [{ question: "Which store?", options: [{ label: "Redis" }, { label: "Postgres" }] }] }, requires_user_interaction: true },
     plan: { tool_name: "ExitPlanMode", input: { plan: "1. Add the store." }, requires_user_interaction: true },
@@ -191,7 +201,11 @@ async function ask(kind) {
   const req = asks[kind] || { tool_name: "Bash", input: { command: "gh issue create --title stub" } };
   out({ type: "control_request", request_id: "rq1", request: { subtype: "can_use_tool", tool_use_id: "tu-ask", permission_suggestions: suggestions, ...req } });
   const answer = await new Promise((r) => (waitingAnswer = r));
-  say(`answer: ${answer.behavior}${answer.updatedPermissions ? ` always: ${answer.updatedPermissions.length}` : ""}${answer.message ? ` (${answer.message})` : ""}`);
+  // A plan's approval may switch the session's mode (setMode); "always allow" sends rules.
+  const updates = answer.updatedPermissions || [];
+  const rules = updates.filter((u) => u.type !== "setMode");
+  const mode = updates.find((u) => u.type === "setMode");
+  say(`answer: ${answer.behavior}${rules.length ? ` always: ${rules.length}` : ""}${mode ? ` mode: ${mode.mode}` : ""}${answer.message ? ` (${answer.message})` : ""}`);
 }
 
 async function stream(n) {
@@ -247,38 +261,59 @@ const MCP_STATUS = [
   { name: "claude.ai Docs", status: "connected", config: { type: "claudeai-proxy", url: "https://docs.example/mcp", id: "x" }, scope: "claudeai", tools: [{ name: "search", annotations: {} }] },
 ];
 
+/** One `codex exec --json` turn: the prompt is all of stdin. */
+async function codex() {
+  let prompt = "";
+  process.stdin.setEncoding("utf8");
+  for await (const c of process.stdin) prompt += c;
+  if (process.env.STUB_LOG) fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ prompt, pid: process.pid, env: { BRIDGE_ROLE: process.env.BRIDGE_ROLE, BRIDGE_TASK_ID: process.env.BRIDGE_TASK_ID } }) + "\n");
+  const resume = process.argv.indexOf("resume");
+  out({ type: "thread.started", thread_id: resume > 0 ? process.argv[resume + 1] : `th-${process.pid}` });
+  const d = /^\[harness\] Relay is on, so/.test(prompt) ? { report: "ready-for-review" } : directives(prompt);
+  if (d.wait) await sleep(Number([].concat(d.wait)[0]) * 1000);
+  if (d.report && process.env.BRIDGE_REPORT) writeReport([].concat(d.report)[0], d);
+  out({ type: "item.completed", item: { id: "m1", type: "agent_message", text: "Codex stub turn done." } });
+  out({ type: "turn.completed", usage: { input_tokens: 10, cached_input_tokens: 0, output_tokens: 5 } });
+}
+
 let buf = "";
 let busy = Promise.resolve();
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (c) => {
-  buf += c;
-  let i;
-  while ((i = buf.indexOf("\n")) >= 0) {
-    const line = buf.slice(0, i);
-    buf = buf.slice(i + 1);
-    let m;
-    try {
-      m = JSON.parse(line);
-    } catch {
-      continue;
+/** Claude Code's stream-json session: messages on stdin, one turn each (or steered into the turn running). */
+function claude() {
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (c) => {
+    buf += c;
+    let i;
+    while ((i = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, i);
+      buf = buf.slice(i + 1);
+      let m;
+      try {
+        m = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (m.type === "control_request" && m.request && m.request.subtype === "initialize") {
+        out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response: { commands: [{ name: "stub-skill", description: "A skill the stub reports (user)", argumentHint: "" }, { name: "compact", description: "Clear conversation history but keep a summary in context", argumentHint: "" }], models: [{ value: "default", displayName: "Default" }, { value: "opus", resolvedModel: "claude-opus-stub", displayName: "Opus", description: "Stub opus", supportedEffortLevels: ["low", "high"] }] } } });
+      } else if (m.type === "control_request" && m.request && m.request.subtype === "mcp_status") {
+        out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response: { mcpServers: MCP_STATUS } } });
+      } else if (m.type === "control_request" && m.request && (m.request.subtype === "mcp_toggle" || m.request.subtype === "stop_task")) {
+        if (process.env.STUB_LOG) fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ control: m.request }) + "\n");
+        out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response: {} } });
+      } else if (m.type === "control_response" && waitingAnswer) {
+        const r = waitingAnswer;
+        waitingAnswer = null;
+        r(m.response.response);
+      } else if (m.type === "user") {
+        const content = typeof m.message.content === "string" ? m.message.content : JSON.stringify(m.message.content);
+        if (process.env.STUB_LOG) fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ prompt: content, pid: process.pid, env: { BRIDGE_ROLE: process.env.BRIDGE_ROLE, BRIDGE_TASK_ID: process.env.BRIDGE_TASK_ID } }) + "\n");
+        if (steerBox) steerBox.push(content);
+        else busy = busy.then(() => turn(content));
+      }
     }
-    if (m.type === "control_request" && m.request && m.request.subtype === "initialize") {
-      out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response: { commands: [{ name: "stub-skill", description: "A skill the stub reports (user)", argumentHint: "" }, { name: "compact", description: "Clear conversation history but keep a summary in context", argumentHint: "" }], models: [{ value: "default", displayName: "Default" }, { value: "opus", resolvedModel: "claude-opus-stub", displayName: "Opus", description: "Stub opus", supportedEffortLevels: ["low", "high"] }] } } });
-    } else if (m.type === "control_request" && m.request && m.request.subtype === "mcp_status") {
-      out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response: { mcpServers: MCP_STATUS } } });
-    } else if (m.type === "control_request" && m.request && (m.request.subtype === "mcp_toggle" || m.request.subtype === "stop_task")) {
-      if (process.env.STUB_LOG) fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ control: m.request }) + "\n");
-      out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response: {} } });
-    } else if (m.type === "control_response" && waitingAnswer) {
-      const r = waitingAnswer;
-      waitingAnswer = null;
-      r(m.response.response);
-    } else if (m.type === "user") {
-      const content = typeof m.message.content === "string" ? m.message.content : JSON.stringify(m.message.content);
-      if (process.env.STUB_LOG) fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ prompt: content, env: { BRIDGE_ROLE: process.env.BRIDGE_ROLE, BRIDGE_TASK_ID: process.env.BRIDGE_TASK_ID } }) + "\n");
-      if (steerBox) steerBox.push(content);
-      else busy = busy.then(() => turn(content));
-    }
-  }
-});
-process.stdin.on("end", () => busy.then(() => process.exit(0)));
+  });
+  process.stdin.on("end", () => busy.then(() => process.exit(0)));
+}
+
+if (process.argv[2] === "exec") codex();
+else claude();

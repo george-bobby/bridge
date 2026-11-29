@@ -224,7 +224,7 @@ async function handle(req, res) {
 
       if (req.method === "GET" && p === "/api/tasks") return ok({ tasks: harness.status(), working: harness.workingCount().total, harness: store.readConfig().harness });
       if (req.method === "POST" && p === "/api/tasks") {
-        return ok(await harness.spawnTask({ repo: body.repo, title: body.title, brief: body.brief, branch: body.branch, base: body.base, workspace: body.workspace, opts: body.opts, start: body.start !== false }));
+        return ok(await harness.spawnTask({ repo: body.repo, title: body.title, brief: body.brief, branch: body.branch, base: body.base, workspace: body.workspace, opts: body.opts, mode: body.mode, start: body.start !== false }));
       }
       if (req.method === "GET" && p === "/api/inbox") return ok(harness.inbox());
       if (req.method === "GET" && p === "/api/catchup") return ok(harness.catchup(url.searchParams.get("since") || "8h"));
@@ -368,7 +368,7 @@ async function handle(req, res) {
     }
     for (const [base, scope] of [[path.join(dir, ".agents", "skills"), "project"], [path.join(dir, ".devin", "skills"), "devin · project"], [path.join(dir, ".cursor", "skills"), "cursor · project"], [path.join(home, ".agents", "skills"), "user"], [path.join(home, ".devin", "skills"), "devin"], [path.join(home, ".config", "devin", "skills"), "devin"], [path.join(home, ".codex", "skills"), "codex"]]) read(base, "skill", scope);
     // Bridge's own, handled by the app before anything reaches the agent.
-    if (run && run.kind === "orchestrator") add({ name: "brief", description: "Catch up: what needs you, Slack, to-dos, workers and what moved", source: "built-in", scope: "bridge", hint: "[3h | 8h | 24h | 3d]" });
+    if (run && run.kind === "orchestrator") add({ name: "brief", description: "Summary: what needs you, Slack, to-dos, workers and what moved", source: "built-in", scope: "bridge", hint: "[3h | 8h | 24h | 3d]" });
     for (const b of [["compact", "Summarise the conversation so far to free up context"], ["review", "Review the current changes"], ["init", "Write a CLAUDE.md for this repo"], ["security-review", "Security review of the pending changes"]]) add({ name: b[0], description: b[1], source: "built-in", scope: "built-in" });
     return sendJson(res, 200, { ok: true, dir, commands: [...out.values()].sort((a, b) => a.name.localeCompare(b.name)) });
   }
@@ -845,7 +845,10 @@ async function handle(req, res) {
         const body = JSON.parse((await readBody(req)) || "{}");
         const run = store.loadRun(id);
         if (!run) throw new Error("unknown run");
-        run.opts = { ...run.opts, ...store.sanitizeJobOpts(body.opts) };
+        const clean = store.sanitizeJobOpts(body.opts);
+        // A relay worker handed to another agent takes that agent's working mode (jobs.agentMode).
+        const mode = clean.agent && clean.permissionMode == null && jobs.agentMode(run, store.jobOpts(store.readConfig(), run).agent || "claude", clean.agent);
+        run.opts = { ...run.opts, ...clean, ...(mode ? { permissionMode: mode } : {}) };
         store.saveRun(run);
         bus.broadcast("run-updated", { runId: id });
         sendJson(res, 200, { ok: true, opts: run.opts, effective: store.jobOpts(store.readConfig(), run) });
@@ -877,12 +880,13 @@ async function handle(req, res) {
           return sendJson(res, 200, { ok: true, compacted: true, native: out.native });
         }
         // While a turn runs: `steer` hands it to that turn, `interrupt` stops
-        // it and sends this next, `queue` waits for it.
+        // it and sends this next; any other send waits its turn, behind the
+        // running one and whatever is already queued.
         const config = store.readConfig();
         const mode = String(body.mode || "");
         if (mode === "steer") return sendJson(res, 200, { ok: true, ...jobs.steer(id, text, { config }) });
         if (mode === "interrupt") return sendJson(res, 200, { ok: true, ...jobs.interrupt(id, text, { config }) });
-        const msg = jobs.startFollowup(id, text, { config, queue: mode === "queue" });
+        const msg = jobs.startFollowup(id, text, { config, queue: true });
         sendJson(res, 200, { ok: true, message: msg, queued: !!(msg && msg.queued), ...(msg && msg.queued ? { id: msg.id } : {}) });
       } catch (e) {
         sendJson(res, 409, { ok: false, error: String(e.message || e) });
@@ -898,7 +902,8 @@ async function handle(req, res) {
         const run = store.loadRun(id);
         if (!run) throw new Error("unknown run");
         const before = store.jobOpts(store.readConfig(), run).agent || "claude";
-        run.opts = { ...run.opts, agent: clean.agent };
+        const mode = jobs.agentMode(run, before, clean.agent);
+        run.opts = { ...run.opts, agent: clean.agent, ...(mode ? { permissionMode: mode } : {}) };
         if (clean.agent === "claude") {
           delete run.opts.agentModel;
           if (clean.agentModel) run.opts.model = clean.agentModel;

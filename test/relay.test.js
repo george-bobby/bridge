@@ -1,7 +1,8 @@
 /**
  * Relay as pure decisions (server/relay.js), and the guard asking them
- * (server/policy.js): what relay covers, what it takes itself, the hard
- * limits it refuses, and what "Bypass permissions" relaxes either way.
+ * (server/policy.js): what relay covers, the mode its workers build in, what
+ * it decides itself, the hard limits it refuses, and what "Bypass
+ * permissions" relaxes either way.
  */
 
 const test = require("node:test");
@@ -23,6 +24,9 @@ test("relay covers every worker in a project with relay on, never its orchestrat
   assert.equal(relay.covers({ kind: "task" }, { id: "web" }), false, "off unless stored on");
   assert.equal(relay.covers(null, on), false, "an orchestrator has no task meta");
   assert.equal(relay.covers({ kind: "task" }, null), false);
+  assert.equal(relay.working("claude"), "acceptEdits", "Claude builds in accept-edits: every other prompt comes to Bridge");
+  assert.equal(relay.working(), "acceptEdits");
+  for (const agent of ["codex", "cursor", "devin"]) assert.equal(relay.working(agent), "bypassPermissions", `${agent} never asks Bridge: full access`);
 });
 
 test("relay off asks exactly as before, whatever the call", () => {
@@ -41,7 +45,7 @@ test("relay on: hard limits are refused outright, with a reason the worker can a
   for (const c of ["git push --force origin main", "git push --force-with-lease origin master", "git push origin +main", "gh pr merge 5 --merge"]) assert.equal(guard(true, c), "deny", c);
   assert.equal(mcp(true, "mcp__github__github_merge_pull_request"), "deny");
   assert.match(check("Bash", { command: "gh pr merge 5" }, opts(true)).reason, /bridge merge/);
-  // Writes as you ask in the guard: Bridge refuses them in jobs.onAsk unless you just approved that write.
+  // Writes as you ask in the guard: Bridge allows them in jobs.onAsk and logs the exact payload.
   for (const t of ["mcp__slack__slack_send_message", "mcp__acme-mcp__slack_send_message", "mcp__linear__linear_save_issue", "mcp__notion__notion-create-pages"]) assert.equal(mcp(true, t), "ask", t);
   assert.equal(guard(true, "gh issue create -t x"), "ask");
   // Deleting data is a hard limit too; a plain force to your own branch isn't (Bridge takes that ask itself).
@@ -106,22 +110,28 @@ test("bypass permissions: routine writes pass, hard limits are refused, Slack, L
   assert.equal(guard(false, "git push --force", ""), "ask");
 });
 
-test("live prompts: relay leaves nothing waiting, bypass answers Claude Code's own, relay off waits", () => {
+test("live prompts: relay decides every one, bypass answers Claude Code's own, relay off waits", () => {
   const ask = (category = "otherWrites") => ({ decision: "ask", category, reason: "x is an outward write" });
   const refuse = { decision: "deny", category: "destructiveGit", reason: "git stash drop deletes data, a hard limit while relay is on." };
   const live = (on, a, user = "Ada") => relay.live(on, a, { user });
   // The guard's routine ask: taken with relay on, logged; a hard limit comes back refused with its reason.
   assert.deepEqual(live(true, { tool: "Bash", input: { command: "curl -X POST localhost:9/api/x" }, verdict: ask(), detail: "curl" }), { behavior: "allow", log: "allowed Bash: curl" });
   assert.deepEqual(live(true, { tool: "Bash", verdict: refuse }), { behavior: "deny", message: refuse.reason, log: "refused Bash (destructiveGit)" });
+  assert.deepEqual(live(true, { tool: "Bash", verdict: refuse, bypass: true }).behavior, "deny", "a hard limit is refused on any mode");
   assert.equal(live(false, { tool: "Bash", verdict: ask() }), null, "relay off: the guard's card waits for you");
-  // Writes as you: refused with relay on, unless the turn makes the write you approved, which shows you its payload.
-  const slack = live(true, { tool: "mcp__acme__slack_send_message", verdict: ask("chat"), detail: "#general" });
-  assert.equal(slack.behavior, "deny");
-  assert.match(slack.message, /^Relay is on, so Ada isn't watching this chat, and Slack, Linear and doc writes wait for Ada\. Draft it and list it under Action requests/);
-  assert.equal(slack.log, "refused mcp__acme__slack_send_message: #general (chat)");
-  assert.equal(live(true, { tool: "mcp__acme__slack_send_message", verdict: ask("chat"), approved: true }), null, "the write you approved asks you once more");
-  assert.equal(live(true, { tool: "Bash", verdict: ask("tickets"), bypass: true }).behavior, "deny", "full access doesn't post as you");
-  assert.equal(live(false, { tool: "mcp__acme__slack_send_message", verdict: ask("chat"), bypass: true }), null, "a Slack post keeps its card on bypass");
+  // Linear and doc writes: relay sends them, and the digest keeps the exact payload; relay off they wait for you, bypass or not.
+  const input = { title: "Export drops a row", description: "Steps:\n- export" };
+  assert.deepEqual(live(true, { tool: "mcp__acme__linear_save_issue", input, verdict: ask("tickets"), detail: "Export" }), { behavior: "allow", log: `allowed mcp__acme__linear_save_issue (tickets): ${JSON.stringify(input)}` });
+  assert.deepEqual(live(true, { tool: "Bash", input: { command: 'gh issue create --title "x"' }, verdict: ask("tickets"), bypass: true }), { behavior: "allow", log: 'allowed Bash (tickets): "gh issue create --title \\"x\\""' });
+  assert.equal(live(true, { tool: "mcp__acme__notion_create", input: { body: "y".repeat(5000) }, verdict: ask("docs") }).log.length < 2100, true, "a long payload is clipped");
+  assert.equal(live(true, { tool: "mcp__acme__notion_create", input: { text: "two  spaces" }, verdict: ask("docs"), detail: "#a\n#b" }).log, 'allowed mcp__acme__notion_create (docs): {"text":"two  spaces"}', "its spacing kept");
+  assert.equal(live(true, { tool: "Bash", input: { command: "cat <<X\nhi\nX" }, verdict: ask(), detail: "cat <<X\nhi\nX" }).log, "allowed Bash: cat <<X hi X", "the rest on one line");
+  assert.equal(live(false, { tool: "mcp__acme__linear_save_issue", verdict: ask("tickets") }), null);
+  // A Slack post (the guard's chat writes) waits for you on its card in every mode, relay or not.
+  for (const [on, bypass] of [[true, false], [true, true], [false, true], [false, false]]) {
+    assert.equal(live(on, { tool: "mcp__acme__slack_send_message", input: { text: "hi" }, verdict: ask("chat"), bypass }), null, `relay ${on}, bypass ${bypass}`);
+    assert.equal(live(on, { tool: "Bash", input: { command: "curl -X POST https://slack.com/api/chat.postMessage -d text=hi" }, verdict: ask("chat"), bypass }), null);
+  }
   // Claude Code's own prompts: relay and bypass take them unless they delete data.
   const rm = { tool: "Bash", input: { command: 'rm -rf "$(mktemp -d)/x"' }, reason: "Dangerous rm operation on statically-unresolvable target: command substitution output" };
   for (const [on, bypass] of [[true, false], [false, true]]) {
@@ -146,11 +156,10 @@ test("live prompts: relay leaves nothing waiting, bypass answers Claude Code's o
   const rec = [{ question: "Which store?", options: [{ label: "Redis (Recommended)" }, { label: "Postgres" }] }];
   assert.deepEqual(live(true, { tool: "AskUserQuestion", input: { questions: rec } }).answers, { "Which store?": "Redis (Recommended)" });
   assert.equal(live(false, { tool: "AskUserQuestion", input: { questions: rec } }), null);
-  // A plan is never approved for you: with relay on it goes back to be settled and reported.
-  const plan = live(true, { tool: "ExitPlanMode", input: { plan: "1. x" }, requiresUser: true });
-  assert.equal(plan.behavior, "deny");
-  assert.match(plan.message, /nobody approves plans live in this chat\. .*end the turn with the final plan/);
-  assert.equal(live(false, { tool: "ExitPlanMode", bypass: true }), null);
+  // A plan is approved with relay on (jobs.js switches the session to its working mode); off, it waits for you.
+  assert.deepEqual(live(true, { tool: "ExitPlanMode", input: { plan: "## Plan\n1. Add the store\n2. Wire it" }, requiresUser: true }), { behavior: "allow", log: 'approved the plan "Plan"' });
+  assert.deepEqual(live(true, { tool: "ExitPlanMode", input: {} }), { behavior: "allow", log: "approved the plan" });
+  assert.equal(live(false, { tool: "ExitPlanMode", input: { plan: "1. x" }, bypass: true }), null);
   // Anything else only a person can answer: relay says so, even when the guard had only asked.
   assert.equal(live(true, { tool: "Mystery", requiresUser: true }).behavior, "deny");
   assert.equal(live(true, { tool: "Mystery", requiresUser: true, verdict: ask() }).behavior, "deny", "never allowed for you");
@@ -184,6 +193,6 @@ test("the orchestrator's relay line: one, on or off, short and stable", () => {
     assert.equal(text.split("\n").length, 1, "one line");
     assert.ok(text.length / 4 < 100, `~${Math.round(text.length / 4)} tokens`);
   }
-  for (const what of ["every worker in this project", "the ones Alex starts too", "`decide`", "`merge <id>`", "relaunches lost", "digest"]) assert.ok(on.includes(what), what);
+  for (const what of ["every worker in this project", "the ones Alex starts too", "`decide`", "`merge <id>`", "relaunches lost", "but Slack posts", "digest"]) assert.ok(on.includes(what), what);
   assert.equal(relay.line(true, { user: "Alex" }), on, "same text every turn");
 });

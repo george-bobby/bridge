@@ -57,6 +57,8 @@ const ENV = {
   BRIDGE_URL: URL_,
   BRIDGE_TASK_ID: "",
   BRIDGE_GH: path.join(tmp, "gh"),
+  // test/stub.js as Codex (`codex exec`).
+  CODEX_BIN: path.join(tmp, "codex"),
   // A token in the developer's environment isn't one of the fake gh's accounts.
   GH_TOKEN: "",
 };
@@ -127,9 +129,23 @@ async function spawnTask(title, brief, extra = {}) {
   return r;
 }
 
+/** What the stub logged for a chat: its processes' argv lines, prompts and exits, in order. */
+const stubLines = (id) => fs.readFileSync(ENV.STUB_LOG, "utf8").trim().split("\n").map(JSON.parse).filter((l) => l.env && l.env.BRIDGE_TASK_ID === id);
+const argvOf = (id) => stubLines(id).filter((l) => l.argv).map((l) => l.argv);
+const modeFlag = (argv) => argv[argv.indexOf("--permission-mode") + 1];
+const modeOf = async (id) => (await api("GET", `/api/runs/${id}`)).run.opts.permissionMode;
+const digest = () => {
+  try {
+    return JSON.parse(fs.readFileSync(path.join(DATA, "tasks", "digest.json"), "utf8"));
+  } catch {
+    return [];
+  }
+};
+
 test.before(async () => {
   makeRepo();
   fs.writeFileSync(ENV.BRIDGE_GH, `#!/bin/sh\nexec "${process.execPath}" "${path.join(__dirname, "gh.js")}" "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(ENV.CODEX_BIN, `#!/bin/sh\nexec "${process.execPath}" "${STUB}" "$@"\n`, { mode: 0o755 });
   fs.mkdirSync(DATA, { recursive: true });
   await startServer();
   assert.equal((await api("GET", "/api/projects")).projects.find((p) => !p.root).relay, false, "relay is off until switched on");
@@ -345,7 +361,7 @@ test("defer hides a decision until its day; a session's dismissal is no to-do", 
   assert.doesNotMatch(c.out, /Second\?/);
 });
 
-test("Brief me hands the orchestrator the catch-up in one turn", async () => {
+test("Summary hands the orchestrator the catch-up in one turn", async () => {
   assert.equal((await api("POST", "/api/brief", { since: "soon" })).status, 400);
   await waitFor(idle("orchestrator"), 15000, "orchestrator idle");
   const out = await api("POST", "/api/brief", { since: "1h" });
@@ -404,6 +420,21 @@ test("relay off: a worker's outcome stays with you; on: it goes to its project's
   } finally {
     await relay(false);
   }
+});
+
+test("a Codex chat's next turn resumes its session in the same sandbox: exec's own options go before `resume`", async () => {
+  const t = await spawnTask("codex sandbox", "stub:report=ready-for-review", { opts: { agent: "codex", permissionMode: "acceptEdits" } });
+  await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "report");
+  await waitFor(idle(t.taskId), 5000, "idle");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "one more" })).ok, true);
+  await waitFor(() => argvOf(t.taskId).length === 2, 10000, "the next turn");
+  await waitFor(idle(t.taskId), 10000, "idle");
+  const [first, next] = argvOf(t.taskId);
+  assert.deepEqual(first.slice(0, 3), ["exec", "--sandbox", "workspace-write"]);
+  assert.deepEqual(next.slice(0, 3), ["exec", "--sandbox", "workspace-write"], "`exec resume` refuses --sandbox: it goes before");
+  assert.ok(next.indexOf("--add-dir") < next.indexOf("resume"), "so does --add-dir");
+  assert.ok(next.includes(path.join(DATA, "tasks", t.taskId)), "its report's folder is writable in the sandbox");
+  assert.equal(next[next.indexOf("resume") + 1], `th-${stubLines(t.taskId)[0].pid}`, "the same Codex session");
 });
 
 test("a usage limit and a dead worker each become an outcome", async () => {
@@ -467,24 +498,18 @@ test("a permission prompt is an Inbox item until answered; always allow sends th
   assert.ok(!(await api("GET", "/api/inbox")).permissions.some((p) => p.runId === t.taskId), "answered prompts leave the Inbox");
 });
 
-test("relay leaves no worker's prompt waiting, the ones you start too; off, full access answers Claude Code's own and the rest waits", async (t0) => {
+test("relay decides every prompt its workers raise, the ones you start too; off, full access answers Claude Code's own and the rest waits", async (t0) => {
   const transcript = async (id) => JSON.stringify((await api("GET", `/api/runs/${id}`)).run.messages);
   const answered = (id, re) => waitFor(async () => re.test(await transcript(id)), 15000, `${id} answered ${re}`);
-  const logged = () => {
-    try {
-      return JSON.parse(fs.readFileSync(path.join(DATA, "tasks", "digest.json"), "utf8"));
-    } catch {
-      return [];
-    }
-  };
+  const logged = digest;
   // Relay on in the scratch repo's project: every worker there is relay's, whoever started it.
   await relay(true);
   t0.after(() => relay(false));
   const cases = [
     ["routine", /answer: allow"/],
-    ["", /answer: deny \(Relay is on, so Alex isn't watching this chat, and Slack, Linear and doc writes wait for Alex/],
+    ["", /answer: allow"/],
     ["question", /answer: deny \(Relay is on, so nobody answers questions live in this chat\. Decide it yourself/],
-    ["plan", /answer: deny \(Relay is on, so nobody approves plans live in this chat/],
+    ["plan", /answer: allow"/],
     ["rm", /answer: deny \(Dangerous rm operation on statically-unresolvable target: command substitution output\. Bridge: deleting data is a hard limit while relay is on/],
   ];
   const before = logged().length;
@@ -493,15 +518,32 @@ test("relay leaves no worker's prompt waiting, the ones you start too; off, full
     await answered(t.taskId, re);
     await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, `${kind} report`);
     assert.ok(!(await api("GET", "/api/inbox")).permissions.some((p) => p.runId === t.taskId), `${kind}: nothing in the Inbox`);
+    assert.equal(modeFlag(argvOf(t.taskId)[0]), "acceptEdits", "relay's workers build in accept-edits");
   }
   const entries = logged().slice(before);
-  assert.equal(entries.length, cases.length, "each answer is in the digest");
+  assert.equal(entries.length, cases.length, "each decision is in the digest");
   assert.match(entries[0].text, /^allowed Bash: curl -X POST https:\/\/api\.example\.com\/hook/);
-  assert.match(entries[1].text, /^refused Bash: gh issue create --title stub \(tickets\)/);
+  assert.equal(entries[1].text, 'allowed Bash (tickets): "gh issue create --title stub"', "a write as you goes out, its exact payload in the digest");
   assert.match(entries[2].text, /^left "Which store\?" to the agent/);
+  assert.equal(entries[3].text, 'approved the plan "Add the store."');
+  assert.match(entries[4].text, /^refused Bash: rm -rf .* \(deletes data\)$/);
+  const shown = (await api("GET", "/api/inbox")).decisions.find((d) => d.kind === "digest");
+  assert.ok(shown.text.includes('allowed Bash (tickets): "gh issue create --title stub"'), "the Inbox digest shows the payload");
+  // A Slack post waits for you, relay or not, its exact payload on the card; relay logs nothing of it.
+  const slack = await spawnTask("relay slack", "stub:ask=slack\nstub:report=ready-for-review");
+  const post = await waitFor(async () => (await api("GET", "/api/inbox")).permissions.find((p) => p.runId === slack.taskId), 10000, "the Slack post waits for you");
+  assert.equal(post.tool, "mcp__slack__slack_send_message");
+  assert.match(post.command, /Shipped the export fix/);
+  assert.equal((await api("POST", `/api/runs/${slack.taskId}/answer`, { askId: post.askId, behavior: "allow" })).ok, true);
+  await answered(slack.taskId, /answer: allow"/);
+  await waitFor(statusIs(slack.taskId, "ready-for-review"), 15000, "slack report");
+  assert.equal(logged().length, before + cases.length, "your OK on a Slack post isn't relay's to log");
 
-  // A write you approve in the Inbox still shows you its exact payload, relay or not.
-  const w = await spawnTask("relay approve", "stub:report=needs-input\nstub:action=File the ticket stub:approve");
+  // Relay off, on full access (the default): Claude Code's own prompts are answered, quietly; a ticket write and a question wait.
+  await relay(false);
+  const quiet = logged().length;
+  // A write you approve in the Inbox still shows you its exact payload.
+  const w = await spawnTask("approve", "stub:report=needs-input\nstub:action=File the ticket stub:approve");
   const action = await waitFor(async () => (await api("GET", "/api/inbox")).decisions.find((d) => d.taskId === w.taskId && d.kind === "action"), 15000, "action request");
   await waitFor(idle(w.taskId), 5000, "idle");
   assert.equal((await api("POST", `/api/decisions/${action.id}`, { action: "answer" })).ok, true);
@@ -509,10 +551,6 @@ test("relay leaves no worker's prompt waiting, the ones you start too; off, full
   assert.equal(card.command, "gh issue create --title stub");
   assert.equal((await api("POST", `/api/runs/${w.taskId}/answer`, { askId: card.askId, behavior: "allow" })).ok, true);
   await answered(w.taskId, /answer: allow"/);
-
-  // Relay off, on full access (the default): Claude Code's own prompts are answered, quietly; a ticket write and a question wait.
-  await relay(false);
-  const quiet = logged().length;
   const ok = await spawnTask("bypass routine", "stub:ask=routine\nstub:report=ready-for-review");
   await answered(ok.taskId, /answer: allow"/);
   const rm = await spawnTask("bypass rm", "stub:ask=rm\nstub:report=ready-for-review");
@@ -526,6 +564,122 @@ test("relay leaves no worker's prompt waiting, the ones you start too; off, full
   await api("POST", `/api/runs/${question.taskId}/stop`);
   await waitFor(idle(question.taskId), 10000, "stopped");
   assert.equal(logged().length, quiet, "relay off adds nothing to the digest");
+});
+
+test("relay on: workers start in accept-edits unless asked otherwise; a plan is approved, live or at the turn's end, and built in accept-edits", async (t0) => {
+  await relay(true);
+  t0.after(() => relay(false));
+  // No mode, or only your default: relay's working mode. Another mode asked for is kept.
+  const plain = await spawnTask("relay mode", "stub:report=ready-for-review");
+  const asDefault = await spawnTask("relay default", "stub:report=ready-for-review", { opts: { permissionMode: "bypassPermissions" } });
+  const manual = await spawnTask("relay manual", "stub:report=ready-for-review", { opts: { permissionMode: "manual" } });
+  for (const [t, mode] of [[plain, "acceptEdits"], [asDefault, "acceptEdits"], [manual, "manual"]]) {
+    await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, `${mode} report`);
+    assert.equal(await modeOf(t.taskId), mode);
+    assert.equal(modeFlag(argvOf(t.taskId)[0]), mode);
+  }
+
+  // `bridge spawn --mode plan`: Bridge approves the plan live; the turn builds on in accept-edits, and so does the next.
+  const before = digest().length;
+  const r = cliAs({ BRIDGE_ROLE: "orchestrator" }, "spawn", "--repo", REPO, "--title", "relay plan", "--brief", "stub:ask=plan\nstub:report=ready-for-review", "--mode", "plan");
+  assert.equal(r.code, 0, r.err);
+  const id = r.out.split(/\s/)[0];
+  await waitFor(statusIs(id, "ready-for-review"), 15000, "built after the plan");
+  const first = argvOf(id)[0];
+  assert.equal(modeFlag(first), "plan");
+  assert.ok(!first.includes("--allow-dangerously-skip-permissions"), "it builds in accept-edits: full access isn't on offer");
+  assert.match(JSON.stringify((await api("GET", `/api/runs/${id}`)).run.messages), /answer: allow mode: acceptEdits"/);
+  assert.equal(await modeOf(id), "acceptEdits");
+  assert.deepEqual(digest().slice(before).map((e) => e.text), ['approved the plan "Add the store."']);
+  assert.equal(cliAs({ BRIDGE_ROLE: "orchestrator" }, "spawn", "--repo", REPO, "--title", "x", "--brief", "x", "--mode", "yolo").code, 1, "an unknown mode is refused");
+  // A mode `bridge spawn` names is kept even when it is your default; plan is kept when it is only your default.
+  const full = cliAs({ BRIDGE_ROLE: "orchestrator" }, "spawn", "--repo", REPO, "--title", "relay full", "--brief", "stub:report=ready-for-review", "--mode", "bypassPermissions", "--no-start");
+  assert.equal(full.code, 0, full.err);
+  assert.equal(await modeOf(full.out.split(/\s/)[0]), "bypassPermissions");
+  assert.equal((await api("POST", "/api/config", { followup: { permissionMode: "plan" } })).ok, true);
+  try {
+    const planDefault = await spawnTask("relay plan default", "x", { opts: { permissionMode: "plan" }, start: false });
+    assert.equal(await modeOf(planDefault.taskId), "plan");
+  } finally {
+    await api("POST", "/api/config", { followup: { permissionMode: "bypassPermissions" } });
+  }
+  assert.equal((await api("POST", `/api/runs/${id}/followup`, { text: "one more thing" })).ok, true);
+  await waitFor(() => argvOf(id).length === 2, 10000, "next turn");
+  await waitFor(idle(id), 10000, "idle");
+  assert.equal(modeFlag(argvOf(id)[1]), "acceptEdits");
+
+  // A plan turn that ends without asking (its plan is its reply): approved at the turn's end, then built in a turn of its own.
+  const q = await spawnTask("relay plan reply", "Plan the cache.", { opts: { permissionMode: "plan" } });
+  await waitFor(statusIs(q.taskId, "ready-for-review"), 15000, "built after the plan");
+  assert.deepEqual(argvOf(q.taskId).map(modeFlag), ["plan", "acceptEdits"]);
+  assert.match(stubLines(q.taskId).filter((l) => l.prompt != null).pop().prompt, /^\[harness\] Relay is on, so Bridge approved your plan\. Build it now/);
+  assert.ok(digest().some((e) => e.taskId === q.taskId && e.text === "approved the plan; building in acceptEdits"));
+});
+
+test("relay off: a plan you approve builds in your default mode, this turn and the next; one you send back keeps planning", async () => {
+  const t = await spawnTask("my plan", "stub:ask=plan\nstub:report=ready-for-review", { opts: { permissionMode: "plan" } });
+  const ask = await waitFor(async () => (await api("GET", `/api/runs/${t.taskId}`)).run.pendingAsk, 10000, "the plan waits for you");
+  const argv = argvOf(t.taskId)[0];
+  assert.equal(modeFlag(argv), "plan");
+  assert.ok(argv.includes("--allow-dangerously-skip-permissions"), "full access on offer, for the approval");
+  assert.ok(!argv.includes("--dangerously-skip-permissions"), "but not on");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/answer`, { askId: ask.id, behavior: "allow" })).ok, true);
+  await waitFor(statusIs(t.taskId, "ready-for-review"), 15000);
+  assert.match(JSON.stringify((await api("GET", `/api/runs/${t.taskId}`)).run.messages), /answer: allow mode: bypassPermissions"/);
+  assert.equal(await modeOf(t.taskId), "bypassPermissions");
+
+  const back = await spawnTask("my plan again", "stub:ask=plan\nstub:report=ready-for-review", { opts: { permissionMode: "plan" } });
+  const ask2 = await waitFor(async () => (await api("GET", `/api/runs/${back.taskId}`)).run.pendingAsk, 10000, "the plan waits for you");
+  assert.equal((await api("POST", `/api/runs/${back.taskId}/answer`, { askId: ask2.id, behavior: "deny", message: "smaller" })).ok, true);
+  await waitFor(statusIs(back.taskId, "ready-for-review"), 15000);
+  assert.match(JSON.stringify((await api("GET", `/api/runs/${back.taskId}`)).run.messages), /answer: deny \(smaller\)/);
+  assert.equal(await modeOf(back.taskId), "plan", "nothing approved, nothing switched");
+});
+
+test("Codex under relay: full access to build in; plan is its read-only sandbox, approved at the turn's end and resumed in full access; a steer queues; an agent switch moves the mode", async (t0) => {
+  await relay(true);
+  t0.after(() => relay(false));
+  // Bridge can't decide Codex's prompts, and its accept-edits sandbox can't commit, push or write the report.
+  const full = await spawnTask("codex relay", "stub:report=ready-for-review", { opts: { agent: "codex" } });
+  await waitFor(statusIs(full.taskId, "ready-for-review"), 15000, "report");
+  assert.equal(await modeOf(full.taskId), "bypassPermissions");
+  assert.ok(argvOf(full.taskId)[0].includes("--dangerously-bypass-approvals-and-sandbox"));
+
+  const t = await spawnTask("codex plan", "Plan the cache.", { opts: { agent: "codex", permissionMode: "plan" } });
+  await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "built after the plan");
+  const [plan, build] = argvOf(t.taskId);
+  assert.deepEqual(plan.slice(0, 3), ["exec", "--sandbox", "read-only"]);
+  assert.ok(build.includes("--dangerously-bypass-approvals-and-sandbox") && !build.includes("--sandbox"), "built in full access");
+  assert.equal(build[build.indexOf("resume") + 1], `th-${stubLines(t.taskId)[0].pid}`, "the same Codex session");
+  assert.equal(await modeOf(t.taskId), "bypassPermissions");
+  assert.ok(digest().some((e) => e.taskId === t.taskId && e.text === "approved the plan; building in bypassPermissions"));
+
+  // Handed to another agent while on its agent's working mode, a worker takes the new agent's; a mode you set stays.
+  const claude = await spawnTask("relay handoff", "stub:report=ready-for-review", { opts: { agent: "claude" }, start: false });
+  assert.equal(await modeOf(claude.taskId), "acceptEdits");
+  assert.equal(cliAs({ BRIDGE_ROLE: "orchestrator" }, "agent", claude.taskId, "codex").code, 0);
+  assert.equal(await modeOf(claude.taskId), "bypassPermissions");
+  assert.equal((await api("POST", `/api/runs/${claude.taskId}/opts`, { opts: { agent: "claude" } })).opts.permissionMode, "acceptEdits");
+  assert.equal((await api("POST", `/api/runs/${claude.taskId}/opts`, { opts: { permissionMode: "manual" } })).ok, true);
+  assert.equal((await api("POST", `/api/runs/${claude.taskId}/opts`, { opts: { agent: "codex" } })).opts.permissionMode, "manual");
+  // Handed to Codex while its Claude turn plans: the approval builds this turn in Claude's mode, the next in Codex's.
+  const mid = await spawnTask("relay plan handoff", "stub:wait=2\nstub:ask=plan\nstub:report=ready-for-review", { opts: { agent: "claude", permissionMode: "plan" } });
+  await waitFor(async () => (await api("GET", "/api/state")).jobs.running.includes(mid.taskId), 5000, "planning");
+  assert.equal(cliAs({ BRIDGE_ROLE: "orchestrator" }, "agent", mid.taskId, "codex").code, 0);
+  await waitFor(statusIs(mid.taskId, "ready-for-review"), 15000, "approved and built");
+  const steps = (await api("GET", `/api/runs/${mid.taskId}`)).run.messages.filter((m) => m.role === "assistant").flatMap((m) => m.steps || []);
+  assert.equal(steps.find((s) => s.name === "ExitPlanMode").ask.state, "allowed");
+  assert.equal(await modeOf(mid.taskId), "bypassPermissions");
+
+  // Codex's turn is one process with its prompt closed: a steer waits for the next turn.
+  const s = await spawnTask("codex steer", "stub:wait=2", { opts: { agent: "codex" } });
+  await waitFor(async () => (await api("GET", "/api/state")).jobs.running.includes(s.taskId), 5000, "running");
+  const r = await api("POST", `/api/runs/${s.taskId}/followup`, { text: "and the empty case", mode: "steer" });
+  assert.equal(r.steered, false);
+  assert.equal(r.queued, true);
+  await waitFor(() => stubLines(s.taskId).some((l) => l.prompt === "and the empty case"), 15000, "sent as the next turn");
+  assert.equal(argvOf(s.taskId).length, 2);
+  await waitFor(idle(s.taskId), 10000, "idle");
 });
 
 test("the GitHub feed as one of gh's accounts: ?account, Settings' default, unknown logins refused", async () => {
@@ -850,6 +1004,47 @@ test("queued messages: listed, edited, removed, then each runs as its own turn",
   const users = (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "user").map((m) => m.text).slice(1);
   assert.deepEqual(users, ["second, edited", "third queued"], "one turn each, the removed one never sent");
   await waitFor(idle(t.taskId), 15000, "idle");
+});
+
+test("queued messages go out one per turn, in order, each only once the turn before has ended", async () => {
+  const t = await spawnTask("queue order", "stub:wait=2\nstub:report=ready-for-review");
+  await waitFor(running(t.taskId), 5000, "running");
+  for (const text of ["first queued", "second queued"]) assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text, mode: "queue" })).queued, true, text);
+  await waitFor(async () => (await api("GET", `/api/runs/${t.taskId}`)).run.messages.some((m) => m.role === "user" && m.text === "second queued"), 30000, "both delivered");
+  await waitFor(idle(t.taskId), 15000, "idle");
+  const users = (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "user").map((m) => m.text).slice(1);
+  assert.deepEqual(users, ["first queued", "second queued"]);
+  const lines = stubLines(t.taskId);
+  const starts = lines.filter((l) => l.argv);
+  const exitOf = (s) => lines.find((l) => l.exit && l.pid === s.pid);
+  assert.equal(starts.length, 3, "the turn, then one per queued message");
+  starts.forEach((s, i) => {
+    assert.ok(exitOf(s), `turn ${i} ended`);
+    if (i) assert.ok(s.at >= exitOf(starts[i - 1]).at, `turn ${i} started after turn ${i - 1} had exited`);
+  });
+  const prompts = lines.filter((l) => l.prompt != null).slice(1).map((l) => [l.pid, l.prompt]);
+  assert.deepEqual(prompts, [[starts[1].pid, "first queued"], [starts[2].pid, "second queued"]], "each in a turn of its own");
+});
+
+test("a message never jumps the queue, even when nothing runs to drain it", async () => {
+  // A usage limit leaves what's queued waiting (another turn would hit it too).
+  const t = await spawnTask("queue stuck", "stub:wait=2\nstub:limit");
+  await waitFor(running(t.taskId), 5000, "running");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "older", mode: "queue" })).queued, true);
+  await waitFor(statusIs(t.taskId, "usage-limit"), 15000, "usage limit");
+  await waitFor(idle(t.taskId), 5000, "idle");
+  assert.deepEqual((await api("GET", `/api/runs/${t.taskId}`)).queue.map((q) => q.text), ["older"]);
+  const r = await api("POST", `/api/runs/${t.taskId}/followup`, { text: "newer", mode: "queue" });
+  assert.equal(r.queued, true, "it waits behind the older one");
+  const users = async () => (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "user").map((m) => m.text).slice(1);
+  await waitFor(async () => (await users()).length, 10000, "the queue moves");
+  assert.deepEqual(await users(), ["older"], "the older one went first");
+  assert.deepEqual((await api("GET", `/api/runs/${t.taskId}`)).queue.map((q) => q.text), ["newer"]);
+  // A send with no mode waits its turn too.
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "newest" })).queued, true);
+  assert.deepEqual((await api("GET", `/api/runs/${t.taskId}`)).queue.map((q) => q.text), ["newer", "newest"]);
+  await api("POST", `/api/runs/${t.taskId}/stop`);
+  await waitFor(idle(t.taskId), 10000, "idle");
 });
 
 test("interrupt and send stops the turn, then sends in the same chat", async () => {

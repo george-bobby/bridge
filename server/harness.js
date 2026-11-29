@@ -236,8 +236,10 @@ function note(text) {
  * data/tasks/digest.json, and one open Inbox item, the digest, rewritten in
  * place until you dismiss it. Never a notification.
  */
-function log(text, { taskId = "", by = "bridge" } = {}) {
-  const t = one(text, 300);
+function log(text, { taskId = "", by = "bridge", exact = false } = {}) {
+  // Long enough for a write's exact payload (relay.live: up to 2000 characters),
+  // whose spacing relay.live keeps on one line: `exact` leaves it as it is.
+  const t = exact ? String(text || "").trim().slice(0, 2400) : one(text, 2400);
   if (!t) throw new Error("a log line needs text");
   const entries = readJson(DIGEST, []);
   const entry = { at: now(), taskId, by, text: t };
@@ -254,10 +256,19 @@ function log(text, { taskId = "", by = "bridge" } = {}) {
 
 function digestText(entries) {
   const clock = (at) => new Date(at * 1000).toTimeString().slice(0, 5);
-  const shown = entries.slice(-25);
+  const line = (e) => `· ${clock(e.at)}${e.taskId ? ` ${one(titleOf(e.taskId), 40)}` : ""}${e.by === "orchestrator" ? " (orchestrator)" : ""}: ${e.text}`;
+  // The newest 25 that fit the Inbox item (4,000 characters), oldest first.
+  const shown = [];
+  let size = 0;
+  for (const e of entries.slice(-25).reverse()) {
+    const l = line(e);
+    if (shown.length && size + l.length > 3700) break;
+    shown.unshift(l);
+    size += l.length + 1;
+  }
   const head = `Handled for you while relay was on: ${entries.length} thing${entries.length === 1 ? "" : "s"}`;
   const more = entries.length > shown.length ? [`· ${entries.length - shown.length} earlier ones in ${DIGEST}`] : [];
-  return [head, ...more, ...shown.map((e) => `· ${clock(e.at)}${e.taskId ? ` ${one(titleOf(e.taskId), 40)}` : ""}${e.by === "orchestrator" ? " (orchestrator)" : ""}: ${e.text}`)].join("\n").slice(0, 4000);
+  return [head, ...more, ...shown].join("\n").slice(0, 4000);
 }
 
 /* ----------------------------------------------------------------- merge */
@@ -349,10 +360,10 @@ function ghJson(args, { raw = false } = {}) {
 const LIMIT = /(usage limit|rate[ -]?limit(ed)?|limit reached|quota exceeded|credit balance is too low|out of (extra )?usage|5-hour limit|weekly limit)/i;
 
 async function onJobEnd(e) {
-  const { runId, role, why, result, stderr, reportHashBefore } = e;
+  const { runId, role, why, result, stderr, reportHashBefore, mode } = e;
 
   if (role === "orchestrator" || e.kind === "compact") {
-    await drain(runId);
+    jobs.drain(runId);
     return;
   }
   const meta = tasks.readMeta(runId) || {};
@@ -362,7 +373,7 @@ async function onJobEnd(e) {
     tasks.appendEvent({ taskId: runId, name: "stopped", text: "stopped from the dashboard" });
     bus.broadcast("inbox", inbox());
     // A stop with a message behind it (interrupt and send) starts that next.
-    drain(runId);
+    jobs.drain(runId);
     return;
   }
 
@@ -374,7 +385,8 @@ async function onJobEnd(e) {
 
   // A queued follow-up goes in before judging this turn: the worker is about
   // to get another turn, and it will report at the end of that one.
-  if (await drain(runId)) return;
+  if (jobs.drain(runId)) return;
+  if (mode === "plan" && result && !result.failed && approvePlan(runId)) return;
 
   const r = tasks.readReport(runId);
   const changedThisTurn = r && r.hash !== reportHashBefore;
@@ -422,15 +434,26 @@ async function hasWork(meta) {
   return !!base && Number(await git(["rev-list", "--count", `${base}..HEAD`])) > 0;
 }
 
-/** Start one queued follow-up for a chat, if any. True when one started. */
-async function drain(runId) {
-  const next = jobs.takePending(runId);
-  if (!next) return false;
+/**
+ * A plan-mode turn of a worker relay covers ended still in plan mode: its
+ * plan is in its last reply (Codex, Cursor and Devin have no live approval;
+ * Claude's comes as ExitPlanMode, approved mid-turn in jobs.js). Bridge
+ * approves it: the chat goes to its working mode and builds. False when it
+ * isn't relay's to approve, or the chat left plan mode meanwhile.
+ */
+function approvePlan(taskId) {
+  const run = store.loadRun(taskId);
+  if (!run || !covered(taskId) || store.jobOpts(store.readConfig(), run).permissionMode !== "plan") return false;
+  const mode = jobs.workingMode(taskId, projectOf(taskId), store.jobOpts(store.readConfig(), run).agent);
+  run.opts = { ...run.opts, permissionMode: mode };
+  store.saveRun(run);
+  bus.broadcast("run-updated", { runId: taskId });
+  log(`approved the plan; building in ${mode}`, { taskId });
   try {
-    jobs.startFollowup(runId, next.text, { config: store.readConfig(), role: next.role, label: next.label });
+    jobs.startFollowup(taskId, `[harness] Relay is on, so Bridge approved your plan. Build it now, then update your report.`, { config: store.readConfig(), role: "harness", label: "plan approved", queue: true });
     return true;
   } catch (e) {
-    tasks.appendEvent({ taskId: runId, name: "followup-failed", text: e.message });
+    tasks.appendEvent({ taskId, name: "followup-failed", text: e.message });
     return false;
   }
 }
@@ -455,7 +478,7 @@ function workingCount() {
  * A worker from a brief: validate, worktree, chat, task folder, then start.
  * Returns the task id.
  */
-async function spawnTask({ repo, title, brief, branch, base = "", workspace = "", opts = {}, start = true }) {
+async function spawnTask({ repo, title, brief, branch, base = "", workspace = "", opts = {}, mode = "", start = true }) {
   const text = String(brief || "").trim();
   if (!text) throw new Error("a task needs a brief");
   if (text.length > 60000) throw new Error("brief too long");
@@ -487,7 +510,12 @@ async function spawnTask({ repo, title, brief, branch, base = "", workspace = ""
 
   const run = store.blankRun(id, { who: t, text: text.slice(0, 400), action: "pending", phase: "queued" });
   run.kind = "task";
+  // Its mode: the one named (`bridge spawn --mode`), else with relay on in its
+  // project its agent's working mode in place of your default (jobs.startMode).
+  const named = store.sanitizeJobOpts({ permissionMode: mode }).permissionMode;
   run.opts = { ...store.sanitizeJobOpts(opts), workdir: wt.worktree };
+  const chosen = named || jobs.startMode(run, store.readConfig());
+  if (chosen) run.opts.permissionMode = chosen;
   store.appendMessage(run, { role: "user", text });
   store.saveRun(run);
   tasks.appendEvent({ taskId: id, name: "spawned", text: `${t} · ${wt.branch} in ${wt.worktree}${wt.copied ? ` · ${wt.copied} file(s) from .worktreeinclude` : ""}` });
@@ -562,6 +590,11 @@ function startSlack(runId) {
   // The chat's project (Hand to Claude in a project) decides the repo.
   const repo = jobs.resolveWorkdir(run);
   tasks.writeMeta(runId, { kind: "slack", repo, title: run.text || run.permalink || runId });
+  const mode = jobs.startMode(run, store.readConfig());
+  if (mode && mode !== (run.opts || {}).permissionMode) {
+    run.opts = { ...run.opts, permissionMode: mode };
+    store.saveRun(run);
+  }
   jobs.startPipeline(runId, { config: store.readConfig() });
   return { state: "started" };
 }
@@ -920,7 +953,7 @@ const ago = (t) => {
 };
 
 /**
- * "Brief me": the catch-up, gathered here and handed to the orchestrator in
+ * Summary (the app's button, `/brief`): the catch-up, gathered here and handed to the orchestrator in
  * one turn, so it summarises what's already in front of it instead of
  * querying the harness first. Returns its id, and whether the turn queued
  * behind one already running.
@@ -931,7 +964,7 @@ function brief({ since = "8h", orchestrator = "" } = {}) {
   const c = catchup(since);
   const section = (title, rows) => (rows.length ? [`## ${title}`, ...rows, ""] : [`## ${title}`, "none", ""]);
   const text = [
-    `[harness] BRIEF ${USER} asked for a catch-up on the last ${since}. This is the current state; answer from it.`,
+    `[harness] BRIEF ${USER} asked for a Summary of the last ${since}. This is the current state; answer from it.`,
     "",
     ...section("Waiting on you", c.decisions.map((d) => `- ${d.id} (${d.kind}) ${one(d.title, 80)}: ${one(d.text)}`)),
     ...section("Slack, not started", c.slack.map((i) => `- ${i.id} ${i.who} in ${i.channel || "Slack"}${i.verdict ? ` [triage: ${i.verdict}${i.reason ? `, ${one(i.reason, 80)}` : ""}]` : ""}: ${one(i.text)}`)),
@@ -988,7 +1021,7 @@ function start() {
   // A live prompt relay took on its own (jobs.onAsk) goes in the digest.
   jobs.events.on("auto", (e) => {
     try {
-      log(e.text, { taskId: e.runId });
+      log(e.text, { taskId: e.runId, exact: true });
     } catch {}
   });
   recover();

@@ -34,10 +34,14 @@ report.md, system.md}` and `data/tasks/{decisions.json, todos.json, events.log}`
   docs come back as exact-payload approvals; on full access the rest of the
   outward writes (PR merge or close, any other connector write, a force-push
   to your own branch) pass, and without it they ask too (`harness.policy`).
-  For workers relay covers (every worker in a project with relay on), Bridge
-  refuses Slack, Linear and doc writes (unless you just approved that write)
-  and `gh pr merge` (that's `bridge merge`), full access or not, and answers
-  the rest itself. PR comments and review replies default to allow
+  Workers relay covers (every worker in a project with relay on) run on
+  their own. Claude's start in accept-edits, so every other prompt reaches
+  Bridge, which decides it and logs it in your digest: hard limits and `gh
+  pr merge` (that's `bridge merge`) refused, Linear and doc writes sent with
+  their exact payload logged, plans approved, the rest allowed. A Slack post
+  is the exception: it waits for you on its exact-payload card in every
+  mode. Codex, Cursor and Devin never ask Bridge, so they run in full
+  access. PR comments and review replies default to allow
   (`/resolve` posts them). Opening and editing your own PR is allowed.
 - **Capacity**: no worker cap and no lock on shared resources (ports, DBs):
   every task starts right away in its own worktree.

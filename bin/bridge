@@ -5,7 +5,7 @@
  * here is meant for a person. Every command is a call to the local dashboard,
  * which owns the state; this script holds none.
  *
- *   bridge spawn --repo <path> --title "<t>" (--brief "<text>" | --brief-file <f>) [--branch b] [--agent a] [--agent-model m] [--mode plan|manual|acceptEdits] [--no-start]
+ *   bridge spawn --repo <path> --title "<t>" (--brief "<text>" | --brief-file <f>) [--branch b] [--agent a] [--agent-model m] [--mode plan|manual|acceptEdits|bypassPermissions] [--no-start]
  *   bridge usage                              compact plan usage for every agent
  *   bridge agent <id> <agent> [--model m]     switch that chat on its next turn
  *   bridge slack <slack thread url>
@@ -114,6 +114,8 @@ function printDecisions(list) {
 }
 
 const AGENTS = ["claude", "codex", "cursor", "devin"];
+/** Without --mode a worker starts in its project's working mode: accept-edits with relay on, else the user's default. */
+const MODES = ["plan", "manual", "acceptEdits", "bypassPermissions"];
 
 function formatUsage(out) {
   return (out.providers || []).map((p) => {
@@ -146,13 +148,14 @@ async function main() {
         if (flags.agent === "claude") opts.model = String(flags["agent-model"]);
         else opts.agentModel = String(flags["agent-model"]);
       }
-      if (flags.mode) opts.permissionMode = flags.mode;
+      if (flags.mode && !MODES.includes(String(flags.mode))) die(`--mode is ${MODES.join(", ")}`);
       const out = await call("POST", "/api/tasks", {
         repo: typeof flags.repo === "string" ? path.resolve(flags.repo) : undefined,
         title: flags.title,
         brief,
         branch: flags.branch,
         opts,
+        mode: flags.mode ? String(flags.mode) : undefined,
         start: !flags["no-start"],
       });
       console.log(`${out.taskId}  ${out.state}`);
