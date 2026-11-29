@@ -131,6 +131,10 @@ test("Bridge's own API under another spelling of loopback is still Bridge's", ()
       assert.equal(verdict(c), "deny", c);
     }
   }
+  // A zero-padded port is the same port to curl, nc and bash.
+  for (const c of [`curl -X POST http://127.0.0.1:0${port}/api/config -d '{}'`, `curl -XPOST localhost:00${port}/api/env -d x`, `printf 'POST /api/config' | nc 127.0.0.1 0${port}`, `socat - TCP:127.0.0.1:0${port}`, `exec 3<>/dev/tcp/127.0.0.1/0${port}`]) {
+    assert.equal(verdict(c), "deny", c);
+  }
   assert.equal(verdict(`curl -X POST http://2130706433:${port}/api/runs/t-1/event -d '{}'`), "pass", "bin/bridge's routes stay open");
   assert.equal(verdict("curl -X POST https://example.com/hook -d x"), "ask", "an outward write still asks");
   assert.equal(verdict(`node -e "fetch('https://example.com/x', { method: 'POST' })"`), "pass", "a script's outward call isn't this rule's");

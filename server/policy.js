@@ -538,13 +538,14 @@ function canonical(s) {
 function loopTarget(a) {
   const s = String(a || "");
   const v = BRIDGE_VAR.exec(s);
-  const m = v ? null : LOOP_URL.exec(s) || LOOP_URL.exec(canonical(s));
+  const m = v ? null : LOOP_URL.exec(canonical(s)) || LOOP_URL.exec(s);
   if (!v && (!m || (!m[1] && !m[2] && !m[3]))) return null;
   let p = (v ? v[1] : m[3]) || "/";
   try {
     p = new URL(p, "http://x").pathname; // the dot segments curl and the server both resolve
   } catch {}
-  const port = v ? null : m[2] || (/^https$/i.test(m[1] || "") ? "443" : "80");
+  // `:04420` is port 4420 to curl, as to the URL parser.
+  const port = v ? null : m[2] ? String(Number(m[2])) : /^https$/i.test(m[1] || "") ? "443" : "80";
   return { path: p.replace(/\/+$/, "") || "/", port, bridge: !!v || PORTS.has(port) };
 }
 
@@ -609,13 +610,14 @@ function checkLoopScript(c, httpSegs, policy, own) {
     const t = tokens(s);
     const base = t.length ? path.basename(t[0]) : "";
     if (!["nc", "ncat", "netcat", "socat", "telnet"].includes(base) || t.includes("-z")) continue;
-    const rest = ` ${t.slice(1).join(" ")} `;
+    // A port is read as a number (`04420` is 4420), alone or after a colon (socat's TCP:host:port).
+    const rest = ` ${t.slice(1).join(" ")} `.replace(/([\s:])0+(?=\d+[\s,])/g, "$1");
     if (new RegExp(String.raw`[\s:]${LOOP_HOST}[\s:]`, "i").test(rest) && [...PORTS].some((p) => new RegExp(String.raw`[\s:]${p}[\s,]`).test(rest))) {
       return deny(`${base} to Bridge's own port can make any request to its API. A session's writes go through bin/bridge.`);
     }
   }
   const dev = new RegExp(String.raw`/dev/(?:tcp|udp)/${LOOP_HOST}/(\d+)`, "gi");
-  for (const m of c.matchAll(dev)) if (PORTS.has(m[1])) return deny("a /dev/tcp connection to Bridge's own port can make any request to its API. A session's writes go through bin/bridge.");
+  for (const m of c.matchAll(dev)) if (PORTS.has(String(Number(m[1])))) return deny("a /dev/tcp connection to Bridge's own port can make any request to its API. A session's writes go through bin/bridge.");
   if (!INTERPRETER.test(c) || !WRITE_HINT.test(c)) return null;
   for (const m of c.matchAll(URL_IN_TEXT)) {
     if (httpSegs.some((s) => s.includes(m[0]))) continue;
