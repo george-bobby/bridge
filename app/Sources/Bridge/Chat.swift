@@ -371,7 +371,7 @@ struct Transcript: View {
                 if nav.following { DispatchQueue.main.async { proxy.scrollTo("end", anchor: .bottom) } }
             }
             .onDisappear { if model.messageNavs[runId] === nav { model.messageNavs[runId] = nil } }
-            .onChange(of: messages.count, initial: true) { nav.update(messages) }
+            .onChange(of: messages.count, initial: true) { nav.update(messages, jumpOnSend: model.jumpOnSend) }
         }
     }
 }

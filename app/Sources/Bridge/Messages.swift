@@ -37,12 +37,13 @@ import SwiftUI
         !["assistant", "event", "outcome", "relay", "harness"].contains(m["role"].string)
     }
 
-    func update(_ messages: [JSON]) {
+    /// `jumpOnSend`: a message you just sent takes the chat to its end, even
+    /// from further up. Otherwise you stay put, and `following` keeps the end
+    /// in view only if you were already there.
+    func update(_ messages: [JSON], jumpOnSend: Bool) {
         let old = count
         count = messages.count
-        // You just sent something: follow it to the end, like any chat app,
-        // even if you were reading further up.
-        if old > 0, messages.count > old, messages[old...].contains(where: { $0["role"].string == "user" }) {
+        if jumpOnSend, old > 0, messages.count > old, messages[old...].contains(where: { $0["role"].string == "user" }) {
             pinned = nil
             following = true
             DispatchQueue.main.async { [weak self] in withAnimation(M.page) { self?.proxy?.scrollTo("end", anchor: .bottom) } }

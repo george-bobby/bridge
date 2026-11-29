@@ -468,6 +468,10 @@ final class AppModel {
     var hideMerged = UserDefaults.standard.object(forKey: "sidebar.hideMerged") as? Bool ?? true {
         didSet { UserDefaults.standard.set(hideMerged, forKey: "sidebar.hideMerged") }
     }
+    /// Settings › Appearance › Jump to the latest message when I send (`MessageNav.update`).
+    var jumpOnSend = UserDefaults.standard.bool(forKey: "chat.jumpOnSend") {
+        didSet { UserDefaults.standard.set(jumpOnSend, forKey: "chat.jumpOnSend") }
+    }
     var sidebarHidden = UserDefaults.standard.bool(forKey: "sidebar.hidden") {
         didSet { UserDefaults.standard.set(sidebarHidden, forKey: "sidebar.hidden") }
     }

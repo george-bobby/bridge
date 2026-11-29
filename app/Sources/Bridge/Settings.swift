@@ -125,6 +125,7 @@ struct SettingEntry {
         .init(pane: .general, title: "Relay mode", words: "relay mode normal quiet away off inbox outcomes orchestrator workers", query: "relay mode"),
         .init(pane: .appearance, title: "Theme", words: "appearance theme light dark mode system color", query: "theme"),
         .init(pane: .appearance, title: "Hide merged chats", words: "appearance hide merged chats sidebar projects pr done", query: "hide merged"),
+        .init(pane: .appearance, title: "Jump to the latest message when I send", words: "appearance jump latest message send scroll end follow chat transcript", query: "jump latest"),
         .init(pane: .agents, title: "Installed agents", words: "agent installed version claude codex cursor devin", query: "agent installed"),
         .init(pane: .agents, title: "Default agent", words: "default agent new sessions", query: "default agent"),
         .init(pane: .agents, title: "Default model", words: "default model new sessions", query: "default model"),
@@ -753,6 +754,7 @@ struct AppearanceSettings: View {
         VStack(alignment: .leading, spacing: 0) {
             SSection(title: "Colors") { theme }
             SSection(title: "Sidebar") { sidebar }
+            SSection(title: "Chat") { chat }
         }
     }
 
@@ -772,6 +774,14 @@ struct AppearanceSettings: View {
         if Prefs.hit(q, "appearance hide merged chats sidebar projects pr done") {
             SRow(title: "Hide merged chats", detail: "Merged chats leave their project in the sidebar; Sessions and ⌘K still list them, and pinned ones stay pinned") {
                 SToggle(on: Binding(get: { model.hideMerged }, set: { v in withAnimation(M.snappy) { model.hideMerged = v } }))
+            }
+        }
+    }
+
+    @ViewBuilder var chat: some View {
+        if Prefs.hit(q, "appearance jump latest message send scroll end follow chat transcript") {
+            SRow(title: "Jump to the latest message when I send", detail: "When off, sending keeps your place; the chat follows the reply only if you were already at the end") {
+                SToggle(on: Binding(get: { model.jumpOnSend }, set: { v in model.jumpOnSend = v }))
             }
         }
     }
