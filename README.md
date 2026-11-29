@@ -75,7 +75,7 @@ BRIDGE_PORT=4420 ~/Applications/Bridge.app/Contents/MacOS/Bridge
 ## How it works
 
 ```
-New task ── Slack link ──► worker running the Slack pipeline skill
+New task ── Slack link ──► worker running the Slack pipeline
          └─ anything else ► Orchestrator ── bin/bridge spawn ──► worker
                                                                 │
    worker: own worktree + branch; when it changes code, data/tasks/<id>/report.md
