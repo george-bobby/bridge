@@ -139,7 +139,6 @@ function jobOpts(config, run) {
 const DEFAULT_HARNESS = {
   mode: "normal", relay: true, stallMinutes: 15, autoArchiveDays: 1, policy: {},
   slackWatch: "watch", slackPollSec: 120, slackChannels: [],
-  failover: false, failoverThreshold: 95, failoverOrder: ["devin", "codex", "cursor"],
   mcp: { orchestrator: "none", worker: "all" }, mcpWaitSec: 30, orchestratorCompactK: 200,
   githubAccount: "",
 };
@@ -166,12 +165,6 @@ function sanitizeHarness(patch, base) {
   if (patch.relay != null) out.relay = Boolean(patch.relay);
   const int = (v, lo, hi) => Math.min(hi, Math.max(lo, Math.round(Number(v))));
   if (Number.isFinite(Number(patch.stallMinutes)) && patch.stallMinutes !== "") out.stallMinutes = int(patch.stallMinutes, 1, 240);
-  if (patch.failover != null) out.failover = Boolean(patch.failover);
-  if (Number.isFinite(Number(patch.failoverThreshold)) && patch.failoverThreshold !== "") out.failoverThreshold = int(patch.failoverThreshold, 50, 100);
-  if (Array.isArray(patch.failoverOrder)) {
-    const order = [...new Set(patch.failoverOrder.map(String).filter((a) => ["devin", "codex", "cursor"].includes(a)))];
-    if (order.length === 3) out.failoverOrder = order;
-  }
   // Up to two weeks: the merged search covers 14 days (a chat's own PR is looked up by URL).
   if (Number.isFinite(Number(patch.autoArchiveDays)) && patch.autoArchiveDays !== "") out.autoArchiveDays = int(patch.autoArchiveDays, 0, 14);
   if (["off", "watch", "triage"].includes(patch.slackWatch)) out.slackWatch = patch.slackWatch;

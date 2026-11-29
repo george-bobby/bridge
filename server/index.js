@@ -890,7 +890,6 @@ async function handle(req, res) {
         const mode = String(body.mode || "");
         if (mode === "steer") return sendJson(res, 200, { ok: true, ...jobs.steer(id, text, { config }) });
         if (mode === "interrupt") return sendJson(res, 200, { ok: true, ...jobs.interrupt(id, text, { config }) });
-        if (!body.opts || !body.opts.agent) await harness.autoFailover(id);
         const msg = jobs.startFollowup(id, text, { config, queue: mode === "queue" });
         sendJson(res, 200, { ok: true, message: msg, queued: !!(msg && msg.queued), ...(msg && msg.queued ? { id: msg.id } : {}) });
       } catch (e) {

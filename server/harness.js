@@ -31,7 +31,6 @@ const jobs = require("./jobs");
 const tasks = require("./tasks");
 const bus = require("./bus");
 const projects = require("./projects");
-const failover = require("./failover");
 const modes = require("./modes");
 
 const ROOT = path.join(__dirname, "..");
@@ -170,14 +169,13 @@ function outcome(taskId, name, info = {}) {
 
 /**
  * Away: the harness picks a stopped worker back up itself (a stalled one is
- * interrupted with a nudge, a lost one relaunched, one at a usage limit moved
- * to another agent first). Twice per report at most, then it's the Inbox's.
+ * interrupted with a nudge, a lost one relaunched). A usage limit stays the
+ * Inbox's: the same agent would hit it again. Twice per report at most.
  */
 async function autoRecover(taskId, name) {
-  if (!["worker-stalled", "worker-gone", "usage-limit"].includes(name)) return;
+  if (!["worker-stalled", "worker-gone"].includes(name)) return;
   const meta = tasks.readMeta(taskId) || {};
   if ((meta.autoRecoveries || 0) >= 2 || meta.archived) return;
-  if (name === "usage-limit" && !(await autoFailover(taskId, { force: true }))) return;
   tasks.writeMeta(taskId, { autoRecoveries: (meta.autoRecoveries || 0) + 1 });
   const note = "Picked up automatically while away. Continue toward the definition of done.";
   if (name === "worker-stalled" && jobs.isRunning(taskId)) {
@@ -185,39 +183,7 @@ async function autoRecover(taskId, name) {
     jobs.interrupt(taskId, `[harness] You went quiet for a while, so you were interrupted. Check where you were (git status, your report) and carry on. ${note}`, { config: store.readConfig() });
   } else if (!jobs.isRunning(taskId)) await relaunch(taskId, note);
   else return;
-  log(`${name === "usage-limit" ? "moved to another agent and relaunched" : name === "worker-stalled" ? "nudged a stalled worker" : "relaunched a lost worker"}`, { taskId });
-}
-
-/** Apply automatic failover before a run's next turn. Usage.all() keeps the
- * existing provider cache and rate-limit backoff, so this adds no new polling. */
-async function autoFailover(runId, { force = false } = {}) {
-  const run = store.loadRun(runId);
-  if (!run) return null;
-  const config = store.readConfig();
-  // Away moves a worker that hit a usage limit even with failover off (autoRecover).
-  const harness = force ? { ...config.harness, failover: true } : config.harness;
-  if (!harness.failover) return null;
-  const currentAgent = store.jobOpts(config, run).agent || "claude";
-  if (currentAgent !== "claude") return null;
-  const [usage, catalog] = await Promise.all([require("./usage").all(), require("./agents").catalog()]);
-  const pick = failover.decide({
-    usage,
-    harness,
-    currentAgent,
-    orchestrator: projects.isOrchestrator(runId),
-    installed: catalog.agents.filter((a) => a.installed).map((a) => a.id),
-  });
-  if (!pick) return null;
-  run.opts = { ...run.opts, agent: pick.agent };
-  delete run.opts.agentModel;
-  const label = { devin: "Devin", codex: "Codex", cursor: "Cursor" }[pick.agent];
-  const text = `Automatically switched from Claude to ${label}: Claude ${pick.window} usage is ${Math.round(pick.usedPct)}% (${pick.threshold}% threshold)`;
-  const msg = store.appendMessage(run, { role: "event", phase: "failover", text });
-  store.saveRun(run);
-  tasks.appendEvent({ taskId: runId, name: "agent-failover", text });
-  bus.broadcast("message", { runId, message: msg });
-  bus.broadcast("run-updated", { runId });
-  return pick;
+  log(name === "worker-stalled" ? "nudged a stalled worker" : "relaunched a lost worker", { taskId });
 }
 
 /* ----------------------------------------------------------------- relay */
@@ -452,7 +418,6 @@ async function onJobEnd(e) {
       tasks.writeMeta(runId, { nudged: true });
       tasks.appendEvent({ taskId: runId, name: "nudged", text: "ended a turn without a report" });
       try {
-        await autoFailover(runId);
         jobs.startFollowup(
           runId,
           `[harness] You changed code but haven't written ${tasks.paths(runId).report}. Write a short one now (status frontmatter, TL;DR, what changed, how you verified it), then stop.`,
@@ -482,7 +447,6 @@ async function drain(runId) {
   const next = jobs.takePending(runId);
   if (!next) return false;
   try {
-    await autoFailover(runId);
     jobs.startFollowup(runId, next.text, { config: store.readConfig(), role: next.role, label: next.label });
     return true;
   } catch (e) {
@@ -575,7 +539,6 @@ async function spawnTask({ repo, title, brief, branch, base = "", workspace = ""
   run.opts = { ...store.sanitizeJobOpts(opts), workdir: wt.worktree };
   store.appendMessage(run, { role: "user", text });
   store.saveRun(run);
-  if (!opts.agent) await autoFailover(id);
   tasks.appendEvent({ taskId: id, name: "spawned", text: `${t} · ${wt.branch} in ${wt.worktree}${wt.copied ? ` · ${wt.copied} file(s) from .worktreeinclude` : ""}` });
 
   let state = "created";
@@ -661,7 +624,6 @@ async function relaunch(taskId, note = "") {
   tasks.closeTaskDecisions(taskId, ["resume"], "answered");
   tasks.writeMeta(taskId, { nudged: false, stallFlagged: false });
   tasks.appendEvent({ taskId, name: "relaunched", text: note || "" });
-  await autoFailover(taskId);
   // Any agent's session carries on with a note (another agent's gets a handoff);
   // with none at all the task starts over.
   if (!store.hasSession(run)) {
@@ -758,7 +720,6 @@ async function decide(id, { answer = "", action = "answer", by = "" } = {}) {
         ? `[harness] ${USER} is in ${cfg().mode} mode, so Bridge took the recommended option for your open question:\n"""\n${d.text}\n"""\nAnswer: ${answer}\n\nContinue, then update your report.`
         : `[harness] ${USER} answered your open question:\n"""\n${d.text}\n"""\nAnswer, in ${USER}'s words: ${answer}\n\nContinue, then update your report.`;
   if (d.kind === "question" && !String(answer).trim()) throw new Error("an answer needs words");
-  await autoFailover(d.taskId);
   const out = jobs.startFollowup(d.taskId, msg, { config: store.readConfig(), role: "harness", label: d.kind === "action" ? "approved" : "answer", queue: true });
   const rec = tasks.updateDecision(id, { state: "answered", answer: answer || "approved", deliveredAs: out && out.queued ? "queued" : "started", ...(by ? { by } : {}) });
   tasks.appendEvent({ taskId: d.taskId, name: "decided", text: `${d.kind}: ${answer || "approved"}`.slice(0, 300) });
@@ -1111,5 +1072,4 @@ module.exports = {
   merge,
   note,
   workingCount,
-  autoFailover,
 };
