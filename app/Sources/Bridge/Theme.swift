@@ -348,7 +348,7 @@ struct PageHeader<Actions: View>: View {
 
     var body: some View {
         HStack(spacing: 10) {
-            if let icon { Image(systemName: icon).font(.system(size: 13, weight: .medium)).foregroundStyle(T.text2) }
+            if let icon { NavIcon(icon: icon, size: 13).foregroundStyle(T.text2) }
             Text(title).font(T.ui(14, .semibold)).foregroundStyle(T.text)
             if !subtitle.isEmpty { Text(subtitle).font(T.ui(12.5)).foregroundStyle(T.text3).lineLimit(1) }
             Spacer()
@@ -531,7 +531,7 @@ struct EmptyState: View {
     var detail: String = ""
     var body: some View {
         VStack(spacing: 10) {
-            Image(systemName: icon).font(.system(size: 30, weight: .light)).foregroundStyle(T.text3)
+            NavIcon(icon: icon, size: Brand.of(icon) == nil ? 30 : 26, weight: .light).foregroundStyle(T.text3)
                 .frame(width: 64, height: 64)
                 .background(Circle().fill(T.raised.opacity(0.6)))
             Text(title).font(T.ui(14, .medium)).foregroundStyle(T.text2)

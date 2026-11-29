@@ -13,12 +13,12 @@ struct Sidebar: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
-                    ActionRow(icon: "square.and.pencil", label: "New task", keys: "⌘N", on: model.route == .compose) { model.compose(in: model.contextProject) }
-                    ActionRow(icon: "magnifyingglass", label: "Search", keys: "⌘K") { model.paletteOpen = true }
+                    ActionRow(icon: "square.and.pencil", label: "New task", keys: KeyMap.shared.label("new-task"), on: model.route == .compose) { model.compose(in: model.contextProject) }
+                    ActionRow(icon: "magnifyingglass", label: "Search", keys: KeyMap.shared.label("palette")) { model.paletteOpen = true }
 
                     SideLabel("Overview")
                     NavItem(icon: "house", label: "Home", route: .home)
-                    NavItem(icon: "tray", label: "Inbox", route: .inbox, badge: model.decisions.count + model.permissions.count, hot: true)
+                    NavItem(icon: "tray", label: "Inbox", route: .inbox, badge: model.asks.count + model.permissions.count, hot: true)
                     NavItem(icon: "rectangle.stack", label: "Sessions", route: model.sessionsRoute, also: [.board, .sessions],
                             count: model.boardSessions.filter { model.inFilter($0) && model.column(of: $0) != .done }.count)
 
@@ -51,6 +51,8 @@ struct Sidebar: View {
 
             Spacer(minLength: 0)
             NavItem(icon: "gearshape", label: "Settings", route: .settings)
+                .overlay(alignment: .trailing) { ServerStatus().padding(.trailing, 10).allowsHitTesting(false) }
+                .help(model.connected ? "\(model.liveCount) running · the server at \(API.base.host ?? "localhost"):\(API.base.port ?? 80)" : "Offline: the server isn't answering")
                 .padding(.horizontal, 10).padding(.top, 6)
             SidebarFooter()
         }
@@ -110,28 +112,37 @@ struct ActionRow: View {
     }
 }
 
+/// At the Settings row's end: the workers running and a green dot, or a red
+/// dot and Offline while the server doesn't answer.
+struct ServerStatus: View {
+    @Environment(AppModel.self) var model
+
+    var body: some View {
+        let n = model.liveCount, up = model.connected
+        HStack(spacing: 6) {
+            if !up { Text("Offline").font(T.ui(11.5)).foregroundStyle(T.text3) }
+            else if n > 0 { Text(verbatim: "\(n)").font(T.ui(11.5)).foregroundStyle(T.text3).monospacedDigit().contentTransition(.numericText()) }
+            Circle().fill(up ? T.green : T.red).frame(width: 7, height: 7)
+                .shadow(color: (up ? T.green : T.red).opacity(0.6), radius: 3)
+        }
+        .animation(M.snappy, value: n)
+        .animation(M.snappy, value: up)
+    }
+}
+
+/// The plan usage gauges, when an agent reports any; a click shows them all.
 struct SidebarFooter: View {
     @Environment(AppModel.self) var model
     @StateObject private var usageOpen = Box(false)
 
     var body: some View {
-        VStack(spacing: 6) {
-            let providers = model.usageProviders.filter { $0.ok && $0.tightest != nil }
-            if !providers.isEmpty { usageButton(providers) }
-            HStack(spacing: 6) {
-                Circle().fill(model.connected ? T.green : T.red).frame(width: 7, height: 7)
-                    .shadow(color: (model.connected ? T.green : T.red).opacity(0.6), radius: 3)
-                Text(verbatim: model.connected ? "\(model.liveCount) running" : "Offline").font(T.ui(11.5)).foregroundStyle(T.text3)
-                    .contentTransition(.numericText())
-                Spacer()
-                // The gauges above open Usage when there are any.
-                if providers.isEmpty { IconButton(icon: "gauge.with.dots.needle.50percent", help: "Usage", on: model.route == .usage) { model.route = .usage } }
-            }
-            .padding(.horizontal, 4)
+        let providers = model.usageProviders.filter { $0.ok && $0.tightest != nil }
+        if !providers.isEmpty {
+            usageButton(providers)
+                .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 12)
+        } else {
+            Color.clear.frame(height: 8)
         }
-        .padding(.horizontal, 12)
-        .padding(.top, 10)
-        .padding(.bottom, 12)
     }
 
     func usageButton(_ providers: [UsageProvider]) -> some View {
@@ -165,9 +176,10 @@ struct OpenSettingsButton: View {
 }
 
 
-/// One repo in the sidebar: its live sessions, and its orchestrator as the
-/// sparkles button at the right end of the header. Drop a
-/// session (from the sidebar or the Board) on the header to move it here.
+/// One repo in the sidebar: its chats under a header that opens it (its
+/// latest chat, or its page, with its orchestrator in the panel); the chevron
+/// folds it, the book opens its Memory. Drop a session (from the sidebar or
+/// the Board) on the header to move it here.
 struct ProjectSection: View {
     @Environment(AppModel.self) var model
     let project: Project
@@ -181,33 +193,37 @@ struct ProjectSection: View {
 
     var body: some View {
         let sessions = model.sidebarSessions(in: project.id)
+        let on = model.route == .project(project.id) || model.route == .git(project.id)
         VStack(alignment: .leading, spacing: 1) {
             // The badge and name sit on the icon and label columns of every
             // other row; the chevron follows the name.
             HStack(spacing: 10) {
                 ProjectBadge(project: project)
-                HStack(spacing: 5) {
-                    Text(project.name).font(T.ui(13.5, .medium)).foregroundStyle(model.projectFilter == project.id ? T.text : T.text2).lineLimit(1)
-                    Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold)).foregroundStyle(T.text3)
-                        .rotationEffect(.degrees(collapsed ? 0 : 90))
-                        .opacity(collapsed || hover.v ? 1 : 0)
+                HStack(spacing: 3) {
+                    Text(project.name).font(T.ui(13.5, .medium)).foregroundStyle(on || model.projectFilter == project.id ? T.text : T.text2).lineLimit(1)
+                    chevron
                 }
                 Spacer(minLength: 4)
                 if !sessions.isEmpty {
                     Text(verbatim: "\(sessions.count)").font(T.ui(11.5)).foregroundStyle(T.text3)
                 }
-                // New task, memory, archived chats and the rest are in the right-click menu.
-                OrchestratorButton(project: project)
+                // New task, archived chats and the rest are in the right-click menu.
+                IconButton(icon: "book.closed", help: "\(project.name)'s memory", size: B.small, on: model.route == .memory && model.memoryProject == project.id) {
+                    model.openMemory(project.id)
+                }
             }
             .padding(.leading, 10).padding(.trailing, 3)
             .frame(height: 32)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(targeted.v ? T.accentSoft : hover.v ? T.sideHover : .clear))
+            .background {
+                if targeted.v { RoundedRectangle(cornerRadius: 7, style: .continuous).fill(T.accentSoft) } else { NavHighlight(on: on, hover: hover.v) }
+            }
             .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(targeted.v ? T.accent.opacity(0.6) : .clear, lineWidth: 1))
             .scaleEffect(targeted.v ? 1.02 : 1)
             .animation(M.pop, value: targeted.v)
             .contentShape(Rectangle())
             .hoverBox(hover)
-            .onTapGesture { withAnimation(M.snappy) { toggle() } }
+            .onTapGesture { model.selectProject(project.id) }
+            .help(sessions.isEmpty ? "Open \(project.name) with its orchestrator" : "Open \(project.name)'s latest chat, with its orchestrator")
             // Drag a project header onto another to reorder the sidebar (Default stays first).
             .onDrag { NSItemProvider(object: (project.root ? "" : ProjectSection.dragPrefix + project.id) as NSString) }
             .contextMenu { ProjectMenu(project: project) }
@@ -239,42 +255,21 @@ struct ProjectSection: View {
         }
     }
 
+    /// Folds the project's chats; shown on hover, and while folded.
+    var chevron: some View {
+        Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold)).foregroundStyle(T.text3)
+            .rotationEffect(.degrees(collapsed ? 0 : 90))
+            .frame(width: 16, height: 20)
+            .contentShape(Rectangle())
+            .onTapGesture { withAnimation(M.snappy) { toggle() } }
+            .opacity(collapsed || hover.v ? 1 : 0)
+            .help(collapsed ? "Show its chats" : "Hide its chats")
+    }
+
     func toggle() {
         var set = Set(collapsedRaw.split(separator: ",").map(String.init))
         if set.contains(project.id) { set.remove(project.id) } else { set.insert(project.id) }
         collapsedRaw = set.sorted().joined(separator: ",")
-    }
-}
-
-/// A project's orchestrator, at the right end of its sidebar header: purple
-/// sparkles, a live spinner while it works, a dot for an unread reply.
-struct OrchestratorButton: View {
-    @Environment(AppModel.self) var model
-    let project: Project
-    @StateObject private var hover = Box(false)
-    var body: some View {
-        let id = model.orchestratorId(project.id)
-        let on = model.route == .session(id)
-        let s = model.sessions.first { $0.id == id }
-        ZStack {
-            if let s, model.isLive(s) { LiveIcon(size: 11) }
-            else { Image(systemName: "sparkles").font(.system(size: 11.5, weight: .medium)).foregroundStyle(T.purple) }
-        }
-        .frame(width: B.small, height: B.small)
-        .background(RoundedRectangle(cornerRadius: B.radius(B.small), style: .continuous).fill(on ? T.sideSelected : hover.v ? T.hover : .clear))
-        .overlay(alignment: .topTrailing) {
-            if let s, s.unread && !on && !model.isLive(s) { Circle().fill(T.accent).frame(width: 6, height: 6).offset(x: -2, y: 2) }
-        }
-        .contentShape(Rectangle())
-        .onTapGesture {
-            if s != nil && NSEvent.modifierFlags.contains(.option) { model.openToSide(id) } else { model.openOrchestrator(project.id) }
-        }
-        .hoverBox(hover)
-        .help("\(project.name) orchestrator (⌥-click to open to the side)")
-        .onDrag { NSItemProvider(object: (s == nil ? "" : id) as NSString) }
-        .contextMenu {
-            if let s { SessionMenu(session: s) } else { Button { model.openOrchestrator(project.id) } label: { Label("Open Orchestrator", systemImage: "sparkles") } }
-        }
     }
 }
 
@@ -286,7 +281,7 @@ struct ProjectMenu: View {
         Section {
             Button { model.compose(in: project.id) } label: { Label("New Task in \(project.name)…", systemImage: "square.and.pencil") }
             Button { model.openImport(into: project.id) } label: { Label("Import Chat…", systemImage: "square.and.arrow.down.on.square") }
-            Button { model.openOrchestrator(project.id) } label: { Label("Open Orchestrator", systemImage: "sparkles") }
+            Button { model.showOrchestrator(project.id) } label: { Label("Ask the Orchestrator", systemImage: "sparkles") }
         }
         Section {
             Button { model.openMemory(project.id) } label: { Label("Memory", systemImage: "book.closed") }
@@ -381,7 +376,7 @@ struct SlackView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader(title: "Slack", subtitle: model.slack["configured"].bool ? "\(model.slack["team"].string) · mentions of @\(model.slack["user"].string)" : "", icon: "number") {
+            PageHeader(title: "Slack", subtitle: model.slack["configured"].bool ? "\(model.slack["team"].string) · mentions of @\(model.slack["user"].string)" : "", icon: SourceKind.slack.icon) {
                 if model.slack["configured"].bool { SlackWatchBar() } else {
                     IconButton(icon: "arrow.clockwise", help: "Refresh") { Task { await model.loadSlack() } }
                 }
@@ -517,20 +512,14 @@ struct MentionRow: View {
     }
 }
 
-/// docs/slack.md from Bridge's own checkout, in whatever opens Markdown (else
-/// shown in Finder): the guide is right there, wherever the repo came from.
+/// The user guide's Slack page, in Settings › Docs.
 struct SlackGuideButton: View {
     @Environment(AppModel.self) var model
 
     var body: some View {
-        let root = model.bridgeRoot
-        Button {
-            let doc = URL(fileURLWithPath: root).appendingPathComponent("docs/slack.md")
-            if !NSWorkspace.shared.open(doc) { NSWorkspace.shared.activateFileViewerSelecting([doc]) }
-        } label: { Label("Step-by-step guide", systemImage: "book") }
-        .buttonStyle(LButton())
-        .disabled(root.isEmpty)
-        .help(root.isEmpty ? "Bridge's source folder is unknown" : "docs/slack.md in Bridge's folder")
+        Button { model.openDocs("slack.md") } label: { Label("Step-by-step guide", systemImage: "book") }
+            .buttonStyle(LButton())
+            .help("Setting up the Slack app, in Settings › Docs")
     }
 }
 

@@ -334,24 +334,29 @@ struct CommandPalette: View {
     var results: [PaletteItem] {
         let q = query.v.lowercased().trimmingCharacters(in: .whitespaces)
         func sym(_ s: String, _ c: Color = T.text2) -> AnyView { AnyView(Image(systemName: s).font(.system(size: 12, weight: .medium)).foregroundStyle(c)) }
+        func k(_ id: String) -> String { KeyMap.shared.label(id) }
         var all: [PaletteItem] = [
-            PaletteItem(id: "new", icon: sym("square.and.pencil"), title: "New task", hint: "⌘N", group: "Suggestions") { model.compose(in: model.contextProject) },
-            PaletteItem(id: "import", icon: sym("square.and.arrow.down.on.square"), title: "Import chat", hint: "⇧⌘I", group: "Suggestions", words: "claude code codex cursor devin history") { model.openImport() },
+            PaletteItem(id: "new", icon: sym("square.and.pencil"), title: "New task", hint: k("new-task"), group: "Suggestions") { model.compose(in: model.contextProject) },
+            PaletteItem(id: "import", icon: sym("square.and.arrow.down.on.square"), title: "Import chat", hint: k("import"), group: "Suggestions", words: "claude code codex cursor devin history") { model.openImport() },
             PaletteItem(id: "project", icon: sym("folder.badge.plus"), title: "Add a project…") { model.addProject() },
-            PaletteItem(id: "refresh", icon: sym("arrow.clockwise"), title: "Refresh", hint: "⌘R") { Task { await model.refreshAll() } },
+            PaletteItem(id: "refresh", icon: sym("arrow.clockwise"), title: "Refresh", hint: k("refresh")) { Task { await model.refreshAll() } },
+            PaletteItem(id: "orchestrator", icon: sym("sparkles", T.purple), title: "Ask the orchestrator", hint: k("orchestrator"), group: "Suggestions", words: "panel composer") { model.showOrchestrator() },
+            PaletteItem(id: "brief", icon: sym("sparkles", T.purple), title: "Brief me", hint: k("brief"), group: "Suggestions", words: "orchestrator digest summary") { model.quickAsk(brief: true) },
+            PaletteItem(id: "catch-up", icon: sym("text.bubble"), title: "Catch up", hint: k("catch-up"), words: "orchestrator status") { model.quickAsk(brief: false) },
         ]
-        all.append(PaletteItem(id: "term-toggle", icon: sym("terminal"), title: "Toggle terminal", hint: "⌃`", group: "Suggestions") { ConsoleStore.shared.toggle(model) })
-        all.append(PaletteItem(id: "term-new", icon: sym("plus.rectangle"), title: "New terminal", hint: "⌃⇧`") { ConsoleStore.shared.add(model.contextFolder) })
-        all.append(PaletteItem(id: "panel", icon: sym("rectangle.bottomthird.inset.filled"), title: "Toggle panel", hint: "⌘J") { ConsoleStore.shared.togglePanel(model) })
+        all.append(PaletteItem(id: "term-toggle", icon: sym("terminal"), title: "Toggle terminal", hint: k("terminal"), group: "Suggestions") { ConsoleStore.shared.toggle(model) })
+        all.append(PaletteItem(id: "term-new", icon: sym("plus.rectangle"), title: "New terminal", hint: k("new-terminal")) { ConsoleStore.shared.add(model.contextFolder) })
+        all.append(PaletteItem(id: "panel", icon: sym("rectangle.bottomthird.inset.filled"), title: "Toggle panel", hint: k("terminal-panel")) { ConsoleStore.shared.togglePanel(model) })
         if !ConsoleStore.shared.shells.isEmpty {
             all.append(PaletteItem(id: "term-kill", icon: sym("trash"), title: "Kill the active terminal") { ConsoleStore.shared.kill() })
             all.append(PaletteItem(id: "term-max", icon: sym("arrow.up.left.and.arrow.down.right"), title: "Maximize panel size") { ConsoleStore.shared.show(); ConsoleStore.shared.toggleMaximized() })
         }
-        all.append(PaletteItem(id: "sidebar", icon: sym("sidebar.left"), title: "Toggle sidebar", hint: "⌘B") { model.toggleSidebar() })
-        for (i, n) in navOrder.enumerated() where model.routeLive(n.route) {
-            all.append(PaletteItem(id: "go-\(n.label)", icon: sym(n.icon), title: n.label, hint: i < 9 ? "⌘\(i + 1)" : "", group: "Go to") { model.navigate(n.route) })
+        all.append(PaletteItem(id: "sidebar", icon: sym("sidebar.left"), title: "Toggle sidebar", hint: k("sidebar")) { model.toggleSidebar() })
+        for n in navOrder where model.routeLive(n.route) {
+            all.append(PaletteItem(id: "go-\(n.label)", icon: AnyView(NavIcon(icon: n.icon, size: 12).foregroundStyle(T.text2)), title: n.label, hint: k(Hotkey.navId(n.label)), group: "Go to") { model.navigate(n.route) })
         }
-        all.append(PaletteItem(id: "go-settings", icon: sym("gearshape"), title: "Settings", hint: "⌘,", group: "Go to") { model.navigate(.settings) })
+        all.append(PaletteItem(id: "go-settings", icon: sym("gearshape"), title: "Settings", hint: k("settings"), group: "Go to") { model.navigate(.settings) })
+        all.append(PaletteItem(id: "go-docs", icon: sym("book"), title: "User guide", group: "Go to", words: "docs documentation help") { model.openDocs() })
         all.append(PaletteItem(id: "board-view", icon: sym("rectangle.split.3x1"), title: "Sessions as a board", group: "Go to") { model.route = .board })
         all.append(PaletteItem(id: "list-view", icon: sym("list.bullet"), title: "Sessions as a list", group: "Go to") { model.showArchived = false; model.route = .sessions })
         all.append(PaletteItem(id: "archived-view", icon: sym("archivebox"), title: "Archived sessions", group: "Go to") { model.showArchived = true; model.route = .sessions })
@@ -359,35 +364,37 @@ struct CommandPalette: View {
             all.append(PaletteItem(id: "theme-\(a)", icon: sym(a == "light" ? "sun.max" : a == "dark" ? "moon" : "circle.lefthalf.filled"), title: "Theme: \(a.capitalized)", words: "appearance mode") { model.appearance = a })
         }
         if case .session(let id) = model.route {
-            all.append(PaletteItem(id: "split", icon: sym("rectangle.split.2x1"), title: "Split right", hint: "⌘\\") { model.splitRight() })
-            let orchestrator = model.isOrchestratorRun(id)
-            if !orchestrator { all.append(PaletteItem(id: "details", icon: sym("sidebar.right"), title: "Toggle details", hint: "⌥⌘I") { model.toggleDetails() }) }
-            if let s = model.sessions.first(where: { $0.id == id }), !s.isOrchestrator {
+            all.append(PaletteItem(id: "split", icon: sym("rectangle.split.2x1"), title: "Split right", hint: k("split")) { model.splitRight() })
+            all.append(PaletteItem(id: "details", icon: sym("sidebar.right"), title: "Toggle details", hint: k("details")) { model.toggleDetails() })
+            if let s = model.sessions.first(where: { $0.id == id }) {
                 all.append(PaletteItem(id: "pin", icon: sym(s.pinned ? "star.slash" : "star"), title: s.pinned ? "Unpin from sidebar" : "Pin to sidebar") { Task { await model.setPinned(id, !s.pinned) } })
+                if model.isLive(s) {
+                    all.insert(PaletteItem(id: "stop", icon: sym("stop.circle", T.red), title: "Stop the running turn", hint: k("stop"), group: "Suggestions") { Task { await model.stop(id) } }, at: 0)
+                }
             }
-            all.append(PaletteItem(id: "web", icon: sym("globe"), title: "New browser tab", hint: "⌘T") { model.openBrowser(id, url: "") })
-            all.append(PaletteItem(id: "prev", icon: sym("chevron.up"), title: "Previous chat", hint: "⌥⌘↑") { model.stepChat(-1) })
-            all.append(PaletteItem(id: "next", icon: sym("chevron.down"), title: "Next chat", hint: "⌥⌘↓") { model.stepChat(1) })
-            all.append(PaletteItem(id: "next-tab", icon: sym("arrow.right.square"), title: "Next tab", hint: "⌃⇥") { model.stepTab(1) })
-            all.append(PaletteItem(id: "prev-tab", icon: sym("arrow.left.square"), title: "Previous tab", hint: "⌃⇧⇥") { model.stepTab(-1) })
-            all.append(PaletteItem(id: "changes", icon: sym(orchestrator ? "arrow.triangle.branch" : "plusminus"), title: orchestrator ? "Show Source Control" : "Show changes", hint: "⇧⌘G") { withAnimation(M.snappy) { model.showTab("changes", of: id) } })
+            all.append(PaletteItem(id: "web", icon: sym("globe"), title: "New browser tab", hint: k("browser-tab")) { model.openBrowser(id, url: "") })
+            all.append(PaletteItem(id: "prev", icon: sym("chevron.up"), title: "Previous chat", hint: k("prev-chat")) { model.stepChat(-1) })
+            all.append(PaletteItem(id: "next", icon: sym("chevron.down"), title: "Next chat", hint: k("next-chat")) { model.stepChat(1) })
+            all.append(PaletteItem(id: "next-tab", icon: sym("arrow.right.square"), title: "Next tab", hint: k("next-tab")) { model.stepTab(1) })
+            all.append(PaletteItem(id: "prev-tab", icon: sym("arrow.left.square"), title: "Previous tab", hint: k("prev-tab")) { model.stepTab(-1) })
+            all.append(PaletteItem(id: "changes", icon: sym("plusminus"), title: "Show changes", hint: k("changes")) { withAnimation(M.snappy) { model.showTab("changes", of: id) } })
             all.append(PaletteItem(id: "session-term", icon: sym("terminal"), title: "Show Terminal tab", words: "resume this session") { model.openTerminalTab(id) })
-            if let s = model.sessions.first(where: { $0.id == id }), model.isLive(s) {
-                all.insert(PaletteItem(id: "stop", icon: sym("stop.circle", T.red), title: "Stop the running turn", hint: "⌘.", group: "Suggestions") { Task { await model.stop(id) } }, at: 0)
-            }
-            if let s = model.sessions.first(where: { $0.id == id }), s.isOrchestrator {
-                all.append(PaletteItem(id: "brief", icon: sym("sparkles", T.purple), title: "Brief me", group: "Suggestions") { Task { await model.brief(id) } })
-            }
-            if let s = model.sessions.first(where: { $0.id == id }), s.isOrchestrator, !model.isLive(s) {
-                all.append(PaletteItem(id: "clear", icon: sym("eraser"), title: "Clear orchestrator chat") { Task { await model.clearChat(id) } })
-            }
             if let nav = model.messageNavs[id] {
-                all.append(PaletteItem(id: "prev-msg", icon: sym("arrow.up.to.line"), title: "Previous prompt", hint: "⌥↑") { nav.step(-1) })
-                all.append(PaletteItem(id: "next-msg", icon: sym("arrow.down.to.line"), title: "Next prompt", hint: "⌥↓") { nav.step(1) })
+                all.append(PaletteItem(id: "prev-msg", icon: sym("arrow.up.to.line"), title: "Previous prompt", hint: k("prev-prompt")) { nav.step(-1) })
+                all.append(PaletteItem(id: "next-msg", icon: sym("arrow.down.to.line"), title: "Next prompt", hint: k("next-prompt")) { nav.step(1) })
+            }
+        }
+        // The panel's orchestrator and its project.
+        if model.onChatPage, let p = model.project(model.panelProject) {
+            all.append(PaletteItem(id: "panel-toggle", icon: sym("sidebar.right"), title: model.panelCollapsed ? "Show the orchestrator" : "Hide the orchestrator", hint: k("panel")) { model.togglePanel() })
+            all.append(PaletteItem(id: "git", icon: sym("arrow.triangle.branch"), title: model.route == .git(p.id) ? "Back to the chat" : "Source control · \(p.name)", words: "git branch commit push pull") { model.toggleGit(p.id) })
+            all.append(PaletteItem(id: "relay", icon: sym("arrow.triangle.swap"), title: "Turn relay \(p.relay ? "off" : "on") · \(p.name)", words: "orchestrator approvals digest") { Task { await model.setRelay(p.id, !p.relay) } })
+            if let o = model.panelSession, !model.isLive(o) {
+                all.append(PaletteItem(id: "clear", icon: sym("eraser"), title: "Clear the orchestrator's chat · \(p.name)") { Task { await model.clearChat(o.id) } })
             }
         }
         for p in model.projects {
-            all.append(PaletteItem(id: "o-\(p.id)", icon: sym("sparkles", T.purple), title: "Orchestrator · \(p.name)", group: "Go to") { model.openOrchestrator(p.id) })
+            all.append(PaletteItem(id: "o-\(p.id)", icon: sym("sparkles", T.purple), title: "Orchestrator · \(p.name)", group: "Go to", words: "project") { model.showOrchestrator(p.id) })
             all.append(PaletteItem(id: "n-\(p.id)", icon: sym("square.and.pencil"), title: "New task in \(p.name)") { model.compose(in: p.id) })
         }
         for s in model.boardSessions {

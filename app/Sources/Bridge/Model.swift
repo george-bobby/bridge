@@ -112,6 +112,8 @@ struct Project: Identifiable, Hashable {
     var path: String { j["path"].string }
     /// Default: not a repo, the root folder general sessions run in.
     var root: Bool { j["root"].bool }
+    /// Its workers' outcomes go to its orchestrator (`AppModel.setRelay`).
+    var relay: Bool { j["relay"].bool }
     var shortPath: String { path.hasPrefix(NSHomeDirectory()) ? "~" + path.dropFirst(NSHomeDirectory().count) : path }
 }
 
@@ -250,11 +252,11 @@ enum Column: String, CaseIterable, Identifiable {
     }
 }
 
-let needsStatuses: Set<String> = ["needs-input", "blocked", "worker-stalled", "worker-gone", "usage-limit", "idle-without-report"]
+let needsStatuses: Set<String> = ["needs-input", "blocked", "worker-gone", "usage-limit", "idle-without-report"]
 
 let statusLabels: [String: String] = [
     "ready-for-review": "Ready", "needs-input": "Needs input", "blocked": "Blocked", "pushed-follow-up": "Pushed",
-    "idle-without-report": "No report", "worker-stalled": "Stalled", "worker-gone": "Lost", "usage-limit": "Usage limit",
+    "idle-without-report": "No report", "worker-gone": "Lost", "usage-limit": "Usage limit",
     "working": "Working", "cleaned": "Cleaned up", "stopped": "Stopped", "idle": "Replied",
 ]
 
@@ -265,6 +267,10 @@ enum Route: Hashable {
     /// New task: the composer as its own page, like a fresh chat.
     case compose
     case session(String)
+    /// A project with no chat open: its empty page beside its orchestrator.
+    case project(String)
+    /// A project's Source Control (its checkout), beside its orchestrator.
+    case git(String)
 
     var title: String {
         switch self {
@@ -285,6 +291,8 @@ enum Route: Hashable {
         case .settings: return "Settings"
         case .compose: return "New task"
         case .session: return "Session"
+        case .project: return "Project"
+        case .git: return "Source control"
         }
     }
 }
@@ -307,6 +315,7 @@ final class AppModel {
                 sessionsRoute = route
                 UserDefaults.standard.set(route == .board ? "board" : "list", forKey: "sessions.layout")
             }
+            followRoute()
         }
     }
     var backStack: [Route] = []
@@ -321,7 +330,9 @@ final class AppModel {
     var awaiting: Set<String> = []
     var defaultWorkdir = ""
     var bridgeRoot = ""
-    var projects: [Project] = []
+    var projects: [Project] = [] {
+        didSet { if !projects.isEmpty, project(panelProject) == nil { panelProject = AppModel.rootId } }
+    }
     /// The project the Board and Sessions show; nil is every project.
     var projectFilter: String? = nil
     /// The Sessions list shows archived chats instead of the live ones.
@@ -335,6 +346,8 @@ final class AppModel {
     var settingsQuery = ""
     /// Settings › Customize: "mcp" or "skills" (Customize.swift).
     var customizeTab = "mcp"
+    /// The page Settings › Docs shows (a guide page id; "" is the first).
+    var docsPage = ""
     /// Snapshot runs only: open the first skill in the editor.
     var snapshotSkillEdit = false
     /// Saved .env edits wait on a server restart.
@@ -357,21 +370,22 @@ final class AppModel {
     /// chat; the focused one is the route's session and `chatTab`.
     var panes: [Pane] = [Pane(run: "")]
     var focusedPane = 0
-    /// The orchestrator pinned to the right of the chat page (`PinnedDock` in
-    /// Panes.swift): its run id, "" once unpinned; its share of the page's
-    /// width, and whether it's folded to a strip. All kept across launches.
-    var pinnedRun = UserDefaults.standard.string(forKey: "pin.run") ?? "orchestrator" {
-        didSet { UserDefaults.standard.set(pinnedRun, forKey: "pin.run") }
-    }
-    var pinnedShare: CGFloat = {
-        let v = UserDefaults.standard.double(forKey: "pin.share")
-        return v > 0 ? min(max(CGFloat(v), pinShareRange.lowerBound), pinShareRange.upperBound) : 0.35
+    /// The project the chat page is on (the open chat's, or the one picked in
+    /// the sidebar): its orchestrator is the panel on the right (`ChatPage` in
+    /// Panes.swift). The panel's share of the page's width and whether it's
+    /// folded to a strip are kept across launches.
+    var panelProject = AppModel.rootId
+    var panelShare: CGFloat = {
+        let v = UserDefaults.standard.double(forKey: "panel.share")
+        return v > 0 ? min(max(CGFloat(v), panelShareRange.lowerBound), panelShareRange.upperBound) : 0.35
     }() {
-        didSet { UserDefaults.standard.set(Double(pinnedShare), forKey: "pin.share") }
+        didSet { UserDefaults.standard.set(Double(panelShare), forKey: "panel.share") }
     }
-    var pinnedCollapsed = UserDefaults.standard.bool(forKey: "pin.collapsed") {
-        didSet { UserDefaults.standard.set(pinnedCollapsed, forKey: "pin.collapsed") }
+    var panelCollapsed = UserDefaults.standard.bool(forKey: "panel.collapsed") {
+        didSet { UserDefaults.standard.set(panelCollapsed, forKey: "panel.collapsed") }
     }
+    /// Puts the cursor in the panel's composer once it's on screen (⌘O); it clears this.
+    var focusPanel = false
     /// A session or tab is being dragged: panes show their drop zones.
     var paneDragActive = false
     /// The pane and edge a drag would land on, for the highlight.
@@ -465,17 +479,21 @@ final class AppModel {
     @ObservationIgnored var messageNavs: [String: MessageNav] = [:]
     func taskData(_ id: String) -> JSON { id == openId ? openTask : taskCache[id] ?? .null }
 
-    /// "system", "light" or "dark" (Settings › Appearance › Theme).
+    /// "system", "light" or "dark" (Settings › General › Theme).
     var appearance = Appearance.current {
         didSet { Appearance.save(appearance) }
     }
-    /// Settings › Appearance › Hide merged chats: they leave the sidebar's projects (`isMerged`).
+    /// Settings › General › Hide merged chats: they leave the sidebar's projects (`isMerged`).
     var hideMerged = UserDefaults.standard.object(forKey: "sidebar.hideMerged") as? Bool ?? true {
         didSet { UserDefaults.standard.set(hideMerged, forKey: "sidebar.hideMerged") }
     }
-    /// Settings › Appearance › Jump to the latest message when I send (`MessageNav.update`).
+    /// Settings › General › Jump to the latest message when I send (`MessageNav.update`).
     var jumpOnSend = UserDefaults.standard.bool(forKey: "chat.jumpOnSend") {
         didSet { UserDefaults.standard.set(jumpOnSend, forKey: "chat.jumpOnSend") }
+    }
+    /// Settings › General › Keep the Mac awake (`Awake`).
+    var keepAwake = UserDefaults.standard.bool(forKey: "mac.keepAwake") {
+        didSet { UserDefaults.standard.set(keepAwake, forKey: "mac.keepAwake"); Awake.set(keepAwake) }
     }
     var sidebarHidden = UserDefaults.standard.bool(forKey: "sidebar.hidden") {
         didSet { UserDefaults.standard.set(sidebarHidden, forKey: "sidebar.hidden") }
@@ -540,21 +558,17 @@ final class AppModel {
         }
     }
 
+    /// Worker chats in sidebar order (orchestrators live in the panel, not here).
     var chatOrder: [String] {
         var ids = boardSessions.filter(\.pinned).sorted { $0.updatedAt > $1.updatedAt }.map(\.id)
-        for p in projects {
-            let o = orchestratorId(p.id)
-            if sessions.contains(where: { $0.id == o }) { ids.append(o) }
-            ids += sidebarSessions(in: p.id).map(\.id)
-        }
+        for p in projects { ids += sidebarSessions(in: p.id).map(\.id) }
         let seen = Set(ids)
         ids += boardSessions.filter { !seen.contains($0.id) }.sorted { $0.updatedAt > $1.updatedAt }.map(\.id)
         return ids
     }
 
     func stepChat(_ delta: Int) {
-        // Stepping chats never lands on the pinned orchestrator: it's already beside them.
-        let order = chatOrder.filter { $0 != pinnedRun || route == .session($0) }
+        let order = chatOrder
         guard !order.isEmpty else { return }
         guard case .session(let id) = route, let i = order.firstIndex(of: id) else { return open(order[0]) }
         let j = i + delta
@@ -614,12 +628,10 @@ final class AppModel {
     var importOpen = false
     var importProject = AppModel.rootId
     /// Whose memory the Memory page shows ("" until first opened: then the
-    /// filtered project, the open chat's, else Default's).
+    /// filtered project, the chat page's, else Default's).
     var memoryProject = ""
     func openMemory(_ project: String? = nil) {
-        var fromChat: String? = nil
-        if case .session(let id) = route { fromChat = sessions.first { $0.id == id }?.project }
-        memoryProject = project ?? projectFilter ?? fromChat ?? AppModel.rootId
+        memoryProject = project ?? projectFilter ?? (onChatPage ? panelProject : AppModel.rootId)
         navigate(.memory)
     }
     func openImport(into project: String? = nil) {
@@ -646,18 +658,20 @@ final class AppModel {
 
     var boardSessions: [Session] { sessions.filter { !$0.isOrchestrator && !$0.archived } }
     var archivedSessions: [Session] { sessions.filter { $0.archived }.sorted { $0.archivedAt > $1.archivedAt } }
-    var orchestrator: Session? { sessions.first { $0.isOrchestrator } }
+
     var servers: [DevServer] { ports["servers"].array.map(DevServer.init) }
-    var decisions: [JSON] { inbox["decisions"].array }
+    /// The Inbox: questions and approvals waiting on you, live permission
+    /// prompts, and the asks you dismissed to decide later (`inbox.todos`).
+    var asks: [JSON] { inbox["decisions"].array }
     var permissions: [JSON] { inbox["permissions"].array }
-    var todos: [JSON] { inbox["todos"].array }
+    var decisions: [JSON] { inbox["todos"].array }
     /// Sessions waiting on you that no Inbox ask already stands for, so one
     /// wait is counted once.
     var needsSessions: [Session] {
-        let asked = Set(decisions.map { $0["taskId"].string } + permissions.map { $0["runId"].string })
+        let asked = Set(asks.map { $0["taskId"].string } + permissions.map { $0["runId"].string })
         return boardSessions.filter { column(of: $0) == .needs && !asked.contains($0.id) }
     }
-    var needsCount: Int { needsSessions.count + decisions.count + permissions.count }
+    var needsCount: Int { needsSessions.count + asks.count + permissions.count }
 
     /// Working right now: live and not waiting on you.
     var runningSessions: [Session] { boardSessions.filter { isLive($0) && column(of: $0) != .needs } }
@@ -726,28 +740,79 @@ final class AppModel {
         return "orchestrator-\(p)"
     }
 
-    /// An orchestrator's project name, when it's worth showing: hidden when
-    /// only Default exists — "Default" would say nothing.
-    func orchestratorProject(_ s: Session) -> String? {
-        guard s.isOrchestrator, projects.count > 1 else { return nil }
-        return project(s.project)?.name
-    }
-
     /// How an orchestrator is titled where a single string has to do:
-    /// "Orchestrator · storefront".
+    /// "Orchestrator · storefront" (just "Orchestrator" when Default is the only project).
     func orchestratorTitle(_ s: Session) -> String {
-        orchestratorProject(s).map { "Orchestrator · \($0)" } ?? "Orchestrator"
+        guard projects.count > 1, let p = project(s.project) else { return "Orchestrator" }
+        return "Orchestrator · \(p.name)"
     }
 
-    func openOrchestrator(_ projectId: String?) {
-        let pid = projectId ?? AppModel.rootId
-        let id = orchestratorId(pid)
-        if sessions.contains(where: { $0.id == id }) || pid.isEmpty { return open(id) }
-        Task {
-            await act {
-                let out = try await API.post("/api/projects/\(API.q(pid))/orchestrator")
-                self.open(out["runId"].string)
-            }
+    /// The project an orchestrator's run id is for (projects.js `orchestratorId`).
+    func project(ofOrchestrator run: String) -> String {
+        run.hasPrefix("orchestrator-") ? String(run.dropFirst(13)) : AppModel.rootId
+    }
+
+    /// The chat page's project follows what it shows: the open chat's project,
+    /// or the project page's.
+    func followRoute() {
+        let p: String?
+        switch route {
+        case .session(let id): p = sessions.first { $0.id == id }?.project
+        case .project(let id), .git(let id): p = id
+        default: p = nil
+        }
+        if let p, project(p) != nil, p != panelProject { panelProject = p }
+    }
+
+    /// A project picked in the sidebar or the panel: its latest chat, or its
+    /// empty page when it has none, with its orchestrator beside it.
+    func selectProject(_ pid: String) {
+        if let s = sidebarSessions(in: pid).max(by: { $0.updatedAt < $1.updatedAt }) { return open(s.id) }
+        route = .project(pid)
+    }
+
+    /// A project's orchestrator, in the panel: on the chat page of that
+    /// project (as `selectProject`, unless it's already showing), unfolded,
+    /// with the cursor in its composer when `focus`.
+    func showOrchestrator(_ pid: String? = nil, focus: Bool = true) {
+        let p = pid ?? contextProject ?? panelProject
+        if !onChatPage || panelProject != p { selectProject(p) }
+        if panelCollapsed { withAnimation(M.snappy) { panelCollapsed = false } }
+        if focus { focusPanel = true }
+    }
+
+    /// The panel's orchestrator, started (an empty chat, no agent yet) the
+    /// first time a project shows it.
+    func ensureOrchestrator(_ pid: String) async {
+        guard !sessions.contains(where: { $0.id == orchestratorId(pid) }), !ensuring.contains(pid) else { return }
+        ensuring.insert(pid)
+        defer { ensuring.remove(pid) }
+        // The server's runs broadcast brings it into `sessions`.
+        await act { try await API.post("/api/projects/\(API.q(pid))/orchestrator") }
+    }
+    @ObservationIgnored private var ensuring: Set<String> = []
+
+    func togglePanel() { withAnimation(M.snappy) { panelCollapsed.toggle() } }
+
+    /// The panel's Git button: the project's Source Control in the middle, and back.
+    func toggleGit(_ pid: String) {
+        guard route == .git(pid) else { return route = .git(pid) }
+        if let last = backStack.last, last != route, Self.isChatPage(last) { back() } else { selectProject(pid) }
+    }
+
+    /// Relay on a project: its workers' outcomes go to its orchestrator, which
+    /// takes their routine approvals and leaves you a digest; off, they wait for you.
+    func setRelay(_ pid: String, _ on: Bool) async {
+        func mark(_ v: Bool) {
+            guard let i = projects.firstIndex(where: { $0.id == pid }) else { return }
+            var o = projects[i].j.object
+            o["relay"] = .bool(v)
+            projects[i] = Project(j: .obj(o))
+        }
+        mark(on)
+        do { try await API.post("/api/projects/\(API.q(pid))", ["relay": on]) } catch {
+            mark(!on)
+            say(error.localizedDescription, bad: true)
         }
     }
 
@@ -825,6 +890,7 @@ final class AppModel {
     func removeProject(_ id: String) async {
         await act { try await API.delete("/api/projects/\(API.q(id))") }
         if projectFilter == id { projectFilter = nil }
+        if route == .project(id) || route == .git(id) { selectProject(AppModel.rootId) }
     }
 
     func setProject(_ sessionId: String, _ projectId: String) async {
@@ -850,11 +916,8 @@ final class AppModel {
         withAnimation(M.page) { composeOpen = true }
     }
 
-    /// The project you're looking at: the open chat's, else the filter.
-    var contextProject: String? {
-        if case .session(let id) = route, let s = sessions.first(where: { $0.id == id }), project(s.project) != nil { return s.project }
-        return projectFilter
-    }
+    /// The project you're looking at: the chat page's, else the filter.
+    var contextProject: String? { onChatPage && project(panelProject) != nil ? panelProject : projectFilter }
 
     // MARK: Slack
 
@@ -888,8 +951,8 @@ final class AppModel {
     }
 
     var slackItems: [JSON] { inbox["slack"].array }
-    /// The Inbox page's tab: decisions, todos or activity.
-    var inboxTab = "decisions"
+    /// The Inbox page's tab: asks, decisions or activity.
+    var inboxTab = "asks"
     var slackOpenCount: Int { inbox["counts"]["slack"].int }
 
     func slackItem(_ id: String, _ action: String, _ extra: [String: Any] = [:]) async {
@@ -1124,6 +1187,7 @@ final class AppModel {
 
     func boot() {
         requestNotifications()
+        Awake.set(keepAwake)
         events.start({ [weak self] name, data in self?.handle(name, data) }, onConnect: { [weak self] up in
             guard let self else { return }
             self.connected = up
@@ -1286,6 +1350,7 @@ final class AppModel {
             guard next != sessions else { break }
             let place = { (l: [Session]) in l.map { "\($0.id)|\(self.column(of: $0).rawValue)|\($0.pinned)|\($0.project)" } }
             if place(next) == place(sessions) { sessions = next } else { withAnimation(M.snappy) { sessions = next } }
+            followRoute()
         case "jobs":
             let r = Set(d["running"].array.map(\.string)), a = Set(d["awaiting"].array.map(\.string))
             if r != running || a != awaiting { withAnimation(M.snappy) { running = r; awaiting = a } }
@@ -1309,12 +1374,12 @@ final class AppModel {
         case "run-updated":
             let id = d["runId"].string
             if id == openId || paneRuns.contains(id) { scheduleRefresh(id, task: true) }
-        // Quiet and away mark routine items `notify: false` (server/modes.js).
+        // Relay marks what its orchestrator handles `notify: false`.
         case "ask" where notifyAsks && (d["notify"].isNull || d["notify"].bool):
             notify(title: "\(d["who"].nonEmpty ?? "A session") needs you", body: d["summary"].nonEmpty ?? "Waiting on your answer", runId: d["runId"].string)
         case "outcome":
             let st = d["status"].string
-            if notifyOutcomes, d["notify"].isNull || d["notify"].bool, ["needs-input", "blocked", "ready-for-review", "worker-gone", "usage-limit", "worker-stalled"].contains(st) || d["name"].string != "report" {
+            if notifyOutcomes, d["notify"].isNull || d["notify"].bool, ["needs-input", "blocked", "ready-for-review", "worker-gone", "usage-limit"].contains(st) || d["name"].string != "report" {
                 notify(title: d["title"].nonEmpty ?? d["taskId"].string, body: statusLabels[st] ?? d["name"].string.replacingOccurrences(of: "-", with: " "), runId: d["taskId"].string)
             }
             if d["taskId"].string == openId { Task { await refreshOpen() } }
@@ -1424,13 +1489,9 @@ final class AppModel {
 
     // MARK: sessions
 
+    /// A worker's chat in the focused pane; an orchestrator opens in the panel.
     func open(_ id: String) {
-        // The pinned orchestrator stays on the right: opening it from a chat
-        // page unfolds it there rather than taking over the focused pane.
-        if !travelling, id == pinnedRun, dockShown {
-            if pinnedCollapsed { withAnimation(M.snappy) { pinnedCollapsed = false } }
-            return
-        }
+        if isOrchestratorRun(id) { return showOrchestrator(project(ofOrchestrator: id), focus: false) }
         placeInPanes(id)
         route = .session(id)
         guard openId != id else { return }
@@ -1658,9 +1719,8 @@ final class AppModel {
         await act { try await API.post("/api/decisions/\(API.q(id))", ["action": action, "answer": answer]) }
     }
 
-    func todoDone(_ key: String) async { await act { try await API.post("/api/todos/done", ["key": key]) } }
+    func tickOff(_ key: String) async { await act { try await API.post("/api/todos/done", ["key": key]) } }
 
-    func setMode(_ mode: String) async { await act { try await API.post("/api/mode", ["mode": mode]) } }
 
     /// False when the server refused it (said in a toast).
     @discardableResult func saveConfig(_ patch: [String: Any]) async -> Bool {

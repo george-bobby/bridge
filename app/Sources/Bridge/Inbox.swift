@@ -3,7 +3,9 @@ import SwiftUI
 
 // MARK: - Inbox
 
-/// Everything waiting on you, one tab per kind. Every item opens its chat.
+/// What waits on you, in three tabs in the header: Asks (questions and
+/// approvals your sessions wait on), Decisions (asks you dismissed, to tick
+/// off later) and Activity. Every item opens its chat.
 struct InboxView: View {
     @Environment(AppModel.self) var model
     @StateObject private var activity = Box(JSON.null)
@@ -12,7 +14,9 @@ struct InboxView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            tabBar
+            Text(hint).font(T.ui(12)).foregroundStyle(T.text3)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 20).padding(.vertical, 12)
             Hairline()
             ScrollView {
                 LazyVStack(spacing: 0) { content }.padding(.bottom, 14)
@@ -23,53 +27,40 @@ struct InboxView: View {
     }
 
     var header: some View {
-        PageHeader(title: "Inbox", icon: "tray") {
-            RelayModePicker()
-            BriefButton(orchestrator: model.orchestrator?.id ?? "orchestrator")
-        }
-    }
-
-    var tabBar: some View {
         @Bindable var m = model
-        return VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
-                SlidingTabs(tabs: [
-                    .init(id: "decisions", label: "Needs you", count: model.decisions.count + model.permissions.count, hot: true),
-                    .init(id: "todos", label: "To-dos", count: model.todos.count),
-                    .init(id: "activity", label: "Activity"),
-                ], selection: $m.inboxTab)
-                Spacer()
-                if model.inboxTab == "activity" {
-                    SlidingTabs(tabs: ["3h", "8h", "24h", "3d"].map { .init(id: $0, label: $0) }, selection: $since.v)
-                        .onChange(of: since.v) { load() }
-                        .transition(.opacity.combined(with: .move(edge: .trailing)))
-                }
+        return PageHeader(title: "Inbox", icon: "tray") {
+            if model.inboxTab == "activity" {
+                SlidingTabs(tabs: ["3h", "8h", "24h", "3d"].map { .init(id: $0, label: $0) }, selection: $since.v)
+                    .onChange(of: since.v) { load() }
+                    .transition(.opacity.combined(with: .move(edge: .trailing)))
             }
-            .frame(height: 50)
-            Text(hint).font(T.ui(12)).foregroundStyle(T.text3).padding(.bottom, 12)
+            SlidingTabs(tabs: [
+                .init(id: "asks", label: "Asks", count: model.asks.count + model.permissions.count, hot: true),
+                .init(id: "decisions", label: "Decisions", count: model.decisions.count),
+                .init(id: "activity", label: "Activity"),
+            ], selection: $m.inboxTab)
         }
         .animation(M.snappy, value: model.inboxTab)
-        .padding(.horizontal, 20)
     }
 
     /// What the open tab is for, in one line.
     var hint: String {
         switch model.inboxTab {
-        case "decisions": return "Questions and approvals your sessions are waiting on. Answer here, or click a card to open its chat."
-        case "todos": return "Things only you can do, like merging a PR or adding a token. Tick one off when it's done; click it to open its chat."
+        case "asks": return "Questions and approvals your sessions are waiting on. Answer here, or click a card to open its chat."
+        case "decisions": return "Asks you dismissed, to come back to. Tick one off once it's decided; click it to open its chat."
         default: return "What happened across your sessions, newest first. Click a row to open its chat."
         }
     }
 
     @ViewBuilder var content: some View {
         switch model.inboxTab {
-        case "decisions":
-            if model.decisions.isEmpty && model.permissions.isEmpty { EmptyState(icon: "checkmark.circle", title: "You're all caught up", detail: "When a session needs an answer or your OK, it lands here.") }
+        case "asks":
+            if model.asks.isEmpty && model.permissions.isEmpty { EmptyState(icon: "checkmark.circle", title: "You're all caught up", detail: "When a session needs an answer or your OK, it lands here.") }
             ForEach(model.permissions, id: \.self) { PermissionRow(p: $0).transition(.opacity.combined(with: .move(edge: .trailing))) }
-            ForEach(model.decisions, id: \.self) { DecisionRow(d: $0).transition(.opacity.combined(with: .move(edge: .trailing))) }
-        case "todos":
-            if model.todos.isEmpty { EmptyState(icon: "checklist", title: "No to-dos", detail: "Things only you can do, like merging a PR or adding a token, show up here.") }
-            ForEach(model.todos, id: \.self) { TodoRow(t: $0).transition(.opacity.combined(with: .move(edge: .trailing))) }
+            ForEach(model.asks, id: \.self) { InboxAskRow(d: $0).transition(.opacity.combined(with: .move(edge: .trailing))) }
+        case "decisions":
+            if model.decisions.isEmpty { EmptyState(icon: "checklist", title: "No decisions left", detail: "Dismiss an ask to decide it later: it waits here until you tick it off.") }
+            ForEach(model.decisions, id: \.self) { DecisionRow(t: $0).transition(.opacity.combined(with: .move(edge: .trailing))) }
         default:
             let ev = Array(activity.v["events"].array.reversed())
             if ev.isEmpty { EmptyState(icon: "clock", title: "Quiet", detail: "Nothing happened in the last \(since.v).") }
@@ -96,7 +87,7 @@ private struct AskStyle {
             placeholder = "Anything to add (optional)"
         case "digest":
             (label, icon, tint, verb) = ("Handled for you", "checklist", T.green, "Got it")
-            hint = "What Bridge and the orchestrator decided on their own in quiet or away mode. Open the session for more."
+            hint = "What the orchestrator decided on its own while relay was on. Open the session for more."
             placeholder = ""
         case "resume":
             (label, icon, tint, verb) = ("Stopped", "arrow.clockwise.circle.fill", T.yellow, "Resume")
@@ -112,7 +103,7 @@ private struct AskStyle {
 
 /// One ask: the question, why it matters, its options as buttons. Click the
 /// top of the card to open the chat it came from.
-struct DecisionRow: View {
+struct InboxAskRow: View {
     @Environment(AppModel.self) var model
     let d: JSON
     @StateObject private var answer = Box("")
@@ -181,9 +172,9 @@ struct DecisionRow: View {
                 Button(style.verb) { submit("answer", typed) }.buttonStyle(LButton(.primary))
             }
             Button { model.open(d["taskId"].string) } label: { Label("Open session", systemImage: "arrow.up.right") }.buttonStyle(LButton())
-            MoreMenu(help: "Later, or dismiss") {
-                Button("Remind me tomorrow") { submit("defer", tomorrow()) }
-                Button("Dismiss") { submit("dismiss") }
+            MoreMenu(help: "Later, or dismiss it to Decisions") {
+                Button("Remind Me Tomorrow") { submit("defer", tomorrow()) }
+                Button("Dismiss to Decisions") { submit("dismiss") }
             }
         }
     }
@@ -269,17 +260,18 @@ struct PermissionRow: View {
     }
 }
 
-/// Something only you can do. The circle ticks it off; the row opens its chat.
-struct TodoRow: View {
+/// An ask you dismissed, to decide later. The circle ticks it off once it's
+/// decided; the row opens its chat.
+struct DecisionRow: View {
     @Environment(AppModel.self) var model
     let t: JSON
     var body: some View {
         HoverRow(height: 50) {
             HStack(spacing: 12) {
-                Button { Task { await model.todoDone(t["key"].string) } } label: {
+                Button { Task { await model.tickOff(t["key"].string) } } label: {
                     Image(systemName: "circle").font(.system(size: 14)).foregroundStyle(T.text3)
                 }
-                .buttonStyle(.plain).help("Mark done")
+                .buttonStyle(.plain).help("Tick it off: it's decided")
                 VStack(alignment: .leading, spacing: 2) {
                     Text(inline(t["text"].string)).font(T.ui(13)).foregroundStyle(T.text).lineLimit(2)
                     if let title = t["title"].nonEmpty { Text("From \(title)").font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1) }
@@ -295,7 +287,7 @@ struct TodoRow: View {
             if let id = t["taskId"].nonEmpty { Button { model.open(id) } label: { Label("Open Session", systemImage: "bubble.left.and.text.bubble.right") } }
             if let u = t["url"].nonEmpty { Button { openURL(u) } label: { Label("Open Link", systemImage: "arrow.up.right.square") } }
             Divider()
-            Button { Task { await model.todoDone(t["key"].string) } } label: { Label("Mark Done", systemImage: "checkmark.circle") }
+            Button { Task { await model.tickOff(t["key"].string) } } label: { Label("Mark Decided", systemImage: "checkmark.circle") }
         }
     }
 }
@@ -314,27 +306,5 @@ struct ActivityRow: View {
         }
         .onTapGesture { if let id = e["taskId"].nonEmpty { model.open(id) } }
         .help(e["taskId"].nonEmpty == nil ? "" : "Open the session")
-    }
-}
-
-/// How much Bridge asks you, one control wherever it shows (the Inbox's
-/// header, Settings › General): Off relays nothing to the orchestrator.
-struct RelayModePicker: View {
-    @Environment(AppModel.self) var model
-
-    var body: some View {
-        SlidingTabs(tabs: [
-            .init(id: "off", label: "Off", icon: "bell.slash"),
-            .init(id: "normal", label: "Normal", icon: "bell"),
-            .init(id: "quiet", label: "Quiet", icon: "moon"),
-            .init(id: "away", label: "Away", icon: "airplane"),
-        ], selection: Binding(
-            get: { model.config["harness"]["relay"].bool ? (model.inbox["mode"].nonEmpty ?? model.config["harness"]["mode"].nonEmpty ?? "normal") : "off" },
-            set: { v in Task {
-                let on = v != "off"
-                if on != model.config["harness"]["relay"].bool { await model.saveConfig(["harness": ["relay": on]]) }
-                if on { await model.setMode(v) }
-            } }))
-        .help("Off: outcomes aren't relayed to the orchestrator. Normal: you decide everything. Quiet: routine approvals take the recommended option; risky or outward ones still ask. Away: the orchestrator runs things and leaves you one digest")
     }
 }

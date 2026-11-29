@@ -2,17 +2,12 @@ import AppKit
 import SwiftTerm
 import SwiftUI
 
-// MARK: - VS Code key bindings
+// MARK: - Key monitor
 //
-// The bindings a VS Code hand reaches for, on one key monitor (menus can't
-// express ⌃Tab or ⌃⇧`, and a focused terminal would eat ⌃ keys first):
-//
-//   ⌃`  toggle the terminal panel   ⌃⇧`  new terminal     ⌘J  toggle panel
-//   ⌘K  clear (in the panel)        ⌘W   close tab / pane / panel terminal
-//   ⌃Tab ⌃⇧Tab, ⇧⌘] ⇧⌘[  next / previous tab (in the panel: terminal)
-//   ⌃-  ⌃⇧-  back / forward         ⌘P ⇧⌘P ⇧⌘F  command menu
-//   ⌘B  toggle sidebar (⌃⌘S too)    ⇧⌘G  Changes        ⇧⌘E  Sessions
-//   ⌥↑  ⌥↓  previous / next prompt (⌥⇧ for any message; Messages.swift)
+// One local key monitor runs every shortcut (Shortcuts.swift: `Hotkey`,
+// `KeyMap`), ahead of the menus: they can't express ⌃Tab or ⌃⇧`, and a focused
+// terminal would eat ⌃ keys first. A key a hotkey turns down goes on to the
+// menus, the text view or the shell.
 
 @MainActor enum Keys {
     private static var monitor: Any?
@@ -24,71 +19,31 @@ import SwiftUI
         }
     }
 
-    static let grave: UInt16 = 50, tab: UInt16 = 48, minus: UInt16 = 27, openBracket: UInt16 = 33, closeBracket: UInt16 = 30
-
     static func handle(_ e: NSEvent, _ model: AppModel) -> Bool {
-        guard e.window?.isKeyWindow ?? true, !model.importOpen, model.mcpSheet == nil, model.archiveAsk == nil else { return false }
-        let f = e.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function, .capsLock])
-        let key = e.charactersIgnoringModifiers?.lowercased() ?? ""
-        let console = ConsoleStore.shared
-        let inPanel = console.focused
+        let keys = KeyMap.shared
+        if keys.recording != nil { return keys.capture(e) }
+        // Every hotkey holds ⌘, ⌃ or ⌥: plain typing never gets past here.
+        guard !e.modifierFlags.isDisjoint(with: [.command, .control, .option]), e.window?.isKeyWindow ?? true, NSApp.modalWindow == nil,
+              !model.importOpen, model.mcpSheet == nil, model.archiveAsk == nil, let c = Combo(e) else { return false }
+        let inPanel = ConsoleStore.shared.focused
         let inTerminal = e.window?.firstResponder is TerminalView
-
-        // The palette keeps its own keys, but the terminal toggles still work over it.
-        if model.paletteOpen && e.keyCode != grave { return false }
-        if model.messageKey(e) { return true }
-
-        switch (e.keyCode, f) {
-        case (grave, [.control]):
-            model.paletteOpen = false
-            console.toggle(model)
-            return true
-        case (grave, [.control, .shift]):
-            model.paletteOpen = false
-            console.add(model.contextFolder)
-            return true
-        case (tab, [.control]), (closeBracket, [.command, .shift]):
-            if inPanel { console.step(1); return true }
-            return model.stepTab(1)
-        case (tab, [.control, .shift]), (openBracket, [.command, .shift]):
-            if inPanel { console.step(-1); return true }
-            return model.stepTab(-1)
-        case (minus, [.control]) where !inTerminal:
-            model.back(); return true
-        case (minus, [.control, .shift]) where !inTerminal:
-            model.forward(); return true
-        default: break
+        for h in keys.hotkeys(for: c) {
+            switch h.scope {
+            case .panel: if !inPanel { continue }
+            case .global: break
+            case .terminal: if model.paletteOpen { continue }
+            case .app: if model.paletteOpen || inTerminal && !c.mods.contains(.command) { continue }
+            }
+            if h.run(model) { return true }
         }
-
-        switch (key, f) {
-        case ("j", [.command]):
-            console.togglePanel(model); return true
-        case ("k", [.command]) where inPanel:
-            console.active?.clear(); return true
-        case ("w", [.command]):
-            if inPanel { console.kill(); return true }
-            return model.closeFocusedTab()
-        case ("p", [.command]), ("p", [.command, .shift]), ("f", [.command, .shift]):
-            model.paletteOpen = true; return true
-        case ("b", [.command]) where !inTerminal, ("s", [.command, .control]):
-            model.toggleSidebar(); return true
-        case ("g", [.command, .shift]):
-            guard case .session(let id) = model.route else { return false }
-            withAnimation(M.snappy) { model.showTab("changes", of: id) }
-            return true
-        case ("e", [.command, .shift]):
-            model.navigate(.sessions); return true
-        default:
-            return false
-        }
+        return false
     }
 }
 
 extension AppModel {
-    /// The focused pane's tabs in strip order. An orchestrator's Source Control
-    /// is its header's button, a stop in the cycle only while it's open.
-    func tabKeys(of run: String, current: String = "") -> [String] {
-        var keys = isOrchestratorRun(run) && current != "changes" ? ["chat"] : ["chat", "changes"]
+    /// The focused pane's tabs in strip order.
+    func tabKeys(of run: String) -> [String] {
+        var keys = ["chat", "changes"]
         if terminalTabs.contains(run) { keys.append("term") }
         keys += (browserTabs[run] ?? []).map { "web-\($0.id)" }
         keys += (taskTabs[run] ?? []).map { "task-\($0)" }
@@ -99,8 +54,8 @@ extension AppModel {
     @discardableResult func stepTab(_ delta: Int) -> Bool {
         guard isChatRoute, panes.indices.contains(focusedPane) else { return false }
         let p = panes[focusedPane]
-        let keys = tabKeys(of: p.run, current: p.tab)
-        guard keys.count > 1, let i = keys.firstIndex(of: p.tab) else { return false }
+        let keys = tabKeys(of: p.run)
+        guard let i = keys.firstIndex(of: p.tab) else { return false }
         let next = keys[(i + delta + keys.count) % keys.count]
         withAnimation(M.snappy) { showTab(next, of: p.run, in: isSplit ? p.id : nil) }
         return true
@@ -125,15 +80,14 @@ struct ConsoleCommands: Commands {
 
     var body: some Commands {
         CommandMenu("Terminal") {
-            Button { ConsoleStore.shared.toggle(model) } label: { Label("Toggle Terminal", systemImage: "terminal") }
-                .keyboardShortcut("`", modifiers: .control)
-            Button { ConsoleStore.shared.add(model.contextFolder) } label: { Label("New Terminal", systemImage: "plus.rectangle") }
-                .keyboardShortcut("`", modifiers: [.control, .shift])
+            HotkeyItem(model: model, id: "terminal", title: "Toggle Terminal", icon: "terminal")
+            HotkeyItem(model: model, id: "new-terminal", title: "New Terminal", icon: "plus.rectangle")
             Button { ConsoleStore.shared.kill() } label: { Label("Kill Terminal", systemImage: "trash") }
-            Button { ConsoleStore.shared.active?.clear() } label: { Label("Clear Terminal (⌘K)", systemImage: "eraser") }
+            // Its key is the panel's own (⌘K elsewhere is the command menu): said, not bound.
+            let clear = KeyMap.shared.label("clear-terminal")
+            Button { ConsoleStore.shared.active?.clear() } label: { Label(clear.isEmpty ? "Clear Terminal" : "Clear Terminal (\(clear))", systemImage: "eraser") }
             Divider()
-            Button { ConsoleStore.shared.togglePanel(model) } label: { Label("Toggle Panel", systemImage: "rectangle.bottomthird.inset.filled") }
-                .keyboardShortcut("j")
+            HotkeyItem(model: model, id: "terminal-panel", title: "Toggle Panel", icon: "rectangle.bottomthird.inset.filled")
             Button { ConsoleStore.shared.toggleMaximized() } label: { Label("Maximize Panel Size", systemImage: "arrow.up.left.and.arrow.down.right") }
         }
     }
