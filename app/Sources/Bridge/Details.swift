@@ -36,7 +36,7 @@ extension AppModel {
     }
 }
 
-struct PropertiesPanel: View {
+struct DetailsPanel: View {
     @Environment(AppModel.self) var model
     let id: String
     var compact = false
@@ -140,6 +140,7 @@ private struct WorkerRow: View {
         .buttonStyle(.plain)
         .padding(.horizontal, -8)
         .hoverBox(hover)
+        .contextMenu { SessionMenu(session: session) }
     }
 }
 
@@ -191,30 +192,19 @@ struct StatusMenu: View {
     var body: some View {
         let s = session
         let d = model.statusDisplay(s)
-        let issue = model.linkedIssue(s)
         // Menu labels drop shapes, so the icon and the source tag sit outside.
         HStack(spacing: 6) {
-        Group {
-            if model.isLive(s) && !model.isAwaiting(s) { LiveIcon(size: 12) } else { StatusIcon(kind: d.kind, color: d.color, size: 12) }
-        }
-        .frame(width: 14)
-        Menu {
-            ForEach(Column.allCases) { c in
-                Button { Task { await model.move(s.id, to: c) } } label: {
-                    Label(c.label, systemImage: s.boardPin == c.rawValue ? "checkmark" : c.symbol)
-                }
+            Group {
+                if model.isLive(s) && !model.isAwaiting(s) { LiveIcon(size: 12) } else { StatusIcon(kind: d.kind, color: d.color, size: 12) }
             }
-            Divider()
-            Button { Task { await model.move(s.id, to: nil) } } label: {
-                Label(issue == nil ? "Automatic" : "Follow Linear (\(issue!.state))", systemImage: s.boardPin.isEmpty ? "checkmark" : "wand.and.stars")
+            .frame(width: 14)
+            Menu { StatusItems(session: s) } label: { MenuLabel(text: d.label) }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            if !d.source.isEmpty {
+                Text(d.source).font(T.ui(10.5, .medium)).foregroundStyle(T.text3)
+                    .padding(.horizontal, 5).frame(height: 17)
+                    .background(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(T.line, lineWidth: 1))
             }
-        } label: { MenuLabel(text: d.label) }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-        if !d.source.isEmpty {
-            Text(d.source).font(T.ui(10.5, .medium)).foregroundStyle(T.text3)
-                .padding(.horizontal, 5).frame(height: 17)
-                .background(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(T.line, lineWidth: 1))
-        }
         }
         .help(d.source == "Linear" ? "From Linear; pick a status to override it here" : d.source == "Manual" ? "Set by hand; Automatic goes back to following the work" : "Pick a status to pin it")
     }
@@ -375,12 +365,7 @@ struct PRActivitySection: View {
             HStack(spacing: 6) {
                 Text("Pull request").font(T.ui(11.5, .semibold)).foregroundStyle(T.text3)
                 Spacer()
-                Button { Task { await reload(true) } } label: {
-                    Image(systemName: "arrow.clockwise").font(.system(size: 10, weight: .semibold)).foregroundStyle(T.text3)
-                        .symbolEffect(.rotate, options: .repeat(.continuous), isActive: loading.v)
-                        .frame(width: 20, height: 20).contentShape(Rectangle())
-                }
-                .buttonStyle(Pressable(scale: 0.88)).help("Refresh from GitHub")
+                IconButton(icon: "arrow.clockwise", help: "Refresh from GitHub", spinning: loading.v, size: B.mini) { Task { await reload(true) } }
             }
             if let pr {
                 PRSummary(pr: pr)
@@ -550,8 +535,7 @@ struct PRConversation: View {
                 Text(items.isEmpty ? "No comments yet" : "Activity").font(T.ui(11.5, .medium)).foregroundStyle(T.text3)
                 Spacer()
                 if items.count > 3 {
-                    Button(all.v ? "Show latest" : "Show all \(items.count)") { withAnimation(M.snappy) { all.v.toggle() } }
-                        .buttonStyle(.plain).font(T.ui(11.5)).foregroundStyle(T.text2)
+                    LinkButton(all.v ? "Show latest" : "Show all \(items.count)") { withAnimation(M.snappy) { all.v.toggle() } }
                 }
             }
             ForEach(Array(shown.enumerated()), id: \.offset) { _, c in CommentCard(item: c) }
@@ -638,8 +622,7 @@ struct ReportView: View {
                         .clipped()
                         .mask(fade)
                     if full.v > folded + 8 {
-                        Button(more.v ? "Show less" : "Show more") { withAnimation(M.snappy) { more.v.toggle() } }
-                            .buttonStyle(.plain).font(T.ui(11.5, .medium)).foregroundStyle(T.accent)
+                        LinkButton(more.v ? "Show less" : "Show more") { withAnimation(M.snappy) { more.v.toggle() } }
                     }
                 }
             }
@@ -763,7 +746,7 @@ struct DetailsDrawer: View {
             DrawerStrip(id: id, open: open, toggle: toggle)
             if open {
                 Rectangle().fill(T.lineSoft).frame(height: 1)
-                PropertiesPanel(id: id, compact: true)
+                DetailsPanel(id: id, compact: true)
                     .frame(height: 248)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }

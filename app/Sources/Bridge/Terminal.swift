@@ -241,7 +241,7 @@ struct TerminalPane: View {
                 HStack(spacing: 10) {
                     Text(code.map { "Exited with code \($0)" } ?? "Exited").font(T.ui(12)).foregroundStyle(T.text2)
                     Button { session.restart() } label: { Label("Restart", systemImage: "arrow.clockwise") }.buttonStyle(LButton(.primary))
-                    Button("Close Tab") { model.closeTerminalTab(runId) }.buttonStyle(LButton())
+                    Button("Close tab") { model.closeTerminalTab(runId) }.buttonStyle(LButton())
                 }
                 .padding(.horizontal, 14).frame(height: 44)
                 .floatingPanel()

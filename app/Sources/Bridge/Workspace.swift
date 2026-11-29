@@ -43,9 +43,6 @@ struct Sidebar: View {
                         IconButton(icon: "plus", help: "Add a project (a git checkout)") { model.addProject() }.padding(.top, 12)
                     }
                     ForEach(model.projects) { p in ProjectSection(project: p) }
-                    if model.projects.isEmpty {
-                        ActionRow(icon: "plus.rectangle.on.folder", label: "Add a project…", keys: "") { model.addProject() }
-                    }
                 }
                 .padding(.horizontal, 10)
                 .padding(.bottom, 16)
@@ -64,7 +61,7 @@ struct Sidebar: View {
     @ViewBuilder func sourceItem(_ k: SourceKind) -> some View {
         switch k {
         case .slack:
-            // Watched-channel posts nobody started count too: the Inbox no longer shows them.
+            // Watched-channel posts nobody started count too: they're on the Slack page, not in the Inbox.
             let posts = model.slackItems.filter { $0["kind"].string == "channel" && $0["verdict"].string != "skip" }.count
             NavItem(icon: k.icon, label: k.label, route: k.route, badge: model.slackUnread + posts, count: model.mentions.filter { model.session(forPermalink: $0.permalink) == nil }.count, hot: model.slackUnread + posts > 0)
         case .github:
@@ -276,13 +273,7 @@ struct OrchestratorButton: View {
         .help("\(project.name) orchestrator (⌥-click to open to the side)")
         .onDrag { NSItemProvider(object: (s == nil ? "" : id) as NSString) }
         .contextMenu {
-            Button { model.openOrchestrator(project.id) } label: { Label("Open Orchestrator", systemImage: "sparkles") }
-            if let s {
-                Button { model.openToSide(id) } label: { Label("Open to the Side", systemImage: "rectangle.split.2x1") }
-                Divider()
-                Button(role: .destructive) { Task { await model.clearChat(id) } } label: { Label("Clear Chat…", systemImage: "eraser") }
-                    .disabled(model.isLive(s))
-            }
+            if let s { SessionMenu(session: s) } else { Button { model.openOrchestrator(project.id) } label: { Label("Open Orchestrator", systemImage: "sparkles") } }
         }
     }
 }
@@ -294,7 +285,7 @@ struct ProjectMenu: View {
     var body: some View {
         Section {
             Button { model.compose(in: project.id) } label: { Label("New Task in \(project.name)…", systemImage: "square.and.pencil") }
-            Button { model.openImport(into: project.id) } label: { Label("Import a Chat…", systemImage: "square.and.arrow.down.on.square") }
+            Button { model.openImport(into: project.id) } label: { Label("Import Chat…", systemImage: "square.and.arrow.down.on.square") }
             Button { model.openOrchestrator(project.id) } label: { Label("Open Orchestrator", systemImage: "sparkles") }
         }
         Section {
@@ -306,7 +297,7 @@ struct ProjectMenu: View {
                     model.showArchived = true
                     model.route = .sessions
                 }
-            } label: { Label(archived == 0 ? "Archived Chats" : "Archived Chats (\(archived))", systemImage: "archivebox") }
+            } label: { Label(archived == 0 ? "Archived Sessions" : "Archived Sessions (\(archived))", systemImage: "archivebox") }
             .disabled(archived == 0)
             let only = model.projectFilter == project.id
             Button {
@@ -427,7 +418,7 @@ struct SlackView: View {
 
     @ViewBuilder var thread: some View {
         if model.slackSelected.isEmpty {
-            EmptyState(icon: "bubble.left.and.bubble.right", title: "Pick a thread", detail: "Read it here, reply as yourself, or hand it to Claude.")
+            EmptyState(icon: "bubble.left.and.bubble.right", title: "Pick a thread", detail: "Read it here, reply as yourself, or start a session on it.")
         } else if model.slackThread.isNull {
             ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
@@ -438,11 +429,11 @@ struct SlackView: View {
                     Spacer()
                     Button { openURL(model.slackSelected) } label: { Label("Open in Slack", systemImage: "arrow.up.right") }.buttonStyle(LButton())
                     if let s = model.session(forPermalink: model.slackSelected) {
-                        Button { model.open(s.id) } label: { Label("Open session", systemImage: "bubble.left") }.buttonStyle(LButton())
+                        Button { model.open(s.id) } label: { Label("Open session", systemImage: "bubble.left.and.text.bubble.right") }.buttonStyle(LButton())
                     } else {
                         Menu {
                             ForEach(model.projects) { p in Button(p.name) { Task { await model.runPipeline(model.slackSelected, project: p.id) } } }
-                        } label: { Label("Hand to Claude", systemImage: "sparkles") } primaryAction: {
+                        } label: { Label("Start session", systemImage: "sparkles") } primaryAction: {
                             Task { await model.runPipeline(model.slackSelected, project: model.projectFilter) }
                         }
                         .menuStyle(.button).buttonStyle(LButton(.primary)).fixedSize()
@@ -514,6 +505,15 @@ struct MentionRow: View {
             .padding(.vertical, 8)
         }
         .onTapGesture { model.openThread(mention.permalink) }
+        .contextMenu {
+            Button { model.openThread(mention.permalink) } label: { Label("Read Thread", systemImage: "text.bubble") }
+            if let s = model.session(forPermalink: mention.permalink) {
+                Button { model.open(s.id) } label: { Label("Open Session", systemImage: "bubble.left.and.text.bubble.right") }
+            }
+            Button { openURL(mention.permalink) } label: { Label("Open in Slack", systemImage: "number") }
+            Divider()
+            Button { copyToPasteboard(mention.permalink) } label: { Label("Copy Link", systemImage: "link") }
+        }
     }
 }
 
@@ -522,7 +522,7 @@ struct SlackSetup: View {
         VStack(alignment: .leading, spacing: 14) {
             Image(systemName: "number").font(.system(size: 26, weight: .light)).foregroundStyle(T.text3)
             Text("Connect Slack").font(T.ui(16, .semibold))
-            Text("Bridge reads Slack as you, with a user token: no bot to invite and nothing to add to any channel. Create a small Slack app from the manifest once, install it to yourself, and paste its User OAuth Token (xoxp-…) into Settings → Integrations → Slack.")
+            Text("Bridge reads Slack as you, with a user token: no bot to invite and nothing to add to any channel. Create a small Slack app from the manifest once, install it to yourself, and paste its User OAuth Token (xoxp-…) into Settings › Integrations › Slack.")
                 .font(T.ui(13)).foregroundStyle(T.text2).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 Button { openURL("https://api.slack.com/apps?new_app=1") } label: { Label("Create the app", systemImage: "arrow.up.right") }.buttonStyle(LButton(.primary))
@@ -606,7 +606,7 @@ struct SlackItemRow: View {
                     ForEach(model.projects) { p in
                         Button(p.name) { Task { await model.slackItem(item["id"].string, "start", ["project": p.id]) } }
                     }
-                } label: { Label("Hand to Claude", systemImage: "sparkles") } primaryAction: {
+                } label: { Label("Start session", systemImage: "sparkles") } primaryAction: {
                     Task { await model.slackItem(item["id"].string, "start", model.projectFilter.map { ["project": $0] } ?? [:]) }
                 }
                 .menuStyle(.button).buttonStyle(LButton(.primary)).fixedSize()

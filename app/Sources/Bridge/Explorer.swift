@@ -67,7 +67,7 @@ struct ExplorerView: View {
     var sidebar: some View {
         VStack(spacing: 0) {
             SectionBar(title: folderName, count: nil) {
-                IconButton(icon: "rectangle.compress.vertical", help: "Collapse Folders", size: B.small) { open.v = [] }
+                IconButton(icon: "rectangle.compress.vertical", help: "Collapse folders", size: B.small) { open.v = [] }
                 IconButton(icon: "arrow.clockwise", help: "Refresh", size: B.small) { load() }
             }
             LField(placeholder: "Filter files", text: $query.v).padding(.horizontal, 10).padding(.bottom, 6)
@@ -79,10 +79,8 @@ struct ExplorerView: View {
         .background(T.panel)
     }
 
-    var folderName: String {
-        let root = info.v["root"].string
-        return root.isEmpty ? "Explorer" : URL(fileURLWithPath: root).lastPathComponent
-    }
+    var root: String { info.v["root"].string }
+    var folderName: String { root.isEmpty ? "Explorer" : URL(fileURLWithPath: root).lastPathComponent }
 
     var rows: some View {
         let q = query.v.trimmingCharacters(in: .whitespaces).lowercased()
@@ -97,6 +95,7 @@ struct ExplorerView: View {
                     .onTapGesture {
                         if isFile { show(r.node.path) } else if q.isEmpty { withAnimation(M.snappy) { open.v.formSymmetricDifference([r.node.path]) } }
                     }
+                    .contextMenu { if !root.isEmpty { FileMenu(path: (root as NSString).appendingPathComponent(r.node.path)) } }
             }
         }
     }

@@ -12,6 +12,7 @@ import SwiftUI
 //   ⌃Tab ⌃⇧Tab, ⇧⌘] ⇧⌘[  next / previous tab (in the panel: terminal)
 //   ⌃-  ⌃⇧-  back / forward         ⌘P ⇧⌘P ⇧⌘F  command menu
 //   ⌘B  toggle sidebar (⌃⌘S too)    ⇧⌘G  Changes        ⇧⌘E  Sessions
+//   ⌥↑  ⌥↓  previous / next prompt (⌥⇧ for any message; Messages.swift)
 
 @MainActor enum Keys {
     private static var monitor: Any?
@@ -35,6 +36,7 @@ import SwiftUI
 
         // The palette keeps its own keys, but the terminal toggles still work over it.
         if model.paletteOpen && e.keyCode != grave { return false }
+        if model.messageKey(e) { return true }
 
         switch (e.keyCode, f) {
         case (grave, [.control]):
@@ -132,9 +134,6 @@ struct ConsoleCommands: Commands {
             Button { ConsoleStore.shared.togglePanel(model) } label: { Label("Toggle Panel", systemImage: "rectangle.bottomthird.inset.filled") }
                 .keyboardShortcut("j")
             Button { ConsoleStore.shared.toggleMaximized() } label: { Label("Maximize Panel Size", systemImage: "arrow.up.left.and.arrow.down.right") }
-            Divider()
-            Button { if case .session(let id) = model.route { model.openTerminalTab(id) } } label: { Label("Resume Session in Terminal Tab", systemImage: "terminal.fill") }
-                .disabled(!model.isChatRoute)
         }
     }
 }

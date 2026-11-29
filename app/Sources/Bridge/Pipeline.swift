@@ -5,6 +5,33 @@ import SwiftUI
 /// data/pipeline.md; blank turns it off.
 struct PipelineSettings: View {
     let q: String
+    var body: some View {
+        MarkdownFileSettings(q: q, title: "Pipeline", path: "/api/pipeline",
+                             detail: "Markdown, styled as you type. Sent after the task in a new session's first message (Linear, Slack, New task, bridge spawn, relaunch), for every agent. {{URL}} is the task's Linear or Slack link, {{BRIEF}} the brief's path, {{USER}} your name, {{BRIDGE}} the bridge tool. Clear it to turn it off",
+                             words: "pipeline opening fetch new session first message linear slack plan build pr review")
+    }
+}
+
+/// Settings › Rules: house rules added to every session's instructions
+/// (server/rules.js). prompts/rules.md until edited here, then data/rules.md.
+struct CommonRulesSettings: View {
+    let q: String
+    var body: some View {
+        MarkdownFileSettings(q: q, title: "Common rules", path: "/api/rules",
+                             detail: "Markdown. {{USER}} becomes your name; a repo's own CLAUDE.md or AGENTS.md still applies on top. Clear it to turn the rules off",
+                             words: "common rules house rules instructions prompt worktree rebase branch pr")
+    }
+}
+
+/// A Markdown file the server ships a default for (`GET`/`POST path` with
+/// `{text}` or `{reset}`): edited in place, Revert while it's dirty, Reset
+/// to default once it's your own.
+struct MarkdownFileSettings: View {
+    let q: String
+    let title: String
+    let path: String
+    let detail: String
+    let words: String
     @StateObject private var text = Box("")
     @StateObject private var saved = Box("")
     @StateObject private var custom = Box(false)
@@ -14,12 +41,12 @@ struct PipelineSettings: View {
     var dirty: Bool { text.v != saved.v }
 
     var body: some View {
-        SSection(title: "Pipeline", detail: "Markdown, styled as you type. Sent after the task in a new session's first message (Linear, Slack, New task, bridge spawn, relaunch), for every agent. {{URL}} is the task's Linear or Slack link, {{BRIEF}} the brief's path, {{USER}} your name, {{BRIDGE}} the bridge tool. Clear it to turn it off") {
-            if Prefs.hit(q, "pipeline opening fetch new session first message linear slack plan build pr review") { editor }
+        SSection(title: title, detail: detail) {
+            if Prefs.hit(q, words) { editor }
         } trailing: {
             actions
         }
-        .task { apply(try? await API.get("/api/pipeline")) }
+        .task { apply(try? await API.get(path)) }
     }
 
     var editor: some View {
@@ -32,8 +59,8 @@ struct PipelineSettings: View {
     var actions: some View {
         HStack(spacing: 8) {
             if dirty { Button("Revert") { text.v = saved.v }.buttonStyle(LButton(small: true)) }
-            else if custom.v { Button("Reset to Default") { post(["reset": true], done: "Pipeline reset") }.buttonStyle(LButton(small: true)) }
-            Button("Save") { post(["text": text.v], done: "Pipeline saved") }
+            else if custom.v { Button("Reset to default") { post(["reset": true], done: "\(title) reset") }.buttonStyle(LButton(small: true)) }
+            Button("Save") { post(["text": text.v], done: "\(title) saved") }
                 .buttonStyle(LButton(.primary, small: true)).keyboardShortcut("s").disabled(!dirty)
         }
     }
@@ -49,7 +76,7 @@ struct PipelineSettings: View {
     func post(_ body: [String: Any], done: String) {
         Task {
             await model.act {
-                self.apply(try await API.post("/api/pipeline", body))
+                self.apply(try await API.post(self.path, body))
                 self.model.say(done)
             }
         }

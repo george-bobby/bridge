@@ -222,7 +222,7 @@ struct OpenInMenu: View {
                     Divider()
                     Button { ConsoleStore.shared.add(places.folder) } label: { Label("Integrated Terminal", systemImage: "terminal") }
                 }
-            } label: { Label("Open In", systemImage: "arrow.up.forward.app") }
+            } label: { Label("Open in", systemImage: "arrow.up.forward.app") }
         }
     }
 }

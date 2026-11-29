@@ -877,61 +877,6 @@ struct DefaultsSettings: View {
     func save(_ patch: [String: Any]) { Task { await model.saveConfig(["followup": patch]) } }
 }
 
-/// House rules added to every session's instructions (server/rules.js):
-/// prompts/rules.md until edited here, then data/rules.md.
-struct CommonRulesSettings: View {
-    let q: String
-    @StateObject private var text = Box("")
-    @StateObject private var saved = Box("")
-    @StateObject private var custom = Box(false)
-    @StateObject private var loaded = Box(false)
-    @Environment(AppModel.self) var model
-
-    var dirty: Bool { text.v != saved.v }
-
-    var body: some View {
-        SSection(title: "Common rules", detail: "Markdown. {{USER}} becomes your name; a repo's own CLAUDE.md or AGENTS.md still applies on top. Clear it to turn the rules off") {
-            if Prefs.hit(q, "common rules house rules instructions prompt worktree rebase branch pr") { editor }
-        } trailing: {
-            actions
-        }
-        .task { apply(try? await API.get("/api/rules")) }
-    }
-
-    var editor: some View {
-        MarkdownEditor(text: $text.v, enabled: loaded.v)
-            .frame(minHeight: 560)
-            .padding(8)
-            .opacity(loaded.v ? 1 : 0.5)
-    }
-
-    var actions: some View {
-        HStack(spacing: 8) {
-            if dirty { Button("Revert") { text.v = saved.v }.buttonStyle(LButton(small: true)) }
-            else if custom.v { Button("Reset to default") { post(["reset": true], done: "Common rules reset") }.buttonStyle(LButton(small: true)) }
-            Button("Save") { post(["text": text.v], done: "Common rules saved") }
-                .buttonStyle(LButton(.primary, small: true)).keyboardShortcut("s").disabled(!dirty)
-        }
-    }
-
-    func apply(_ j: JSON?) {
-        guard let j else { return }
-        text.v = j["text"].string
-        saved.v = text.v
-        custom.v = j["custom"].bool
-        loaded.v = true
-    }
-
-    func post(_ body: [String: Any], done: String) {
-        Task {
-            await model.act {
-                self.apply(try await API.post("/api/rules", body))
-                self.model.say(done)
-            }
-        }
-    }
-}
-
 struct WorkerSettings: View {
     @Environment(AppModel.self) var model
     let q: String
@@ -1272,6 +1217,7 @@ struct ProjectSettings: View {
                             MoreMenu(size: B.small) { ProjectMenu(project: p) }
                         }
                     }
+                    .contextMenu { ProjectMenu(project: p) }
                 }
             } trailing: {
                 if q.isEmpty { Button { model.addProject() } label: { Label("Add project", systemImage: "plus") }.buttonStyle(LButton(small: true)) }

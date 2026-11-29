@@ -29,7 +29,7 @@ struct ChatView: View {
                 if model.showsDetails && !model.isSplit {
                     HStack(spacing: 0) {
                         DetailsResizer(maxWidth: nil)
-                        PropertiesPanel(id: id).frame(width: model.detailsWidth)
+                        DetailsPanel(id: id).frame(width: model.detailsWidth)
                     }
                     // A drag let go over the details still means "beside it".
                     .overlay { if model.paneDragActive { inspectorCatcher } }
@@ -75,7 +75,7 @@ struct ChatView: View {
             Text("Drag a session or tab onto a pane's edge to add one").font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1)
             Spacer(minLength: 12)
             if !even {
-                Button { model.evenOutPanes() } label: { Label("Even Out", systemImage: "equal") }
+                Button { model.evenOutPanes() } label: { Label("Even out", systemImage: "equal") }
                     .buttonStyle(LButton())
                     .transition(.scale.combined(with: .opacity))
             }
@@ -115,7 +115,9 @@ struct ChatView: View {
                         .help("This chat is archived")
                 }
                 OpenInButton(session: s)
-                IconButton(icon: s.pinned ? "star.fill" : "star", help: s.pinned ? "Unpin" : "Pin to the sidebar") { Task { await model.setPinned(s.id, !s.pinned) } }
+                if !s.isOrchestrator {
+                    IconButton(icon: s.pinned ? "star.fill" : "star", help: s.pinned ? "Unpin from sidebar" : "Pin to sidebar") { Task { await model.setPinned(s.id, !s.pinned) } }
+                }
                 MoreMenu {
                     if !s.permalink.isEmpty { Button { model.openThread(s.permalink) } label: { Label("Read the Slack Thread", systemImage: "number") } }
                     SessionMenu(session: s, inChat: true)
@@ -204,14 +206,14 @@ struct SessionTabs: View {
                         Button { model.openBrowser(runId, url: "http://localhost:\(p)") } label: { Label("localhost:\(p)  ·  \(sv.command)", systemImage: "play.circle") }
                     }
                 }
-                if let s, !s.prUrl.isEmpty { Button { model.openBrowser(runId, url: s.prUrl) } label: { Label("Pull request #\(s.prNumber)", systemImage: "arrow.triangle.pull") } }
-                if let s, !s.linearUrl.isEmpty { Button { model.openBrowser(runId, url: s.linearUrl) } label: { Label("Linear issue", systemImage: "circle.lefthalf.filled") } }
+                if let s, !s.prUrl.isEmpty { Button { model.openBrowser(runId, url: s.prUrl) } label: { Label("Pull Request #\(s.prNumber)", systemImage: "arrow.triangle.pull") } }
+                if let s, !s.linearUrl.isEmpty { Button { model.openBrowser(runId, url: s.linearUrl) } label: { Label("Linear Issue", systemImage: "circle.lefthalf.filled") } }
                 Button { model.openBrowser(runId, url: "") } label: { Label("New Browser Tab", systemImage: "globe") }
             }
             Section {
                 Button { model.openTerminalTab(runId) } label: { Label("Terminal", systemImage: "terminal") }
-                Button { model.toggleProperties(pane?.id) } label: {
-                    Label(model.propertiesShown(pane?.id) ? "Hide Properties" : "Properties", systemImage: "sidebar.right")
+                Button { model.toggleDetails(pane?.id) } label: {
+                    Label(model.detailsShown(pane?.id) ? "Hide Details" : "Show Details", systemImage: "sidebar.right")
                 }
                 Button { model.splitRight() } label: { Label("Split Right", systemImage: "rectangle.split.2x1") }
             }

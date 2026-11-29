@@ -118,7 +118,7 @@ struct SourceControlView: View {
                 if files.isEmpty && !status.v.isNull {
                     Text("No uncommitted changes in the checkout").font(T.ui(12)).foregroundStyle(T.text3).padding(.horizontal, 14).padding(.vertical, 8).frame(maxWidth: .infinity, alignment: .leading)
                 }
-                ChangeList(files: files, selected: pick.v.hasPrefix("file:") ? String(pick.v.dropFirst(5)) : "", collapsed: collapsed) { openFile($0) }
+                ChangeList(files: files, selected: pick.v.hasPrefix("file:") ? String(pick.v.dropFirst(5)) : "", collapsed: collapsed, root: status.v["dir"].string) { openFile($0) }
             }
         }
     }
@@ -375,6 +375,10 @@ struct CommitRow: View {
         .contentShape(Rectangle())
         .hoverBox(hover)
         .help("\(commit["short"].string) · \(commit["author"].string) · \(Fmt.ago(Double(commit["at"].int)))\n\(commit["subject"].string)")
+        .contextMenu {
+            Button { copyToPasteboard(commit["sha"].string) } label: { Label("Copy Commit ID", systemImage: "number") }
+            Button { copyToPasteboard(commit["subject"].string) } label: { Label("Copy Subject", systemImage: "textformat") }
+        }
     }
 }
 
