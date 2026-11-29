@@ -16,9 +16,9 @@
  *   usage-limit          the agent hit a usage limit
  *
  * Each outcome goes to events.log, the task's chat, the Inbox (decisions and
- * to-dos), a notification when it needs you, and, for work relay covers
- * (server/relay.js: the orchestrator spawned it, its project's relay is on),
- * a relay turn in the orchestrator chat instead of the notification.
+ * to-dos), a notification when it needs you, and, for a worker relay covers
+ * (server/relay.js: any worker in a project with relay on), a relay turn in
+ * its project's orchestrator chat instead of the notification.
  */
 
 const crypto = require("crypto");
@@ -78,7 +78,7 @@ const projectOf = (taskId) => (store.runSummary(taskId) || {}).project || projec
 /** The orchestrator a task's outcomes go to: the one for its project. */
 const orchestratorFor = (taskId) => ensureOrchestrator(projectOf(taskId)).runId;
 
-/** Whether relay covers a task now (server/relay.js): its project's switch, and who spawned it. */
+/** Whether relay covers a task now (server/relay.js): its project's switch. */
 const covered = (taskId, meta = tasks.readMeta(taskId)) => relay.covers(meta, projects.get(projectOf(taskId)));
 
 /* ---------------------------------------------------------------- titles */
@@ -195,14 +195,11 @@ function relayText(taskId, name, { status, text, title, parsed, decisions, auto 
   return lines.join("\n");
 }
 
-/**
- * An outcome of work relay covers, as a turn in its project's orchestrator.
- * A chat you started yourself is already in front of you, and every relay is
- * a whole orchestrator turn (its instructions and roster included).
- */
+/** An outcome of a worker relay covers, as a turn in its project's orchestrator. */
 function relayOutcome(taskId, name, info) {
   // A report rewritten with the same status, TL;DR and asks says nothing new,
-  // and relaying it re-reads the orchestrator's whole context for a no-op.
+  // and relaying it is a whole orchestrator turn (its instructions and roster
+  // included) for a no-op.
   const key = relayKey(name, info);
   if ((tasks.readMeta(taskId) || {}).lastRelay === key) return;
   tasks.writeMeta(taskId, { lastRelay: key });
@@ -458,7 +455,7 @@ function workingCount() {
  * A worker from a brief: validate, worktree, chat, task folder, then start.
  * Returns the task id.
  */
-async function spawnTask({ repo, title, brief, branch, base = "", workspace = "", opts = {}, start = true, by = "" }) {
+async function spawnTask({ repo, title, brief, branch, base = "", workspace = "", opts = {}, start = true }) {
   const text = String(brief || "").trim();
   if (!text) throw new Error("a task needs a brief");
   if (text.length > 60000) throw new Error("brief too long");
@@ -486,7 +483,7 @@ async function spawnTask({ repo, title, brief, branch, base = "", workspace = ""
 
   const p = tasks.paths(id);
   tasks.writeBrief(id, `# ${t}\n\n${text}\n`);
-  tasks.writeMeta(id, { kind: "task", title: t, repo: repoPath, worktree: wt.worktree, branch: wt.branch, base: wt.base, from: wt.from, status: "new", ...(wt.adopted ? { adopted: wt.adopted } : {}), ...(by === "orchestrator" ? { by } : {}) });
+  tasks.writeMeta(id, { kind: "task", title: t, repo: repoPath, worktree: wt.worktree, branch: wt.branch, base: wt.base, from: wt.from, status: "new", ...(wt.adopted ? { adopted: wt.adopted } : {}) });
 
   const run = store.blankRun(id, { who: t, text: text.slice(0, 400), action: "pending", phase: "queued" });
   run.kind = "task";

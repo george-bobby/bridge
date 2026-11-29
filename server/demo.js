@@ -555,8 +555,9 @@ function seed(dataDir) {
   fs.writeFileSync(
     path.join(dataDir, "projects.json"),
     JSON.stringify([
-      { id: "storefront", name: "storefront", path: REPO, createdAt: Date.now(), relay: true },
-      { id: "mobile", name: "mobile", path: "/Users/you/Development/mobile", createdAt: Date.now() },
+      { id: "storefront", name: "storefront", path: REPO, createdAt: Date.now() },
+      // Relay on where no worker runs: storefront's report, caught up at boot, would start a relay turn.
+      { id: "mobile", name: "mobile", path: "/Users/you/Development/mobile", createdAt: Date.now(), relay: true },
     ]),
   );
   fs.writeFileSync(

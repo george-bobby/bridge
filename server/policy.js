@@ -900,7 +900,7 @@ function sessionProject(id = process.env.BRIDGE_PROJECT) {
   }
 }
 
-/** Whether relay covers the calling session (server/relay.js covers): its project's switch, and who spawned its task. */
+/** Whether relay covers the calling session (server/relay.js covers): its project's switch, and task meta (a worker's, never an orchestrator's). */
 function sessionRelay(project, task) {
   if (!project || !project.relay || !task) return false;
   try {

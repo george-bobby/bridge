@@ -46,7 +46,7 @@ function baseUrl() {
   return `http://127.0.0.1:${port || 4319}`;
 }
 
-/** Who's calling: work the orchestrator starts reports back to it. */
+/** Who's calling: what the orchestrator merges or decides is tagged in the user's digest. */
 const BY = process.env.BRIDGE_ROLE === "orchestrator" ? "orchestrator" : "";
 /** Who decides an Inbox item: a session, never the user (the app sends no `by`). */
 const DECIDER = BY || "worker";
@@ -154,7 +154,6 @@ async function main() {
         branch: flags.branch,
         opts,
         start: !flags["no-start"],
-        by: BY,
       });
       console.log(`${out.taskId}  ${out.state}`);
       console.log(`  branch:   ${out.branch}`);
@@ -175,7 +174,7 @@ async function main() {
     }
     case "slack": {
       if (!pos[0]) die("slack <thread url>");
-      const out = await call("POST", "/api/runs", { url: pos[0], start: true, by: BY });
+      const out = await call("POST", "/api/runs", { url: pos[0], start: true });
       console.log(`${out.runId}  ${out.started ? "started" : out.created ? "created" : "already had a chat"}`);
       return;
     }

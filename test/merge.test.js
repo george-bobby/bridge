@@ -26,9 +26,9 @@ fs.mkdirSync(repo);
 execFileSync("git", ["init", "-q", "-b", "alex/fix-login"], { cwd: repo });
 execFileSync("git", ["remote", "add", "origin", "git@github.com:acme/web.git"], { cwd: repo });
 
-function task(id, pr, by = "orchestrator") {
+function task(id, pr) {
   store.saveRun({ ...store.blankRun(id), kind: "task" });
-  tasks.writeMeta(id, { kind: "task", repo, worktree: repo, branch: "alex/fix-login", status: "ready-for-review", ...(by ? { by } : {}) });
+  tasks.writeMeta(id, { kind: "task", repo, worktree: repo, branch: "alex/fix-login", status: "ready-for-review" });
   fs.writeFileSync(tasks.paths(id).report, `---\nstatus: ready-for-review\npr: ${pr}\n---\n\n## TL;DR\nDone.\n`);
 }
 
@@ -38,14 +38,15 @@ const gh = (over = {}) => async (args) => {
   return { state: "OPEN", isDraft: false, mergeable: "MERGEABLE", headRefName: "alex/fix-login", isCrossRepository: false, number: 7, statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }], ...over };
 };
 
-test("merges only what relay covers: the orchestrator's workers, in a project with relay on", async () => {
+test("merges only with relay on, for any worker in the project", async () => {
   projects.update("default", { relay: false });
   task("t-relay-off", "https://github.com/acme/web/pull/7");
-  await assert.rejects(harness.merge("t-relay-off", { gh: gh() }), /relay doesn't cover this task/);
-  projects.update("default", { relay: true });
-  task("t-yours", "https://github.com/acme/web/pull/7", "");
-  await assert.rejects(harness.merge("t-yours", { gh: gh() }), /relay doesn't cover this task/, "a chat you started stays yours");
+  await assert.rejects(harness.merge("t-relay-off", { gh: gh() }), /relay is off in this task's project/);
   assert.deepStrictEqual(merged, []);
+  projects.update("default", { relay: true });
+  task("t-yours", "https://github.com/acme/web/pull/7");
+  assert.strictEqual((await harness.merge("t-yours", { gh: gh() })).merged, true, "a worker you started is relay's too");
+  merged.length = 0;
 });
 
 test("merges the task's own PR, never another one its report names", async () => {

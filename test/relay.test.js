@@ -14,14 +14,15 @@ const opts = (on, branch = "feature/x", bypass = false) => ({ policy: { ...DEFAU
 const guard = (on, command, branch, bypass) => (check("Bash", { command }, opts(on, branch, bypass)) || { decision: "pass" }).decision;
 const mcp = (on, tool, input = {}, bypass = false) => (check(tool, input, opts(on, undefined, bypass)) || { decision: "pass" }).decision;
 
-test("relay covers only workers the orchestrator spawned, in a project with relay on", () => {
+test("relay covers every worker in a project with relay on, never its orchestrator", () => {
   const on = { id: "web", relay: true };
-  assert.equal(relay.covers({ by: "orchestrator" }, on), true);
-  assert.equal(relay.covers({}, on), false, "a chat you started stays yours");
-  assert.equal(relay.covers({ by: "orchestrator" }, { id: "web", relay: false }), false);
-  assert.equal(relay.covers({ by: "orchestrator" }, { id: "web" }), false, "off unless stored on");
+  assert.equal(relay.covers({ kind: "task", by: "orchestrator" }, on), true);
+  assert.equal(relay.covers({ kind: "task" }, on), true, "a worker you started is covered too");
+  assert.equal(relay.covers({ kind: "slack" }, on), true, "and a Slack thread's");
+  assert.equal(relay.covers({ kind: "task" }, { id: "web", relay: false }), false);
+  assert.equal(relay.covers({ kind: "task" }, { id: "web" }), false, "off unless stored on");
   assert.equal(relay.covers(null, on), false, "an orchestrator has no task meta");
-  assert.equal(relay.covers({ by: "orchestrator" }, null), false);
+  assert.equal(relay.covers({ kind: "task" }, null), false);
 });
 
 test("relay off asks exactly as before, whatever the call", () => {
@@ -165,7 +166,7 @@ test("merge: never on red, pending or missing CI; only for work relay covers", (
   assert.equal(relay.ciGreen([...green, { status: "COMPLETED", conclusion: "FAILURE" }]), false);
   assert.equal(relay.ciGreen([{ __typename: "StatusContext", state: "PENDING" }]), false);
 
-  assert.match(relay.mergeRefusal(false, { pr }), /merges wait for the user/);
+  assert.match(relay.mergeRefusal(false, { pr }), /^relay is off in this task's project: merges wait for the user/);
   assert.equal(relay.mergeRefusal(true, { pr }), null);
   assert.match(relay.mergeRefusal(true, { pr: { ...pr, statusCheckRollup: [{ status: "COMPLETED", conclusion: "FAILURE" }] } }), /never merge red CI/);
   assert.match(relay.mergeRefusal(true, { pr: { ...pr, mergeable: "CONFLICTING" } }), /conflicts/);
@@ -183,6 +184,6 @@ test("the orchestrator's relay line: one, on or off, short and stable", () => {
     assert.equal(text.split("\n").length, 1, "one line");
     assert.ok(text.length / 4 < 100, `~${Math.round(text.length / 4)} tokens`);
   }
-  for (const what of ["`decide`", "`merge <id>`", "relaunches lost", "digest"]) assert.ok(on.includes(what), what);
+  for (const what of ["every worker in this project", "the ones Alex starts too", "`decide`", "`merge <id>`", "relaunches lost", "digest"]) assert.ok(on.includes(what), what);
   assert.equal(relay.line(true, { user: "Alex" }), on, "same text every turn");
 });

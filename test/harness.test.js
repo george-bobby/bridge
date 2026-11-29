@@ -113,6 +113,14 @@ const statusIs = (id, s) => () => {
 };
 const idle = (id) => async () => !(await api("GET", "/api/state")).jobs.running.includes(id);
 
+/** The scratch repo's project's relay switch (server/relay.js): off unless a test turns it on. */
+async function relay(on) {
+  const project = (await api("GET", "/api/projects")).projects.find((p) => p.path === REPO);
+  const r = await api("POST", `/api/projects/${project.id}`, { relay: on });
+  assert.equal(r.project.relay, on, r.error);
+  return project;
+}
+
 async function spawnTask(title, brief, extra = {}) {
   const r = await api("POST", "/api/tasks", { repo: REPO, title, brief, ...extra });
   assert.equal(r.ok, true, r.error);
@@ -124,19 +132,17 @@ test.before(async () => {
   fs.writeFileSync(ENV.BRIDGE_GH, `#!/bin/sh\nexec "${process.execPath}" "${path.join(__dirname, "gh.js")}" "$@"\n`, { mode: 0o755 });
   fs.mkdirSync(DATA, { recursive: true });
   await startServer();
-  // The scratch repo's project relays its orchestrator's workers (server/relay.js).
-  const project = (await api("GET", "/api/projects")).projects.find((p) => !p.root);
-  assert.equal(project.relay, false, "relay is off until switched on");
-  const on = await api("POST", `/api/projects/${project.id}`, { relay: true });
-  assert.equal(on.project.relay, true, on.error);
+  assert.equal((await api("GET", "/api/projects")).projects.find((p) => !p.root).relay, false, "relay is off until switched on");
 });
 test.after(async () => {
   await stopServer();
   if (!process.env.BRIDGE_TEST_KEEP) fs.rmSync(tmp, { recursive: true, force: true });
 });
 
-test("spawn → worker in its own worktree → report → relayed, main checkout untouched", async () => {
-  const t = await spawnTask("add a function", "Add a function and a test.\nstub:report=ready-for-review", { by: "orchestrator" });
+test("spawn → worker in its own worktree → report → relayed, main checkout untouched", async (t0) => {
+  await relay(true);
+  t0.after(() => relay(false));
+  const t = await spawnTask("add a function", "Add a function and a test.\nstub:report=ready-for-review");
   assert.equal(t.state, "started");
   await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "report");
 
@@ -383,13 +389,21 @@ test("a follow-up on a chat with a report isn't nudged to rewrite it", async () 
   assert.deepEqual(waits, [undefined, "30000"]);
 });
 
-test("a chat you started yourself isn't relayed to the orchestrator", async () => {
-  await waitFor(idle("orchestrator"), 15000, "orchestrator idle");
-  const t = await spawnTask("mine", "stub:report=needs-input\nstub:question=Which?");
-  await waitFor(statusIs(t.taskId, "needs-input"), 15000);
+test("relay off: a worker's outcome stays with you; on: it goes to its project's orchestrator, not Default's", async () => {
+  const project = (await api("GET", "/api/projects")).projects.find((p) => p.path === REPO);
+  const relayed = async (orch, id) => (((await api("GET", `/api/runs/${orch}`)).run || {}).messages || []).some((m) => m.role === "relay" && m.text.includes(id));
+  const off = await spawnTask("mine", "stub:report=needs-input\nstub:question=Which?");
+  await waitFor(statusIs(off.taskId, "needs-input"), 15000);
   await new Promise((res) => setTimeout(res, 800));
-  const o = (await api("GET", "/api/runs/orchestrator")).run;
-  assert.ok(!o.messages.some((m) => m.role === "relay" && m.text.includes(t.taskId)), "not relayed");
+  assert.ok(!(await relayed(`orchestrator-${project.id}`, off.taskId)), "relay off: not relayed");
+  await relay(true);
+  try {
+    const on = await spawnTask("mine too", "stub:report=needs-input\nstub:question=Which one?");
+    await waitFor(() => relayed(`orchestrator-${project.id}`, on.taskId), 15000, "a worker you started is relayed");
+    assert.ok(!(await relayed("orchestrator", on.taskId)), "not to Default's orchestrator");
+  } finally {
+    await relay(false);
+  }
 });
 
 test("a usage limit and a dead worker each become an outcome", async () => {
@@ -453,7 +467,7 @@ test("a permission prompt is an Inbox item until answered; always allow sends th
   assert.ok(!(await api("GET", "/api/inbox")).permissions.some((p) => p.runId === t.taskId), "answered prompts leave the Inbox");
 });
 
-test("relay leaves the orchestrator's workers no prompt waiting; full access answers Claude Code's own; your own chats still wait", async () => {
+test("relay leaves no worker's prompt waiting, the ones you start too; off, full access answers Claude Code's own and the rest waits", async (t0) => {
   const transcript = async (id) => JSON.stringify((await api("GET", `/api/runs/${id}`)).run.messages);
   const answered = (id, re) => waitFor(async () => re.test(await transcript(id)), 15000, `${id} answered ${re}`);
   const logged = () => {
@@ -463,7 +477,9 @@ test("relay leaves the orchestrator's workers no prompt waiting; full access ans
       return [];
     }
   };
-  // The scratch repo's project has relay on (test.before): the workers its orchestrator spawns are relay's.
+  // Relay on in the scratch repo's project: every worker there is relay's, whoever started it.
+  await relay(true);
+  t0.after(() => relay(false));
   const cases = [
     ["routine", /answer: allow"/],
     ["", /answer: deny \(Relay is on, so Alex isn't watching this chat, and Slack, Linear and doc writes wait for Alex/],
@@ -473,7 +489,7 @@ test("relay leaves the orchestrator's workers no prompt waiting; full access ans
   ];
   const before = logged().length;
   for (const [kind, re] of cases) {
-    const t = await spawnTask(`relay ${kind || "ticket"}`, `stub:ask${kind ? `=${kind}` : ""}\nstub:report=ready-for-review`, { by: "orchestrator" });
+    const t = await spawnTask(`relay ${kind || "ticket"}`, `stub:ask${kind ? `=${kind}` : ""}\nstub:report=ready-for-review`);
     await answered(t.taskId, re);
     await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, `${kind} report`);
     assert.ok(!(await api("GET", "/api/inbox")).permissions.some((p) => p.runId === t.taskId), `${kind}: nothing in the Inbox`);
@@ -485,7 +501,7 @@ test("relay leaves the orchestrator's workers no prompt waiting; full access ans
   assert.match(entries[2].text, /^left "Which store\?" to the agent/);
 
   // A write you approve in the Inbox still shows you its exact payload, relay or not.
-  const w = await spawnTask("relay approve", "stub:report=needs-input\nstub:action=File the ticket stub:approve", { by: "orchestrator" });
+  const w = await spawnTask("relay approve", "stub:report=needs-input\nstub:action=File the ticket stub:approve");
   const action = await waitFor(async () => (await api("GET", "/api/inbox")).decisions.find((d) => d.taskId === w.taskId && d.kind === "action"), 15000, "action request");
   await waitFor(idle(w.taskId), 5000, "idle");
   assert.equal((await api("POST", `/api/decisions/${action.id}`, { action: "answer" })).ok, true);
@@ -494,7 +510,8 @@ test("relay leaves the orchestrator's workers no prompt waiting; full access ans
   assert.equal((await api("POST", `/api/runs/${w.taskId}/answer`, { askId: card.askId, behavior: "allow" })).ok, true);
   await answered(w.taskId, /answer: allow"/);
 
-  // Full access on a chat you started (the default): Claude Code's own prompts are answered, quietly; a ticket write waits.
+  // Relay off, on full access (the default): Claude Code's own prompts are answered, quietly; a ticket write and a question wait.
+  await relay(false);
   const quiet = logged().length;
   const ok = await spawnTask("bypass routine", "stub:ask=routine\nstub:report=ready-for-review");
   await answered(ok.taskId, /answer: allow"/);
@@ -508,7 +525,7 @@ test("relay leaves the orchestrator's workers no prompt waiting; full access ans
   await waitFor(async () => (await api("GET", `/api/runs/${question.taskId}`)).run.pendingAsk, 10000, "a question waits for you");
   await api("POST", `/api/runs/${question.taskId}/stop`);
   await waitFor(idle(question.taskId), 10000, "stopped");
-  assert.equal(logged().length, quiet, "nothing of your own chats is in the digest");
+  assert.equal(logged().length, quiet, "relay off adds nothing to the digest");
 });
 
 test("the GitHub feed as one of gh's accounts: ?account, Settings' default, unknown logins refused", async () => {
@@ -952,19 +969,19 @@ test("a worktree another task holds can't be claimed through an event, nor clean
 
 test("relay: one switch per project; Bridge takes the recommended option, the orchestrator runs the rest, both in one digest", async () => {
   // Outcomes go to the orchestrator of the task's project (the scratch repo's).
-  const project = (await api("GET", "/api/projects")).projects.find((p) => p.path === REPO);
+  const project = await relay(true);
   const orch = `orchestrator-${project.id}`;
   const relays = async () => ((await api("GET", `/api/runs/${orch}`)).run || { messages: [] }).messages.filter((m) => m.role === "relay").length;
-  const first = await spawnTask("relay warm-up", "stub:report=ready-for-review", { by: "orchestrator" });
+  const first = await spawnTask("relay warm-up", "stub:report=ready-for-review");
   await waitFor(statusIs(first.taskId, "ready-for-review"), 15000);
   await waitFor(async () => (await relays()) > 0, 10000, "relay on relays (a check that can fail)");
   await waitFor(idle(orch), 10000, "orchestrator idle");
   const sys = fs.readFileSync(path.join(DATA, "tasks", `${orch}.system.md`), "utf8");
-  assert.match(sys, /\n\nRelay is on: the workers you spawn report to you, not Alex\./);
+  assert.match(sys, /\n\nRelay is on: every worker in this project reports to you, not Alex, the ones Alex starts too\./);
   assert.doesNotMatch(sys, /Relay is off|## Mode/);
 
   // A question with a recommended option: Bridge answers it, logs it, and the relay says so.
-  const r = await spawnTask("relay pick", "stub:report=needs-input\nstub:question=Rate limit per user or per IP?\\nA) Per user\\nB) Per IP (recommended)", { by: "orchestrator" });
+  const r = await spawnTask("relay pick", "stub:report=needs-input\nstub:question=Rate limit per user or per IP?\\nA) Per user\\nB) Per IP (recommended)");
   const answered = await waitFor(async () => {
     let all = [];
     try {
@@ -981,7 +998,7 @@ test("relay: one switch per project; Bridge takes the recommended option, the or
   await waitFor(async () => (await api("GET", `/api/runs/${orch}`)).run.messages.some((m) => m.role === "relay" && m.text.includes(r.taskId) && /Bridge answered B\) Per IP/.test(m.text)), 10000, "the relay says Bridge answered it");
 
   // A question without one: the orchestrator settles it, and that's in the digest too.
-  const o = await spawnTask("relay ask", "stub:report=needs-input\nstub:question=Keep the old route?", { by: "orchestrator" });
+  const o = await spawnTask("relay ask", "stub:report=needs-input\nstub:question=Keep the old route?");
   const q = await waitFor(async () => (await api("GET", "/api/inbox")).decisions.find((d) => d.taskId === o.taskId && d.kind === "question"), 15000, "open question");
   await waitFor(idle(o.taskId), 5000, "idle");
   assert.equal(cliAs({ BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: orch }, "decide", q.id, "Yes, one more release").code, 0);
@@ -991,40 +1008,40 @@ test("relay: one switch per project; Bridge takes the recommended option, the or
   const digests = (await api("GET", "/api/inbox")).decisions.filter((d) => d.kind === "digest");
   assert.equal(digests.length, 1, "one digest, not one item per action");
 
-  // merge: only for work relay covers, and only on green CI.
+  // merge: a worker you started is relay's too (so only its missing PR stops it); green CI only.
   assert.match(cli("merge", r.taskId).err, /refusing to merge: the task has no PR/);
-  const mine = await spawnTask("relay mine", "stub:report=ready-for-review");
-  await waitFor(statusIs(mine.taskId, "ready-for-review"), 15000);
-  assert.match(cli("merge", mine.taskId).err, /refusing to merge: relay doesn't cover this task/);
+  assert.equal((await api("GET", "/api/projects")).projects.find((p) => p.root).relay, false, "Default's switch is its own");
 
-  // Off: nothing reaches the orchestrator, not even work it spawned; its next turn says so once.
+  // Off: nothing reaches the orchestrator; its next turn says so once.
   await waitFor(idle(orch), 10000, "orchestrator idle");
   assert.equal((await api("POST", `/api/projects/${project.id}`, { relay: "yes" })).status, 400, "relay is true or false");
   assert.equal((await api("POST", `/api/projects/${project.id}`, { relay: false })).project.relay, false);
   assert.equal(JSON.parse(fs.readFileSync(path.join(DATA, "projects.json"), "utf8")).find((p) => p.id === project.id).relay, undefined, "stored only when on");
   try {
     const before = await relays();
-    const w = await spawnTask("relay off", "stub:report=needs-input\nstub:question=Per user or per IP?\\nA) Per user (recommended)\\nB) Per IP", { by: "orchestrator" });
+    const w = await spawnTask("relay off", "stub:report=needs-input\nstub:question=Per user or per IP?\\nA) Per user (recommended)\\nB) Per IP");
     await waitFor(statusIs(w.taskId, "needs-input"), 15000);
     await new Promise((res) => setTimeout(res, 800));
     assert.equal(await relays(), before, "relay off: not relayed");
     assert.ok((await api("GET", "/api/inbox")).decisions.some((d) => d.taskId === w.taskId && d.kind === "question" && d.state === "open"), "relay off: the question waits for you");
-    assert.match(cli("merge", w.taskId).err, /refusing to merge: relay doesn't cover this task/);
+    assert.match(cli("merge", w.taskId).err, /refusing to merge: relay is off in this task's project/);
     await api("POST", "/api/brief", { since: "1h", orchestrator: orch });
     await waitFor(async () => (await api("GET", `/api/runs/${orch}`)).run.messages.some((m) => m.role === "relay" && m.text.startsWith("[harness] BRIEF")), 10000, "brief turn");
     await waitFor(idle(orch), 10000, "orchestrator idle");
     const turns = fs.readFileSync(ENV.STUB_LOG, "utf8").trim().split("\n").map(JSON.parse).filter((l) => l.prompt && l.env && l.env.BRIDGE_TASK_ID === orch && l.prompt.includes("[harness] BRIEF"));
     assert.match(turns[turns.length - 1].prompt, /\(Bridge: relay changed\. Relay is off: workers' outcomes go to Alex's Inbox, not to you\.\)/);
   } finally {
-    assert.equal((await api("POST", `/api/projects/${project.id}`, { relay: true })).project.relay, true);
+    await relay(false);
   }
   // Dismissing the digest closes it; the next entry opens a fresh one.
   await api("POST", `/api/decisions/${digests[0].id}`, { action: "dismiss" });
   assert.equal((await api("GET", "/api/inbox")).decisions.filter((d) => d.kind === "digest").length, 0);
 });
 
-test("a report rewritten with nothing new isn't relayed again; a new status is", async () => {
-  const t = await spawnTask("dedupe", "stub:report=ready-for-review", { by: "orchestrator" });
+test("a report rewritten with nothing new isn't relayed again; a new status is", async (t0) => {
+  await relay(true);
+  t0.after(() => relay(false));
+  const t = await spawnTask("dedupe", "stub:report=ready-for-review");
   const orch = `orchestrator-${(await api("GET", "/api/projects")).projects.find((p) => !p.root).id}`;
   const relays = async () => (((await api("GET", `/api/runs/${orch}`)).run || {}).messages || []).filter((m) => m.role === "relay" && m.text.includes(t.taskId)).length;
   await waitFor(async () => (await relays()) === 1, 15000, "first relay");

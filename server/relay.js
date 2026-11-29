@@ -3,13 +3,13 @@
  * the tests all ask the same functions.
  *
  * Relay is one switch per project (`relay: true` on the project; Default's in
- * data/default.json). On, the workers that project's orchestrator spawned run
- * without you: their outcomes go to the orchestrator, which answers and
- * merges; Bridge takes their routine prompts (and report questions with a
- * recommended option) and logs them in one Inbox digest; hard limits are
- * refused with a reason the worker acts on. Off, nothing goes to the
- * orchestrator and every prompt waits for you. Chats you started yourself are
- * yours either way.
+ * data/default.json). On, every worker in that project runs without you, the
+ * ones you start yourself too: their outcomes go to the project's
+ * orchestrator, which answers and merges; Bridge takes their routine prompts
+ * (and report questions with a recommended option) and logs them in one Inbox
+ * digest; hard limits are refused with a reason the worker acts on. Off,
+ * nothing goes to the orchestrator and every prompt waits for you. The
+ * orchestrator chat itself is yours either way.
  *
  * Hard limits hold either way: nothing here ever auto-approves a Slack or
  * Linear write, a force-push to main, deleting data, an --admin merge or a
@@ -21,8 +21,8 @@
  * payload.
  */
 
-/** Whether relay covers a task: one its project's orchestrator spawned, in a project with relay on. */
-const covers = (meta, project) => !!(meta && meta.by === "orchestrator" && project && project.relay === true);
+/** Whether relay covers a chat: a worker (it has task meta; an orchestrator has none) in a project with relay on. */
+const covers = (meta, project) => !!(meta && project && project.relay === true);
 
 /** Policy categories never taken for you: Slack, Linear/issues, docs (writes as you). */
 const HARD = new Set(["chat", "tickets", "docs"]);
@@ -169,7 +169,7 @@ function ciGreen(rollup) {
  * green CI. Returns null when allowed, else the reason.
  */
 function mergeRefusal(on, { pr } = {}) {
-  if (!on) return "relay doesn't cover this task (relay is off, or the user started it): merges wait for the user; ask in your report";
+  if (!on) return "relay is off in this task's project: merges wait for the user; ask in your report";
   if (!pr) return "no PR";
   if (pr.state && pr.state !== "OPEN") return `the PR is ${String(pr.state).toLowerCase()}`;
   if (pr.isDraft) return "the PR is a draft";
@@ -182,7 +182,7 @@ function mergeRefusal(on, { pr } = {}) {
 /** The orchestrator's relay line: one, the same until relay flips (cache-friendly). */
 function line(on, { user = "the user" } = {}) {
   return on
-    ? `Relay is on: the workers you spawn report to you, not ${user}. Run them: settle their questions (\`decide\`, the option you'd recommend), merge green PRs (\`merge <id>\`, which archives the chat); Bridge relaunches lost ones, takes their routine prompts and logs what was done in ${user}'s digest. Tell ${user} only what needs them.`
+    ? `Relay is on: every worker in this project reports to you, not ${user}, the ones ${user} starts too. Run them: settle their questions (\`decide\`, the option you'd recommend), merge green PRs (\`merge <id>\`, which archives the chat); Bridge relaunches lost ones, takes their routine prompts and logs what was done in ${user}'s digest. Tell ${user} only what needs them.`
     : `Relay is off: workers' outcomes go to ${user}'s Inbox, not to you.`;
 }
 

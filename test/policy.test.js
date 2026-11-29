@@ -367,17 +367,15 @@ test("the hook reads Claude Code's permission mode: bypass relaxes routine write
   const refused = run("git reset --hard", "bypassPermissions");
   assert.equal(refused.permissionDecision, "deny");
   assert.match(refused.permissionDecisionReason, /deletes data, a hard limit even with full access/);
-  // Relay is read per call from the session's project and who spawned its task.
+  // Relay is read per call from the session's project; task meta says it's a worker (an orchestrator has none).
   fs.mkdirSync(path.join(data, "repo", ".git"), { recursive: true });
   fs.writeFileSync(path.join(data, "projects.json"), JSON.stringify([{ id: "web", name: "web", path: path.join(data, "repo"), relay: true }]));
   fs.mkdirSync(path.join(data, "tasks", "t-relayed"), { recursive: true });
-  fs.writeFileSync(path.join(data, "tasks", "t-relayed", "meta.json"), JSON.stringify({ id: "t-relayed", by: "orchestrator" }));
-  fs.mkdirSync(path.join(data, "tasks", "t-mine"), { recursive: true });
-  fs.writeFileSync(path.join(data, "tasks", "t-mine", "meta.json"), JSON.stringify({ id: "t-mine" }));
+  fs.writeFileSync(path.join(data, "tasks", "t-relayed", "meta.json"), JSON.stringify({ id: "t-relayed", kind: "task" }));
   const relayed = { BRIDGE_PROJECT: "web", BRIDGE_TASK_ID: "t-relayed" };
-  assert.equal(run("gh pr merge 7 --merge", "bypassPermissions", relayed).permissionDecision, "deny", "relay on: merges go through bridge merge");
+  assert.equal(run("gh pr merge 7 --merge", "bypassPermissions", relayed).permissionDecision, "deny", "relay on: merges go through bridge merge, whoever started the worker");
   assert.equal(run("curl -X POST https://api.example.com/x -d y", "default", relayed).permissionDecision, "ask", "relay on without bypass: Bridge takes it");
-  assert.equal(run("gh pr merge 7 --merge", "bypassPermissions", { BRIDGE_PROJECT: "web", BRIDGE_TASK_ID: "t-mine" }).permissionDecision, "pass", "a chat you started isn't relay's");
+  assert.equal(run("gh pr merge 7 --merge", "bypassPermissions", { BRIDGE_PROJECT: "web", BRIDGE_TASK_ID: "orchestrator-web", BRIDGE_ROLE: "orchestrator" }).permissionDecision, "pass", "the orchestrator chat isn't relay's");
   fs.writeFileSync(path.join(data, "projects.json"), JSON.stringify([{ id: "web", name: "web", path: path.join(data, "repo") }]));
   assert.equal(run("gh pr merge 7 --merge", "bypassPermissions", relayed).permissionDecision, "pass", "relay off: full access merges");
   fs.rmSync(data, { recursive: true, force: true });

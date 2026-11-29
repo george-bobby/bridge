@@ -14,7 +14,7 @@ terminal tabs watched by scraping the screen. So:
   process that owns the workers;
 - permission prompts and `AskUserQuestion` reach the app as cards;
 - each project has a pinned orchestrator chat; with the project's relay on, the
-  outcomes of work it started start a relay turn in it;
+  outcomes of every worker in the project start a relay turn in it;
 - `bin/bridge <cmd>` is the agents' client for the server's API;
 - the guard (`hooks/guard.js`) is loaded per session with `claude --settings`,
   never written into `~/.claude`.
@@ -34,12 +34,11 @@ report.md, system.md}` and `data/tasks/{decisions.json, todos.json, events.log}`
   docs come back as exact-payload approvals; on full access the rest of the
   outward writes (PR merge or close, any other connector write, a force-push
   to your own branch) pass, and without it they ask too (`harness.policy`).
-  For workers relay covers (the orchestrator spawned them, its project's relay
-  is on), Bridge refuses Slack, Linear and doc writes (unless you just
-  approved that write) and `gh pr merge` (that's `bridge merge`), full access
-  or not, and answers the rest itself. PR comments and review replies default
-  to allow (`/resolve` posts them). Opening and editing your own PR is
-  allowed.
+  For workers relay covers (every worker in a project with relay on), Bridge
+  refuses Slack, Linear and doc writes (unless you just approved that write)
+  and `gh pr merge` (that's `bridge merge`), full access or not, and answers
+  the rest itself. PR comments and review replies default to allow
+  (`/resolve` posts them). Opening and editing your own PR is allowed.
 - **Capacity**: no worker cap and no lock on shared resources (ports, DBs):
   every task starts right away in its own worktree.
 - **Secrets**: workers copy env files by name and never print them; the guard

@@ -30,8 +30,7 @@ code to answer are yours. Editing code, running test suites or anything over
 ## The dashboard is the watcher
 
 You never run a watcher. Bridge starts a turn for you with a `[harness]`
-message (OUTCOME only with relay on, for workers you spawned; chats {{USER}}
-started don't come here):
+message (OUTCOME only with relay on, for every worker in your project):
 
     OUTCOME report | idle-without-report (changed code, no report, nudged once)
           | worker-gone (Bridge restarted; resumable) | usage-limit
