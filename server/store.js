@@ -44,28 +44,19 @@ const TOGGLE_KEYS = ["createLinearIssue", "botReview", "saveToMemory", "reply"];
 
 /**
  * How a job runs: which repo, which model, how much rope, how hard it thinks.
- *
- * These used to be two text boxes in Settings that applied to every job on the
- * machine. They are now per chat — the composer writes them into the run file
- * and Settings only supplies the starting point — so the validation lives here
- * rather than inside writeConfig(): three callers need exactly the same rules
- * (the defaults in config.json, a chat's overrides in its run file, and the
- * argv assembled in server/jobs.js).
+ * Per chat (the composer writes them into the run file; Settings supplies the
+ * defaults), validated here for all three callers: the defaults in
+ * config.json, a chat's overrides and the argv server/jobs.js builds.
  */
 const PERMISSION_MODES = ["plan", "manual", "acceptEdits", "bypassPermissions"];
 const EFFORT_LEVELS = ["", "low", "medium", "high", "xhigh", "max"];
 
 const DEFAULT_JOB_OPTS = {
   model: env.pipelineModel,
-  // How much the session may do unattended. bypassPermissions is what every
-  // job hard-coded before this was selectable; plan, manual and acceptEdits are
-  // the three ways to hand it less rope. They stopped being merely narrower
-  // when the dashboard learned to answer a prompt: `manual` asks you about
-  // every tool call, and under plan the session's ExitPlanMode now reaches you
-  // rather than being refused — see the ask lifecycle in server/jobs.js.
+  // How much the session may do unattended: plan, manual and acceptEdits hand
+  // it less rope, and their prompts reach you (the ask lifecycle in jobs.js).
   permissionMode: "bypassPermissions",
-  // "" leaves --effort off the command line entirely, which is the behaviour
-  // that shipped before the dial existed.
+  // "" leaves --effort off the command line: the agent's own default.
   effort: "",
   // The 1M-context variant, requested by suffixing the model id: `opus[1m]`.
   // Off by default — it prices differently, so it should be a choice.
@@ -245,51 +236,40 @@ const writeRun = (run) => writeJsonAtomic(runPath(run.runId), run, { compact: tr
 
 /* ------------------------------------------------------------------ config */
 
-// A workdir is a chat's own (run.opts); there is no global one. A chat with
-// none runs in Default's folder (jobs.resolveWorkdir), never a project.
-function withoutWorkdir(opts) {
-  const { workdir, ...rest } = opts || {};
-  return rest;
-}
-
 function readConfig() {
   const raw = readJson(PATHS.config, {});
   const config = {
     ...DEFAULT_CONFIG,
-    followup: { ...DEFAULT_CONFIG.followup, ...withoutWorkdir(raw.followup) },
+    followup: { ...DEFAULT_CONFIG.followup, ...raw.followup },
     harness: sanitizeHarness(raw.harness, DEFAULT_HARNESS),
   };
   for (const key of TOGGLE_KEYS) if (key in raw) config[key] = Boolean(raw[key]);
   return config;
 }
 
-// Only ever merge known keys, so a stray field from an old config or a bad
-// POST cannot end up steering a run.
+// Only ever merge known keys, so a stray field or a bad POST cannot end up
+// steering a run. A workdir is a chat's own (run.opts), never a default: a
+// chat with none runs in Default's folder (jobs.resolveWorkdir).
 function writeConfig(patch) {
   const next = readConfig();
   for (const key of TOGGLE_KEYS) {
     if (key in patch) next[key] = Boolean(patch[key]);
   }
   if (patch.followup && typeof patch.followup === "object") {
-    Object.assign(next.followup, withoutWorkdir(sanitizeJobOpts(patch.followup)));
+    const { workdir, ...opts } = sanitizeJobOpts(patch.followup);
+    Object.assign(next.followup, opts);
   }
   if (patch.harness && typeof patch.harness === "object") next.harness = sanitizeHarness(patch.harness, next.harness);
   writeJsonAtomic(PATHS.config, next);
   return next;
 }
 
-/* -------------------------------------------------------------------- cost */
+/* ------------------------------------------------------------- run index */
 
 /**
- * What the jobs you started have cost: today, and a 14-day daily series for
- * the Spend chart. Read off the runs themselves — every finished job records
- * its `total_cost_usd` on its message — so there is no second ledger to drift.
- */
-/**
- * What the totals and search need from each run, re-read only when its file
- * changes: GET /api/state and every `state` broadcast total costs, Usage
- * totals turns per agent, and the ⌘K palette searches on every keystroke. Each
- * used to parse every transcript in full, on the event loop.
+ * What usage and search need from each run, re-read only when its file
+ * changes: Usage totals turns per agent and the ⌘K palette searches on every
+ * keystroke, which must never parse every transcript on the event loop.
  */
 const indexCache = new Map();
 function runIndex(f) {
@@ -307,17 +287,14 @@ function runIndex(f) {
     sessionId: (run && run.sessionId) || "",
     agentSessions: (run && run.agentSessions) || {},
     imported: (run && run.imported) || null,
-    costs: [],
     turns: [],
     fields: run && run.runId && run.text ? [{ text: String(run.text), lower: String(run.text).toLowerCase(), role: "thread", ts: run.createdAt }] : [],
   };
   for (const m of messages) {
     if (!m) continue;
-    const c = Number(m.cost) || 0;
-    if (c) index.costs.push([Number(m.ts) || 0, c]);
     if (m.role === "assistant" && m.ts) {
       const u = m.usage || {};
-      index.turns.push({ ts: m.ts, agent: m.agent, tokens: (u.input || 0) + (u.output || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0), cost: c, acu: Number(m.acu) || 0 });
+      index.turns.push({ ts: m.ts, agent: m.agent, tokens: (u.input || 0) + (u.output || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0), acu: Number(m.acu) || 0 });
     }
     if (m.text) index.fields.push({ text: String(m.text), lower: String(m.text).toLowerCase(), role: m.role, ts: m.ts || m.at });
   }
@@ -339,11 +316,11 @@ function runIndexes() {
   return out;
 }
 
-/** Turns, tokens, cost and ACUs per agent over the last week and month (Usage's local counts). */
+/** Turns, tokens and ACUs per agent over the last week and month (Usage's local counts). */
 function summariseUsage() {
   const now = Date.now() / 1000;
   const out = {};
-  const bucket = () => ({ turns: 0, tokens: 0, cost: 0, acu: 0 });
+  const bucket = () => ({ turns: 0, tokens: 0, acu: 0 });
   for (const idx of runIndexes()) {
     for (const t of idx.turns) {
       out[t.agent] = out[t.agent] || { week: bucket(), month: bucket() };
@@ -352,57 +329,11 @@ function summariseUsage() {
         const b = out[t.agent][k];
         b.turns++;
         b.tokens += t.tokens;
-        b.cost += t.cost;
         b.acu += t.acu;
       }
     }
   }
   return out;
-}
-
-function summariseCost() {
-  ensureRunsDir();
-  const midnight = new Date();
-  midnight.setHours(0, 0, 0, 0);
-  const startOfDay = midnight.getTime() / 1000;
-  const dayKey = (ts) => {
-    const d = new Date(ts * 1000);
-    d.setHours(0, 0, 0, 0);
-    return d.getTime() / 1000;
-  };
-  const horizon = dayKey(Date.now() / 1000) - 13 * 86400;
-
-  let today = 0,
-    todayJobs = 0,
-    jobs = 0,
-    total = 0;
-  const days = new Map();
-  for (const idx of runIndexes()) {
-    for (const [ts, c] of idx.costs) {
-      jobs++;
-      total += c;
-      if (ts >= startOfDay) {
-        today += c;
-        todayJobs++;
-      }
-      const k = dayKey(ts);
-      if (k >= horizon) {
-        const row = days.get(k) || { day: k, poll: 0, work: 0, ticks: 0 };
-        row.work += c;
-        row.ticks++;
-        days.set(k, row);
-      }
-    }
-  }
-
-  // Quiet days stay in the series as zero rather than closing the gap. `poll`
-  // is always 0 (nothing runs idle any more) and `ticks` counts jobs; the
-  // shape is kept so the chart reads the same fields it always has.
-  const series = [];
-  for (let k = horizon; k <= dayKey(Date.now() / 1000); k += 86400) {
-    series.push(days.get(k) || { day: k, poll: 0, work: 0, ticks: 0 });
-  }
-  return { today, todayJobs, jobs, total, series };
 }
 
 /* -------------------------------------------------------------------- runs */
@@ -442,11 +373,6 @@ function blankRun(id, seed = {}) {
     // running  a pipeline or a follow-up is in flight
     // acted / skipped / error  terminal, as reported by the pipeline
     action: seed.action || "pending",
-    // Legacy triage fields from the poller days; kept so old run files and the
-    // sidebar still agree on their shape.
-    triage: seed.triage || "",
-    triageReason: seed.triageReason || "",
-    startedBy: seed.startedBy || "", // dashboard | terminal | ""
     outcome: seed.outcome || "",
     prUrl: seed.prUrl || "",
     linearUrl: seed.linearUrl || "",
@@ -459,7 +385,6 @@ function blankRun(id, seed = {}) {
     // composer. Sparse on purpose: a key that isn't here follows the default,
     // so changing a default still moves chats you never tuned.
     opts: {},
-    cost: 0,
     seenAt: 0, // when you last opened this chat — drives the unread dot
     messages: [],
   };
@@ -623,13 +548,10 @@ function listRunSummaries() {
 }
 
 /**
- * Summaries, cached by what's on disk.
- *
- * Every `runs` broadcast used to read and parse every run file in full (a
- * long chat is megabytes), synchronously, on the event loop: a dozen times a
- * turn with a few hundred chats, which stalled streaming for everyone. A
- * summary only changes when its run file, its task's meta.json or the project
- * list does, so a stat of each is enough to know whether to re-read. Any
+ * Summaries, cached by what's on disk. A `runs` broadcast goes out a dozen
+ * times a turn and must never parse every transcript (megabytes each) on the
+ * event loop. A summary changes only when its run file, its task's meta.json
+ * or the project list does, so a stat of each says whether to re-read; any
  * writer (this module, imports, a hand edit) changes the stamp.
  */
 const summaryCache = new Map();
@@ -671,16 +593,15 @@ function listRunSessions() {
 }
 
 function summariseRun(run) {
-  // Read straight off disk by listRunSummaries(), so it has not been through
-  // loadRun()'s normalisation — a run file written before `messages` existed,
-  // or a truncated one, would otherwise take the sidebar down with it.
+  // Straight off disk, not through loadRun(): a file without `messages` must
+  // not take the sidebar down.
   const messages = Array.isArray(run.messages) ? run.messages : [];
   const last = messages[messages.length - 1] || null;
   let task = null;
   let meta = {};
   try {
     meta = JSON.parse(fs.readFileSync(path.join(DATA_DIR, "tasks", run.runId, "meta.json"), "utf8"));
-    task = { status: meta.status || "", phase: meta.phase || "", branch: meta.branch || "", declared: meta.declared || null, prUrl: require("./tasks").firstUrl(meta.prUrl), title: require("./tasks").shownTitle(meta.title, run.text), worktree: meta.worktree || "", plan: Array.isArray(meta.plan) ? meta.plan : [] };
+    task = { status: meta.status || "", phase: meta.phase || "", branch: meta.branch || "", declared: meta.declared || null, prUrl: require("./tasks").firstUrl(meta.prUrl), title: meta.title || "", worktree: meta.worktree || "", plan: Array.isArray(meta.plan) ? meta.plan : [] };
   } catch {}
   return {
     runId: run.runId,
@@ -690,18 +611,13 @@ function summariseRun(run) {
     updatedAt: run.updatedAt,
     who: run.who,
     channel: run.channel,
-    channelId: run.channelId,
+    channelId: run.channelId, // server/watch.js syncs the chats on a Slack thread
     text: run.text,
     action: run.action,
-    triage: run.triage || "",
-    triageReason: run.triageReason || "",
-    startedBy: run.startedBy || "",
-    started: run.action !== "pending" || !!run.sessionId,
     // Has a job actually *run* against this thread? Drives the sidebar's Start
     // button.
     worked: hasWorked(run),
     phase: run.phase,
-    outcome: run.outcome,
     prUrl: run.prUrl || (task && task.prUrl) || "",
     linearUrl: run.linearUrl,
     board: run.board ? run.board.column : "",
@@ -712,9 +628,7 @@ function summariseRun(run) {
     workdir: (run.opts && run.opts.workdir) || "",
     agent: (run.opts && run.opts.agent) || "",
     permalink: run.permalink,
-    cost: run.cost || 0,
     messages: messages.length,
-    seenAt: run.seenAt || 0,
     unread: (run.updatedAt || 0) > (run.seenAt || 0),
     // A job blocked on you, rather than merely working. Deliberately louder
     // than `unread` in the sidebar: an unread chat is something to read when
@@ -724,7 +638,6 @@ function summariseRun(run) {
     awaiting: !!(run.pendingAsk && run.pendingAsk.id),
     askedFor: (run.pendingAsk && run.pendingAsk.summary) || "",
     live: run.action === "running" || (last && last.state === "running") || false,
-    lastRole: last ? last.role : null,
     lastText: last ? String(last.text || "").slice(0, 160) : "",
   };
 }
@@ -862,7 +775,6 @@ module.exports = {
   jobOpts,
   readConfig,
   writeConfig,
-  summariseCost,
   summariseUsage,
   safeId,
   blankRun,

@@ -39,13 +39,12 @@
  *
  * Those prompts reach you in every mode. Under `bypassPermissions` nothing
  * routes here except the tools that flatly require a human
- * (`requires_user_interaction`), so the default job is exactly as unattended as
- * it was — it just stops guessing when it genuinely needs an answer, instead of
- * being told "the user did not answer the questions" and inventing one.
+ * (`requires_user_interaction`), so a full-access job stays unattended and
+ * stops only when it genuinely needs an answer.
  *
- * The cost of a live stdin is that the child no longer exits on its own: it
- * waits for more input forever. `result` is the signal to close stdin, and that
- * is the only reason a job ends cleanly — see `wire()`.
+ * With a live stdin the child doesn't exit on its own: it waits for more
+ * input. `result` is the signal to close stdin, and that is the only way a
+ * job ends cleanly — see `wire()`.
  */
 
 const { spawn, execFile } = require("child_process");
@@ -169,12 +168,10 @@ function resolveWorkdir(config, run) {
  *               lets it build the thing it just described
  *   manual      asks you before every tool call it isn't already allowed
  *   acceptEdits edits files freely; Bash still asks
- *   bypass...   what every job did before this was selectable
+ *   bypass...   full access, the default (the guard hook still gates writes)
  *
- * These stopped meaning "narrower" and started meaning "collaborative" when
- * --permission-prompt-tool arrived below. Before it, a headless run had nobody
- * to answer a prompt, so plan and acceptEdits were really just two flavours of
- * pre-emptive refusal.
+ * Every prompt the narrower modes raise reaches you through
+ * --permission-prompt-tool (see launch()).
  */
 function permissionArgs(mode) {
   if (["plan", "manual", "acceptEdits"].includes(mode)) return ["--permission-mode", mode];
@@ -1055,7 +1052,6 @@ function startPipeline(runId, { config }) {
   if (run.action === "running") throw new Error("a pipeline is already running on this thread");
 
   run.action = "running";
-  run.startedBy = "dashboard";
   run.phase = "queued";
   const opts = store.jobOpts(config, run);
   const viaPipeline = slackOpening(run, config, opts);
@@ -1147,13 +1143,10 @@ function wire(child, runId, msgId, kind) {
   let stderr = "";
 
   /**
-   * The assistant message, held in memory for the life of the job.
-   *
-   * Deliberately not re-read from disk per event. Writes are debounced, so a
-   * fresh load mid-window hands back the *pre-write* copy, and every step
-   * appended since would be silently dropped by the next flush — which is why
-   * a reloaded transcript used to show a fraction of what streamed past. Hold
-   * one object, flush that object.
+   * The assistant message, held in memory for the life of the job, never
+   * re-read from disk per event: writes are debounced, so a load mid-window
+   * hands back the pre-write copy and the next flush would drop every step
+   * appended since. Hold one object, flush that object.
    */
   let live = (() => {
     const run = store.loadRun(runId);
@@ -1822,10 +1815,9 @@ function wire(child, runId, msgId, kind) {
         return;
       }
       // The turn is over, but the child is not: with a live stdin it waits for
-      // another message forever. Closing stdin is what lets it exit — and it
-      // has to happen here rather than at spawn, because until now stdin was
-      // the only way to answer a permission prompt. It exits ~1s later, which
-      // is what fires `close` and finish() below.
+      // another message forever. Closing stdin (not at spawn: it is how a
+      // permission prompt is answered) lets it exit ~1s later, which fires
+      // `close` and finish() below.
       if (owner) {
         owner.live = false;
         clearTimeout(owner.linger);
@@ -1875,7 +1867,6 @@ function wire(child, runId, msgId, kind) {
         m.usage = kind === "compact" && compacted ? { input: compacted.post, output: 0, cacheRead: 0, cacheWrite: 0, thinking: 0, context: compacted.post } : final;
         if (contextWindow) m.contextWindow = contextWindow;
         if (failed) m.error = ev.subtype;
-        run.cost = (Number(run.cost) || 0) + m.cost;
         run.phase = failed ? "error" : kind === "pipeline" ? "done" : "followup-done";
 
         // The pipeline ends with a compact JSON verdict, so the chat closes
@@ -1976,10 +1967,7 @@ function wire(child, runId, msgId, kind) {
           m.error = stderr.trim().split("\n").slice(-3).join(" ") || why;
           if (!m.text) m.text = `The session ended without returning a result (${why}).`;
         }
-        if ((kind === "pipeline" || kind === "task") && run.action === "running") {
-          run.action = why === "stopped" ? "pending" : "error";
-          if (why === "stopped") run.startedBy = "";
-        }
+        if ((kind === "pipeline" || kind === "task") && run.action === "running") run.action = why === "stopped" ? "pending" : "error";
         push({ done: true, state: m.state, cost: m.cost || 0, text: m.text || "", usage: { ...usage } });
       }
     });
@@ -2146,7 +2134,6 @@ function settleStopped(runId) {
     let dirty = false;
     if (run.action === "running") {
       run.action = "pending";
-      run.startedBy = "";
       dirty = true;
     }
     for (const m of run.messages || []) {

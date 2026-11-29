@@ -240,7 +240,7 @@ function parseReport(text) {
 /**
  * One ask, split for the Inbox. The first line is the question; `A) …` lines
  * (or `- A) …`) are options, one may end in "(recommended)"; the rest is
- * context. A one-line ask from an older report is just a question.
+ * context. A one-line ask is just a question.
  */
 function parseAsk(text) {
   const lines = String(text || "").split("\n").map((l) => l.trim()).filter(Boolean);
@@ -695,14 +695,9 @@ function titleFrom(text) {
   return lines.length ? "Attached file" : "task";
 }
 
-/** A stored title that is only a path (tasks named before titleFrom) reads
- *  as its brief's first real line instead. */
-const shownTitle = (title, brief) => (fileLine(String(title || "").trim()) && brief ? titleFrom(brief) : title || "");
-
 module.exports = {
   firstUrl,
   titleFrom,
-  shownTitle,
   DIR,
   FILES,
   REPORT_STATUSES,

@@ -140,18 +140,14 @@ function applyOpts(id, opts) {
 
 /* ---------------------------------------------------------------- payload */
 
+/** GET /api/state and the `state` event: settings, live jobs, the folder a
+ *  new chat runs in (Default's), Bridge's checkout and commit, projects. */
 function snapshot() {
   const config = store.readConfig();
-  const workdir = jobs.resolveWorkdir(config);
   return {
     config,
-    cost: store.summariseCost(),
     jobs: { running: jobs.runningIds(), awaiting: jobs.awaitingIds() },
-    inbox: harness.inbox().counts,
-    // Only what the page actually draws: the repo a new chat's job would run
-    // in, which the composer's picker opens on.
-    meta: { workdir, root: ROOT, head: HEAD, projects: projects.withRoot() },
-    now: Date.now(),
+    meta: { workdir: jobs.resolveWorkdir(config), root: ROOT, head: HEAD, projects: projects.withRoot() },
   };
 }
 
@@ -1063,9 +1059,7 @@ async function handle(req, res) {
       return;
     }
 
-    // Same chat, same session, real terminal. The dashboard is the better
-    // place to *watch* a run; it is a worse place to take one over, and until
-    // now the only way out was to go digging for the session id by hand.
+    // The chat's Terminal tab: the command that resumes its session in a shell.
     if (req.method === "GET" && verb === "terminal") {
       try {
         if (env.demo && !store.loadRun(id)) throw new Error("unknown run");
@@ -1289,16 +1283,7 @@ async function refreshIdentity() {
 
 server.listen(PORT, "127.0.0.1", () => {
   setTimeout(() => refreshIdentity(), 1500);
-  const pointers = () => {
-    try {
-      memory.connect();
-    } catch (e) {
-      console.error("memory pointers:", e.message);
-    }
-  };
-  pointers();
-  // An older checkout's test run can still overwrite them: put them back.
-  setInterval(pointers, 5 * 60 * 1000).unref();
+  memory.connect();
   const config = store.readConfig();
   console.log(`bridge server  ->  http://localhost:${PORT}/api`);
   console.log(`  runs:      ${store.PATHS.runs}`);

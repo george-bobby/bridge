@@ -1,11 +1,6 @@
 /**
- * Tiny server-sent-events bus.
- *
- * The dashboard used to re-poll /api/state every 4s and re-render everything.
- * That is fine for a page of toggles and hopeless for a chat: a follow-up
- * streams tokens for minutes, and re-fetching the whole world on a timer both
- * flickers and loses the caret. So the server pushes instead — one SSE stream
- * per tab, one named event per thing that actually changed.
+ * Tiny server-sent-events bus: the app holds one stream (GET /api/events) and
+ * the server pushes one named event per thing that changed, so nothing polls.
  */
 
 const { json } = require("./text");

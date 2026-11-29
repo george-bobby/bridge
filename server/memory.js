@@ -190,6 +190,7 @@ function approve(projectId, name, text) {
   save(resolve(projectId, name), body);
   save(path.join(dir, "MEMORY.md"), addToIndex(readIndex(dir), { name, title: meta.title, hook: meta.desc }));
   fs.rmSync(from, { force: true });
+  connect(); // a first memory puts Default in the pointers
   return { name, approvedAt: Math.floor(Date.now() / 1000) };
 }
 
@@ -289,12 +290,21 @@ function upsertBlock(file, body) {
  * Claude Code (and Devin, which reads it too) through ~/.claude/CLAUDE.md,
  * Codex through ~/.codex/AGENTS.md, Cursor through a user rule. Claude's own
  * auto memory is turned off, so it proposes like the rest instead of writing
- * a second memory under ~/.claude/projects. Idempotent; run at startup and
- * whenever projects change, and every few minutes to undo a stale checkout's
- * test run. Only the real server touches your home (`ownsHome`).
+ * a second memory under ~/.claude/projects. Idempotent; run at startup,
+ * whenever projects change and after an approve. Only the real server
+ * touches your home (`ownsHome`). Never throws: a home it can't write to
+ * costs the pointers, not the caller.
  */
 function connect() {
   if (!ownsHome()) return;
+  try {
+    link();
+  } catch (e) {
+    console.error("memory pointers:", e.message);
+  }
+}
+
+function link() {
   const body = pointer();
   upsertBlock(path.join(claudeDir(), "CLAUDE.md"), body);
   upsertBlock(path.join(codexDir(), "AGENTS.md"), body);

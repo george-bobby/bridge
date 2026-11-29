@@ -1,4 +1,4 @@
-// The run caches (summaries, costs, usage, search) answer from what's on
+// The run caches (summaries, usage, search) answer from what's on
 // disk: any write, by Bridge or anything else, must show on the next read,
 // and a warm read must never parse a transcript again.
 const test = require("node:test");
@@ -21,10 +21,9 @@ const now = () => Math.floor(Date.now() / 1000);
 
 test("warm reads reuse the index instead of re-parsing transcripts", () => {
   const run = store.blankRun("big");
-  run.messages = [{ role: "assistant", text: "needle " + "x".repeat(512 * 1024), ts: now(), cost: 1.5, agent: "codex", usage: { input: 10, output: 20 } }];
+  run.messages = [{ role: "assistant", text: "needle " + "x".repeat(512 * 1024), ts: now(), agent: "codex", usage: { input: 10, output: 20 } }];
   store.saveRun(run);
   assert.equal(store.listRunSummaries()[0].messages, 1);
-  assert.equal(store.summariseCost().total, 1.5);
   assert.equal(store.summariseUsage().codex.week.tokens, 30);
   assert.equal(store.searchRuns("needle")[0].runId, "big");
   // The first summary seeds data/projects.json, which re-stamps once.
@@ -38,7 +37,6 @@ test("warm reads reuse the index instead of re-parsing transcripts", () => {
   };
   try {
     store.listRunSummaries();
-    store.summariseCost();
     store.summariseUsage();
     store.searchRuns("needle");
     assert.equal(store.runSummary("big").runId, "big");
@@ -52,7 +50,7 @@ test("warm reads reuse the index instead of re-parsing transcripts", () => {
 test("writes by anyone, new files, broken files and deletes all show", () => {
   const run = store.loadRun("big");
   run.who = "replaced";
-  run.messages[0].cost = 2.5;
+  run.messages[0].usage = { input: 1, output: 1 };
   run.messages[0].text = "haystack";
   const before = fs.statSync(file("big"));
   // An outside atomic replace that keeps the old mtime still changes the inode.
@@ -60,7 +58,7 @@ test("writes by anyone, new files, broken files and deletes all show", () => {
   fs.utimesSync(file("big") + ".swap", before.atime, before.mtime);
   fs.renameSync(file("big") + ".swap", file("big"));
   assert.equal(store.listRunSummaries()[0].who, "replaced");
-  assert.equal(store.summariseCost().total, 2.5);
+  assert.equal(store.summariseUsage().codex.week.tokens, 2);
   assert.deepEqual(store.searchRuns("needle"), []);
   assert.equal(store.searchRuns("haystack").length, 1);
 
@@ -72,11 +70,10 @@ test("writes by anyone, new files, broken files and deletes all show", () => {
   assert.equal(store.listRunSummaries().length, 1);
 
   const gone = store.blankRun("gone");
-  gone.messages = [{ role: "assistant", ts: now(), cost: 5, agent: "cursor" }];
+  gone.messages = [{ role: "assistant", ts: now(), agent: "cursor", usage: { output: 5 } }];
   store.saveRun(gone);
-  assert.equal(store.summariseCost().total, 7.5);
-  store.deleteRun("gone");
-  assert.equal(store.summariseCost().total, 2.5);
+  assert.equal(store.summariseUsage().cursor.week.tokens, 5);
+  fs.unlinkSync(file("gone"));
   assert.equal(store.summariseUsage().cursor, undefined);
 });
 
