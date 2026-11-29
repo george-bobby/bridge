@@ -491,7 +491,7 @@ private struct AskRow: View {
                 Spacer()
             }
         }
-        .onTapGesture { model.route = .inbox }
+        .onTapGesture { model.inboxTab = "decisions"; model.route = .inbox }
     }
 }
 

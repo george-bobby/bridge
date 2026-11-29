@@ -1265,7 +1265,7 @@ function permissions() {
  *  so, rather than starting the real Claude Code in your home folder. */
 function terminal(id) {
   return {
-    workdir: `${REPO}-worktrees/${id.replace(/^t-\d+-/, "")}`,
+    workdir: (require("./tasks").readMeta(id) || {}).worktree || REPO,
     resumed: true,
     running: false,
     path: process.env.PATH || "/usr/bin:/bin",

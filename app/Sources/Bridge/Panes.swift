@@ -839,7 +839,8 @@ struct PinnedDock: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            PaneContent(run: session.id, tab: "chat")
+            // Its own composer per session: pinning another one starts fresh.
+            PaneContent(run: session.id, tab: "chat").id(session.id)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             if model.pinnedDetails {
                 DetailsDrawer(id: session.id, open: !model.pinnedDrawerFolded) { withAnimation(M.snappy) { model.pinnedDrawerFolded.toggle() } }
