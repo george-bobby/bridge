@@ -87,25 +87,20 @@ test("ref names: remote vs a local branch with a slash, tags, other local branch
   assert.strictEqual(c.head, true);
 });
 
-test("explorer: the tree respects .gitignore; reads are capped, binaries flagged, nothing outside the folder", async () => {
-  const dir = path.join(tmp, "explorer");
+test("diff: an untracked file shows as added, but a linked folder can't lead out of the checkout", async () => {
+  const dir = path.join(tmp, "difflinks");
   fs.mkdirSync(path.join(dir, "src"), { recursive: true });
   git(dir, "init", "-q");
-  fs.writeFileSync(path.join(dir, ".gitignore"), "secret.log\n");
-  fs.writeFileSync(path.join(dir, "secret.log"), "x\n");
-  fs.writeFileSync(path.join(dir, "src", "a.ts"), "const a = 1;\n");
-  fs.writeFileSync(path.join(dir, "big.txt"), Array.from({ length: 6000 }, (_, i) => `line ${i}`).join("\n"));
-  fs.writeFileSync(path.join(dir, "img.bin"), Buffer.from([0x89, 0x50, 0x00, 0x01]));
-  fs.writeFileSync(path.join(tmp, "outside.txt"), "nope\n");
-  fs.symlinkSync(path.join(tmp, "outside.txt"), path.join(dir, "link.txt"));
-
-  const t = await changes.tree(dir);
-  assert.ok(t.files.includes("src/a.ts") && !t.files.includes("secret.log"));
-  assert.strictEqual(changes.read(dir, "src/a.ts").text, "const a = 1;\n");
-  const big = changes.read(dir, "big.txt");
-  assert.strictEqual(big.lines, 5000);
-  assert.strictEqual(big.truncated, true);
-  assert.strictEqual(changes.read(dir, "img.bin").binary, true);
-  assert.throws(() => changes.read(dir, "../outside.txt"), /outside the working folder/);
-  assert.throws(() => changes.read(dir, "link.txt"), /outside the working folder/, "a symlink can't lead out");
+  configure(dir);
+  commit(dir, "README.md", "x\n", "init");
+  fs.writeFileSync(path.join(dir, "src", "new.ts"), "export const a = 1;\n");
+  assert.match(await changes.diff(dir, "src/new.ts"), /^\+\+\+ b\/src\/new\.ts\n@@ -0,0 \+1,2 @@\n\+export const a = 1;/m);
+  const outside = path.join(tmp, "outside-secrets");
+  fs.mkdirSync(outside, { recursive: true });
+  fs.writeFileSync(path.join(outside, "token.txt"), "s3cret\n");
+  fs.symlinkSync(outside, path.join(dir, "linked"));
+  assert.equal(await changes.diff(dir, "linked/token.txt"), "", "nothing read through the link");
+  fs.symlinkSync(path.join(outside, "token.txt"), path.join(dir, "file-link.txt"));
+  assert.equal(await changes.diff(dir, "file-link.txt"), "", "nor through a linked file");
+  await assert.rejects(changes.diff(dir, "../outside-secrets/token.txt"), /outside the working folder/);
 });

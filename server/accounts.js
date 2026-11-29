@@ -57,6 +57,12 @@ function token(login, host = "github.com") {
   }
 }
 
+/** The same token without blocking: for the feeds, read per fetch rather than per session. */
+async function tokenFor(login, host = "github.com") {
+  if (!login || env.demo) return "";
+  return String((await run(["auth", "token", "--user", login, "--hostname", host])) || "").trim();
+}
+
 /**
  * What a project stores for an account: login, host and the commit identity
  * (profile name, else the login; public email, else the noreply address).
@@ -105,4 +111,4 @@ function sessionEnv(account) {
   return out;
 }
 
-module.exports = { list, token, profile, sessionEnv };
+module.exports = { list, token, tokenFor, profile, sessionEnv };

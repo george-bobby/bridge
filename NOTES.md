@@ -29,11 +29,15 @@ report.md, system.md}` and `data/tasks/{decisions.json, todos.json, events.log}`
   defaults to your GitHub login; `-2`, `-3` when taken). Setup is the
   worker's, following the repo's CLAUDE.md.
 - **Permissions**: full access plus the guard. Rails are denied outright;
-  destructive git and outward writes come back as exact-payload approvals.
-  PR comments and review replies default to allow (`/resolve` posts them);
-  Slack, Linear and GitHub issues, docs, PR merge or close, any other connector
-  write and destructive git ask (`harness.policy`). Opening and editing your
-  own PR is allowed.
+  so are the destructive hard limits (a force-push that can reach main,
+  deleting data, an `--admin` merge). In normal and quiet, Slack, Linear and
+  GitHub issues and docs come back as exact-payload approvals; on full access
+  the rest of the outward writes (PR merge or close, any other connector
+  write, a force-push to your own branch) pass, and without it they ask too
+  (`harness.policy`). Away refuses Slack, Linear and doc writes and `gh pr
+  merge` (that's `bridge merge`), full access or not, and Bridge answers the
+  rest itself. PR comments and review replies default to allow (`/resolve`
+  posts them). Opening and editing your own PR is allowed.
 - **Capacity**: no worker cap and no lock on shared resources (ports, DBs):
   every task starts right away in its own worktree.
 - **Stall**: 15 minutes of silence, four times that for a declared wait.
@@ -72,7 +76,11 @@ session (`--resume`, with a note to check git state), not a reattach.
   `PreToolUse` hook returning `permissionDecision: "ask"` produces a
   `can_use_tool` control request on stdio despite
   `--dangerously-skip-permissions`, and `deny` blocks the call with the reason
-  shown to the model. The write policy rests on this.
+  shown to the model. The write policy rests on this. The hook's payload
+  carries the session's `permission_mode` (`bypassPermissions` under the skip
+  flag), which is how the guard knows a session has full access. Claude Code
+  still asks on its own, even then, for an rm whose target it can't resolve
+  (a `$(...)`, an empty variable); Bridge refuses those with its reason.
 - **Reports are written loosely.** Workers write `pr: none (...)` and bullets
   like "None. (aside)": the parser takes only URLs as PRs and a leading "None"
   as none.

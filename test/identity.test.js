@@ -13,8 +13,8 @@ process.env.BRIDGE_ENV_FILE = path.join(tmp, "none.env");
 const id = require("../server/identity");
 
 test("owner/name from any GitHub remote", () => {
-  assert.equal(id.slugOf("git@github.com:Mercor-io/studio.git"), "Mercor-io/studio");
-  assert.equal(id.slugOf("https://github.com/george-bobby/bridge"), "george-bobby/bridge");
+  assert.equal(id.slugOf("git@github.com:Acme-io/web.git"), "Acme-io/web");
+  assert.equal(id.slugOf("https://github.com/alex-rivera/bridge"), "alex-rivera/bridge");
   assert.equal(id.slugOf("https://gitlab.com/a/b.git"), "");
 });
 
@@ -34,8 +34,8 @@ test("facts fill what .env left empty", () => {
 
 test("an explicit .env value is an override and always wins", () => {
   // env.js has already set extraPath from EXTRA_PATH; apply leaves it alone.
-  const e = id.apply({ ...fresh({ githubLogin: "me", branchPrefix: "gb", linearTeam: "Studio", linearIssuePrefix: "RLS", extraPath: "/only" }), extraPath: "/only" }, facts, { harness: { linearTeam: "MOB" } });
-  assert.deepEqual([e.githubLogin, e.branchPrefix, e.linearTeam, e.linearIssuePrefix, e.extraPath], ["me", "gb", "Studio", "RLS", "/only"]);
+  const e = id.apply({ ...fresh({ githubLogin: "me", branchPrefix: "ar", linearTeam: "Web", linearIssuePrefix: "WEB", extraPath: "/only" }), extraPath: "/only" }, facts, { harness: { linearTeam: "MOB" } });
+  assert.deepEqual([e.githubLogin, e.branchPrefix, e.linearTeam, e.linearIssuePrefix, e.extraPath], ["me", "ar", "Web", "WEB", "/only"]);
 });
 
 test("nothing known: the old defaults", () => {

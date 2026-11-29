@@ -1,10 +1,39 @@
 #!/usr/bin/env node
 /**
- * A fake `gh` for the accounts tests (BRIDGE_GH): two logged-in accounts,
- * a token each, `api user` answering for whichever token GH_TOKEN holds, and
- * `auth git-credential get` handing git that token.
+ * A fake `gh` for the tests (BRIDGE_GH): two logged-in accounts, a token
+ * each, `api user` answering for whichever token GH_TOKEN holds, and
+ * `auth git-credential get` handing git that token. `api graphql --input -`
+ * answers the pulls feed's searches as that account (no GH_TOKEN: the active
+ * one) and `resource(url:)` lookups for the PRs in PRS, each visible only to
+ * the accounts it lists. Every graphql call is appended to $FAKE_GH_LOG.
  */
 const ACCOUNTS = { alex: { id: 7, name: "Alex Rivera", email: "alex@example.com", token: "tok-alex" }, "alex-work": { id: 42, name: "", email: null, token: "tok-work" } };
+const DAY = 86400_000;
+const at = (ago) => new Date(Date.now() - ago).toISOString();
+const GH = "https://github.com/acme";
+// What each account's searches list, and the PRs a chat can link to that they don't.
+const FEEDS = {
+  alex: { mine: [[`${GH}/web/pull/1`, "OPEN"]], merged: [[`${GH}/web/pull/2`, "MERGED"]], more: 70 },
+  "alex-work": { mine: [[`${GH}/tools/pull/3`, "OPEN"]], merged: [] },
+};
+const PRS = {
+  [`${GH}/web/pull/7`]: { state: "MERGED", visible: ["alex", "alex-work"], author: "alex" },
+  [`${GH}/private/pull/9`]: { state: "MERGED", visible: ["alex-work"], author: "alex-work" },
+  [`${GH}/web/pull/8`]: { state: "CLOSED", visible: ["alex", "alex-work"], author: "alex" },
+  [`${GH}/web/pull/10`]: { state: "OPEN", visible: ["alex", "alex-work"], author: "alex-work" },
+};
+const node = (url, state, author) => ({
+  number: Number(url.split("/").pop()),
+  title: `PR ${url.split("/").pop()}`,
+  url,
+  state,
+  isDraft: false,
+  createdAt: at(5 * DAY),
+  updatedAt: at(2 * DAY),
+  mergedAt: state === "MERGED" ? at(2 * DAY) : null,
+  repository: { nameWithOwner: url.split("/").slice(3, 5).join("/") },
+  author: { login: author, avatarUrl: "" },
+});
 const a = process.argv.slice(2);
 const has = (...w) => w.every((x, i) => a[i] === x);
 const byToken = () => Object.entries(ACCOUNTS).find(([, v]) => v.token === process.env.GH_TOKEN);
@@ -23,6 +52,25 @@ if (has("auth", "status")) {
   const hit = byToken();
   if (!hit) process.exit(1);
   process.stdout.write(`protocol=https\nhost=github.com\nusername=${hit[0]}\npassword=${hit[1].token}\n`);
+} else if (has("api", "graphql")) {
+  const me = process.env.GH_TOKEN ? (byToken() || [])[0] : "alex";
+  if (!me) process.exit(1);
+  const req = JSON.parse(require("fs").readFileSync(0, "utf8") || "{}");
+  const urls = Object.entries(req.variables || {}).filter(([k]) => /^u\d+$/.test(k)).map(([, v]) => v);
+  if (process.env.FAKE_GH_LOG) require("fs").appendFileSync(process.env.FAKE_GH_LOG, JSON.stringify({ as: me, kind: /resource\(url:/.test(req.query) ? "resource" : "feed", urls }) + "\n");
+  if (/resource\(url:/.test(req.query)) {
+    if (process.env.FAKE_GH_FAIL === "resource") process.exit(1);
+    const data = {};
+    urls.forEach((u, i) => {
+      const p = PRS[u];
+      data[`p${i}`] = p && p.visible.includes(me) ? node(u, p.state, p.author) : null;
+    });
+    process.stdout.write(JSON.stringify({ data }));
+  } else {
+    const feed = FEEDS[me];
+    const search = (list, more = 0) => ({ issueCount: list.length + more, nodes: list.map(([u, state]) => node(u, state, me)) });
+    process.stdout.write(JSON.stringify({ data: { viewer: { login: me }, mine: search(feed.mine), review: search([]), merged: search(feed.merged, feed.more || 0) } }));
+  }
 } else {
   process.exit(1);
 }

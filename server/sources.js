@@ -1,7 +1,7 @@
 /**
  * Read-only feeds for the workspace views: your pull requests (through `gh`,
- * already signed in on this machine) and your Linear issues (through
- * LINEAR_API_KEY). Nothing here writes anywhere.
+ * already signed in on this machine, as any of its accounts) and your Linear
+ * issues (through LINEAR_API_KEY). Nothing here writes anywhere.
  *
  * Each feed is cached for a minute and fetched at most once at a time, so a
  * page that polls, plus a second window, still costs one request per minute.
@@ -10,6 +10,7 @@
 const { execFile } = require("child_process");
 const path = require("path");
 const env = require("./env");
+const accounts = require("./accounts");
 const { previews } = require("./previews");
 
 const ROOT = path.join(__dirname, "..");
@@ -64,19 +65,21 @@ function checkCounts(rollup) {
   return out;
 }
 
+// Search's page is at most 100; `totals` says how many each search found.
 const PR_QUERY = `query($mine: String!, $review: String!, $merged: String!) {
   viewer { login }
-  mine: search(query: $mine, type: ISSUE, first: 50) { nodes { ... on PullRequest { ${PR_FIELDS} } } }
-  review: search(query: $review, type: ISSUE, first: 30) { nodes { ... on PullRequest { ${PR_FIELDS} } } }
-  merged: search(query: $merged, type: ISSUE, first: 30) { nodes { ... on PullRequest { ${PR_FIELDS} } } }
+  mine: search(query: $mine, type: ISSUE, first: 50) { issueCount nodes { ... on PullRequest { ${PR_FIELDS} } } }
+  review: search(query: $review, type: ISSUE, first: 30) { issueCount nodes { ... on PullRequest { ${PR_FIELDS} } } }
+  merged: search(query: $merged, type: ISSUE, first: 100) { issueCount nodes { ... on PullRequest { ${PR_FIELDS} } } }
 }`;
 
-function gh(args, input) {
+/** `gh` (BRIDGE_GH in tests) as one account (GH_TOKEN; never switching gh's active one), or the active one. */
+function gh(args, input, token = "") {
   return new Promise((resolve, reject) => {
     const child = execFile(
-      "gh",
+      process.env.BRIDGE_GH || "gh",
       args,
-      { maxBuffer: 20e6, timeout: 30_000, env: { ...process.env, PATH: `${env.extraPath}:${process.env.PATH || "/usr/bin:/bin"}` } },
+      { maxBuffer: 20e6, timeout: 30_000, env: { ...process.env, PATH: `${env.extraPath}:${process.env.PATH || "/usr/bin:/bin"}`, ...(token ? { GH_TOKEN: token, GH_HOST: "github.com" } : {}) } },
       (err, stdout, stderr) => (err ? reject(new Error(String(stderr || err.message).trim().split("\n")[0])) : resolve(stdout)),
     );
     if (input) child.stdin.end(input);
@@ -119,7 +122,15 @@ function shapePr(n) {
   };
 }
 
-async function loadPulls() {
+/**
+ * The pulls feed as one account (`token`; "" is gh's active account): its
+ * open PRs, reviews asked of it and PRs merged in the last 14 days, plus the
+ * PRs Bridge's chats link to that those searches miss (another account's, or
+ * past a search's page), each in the list its state puts it in: open in
+ * `mine`, merged in `merged`, closed in `closed`. The sidebar's column and
+ * auto-archive read a chat's PR from here.
+ */
+async function loadPulls(token) {
   const since = new Date(Date.now() - 14 * 86400_000).toISOString().slice(0, 10);
   const body = JSON.stringify({
     query: PR_QUERY,
@@ -129,10 +140,127 @@ async function loadPulls() {
       merged: `is:pr author:@me is:merged merged:>=${since} sort:updated-desc`,
     },
   });
-  const out = JSON.parse(await gh(["api", "graphql", "--input", "-"], body));
+  const out = JSON.parse(await gh(["api", "graphql", "--input", "-"], body, token));
   if (out.errors && !out.data) throw new Error(out.errors[0].message);
   const list = (k) => ((out.data[k] && out.data[k].nodes) || []).filter((n) => n && n.url).map(shapePr);
-  return { login: out.data.viewer.login, mine: list("mine"), review: list("review"), merged: list("merged"), at: Date.now() };
+  const total = (k) => (out.data[k] && out.data[k].issueCount) || 0;
+  const feed = { login: out.data.viewer.login, mine: list("mine"), review: list("review"), merged: list("merged"), closed: [], totals: { mine: total("mine"), review: total("review"), merged: total("merged") }, at: Date.now() };
+  await addLinked(feed, token);
+  return feed;
+}
+
+/* A chat's PR, looked up by URL when the searches don't list it. */
+
+const PR_URL = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/i;
+/** A PR URL as the app and auto-archive match it: no query, fragment, trailing slash or case. */
+const normPr = (u) => String(u || "").split(/[?#]/)[0].replace(/\/+$/, "").toLowerCase();
+const LINKED_BATCH = 40;
+const RECHECK = 600_000;
+// Settled PRs by URL: merged ones never change; closed ones are looked at again after RECHECK.
+const settled = new Map();
+// URLs no account could read, left alone for RECHECK.
+const unseen = new Map();
+
+/** The PR URLs of the chats in the sidebar (not archived). */
+function chatPrUrls() {
+  const out = new Map();
+  for (const s of require("./store").listRunSummaries()) {
+    if (s.archived || s.kind === "orchestrator") continue;
+    const m = PR_URL.exec(String(s.prUrl || ""));
+    if (m) out.set(normPr(m[0]), m[0]);
+  }
+  return out;
+}
+
+/** One query for up to LINKED_BATCH URLs: `resource(url:)` resolves each, null when the account can't see it. */
+const linkedQuery = (n) =>
+  `query(${Array.from({ length: n }, (_, i) => `$u${i}: URI!`).join(", ")}) {\n${Array.from({ length: n }, (_, i) => `p${i}: resource(url: $u${i}) { ... on PullRequest { ${PR_FIELDS} } }`).join("\n")}\n}`;
+
+/** { got: PRs by normalized URL, failed: URLs whose request failed (not answered "can't see it") }. */
+async function resolvePrs(urls, token) {
+  const got = new Map();
+  const failed = new Set();
+  for (let i = 0; i < urls.length; i += LINKED_BATCH) {
+    const chunk = urls.slice(i, i + LINKED_BATCH);
+    const body = JSON.stringify({ query: linkedQuery(chunk.length), variables: Object.fromEntries(chunk.map((u, j) => [`u${j}`, u])) });
+    let data;
+    try {
+      data = JSON.parse(await gh(["api", "graphql", "--input", "-"], body, token)).data || {};
+    } catch {
+      // Offline or rate-limited: the next refresh asks again.
+      for (const u of chunk) failed.add(normPr(u));
+      continue;
+    }
+    chunk.forEach((u, j) => {
+      const n = data[`p${j}`];
+      if (n && n.url) got.set(normPr(u), shapePr(n));
+    });
+  }
+  return { got, failed };
+}
+
+/** Tokens of gh's other github.com accounts, for PRs the feed's account can't see. */
+async function otherTokens(login) {
+  const out = [];
+  for (const a of await accounts.list()) {
+    if (a.host !== "github.com" || a.login === login) continue;
+    const t = await accounts.tokenFor(a.login);
+    if (t) out.push(t);
+  }
+  return out;
+}
+
+async function addLinked(feed, token) {
+  const listed = new Set([...feed.mine, ...feed.review, ...feed.merged].map((p) => normPr(p.url)));
+  const now = Date.now();
+  const found = [];
+  let ask = [];
+  const chats = chatPrUrls();
+  // Only what a chat still links to is kept.
+  for (const m of [settled, unseen]) for (const k of m.keys()) if (!chats.has(k)) m.delete(k);
+  for (const [k, url] of chats) {
+    if (listed.has(k)) continue;
+    const hit = settled.get(k);
+    if (hit && (hit.pr.state === "MERGED" || now - hit.at < RECHECK)) found.push(hit.pr);
+    else if (!(now - (unseen.get(k) || 0) < RECHECK)) ask.push(url);
+  }
+  // The feed's own account first; what it can't see, gh's other accounts.
+  let tokens = [token];
+  const failed = new Set();
+  for (let i = 0; ask.length && i < tokens.length; i++) {
+    const r = await resolvePrs(ask, tokens[i]);
+    for (const [k, pr] of r.got) {
+      found.push(pr);
+      if (pr.state !== "OPEN") settled.set(k, { at: now, pr });
+    }
+    for (const k of r.failed) failed.add(k);
+    ask = ask.filter((u) => !r.got.has(normPr(u)));
+    if (i === 0 && ask.length) tokens = tokens.concat(await otherTokens(feed.login));
+  }
+  // Left alone a while only when every account answered and none could see it.
+  for (const u of ask) if (!failed.has(normPr(u))) unseen.set(normPr(u), now);
+  for (const pr of found) (pr.state === "OPEN" ? feed.mine : pr.state === "MERGED" ? feed.merged : feed.closed).push(pr);
+}
+
+/**
+ * The pulls feed for one of gh's accounts: `account`, else Settings' pick
+ * (harness `githubAccount`), else gh's active account. Cached per account;
+ * `login` in the answer is the account it was read as. An account gh isn't
+ * logged in to is a 400; Settings' pick gone from gh falls back to the active one.
+ */
+async function pullsFor({ refresh = false, account = "" } = {}) {
+  const github = (await accounts.list()).filter((a) => a.host === "github.com");
+  let login = String(account || "").trim();
+  if (login && !github.some((a) => a.login === login)) throw Object.assign(new Error(`gh isn't logged in to ${login} on github.com (gh auth login)`), { status: 400 });
+  if (!login) {
+    const pick = String((require("./store").readConfig().harness || {}).githubAccount || "");
+    if (github.some((a) => a.login === pick)) login = pick;
+  }
+  return cached(`pulls:${login}`, async () => {
+    const token = login ? await accounts.tokenFor(login) : "";
+    if (login && !token) throw new Error(`gh has no token for ${login} (gh auth login)`);
+    return loadPulls(token);
+  }, { refresh });
 }
 
 /* ----------------------------------------------------------------- Linear */
@@ -716,13 +844,21 @@ async function modalApp(id, envName) {
 
 const demo = env.demo ? require("./demo") : null;
 
+/** The demo's feed, for either of its accounts. */
+async function demoPulls({ account = "" } = {}) {
+  const listed = (await accounts.list()).map((a) => a.login);
+  if (account && !listed.includes(account)) throw Object.assign(new Error(`gh isn't logged in to ${account} on github.com (gh auth login)`), { status: 400 });
+  const pick = account || String((require("./store").readConfig().harness || {}).githubAccount || "");
+  return { ...demo.pulls(), ...(listed.includes(pick) ? { login: pick } : {}) };
+}
+
 module.exports = demo
-  ? { pulls: async () => demo.pulls(), linear: async () => demo.linear(), ports: async () => demo.ports(), vercel: async () => demo.vercel(), incidents: async () => demo.incidents(), granola: async () => demo.granola(), datadog: async () => demo.datadog(), modal: async () => demo.modal(), granolaNote, modalApp, stopServer: async (pid) => demo.stopServer(pid), stopListed }
+  ? { pulls: demoPulls, linear: async () => demo.linear(), ports: async () => demo.ports(), vercel: async () => demo.vercel(), incidents: async () => demo.incidents(), granola: async () => demo.granola(), datadog: async () => demo.datadog(), modal: async () => demo.modal(), granolaNote, modalApp, stopServer: async (pid) => demo.stopServer(pid), stopListed }
   : {
   ports: () => cached("ports", loadPorts, { refresh: true }),
   stopServer,
   stopListed,
-  pulls: (o) => cached("pulls", loadPulls, o),
+  pulls: (o) => pullsFor(o),
   linear: (o) => cached("linear", loadLinear, o),
   vercel: (o) => cached("vercel", loadVercel, o),
   incidents: (o) => cached("incidents", loadIncidents, o),

@@ -38,6 +38,15 @@ const get = (p) => fetch(URL_ + p).then((r) => r.json());
 test("demo serves fixture PRs, Linear sub-issues and dev servers", async () => {
   const pulls = await get("/api/sources/pulls");
   assert.ok(pulls.mine.length >= 3 && pulls.review.length >= 1 && pulls.merged.length >= 1);
+  assert.deepEqual(pulls.closed, []);
+  // Either demo account: by ?account, or Settings' pick.
+  assert.equal((await get("/api/sources/pulls?account=alex-acme")).login, "alex-acme");
+  assert.equal((await fetch(URL_ + "/api/sources/pulls?account=nobody")).status, 400);
+  const save = (githubAccount) => fetch(URL_ + "/api/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ harness: { githubAccount } }) });
+  assert.equal((await save("alex-acme")).status, 200);
+  assert.equal((await get("/api/sources/pulls")).login, "alex-acme");
+  await save("");
+  assert.equal((await get("/api/sources/pulls")).login, pulls.login);
   const linear = await get("/api/sources/linear");
   const parent = linear.issues.find((i) => i.key === "WEB-120");
   assert.ok(parent.children.length >= 5, "the parent issue carries its sub-issues");
@@ -155,13 +164,4 @@ test("demo serves a worker's Changes and the orchestrator's Source Control witho
   const wt = await get(`/api/runs/${worker.runId}/changes`);
   assert.ok(wt.files.some((f) => f.path.includes("/")), "nested paths for the folder tree");
   assert.match((await get(`/api/runs/${worker.runId}/diff?file=${encodeURIComponent(wt.files[0].path)}`)).diff, /^\+\+\+ b\//m);
-});
-
-test("demo serves the Explorer's tree and a file to read", async () => {
-  const orch = (await get("/api/runs")).runs.find((r) => r.kind === "orchestrator");
-  const tree = await get(`/api/runs/${orch.runId}/tree`);
-  assert.ok(tree.files.includes("src/App.tsx") && tree.dirs.includes("src"));
-  const f = await get(`/api/runs/${orch.runId}/file?path=src%2FApp.tsx`);
-  assert.match(f.text, /export function PaymentStep/);
-  assert.ok(f.lines > 10 && !f.binary);
 });

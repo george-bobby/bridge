@@ -33,6 +33,11 @@ test("kill: exact PIDs pass, everything else is denied", () => {
   }
 });
 
+test("kill: a redirection after the PID is not a target", () => {
+  for (const ok of ["kill 4242 2>/dev/null", "kill 4242 2>&1", "kill -9 4242 > /dev/null", "kill 4242 &>/dev/null"]) assert.equal(verdict(ok), "pass", ok);
+  for (const bad of ["kill $(cat pid) 2>/dev/null", "kill node 2>/dev/null"]) assert.equal(verdict(bad), "deny", bad);
+});
+
 test("secrets: env dumps, process argv and .env reads are denied", () => {
   for (const bad of ["env", "env | grep TOKEN", "printenv", "printenv GITHUB_TOKEN", "export -p", "set", "ps aux", "ps -ef", "ps -o pid,args", "pgrep -fl node", "cat .env", "grep KEY ../.env.local", "gh auth token", "doppler secrets"]) {
     assert.equal(verdict(bad), "deny", bad);
@@ -63,7 +68,7 @@ test("destructive git asks; ordinary git passes", () => {
 
 test("force-with-lease to a non-main branch passes; main, --all and the unknown ask", () => {
   const at = (c, o) => (check("Bash", { command: c }, o) || { decision: "pass" }).decision;
-  const feat = { policy: { ...DEFAULT_POLICY }, branchAt: () => "george-mercor/feat-x" };
+  const feat = { policy: { ...DEFAULT_POLICY }, branchAt: () => "alex/feat-x" };
   // Explicit non-main targets pass without needing the branch lookup.
   for (const ok of ["git push --force-with-lease origin feat", "git push --force-with-lease origin HEAD:feat", "git push --force-with-lease=feat:abc123 origin feat", "git push --force-with-lease origin feat dev"]) {
     assert.equal(verdict(ok), "pass", ok);
@@ -233,12 +238,171 @@ test("policy overrides relax a category without touching the rails", () => {
 
 test("mcp: reads pass, outward writes ask, local servers pass", () => {
   const ask = (n) => (check(n, {}, P) || { decision: "pass" }).decision;
-  for (const n of ["mcp__acme__slack_send_message", "mcp__acme__slack_add_reaction", "mcp__acme__linear_save_issue", "mcp__acme__linear_save_comment", "mcp__acme__github_merge_pull_request", "mcp__acme__notion_notion-update-page", "mcp__acme__create_campaign", "mcp__mcp-modal__deploy_modal_app", "mcp__acme__send_slack_dm_as_bot"]) {
+  for (const n of ["mcp__acme__slack_send_message", "mcp__acme__slack_add_reaction", "mcp__acme__linear_save_issue", "mcp__acme__linear_save_comment", "mcp__acme__github_merge_pull_request", "mcp__acme__notion_notion-update-page", "mcp__acme__create_campaign", "mcp__modal-tools__deploy_modal_app", "mcp__acme__send_slack_dm_as_bot"]) {
     assert.equal(ask(n), "ask", n);
   }
   for (const n of ["mcp__acme__slack_read_thread", "mcp__acme__slack_search_public_and_private", "mcp__acme__linear_get_issue", "mcp__acme__linear_list_issues", "mcp__acme__github_get_file_contents", "mcp__acme__github_create_pull_request", "mcp__datadog__search_datadog_logs", "mcp__acme__execute_sql", "mcp__chrome-devtools__click", "mcp__acme__slack_create-message-draft", "mcp__acme__get_project"]) {
     assert.equal(ask(n), "pass", n);
   }
+});
+
+test("mcp: a request tool's method decides; a tool that deletes is a hard limit", () => {
+  const v = (n, input, o = P) => (check(n, input, o) || { decision: "pass" }).decision;
+  // A multiplexed API tool: its GETs were Allow/Deny cards.
+  for (const method of ["GET", "get", "HEAD", "OPTIONS"]) assert.equal(v("mcp__acme-mcp__studio", { method, path: "/v1/items" }), "pass", method);
+  for (const method of ["POST", "PATCH", "PUT"]) assert.equal(v("mcp__acme-mcp__studio", { method, path: "/v1/items" }), "ask", method);
+  assert.equal(v("mcp__acme-mcp__studio", { path: "/v1/items" }), "ask", "no method: still a write");
+  assert.equal(v("mcp__acme-mcp__studio", { method: "DELETE", path: "/v1/items/1" }), "ask", "normal: deleting asks");
+  assert.equal(check("mcp__acme-mcp__studio", { method: "DELETE" }, { ...P, bypass: true }).decision, "deny");
+  // The method can't turn a Slack or Linear write into a read.
+  assert.equal(v("mcp__acme__slack_send_message", { method: "GET" }), "ask");
+  assert.equal(v("mcp__acme__linear_save_issue", { method: "GET" }), "ask");
+  for (const n of ["mcp__acme__delete_record", "mcp__acme__slack_delete_message", "mcp__acme__linear_delete_issue", "mcp__acme__drop-table"]) {
+    assert.equal(check(n, {}, { ...P, bypass: true }).decision, "deny", n);
+  }
+  assert.equal(v("mcp__acme__slack_delete_draft", {}), "pass", "a draft is still not sent");
+});
+
+test("GitHub: a GraphQL query reads, mutations sort into their categories", () => {
+  const gql = (q, o = P) => (check("Bash", { command: `gh api graphql -f query='${q}'` }, o) || { decision: "pass", category: "" });
+  // Each of these read-only queries raised an "outward write" card.
+  for (const q of ['query{repository(owner:"acme", name:"web"){pullRequest(number:12){state mergedAt}}}', "{ viewer { login } }", 'query($n: Int!) { repository(owner: "acme", name: "web") { pullRequest(number: $n) { title } } }']) {
+    assert.equal(gql(q).decision, "pass", q);
+  }
+  assert.equal(verdict(`gh api graphql -F owner=acme -f query='query { viewer { login } }' --jq .data`), "pass");
+  const cat = (q, o) => gql(q, o).category;
+  assert.equal(cat('mutation { mergePullRequest(input: {pullRequestId: "x"}) { clientMutationId } }'), "prMerge");
+  assert.equal(cat('mutation { enablePullRequestAutoMerge(input: {pullRequestId: "x"}) { clientMutationId } }'), "prMerge");
+  assert.equal(cat('mutation { updatePullRequest(input: {pullRequestId: "x", state: CLOSED}) { clientMutationId } }'), "prMerge");
+  assert.equal(cat('mutation { createIssue(input: {repositoryId: "r", title: "t"}) { issue { url } } }'), "tickets");
+  assert.equal(cat('mutation { addComment(input: {subjectId: "x", body: "thanks"}) { clientMutationId } }', { ...P, policy: { ...DEFAULT_POLICY, prComments: "ask" } }), "prComments");
+  assert.equal(cat('mutation { createRef(input: {repositoryId: "r", name: "refs/heads/x", oid: "a"}) { clientMutationId } }'), "otherWrites");
+  assert.equal(gql('mutation { updatePullRequest(input: {pullRequestId: "x", body: "new"}) { clientMutationId } }').decision, "pass", "editing the PR is the workflow");
+  assert.equal(gql('mutation { createPullRequest(input: {repositoryId: "r", baseRefName: "main", headRefName: "x", title: "t"}) { pullRequest { url } } }').decision, "pass");
+  assert.equal(gql('mutation { deleteRef(input: {refId: "x"}) { clientMutationId } }', { ...P, bypass: true }).decision, "deny", "deleting data");
+  // A document Bridge can't read is a write.
+  for (const c of ["gh api graphql -F query=@q.graphql", 'gh api graphql -f query="$Q"', "gh api graphql --input body.json"]) assert.equal(verdict(c), "ask", c);
+  // Away: a merge by mutation goes through bridge merge like gh pr merge does.
+  assert.equal(gql('mutation { mergePullRequest(input: {pullRequestId: "x"}) { clientMutationId } }', { ...P, mode: "away" }).decision, "deny");
+});
+
+test("a hard limit inside an allowed category is still one; curl's every URL is judged", () => {
+  // PR comments are allowed by default; deleting one deletes data.
+  assert.equal(verdict("gh pr comment 12 -b thanks"), "pass");
+  assert.equal(verdict("gh api -X DELETE repos/o/r/pulls/comments/9"), "ask");
+  assert.equal(check("Bash", { command: "gh api -X DELETE repos/o/r/pulls/comments/9" }, { ...P, bypass: true }).decision, "deny");
+  // Destructive git relaxed to allow is that very choice.
+  assert.equal(check("Bash", { command: "git push --force origin main" }, { ...P, bypass: true, policy: { ...DEFAULT_POLICY, destructiveGit: "allow" } }), null);
+  // One request, several URLs: a read first doesn't let a write after it through.
+  const port = require("../server/env").port;
+  assert.equal(check("Bash", { command: "curl -X POST https://slack.com/api/conversations.history https://hooks.slack.com/services/T0/B0/x -d x" }, { ...P, bypass: true }).category, "chat");
+  assert.equal(verdict(`curl -X POST https://api.example.com/x http://127.0.0.1:${port}/api/config -d x`), "deny", "the strictest answer wins");
+  assert.equal(verdict("curl -X POST http://localhost:39999/login https://api.example.com/x -d x"), "ask");
+});
+
+test("GitHub: editing a PR through gh api is the PR workflow; closing it isn't", () => {
+  for (const ok of ["gh api -X PATCH repos/o/r/pulls/12 -F body=@notes.md", "gh api -X PATCH repos/o/r/pulls/12 -f title=x -f base=main", "gh api repos/o/r/pulls -f title=x -f head=feat -f base=main", "gh api -X PATCH repos/o/r/pulls/12 -f state=open"]) {
+    assert.equal(verdict(ok), "pass", ok);
+  }
+  for (const c of ["gh api -X PATCH repos/o/r/pulls/12 -f state=closed", "gh api -X PATCH repos/o/r/pulls/12 -F state=@s.txt", "gh api -X PATCH repos/o/r/pulls/12 --input body.json"]) {
+    assert.equal(bash(c).category, "prMerge", c);
+  }
+});
+
+test("a known service's API through curl or a script is judged like its CLI and MCP tools", () => {
+  const B = { ...P, bypass: true };
+  const v = (c, o = P) => (check("Bash", { command: c }, o) || { decision: "pass" }).decision;
+  const cat = (c, o = P) => (check("Bash", { command: c }, o) || { category: "" }).category;
+  // Slack: chat, so full access still shows the exact payload; reads pass.
+  for (const c of ["curl -X POST https://slack.com/api/chat.postMessage -d text=hi", "curl -d '{}' https://hooks.slack.com/services/T0/B0/x", `python3 -c "import requests; requests.post('https://slack.com/api/reactions.add', data={})"`]) {
+    assert.equal(cat(c), "chat", c);
+    assert.equal(v(c, B), "ask", `bypass: ${c}`);
+    assert.equal(v(c, { ...P, mode: "away", bypass: true }), "deny", `away: ${c}`);
+  }
+  assert.equal(v("curl -X POST https://slack.com/api/conversations.history -d channel=C1", B), "pass");
+  assert.equal(v("curl -X POST https://slack.com/api/chat.delete -d ts=1", B), "deny", "deleting a message");
+  // Linear: a query reads, a mutation is a ticket write.
+  assert.equal(v(`curl -X POST https://api.linear.app/graphql -d '{"query":"query { viewer { id } }"}'`, B), "pass");
+  assert.equal(cat(`curl -X POST https://api.linear.app/graphql -d '{"query":"mutation { issueCreate(input: {title: \\"x\\"}) { success } }"}'`), "tickets");
+  assert.equal(cat("curl -X POST https://api.linear.app/graphql -d @body.json"), "tickets", "a body Bridge can't read");
+  assert.equal(v(`curl -X POST https://api.linear.app/graphql -d '{"query":"mutation { issueDelete(id: \\"x\\") { success } }"}'`, B), "deny");
+  // Notion and Google Workspace: docs (Gmail is chat).
+  assert.equal(cat("curl -X PATCH https://api.notion.com/v1/pages/x -d '{}'"), "docs");
+  assert.equal(v("curl -X POST https://api.notion.com/v1/search -d '{}'", B), "pass");
+  assert.equal(cat("curl -X POST https://docs.googleapis.com/v1/documents/x:batchUpdate -d '{}'"), "docs");
+  assert.equal(cat("curl -X POST https://gmail.googleapis.com/gmail/v1/users/me/messages/send -d '{}'"), "chat");
+  // api.github.com by endpoint, as gh api is: a merge stays a merge, so away refuses it.
+  assert.equal(cat("curl -X PUT https://api.github.com/repos/o/r/pulls/1/merge"), "prMerge");
+  assert.equal(v("curl -X PUT https://api.github.com/repos/o/r/pulls/1/merge", { ...P, mode: "away" }), "deny");
+  assert.equal(v(`node -e "fetch('https://api.github.com/repos/o/r/pulls/1/merge', { method: 'PUT' })"`, { ...P, mode: "away" }), "deny");
+  assert.equal(cat("curl -X POST https://api.github.com/repos/o/r/issues -d '{}'"), "tickets");
+  assert.equal(v(`curl -X POST https://api.github.com/graphql -d '{"query":"query { viewer { login } }"}'`), "pass");
+  assert.equal(v("curl -X PATCH https://api.github.com/repos/o/r/pulls/1 -d '{\"title\":\"x\"}'"), "pass", "the PR workflow");
+  // A script that only names a service's URL (test data, a log line) isn't calling its API.
+  assert.equal(v(`python3 -c "import requests; urls = ['https://hooks.slack.com/x']; requests.post('https://example.com/x', data={})"`, B), "pass");
+  assert.equal(cat(`python3 -c "import requests; requests.post('https://hooks.slack.com/services/T0/B0/x', data={})"`), "chat");
+  // A URL ends where the shell command does.
+  const port = require("../server/env").port;
+  assert.equal(v(`curl -s http://127.0.0.1:${port}/api/config; python3 -c "import requests; requests.post('https://example.com/x', data={})"`), "pass");
+  // Anywhere else is still another write, and a script's other outward calls aren't judged.
+  assert.equal(cat("curl -X POST https://api.example.com/x -d y"), "otherWrites");
+  assert.equal(v(`node -e "fetch('https://example.com/x', { method: 'POST' })"`), "pass");
+});
+
+test("the hook reads Claude Code's permission mode: bypass relaxes routine writes, not the hard limits", () => {
+  const os = require("os");
+  const fs = require("fs");
+  const data = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-mode-"));
+  const hook = path.join(__dirname, "..", "hooks", "guard.js");
+  const run = (command, permission_mode) => {
+    const r = spawnSync(process.execPath, [hook], { input: JSON.stringify({ tool_name: "Bash", tool_input: { command }, permission_mode, cwd: data }), encoding: "utf8", env: { ...process.env, BRIDGE_DATA_DIR: data, BRIDGE_ENV_FILE: path.join(data, "none.env"), BRIDGE_PROJECT: "" } });
+    assert.ok(!r.error && !r.signal && r.status === 0, `the hook ran: ${r.error || r.signal || r.stderr}`);
+    return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput : { permissionDecision: "pass" };
+  };
+  assert.equal(run("gh pr merge 7 --merge", "bypassPermissions").permissionDecision, "pass");
+  assert.equal(run("gh pr merge 7 --merge", "default").permissionDecision, "ask");
+  assert.equal(run("gh pr merge 7 --merge", undefined).permissionDecision, "ask", "no mode: not bypass");
+  const refused = run("git reset --hard", "bypassPermissions");
+  assert.equal(refused.permissionDecision, "deny");
+  assert.match(refused.permissionDecisionReason, /deletes data, a hard limit even with full access/);
+  fs.writeFileSync(path.join(data, "config.json"), JSON.stringify({ harness: { mode: "away" } }));
+  assert.equal(run("gh pr merge 7 --merge", "bypassPermissions").permissionDecision, "deny", "away reads the mode from the data folder");
+  assert.equal(run("curl -X POST https://api.example.com/x -d y", "default").permissionDecision, "ask", "away without bypass: Bridge takes it");
+  fs.rmSync(data, { recursive: true, force: true });
+});
+
+test("a push with no refspec is judged by where git would push it, not the branch checked out", () => {
+  const os = require("os");
+  const fs = require("fs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-push-"));
+  const repo = path.join(dir, "repo");
+  const git = (...a) => spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...a], { cwd: repo, encoding: "utf8" });
+  spawnSync("git", ["init", "-q", "--bare", path.join(dir, "origin.git")]);
+  spawnSync("git", ["init", "-q", "-b", "main", repo]);
+  git("commit", "-q", "--allow-empty", "-m", "init");
+  git("remote", "add", "origin", path.join(dir, "origin.git"));
+  git("push", "-q", "-u", "origin", "main");
+  git("checkout", "-q", "-b", "feat");
+  git("push", "-q", "-u", "origin", "feat");
+  const hook = path.join(__dirname, "..", "hooks", "guard.js");
+  const run = (command) => {
+    const r = spawnSync(process.execPath, [hook], { input: JSON.stringify({ tool_name: "Bash", tool_input: { command }, permission_mode: "bypassPermissions", cwd: repo }), encoding: "utf8", env: { ...process.env, BRIDGE_DATA_DIR: path.join(dir, "data"), BRIDGE_ENV_FILE: path.join(dir, "none.env"), BRIDGE_PROJECT: "" } });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput.permissionDecision : "pass";
+  };
+  assert.equal(run("git push --force-with-lease"), "pass", "its own branch");
+  // Its upstream is main and push.default follows the upstream: the push lands on main.
+  git("branch", "-q", "--set-upstream-to", "origin/main");
+  git("config", "push.default", "upstream");
+  assert.equal(run("git push --force-with-lease"), "deny");
+  assert.equal(run("git push --force"), "deny");
+  assert.equal(run("git push --force-with-lease origin HEAD"), "pass", "an explicit HEAD goes to its own name");
+  // The remote's own push refspec decides where it goes: unknown, so treated as main.
+  git("config", "--unset", "push.default");
+  git("branch", "-q", "--set-upstream-to", "origin/feat");
+  git("config", "remote.origin.push", "HEAD:refs/heads/main");
+  assert.equal(run("git push --force-with-lease"), "deny");
+  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test("the hook script speaks the PreToolUse protocol and fails open", () => {

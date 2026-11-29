@@ -58,6 +58,8 @@ const ENV = {
   BRIDGE_URL: URL_,
   BRIDGE_TASK_ID: "",
   BRIDGE_GH: path.join(tmp, "gh"),
+  // A token in the developer's environment isn't one of the fake gh's accounts.
+  GH_TOKEN: "",
 };
 
 let server = null;
@@ -210,11 +212,11 @@ test("a project's GitHub account and Linear team reach its workers", async () =>
   const project = (await api("GET", "/api/projects")).projects.find((p) => !p.root);
   assert.deepEqual((await api("GET", "/api/github/accounts")).accounts.map((a) => a.login), ["alex", "alex-work"]);
   assert.equal((await api("POST", `/api/projects/${project.id}`, { github: "stranger" })).ok, false, "an account gh doesn't know");
-  assert.equal((await api("POST", `/api/projects/${project.id}`, { linear: "R-LS!" })).ok, false, "not a team key");
+  assert.equal((await api("POST", `/api/projects/${project.id}`, { linear: "W-EB!" })).ok, false, "not a team key");
 
-  const saved = (await api("POST", `/api/projects/${project.id}`, { github: "alex-work", linear: "rls" })).project;
+  const saved = (await api("POST", `/api/projects/${project.id}`, { github: "alex-work", linear: "web" })).project;
   assert.deepEqual(saved.github, { login: "alex-work", host: "github.com", name: "alex-work", email: "42+alex-work@users.noreply.github.com" });
-  assert.equal(saved.linear, "RLS");
+  assert.equal(saved.linear, "WEB");
 
   const t = await spawnTask("as work", "Commit as work.\nstub:report=ready-for-review");
   await waitFor(idle(t.taskId), 15000, "idle");
@@ -224,13 +226,13 @@ test("a project's GitHub account and Linear team reach its workers", async () =>
   const sys = fs.readFileSync(line.argv[line.argv.indexOf("--append-system-prompt-file") + 1], "utf8");
   assert.equal(sys.match(/^- This project: .*$/gm).length, 1, "one line");
   assert.match(sys, /GitHub `alex-work`/);
-  assert.match(sys, /Linear team is `RLS`/);
+  assert.match(sys, /Linear team is `WEB`/);
 
   // Linear keys are checked against the teams Bridge resolved, when it has some.
   const idFile = path.join(DATA, "identity.json");
   const before = fs.existsSync(idFile) ? fs.readFileSync(idFile, "utf8") : null;
-  fs.writeFileSync(idFile, JSON.stringify({ ...(before ? JSON.parse(before) : {}), linear: { teams: [{ key: "RLS", name: "Studio" }] } }));
-  assert.equal((await api("POST", `/api/projects/${project.id}`, { linear: "DEEP" })).ok, false, "not one of your teams");
+  fs.writeFileSync(idFile, JSON.stringify({ ...(before ? JSON.parse(before) : {}), linear: { teams: [{ key: "WEB", name: "Web" }] } }));
+  assert.equal((await api("POST", `/api/projects/${project.id}`, { linear: "OPS" })).ok, false, "not one of your teams");
   if (before == null) fs.rmSync(idFile);
   else fs.writeFileSync(idFile, before);
 
@@ -240,7 +242,7 @@ test("a project's GitHub account and Linear team reach its workers", async () =>
   const plain = await spawnTask("as me", "Back to normal.\nstub:report=ready-for-review");
   await waitFor(idle(plain.taskId), 15000, "idle");
   const l2 = fs.readFileSync(ENV.STUB_LOG, "utf8").trim().split("\n").map(JSON.parse).filter((l) => l.argv && l.env.BRIDGE_TASK_ID === plain.taskId).pop();
-  assert.equal(l2.env.GH_TOKEN, process.env.GH_TOKEN, "no account: the server's own env");
+  assert.equal(l2.env.GH_TOKEN, ENV.GH_TOKEN, "no account: the server's own env");
   assert.doesNotMatch(fs.readFileSync(l2.argv[l2.argv.indexOf("--append-system-prompt-file") + 1], "utf8"), /- This project:/);
 });
 
@@ -413,7 +415,7 @@ test("a permission ask reaches the dashboard and the answer reaches the worker",
     const r = (await api("GET", `/api/runs/${t.taskId}`)).run;
     return r && r.pendingAsk;
   }, 10000, "ask");
-  const ans = await api("POST", `/api/runs/${t.taskId}/answer`, { askId: ask.id, behavior: "deny", message: "no force-push" });
+  const ans = await api("POST", `/api/runs/${t.taskId}/answer`, { askId: ask.id, behavior: "deny", message: "not this ticket" });
   assert.equal(ans.ok, true);
   await waitFor(statusIs(t.taskId, "ready-for-review"), 15000);
 });
@@ -422,7 +424,7 @@ test("a permission prompt is an Inbox item until answered; always allow sends th
   const t = await spawnTask("permy", "stub:ask=suggest\nstub:report=ready-for-review");
   const item = await waitFor(async () => (await api("GET", "/api/inbox")).permissions.find((p) => p.runId === t.taskId), 10000, "inbox item");
   assert.equal(item.tool, "Bash");
-  assert.equal(item.command, "git push --force");
+  assert.equal(item.command, "gh issue create --title stub", "a ticket write waits for you, even on full access");
   assert.equal(item.always, true);
   assert.ok(item.title, "it names the chat");
   assert.ok((await api("GET", "/api/inbox")).counts.permissions >= 1);
@@ -432,6 +434,68 @@ test("a permission prompt is an Inbox item until answered; always allow sends th
   const run = (await api("GET", `/api/runs/${t.taskId}`)).run;
   assert.ok(JSON.stringify(run.messages).includes("answer: allow always: 1"), "the rules reached the agent");
   assert.ok(!(await api("GET", "/api/inbox")).permissions.some((p) => p.runId === t.taskId), "answered prompts leave the Inbox");
+});
+
+test("away leaves no prompt waiting; full access answers Claude Code's own; a ticket write still waits in normal", async () => {
+  const transcript = async (id) => JSON.stringify((await api("GET", `/api/runs/${id}`)).run.messages);
+  const answered = (id, re) => waitFor(async () => re.test(await transcript(id)), 15000, `${id} answered ${re}`);
+  const logged = () => {
+    try {
+      return JSON.parse(fs.readFileSync(path.join(DATA, "tasks", "mode-log.json"), "utf8"));
+    } catch {
+      return [];
+    }
+  };
+  assert.equal((await api("POST", "/api/mode", { mode: "away" })).ok, true);
+  try {
+    const cases = [
+      ["routine", /answer: allow"/],
+      ["", /answer: deny \(away mode: Alex is away and Slack, Linear and doc writes are a hard limit/],
+      ["question", /answer: deny \(away mode: Alex is away and nobody can answer this now\. Decide it yourself/],
+      ["plan", /answer: deny \(away mode: Alex is away, so nobody approves plans now/],
+      ["rm", /answer: deny \(Dangerous rm operation on statically-unresolvable target: command substitution output\. Bridge: deleting data is a hard limit while Alex is away/],
+    ];
+    const before = logged().length;
+    for (const [kind, re] of cases) {
+      const t = await spawnTask(`away ${kind || "ticket"}`, `stub:ask${kind ? `=${kind}` : ""}\nstub:report=ready-for-review`);
+      await answered(t.taskId, re);
+      await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, `${kind} report`);
+      assert.ok(!(await api("GET", "/api/inbox")).permissions.some((p) => p.runId === t.taskId), `${kind}: nothing in the Inbox`);
+    }
+    const entries = logged().slice(before);
+    assert.equal(entries.length, cases.length, "each answer is in the digest");
+    assert.match(entries[0].text, /^allowed Bash: curl -X POST https:\/\/api\.example\.com\/hook/);
+    assert.match(entries[2].text, /^left "Which store\?" to the agent/);
+    assert.ok(entries.every((e) => e.mode === "away"));
+  } finally {
+    assert.equal((await api("POST", "/api/mode", { mode: "normal" })).ok, true);
+  }
+  // Normal on full access (the default): Claude Code's own prompts are answered, quietly; a ticket write waits.
+  const before = logged().length;
+  const ok = await spawnTask("bypass routine", "stub:ask=routine\nstub:report=ready-for-review");
+  await answered(ok.taskId, /answer: allow"/);
+  const rm = await spawnTask("bypass rm", "stub:ask=rm\nstub:report=ready-for-review");
+  await answered(rm.taskId, /answer: deny \(Dangerous rm operation[^)]*Bridge: deleting data is a hard limit even with full access/);
+  const ticket = await spawnTask("bypass ticket", "stub:ask\nstub:report=ready-for-review");
+  const item = await waitFor(async () => (await api("GET", "/api/inbox")).permissions.find((p) => p.runId === ticket.taskId), 10000, "the ticket write waits");
+  assert.equal((await api("POST", `/api/runs/${ticket.taskId}/answer`, { askId: item.askId, behavior: "allow" })).ok, true);
+  await waitFor(statusIs(ticket.taskId, "ready-for-review"), 15000);
+  assert.equal(logged().length, before, "normal mode adds nothing to the digest");
+});
+
+test("the GitHub feed as one of gh's accounts: ?account, Settings' default, unknown logins refused", async () => {
+  const logins = (await api("GET", "/api/github/accounts")).accounts.map((a) => a.login);
+  assert.deepEqual(logins, ["alex", "alex-work"]);
+  assert.equal((await api("GET", "/api/sources/pulls?refresh=1")).login, "alex", "gh's active account");
+  assert.equal((await api("GET", "/api/sources/pulls?account=alex-work")).login, "alex-work");
+  const bad = await api("GET", "/api/sources/pulls?account=mallory");
+  assert.equal(bad.status, 400);
+  assert.match(bad.error, /isn't logged in to mallory/);
+  assert.equal((await api("POST", "/api/config", { harness: { githubAccount: "mallory" } })).status, 400, "only an account gh holds");
+  assert.equal((await api("POST", "/api/config", { harness: { githubAccount: "alex-work" } })).config.harness.githubAccount, "alex-work");
+  assert.equal((await api("GET", "/api/sources/pulls")).login, "alex-work", "Settings' pick is the default");
+  assert.equal((await api("POST", "/api/config", { harness: { githubAccount: "" } })).config.harness.githubAccount, "");
+  assert.equal((await api("GET", "/api/sources/pulls")).login, "alex");
 });
 
 test("subagents and background commands become tasks, apart from the parent's steps", async () => {
@@ -1015,13 +1079,13 @@ test("archiving a chat clears its Inbox items and hides it; unarchiving brings i
 
 test("worktrees live at <repo>-worktrees/<branch minus user/>; a taken name moves on to -2", async () => {
   const WT = ENV.WORKTREE_ROOT;
-  const named = await spawnTask("named", "x", { branch: "george-mercor/foo", start: false });
+  const named = await spawnTask("named", "x", { branch: "alex/foo", start: false });
   assert.equal(named.worktree, path.join(WT, "foo"));
-  assert.equal(named.branch, "george-mercor/foo");
-  assert.equal(git(["rev-parse", "--abbrev-ref", "HEAD"], named.worktree), "george-mercor/foo");
+  assert.equal(named.branch, "alex/foo");
+  assert.equal(git(["rev-parse", "--abbrev-ref", "HEAD"], named.worktree), "alex/foo");
 
   // A named branch must be free; only its folder moves on when one is in the way.
-  assert.equal((await api("POST", "/api/tasks", { repo: REPO, title: "x", brief: "x", branch: "george-mercor/foo", start: false })).ok, false);
+  assert.equal((await api("POST", "/api/tasks", { repo: REPO, title: "x", brief: "x", branch: "alex/foo", start: false })).ok, false);
   const other = await spawnTask("other user", "x", { branch: "someone/foo", start: false });
   assert.equal(other.worktree, path.join(WT, "foo-2"));
 

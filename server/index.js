@@ -635,10 +635,11 @@ async function handle(req, res) {
   const src = req.method === "GET" && p.match(/^\/api\/sources\/(pulls|linear|ports|vercel|incidents|granola|datadog|modal)$/);
   if (src) {
     try {
-      const data = await sources[src[1]]({ refresh: url.searchParams.get("refresh") === "1" });
+      // ?account=<login>: the GitHub feed as one of gh's accounts (server/sources.js).
+      const data = await sources[src[1]]({ refresh: url.searchParams.get("refresh") === "1", account: url.searchParams.get("account") || "" });
       sendJson(res, 200, { ok: true, ...data });
     } catch (e) {
-      sendJson(res, 502, { ok: false, error: String(e.message || e) });
+      sendJson(res, e.status || 502, { ok: false, error: String(e.message || e) });
     }
     return;
   }
@@ -1074,7 +1075,7 @@ async function handle(req, res) {
     // commit / push / PR actions you take on them from the app. An
     // orchestrator's is its project's checkout, with the graph, fetch, pull
     // (fast-forward only) and sync of a Source Control view.
-    if (["changes", "diff", "commit", "push", "pr", "graph", "show", "fetch", "pull", "sync", "tree", "file"].includes(verb)) {
+    if (["changes", "diff", "commit", "push", "pr", "graph", "show", "fetch", "pull", "sync"].includes(verb)) {
       const changes = env.demo ? require("./demo").changes : require("./changes");
       try {
         const run = store.loadRun(id);
@@ -1089,8 +1090,6 @@ async function handle(req, res) {
         if (req.method === "GET" && verb === "changes") return sendJson(res, 200, { ok: true, ...(await changes.status(dir)) });
         if (req.method === "GET" && verb === "diff") return sendJson(res, 200, { ok: true, diff: await changes.diff(dir, url.searchParams.get("file")) });
         if (req.method === "GET" && verb === "graph") return sendJson(res, 200, { ok: true, ...(await changes.graph(dir, url.searchParams.get("limit"))) });
-        if (req.method === "GET" && verb === "tree") return sendJson(res, 200, { ok: true, ...(await changes.tree(dir)) });
-        if (req.method === "GET" && verb === "file") return sendJson(res, 200, { ok: true, ...(await changes.read(dir, url.searchParams.get("path"))) });
         if (req.method === "GET" && verb === "show") return sendJson(res, 200, { ok: true, diff: await changes.show(dir, url.searchParams.get("sha")) });
         if (req.method === "POST" && verb === "commit") return sendJson(res, 200, { ok: true, ...(await changes.commit(dir, body.message)) });
         if (req.method === "POST" && verb === "push") return sendJson(res, 200, { ok: true, ...(await changes.push(dir)) });
@@ -1216,6 +1215,9 @@ async function handle(req, res) {
   if (req.method === "POST" && p === "/api/config") {
     try {
       const incoming = JSON.parse((await readBody(req)) || "{}");
+      // The GitHub feed's default account: one gh is logged in to, or "" for gh's active one.
+      const gha = incoming.harness && incoming.harness.githubAccount;
+      if (gha && !(await accounts.list({ refresh: true })).some((a) => a.host === "github.com" && a.login === String(gha))) throw new Error(`gh isn't logged in to ${gha} on github.com (gh auth login)`);
       const config = store.writeConfig(incoming);
       const h = incoming.harness || {};
       if (h.pipelineProject != null || h.linearTeam != null || h.pipelineModel != null) refreshIdentity();

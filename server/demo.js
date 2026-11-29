@@ -63,6 +63,8 @@ function pulls() {
       pr(451, "fix(email): currency symbol in order confirmations", { state: "MERGED", review: "APPROVED", add: 22, del: 9, comments: 2, ago: 7 * DAY }),
       pr(465, "feat(checkout): saved cards (WEB-122)", { state: "MERGED", review: "APPROVED", add: 517, del: 93, comments: 17, ago: 5 * DAY }),
     ],
+    closed: [],
+    totals: { mine: 4, review: 2, merged: 4 },
     at: Date.now(),
   };
 }
@@ -229,7 +231,7 @@ const say = (text) => ({ kind: "text", text, streaming: false });
 const tool = (name, detail, result = "", ok = true) => ({ kind: "tool", name, detail, result, ok, resultLines: result ? result.split("\n").length : 0 });
 /** Where the demo's background command writes; seed() fills it in. */
 let demoDir = require("os").tmpdir();
-const BG_OUT = () => path.join(demoDir, "tasks", "bk9x2m4q.output");
+const BG_OUT = (id = "bk9x2m4q") => path.join(demoDir, "tasks", `${id}.output`);
 const csvTasks = () => [
   {
     id: "a3f9c2e1", toolUseId: "tu-demo-callers", type: "agent", subagentType: "Explore", description: "Find every caller of paginateRows", status: "completed",
@@ -257,6 +259,15 @@ const csvTasks = () => [
   {
     id: "bk9x2m4q", toolUseId: "tu-demo-bg", type: "bash", background: true, description: "Export suite in watch mode", command: "npm test -- export --watch", status: "running",
     startedAt: (now() - 360) * 1000, outputFile: BG_OUT(),
+  },
+  // Two finished background commands, so the task list folds them: "Show 2 finished commands".
+  {
+    id: "bq4t7w1z", toolUseId: "tu-demo-lint", type: "bash", background: true, description: "Lint the export folder", command: "npx eslint src/export", status: "completed",
+    startedAt: (now() - 2100) * 1000, endedAt: (now() - 2088) * 1000, summary: "Background command \"Lint the export folder\" completed (exit code 0)", outputFile: BG_OUT("bq4t7w1z"),
+  },
+  {
+    id: "br8m2k6d", toolUseId: "tu-demo-types", type: "bash", background: true, description: "Type-check the app", command: "npx tsc --noEmit", status: "completed",
+    startedAt: (now() - 1980) * 1000, endedAt: (now() - 1931) * 1000, summary: "Background command \"Type-check the app\" completed (exit code 0)", outputFile: BG_OUT("br8m2k6d"),
   },
 ];
 
@@ -504,6 +515,8 @@ function seed(dataDir) {
   fs.mkdirSync(tdir, { recursive: true });
   fs.writeFileSync(marker, "Demo data from server/demo.js. Rebuilt on every `npm run demo`.\n");
   writeSessions(dataDir);
+  fs.writeFileSync(path.join(tdir, "bq4t7w1z.output"), "\n> eslint src/export\n\n✔ No problems found (6 files)\n");
+  fs.writeFileSync(path.join(tdir, "br8m2k6d.output"), "\n> tsc --noEmit\n\nFound 0 errors.\n");
   fs.writeFileSync(path.join(tdir, "bk9x2m4q.output"), [" RUN  v3.2.4 /Users/you/Development/storefront", "", " ✓ src/export/csv.test.ts (6 tests) 41ms", " ✓ src/export/xlsx.test.ts (4 tests) 58ms", " ✗ src/export/paginate.test.ts > paginateRows > emits the final partial page", "   → expected [ [0, 20], [20, 40] ] to deeply equal [ [0, 20], [20, 40], [40, 41] ]", "", " Test Files  1 failed | 2 passed (3)", "      Tests  1 failed | 10 passed (11)", "", " Watching for file changes..."].join("\n") + "\n");
   for (const t of tasks) {
     fs.mkdirSync(path.join(tdir, t.id), { recursive: true });
@@ -546,7 +559,7 @@ function seed(dataDir) {
   );
   fs.writeFileSync(
     path.join(dataDir, "config.json"),
-    JSON.stringify({ followup: { model: "opus", permissionMode: "bypassPermissions", effort: "medium" }, harness: { relay: false, autoArchiveDays: 0 } }), // keep the merged fixture chats in the sidebar
+    JSON.stringify({ followup: { model: "opus", permissionMode: "bypassPermissions", effort: "medium" }, harness: { relay: false, autoArchiveDays: 0 } }), // auto-archive off: merged chats leave the sidebar by default, and the demo's merged ones are there to be seen
   );
 }
 
@@ -1138,42 +1151,6 @@ const demoDiff = (file, kind, add, del) => {
   return lines.join("\n");
 };
 
-const DEMO_FILES = [
-  ".github/workflows/ci.yml", ".gitignore", "CHANGELOG.md", "Dockerfile", "tsconfig.json", "vite.config.ts",
-  "src/main.tsx", "src/App.tsx", "src/api/client.ts", "src/api/orders.ts", "src/cart/Cart.tsx", "src/cart/vat.ts",
-  "src/checkout/Checkout.tsx", "src/checkout/hooks/useWallets.ts", "src/search/rateLimit.ts", "src/search/Search.tsx",
-  "src/export/csv.ts", "src/export/paginate.ts", "public/favicon.svg", "public/logo.png", "scripts/deploy.sh",
-  "test/cart/vat.test.ts", "test/export/csv.test.ts", "docs/architecture.md",
-];
-
-const DEMO_SOURCE = `// __FILE__: the payment step, with Apple Pay behind the wallets flag.
-import { useWallets } from "../hooks/useWallets";
-import { flags } from "../../lib/flags";
-
-/* Wallet buttons render in this order; the first one available wins. */
-const ORDER = ["apple", "google", "link"] as const;
-
-export interface PaymentStepProps {
-  total: number;
-  currency: string;
-  onPaid: (id: string) => void;
-}
-
-export function PaymentStep({ total, currency, onPaid }: PaymentStepProps) {
-  const wallets = useWallets();
-  if (!flags.applePay) return null;
-  const amount = Math.round(total * 100);
-  const label = \`Pay \${currency} \${(amount / 100).toFixed(2)}\`;
-  for (const kind of ORDER) {
-    const w = wallets.find((x) => x.kind === kind);
-    if (w && w.ready) return w.render({ amount, label, onPaid });
-  }
-  return null; // no wallet: the card form below takes over
-}
-
-export default PaymentStep;
-`;
-
 const changes = {
   async status(dir) {
     const checkout = dir === REPO;
@@ -1205,15 +1182,6 @@ const changes = {
   async show(dir, sha) {
     const c = DEMO_COMMITS.find((x) => sha.startsWith(x[0]));
     return c ? `commit ${sha}\nAuthor: ${c[4]}\n\n    ${c[3]}\n\n${demoDiff("src/checkout/payment/PaymentStep.tsx", "modified", 6, 2)}` : "";
-  },
-  // The storefront's files for the Explorer, and a file to read.
-  async tree(dir) {
-    const files = [...new Set([...CHANGED.worker, ...CHANGED.checkout].map((f) => f[0]).concat(DEMO_FILES))].sort();
-    return { root: dir, git: true, files, dirs: [...new Set(files.flatMap((f) => f.split("/").slice(0, -1).map((_, i, a) => a.slice(0, i + 1).join("/"))))].sort(), truncated: false };
-  },
-  async read(dir, file) {
-    const text = DEMO_SOURCE.replace(/__FILE__/g, file);
-    return { path: file, size: text.length, binary: false, text, lines: text.split("\n").length, truncated: false };
   },
   // Nothing in the demo calls out: the actions answer as if they'd worked.
   commit: (dir) => changes.status(dir),

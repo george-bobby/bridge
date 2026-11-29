@@ -56,11 +56,11 @@ test("Netlify: one comment per site; a cancelled rebuild keeps the last good lin
   const ready = (site, n) => `### ✅ Deploy Preview for *${site}* ready!\n\n| 😎 Deploy Preview | [https://deploy-preview-${n}--${site}.netlify.app](https://deploy-preview-${n}--${site}.netlify.app) |`;
   const canceled = (site) => `### ✅ Deploy Preview for *${site}* canceled.\n\n| 🔍 Latest deploy log | https://app.netlify.com/projects/${site}/deploys/1 |`;
   const comments = [
-    { author: { login: "netlify" }, body: ready("gym", 9) },
-    { author: { login: "netlify" }, body: ready("studio", 9) },
-    { author: { login: "netlify" }, body: canceled("gym") },
+    { author: { login: "netlify" }, body: ready("storefront", 9) },
+    { author: { login: "netlify" }, body: ready("docs-site", 9) },
+    { author: { login: "netlify" }, body: canceled("storefront") },
   ];
-  assert.deepEqual(previews({ comments }).map((p) => p.url).sort(), ["https://deploy-preview-9--gym.netlify.app", "https://deploy-preview-9--studio.netlify.app"]);
+  assert.deepEqual(previews({ comments }).map((p) => p.url).sort(), ["https://deploy-preview-9--docs-site.netlify.app", "https://deploy-preview-9--storefront.netlify.app"]);
   // A site that was never deployed has nothing to open.
   assert.deepEqual(previews({ comments: [{ author: { login: "netlify" }, body: canceled("docs") }] }), []);
 });

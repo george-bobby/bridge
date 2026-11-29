@@ -50,7 +50,7 @@ const rootProject = () => {
 
 /**
  * A project's GitHub account ({login, host, name, email}: the route checks it
- * with gh and fills the commit identity) and Linear team key ("RLS"). Empty
+ * with gh and fills the commit identity) and Linear team key ("WEB"). Empty
  * clears either. Applied in place to the stored object.
  */
 function applyIdentity(target, patch) {

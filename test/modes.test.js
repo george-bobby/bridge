@@ -1,7 +1,7 @@
 /**
  * The relay modes as pure decisions (server/modes.js), and the guard asking
  * them (server/policy.js): what each mode asks you, what it takes itself,
- * and the hard limits that hold in away.
+ * the hard limits that hold in away, and what "Bypass permissions" relaxes.
  */
 
 const test = require("node:test");
@@ -10,9 +10,9 @@ const assert = require("node:assert");
 const modes = require("../server/modes");
 const { check, DEFAULT_POLICY } = require("../server/policy");
 
-const opts = (mode, branch = "feature/x") => ({ policy: { ...DEFAULT_POLICY }, auto: {}, mode, branchAt: () => branch });
-const guard = (mode, command, branch) => (check("Bash", { command }, opts(mode, branch)) || { decision: "pass" }).decision;
-const mcp = (mode, tool) => (check(tool, {}, opts(mode)) || { decision: "pass" }).decision;
+const opts = (mode, branch = "feature/x", bypass = false) => ({ policy: { ...DEFAULT_POLICY }, auto: {}, mode, branchAt: () => branch, bypass });
+const guard = (mode, command, branch, bypass) => (check("Bash", { command }, opts(mode, branch, bypass)) || { decision: "pass" }).decision;
+const mcp = (mode, tool, input = {}, bypass = false) => (check(tool, input, opts(mode, undefined, bypass)) || { decision: "pass" }).decision;
 
 test("normal asks exactly as before, whatever the call", () => {
   for (const c of ["git push --force origin main", "git reset --hard", "gh pr merge 5 --merge", "gh issue create -t x"]) {
@@ -39,15 +39,18 @@ test("away: hard limits are refused outright, with a reason the worker can act o
   for (const c of ["git push --force origin main", "git push --force-with-lease origin master", "git push origin +main", "gh pr merge 5 --merge", "gh issue create -t x"]) {
     assert.equal(guard("away", c), "deny", c);
   }
-  for (const t of ["mcp__slack__slack_send_message", "mcp__mercor-mcp__slack_send_message", "mcp__linear__linear_save_comment", "mcp__linear__linear_save_issue", "mcp__github__github_merge_pull_request", "mcp__notion__notion-create-pages"]) {
+  for (const t of ["mcp__slack__slack_send_message", "mcp__acme-mcp__slack_send_message", "mcp__linear__linear_save_comment", "mcp__linear__linear_save_issue", "mcp__github__github_merge_pull_request", "mcp__notion__notion-create-pages"]) {
     assert.equal(mcp("away", t), "deny", t);
   }
   const merge = check("Bash", { command: "gh pr merge 5" }, opts("away"));
   assert.match(merge.reason, /bridge merge/);
   const slack = check("mcp__slack__slack_send_message", {}, opts("away"));
   assert.match(slack.reason, /Action requests/);
-  // Not a hard limit: still waits for you rather than being taken.
-  assert.equal(guard("away", "git reset --hard"), "ask");
+  // Deleting data is a hard limit too; a plain force to your own branch isn't (Bridge takes that ask itself).
+  for (const c of ["git reset --hard", "git clean -fd", "git branch -D old", "git stash drop", "git worktree remove --force /w", "git push origin --delete feature/x", "gh pr merge 5 --admin"]) {
+    assert.equal(guard("away", c), "deny", c);
+  }
+  assert.match(check("Bash", { command: "git reset --hard" }, opts("away")).reason, /deletes data, a hard limit while the user is away/);
   assert.equal(guard("away", "git push --force origin feature/x"), "ask", "a plain force to your own branch isn't a hard limit");
   assert.equal(guard("away", "git push --force-with-lease", "main"), "deny", "a bare lease push from main reaches main");
   assert.equal(guard("away", "curl -X POST https://api.example.com/x"), "ask");
@@ -81,16 +84,80 @@ test("live AskUserQuestion: answered only when every question has one (Recommend
   assert.equal(modes.autoQuestions("away", [{ ...qs[0], multiSelect: true }]), null);
 });
 
-test("local permission prompts: taken in quiet/away unless guarded or deleting data", () => {
-  assert.equal(modes.autoAllow("normal", { tool: "Bash", input: { command: "npm test" } }), false);
-  assert.equal(modes.autoAllow("quiet", { tool: "Bash", input: { command: "npm test" } }), true);
-  assert.equal(modes.autoAllow("away", { tool: "Edit", input: { file_path: "/x" } }), true);
-  assert.equal(modes.autoAllow("away", { tool: "Bash", input: { command: "git push --force" }, guarded: true }), false);
-  for (const c of ["rm -rf build", "rm -f a.txt", "psql -c 'drop table users'", "git reset --hard HEAD~1", "git branch -D x"]) {
-    assert.equal(modes.autoAllow("away", { tool: "Bash", input: { command: c } }), false, c);
+test("bypass permissions: routine writes pass, hard limits are refused, Slack, Linear and docs still ask", () => {
+  for (const m of ["normal", "quiet"]) {
+    // Each of these raised an Allow/Deny card on a "Bypass permissions" chat.
+    for (const c of ["gh pr merge 5 --merge", "gh pr close 5", "curl -X POST https://api.example.com/x -d y", "git push --force origin feature/x", "git push --force", "gh api -X PATCH repos/o/r/releases/1 -f name=x"]) {
+      assert.equal(guard(m, c, "feature/x", true), "pass", `${m}: ${c}`);
+    }
+    assert.equal(mcp(m, "mcp__acme-mcp__studio", { method: "PATCH", path: "/x" }, true), "pass");
+    for (const c of ["git push --force origin main", "git push --force-with-lease origin master", "git push --mirror origin", "git reset --hard origin/main", "git clean -fdx", "git branch -D x", "git stash drop", "git worktree remove --force /w", "git push origin :old", "gh pr merge 5 --admin --merge", "gh pr close 5 --delete-branch", "gh repo delete o/r --yes", "gh api -X DELETE repos/o/r/git/refs/heads/x", "curl -X DELETE https://api.example.com/x"]) {
+      assert.equal(guard(m, c, "feature/x", true), "deny", `${m}: ${c}`);
+    }
+    assert.equal(guard(m, "git push --force", "", true), "deny", "a branch Bridge can't tell may be main");
+    assert.equal(guard(m, "git push --force-with-lease", "main", true), "deny");
+    assert.equal(mcp(m, "mcp__acme__delete_record", {}, true), "deny");
+    assert.equal(mcp(m, "mcp__acme-mcp__studio", { method: "DELETE", path: "/x" }, true), "deny");
+    // Writes as you keep their exact-payload card.
+    for (const t of ["mcp__acme__slack_send_message", "mcp__acme__linear_save_issue", "mcp__acme__notion_notion-create-pages"]) assert.equal(mcp(m, t, {}, true), "ask", `${m}: ${t}`);
+    assert.equal(guard(m, "gh issue create -t x", "feature/x", true), "ask");
   }
-  assert.equal(modes.autoAllow("away", { tool: "mcp__slack__slack_send_message" }), false, "not a local tool");
-  assert.equal(modes.autoAllow("away", { tool: "ExitPlanMode" }), false);
+  const why = (command) => check("Bash", { command }, opts("normal", "feature/x", true)).reason;
+  assert.match(why("git push --force origin main"), /a hard limit even with full access\. Push to your own branch by name/);
+  assert.match(why("git stash drop"), /^git stash drop deletes data, a hard limit even with full access/);
+  assert.match(why("gh pr merge 5 --admin"), /merges past required checks \(--admin\)/);
+  // Away keeps its own rails on bypass: merges go through `bridge merge`, Slack is refused, routine writes pass.
+  assert.equal(guard("away", "gh pr merge 5 --merge", "feature/x", true), "deny");
+  assert.equal(mcp("away", "mcp__acme__slack_send_message", {}, true), "deny");
+  assert.equal(guard("away", "curl -X POST https://api.example.com/x -d y", "feature/x", true), "pass");
+  // Without bypass nothing changes in normal.
+  assert.equal(guard("normal", "gh pr merge 5 --merge"), "ask");
+  assert.equal(guard("normal", "git push --force", ""), "ask");
+});
+
+test("live prompts: away leaves nothing waiting, bypass answers Claude Code's own, normal waits", () => {
+  const ask = (verdict) => ({ decision: "ask", category: "otherWrites", reason: "x is an outward write" });
+  const refuse = { decision: "deny", category: "destructiveGit", reason: "git stash drop deletes data, a hard limit while Ada is away." };
+  const live = (m, a, user = "Ada") => modes.live(m, a, { user });
+  // The guard's routine ask: taken in away, logged; a hard limit comes back refused with its reason.
+  assert.deepEqual(live("away", { tool: "Bash", input: { command: "curl -X POST localhost:9/api/x" }, verdict: ask(), detail: "curl" }), { behavior: "allow", log: "allowed Bash: curl" });
+  assert.deepEqual(live("away", { tool: "Bash", verdict: refuse }), { behavior: "deny", message: refuse.reason, log: "refused Bash (destructiveGit)" });
+  for (const m of ["normal", "quiet"]) assert.equal(live(m, { tool: "Bash", verdict: ask() }), null, `${m}: the guard's card waits for you`);
+  assert.equal(live("normal", { tool: "mcp__acme__slack_send_message", verdict: { decision: "ask", category: "chat" }, bypass: true }), null, "a Slack post keeps its card on bypass");
+  // Claude Code's own prompts: away and bypass take them unless they delete data.
+  const rm = { tool: "Bash", input: { command: 'rm -rf "$(mktemp -d)/x"' }, reason: "Dangerous rm operation on statically-unresolvable target: command substitution output" };
+  for (const [m, bypass] of [["away", false], ["normal", true], ["quiet", true]]) {
+    assert.equal(live(m, { tool: "Bash", input: { command: "npm test" }, bypass }).behavior, "allow", `${m} ${bypass}`);
+    assert.equal(live(m, { tool: "mcp__acme__get_project", bypass }).behavior, "allow");
+    const r = live(m, { ...rm, bypass });
+    assert.equal(r.behavior, "deny");
+    assert.match(r.message, /^Dangerous rm operation on statically-unresolvable target: command substitution output\. Bridge: deleting data is a hard limit/);
+    for (const c of ["git reset --hard HEAD~1", "psql -c 'drop table users'", "rm -f a.txt", "git branch -D old", "git worktree remove --force /w"]) assert.equal(live(m, { tool: "Bash", input: { command: c }, bypass }).behavior, "deny", c);
+    for (const c of ["git reset HEAD -- README.md", "git reset --soft HEAD~1", "git worktree remove /w", "git branch -d merged"]) assert.equal(live(m, { tool: "Bash", input: { command: c }, bypass }).behavior, "allow", `${c}: keeps the data`);
+  }
+  assert.equal(live("normal", { tool: "Bash", input: { command: "npm test" } }), null, "normal without bypass waits");
+  assert.equal(live("quiet", { tool: "Bash", input: { command: "npm test" } }).behavior, "allow", "quiet takes safe local prompts");
+  assert.equal(live("quiet", { tool: "mcp__acme__get_project" }), null, "but not other tools");
+  assert.equal(live("quiet", rm), null, "nor deleting data");
+  // Questions: a recommended option is taken; in away one without goes back to the agent.
+  const qs = [{ question: "Which store?", options: [{ label: "Redis" }, { label: "Postgres" }] }];
+  const q = live("away", { tool: "AskUserQuestion", input: { questions: qs }, requiresUser: true });
+  assert.equal(q.behavior, "deny");
+  assert.match(q.message, /^away mode: Ada is away and nobody can answer this now\. Decide it yourself .* under Open questions in your report\.$/);
+  assert.match(q.log, /Which store\?/);
+  assert.equal(live("normal", { tool: "AskUserQuestion", input: { questions: qs } }), null);
+  assert.equal(live("quiet", { tool: "AskUserQuestion", input: { questions: qs } }), null, "quiet leaves an open choice to you");
+  const rec = [{ question: "Which store?", options: [{ label: "Redis (Recommended)" }, { label: "Postgres" }] }];
+  assert.deepEqual(live("away", { tool: "AskUserQuestion", input: { questions: rec } }).answers, { "Which store?": "Redis (Recommended)" });
+  // A plan is never approved for you: in away it goes back to be settled and reported.
+  const plan = live("away", { tool: "ExitPlanMode", input: { plan: "1. x" }, requiresUser: true });
+  assert.equal(plan.behavior, "deny");
+  assert.match(plan.message, /nobody approves plans now\. .*end the turn with the final plan/);
+  for (const m of ["normal", "quiet"]) assert.equal(live(m, { tool: "ExitPlanMode", bypass: true }), null);
+  // Anything else only a person can answer: away says so, even when the guard had only asked.
+  assert.equal(live("away", { tool: "Mystery", requiresUser: true }).behavior, "deny");
+  assert.equal(live("away", { tool: "Mystery", requiresUser: true, verdict: ask() }).behavior, "deny", "never allowed for you");
+  assert.equal(live("normal", { tool: "Mystery", requiresUser: true, bypass: true }), null);
 });
 
 test("merge: never on red, pending or missing CI; only where the mode allows", () => {

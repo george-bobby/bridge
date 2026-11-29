@@ -41,3 +41,5 @@ skills.local/
 
 # ─── Native app build output (scripts/build.sh) ─────────────────────────────
 dist/
+# SwiftPM's build folder, at any depth: a stray build never gets committed.
+.build/
