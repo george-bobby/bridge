@@ -47,8 +47,25 @@ test("merges the task's own PR, never another one its report names", async () =>
   await assert.rejects(harness.merge("t-branch", { gh: gh({ headRefName: "someone/else" }) }), /isn't from this task's branch/);
   assert.deepStrictEqual(merged, []);
 
+  task("t-other-host", "https://ghe.example.com/acme/web/pull/5");
+  await assert.rejects(harness.merge("t-other-host", { gh: gh() }), /isn't in this task's repo/, "the same owner/name on another host is another repo");
+  assert.deepStrictEqual(merged, []);
+
   task("t-own", "https://github.com/ACME/web/pull/7");
   const out = await harness.merge("t-own", { gh: gh() });
   assert.deepStrictEqual([out.merged, out.archived], [true, true], "away archives the chat it merged");
   assert.deepStrictEqual(merged, ["https://github.com/ACME/web/pull/7"]);
+});
+
+test("an origin's SSH and HTTPS forms are the same repo", async () => {
+  store.writeConfig({ harness: { mode: "away" } });
+  const forms = ["https://github.com/acme/web.git", "https://alex@github.com/acme/web", "ssh://git@github.com/acme/web.git", "ssh://git@ssh.github.com:443/acme/web.git", "git@github.com:acme/web.git"];
+  for (const [i, origin] of forms.entries()) {
+    execFileSync("git", ["remote", "set-url", "origin", origin], { cwd: repo });
+    task(`t-form-${i}`, "https://github.com/acme/web/pull/7");
+    assert.strictEqual((await harness.merge(`t-form-${i}`, { gh: gh() })).merged, true, origin);
+  }
+  execFileSync("git", ["remote", "set-url", "origin", "git@ghe.example.com:acme/web.git"], { cwd: repo });
+  task("t-form-ghe", "https://github.com/acme/web/pull/7");
+  await assert.rejects(harness.merge("t-form-ghe", { gh: gh() }), /isn't in this task's repo/);
 });

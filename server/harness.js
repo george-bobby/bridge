@@ -357,12 +357,32 @@ async function merge(taskId, { by = "", gh = ghJson } = {}) {
  * from the task's branch, not a fork.
  */
 async function notOwnPr(meta, url, pr) {
-  const repo = (/^https?:\/\/[^/]+\/([^/]+\/[^/]+)\/pull\/\d+/.exec(url) || [])[1] || "";
-  const origin = meta.worktree ? await tasks.git(["remote", "get-url", "origin"], meta.worktree).catch(() => "") : "";
-  const ours = (/[/:]([^/:]+\/[^/]+?)(?:\.git)?\/?$/.exec(origin) || [])[1] || "";
-  if (!repo || repo.toLowerCase() !== ours.toLowerCase()) return `${url} isn't in this task's repo (${ours || "its checkout has no origin"})`;
+  const repo = repoKey((/^(https?:\/\/[^/]+\/[^/]+\/[^/]+)\/pull\/\d+/.exec(url) || [])[1]);
+  const ours = repoKey(meta.worktree ? await tasks.git(["remote", "get-url", "origin"], meta.worktree).catch(() => "") : "");
+  if (!repo || repo !== ours) return `${url} isn't in this task's repo (${ours || "its checkout has no origin"})`;
   if (pr.isCrossRepository || !meta.branch || pr.headRefName !== meta.branch) return `${url} isn't from this task's branch (${meta.branch || "none"})`;
   return "";
+}
+
+/**
+ * host/owner/name of a git remote or a repo URL, lowercased, or "": an
+ * origin's SSH (`git@host:o/r.git`, `ssh://…`, GitHub's ssh.github.com:443)
+ * and HTTPS forms give the same answer, another host never does.
+ */
+function repoKey(remote) {
+  const s = String(remote || "").trim();
+  const scp = /^[^@/\s]+@([^:/\s]+):\/?(\S+)$/.exec(s);
+  let [host, at] = scp ? [scp[1], scp[2]] : ["", ""];
+  if (!scp) {
+    try {
+      const u = new URL(s);
+      [host, at] = [u.hostname, u.pathname];
+    } catch {
+      return "";
+    }
+  }
+  const m = /^\/?([^/]+)\/([^/]+?)(?:\.git)?\/?$/.exec(at);
+  return host && m ? `${host === "ssh.github.com" ? "github.com" : host}/${m[1]}/${m[2]}`.toLowerCase() : "";
 }
 
 function ghJson(args, { raw = false } = {}) {
