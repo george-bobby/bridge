@@ -47,7 +47,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .pipeline: return "How every new session works its task: gather context, check it isn't built, plan or build, verify, open the PR and see it through review and CI."
         case .mcp: return "What each agent loads: MCP servers and skills. Changes go into the agent's own folders and config."
         case .plugins: return "Plugins for every agent on this Mac, by agent. Changes go through each agent's own CLI."
-        case .tokens: return "What the agents on this Mac spent, from CodeBurn, and the token savers you can switch on for them."
+        case .tokens: return "What the agents on this Mac spent, from CodeBurn, which MCP servers Bridge's sessions load, and the token savers you can switch on for them."
         case .integrations: return "Connect your tools. Bridge works out who you are and which repo from each connection; nothing else to type. Keys are stored in .env and never shown again."
         case .projects: return "Default and your repositories, each with its own orchestrator, and what workers in each may do on their own."
         case .notifications: return "When Bridge interrupts you, on this Mac."
@@ -135,6 +135,7 @@ struct SettingEntry {
         .init(pane: .rules, title: "Common rules", words: "common rules house rules instructions prompt worktree rebase branch pr markdown edit", query: "common rules"),
         .init(pane: .mcp, title: "MCP servers", words: "mcp server tools customize", query: ""),
         .init(pane: .plugins, title: "Plugins", words: "plugins plugin claude code codex cursor devin marketplace install remove", query: ""),
+        .init(pane: .tokens, title: "MCP servers in Bridge sessions", words: "mcp servers tools tokens bridge sessions orchestrator workers", query: "mcp servers"),
         .init(pane: .integrations, title: "GitHub", words: "github pull requests gh login checks", query: "github"),
         .init(pane: .integrations, title: "Linear", words: "linear issues api key team tickets", query: "linear"),
         .init(pane: .integrations, title: "Slack", words: "slack token mentions channels threads", query: "slack"),

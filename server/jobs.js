@@ -226,14 +226,34 @@ const ASK_RULE = `If you hit a decision only ${USER} can make — an ambiguous r
  */
 const roleOf = (run) => (run && run.kind === "orchestrator" ? "orchestrator" : run && run.kind === "task" ? "task" : "slack");
 
+/** Which of your MCP servers a role's sessions load (harness `mcp`, Settings ›
+ *  Tokens): "all", "none" or a list of names. Workers are task and Slack chats. */
+function mcpPolicy(role, config) {
+  const h = (config && config.harness) || store.readConfig().harness || {};
+  return (h.mcp || {})[role === "orchestrator" ? "orchestrator" : "worker"] || "all";
+}
+
+/** A policy as Claude settings: "all" leaves your own config alone; anything
+ *  else is an allowlist, which also covers claude.ai connectors, and stops
+ *  Claude fetching those when none is listed. */
+function mcpSettings(policy) {
+  if (policy === "all" || !Array.isArray(policy) && policy !== "none") return {};
+  const names = policy === "none" ? [] : policy;
+  return { allowedMcpServers: names.map((serverName) => ({ serverName })), ...(names.some((n) => /^claude\.ai /.test(n)) ? {} : { disableClaudeAiConnectors: true }) };
+}
+
 /**
- * The guard hook, as inline settings for `--settings`. Loaded per session so it
- * never touches ~/.claude/settings.json, and so a session the harness didn't
- * start is never affected by it. See server/policy.js for what it decides.
+ * A session's inline settings for `--settings`: its role's MCP servers, the
+ * orchestrator's auto-compact window (harness `orchestratorCompactK`) and the
+ * guard hook. Loaded per session so it never touches ~/.claude/settings.json,
+ * and so a session the harness didn't start is never affected by it. See
+ * server/policy.js for what the guard decides.
  */
-function guardSettings() {
+function sessionSettings(role, config) {
   const cmd = `${shellQuote(process.execPath)} ${shellQuote(path.join(ROOT, "hooks", "guard.js"))}`;
-  return JSON.stringify({ hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: cmd, timeout: 10 }] }] } });
+  const h = (config && config.harness) || store.readConfig().harness || {};
+  const compact = role === "orchestrator" && Number(h.orchestratorCompactK) > 0 ? { autoCompactWindow: Number(h.orchestratorCompactK) * 1000 } : {};
+  return JSON.stringify({ ...mcpSettings(mcpPolicy(role, config)), ...compact, hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: cmd, timeout: 10 }] }] } });
 }
 
 function fill(text, values) {
@@ -292,7 +312,8 @@ function systemPrompt(run, config) {
       REPO: project ? project.path : resolveWorkdir(config, null),
     });
     const mode = modes.mode(((config && config.harness) || store.readConfig().harness || {}).mode);
-    return `${base}\n\n## Mode\n\n${modeLines(mode)}\n\n${house}${orchestratorRoster(run)}\n`;
+    const mcp = mcpPolicy("orchestrator", config) === "none" ? `${MCP_OFF}\n\n` : "";
+    return `${base}\n\n## Mode\n\n${modeLines(mode)}\n\n${mcp}${house}${orchestratorRoster(run)}\n`;
   }
   const p = tasks.paths(run.runId);
   const meta = tasks.readMeta(run.runId) || {};
@@ -301,10 +322,9 @@ function systemPrompt(run, config) {
   const where =
     role === "task"
       ? [
-          `- Main checkout (read-only for you; never edit it): ${meta.repo || "(unknown)"}`,
-          `- Your worktree (you are in it): ${meta.worktree || "(none)"}`,
-          `- Your branch: ${meta.branch || "(none)"}, from ${meta.from || "the default branch"}`,
-          "- If the repo needs setup in a fresh worktree (dependency install, env files), follow its CLAUDE.md. Copy env files by name; never print them.",
+          `- Main checkout (read-only for you): ${meta.repo || "(unknown)"}`,
+          `- Your worktree (you're in it): ${meta.worktree || "(none)"}, branch ${meta.branch || "(none)"} from ${meta.from || "the default branch"}`,
+          "- A fresh worktree may need setup (dependencies, env files): follow the repo's CLAUDE.md; copy env files by name, never print them.",
           ...(ident ? [ident] : []),
           "",
           memory.block(projects.of(run, meta)),
@@ -326,19 +346,31 @@ const modeLines = (mode) => modes.orchestratorLines(mode, { user: USER, bridge: 
 
 /* ------------------------------------------------------- orchestrator roster */
 
-/** The sessions an orchestrator sees, as markdown, also written next to its
- *  system prompt (`data/tasks/<id>.sessions.md`) for agents that only get
- *  their instructions on the first turn. */
+/** The sessions an orchestrator sees, compact, for its system prompt; the
+ *  full list (TL;DRs too) goes next to it, `data/tasks/<id>.sessions.md`. */
 function orchestratorRoster(run) {
   const { sessions, scope } = roster.forOrchestrator(run, { isRunning });
-  const text = roster.markdown(sessions, { scope, bridge: BRIDGE });
   try {
     fs.mkdirSync(tasks.DIR, { recursive: true });
-    fs.writeFileSync(rosterFile(run.runId), text + "\n");
+    fs.writeFileSync(rosterFile(run.runId), roster.markdown(sessions, { scope, bridge: BRIDGE }) + "\n");
   } catch {}
-  return text;
+  return roster.markdown(sessions, { scope, bridge: BRIDGE, compact: true });
 }
 const rosterFile = (runId) => path.join(tasks.DIR, `${runId}.sessions.md`);
+
+/** The prompt rows of every session the orchestrator sees, to diff turn to turn. */
+function rosterRows(run) {
+  const { sessions, scope } = roster.forOrchestrator(run, { isRunning });
+  return roster.rows(sessions, { scope });
+}
+
+/** A note Bridge adds to a message: before it, or after a slash command,
+ *  which only runs when it opens the message. */
+const lead = (prompt, note) => (!note ? prompt : /^\/[\w:.-]+/.test(prompt) ? `${prompt}\n\n${note}` : `${note}\n\n${prompt}`);
+
+/** The orchestrator's line for MCP servers it doesn't load. */
+const MCP_OFF = "MCP tools are off in this chat (Settings › Tokens): hand anything that needs one (Slack, Linear, Datadog, a browser) to a worker.";
+const mcpLabel = (p) => (p === "none" ? "none" : p === "all" || !Array.isArray(p) ? "all of yours" : p.join(", ") || "none");
 
 /* ---------------------------------------------------------------- pipeline */
 
@@ -530,13 +562,23 @@ function launch(run, { prompt: ask, kind, config, label }) {
       briefingImport.add(run.runId);
     } catch {}
   }
-  // The orchestrator's mode lines live in its system prompt, which a resumed
-  // session never re-reads: a turn after the mode changed carries them once.
-  if (roleOf(run) === "orchestrator" && kind !== "compact") {
-    const mode = modes.mode(((config && config.harness) || {}).mode);
+  // The orchestrator's system prompt (mode lines, MCP line, roster) is kept
+  // for the whole chat: a later turn carries what changed since, once.
+  if (roleOf(run) === "orchestrator") {
     const firstTurn = agent === "claude" ? fresh : !(run.agentSessions || {})[agent];
-    if (run.modeSeen !== mode && !firstTurn && !run.imported) prompt = `(Bridge: the relay mode changed.\n${modeLines(mode)})\n\n${prompt}`;
-    run.modeSeen = mode;
+    const now = rosterRows(run);
+    if (kind !== "compact") {
+      const mode = modes.mode(((config && config.harness) || {}).mode);
+      const mcp = mcpPolicy("orchestrator", config);
+      const notes = [];
+      if (!firstTurn && !run.imported && run.modeSeen !== mode) notes.push(`(Bridge: the relay mode changed.\n${modeLines(mode)})`);
+      if (!firstTurn && JSON.stringify(run.mcpSeen || "all") !== JSON.stringify(mcp)) notes.push(mcp === "none" ? `(Bridge: ${MCP_OFF})` : `(Bridge: this chat's MCP servers are now ${mcpLabel(mcp)}.)`);
+      if (!firstTurn) notes.push(run.rosterSeen ? roster.diff(run.rosterSeen, now, { bridge: BRIDGE }) : `(Bridge: where every chat stands now.\n${orchestratorRoster(run)})`);
+      prompt = lead(prompt, notes.filter(Boolean).join("\n\n"));
+      run.modeSeen = mode;
+      run.mcpSeen = mcp;
+    }
+    run.rosterSeen = now;
   }
   const reply = store.appendMessage(run, {
     role: "assistant",
@@ -595,9 +637,9 @@ function launch(run, { prompt: ask, kind, config, label }) {
   if (workdir !== ROOT) args.push("--add-dir", ROOT);
   // The task folder (report.md) lives under data/, which tests move elsewhere.
   if (!env.dataDir.startsWith(ROOT + path.sep)) args.push("--add-dir", env.dataDir);
-  // Every harness session gets the guard hook and its role's instructions.
-  args.push("--settings", guardSettings());
+  // Every harness session gets the guard hook, its role's MCP servers and instructions.
   const role = roleOf(run);
+  args.push("--settings", sessionSettings(role, config));
   let sysFile = "";
   try {
     // By file rather than argv: the memory block can run to tens of KB, and on
@@ -629,7 +671,8 @@ function launch(run, { prompt: ask, kind, config, label }) {
   // `#!/usr/bin/env node` can land on a version-manager shim (mise), and the
   // mise shim is SIGKILLed on a long argv like the appended system prompt.
   const [bin, argv] = env.claudeBin.endsWith(".js") ? [process.execPath, [env.claudeBin, ...args]] : [env.claudeBin, args];
-  const child = spawn(bin, argv, { cwd: workdir, stdio: ["pipe", "pipe", "pipe"], env: sessionEnv(run, kind, role) });
+  const wait = !fresh && kind !== "compact" ? mcpWaitMs(role, config) : 0;
+  const child = spawn(bin, argv, { cwd: workdir, stdio: ["pipe", "pipe", "pipe"], env: { ...sessionEnv(run, kind, role), ...(wait ? { CLAUDE_CODE_MCP_STARTUP_WAIT_MS: String(wait) } : {}) } });
 
   const reportBefore = role === "orchestrator" ? null : tasks.readReport(run.runId);
   running.set(run.runId, {
@@ -658,12 +701,21 @@ function launch(run, { prompt: ask, kind, config, label }) {
   // it answers with the session's command list, which we don't need — but
   // skipping the handshake is not a documented option, so send it.
   writeLine(child, { type: "control_request", request_id: "init", request: { subtype: "initialize", hooks: {} } });
-  // A resumed Claude session keeps the system prompt its first turn had (the
-  // file appended above is read, then ignored), so the orchestrator's roster
-  // of sessions, rebuilt every turn, is pointed at in the message instead.
-  const fresher = !fresh && role === "orchestrator" ? `(Bridge: the roster of every session you can see was rebuilt for this turn at ${rosterFile(run.runId)}; read it when the question touches other chats.)\n\n` : "";
-  writeLine(child, { type: "user", message: { role: "user", content: fresher + prompt } });
+  writeLine(child, { type: "user", message: { role: "user", content: prompt } });
   return reply;
+}
+
+/**
+ * How long a resumed Claude turn waits for its MCP servers before its first
+ * request (CLAUDE_CODE_MCP_STARTUP_WAIT_MS; harness `mcpWaitSec`). A headless
+ * stream-json session otherwise sends it before they connect: their tools are
+ * dropped, then re-added with their schemas and instructions, and both notices
+ * stay in the context for good, every turn. Fresh sessions have nothing to drop.
+ */
+function mcpWaitMs(role, config) {
+  if (mcpPolicy(role, config) === "none") return 0;
+  const h = (config && config.harness) || store.readConfig().harness || {};
+  return Math.max(0, Math.round(Number(h.mcpWaitSec) || 0)) * 1000;
 }
 
 /** The environment every session runs in, whichever agent it is. */
@@ -713,10 +765,7 @@ function launchAgent(run, { agent, opts, workdir, reply, prompt, kind, role, sys
       instructions = fs.readFileSync(sysFile, "utf8");
     } catch {}
   }
-  // Resumed turns don't get the instructions again: point at the roster,
-  // rewritten for this turn, so the orchestrator's view of the sessions is fresh.
-  const fresher = role === "orchestrator" && sessionId ? `(Bridge: the roster of every session you can see was rebuilt for this turn at ${rosterFile(run.runId)}; read it when the question touches other chats.)` : "";
-  const text = [instructions && `<instructions>\n${instructions}\n</instructions>`, fresher, prompt].filter(Boolean).join("\n\n");
+  const text = [instructions && `<instructions>\n${instructions}\n</instructions>`, prompt].filter(Boolean).join("\n\n");
   const dir = tasks.paths(run.runId).dir;
   fs.mkdirSync(dir, { recursive: true });
   const promptFile = path.join(dir, `prompt-${agent}.md`);
@@ -2139,9 +2188,9 @@ function sessionWorkdir(run, config) {
  * Deliberately *not* `--dangerously-skip-permissions`, even though that is how
  * the chat's own jobs run: in a terminal you are sitting there to answer the
  * prompts, and silently inheriting the skip flag would make a button labelled
- * "open in terminal" more dangerous than it reads. Model, effort and context
- * window do carry over — those are what the chat is, rather than what it is
- * allowed to do.
+ * "open in terminal" more dangerous than it reads. Model, effort, context
+ * window and the role's MCP servers do carry over — those are what the chat
+ * is, rather than what it is allowed to do.
  */
 function terminalCommand(run, config) {
   const opts = store.jobOpts(config, run);
@@ -2152,7 +2201,7 @@ function terminalCommand(run, config) {
     const argv = { codex: ["codex", ...(id ? ["resume", id] : [])], cursor: ["cursor-agent", ...(id ? ["--resume", id] : [])], devin: ["devin", "-c"] }[agent];
     return { workdir, resumed: !!id || agent === "devin", command: `cd ${shellQuote(workdir)} && ${argv.map(shellQuote).join(" ")}` };
   }
-  const argv = ["claude", "--model", modelId(opts), "--settings", guardSettings()];
+  const argv = ["claude", "--model", modelId(opts), "--settings", sessionSettings(roleOf(run), config)];
   if (opts.effort) argv.push("--effort", opts.effort);
   // No session yet means no job has ever run here — open a fresh one in the
   // right repo rather than failing on a `--resume` of nothing.
@@ -2201,6 +2250,8 @@ module.exports = {
   steer,
   interrupt,
   systemPrompt,
+  sessionSettings,
+  mcpWaitMs,
   automationBlock,
   identityLine,
   startFollowup,

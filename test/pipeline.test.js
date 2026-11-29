@@ -96,8 +96,8 @@ test("a worker from a Linear brief opens with its task, then the pipeline", asyn
   const prompt = await promptOf(t.taskId);
   assert.ok(prompt.startsWith(`# Task\n\nLinear issue ABC-12: Fix the export\n${LINEAR}`), prompt.slice(0, 200));
   assert.ok(prompt.includes(`\n\n${PIPELINE_HEAD}\n`), "the default pipeline follows the task");
-  assert.ok(prompt.includes(`The source\nis ${LINEAR}; the full brief is at \`${path.join(DATA, "tasks", t.taskId, "brief.md")}\``), "{{URL}} and {{BRIEF}} filled");
-  assert.match(prompt, /plan a large change with\nAlex /, "{{USER}} filled");
+  assert.ok(prompt.replace(/\s+/g, " ").includes(`The source is ${LINEAR}; the full brief is at \`${path.join(DATA, "tasks", t.taskId, "brief.md")}\``), "{{URL}} and {{BRIEF}} filled");
+  assert.match(prompt, /plan a large change with Alex\s/, "{{USER}} filled");
   assert.doesNotMatch(prompt, /\{\{[A-Z_]+\}\}/);
   await waitFor(idle(t.taskId), 15000, "worker idle");
   const run = await api("GET", `/api/runs/${t.taskId}`);
@@ -146,7 +146,7 @@ test("a Slack thread pipeline runs the pipeline on the thread, with the closing 
   assert.match(sys, /the pipeline in your first message governs the work/);
 });
 
-test("the orchestrator's prompt carries the roster of every session, rebuilt each turn", async () => {
+test("the orchestrator's prompt carries a compact roster; later turns carry only what changed", async () => {
   const before = await api("GET", "/api/sessions");
   const t = before.sessions.find((s) => s.linearKey === "ABC-12");
   assert.ok(t, "the Linear task is in /api/sessions");
@@ -164,22 +164,37 @@ test("the orchestrator's prompt carries the roster of every session, rebuilt eac
   assert.ok(sys.includes(t.transcript.replace(t.id, "<id>")), "transcript path pattern");
   assert.ok(sys.includes(t.report.replace(t.id, "<id>")), "report path pattern");
   assert.ok(!sys.includes(t.transcript), "no per-session transcript path");
-  assert.ok(sys.includes(LINEAR), "Linear link");
-  assert.ok(fs.existsSync(path.join(DATA, "tasks", "orchestrator.sessions.md")));
+  assert.ok(sys.includes("ABC-12"), "Linear key");
+  assert.doesNotMatch(sys, /TL;DR:|updated \d{4}-/, "no TL;DRs or times in the prompt's roster");
+  // `bridge sessions` and the file beside the prompt have it all.
+  const full = fs.readFileSync(path.join(DATA, "tasks", "orchestrator.sessions.md"), "utf8");
+  assert.ok(full.includes(LINEAR) && /TL;DR:/.test(full), "full roster file");
 
-  // A session born after the first turn shows up on the next one.
+  // A session born after a turn shows up in the next message, as a change.
   const late = await spawnTask("late arrival", "Another one.\nstub:report=ready-for-review");
   await waitFor(idle(late.taskId), 15000, "idle");
+  const said = () => stubLog().filter((l) => l.prompt != null && l.env.BRIDGE_TASK_ID === "orchestrator").map((l) => String(l.prompt));
   await api("POST", "/api/runs/orchestrator/followup", { text: "and now?" });
   await waitFor(idle("orchestrator"), 15000, "orchestrator idle");
+  const second = said().find((p) => p.endsWith("and now?"));
+  assert.ok(second, "second turn's message");
+  assert.match(second, /^\(Bridge: chats that changed since your last turn/);
+  assert.ok(second.includes(`\`${late.taskId}\` **late arrival**`) && second.includes("· new"), second.slice(0, 600));
+  assert.doesNotMatch(second, /was rebuilt for this turn/);
   const line2 = stubLog().filter((l) => l.argv && l.env.BRIDGE_TASK_ID === "orchestrator").pop();
-  assert.ok(fs.readFileSync(line2.argv[line2.argv.indexOf("--append-system-prompt-file") + 1], "utf8").includes(`\`${late.taskId}\``));
+  assert.ok(fs.readFileSync(line2.argv[line2.argv.indexOf("--append-system-prompt-file") + 1], "utf8").includes(`\`${late.taskId}\``), "a recompacted prompt would list it");
+
+  // Nothing changed: the message is just the message.
+  await api("POST", "/api/runs/orchestrator/followup", { text: "anything else?" });
+  await waitFor(idle("orchestrator"), 15000, "orchestrator idle");
+  assert.ok(said().includes("anything else?"), said().slice(-1)[0].slice(0, 400));
 
   // bridge sessions / bridge read from the orchestrator's shell.
   const cli = (...a) => spawnSync(process.execPath, [path.join(ROOT, "bin", "bridge"), ...a], { env: { ...ENV, BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: "orchestrator" }, encoding: "utf8" });
   const ls = cli("sessions");
   assert.equal(ls.status, 0, ls.stderr);
   assert.ok(ls.stdout.includes(late.taskId));
+  assert.match(ls.stdout, /TL;DR:/);
   const rd = cli("read", t.id);
   assert.equal(rd.status, 0, rd.stderr);
   assert.match(rd.stdout, /Referenced session/);

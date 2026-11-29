@@ -2,8 +2,9 @@ import SwiftUI
 import AppKit
 
 // Settings › Tokens: what the agents on this Mac spent (CodeBurn reads their
-// local session logs and prices them), and the token savers that can be
-// switched on for them (RTK, Caveman, Ponytail). Server: server/tokens.js.
+// local session logs and prices them), which MCP servers Bridge's sessions
+// load (harness `mcp`), and the token savers that can be switched on for them
+// (RTK, Caveman, Ponytail). Server: server/tokens.js, server/jobs.js.
 
 struct TokensSettings: View {
     let q: String
@@ -11,8 +12,166 @@ struct TokensSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             SpendSection(q: q)
+            MCPRolesSection(q: q)
             SaversSection(q: q)
         }
+    }
+}
+
+// MARK: MCP servers in Bridge sessions
+
+/// A role's MCP servers: every one of yours, none, or a list.
+enum MCPPick: Equatable {
+    case all, none, only([String])
+
+    init(_ j: JSON) {
+        if case .arr(let a) = j { self = .only(a.map(\.string)) } else { self = j.string == "none" ? .none : .all }
+    }
+
+    var value: Any {
+        switch self {
+        case .all: return "all"
+        case .none: return "none"
+        case .only(let l): return l
+        }
+    }
+
+    var label: String {
+        switch self {
+        case .all: return "All"
+        case .none: return "None"
+        case .only(let l): return l.count == 1 ? l[0] : "\(l.count) servers"
+        }
+    }
+
+    func loads(_ name: String) -> Bool {
+        switch self {
+        case .all: return true
+        case .none: return false
+        case .only(let l): return l.contains(name)
+        }
+    }
+}
+
+/// Which of your Claude MCP servers the orchestrator's and the workers' sessions load.
+struct MCPRolesSection: View {
+    let q: String
+    @Environment(AppModel.self) var model
+    @ObservedObject private var store = MCPStore.shared
+
+    static let roles: [(id: String, title: String, detail: String)] = [
+        ("orchestrator", "Orchestrator", "It delegates, so work that needs a server goes to a worker"),
+        ("worker", "Workers", "Task and Slack chats"),
+    ]
+
+    var body: some View {
+        SSection(title: "MCP servers in Bridge sessions", detail: "A session sends the tool names of every server it loads with each API call. Claude sessions only; their next turn picks a change up") {
+            ForEach(Self.roles, id: \.id) { r in
+                if Prefs.hit(q, "mcp servers tools tokens bridge sessions orchestrator workers", r.title, r.detail) { row(r) }
+            }
+        }
+        .task { if store.list(.claude).isNull { await store.load(.claude) } }
+    }
+
+    var servers: [MCPServer] { store.servers(.claude).filter { $0.enabled } }
+
+    func row(_ r: (id: String, title: String, detail: String)) -> some View {
+        let pick = MCPPick(model.config["harness"]["mcp"][r.id])
+        return SRow(title: r.title, detail: r.detail + cost(pick)) {
+            MCPPickButton(role: r.id, pick: pick, servers: servers, checking: store.checking(.claude)) { p in
+                Task { await model.saveConfig(["harness": ["mcp": [r.id: p.value]]]) }
+            }
+        }
+    }
+
+    /// " · ~54k tokens a call" for the servers a pick loads, once their tools are known.
+    func cost(_ pick: MCPPick) -> String {
+        let loaded = servers.filter { pick.loads($0.name) }
+        let known = loaded.compactMap(\.tokens)
+        if loaded.isEmpty { return " · no MCP tools" }
+        if known.isEmpty { return "" }
+        return " · \(MCPPickButton.approx(known.reduce(0, +))) tokens a call"
+    }
+}
+
+/// The chip and its panel: All, None, or only the servers you tick.
+struct MCPPickButton: View {
+    let role: String
+    let pick: MCPPick
+    let servers: [MCPServer]
+    let checking: Bool
+    let save: (MCPPick) -> Void
+    @StateObject private var open = Box(false)
+    @ObservedObject private var data = ComposerData.shared
+
+    static func approx(_ n: Int) -> String { n >= 1000 ? "~\(Int((Double(n) / 1000).rounded()))k" : "~\(n)" }
+
+    var body: some View {
+        Button { open.v.toggle() } label: {
+            PickerChip(text: pick.label, open: open.v) { Image(systemName: "puzzlepiece.extension").font(.system(size: 11, weight: .medium)).foregroundStyle(T.text3) }
+        }
+        .buttonStyle(Pressable(scale: 0.97))
+        .popover(isPresented: $open.v, arrowEdge: .bottom) { panel }
+        .onChange(of: data.snapshotOpen) { open.v = data.snapshotOpen == "mcp-\(role)" }
+        .task { if data.snapshotOpen == "mcp-\(role)" { try? await Task.sleep(nanoseconds: 600_000_000); open.v = true } }
+    }
+
+    var panel: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            choice("All servers", "Whatever Claude loads for you", pick == .all) { save(.all) }
+            choice("None", "No MCP tools in these sessions", pick == .none) { save(.none) }
+            Hairline()
+            Text("Only these").font(T.ui(11, .semibold)).foregroundStyle(T.text3).padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 4)
+            if servers.isEmpty {
+                Text(checking ? "Reading Claude's servers…" : "No MCP servers on for Claude").font(T.ui(12)).foregroundStyle(T.text3).padding(.horizontal, 14).padding(.bottom, 10)
+            }
+            ForEach(servers) { s in server(s) }
+        }
+        .padding(.vertical, 6)
+        .frame(width: 340)
+    }
+
+    func choice(_ title: String, _ detail: String, _ on: Bool, _ act: @escaping () -> Void) -> some View {
+        Button { act(); open.v = false } label: {
+            HStack(spacing: 10) {
+                Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(T.accent).opacity(on ? 1 : 0)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(T.ui(12.5, .medium)).foregroundStyle(T.text)
+                    Text(detail).font(T.ui(11)).foregroundStyle(T.text3)
+                }
+                Spacer()
+            }
+            .padding(.horizontal, 14).padding(.vertical, 6).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    func server(_ s: MCPServer) -> some View {
+        let on: Bool = { if case .only(let l) = pick { return l.contains(s.name) }; return false }()
+        return Button { toggle(s.name) } label: {
+            HStack(spacing: 10) {
+                Image(systemName: on ? "checkmark.square.fill" : "square").font(.system(size: 13)).foregroundStyle(on ? T.accent : T.text3)
+                Text(s.name).font(T.ui(12.5)).foregroundStyle(T.text).lineLimit(1)
+                Spacer(minLength: 8)
+                Text(verbatim: facts(s)).font(T.ui(11)).foregroundStyle(T.text3).monospacedDigit().lineLimit(1)
+            }
+            .padding(.horizontal, 14).padding(.vertical, 5).contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+    }
+
+    /// "2,147 tools · ~52k tokens", as far as Bridge knows them.
+    func facts(_ s: MCPServer) -> String {
+        guard let n = s.toolCount else { return s.status == "needs-auth" ? "needs sign-in" : "tools unknown" }
+        let tools = n == 1 ? "1 tool" : "\(String(n).grouped) tools"
+        return s.tokens.map { "\(tools) · \(Self.approx($0)) tokens" } ?? tools
+    }
+
+    /// Ticking a server switches to a list; none left is None.
+    func toggle(_ name: String) {
+        var l: [String] = { if case .only(let l) = pick { return l }; return [] }()
+        if let i = l.firstIndex(of: name) { l.remove(at: i) } else { l.append(name) }
+        save(l.isEmpty ? .none : .only(l))
     }
 }
 

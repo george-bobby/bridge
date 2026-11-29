@@ -25,7 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// Dev aid: render every page of the window to PNGs, for checking the UI
     /// without screen-recording permission. `BRIDGE_SNAPSHOT_DIR=/tmp/x Bridge`.
     private func snapshots(to dir: String) {
-        let routes: [(String, Route)] = [("home", .home), ("board", .board), ("sessions", .sessions), ("archived", .sessions), ("pulls", .pulls), ("linear", .linear), ("vercel", .vercel), ("incidents", .incidents), ("granola", .granola), ("datadog", .datadog), ("modal", .modal), ("inbox", .inbox), ("inbox-todos", .inbox), ("memory", .memory), ("slack", .slack), ("usage", .usage), ("settings", .settings), ("compose", .compose), ("settings-agents", .settings), ("settings-rules", .settings), ("settings-pipeline", .settings), ("settings-mcp", .settings), ("settings-skills", .settings), ("skill-edit", .settings), ("settings-plugins", .settings), ("settings-tokens", .settings), ("mcp-tools", .settings), ("mcp-add", .settings), ("settings-integrations", .settings), ("settings-projects", .settings), ("settings-notifications", .settings), ("settings-advanced", .settings)]
+        let routes: [(String, Route)] = [("home", .home), ("board", .board), ("sessions", .sessions), ("archived", .sessions), ("pulls", .pulls), ("linear", .linear), ("vercel", .vercel), ("incidents", .incidents), ("granola", .granola), ("datadog", .datadog), ("modal", .modal), ("inbox", .inbox), ("inbox-todos", .inbox), ("memory", .memory), ("slack", .slack), ("usage", .usage), ("settings", .settings), ("compose", .compose), ("settings-agents", .settings), ("settings-rules", .settings), ("settings-pipeline", .settings), ("settings-mcp", .settings), ("settings-skills", .settings), ("skill-edit", .settings), ("settings-plugins", .settings), ("settings-tokens", .settings), ("tokens-mcp", .settings), ("mcp-tools", .settings), ("mcp-add", .settings), ("settings-integrations", .settings), ("settings-projects", .settings), ("settings-notifications", .settings), ("settings-advanced", .settings)]
         let browser = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_URL"]
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 8_000_000_000)
@@ -105,6 +105,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 }
                 if name == "slack", let m = model.mentions.first { model.openThread(m.permalink) }
                 if name == "mcp-tools" || name == "mcp-add" { model.settingsPane = "mcp" }
+                // Settings › Tokens with the Workers' MCP picker open.
+                if name == "tokens-mcp" { model.settingsPane = "tokens" }
+                if name == "tokens-mcp" || ComposerData.shared.snapshotOpen == "mcp-worker" { ComposerData.shared.snapshotOpen = name == "tokens-mcp" ? "mcp-worker" : "" }
                 // Customize's tabs: settings-skills and a skill open in the editor (settings-plugins is its own pane).
                 if route == .settings && name.hasPrefix("settings-") || name == "skill-edit" || name.hasPrefix("mcp-") {
                     model.customizeTab = name == "settings-skills" || name == "skill-edit" ? "skills" : "mcp"
@@ -134,6 +137,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 rep.size = view.bounds.size
                 view.cacheDisplay(in: view.bounds, to: rep)
                 try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
+                // A popover is a window of its own.
+                if name == "tokens-mcp" {
+                    for w in NSApp.windows where w.isVisible && w.frame.width <= 800 {
+                        guard let v = w.contentView?.superview ?? w.contentView, v.bounds.width > 200, let r = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { continue }
+                        v.cacheDisplay(in: v.bounds, to: r)
+                        try? r.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(name)-pop.png"))
+                    }
+                }
             }
             model.sidebarHidden = hidden
             (model.pinnedRun, model.pinnedCollapsed) = pin

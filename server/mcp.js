@@ -832,6 +832,11 @@ async function devinEntries() {
 
 /* -------------------------------------------------------------- views */
 
+/** What a server's tools cost a Claude session on every API call, roughly:
+ *  their names (Claude lists deferred tools by name), at about 1.9
+ *  characters a token, which is what such lists measured. */
+const toolTokens = (server, tools) => Math.round(tools.reduce((n, t) => n + `mcp__${String(server).replace(/[^A-Za-z0-9_-]/g, "_")}__${t.name}\n`.length, 0) / 1.9);
+
 function view(agent, e, status) {
   const key = keyOf(e.cfg);
   const tools = (status && status.tools && status.tools.length ? status.tools : toolsSeen.get(key)) || null;
@@ -851,6 +856,7 @@ function view(agent, e, status) {
     error: (e.enabled && status && status.error) || "",
     serverInfo: (status && status.serverInfo) || null,
     toolCount: tools ? tools.length : null,
+    tokens: agent === "claude" && tools ? toolTokens(e.name, tools) : null,
     tools: tools ? tools.map((t) => ({ name: t.name, readOnly: t.readOnly, destructive: t.destructive })) : null,
     disabledTools: e.disabledTools || [],
     checkedAt: (status && status.at) || 0,
@@ -1266,4 +1272,4 @@ async function login(agent, name, { dir } = {}) {
   return { started: true };
 }
 
-module.exports = { AGENTS, list, all, tools, save, remove, setEnabled, login, handshake, normalize, codexEdit, tomlPath, fromForm, toRaw, keyOf };
+module.exports = { AGENTS, list, all, tools, save, remove, setEnabled, login, handshake, normalize, codexEdit, tomlPath, fromForm, toRaw, keyOf, toolTokens };

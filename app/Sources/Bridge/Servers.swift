@@ -32,6 +32,8 @@ struct MCPServer: Identifiable, Hashable {
     var status: String { j["status"].string }
     var error: String { j["error"].string }
     var toolCount: Int? { j["toolCount"].isNull ? nil : j["toolCount"].int }
+    /// What its tool names cost a Claude session on every API call, roughly.
+    var tokens: Int? { j["tokens"].isNull ? nil : j["tokens"].int }
     var toolNames: [String] { j["tools"].array.map { $0["name"].string } }
 
     /// The command line or URL, the way you'd type it.

@@ -674,6 +674,7 @@ const mcpServer = (agent, name, o) => ({
   scope: o.scope || "user", source: o.source, enabled: o.enabled !== false, editable: o.editable !== false, removable: o.editable !== false, toggleable: o.toggleable !== false,
   sharedWith: o.sharedWith || [], note: o.note || "", status: o.enabled === false ? "disabled" : o.status || "connected", error: o.error || "", serverInfo: null,
   toolCount: MCP_TOOLS[o.tools] ? MCP_TOOLS[o.tools].length : null, tools: MCP_TOOLS[o.tools] ? MCP_TOOLS[o.tools].map((t) => ({ name: t.name, readOnly: t.readOnly, destructive: t.destructive })) : null, disabledTools: [], checkedAt: Date.now(),
+  tokens: agent === "claude" && MCP_TOOLS[o.tools] ? require("./mcp").toolTokens(name, MCP_TOOLS[o.tools]) : null,
 });
 const mcpState = {
   claude: [

@@ -129,6 +129,16 @@ function jobOpts(config, run) {
  * stallMinutes silence before a working worker is flagged as stalled
  * autoArchiveDays  archive a chat once its PR has been merged this many days (0 = off)
  * policy       per-category overrides of server/policy.js (ask | allow)
+ * mcp          which of your MCP servers each role's Claude sessions load:
+ *              "all", "none" or a list of server names (Settings › Tokens).
+ *              Every loaded server's tool names ride along on each API call,
+ *              so the orchestrator, which delegates, loads none by default
+ * mcpWaitSec   how long a resumed Claude turn that loads MCP servers waits for
+ *              them before its first request (0 = don't): connecting after it
+ *              drops and re-adds their tools, which stays in the context
+ * orchestratorCompactK  the orchestrator's auto-compact window in thousands of
+ *              tokens (0 = Claude's own): a long-lived chat re-reads its whole
+ *              context on every call, so it is summarized well before 1M
  */
 // slackWatch: "off" | "watch" (file mentions in the Inbox) | "triage" (and let
 // the orchestrator decide which ones to start); server/watch.js.
@@ -136,12 +146,27 @@ const DEFAULT_HARNESS = {
   mode: "normal", relay: true, stallMinutes: 15, autoArchiveDays: 1, policy: {},
   slackWatch: "watch", slackPollSec: 120, slackChannels: [],
   failover: false, failoverThreshold: 95, failoverOrder: ["devin", "codex", "cursor"],
+  mcp: { orchestrator: "none", worker: "all" }, mcpWaitSec: 30, orchestratorCompactK: 200,
 };
+const MCP_ROLES = ["orchestrator", "worker"];
+
+/** "all", "none" or up to 50 server names. */
+function mcpPick(v) {
+  if (v === "all" || v === "none") return v;
+  if (!Array.isArray(v)) return null;
+  return [...new Set(v.map((n) => String(n).trim()).filter((n) => n && n.length <= 80))].slice(0, 50);
+}
 const POLICY_KEYS = ["chat", "tickets", "docs", "prComments", "prMerge", "otherWrites", "destructiveGit"];
 
 function sanitizeHarness(patch, base) {
-  const out = { ...base, policy: { ...(base.policy || {}) } };
+  const out = { ...base, policy: { ...(base.policy || {}) }, mcp: { ...DEFAULT_HARNESS.mcp, ...(base.mcp || {}) } };
   if (!patch || typeof patch !== "object") return out;
+  if (patch.mcp && typeof patch.mcp === "object") {
+    for (const role of MCP_ROLES) {
+      const v = mcpPick(patch.mcp[role]);
+      if (v) out.mcp[role] = v;
+    }
+  }
   if (["normal", "quiet", "away"].includes(patch.mode)) out.mode = patch.mode;
   if (patch.relay != null) out.relay = Boolean(patch.relay);
   const int = (v, lo, hi) => Math.min(hi, Math.max(lo, Math.round(Number(v))));
@@ -164,6 +189,9 @@ function sanitizeHarness(patch, base) {
   if (patch.linearTeam != null && /^[A-Za-z0-9]{0,12}$/.test(String(patch.linearTeam))) out.linearTeam = String(patch.linearTeam).toUpperCase();
   if (patch.pipelineModel != null && /^[\w.:\[\]-]{0,64}$/.test(String(patch.pipelineModel))) out.pipelineModel = String(patch.pipelineModel);
   if (Number.isFinite(Number(patch.slackPollSec)) && patch.slackPollSec !== "") out.slackPollSec = int(patch.slackPollSec, 30, 3600);
+  if (Number.isFinite(Number(patch.mcpWaitSec)) && patch.mcpWaitSec !== "") out.mcpWaitSec = int(patch.mcpWaitSec, 0, 120);
+  // Claude takes a window of at least 100k tokens.
+  if (Number.isFinite(Number(patch.orchestratorCompactK)) && patch.orchestratorCompactK !== "") out.orchestratorCompactK = Number(patch.orchestratorCompactK) <= 0 ? 0 : int(patch.orchestratorCompactK, 100, 1000);
   if (Array.isArray(patch.slackChannels)) out.slackChannels = [...new Set(patch.slackChannels.map(String).filter((c) => /^[CG][A-Z0-9]{4,}$/.test(c)))].slice(0, 20);
   if (patch.policy && typeof patch.policy === "object") {
     for (const k of POLICY_KEYS) if (patch.policy[k] === "ask" || patch.policy[k] === "allow") out.policy[k] = patch.policy[k];
