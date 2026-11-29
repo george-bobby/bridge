@@ -473,6 +473,26 @@ function loadRun(id) {
   return run;
 }
 
+/** A run file's bytes, sent as they are by GET /api/runs/:id: parsing and
+ *  re-serialising a transcript that can be megabytes, on every fetch, bought
+ *  nothing (writes are atomic, so the file is always whole). null when there
+ *  is none, or it doesn't hold a JSON object. */
+function runBytes(id) {
+  const safe = safeId(id);
+  if (!safe) return null;
+  let buf;
+  try {
+    buf = fs.readFileSync(runPath(safe));
+  } catch {
+    return null;
+  }
+  let a = 0;
+  let b = buf.length - 1;
+  while (a <= b && buf[a] <= 32) a++;
+  while (b >= a && buf[b] <= 32) b--;
+  return a < b && buf[a] === 0x7b && buf[b] === 0x7d ? buf.subarray(a, b + 1) : null;
+}
+
 const BOARD_COLUMNS = ["backlog", "doing", "needs", "review", "done"];
 
 /** Pin a chat to a board column ("" hands it back to automatic placement).
@@ -837,6 +857,7 @@ module.exports = {
   safeId,
   blankRun,
   loadRun,
+  runBytes,
   saveRun,
   setBoard,
   setPinned,

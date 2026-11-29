@@ -1159,15 +1159,25 @@ function wire(child, runId, msgId, kind) {
     return (run && run.messages.find((m) => m.id === msgId)) || null;
   })();
 
+  // The run as this turn last wrote it, with the file's stamp after that
+  // write: until something else writes the file, a flush updates it in memory
+  // rather than parsing a transcript that can be megabytes every 600ms.
+  let held = null;
+  const current = () => (held && held.stamp === store.runStamp(runId) ? held.run : store.loadRun(runId));
+  const save = (run) => {
+    store.saveRun(run);
+    held = { run, stamp: store.runStamp(runId) };
+  };
+
   const flush = () => {
     clearTimeout(pendingWrite);
     pendingWrite = null;
     if (!live) return;
-    const run = store.loadRun(runId);
+    const run = current();
     const m = run && run.messages.find((x) => x.id === msgId);
     if (!m) return;
     Object.assign(m, live);
-    store.saveRun(run);
+    save(run);
   };
 
   /** Change the message. In memory, flushed on a timer. */
@@ -1183,13 +1193,13 @@ function wire(child, runId, msgId, kind) {
   const commit = (fn) => {
     clearTimeout(pendingWrite);
     pendingWrite = null;
-    const run = store.loadRun(runId);
+    const run = current();
     const m = run && run.messages.find((x) => x.id === msgId);
     if (!m) return;
     if (live) Object.assign(m, live);
     live = m;
     fn(m, run);
-    store.saveRun(run);
+    save(run);
   };
 
   // Only when something waits on the debounce: a read mid-stream must not
@@ -1259,14 +1269,15 @@ function wire(child, runId, msgId, kind) {
     if (toolUseId && !t.toolUseId) t.toolUseId = toolUseId;
     return t;
   };
+  // The whole record rides along (about a kilobyte): the app swaps its copy
+  // by id instead of re-fetching a transcript that can be megabytes.
   const taskPatch = (key, fn) => {
-    let id = "";
+    let task = null;
     patch((m) => {
-      const t = taskFor(m, key);
-      fn(t, m);
-      id = t.id;
+      task = taskFor(m, key);
+      fn(task, m);
     });
-    if (id) push({ task: id });
+    if (task && task.id) push({ task: task.id, record: task });
   };
   const clip = (v, n) => String(v == null ? "" : v).slice(0, n);
   const TASK_STATUS = { completed: "completed", failed: "failed", killed: "stopped", stopped: "stopped", cancelled: "stopped" };

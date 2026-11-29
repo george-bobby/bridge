@@ -96,13 +96,41 @@ enum JSON: Codable, Hashable {
 
     init(any o: Any) {
         switch o {
-        case let s as String: self = .str(s)
+        case let s as String: self = .str(JSON.native(s))
         case let n as NSNumber:
             self = CFGetTypeID(n) == CFBooleanGetTypeID() ? .bool(n.boolValue) : .num(n.doubleValue)
         case let a as [Any]: self = .arr(a.map(JSON.init(any:)))
         case let d as [String: Any]: self = .obj(d.mapValues(JSON.init(any:)))
         default: self = .null
         }
+    }
+}
+
+extension JSON {
+    /// A Swift-native copy of a string JSONSerialization returned. Left as the
+    /// NSString underneath, every comparison walks it a character at a time
+    /// through Foundation, and SwiftUI and the model compare transcripts on
+    /// each update: 260 ms for an 8 MB chat, 3 ms once native. Copied as
+    /// UTF-8 bytes, sized exactly; an unpaired surrogate takes Swift's
+    /// repairing path.
+    static func native(_ s: String) -> String {
+        let ns = s as NSString
+        let utf8 = String.Encoding.utf8.rawValue
+        let size = ns.lengthOfBytes(using: utf8)
+        if size > 0 {
+            var rest = NSRange()
+            let out = String(unsafeUninitializedCapacity: size) { buf in
+                var used = 0
+                ns.getBytes(buf.baseAddress, maxLength: buf.count, usedLength: &used, encoding: utf8, options: [], range: NSRange(location: 0, length: ns.length), remaining: &rest)
+                return used
+            }
+            if rest.length == 0 { return out }
+        } else if ns.length == 0 {
+            return ""
+        }
+        var slow = s
+        slow.makeContiguousUTF8()
+        return slow
     }
 }
 
@@ -303,8 +331,8 @@ func copyToPasteboard(_ s: String) {
 /// Applies one `delta` event (server/jobs.js `push`) to a run held in memory:
 /// the same patch vocabulary the stream writes to disk, so a streaming chat
 /// updates per token without re-fetching its transcript. nil means "can't
-/// apply here" (an ask, a task, the turn's end, a step not seen yet): the
-/// caller re-fetches.
+/// apply here" (an ask, the turn's end, a step not seen yet): the caller
+/// re-fetches.
 enum Delta {
     static func apply(_ d: JSON, to run: JSON) -> JSON? {
         guard case .obj(var r) = run, case .arr(var msgs)? = r["messages"] else { return nil }
@@ -349,6 +377,15 @@ enum Delta {
             if !ok { return nil }
         } else if !d["usage"].isNull, d["done"].isNull {
             m["usage"] = d["usage"]
+            msgs[k] = .obj(m)
+            r["messages"] = .arr(msgs)
+            return .obj(r)
+        } else if case .obj(let t) = d["record"] {
+            // A subagent or background task, whole: matched like the server's taskFor.
+            var tasks = (m["tasks"] ?? .null).array
+            let id = (t["id"] ?? .null).string, use = (t["toolUseId"] ?? .null).string
+            if let i = tasks.firstIndex(where: { $0["id"].string == id || (!use.isEmpty && $0["toolUseId"].string == use) }) { tasks[i] = .obj(t) } else { tasks.append(.obj(t)) }
+            m["tasks"] = .arr(tasks)
             msgs[k] = .obj(m)
             r["messages"] = .arr(msgs)
             return .obj(r)
