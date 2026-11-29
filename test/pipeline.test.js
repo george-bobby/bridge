@@ -145,6 +145,22 @@ test("a Slack thread pipeline runs the pipeline on the thread, with the closing 
   assert.match(sys, /the pipeline in your first message governs the work/);
 });
 
+test("`bridge slack` from a project's session starts the worker in that project, not the pipeline repo", async () => {
+  const other = path.join(tmp, "other");
+  fs.mkdirSync(other);
+  git(["init", "-q", "-b", "main"], other);
+  const project = (await api("POST", "/api/projects", { path: other })).project;
+  const url = "https://acme.slack.com/archives/C0123ABCD/p1784615086259090";
+  const r = spawnSync(process.execPath, [path.join(ROOT, "bin", "bridge"), "slack", url], { env: { ...ENV, BRIDGE_PROJECT: project.id }, encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  const id = r.stdout.split(/\s+/)[0];
+  const meta = JSON.parse(fs.readFileSync(path.join(DATA, "tasks", id, "meta.json"), "utf8"));
+  assert.equal(meta.repo, other);
+  const run = await api("GET", `/api/runs/${id}`);
+  assert.equal((run.run || run).project, project.id);
+  await waitFor(idle(id), 15000, "pipeline idle");
+});
+
 test("the orchestrator's prompt carries a compact roster; later turns carry only what changed", async () => {
   const before = await api("GET", "/api/sessions");
   const t = before.sessions.find((s) => s.linearKey === "ABC-12");
