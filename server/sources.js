@@ -262,7 +262,7 @@ async function loadPorts() {
     else if (line[0] === "n" && byPid.has(pid)) byPid.get(pid).cwd = line.slice(1);
   }
   const servers = [...byPid.values()]
-    .filter((e) => DEV_SERVER.test(e.command) && e.cwd && e.cwd.startsWith(require("os").homedir() + "/") && !e.cwd.startsWith(ROOT))
+    .filter((e) => DEV_SERVER.test(e.command) && e.cwd && e.cwd.startsWith(require("os").homedir() + "/") && e.cwd !== ROOT && !e.cwd.startsWith(ROOT + path.sep))
     .map((e) => ({ pid: e.pid, command: e.command, cwd: e.cwd, ports: [...e.ports].sort((a, b) => a - b) }));
   return { servers, at: Date.now() };
 }
