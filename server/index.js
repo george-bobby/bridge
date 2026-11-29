@@ -229,12 +229,6 @@ async function handle(req, res) {
       if (req.method === "GET" && p === "/api/inbox") return ok(harness.inbox());
       if (req.method === "GET" && p === "/api/catchup") return ok(harness.catchup(url.searchParams.get("since") || "8h"));
       if (req.method === "POST" && p === "/api/brief") return ok(harness.brief({ since: String(body.since || "8h"), orchestrator: String(body.orchestrator || "") }));
-      if (req.method === "POST" && p === "/api/todos") {
-        if (!String(body.text || "").trim()) throw new Error("a to-do needs text");
-        const out = tasks.addTodo({ key: body.key, text: body.text, taskId: body.taskId || "", url: body.url || "" });
-        bus.broadcast("inbox", harness.inbox());
-        return ok(out);
-      }
       if (req.method === "POST" && p === "/api/todos/done") {
         const out = tasks.doneTodo(String(body.key || ""));
         bus.broadcast("inbox", harness.inbox());

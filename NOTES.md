@@ -50,8 +50,9 @@ report.md, system.md}` and `data/tasks/{decisions.json, todos.json, events.log}`
 `report` · `idle-without-report` (after one automatic nudge) ·
 `worker-gone` (crashed, or the server restarted mid-turn) ·
 `usage-limit`. Each goes to `events.log`, the task's chat, the Inbox (questions
-and action requests become decisions, "For you" items to-dos), a notification
-when it needs you, or a relay turn instead when relay covers the work.
+and action requests become decisions; an ask you dismiss becomes a to-do), a
+notification when it needs you, or a relay turn instead when relay covers the
+work.
 
 ## Recovery
 

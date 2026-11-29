@@ -9,7 +9,7 @@
  *   bridge usage                              compact plan usage for every agent
  *   bridge agent <id> <agent> [--model m]     switch that chat on its next turn
  *   bridge slack <slack thread url>
- *   bridge status [--since 3h] [--json]       decisions waiting, to-dos, every task; --since adds what happened
+ *   bridge status [--since 3h] [--json]       decisions waiting, the user's to-dos, every task; --since adds what happened
  *   bridge sessions [--project <id> | --all] [--json]   every chat (an orchestrator sees its own scope)
  *   bridge read <id>                          any chat: briefing, report, recent turns, transcript path
  *   bridge followup <id> "<message>"          queued if the worker is mid-turn
@@ -19,7 +19,6 @@
  *   bridge decide <decision-id> "<answer>"    | bridge dismiss <decision-id>
  *   bridge defer <decision-id> YYYY-MM-DD
  *   bridge triage <slack-item-id> actionable|skip "<reason>"   (start one with `bridge slack <permalink>`)
- *   bridge todo add <key> "<text>" [--url u] | bridge todo done <key>
  *   bridge cleanup <id> [--force]
  *   bridge archive <id> [--delete-worktree] | bridge unarchive <id>   (orchestrator only, like stop and rename)
  *   bridge stop <id>                          stop a chat's running turn
@@ -189,7 +188,7 @@ async function main() {
       printDecisions(out.decisions);
       if (out.todos.length) {
         console.log("\n== To-dos ==");
-        for (const t of out.todos) console.log(`${t.key}  ${t.text}${t.url ? `  ${t.url}` : ""}  (${ago(t.createdAt)})`);
+        for (const t of out.todos) console.log(`${t.key}  ${String(t.text).split("\n")[0]}${t.url ? `  ${t.url}` : ""}  (${ago(t.createdAt)})`);
       }
       if (out.slack && out.slack.length) {
         console.log("\n== Slack, not started ==");
@@ -275,23 +274,6 @@ async function main() {
       const out = await call("POST", `/api/slack/watch/${encodeURIComponent(pos[0])}`, { action: "triage", verdict: pos[1], reason: pos.slice(2).join(" ") });
       console.log(`${out.item.id} ${out.item.verdict}`);
       return;
-    }
-    case "todo": {
-      const [sub, ...args] = pos;
-      if (sub === "add") {
-        if (!args[0] || !args[1]) die('todo add <key> "<text>"');
-        const out = await call("POST", "/api/todos", { key: args[0], text: args.slice(1).join(" "), url: flags.url || "" });
-        if (out.duplicate) die(`already on the list: ${out.todo.key} (${out.todo.text})`, 3);
-        console.log(`added ${out.todo.key}`);
-        return;
-      }
-      if (sub === "done") {
-        if (!args[0]) die("todo done <key>");
-        await call("POST", "/api/todos/done", { key: args[0] });
-        console.log(`done ${args[0]}`);
-        return;
-      }
-      die('todo add <key> "<text>" | todo done <key>');
     }
     case "cleanup": {
       if (!pos[0]) die("cleanup <id> [--force]");

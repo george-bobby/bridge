@@ -117,19 +117,15 @@ function outcome(taskId, name, info = {}) {
   // asks (answered or dismissed ones stay closed) and drops what it no longer does.
   const created = [];
   if (name === "report" && parsed) {
-    const mine = new Set(parsed.yours.map(tasks.askText));
-    const asks = [...parsed.questions.map((t) => ["question", t]), ...parsed.actions.map((t) => ["action", t])].filter(([, t]) => !mine.has(tasks.askText(t)));
-    if ((status === "needs-input" || status === "blocked") && !asks.length && !parsed.yours.length) asks.push(["question", `${status}: ${parsed.tldr || "see the report"}`]);
+    const asks = [...parsed.questions.map((t) => ["question", t]), ...parsed.actions.map((t) => ["action", t])];
+    // Its "For you" stays in the report: a report that needs you and asks nothing still files one item.
+    if ((status === "needs-input" || status === "blocked") && !asks.length) asks.push(["question", `${status}: ${parsed.tldr || "see the report"}`]);
     const still = new Set(asks.map(([k, t]) => `${k}:${tasks.askText(t)}`));
     tasks.closeTaskDecisions(taskId, ["question", "action", "resume"], "superseded", (d) => still.has(`${d.kind}:${tasks.askText(d.text)}`));
     for (const [kind, t] of asks) {
       const r = tasks.addDecision({ taskId, kind, text: t, fromReport: true });
       if (!r.duplicate) created.push(r.decision);
     }
-    // "For you": things only the user can do, as to-dos. Ticked off stays ticked off.
-    const yours = parsed.yours.map((y) => ({ key: `you:${taskId}:${tasks.hash(tasks.askText(y)).slice(0, 8)}`, text: y }));
-    tasks.closeTaskTodos(taskId, `you:${taskId}:`, new Set(yours.map((y) => y.key)));
-    for (const y of yours) tasks.addTodo({ ...y, taskId, once: true });
     // Workers write `pr: none` too; only a URL is a PR. The chat shows it; no review to-do.
     if (/^https?:\/\//.test(parsed.fields.pr || "")) tasks.writeMeta(taskId, { prUrl: parsed.fields.pr });
   } else if (NEEDS_YOU.has(name)) {
@@ -192,7 +188,7 @@ function relayText(taskId, name, { status, text, title, parsed, decisions, auto 
     if (/^https?:\/\//.test(parsed.fields.pr || "")) lines.push(`PR: ${parsed.fields.pr}`);
     if (parsed.questions.length) lines.push(`open questions: ${parsed.questions.length}`);
     if (parsed.actions.length) lines.push(`action requests: ${parsed.actions.length}`);
-    if (parsed.yours.length) lines.push(`for ${USER} to do: ${parsed.yours.length} (in To-dos)`);
+    if (parsed.yours.length) lines.push(`for ${USER} to do: ${parsed.yours.length} (under For you in the report)`);
   }
   if (decisions && decisions.length) lines.push(`Inbox: ${decisions.map((d) => `${d.id} (${d.kind}${auto && auto.has(d.id) ? `, Bridge answered ${auto.get(d.id)}` : ""})`).join(", ")}`);
   // How to relay, and where the report is, are in the orchestrator's prompt.
@@ -658,12 +654,16 @@ function plan(taskId, op, args = []) {
  * follow-up in your words; "do it" on an action sends the worker to make
  * the call, which the guard then puts to you as an exact-payload approval.
  * `by`: "orchestrator" or "worker" from bin/bridge, "auto" from relay, ""
- * from the app.
+ * from the app, where dismissing an ask moves it to your to-dos.
  */
 async function decide(id, { answer = "", action = "answer", by = "" } = {}) {
   const d = tasks.decisions().find((x) => x.id === id);
   if (!d) throw new Error(`no such decision: ${id}`);
   const rec = await settle(d, { answer, action, by });
+  // An ask you dismiss moves to your to-dos, to tick off later.
+  if (!by && action === "dismiss" && ["question", "action"].includes(d.kind) && (d.state === "open" || d.state === "deferred")) {
+    tasks.addTodo({ key: `dismissed:${d.id}`, text: d.text, taskId: d.taskId, kind: d.kind, decisionId: d.id });
+  }
   // What the orchestrator settles for a worker relay covers goes in your digest.
   if (by === "orchestrator" && d.kind !== "digest" && covered(d.taskId)) {
     const q = `"${one(tasks.parseAsk(d.text).question, 100)}"`;
@@ -894,7 +894,7 @@ function inbox() {
     return titles.get(id);
   };
   const decisions = tasks.openDecisions().map((d) => ({ ...d, ...tasks.parseAsk(d.text), title: d.kind === "digest" ? "Relay" : t(d.taskId) }));
-  const todos = tasks.todos().filter((x) => !x.done).map((x) => ({ ...x, title: x.taskId ? t(x.taskId) : "" }));
+  const todos = tasks.todos().filter((x) => !x.done).map((x) => ({ ...x, ...tasks.parseAsk(x.text), title: x.taskId ? t(x.taskId) : "" }));
   // Required here, not at the top: watch.js starts pipelines through this module.
   const slack = require("./watch").open();
   // Allow/deny prompts live sessions are blocked on, answered with POST /api/runs/:id/answer.

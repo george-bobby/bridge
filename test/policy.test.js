@@ -118,9 +118,11 @@ test("Bridge's own API: a session writes only what bin/bridge sends; reads pass"
   assert.equal(verdict(`printf 'POST /api/config' | nc 127.0.0.1 ${port}`), "deny");
   assert.equal(verdict(`exec 3<>/dev/tcp/127.0.0.1/${port}`), "deny");
   // Every route bin/bridge writes to (bin/bridge `call("POST", …)`), plus emit.sh's event.
-  for (const p of ["/api/tasks", "/api/runs", "/api/runs/t-1/followup", "/api/runs/t-1/event", "/api/runs/t-1/agent", "/api/tasks/t-1/relaunch", "/api/tasks/t-1/declare", "/api/tasks/t-1/plan", "/api/tasks/t-1/cleanup", "/api/decisions/d-1", "/api/slack/watch/s-1", "/api/todos", "/api/todos/done"]) {
+  for (const p of ["/api/tasks", "/api/runs", "/api/runs/t-1/followup", "/api/runs/t-1/event", "/api/runs/t-1/agent", "/api/tasks/t-1/relaunch", "/api/tasks/t-1/declare", "/api/tasks/t-1/plan", "/api/tasks/t-1/cleanup", "/api/decisions/d-1", "/api/slack/watch/s-1"]) {
     assert.equal(verdict(`curl -X POST ${at(p)} -d '{}'`), "pass", p);
   }
+  // Your to-dos are the asks you dismissed: only the app ticks them off.
+  for (const p of ["/api/todos", "/api/todos/done", "/api/mode", "/api/log"]) assert.equal(verdict(`curl -X POST ${at(p)} -d '{}'`), "deny", p);
   for (const p of ["/api/config", "/api/env", "/api/state"]) assert.equal(verdict(`curl -s ${at(p)}`), "pass", `GET ${p}`);
   assert.equal(verdict(`${path.join(__dirname, "..", "bin", "bridge")} spawn --repo . --title x --brief "POST the form"`), "pass");
   assert.equal(verdict(`nc -z localhost ${port}`), "pass");

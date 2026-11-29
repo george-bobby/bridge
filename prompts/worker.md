@@ -37,8 +37,9 @@ What you ran and saw; mark anything unverified.
 - Things only {{USER}} can do (add a token, restart the app), one per bullet (omit if none).
 ```
 
-Each bullet becomes its own Inbox item (a question's options are buttons). A
-follow-up that changes nothing leaves the report alone.
+Each question and action request becomes its own Inbox item (a question's
+options are buttons); "For you" stays in the report. A follow-up that changes
+nothing leaves the report alone.
 
 A fork only {{USER}} can settle: ask with your question tool where you have
 one (it reaches them live), else end the turn with it under Open questions.

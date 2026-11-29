@@ -527,7 +527,7 @@ function seed(dataDir) {
     "---\nstatus: ready-for-review\npr: https://github.com/acme/storefront/pull/482\n---\n\n## TL;DR\nApple Pay ships behind `wallets`; 20 checkout tests pass and it was verified in Safari with a sandbox card. PR #482 needs a reviewer from payments.\n",
   );
   // One of each kind the Inbox shows: a question with options, an older
-  // one-line question and an approval; a "For you" to-do below.
+  // one-line question and an approval; two asks you dismissed are the to-dos below.
   const ask = (id, taskId, kind, text, ago) => ({ id, key: `${taskId}:${kind}:${id}`, taskId, kind, text, state: "open", createdAt: now() - ago });
   fs.writeFileSync(
     path.join(tdir, "decisions.json"),
@@ -541,13 +541,15 @@ function seed(dataDir) {
       ),
       ask("d-demo2", "t-241125-web-131-rate-limit", "question", "Keep the old `/search/v1` route for one more release? Recommended: yes, two partners still call it.", 4700),
       ask("d-demo3", "t-241125-web-131-rate-limit", "action", 'Post in #api-partners: "Search gets a rate limit next week (600 requests a minute per API key). Reply here if that is too low for you."', 1500),
+      { ...ask("d-demo4", "t-241125-web-124-apple-pay", "question", "Merge #482 now, or wait for the payments team's review?\nA) Wait for payments (recommended)\nB) Merge now: CI is green", 1500), state: "dismissed" },
+      { ...ask("d-demo5", "t-241124-web-127-cdn", "action", "Add `CDN_TOKEN` to `.env` (Cloudflare › My Profile › API Tokens, scope Images:Edit): the image migration can't start without it.", 1000), state: "dismissed" },
     ]),
   );
   fs.writeFileSync(
     path.join(tdir, "todos.json"),
     JSON.stringify([
-      { key: "merge-482", text: "Merge #482 once payments approves", taskId: "t-241125-web-124-apple-pay", url: `${GH}/482`, done: false, createdAt: now() - 1400 },
-      { key: "you:t-241124-web-127-cdn:1", text: "Add `CDN_TOKEN` to `.env`: Cloudflare › My Profile › API Tokens, scope Images:Edit. The image migration can't start without it.", taskId: "t-241124-web-127-cdn", done: false, createdAt: now() - 900 },
+      { key: "dismissed:d-demo4", text: "Merge #482 now, or wait for the payments team's review?\nA) Wait for payments (recommended)\nB) Merge now: CI is green", taskId: "t-241125-web-124-apple-pay", url: "", kind: "question", decisionId: "d-demo4", done: false, createdAt: now() - 1400 },
+      { key: "dismissed:d-demo5", text: "Add `CDN_TOKEN` to `.env` (Cloudflare › My Profile › API Tokens, scope Images:Edit): the image migration can't start without it.", taskId: "t-241124-web-127-cdn", url: "", kind: "action", decisionId: "d-demo5", done: false, createdAt: now() - 900 },
     ]),
   );
   fs.writeFileSync(

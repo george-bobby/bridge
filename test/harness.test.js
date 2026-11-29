@@ -268,7 +268,7 @@ test("needs-input → decision → answer goes back to the worker → ready", as
   assert.ok(!(await api("GET", "/api/inbox")).decisions.some((x) => x.id === d.id), "decision closed");
 });
 
-test("a report's options reach the Inbox; For you items are to-dos", async () => {
+test("a report's options reach the Inbox; For you stays in the report", async () => {
   const t = await spawnTask("needs a token", "stub:report=needs-input\nstub:you=Add FOO_TOKEN to .env\nstub:question=Which region?\\nA) EU (recommended)\\nB) US");
   await waitFor(statusIs(t.taskId, "needs-input"), 15000, "needs-input");
   const inbox = await api("GET", "/api/inbox");
@@ -276,33 +276,46 @@ test("a report's options reach the Inbox; For you items are to-dos", async () =>
   assert.deepEqual(mine.map((x) => x.kind), ["question"], "no fallback question on top of the real one");
   assert.equal(mine[0].question, "Which region?");
   assert.deepEqual(mine[0].options.map((o) => [o.key, o.recommended]), [["A", true], ["B", false]]);
-  const todo = inbox.todos.find((x) => x.taskId === t.taskId && x.key.startsWith("you:"));
-  assert.equal(todo && todo.text, "Add FOO_TOKEN to .env");
+  assert.ok(!inbox.todos.some((x) => x.taskId === t.taskId), "no automatic to-dos: For you stays in the report");
+  // A report that needs you and asks nothing still files one item.
+  const only = await spawnTask("only you", "stub:report=blocked\nstub:you=Add BAR_TOKEN to .env");
+  await waitFor(statusIs(only.taskId, "blocked"), 15000, "blocked");
+  const items = (await api("GET", "/api/inbox")).decisions.filter((x) => x.taskId === only.taskId);
+  assert.deepEqual(items.map((x) => x.text), ["blocked: Stub worker finished with blocked."]);
 });
 
-test("a rewritten report files nothing twice; what you closed stays closed", async () => {
-  const t = await spawnTask("refile", "stub:report=needs-input\nstub:question=Q-refile?\nstub:question=Q-keep?\nstub:you=Add FOO_TOKEN");
+test("an ask you dismiss becomes a to-do; a rewritten report files nothing twice; what you closed stays closed", async () => {
+  const t = await spawnTask("refile", "stub:report=needs-input\nstub:question=Q-refile?\\nA) Now\\nB) Later\nstub:question=Q-keep?\nstub:action=Post the release note");
   await waitFor(statusIs(t.taskId, "needs-input"), 15000, "needs-input");
   await waitFor(idle(t.taskId), 5000, "idle");
   const first = await api("GET", "/api/inbox");
-  const q = first.decisions.find((x) => x.taskId === t.taskId && x.text === "Q-refile?");
+  const q = first.decisions.find((x) => x.taskId === t.taskId && x.question === "Q-refile?");
   const keep = first.decisions.find((x) => x.taskId === t.taskId && x.text === "Q-keep?");
-  const todo = first.todos.find((x) => x.taskId === t.taskId);
-  assert.equal(cli("dismiss", q.id).code, 0);
-  assert.equal(cli("todo", "done", todo.key).code, 0);
+  const action = first.decisions.find((x) => x.taskId === t.taskId && x.kind === "action");
+  for (const d of [q, action]) assert.equal((await api("POST", `/api/decisions/${d.id}`, { action: "dismiss" })).ok, true);
+  const todos = (await api("GET", "/api/inbox")).todos.filter((x) => x.taskId === t.taskId);
+  assert.deepEqual(todos.map((x) => [x.key, x.kind, x.text, x.question]), [
+    [`dismissed:${q.id}`, "question", "Q-refile?\nA) Now\nB) Later", "Q-refile?"],
+    [`dismissed:${action.id}`, "action", "Post the release note", "Post the release note"],
+  ], "its text, task and kind, to open its chat from");
+  assert.equal(todos[0].title, "refile");
+  assert.equal((await api("POST", `/api/decisions/${q.id}`, { action: "dismiss" })).ok, true);
+  assert.equal((await api("GET", "/api/inbox")).todos.filter((x) => x.decisionId === q.id).length, 1, "dismissing twice files one to-do");
+  for (const x of todos) assert.equal((await api("POST", "/api/todos/done", { key: x.key })).ok, true);
+  assert.equal((await api("POST", "/api/todos/done", { key: todos[0].key })).status, 400, "ticked off once");
   const hash = meta(t.taskId).reportHash;
   // Same asks, new report bytes (the status line changes).
   assert.equal(cli("followup", t.taskId, "stub:report=blocked").code, 0);
   await waitFor(() => meta(t.taskId).reportHash !== hash, 15000, "report rewritten");
   await waitFor(idle(t.taskId), 5000, "idle");
   const after = await api("GET", "/api/inbox");
-  assert.deepEqual(after.decisions.filter((x) => x.taskId === t.taskId).map((x) => x.id), [keep.id], "the open ask kept its id; the dismissed one stayed dismissed");
-  assert.ok(!after.todos.some((x) => x.taskId === t.taskId), "a ticked-off For you item stays ticked off");
+  assert.deepEqual(after.decisions.filter((x) => x.taskId === t.taskId).map((x) => x.id), [keep.id], "the open ask kept its id; the dismissed ones stayed dismissed");
+  assert.ok(!after.todos.some((x) => x.taskId === t.taskId), "a ticked-off to-do stays ticked off");
   const all = JSON.parse(fs.readFileSync(path.join(DATA, "tasks", "decisions.json"), "utf8"));
-  assert.equal(all.filter((x) => x.taskId === t.taskId && x.text === "Q-refile?").length, 1);
+  assert.equal(all.filter((x) => x.taskId === t.taskId && x.text.startsWith("Q-refile?")).length, 1);
 });
 
-test("defer hides a decision until its day; duplicate to-dos are refused", async () => {
+test("defer hides a decision until its day; a session's dismissal is no to-do", async () => {
   const t = await spawnTask("two questions", "stub:report=needs-input\nstub:question=First?\nstub:question=Second?");
   await waitFor(statusIs(t.taskId, "needs-input"), 15000);
   const ds = (await api("GET", "/api/inbox")).decisions.filter((x) => x.taskId === t.taskId);
@@ -312,11 +325,12 @@ test("defer hides a decision until its day; duplicate to-dos are refused", async
   const open = (await api("GET", "/api/inbox")).decisions.filter((x) => x.taskId === t.taskId);
   assert.deepEqual(open.map((x) => x.id), [ds[0].id]);
 
-  assert.equal(cli("todo", "add", "merge-42", "Merge PR 42").code, 0);
-  const dup = cli("todo", "add", "merge-42", "Merge PR 42 again");
-  assert.equal(dup.code, 3);
-  assert.match(dup.err, /already on the list/);
-  assert.equal(cli("todo", "done", "merge-42").code, 0);
+  const u = await spawnTask("session dismiss", "stub:report=needs-input\nstub:question=Drop it?");
+  await waitFor(statusIs(u.taskId, "needs-input"), 15000);
+  const d = (await api("GET", "/api/inbox")).decisions.find((x) => x.taskId === u.taskId);
+  assert.equal(cliAs({ BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: "orchestrator" }, "dismiss", d.id).code, 0);
+  assert.ok(!(await api("GET", "/api/inbox")).todos.some((x) => x.taskId === u.taskId), "only what you dismiss becomes a to-do");
+  assert.equal(cli("todo", "add", "merge-42", "Merge PR 42").code, 2, "sessions add no to-dos");
 
   const c = cli("status", "--since", "1h");
   assert.equal(c.code, 0, c.err);
@@ -1058,13 +1072,14 @@ test("deleting a chat clears its to-dos and decisions", async () => {
     const i = await api("GET", "/api/inbox");
     return [...i.decisions, ...i.todos].filter((x) => x.taskId === id);
   };
-  const done = await spawnTask("delete me", "stub:report=ready-for-review\nstub:you=Merge it");
+  const done = await spawnTask("delete me", "stub:report=needs-input\nstub:question=Merge it?");
   const asking = await spawnTask("delete me too", "stub:report=needs-input\nstub:question=Keep it?");
-  await waitFor(statusIs(done.taskId, "ready-for-review"), 15000);
+  await waitFor(statusIs(done.taskId, "needs-input"), 15000);
   await waitFor(statusIs(asking.taskId, "needs-input"), 15000);
   await waitFor(idle(done.taskId), 5000);
   await waitFor(idle(asking.taskId), 5000);
-  assert.equal((await mine(done.taskId)).length, 1, "For you to-do");
+  await api("POST", `/api/decisions/${(await mine(done.taskId))[0].id}`, { action: "dismiss" });
+  assert.deepEqual((await api("GET", "/api/inbox")).todos.filter((x) => x.taskId === done.taskId).map((x) => x.text), ["Merge it?"], "the ask you dismissed is a to-do");
   assert.ok((await mine(asking.taskId)).length >= 1, "open decision");
 
   assert.equal((await api("DELETE", `/api/runs/${done.taskId}`)).ok, true);
@@ -1084,10 +1099,11 @@ test("archiving a chat clears its Inbox items and hides it; unarchiving brings i
     return [...i.decisions, ...i.todos].filter((x) => x.taskId === id);
   };
   const summary = async (id) => (await api("GET", "/api/runs")).runs.find((r) => r.runId === id);
-  const t = await spawnTask("archive me", "stub:report=ready-for-review\nstub:you=Merge it");
+  const t = await spawnTask("archive me", "stub:report=ready-for-review\nstub:question=Merge it?\nstub:question=And tag it?");
   await waitFor(statusIs(t.taskId, "ready-for-review"), 15000);
   await waitFor(idle(t.taskId), 5000);
-  assert.equal((await mine(t.taskId)).length, 1, "For you to-do");
+  await api("POST", `/api/decisions/${(await mine(t.taskId))[0].id}`, { action: "dismiss" });
+  assert.deepEqual((await mine(t.taskId)).map((x) => x.text), ["And tag it?", "Merge it?"], "an open ask and a to-do");
 
   assert.equal((await api("POST", `/api/runs/${t.taskId}/archive`, {})).archived, true);
   assert.deepEqual(await mine(t.taskId), []);
@@ -1095,6 +1111,7 @@ test("archiving a chat clears its Inbox items and hides it; unarchiving brings i
   assert.ok(!(await api("GET", "/api/tasks")).tasks.some((x) => x.id === t.taskId), "out of bridge status");
   assert.ok(!(await api("GET", "/api/sessions")).sessions.some((x) => x.id === t.taskId), "out of the roster");
   assert.equal(meta(t.taskId).status, "ready-for-review", "status kept");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(DATA, "tasks", "todos.json"), "utf8")).find((x) => x.taskId === t.taskId).done, true, "its to-do closed");
 
   assert.equal((await api("POST", `/api/runs/${t.taskId}/archive`, { archived: false })).archived, false);
   assert.equal((await summary(t.taskId)).archived, false);
