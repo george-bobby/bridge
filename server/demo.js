@@ -63,6 +63,8 @@ function pulls() {
       pr(451, "fix(email): currency symbol in order confirmations", { state: "MERGED", review: "APPROVED", add: 22, del: 9, comments: 2, ago: 7 * DAY }),
       pr(465, "feat(checkout): saved cards (WEB-122)", { state: "MERGED", review: "APPROVED", add: 517, del: 93, comments: 17, ago: 5 * DAY }),
     ],
+    closed: [],
+    totals: { mine: 4, review: 2, merged: 4 },
     at: Date.now(),
   };
 }

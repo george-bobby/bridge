@@ -416,7 +416,7 @@ final class AppModel {
             reviewPulls = pulls["review"].array.map(PullRequest.init)
             mergedPulls = pulls["merged"].array.map(PullRequest.init)
             var byURL: [String: PullRequest] = [:]
-            for p in openPulls + reviewPulls + mergedPulls where byURL[norm(p.url)] == nil { byURL[norm(p.url)] = p }
+            for p in openPulls + reviewPulls + mergedPulls + pulls["closed"].array.map(PullRequest.init) where byURL[norm(p.url)] == nil { byURL[norm(p.url)] = p }
             pullsByURL = byURL
         }
     }

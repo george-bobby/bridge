@@ -635,10 +635,11 @@ async function handle(req, res) {
   const src = req.method === "GET" && p.match(/^\/api\/sources\/(pulls|linear|ports|vercel|incidents|granola|datadog|modal)$/);
   if (src) {
     try {
-      const data = await sources[src[1]]({ refresh: url.searchParams.get("refresh") === "1" });
+      // ?account=<login>: the GitHub feed as one of gh's accounts (server/sources.js).
+      const data = await sources[src[1]]({ refresh: url.searchParams.get("refresh") === "1", account: url.searchParams.get("account") || "" });
       sendJson(res, 200, { ok: true, ...data });
     } catch (e) {
-      sendJson(res, 502, { ok: false, error: String(e.message || e) });
+      sendJson(res, e.status || 502, { ok: false, error: String(e.message || e) });
     }
     return;
   }
@@ -1216,6 +1217,9 @@ async function handle(req, res) {
   if (req.method === "POST" && p === "/api/config") {
     try {
       const incoming = JSON.parse((await readBody(req)) || "{}");
+      // The GitHub feed's default account: one gh is logged in to, or "" for gh's active one.
+      const gha = incoming.harness && incoming.harness.githubAccount;
+      if (gha && !(await accounts.list({ refresh: true })).some((a) => a.host === "github.com" && a.login === String(gha))) throw new Error(`gh isn't logged in to ${gha} on github.com (gh auth login)`);
       const config = store.writeConfig(incoming);
       const h = incoming.harness || {};
       if (h.pipelineProject != null || h.linearTeam != null || h.pipelineModel != null) refreshIdentity();

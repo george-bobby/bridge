@@ -481,6 +481,21 @@ test("away leaves no prompt waiting; full access answers Claude Code's own; a ti
   assert.equal(logged().length, before, "normal mode adds nothing to the digest");
 });
 
+test("the GitHub feed as one of gh's accounts: ?account, Settings' default, unknown logins refused", async () => {
+  const logins = (await api("GET", "/api/github/accounts")).accounts.map((a) => a.login);
+  assert.deepEqual(logins, ["alex", "alex-work"]);
+  assert.equal((await api("GET", "/api/sources/pulls?refresh=1")).login, "alex", "gh's active account");
+  assert.equal((await api("GET", "/api/sources/pulls?account=alex-work")).login, "alex-work");
+  const bad = await api("GET", "/api/sources/pulls?account=mallory");
+  assert.equal(bad.status, 400);
+  assert.match(bad.error, /isn't logged in to mallory/);
+  assert.equal((await api("POST", "/api/config", { harness: { githubAccount: "mallory" } })).status, 400, "only an account gh holds");
+  assert.equal((await api("POST", "/api/config", { harness: { githubAccount: "alex-work" } })).config.harness.githubAccount, "alex-work");
+  assert.equal((await api("GET", "/api/sources/pulls")).login, "alex-work", "Settings' pick is the default");
+  assert.equal((await api("POST", "/api/config", { harness: { githubAccount: "" } })).config.harness.githubAccount, "");
+  assert.equal((await api("GET", "/api/sources/pulls")).login, "alex");
+});
+
 test("subagents and background commands become tasks, apart from the parent's steps", async () => {
   const t = await spawnTask("tasky", "stub:tasks\nstub:report=ready-for-review");
   await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "report");
