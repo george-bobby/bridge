@@ -44,7 +44,8 @@ function rootDir() {
 }
 const rootProject = () => {
   const r = rootPrefs();
-  return { id: DEFAULT, name: r.name || "Default", path: rootDir(), root: true, auto: automation(r.auto), ...(r.github ? { github: r.github } : {}), ...(r.linear ? { linear: r.linear } : {}) };
+  // The demo's fictional team shows a fictional folder until one is picked, never this Mac's home.
+  return { id: DEFAULT, name: r.name || "Default", path: env.demo && !r.path ? "/Users/you/Development" : rootDir(), root: true, auto: automation(r.auto), ...(r.github ? { github: r.github } : {}), ...(r.linear ? { linear: r.linear } : {}) };
 };
 
 /**

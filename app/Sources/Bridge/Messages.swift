@@ -181,6 +181,12 @@ struct MessageStepper: View {
 
     func show() { gen += 1; open = true }
 
+    /// Now, and nothing pending: a click on what opened it.
+    func close() {
+        gen += 1
+        if open { withAnimation(M.exit) { open = false } }
+    }
+
     func hover(_ inside: Bool) {
         gen += 1
         let g = gen

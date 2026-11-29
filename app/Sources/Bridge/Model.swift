@@ -277,7 +277,7 @@ enum Route: Hashable {
         case .pulls: return "GitHub"
         case .linear: return "Linear"
         case .vercel: return "Vercel"
-        case .incidents: return "Incidents"
+        case .incidents: return "incident.io"
         case .granola: return "Granola"
         case .datadog: return "Datadog"
         case .modal: return "Modal"
@@ -636,9 +636,17 @@ final class AppModel {
     var decisions: [JSON] { inbox["decisions"].array }
     var permissions: [JSON] { inbox["permissions"].array }
     var todos: [JSON] { inbox["todos"].array }
-    var needsCount: Int { boardSessions.filter { column(of: $0) == .needs }.count + decisions.count + permissions.count }
+    /// Sessions waiting on you that no Inbox ask already stands for, so one
+    /// wait is counted once.
+    var needsSessions: [Session] {
+        let asked = Set(decisions.map { $0["taskId"].string } + permissions.map { $0["runId"].string })
+        return boardSessions.filter { column(of: $0) == .needs && !asked.contains($0.id) }
+    }
+    var needsCount: Int { needsSessions.count + decisions.count + permissions.count }
 
-    var liveCount: Int { boardSessions.filter { isLive($0) }.count }
+    /// Working right now: live and not waiting on you.
+    var runningSessions: [Session] { boardSessions.filter { isLive($0) && column(of: $0) != .needs } }
+    var liveCount: Int { runningSessions.count }
 
     func isLive(_ s: Session) -> Bool { running.contains(s.id) || s.action == "running" || s.j["live"].bool }
     func isAwaiting(_ s: Session) -> Bool { awaiting.contains(s.id) || s.j["awaiting"].bool }
@@ -816,6 +824,12 @@ final class AppModel {
     func compose(in projectId: String?) {
         composeProject = projectId
         withAnimation(M.page) { composeOpen = true }
+    }
+
+    /// The project you're looking at: the open chat's, else the filter.
+    var contextProject: String? {
+        if case .session(let id) = route, let s = sessions.first(where: { $0.id == id }), project(s.project) != nil { return s.project }
+        return projectFilter
     }
 
     // MARK: Slack
@@ -1467,6 +1481,14 @@ final class AppModel {
     }
 
     /// The server gathers the catch-up and hands it to the orchestrator in one turn.
+    static let catchUpPrompt = "What's the status now?"
+
+    /// Catch up: the short question, sent to the orchestrator (after its turn, if one runs).
+    func catchUp(_ orchestrator: String) async {
+        open(orchestrator)
+        await send(Self.catchUpPrompt, to: orchestrator, mode: .queue)
+    }
+
     func brief(_ orchestrator: String = "orchestrator", since: String = "8h") async {
         await act {
             let out = try await API.post("/api/brief", ["since": since, "orchestrator": orchestrator])

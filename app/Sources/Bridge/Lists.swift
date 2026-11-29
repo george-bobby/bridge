@@ -398,22 +398,17 @@ struct HomeView: View {
                 VStack(alignment: .leading, spacing: 28) {
                     Text(greeting).font(T.ui(22, .semibold)).foregroundStyle(T.text).padding(.top, 6).rise(0)
                     stats.rise(1)
-                    let needs = model.boardSessions.filter { model.column(of: $0) == .needs }
-                    let live = model.boardSessions.filter { model.isLive($0) && model.column(of: $0) != .needs }
-                    Card(title: "Needs you", count: needs.count + model.decisions.count, icon: AnyView(StatusIcon(kind: .attention, size: 13))) {
-                        if needs.isEmpty && model.decisions.isEmpty { CardEmpty(text: "Nothing is waiting on you.") }
-                        ForEach(model.decisions.prefix(4), id: \.self) { d in
-                            HoverRow {
-                                HStack(spacing: 10) {
-                                    Image(systemName: d["kind"].string == "action" ? "hand.raised" : "questionmark.bubble").foregroundStyle(T.orange).frame(width: 14)
-                                    Text(d["title"].nonEmpty ?? d["taskId"].string).font(T.ui(13, .medium)).lineLimit(1)
-                                    Text(inline(d["text"].string.replacingOccurrences(of: "\n", with: " "))).font(T.ui(12.5)).foregroundStyle(T.text3).lineLimit(1)
-                                    Spacer()
-                                }
-                            }
-                            .onTapGesture { model.route = .inbox }
+                    let live = model.runningSessions
+                    Card(title: "Needs you", count: model.needsCount, icon: AnyView(StatusIcon(kind: .attention, size: 13))) {
+                        if model.needsCount == 0 { CardEmpty(text: "Nothing is waiting on you.") }
+                        ForEach(model.permissions.prefix(4), id: \.self) { p in
+                            AskRow(icon: "lock.open", title: p["title"].nonEmpty ?? p["runId"].string,
+                                   text: "Allow \(p["display"].nonEmpty ?? p["tool"].string)? `\(p["command"].nonEmpty ?? p["summary"].string)`")
                         }
-                        ForEach(needs.prefix(6)) { SessionRow(session: $0) }
+                        ForEach(model.decisions.prefix(4), id: \.self) { d in
+                            AskRow(icon: d["kind"].string == "action" ? "hand.raised" : "questionmark.bubble", title: d["title"].nonEmpty ?? d["taskId"].string, text: d["text"].string)
+                        }
+                        ForEach(model.needsSessions.prefix(6)) { SessionRow(session: $0) }
                     }
                     .rise(2)
                     if !live.isEmpty {
@@ -476,6 +471,27 @@ struct HomeView: View {
         .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(T.raised.opacity(0.5)))
         .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(T.line, lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+    }
+}
+
+/// One Inbox ask on Home: what it is, whose it is, and a line of it; a click
+/// opens the Inbox to answer it.
+private struct AskRow: View {
+    @Environment(AppModel.self) var model
+    let icon: String
+    let title: String
+    let text: String
+
+    var body: some View {
+        HoverRow {
+            HStack(spacing: 10) {
+                Image(systemName: icon).foregroundStyle(T.orange).frame(width: 14)
+                Text(title).font(T.ui(13, .medium)).lineLimit(1)
+                Text(inline(text.replacingOccurrences(of: "\n", with: " "))).font(T.ui(12.5)).foregroundStyle(T.text3).lineLimit(1)
+                Spacer()
+            }
+        }
+        .onTapGesture { model.route = .inbox }
     }
 }
 
@@ -595,7 +611,7 @@ struct BoardView: View {
                 ArchivedToggle()
                 ProjectFilterMenu()
                 SearchField(text: $query.v).frame(width: 200)
-                IconButton(icon: "plus", help: "New task (⌘N)") { model.compose(in: model.projectFilter) }
+                IconButton(icon: "plus", help: "New task (⌘N)") { model.compose(in: model.contextProject) }
             }
             GeometryReader { g in
                 // Columns share the width, down to 210pt each; below that the board scrolls.
@@ -755,7 +771,7 @@ struct SessionsView: View {
                 ArchivedToggle()
                 ProjectFilterMenu()
                 SearchField(text: $query.v).frame(width: 220)
-                IconButton(icon: "plus", help: "New task (⌘N)") { model.compose(in: model.projectFilter) }
+                IconButton(icon: "plus", help: "New task (⌘N)") { model.compose(in: model.contextProject) }
             }
             if model.showArchived { archivedList } else { liveList }
         }

@@ -1166,7 +1166,7 @@ async function handle(req, res) {
     // now the only way out was to go digging for the session id by hand.
     if (req.method === "GET" && verb === "terminal") {
       try {
-        sendJson(res, 200, { ok: true, ...jobs.terminalInfo(id, { config: store.readConfig() }) });
+        sendJson(res, 200, { ok: true, ...(env.demo ? require("./demo").terminal(id) : jobs.terminalInfo(id, { config: store.readConfig() })) });
       } catch (e) {
         sendJson(res, 404, { ok: false, error: String(e.message || e) });
       }

@@ -391,7 +391,7 @@ struct LocalStat: View {
         VStack(alignment: .leading, spacing: 3) {
             Text("Through Bridge · \(title)").font(T.ui(11)).foregroundStyle(T.text3)
             HStack(spacing: 4) {
-                Text(verbatim: "\(b["turns"].int) turns")
+                Text(verbatim: Fmt.plural(b["turns"].int, "turn"))
                 Text("·").foregroundStyle(T.text3)
                 Text(verbatim: "\(Fmt.tokens(b["tokens"].int)) tokens")
             }

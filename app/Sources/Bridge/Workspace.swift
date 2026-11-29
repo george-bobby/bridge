@@ -13,12 +13,12 @@ struct Sidebar: View {
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 2) {
-                    ActionRow(icon: "square.and.pencil", label: "New task", keys: "⌘N", on: model.route == .compose) { model.compose(in: model.projectFilter) }
+                    ActionRow(icon: "square.and.pencil", label: "New task", keys: "⌘N", on: model.route == .compose) { model.compose(in: model.contextProject) }
                     ActionRow(icon: "magnifyingglass", label: "Search", keys: "⌘K") { model.paletteOpen = true }
 
                     SideLabel("Overview")
                     NavItem(icon: "house", label: "Home", route: .home)
-                    NavItem(icon: "tray", label: "Inbox", route: .inbox, badge: model.decisions.count + model.todos.count, hot: !model.decisions.isEmpty)
+                    NavItem(icon: "tray", label: "Inbox", route: .inbox, badge: model.decisions.count + model.permissions.count, hot: true)
                     NavItem(icon: "rectangle.stack", label: "Sessions", route: model.sessionsRoute, also: [.board, .sessions],
                             count: model.boardSessions.filter { model.inFilter($0) && model.column(of: $0) != .done }.count)
 
@@ -124,10 +124,11 @@ struct SidebarFooter: View {
             HStack(spacing: 6) {
                 Circle().fill(model.connected ? T.green : T.red).frame(width: 7, height: 7)
                     .shadow(color: (model.connected ? T.green : T.red).opacity(0.6), radius: 3)
-                Text(model.connected ? "\(model.sessions.filter(model.isLive).count) running" : "Offline").font(T.ui(11.5)).foregroundStyle(T.text3)
+                Text(verbatim: model.connected ? "\(model.liveCount) running" : "Offline").font(T.ui(11.5)).foregroundStyle(T.text3)
                     .contentTransition(.numericText())
                 Spacer()
-                IconButton(icon: "gauge.with.dots.needle.50percent", help: "Usage", on: model.route == .usage) { model.route = .usage }
+                // The gauges above open Usage when there are any.
+                if providers.isEmpty { IconButton(icon: "gauge.with.dots.needle.50percent", help: "Usage", on: model.route == .usage) { model.route = .usage } }
             }
             .padding(.horizontal, 4)
         }
@@ -184,11 +185,16 @@ struct ProjectSection: View {
     var body: some View {
         let sessions = model.sidebarSessions(in: project.id)
         VStack(alignment: .leading, spacing: 1) {
-            HStack(spacing: 6) {
-                Image(systemName: "chevron.right").font(.system(size: 8.5, weight: .bold)).foregroundStyle(T.text3).frame(width: 10)
-                    .rotationEffect(.degrees(collapsed ? 0 : 90))
+            // The badge and name sit on the icon and label columns of every
+            // other row; the chevron follows the name.
+            HStack(spacing: 10) {
                 ProjectBadge(project: project)
-                Text(project.name).font(T.ui(13.5, .medium)).foregroundStyle(model.projectFilter == project.id ? T.text : T.text2).lineLimit(1)
+                HStack(spacing: 5) {
+                    Text(project.name).font(T.ui(13.5, .medium)).foregroundStyle(model.projectFilter == project.id ? T.text : T.text2).lineLimit(1)
+                    Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold)).foregroundStyle(T.text3)
+                        .rotationEffect(.degrees(collapsed ? 0 : 90))
+                        .opacity(collapsed || hover.v ? 1 : 0)
+                }
                 Spacer(minLength: 4)
                 if !sessions.isEmpty {
                     Text(verbatim: "\(sessions.count)").font(T.ui(11.5)).foregroundStyle(T.text3)
@@ -228,10 +234,9 @@ struct ProjectSection: View {
                             .transition(.opacity.combined(with: .move(edge: .leading)))
                     }
                     if sessions.count > 8 && !showAll.v {
-                        LinkButton("Show \(sessions.count - 8) more") { withAnimation(M.snappy) { showAll.v = true } }.padding(.leading, 34).frame(height: 24)
+                        LinkButton("Show \(sessions.count - 8) more") { withAnimation(M.snappy) { showAll.v = true } }.padding(.leading, 38).frame(height: 24)
                     }
                 }
-                .padding(.leading, 12)
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
