@@ -334,7 +334,7 @@ struct ProjectBadge: View {
     let project: Project
     var size: CGFloat = 18
     var body: some View {
-        RoundedRectangle(cornerRadius: size * 0.28, style: .continuous).fill(project.root ? T.text3.opacity(0.35) : Avatar.color(for: project.name))
+        RoundedRectangle(cornerRadius: size * 0.28, style: .continuous).fill(project.root ? T.text3.opacity(0.75) : Avatar.color(for: project.name))
             .overlay {
                 if project.root { Image(systemName: "house.fill").font(.system(size: size * 0.5, weight: .semibold)).foregroundStyle(.white) }
                 else { Text(project.name.prefix(1).uppercased()).font(.system(size: size * 0.58, weight: .bold)).foregroundStyle(.white) }
