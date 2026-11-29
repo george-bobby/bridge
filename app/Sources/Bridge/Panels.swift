@@ -25,7 +25,7 @@ struct MemoryView: View {
             PageHeader(title: "Memory", subtitle: "shared by Claude, Codex, Cursor and Devin in \(model.project(model.memoryProject)?.name ?? "this project")", icon: "book.closed") {
                 projectPicker
                 actions
-                IconButton(icon: "folder", help: "Show in Finder") { if let d = list.v["dir"].nonEmpty { NSWorkspace.shared.open(URL(fileURLWithPath: d)) } }
+                IconButton(icon: "folder", help: "Show in Finder") { if let d = list.v["dir"].nonEmpty { showFolder(d) } }
             }
             HStack(spacing: 0) {
                 sidebar.frame(width: 300)

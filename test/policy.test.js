@@ -123,6 +123,23 @@ test("Bridge's own API: a session writes only what bin/bridge sends; reads pass"
   assert.equal(verdict("curl -X POST http://localhost:39999/api/login -d x"), "ask", "another local server's API asks");
 });
 
+test("Bridge's own API under another spelling of loopback is still Bridge's", () => {
+  // Each reaches the server (curl and getaddrinfo read numeric IPv4 like the URL parser does) with a Host header added.
+  const port = require("../server/env").port;
+  for (const host of ["2130706433", "0x7f000001", "0177.0.0.1", "localhost.", "[::ffff:127.0.0.1]", "[::ffff:7f00:1]"]) {
+    for (const c of [`curl -X POST http://${host}:${port}/api/config -H 'Host: localhost' -d '{}'`, `curl -XPOST ${host}:${port}/api/env -d x`, `python3 -c "urlopen(Request('http://${host}:${port}/api/config', data=b'x', headers={'Host': 'localhost'}))"`]) {
+      assert.equal(verdict(c), "deny", c);
+    }
+  }
+  // A zero-padded port is the same port to curl, nc and bash.
+  for (const c of [`curl -X POST http://127.0.0.1:0${port}/api/config -d '{}'`, `curl -XPOST localhost:00${port}/api/env -d x`, `printf 'POST /api/config' | nc 127.0.0.1 0${port}`, `socat - TCP:127.0.0.1:0${port}`, `exec 3<>/dev/tcp/127.0.0.1/0${port}`]) {
+    assert.equal(verdict(c), "deny", c);
+  }
+  assert.equal(verdict(`curl -X POST http://2130706433:${port}/api/runs/t-1/event -d '{}'`), "pass", "bin/bridge's routes stay open");
+  assert.equal(verdict("curl -X POST https://example.com/hook -d x"), "ask", "an outward write still asks");
+  assert.equal(verdict(`node -e "fetch('https://example.com/x', { method: 'POST' })"`), "pass", "a script's outward call isn't this rule's");
+});
+
 test("archive, stop and rename (bridge archive|unarchive|stop|rename) are an orchestrator's writes only", () => {
   const port = require("../server/env").port;
   const as = (role, p) => (check("Bash", { command: `curl -X POST http://127.0.0.1:${port}${p} -d '{}'` }, { ...P, role }) || { decision: "pass" }).decision;
@@ -166,6 +183,16 @@ test("gh: PR workflow passes, merges and issue writes ask, review replies follow
     assert.equal(verdict(ask), "ask", ask);
   }
   assert.equal(verdict("curl -s http://127.0.0.1:4319/api/state"), "pass");
+});
+
+test("gh: a flag before the command or a method spelled another way still asks", () => {
+  // gh (cobra/pflag) runs every one of these as the merge, close, ticket or delete it is.
+  for (const ask of ["gh pr -R o/r merge 12 --admin", "gh pr --repo o/r merge 12", "gh pr --repo=o/r close 12", "gh -R o/r pr merge 12", "gh issue -R o/r create -t x", "gh api -XPUT repos/o/r/pulls/12/merge", "gh api -X=PUT repos/o/r/pulls/12/merge", "gh api --method=PUT repos/o/r/pulls/12/merge", "gh api repos/o/r/pulls/12/merge -iXPUT", "gh api -fmerge_method=squash repos/o/r/pulls/12/merge", "gh api --field=title=x repos/o/r/issues", "gh api --method=DELETE repos/o/r"]) {
+    assert.equal(verdict(ask), "ask", ask);
+  }
+  // A header value is not the endpoint: this is still the merge, not "another write".
+  assert.equal(bash('gh api -H "Accept: application/vnd.github+json" -X PUT repos/o/r/pulls/12/merge').category, "prMerge");
+  for (const ok of ["gh pr -R o/r view 12", "gh api --method=GET search/issues -f q=x", "gh api -H 'Accept: application/json' repos/o/r/pulls/12", "gh pr -R o/r create --fill"]) assert.equal(verdict(ok), "pass", ok);
 });
 
 test("a project with auto-merge on merges without asking; admin merges and closes still ask", () => {
@@ -235,4 +262,36 @@ test("the hook script speaks the PreToolUse protocol and fails open", () => {
 
   const broken = spawnSync(process.execPath, [hook], { input: JSON.stringify({ tool_name: "Bash", tool_input: { command: "pkill node" } }), encoding: "utf8", env: { ...process.env, MCP_READ_PREFIXES: "docs_,(" } });
   assert.equal(JSON.parse(broken.stdout).hookSpecificOutput.permissionDecision, "deny");
+});
+
+test("Bridge's own state: a session writes only its report and memory proposals there", () => {
+  const data = process.env.BRIDGE_DATA_DIR;
+  const fs = require("fs");
+  const o = { ...P, task: "t-1" };
+  const v = (tool, p) => (check(tool, tool === "NotebookEdit" ? { notebook_path: p } : { file_path: p, content: "x" }, o) || { decision: "pass" }).decision;
+  // The policy, mode and auto-merge this guard reads, every chat, and the rules and memory every session is given.
+  for (const rel of ["config.json", "projects.json", "default.json", "rules.md", "pipeline.md", "runs/t-1.json", "tasks/t-1/meta.json", "tasks/t-2/report.md", "memory/web/MEMORY.md", "memory/web/feedback-x.md"]) {
+    for (const tool of ["Write", "Edit", "MultiEdit"]) assert.equal(v(tool, path.join(data, rel)), "deny", `${tool} ${rel}`);
+  }
+  assert.equal(v("NotebookEdit", path.join(data, "x.ipynb")), "deny");
+  for (const rel of ["tasks/t-1/report.md", "memory/web/.proposed/feedback-x.md", "runs/plans/1790000000.000100.md"]) assert.equal(v("Write", path.join(data, rel)), "pass", rel);
+  for (const p of ["/tmp/config.json", path.join(path.dirname(data), "data-notes.md")]) assert.equal(v("Write", p), "pass", p);
+  // Through a link it is the same file.
+  const link = path.join(fs.mkdtempSync(path.join(require("os").tmpdir(), "bridge-link-")), "cfg.json");
+  fs.writeFileSync(path.join(data, "config.json"), "{}\n");
+  fs.symlinkSync(path.join(data, "config.json"), link);
+  assert.equal(v("Edit", link), "deny");
+  // A link to a file that isn't there yet: writing through it would create it in the data folder.
+  const dir = path.dirname(link);
+  fs.symlinkSync(path.join(data, "rules.md"), path.join(dir, "notes.md"));
+  assert.equal(v("Write", path.join(dir, "notes.md")), "deny");
+  fs.symlinkSync(path.join(dir, "elsewhere.md"), path.join(dir, "draft.md"));
+  assert.equal(v("Write", path.join(dir, "draft.md")), "pass", "a dangling link that stays outside");
+  // Another spelling of the folder on a case-insensitive volume is the folder; on a case-sensitive one it is another folder.
+  const shout = path.join(path.dirname(data), path.basename(data).toUpperCase(), "CONFIG.JSON");
+  assert.equal(v("Edit", shout), fs.existsSync(shout) ? "deny" : "pass", shout);
+  // Links that never end fail closed.
+  fs.symlinkSync(path.join(dir, "loop-b"), path.join(dir, "loop-a"));
+  fs.symlinkSync(path.join(dir, "loop-a"), path.join(dir, "loop-b"));
+  assert.equal(v("Write", path.join(dir, "loop-a")), "deny");
 });

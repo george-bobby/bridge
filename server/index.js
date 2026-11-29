@@ -903,6 +903,12 @@ async function handle(req, res) {
     if (req.method === "POST" && verb === "event") {
       try {
         const body = JSON.parse((await readBody(req)) || "{}");
+        // Only a linked worktree (the pipeline's `git worktree add`) that no other
+        // task holds is recorded: cleanup removes it and stops what runs in it, and
+        // any session can post here. Checked before the run is read, so
+        // read-append-save stays in one tick.
+        const named = body.worktree && path.isAbsolute(String(body.worktree)) ? String(body.worktree) : "";
+        const worktree = named && !tasks.holder(named, id) && (await tasks.linkedWorktree(named)) ? named : "";
         const run = store.loadRun(id) || store.blankRun(id, body);
         // The pipeline read the thread through the Slack connector; `message`
         // is the opening ask. Seed it once, at the top of the transcript, so
@@ -923,10 +929,11 @@ async function handle(req, res) {
           if (body[k]) run[k] = body[k];
         }
         const phase = String(body.phase || "step");
-        // A pipeline run records its worktree for cleanup and status.
-        if (body.worktree || body.branch || body.prUrl) {
+        // A pipeline run records its worktree for cleanup and status; a worker's
+        // or orchestrator's task keeps what Bridge recorded for it.
+        if (!run.kind && (worktree || body.branch || body.prUrl)) {
           const patch = {};
-          if (body.worktree && path.isAbsolute(String(body.worktree))) patch.worktree = String(body.worktree);
+          if (worktree) patch.worktree = worktree;
           if (body.branch) patch.branch = String(body.branch).slice(0, 120);
           if (body.prUrl) patch.prUrl = String(body.prUrl);
           if (Object.keys(patch).length && tasks.safeTaskId(id)) tasks.writeMeta(id, { kind: "slack", repo: jobs.resolveWorkdir(store.readConfig(), run), ...patch });

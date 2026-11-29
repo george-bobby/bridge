@@ -735,6 +735,77 @@ test("cleanup refuses unpushed work, removes with --force, keeps the branch", as
   assert.deepEqual([...inbox.decisions, ...inbox.todos].filter((x) => x.taskId === t.taskId || x.taskId === u.taskId), []);
 });
 
+test("cleanup removes only a linked worktree: an event naming any other folder can't make it stop what runs there", async () => {
+  const plain = path.join(tmp, "not-a-worktree");
+  fs.mkdirSync(plain, { recursive: true });
+  const sleeper = spawn("sleep", ["60"], { cwd: plain, stdio: "ignore" });
+  const alive = () => {
+    try {
+      process.kill(sleeper.pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  try {
+    // Any session can post emit.sh's event: a folder that isn't a worktree is not recorded.
+    const id = "1790000000.000100";
+    await api("POST", `/api/runs/${id}/event`, { phase: "build", text: "Worktree ready", worktree: plain, branch: "test/x" });
+    assert.equal(meta(id).worktree, undefined);
+    // One recorded anyway (an older event, a hand edit): the archive dialog doesn't offer it and cleanup refuses, even forced.
+    fs.writeFileSync(path.join(DATA, "tasks", id, "meta.json"), JSON.stringify({ ...meta(id), worktree: plain }));
+    assert.equal((await api("GET", `/api/runs/${id}/archive`)).worktree.owned, false);
+    const r = await api("POST", `/api/tasks/${id}/cleanup`, { force: true });
+    assert.equal(r.status, 409);
+    assert.match(r.error, /isn't a git worktree/);
+    await new Promise((done) => setTimeout(done, 300));
+    assert.ok(alive(), "nothing in the folder was stopped");
+    assert.ok(fs.existsSync(plain));
+    // The pipeline's own worktree is recorded and cleaned up; a worker's chat keeps the one Bridge made for it.
+    const wt = path.join(tmp, "wt", "pipeline-run");
+    git(["worktree", "add", "-q", "-b", "test/pipeline-run", wt]);
+    // A copy of its .git file doesn't make another folder a worktree: git's registration points back at the real one.
+    fs.copyFileSync(path.join(wt, ".git"), path.join(plain, ".git"));
+    await api("POST", "/api/runs/1790000000.000300/event", { phase: "build", text: "x", worktree: plain, branch: "test/y" });
+    assert.equal(meta("1790000000.000300").worktree, undefined);
+    assert.match((await api("POST", `/api/tasks/${id}/cleanup`, { force: true })).error || "", /isn't a git worktree/);
+    await new Promise((done) => setTimeout(done, 300));
+    assert.ok(alive(), "nothing in the folder was stopped");
+    fs.rmSync(path.join(plain, ".git"));
+    const w = await spawnTask("event target", "stub:report=ready-for-review");
+    await waitFor(idle(w.taskId), 15000);
+    await api("POST", `/api/runs/${w.taskId}/event`, { phase: "build", text: "x", worktree: wt });
+    assert.equal(meta(w.taskId).worktree, w.worktree);
+    const pid = "1790000000.000200";
+    await api("POST", `/api/runs/${pid}/event`, { phase: "build", text: "Worktree ready", worktree: wt, branch: "test/pipeline-run" });
+    assert.equal(meta(pid).worktree, wt);
+    assert.equal((await api("GET", `/api/runs/${pid}/archive`)).worktree.owned, true);
+    const c = await api("POST", `/api/tasks/${pid}/cleanup`, {});
+    assert.equal(c.ok, true, c.error);
+    assert.ok(!fs.existsSync(wt));
+  } finally {
+    sleeper.kill(); // the exact PID this test started
+  }
+});
+
+test("a worktree another task holds can't be claimed through an event, nor cleaned up through that chat", async () => {
+  const w = await spawnTask("holder", "stub:stall=20");
+  await waitFor(async () => (await api("GET", "/api/state")).jobs.running.includes(w.taskId), 10000, "worker running");
+  const s = "1790000000.000400";
+  await api("POST", `/api/runs/${s}/event`, { phase: "build", text: "Worktree ready", worktree: w.worktree, branch: "test/claim" });
+  assert.equal(meta(s).worktree, undefined, "a running worker's worktree isn't another chat's to record");
+  // Recorded anyway (an older event, a hand edit): cleanup and the archive dialog leave it to its holder.
+  fs.writeFileSync(path.join(DATA, "tasks", s, "meta.json"), JSON.stringify({ ...meta(s), worktree: w.worktree }));
+  assert.equal((await api("GET", `/api/runs/${s}/archive`)).worktree.owned, false);
+  const r = await api("POST", `/api/tasks/${s}/cleanup`, { force: true });
+  assert.equal(r.status, 409);
+  assert.match(r.error, new RegExp(`${w.taskId} is working in`));
+  assert.ok(fs.existsSync(w.worktree));
+  assert.ok((await api("GET", "/api/state")).jobs.running.includes(w.taskId), "the worker still runs");
+  await api("POST", `/api/runs/${w.taskId}/stop`);
+  await waitFor(idle(w.taskId), 10000, "worker idle");
+});
+
 test("modes: quiet takes the recommended option and stays silent; away relays everything to the orchestrator", async () => {
   // Outcomes go to the orchestrator of the task's project (the scratch repo's).
   const first = await spawnTask("modes warm-up", "stub:report=ready-for-review", { by: "orchestrator" });

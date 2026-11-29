@@ -389,6 +389,8 @@ test("Default's folder is the fallback everywhere, not the first project; only S
   // A task with no repo works in Default's folder.
   const t = await post("/api/tasks", { title: "no repo", brief: "anything", start: false });
   assert.strictEqual(t.worktree, root);
+  // Its Terminal tab tells the guard which report is its own.
+  assert.ok((await get(`/api/runs/${t.taskId}/terminal`)).command.includes(` && BRIDGE_TASK_ID=${t.taskId} BRIDGE_DATA_DIR=`));
   // A Slack chat with no project still runs in the pipeline's repo (TARGET_REPO).
   const slack = "1700000002.000200";
   fs.writeFileSync(path.join(DATA, "runs", `${slack}.json`), JSON.stringify({ runId: slack, createdAt: 1700000000, updatedAt: 1700000000, who: "Sam", text: "a thread", action: "pending", messages: [] }));

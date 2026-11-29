@@ -322,7 +322,7 @@ struct ProjectMenu: View {
         Section {
             Button { model.renameProject(project) } label: { Label("Rename…", systemImage: "pencil") }
             if project.root { Button { model.chooseRootFolder() } label: { Label("Change Folder…", systemImage: "folder.badge.gearshape") } }
-            Button { NSWorkspace.shared.open(URL(fileURLWithPath: project.path)) } label: { Label("Reveal in Finder", systemImage: "folder") }
+            Button { showFolder(project.path) } label: { Label("Reveal in Finder", systemImage: "folder") }
             Button { copyToPasteboard(project.path) } label: { Label("Copy Path", systemImage: "doc.on.doc") }
         }
         if !project.root {

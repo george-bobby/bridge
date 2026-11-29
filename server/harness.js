@@ -329,8 +329,8 @@ async function merge(taskId, { by = "", gh = ghJson } = {}) {
   const project = projects.get(projects.of(store.loadRun(taskId) || {}, meta));
   const early = modes.modeMergeRefusal(mode, project) || (!url && "the task has no PR");
   if (early) return refuse(early);
-  const pr = await gh(["pr", "view", url, "--json", "state,isDraft,mergeable,headRefName,statusCheckRollup,number"]);
-  const why = modes.mergeRefusal(mode, { pr, project });
+  const pr = await gh(["pr", "view", url, "--json", "state,isDraft,mergeable,headRefName,isCrossRepository,statusCheckRollup,number"]);
+  const why = modes.mergeRefusal(mode, { pr, project }) || (await notOwnPr(meta, url, pr));
   if (why) return refuse(why);
   await gh(["pr", "merge", url, "--merge"], { raw: true });
   tasks.writeMeta(taskId, { status: "merged", mergedAt: now() });
@@ -339,7 +339,7 @@ async function merge(taskId, { by = "", gh = ghJson } = {}) {
   let archived = false;
   if (modes.runsThings(mode) && !jobs.isRunning(taskId)) {
     try {
-      archived = archive(taskId, true).archived;
+      archived = (await archive(taskId, true)).archived;
     } catch {}
   }
   return { merged: true, url, archived };
@@ -349,6 +349,40 @@ async function merge(taskId, { by = "", gh = ghJson } = {}) {
     err.refused = true;
     throw err;
   }
+}
+
+/**
+ * Why a PR isn't the task's own, or "": the worker writes the report that
+ * names it, so it must be in the repo the task's checkout pushes to and come
+ * from the task's branch, not a fork.
+ */
+async function notOwnPr(meta, url, pr) {
+  const repo = repoKey((/^(https?:\/\/[^/]+\/[^/]+\/[^/]+)\/pull\/\d+/.exec(url) || [])[1]);
+  const ours = repoKey(meta.worktree ? await tasks.git(["remote", "get-url", "origin"], meta.worktree).catch(() => "") : "");
+  if (!repo || repo !== ours) return `${url} isn't in this task's repo (${ours || "its checkout has no origin"})`;
+  if (pr.isCrossRepository || !meta.branch || pr.headRefName !== meta.branch) return `${url} isn't from this task's branch (${meta.branch || "none"})`;
+  return "";
+}
+
+/**
+ * host/owner/name of a git remote or a repo URL, lowercased, or "": an
+ * origin's SSH (`git@host:o/r.git`, `ssh://…`, GitHub's ssh.github.com:443)
+ * and HTTPS forms give the same answer, another host never does.
+ */
+function repoKey(remote) {
+  const s = String(remote || "").trim();
+  const scp = /^[^@/\s]+@([^:/\s]+):\/?(\S+)$/.exec(s);
+  let [host, at] = scp ? [scp[1], scp[2]] : ["", ""];
+  if (!scp) {
+    try {
+      const u = new URL(s);
+      [host, at] = [u.hostname, u.pathname];
+    } catch {
+      return "";
+    }
+  }
+  const m = /^\/?([^/]+)\/([^/]+?)(?:\.git)?\/?$/.exec(at);
+  return host && m ? `${host === "ssh.github.com" ? "github.com" : host}/${m[1]}/${m[2]}`.toLowerCase() : "";
 }
 
 function ghJson(args, { raw = false } = {}) {
@@ -733,10 +767,10 @@ async function decide(id, { answer = "", action = "answer", by = "" } = {}) {
 
 /* --------------------------------------------------------------- cleanup */
 
-/** Another live task that adopted this task's checkout, if any. */
+/** Another live task working in this task's checkout (it adopted it, or holds it as its own), if any. */
 function borrowerOf(taskId, meta) {
   if (!meta.worktree || meta.adopted) return null;
-  return tasks.list().find((t) => t.id !== taskId && t.adopted && t.worktree && path.resolve(t.worktree) === path.resolve(meta.worktree) && !["cleaned", "deleted"].includes(t.status)) || null;
+  return tasks.holder(meta.worktree, taskId);
 }
 
 async function cleanup(taskId, { force = false } = {}) {
@@ -756,6 +790,13 @@ async function cleanup(taskId, { force = false } = {}) {
     return { removed: false, note: meta.adopted ? `${meta.adopted === "local" ? "the main checkout" : "an existing worktree"} isn't Bridge's to remove: left in place` : "no worktree recorded" };
   }
   const insp = await tasks.inspectWorktree(meta.worktree);
+  // Anything but a linked worktree (a main checkout, a plain folder, home or /)
+  // stays, and nobody working in it is stopped, forced or not.
+  if (insp.exists && !(await tasks.linkedWorktree(meta.worktree))) {
+    const err = new Error(`refusing: ${meta.worktree} isn't a git worktree, so it isn't Bridge's to remove`);
+    err.refused = true;
+    throw err;
+  }
   if (insp.exists && (insp.dirty || insp.unpushed) && !force) {
     const why = [insp.dirty ? `${insp.dirtyFiles} uncommitted change(s)` : "", insp.unpushed ? `${insp.unpushed} unpushed commit(s)` : ""].filter(Boolean).join(" and ");
     const err = new Error(`refusing: ${meta.worktree} has ${why}. Push or commit first, or clean up with force.`);
@@ -818,6 +859,7 @@ async function worktreeState(id) {
   if (borrower) return { ...base, owned: false, exists: true, reason: `${borrower.id} is working in it` };
   const insp = await tasks.inspectWorktree(meta.worktree);
   if (!insp.exists) return { ...base, owned: false, exists: false, reason: "already removed" };
+  if (!(await tasks.linkedWorktree(meta.worktree))) return { ...base, owned: false, exists: true, reason: "not a git worktree, not Bridge's to delete" };
   return { ...base, owned: true, ...insp };
 }
 

@@ -32,7 +32,8 @@ const env = require("./env");
 const modes = require("./modes");
 
 const USER = process.env.SLACK_USER_NAME || env.slackUserName || "the user";
-const CONFIG = path.join(process.env.BRIDGE_DATA_DIR || path.join(__dirname, "..", "data"), "config.json");
+const DATA = process.env.BRIDGE_DATA_DIR || path.join(__dirname, "..", "data");
+const CONFIG = path.join(DATA, "config.json");
 
 /**
  * What each outward category does by default.
@@ -425,8 +426,38 @@ function checkGit(t, policy, branchAt = NO_BRANCH) {
   return null;
 }
 
+/** `gh api`'s flags that take a value: what each one tells (the method, a field that makes it a POST) or "". */
+const GH_API_FLAGS = new Map([["X", "method"], ["method", "method"], ["f", "field"], ["F", "field"], ["field", "field"], ["raw-field", "field"], ["input", "field"], ...["H", "header", "q", "jq", "t", "template", "p", "preview", "hostname", "cache"].map((k) => [k, ""])]);
+
+/** A `gh api` call's method, whether it sends fields, and its endpoint, read the way pflag does (`-XPUT`, `-X=PUT`, `--method=PUT`, `-iXPUT`). */
+function ghApi(t) {
+  const out = { method: "", fields: false, endpoint: "" };
+  const take = (flag, value) => {
+    if (GH_API_FLAGS.get(flag) === "method") out.method = String(value).toUpperCase();
+    if (GH_API_FLAGS.get(flag) === "field") out.fields = true;
+  };
+  for (let i = t.indexOf("api") + 1; i < t.length; i++) {
+    const a = t[i];
+    const long = /^--([\w-]+)(?:=([\s\S]*))?$/.exec(a);
+    if (long) {
+      if (GH_API_FLAGS.has(long[1])) take(long[1], long[2] ?? t[++i] ?? "");
+    } else if (/^-\w/.test(a)) {
+      // A cluster of switches ends at the first flag that takes a value: the rest is its value.
+      const j = [...a.slice(1)].findIndex((c) => GH_API_FLAGS.has(c)) + 1;
+      if (j > 0) take(a[j], a.slice(j + 1).replace(/^=/, "") || t[++i] || "");
+    } else if (!out.endpoint) out.endpoint = a;
+  }
+  return out;
+}
+
 function checkGh(t, policy) {
-  const [, group, verb] = t;
+  // `gh pr -R o/r merge 1` merges as surely as `gh pr merge 1`: the repo flag can sit before the command.
+  const words = [];
+  for (let i = 1; i < t.length; i++) {
+    if (t[i] === "-R" || t[i] === "--repo") i++;
+    else if (!t[i].startsWith("-")) words.push(t[i]);
+  }
+  const [group, verb] = words;
   const what = t.join(" ").slice(0, 140);
   if (group === "pr") {
     // A project with auto-merge on lets its sessions merge without asking;
@@ -442,11 +473,8 @@ function checkGh(t, policy) {
   if (group === "release" && ["create", "edit", "delete", "upload"].includes(verb)) return gate("otherWrites", what, policy);
   if (group === "repo" && ["create", "delete", "edit", "rename", "archive"].includes(verb)) return gate("otherWrites", what, policy);
   if (group === "api") {
-    const method = (t.find((a, n) => (t[n - 1] === "-X" || t[n - 1] === "--method")) || "").toUpperCase();
-    const implicitPost = t.some((a) => /^(-f|-F|--field|--raw-field|--input)$/.test(a));
-    const write = (method && method !== "GET") || (!method && implicitPost);
-    if (!write) return null;
-    const endpoint = t.slice(2).find((a) => !a.startsWith("-") && /\//.test(a)) || "";
+    const { method, fields, endpoint } = ghApi(t);
+    if (method ? method === "GET" : !fields) return null;
     if (/graphql/.test(endpoint)) return gate("otherWrites", what, policy);
     if (/\/merge\b/.test(endpoint)) return gate("prMerge", what, policy);
     if (/\/pulls\/\d+\/(comments|reviews)|\/comments\/\d+\/replies|\/pulls\/comments/.test(endpoint)) return gate("prComments", what, policy);
@@ -480,11 +508,11 @@ const ORCHESTRATOR_WRITES = [/^\/api\/runs\/[^/]+\/(archive|stop|title)$/];
 /** The calling session's role (`BRIDGE_ROLE`), set per check(). */
 let role = "";
 
-const LOOP_HOST = String.raw`(?:127(?:\.\d{1,3}){0,3}|localhost|[\w.-]+\.localhost|\[::1?\]|\[::ffff:127(?:\.\d{1,3}){3}\]|0\.0\.0\.0|0)`;
+const LOOP_HOST = String.raw`(?:127(?:\.\d{1,3}){0,3}|localhost|[\w.-]+\.localhost|\[::1?\]|\[::ffff:127(?:\.\d{1,3}){3}\]|\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\]|0\.0\.0\.0|0)`;
 const LOOP_URL = new RegExp(String.raw`^(?:(https?):\/\/)?(?:[^@\/\s]*@)?${LOOP_HOST}(?=[:/]|$)(?::(\d+))?(\/[^\s?#]*)?`, "i");
 const BRIDGE_VAR = /^\$\{?BRIDGE_URL\}?(\/[^\s?#'"]*)?/;
-// Loopback URLs inside a script (node -e, python -c, a heredoc).
-const LOOP_IN_TEXT = new RegExp(String.raw`(?:https?:\/\/(?:[^@\/\s'"]*@)?${LOOP_HOST}(?=[:/'"\s]|$)(?::\d+)?|\$\{?BRIDGE_URL\}?)(?:\/[^\s?#'"\x60)]*)?`, "gi");
+// URLs inside a script (node -e, python -c, a heredoc); loopTarget picks the loopback ones.
+const URL_IN_TEXT = new RegExp(String.raw`(?:https?:\/\/[^\s\/?#'"\x60)]+|\$\{?BRIDGE_URL\}?)(?:\/[^\s?#'"\x60)]*)?`, "gi");
 const WRITE_HINT = /\b(POST|PUT|PATCH|DELETE)\b|\bmethod\s*[:=]|\.(post|put|patch|delete)\s*\(|\bdata\s*=|\bbody\s*:|--data|\s-d\s/i;
 const INTERPRETER = /(^|[\s;&|(/])(node|nodejs|python[\d.]*|ruby|perl|php|deno|bun|osascript)(\s|$)/;
 
@@ -495,17 +523,29 @@ try {
   PORTS.add(u.port || "80");
 } catch {}
 
+/** `s` with its host read the way curl reaches it (the URL parser agrees with getaddrinfo):
+ *  2130706433, 0x7f000001 and 0177.0.0.1 are 127.0.0.1, `localhost.` is localhost. */
+function canonical(s) {
+  try {
+    const u = new URL(/^[a-z][\w+.-]*:\/\//i.test(s) ? s : `http://${s}`);
+    return `${u.protocol}//${u.hostname.replace(/\.$/, "")}${u.port ? `:${u.port}` : ""}${u.pathname}`;
+  } catch {
+    return "";
+  }
+}
+
 /** A URL aimed at this machine, as { path, bridge }, or null. */
 function loopTarget(a) {
   const s = String(a || "");
   const v = BRIDGE_VAR.exec(s);
-  const m = v ? null : LOOP_URL.exec(s);
+  const m = v ? null : LOOP_URL.exec(canonical(s)) || LOOP_URL.exec(s);
   if (!v && (!m || (!m[1] && !m[2] && !m[3]))) return null;
   let p = (v ? v[1] : m[3]) || "/";
   try {
     p = new URL(p, "http://x").pathname; // the dot segments curl and the server both resolve
   } catch {}
-  const port = v ? null : m[2] || (/^https$/i.test(m[1] || "") ? "443" : "80");
+  // `:04420` is port 4420 to curl, as to the URL parser.
+  const port = v ? null : m[2] ? String(Number(m[2])) : /^https$/i.test(m[1] || "") ? "443" : "80";
   return { path: p.replace(/\/+$/, "") || "/", port, bridge: !!v || PORTS.has(port) };
 }
 
@@ -570,15 +610,16 @@ function checkLoopScript(c, httpSegs, policy, own) {
     const t = tokens(s);
     const base = t.length ? path.basename(t[0]) : "";
     if (!["nc", "ncat", "netcat", "socat", "telnet"].includes(base) || t.includes("-z")) continue;
-    const rest = ` ${t.slice(1).join(" ")} `;
+    // A port is read as a number (`04420` is 4420), alone or after a colon (socat's TCP:host:port).
+    const rest = ` ${t.slice(1).join(" ")} `.replace(/([\s:])0+(?=\d+[\s,])/g, "$1");
     if (new RegExp(String.raw`[\s:]${LOOP_HOST}[\s:]`, "i").test(rest) && [...PORTS].some((p) => new RegExp(String.raw`[\s:]${p}[\s,]`).test(rest))) {
       return deny(`${base} to Bridge's own port can make any request to its API. A session's writes go through bin/bridge.`);
     }
   }
   const dev = new RegExp(String.raw`/dev/(?:tcp|udp)/${LOOP_HOST}/(\d+)`, "gi");
-  for (const m of c.matchAll(dev)) if (PORTS.has(m[1])) return deny("a /dev/tcp connection to Bridge's own port can make any request to its API. A session's writes go through bin/bridge.");
+  for (const m of c.matchAll(dev)) if (PORTS.has(String(Number(m[1])))) return deny("a /dev/tcp connection to Bridge's own port can make any request to its API. A session's writes go through bin/bridge.");
   if (!INTERPRETER.test(c) || !WRITE_HINT.test(c)) return null;
-  for (const m of c.matchAll(LOOP_IN_TEXT)) {
+  for (const m of c.matchAll(URL_IN_TEXT)) {
     if (httpSegs.some((s) => s.includes(m[0]))) continue;
     const target = loopTarget(m[0]);
     const v = target && loopWrite(target, `a script writing to ${m[0]}`.slice(0, 140), policy, own);
@@ -651,6 +692,46 @@ function checkMcp(name, input, policy) {
   return gate("otherWrites", what, policy);
 }
 
+/* ------------------------------------------------------ Bridge's own state */
+
+/**
+ * Where a write to `p` lands: through every link, even one to a file that isn't
+ * there yet, in the case the volume stores (the native realpath: a
+ * case-insensitive volume's DATA is data). null when the links never end.
+ */
+function real(p, hops = 0) {
+  if (hops > 40) return null;
+  try {
+    return fs.realpathSync.native(p);
+  } catch {
+    const dir = path.dirname(p);
+    if (dir === p) return p;
+    const parent = real(dir, hops + 1);
+    if (parent == null) return null;
+    let link = null;
+    try {
+      link = fs.readlinkSync(p);
+    } catch {}
+    return link == null ? path.join(parent, path.basename(p)) : real(path.resolve(parent, link), hops + 1);
+  }
+}
+
+/**
+ * Bridge's data folder holds the policy, mode and auto-merge this guard reads,
+ * every chat, and the rules and memory every session is given: one Write there
+ * would relax every gate. A session writes only its own report, memory
+ * proposals and pipeline plans; the rest is the app's (and bin/bridge's).
+ */
+function checkStateWrite(p, task) {
+  if (!p) return null;
+  const to = real(path.resolve(String(p)));
+  const rel = to && path.relative(real(DATA) || DATA, to);
+  // Outside the folder, or the folder itself; links that never end count as inside.
+  if (to && (!rel || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel))) return null;
+  if (rel && ((task && rel === path.join("tasks", task, "report.md")) || /^memory\/[^/]+\/\.proposed\/[^/]+$|^runs\/plans\/[^/]+\.md$/.test(rel))) return null;
+  return deny(`${p} is Bridge's own state (settings, projects, chats, rules, memory). A session writes only its report and memory proposals there; anything else goes through bin/bridge or ${USER}.`);
+}
+
 /* ----------------------------------------------------------------- entry */
 
 /** The automation settings of the session's project (BRIDGE_PROJECT), read fresh per call. */
@@ -669,7 +750,7 @@ function projectAuto(id = process.env.BRIDGE_PROJECT) {
  * checkout (the guard looks it up with lsof); without it every other local
  * API write asks.
  */
-function check(toolName, toolInput = {}, { policy = loadPolicy(), auto = projectAuto(), role: who = process.env.BRIDGE_ROLE || "", ownServer = NOT_OWN, branchAt = NO_BRANCH, mode = loadMode() } = {}) {
+function check(toolName, toolInput = {}, { policy = loadPolicy(), auto = projectAuto(), role: who = process.env.BRIDGE_ROLE || "", task = process.env.BRIDGE_TASK_ID || "", ownServer = NOT_OWN, branchAt = NO_BRANCH, mode = loadMode() } = {}) {
   role = who;
   policy = { ...policy, autoMerge: !!(auto && auto.merge), mode };
   const name = String(toolName || "");
@@ -683,6 +764,7 @@ function check(toolName, toolInput = {}, { policy = loadPolicy(), auto = project
     return null;
   }
   if (name.startsWith("mcp__")) return checkMcp(name, input, policy);
+  if (["Write", "Edit", "MultiEdit", "NotebookEdit"].includes(name)) return checkStateWrite(input.file_path || input.notebook_path, task);
   return null;
 }
 
