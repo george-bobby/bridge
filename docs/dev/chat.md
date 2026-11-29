@@ -19,6 +19,7 @@ A session's page in the app: transcript, tabs, panes, the orchestrator panel, th
 
 - The only terminals are in-app: a chat's Terminal tab (resumes the agent's session) and the VS Code-style panel under every page (`Console.swift`: `ConsoleStore.shared`, plain login shells started in `model.contextFolder`, ⌃` toggle, ⌃⇧` new, ⌘J panel, drag the top edge to resize, double-click to maximize; snapshot page `console`). No external-terminal hand-off
 - Terminal tab (`Terminal.swift`): SwiftTerm `LocalProcessTerminalView`, one per session in `model.terms`, running `GET /api/runs/:id/terminal`'s command in the login shell; snapshot page `terminal`. SwiftTerm is pinned to 1.11.2: 1.12+ ships a Metal shader that the Command Line Tools can't compile
+- Process ends: SwiftTerm stops watching a process once its pty reads end of file, which an `exit` usually reaches first, and never says it ended, so `BridgeTerminalView.run` watches each one itself, reaps it and reports its end once (`stop()`, for a restart or a closed tab, never shows as one). A panel shell that ends closes its tab and the last one hides the panel, the keyboard back in the composer if it was in the panel (`ConsoleStore.remove`); a Terminal tab shows Exited with the code, Restart and Close tab
 
 ## Composer
 

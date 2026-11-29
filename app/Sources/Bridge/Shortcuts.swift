@@ -195,7 +195,7 @@ struct Hotkey: Identifiable {
 
         Hotkey("terminal", "Show or hide the terminal", "Terminal", ["⌃`"], scope: .global) { m in
             m.paletteOpen = false
-            ConsoleStore.shared.toggle(m)
+            ConsoleStore.shared.toggle()
             return true
         },
         Hotkey("new-terminal", "New terminal", "Terminal", ["⌃⇧`"], scope: .global) { m in
@@ -203,7 +203,7 @@ struct Hotkey: Identifiable {
             ConsoleStore.shared.add(m.contextFolder)
             return true
         },
-        Hotkey("terminal-panel", "Show or hide the panel", "Terminal", ["⌘J"]) { ConsoleStore.shared.togglePanel($0); return true },
+        Hotkey("terminal-panel", "Show or hide the panel", "Terminal", ["⌘J"]) { _ in ConsoleStore.shared.togglePanel(); return true },
         Hotkey("clear-terminal", "Clear the terminal", "Terminal", ["⌘K"], scope: .panel, note: "In the terminal panel") { _ in
             ConsoleStore.shared.active?.clear()
             return true

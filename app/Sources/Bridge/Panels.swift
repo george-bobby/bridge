@@ -344,9 +344,9 @@ struct CommandPalette: View {
             PaletteItem(id: "brief", icon: sym("sparkles", T.purple), title: "Ask for a summary", hint: k("brief"), group: "Suggestions", words: "orchestrator summary brief digest catch up last 8 hours") { model.quickAsk(brief: true) },
             PaletteItem(id: "catch-up", icon: sym("text.bubble"), title: "Ask for the status", hint: k("catch-up"), words: "orchestrator status what's the status now catch up") { model.quickAsk(brief: false) },
         ]
-        all.append(PaletteItem(id: "term-toggle", icon: sym("terminal"), title: "Toggle terminal", hint: k("terminal"), group: "Suggestions") { ConsoleStore.shared.toggle(model) })
+        all.append(PaletteItem(id: "term-toggle", icon: sym("terminal"), title: "Toggle terminal", hint: k("terminal"), group: "Suggestions") { ConsoleStore.shared.toggle() })
         all.append(PaletteItem(id: "term-new", icon: sym("plus.rectangle"), title: "New terminal", hint: k("new-terminal")) { ConsoleStore.shared.add(model.contextFolder) })
-        all.append(PaletteItem(id: "panel", icon: sym("rectangle.bottomthird.inset.filled"), title: "Toggle panel", hint: k("terminal-panel")) { ConsoleStore.shared.togglePanel(model) })
+        all.append(PaletteItem(id: "panel", icon: sym("rectangle.bottomthird.inset.filled"), title: "Toggle panel", hint: k("terminal-panel")) { ConsoleStore.shared.togglePanel() })
         if !ConsoleStore.shared.shells.isEmpty {
             all.append(PaletteItem(id: "term-kill", icon: sym("trash"), title: "Kill the active terminal") { ConsoleStore.shared.kill() })
             all.append(PaletteItem(id: "term-max", icon: sym("arrow.up.left.and.arrow.down.right"), title: "Maximize panel size") { ConsoleStore.shared.show(); ConsoleStore.shared.toggleMaximized() })

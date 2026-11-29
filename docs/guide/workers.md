@@ -76,6 +76,8 @@ The pickers under the message box set the chat's agent, model and thinking, and 
 
 Besides a chat's Terminal tab, a terminal panel opens under any page (`` ⌃` ``): plain login shells in the folder you're in, with VS Code's keys. `` ⌃⇧` `` opens another and `⌘J` hides the panel; drag its top edge to resize it, or double-click it to maximize it.
 
+Type `exit` (or press `⌃D`) to close a terminal; when the last one closes, the panel hides. In a chat's Terminal tab, once the shell ends you can restart it or close the tab.
+
 ## The Sessions page
 
 Every worker as a card on a board (Backlog, In Progress, Needs You, In Review, Done), or as a list. Cards move on their own as their sessions work, until you drag one. Filter by project, search, or show archived chats.

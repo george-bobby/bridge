@@ -47,8 +47,10 @@ final class TermSession: ObservableObject, @preconcurrency LocalProcessTerminalV
         // Run the session, then stay in a shell in its folder once it exits.
         let line = command.isEmpty ? "exec \(shell) -l" : "\(command); exec \(shell) -l"
         let dir = FileManager.default.fileExists(atPath: workdir) ? workdir : NSHomeDirectory()
-        view.startProcess(executable: shell, args: ["-l", "-i", "-c", line], environment: Self.environment(path: path),
-                          execName: "-" + URL(fileURLWithPath: shell).lastPathComponent, currentDirectory: dir)
+        guard view.run(shell, ["-l", "-i", "-c", line], environment: Self.environment(path: path), in: dir) else {
+            state = .failed("\(shell) didn't start")
+            return
+        }
         state = .running
         DispatchQueue.main.async { self.view.window?.makeFirstResponder(self.view) }
     }
@@ -71,26 +73,20 @@ final class TermSession: ObservableObject, @preconcurrency LocalProcessTerminalV
         return env.map { "\($0.key)=\($0.value)" }
     }
 
-    /// A restart's own kill must not mark the new process exited.
-    private var ignoreExits = 0
-
+    /// Starts over in place. Stopping the old process doesn't show as an exit:
+    /// only a process that ends by itself does.
     func restart() {
-        if state == .running { ignoreExits += 1; view.terminate() }
+        view.stop()
         view.getTerminal().resetToInitialState()
         Task { await start() }
     }
 
-    func stop() { if state == .running { view.terminate() } }
+    func stop() { view.stop() }
 
     func sizeChanged(source: LocalProcessTerminalView, newCols: Int, newRows: Int) {}
     func setTerminalTitle(source: LocalProcessTerminalView, title: String) { self.title = title }
     func hostCurrentDirectoryUpdate(source: TerminalView, directory: String?) {}
-    func processTerminated(source: TerminalView, exitCode: Int32?) {
-        Task { @MainActor in
-            if self.ignoreExits > 0 { self.ignoreExits -= 1; return }
-            self.state = .exited(exitCode)
-        }
-    }
+    func processTerminated(source: TerminalView, exitCode: Int32?) { state = .exited(exitCode) }
 }
 
 @MainActor
@@ -111,8 +107,13 @@ final class TermStore {
 }
 
 /// The terminal, dressed in the app's palette and monospaced font, and
-/// re-dressed when the appearance flips.
+/// re-dressed when the appearance flips. It watches the processes it runs:
+/// SwiftTerm stops watching one as soon as its pty reads end of file, which
+/// an `exit` usually reaches first, and then never says it ended.
 final class BridgeTerminalView: LocalProcessTerminalView {
+    /// The process whose end is reported (`processTerminated`, once); 0 once it ended or was stopped.
+    private var current: pid_t = 0
+
     override init(frame: NSRect) {
         super.init(frame: frame)
         optionAsMetaKey = true
@@ -120,6 +121,48 @@ final class BridgeTerminalView: LocalProcessTerminalView {
     }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    /// `shell` as a login shell (argv[0] `-zsh`) in `dir`; false if it didn't start.
+    @discardableResult
+    func run(_ shell: String, _ args: [String], environment: [String], in dir: String) -> Bool {
+        if process.running { stop() }
+        startProcess(executable: shell, args: args, environment: environment, execName: "-" + URL(fileURLWithPath: shell).lastPathComponent, currentDirectory: dir)
+        let pid = process.shellPid
+        guard process.running, pid > 0 else { return false }
+        current = pid
+        let watch = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: .main)
+        watch.setEventHandler { [weak self] in
+            // Reaped here unless SwiftTerm's own watch got there first. The
+            // handler holds the watch until then, the view gone or not.
+            var status: Int32 = 0
+            let code = waitpid(pid, &status, WNOHANG) == pid ? Self.exitCode(status) : nil
+            watch.cancel()
+            MainActor.assumeIsolated { self?.ended(pid, code) }
+        }
+        watch.activate()
+        return true
+    }
+
+    /// Ends the process without reporting it: a restart, a closed tab.
+    func stop() {
+        current = 0
+        if process.running { terminate() }
+    }
+
+    override func processTerminated(_ source: LocalProcess, exitCode: Int32?) {
+        ended(source.shellPid, exitCode.map(Self.exitCode))
+    }
+
+    private func ended(_ pid: pid_t, _ code: Int32?) {
+        guard pid == current else { return }
+        current = 0
+        processDelegate?.processTerminated(source: self, exitCode: code)
+    }
+
+    /// A wait status the way a shell says it: the exit code, or 128 plus the signal.
+    nonisolated static func exitCode(_ status: Int32) -> Int32 {
+        status & 0x7f == 0 ? (status >> 8) & 0xff : 128 + (status & 0x7f)
+    }
 
     override func viewDidChangeEffectiveAppearance() {
         super.viewDidChangeEffectiveAppearance()

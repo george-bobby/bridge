@@ -94,7 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 if name == "console" {
                     if ConsoleStore.shared.shells.isEmpty { ConsoleStore.shared.add(model.contextFolder); ConsoleStore.shared.add(NSHomeDirectory()) }
                     ConsoleStore.shared.show()
-                } else if ConsoleStore.shared.open { ConsoleStore.shared.hide(model) }
+                } else if ConsoleStore.shared.open { ConsoleStore.shared.hide() }
                 // A finished subagent, a running one and a background command, each in its tab.
                 if name == "task" || name.hasPrefix("task-"), case .session(let id) = route {
                     let tasks = model.agentTasks(id)
@@ -295,7 +295,7 @@ struct RootView: View {
             .padding(.trailing, T.panelInset)
             .padding(.leading, model.sidebarHidden ? T.panelInset : 0)
         }
-        .onAppear { Keys.install(model) }
+        .onAppear { Keys.install(model); ConsoleStore.shared.model = model }
         .onReceive(NotificationCenter.default.publisher(for: .richDocLink)) { model.openDocs($0.object as? String ?? "") }
         .background(VisualEffect(material: .sidebar))
         .background(T.bg.opacity(0.55))
