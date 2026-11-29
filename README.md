@@ -46,7 +46,7 @@ watch and steer all of it.
 | ![Home](docs/screenshots/home.png) **Home**: what's running, what needs you, PRs and issues | ![Inbox](docs/screenshots/inbox.png) **Inbox**: workers' questions, Slack, to-dos, activity |
 | ![Linear](docs/screenshots/linear.png) **Linear**: your issues with sub-issues as a tree | ![Command menu](docs/screenshots/palette.png) **⌘K**: commands and full-text search |
 | ![Light mode](docs/screenshots/light.png) **Light mode**: the whole app, terminals included | ![Vercel](docs/screenshots/vercel.png) **Vercel**: deployments across your teams, opened next to the session on that branch |
-| ![Orchestrator](docs/screenshots/orchestrator.png) **Orchestrator**: one per project, with Brief me and Catch up beside its sessions | ![Rules](docs/screenshots/rules.png) **Rules**: house rules added to every worker's and orchestrator's instructions |
+| ![Orchestrator](docs/screenshots/orchestrator.png) **Orchestrator**: one per project, with Brief me and Catch up over its composer | ![Rules](docs/screenshots/rules.png) **Rules**: house rules added to every worker's and orchestrator's instructions |
 
 Every screenshot is the built-in demo (`npm run demo`): a fictional team, no real data.
 

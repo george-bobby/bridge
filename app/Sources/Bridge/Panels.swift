@@ -360,7 +360,8 @@ struct CommandPalette: View {
         }
         if case .session(let id) = model.route {
             all.append(PaletteItem(id: "split", icon: sym("rectangle.split.2x1"), title: "Split right", hint: "⌘\\") { model.splitRight() })
-            all.append(PaletteItem(id: "details", icon: sym("sidebar.right"), title: "Toggle details", hint: "⌥⌘I") { model.toggleDetails() })
+            let orchestrator = model.isOrchestratorRun(id)
+            if !orchestrator { all.append(PaletteItem(id: "details", icon: sym("sidebar.right"), title: "Toggle details", hint: "⌥⌘I") { model.toggleDetails() }) }
             if let s = model.sessions.first(where: { $0.id == id }), !s.isOrchestrator {
                 all.append(PaletteItem(id: "pin", icon: sym(s.pinned ? "star.slash" : "star"), title: s.pinned ? "Unpin from sidebar" : "Pin to sidebar") { Task { await model.setPinned(id, !s.pinned) } })
             }
@@ -369,7 +370,7 @@ struct CommandPalette: View {
             all.append(PaletteItem(id: "next", icon: sym("chevron.down"), title: "Next chat", hint: "⌥⌘↓") { model.stepChat(1) })
             all.append(PaletteItem(id: "next-tab", icon: sym("arrow.right.square"), title: "Next tab", hint: "⌃⇥") { model.stepTab(1) })
             all.append(PaletteItem(id: "prev-tab", icon: sym("arrow.left.square"), title: "Previous tab", hint: "⌃⇧⇥") { model.stepTab(-1) })
-            all.append(PaletteItem(id: "changes", icon: sym("plusminus"), title: "Show changes", hint: "⇧⌘G") { withAnimation(M.snappy) { model.showTab("changes", of: id) } })
+            all.append(PaletteItem(id: "changes", icon: sym(orchestrator ? "arrow.triangle.branch" : "plusminus"), title: orchestrator ? "Show Source Control" : "Show changes", hint: "⇧⌘G") { withAnimation(M.snappy) { model.showTab("changes", of: id) } })
             all.append(PaletteItem(id: "session-term", icon: sym("terminal"), title: "Show Terminal tab", words: "resume this session") { model.openTerminalTab(id) })
             if let s = model.sessions.first(where: { $0.id == id }), model.isLive(s) {
                 all.insert(PaletteItem(id: "stop", icon: sym("stop.circle", T.red), title: "Stop the running turn", hint: "⌘.", group: "Suggestions") { Task { await model.stop(id) } }, at: 0)

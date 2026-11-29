@@ -106,11 +106,14 @@ extension AppModel {
         focusPane(j)
     }
 
-    /// The details are for the chat and its changes; a browser or terminal
-    /// wants the room. One pane follows ⌥⌘I; side by side, each pane its own.
+    /// The details are for a worker's chat and its changes; a browser or
+    /// terminal wants the room, and an orchestrator has none (its asks sit over
+    /// its composer). One pane follows ⌥⌘I; side by side, each pane its own.
     func paneShowsDetails(_ p: Pane) -> Bool {
-        !p.run.isEmpty && (isSplit ? p.details : inspectorShown) && (p.tab == "chat" || p.tab == "changes")
+        !p.run.isEmpty && (isSplit ? p.details : inspectorShown) && (p.tab == "chat" || p.tab == "changes") && !isOrchestratorRun(p.run)
     }
+
+    func isOrchestratorRun(_ run: String) -> Bool { sessions.first { $0.id == run }?.isOrchestrator == true }
 
     /// ⌥⌘I, the details buttons and + › Show Details: that pane's details (one
     /// pane: the column). On a browser, terminal or task tab they open on the
@@ -118,6 +121,7 @@ extension AppModel {
     func toggleDetails(_ paneId: String? = nil) {
         guard let j = paneId.flatMap(pane) ?? (panes.indices.contains(focusedPane) ? focusedPane : nil) else { return inspectorShown.toggle() }
         var p = panes[j]
+        if isOrchestratorRun(p.run) { return }
         if isChatRoute, !p.run.isEmpty, p.tab != "chat" && p.tab != "changes" {
             // The chat may already be in another pane: its details open there.
             if let k = panes.firstIndex(where: { $0.run == p.run && ($0.tab == "chat" || $0.tab == "changes") }) {
@@ -392,7 +396,7 @@ extension AppModel {
     func tabLabel(_ tab: String, of run: String) -> (icon: String, label: String) {
         switch tab {
         case "chat": return ("bubble.left", "Chat")
-        case "changes": return sessions.first(where: { $0.id == run })?.isOrchestrator == true ? ("arrow.triangle.branch", "Source Control") : ("plusminus", "Changes")
+        case "changes": return isOrchestratorRun(run) ? ("arrow.triangle.branch", "Source Control") : ("plusminus", "Changes")
         case "term": return ("terminal", "Terminal")
         case _ where tab.hasPrefix("task-"):
             let t = agentTask(run, String(tab.dropFirst(5)))
@@ -713,7 +717,11 @@ struct PaneHeader: View {
 
     @ViewBuilder func controls(_ s: Session?, live: Bool) -> some View {
         HStack(spacing: 1) {
-            if pane.tab == "chat" || pane.tab == "changes" {
+            if let s, s.isOrchestrator {
+                SourceControlButton(on: pane.tab == "changes", size: B.small) {
+                    withAnimation(M.snappy) { model.showTab(pane.tab == "changes" ? "chat" : "changes", of: pane.run, in: pane.id) }
+                }
+            } else if pane.tab == "chat" || pane.tab == "changes" {
                 IconButton(icon: "sidebar.right", help: pane.details ? "Hide details (⌥⌘I)" : "Show details (⌥⌘I)", size: B.small, on: pane.details) {
                     model.toggleDetails(pane.id)
                 }
@@ -828,22 +836,19 @@ struct DockedChat: View {
 struct PinnedDock: View {
     @Environment(AppModel.self) var model
     let session: Session
+    /// Its Source Control instead of the chat, from the header's button.
+    @StateObject private var scm = Box(false)
 
     var body: some View {
         VStack(spacing: 0) {
             header
             // Its own composer per session: pinning another one starts fresh.
-            PaneContent(run: session.id, tab: "chat").id(session.id)
+            PaneContent(run: session.id, tab: scm.v ? "changes" : "chat").id(session.id)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-            if model.pinnedDetails {
-                DetailsDrawer(id: session.id, open: !model.pinnedDrawerFolded) { withAnimation(M.snappy) { model.pinnedDrawerFolded.toggle() } }
-                    .transition(.move(edge: .bottom).combined(with: .opacity))
-            }
         }
         .background(T.panel)
         .clipped()
-        .animation(M.snappy, value: model.pinnedDetails)
-        .task(id: model.pinnedDetails ? session.id : "") { if model.pinnedDetails { await model.loadTask(session.id) } }
+        .onChange(of: session.id) { scm.v = false }
     }
 
     var header: some View {
@@ -852,12 +857,10 @@ struct PinnedDock: View {
             Image(systemName: "sparkles").font(.system(size: 12)).foregroundStyle(T.purple)
             Text("Orchestrator").font(T.ui(13.5, .semibold)).foregroundStyle(T.text).fixedSize()
             OrchestratorProjectPicker(session: session, docked: true)
+            SourceControlButton(on: scm.v, size: B.small) { withAnimation(M.snappy) { scm.v.toggle() } }
             if live { LiveBadge().fixedSize().transition(.scale.combined(with: .opacity)) }
             Spacer(minLength: 6)
             MoreMenu(size: B.small) {
-                Button {
-                    withAnimation(M.snappy) { model.pinnedDetails.toggle(); model.pinnedDrawerFolded = false }
-                } label: { Label(model.pinnedDetails ? "Hide Details" : "Show Details", systemImage: "sidebar.right") }
                 Button { model.unpinOrchestrator() } label: { Label("Unpin", systemImage: "pin.slash") }
             }
             IconButton(icon: "arrow.right.to.line", help: "Collapse (⌥⌘O): it stays pinned", size: B.small) { model.toggleDock() }
@@ -961,6 +964,7 @@ struct PaneContent: View {
                     PlanPill(runId: run).frame(width: g.size.width)
                     TaskStrip(runId: run).frame(width: g.size.width)
                     QueueStrip(runId: run).frame(width: g.size.width)
+                    OrchestratorAsks(runId: run).frame(width: g.size.width)
                     Composer(runId: run).frame(width: g.size.width)
                 }
             }

@@ -85,9 +85,9 @@ import SwiftUI
 }
 
 extension AppModel {
-    /// The focused pane's tabs in strip order.
+    /// The focused pane's tabs in strip order (an orchestrator's Source Control is a header button, not a tab).
     func tabKeys(of run: String) -> [String] {
-        var keys = ["chat", "changes"]
+        var keys = isOrchestratorRun(run) ? ["chat"] : ["chat", "changes"]
         if terminalTabs.contains(run) { keys.append("term") }
         keys += (browserTabs[run] ?? []).map { "web-\($0.id)" }
         keys += (taskTabs[run] ?? []).map { "task-\($0)" }
