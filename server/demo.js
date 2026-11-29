@@ -231,7 +231,7 @@ const say = (text) => ({ kind: "text", text, streaming: false });
 const tool = (name, detail, result = "", ok = true) => ({ kind: "tool", name, detail, result, ok, resultLines: result ? result.split("\n").length : 0 });
 /** Where the demo's background command writes; seed() fills it in. */
 let demoDir = require("os").tmpdir();
-const BG_OUT = () => path.join(demoDir, "tasks", "bk9x2m4q.output");
+const BG_OUT = (id = "bk9x2m4q") => path.join(demoDir, "tasks", `${id}.output`);
 const csvTasks = () => [
   {
     id: "a3f9c2e1", toolUseId: "tu-demo-callers", type: "agent", subagentType: "Explore", description: "Find every caller of paginateRows", status: "completed",
@@ -259,6 +259,15 @@ const csvTasks = () => [
   {
     id: "bk9x2m4q", toolUseId: "tu-demo-bg", type: "bash", background: true, description: "Export suite in watch mode", command: "npm test -- export --watch", status: "running",
     startedAt: (now() - 360) * 1000, outputFile: BG_OUT(),
+  },
+  // Two finished background commands, so the task list folds them: "Show 2 finished commands".
+  {
+    id: "bq4t7w1z", toolUseId: "tu-demo-lint", type: "bash", background: true, description: "Lint the export folder", command: "npx eslint src/export", status: "completed",
+    startedAt: (now() - 2100) * 1000, endedAt: (now() - 2088) * 1000, summary: "Background command \"Lint the export folder\" completed (exit code 0)", outputFile: BG_OUT("bq4t7w1z"),
+  },
+  {
+    id: "br8m2k6d", toolUseId: "tu-demo-types", type: "bash", background: true, description: "Type-check the app", command: "npx tsc --noEmit", status: "completed",
+    startedAt: (now() - 1980) * 1000, endedAt: (now() - 1931) * 1000, summary: "Background command \"Type-check the app\" completed (exit code 0)", outputFile: BG_OUT("br8m2k6d"),
   },
 ];
 
@@ -506,6 +515,8 @@ function seed(dataDir) {
   fs.mkdirSync(tdir, { recursive: true });
   fs.writeFileSync(marker, "Demo data from server/demo.js. Rebuilt on every `npm run demo`.\n");
   writeSessions(dataDir);
+  fs.writeFileSync(path.join(tdir, "bq4t7w1z.output"), "\n> eslint src/export\n\n✔ No problems found (6 files)\n");
+  fs.writeFileSync(path.join(tdir, "br8m2k6d.output"), "\n> tsc --noEmit\n\nFound 0 errors.\n");
   fs.writeFileSync(path.join(tdir, "bk9x2m4q.output"), [" RUN  v3.2.4 /Users/you/Development/storefront", "", " ✓ src/export/csv.test.ts (6 tests) 41ms", " ✓ src/export/xlsx.test.ts (4 tests) 58ms", " ✗ src/export/paginate.test.ts > paginateRows > emits the final partial page", "   → expected [ [0, 20], [20, 40] ] to deeply equal [ [0, 20], [20, 40], [40, 41] ]", "", " Test Files  1 failed | 2 passed (3)", "      Tests  1 failed | 10 passed (11)", "", " Watching for file changes..."].join("\n") + "\n");
   for (const t of tasks) {
     fs.mkdirSync(path.join(tdir, t.id), { recursive: true });
@@ -548,7 +559,7 @@ function seed(dataDir) {
   );
   fs.writeFileSync(
     path.join(dataDir, "config.json"),
-    JSON.stringify({ followup: { model: "opus", permissionMode: "bypassPermissions", effort: "medium" }, harness: { relay: false, autoArchiveDays: 0 } }), // keep the merged fixture chats in the sidebar
+    JSON.stringify({ followup: { model: "opus", permissionMode: "bypassPermissions", effort: "medium" }, harness: { relay: false, autoArchiveDays: 0 } }), // auto-archive off: merged chats leave the sidebar by default, and the demo's merged ones are there to be seen
   );
 }
 
