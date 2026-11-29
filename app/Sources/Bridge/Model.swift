@@ -460,7 +460,7 @@ final class AppModel {
     @ObservationIgnored var messageNavs: [String: MessageNav] = [:]
     func taskData(_ id: String) -> JSON { id == openId ? openTask : taskCache[id] ?? .null }
 
-    /// "system", "light" or "dark" (Settings › General › Appearance).
+    /// "system", "light" or "dark" (Settings › Appearance › Theme).
     var appearance = Appearance.current {
         didSet { Appearance.save(appearance) }
     }

@@ -7,11 +7,12 @@ import SwiftUI
 // save bar. Secrets are write-only: the server only says whether one is set.
 
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, agents, rules, pipeline, mcp, plugins, tokens, integrations, projects, notifications, advanced
+    case general, appearance, agents, rules, pipeline, mcp, plugins, tokens, integrations, projects, notifications, advanced
     var id: String { rawValue }
     var label: String {
         switch self {
         case .general: return "General"
+        case .appearance: return "Appearance"
         case .agents: return "Agents"
         case .rules: return "Rules"
         case .pipeline: return "Pipeline"
@@ -27,6 +28,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     var icon: String {
         switch self {
         case .general: return "gearshape"
+        case .appearance: return "paintbrush"
         case .agents: return "cpu"
         case .rules: return "checklist"
         case .pipeline: return "arrow.triangle.branch"
@@ -41,7 +43,8 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     }
     var blurb: String {
         switch self {
-        case .general: return "Appearance, the server, and how much Bridge asks you."
+        case .general: return "The server, and how much Bridge asks you."
+        case .appearance: return "Light or dark, which chats the sidebar keeps, and where a chat scrolls when you send."
         case .agents: return "The agents on this Mac, and what a new session starts with."
         case .rules: return "House rules every session follows, in every repo: added to each worker's and orchestrator's instructions."
         case .pipeline: return "How every new session works its task: gather context, check it isn't built, plan or build, verify, open the PR and see it through review and CI."
@@ -118,7 +121,7 @@ struct SettingEntry {
     let query: String
 
     static let all: [SettingEntry] = [
-        .init(pane: .general, title: "Theme", words: "appearance theme light dark mode system color", query: "theme"),
+        .init(pane: .appearance, title: "Theme", words: "appearance theme light dark mode system color", query: "theme"),
         .init(pane: .general, title: "Restart the server", words: "restart server reload", query: "restart server"),
         .init(pane: .general, title: "Relay mode", words: "relay mode normal quiet away off inbox outcomes orchestrator workers", query: "relay mode"),
         .init(pane: .agents, title: "Installed agents", words: "agent installed version claude codex cursor devin", query: "agent installed"),
@@ -250,6 +253,7 @@ struct SettingsView: View {
         let q = searching ? query.v : ""
         switch p {
         case .general: GeneralSettings(q: q)
+        case .appearance: AppearanceSettings(q: q)
         case .agents: AgentSettings(env: env, q: q)
         case .rules: CommonRulesSettings(q: q)
         case .pipeline: PipelineSettings(q: q)
@@ -720,17 +724,6 @@ struct GeneralSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SSection(title: "Appearance") {
-                if Prefs.hit(q, "appearance theme light dark mode system color") {
-                    SRow(title: "Theme", detail: "Light, dark, or follow macOS") {
-                        SlidingTabs(tabs: [
-                            .init(id: "system", label: "System", icon: "circle.lefthalf.filled"),
-                            .init(id: "light", label: "Light", icon: "sun.max"),
-                            .init(id: "dark", label: "Dark", icon: "moon"),
-                        ], selection: Binding(get: { model.appearance }, set: { v in model.appearance = v }))
-                    }
-                }
-            }
             SSection(title: "Server") {
                 if Prefs.hit(q, "restart server reload") {
                     SRow(title: "Restart the server", detail: "Reloads server/, .env and the skills. Running sessions restart with it.") {
@@ -744,6 +737,31 @@ struct GeneralSettings: View {
                         RelayModePicker()
                     }
                 }
+            }
+        }
+    }
+}
+
+// MARK: - Appearance
+
+struct AppearanceSettings: View {
+    @Environment(AppModel.self) var model
+    let q: String
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SSection(title: "Colors") { theme }
+        }
+    }
+
+    @ViewBuilder var theme: some View {
+        if Prefs.hit(q, "appearance theme light dark mode system color") {
+            SRow(title: "Theme", detail: "Light, dark, or follow macOS") {
+                SlidingTabs(tabs: [
+                    .init(id: "system", label: "System", icon: "circle.lefthalf.filled"),
+                    .init(id: "light", label: "Light", icon: "sun.max"),
+                    .init(id: "dark", label: "Dark", icon: "moon"),
+                ], selection: Binding(get: { model.appearance }, set: { v in model.appearance = v }))
             }
         }
     }

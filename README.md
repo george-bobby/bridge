@@ -29,7 +29,7 @@ watch and steer all of it.
 - **Archive, don't delete**: done chats leave the sidebar and board and come back from Sessions › Archived.
 - **Sources**: GitHub, Linear, Slack, Vercel deployments, incident.io incidents, Granola meeting notes, Datadog monitors and errors, and Modal apps, containers, GPUs and spend, cross-linked to the sessions working on them; pick which ones the sidebar shows.
 - **Preview deployments**: each PR's Vercel or Netlify preview in the sidebar, the PR list and the details panel; a click opens it in a browser tab next to the chat.
-- **Light and dark**: follows macOS, or pick one in Settings › General.
+- **Light and dark**: follows macOS, or pick one in Settings › Appearance.
 - **Projects**: an orchestrator and a memory per project (shared by Claude, Codex, Cursor and Devin; agents propose, you approve), plus **Default** for anything that isn't in a repo (it runs in your home folder).
 - **Customize** each agent: MCP servers, skills (edit, create, delete) and plugins, in one Settings pane.
 - **An orchestrator per project** that writes briefs, spawns workers and relays what they report; its header names the project, **Brief me** gives the full catch-up and **Catch up** asks where things stand.
