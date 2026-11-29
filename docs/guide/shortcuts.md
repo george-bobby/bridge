@@ -41,6 +41,8 @@ These are the defaults. Settings › Shortcuts lists every shortcut and lets you
 - `@`, `#` and `/`: add a file, another session or a skill
 - `⇧⌘↩`: Allow on an approval card
 
+Hover the send button to see these keys for the chat as it is.
+
 ## Panes
 
 - `⌘\`: split right

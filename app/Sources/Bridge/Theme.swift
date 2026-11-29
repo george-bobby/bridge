@@ -720,6 +720,28 @@ struct VisualEffect: NSViewRepresentable {
     }
 }
 
+/// AppKit's own tooltip (`NSView.toolTip`) on a view behind the control, so
+/// clicks never reach it. SwiftUI's `.help` never showed on the composer's
+/// send and stop buttons; use this where `.help` doesn't show.
+struct Tooltip: NSViewRepresentable {
+    let text: String
+
+    func makeNSView(context: Context) -> NSView { let v = TipView(); updateNSView(v, context: context); return v }
+    func updateNSView(_ v: NSView, context: Context) {
+        let tip = text.isEmpty ? nil : text
+        if v.toolTip != tip { v.toolTip = tip }
+    }
+
+    private final class TipView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func isAccessibilityElement() -> Bool { false }
+    }
+}
+
+extension View {
+    func tooltip(_ text: String) -> some View { background(Tooltip(text: text)).accessibilityHint(text) }
+}
+
 /// The page filter: a quiet pill that lights up while you type. ⌘F focuses
 /// it, Esc clears it, the × empties it.
 struct SearchField: View {

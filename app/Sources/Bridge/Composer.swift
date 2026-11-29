@@ -866,25 +866,25 @@ final class TriggerController: ObservableObject {
 
     /// ↑ ↓ ↩ ⇥ esc while a menu is open; ⌘V attaches images and files;
     /// ↩ ⌘↩ ⌥↩ send (when the editor sends), ⇧↩ is a new line;
-    /// everything else goes to the text.
+    /// everything else goes to the text. Only while its text view has the
+    /// keys: focus can stay on the editor while a terminal, a popover's field
+    /// or an alert has them, and those keep their own keys.
     func handle(_ e: NSEvent) -> NSEvent? {
-        if focused, e.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, e.charactersIgnoringModifiers == "v",
-           let items = Attachment.fromPasteboard() {
+        guard focused, let w = e.window, w === NSApp.mainWindow, let tv = w.firstResponder as? NSTextView, tv.isEditable else { return e }
+        let mods = e.modifierFlags.intersection([.command, .option, .shift, .control])
+        if mods == .command, e.charactersIgnoringModifiers == "v", let items = Attachment.fromPasteboard() {
             withAnimation(M.snappy) { items.forEach(attach) }
             return nil
         }
-        if focused, active == nil, let onReturn, e.keyCode == 36 || e.keyCode == 76,
-           (e.window?.firstResponder as? NSTextView)?.hasMarkedText() != true {
-            switch e.modifierFlags.intersection([.command, .option, .shift, .control]) {
+        if active == nil, let onReturn, e.keyCode == 36 || e.keyCode == 76, !tv.hasMarkedText() {
+            switch mods {
             case []: onReturn(.steer); return nil
             case .command: onReturn(.queue); return nil
             case .option: onReturn(.interrupt); return nil
             default: return e
             }
         }
-        guard focused, active != nil else { return e }
-        let mods = e.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function])
-        guard mods.isEmpty || mods == .shift else { return e }
+        guard active != nil, mods.isEmpty || mods == .shift else { return e }
         let n = items.count
         switch e.keyCode {
         case 125: if n > 0 { highlight = (highlight + 1) % n }; return nil
