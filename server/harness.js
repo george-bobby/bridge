@@ -2,17 +2,16 @@
  * The harness: spawn, watch, relay, recover, clean up.
  *
  * The dashboard server *is* the watcher. Every worker is a child of this
- * process, so "is it busy, idle, stalled, gone" is read off the live stream
- * rather than scraped from a terminal, and there is no background watcher per
- * worker that can be forgotten, chained untracked, or left un-armed: one
- * process sees every job start and end (server/jobs.js `events`), plus a timer
- * for stalls and a boot pass for whatever happened while it was down.
+ * process, so "is it busy, idle, gone" is read off the live stream rather
+ * than scraped from a terminal, and there is no background watcher per worker
+ * that can be forgotten, chained untracked, or left un-armed: one process sees
+ * every job start and end (server/jobs.js `events`), plus a boot pass for
+ * whatever happened while it was down.
  *
  * An outcome is the unit of "this needs attention":
  *
  *   report               a worker wrote or changed report.md
  *   idle-without-report  it changed code but ended without one (after one automatic nudge)
- *   worker-stalled       no activity for N minutes, not declared waiting
  *   worker-gone          it died, or the dashboard restarted under it
  *   usage-limit          the agent hit a usage limit
  *
@@ -90,7 +89,7 @@ function titleOf(taskId) {
 
 /* -------------------------------------------------------------- outcomes */
 
-const NEEDS_YOU = new Set(["needs-input", "blocked", "idle-without-report", "worker-stalled", "worker-gone", "usage-limit"]);
+const NEEDS_YOU = new Set(["needs-input", "blocked", "idle-without-report", "worker-gone", "usage-limit"]);
 
 /** Status written to meta.json for each outcome. */
 function statusFor(name, parsed) {
@@ -168,22 +167,16 @@ function outcome(taskId, name, info = {}) {
 }
 
 /**
- * Away: the harness picks a stopped worker back up itself (a stalled one is
- * interrupted with a nudge, a lost one relaunched). A usage limit stays the
+ * Away: the harness relaunches a lost worker itself. A usage limit stays the
  * Inbox's: the same agent would hit it again. Twice per report at most.
  */
 async function autoRecover(taskId, name) {
-  if (!["worker-stalled", "worker-gone"].includes(name)) return;
+  if (name !== "worker-gone" || jobs.isRunning(taskId)) return;
   const meta = tasks.readMeta(taskId) || {};
   if ((meta.autoRecoveries || 0) >= 2 || meta.archived) return;
   tasks.writeMeta(taskId, { autoRecoveries: (meta.autoRecoveries || 0) + 1 });
-  const note = "Picked up automatically while away. Continue toward the definition of done.";
-  if (name === "worker-stalled" && jobs.isRunning(taskId)) {
-    tasks.closeTaskDecisions(taskId, ["resume"], "answered");
-    jobs.interrupt(taskId, `[harness] You went quiet for a while, so you were interrupted. Check where you were (git status, your report) and carry on. ${note}`, { config: store.readConfig() });
-  } else if (!jobs.isRunning(taskId)) await relaunch(taskId, note);
-  else return;
-  log(name === "worker-stalled" ? "nudged a stalled worker" : "relaunched a lost worker", { taskId });
+  await relaunch(taskId, "Picked up automatically while away. Continue toward the definition of done.");
+  log("relaunched a lost worker", { taskId });
 }
 
 /* ----------------------------------------------------------------- relay */
@@ -399,7 +392,7 @@ async function onJobEnd(e) {
   const r = tasks.readReport(runId);
   const changedThisTurn = r && r.hash !== reportHashBefore;
   if (r && r.hash !== meta.reportHash) {
-    tasks.writeMeta(runId, { reportHash: r.hash, nudged: false, stallFlagged: false });
+    tasks.writeMeta(runId, { reportHash: r.hash, nudged: false });
     outcome(runId, "report", { parsed: r.parsed });
   } else if (!changedThisTurn) {
     const crashed = !result && why !== "closed";
@@ -452,35 +445,6 @@ async function drain(runId) {
   } catch (e) {
     tasks.appendEvent({ taskId: runId, name: "followup-failed", text: e.message });
     return false;
-  }
-}
-
-/* --------------------------------------------------------------- stalls */
-
-function checkStalls() {
-  const c = cfg();
-  for (const runId of jobs.runningIds()) {
-    const act = jobs.activity(runId);
-    if (!act || projects.isOrchestrator(runId)) continue;
-    const meta = tasks.readMeta(runId) || {};
-    const idleSec = (Date.now() - act.lastEventAt) / 1000;
-    if (meta.stallFlagged && idleSec < 60) {
-      tasks.writeMeta(runId, { stallFlagged: false, status: "working" });
-      continue;
-    }
-    if (act.awaiting) continue; // blocked on you; the ask card covers it
-    // BRIDGE_STALL_SEC is the tests' override; minutes are too slow to wait on.
-    const budget = Number(process.env.BRIDGE_STALL_SEC) || c.stallMinutes * 60;
-    if (meta.declared && meta.declared.state === "waiting") {
-      // A declared wait gets four times the budget, not forever.
-      if (idleSec < budget * 4) continue;
-    }
-    if (idleSec > budget && !meta.stallFlagged) {
-      tasks.writeMeta(runId, { stallFlagged: true });
-      outcome(runId, "worker-stalled", {
-        text: `no activity for ${Math.round(idleSec / 60)} min${act.tool ? ` (inside a ${act.tool} call)` : ""}${meta.declared && meta.declared.state === "waiting" ? `, declared waiting on: ${meta.declared.text}` : ""}`,
-      });
-    }
   }
 }
 
@@ -622,7 +586,7 @@ async function relaunch(taskId, note = "") {
   const run = store.loadRun(taskId);
   if (!run) throw new Error("unknown task");
   tasks.closeTaskDecisions(taskId, ["resume"], "answered");
-  tasks.writeMeta(taskId, { nudged: false, stallFlagged: false });
+  tasks.writeMeta(taskId, { nudged: false });
   tasks.appendEvent({ taskId, name: "relaunched", text: note || "" });
   // Any agent's session carries on with a note (another agent's gets a handoff);
   // with none at all the task starts over.
@@ -890,7 +854,7 @@ function status() {
     const r = tasks.readReport(m.id);
     const notes = [];
     if (m.status === "working" && !live) notes.push("meta says working but no live job (lost?)");
-    if (live && !["working", "worker-stalled"].includes(m.status)) notes.push(`a job is live but status is ${m.status}`);
+    if (live && m.status !== "working") notes.push(`a job is live but status is ${m.status}`);
     return {
       id: m.id,
       kind: m.kind || "task",
@@ -995,10 +959,7 @@ function recover() {
       outcome(m.id, "report", { parsed: r.parsed });
       continue;
     }
-    if (m.status === "working" || m.status === "worker-stalled") {
-      tasks.writeMeta(m.id, { stallFlagged: false });
-      outcome(m.id, "worker-gone", { text: "the dashboard restarted while this worker was mid-turn; resume it to continue" });
-    }
+    if (m.status === "working") outcome(m.id, "worker-gone", { text: "the dashboard restarted while this worker was mid-turn; resume it to continue" });
   }
 }
 
@@ -1032,11 +993,6 @@ function start() {
   const tick = Number(process.env.BRIDGE_TICK_MS) || 30000;
   let archivedAt = 0;
   setInterval(() => {
-    try {
-      checkStalls();
-    } catch (err) {
-      console.error("harness: stall check failed:", err);
-    }
     // Merged PRs move slowly: look every ten minutes, off the feed's cache.
     if (cfg().autoArchiveDays && Date.now() - archivedAt > 600_000) {
       archivedAt = Date.now();

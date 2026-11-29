@@ -116,7 +116,6 @@ function jobOpts(config, run) {
  * mode         normal | quiet | away: how much Bridge asks you and how much the
  *              orchestrator does on its own (server/modes.js)
  * relay        whether outcomes start a turn in the orchestrator chat at all
- * stallMinutes silence before a working worker is flagged as stalled
  * autoArchiveDays  archive a chat once its PR has been merged this many days (0 = off)
  * policy       per-category overrides of server/policy.js (ask | allow)
  * mcp          which of your MCP servers each role's Claude sessions load:
@@ -137,7 +136,7 @@ function jobOpts(config, run) {
 // slackWatch: "off" | "watch" (file mentions in the Inbox) | "triage" (and let
 // the orchestrator decide which ones to start); server/watch.js.
 const DEFAULT_HARNESS = {
-  mode: "normal", relay: true, stallMinutes: 15, autoArchiveDays: 1, policy: {},
+  mode: "normal", relay: true, autoArchiveDays: 1, policy: {},
   slackWatch: "watch", slackPollSec: 120, slackChannels: [],
   mcp: { orchestrator: "none", worker: "all" }, mcpWaitSec: 30, orchestratorCompactK: 200,
   githubAccount: "",
@@ -164,7 +163,6 @@ function sanitizeHarness(patch, base) {
   if (["normal", "quiet", "away"].includes(patch.mode)) out.mode = patch.mode;
   if (patch.relay != null) out.relay = Boolean(patch.relay);
   const int = (v, lo, hi) => Math.min(hi, Math.max(lo, Math.round(Number(v))));
-  if (Number.isFinite(Number(patch.stallMinutes)) && patch.stallMinutes !== "") out.stallMinutes = int(patch.stallMinutes, 1, 240);
   // Up to two weeks: the merged search covers 14 days (a chat's own PR is looked up by URL).
   if (Number.isFinite(Number(patch.autoArchiveDays)) && patch.autoArchiveDays !== "") out.autoArchiveDays = int(patch.autoArchiveDays, 0, 14);
   if (["off", "watch", "triage"].includes(patch.slackWatch)) out.slackWatch = patch.slackWatch;

@@ -8,7 +8,7 @@
  *           allows); risky or outward things
  *           still reach you, batched in one Inbox digest, no routine notifications
  *   away    the orchestrator runs things: every outcome goes to it, it answers,
- *           merges green PRs, relaunches stalled workers, fails over on limits,
+ *           merges green PRs, relaunches lost workers,
  *           and logs what it decided to the digest. No notifications.
  *
  * Hard limits hold in every mode: nothing here ever auto-approves a Slack or
@@ -211,7 +211,7 @@ function relays(m, needsYou) {
   return m !== "quiet" || !!needsYou;
 }
 
-/** Whether the harness acts on its own: relaunch a stalled/lost worker, fail over on a limit. */
+/** Whether the harness acts on its own: relaunch a lost worker. */
 const runsThings = (m) => mode(m) === "away";
 
 /**
@@ -228,7 +228,7 @@ function orchestratorLines(m, { user = "the user", bridge = "bridge" } = {}) {
     ].join("\n");
   }
   return [
-    `Mode: away. ${user} is away: you run things and don't message them. With ${bridge}: answer workers' questions with the recommended option (\`decide\`), merge green PRs in dependency order (\`merge <id>\`, which archives it), relaunch stalled workers.`,
+    `Mode: away. ${user} is away: you run things and don't message them. With ${bridge}: answer workers' questions with the recommended option (\`decide\`), merge green PRs in dependency order (\`merge <id>\`, which archives it), relaunch lost workers.`,
     `Log each decision as one line (\`log "<line>"\`): it is ${user}'s digest when back.`,
     `Never: Slack or Linear writes, new threads, force-push to main, merging red CI, cleanup --force on unpushed work; leave those in the Inbox.`,
   ].join("\n");

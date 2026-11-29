@@ -91,7 +91,7 @@ const running = new Map(); // runId -> { child, msgId, kind, startedAt, asks }
 
 const isRunning = (runId) => running.has(runId);
 const runningIds = () => [...running.keys()];
-/** What a live job was last seen doing, for the stall check and `bridge status`. */
+/** What a live job was last seen doing, for `bridge status`. */
 function activity(runId) {
   const j = running.get(runId);
   if (!j) return null;

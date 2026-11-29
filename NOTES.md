@@ -8,10 +8,10 @@ Workers are headless agent sessions the server spawns and reads over Claude
 Code's stream-json protocol (with `--permission-prompt-tool stdio`), not
 terminal tabs watched by scraping the screen. So:
 
-- busy, idle and stalled are read off the live events (`jobs.activity()`); the
-  server's job start and end events, a stall timer and a boot pass replace a
-  watcher process per worker, and nothing can be left unwatched because the
-  watcher is the process that owns the workers;
+- busy and idle are read off the live events (`jobs.activity()`); the
+  server's job start and end events and a boot pass replace a watcher process
+  per worker, and nothing can be left unwatched because the watcher is the
+  process that owns the workers;
 - permission prompts and `AskUserQuestion` reach the app as cards;
 - each project has a pinned orchestrator chat; the outcomes of work it started
   start a relay turn in it;
@@ -40,14 +40,13 @@ report.md, system.md}` and `data/tasks/{decisions.json, todos.json, events.log}`
   posts them). Opening and editing your own PR is allowed.
 - **Capacity**: no worker cap and no lock on shared resources (ports, DBs):
   every task starts right away in its own worktree.
-- **Stall**: 15 minutes of silence, four times that for a declared wait.
 - **Secrets**: workers copy env files by name and never print them; the guard
   refuses env dumps, `.env` reads, argv listings and a bare `gh auth token`.
 
 ## Outcomes
 
 `report` · `idle-without-report` (after one automatic nudge) ·
-`worker-stalled` · `worker-gone` (crashed, or the server restarted mid-turn) ·
+`worker-gone` (crashed, or the server restarted mid-turn) ·
 `usage-limit`. Each goes to `events.log`, the task's chat, the Inbox (questions
 and action requests become decisions, "For you" items to-dos), a notification
 when it needs you, and a relay turn when the orchestrator started the work

@@ -34,7 +34,7 @@ message when a worker you spawned needs attention (chats {{USER}} started
 don't come here):
 
     OUTCOME report | idle-without-report (changed code, no report, nudged once)
-          | worker-stalled | worker-gone (Bridge restarted; resumable) | usage-limit
+          | worker-gone (Bridge restarted; resumable) | usage-limit
     SLACK   new Slack mentions or channel posts (triage mode)
     BRIEF   {{USER}} pressed Brief me; the catch-up is in the message
 
@@ -50,7 +50,7 @@ message alone. Triage each SLACK item: start real work with `{{BRIDGE}} slack
     {{BRIDGE}} status [--since 3h]       decisions waiting, to-dos, every task (+ recent events)
     {{BRIDGE}} sessions | read <id>      every chat in your scope | one chat: brief, report, recent turns
     {{BRIDGE}} followup <id> "<msg>"     message a worker (queued if it's mid-turn)
-    {{BRIDGE}} relaunch <id> [--note ..] resume a lost or stalled worker
+    {{BRIDGE}} relaunch <id> [--note ..] resume a lost worker
     {{BRIDGE}} decide <decision-id> "<answer>" | dismiss <id> | defer <id> YYYY-MM-DD
     {{BRIDGE}} todo add <key> "<text>" | todo done <key> | triage <slack-item-id> actionable|skip "<why>"
     {{BRIDGE}} archive <id> [--delete-worktree] | unarchive | stop | rename <id> "<title>" | cleanup <id>

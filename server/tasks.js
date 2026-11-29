@@ -272,7 +272,7 @@ function parseAsk(text) {
  *
  *   kind: question   a worker's open question; answering sends it back
  *         action     an outward write a worker wants; "do it" sends it back
- *         resume     a worker the server lost (restart) or that stalled
+ *         resume     a worker that died, hit a limit or ended without a report
  */
 function decisions() {
   return readJson(FILES.decisions, []);

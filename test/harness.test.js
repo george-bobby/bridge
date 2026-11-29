@@ -50,7 +50,6 @@ const ENV = {
   SLACK_USER_NAME: "Alex",
   BRANCH_PREFIX: "test",
   BRIDGE_TICK_MS: "300",
-  BRIDGE_STALL_SEC: "2",
   STUB_LOG: path.join(tmp, "stub.log"),
   // A scratch ~/.claude: no user skills or settings leak into the tests.
   CLAUDE_CONFIG_DIR: path.join(tmp, "claude-home"),
@@ -371,11 +370,7 @@ test("a chat you started yourself isn't relayed to the orchestrator", async () =
   assert.ok(!o.messages.some((m) => m.role === "relay" && m.text.includes(t.taskId)), "not relayed");
 });
 
-test("stall, usage limit and a dead worker each become an outcome", async () => {
-  const s = await spawnTask("slow", "stub:stall=4\nstub:report=ready-for-review");
-  await waitFor(statusIs(s.taskId, "worker-stalled"), 10000, "stall");
-  await waitFor(statusIs(s.taskId, "ready-for-review"), 15000, "recovers to report");
-
+test("a usage limit and a dead worker each become an outcome", async () => {
   const l = await spawnTask("limited", "stub:limit");
   await waitFor(statusIs(l.taskId, "usage-limit"), 15000, "usage-limit");
 
@@ -385,7 +380,7 @@ test("stall, usage limit and a dead worker each become an outcome", async () => 
 });
 
 test("a stop you ask for ends the turn as stopped, not as an error", async () => {
-  const t = await spawnTask("stoppy", "stub:stall=30");
+  const t = await spawnTask("stoppy", "stub:wait=30");
   await waitFor(async () => (await api("GET", "/api/state")).jobs.running.includes(t.taskId), 10000, "running");
   assert.equal((await api("POST", `/api/runs/${t.taskId}/stop`)).ok, true);
   await waitFor(idle(t.taskId), 10000, "idle");
@@ -397,7 +392,7 @@ test("a stop you ask for ends the turn as stopped, not as an error", async () =>
 test("a turn's late close (a tool's orphan held stdout) doesn't end the next turn", async () => {
   const t = await spawnTask("orphan", "stub:orphan=7\nstub:report=ready-for-review");
   await waitFor(idle(t.taskId), 12000, "first turn ended by its exit");
-  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "stub:stall=6" })).ok, true);
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "stub:wait=6" })).ok, true);
   await new Promise((r) => setTimeout(r, 3500));
   assert.ok((await api("GET", "/api/state")).jobs.running.includes(t.taskId), "the second turn is still running after the first one's close");
   await waitFor(idle(t.taskId), 15000, "second turn ends");
@@ -687,8 +682,8 @@ test("workspaces: a worktree from any branch, or the main checkout, which cleanu
 });
 
 test("no cap: every task starts at once", async () => {
-  const a = await spawnTask("cap a", "stub:stall=1\nstub:report=ready-for-review");
-  const b = await spawnTask("cap b", "stub:stall=1\nstub:report=ready-for-review");
+  const a = await spawnTask("cap a", "stub:wait=1\nstub:report=ready-for-review");
+  const b = await spawnTask("cap b", "stub:wait=1\nstub:report=ready-for-review");
   const c = await spawnTask("cap c", "stub:report=ready-for-review");
   assert.deepEqual([a.state, b.state, c.state], ["started", "started", "started"]);
   await waitFor(statusIs(c.taskId, "ready-for-review"), 20000, "third task ran");
@@ -743,7 +738,7 @@ test("only a loopback Host gets an answer, GETs included", async () => {
 });
 
 test("a follow-up sent mid-turn is queued and delivered after", async () => {
-  const t = await spawnTask("busy", "stub:stall=1\nstub:report=ready-for-review");
+  const t = await spawnTask("busy", "stub:wait=1\nstub:report=ready-for-review");
   await waitFor(async () => (await api("GET", "/api/state")).jobs.running.includes(t.taskId), 5000);
   const r = cli("followup", t.taskId, "also handle the empty case");
   assert.equal(r.code, 0, r.err);
@@ -758,7 +753,7 @@ const running = (id) => async () => (await api("GET", "/api/state")).jobs.runnin
 const replies = async (id) => (await api("GET", `/api/runs/${id}`)).run.messages.filter((m) => m.role === "assistant");
 
 test("a steer lands in the running turn, read at its next step", async () => {
-  const t = await spawnTask("steery", "stub:stall=2\nstub:report=ready-for-review");
+  const t = await spawnTask("steery", "stub:wait=2\nstub:report=ready-for-review");
   await waitFor(running(t.taskId), 5000, "running");
   const r = await api("POST", `/api/runs/${t.taskId}/followup`, { text: "also mind the empty case", mode: "steer" });
   assert.equal(r.steered, true);
@@ -787,7 +782,7 @@ test("a steer read only after the turn's result keeps the turn open for it", asy
 });
 
 test("queued messages: listed, edited, removed, then each runs as its own turn", async () => {
-  const t = await spawnTask("queuey", "stub:stall=3\nstub:report=ready-for-review");
+  const t = await spawnTask("queuey", "stub:wait=3\nstub:report=ready-for-review");
   await waitFor(running(t.taskId), 5000, "running");
   const a = await api("POST", `/api/runs/${t.taskId}/followup`, { text: "first queued", mode: "queue" });
   const b = await api("POST", `/api/runs/${t.taskId}/followup`, { text: "second queued", mode: "queue" });
@@ -808,7 +803,7 @@ test("queued messages: listed, edited, removed, then each runs as its own turn",
 });
 
 test("interrupt and send stops the turn, then sends in the same chat", async () => {
-  const t = await spawnTask("interrupty", "stub:stall=30");
+  const t = await spawnTask("interrupty", "stub:wait=30");
   await waitFor(running(t.taskId), 5000, "running");
   const q = await api("POST", `/api/runs/${t.taskId}/followup`, { text: "keep me queued", mode: "queue" });
   const r = await api("POST", `/api/runs/${t.taskId}/queue/${q.id}/send`);
@@ -905,7 +900,7 @@ test("cleanup removes only a linked worktree: an event naming any other folder c
 });
 
 test("a worktree another task holds can't be claimed through an event, nor cleaned up through that chat", async () => {
-  const w = await spawnTask("holder", "stub:stall=20");
+  const w = await spawnTask("holder", "stub:wait=20");
   await waitFor(async () => (await api("GET", "/api/state")).jobs.running.includes(w.taskId), 10000, "worker running");
   const s = "1790000000.000400";
   await api("POST", `/api/runs/${s}/event`, { phase: "build", text: "Worktree ready", worktree: w.worktree, branch: "test/claim" });
@@ -1003,7 +998,7 @@ test("a report rewritten with nothing new isn't relayed again; a new status is",
 });
 
 test("restart: a worker lost mid-turn is reported and resumable; reports written while down are caught up", async () => {
-  const lost = await spawnTask("long", "stub:stall=60");
+  const lost = await spawnTask("long", "stub:wait=60");
   await waitFor(async () => (await api("GET", "/api/state")).jobs.running.includes(lost.taskId), 5000);
   const quiet = await spawnTask("offline report", "stub:noreport\nstub:edit");
   await waitFor(statusIs(quiet.taskId, "idle-without-report"), 15000);
@@ -1195,7 +1190,7 @@ test("bridge archive|unarchive|stop|rename: an orchestrator's, within its scope;
   assert.equal((await summary(t.taskId)).archived, false);
 
   // Stop ends a running turn.
-  const live = await spawnTask("long turn", "stub:stall=20");
+  const live = await spawnTask("long turn", "stub:wait=20");
   await waitFor(async () => (await api("GET", "/api/state")).jobs.running.includes(live.taskId), 10000, "running");
   r = as("orchestrator", orchId, "stop", live.taskId);
   assert.equal(r.code, 0, r.err);

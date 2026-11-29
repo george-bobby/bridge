@@ -16,7 +16,7 @@ A native macOS command center for coding agents: a zero-dependency Node server (
 
 - Clean cutover: no compat shims for old data, config or names; delete what's superseded
 - No personal data in the repo: paths, workspace ids and names live in `.env` (documented in `.env.example`); fixtures and screenshots come from the demo's fictional team, never real data. The README stays short: features as one-liners, the screenshots it uses and nothing else
-- Env vars are `BRIDGE_*`. Sessions get `BRIDGE_URL`, `BRIDGE_ROLE`, `BRIDGE_TASK_ID`, `BRIDGE_PROJECT`, `BRIDGE_REPORT`, `BRIDGE_GUARD`, `BRIDGE_DATA_DIR` (`sessionEnv` in jobs.js); the server also reads `BRIDGE_PORT`, `BRIDGE_ENV_FILE`, `BRIDGE_WRITE_HOME`; tests use the knobs `BRIDGE_TICK_MS`, `BRIDGE_STALL_SEC` and the scratch homes and fakes `BRIDGE_MCP_HOME`, `BRIDGE_HISTORY_HOME`, `BRIDGE_GH`, `BRIDGE_MODAL`; the app reads `BRIDGE_SNAPSHOT_*`, `BRIDGE_APPEARANCE`
+- Env vars are `BRIDGE_*`. Sessions get `BRIDGE_URL`, `BRIDGE_ROLE`, `BRIDGE_TASK_ID`, `BRIDGE_PROJECT`, `BRIDGE_REPORT`, `BRIDGE_GUARD`, `BRIDGE_DATA_DIR` (`sessionEnv` in jobs.js); the server also reads `BRIDGE_PORT`, `BRIDGE_ENV_FILE`, `BRIDGE_WRITE_HOME`; tests use the knob `BRIDGE_TICK_MS` and the scratch homes and fakes `BRIDGE_MCP_HOME`, `BRIDGE_HISTORY_HOME`, `BRIDGE_GH`, `BRIDGE_MODAL`; the app reads `BRIDGE_SNAPSHOT_*`, `BRIDGE_APPEARANCE`
 - `bin/bridge` is the agents' tool, not a user CLI; prompts take its path as `{{BRIDGE}}`
 - What Bridge adds to a session is paid on every API call: terse prompts, each rule said once (`test/context.test.js` pins the sizes)
 

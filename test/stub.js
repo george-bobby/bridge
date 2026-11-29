@@ -12,7 +12,7 @@
  *   stub:noreport             end the turn without a report
  *   stub:report-on-nudge      write a ready-for-review report when nudged
  *   stub:edit                 leave an uncommitted file in the worktree (real work to report)
- *   stub:stall=<seconds>      open a Bash call, go silent, then end
+ *   stub:wait=<seconds>       open a Bash call, go silent, then end
  *   stub:limit                end with a usage-limit error
  *   stub:exit                 die without a result
  *   stub:ask                  ask to run a ticket write (the guard's kind of prompt,
@@ -30,8 +30,8 @@
  *   stub:orphan=<seconds>     leave a `sleep` holding stdout open that long
  *                             after the stub itself exits
  *
- * A message written mid-turn steers it, like Claude: during a stall it is read
- * at the stall's end (echoed back with --replay-user-messages, then "Steered:
+ * A message written mid-turn steers it, like Claude: during a wait it is read
+ * at the wait's end (echoed back with --replay-user-messages, then "Steered:
  * <text>"); otherwise it runs as a further turn once this one's result is out.
  *
  * `/compact` compacts (a compact_boundary event); the initialize handshake
@@ -58,7 +58,7 @@ const out = (o) => process.stdout.write(JSON.stringify(o) + "\n");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let waitingAnswer = null;
 const replay = process.argv.includes("--replay-user-messages");
-let steerBox = null; // messages steered into the stall in progress
+let steerBox = null; // messages steered into the wait in progress
 const echo = (content) => replay && out({ type: "user", isReplay: true, message: { role: "user", content } });
 
 function directives(text) {
@@ -153,11 +153,11 @@ async function turn(prompt) {
     say("You've hit your usage limit. Resets at 5pm.");
     return done("You've hit your usage limit", { subtype: "error_during_execution" });
   }
-  if (d.stall) {
+  if (d.wait) {
     out({ type: "stream_event", event: { type: "message_start" } });
     out({ type: "stream_event", event: { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "tu1", name: "Bash" } } });
     steerBox = [];
-    await sleep(Number([].concat(d.stall)[0]) * 1000);
+    await sleep(Number([].concat(d.wait)[0]) * 1000);
     const steered = steerBox;
     steerBox = null;
     out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu1", content: "ok" }] } });
