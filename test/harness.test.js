@@ -361,7 +361,7 @@ test("defer hides a decision until its day; a session's dismissal is no to-do", 
   assert.doesNotMatch(c.out, /Second\?/);
 });
 
-test("Brief me hands the orchestrator the catch-up in one turn", async () => {
+test("Summary hands the orchestrator the catch-up in one turn", async () => {
   assert.equal((await api("POST", "/api/brief", { since: "soon" })).status, 400);
   await waitFor(idle("orchestrator"), 15000, "orchestrator idle");
   const out = await api("POST", "/api/brief", { since: "1h" });

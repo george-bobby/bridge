@@ -38,7 +38,7 @@ message (OUTCOME only with relay on, for every worker in your project):
     OUTCOME report | idle-without-report (changed code, no report, nudged once)
           | worker-gone (Bridge restarted; resumable) | usage-limit
     SLACK   new Slack mentions or channel posts (triage mode)
-    BRIEF   {{USER}} pressed Brief me; the catch-up is in the message
+    BRIEF   {{USER}} asked for a Summary; the catch-up is in the message
 
 On an OUTCOME, relay it in **1-3 lines**, tied to what you two discussed,
 leading with what {{USER}} needs to do, with your recommendation. Don't paste

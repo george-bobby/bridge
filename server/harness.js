@@ -953,7 +953,7 @@ const ago = (t) => {
 };
 
 /**
- * "Brief me": the catch-up, gathered here and handed to the orchestrator in
+ * Summary (the app's button, `/brief`): the catch-up, gathered here and handed to the orchestrator in
  * one turn, so it summarises what's already in front of it instead of
  * querying the harness first. Returns its id, and whether the turn queued
  * behind one already running.
@@ -964,7 +964,7 @@ function brief({ since = "8h", orchestrator = "" } = {}) {
   const c = catchup(since);
   const section = (title, rows) => (rows.length ? [`## ${title}`, ...rows, ""] : [`## ${title}`, "none", ""]);
   const text = [
-    `[harness] BRIEF ${USER} asked for a catch-up on the last ${since}. This is the current state; answer from it.`,
+    `[harness] BRIEF ${USER} asked for a Summary of the last ${since}. This is the current state; answer from it.`,
     "",
     ...section("Waiting on you", c.decisions.map((d) => `- ${d.id} (${d.kind}) ${one(d.title, 80)}: ${one(d.text)}`)),
     ...section("Slack, not started", c.slack.map((i) => `- ${i.id} ${i.who} in ${i.channel || "Slack"}${i.verdict ? ` [triage: ${i.verdict}${i.reason ? `, ${one(i.reason, 80)}` : ""}]` : ""}: ${one(i.text)}`)),
