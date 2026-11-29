@@ -113,7 +113,9 @@ extension AppModel {
         !p.run.isEmpty && (isSplit ? p.details : inspectorShown) && (p.tab == "chat" || p.tab == "changes") && !isOrchestratorRun(p.run)
     }
 
-    func isOrchestratorRun(_ run: String) -> Bool { sessions.first { $0.id == run }?.isOrchestrator == true }
+    /// By id, as the server names them (projects.js `isOrchestrator`): no scan of
+    /// `sessions`, so the views asking per render don't observe the session list.
+    func isOrchestratorRun(_ run: String) -> Bool { run == "orchestrator" || run.hasPrefix("orchestrator-") }
 
     /// ⌥⌘I, the details buttons and + › Show Details: that pane's details (one
     /// pane: the column). On a browser, terminal or task tab they open on the

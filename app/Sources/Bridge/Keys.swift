@@ -85,9 +85,10 @@ import SwiftUI
 }
 
 extension AppModel {
-    /// The focused pane's tabs in strip order (an orchestrator's Source Control is a header button, not a tab).
-    func tabKeys(of run: String) -> [String] {
-        var keys = isOrchestratorRun(run) ? ["chat"] : ["chat", "changes"]
+    /// The focused pane's tabs in strip order. An orchestrator's Source Control
+    /// is its header's button, a stop in the cycle only while it's open.
+    func tabKeys(of run: String, current: String = "") -> [String] {
+        var keys = isOrchestratorRun(run) && current != "changes" ? ["chat"] : ["chat", "changes"]
         if terminalTabs.contains(run) { keys.append("term") }
         keys += (browserTabs[run] ?? []).map { "web-\($0.id)" }
         keys += (taskTabs[run] ?? []).map { "task-\($0)" }
@@ -98,7 +99,7 @@ extension AppModel {
     @discardableResult func stepTab(_ delta: Int) -> Bool {
         guard isChatRoute, panes.indices.contains(focusedPane) else { return false }
         let p = panes[focusedPane]
-        let keys = tabKeys(of: p.run)
+        let keys = tabKeys(of: p.run, current: p.tab)
         guard keys.count > 1, let i = keys.firstIndex(of: p.tab) else { return false }
         let next = keys[(i + delta + keys.count) % keys.count]
         withAnimation(M.snappy) { showTab(next, of: p.run, in: isSplit ? p.id : nil) }
