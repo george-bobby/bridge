@@ -637,12 +637,19 @@ async function inspectWorktree(dir) {
   return { exists: true, dirty: !!status, dirtyFiles: status.split("\n").filter(Boolean).length, unpushed };
 }
 
-/** Whether `dir` is the top of a linked worktree (`git worktree add`): never a main checkout, a folder inside one or a plain folder. */
+/**
+ * Whether `dir` is the top of a linked worktree (`git worktree add`): never a
+ * main checkout, a folder inside one or a plain folder. Git's registration
+ * must point back here (`<common>/worktrees/<name>/gitdir`): a copied .git
+ * file makes git read another worktree's state, not this folder one.
+ */
 async function linkedWorktree(dir) {
   if (!dir || !path.isAbsolute(dir) || !fs.existsSync(dir)) return false;
   const [top, own, common] = (await git(["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir"], dir).catch(() => "")).split("\n");
   try {
-    return !!top && own !== common && fs.realpathSync(top) === fs.realpathSync(dir);
+    const here = fs.realpathSync(dir);
+    const back = path.resolve(own, fs.readFileSync(path.join(own, "gitdir"), "utf8").trim());
+    return fs.realpathSync(top) === here && fs.realpathSync(path.dirname(own)) === fs.realpathSync(path.join(common, "worktrees")) && fs.realpathSync(path.dirname(back)) === here;
   } catch {
     return false;
   }

@@ -764,6 +764,14 @@ test("cleanup removes only a linked worktree: an event naming any other folder c
     // The pipeline's own worktree is recorded and cleaned up; a worker's chat keeps the one Bridge made for it.
     const wt = path.join(tmp, "wt", "pipeline-run");
     git(["worktree", "add", "-q", "-b", "test/pipeline-run", wt]);
+    // A copy of its .git file doesn't make another folder a worktree: git's registration points back at the real one.
+    fs.copyFileSync(path.join(wt, ".git"), path.join(plain, ".git"));
+    await api("POST", "/api/runs/1790000000.000300/event", { phase: "build", text: "x", worktree: plain, branch: "test/y" });
+    assert.equal(meta("1790000000.000300").worktree, undefined);
+    assert.match((await api("POST", `/api/tasks/${id}/cleanup`, { force: true })).error || "", /isn't a git worktree/);
+    await new Promise((done) => setTimeout(done, 300));
+    assert.ok(alive(), "nothing in the folder was stopped");
+    fs.rmSync(path.join(plain, ".git"));
     const w = await spawnTask("event target", "stub:report=ready-for-review");
     await waitFor(idle(w.taskId), 15000);
     await api("POST", `/api/runs/${w.taskId}/event`, { phase: "build", text: "x", worktree: wt });
