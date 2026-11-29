@@ -442,7 +442,7 @@ final class AppModel {
     var datadog: JSON = .null
     /// Modal apps, containers and spend, through the modal CLI (Feeds.swift `ModalView`).
     var modal: JSON = .null
-    /// Sources hidden from the sidebar (Settings › Integrations).
+    /// Sources hidden from the sidebar (each Settings › Sources group's "In sidebar").
     var hiddenSources = Sources.hidden
     var loading: Set<String> = []
     /// Sources a refresh button asked for; background polls never spin a button.
