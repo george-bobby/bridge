@@ -413,7 +413,7 @@ test("a permission ask reaches the dashboard and the answer reaches the worker",
     const r = (await api("GET", `/api/runs/${t.taskId}`)).run;
     return r && r.pendingAsk;
   }, 10000, "ask");
-  const ans = await api("POST", `/api/runs/${t.taskId}/answer`, { askId: ask.id, behavior: "deny", message: "no force-push" });
+  const ans = await api("POST", `/api/runs/${t.taskId}/answer`, { askId: ask.id, behavior: "deny", message: "not this ticket" });
   assert.equal(ans.ok, true);
   await waitFor(statusIs(t.taskId, "ready-for-review"), 15000);
 });
@@ -422,7 +422,7 @@ test("a permission prompt is an Inbox item until answered; always allow sends th
   const t = await spawnTask("permy", "stub:ask=suggest\nstub:report=ready-for-review");
   const item = await waitFor(async () => (await api("GET", "/api/inbox")).permissions.find((p) => p.runId === t.taskId), 10000, "inbox item");
   assert.equal(item.tool, "Bash");
-  assert.equal(item.command, "git push --force");
+  assert.equal(item.command, "gh issue create --title stub", "a ticket write waits for you, even on full access");
   assert.equal(item.always, true);
   assert.ok(item.title, "it names the chat");
   assert.ok((await api("GET", "/api/inbox")).counts.permissions >= 1);
@@ -432,6 +432,53 @@ test("a permission prompt is an Inbox item until answered; always allow sends th
   const run = (await api("GET", `/api/runs/${t.taskId}`)).run;
   assert.ok(JSON.stringify(run.messages).includes("answer: allow always: 1"), "the rules reached the agent");
   assert.ok(!(await api("GET", "/api/inbox")).permissions.some((p) => p.runId === t.taskId), "answered prompts leave the Inbox");
+});
+
+test("away leaves no prompt waiting; full access answers Claude Code's own; a ticket write still waits in normal", async () => {
+  const transcript = async (id) => JSON.stringify((await api("GET", `/api/runs/${id}`)).run.messages);
+  const answered = (id, re) => waitFor(async () => re.test(await transcript(id)), 15000, `${id} answered ${re}`);
+  const logged = () => {
+    try {
+      return JSON.parse(fs.readFileSync(path.join(DATA, "tasks", "mode-log.json"), "utf8"));
+    } catch {
+      return [];
+    }
+  };
+  assert.equal((await api("POST", "/api/mode", { mode: "away" })).ok, true);
+  try {
+    const cases = [
+      ["routine", /answer: allow"/],
+      ["", /answer: deny \(away mode: Alex is away and Slack, Linear and doc writes are a hard limit/],
+      ["question", /answer: deny \(away mode: Alex is away and nobody can answer this now\. Decide it yourself/],
+      ["plan", /answer: deny \(away mode: Alex is away, so nobody approves plans now/],
+      ["rm", /answer: deny \(Dangerous rm operation on statically-unresolvable target: command substitution output\. Bridge: deleting data is a hard limit while Alex is away/],
+    ];
+    const before = logged().length;
+    for (const [kind, re] of cases) {
+      const t = await spawnTask(`away ${kind || "ticket"}`, `stub:ask${kind ? `=${kind}` : ""}\nstub:report=ready-for-review`);
+      await answered(t.taskId, re);
+      await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, `${kind} report`);
+      assert.ok(!(await api("GET", "/api/inbox")).permissions.some((p) => p.runId === t.taskId), `${kind}: nothing in the Inbox`);
+    }
+    const entries = logged().slice(before);
+    assert.equal(entries.length, cases.length, "each answer is in the digest");
+    assert.match(entries[0].text, /^allowed Bash: curl -X POST https:\/\/api\.example\.com\/hook/);
+    assert.match(entries[2].text, /^left "Which store\?" to the agent/);
+    assert.ok(entries.every((e) => e.mode === "away"));
+  } finally {
+    assert.equal((await api("POST", "/api/mode", { mode: "normal" })).ok, true);
+  }
+  // Normal on full access (the default): Claude Code's own prompts are answered, quietly; a ticket write waits.
+  const before = logged().length;
+  const ok = await spawnTask("bypass routine", "stub:ask=routine\nstub:report=ready-for-review");
+  await answered(ok.taskId, /answer: allow"/);
+  const rm = await spawnTask("bypass rm", "stub:ask=rm\nstub:report=ready-for-review");
+  await answered(rm.taskId, /answer: deny \(Dangerous rm operation[^)]*Bridge: deleting data is a hard limit even with full access/);
+  const ticket = await spawnTask("bypass ticket", "stub:ask\nstub:report=ready-for-review");
+  const item = await waitFor(async () => (await api("GET", "/api/inbox")).permissions.find((p) => p.runId === ticket.taskId), 10000, "the ticket write waits");
+  assert.equal((await api("POST", `/api/runs/${ticket.taskId}/answer`, { askId: item.askId, behavior: "allow" })).ok, true);
+  await waitFor(statusIs(ticket.taskId, "ready-for-review"), 15000);
+  assert.equal(logged().length, before, "normal mode adds nothing to the digest");
 });
 
 test("subagents and background commands become tasks, apart from the parent's steps", async () => {

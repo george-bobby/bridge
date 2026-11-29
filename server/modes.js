@@ -12,33 +12,53 @@
  *           and logs what it decided to the digest. No notifications.
  *
  * Hard limits hold in every mode: nothing here ever auto-approves a Slack or
- * Linear write, a new thread, a force-push to main, a merge on red CI, or
- * removing a worktree with unpushed work. In away they are refused outright
- * (nobody is there to approve), so the worker lists them for you instead.
+ * Linear write, a new thread, a force-push to main, deleting data, an --admin
+ * merge or a merge on red CI. In away they are refused outright (nobody is
+ * there to approve), so the worker lists them for you instead.
+ *
+ * A session on "Bypass permissions" (the hook's `permission_mode`) has full
+ * access: its routine writes pass, the destructive hard limits are refused
+ * with a reason, and only Slack, Linear and doc writes still ask (normal and
+ * quiet) with the exact payload.
  */
 
 const MODES = ["normal", "quiet", "away"];
 const mode = (m) => (MODES.includes(m) ? m : "normal");
 
-/** Policy categories that are never auto-taken: Slack, Linear/issues, docs. */
+/** Policy categories that are never auto-taken: Slack, Linear/issues, docs (writes as you). */
 const HARD = new Set(["chat", "tickets", "docs"]);
 const MAIN = /^(main|master|trunk|develop|production|release)$/;
 
 /**
- * The guard's `ask`, adjusted for the mode: "ask" | "deny". `toMain` marks a
- * force-push that reaches main. (A lease push to your own branch already
- * passes in every mode, in policy.js.)
+ * The guard's `ask`, adjusted for the relay mode and the session's permission
+ * mode: "ask" | "deny" | "allow". `hard` names a destructive hard limit:
+ * "main" (a force-push that can reach main or master, or a branch the guard
+ * can't tell), "deletes" (deleting data) or "admin" (a merge past required
+ * checks).
+ *
+ *                hard limit  Slack/Linear/docs  gh pr merge  the rest
+ *   normal/quiet ask         ask                ask          ask
+ *   + bypass     deny        ask                pass         pass
+ *   away         deny        deny               deny         pass on bypass, else ask
+ *
+ * Away's remaining asks are taken by Bridge itself (live(), from jobs.onAsk).
  */
-function gate(m, { category, toMain = false } = {}) {
-  if (mode(m) !== "away") return "ask";
-  if (HARD.has(category) || category === "prMerge" || (category === "destructiveGit" && toMain)) return "deny";
-  return "ask";
+function gate(m, { category, hard = "", bypass = false } = {}) {
+  const away = mode(m) === "away";
+  if (hard) return away || bypass ? "deny" : "ask";
+  if (HARD.has(category)) return away ? "deny" : "ask";
+  if (away && category === "prMerge") return "deny";
+  return bypass ? "allow" : "ask";
 }
 
-/** Why the guard refused in away mode, for the model to act on. */
-function denyReason(category, user = "the user") {
+/** Why the guard refused, for the model to act on. `what` is the call, `away` the relay mode. */
+function denyReason(category, user = "the user", { hard = "", what = "this call", away = false } = {}) {
+  const limit = away ? `a hard limit while ${user} is away` : "a hard limit even with full access";
+  const later = `or list it under Action requests for ${user}`;
+  if (hard === "main") return `${what} can force-push to main or master (or a branch Bridge can't tell), ${limit}. Push to your own branch by name (\`git push --force-with-lease origin <branch>\`), ${later}.`;
+  if (hard === "deletes") return `${what} deletes data, ${limit}. Keep it (commit or stash first, use a new branch or a fresh worktree), ${later}.`;
+  if (hard === "admin") return `${what} merges past required checks (--admin), ${limit}. Merge without --admin once CI is green${away ? " (\`bridge merge <task-id>\`)" : ""}.`;
   if (category === "prMerge") return `away mode: merge with \`bridge merge <task-id>\` instead; it merges only when CI is green.`;
-  if (category === "destructiveGit") return `away mode: a force-push to main is a hard limit. Push to your own branch with --force-with-lease, or list it under Action requests for ${user}.`;
   return `away mode: ${user} is away and Slack, Linear and doc writes are a hard limit. Draft it and list it under Action requests in your report; ${user} sees it when back.`;
 }
 
@@ -73,18 +93,64 @@ function autoQuestions(m, questions) {
 }
 
 const SAFE_TOOLS = new Set(["Bash", "Read", "Grep", "Glob", "LS", "Edit", "Write", "MultiEdit", "NotebookEdit", "WebFetch", "WebSearch", "TodoWrite"]);
-// Deleting data still reaches you: rm -r/-f, SQL drops, dropping a database.
+// Deleting data: rm -r/-f, SQL drops, dropping a database, git's discards.
 const RISKY = /(^|[;&|\s(])rm\s+-[a-zA-Z]*[rRf]|\b(drop|truncate)\s+(table|database|schema)\b|\bdropdb\b|\bdelete\s+from\b|\bgit\s+(reset|clean|branch\s+-D|stash\s+(drop|clear)|worktree\s+remove)\b/i;
 
+/** Whether a live prompt's call deletes data: its command, or Claude Code's own reason for asking (its rm checks). */
+function deletesData({ tool, input = {}, reason = "" } = {}) {
+  if (/\brm\b|\bremov|\bdelet/i.test(String(reason))) return true;
+  return tool === "Bash" && RISKY.test(String(input.command || ""));
+}
+
 /**
- * A permission prompt from the session's own permission mode (not the guard,
- * whose asks `guarded` is true for): taken in quiet and away when the tool is
- * local and the call doesn't delete data. Plan approvals always wait for you.
+ * What Bridge answers a live prompt with on its own, or null to leave it to
+ * you: { behavior: "allow", answers?, log } or { behavior: "deny", message, log }.
+ *
+ *   verdict       the guard's verdict on the call, checked again by the server
+ *                 with the session's context (null: the guard lets it through,
+ *                 so the prompt is Claude Code's own)
+ *   bypass        the turn runs on "Bypass permissions"
+ *   requiresUser  Claude Code says only a person can answer it
+ *   reason        Claude Code's reason for asking (its own prompts)
+ *   detail        the call in one line, for the digest
+ *
+ * Normal waits for you unless the turn has full access; quiet takes questions
+ * with a recommended option and safe local prompts; away leaves nothing
+ * waiting: routine calls are allowed, hard limits refused with the reason, and
+ * a question or a plan nobody can answer goes back to the agent to settle and
+ * report. Full access answers Claude Code's own prompts the same way (they
+ * still come for an rm it can't check). A plan is never approved for you.
  */
-function autoAllow(m, { tool, input = {}, guarded = false } = {}) {
-  if (mode(m) === "normal" || guarded || !SAFE_TOOLS.has(tool)) return false;
-  if (tool === "Bash" && RISKY.test(String(input.command || ""))) return false;
-  return true;
+function live(m, { tool, input = {}, verdict = null, bypass = false, requiresUser = false, reason = "", detail = "" } = {}, { user = "the user" } = {}) {
+  m = mode(m);
+  const away = m === "away";
+  const call = `${tool}${detail ? `: ${detail}` : ""}`;
+  if (tool === "AskUserQuestion") {
+    const answers = autoQuestions(m, input.questions);
+    if (answers) return { behavior: "allow", answers, log: `answered "${Object.values(answers).join("; ")}"` };
+    if (!away) return null;
+    const q = String(((input.questions || [])[0] || {}).question || "a question");
+    return { behavior: "deny", message: `away mode: ${user} is away and nobody can answer this now. Decide it yourself (take the option you'd recommend), carry on, and list the question with your pick under Open questions in your report.`, log: `left "${q}" to the agent to decide and report` };
+  }
+  if (tool === "ExitPlanMode") {
+    if (!away) return null;
+    return { behavior: "deny", message: `away mode: ${user} is away, so nobody approves plans now. Don't wait: settle the open points yourself (the options you'd recommend), then end the turn with the final plan and those picks as your reply; ${user} approves it when back.`, log: "kept a plan for you to approve" };
+  }
+  if (verdict) {
+    if (verdict.decision === "deny") return away || bypass ? { behavior: "deny", message: verdict.reason, log: `refused ${call} (${verdict.category || "hard limit"})` } : null;
+    return away ? { behavior: "allow", log: `allowed ${call}` } : null;
+  }
+  if (requiresUser) {
+    if (!away) return null;
+    return { behavior: "deny", message: `away mode: ${user} is away and nobody can answer this now. Carry on without it and list what you needed under Open questions in your report.`, log: `answered a ${tool} prompt: nobody is there` };
+  }
+  if (deletesData({ tool, input, reason })) {
+    if (!away && !bypass) return null;
+    const limit = away ? `deleting data is a hard limit while ${user} is away` : "deleting data is a hard limit even with full access";
+    return { behavior: "deny", message: `${reason ? `${String(reason).replace(/\.?$/, ".")} ` : ""}Bridge: ${limit}. Keep the data, remove only literal paths you created, or list it under Action requests for ${user}.`, log: `refused ${call} (deletes data)` };
+  }
+  if (away || bypass || (m === "quiet" && SAFE_TOOLS.has(tool))) return { behavior: "allow", log: `allowed ${call}` };
+  return null;
 }
 
 /** Green CI from `gh pr view --json statusCheckRollup`: at least one check, none failing or pending. */
@@ -166,4 +232,4 @@ function orchestratorLines(m, { user = "the user", bridge = "bridge" } = {}) {
   ].join("\n");
 }
 
-module.exports = { MODES, mode, gate, denyReason, autoAnswer, autoQuestions, autoAllow, ciGreen, mergeRefusal, modeMergeRefusal, notify, relays, runsThings, orchestratorLines };
+module.exports = { MODES, mode, gate, denyReason, autoAnswer, autoQuestions, live, deletesData, ciGreen, mergeRefusal, modeMergeRefusal, notify, relays, runsThings, orchestratorLines };

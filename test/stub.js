@@ -15,8 +15,14 @@
  *   stub:stall=<seconds>      open a Bash call, go silent, then end
  *   stub:limit                end with a usage-limit error
  *   stub:exit                 die without a result
- *   stub:ask                  ask a permission question and wait for the answer
+ *   stub:ask                  ask to run a ticket write (the guard's kind of prompt,
+ *                             which waits for you in normal mode even on full access)
+ *                             and wait for the answer
  *   stub:ask=suggest          the same, offering an "always allow" rule
+ *   stub:ask=routine          ask for a routine outward write (a POST)
+ *   stub:ask=rm               Claude Code's own prompt for an rm it can't resolve
+ *   stub:ask=question         a live AskUserQuestion with no recommended option
+ *   stub:ask=plan             an ExitPlanMode plan approval
  *   stub:stream=<n>           stream a reply as partial messages: n text deltas,
  *                             a tool call and its result, a second call's text
  *   stub:tasks                run a subagent (its own tool call) and a background
@@ -163,9 +169,16 @@ async function turn(prompt) {
   if (d.ask) {
     // stub:ask=suggest offers "always allow" rules, as Claude Code's own prompts do.
     const suggestions = d.ask === "suggest" ? [{ type: "addRules", rules: [{ toolName: "Bash", ruleContent: "npm test:*" }], behavior: "allow", destination: "localSettings" }] : undefined;
-    out({ type: "control_request", request_id: "rq1", request: { subtype: "can_use_tool", tool_name: "Bash", input: { command: "git push --force" }, tool_use_id: "tu-ask", permission_suggestions: suggestions } });
+    const asks = {
+      routine: { tool_name: "Bash", input: { command: "curl -X POST https://api.example.com/hook -d x" } },
+      rm: { tool_name: "Bash", input: { command: 'rm -rf "$(mktemp -d)/x"' }, decision_reason: "Dangerous rm operation on statically-unresolvable target: command substitution output" },
+      question: { tool_name: "AskUserQuestion", input: { questions: [{ question: "Which store?", options: [{ label: "Redis" }, { label: "Postgres" }] }] }, requires_user_interaction: true },
+      plan: { tool_name: "ExitPlanMode", input: { plan: "1. Add the store." }, requires_user_interaction: true },
+    };
+    const req = asks[d.ask] || { tool_name: "Bash", input: { command: "gh issue create --title stub" } };
+    out({ type: "control_request", request_id: "rq1", request: { subtype: "can_use_tool", tool_use_id: "tu-ask", permission_suggestions: suggestions, ...req } });
     const answer = await new Promise((r) => (waitingAnswer = r));
-    say(`answer: ${answer.behavior}${answer.updatedPermissions ? ` always: ${answer.updatedPermissions.length}` : ""}`);
+    say(`answer: ${answer.behavior}${answer.updatedPermissions ? ` always: ${answer.updatedPermissions.length}` : ""}${answer.message ? ` (${answer.message})` : ""}`);
   }
   if (d.tasks) await tasks();
   if (d.stream) await stream(Number(d.stream) || 20);

@@ -37,17 +37,19 @@
  *     absent from a headless session's toolset otherwise. A plan-mode run can
  *     now hand you a plan and wait, and you approve it into a build.
  *
- * Those prompts reach you in every mode. Under `bypassPermissions` nothing
- * routes here except the tools that flatly require a human
- * (`requires_user_interaction`), so a full-access job stays unattended and
- * stops only when it genuinely needs an answer.
+ * Those prompts reach you unless Bridge answers them itself (onAsk,
+ * server/modes.js live()): quiet and away take routine ones, away leaves none
+ * waiting. Under `bypassPermissions` only questions and plan approvals, the
+ * guard's Slack, Linear and doc writes, and Claude Code's own checks on an rm
+ * it can't resolve route here; Bridge answers the last itself, so a
+ * full-access job stops only when it genuinely needs an answer.
  *
  * With a live stdin the child doesn't exit on its own: it waits for more
  * input. `result` is the signal to close stdin, and that is the only way a
  * job ends cleanly — see `wire()`.
  */
 
-const { spawn, execFile } = require("child_process");
+const { spawn, execFile, execFileSync } = require("child_process");
 const crypto = require("crypto");
 const path = require("path");
 const fs = require("fs");
@@ -134,6 +136,35 @@ function commandOf(input) {
   return String(v || JSON.stringify(i)).slice(0, 4000);
 }
 
+/**
+ * The guard's verdict on a prompted call, reached as the session's own guard
+ * would: its role, project (auto-merge), folder (the branch a push reaches),
+ * the relay mode and full access. null when the guard lets it through.
+ */
+function guardVerdict(runId, job, tool, input, { mode, bypass }) {
+  const run = store.loadRun(runId);
+  const project = run ? projects.get(projectOf(run)) : null;
+  const dir = job.workdir || "";
+  return require("./policy").check(tool, input, {
+    task: runId,
+    role: roleOf(run),
+    auto: (project && project.auto) || {},
+    mode,
+    bypass,
+    branchAt: (d) => gitBranch(d ? path.resolve(dir, d) : dir),
+  });
+}
+
+/** The branch checked out in a folder, or "". */
+function gitBranch(dir) {
+  if (!dir) return "";
+  try {
+    return execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: dir, encoding: "utf8", timeout: 3000, stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    return "";
+  }
+}
+
 /** The Inbox lists live prompts; harness is required late (it requires this module). */
 const inboxChanged = () => setImmediate(() => bus.broadcast("inbox", require("./harness").inbox()));
 
@@ -168,7 +199,8 @@ function resolveWorkdir(run) {
  *               lets it build the thing it just described
  *   manual      asks you before every tool call it isn't already allowed
  *   acceptEdits edits files freely; Bash still asks
- *   bypass...   full access, the default (the guard hook still gates writes)
+ *   bypass...   full access, the default (the guard still refuses the hard
+ *               limits and gates Slack, Linear and doc writes)
  *
  * Every prompt the narrower modes raise reaches you through
  * --permission-prompt-tool (see launch()).
@@ -686,6 +718,10 @@ function launch(run, { prompt: ask, kind, config, label }) {
     // Claude's stdin stays open for the turn, so a message can be steered in.
     live: kind !== "compact",
     steers: [],
+    // What Bridge answering a prompt itself needs (onAsk): where the session
+    // works and whether the turn has full access.
+    workdir,
+    permissionMode: opts.permissionMode,
   });
   events.emit("start", { runId: run.runId, kind, role });
   bus.broadcast("jobs", { running: runningIds(), awaiting: awaitingIds() });
@@ -1549,17 +1585,22 @@ function wire(child, runId, msgId, kind) {
       run.pendingAsk = { id: askId, msgId, tool, summary: askSummary(ask), askedAt: ask.askedAt };
     });
 
-    // Quiet and away take the routine ones here: a question whose options
-    // carry one "(Recommended)", or a local tool prompt from the session's own
-    // permission mode (never one the guard raised). See server/modes.js.
+    // Bridge answers what it can itself (server/modes.js live()): quiet and
+    // away take routine prompts, away leaves nothing waiting, and a turn on
+    // full access gets Claude Code's own prompts answered. The guard's verdict
+    // is reached again here with the session's context, so a call the guard
+    // gates (a Slack post) is never taken for one of Claude's own prompts.
     const mode = (store.readConfig().harness || {}).mode;
-    const picks = tool === "AskUserQuestion" ? modes.autoQuestions(mode, input.questions) : null;
-    const guarded = tool !== "AskUserQuestion" && !!require("./policy").check(tool, input, { task: runId });
-    if (picks || (tool !== "AskUserQuestion" && tool !== "ExitPlanMode" && !ask.requiresUser && modes.autoAllow(mode, { tool, input, guarded }))) {
+    const bypass = job.permissionMode === "bypassPermissions";
+    const verdict = NOT_PERMISSION.has(tool) ? null : guardVerdict(runId, job, tool, input, { mode, bypass });
+    const own = /\(harness write policy\)/.test(ask.reason) ? "" : ask.reason;
+    const auto = modes.live(mode, { tool, input, verdict, bypass, requiresUser: ask.requiresUser, reason: own, detail }, { user: USER });
+    if (auto) {
       setImmediate(() => {
         try {
-          answerAsk(runId, askId, { behavior: "allow", answers: picks });
-          events.emit("auto", { runId, text: picks ? `answered "${Object.values(picks).join("; ")}"`.slice(0, 200) : `allowed ${tool}: ${detail}`.slice(0, 200) });
+          answerAsk(runId, askId, auto);
+          // The digest is what quiet and away decided for you.
+          if (modes.mode(mode) !== "normal") events.emit("auto", { runId, text: auto.log.slice(0, 200) });
         } catch {}
       });
       return;

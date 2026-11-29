@@ -19,7 +19,15 @@
  *     exact call, so `ask`. The dashboard renders an `ask` as an Allow/Deny
  *     card with the full payload, which makes the card the "OK on the exact
  *     text" the harness requires. Each outward category can be relaxed to
- *     `allow` in config (`harness.policy`); the defaults are below.
+ *     `allow` in config (`harness.policy`); the defaults are below. The relay
+ *     mode and the session's permission mode then adjust an `ask`
+ *     (server/modes.js gate): on "Bypass permissions" routine writes pass and
+ *     the destructive hard limits (force-push to main, deleting data, an
+ *     --admin merge) are refused; away refuses every hard limit.
+ *
+ * A known service's API (Slack, Linear, Notion, Google, GitHub) is judged by
+ * the same categories whether it's called through its CLI, an MCP tool, curl
+ * or a script, so full access can't send a Slack post or a merge past them.
  *
  * Deliberately conservative about what it can't parse: a `kill` whose target
  * is a variable or a command substitution is not an exact PID, so it is denied.
@@ -93,14 +101,14 @@ const deny = (reason, category = "safety") => ({ decision: "deny", reason, categ
 
 /**
  * An outward or destructive call: `ask` per the policy, then adjusted for the
- * mode (`policy.mode`): away refuses hard limits (`toMain`: a force-push that
- * reaches main).
+ * relay mode (`policy.mode`) and full access (`policy.bypass`). `hard` names a
+ * destructive hard limit: "main", "deletes" or "admin" (server/modes.js).
  */
-function gate(category, what, policy, { toMain = false } = {}) {
+function gate(category, what, policy, { hard = "" } = {}) {
   if (policy[category] !== "ask") return null;
-  const m = modes.gate(policy.mode, { category, toMain });
+  const m = modes.gate(policy.mode, { category, hard, bypass: policy.bypass });
   if (m === "allow") return null;
-  if (m === "deny") return { decision: "deny", category, reason: modes.denyReason(category, USER) };
+  if (m === "deny") return { decision: "deny", category, reason: modes.denyReason(category, USER, { hard, what, away: modes.mode(policy.mode) === "away" }) };
   return {
     decision: "ask",
     category,
@@ -228,8 +236,18 @@ function unwrap(t) {
 
 const SIGNAL = /^-(\d{1,2}|[A-Z]{2,8}|SIG[A-Z]{2,8})$/;
 
+/** A command's words without its redirections (`2>/dev/null`, `> out`, a `2>` whose `&1` the split took). */
+function unredirected(t) {
+  const out = [];
+  for (let i = 0; i < t.length; i++) {
+    if (/^(\d*|&)(>>?|<)$/.test(t[i])) i++;
+    else if (!/^(\d*|&)(>>?|<)./.test(t[i])) out.push(t[i]);
+  }
+  return out;
+}
+
 function checkKill(t) {
-  const args = t.slice(1);
+  const args = unredirected(t).slice(1);
   let i = 0;
   if (args[i] === "-s" || args[i] === "-n") i += 2;
   else if (args[i] && SIGNAL.test(args[i])) i += 1;
@@ -346,12 +364,12 @@ function checkBash(cmd, policy, own = NOT_OWN, branchAt = NO_BRANCH) {
       if (v) return v;
     }
     if (base === "gh") {
-      const v = checkGh(t, policy);
+      const v = checkGh(t, policy, seg);
       if (v) return v;
     }
     if (HTTP_TOOLS.includes(base)) {
       httpSegs.push(seg);
-      const v = checkHttp(t.map((x) => expand(x, vars)), policy, own);
+      const v = checkHttp(t.map((x) => expand(x, vars)), policy, own, expand(seg, vars));
       if (v) return v;
     }
   }
@@ -405,36 +423,38 @@ function checkGit(t, policy, branchAt = NO_BRANCH) {
     const dst = (r) => (r.replace(/^\+/, "").split(":").pop() || "").replace(/^refs\/heads\//, "").replace(/^HEAD$/, "");
     const pushed = args.filter((a) => !a.startsWith("-")).slice(1).map(dst);
     const targets = (pushed.length ? pushed : [""]).map((b) => b || branchAt(gitDir));
-    const toMain = has(/^(--all|--mirror)$/) || targets.some((b) => /^(main|master)$/.test(b || ""));
-    // Force without a lease, deletes and prunes stay gated whatever the branch.
-    if (has(/^(-f|--force|--mirror|--delete|-d|--prune)$/) || has(/^-[a-zA-Z]*f[a-zA-Z]*$/) || has(/^\+/) || has(/^:/)) {
-      return gate("destructiveGit", what, policy, { toMain });
-    }
-    if (has(/^--force-with-lease/)) {
-      // The workflow's own rebase push: allowed unless it can reach main or
-      // master. An unknown target asks.
-      if (toMain || targets.some((b) => !b)) return gate("destructiveGit", what, policy, { toMain });
-      return null;
-    }
+    // A target Bridge can't tell counts as main: it may be.
+    const main = has(/^(--all|--mirror)$/) || targets.some((b) => !b || /^(main|master)$/.test(b)) ? "main" : "";
+    // Deletes and prunes delete data; a force (no lease) is gated whatever the branch.
+    if (has(/^(--delete|-d|--prune)$/) || has(/^:/)) return gate("destructiveGit", what, policy, { hard: "deletes" });
+    if (has(/^(-f|--force|--mirror)$/) || has(/^-[a-zA-Z]*f[a-zA-Z]*$/) || has(/^\+/)) return gate("destructiveGit", what, policy, { hard: main });
+    // The workflow's own rebase push: allowed unless it can reach main or master.
+    if (has(/^--force-with-lease/)) return main ? gate("destructiveGit", what, policy, { hard: main }) : null;
   }
-  if (sub === "reset" && has(/^--hard$/)) return gate("destructiveGit", what, policy);
-  if (sub === "clean" && has(/^-[a-zA-Z]*f/)) return gate("destructiveGit", what, policy);
-  if (sub === "branch" && (has(/^-[a-zA-Z]*D/) || (has(/^(--delete|-d)$/) && has(/^(--force|-f)$/)))) return gate("destructiveGit", what, policy);
-  if (sub === "worktree" && args[0] === "remove" && has(/^(--force|-f)$/)) return gate("destructiveGit", what, policy);
-  if (sub === "filter-branch" || sub === "filter-repo" || (sub === "update-ref" && has(/^-d$/))) return gate("destructiveGit", what, policy);
-  if (sub === "stash" && ["drop", "clear"].includes(args[0])) return gate("destructiveGit", what, policy);
-  return null;
+  // The rest discards work or history: deleting data.
+  const discards =
+    (sub === "reset" && has(/^--hard$/)) ||
+    (sub === "clean" && has(/^-[a-zA-Z]*f/)) ||
+    (sub === "branch" && (has(/^-[a-zA-Z]*D/) || (has(/^(--delete|-d)$/) && has(/^(--force|-f)$/)))) ||
+    (sub === "worktree" && args[0] === "remove" && has(/^(--force|-f)$/)) ||
+    sub === "filter-branch" ||
+    sub === "filter-repo" ||
+    (sub === "update-ref" && has(/^-d$/)) ||
+    (sub === "stash" && ["drop", "clear"].includes(args[0]));
+  return discards ? gate("destructiveGit", what, policy, { hard: "deletes" }) : null;
 }
 
 /** `gh api`'s flags that take a value: what each one tells (the method, a field that makes it a POST) or "". */
-const GH_API_FLAGS = new Map([["X", "method"], ["method", "method"], ["f", "field"], ["F", "field"], ["field", "field"], ["raw-field", "field"], ["input", "field"], ...["H", "header", "q", "jq", "t", "template", "p", "preview", "hostname", "cache"].map((k) => [k, ""])]);
+const GH_API_FLAGS = new Map([["X", "method"], ["method", "method"], ["f", "field"], ["F", "field"], ["field", "field"], ["raw-field", "field"], ["input", "input"], ...["H", "header", "q", "jq", "t", "template", "p", "preview", "hostname", "cache"].map((k) => [k, ""])]);
 
-/** A `gh api` call's method, whether it sends fields, and its endpoint, read the way pflag does (`-XPUT`, `-X=PUT`, `--method=PUT`, `-iXPUT`). */
+/** A `gh api` call's method, its field values (`input`: a body from a file), and its endpoint, read the way pflag does (`-XPUT`, `-X=PUT`, `--method=PUT`, `-iXPUT`). */
 function ghApi(t) {
-  const out = { method: "", fields: false, endpoint: "" };
+  const out = { method: "", fields: [], input: false, endpoint: "" };
   const take = (flag, value) => {
-    if (GH_API_FLAGS.get(flag) === "method") out.method = String(value).toUpperCase();
-    if (GH_API_FLAGS.get(flag) === "field") out.fields = true;
+    const kind = GH_API_FLAGS.get(flag);
+    if (kind === "method") out.method = String(value).toUpperCase();
+    if (kind === "field") out.fields.push(String(value));
+    if (kind === "input") out.input = true;
   };
   for (let i = t.indexOf("api") + 1; i < t.length; i++) {
     const a = t[i];
@@ -450,7 +470,7 @@ function ghApi(t) {
   return out;
 }
 
-function checkGh(t, policy) {
+function checkGh(t, policy, seg = "") {
   // `gh pr -R o/r merge 1` merges as surely as `gh pr merge 1`: the repo flag can sit before the command.
   const words = [];
   for (let i = 1; i < t.length; i++) {
@@ -459,30 +479,127 @@ function checkGh(t, policy) {
   }
   const [group, verb] = words;
   const what = t.join(" ").slice(0, 140);
+  const deletes = verb === "delete" ? "deletes" : "";
   if (group === "pr") {
     // A project with auto-merge on lets its sessions merge without asking;
-    // an admin override (skips required checks) still asks.
-    if (verb === "merge" && policy.autoMerge && !t.includes("--admin")) return null;
-    if (verb === "merge" || verb === "close") return gate("prMerge", what, policy);
+    // an admin override (skips required checks) is a hard limit.
+    const admin = t.includes("--admin") ? "admin" : "";
+    if (verb === "merge" && policy.autoMerge && !admin) return null;
+    if (verb === "merge") return gate("prMerge", what, policy, { hard: admin });
+    if (verb === "close") return gate("prMerge", what, policy, { hard: t.some((a) => a === "-d" || a === "--delete-branch") ? "deletes" : "" });
     if (verb === "comment" || verb === "review") return gate("prComments", what, policy);
     return null; // create, edit, ready, view, checks, diff: the PR workflow
   }
   if (group === "issue" && ["create", "comment", "edit", "close", "delete", "reopen", "transfer", "lock"].includes(verb)) {
-    return gate("tickets", what, policy);
+    return gate("tickets", what, policy, { hard: deletes });
   }
-  if (group === "release" && ["create", "edit", "delete", "upload"].includes(verb)) return gate("otherWrites", what, policy);
-  if (group === "repo" && ["create", "delete", "edit", "rename", "archive"].includes(verb)) return gate("otherWrites", what, policy);
+  if (group === "release" && ["create", "edit", "delete", "upload"].includes(verb)) return gate("otherWrites", what, policy, { hard: deletes });
+  if (group === "repo" && ["create", "delete", "edit", "rename", "archive"].includes(verb)) return gate("otherWrites", what, policy, { hard: deletes });
   if (group === "api") {
-    const { method, fields, endpoint } = ghApi(t);
-    if (method ? method === "GET" : !fields) return null;
-    if (/graphql/.test(endpoint)) return gate("otherWrites", what, policy);
-    if (/\/merge\b/.test(endpoint)) return gate("prMerge", what, policy);
-    if (/\/pulls\/\d+\/(comments|reviews)|\/comments\/\d+\/replies|\/pulls\/comments/.test(endpoint)) return gate("prComments", what, policy);
-    if (/\/issues\/\d+\/comments/.test(endpoint)) return gate("prComments", what, policy);
-    if (/\/issues/.test(endpoint)) return gate("tickets", what, policy);
-    return gate("otherWrites", what, policy);
+    const { method, fields, input, endpoint } = ghApi(t);
+    if (method ? method === "GET" || method === "HEAD" : !fields.length && !input) return null;
+    // A GraphQL query's text as the line holds it: tokens split it at its spaces, the segment doesn't.
+    let text = null;
+    const q = seg.search(/\bquery=/);
+    if (!input && q >= 0 && !/^["']?[@$]/.test(seg.slice(q + 6))) text = seg.slice(q + 6);
+    // A field read from a file still shows its key (`body=@notes.md`); --input hides them all.
+    const body = input ? null : fields.join("\n");
+    return githubWrite(endpoint, { method: method || "POST", body, graphql: text }, what, policy);
   }
   return null;
+}
+
+/**
+ * A write to GitHub's API (`gh api`, or curl or a script to api.github.com),
+ * judged by endpoint as gh's own commands are: opening a PR and editing its
+ * title, body or base are the PR workflow; merging and closing are prMerge;
+ * review threads and conversation comments prComments; issues tickets; a
+ * GraphQL call by its operation (graphqlWrite). A DELETE deletes data.
+ * `body` is the request's fields as text, null when Bridge can't see them.
+ */
+function githubWrite(endpoint, { method = "POST", body = null, graphql = body } = {}, what, policy) {
+  const ep = String(endpoint || "").replace(/^https?:\/\/[^/]+/i, "").replace(/^\/+/, "").split(/[?#]/)[0].replace(/\/+$/, "");
+  const hard = method === "DELETE" ? "deletes" : "";
+  if (/(^|\/)graphql$/.test(ep)) return graphqlWrite(graphql, "github", what, policy);
+  if (/\/merge\b|\/merges$/.test(ep)) return gate("prMerge", what, policy, { hard });
+  if (/^repos\/[^/]+\/[^/]+\/pulls(\/\d+)?$/.test(ep) && !hard) {
+    // A state it sets that isn't open (or can't be read) closes the PR.
+    const closes = body === null || /\bstate["']?\s*[:=]\s*(?!["']?open\b)/i.test(body);
+    return /\/\d+$/.test(ep) && closes ? gate("prMerge", what, policy) : null;
+  }
+  if (/\/pulls\/\d+\/(comments|reviews)|\/comments\/\d+\/replies|\/pulls\/comments/.test(ep)) return gate("prComments", what, policy, { hard });
+  if (/\/issues\/\d+\/comments/.test(ep)) return gate("prComments", what, policy, { hard });
+  if (/\/issues/.test(ep)) return gate("tickets", what, policy, { hard });
+  return gate("otherWrites", what, policy, { hard });
+}
+
+// GitHub's mutations by what they do; any other mutation is another write.
+const GQL_MERGE = /^(mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest|closePullRequest|mergeBranch)$/;
+const GQL_COMMENT = /^(addComment|updateIssueComment|deleteIssueComment|addPullRequestReview\w*|submitPullRequestReview|updatePullRequestReview\w*|deletePullRequestReview\w*|resolveReviewThread|unresolveReviewThread|minimizeComment|unminimizeComment|addReaction|removeReaction)$/;
+const GQL_WORKFLOW = /^(createPullRequest|updatePullRequest|markPullRequestReadyForReview|convertPullRequestToDraft|requestReviews|updatePullRequestBranch)$/;
+
+/**
+ * A GraphQL call by its operation: a query reads; a mutation sorts by the
+ * fields it calls (merging is prMerge, issues tickets, review threads
+ * prComments, the PR's own edits the workflow). Linear's mutations are all
+ * ticket writes. `text` is the document as the command holds it, null when it
+ * comes from a file or a variable: then it is a write of its service's kind.
+ */
+function graphqlWrite(text, service, what, policy) {
+  const t = text == null ? "" : String(text);
+  const mutation = /\bmutation\b/.test(t);
+  if (!mutation && /\bquery\b|\{/.test(t)) return null;
+  // Every name called with arguments: a mutation's own fields always take them.
+  const fields = mutation ? [...t.matchAll(/\b([A-Za-z_]\w*)\s*\(/g)].map((m) => m[1]).filter((f) => f !== "mutation" && f !== "query") : [];
+  const hard = fields.some((f) => /^delete[A-Z]|[a-z]Delete$/.test(f)) ? "deletes" : "";
+  if (service === "linear") return gate("tickets", what, policy, { hard });
+  if (!fields.length) return gate("otherWrites", what, policy, { hard });
+  const any = (re) => fields.some((f) => re.test(f));
+  if (any(GQL_MERGE) || (any(/^updatePullRequest$/) && /\bstate\s*:\s*CLOSED\b/.test(t))) return gate("prMerge", what, policy, { hard });
+  if (fields.some((f) => /Issue/.test(f) && !GQL_COMMENT.test(f))) return gate("tickets", what, policy, { hard });
+  if (any(GQL_COMMENT)) return gate("prComments", what, policy, { hard });
+  if (fields.some((f) => !GQL_WORKFLOW.test(f))) return gate("otherWrites", what, policy, { hard });
+  return null;
+}
+
+const SERVICE_API = /^(hooks\.slack\.com\/(services|workflows|triggers)\/|([\w-]+\.)?slack\.com\/api\/|api\.linear\.app\/graphql|api\.notion\.com\/v1\/|[\w-]+\.googleapis\.com\/|api\.github\.com\/)/;
+const SLACK_READ = /^(auth\.test|api\.test|search\.[\w.]+|[\w.]+\.(list|info|history|replies|members|get\w*|lookup\w*))$/;
+const GOOGLE_DOCS = /^(docs|sheets|slides|drive|forms|keep|tasks|calendar)\.googleapis\.com$/;
+
+/**
+ * A write to a known service's API by URL, judged by the categories its CLI
+ * and MCP tools get: Slack is chat, Linear tickets, Notion and Google
+ * Workspace docs (Gmail and Google Chat chat), GitHub by endpoint. `text` is
+ * the request as the command holds it (null: from a file). undefined: not a
+ * known service.
+ */
+function serviceWrite(url, { method = "POST", text = null, script = false } = {}, what, policy) {
+  let u;
+  try {
+    u = new URL(/^[a-z][\w+.-]*:\/\//i.test(url) ? url : `https://${url}`);
+  } catch {
+    return undefined;
+  }
+  const host = u.hostname.toLowerCase().replace(/\.$/, "");
+  const p = u.pathname;
+  // A script only names a URL: count it when it is one of the APIs' own endpoints.
+  if (script && !SERVICE_API.test(`${host}${p}`)) return undefined;
+  const hard = method === "DELETE" ? "deletes" : "";
+  if (host === "hooks.slack.com") return gate("chat", what, policy, { hard });
+  if (host === "slack.com" || host.endsWith(".slack.com")) {
+    const m = /^\/api\/([\w.]+)/.exec(p);
+    if (m && SLACK_READ.test(m[1]) && !hard) return null;
+    return gate("chat", what, policy, { hard: hard || (m && /(^|\.)delete\w*$/i.test(m[1]) ? "deletes" : "") });
+  }
+  if (host === "api.linear.app") return graphqlWrite(text, "linear", what, policy);
+  if (host === "api.notion.com") {
+    if (!hard && /^\/v1\/(search|databases\/[^/]+\/query|data_sources\/[^/]+\/query)\/?$/.test(p)) return null;
+    return gate("docs", what, policy, { hard });
+  }
+  if (/^(gmail|chat)\.googleapis\.com$/.test(host) || (host === "www.googleapis.com" && /^\/(upload\/)?gmail\//.test(p))) return gate("chat", what, policy, { hard });
+  if (GOOGLE_DOCS.test(host) || (host === "www.googleapis.com" && /^\/(upload\/)?(drive|calendar)\//.test(p))) return gate("docs", what, policy, { hard });
+  if (host === "api.github.com") return githubWrite(p, { method, body: text, graphql: text }, what, policy);
+  return undefined;
 }
 
 /* ------------------------------------------------------- Bridge's own API */
@@ -512,7 +629,7 @@ const LOOP_HOST = String.raw`(?:127(?:\.\d{1,3}){0,3}|localhost|[\w.-]+\.localho
 const LOOP_URL = new RegExp(String.raw`^(?:(https?):\/\/)?(?:[^@\/\s]*@)?${LOOP_HOST}(?=[:/]|$)(?::(\d+))?(\/[^\s?#]*)?`, "i");
 const BRIDGE_VAR = /^\$\{?BRIDGE_URL\}?(\/[^\s?#'"]*)?/;
 // URLs inside a script (node -e, python -c, a heredoc); loopTarget picks the loopback ones.
-const URL_IN_TEXT = new RegExp(String.raw`(?:https?:\/\/[^\s\/?#'"\x60)]+|\$\{?BRIDGE_URL\}?)(?:\/[^\s?#'"\x60)]*)?`, "gi");
+const URL_IN_TEXT = new RegExp(String.raw`(?:https?:\/\/[^\s\/?#'"\x60);&|<>]+|\$\{?BRIDGE_URL\}?)(?:\/[^\s?#'"\x60);&|<>]*)?`, "gi");
 const WRITE_HINT = /\b(POST|PUT|PATCH|DELETE)\b|\bmethod\s*[:=]|\.(post|put|patch|delete)\s*\(|\bdata\s*=|\bbody\s*:|--data|\s-d\s/i;
 const INTERPRETER = /(^|[\s;&|(/])(node|nodejs|python[\d.]*|ruby|perl|php|deno|bun|osascript)(\s|$)/;
 
@@ -555,24 +672,26 @@ function loopTarget(a) {
  * outward), unless the session's own checkout runs it (`own(port)`, from the
  * guard): a scratch Bridge or dev server the session started to test with.
  */
-function loopWrite(target, what, policy, own = NOT_OWN) {
+function loopWrite(target, what, policy, own = NOT_OWN, hard = "") {
   if (BRIDGE_WRITES.some((re) => re.test(target.path))) return null;
   if (role === "orchestrator" && ORCHESTRATOR_WRITES.some((re) => re.test(target.path))) return null;
   if (target.bridge) {
     return deny(`${what} writes to Bridge's own API (${target.path}). Only the app changes settings, .env, Slack replies or answers; a session's writes go through bin/bridge.`);
   }
   if (!target.path.startsWith("/api/") || (target.port && own(target.port))) return null;
-  return gate("otherWrites", what, policy);
+  return gate("otherWrites", what, policy, { hard });
 }
 
 const NOT_OWN = () => false;
 const NO_BRANCH = () => "";
 
-function checkHttp(t, policy, own) {
+function checkHttp(t, policy, own, seg = "") {
   const base = path.basename(t[0]);
   const args = t.slice(1);
   let method = "";
   let body = false;
+  // A body read from a file (or stdin) can't be judged by its text.
+  let fromFile = false;
   const urls = [];
   for (let i = 0; i < args.length; i++) {
     const a = args[i];
@@ -582,9 +701,12 @@ function checkHttp(t, policy, own) {
     else if (VALUE_FLAGS[base].has(a)) i++;
     else if (/^(-d|--data[\w-]*|-F|--form[\w-]*|--json|-T|--upload-file|--post-data|--post-file|--body-data|--body-file)$/.test(a)) {
       body = true;
+      if (/^(-T|--upload-file|--post-file|--body-file)$/.test(a) || /^@/.test(args[i + 1] || "")) fromFile = true;
       i++;
-    } else if (/^(-d|-F|-T)./.test(a) || /^--(data[\w-]*|form[\w-]*|json|upload-file|post-data|post-file|body-data|body-file)=/.test(a)) body = true;
-    else if (a === "--url") urls.push(args[++i] || "");
+    } else if (/^(-d|-F|-T)./.test(a) || /^--(data[\w-]*|form[\w-]*|json|upload-file|post-data|post-file|body-data|body-file)=/.test(a)) {
+      body = true;
+      if (/^(-T|--upload-file|--post-file|--body-file)/.test(a) || /^(-d|-F|--[\w-]+=)@/.test(a)) fromFile = true;
+    } else if (a === "--url") urls.push(args[++i] || "");
     else if (!a.startsWith("-")) urls.push(a);
   }
   if (["http", "https", "xh"].includes(base)) {
@@ -594,17 +716,28 @@ function checkHttp(t, policy, own) {
     if (urls.slice(1).some((a) => /^[^=:\s]+(:?=|==|@)/.test(a) && !/==/.test(a))) body = true;
   }
   if (!((method && !/^(GET|HEAD|OPTIONS)$/i.test(method)) || body)) return null;
-  const what = `${t[0]} ${method.toUpperCase() || "POST"} ${urls[0] || ""}`.slice(0, 140);
+  const verb = method.toUpperCase() || "POST";
+  const what = `${t[0]} ${verb} ${urls[0] || ""}`.slice(0, 140);
+  const hard = verb === "DELETE" ? "deletes" : "";
   for (const u of urls) {
     const target = loopTarget(u);
-    if (target) return loopWrite(target, what, policy, own);
+    if (target) return loopWrite(target, what, policy, own, hard);
+  }
+  // A known service's API, judged like its CLI and MCP tools.
+  for (const u of urls) {
+    const v = serviceWrite(u, { method: verb, text: fromFile ? null : seg }, what, policy);
+    if (v !== undefined) return v;
   }
   // Somewhere else, or a URL held in a variable: an outward write.
-  if (urls.some((u) => /^(https?:\/\/|\$)/.test(u))) return gate("otherWrites", what, policy);
+  if (urls.some((u) => /^(https?:\/\/|\$)/.test(u))) return gate("otherWrites", what, policy, { hard });
   return null;
 }
 
-/** A script or raw socket writing to the dashboard, where no curl shows the method. */
+/**
+ * A script or raw socket writing to the dashboard, or a script writing to a
+ * known service's API (Slack, Linear, Notion, Google, GitHub), where no curl
+ * shows the method. Other outward calls from a script aren't judged here.
+ */
 function checkLoopScript(c, httpSegs, policy, own) {
   for (const s of segments(c)) {
     const t = tokens(s);
@@ -619,10 +752,12 @@ function checkLoopScript(c, httpSegs, policy, own) {
   const dev = new RegExp(String.raw`/dev/(?:tcp|udp)/${LOOP_HOST}/(\d+)`, "gi");
   for (const m of c.matchAll(dev)) if (PORTS.has(String(Number(m[1])))) return deny("a /dev/tcp connection to Bridge's own port can make any request to its API. A session's writes go through bin/bridge.");
   if (!INTERPRETER.test(c) || !WRITE_HINT.test(c)) return null;
+  const verb = /\bDELETE\b|\.delete\s*\(/.test(c) ? "DELETE" : "POST";
   for (const m of c.matchAll(URL_IN_TEXT)) {
     if (httpSegs.some((s) => s.includes(m[0]))) continue;
+    const what = `a script writing to ${m[0]}`.slice(0, 140);
     const target = loopTarget(m[0]);
-    const v = target && loopWrite(target, `a script writing to ${m[0]}`.slice(0, 140), policy, own);
+    const v = target ? loopWrite(target, what, policy, own, verb === "DELETE" ? "deletes" : "") : serviceWrite(m[0], { method: verb, text: c, script: true }, what, policy);
     if (v) return v;
   }
   return null;
@@ -649,6 +784,9 @@ const READ_VERB = new RegExp(
 // Servers whose writes stay on this machine or in the user's own private space.
 const LOCAL_SERVER = /^(chrome-devtools|claude-vscode|claude_ai_Claude_Docs|skl|ide)$/;
 
+// A tool that deletes, by its name (dashes read as underscores).
+const MCP_DELETE = /(^|_)(delete|destroy|drop|purge|wipe|erase|truncate)(_|$)/;
+
 function checkMcp(name, input, policy) {
   const m = /^mcp__([^_].*?)__(.+)$/.exec(name);
   if (!m) return null;
@@ -656,40 +794,45 @@ function checkMcp(name, input, policy) {
   if (LOCAL_SERVER.test(server)) return null;
   const t = tool.toLowerCase().replace(/-/g, "_");
   const what = `${tool}`;
+  // A request tool that multiplexes an HTTP API says its method: GET reads, DELETE deletes.
+  const verb = String((input && (input.method || input.http_method || input.httpMethod)) || "").toUpperCase();
+  const hard = MCP_DELETE.test(t) || verb === "DELETE" ? "deletes" : "";
+  const g = (category) => gate(category, what, policy, { hard });
 
   // Drafts are not sent; reading is not writing.
   if (/draft/.test(t) && !/send_message$/.test(t)) return null;
 
   if (/slack/.test(t)) {
     if (/(^|_)(read|list|search|get|lookup|download|open_conversation)/.test(t)) return null;
-    return gate("chat", what, policy);
+    return g("chat");
   }
   if (/^linear_/.test(t)) {
     if (/^linear_(get|list|search|extract|whoami)/.test(t)) return null;
-    return gate("tickets", what, policy);
+    return g("tickets");
   }
   if (/^github_/.test(t)) {
     if (/^github_(get|list|search|pull_request_read|issue_read|ui_get|actions_get|actions_list|run_secret_scanning)/.test(t)) return null;
-    if (/merge_pull_request/.test(t)) return gate("prMerge", what, policy);
-    if (/reply_to_pull_request_comment|pull_request_review_write|add_comment_to_pending_review|request_copilot_review/.test(t)) return gate("prComments", what, policy);
-    if (/create_pull_request$|update_pull_request(_branch)?$|create_branch|push_files|create_or_update_file/.test(t)) return null; // the PR workflow
-    if (/issue|sub_issue/.test(t)) return gate("tickets", what, policy);
-    return gate("otherWrites", what, policy);
+    if (/merge_pull_request/.test(t)) return g("prMerge");
+    if (/reply_to_pull_request_comment|pull_request_review_write|add_comment_to_pending_review|request_copilot_review/.test(t)) return g("prComments");
+    if (!hard && /create_pull_request$|update_pull_request(_branch)?$|create_branch|push_files|create_or_update_file/.test(t)) return null; // the PR workflow
+    if (/issue|sub_issue/.test(t)) return g("tickets");
+    return g("otherWrites");
   }
   if (/notion/.test(t)) {
     if (/notion_(fetch|search|get|list|query|view|read|download|memory_search|connector_search)/.test(t)) return null;
-    return gate("docs", what, policy);
+    return g("docs");
   }
   if (/^google_workspace_.*_call$/.test(t)) {
     // These multiplex reads and writes behind one tool; the method name says which.
     const method = String((input && (input.method || input.operation || input.name)) || "").toLowerCase();
     if (method && /(^|\.)(get|list|search|watch|export)$/.test(method.split(".").pop())) return null;
-    return gate(/gmail|chat/.test(t) ? "chat" : "docs", what, policy);
+    return gate(/gmail|chat/.test(t) ? "chat" : "docs", what, policy, { hard: hard || (/(^|\.)delete$/.test(method) ? "deletes" : "") });
   }
-  if (/^send_|_send_|^launch_|^activate_|^deploy_|^run_modal|^manage_modal|^merge/.test(t)) return gate("otherWrites", what, policy);
-  if (READ_VERB.test(t)) return null;
-  if (/^(execute_sql|execute_code|datadog_execute_code|depot_ci_methods|upload_get_url|upload_list|upload_get_download_url)$/.test(t)) return null;
-  return gate("otherWrites", what, policy);
+  if (/^(GET|HEAD|OPTIONS)$/.test(verb)) return null;
+  if (/^send_|_send_|^launch_|^activate_|^deploy_|^run_modal|^manage_modal|^merge/.test(t)) return g("otherWrites");
+  if (!hard && READ_VERB.test(t)) return null;
+  if (!hard && /^(execute_sql|execute_code|datadog_execute_code|depot_ci_methods|upload_get_url|upload_list|upload_get_download_url)$/.test(t)) return null;
+  return g("otherWrites");
 }
 
 /* ------------------------------------------------------ Bridge's own state */
@@ -748,11 +891,12 @@ function projectAuto(id = process.env.BRIDGE_PROJECT) {
 /**
  * `ownServer(port)`: whether a local port is served from the session's own
  * checkout (the guard looks it up with lsof); without it every other local
- * API write asks.
+ * API write asks. `bypass`: the session runs on "Bypass permissions" (the
+ * hook's `permission_mode`), so routine writes pass (server/modes.js gate).
  */
-function check(toolName, toolInput = {}, { policy = loadPolicy(), auto = projectAuto(), role: who = process.env.BRIDGE_ROLE || "", task = process.env.BRIDGE_TASK_ID || "", ownServer = NOT_OWN, branchAt = NO_BRANCH, mode = loadMode() } = {}) {
+function check(toolName, toolInput = {}, { policy = loadPolicy(), auto = projectAuto(), role: who = process.env.BRIDGE_ROLE || "", task = process.env.BRIDGE_TASK_ID || "", ownServer = NOT_OWN, branchAt = NO_BRANCH, mode = loadMode(), bypass = false } = {}) {
   role = who;
-  policy = { ...policy, autoMerge: !!(auto && auto.merge), mode };
+  policy = { ...policy, autoMerge: !!(auto && auto.merge), mode, bypass: !!bypass };
   const name = String(toolName || "");
   const input = toolInput || {};
   if (name === "Bash") return checkBash(input.command, policy, ownServer, branchAt);

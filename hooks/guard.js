@@ -13,16 +13,20 @@
  *          dump, a process listing that prints argv, reading a .env file.
  *          The reason goes back to the model so it can do the safe version.
  *   ask    allowed only with the user's OK on this exact call: destructive git
- *          and every outward write (Slack posts, Linear edits, PR merges, ...).
+ *          and outward writes (Slack posts, Linear edits, PR merges, ...).
  *          Under the dashboard's `--permission-prompt-tool stdio` this becomes
- *          an Allow/Deny card showing the exact payload, even in full-access
- *          mode; in a terminal it is the normal permission prompt.
+ *          an Allow/Deny card showing the exact payload (or Bridge answers it
+ *          itself, server/modes.js live()); in a terminal it is the normal
+ *          permission prompt.
  *   (none) everything else falls through to the session's own permission mode.
  *
- * Under "Bypass permissions" the only prompts left are these `ask`s: Claude
- * Code honours a hook's `ask` in every mode, which is what keeps the hard
- * gates hard. So an `ask` must mean a real outward write or destructive git,
- * never a parser guess (test/policy.test.js holds the false positives seen).
+ * Claude Code honours a hook's `ask` in every mode, even "Bypass permissions",
+ * so the hook payload's `permission_mode` reaches the policy: on bypass,
+ * routine writes pass, Slack, Linear and doc writes still ask, and the
+ * destructive hard limits (force-push to main, deleting data, --admin
+ * merges) are denied with the reason. An `ask` must mean a real outward write
+ * or destructive git, never a parser guess (test/policy.test.js holds the
+ * false positives seen).
  *
  * Fails open on a malformed hook payload (prints nothing, exits 0): a guard
  * that crashes on input it didn't expect would block every tool call in
@@ -82,6 +86,8 @@ process.stdin.on("end", () => {
     policy: policy.loadPolicy(),
     ownServer: ownServer(input.cwd),
     branchAt: (dir) => branchAt(dir, input.cwd),
+    // Claude Code says which permission mode the session is in; full access relaxes routine writes.
+    bypass: input.permission_mode === "bypassPermissions",
   });
   if (!verdict) process.exit(0);
   process.stdout.write(
