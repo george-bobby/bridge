@@ -32,7 +32,8 @@ watch and steer all of it.
 - **Light and dark**: follows macOS, or pick one in Settings › General.
 - **Projects**: an orchestrator and a memory per project (shared by Claude, Codex, Cursor and Devin; agents propose, you approve), plus **Default** for anything that isn't in a repo (it runs in your home folder).
 - **Customize** each agent: MCP servers, skills (edit, create, delete) and plugins, in one Settings pane.
-- **An orchestrator per project** that writes briefs, spawns workers and relays what they report.
+- **An orchestrator per project** that writes briefs, spawns workers and relays what they report; its header names the project, **Brief me** gives the full catch-up and **Catch up** asks where things stand.
+- **Lean on tokens**: the orchestrator loads no MCP servers unless you pick some (Settings › Tokens shows what each server costs per call), sees only what changed since its last turn, and compacts before its context balloons.
 - **Common rules** every session follows in every repo (worktree off a fresh main, rebase before each push, verify on the running app, drafts before posting), edited in Settings › Rules.
 - **You stay in control**: a guard hook turns force-pushes, Slack posts, ticket and PR writes into exact-payload approvals.
 - **Local**: a zero-dependency Node server on `127.0.0.1`, plain files for state. No account, no cloud.
@@ -45,7 +46,7 @@ watch and steer all of it.
 | ![Home](docs/screenshots/home.png) **Home**: what's running, what needs you, PRs and issues | ![Inbox](docs/screenshots/inbox.png) **Inbox**: workers' questions, Slack, to-dos, activity |
 | ![Linear](docs/screenshots/linear.png) **Linear**: your issues with sub-issues as a tree | ![Command menu](docs/screenshots/palette.png) **⌘K**: commands and full-text search |
 | ![Light mode](docs/screenshots/light.png) **Light mode**: the whole app, terminals included | ![Vercel](docs/screenshots/vercel.png) **Vercel**: deployments across your teams, opened next to the session on that branch |
-| ![Rules](docs/screenshots/rules.png) **Rules**: house rules added to every worker's and orchestrator's instructions | |
+| ![Orchestrator](docs/screenshots/orchestrator.png) **Orchestrator**: one per project, with Brief me and Catch up beside its sessions | ![Rules](docs/screenshots/rules.png) **Rules**: house rules added to every worker's and orchestrator's instructions |
 
 Every screenshot is the built-in demo (`npm run demo`): a fictional team, no real data.
 
