@@ -19,11 +19,11 @@
  *     exact call, so `ask`. The dashboard renders an `ask` as an Allow/Deny
  *     card with the full payload, which makes the card the "OK on the exact
  *     text" the harness requires. Each outward category can be relaxed to
- *     `allow` in config (`harness.policy`); the defaults are below. The relay
- *     mode and the session's permission mode then adjust an `ask`
- *     (server/modes.js gate): on "Bypass permissions" routine writes pass and
- *     the destructive hard limits (force-push to main, deleting data, an
- *     --admin merge) are refused; away refuses every hard limit.
+ *     `allow` in config (`harness.policy`); the defaults are below. Relay and
+ *     the session's permission mode then adjust an `ask` (server/relay.js
+ *     gate): on "Bypass permissions" routine writes pass and the destructive
+ *     hard limits (force-push to main, deleting data, an --admin merge) are
+ *     refused; a worker relay covers has its hard limits refused too.
  *
  * A known service's API (Slack, Linear, Notion, Google, GitHub) is judged by
  * the same categories whether it's called through its CLI, an MCP tool, curl
@@ -37,7 +37,7 @@ const fs = require("fs");
 const path = require("path");
 
 const env = require("./env");
-const modes = require("./modes");
+const relay = require("./relay");
 
 const USER = env.slackUserName;
 const DATA = env.dataDir;
@@ -72,15 +72,6 @@ const CATEGORY_LABEL = {
   destructiveGit: "a destructive git command",
 };
 
-/** The relay mode (harness.mode): quiet and away relax some asks, see server/modes.js. */
-function loadMode() {
-  try {
-    return modes.mode((JSON.parse(fs.readFileSync(CONFIG, "utf8")).harness || {}).mode);
-  } catch {
-    return "normal";
-  }
-}
-
 function loadPolicy() {
   try {
     const raw = JSON.parse(fs.readFileSync(CONFIG, "utf8"));
@@ -100,17 +91,17 @@ function loadPolicy() {
 const deny = (reason, category = "safety") => ({ decision: "deny", reason, category });
 
 /**
- * An outward or destructive call: `ask` per the policy, then adjusted for the
- * relay mode (`policy.mode`) and full access (`policy.bypass`). `hard` names a
- * destructive hard limit: "main", "deletes" or "admin" (server/modes.js).
+ * An outward or destructive call: `ask` per the policy, then adjusted for
+ * relay (`policy.relay`) and full access (`policy.bypass`). `hard` names a
+ * destructive hard limit: "main", "deletes" or "admin" (server/relay.js).
  */
 function gate(category, what, policy, { hard = "" } = {}) {
   // A category relaxed to allow passes, except a hard limit inside it (deleting
   // a PR comment); destructive git relaxed to allow is that very choice.
   if (policy[category] !== "ask" && (!hard || category === "destructiveGit")) return null;
-  const m = modes.gate(policy.mode, { category, hard, bypass: policy.bypass });
+  const m = relay.gate(policy.relay, { category, hard, bypass: policy.bypass });
   if (m === "allow") return null;
-  if (m === "deny") return { decision: "deny", category, reason: modes.denyReason(category, USER, { hard, what, away: modes.mode(policy.mode) === "away" }) };
+  if (m === "deny") return { decision: "deny", category, reason: relay.denyReason(category, USER, { hard, what, relay: policy.relay }) };
   return {
     decision: "ask",
     category,
@@ -421,7 +412,7 @@ function checkGit(t, policy, branchAt = NO_BRANCH) {
   if (sub === "push") {
     // A refspec's target is its dst (src:dst, refs/heads/x, x); a bare `HEAD`
     // and no refspec at all push the current branch, resolved in the session's
-    // folder. Away refuses a force-push that reaches main (server/modes.js).
+    // folder. A force-push that can reach main is a hard limit (server/relay.js).
     const dst = (r) => (r.replace(/^\+/, "").split(":").pop() || "").replace(/^refs\/heads\//, "").replace(/^HEAD$/, "");
     const pushed = args.filter((a) => !a.startsWith("-")).slice(1).map(dst);
     // An explicit HEAD is the branch checked out; no refspec at all is where git would push it.
@@ -616,7 +607,6 @@ function serviceWrite(url, { method = "POST", text = null, script = false } = {}
 const BRIDGE_WRITES = [
   /^\/api\/tasks$/,
   /^\/api\/tasks\/[^/]+\/(relaunch|declare|plan|cleanup|merge)$/,
-  /^\/api\/log$/,
   /^\/api\/runs$/,
   /^\/api\/runs\/[^/]+\/(followup|event|agent)$/,
   /^\/api\/decisions\/[^/]+$/,
@@ -866,7 +856,8 @@ function real(p, hops = 0) {
 }
 
 /**
- * Bridge's data folder holds the policy, mode and auto-merge this guard reads,
+ * Bridge's data folder holds the policy, projects (relay, auto-merge) and task
+ * meta this guard reads,
  * every chat, and the rules and memory every session is given: one Write there
  * would relax every gate. A session writes only its own report, memory
  * proposals and pipeline plans; the rest is the app's (and bin/bridge's).
@@ -900,14 +891,23 @@ function pushBranch(git, how = "push") {
 
 /* ----------------------------------------------------------------- entry */
 
-/** The automation settings of the session's project (BRIDGE_PROJECT), read fresh per call. */
-function projectAuto(id = process.env.BRIDGE_PROJECT) {
-  if (!id) return {};
+/** The session's project (BRIDGE_PROJECT), read fresh per call: its automation and relay switch. */
+function sessionProject(id = process.env.BRIDGE_PROJECT) {
+  if (!id) return null;
   try {
-    const p = require("./projects").get(id);
-    return (p && p.auto) || {};
+    return require("./projects").get(id);
   } catch {
-    return {};
+    return null;
+  }
+}
+
+/** Whether relay covers the calling session (server/relay.js covers): its project's switch, and who spawned its task. */
+function sessionRelay(project, task) {
+  if (!project || !project.relay || !task) return false;
+  try {
+    return relay.covers(require("./tasks").readMeta(task), project);
+  } catch {
+    return false;
   }
 }
 
@@ -915,11 +915,12 @@ function projectAuto(id = process.env.BRIDGE_PROJECT) {
  * `ownServer(port)`: whether a local port is served from the session's own
  * checkout (the guard looks it up with lsof); without it every other local
  * API write asks. `bypass`: the session runs on "Bypass permissions" (the
- * hook's `permission_mode`), so routine writes pass (server/modes.js gate).
+ * hook's `permission_mode`), so routine writes pass (server/relay.js gate).
+ * `relay`: relay covers the session, read from its project and task.
  */
-function check(toolName, toolInput = {}, { policy = loadPolicy(), auto = projectAuto(), role: who = process.env.BRIDGE_ROLE || "", task = process.env.BRIDGE_TASK_ID || "", ownServer = NOT_OWN, branchAt = NO_BRANCH, mode = loadMode(), bypass = false } = {}) {
+function check(toolName, toolInput = {}, { policy = loadPolicy(), project = sessionProject(), auto = (project && project.auto) || {}, role: who = process.env.BRIDGE_ROLE || "", task = process.env.BRIDGE_TASK_ID || "", relay: on = sessionRelay(project, task), ownServer = NOT_OWN, branchAt = NO_BRANCH, bypass = false } = {}) {
   role = who;
-  policy = { ...policy, autoMerge: !!(auto && auto.merge), mode, bypass: !!bypass };
+  policy = { ...policy, autoMerge: !!(auto && auto.merge), relay: !!on, bypass: !!bypass };
   const name = String(toolName || "");
   const input = toolInput || {};
   if (name === "Bash") return checkBash(input.command, policy, ownServer, branchAt);

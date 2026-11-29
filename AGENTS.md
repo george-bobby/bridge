@@ -46,7 +46,7 @@ Read the one your task touches before you start:
 - `docs/app.md`: UI outside the chat: sidebar, ⌘K palette, key bindings, Sessions page, Settings, theme/menu/motion details, snapshot pages, README screenshots
 - `docs/chat.md`: the chat page: transcript, tabs, split panes, pinned orchestrator, Details panel, terminals, composer, send modes, selectable text
 - `docs/server.md`: `server/` internals: projects and Default, stop/restart/archive/clear/compact, streaming, JSON, changes and Source Control, files, worktrees
-- `docs/harness.md`: what a session is told and what comes back: `prompts/`, `skills/`, context budget, Common rules, pipeline, memory, roster, `bin/bridge`, Inbox, relay modes
+- `docs/harness.md`: what a session is told and what comes back: `prompts/`, `skills/`, context budget, Common rules, pipeline, memory, roster, `bin/bridge`, Inbox, relay
 - `docs/sources.md`: feeds and connections: Vercel, incident.io, Granola, Datadog, Modal, previews, Slack connector and watch, dev servers, identity
 - `docs/agents.md`: per-agent pieces: adapters, Claude's models and subagents, plan usage, MCP servers, skills, plugins, token savers, import, task list, Open in
 - `docs/slack.md` (+ `docs/manifest.json`): Slack app setup; `NOTES.md`: why the harness works the way it does

@@ -23,6 +23,8 @@
  *   stub:ask=rm               Claude Code's own prompt for an rm it can't resolve
  *   stub:ask=question         a live AskUserQuestion with no recommended option
  *   stub:ask=plan             an ExitPlanMode plan approval
+ *   stub:approve              (in an action request's text) once you approve the
+ *                             request, make the ticket write, which may ask again
  *   stub:stream=<n>           stream a reply as partial messages: n text deltas,
  *                             a tool call and its result, a second call's text
  *   stub:tasks                run a subagent (its own tool call) and a background
@@ -135,7 +137,8 @@ async function turn(prompt) {
     out({ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "manual", pre_tokens: 42000, post_tokens: 6000 } });
     return done("", { num_turns: 0 });
   }
-  if (/^\[harness\] (\S+ answered|\S+ approved|You were interrupted)/.test(prompt)) {
+  if (/^\[harness\] (\S+ answered|\S+ approved|Relay is on, so|You were interrupted)/.test(prompt)) {
+    if (/^\[harness\] \S+ approved/.test(prompt) && /stub:approve\b/.test(prompt)) await ask(true);
     writeReport("ready-for-review");
     say("Applied the answer.");
     return done("ok");
@@ -166,26 +169,29 @@ async function turn(prompt) {
       say(`Steered: ${t}`);
     }
   }
-  if (d.ask) {
-    // stub:ask=suggest offers "always allow" rules, as Claude Code's own prompts do.
-    const suggestions = d.ask === "suggest" ? [{ type: "addRules", rules: [{ toolName: "Bash", ruleContent: "npm test:*" }], behavior: "allow", destination: "localSettings" }] : undefined;
-    const asks = {
-      routine: { tool_name: "Bash", input: { command: "curl -X POST https://api.example.com/hook -d x" } },
-      rm: { tool_name: "Bash", input: { command: 'rm -rf "$(mktemp -d)/x"' }, decision_reason: "Dangerous rm operation on statically-unresolvable target: command substitution output" },
-      question: { tool_name: "AskUserQuestion", input: { questions: [{ question: "Which store?", options: [{ label: "Redis" }, { label: "Postgres" }] }] }, requires_user_interaction: true },
-      plan: { tool_name: "ExitPlanMode", input: { plan: "1. Add the store." }, requires_user_interaction: true },
-    };
-    const req = asks[d.ask] || { tool_name: "Bash", input: { command: "gh issue create --title stub" } };
-    out({ type: "control_request", request_id: "rq1", request: { subtype: "can_use_tool", tool_use_id: "tu-ask", permission_suggestions: suggestions, ...req } });
-    const answer = await new Promise((r) => (waitingAnswer = r));
-    say(`answer: ${answer.behavior}${answer.updatedPermissions ? ` always: ${answer.updatedPermissions.length}` : ""}${answer.message ? ` (${answer.message})` : ""}`);
-  }
+  if (d.ask) await ask(d.ask);
   if (d.tasks) await tasks();
   if (d.stream) await stream(Number(d.stream) || 20);
   if (d.edit) fs.writeFileSync("stub-edit.txt", "edited\n");
   if (d.report) writeReport(d.report, d);
   say("Stub turn done.");
   return done("stub done");
+}
+
+/** One prompt to the dashboard (the kinds stub:ask names; anything else a ticket write), and its answer said back. */
+async function ask(kind) {
+  // stub:ask=suggest offers "always allow" rules, as Claude Code's own prompts do.
+  const suggestions = kind === "suggest" ? [{ type: "addRules", rules: [{ toolName: "Bash", ruleContent: "npm test:*" }], behavior: "allow", destination: "localSettings" }] : undefined;
+  const asks = {
+    routine: { tool_name: "Bash", input: { command: "curl -X POST https://api.example.com/hook -d x" } },
+    rm: { tool_name: "Bash", input: { command: 'rm -rf "$(mktemp -d)/x"' }, decision_reason: "Dangerous rm operation on statically-unresolvable target: command substitution output" },
+    question: { tool_name: "AskUserQuestion", input: { questions: [{ question: "Which store?", options: [{ label: "Redis" }, { label: "Postgres" }] }] }, requires_user_interaction: true },
+    plan: { tool_name: "ExitPlanMode", input: { plan: "1. Add the store." }, requires_user_interaction: true },
+  };
+  const req = asks[kind] || { tool_name: "Bash", input: { command: "gh issue create --title stub" } };
+  out({ type: "control_request", request_id: "rq1", request: { subtype: "can_use_tool", tool_use_id: "tu-ask", permission_suggestions: suggestions, ...req } });
+  const answer = await new Promise((r) => (waitingAnswer = r));
+  say(`answer: ${answer.behavior}${answer.updatedPermissions ? ` always: ${answer.updatedPermissions.length}` : ""}${answer.message ? ` (${answer.message})` : ""}`);
 }
 
 async function stream(n) {

@@ -11,6 +11,9 @@
  *
  * Stored in data/projects.json, in sidebar order (Default isn't stored). The
  * first project is seeded from TARGET_REPO on first use.
+ *
+ * `relay` is each project's one switch for its orchestrator (server/relay.js):
+ * always in what the API returns, stored only when on.
  */
 
 const fs = require("fs");
@@ -45,8 +48,16 @@ function rootDir() {
 const rootProject = () => {
   const r = rootPrefs();
   // The demo's fictional team shows a fictional folder until one is picked, never this Mac's home.
-  return { id: DEFAULT, name: r.name || "Default", path: env.demo && !r.path ? "/Users/you/Development" : rootDir(), root: true, auto: automation(r.auto), ...(r.github ? { github: r.github } : {}), ...(r.linear ? { linear: r.linear } : {}) };
+  return { id: DEFAULT, name: r.name || "Default", path: env.demo && !r.path ? "/Users/you/Development" : rootDir(), root: true, auto: automation(r.auto), relay: r.relay === true, ...(r.github ? { github: r.github } : {}), ...(r.linear ? { linear: r.linear } : {}) };
 };
+
+/** Relay on or off, applied in place to the stored object: kept only when on. */
+function applyRelay(target, patch) {
+  if (patch.relay === undefined) return;
+  if (typeof patch.relay !== "boolean") throw new Error("relay is true or false");
+  if (patch.relay) target.relay = true;
+  else delete target.relay;
+}
 
 /**
  * A project's GitHub account ({login, host, name, email}: the route checks it
@@ -91,6 +102,7 @@ function updateRoot(patch) {
   const next = { ...rootPrefs() };
   if (patch.name !== undefined) next.name = String(patch.name).trim().slice(0, 60) || undefined;
   if (patch.auto !== undefined) next.auto = packAuto(next.auto, patch.auto);
+  applyRelay(next, patch);
   applyIdentity(next, patch);
   if (patch.path !== undefined) {
     const dir = expand(patch.path);
@@ -138,7 +150,7 @@ function list() {
   return all;
 }
 
-const withAuto = (p) => ({ ...p, auto: automation(p.auto) });
+const withAuto = (p) => ({ ...p, auto: automation(p.auto), relay: p.relay === true });
 
 /** Default first, then every project: what the sidebar and pickers show. */
 const withRoot = () => [rootProject(), ...list().map(withAuto)];
@@ -168,6 +180,7 @@ function update(id, patch) {
   const p = all.find((x) => x.id === id);
   if (!p) throw new Error(`no such project: ${id}`);
   if (patch.name) p.name = String(patch.name).slice(0, 60);
+  applyRelay(p, patch);
   applyIdentity(p, patch);
   if (patch.auto !== undefined) {
     const packed = packAuto(p.auto, patch.auto);

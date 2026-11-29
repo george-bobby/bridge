@@ -38,8 +38,8 @@
  *     now hand you a plan and wait, and you approve it into a build.
  *
  * Those prompts reach you unless Bridge answers them itself (onAsk,
- * server/modes.js live()): quiet and away take routine ones, away leaves none
- * waiting. Under `bypassPermissions` only questions and plan approvals, the
+ * server/relay.js live()): a worker relay covers leaves none waiting. Under
+ * `bypassPermissions` only questions and plan approvals, the
  * guard's Slack, Linear and doc writes, and Claude Code's own checks on an rm
  * it can't resolve route here; Bridge answers the last itself, so a
  * full-access job stops only when it genuinely needs an answer.
@@ -67,7 +67,7 @@ const memory = require("./memory");
 const pipeline = require("./pipeline");
 const roster = require("./roster");
 const commonRules = require("./rules");
-const modes = require("./modes");
+const relay = require("./relay");
 const { json, clip } = require("./text");
 
 const ROOT = path.join(__dirname, "..");
@@ -139,16 +139,15 @@ function commandOf(input) {
 /**
  * The guard's verdict on a prompted call, reached as the session's own guard
  * would: its role, project (auto-merge), folder (the branch a push reaches),
- * the relay mode and full access. null when the guard lets it through.
+ * relay and full access. null when the guard lets it through.
  */
-function guardVerdict(runId, job, tool, input, { mode, bypass }) {
-  const project = job.project ? projects.get(job.project) : null;
+function guardVerdict(runId, job, tool, input, { project, on, bypass }) {
   const dir = job.workdir || "";
   return require("./policy").check(tool, input, {
     task: runId,
     role: job.role || "",
-    auto: (project && project.auto) || {},
-    mode,
+    project,
+    relay: on,
     bypass,
     branchAt: (d, how) => require("./policy").pushBranch((...args) => gitOut(d ? path.resolve(dir, d) : dir, args), how),
   });
@@ -340,9 +339,8 @@ function systemPrompt(run, config) {
       DATA: env.dataDir,
       REPO: project ? project.path : resolveWorkdir(),
     });
-    const mode = modes.mode(((config && config.harness) || store.readConfig().harness || {}).mode);
     const mcp = mcpPolicy("orchestrator", config) === "none" ? `${MCP_OFF}\n\n` : "";
-    return `${base}\n\n## Mode\n\n${modeLines(mode)}\n\n${mcp}${house}${orchestratorRoster(run)}\n`;
+    return `${base}\n\n${relayLine(relayOf(run))}\n\n${mcp}${house}${orchestratorRoster(run)}\n`;
   }
   const p = tasks.paths(run.runId);
   const meta = tasks.readMeta(run.runId) || {};
@@ -370,8 +368,9 @@ function systemPrompt(run, config) {
   return `${fill(read("worker.md"), { USER, BRIDGE, TASK_ID: run.runId, REPORT: p.report, BRIEF: p.brief, WHERE: where }).trimEnd()}\n\n${auto ? `${auto}\n` : ""}${house}`;
 }
 
-/** The active mode's few lines for the orchestrator (server/modes.js). */
-const modeLines = (mode) => modes.orchestratorLines(mode, { user: USER, bridge: BRIDGE });
+/** The orchestrator's relay line (server/relay.js) and its project's switch. */
+const relayLine = (on) => relay.line(on, { user: USER });
+const relayOf = (run) => !!(projects.get(run.project || projects.DEFAULT) || {}).relay;
 
 /* ------------------------------------------------------- orchestrator roster */
 
@@ -591,20 +590,20 @@ function launch(run, { prompt: ask, kind, config, label }) {
       briefingImport.add(run.runId);
     } catch {}
   }
-  // The orchestrator's system prompt (mode lines, MCP line, roster) is kept
+  // The orchestrator's system prompt (relay line, MCP line, roster) is kept
   // for the whole chat: a later turn carries what changed since, once.
   if (roleOf(run) === "orchestrator") {
     const firstTurn = agent === "claude" ? fresh : !(run.agentSessions || {})[agent];
     const now = rosterRows(run);
     if (kind !== "compact") {
-      const mode = modes.mode(((config && config.harness) || {}).mode);
+      const on = relayOf(run);
       const mcp = mcpPolicy("orchestrator", config);
       const notes = [];
-      if (!firstTurn && !run.imported && run.modeSeen !== mode) notes.push(`(Bridge: the relay mode changed.\n${modeLines(mode)})`);
+      if (!firstTurn && !run.imported && run.relaySeen !== on) notes.push(`(Bridge: relay changed. ${relayLine(on)})`);
       if (!firstTurn && JSON.stringify(run.mcpSeen || "all") !== JSON.stringify(mcp)) notes.push(mcp === "none" ? `(Bridge: ${MCP_OFF})` : `(Bridge: this chat's MCP servers are now ${mcpLabel(mcp)}.)`);
       if (!firstTurn) notes.push(run.rosterSeen ? roster.diff(run.rosterSeen, now, { bridge: BRIDGE }) : `(Bridge: where every chat stands now.\n${orchestratorRoster(run)})`);
       prompt = lead(prompt, notes.filter(Boolean).join("\n\n"));
-      run.modeSeen = mode;
+      run.relaySeen = on;
       run.mcpSeen = mcp;
     }
     run.rosterSeen = now;
@@ -718,10 +717,12 @@ function launch(run, { prompt: ask, kind, config, label }) {
     live: kind !== "compact",
     steers: [],
     // What Bridge answering a prompt itself needs (onAsk): where the session
-    // works, its project and whether the turn has full access.
+    // works, its project, whether the turn has full access and whether it
+    // makes an action request you approved (it may then ask you once more).
     workdir,
     project: projectOf(run),
     permissionMode: opts.permissionMode,
+    approved: label === "approved",
   });
   events.emit("start", { runId: run.runId, kind, role });
   bus.broadcast("jobs", { running: runningIds(), awaiting: awaitingIds() });
@@ -989,7 +990,8 @@ function clear(runId) {
 
 /** Take the next queued follow-up for a chat, if any (server/harness.js drains).
  *  A message you queued is a turn of its own, like Cursor's queue; the
- *  harness's relays and answers queued together fold into one turn. */
+ *  harness's relays and answers queued together fold into one turn, which
+ *  keeps the "approved" label when it carries an approval (onAsk). */
 function takePending(runId) {
   const q = pending.get(runId);
   if (!q || !q.length) return null;
@@ -997,7 +999,8 @@ function takePending(runId) {
   const all = q.splice(0, mine === 0 ? 1 : mine < 0 ? q.length : mine);
   if (!q.length) pending.delete(runId);
   queueChanged(runId);
-  return { text: all.map((m) => m.text).join("\n\n---\n\n"), label: all[0].label, role: all[0].role };
+  const label = all.some((m) => m.label === "approved") ? "approved" : all[0].label;
+  return { text: all.map((m) => m.text).join("\n\n---\n\n"), label, role: all[0].role };
 }
 const pendingCount = (runId) => (pending.get(runId) || []).length;
 
@@ -1585,22 +1588,23 @@ function wire(child, runId, msgId, kind) {
       run.pendingAsk = { id: askId, msgId, tool, summary: askSummary(ask), askedAt: ask.askedAt };
     });
 
-    // Bridge answers what it can itself (server/modes.js live()): quiet and
-    // away take routine prompts, away leaves nothing waiting, and a turn on
-    // full access gets Claude Code's own prompts answered. The guard's verdict
-    // is reached again here with the session's context, so a call the guard
-    // gates (a Slack post) is never taken for one of Claude's own prompts.
-    const mode = (store.readConfig().harness || {}).mode;
+    // Bridge answers what it can itself (server/relay.js live()): a worker
+    // relay covers leaves nothing waiting, and a turn on full access gets
+    // Claude Code's own prompts answered. The guard's verdict is reached again
+    // here with the session's context, so a call the guard gates (a Slack
+    // post) is never taken for one of Claude's own prompts.
+    const project = job.project ? projects.get(job.project) : null;
+    const on = !!tasks.safeTaskId(runId) && relay.covers(tasks.readMeta(runId), project);
     const bypass = job.permissionMode === "bypassPermissions";
-    const verdict = NOT_PERMISSION.has(tool) ? null : guardVerdict(runId, job, tool, input, { mode, bypass });
+    const verdict = NOT_PERMISSION.has(tool) ? null : guardVerdict(runId, job, tool, input, { project, on, bypass });
     const own = /\(harness write policy\)/.test(ask.reason) ? "" : ask.reason;
-    const auto = modes.live(mode, { tool, input, verdict, bypass, requiresUser: ask.requiresUser, reason: own, detail }, { user: USER });
+    const auto = relay.live(on, { tool, input, verdict, bypass, approved: !!job.approved, requiresUser: ask.requiresUser, reason: own, detail }, { user: USER });
     if (auto) {
       setImmediate(() => {
         try {
           answerAsk(runId, askId, auto);
-          // The digest is what quiet and away decided for you.
-          if (modes.mode(mode) !== "normal") events.emit("auto", { runId, text: auto.log.slice(0, 200) });
+          // The digest is what relay did for you.
+          if (on) events.emit("auto", { runId, text: auto.log.slice(0, 200) });
         } catch {}
       });
       return;
@@ -1611,7 +1615,6 @@ function wire(child, runId, msgId, kind) {
     // this into a desktop notification that deep-links to this exact chat.
     const run = store.loadRun(runId);
     bus.broadcast("ask", {
-      notify: modes.notify(mode, { kind: "ask" }),
       runId,
       msgId,
       i,

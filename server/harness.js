@@ -16,8 +16,9 @@
  *   usage-limit          the agent hit a usage limit
  *
  * Each outcome goes to events.log, the task's chat, the Inbox (decisions and
- * to-dos), a browser notification when it needs you, and, for work the
- * orchestrator started and mode allowing, a relay turn in the orchestrator chat.
+ * to-dos), a notification when it needs you, and, for work relay covers
+ * (server/relay.js: the orchestrator spawned it, its project's relay is on),
+ * a relay turn in the orchestrator chat instead of the notification.
  */
 
 const crypto = require("crypto");
@@ -30,13 +31,13 @@ const jobs = require("./jobs");
 const tasks = require("./tasks");
 const bus = require("./bus");
 const projects = require("./projects");
-const modes = require("./modes");
+const relay = require("./relay");
 
 const ROOT = path.join(__dirname, "..");
 const ORCH = "orchestrator";
 const USER = env.slackUserName;
 const now = () => Math.floor(Date.now() / 1000);
-const MODE_LOG = path.join(tasks.DIR, "mode-log.json");
+const DIGEST = path.join(tasks.DIR, "digest.json");
 
 const cfg = () => store.readConfig().harness;
 
@@ -71,11 +72,14 @@ function ensureOrchestrator(projectId = projects.DEFAULT) {
   return run;
 }
 
+/** A task's project, from its cached summary (no transcript parse). */
+const projectOf = (taskId) => (store.runSummary(taskId) || {}).project || projects.DEFAULT;
+
 /** The orchestrator a task's outcomes go to: the one for its project. */
-function orchestratorFor(taskId) {
-  const run = store.loadRun(taskId);
-  return ensureOrchestrator(run ? projects.of(run, tasks.readMeta(taskId) || {}) : projects.DEFAULT).runId;
-}
+const orchestratorFor = (taskId) => ensureOrchestrator(projectOf(taskId)).runId;
+
+/** Whether relay covers a task now (server/relay.js): its project's switch, and who spawned it. */
+const covered = (taskId, meta = tasks.readMeta(taskId)) => relay.covers(meta, projects.get(projectOf(taskId)));
 
 /* ---------------------------------------------------------------- titles */
 
@@ -142,40 +146,41 @@ function outcome(taskId, name, info = {}) {
     bus.broadcast("message", { runId: taskId, message: msg });
   }
 
-  // Quiet and away take a question's recommended option (server/modes.js).
-  const mode = cfg().mode;
+  // Relay takes a question's recommended option (server/relay.js), and the
+  // outcome goes to the orchestrator instead of notifying you.
+  const on = covered(taskId);
   const auto = new Map();
   for (const d of created) {
-    const answer = modes.autoAnswer(mode, d.kind, tasks.parseAsk(d.text));
+    const answer = relay.autoAnswer(on, d.kind, tasks.parseAsk(d.text));
     if (answer) auto.set(d.id, answer);
   }
   const left = tasks.openDecisions().filter((d) => d.taskId === taskId && !auto.has(d.id));
   const needsYou =
     NEEDS_YOU.has(name) || (parsed && (parsed.actions.length > 0 || parsed.yours.length > 0)) || (NEEDS_YOU.has(status) && (left.length > 0 || !auto.size));
-  bus.broadcast("outcome", { taskId, name, status, text, title, needsYou, notify: modes.notify(mode, { kind: "outcome", needsYou }) });
+  bus.broadcast("outcome", { taskId, name, status, text, title, needsYou, notify: !on });
   bus.broadcast("inbox", inbox());
   bus.broadcast("runs", { runs: store.listRunSummaries() });
 
-  relay(taskId, name, { status, text, title, parsed, needsYou, decisions: created, auto });
+  if (on) relayOutcome(taskId, name, { status, text, title, parsed, decisions: created, auto });
   for (const [id, answer] of auto) {
     decide(id, { answer, by: "auto" })
       .then(() => log(`answered "${one(tasks.parseAsk(created.find((d) => d.id === id).text).question, 100)}" with ${answer}`, { taskId }))
       .catch((e) => tasks.appendEvent({ taskId, name: "auto-answer-failed", text: e.message }));
   }
   if (name === "report") tasks.writeMeta(taskId, { autoRecoveries: 0 });
-  else if (modes.runsThings(mode)) autoRecover(taskId, name).catch((e) => tasks.appendEvent({ taskId, name: "auto-recover-failed", text: e.message }));
+  else if (on) autoRecover(taskId, name).catch((e) => tasks.appendEvent({ taskId, name: "auto-recover-failed", text: e.message }));
 }
 
 /**
- * Away: the harness relaunches a lost worker itself. A usage limit stays the
- * Inbox's: the same agent would hit it again. Twice per report at most.
+ * Relay relaunches a lost worker itself. A usage limit stays the Inbox's and
+ * the orchestrator's: the same agent would hit it again. Twice per report.
  */
 async function autoRecover(taskId, name) {
   if (name !== "worker-gone" || jobs.isRunning(taskId)) return;
   const meta = tasks.readMeta(taskId) || {};
   if ((meta.autoRecoveries || 0) >= 2 || meta.archived) return;
   tasks.writeMeta(taskId, { autoRecoveries: (meta.autoRecoveries || 0) + 1 });
-  await relaunch(taskId, "Picked up automatically while away. Continue toward the definition of done.");
+  await relaunch(taskId, "Picked up automatically (relay is on). Continue toward the definition of done.");
   log("relaunched a lost worker", { taskId });
 }
 
@@ -194,19 +199,18 @@ function relayText(taskId, name, { status, text, title, parsed, decisions, auto 
   return lines.join("\n");
 }
 
-function relay(taskId, name, info) {
-  if (projects.isOrchestrator(taskId)) return;
-  // Only work the orchestrator started goes back to it. A chat you started
-  // yourself is already in front of you, and every relay is a whole
-  // orchestrator turn (its instructions and roster included).
-  const meta = tasks.readMeta(taskId) || {};
-  if (meta.by !== "orchestrator") return;
+/**
+ * An outcome of work relay covers, as a turn in its project's orchestrator.
+ * A chat you started yourself is already in front of you, and every relay is
+ * a whole orchestrator turn (its instructions and roster included).
+ */
+function relayOutcome(taskId, name, info) {
   // A report rewritten with the same status, TL;DR and asks says nothing new,
   // and relaying it re-reads the orchestrator's whole context for a no-op.
   const key = relayKey(name, info);
-  if (meta.lastRelay === key) return;
+  if ((tasks.readMeta(taskId) || {}).lastRelay === key) return;
   tasks.writeMeta(taskId, { lastRelay: key });
-  send(orchestratorFor(taskId), relayText(taskId, name, info), info.needsYou);
+  send(orchestratorFor(taskId), relayText(taskId, name, info));
 }
 
 /** What a relay says, minus Inbox ids (new on every report even when the asks are the same). */
@@ -216,10 +220,8 @@ function relayKey(name, { status, text, parsed }) {
   return crypto.createHash("sha1").update(raw).digest("hex").slice(0, 16);
 }
 
-/** A relay turn, mode allowing: quiet keeps only what needs you; normal and away send everything. */
-function send(orch, text, needsYou) {
-  const c = cfg();
-  if (!c.relay || !modes.relays(c.mode, needsYou)) return;
+/** A turn in an orchestrator chat from Bridge, queued behind one already running. */
+function send(orch, text) {
   try {
     jobs.startFollowup(orch, text, { config: store.readConfig(), role: "relay", label: "relay", queue: true });
   } catch (e) {
@@ -227,33 +229,27 @@ function send(orch, text, needsYou) {
   }
 }
 
-/** Something for the default orchestrator that isn't a worker's outcome (a Slack mention). */
-function note(text, { needsYou = true } = {}) {
-  send(ensureOrchestrator().runId, text, needsYou);
-}
-
-/** The orchestrators pick the new mode's lines up on their next turn (jobs.launch). */
-function setMode(mode) {
-  if (!modes.MODES.includes(mode)) throw new Error("mode is normal, quiet or away");
-  store.writeConfig({ harness: { mode } });
-  bus.broadcast("inbox", inbox());
-  return cfg();
+/** Something for the default orchestrator that isn't a worker's outcome: the
+ *  Slack watch's triage mode, its own switch whatever relay says. */
+function note(text) {
+  send(ensureOrchestrator().runId, text);
 }
 
 /* ---------------------------------------------------------------- digest */
 
 /**
- * What Bridge or the orchestrator decided on your behalf (quiet and away): a
- * line in data/tasks/mode-log.json, and one open Inbox item, the digest,
- * rewritten in place until you dismiss it. Never a notification.
+ * What Bridge or the orchestrator did on your behalf for work relay covers
+ * (prompts taken, questions answered, merges, relaunches): a line in
+ * data/tasks/digest.json, and one open Inbox item, the digest, rewritten in
+ * place until you dismiss it. Never a notification.
  */
 function log(text, { taskId = "", by = "bridge" } = {}) {
   const t = one(text, 300);
   if (!t) throw new Error("a log line needs text");
-  const entries = readJson(MODE_LOG, []);
-  const entry = { at: now(), mode: cfg().mode, taskId, by, text: t };
+  const entries = readJson(DIGEST, []);
+  const entry = { at: now(), taskId, by, text: t };
   entries.push(entry);
-  writeJson(MODE_LOG, entries.slice(-1000));
+  writeJson(DIGEST, entries.slice(-1000));
   const open = tasks.decisions().find((d) => d.kind === "digest" && d.state === "open");
   const since = open ? open.createdAt : entry.at;
   const body = digestText(entries.filter((e) => e.at >= since));
@@ -266,36 +262,34 @@ function log(text, { taskId = "", by = "bridge" } = {}) {
 function digestText(entries) {
   const clock = (at) => new Date(at * 1000).toTimeString().slice(0, 5);
   const shown = entries.slice(-25);
-  const head = `Handled for you in ${entries[entries.length - 1].mode} mode: ${entries.length} thing${entries.length === 1 ? "" : "s"}`;
-  const more = entries.length > shown.length ? [`· ${entries.length - shown.length} earlier ones in ${MODE_LOG}`] : [];
+  const head = `Handled for you while relay was on: ${entries.length} thing${entries.length === 1 ? "" : "s"}`;
+  const more = entries.length > shown.length ? [`· ${entries.length - shown.length} earlier ones in ${DIGEST}`] : [];
   return [head, ...more, ...shown.map((e) => `· ${clock(e.at)}${e.taskId ? ` ${one(titleOf(e.taskId), 40)}` : ""}${e.by === "orchestrator" ? " (orchestrator)" : ""}: ${e.text}`)].join("\n").slice(0, 4000);
 }
 
 /* ----------------------------------------------------------------- merge */
 
 /**
- * `bridge merge <task>`: merge its PR, only where the mode allows it (away;
- * quiet where the project allows auto-merge) and only on green CI. Away then
- * archives the chat. `gh` is injectable for the tests.
+ * `bridge merge <task>`: merge its PR, only for work relay covers and only on
+ * green CI, then archive the chat. `gh` is injectable for the tests.
  */
 async function merge(taskId, { by = "", gh = ghJson } = {}) {
   const meta = tasks.readMeta(taskId);
   if (!meta) throw new Error(`no such task: ${taskId}`);
   const r = tasks.readReport(taskId);
   const url = [meta.prUrl, r && r.parsed.fields.pr].find((u) => /^https?:\/\//.test(u || ""));
-  const mode = cfg().mode;
-  const project = projects.get(projects.of(store.loadRun(taskId) || {}, meta));
-  const early = modes.modeMergeRefusal(mode, project) || (!url && "the task has no PR");
+  const on = covered(taskId, meta);
+  const early = (!on && relay.mergeRefusal(false)) || (!url && "the task has no PR");
   if (early) return refuse(early);
   const pr = await gh(["pr", "view", url, "--json", "state,isDraft,mergeable,headRefName,isCrossRepository,statusCheckRollup,number"]);
-  const why = modes.mergeRefusal(mode, { pr, project }) || (await notOwnPr(meta, url, pr));
+  const why = relay.mergeRefusal(on, { pr }) || (await notOwnPr(meta, url, pr));
   if (why) return refuse(why);
   await gh(["pr", "merge", url, "--merge"], { raw: true });
   tasks.writeMeta(taskId, { status: "merged", mergedAt: now() });
-  tasks.appendEvent({ taskId, name: "merged", text: `${url} merged (${mode} mode, CI green)` });
+  tasks.appendEvent({ taskId, name: "merged", text: `${url} merged (relay on, CI green)` });
   log(`merged ${url}`, { taskId, by: by || "bridge" });
   let archived = false;
-  if (modes.runsThings(mode) && !jobs.isRunning(taskId)) {
+  if (!jobs.isRunning(taskId)) {
     try {
       archived = (await archive(taskId, true)).archived;
     } catch {}
@@ -663,10 +657,23 @@ function plan(taskId, op, args = []) {
  * Answer a decision. A question's answer goes back to its worker as a
  * follow-up in your words; "do it" on an action sends the worker to make
  * the call, which the guard then puts to you as an exact-payload approval.
+ * `by`: "orchestrator" or "worker" from bin/bridge, "auto" from relay, ""
+ * from the app.
  */
 async function decide(id, { answer = "", action = "answer", by = "" } = {}) {
   const d = tasks.decisions().find((x) => x.id === id);
   if (!d) throw new Error(`no such decision: ${id}`);
+  const rec = await settle(d, { answer, action, by });
+  // What the orchestrator settles for a worker relay covers goes in your digest.
+  if (by === "orchestrator" && d.kind !== "digest" && covered(d.taskId)) {
+    const q = `"${one(tasks.parseAsk(d.text).question, 100)}"`;
+    log(action === "dismiss" ? `dismissed ${q}` : action === "defer" ? `deferred ${q} to ${answer}` : `answered ${q}${answer ? ` with ${one(answer, 120)}` : ""}`, { taskId: d.taskId, by });
+  }
+  return rec;
+}
+
+async function settle(d, { answer, action, by }) {
+  const id = d.id;
   if (action === "dismiss") return tasks.updateDecision(id, { state: "dismissed" });
   if (d.kind === "digest") return tasks.updateDecision(id, { state: action === "defer" ? "deferred" : "answered", ...(action === "defer" ? { deferUntil: answer } : {}) });
   if (action === "defer") {
@@ -680,8 +687,8 @@ async function decide(id, { answer = "", action = "answer", by = "" } = {}) {
   const msg =
     d.kind === "action"
       ? `[harness] ${USER} approved your action request:\n"""\n${d.text}\n"""\n${answer ? `${USER} adds: ${answer}\n` : ""}Make exactly this write now (the harness will show ${USER} the exact payload once more), then update your report.`
-      : by === "auto"
-        ? `[harness] ${USER} is in ${cfg().mode} mode, so Bridge took the recommended option for your open question:\n"""\n${d.text}\n"""\nAnswer: ${answer}\n\nContinue, then update your report.`
+      : by === "auto" || (by === "orchestrator" && covered(d.taskId))
+        ? `[harness] Relay is on, so ${by === "auto" ? "Bridge took the recommended option for" : "the orchestrator answered"} your open question:\n"""\n${d.text}\n"""\nAnswer: ${answer}\n\nContinue, then update your report.`
         : `[harness] ${USER} answered your open question:\n"""\n${d.text}\n"""\nAnswer, in ${USER}'s words: ${answer}\n\nContinue, then update your report.`;
   if (d.kind === "question" && !String(answer).trim()) throw new Error("an answer needs words");
   const out = jobs.startFollowup(d.taskId, msg, { config: store.readConfig(), role: "harness", label: d.kind === "action" ? "approved" : "answer", queue: true });
@@ -881,20 +888,18 @@ function status() {
 }
 
 function inbox() {
-  const c = cfg();
   const titles = new Map();
   const t = (id) => {
     if (!titles.has(id)) titles.set(id, titleOf(id));
     return titles.get(id);
   };
-  const decisions = tasks.openDecisions().map((d) => ({ ...d, ...tasks.parseAsk(d.text), title: d.kind === "digest" ? "Orchestrator" : t(d.taskId) }));
+  const decisions = tasks.openDecisions().map((d) => ({ ...d, ...tasks.parseAsk(d.text), title: d.kind === "digest" ? "Relay" : t(d.taskId) }));
   const todos = tasks.todos().filter((x) => !x.done).map((x) => ({ ...x, title: x.taskId ? t(x.taskId) : "" }));
   // Required here, not at the top: watch.js starts pipelines through this module.
   const slack = require("./watch").open();
   // Allow/deny prompts live sessions are blocked on, answered with POST /api/runs/:id/answer.
   const permissions = (env.demo ? require("./demo").permissions() : jobs.pendingPermissions()).map((p) => ({ ...p, title: p.title || t(p.runId) }));
   return {
-    mode: c.mode,
     decisions,
     todos,
     slack,
@@ -929,7 +934,7 @@ function brief({ since = "8h", orchestrator = "" } = {}) {
   const c = catchup(since);
   const section = (title, rows) => (rows.length ? [`## ${title}`, ...rows, ""] : [`## ${title}`, "none", ""]);
   const text = [
-    `[harness] BRIEF ${USER} asked for a catch-up on the last ${since} (mode: ${c.mode}). This is the current state; answer from it.`,
+    `[harness] BRIEF ${USER} asked for a catch-up on the last ${since}. This is the current state; answer from it.`,
     "",
     ...section("Waiting on you", c.decisions.map((d) => `- ${d.id} (${d.kind}) ${one(d.title, 80)}: ${one(d.text)}`)),
     ...section("Slack, not started", c.slack.map((i) => `- ${i.id} ${i.who} in ${i.channel || "Slack"}${i.verdict ? ` [triage: ${i.verdict}${i.reason ? `, ${one(i.reason, 80)}` : ""}]` : ""}: ${one(i.text)}`)),
@@ -983,10 +988,10 @@ function start() {
   started = true;
   fs.mkdirSync(tasks.DIR, { recursive: true });
   jobs.events.on("end", (e) => onJobEnd(e).catch((err) => console.error("harness: job end handling failed:", err)));
-  // A live prompt quiet/away took on their own (jobs.onAsk) goes in the digest.
+  // A live prompt relay took on its own (jobs.onAsk) goes in the digest.
   jobs.events.on("auto", (e) => {
     try {
-      log(e.text, { taskId: projects.isOrchestrator(e.runId) ? "" : e.runId });
+      log(e.text, { taskId: e.runId });
     } catch {}
   });
   recover();
@@ -1023,8 +1028,6 @@ module.exports = {
   inbox,
   catchup,
   brief,
-  setMode,
-  log,
   merge,
   note,
   workingCount,

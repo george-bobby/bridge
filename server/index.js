@@ -217,7 +217,7 @@ async function handle(req, res) {
 
   // --- the harness ---------------------------------------------------------
   // What bin/bridge and the Inbox talk to. Same origin rules as every other route.
-  if (p === "/api/tasks" || p.startsWith("/api/tasks/") || p === "/api/inbox" || p === "/api/catchup" || p.startsWith("/api/decisions/") || p.startsWith("/api/todos") || p === "/api/mode" || p === "/api/brief" || p === "/api/log") {
+  if (p === "/api/tasks" || p.startsWith("/api/tasks/") || p === "/api/inbox" || p === "/api/catchup" || p.startsWith("/api/decisions/") || p.startsWith("/api/todos") || p === "/api/brief") {
     try {
       const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
       const ok = (extra) => sendJson(res, 200, { ok: true, ...extra });
@@ -228,8 +228,6 @@ async function handle(req, res) {
       }
       if (req.method === "GET" && p === "/api/inbox") return ok(harness.inbox());
       if (req.method === "GET" && p === "/api/catchup") return ok(harness.catchup(url.searchParams.get("since") || "8h"));
-      if (req.method === "POST" && p === "/api/mode") return ok({ harness: harness.setMode(String(body.mode || "")) });
-      if (req.method === "POST" && p === "/api/log") return ok({ entry: harness.log(String(body.text || ""), { taskId: tasks.safeTaskId(String(body.taskId || "")) || "", by: body.by === "orchestrator" ? "orchestrator" : "bridge" }) });
       if (req.method === "POST" && p === "/api/brief") return ok(harness.brief({ since: String(body.since || "8h"), orchestrator: String(body.orchestrator || "") }));
       if (req.method === "POST" && p === "/api/todos") {
         if (!String(body.text || "").trim()) throw new Error("a to-do needs text");
@@ -244,7 +242,9 @@ async function handle(req, res) {
       }
       const dm = p.match(/^\/api\/decisions\/([A-Za-z0-9-]+)$/);
       if (req.method === "POST" && dm) {
-        const out = await harness.decide(dm[1], { answer: String(body.answer || "").slice(0, 8000), action: body.action || "answer" });
+        // bin/bridge says which session decided; the app sends no `by`.
+        const by = ["orchestrator", "worker"].includes(body.by) ? body.by : "";
+        const out = await harness.decide(dm[1], { answer: String(body.answer || "").slice(0, 8000), action: body.action || "answer", by });
         bus.broadcast("inbox", harness.inbox());
         return ok({ decision: out });
       }

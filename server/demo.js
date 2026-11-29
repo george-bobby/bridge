@@ -553,13 +553,13 @@ function seed(dataDir) {
   fs.writeFileSync(
     path.join(dataDir, "projects.json"),
     JSON.stringify([
-      { id: "storefront", name: "storefront", path: REPO, createdAt: Date.now() },
+      { id: "storefront", name: "storefront", path: REPO, createdAt: Date.now(), relay: true },
       { id: "mobile", name: "mobile", path: "/Users/you/Development/mobile", createdAt: Date.now() },
     ]),
   );
   fs.writeFileSync(
     path.join(dataDir, "config.json"),
-    JSON.stringify({ followup: { model: "opus", permissionMode: "bypassPermissions", effort: "medium" }, harness: { relay: false, autoArchiveDays: 0 } }), // auto-archive off: merged chats leave the sidebar by default, and the demo's merged ones are there to be seen
+    JSON.stringify({ followup: { model: "opus", permissionMode: "bypassPermissions", effort: "medium" }, harness: { autoArchiveDays: 0 } }), // auto-archive off: merged chats leave the sidebar by default, and the demo's merged ones are there to be seen
   );
 }
 

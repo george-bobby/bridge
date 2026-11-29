@@ -1,0 +1,188 @@
+/**
+ * Relay as pure decisions (server/relay.js), and the guard asking them
+ * (server/policy.js): what relay covers, what it takes itself, the hard
+ * limits it refuses, and what "Bypass permissions" relaxes either way.
+ */
+
+const test = require("node:test");
+const assert = require("node:assert");
+
+const relay = require("../server/relay");
+const { check, DEFAULT_POLICY } = require("../server/policy");
+
+const opts = (on, branch = "feature/x", bypass = false) => ({ policy: { ...DEFAULT_POLICY }, auto: {}, relay: on, branchAt: () => branch, bypass });
+const guard = (on, command, branch, bypass) => (check("Bash", { command }, opts(on, branch, bypass)) || { decision: "pass" }).decision;
+const mcp = (on, tool, input = {}, bypass = false) => (check(tool, input, opts(on, undefined, bypass)) || { decision: "pass" }).decision;
+
+test("relay covers only workers the orchestrator spawned, in a project with relay on", () => {
+  const on = { id: "web", relay: true };
+  assert.equal(relay.covers({ by: "orchestrator" }, on), true);
+  assert.equal(relay.covers({}, on), false, "a chat you started stays yours");
+  assert.equal(relay.covers({ by: "orchestrator" }, { id: "web", relay: false }), false);
+  assert.equal(relay.covers({ by: "orchestrator" }, { id: "web" }), false, "off unless stored on");
+  assert.equal(relay.covers(null, on), false, "an orchestrator has no task meta");
+  assert.equal(relay.covers({ by: "orchestrator" }, null), false);
+});
+
+test("relay off asks exactly as before, whatever the call", () => {
+  for (const c of ["git push --force origin main", "git reset --hard", "gh pr merge 5 --merge", "gh issue create -t x"]) assert.equal(guard(false, c), "ask", c);
+  assert.equal(mcp(false, "mcp__slack__slack_send_message"), "ask");
+  // A rebase's lease push to your own branch passes either way; everything risky still asks.
+  assert.equal(guard(false, "git push --force-with-lease"), "pass", "bare push from a feature branch");
+  assert.equal(guard(false, "git push --force-with-lease origin HEAD"), "pass");
+  assert.equal(guard(false, "git push --force-with-lease", "main"), "ask", "a lease push from main is still a push to main");
+  assert.equal(guard(false, "git push --force origin feature/x"), "ask", "a plain --force isn't a lease");
+  assert.equal(guard(false, "git push --force-with-lease", ""), "ask", "unknown branch");
+});
+
+test("relay on: hard limits are refused outright, with a reason the worker can act on", () => {
+  assert.equal(guard(true, "git push --force-with-lease"), "pass");
+  for (const c of ["git push --force origin main", "git push --force-with-lease origin master", "git push origin +main", "gh pr merge 5 --merge"]) assert.equal(guard(true, c), "deny", c);
+  assert.equal(mcp(true, "mcp__github__github_merge_pull_request"), "deny");
+  assert.match(check("Bash", { command: "gh pr merge 5" }, opts(true)).reason, /bridge merge/);
+  // Writes as you ask in the guard: Bridge refuses them in jobs.onAsk unless you just approved that write.
+  for (const t of ["mcp__slack__slack_send_message", "mcp__acme-mcp__slack_send_message", "mcp__linear__linear_save_issue", "mcp__notion__notion-create-pages"]) assert.equal(mcp(true, t), "ask", t);
+  assert.equal(guard(true, "gh issue create -t x"), "ask");
+  // Deleting data is a hard limit too; a plain force to your own branch isn't (Bridge takes that ask itself).
+  for (const c of ["git reset --hard", "git clean -fd", "git branch -D old", "git stash drop", "git worktree remove --force /w", "git push origin --delete feature/x", "gh pr merge 5 --admin"]) assert.equal(guard(true, c), "deny", c);
+  assert.match(check("Bash", { command: "git reset --hard" }, opts(true)).reason, /deletes data, a hard limit while relay is on/);
+  assert.equal(guard(true, "git push --force origin feature/x"), "ask", "a plain force to your own branch isn't a hard limit");
+  assert.equal(guard(true, "git push --force-with-lease", "main"), "deny", "a bare lease push from main reaches main");
+  assert.equal(guard(true, "curl -X POST https://api.example.com/x"), "ask");
+  // Reads and the safety rails are untouched either way.
+  assert.equal(mcp(true, "mcp__slack__slack_read_thread"), "pass");
+  assert.equal(guard(true, "pkill node"), "deny");
+});
+
+test("a policy relaxed to allow stays allowed with relay on", () => {
+  assert.equal(check("mcp__slack__slack_send_message", {}, { ...opts(true), policy: { ...DEFAULT_POLICY, chat: "allow" } }), null);
+  // A project with auto-merge on (Settings › Projects) merges itself either way.
+  assert.equal(check("Bash", { command: "gh pr merge 5 --merge" }, { ...opts(true), auto: { merge: true } }), null);
+});
+
+test("questions: only relay takes the single recommended option", () => {
+  const ask = { options: [{ key: "A", label: "Per user" }, { key: "B", label: "Per IP", recommended: true }] };
+  assert.equal(relay.autoAnswer(false, "question", ask), null);
+  assert.equal(relay.autoAnswer(true, "question", ask), "B) Per IP");
+  assert.equal(relay.autoAnswer(true, "action", ask), null, "an action request is never auto-approved by the server");
+  assert.equal(relay.autoAnswer(true, "question", { options: [{ key: "A", label: "x" }] }), null, "no recommendation");
+  assert.equal(relay.autoAnswer(true, "question", { options: [{ key: "A", label: "x", recommended: true }, { key: "B", label: "y", recommended: true }] }), null, "two recommendations");
+});
+
+test("live AskUserQuestion: answered only when every question has one (Recommended)", () => {
+  const qs = [{ question: "Which store?", options: [{ label: "Redis (Recommended)" }, { label: "Postgres" }] }];
+  assert.equal(relay.autoQuestions(false, qs), null);
+  assert.deepEqual(relay.autoQuestions(true, qs), { "Which store?": "Redis (Recommended)" });
+  assert.equal(relay.autoQuestions(true, [...qs, { question: "Name?", options: [{ label: "a" }, { label: "b" }] }]), null);
+  assert.equal(relay.autoQuestions(true, [{ ...qs[0], multiSelect: true }]), null);
+});
+
+test("bypass permissions: routine writes pass, hard limits are refused, Slack, Linear and docs still ask", () => {
+  // Each of these raised an Allow/Deny card on a "Bypass permissions" chat.
+  for (const c of ["gh pr merge 5 --merge", "gh pr close 5", "curl -X POST https://api.example.com/x -d y", "git push --force origin feature/x", "git push --force", "gh api -X PATCH repos/o/r/releases/1 -f name=x"]) {
+    assert.equal(guard(false, c, "feature/x", true), "pass", c);
+  }
+  assert.equal(mcp(false, "mcp__acme-mcp__studio", { method: "PATCH", path: "/x" }, true), "pass");
+  for (const c of ["git push --force origin main", "git push --force-with-lease origin master", "git push --mirror origin", "git reset --hard origin/main", "git clean -fdx", "git branch -D x", "git stash drop", "git worktree remove --force /w", "git push origin :old", "gh pr merge 5 --admin --merge", "gh pr close 5 --delete-branch", "gh repo delete o/r --yes", "gh api -X DELETE repos/o/r/git/refs/heads/x", "curl -X DELETE https://api.example.com/x"]) {
+    assert.equal(guard(false, c, "feature/x", true), "deny", c);
+  }
+  assert.equal(guard(false, "git push --force", "", true), "deny", "a branch Bridge can't tell may be main");
+  assert.equal(guard(false, "git push --force-with-lease", "main", true), "deny");
+  assert.equal(mcp(false, "mcp__acme__delete_record", {}, true), "deny");
+  assert.equal(mcp(false, "mcp__acme-mcp__studio", { method: "DELETE", path: "/x" }, true), "deny");
+  // Writes as you keep their exact-payload card.
+  for (const t of ["mcp__acme__slack_send_message", "mcp__acme__linear_save_issue", "mcp__acme__notion_notion-create-pages"]) assert.equal(mcp(false, t, {}, true), "ask", t);
+  assert.equal(guard(false, "gh issue create -t x", "feature/x", true), "ask");
+  const why = (command) => check("Bash", { command }, opts(false, "feature/x", true)).reason;
+  assert.match(why("git push --force origin main"), /a hard limit even with full access\. Push to your own branch by name/);
+  assert.match(why("git stash drop"), /^git stash drop deletes data, a hard limit even with full access/);
+  assert.match(why("gh pr merge 5 --admin"), /merges past required checks \(--admin\)/);
+  // Relay keeps its own rails on bypass: merges go through `bridge merge`, routine writes pass.
+  assert.equal(guard(true, "gh pr merge 5 --merge", "feature/x", true), "deny");
+  assert.equal(guard(true, "curl -X POST https://api.example.com/x -d y", "feature/x", true), "pass");
+  // Without bypass nothing changes with relay off.
+  assert.equal(guard(false, "gh pr merge 5 --merge"), "ask");
+  assert.equal(guard(false, "git push --force", ""), "ask");
+});
+
+test("live prompts: relay leaves nothing waiting, bypass answers Claude Code's own, relay off waits", () => {
+  const ask = (category = "otherWrites") => ({ decision: "ask", category, reason: "x is an outward write" });
+  const refuse = { decision: "deny", category: "destructiveGit", reason: "git stash drop deletes data, a hard limit while relay is on." };
+  const live = (on, a, user = "Ada") => relay.live(on, a, { user });
+  // The guard's routine ask: taken with relay on, logged; a hard limit comes back refused with its reason.
+  assert.deepEqual(live(true, { tool: "Bash", input: { command: "curl -X POST localhost:9/api/x" }, verdict: ask(), detail: "curl" }), { behavior: "allow", log: "allowed Bash: curl" });
+  assert.deepEqual(live(true, { tool: "Bash", verdict: refuse }), { behavior: "deny", message: refuse.reason, log: "refused Bash (destructiveGit)" });
+  assert.equal(live(false, { tool: "Bash", verdict: ask() }), null, "relay off: the guard's card waits for you");
+  // Writes as you: refused with relay on, unless the turn makes the write you approved, which shows you its payload.
+  const slack = live(true, { tool: "mcp__acme__slack_send_message", verdict: ask("chat"), detail: "#general" });
+  assert.equal(slack.behavior, "deny");
+  assert.match(slack.message, /^Relay is on, so Ada isn't watching this chat, and Slack, Linear and doc writes wait for Ada\. Draft it and list it under Action requests/);
+  assert.equal(slack.log, "refused mcp__acme__slack_send_message: #general (chat)");
+  assert.equal(live(true, { tool: "mcp__acme__slack_send_message", verdict: ask("chat"), approved: true }), null, "the write you approved asks you once more");
+  assert.equal(live(true, { tool: "Bash", verdict: ask("tickets"), bypass: true }).behavior, "deny", "full access doesn't post as you");
+  assert.equal(live(false, { tool: "mcp__acme__slack_send_message", verdict: ask("chat"), bypass: true }), null, "a Slack post keeps its card on bypass");
+  // Claude Code's own prompts: relay and bypass take them unless they delete data.
+  const rm = { tool: "Bash", input: { command: 'rm -rf "$(mktemp -d)/x"' }, reason: "Dangerous rm operation on statically-unresolvable target: command substitution output" };
+  for (const [on, bypass] of [[true, false], [false, true]]) {
+    assert.equal(live(on, { tool: "Bash", input: { command: "npm test" }, bypass }).behavior, "allow", `${on} ${bypass}`);
+    assert.equal(live(on, { tool: "mcp__acme__get_project", bypass }).behavior, "allow");
+    const r = live(on, { ...rm, bypass });
+    assert.equal(r.behavior, "deny");
+    assert.match(r.message, /^Dangerous rm operation on statically-unresolvable target: command substitution output\. Bridge: deleting data is a hard limit/);
+    for (const c of ["git reset --hard HEAD~1", "psql -c 'drop table users'", "rm -f a.txt", "git branch -D old", "git worktree remove --force /w"]) assert.equal(live(on, { tool: "Bash", input: { command: c }, bypass }).behavior, "deny", c);
+    for (const c of ["git reset HEAD -- README.md", "git reset --soft HEAD~1", "git worktree remove /w", "git branch -d merged"]) assert.equal(live(on, { tool: "Bash", input: { command: c }, bypass }).behavior, "allow", `${c}: keeps the data`);
+  }
+  assert.match(live(true, rm).message, /hard limit while relay is on/);
+  assert.equal(live(false, { tool: "Bash", input: { command: "npm test" } }), null, "relay off without bypass waits");
+  assert.equal(live(false, rm), null, "nor deleting data");
+  // Questions: a recommended option is taken; with relay on one without goes back to the agent.
+  const qs = [{ question: "Which store?", options: [{ label: "Redis" }, { label: "Postgres" }] }];
+  const q = live(true, { tool: "AskUserQuestion", input: { questions: qs }, requiresUser: true });
+  assert.equal(q.behavior, "deny");
+  assert.match(q.message, /^Relay is on, so nobody answers questions live in this chat\. Decide it yourself .* under Open questions in your report\.$/);
+  assert.match(q.log, /Which store\?/);
+  assert.equal(live(false, { tool: "AskUserQuestion", input: { questions: qs }, bypass: true }), null, "relay off leaves an open choice to you");
+  const rec = [{ question: "Which store?", options: [{ label: "Redis (Recommended)" }, { label: "Postgres" }] }];
+  assert.deepEqual(live(true, { tool: "AskUserQuestion", input: { questions: rec } }).answers, { "Which store?": "Redis (Recommended)" });
+  assert.equal(live(false, { tool: "AskUserQuestion", input: { questions: rec } }), null);
+  // A plan is never approved for you: with relay on it goes back to be settled and reported.
+  const plan = live(true, { tool: "ExitPlanMode", input: { plan: "1. x" }, requiresUser: true });
+  assert.equal(plan.behavior, "deny");
+  assert.match(plan.message, /nobody approves plans live in this chat\. .*end the turn with the final plan/);
+  assert.equal(live(false, { tool: "ExitPlanMode", bypass: true }), null);
+  // Anything else only a person can answer: relay says so, even when the guard had only asked.
+  assert.equal(live(true, { tool: "Mystery", requiresUser: true }).behavior, "deny");
+  assert.equal(live(true, { tool: "Mystery", requiresUser: true, verdict: ask() }).behavior, "deny", "never allowed for you");
+  assert.equal(live(false, { tool: "Mystery", requiresUser: true, bypass: true }), null);
+});
+
+test("merge: never on red, pending or missing CI; only for work relay covers", () => {
+  const green = [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }, { __typename: "StatusContext", state: "SUCCESS" }, { status: "COMPLETED", conclusion: "SKIPPED" }];
+  const pr = { state: "OPEN", isDraft: false, mergeable: "MERGEABLE", headRefName: "feature/x", statusCheckRollup: green };
+  assert.equal(relay.ciGreen(green), true);
+  assert.equal(relay.ciGreen([]), false, "no checks is not green");
+  assert.equal(relay.ciGreen([...green, { status: "IN_PROGRESS", conclusion: "" }]), false);
+  assert.equal(relay.ciGreen([...green, { status: "COMPLETED", conclusion: "FAILURE" }]), false);
+  assert.equal(relay.ciGreen([{ __typename: "StatusContext", state: "PENDING" }]), false);
+
+  assert.match(relay.mergeRefusal(false, { pr }), /merges wait for the user/);
+  assert.equal(relay.mergeRefusal(true, { pr }), null);
+  assert.match(relay.mergeRefusal(true, { pr: { ...pr, statusCheckRollup: [{ status: "COMPLETED", conclusion: "FAILURE" }] } }), /never merge red CI/);
+  assert.match(relay.mergeRefusal(true, { pr: { ...pr, mergeable: "CONFLICTING" } }), /conflicts/);
+  assert.match(relay.mergeRefusal(true, { pr: { ...pr, isDraft: true } }), /draft/);
+  assert.match(relay.mergeRefusal(true, { pr: { ...pr, state: "MERGED" } }), /merged/);
+  assert.match(relay.mergeRefusal(true, { pr: { ...pr, headRefName: "main" } }), /main branch/);
+  assert.match(relay.mergeRefusal(true, { pr: null }), /no PR/);
+});
+
+test("the orchestrator's relay line: one, on or off, short and stable", () => {
+  const on = relay.line(true, { user: "Alex" });
+  const off = relay.line(false, { user: "Alex" });
+  assert.ok(on.startsWith("Relay is on:") && off.startsWith("Relay is off:"));
+  for (const text of [on, off]) {
+    assert.equal(text.split("\n").length, 1, "one line");
+    assert.ok(text.length / 4 < 100, `~${Math.round(text.length / 4)} tokens`);
+  }
+  for (const what of ["`decide`", "`merge <id>`", "relaunch lost", "digest"]) assert.ok(on.includes(what), what);
+  assert.equal(relay.line(true, { user: "Alex" }), on, "same text every turn");
+});
