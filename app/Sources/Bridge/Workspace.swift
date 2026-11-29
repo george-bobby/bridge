@@ -517,6 +517,23 @@ struct MentionRow: View {
     }
 }
 
+/// docs/slack.md from Bridge's own checkout, in whatever opens Markdown (else
+/// shown in Finder): the guide is right there, wherever the repo came from.
+struct SlackGuideButton: View {
+    @Environment(AppModel.self) var model
+
+    var body: some View {
+        let root = model.bridgeRoot
+        Button {
+            let doc = URL(fileURLWithPath: root).appendingPathComponent("docs/slack.md")
+            if !NSWorkspace.shared.open(doc) { NSWorkspace.shared.activateFileViewerSelecting([doc]) }
+        } label: { Label("Step-by-step guide", systemImage: "book") }
+        .buttonStyle(LButton())
+        .disabled(root.isEmpty)
+        .help(root.isEmpty ? "Bridge's source folder is unknown" : "docs/slack.md in Bridge's folder")
+    }
+}
+
 struct SlackSetup: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -526,7 +543,7 @@ struct SlackSetup: View {
                 .font(T.ui(13)).foregroundStyle(T.text2).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 Button { openURL("https://api.slack.com/apps?new_app=1") } label: { Label("Create the app", systemImage: "arrow.up.right") }.buttonStyle(LButton(.primary))
-                Button { openURL("https://github.com/george-bobby/bridge/blob/main/docs/slack.md") } label: { Label("Step-by-step guide", systemImage: "book") }.buttonStyle(LButton())
+                SlackGuideButton()
                 OpenSettingsButton(pane: "sources")
             }
         }

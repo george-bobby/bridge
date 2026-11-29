@@ -52,7 +52,7 @@ enum OpenTarget: String, CaseIterable, Identifiable {
     private static var apps: [OpenTarget: URL?] = [:]
     private static var icons: [OpenTarget: NSImage] = [:]
 
-    /// The real app icon when it's installed (what Paseo and Xcode show), else a symbol.
+    /// The real app icon when it's installed (what launchers and Xcode show), else a symbol.
     var icon: NSImage {
         if let hit = Self.icons[self] { return hit }
         let i: NSImage

@@ -667,8 +667,8 @@ final class AppModel {
     func isAwaiting(_ s: Session) -> Bool { awaiting.contains(s.id) || s.j["awaiting"].bool }
 
     /// In Done because its PR merged, with nothing live or waiting on you
-    /// since. Past the feed's 14-day merged window an unseen PR counts as
-    /// landed, as on the board.
+    /// since. A PR no gh account can read counts as landed after 14 days, as
+    /// on the board.
     func isMerged(_ s: Session) -> Bool {
         guard !s.prUrl.isEmpty, !isLive(s), !isAwaiting(s), column(of: s) == .done else { return false }
         if let p = pr(for: s.prUrl) { return p.state == "MERGED" }
@@ -701,9 +701,9 @@ final class AppModel {
         if st == "cleaned" || st == "stopped" { return .done }
         // Brought in from an agent's own history: nothing has run here yet.
         if st == "imported" && !isLive(s) { return .backlog }
-        // A PR missing from the feed is unknown, not closed: the feed holds only
-        // your PRs and reviews asked of you, so stay in review until it's seen.
-        // Past the feed's 14-day merged window, an unseen PR is taken as landed.
+        // The feed looks up every chat's PR, closed ones too, so one missing from
+        // it is one no gh account can read (or a feed not loaded yet): stay in
+        // review, and past 14 days without a word take it as landed.
         if !s.prUrl.isEmpty { return Date().timeIntervalSince1970 - s.updatedAt > 14 * 86400 ? .done : .review }
         // "idle": it answered and stopped without code to report.
         if st == "ready-for-review" || st == "pushed-follow-up" || st == "idle" { return .review }
