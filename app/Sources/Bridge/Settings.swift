@@ -142,6 +142,7 @@ struct SettingEntry {
         .init(pane: .plugins, title: "Plugins", words: "plugins plugin claude code codex cursor devin marketplace install remove", query: ""),
         .init(pane: .tokens, title: "MCP servers in Bridge sessions", words: "mcp servers tools tokens bridge sessions orchestrator workers", query: "mcp servers"),
         .init(pane: .sources, title: "GitHub", words: "github pull requests gh login checks", query: "github"),
+        .init(pane: .sources, title: "GitHub default account", words: "github default account accounts gh login", query: "github account"),
         .init(pane: .sources, title: "Linear", words: "linear issues api key team tickets", query: "linear"),
         .init(pane: .sources, title: "Slack", words: "slack token mentions channels threads", query: "slack"),
         .init(pane: .sources, title: "Slack watch", words: "slack watch mentions mode off triage poll interval check every minutes watched channels", query: "slack watch"),
@@ -988,7 +989,7 @@ struct SourceSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
-            if show("github pull requests gh login checks") { github }
+            if show("github pull requests gh login checks default account accounts") { github }
             if show("linear issues api key team tickets") { linear }
             if show("slack token watch mentions channels pipeline threads triage") { slack }
             if show("vercel deployments token") { vercel }
@@ -1009,11 +1010,32 @@ struct SourceSettings: View {
                     if login == nil {
                         Button { ConsoleStore.shared.add(NSHomeDirectory()) } label: { Label("Open terminal", systemImage: "terminal") }.buttonStyle(LButton())
                     } else {
-                        IconButton(icon: "arrow.clockwise", help: "Check again", size: B.small) { Task { await model.load("pulls", refresh: true); await model.loadIdentity(refresh: true) } }
+                        IconButton(icon: "arrow.clockwise", help: "Check again", size: B.small) { Task { await model.load("pulls", refresh: true); await model.loadIdentity(refresh: true); await model.loadGithubAccounts() } }
                     }
+                }
+                defaultAccount
+            }
+        }
+        .task { await model.loadGithubAccounts() }
+    }
+
+    /// With two or more gh accounts: the one the feed reads as unless the GitHub page picks another.
+    @ViewBuilder var defaultAccount: some View {
+        let pick = model.config["harness"]["githubAccount"].string
+        if model.githubAccounts.count > 1 || !pick.isEmpty {
+            SRow(title: "Default account", detail: "What the GitHub page and the chats' PRs read as; the GitHub page can switch for a session") {
+                SSelect(value: pick, choices: accountChoices(pick)) { v in
+                    Task { await model.setDefaultGithubAccount(v) }
                 }
             }
         }
+    }
+
+    func accountChoices(_ pick: String) -> [(String, String)] {
+        var out: [(String, String)] = [("", "gh's active account")]
+        for a in model.githubAccounts { out.append((a, a)) }
+        if !pick.isEmpty && !model.githubAccounts.contains(pick) { out.append((pick, pick)) }
+        return out
     }
 
     var linear: some View {

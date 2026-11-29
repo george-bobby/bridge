@@ -434,6 +434,14 @@ final class AppModel {
     private(set) var issues: [Issue] = []
     @ObservationIgnored private var pullsByURL: [String: PullRequest] = [:]
     @ObservationIgnored private(set) var issuesByKey: [String: Issue] = [:]
+    /// gh's github.com accounts (`/api/github/accounts`): the GitHub page's
+    /// account picker and Settings › Sources' default.
+    var githubAccounts: [String] = []
+    /// The account the pulls feed reads as for this app session, picked on the
+    /// GitHub page; "" is the default (harness `githubAccount`, else gh's active one).
+    var pullsAccount = ""
+    /// Bumped when the feed's account changes: an answer asked for before it is dropped.
+    @ObservationIgnored private var pullsGen = 0
     var ports: JSON = .null
     /// Vercel deployments, incident.io incidents, Granola notes, Datadog monitors and errors (Feeds.swift).
     var vercel: JSON = .null
@@ -1215,8 +1223,13 @@ final class AppModel {
         loading.insert(name)
         if refresh { refreshing.insert(name) }
         defer { loading.remove(name); refreshing.remove(name) }
+        let account = name == "pulls" ? pullsAccount : "", gen = pullsGen
+        let query = [refresh ? "refresh=1" : "", account.isEmpty ? "" : "account=\(API.q(account))"].filter { !$0.isEmpty }.joined(separator: "&")
+        // The account changed while this feed was on its way: read the new one instead.
+        let switched = { name == "pulls" && gen != self.pullsGen }
         do {
-            let out = try await API.get("/api/sources/\(name)\(refresh ? "?refresh=1" : "")")
+            let out = try await API.get("/api/sources/\(name)\(query.isEmpty ? "" : "?" + query)")
+            if switched() { Task { await self.load(name) }; return }
             switch name {
             case "pulls": pulls = out
             case "linear": linear = out
@@ -1229,8 +1242,31 @@ final class AppModel {
             }
             errors[name] = out["stale"].nonEmpty
         } catch {
+            if switched() { Task { await self.load(name) }; return }
             errors[name] = error.localizedDescription
         }
+    }
+
+    func loadGithubAccounts() async {
+        guard let out = try? await API.get("/api/github/accounts") else { return }
+        let logins = out["accounts"].array.filter { $0["host"].string == "github.com" }.map { $0["login"].string }
+        if logins != githubAccounts { githubAccounts = logins }
+    }
+
+    /// The GitHub page (and the PRs every chat links to) as another of gh's accounts, for this app session.
+    func readPulls(as login: String) {
+        guard login != pullsAccount else { return }
+        pullsAccount = login
+        pullsGen += 1
+        Task { await load("pulls") }
+    }
+
+    /// Settings › Sources › GitHub's default account ("" is gh's active one); the GitHub page goes back to it.
+    func setDefaultGithubAccount(_ login: String) async {
+        await saveConfig(["harness": ["githubAccount": login]])
+        pullsAccount = ""
+        pullsGen += 1
+        await load("pulls")
     }
 
     private func applyState(_ s: JSON) {
