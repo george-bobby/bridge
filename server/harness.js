@@ -662,7 +662,9 @@ async function relaunch(taskId, note = "") {
   tasks.writeMeta(taskId, { nudged: false, stallFlagged: false });
   tasks.appendEvent({ taskId, name: "relaunched", text: note || "" });
   await autoFailover(taskId);
-  if (!run.sessionId) {
+  // Any agent's session carries on with a note (another agent's gets a handoff);
+  // with none at all the task starts over.
+  if (!run.sessionId && !Object.values(run.agentSessions || {}).some(Boolean)) {
     if (run.kind === "task") return jobs.startTask(taskId, { config: store.readConfig(), note: "Relaunched." });
     return jobs.startPipeline(taskId, { config: store.readConfig() });
   }

@@ -396,3 +396,20 @@ test("Default's folder is the fallback everywhere, not the first project; only S
   fs.writeFileSync(path.join(DATA, "runs", `${slack}.json`), JSON.stringify({ runId: slack, createdAt: 1700000000, updatedAt: 1700000000, who: "Sam", text: "a thread", action: "pending", messages: [] }));
   assert.strictEqual((await get(`/api/runs/${slack}/terminal`)).workdir, tmp);
 });
+
+test("relaunching a worker that ran on Codex resumes its session instead of starting the task over", async () => {
+  const t = await post("/api/tasks", { repo: tmp, title: "codex worker", brief: "Fix the CSV export.", opts: { agent: "codex" } });
+  assert.strictEqual(t.ok, true, t.error);
+  const done = async () => {
+    const m = (await get(`/api/runs/${t.taskId}`)).run.messages.filter((x) => x.role === "assistant").pop();
+    return m && m.state === "done" && !(await get("/api/state")).jobs.running.includes(t.taskId) ? m : null;
+  };
+  await waitFor(done);
+  assert.strictEqual((await get(`/api/runs/${t.taskId}`)).run.agentSessions.codex, "th-123");
+  fs.writeFileSync(path.join(tmp, "codex-prompt.txt"), "");
+  assert.strictEqual((await post(`/api/tasks/${t.taskId}/relaunch`, { note: "carry on" })).ok, true);
+  await waitFor(async () => fs.readFileSync(path.join(tmp, "codex-prompt.txt"), "utf8") && (await done()));
+  const prompt = fs.readFileSync(path.join(tmp, "codex-prompt.txt"), "utf8");
+  assert.match(prompt, /You were interrupted/);
+  assert.doesNotMatch(prompt, /# Task/);
+});
