@@ -1034,6 +1034,24 @@ function plugins() {
 const demoSavers = { rtk: true, caveman: false, ponytail: false };
 function tokens() {
   const scale = { today: 0.04, week: 0.3, "30days": 1, month: 0.82 };
+  const npx = ["npx", "-y", "github:JuliusBrussee/caveman", "--"];
+  const commands = {
+    rtk: {
+      changes: "On adds RTK's PreToolUse hook to ~/.claude/settings.json, ~/.codex/hooks.json, ~/.cursor/hooks.json and an RTK.md referenced from CLAUDE.md/AGENTS.md (backups as .bak). Off runs RTK's uninstall for each, which removes only its own entries. New sessions pick it up.",
+      enable: [["rtk", "init", "-g", "--auto-patch"], ["rtk", "init", "-g", "--codex"], ["rtk", "init", "-g", "--agent", "cursor", "--auto-patch"]],
+      disable: [["rtk", "init", "-g", "--uninstall"], ["rtk", "init", "-g", "--codex", "--uninstall"], ["rtk", "init", "-g", "--agent", "cursor", "--uninstall"]],
+    },
+    caveman: {
+      changes: "On installs the plugin for Claude Code (user scope) and sets it in enabledPlugins in ~/.claude/settings.json, and runs Caveman's installer for Codex (skills and a SessionStart hook in ~/.codex/hooks.json, which Codex runs once you trust it with /hooks) and Cursor (skills, agents and a sessionStart hook in ~/.cursor/hooks.json). Off disables the Claude Code plugin and leaves it installed. New sessions pick it up.",
+      enable: [["claude", "plugin", "marketplace", "add", "JuliusBrussee/caveman"], ["claude", "plugin", "install", "caveman@caveman", "--scope", "user"], [...npx, "--only", "codex"], [...npx, "--only", "cursor"]],
+      disable: [["claude", "plugin", "disable", "caveman@caveman"]],
+    },
+    ponytail: {
+      changes: "On installs the plugin for Claude Code (user scope) and sets it in enabledPlugins in ~/.claude/settings.json, and adds the Codex plugin (Codex runs its two hooks once you trust them with /hooks) and installs the Devin plugin into your personal plugins (its AGENTS.md is an always-on rule). Off disables the Claude Code plugin and leaves it installed. New sessions pick it up.",
+      enable: [["claude", "plugin", "marketplace", "add", "DietrichGebert/ponytail"], ["claude", "plugin", "install", "ponytail@ponytail", "--scope", "user"], ["codex", "plugin", "marketplace", "add", "DietrichGebert/ponytail"], ["codex", "plugin", "add", "ponytail@ponytail"], ["devin", "plugins", "install", "DietrichGebert/ponytail", "--yes", "--process-model", "in-process"]],
+      disable: [["claude", "plugin", "disable", "ponytail@ponytail"]],
+    },
+  };
   const saver = (id, name, blurb, repo, agents, stats) => ({
     id,
     name,
@@ -1042,15 +1060,13 @@ function tokens() {
     installed: id === "rtk" || demoSavers[id],
     enabled: demoSavers[id],
     agents: agents.map((agent) => ({ agent, on: demoSavers[id] })),
-    changes: id === "rtk" ? "On adds RTK's PreToolUse hook to ~/.claude/settings.json, ~/.codex/hooks.json, ~/.cursor/hooks.json and an RTK.md referenced from CLAUDE.md/AGENTS.md (backups as .bak). Off runs RTK's uninstall, which removes only its own entries. New sessions pick it up." : "On installs the plugin for Claude Code (user scope) and sets it in enabledPlugins in ~/.claude/settings.json. Off disables it and leaves it installed. New sessions pick it up.",
-    enable: id === "rtk" ? [["rtk", "init", "-g", "--auto-patch"], ["rtk", "init", "-g", "--codex"], ["rtk", "init", "-g", "--agent", "cursor", "--auto-patch"]] : [["claude", "plugin", "marketplace", "add", repo], ["claude", "plugin", "install", `${id}@${id}`, "--scope", "user"]],
-    disable: id === "rtk" ? [["rtk", "init", "-g", "--uninstall"], ["rtk", "init", "-g", "--codex", "--uninstall"]] : [["claude", "plugin", "disable", `${id}@${id}`]],
+    ...commands[id],
     ...(stats && demoSavers[id] ? { stats } : {}),
   });
   const savers = () => [
     saver("rtk", "RTK", "Compresses shell output (tests, git, builds, logs) before the agent reads it, through a hook that rewrites commands to `rtk …`.", "rtk-ai/rtk", ["Claude", "Codex", "Cursor"], "1,284 commands, 2,913,402 tokens saved (78%)"),
-    saver("caveman", "Caveman", "Makes the agent's replies terse: drops filler, keeps code, commands and exact errors. Starts with every Claude Code session.", "JuliusBrussee/caveman", ["Claude"]),
-    saver("ponytail", "Ponytail", "Pushes the agent to the smallest change that works: reuse what exists, standard library first, no unrequested abstractions.", "DietrichGebert/ponytail", ["Claude"]),
+    saver("caveman", "Caveman", "Makes the agent's replies terse: drops filler, keeps code, commands and exact errors. Starts with every session.", "JuliusBrussee/caveman", ["Claude", "Codex", "Cursor"]),
+    saver("ponytail", "Ponytail", "Pushes the agent to the smallest change that works: reuse what exists, standard library first, no unrequested abstractions.", "DietrichGebert/ponytail", ["Claude", "Codex", "Devin"]),
   ];
   const k = (n, period) => Math.round(n * scale[period]);
   const c = (n, period) => Math.round(n * scale[period] * 100) / 100;
