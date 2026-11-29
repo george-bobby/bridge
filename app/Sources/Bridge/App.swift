@@ -39,7 +39,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 pages.append(("collapsed", last.1))
                 if browser != nil { pages.append(("browser", last.1)) }
                 pages.append(("preview", last.1))
-                pages += [("split", last.1), ("split-details", last.1), ("split-wide", last.1), ("split4", last.1), ("messages", last.1), ("messages-split", last.1), ("messages-list", last.1), ("drop", last.1), ("terminal", last.1), ("console", last.1), ("task", last.1), ("task-live", last.1), ("task-bash", last.1), ("pinned", last.1), ("pinned-collapsed", last.1), ("pinned-props", last.1), ("split-props", last.1)]
+                pages += [("split", last.1), ("split-details", last.1), ("split-wide", last.1), ("split4", last.1), ("messages", last.1), ("messages-split", last.1), ("messages-list", last.1), ("drop", last.1), ("terminal", last.1), ("console", last.1), ("task", last.1), ("task-live", last.1), ("task-bash", last.1), ("tasks", last.1), ("pinned", last.1), ("pinned-collapsed", last.1), ("pinned-props", last.1), ("split-props", last.1)]
             }
             // The Changes tree in a worker's chat; Source Control in an orchestrator's.
             if let last = pages.first(where: { $0.0 == "chat" }) { pages.append(("changes", last.1)) }
@@ -61,7 +61,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 if name == "preview", case .session(let id) = route, let s = model.sessions.first(where: { $0.id == id }), let p = model.previews(for: s).first {
                     model.openPreview(p.url, run: id); model.openPreview(p.url, run: id)   // twice: the second reuses the tab
                 }
-                if name.hasPrefix("split") || name.hasPrefix("messages") || name.hasPrefix("pinned"), case .session(let id) = route { model.panes = [Pane(run: id)]; model.focusedPane = 0 }
+                if name.hasPrefix("split") || name.hasPrefix("messages") || name.hasPrefix("pinned") || name == "tasks", case .session(let id) = route { model.panes = [Pane(run: id)]; model.focusedPane = 0 }
                 // The orchestrator pinned beside a worker's chat, open and folded.
                 if name.hasPrefix("pinned") { model.pinnedRun = model.orchestrator?.id ?? "orchestrator"; model.pinnedCollapsed = name == "pinned-collapsed" }
                 model.pinnedDetails = name == "pinned-props"
@@ -98,7 +98,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     ConsoleStore.shared.show()
                 } else if ConsoleStore.shared.open { ConsoleStore.shared.hide(model) }
                 // A finished subagent, a running one and a background command, each in its tab.
-                if name.hasPrefix("task"), case .session(let id) = route {
+                if name == "task" || name.hasPrefix("task-"), case .session(let id) = route {
                     let tasks = model.agentTasks(id)
                     let pick = name == "task-bash" ? tasks.first { !$0.isAgent } : name == "task-live" ? tasks.first { $0.isAgent && $0.running } : tasks.first { $0.isAgent && !$0.running }
                     if let t = pick { model.openTaskTab(id, t.id) }
@@ -118,6 +118,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 // The archive dialog: a clean worktree (box on), then one with work that isn't pushed (box off, warning).
                 if name.hasPrefix("archive-"), let s = model.sessions.first(where: { $0.id.contains(name == "archive-dirty" ? "web-131" : "web-124") }) { model.confirmArchive(s.id) } else { model.archiveAsk = nil }
                 if name == "mcp-tools", let s = MCPStore.shared.servers(.claude).first(where: { $0.toolCount != nil }) { model.mcpSheet = .tools(s, run: nil) }
+                // The task strip's list, open over the chat (a popover: tasks-pop.png).
+                if name == "tasks" {
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                    ComposerData.shared.snapshotOpen = "tasks"
+                } else if ComposerData.shared.snapshotOpen == "tasks" { ComposerData.shared.snapshotOpen = "none" }
                 var wait: UInt64 = 2_500_000_000
                 // A long chat stepped back six prompts, caught mid-flash;
                 // split: the long chat beside another, stepped in its pane.
@@ -138,7 +143,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 view.cacheDisplay(in: view.bounds, to: rep)
                 try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
                 // A popover is a window of its own.
-                if name == "tokens-mcp" {
+                if name == "tokens-mcp" || name == "tasks" {
                     for w in NSApp.windows where w.isVisible && w.frame.width <= 800 {
                         guard let v = w.contentView?.superview ?? w.contentView, v.bounds.width > 200, let r = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { continue }
                         v.cacheDisplay(in: v.bounds, to: r)
