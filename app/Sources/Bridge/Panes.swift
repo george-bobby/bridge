@@ -947,8 +947,8 @@ struct PaneContent: View {
         if run.isEmpty {
             Color.clear
         } else if tab == "changes" {
-            // Explorer beside Changes (a worker's worktree) or Source Control (an orchestrator's checkout).
-            WorkspacePage(runId: run)
+            // A worker's Changes (its worktree); an orchestrator's Source Control (its project's checkout).
+            if model.isOrchestratorRun(run) { SourceControlView(runId: run) } else { ChangesView(runId: run) }
         } else if tab == "term" {
             TerminalTab(runId: run)
         } else if tab.hasPrefix("web-"), let t = model.browserTabs[run]?.first(where: { "web-\($0.id)" == tab }) {
