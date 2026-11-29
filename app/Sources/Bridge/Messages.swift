@@ -274,18 +274,3 @@ struct FlashMark: View {
             .allowsHitTesting(false)
     }
 }
-
-extension AppModel {
-    /// ⌥↑ / ⌥↓ (⌥⇧ for any message) in the focused pane's chat. Typing
-    /// wins: with text in the composer the keys stay the editor's.
-    func messageKey(_ e: NSEvent) -> Bool {
-        guard isChatRoute, !paletteOpen, !composeOpen, e.keyCode == 126 || e.keyCode == 125 else { return false }
-        let flags = e.modifierFlags.intersection(.deviceIndependentFlagsMask).subtracting([.numericPad, .function])
-        guard flags == .option || flags == [.option, .shift] else { return false }
-        if let tv = e.window?.firstResponder as? NSTextView, tv.isEditable, !tv.string.isEmpty { return false }
-        guard panes.indices.contains(focusedPane), panes[focusedPane].tab == "chat",
-              let nav = messageNavs[panes[focusedPane].run] else { return false }
-        nav.step(e.keyCode == 126 ? -1 : 1, all: flags.contains(.shift))
-        return true
-    }
-}
