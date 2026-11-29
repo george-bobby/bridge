@@ -16,6 +16,7 @@
 const fs = require("fs");
 const path = require("path");
 const env = require("./env");
+const { clip: clipText } = require("./text");
 
 const AGENTS = {
   claude: { label: "Claude", bin: () => env.claudeBin },
@@ -253,10 +254,7 @@ const worked = (m) => m.role === "assistant" && (m.state === "done" || m.state =
  */
 function briefing(run, { meta = {}, report = null, since = 0, title = "", intro = "", transcript = "", now = true, lines: max = 30 } = {}) {
   const msgs = run.messages || [];
-  const clip = (s, n) => {
-    const t = String(s || "").trim();
-    return t.length > n ? `${t.slice(0, n)}…` : t;
-  };
+  const clip = (s, n) => clipText(String(s || "").trim(), n, "…");
   const lines = [];
   for (const m of msgs.slice(since)) {
     if (m.role === "assistant") {
@@ -491,4 +489,4 @@ async function catalog({ refresh = false } = {}) {
   return catalogCache.data;
 }
 
-module.exports = { AGENTS, NAMES, command, adapter, handoff, briefing, unwrapShell, catalog, claudeProbe };
+module.exports = { AGENTS, command, adapter, handoff, briefing, catalog, claudeProbe };

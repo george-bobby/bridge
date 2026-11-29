@@ -77,7 +77,4 @@ test("a task's title skips a pasted file path in front of the ask", () => {
   assert.strictEqual(tasks.titleFrom("[Attached image, read it with your file tool: /Users/me/Library/Application Support/Bridge/attachments/pasted-ab12.png]\n\nWhy is this red?"), "Why is this red?");
   assert.strictEqual(tasks.titleFrom("[Attached image, read it with your file tool: /tmp/pasted-ab12.png]"), "Attached image");
   assert.strictEqual(tasks.titleFrom("/tmp/notes.txt"), "Attached file");
-  assert.strictEqual(tasks.shownTitle("[Attached image, read it with your file tool: /tmp/a.png]", "[Attached image, read it with your file tool: /tmp/a.png]\nFix it"), "Fix it");
-  assert.strictEqual(tasks.shownTitle("/Users/me/a.png", "/Users/me/a.png\nReal ask"), "Real ask");
-  assert.strictEqual(tasks.shownTitle("Already fine", "whatever"), "Already fine");
 });

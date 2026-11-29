@@ -10,7 +10,7 @@
  *   Devin    no public usage endpoint: ACUs from Devin turns Bridge ran
  *
  * Plus, for every agent, what Bridge itself ran on it this week and month:
- * turns, tokens, cost (or ACUs).
+ * turns and tokens (ACUs for Devin).
  *
  * Credentials are read here, used for one request, and never returned,
  * logged or cached beyond the process. Nothing is refreshed: each CLI owns
@@ -279,9 +279,8 @@ async function devin() {
 
 /* ------------------------------------------------------- Bridge's own use */
 
-/** Turns, tokens, cost and ACUs per agent over the last 7 and 30 days, read
- *  off the transcripts Bridge keeps. */
-/** Bridge's own record of turns per agent (store.js indexes the run files). */
+/** Turns, tokens and ACUs per agent over the last 7 and 30 days, off the
+ *  transcripts Bridge keeps (store.js indexes the run files). */
 const local = () => require("./store").summariseUsage();
 
 /* ---------------------------------------------------------------- entry */

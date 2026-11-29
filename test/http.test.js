@@ -82,3 +82,18 @@ test("a malformed id costs that request only", async () => {
   assert.strictEqual((await request("/api/runs/%E0%A4%A")).status, 500);
   assert.strictEqual((await request("/api/state")).status, 200);
 });
+
+test("half an emoji in a transcript never reaches the app as a lone surrogate", async () => {
+  const half = "needle 😀".slice(0, 8);
+  const dir = path.join(tmp, "data", "runs");
+  fs.mkdirSync(dir, { recursive: true });
+  const now = Math.floor(Date.now() / 1000);
+  fs.writeFileSync(path.join(dir, "cut.json"), JSON.stringify({ runId: "cut", who: half, text: half, createdAt: now, updatedAt: now, messages: [{ id: "m1", role: "assistant", text: half, state: "done", ts: now }] }));
+  const lone = /(?<!\\)(\\\\)*\\ud[89a-f][0-9a-f]{2}/i;
+  for (const p of ["/api/runs/cut", "/api/runs", "/api/search?q=needle"]) {
+    const r = await request(p);
+    assert.strictEqual(r.status, 200, p);
+    assert.ok(r.text.includes("needle"), p);
+    assert.doesNotMatch(r.text, lone, p);
+  }
+});

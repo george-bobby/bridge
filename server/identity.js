@@ -210,4 +210,4 @@ function summary() {
   };
 }
 
-module.exports = { resolve, apply, cached, summary, slugOf, FILE };
+module.exports = { resolve, apply, cached, summary, slugOf };

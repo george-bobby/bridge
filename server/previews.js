@@ -93,4 +93,4 @@ function previews({ deployments = [], statuses = [], comments = [] } = {}) {
   return [...byEnv.values()].reverse();
 }
 
-module.exports = { previews, providerOf, stateOf };
+module.exports = { previews };

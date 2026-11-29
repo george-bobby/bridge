@@ -30,4 +30,4 @@ function decide({ usage, harness = {}, currentAgent = "claude", orchestrator = f
   return agent ? { agent, threshold, usedPct: Number(window.usedPct), window: window.short || window.label || window.id } : null;
 }
 
-module.exports = { AGENTS, decide };
+module.exports = { decide };

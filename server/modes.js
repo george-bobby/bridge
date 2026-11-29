@@ -166,4 +166,4 @@ function orchestratorLines(m, { user = "the user", bridge = "bridge" } = {}) {
   ].join("\n");
 }
 
-module.exports = { MODES, HARD, mode, gate, denyReason, recommended, autoAnswer, autoQuestions, autoAllow, ciGreen, mergeRefusal, modeMergeRefusal, notify, relays, runsThings, orchestratorLines };
+module.exports = { MODES, mode, gate, denyReason, autoAnswer, autoQuestions, autoAllow, ciGreen, mergeRefusal, modeMergeRefusal, notify, relays, runsThings, orchestratorLines };

@@ -278,7 +278,6 @@ function run(runId, o) {
     kind: o.kind || "slack",
     sessionId: o.messages && o.messages.length ? `demo-${runId}` : null,
     opts: o.opts || {},
-    cost: (o.messages || []).reduce((n, m) => n + (m.cost || 0), 0),
     seenAt: o.seen ? now() : 0,
     messages: o.messages || [],
     ...(o.board ? { board: { column: o.board, at: Date.now() } } : {}),
@@ -801,6 +800,8 @@ const history = {
       ],
     };
   },
+  listAsync: async (opts) => history.list(opts),
+  readAsync: async (agent, id) => history.read(agent, id),
 };
 
 /* ---------------------------------- Vercel, incident.io, Granola, Datadog */

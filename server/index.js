@@ -1,25 +1,14 @@
 #!/usr/bin/env node
 /**
- * bridge dashboard
+ * Bridge's server: the HTTP API and event stream the app talks to, and the
+ * harness that runs every session (server/jobs.js, server/harness.js). State
+ * is plain files under data/ (server/store.js, server/tasks.js).
  *
- * A zero-dependency local control panel for the Slack -> Claude Code fetch
- * pipeline. You paste a Slack thread link; a Claude Code session reads the thread, replies and
- * files Linear tickets through the Slack / Linear MCP connectors it already
- * has. The one timer that reads Slack (server/watch.js) files what it finds
- * in the Inbox and the chats; a job starts only when you (or, in triage mode,
- * the orchestrator) start one.
+ * A session can run with permissions skipped, so the listener is pinned to
+ * loopback and every request is origin-checked (sameOrigin below): a page on
+ * the open web must never reach a route that starts or steers one.
  *
- * What it owns:
- *   data/config.json    pipeline gates + job defaults (Settings writes it)
- *   data/runs/<id>.json one chat per Slack thread: transcript, phases, follow-ups
- *
- * Every chat has a composer: replying spawns a real Claude session against
- * the repo (see server/jobs.js). That is why every mutating route below is
- * origin-checked and the listener is pinned to loopback — a page on the open
- * web must not be able to POST a follow-up into a session that runs with
- * permissions skipped.
- *
- * Run:  node server          (open http://localhost:4319)
+ * Run:  node server
  */
 
 const http = require("http");
@@ -43,6 +32,7 @@ const slack = env.demo ? require("./demo").slack : require("./slack");
 const watcher = require("./watch");
 const rules = require("./rules");
 const pipeline = require("./pipeline");
+const { json } = require("./text");
 
 const ROOT = path.join(__dirname, "..");
 const PORT = env.port;
@@ -55,16 +45,12 @@ const HEAD = (() => {
     return "";
   }
 })();
-// The old browser UI (legacy/web) is served only with BRIDGE_LEGACY_WEB=1;
-// otherwise the server answers the API alone and the native app is the client.
-const PUBLIC = path.join(ROOT, "legacy", "web");
-const LEGACY_WEB = process.env.BRIDGE_LEGACY_WEB === "1";
 
 /* ------------------------------------------------------------- http utils */
 
 function sendJson(res, status, body) {
   res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-  res.end(JSON.stringify(body));
+  res.end(json(body));
 }
 
 // Buffers, decoded once at the end: a multi-byte character split across two
@@ -88,7 +74,7 @@ function readBody(req) {
 }
 
 /**
- * Who may talk to this server: this machine, and pages served by this server.
+ * Who may talk to this server: programs on this machine, never a web page.
  *
  * Binding 127.0.0.1 stops remote connections but not a browser. Any page you
  * visit can send requests to http://localhost:4319, DNS rebinding can make
@@ -114,38 +100,6 @@ function sameOrigin(req) {
   return !site || site === "same-origin" || site === "none";
 }
 
-const MIME = {
-  ".html": "text/html; charset=utf-8",
-  ".css": "text/css; charset=utf-8",
-  ".js": "text/javascript; charset=utf-8",
-  // The vendored editor is an ES module, and a browser refuses to run one
-  // served as anything but a JavaScript type.
-  ".mjs": "text/javascript; charset=utf-8",
-  ".svg": "image/svg+xml",
-  ".png": "image/png",
-  ".json": "application/json",
-};
-
-function serveStatic(res, urlPath) {
-  const rel = urlPath === "/" ? "/index.html" : urlPath;
-  const file = path.join(PUBLIC, path.normalize(rel).replace(/^(\.\.[/\\])+/, ""));
-  if (file !== PUBLIC && !file.startsWith(PUBLIC + path.sep)) {
-    res.writeHead(403).end("forbidden");
-    return;
-  }
-  fs.readFile(file, (err, buf) => {
-    if (err) {
-      res.writeHead(404, { "Content-Type": "text/plain" }).end("not found: " + rel);
-      return;
-    }
-    res.writeHead(200, {
-      "Content-Type": MIME[path.extname(file)] || "application/octet-stream",
-      "Cache-Control": "no-store",
-    });
-    res.end(buf);
-  });
-}
-
 /* -------------------------------------------------------------- job opts */
 
 /**
@@ -167,7 +121,7 @@ async function chatFromLink(link, { project, opts, start } = {}) {
   applyOpts(run.runId, opts);
   let started = false;
   const fresh = store.loadRun(run.runId);
-  if (start && !jobs.isRunning(run.runId) && !fresh.sessionId && fresh.action !== "running") {
+  if (start && !jobs.isRunning(run.runId) && !store.hasSession(fresh) && fresh.action !== "running") {
     started = harness.startSlack(run.runId).state === "started";
   }
   return { runId: run.runId, created, started };
@@ -184,60 +138,16 @@ function applyOpts(id, opts) {
   store.saveRun(run);
 }
 
-/* ------------------------------------------------------------ dir picker */
-
-/**
- * Directory listing for the composer's working-directory picker.
- *
- * A browser cannot hand back an absolute path — `webkitdirectory` gives
- * relative names and the File System Access API gives an opaque handle — so
- * the picker walks the real filesystem through here instead. Read-only, names
- * only, and it never reads a file: it answers "what folders are inside this
- * one", which is exactly what the picker draws.
- */
-function listDirs(dir) {
-  const target = path.resolve(dir && dir !== "~" ? dir : os.homedir());
-  if (!store.isDir(target)) throw new Error("not a directory");
-  const dirs = [];
-  for (const name of fs.readdirSync(target)) {
-    if (name.startsWith(".")) continue; // .git, .venv, node_modules noise
-    if (name === "node_modules") continue;
-    const full = path.join(target, name);
-    let stat;
-    try {
-      stat = fs.lstatSync(full);
-    } catch {
-      continue; // a broken symlink or something we cannot see
-    }
-    // Don't follow symlinks: a link into / would make the picker look infinite.
-    if (!stat.isDirectory()) continue;
-    dirs.push({ name, path: full, repo: fs.existsSync(path.join(full, ".git")) });
-  }
-  dirs.sort((a, b) => a.name.localeCompare(b.name));
-  const parent = path.dirname(target);
-  return {
-    path: target,
-    parent: parent === target ? null : parent,
-    home: os.homedir(),
-    repo: fs.existsSync(path.join(target, ".git")),
-    dirs: dirs.slice(0, 500),
-  };
-}
-
 /* ---------------------------------------------------------------- payload */
 
+/** GET /api/state and the `state` event: settings, live jobs, the folder a
+ *  new chat runs in (Default's), Bridge's checkout and commit, projects. */
 function snapshot() {
   const config = store.readConfig();
-  const workdir = jobs.resolveWorkdir(config);
   return {
     config,
-    cost: store.summariseCost(),
     jobs: { running: jobs.runningIds(), awaiting: jobs.awaitingIds() },
-    inbox: harness.inbox().counts,
-    // Only what the page actually draws: the repo a new chat's job would run
-    // in, which the composer's picker opens on.
-    meta: { workdir, root: ROOT, head: HEAD, projects: projects.withRoot() },
-    now: Date.now(),
+    meta: { workdir: jobs.resolveWorkdir(), root: ROOT, head: HEAD, projects: projects.withRoot() },
   };
 }
 
@@ -287,12 +197,10 @@ async function handle(req, res) {
   // --- live stream ---------------------------------------------------------
   if (req.method === "GET" && p === "/api/events") {
     bus.subscribe(req, res);
-    // Seed the new tab so it never renders an empty shell waiting for a push.
-    res.write(`event: state\ndata: ${JSON.stringify(snapshot())}\n\n`);
-    res.write(
-      `event: runs\ndata: ${JSON.stringify({ runs: store.listRunSummaries() })}\n\n`
-    );
-    res.write(`event: inbox\ndata: ${JSON.stringify(harness.inbox())}\n\n`);
+    // Seed the new stream so the app never renders an empty shell waiting for a push.
+    res.write(`event: state\ndata: ${json(snapshot())}\n\n`);
+    res.write(`event: runs\ndata: ${json({ runs: store.listRunSummaries() })}\n\n`);
+    res.write(`event: inbox\ndata: ${json(harness.inbox())}\n\n`);
     return;
   }
 
@@ -395,7 +303,7 @@ async function handle(req, res) {
     const runId = store.safeId(url.searchParams.get("runId") || "");
     const run = runId ? store.loadRun(runId) : null;
     const proj = url.searchParams.get("project") ? projects.get(String(url.searchParams.get("project"))) : null;
-    const dir = run ? jobs.resolveWorkdir(store.readConfig(), run) : proj && proj.path && fs.existsSync(proj.path) ? proj.path : jobs.resolveWorkdir(store.readConfig());
+    const dir = run ? jobs.resolveWorkdir(run) : proj && proj.path && fs.existsSync(proj.path) ? proj.path : jobs.resolveWorkdir();
     const out = new Map();
     const frontmatter = (text) => {
       const fm = /^---\n([\s\S]*?)\n---/.exec(text);
@@ -447,7 +355,7 @@ async function handle(req, res) {
     const probe = env.demo ? null : await require("./agents").claudeProbe(dir, { refresh: url.searchParams.get("refresh") === "1" });
     const BUILTIN = new Set(["compact", "review", "init", "security-review", "pr-comments", "context", "cost", "usage", "clear", "model", "effort", "mcp", "agents", "config", "doctor", "recap", "insights", "ultrareview", "goal", "loop", "schedule", "batch", "simplify", "verify", "debug", "code-review", "fewer-permission-prompts", "update-config", "claude-api", "autocompact", "fast", "focus", "rename", "color", "output-style", "import", "heapdump", "reload-plugins", "reload-skills", "skill-doctor", "extra-usage", "usage-credits", "auto-mode-setup", "list-agents", "team-onboarding", "design-consent", "design-revoke"]);
     // Interactive-only commands do nothing in a headless turn.
-    const TUI = new Set(["clear", "color", "config", "focus", "heapdump", "rename", "output-style", "model", "effort", "mcp", "fast", "autocompact", "reload-plugins", "reload-skills", "extra-usage", "usage-credits", "design-consent", "design-revoke", "import", "list-agents", "auto-mode-setup", "agents", "skill-doctor", "team-onboarding", "doctor", "insights", "recap", "heapdump", "workflow-launch-exec"]);
+    const TUI = new Set(["clear", "color", "config", "focus", "heapdump", "rename", "output-style", "model", "effort", "mcp", "fast", "autocompact", "reload-plugins", "reload-skills", "extra-usage", "usage-credits", "design-consent", "design-revoke", "import", "list-agents", "auto-mode-setup", "agents", "skill-doctor", "team-onboarding", "doctor", "insights", "recap", "workflow-launch-exec"]);
     for (const c of (probe && probe.commands) || []) {
       if (!c || !c.name || c.name.startsWith("__") || TUI.has(c.name)) continue;
       const tag = (/\(([^()]+)\)\s*$/.exec(c.description || "") || [])[1] || "";
@@ -475,7 +383,7 @@ async function handle(req, res) {
   if (req.method === "GET" && p === "/api/files") {
     try {
       const proj = projects.get(String(url.searchParams.get("project") || ""));
-      const dir = proj && proj.path ? proj.path : jobs.resolveWorkdir(store.readConfig());
+      const dir = proj && proj.path ? proj.path : jobs.resolveWorkdir();
       return sendJson(res, 200, { ok: true, ...(await require("./files").list(dir)) });
     } catch (e) {
       return sendJson(res, 400, { ok: false, error: String(e.message || e) });
@@ -524,7 +432,7 @@ async function handle(req, res) {
       if (req.method === "GET" && p === "/api/history") {
         const agent = String(url.searchParams.get("agent") || "");
         const opts = { agents: agent ? [agent] : undefined, q: url.searchParams.get("q") || "", runs: store.listRunSessions() };
-        const out = history.listAsync ? await history.listAsync(opts) : history.list(opts);
+        const out = await history.listAsync(opts);
         return sendJson(res, 200, { ok: true, ...out });
       }
       if (req.method === "POST" && p === "/api/history/import") {
@@ -534,7 +442,7 @@ async function handle(req, res) {
       }
       const m = p.match(/^\/api\/history\/([a-z]+)\/([^/]+)$/);
       if (req.method === "GET" && m) {
-        const t = history.readAsync ? await history.readAsync(m[1], decodeURIComponent(m[2])) : history.read(m[1], decodeURIComponent(m[2]));
+        const t = await history.readAsync(m[1], decodeURIComponent(m[2]));
         return sendJson(res, 200, { ok: true, cwd: t.cwd, total: t.messages.length, messages: t.messages.slice(-40) });
       }
       return sendJson(res, 404, { ok: false, error: "not found" });
@@ -547,7 +455,7 @@ async function handle(req, res) {
   if (req.method === "GET" && p === "/api/git") {
     try {
       const proj = projects.get(String(url.searchParams.get("project") || ""));
-      const repo = proj && proj.path ? proj.path : jobs.resolveWorkdir(store.readConfig());
+      const repo = proj && proj.path ? proj.path : jobs.resolveWorkdir();
       return sendJson(res, 200, { ok: true, ...(env.demo ? require("./demo").git() : await tasks.branches(repo)) });
     } catch (e) {
       return sendJson(res, 400, { ok: false, error: String(e.message || e) });
@@ -564,7 +472,7 @@ async function handle(req, res) {
       const proj = projects.get(String(url.searchParams.get("project") || body.project || ""));
       const run = runId ? store.loadRun(runId) : null;
       // Where the chat's next turn runs: that's what its agent loads servers for.
-      const dir = run ? jobs.resolveWorkdir(store.readConfig(), run) : proj && proj.path ? proj.path : jobs.resolveWorkdir(store.readConfig());
+      const dir = run ? jobs.resolveWorkdir(run) : proj && proj.path ? proj.path : jobs.resolveWorkdir();
       const refresh = url.searchParams.get("refresh") === "1";
       const ok = (extra) => sendJson(res, 200, { ok: true, dir, ...extra });
       if (req.method === "GET" && p === "/api/mcp") return ok(await mcp.all({ dir, refresh }));
@@ -735,16 +643,6 @@ async function handle(req, res) {
     return;
   }
 
-  // --- working-directory picker --------------------------------------------
-  if (req.method === "GET" && p === "/api/dirs") {
-    try {
-      sendJson(res, 200, { ok: true, ...listDirs(url.searchParams.get("path")) });
-    } catch (e) {
-      sendJson(res, 400, { ok: false, error: String(e.message || e) });
-    }
-    return;
-  }
-
   // --- project memory: one per project, shared by every agent (server/memory.js) ---
   if (p === "/api/memory" || p.startsWith("/api/memory/")) {
     try {
@@ -875,13 +773,13 @@ async function handle(req, res) {
         sendJson(res, 404, { ok: false, error: "no such run" });
         return;
       }
-      // No `running` alongside it: the page tracks live jobs through the
+      // No `running` alongside it: the app tracks live jobs through the
       // `jobs` event on the SSE stream, which is pushed the moment one starts
       // or ends rather than only when a chat happens to be fetched.
       res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
       res.write('{"run":');
       res.write(body);
-      res.end(`,"seq":${seq},"queue":${JSON.stringify(jobs.queueOf(id))}}`);
+      res.end(`,"seq":${seq},"queue":${json(jobs.queueOf(id))}}`);
       return;
     }
 
@@ -924,7 +822,7 @@ async function handle(req, res) {
           if (worktree) patch.worktree = worktree;
           if (body.branch) patch.branch = String(body.branch).slice(0, 120);
           if (body.prUrl) patch.prUrl = String(body.prUrl);
-          if (Object.keys(patch).length && tasks.safeTaskId(id)) tasks.writeMeta(id, { kind: "slack", repo: jobs.resolveWorkdir(store.readConfig(), run), ...patch });
+          if (Object.keys(patch).length && tasks.safeTaskId(id)) tasks.writeMeta(id, { kind: "slack", repo: jobs.resolveWorkdir(run), ...patch });
         }
 
         const msg = store.appendMessage(run, {
@@ -986,9 +884,9 @@ async function handle(req, res) {
           return sendJson(res, 200, { ok: true, compacted: true, native: out.native });
         }
         // While a turn runs: `steer` hands it to that turn, `interrupt` stops
-        // it and sends this next, `queue` (or `queue: true`) waits for it.
+        // it and sends this next, `queue` waits for it.
         const config = store.readConfig();
-        const mode = String(body.mode || (body.queue ? "queue" : ""));
+        const mode = String(body.mode || "");
         if (mode === "steer") return sendJson(res, 200, { ok: true, ...jobs.steer(id, text, { config }) });
         if (mode === "interrupt") return sendJson(res, 200, { ok: true, ...jobs.interrupt(id, text, { config }) });
         if (!body.opts || !body.opts.agent) await harness.autoFailover(id);
@@ -1057,7 +955,7 @@ async function handle(req, res) {
         });
         sendJson(res, 200, out);
       } catch (e) {
-        // 409, not 400: the usual cause is a second tab (or a stale one) having
+        // 409, not 400: the usual cause is another window (or a stale one) having
         // answered it already, which is a race rather than a bad request.
         sendJson(res, 409, { ok: false, error: String(e.message || e) });
       }
@@ -1070,7 +968,7 @@ async function handle(req, res) {
         const run = store.loadRun(id);
         if (!run) throw new Error("no such run");
         const meta = tasks.exists(id) ? tasks.readMeta(id) || {} : {};
-        const dir = meta.worktree && fs.existsSync(meta.worktree) ? meta.worktree : jobs.resolveWorkdir(store.readConfig(), run);
+        const dir = meta.worktree && fs.existsSync(meta.worktree) ? meta.worktree : jobs.resolveWorkdir(run);
         return sendJson(res, 200, { ok: true, ...(await require("./files").list(dir)) });
       } catch (e) {
         return sendJson(res, 400, { ok: false, error: String(e.message || e) });
@@ -1139,7 +1037,7 @@ async function handle(req, res) {
       } catch {}
       const why = outOfScope(body);
       if (why) return sendJson(res, 403, { ok: false, error: why });
-      sendJson(res, 200, { ok: jobs.stop(id) });
+      sendJson(res, 200, { ok: true, stopped: jobs.stop(id) });
       return;
     }
 
@@ -1161,9 +1059,7 @@ async function handle(req, res) {
       return;
     }
 
-    // Same chat, same session, real terminal. The dashboard is the better
-    // place to *watch* a run; it is a worse place to take one over, and until
-    // now the only way out was to go digging for the session id by hand.
+    // The chat's Terminal tab: the command that resumes its session in a shell.
     if (req.method === "GET" && verb === "terminal") {
       try {
         if (env.demo && !store.loadRun(id)) throw new Error("unknown run");
@@ -1185,7 +1081,7 @@ async function handle(req, res) {
         if (!run) throw new Error("no such run");
         const meta = tasks.exists(id) ? tasks.readMeta(id) || {} : {};
         const project = run.kind === "orchestrator" ? projects.get(run.project) : null;
-        const dir = env.demo ? (project ? require("./demo").REPO : meta.worktree) || "" : project && project.path && fs.existsSync(project.path) ? project.path : meta.worktree && fs.existsSync(meta.worktree) ? meta.worktree : jobs.resolveWorkdir(store.readConfig(), run);
+        const dir = env.demo ? (project ? require("./demo").REPO : meta.worktree) || "" : project && project.path && fs.existsSync(project.path) ? project.path : meta.worktree && fs.existsSync(meta.worktree) ? meta.worktree : jobs.resolveWorkdir(run);
         const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
         if (req.method === "GET" && verb === "pr") {
           return sendJson(res, 200, { ok: true, ...(await changes.activity(run.prUrl || meta.prUrl, { refresh: url.searchParams.get("refresh") === "1" })) });
@@ -1331,12 +1227,6 @@ async function handle(req, res) {
     return;
   }
 
-  // --- static --------------------------------------------------------------
-  if (req.method === "GET" && LEGACY_WEB) {
-    serveStatic(res, p);
-    return;
-  }
-
   res.writeHead(404, { "Content-Type": "text/plain" });
   res.end("not found");
 }
@@ -1344,7 +1234,7 @@ async function handle(req, res) {
 /* ---------------------------------------------------- watching the files */
 
 // config.json can be edited by hand while the dashboard is open; stat-polling
-// one small file costs nothing and keeps every tab honest.
+// one small file costs nothing and keeps the app honest.
 let configStamp = 0;
 
 function pollFiles() {
@@ -1360,14 +1250,9 @@ function pollFiles() {
 
 /* -------------------------------------------------------------------- go */
 
-store.ensureRunsDir();
-// Every session we could have been asked a question by died when this process
-// did, so nothing on disk is still waiting for an answer. Sweep before the
-// first render or the sidebar comes up claiming chats need you.
-store.clearPendingAsks();
-// After the sweep: recovery reads the run files and the task folders, re-arms
-// nothing (the server is the watcher) and turns whatever died with the last
-// process into an outcome you can resume from.
+// Every session died with the last process: settle what it left running
+// before the first render, then recovery turns lost workers into outcomes.
+store.settleInterrupted();
 harness.start();
 watcher.start();
 setInterval(pollFiles, 1500).unref();
@@ -1398,19 +1283,10 @@ async function refreshIdentity() {
 
 server.listen(PORT, "127.0.0.1", () => {
   setTimeout(() => refreshIdentity(), 1500);
-  const pointers = () => {
-    try {
-      memory.connect();
-    } catch (e) {
-      console.error("memory pointers:", e.message);
-    }
-  };
-  pointers();
-  // An older checkout's test run can still overwrite them: put them back.
-  setInterval(pointers, 5 * 60 * 1000).unref();
+  memory.connect();
   const config = store.readConfig();
-  console.log(`bridge server  ->  http://localhost:${PORT}/api${LEGACY_WEB ? `  (legacy web UI: http://localhost:${PORT})` : ""}`);
+  console.log(`bridge server  ->  http://localhost:${PORT}/api`);
   console.log(`  runs:      ${store.PATHS.runs}`);
   console.log(`  config:    ${store.PATHS.config}`);
-  console.log(`  follow-up: ${jobs.resolveWorkdir(config)}  (model: ${config.followup.model})`);
+  console.log(`  follow-up: ${jobs.resolveWorkdir()}  (model: ${config.followup.model})`);
 });

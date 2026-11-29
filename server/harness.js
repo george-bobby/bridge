@@ -55,10 +55,10 @@ function ensureOrchestrator(projectId = projects.DEFAULT) {
   const p = projects.get(projectId);
   const home = p && p.path && fs.existsSync(p.path) ? p.path : ROOT;
   if (run && run.kind === "orchestrator") {
-    const fix = run.project !== projectId || (!run.sessionId && (run.opts || {}).workdir !== home);
+    const fix = run.project !== projectId || (!store.hasSession(run) && (run.opts || {}).workdir !== home);
     if (fix) {
       run.project = projectId;
-      if (!run.sessionId) run.opts = { ...run.opts, workdir: home };
+      if (!store.hasSession(run)) run.opts = { ...run.opts, workdir: home };
       store.saveRun(run);
     }
     return run;
@@ -600,7 +600,7 @@ async function importChat({ agent, id, project = "", history = require("./histor
   const known = () => history.known(store.listRunSessions()).get(`${agent}:${id}`);
   if (known()) return { taskId: known(), existing: true };
   const opts = { agents: [agent], runs: store.listRunSessions() };
-  const [list, t] = await Promise.all([history.listAsync ? history.listAsync(opts) : history.list(opts), history.readAsync ? history.readAsync(agent, id) : history.read(agent, id)]);
+  const [list, t] = await Promise.all([history.listAsync(opts), history.readAsync(agent, id)]);
   const chat = list.chats.find((c) => c.id === id) || {};
   if (!t.messages.length) throw new Error("that chat has nothing to import");
   // Its session only makes sense in the folder it ran in: never carry it on elsewhere.
@@ -646,7 +646,7 @@ function startSlack(runId) {
   const run = store.loadRun(runId);
   if (!run) throw new Error("unknown run");
   // The chat's project (Hand to Claude in a project) decides the repo.
-  const repo = jobs.resolveWorkdir(store.readConfig(), run);
+  const repo = jobs.resolveWorkdir(run);
   tasks.writeMeta(runId, { kind: "slack", repo, title: run.text || run.permalink || runId });
   jobs.startPipeline(runId, { config: store.readConfig() });
   return { state: "started" };
@@ -662,7 +662,9 @@ async function relaunch(taskId, note = "") {
   tasks.writeMeta(taskId, { nudged: false, stallFlagged: false });
   tasks.appendEvent({ taskId, name: "relaunched", text: note || "" });
   await autoFailover(taskId);
-  if (!run.sessionId) {
+  // Any agent's session carries on with a note (another agent's gets a handoff);
+  // with none at all the task starts over.
+  if (!store.hasSession(run)) {
     if (run.kind === "task") return jobs.startTask(taskId, { config: store.readConfig(), note: "Relaunched." });
     return jobs.startPipeline(taskId, { config: store.readConfig() });
   }
@@ -1024,7 +1026,6 @@ function brief({ since = "8h", orchestrator = "" } = {}) {
  */
 function recover() {
   ensureOrchestrator();
-  tasks.closeTodos("review:"); // "Review the PR" to-dos are no longer made; clear what's left
   for (const m of tasks.list()) {
     if (GONE.has(m.status) || m.archived) continue;
     const r = tasks.readReport(m.id);
@@ -1036,15 +1037,6 @@ function recover() {
     if (m.status === "working" || m.status === "worker-stalled") {
       tasks.writeMeta(m.id, { stallFlagged: false });
       outcome(m.id, "worker-gone", { text: "the dashboard restarted while this worker was mid-turn; resume it to continue" });
-    }
-  }
-  // Runs left "running" in the chat file died too.
-  for (const s of store.listRunSummaries()) {
-    if (s.action === "running") {
-      const run = store.loadRun(s.runId);
-      run.action = "error";
-      run.phase = "interrupted";
-      store.saveRun(run);
     }
   }
 }
@@ -1096,7 +1088,6 @@ function start() {
 }
 
 module.exports = {
-  ORCH,
   start,
   ensureOrchestrator,
   importChat,
@@ -1119,7 +1110,6 @@ module.exports = {
   log,
   merge,
   note,
-  outcome,
   workingCount,
   autoFailover,
 };

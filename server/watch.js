@@ -153,7 +153,7 @@ function prune(s) {
     const runId = i.state === "new" && chatIdFor(i.threadTs);
     if (runId) Object.assign(i, { state: "started", runId });
   }
-  s.items = s.items.filter((i) => i.state === "new" || i.at > cutoff).slice(-MAX_ITEMS);
+  s.items = tasks.cap(s.items.filter((i) => i.state === "new" || i.at > cutoff), (i) => i.state === "new", MAX_ITEMS);
   for (const id of Object.keys(s.threadMarks)) if (!store.runStamp(id)) delete s.threadMarks[id];
 }
 
@@ -359,7 +359,7 @@ function permalinkOf(id) {
 
 function schedule() {
   clearTimeout(timer);
-  const sec = Number(process.env.BRIDGE_SLACK_POLL_MS) / 1000 || cfg().slackPollSec || 120;
+  const sec = cfg().slackPollSec || 120;
   timer = setTimeout(async () => {
     try {
       await poll();
@@ -382,4 +382,4 @@ function useConnector(c) {
   slack = c;
 }
 
-module.exports = { start, poll, open, all, status, dismiss, triage, markStarted, permalinkOf, useConnector, FILE };
+module.exports = { start, poll, open, all, status, dismiss, triage, markStarted, permalinkOf, useConnector };

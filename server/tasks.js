@@ -50,6 +50,13 @@ function writeJson(file, value) {
 const now = () => Math.floor(Date.now() / 1000);
 const hash = (s) => crypto.createHash("sha1").update(String(s)).digest("hex").slice(0, 12);
 
+/** At most `n` items, the oldest closed ones dropped first: an open one never goes. */
+function cap(all, open, n = 500) {
+  let extra = all.length - n;
+  return extra > 0 ? all.filter((x) => open(x) || extra-- <= 0) : all;
+}
+const openDecision = (d) => d.state === "open" || d.state === "deferred";
+
 function safeTaskId(id) {
   const s = String(id || "").trim();
   return /^[A-Za-z0-9._-]{1,80}$/.test(s) && !s.startsWith(".") ? s : null;
@@ -153,6 +160,12 @@ function readReport(id) {
   }
 }
 
+/** The first http(s) URL in a value: `pr: <url> (merged)` is still just the URL. */
+function firstUrl(v) {
+  const m = /https?:\/\/[^\s<>"'`)\]]+/.exec(String(v || ""));
+  return m ? m[0].replace(/[.,;:]+$/, "") : "";
+}
+
 /**
  * Parse the report contract.
  *
@@ -170,12 +183,6 @@ function readReport(id) {
  * Lenient on purpose: a report a worker got slightly wrong is still a report,
  * and the watcher would rather relay it with `status: unknown` than drop it.
  */
-/** The first http(s) URL in a value: `pr: <url> (merged)` is still just the URL. */
-function firstUrl(v) {
-  const m = /https?:\/\/[^\s<>"'`)\]]+/.exec(String(v || ""));
-  return m ? m[0].replace(/[.,;:]+$/, "") : "";
-}
-
 function parseReport(text) {
   const src = String(text || "");
   const fields = {};
@@ -240,7 +247,7 @@ function parseReport(text) {
 /**
  * One ask, split for the Inbox. The first line is the question; `A) …` lines
  * (or `- A) …`) are options, one may end in "(recommended)"; the rest is
- * context. A one-line ask from an older report is just a question.
+ * context. A one-line ask is just a question.
  */
 function parseAsk(text) {
   const lines = String(text || "").split("\n").map((l) => l.trim()).filter(Boolean);
@@ -297,7 +304,7 @@ function addDecision({ taskId, kind, text, key, fromReport = false }) {
     createdAt: now(),
   };
   all.push(d);
-  writeJson(FILES.decisions, all.slice(-500));
+  writeJson(FILES.decisions, cap(all, openDecision));
   return { decision: d, duplicate: false };
 }
 
@@ -325,7 +332,7 @@ function closeTaskDecisions(taskId, kinds, state = "superseded", keep = () => fa
   const all = decisions();
   let n = 0;
   for (const d of all) {
-    if (d.taskId === taskId && (d.state === "open" || d.state === "deferred") && (!kinds || kinds.includes(d.kind)) && !keep(d)) {
+    if (d.taskId === taskId && openDecision(d) && (!kinds || kinds.includes(d.kind)) && !keep(d)) {
       d.state = state;
       d.updatedAt = now();
       n++;
@@ -350,17 +357,8 @@ function addTodo({ key, text, taskId = "", url = "", once = false }) {
   if (dup) return { todo: dup, duplicate: true };
   const t = { key: k, text: String(text).slice(0, 500), taskId, url, done: false, createdAt: now() };
   all.push(t);
-  writeJson(FILES.todos, all.slice(-500));
+  writeJson(FILES.todos, cap(all, (x) => !x.done));
   return { todo: t, duplicate: false };
-}
-
-/** Close every open to-do whose key starts with `prefix`. */
-function closeTodos(prefix) {
-  const all = todos();
-  const hit = all.filter((t) => !t.done && String(t.key || "").startsWith(prefix));
-  for (const t of hit) Object.assign(t, { done: true, dismissed: true, doneAt: now() });
-  if (hit.length) writeJson(FILES.todos, all);
-  return hit.length;
 }
 
 function doneTodo(key) {
@@ -468,9 +466,10 @@ async function defaultBranch(repo) {
   }
 }
 
+/** Where `repo`'s worktrees go: WORKTREE_ROOT for the target repo, else `<repo>-worktrees`. */
 function worktreeRootFor(repo) {
   const clean = repo.replace(/\/+$/, "");
-  if (env.worktreeRoot && env.targetRepo && path.resolve(env.targetRepo) === path.resolve(clean)) return env.worktreeRoot;
+  if (env.worktreeRoot && env.targetRepo && path.resolve(env.targetRepo) === path.resolve(clean)) return path.resolve(env.worktreeRoot);
   return `${clean}-worktrees`;
 }
 
@@ -586,13 +585,6 @@ async function branches(repo) {
   return { repo, default: def, current, branches: list, worktrees: worktrees.filter((w) => !w.prunable).map((w) => ({ ...w, path: w.path, name: path.basename(w.path) })) };
 }
 
-/**
- * `.worktreeinclude` at the repo root lists, in .gitignore syntax, the
- * untracked files a fresh worktree needs and git won't bring (`.env`, local
- * certs, `.claude/settings.local.json`). Each match is copied from the main
- * checkout into the new worktree. Files only: a pattern naming a directory
- * copies what's in it, never a symlink out of the repo.
- */
 /** Is anything from `root` down to `file` (inclusive) a symlink, or does
  *  `file` already exist? Missing pieces are fine: they get created. */
 function linkOnPath(root, file) {
@@ -610,6 +602,13 @@ function linkOnPath(root, file) {
   return false;
 }
 
+/**
+ * `.worktreeinclude` at the repo root lists, in .gitignore syntax, the
+ * untracked files a fresh worktree needs and git won't bring (`.env`, local
+ * certs, `.claude/settings.local.json`). Each match is copied from the main
+ * checkout into the new worktree. Files only: a pattern naming a directory
+ * copies what's in it, never a symlink out of the repo.
+ */
 async function copyIncludes(repo, dir) {
   const list = path.join(repo, ".worktreeinclude");
   if (!fs.existsSync(list)) return 0;
@@ -704,17 +703,11 @@ function titleFrom(text) {
   return lines.length ? "Attached file" : "task";
 }
 
-/** A stored title that is only a path (tasks named before titleFrom) reads
- *  as its brief's first real line instead. */
-const shownTitle = (title, brief) => (fileLine(String(title || "").trim()) && brief ? titleFrom(brief) : title || "");
-
 module.exports = {
+  cap,
   firstUrl,
   titleFrom,
-  shownTitle,
   DIR,
-  FILES,
-  REPORT_STATUSES,
   paths,
   safeTaskId,
   newTaskId,
@@ -738,14 +731,12 @@ module.exports = {
   addTodo,
   doneTodo,
   closeTaskTodos,
-  closeTodos,
   appendEvent,
   readEvents,
   parseSince,
   git,
-  defaultBranch,
   createWorktree,
-  worktreeName,
+  worktreeRootFor,
   branches,
   copyIncludes,
   inspectWorktree,

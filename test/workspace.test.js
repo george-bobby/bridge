@@ -177,7 +177,7 @@ test("a session can switch agents: Codex runs through the same transcript, and t
   // ended without a report, so the harness may be nudging it right now:
   // queue behind that turn rather than racing it.
   await post(`/api/runs/${RUN_ID}/opts`, { opts: { agent: "claude" } });
-  const next = await post(`/api/runs/${RUN_ID}/followup`, { text: "Now summarise.", queue: true });
+  const next = await post(`/api/runs/${RUN_ID}/followup`, { text: "Now summarise.", mode: "queue" });
   assert.strictEqual(next.ok, true, next.error);
   const after = await waitFor(async () => {
     const r = (await get(`/api/runs/${RUN_ID}`)).run;
@@ -395,4 +395,42 @@ test("Default's folder is the fallback everywhere, not the first project; only S
   const slack = "1700000002.000200";
   fs.writeFileSync(path.join(DATA, "runs", `${slack}.json`), JSON.stringify({ runId: slack, createdAt: 1700000000, updatedAt: 1700000000, who: "Sam", text: "a thread", action: "pending", messages: [] }));
   assert.strictEqual((await get(`/api/runs/${slack}/terminal`)).workdir, tmp);
+});
+
+test("relaunching a worker that ran on Codex resumes its session instead of starting the task over", async () => {
+  const t = await post("/api/tasks", { repo: tmp, title: "codex worker", brief: "Fix the CSV export.", opts: { agent: "codex" } });
+  assert.strictEqual(t.ok, true, t.error);
+  const done = async () => {
+    const m = (await get(`/api/runs/${t.taskId}`)).run.messages.filter((x) => x.role === "assistant").pop();
+    return m && m.state === "done" && !(await get("/api/state")).jobs.running.includes(t.taskId) ? m : null;
+  };
+  await waitFor(done);
+  assert.strictEqual((await get(`/api/runs/${t.taskId}`)).run.agentSessions.codex, "th-123");
+  fs.writeFileSync(path.join(tmp, "codex-prompt.txt"), "");
+  assert.strictEqual((await post(`/api/tasks/${t.taskId}/relaunch`, { note: "carry on" })).ok, true);
+  await waitFor(async () => fs.readFileSync(path.join(tmp, "codex-prompt.txt"), "utf8") && (await done()));
+  const prompt = fs.readFileSync(path.join(tmp, "codex-prompt.txt"), "utf8");
+  assert.match(prompt, /You were interrupted/);
+  assert.doesNotMatch(prompt, /# Task/);
+});
+
+test("a Slack chat on Codex gets the thread preamble once, not on every turn", async () => {
+  const id = "1700000004.000400";
+  fs.writeFileSync(path.join(DATA, "runs", `${id}.json`), JSON.stringify({ runId: id, createdAt: 1700000000, updatedAt: 1700000000, who: "Sam", text: "the export is slow", permalink: "https://acme.slack.com/archives/C1/p1700000004000400", action: "pending", opts: { agent: "codex" }, messages: [] }));
+  const turn = async (text) => {
+    fs.writeFileSync(path.join(tmp, "codex-prompt.txt"), "");
+    const before = (await get(`/api/runs/${id}`)).run.messages.length;
+    assert.strictEqual((await post(`/api/runs/${id}/followup`, { text })).ok, true);
+    await waitFor(async () => {
+      const r = (await get(`/api/runs/${id}`)).run;
+      const m = r.messages.slice(before).filter((x) => x.role === "assistant").pop();
+      return m && m.state === "done" && !(await get("/api/state")).jobs.running.includes(id);
+    });
+    return fs.readFileSync(path.join(tmp, "codex-prompt.txt"), "utf8");
+  };
+  assert.match(await turn("Why is it slow?"), /continuing work on one Slack thread/);
+  const second = await turn("And the fix?");
+  assert.doesNotMatch(second, /continuing work on one Slack thread/);
+  assert.match(second, /And the fix\?/);
+  assert.strictEqual((await get("/api/runs")).runs.find((r) => r.runId === id).worked, true, "a chat Codex worked on counts as worked");
 });

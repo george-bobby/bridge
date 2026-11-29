@@ -40,7 +40,6 @@ function home() {
   return h;
 }
 
-const AGENTS = ["claude", "codex", "cursor", "devin", "shared"];
 const LABEL = { claude: "Claude", codex: "Codex", cursor: "Cursor", devin: "Devin", shared: "Shared" };
 
 /** Where each agent reads skills: [agent, scope, dir]. `repo` adds the project ones. */
@@ -392,4 +391,4 @@ async function agentPlugin(agent, action, id) {
   return { ok: true, output: r.out.trim().slice(-2000) };
 }
 
-module.exports = { roots, listSkills, readSkill, writeSkill, createSkill, deleteSkill, claudePlugins, claudePlugin, cursorPlugins, codexPlugins, devinPlugins, parseDevinPlugins, agentPlugin, home, AGENTS, LABEL };
+module.exports = { listSkills, readSkill, writeSkill, createSkill, deleteSkill, claudePlugins, claudePlugin, cursorPlugins, codexPlugins, devinPlugins, parseDevinPlugins, agentPlugin };

@@ -1,5 +1,5 @@
 {
-  "_comment": "Runtime settings, written by the dashboard's Settings panel. config.json is gitignored and this file documents its shape. You do not need to create it: it is written the first time you change something in the dashboard, and everything below is the default until then.",
+  "_comment": "Runtime settings, written by the app's Settings. config.json is gitignored and this file documents its shape. You do not need to create it: it is written the first time you change a setting, and everything below is the default until then. The harness block (relay mode, stall minutes, Slack watch, MCP servers per role, ...) is documented in server/store.js.",
 
   "createLinearIssue": true,
   "botReview": true,
@@ -9,10 +9,9 @@
 
   "followup": {
     "model": "opus",
-    "workdir": "",
     "permissionMode": "bypassPermissions",
     "effort": "",
     "context1m": false
   },
-  "_followup": "The defaults a new chat's job options start from. A chat overrides any of them from its composer, and its picks live on the run rather than here. An empty workdir falls back to TARGET_REPO in .env."
+  "_followup": "The defaults a new chat's job options start from. A chat overrides any of them from its composer, and its picks (its folder too) live on the run rather than here."
 }

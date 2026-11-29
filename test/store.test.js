@@ -22,3 +22,80 @@ test("a base branch can't smuggle a flag into git fetch", async () => {
   git("remote", "add", "origin", repo);
   await assert.rejects(tasks.createWorktree({ repo, branch: "b1", from: "origin/--upload-pack=touch" }), /bad base branch/);
 });
+
+test("at boot, a turn the last server process was streaming ends stopped with what it had", () => {
+  const store = require("../server/store");
+  const run = store.blankRun("cut-off", { action: "running" });
+  run.pendingAsk = { id: "a1", msgId: "m2", tool: "Bash" };
+  run.messages = [
+    { id: "m1", role: "assistant", state: "done", text: "earlier", steps: [{ kind: "text", text: "earlier" }] },
+    { id: "m0", role: "assistant", state: "done", text: "spawned a build", tasks: [{ id: "bg0", type: "bash", status: "running" }] },
+    {
+      id: "m2",
+      role: "assistant",
+      state: "running",
+      text: "half a repl",
+      steps: [
+        { kind: "text", text: "half a repl", streaming: true },
+        { kind: "steer", text: "also this", state: "sent" },
+        { kind: "tool", name: "Bash", ask: { id: "a1", state: "pending" } },
+      ],
+      tasks: [{ id: "t1", status: "running" }, { id: "t2", status: "completed" }],
+    },
+  ];
+  store.saveRun(run);
+  const before = store.loadRun("cut-off").updatedAt;
+  store.settleInterrupted();
+  const after = store.loadRun("cut-off");
+  const m = after.messages[2];
+  assert.equal(after.messages[1].tasks[0].status, "stopped", "a background command under a finished turn died too");
+  assert.equal(after.messages[1].state, "done");
+  assert.equal(m.state, "stopped");
+  assert.equal(m.text, "half a repl");
+  assert.equal(m.steps[0].text, "half a repl");
+  assert.equal(m.steps[0].streaming, undefined);
+  assert.equal(m.steps[1].state, "unread");
+  assert.equal(m.steps[2].ask.state, "cancelled");
+  assert.deepEqual(m.tasks.map((t) => t.status), ["stopped", "completed"]);
+  assert.equal(after.messages[0].state, "done");
+  assert.equal(after.pendingAsk, undefined);
+  assert.equal(after.action, "error");
+  assert.equal(after.phase, "interrupted");
+  assert.equal(after.updatedAt, before, "a restart marks nothing unread");
+  const s = store.listRunSummaries().find((x) => x.runId === "cut-off");
+  assert.equal(s.live, false);
+  assert.equal(s.awaiting, false);
+});
+
+test("the Inbox files are capped by dropping closed items, never an open one", () => {
+  const open = tasks.addDecision({ taskId: "t-old", kind: "question", text: "Still waiting: CSV or JSON?" }).decision;
+  const todo = tasks.addTodo({ key: "you:t-old:1", text: "Rotate the key", taskId: "t-old" }).todo;
+  for (let i = 0; i < 510; i++) {
+    const d = tasks.addDecision({ taskId: `t-${i}`, kind: "question", text: `q ${i}` }).decision;
+    tasks.updateDecision(d.id, { state: "answered" });
+    tasks.addTodo({ key: `k-${i}`, text: `t ${i}` });
+    tasks.doneTodo(`k-${i}`);
+  }
+  assert.ok(tasks.openDecisions().some((d) => d.id === open.id), "the old open question is still in the Inbox");
+  assert.ok(tasks.todos().some((t) => t.key === todo.key && !t.done), "the old open to-do too");
+  assert.ok(tasks.decisions().length <= 500 && tasks.todos().length <= 500);
+});
+
+test("moving a chat that ran on another agent keeps its folder, like a Claude one", () => {
+  const store = require("../server/store");
+  const projects = require("../server/projects");
+  const repo = path.join(tmp, "other-repo");
+  fs.mkdirSync(repo, { recursive: true });
+  execFileSync("git", ["init", "-q"], { cwd: repo });
+  const p = projects.add({ path: repo, name: "Other" });
+  const run = store.blankRun("codex-chat");
+  run.opts = { agent: "codex", workdir: tmp };
+  run.agentSessions = { codex: "th-1" };
+  store.saveRun(run);
+  store.setProject("codex-chat", p.id);
+  assert.equal(store.loadRun("codex-chat").opts.workdir, tmp, "its session lives there");
+  const fresh = store.blankRun("never-ran");
+  store.saveRun(fresh);
+  store.setProject("never-ran", p.id);
+  assert.equal(store.loadRun("never-ran").opts.workdir, repo);
+});

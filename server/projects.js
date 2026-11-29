@@ -125,11 +125,11 @@ function write(all) {
   fs.renameSync(tmp, FILE);
 }
 
-/** Real projects (git checkouts), in sidebar order. Seeds one on first use. */
-function list(fallbackRepo = "") {
+/** Real projects (git checkouts), in sidebar order. Seeds one from TARGET_REPO on first use. */
+function list() {
   let all = read();
   if (!all.length) {
-    const repo = env.targetRepo || fallbackRepo;
+    const repo = env.targetRepo;
     if (repo) {
       all = [{ id: slug(path.basename(repo)), name: path.basename(repo), path: path.resolve(repo), createdAt: Date.now() }];
       write(all);
@@ -141,7 +141,7 @@ function list(fallbackRepo = "") {
 const withAuto = (p) => ({ ...p, auto: automation(p.auto) });
 
 /** Default first, then every project: what the sidebar and pickers show. */
-const withRoot = (fallbackRepo = "") => [rootProject(), ...list(fallbackRepo).map(withAuto)];
+const withRoot = () => [rootProject(), ...list().map(withAuto)];
 
 function get(id) {
   if (id === DEFAULT) return rootProject();
@@ -189,12 +189,6 @@ function remove(id) {
   write(list().filter((p) => p.id !== id));
 }
 
-/** Worktrees of `repo` live here (same rule as server/tasks.js). */
-function worktreeRoot(repo) {
-  if (env.worktreeRoot && env.targetRepo && path.resolve(env.targetRepo) === repo) return path.resolve(env.worktreeRoot);
-  return `${repo}-worktrees`;
-}
-
 const inside = (dir, root) => !!dir && (dir === root || dir.startsWith(root + path.sep));
 
 /** The project a run belongs to. `meta` is its task meta, when it has one. */
@@ -203,7 +197,7 @@ function of(run, meta = {}) {
   if (run.project === DEFAULT || (run.project && all.some((p) => p.id === run.project))) return run.project;
   const dirs = [meta.repo, meta.worktree, run.opts && run.opts.workdir, ...(run.messages || []).filter((m) => m.workdir).slice(0, 1).map((m) => m.workdir)].filter(Boolean);
   for (const dir of dirs) {
-    const hit = all.find((p) => inside(path.resolve(dir), p.path) || inside(path.resolve(dir), worktreeRoot(p.path)));
+    const hit = all.find((p) => inside(path.resolve(dir), p.path) || inside(path.resolve(dir), require("./tasks").worktreeRootFor(p.path)));
     if (hit) return hit.id;
   }
   return DEFAULT;
@@ -213,4 +207,4 @@ function of(run, meta = {}) {
 const orchestratorId = (projectId) => (!projectId || projectId === DEFAULT ? "orchestrator" : `orchestrator-${projectId}`);
 const isOrchestrator = (runId) => runId === "orchestrator" || String(runId || "").startsWith("orchestrator-");
 
-module.exports = { list, withRoot, get, add, update, remove, of, rootDir, automation, AUTO, DEFAULT, orchestratorId, isOrchestrator, FILE };
+module.exports = { list, withRoot, get, add, update, remove, of, rootDir, automation, DEFAULT, orchestratorId, isOrchestrator, FILE };

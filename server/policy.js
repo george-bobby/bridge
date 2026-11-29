@@ -31,8 +31,8 @@ const path = require("path");
 const env = require("./env");
 const modes = require("./modes");
 
-const USER = process.env.SLACK_USER_NAME || env.slackUserName || "the user";
-const DATA = process.env.BRIDGE_DATA_DIR || path.join(__dirname, "..", "data");
+const USER = env.slackUserName;
+const DATA = env.dataDir;
 const CONFIG = path.join(DATA, "config.json");
 
 /**
@@ -768,4 +768,4 @@ function check(toolName, toolInput = {}, { policy = loadPolicy(), auto = project
   return null;
 }
 
-module.exports = { check, loadPolicy, loadMode, projectAuto, DEFAULT_POLICY, segments };
+module.exports = { check, loadPolicy, DEFAULT_POLICY };

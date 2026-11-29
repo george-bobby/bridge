@@ -75,7 +75,7 @@ BRIDGE_PORT=4420 ~/Applications/Bridge.app/Contents/MacOS/Bridge
 ## How it works
 
 ```
-New task ── Slack link ──► worker running the Slack pipeline skill
+New task ── Slack link ──► worker running the Slack pipeline
          └─ anything else ► Orchestrator ── bin/bridge spawn ──► worker
                                                                 │
    worker: own worktree + branch; when it changes code, data/tasks/<id>/report.md
@@ -116,7 +116,6 @@ bin/bridge plan set "Reproduce" "Fix" "Test" && bin/bridge plan done 1
 app/      SwiftUI app (SwiftPM)          server/   the Node server (stdlib only)
 bin/      bridge, the agents' tool       prompts/  orchestrator, worker and common-rules prompts
 hooks/    guard.js                       test/     npm test, against a stub agent
-legacy/   the old web UI, off unless BRIDGE_LEGACY_WEB=1
 ```
 
 ```bash

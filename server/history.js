@@ -18,6 +18,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { execFileSync } = require("child_process");
+const { clip: clipText } = require("./text");
 
 const HOME = () => process.env.BRIDGE_HISTORY_HOME || os.homedir();
 const LIST_MAX = 400;
@@ -146,10 +147,7 @@ function query(db, sql, params = []) {
 
 /* ---------------------------------------------------------------- helpers */
 
-const clip = (s, n) => {
-  const t = String(s == null ? "" : s);
-  return t.length > n ? `${t.slice(0, n - 1)}…` : t;
-};
+const clip = (s, n) => clipText(s, n, "…");
 const oneLine = (s) => String(s || "").replace(/\s+/g, " ").trim();
 const secs = (v) => {
   if (v == null || v === "") return 0;
@@ -683,4 +681,4 @@ if (!isMainThread && workerData && workerData.fn) {
   }
 }
 
-module.exports = { list, read, listAsync, readAsync, known, AGENTS, cleanPrompt, isNoise, cursorOrder };
+module.exports = { list, read, listAsync, readAsync, known, AGENTS, cleanPrompt, isNoise };
