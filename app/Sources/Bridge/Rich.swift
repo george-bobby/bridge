@@ -170,6 +170,12 @@ final class RichTextView: NSTextView {
     // Scrolling over the text scrolls the transcript, not nothing.
     override func scrollWheel(with event: NSEvent) { nextResponder?.scrollWheel(with: event) ?? super.scrollWheel(with: event) }
 
+    /// A guide page's link opens it in Settings › Docs; the rest open as usual.
+    override func clicked(onLink link: Any, at charIndex: Int) {
+        guard let u = link as? URL, u.scheme == Guide.scheme else { return super.clicked(onLink: link, at: charIndex) }
+        NotificationCenter.default.post(name: .richDocLink, object: String(u.absoluteString.dropFirst(Guide.scheme.count + 1)))
+    }
+
     /// Plain text with list markers as Markdown, ready to paste into a prompt.
     override func copy(_ sender: Any?) {
         guard selectedRange().length > 0 else { return }
@@ -206,6 +212,8 @@ extension Notification.Name {
 extension NSAttributedString.Key {
     static let richCode = NSAttributedString.Key("bridge.code")
     static let richCodeLabel = NSAttributedString.Key("bridge.codeLabel")
+    /// A heading's `#` marker in the Markdown editor: kept in the text, never drawn.
+    static let mdHidden = NSAttributedString.Key("bridge.mdHidden")
 }
 
 // MARK: - Blocks that draw their own background
@@ -362,7 +370,7 @@ enum RichMarkdown {
                 attrs[.foregroundColor] = NT.text
             }
             if intent.contains(.strikethrough) { attrs[.strikethroughStyle] = NSUnderlineStyle.single.rawValue }
-            if let link = run.link, isWebLink(link) { attrs[.link] = link }
+            if let link = run.link, isWebLink(link) || link.scheme == Guide.scheme { attrs[.link] = link }
             attrs[.font] = f
             out.append(NSAttributedString(string: piece, attributes: attrs))
         }
@@ -375,9 +383,10 @@ enum RichMarkdown {
 /// Markdown source styled while it is edited — one surface, no preview tab.
 /// The storage always holds the raw source (what you type is what saves),
 /// and every edit re-applies block and inline attributes over it: a heading
-/// reads big, a fence sits in a code box and the `#`/`*`/`>` markers stay
-/// put but dimmed. The settings panes that edit Markdown (Pipeline, Common
-/// rules) share it.
+/// reads big with its `#` marker hidden (`MarkdownEditView` keeps the caret
+/// out of it), a fence sits in a code box and the `*`/`>` markers stay put
+/// but dimmed. Settings › Instructions edits the common rules and the
+/// pipeline with it.
 struct MarkdownEditor: NSViewRepresentable {
     @Binding var text: String
     var enabled = true
@@ -411,6 +420,9 @@ struct MarkdownEditor: NSViewRepresentable {
         weak var view: MarkdownEditView?
         private var styling = false
         private var syncing = false
+        /// The paragraphs an edit touched: their headings' markers may have
+        /// come or gone, so their glyphs are made again once it's done.
+        private var touched: NSRange?
 
         init(_ parent: MarkdownEditor) { self.parent = parent }
 
@@ -429,16 +441,25 @@ struct MarkdownEditor: NSViewRepresentable {
             styling = true
             MarkdownStyle.apply(ts, size: parent.size)
             styling = false
+            touched = (ts.string as NSString).paragraphRange(for: NSRange(location: min(range.location, ts.length), length: min(range.length, ts.length - min(range.location, ts.length))))
         }
 
         func textDidChange(_ note: Notification) {
             guard !syncing, let tv = note.object as? NSTextView else { return }
+            if let r = touched, let lm = tv.layoutManager, NSMaxRange(r) <= (tv.textStorage?.length ?? 0) {
+                lm.invalidateGlyphs(forCharacterRange: r, changeInLength: 0, actualCharacterRange: nil)
+                lm.invalidateLayout(forCharacterRange: r, actualCharacterRange: nil)
+            }
+            touched = nil
             parent.text = tv.string
         }
     }
 }
 
-final class MarkdownEditView: NSTextView {
+/// The editor's text view. A heading's marker (`.mdHidden`) has no glyphs:
+/// the caret steps over it, typing at a heading's start goes into its text,
+/// ↩ there opens a line above it and ⌫ turns it back into a paragraph.
+final class MarkdownEditView: NSTextView, NSLayoutManagerDelegate {
     init() {
         let storage = NSTextStorage()
         let layout = NSLayoutManager()
@@ -468,11 +489,66 @@ final class MarkdownEditView: NSTextView {
         insertionPointColor = NT.text
         selectedTextAttributes = [.backgroundColor: NT.accent.withAlphaComponent(0.38)]
         linkTextAttributes = [.foregroundColor: NT.link, .cursor: NSCursor.pointingHand]
+        layout.delegate = self
     }
 
     required init?(coder: NSCoder) { fatalError() }
 
     override var acceptsFirstResponder: Bool { true }
+
+    func layoutManager(_ lm: NSLayoutManager, shouldGenerateGlyphs glyphs: UnsafePointer<CGGlyph>, properties props: UnsafePointer<NSLayoutManager.GlyphProperty>,
+                       characterIndexes chars: UnsafePointer<Int>, font: NSFont, forGlyphRange range: NSRange) -> Int {
+        guard let ts = lm.textStorage, (0..<range.length).contains(where: { chars[$0] < ts.length && ts.attribute(.mdHidden, at: chars[$0], effectiveRange: nil) != nil }) else { return 0 }
+        let out = UnsafeMutablePointer<NSLayoutManager.GlyphProperty>.allocate(capacity: range.length)
+        defer { out.deallocate() }
+        for i in 0..<range.length {
+            out[i] = chars[i] < ts.length && ts.attribute(.mdHidden, at: chars[i], effectiveRange: nil) != nil ? .null : props[i]
+        }
+        lm.setGlyphs(glyphs, properties: out, characterIndexes: chars, font: font, forGlyphRange: range)
+        return range.length
+    }
+
+    /// The hidden heading marker on the line holding `i`.
+    func marker(at i: Int) -> NSRange? {
+        guard let ts = textStorage, ts.length > 0 else { return nil }
+        let line = (ts.string as NSString).lineRange(for: NSRange(location: min(i, ts.length), length: 0))
+        var r = NSRange()
+        guard line.location < ts.length, ts.attribute(.mdHidden, at: line.location, effectiveRange: &r) != nil else { return nil }
+        return r
+    }
+
+    /// A caret inside a marker goes to its edge, the way it was heading.
+    override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
+        let was = selectedRange().location
+        let fixed = ranges.map { v -> NSValue in
+            let r = v.rangeValue
+            guard r.length == 0, let m = marker(at: r.location), r.location > m.location, r.location < NSMaxRange(m) else { return v }
+            return NSValue(range: NSRange(location: r.location < was ? m.location : NSMaxRange(m), length: 0))
+        }
+        super.setSelectedRanges(fixed, affinity: affinity, stillSelecting: stillSelecting)
+    }
+
+    override func insertText(_ string: Any, replacementRange: NSRange) {
+        let sel = selectedRange()
+        if replacementRange.location == NSNotFound, sel.length == 0, let m = marker(at: sel.location), sel.location == m.location {
+            setSelectedRange(NSRange(location: NSMaxRange(m), length: 0))
+        }
+        super.insertText(string, replacementRange: replacementRange)
+    }
+
+    override func insertNewline(_ sender: Any?) {
+        let sel = selectedRange()
+        guard sel.length == 0, let m = marker(at: sel.location), sel.location == m.location || sel.location == NSMaxRange(m) else { return super.insertNewline(sender) }
+        setSelectedRange(NSRange(location: m.location, length: 0))
+        super.insertNewline(sender)
+        setSelectedRange(NSRange(location: NSMaxRange(m) + 1, length: 0))
+    }
+
+    override func deleteBackward(_ sender: Any?) {
+        let sel = selectedRange()
+        guard sel.length == 0, let m = marker(at: sel.location), sel.location == m.location || sel.location == NSMaxRange(m) else { return super.deleteBackward(sender) }
+        insertText("", replacementRange: m)
+    }
 }
 
 /// Attributes over the raw Markdown in an editable storage: base text for
@@ -535,7 +611,7 @@ enum MarkdownStyle {
             var content = body
             if let m = heading.firstMatch(in: ts.string, range: body) {
                 let level = m.range(at: 1).length
-                ts.addAttributes(dim, range: m.range)
+                ts.addAttribute(.mdHidden, value: true, range: m.range)
                 content = NSRange(location: NSMaxRange(m.range), length: NSMaxRange(body) - NSMaxRange(m.range))
                 ts.addAttribute(.font, value: RichMarkdown.font(level == 1 ? size + 5 : level == 2 ? size + 3 : size + 1, .semibold), range: content)
                 let p = NSMutableParagraphStyle()
