@@ -8,9 +8,9 @@ Thanks for helping. Bridge is two pieces: a zero-dependency Node server that run
 app/        the desktop app (SwiftPM, SwiftUI); scripts/build.sh packages it
 bin/        bridge, the agents' tool for the harness (spawn, status, declare, ...)
 data/       runtime state (gitignored; config.example.json is the template)
-docs/       Slack setup, its app manifest, screenshots
+docs/       the reference behind AGENTS.md (app, chat, server, harness, sources, agents), Slack setup, its app manifest, screenshots
 hooks/      guard.js, the safety hook every session loads
-prompts/    orchestrator.md, worker.md and rules.md (Common rules), the harness's instructions
+prompts/    orchestrator.md, worker.md, rules.md (Common rules) and pipeline.md, the harness's instructions
 scripts/    install.sh, build.sh, relaunch.sh, demo.js, smoke.sh, lint.js, test.js, emit.sh (run narration), launchd.plist, icon.swift
 server/     the Node server (stdlib only): index.js routes; jobs (sessions), harness, tasks,
             watch (Slack), slack, sources (GitHub, Linear, ports), store, policy, memory, ...
@@ -46,6 +46,7 @@ CI (`.github/workflows/ci.yml`) runs the same checks on every pull request, plus
 - **Follow the design system.** Colors, type, icons, rows and buttons come from `Theme.swift`; don't add one-off colors or sizes.
 - **Safety rails are not optional.** Anything that writes outside the repo (Slack, Linear, GitHub issues, merges, destructive git) goes through the guard in `hooks/guard.js` and asks with the exact payload. Never log or return secrets; `LINEAR_API_KEY` stays in the server.
 - **No personal data in the repo.** Paths, workspace ids and names belong in `.env` (documented in `.env.example`), never in code or templates.
+- **The rest is in [AGENTS.md](AGENTS.md)**: every house rule, plus an index of the per-area reference in `docs/` (read the one your change touches).
 
 ## Reporting a bug
 

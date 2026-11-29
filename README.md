@@ -126,7 +126,8 @@ cd app && swift build         # the app
 CI (`.github/workflows/ci.yml`) runs lint, shellcheck, actionlint, the tests on
 Node 20/22/24 and macOS, and a packaged app build. To release, bump `version`
 in `package.json`, merge, and push a matching `v<version>` tag. More in
-[CONTRIBUTING.md](CONTRIBUTING.md) and [NOTES.md](NOTES.md).
+[CONTRIBUTING.md](CONTRIBUTING.md), [NOTES.md](NOTES.md) and [AGENTS.md](AGENTS.md)
+(house rules, and an index of the reference in `docs/`).
 
 ## License
 
