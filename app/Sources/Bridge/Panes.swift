@@ -719,16 +719,17 @@ struct PaneHeader: View {
                 }
             }
             MoreMenu(size: B.small) {
-                if let s, s.isOrchestrator {
-                    Button { model.pinOrchestrator(s.id) } label: { Label("Pin to the Right", systemImage: "pin") }
-                }
-                if narrow {
-                    Button { model.collapsePane(pane.id) } label: { Label("Minimize Pane", systemImage: "arrow.right.and.line.vertical.and.arrow.left") }
-                        .disabled(model.panes.filter { !$0.collapsed }.count < 2)
+                Section {
+                    if let s, s.isOrchestrator {
+                        Button { model.pinOrchestrator(s.id) } label: { Label("Pin to the Right", systemImage: "pin") }
+                    }
+                    if narrow {
+                        Button { model.collapsePane(pane.id) } label: { Label("Minimize Pane", systemImage: "arrow.right.and.line.vertical.and.arrow.left") }
+                            .disabled(model.panes.filter { !$0.collapsed }.count < 2)
+                    }
                 }
                 if let s {
-                    Divider()
-                    if !s.permalink.isEmpty { Button { model.openThread(s.permalink) } label: { Label("Read the Slack Thread", systemImage: "number") } }
+                    if !s.permalink.isEmpty { Section { Button { model.openThread(s.permalink) } label: { Label("Read the Slack Thread", systemImage: "number") } } }
                     SessionMenu(session: s, inChat: true)
                 }
             }
