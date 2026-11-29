@@ -36,6 +36,10 @@
  * at the wait's end (echoed back with --replay-user-messages, then "Steered:
  * <text>"); otherwise it runs as a further turn once this one's result is out.
  *
+ * Run as `codex exec …` (CODEX_BIN) it is Codex instead: the prompt on
+ * stdin, `codex exec --json` events out, one process per turn; it honours
+ * stub:wait and stub:report, and its thread id comes back on `resume <id>`.
+ *
  * `/compact` compacts (a compact_boundary event); the initialize handshake
  * answers with a small command and model list; `mcp_status` lists one
  * connected stdio server and one claude.ai connector; `mcp_toggle` and
@@ -49,7 +53,7 @@
 
 const fs = require("fs");
 
-if (process.env.STUB_LOG) fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ argv: process.argv.slice(2), env: { BRIDGE_ROLE: process.env.BRIDGE_ROLE, BRIDGE_TASK_ID: process.env.BRIDGE_TASK_ID, BRIDGE_GUARD: process.env.BRIDGE_GUARD, BRIDGE_PROJECT: process.env.BRIDGE_PROJECT, GIT_AUTHOR_EMAIL: process.env.GIT_AUTHOR_EMAIL, GH_TOKEN: process.env.GH_TOKEN, CLAUDE_CODE_MCP_STARTUP_WAIT_MS: process.env.CLAUDE_CODE_MCP_STARTUP_WAIT_MS } }) + "\n");
+if (process.env.STUB_LOG) fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ argv: process.argv.slice(2), pid: process.pid, env: { BRIDGE_ROLE: process.env.BRIDGE_ROLE, BRIDGE_TASK_ID: process.env.BRIDGE_TASK_ID, BRIDGE_GUARD: process.env.BRIDGE_GUARD, BRIDGE_PROJECT: process.env.BRIDGE_PROJECT, GIT_AUTHOR_EMAIL: process.env.GIT_AUTHOR_EMAIL, GH_TOKEN: process.env.GH_TOKEN, CLAUDE_CODE_MCP_STARTUP_WAIT_MS: process.env.CLAUDE_CODE_MCP_STARTUP_WAIT_MS } }) + "\n");
 
 if (process.argv.includes("--version")) {
   process.stdout.write("0.0.0 (stub)\n");
@@ -247,38 +251,59 @@ const MCP_STATUS = [
   { name: "claude.ai Docs", status: "connected", config: { type: "claudeai-proxy", url: "https://docs.example/mcp", id: "x" }, scope: "claudeai", tools: [{ name: "search", annotations: {} }] },
 ];
 
+/** One `codex exec --json` turn: the prompt is all of stdin. */
+async function codex() {
+  let prompt = "";
+  process.stdin.setEncoding("utf8");
+  for await (const c of process.stdin) prompt += c;
+  if (process.env.STUB_LOG) fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ prompt, pid: process.pid, env: { BRIDGE_ROLE: process.env.BRIDGE_ROLE, BRIDGE_TASK_ID: process.env.BRIDGE_TASK_ID } }) + "\n");
+  const resume = process.argv.indexOf("resume");
+  out({ type: "thread.started", thread_id: resume > 0 ? process.argv[resume + 1] : `th-${process.pid}` });
+  const d = /^\[harness\] Relay is on, so/.test(prompt) ? { report: "ready-for-review" } : directives(prompt);
+  if (d.wait) await sleep(Number([].concat(d.wait)[0]) * 1000);
+  if (d.report && process.env.BRIDGE_REPORT) writeReport([].concat(d.report)[0], d);
+  out({ type: "item.completed", item: { id: "m1", type: "agent_message", text: "Codex stub turn done." } });
+  out({ type: "turn.completed", usage: { input_tokens: 10, cached_input_tokens: 0, output_tokens: 5 } });
+}
+
 let buf = "";
 let busy = Promise.resolve();
-process.stdin.setEncoding("utf8");
-process.stdin.on("data", (c) => {
-  buf += c;
-  let i;
-  while ((i = buf.indexOf("\n")) >= 0) {
-    const line = buf.slice(0, i);
-    buf = buf.slice(i + 1);
-    let m;
-    try {
-      m = JSON.parse(line);
-    } catch {
-      continue;
+/** Claude Code's stream-json session: messages on stdin, one turn each (or steered into the turn running). */
+function claude() {
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (c) => {
+    buf += c;
+    let i;
+    while ((i = buf.indexOf("\n")) >= 0) {
+      const line = buf.slice(0, i);
+      buf = buf.slice(i + 1);
+      let m;
+      try {
+        m = JSON.parse(line);
+      } catch {
+        continue;
+      }
+      if (m.type === "control_request" && m.request && m.request.subtype === "initialize") {
+        out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response: { commands: [{ name: "stub-skill", description: "A skill the stub reports (user)", argumentHint: "" }, { name: "compact", description: "Clear conversation history but keep a summary in context", argumentHint: "" }], models: [{ value: "default", displayName: "Default" }, { value: "opus", resolvedModel: "claude-opus-stub", displayName: "Opus", description: "Stub opus", supportedEffortLevels: ["low", "high"] }] } } });
+      } else if (m.type === "control_request" && m.request && m.request.subtype === "mcp_status") {
+        out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response: { mcpServers: MCP_STATUS } } });
+      } else if (m.type === "control_request" && m.request && (m.request.subtype === "mcp_toggle" || m.request.subtype === "stop_task")) {
+        if (process.env.STUB_LOG) fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ control: m.request }) + "\n");
+        out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response: {} } });
+      } else if (m.type === "control_response" && waitingAnswer) {
+        const r = waitingAnswer;
+        waitingAnswer = null;
+        r(m.response.response);
+      } else if (m.type === "user") {
+        const content = typeof m.message.content === "string" ? m.message.content : JSON.stringify(m.message.content);
+        if (process.env.STUB_LOG) fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ prompt: content, env: { BRIDGE_ROLE: process.env.BRIDGE_ROLE, BRIDGE_TASK_ID: process.env.BRIDGE_TASK_ID } }) + "\n");
+        if (steerBox) steerBox.push(content);
+        else busy = busy.then(() => turn(content));
+      }
     }
-    if (m.type === "control_request" && m.request && m.request.subtype === "initialize") {
-      out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response: { commands: [{ name: "stub-skill", description: "A skill the stub reports (user)", argumentHint: "" }, { name: "compact", description: "Clear conversation history but keep a summary in context", argumentHint: "" }], models: [{ value: "default", displayName: "Default" }, { value: "opus", resolvedModel: "claude-opus-stub", displayName: "Opus", description: "Stub opus", supportedEffortLevels: ["low", "high"] }] } } });
-    } else if (m.type === "control_request" && m.request && m.request.subtype === "mcp_status") {
-      out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response: { mcpServers: MCP_STATUS } } });
-    } else if (m.type === "control_request" && m.request && (m.request.subtype === "mcp_toggle" || m.request.subtype === "stop_task")) {
-      if (process.env.STUB_LOG) fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ control: m.request }) + "\n");
-      out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response: {} } });
-    } else if (m.type === "control_response" && waitingAnswer) {
-      const r = waitingAnswer;
-      waitingAnswer = null;
-      r(m.response.response);
-    } else if (m.type === "user") {
-      const content = typeof m.message.content === "string" ? m.message.content : JSON.stringify(m.message.content);
-      if (process.env.STUB_LOG) fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ prompt: content, env: { BRIDGE_ROLE: process.env.BRIDGE_ROLE, BRIDGE_TASK_ID: process.env.BRIDGE_TASK_ID } }) + "\n");
-      if (steerBox) steerBox.push(content);
-      else busy = busy.then(() => turn(content));
-    }
-  }
-});
-process.stdin.on("end", () => busy.then(() => process.exit(0)));
+  });
+  process.stdin.on("end", () => busy.then(() => process.exit(0)));
+}
+
+if (process.argv[2] === "exec") codex();
+else claude();

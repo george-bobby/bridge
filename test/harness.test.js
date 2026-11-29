@@ -57,6 +57,8 @@ const ENV = {
   BRIDGE_URL: URL_,
   BRIDGE_TASK_ID: "",
   BRIDGE_GH: path.join(tmp, "gh"),
+  // test/stub.js as Codex (`codex exec`).
+  CODEX_BIN: path.join(tmp, "codex"),
   // A token in the developer's environment isn't one of the fake gh's accounts.
   GH_TOKEN: "",
 };
@@ -127,9 +129,14 @@ async function spawnTask(title, brief, extra = {}) {
   return r;
 }
 
+/** What the stub logged for a chat: its processes' argv lines and prompts, in order. */
+const stubLines = (id) => fs.readFileSync(ENV.STUB_LOG, "utf8").trim().split("\n").map(JSON.parse).filter((l) => l.env && l.env.BRIDGE_TASK_ID === id);
+const argvOf = (id) => stubLines(id).filter((l) => l.argv).map((l) => l.argv);
+
 test.before(async () => {
   makeRepo();
   fs.writeFileSync(ENV.BRIDGE_GH, `#!/bin/sh\nexec "${process.execPath}" "${path.join(__dirname, "gh.js")}" "$@"\n`, { mode: 0o755 });
+  fs.writeFileSync(ENV.CODEX_BIN, `#!/bin/sh\nexec "${process.execPath}" "${STUB}" "$@"\n`, { mode: 0o755 });
   fs.mkdirSync(DATA, { recursive: true });
   await startServer();
   assert.equal((await api("GET", "/api/projects")).projects.find((p) => !p.root).relay, false, "relay is off until switched on");
@@ -404,6 +411,20 @@ test("relay off: a worker's outcome stays with you; on: it goes to its project's
   } finally {
     await relay(false);
   }
+});
+
+test("a Codex chat's next turn resumes its session in the same sandbox: exec's own options go before `resume`", async () => {
+  const t = await spawnTask("codex sandbox", "stub:report=ready-for-review", { opts: { agent: "codex", permissionMode: "acceptEdits" } });
+  await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "report");
+  await waitFor(idle(t.taskId), 5000, "idle");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "one more" })).ok, true);
+  await waitFor(() => argvOf(t.taskId).length === 2, 10000, "the next turn");
+  await waitFor(idle(t.taskId), 10000, "idle");
+  const [first, next] = argvOf(t.taskId);
+  assert.deepEqual(first.slice(0, 3), ["exec", "--sandbox", "workspace-write"]);
+  assert.deepEqual(next.slice(0, 3), ["exec", "--sandbox", "workspace-write"], "`exec resume` refuses --sandbox: it goes before");
+  assert.ok(next.indexOf("--add-dir") < next.indexOf("resume"), "so does --add-dir");
+  assert.equal(next[next.indexOf("resume") + 1], `th-${stubLines(t.taskId)[0].pid}`, "the same Codex session");
 });
 
 test("a usage limit and a dead worker each become an outcome", async () => {
