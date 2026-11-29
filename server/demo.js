@@ -800,6 +800,8 @@ const history = {
       ],
     };
   },
+  listAsync: async (opts) => history.list(opts),
+  readAsync: async (agent, id) => history.read(agent, id),
 };
 
 /* ---------------------------------- Vercel, incident.io, Granola, Datadog */

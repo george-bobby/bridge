@@ -5,7 +5,7 @@
  * here is meant for a person. Every command is a call to the local dashboard,
  * which owns the state; this script holds none.
  *
- *   bridge spawn --repo <path> --title "<t>" (--brief "<text>" | --brief-file <f>) [--branch b] [--agent a] [--agent-model m] [--no-start]
+ *   bridge spawn --repo <path> --title "<t>" (--brief "<text>" | --brief-file <f>) [--branch b] [--agent a] [--agent-model m] [--mode plan|manual|acceptEdits] [--no-start]
  *   bridge usage                              compact plan usage for every agent
  *   bridge agent <id> <agent> [--model m]     switch that chat on its next turn
  *   bridge slack <slack thread url>
@@ -138,7 +138,6 @@ async function main() {
       if (flags["brief-file"]) brief = fs.readFileSync(String(flags["brief-file"]), "utf8");
       if (!brief || brief === true) die("spawn needs --brief <text> or --brief-file <file>");
       const opts = {};
-      if (flags.model) opts.model = flags.model;
       if (flags.agent) {
         if (!AGENTS.includes(String(flags.agent))) die("--agent is claude, codex, cursor or devin");
         opts.agent = String(flags.agent);
@@ -228,7 +227,7 @@ async function main() {
     }
     case "followup": {
       if (!pos[0] || !pos[1]) die('followup <id> "<message>"');
-      const out = await call("POST", `/api/runs/${encodeURIComponent(pos[0])}/followup`, { text: pos.slice(1).join(" "), queue: true });
+      const out = await call("POST", `/api/runs/${encodeURIComponent(pos[0])}/followup`, { text: pos.slice(1).join(" "), mode: "queue" });
       console.log(out.queued ? "queued: delivered when the worker's current turn ends" : "sent");
       return;
     }

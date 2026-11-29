@@ -177,7 +177,7 @@ test("a session can switch agents: Codex runs through the same transcript, and t
   // ended without a report, so the harness may be nudging it right now:
   // queue behind that turn rather than racing it.
   await post(`/api/runs/${RUN_ID}/opts`, { opts: { agent: "claude" } });
-  const next = await post(`/api/runs/${RUN_ID}/followup`, { text: "Now summarise.", queue: true });
+  const next = await post(`/api/runs/${RUN_ID}/followup`, { text: "Now summarise.", mode: "queue" });
   assert.strictEqual(next.ok, true, next.error);
   const after = await waitFor(async () => {
     const r = (await get(`/api/runs/${RUN_ID}`)).run;

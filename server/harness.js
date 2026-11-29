@@ -600,7 +600,7 @@ async function importChat({ agent, id, project = "", history = require("./histor
   const known = () => history.known(store.listRunSessions()).get(`${agent}:${id}`);
   if (known()) return { taskId: known(), existing: true };
   const opts = { agents: [agent], runs: store.listRunSessions() };
-  const [list, t] = await Promise.all([history.listAsync ? history.listAsync(opts) : history.list(opts), history.readAsync ? history.readAsync(agent, id) : history.read(agent, id)]);
+  const [list, t] = await Promise.all([history.listAsync(opts), history.readAsync(agent, id)]);
   const chat = list.chats.find((c) => c.id === id) || {};
   if (!t.messages.length) throw new Error("that chat has nothing to import");
   // Its session only makes sense in the folder it ran in: never carry it on elsewhere.

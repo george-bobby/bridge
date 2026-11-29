@@ -432,7 +432,7 @@ async function handle(req, res) {
       if (req.method === "GET" && p === "/api/history") {
         const agent = String(url.searchParams.get("agent") || "");
         const opts = { agents: agent ? [agent] : undefined, q: url.searchParams.get("q") || "", runs: store.listRunSessions() };
-        const out = history.listAsync ? await history.listAsync(opts) : history.list(opts);
+        const out = await history.listAsync(opts);
         return sendJson(res, 200, { ok: true, ...out });
       }
       if (req.method === "POST" && p === "/api/history/import") {
@@ -442,7 +442,7 @@ async function handle(req, res) {
       }
       const m = p.match(/^\/api\/history\/([a-z]+)\/([^/]+)$/);
       if (req.method === "GET" && m) {
-        const t = history.readAsync ? await history.readAsync(m[1], decodeURIComponent(m[2])) : history.read(m[1], decodeURIComponent(m[2]));
+        const t = await history.readAsync(m[1], decodeURIComponent(m[2]));
         return sendJson(res, 200, { ok: true, cwd: t.cwd, total: t.messages.length, messages: t.messages.slice(-40) });
       }
       return sendJson(res, 404, { ok: false, error: "not found" });
@@ -884,9 +884,9 @@ async function handle(req, res) {
           return sendJson(res, 200, { ok: true, compacted: true, native: out.native });
         }
         // While a turn runs: `steer` hands it to that turn, `interrupt` stops
-        // it and sends this next, `queue` (or `queue: true`) waits for it.
+        // it and sends this next, `queue` waits for it.
         const config = store.readConfig();
-        const mode = String(body.mode || (body.queue ? "queue" : ""));
+        const mode = String(body.mode || "");
         if (mode === "steer") return sendJson(res, 200, { ok: true, ...jobs.steer(id, text, { config }) });
         if (mode === "interrupt") return sendJson(res, 200, { ok: true, ...jobs.interrupt(id, text, { config }) });
         if (!body.opts || !body.opts.agent) await harness.autoFailover(id);
