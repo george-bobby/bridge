@@ -8,6 +8,8 @@
  * per tab, one named event per thing that actually changed.
  */
 
+const { json } = require("./text");
+
 const clients = new Set();
 const MAX_BUFFERED = 16e6;
 
@@ -42,7 +44,7 @@ function subscribe(req, res) {
 
 function broadcast(event, data) {
   if (!clients.size) return;
-  const frame = `event: ${event}\ndata: ${JSON.stringify(data)}\n\n`;
+  const frame = `event: ${event}\ndata: ${json(data)}\n\n`;
   for (const res of clients) {
     if (res.writableLength > MAX_BUFFERED) {
       clients.delete(res);

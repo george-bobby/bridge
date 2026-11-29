@@ -19,6 +19,7 @@ const fs = require("fs");
 const path = require("path");
 
 const env = require("./env");
+const { json, wellFormed } = require("./text");
 
 const ROOT = path.join(__dirname, "..");
 
@@ -233,7 +234,7 @@ function readJson(file, fallback) {
 function writeJsonAtomic(file, value, { compact = false } = {}) {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = `${file}.tmp-${process.pid}`;
-  fs.writeFileSync(tmp, (compact ? JSON.stringify(value) : JSON.stringify(value, null, 2)) + "\n");
+  fs.writeFileSync(tmp, json(value, compact ? undefined : 2) + "\n");
   fs.renameSync(tmp, file);
 }
 
@@ -473,10 +474,10 @@ function loadRun(id) {
   return run;
 }
 
-/** A run file's bytes, sent as they are by GET /api/runs/:id: parsing and
- *  re-serialising a transcript that can be megabytes, on every fetch, bought
- *  nothing (writes are atomic, so the file is always whole). null when there
- *  is none, or it doesn't hold a JSON object. */
+/** A run file's bytes for GET /api/runs/:id, not parsed and re-serialised
+ *  (a transcript can be megabytes; writes are atomic, so the file is whole),
+ *  only made well-formed if it holds a lone surrogate escape (server/text.js).
+ *  null when there is none, or it doesn't hold a JSON object. */
 function runBytes(id) {
   const safe = safeId(id);
   if (!safe) return null;
@@ -490,7 +491,9 @@ function runBytes(id) {
   let b = buf.length - 1;
   while (a <= b && buf[a] <= 32) a++;
   while (b >= a && buf[b] <= 32) b--;
-  return a < b && buf[a] === 0x7b && buf[b] === 0x7d ? buf.subarray(a, b + 1) : null;
+  if (!(a < b && buf[a] === 0x7b && buf[b] === 0x7d)) return null;
+  const body = buf.subarray(a, b + 1);
+  return body.includes("\\ud") || body.includes("\\uD") ? Buffer.from(wellFormed(body.toString("utf8"))) : body;
 }
 
 const BOARD_COLUMNS = ["backlog", "doing", "needs", "review", "done"];

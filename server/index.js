@@ -32,6 +32,7 @@ const slack = env.demo ? require("./demo").slack : require("./slack");
 const watcher = require("./watch");
 const rules = require("./rules");
 const pipeline = require("./pipeline");
+const { json } = require("./text");
 
 const ROOT = path.join(__dirname, "..");
 const PORT = env.port;
@@ -49,7 +50,7 @@ const HEAD = (() => {
 
 function sendJson(res, status, body) {
   res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-  res.end(JSON.stringify(body));
+  res.end(json(body));
 }
 
 // Buffers, decoded once at the end: a multi-byte character split across two
@@ -201,11 +202,9 @@ async function handle(req, res) {
   if (req.method === "GET" && p === "/api/events") {
     bus.subscribe(req, res);
     // Seed the new tab so it never renders an empty shell waiting for a push.
-    res.write(`event: state\ndata: ${JSON.stringify(snapshot())}\n\n`);
-    res.write(
-      `event: runs\ndata: ${JSON.stringify({ runs: store.listRunSummaries() })}\n\n`
-    );
-    res.write(`event: inbox\ndata: ${JSON.stringify(harness.inbox())}\n\n`);
+    res.write(`event: state\ndata: ${json(snapshot())}\n\n`);
+    res.write(`event: runs\ndata: ${json({ runs: store.listRunSummaries() })}\n\n`);
+    res.write(`event: inbox\ndata: ${json(harness.inbox())}\n\n`);
     return;
   }
 
@@ -784,7 +783,7 @@ async function handle(req, res) {
       res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
       res.write('{"run":');
       res.write(body);
-      res.end(`,"seq":${seq},"queue":${JSON.stringify(jobs.queueOf(id))}}`);
+      res.end(`,"seq":${seq},"queue":${json(jobs.queueOf(id))}}`);
       return;
     }
 

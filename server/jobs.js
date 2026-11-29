@@ -67,6 +67,7 @@ const pipeline = require("./pipeline");
 const roster = require("./roster");
 const commonRules = require("./rules");
 const modes = require("./modes");
+const { json, clip } = require("./text");
 
 const ROOT = path.join(__dirname, "..");
 const USER = env.slackUserName;
@@ -834,7 +835,7 @@ function launchAgent(run, { agent, opts, workdir, reply, prompt, kind, role, sys
  *  worth surfacing to whoever pressed the button. */
 function writeLine(child, obj) {
   try {
-    child.stdin.write(`${JSON.stringify(obj)}\n`);
+    child.stdin.write(`${json(obj)}\n`);
     return true;
   } catch {
     return false;
@@ -1279,7 +1280,6 @@ function wire(child, runId, msgId, kind) {
     });
     if (task && task.id) push({ task: task.id, record: task });
   };
-  const clip = (v, n) => String(v == null ? "" : v).slice(0, n);
   const TASK_STATUS = { completed: "completed", failed: "failed", killed: "stopped", stopped: "stopped", cancelled: "stopped" };
 
   function onTaskEvent(ev) {
