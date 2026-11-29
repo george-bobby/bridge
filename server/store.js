@@ -557,37 +557,46 @@ function saveRun(run) {
 }
 
 /**
- * Drop every pending permission prompt, at boot.
- *
- * An ask is a question a *live child process* is blocked on, and those children
- * are ours — they die with the server. So a `pendingAsk` still on disk when we
- * start up belongs to a session that no longer exists, and leaving it there
- * gives you a sidebar full of Allow buttons that answer nothing and an
- * "awaiting you" badge that never clears.
- *
- * The step is marked `cancelled` rather than deleted, because it did happen:
- * the transcript should still show that the run stopped to ask and never got an
- * answer, which is usually the explanation for whatever it did next.
+ * At boot. Every session was a child of the last server process and died
+ * with it, so nothing on disk is still running or waiting for an answer: a
+ * turn cut off mid-stream ends as stopped, keeping what it streamed (its
+ * session resumes on the next message), with its subagents stopped, its
+ * steers unread and its asks cancelled (kept, since they did happen); a
+ * pipeline still marked running is interrupted. Written without saveRun's
+ * updatedAt bump, so a restart marks nothing unread.
  */
-function clearPendingAsks() {
+function settleInterrupted() {
   ensureRunsDir();
-  let swept = 0;
   for (const f of fs.readdirSync(RUNS_DIR)) {
     if (!f.endsWith(".json") || f.includes(".tmp-")) continue;
     const run = readJson(path.join(RUNS_DIR, f), null);
-    if (!run || !run.runId || !run.pendingAsk) continue;
+    if (!run || !run.runId) continue;
+    let dirty = !!run.pendingAsk;
     delete run.pendingAsk;
+    if (run.action === "running") {
+      run.action = "error";
+      run.phase = "interrupted";
+      dirty = true;
+    }
     for (const m of Array.isArray(run.messages) ? run.messages : []) {
-      for (const s of Array.isArray(m.steps) ? m.steps : []) {
-        if (s.ask && s.ask.state === "pending") s.ask.state = "cancelled";
+      const cut = m.role === "assistant" && m.state === "running";
+      if (cut) {
+        m.state = "stopped";
+        dirty = true;
+        for (const t of Array.isArray(m.tasks) ? m.tasks : []) if (t.status === "running") Object.assign(t, { status: "stopped", endedAt: Date.now() });
+      }
+      for (const st of Array.isArray(m.steps) ? m.steps : []) {
+        if (st.ask && st.ask.state === "pending") {
+          st.ask.state = "cancelled";
+          dirty = true;
+        }
+        if (!cut) continue;
+        delete st.streaming;
+        if (st.kind === "steer" && st.state === "sent") st.state = "unread";
       }
     }
-    // Not saveRun(): bumping updatedAt here would mark every swept chat unread
-    // on every restart.
-    writeRun(run);
-    swept++;
+    if (dirty) writeRun(run);
   }
-  return swept;
 }
 
 /**
@@ -711,8 +720,7 @@ function summariseRun(run) {
     // than `unread` in the sidebar: an unread chat is something to read when
     // you get to it, an awaiting one is a session sitting idle burning nothing
     // until you answer. Cleared by server/jobs.js the moment it is answered, and
-    // swept at boot by clearPendingAsks() — the child died with the server, so
-    // a pendingAsk that outlives a restart is asking on behalf of nobody.
+    // at boot by settleInterrupted().
     awaiting: !!(run.pendingAsk && run.pendingAsk.id),
     askedFor: (run.pendingAsk && run.pendingAsk.summary) || "",
     live: run.action === "running" || (last && last.state === "running") || false,
@@ -866,7 +874,7 @@ module.exports = {
   setArchived,
   setProject,
   BOARD_COLUMNS,
-  clearPendingAsks,
+  settleInterrupted,
   listRunSummaries,
   runSummary,
   runStamp: (id) => (safeId(id) ? stampOf(runPath(safeId(id))) : ""),

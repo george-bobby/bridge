@@ -1041,7 +1041,7 @@ async function handle(req, res) {
       } catch {}
       const why = outOfScope(body);
       if (why) return sendJson(res, 403, { ok: false, error: why });
-      sendJson(res, 200, { ok: jobs.stop(id) });
+      sendJson(res, 200, { ok: true, stopped: jobs.stop(id) });
       return;
     }
 
@@ -1256,14 +1256,9 @@ function pollFiles() {
 
 /* -------------------------------------------------------------------- go */
 
-store.ensureRunsDir();
-// Every session we could have been asked a question by died when this process
-// did, so nothing on disk is still waiting for an answer. Sweep before the
-// first render or the sidebar comes up claiming chats need you.
-store.clearPendingAsks();
-// After the sweep: recovery reads the run files and the task folders, re-arms
-// nothing (the server is the watcher) and turns whatever died with the last
-// process into an outcome you can resume from.
+// Every session died with the last process: settle what it left running
+// before the first render, then recovery turns lost workers into outcomes.
+store.settleInterrupted();
 harness.start();
 watcher.start();
 setInterval(pollFiles, 1500).unref();

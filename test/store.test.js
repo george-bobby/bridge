@@ -22,3 +22,44 @@ test("a base branch can't smuggle a flag into git fetch", async () => {
   git("remote", "add", "origin", repo);
   await assert.rejects(tasks.createWorktree({ repo, branch: "b1", from: "origin/--upload-pack=touch" }), /bad base branch/);
 });
+
+test("at boot, a turn the last server process was streaming ends stopped with what it had", () => {
+  const store = require("../server/store");
+  const run = store.blankRun("cut-off", { action: "running" });
+  run.pendingAsk = { id: "a1", msgId: "m2", tool: "Bash" };
+  run.messages = [
+    { id: "m1", role: "assistant", state: "done", text: "earlier", steps: [{ kind: "text", text: "earlier" }] },
+    {
+      id: "m2",
+      role: "assistant",
+      state: "running",
+      text: "half a repl",
+      steps: [
+        { kind: "text", text: "half a repl", streaming: true },
+        { kind: "steer", text: "also this", state: "sent" },
+        { kind: "tool", name: "Bash", ask: { id: "a1", state: "pending" } },
+      ],
+      tasks: [{ id: "t1", status: "running" }, { id: "t2", status: "completed" }],
+    },
+  ];
+  store.saveRun(run);
+  const before = store.loadRun("cut-off").updatedAt;
+  store.settleInterrupted();
+  const after = store.loadRun("cut-off");
+  const m = after.messages[1];
+  assert.equal(m.state, "stopped");
+  assert.equal(m.text, "half a repl");
+  assert.equal(m.steps[0].text, "half a repl");
+  assert.equal(m.steps[0].streaming, undefined);
+  assert.equal(m.steps[1].state, "unread");
+  assert.equal(m.steps[2].ask.state, "cancelled");
+  assert.deepEqual(m.tasks.map((t) => t.status), ["stopped", "completed"]);
+  assert.equal(after.messages[0].state, "done");
+  assert.equal(after.pendingAsk, undefined);
+  assert.equal(after.action, "error");
+  assert.equal(after.phase, "interrupted");
+  assert.equal(after.updatedAt, before, "a restart marks nothing unread");
+  const s = store.listRunSummaries().find((x) => x.runId === "cut-off");
+  assert.equal(s.live, false);
+  assert.equal(s.awaiting, false);
+});

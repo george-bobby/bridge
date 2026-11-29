@@ -950,10 +950,18 @@ test("restart: a worker lost mid-turn is reported and resumable; reports written
 
   await waitFor(statusIs(lost.taskId, "worker-gone"), 5000, "lost → gone");
   await waitFor(statusIs(quiet.taskId, "blocked"), 5000, "caught up");
+  // Its turn ends stopped, not "Working…" forever.
+  const turn = (await api("GET", `/api/runs/${lost.taskId}`)).run.messages.filter((m) => m.role === "assistant").pop();
+  assert.equal(turn.state, "stopped");
+  assert.equal((await api("GET", "/api/runs")).runs.find((r) => r.runId === lost.taskId).live, false);
   const d = (await api("GET", "/api/inbox")).decisions.find((x) => x.taskId === lost.taskId && x.kind === "resume");
   assert.ok(d, "resume decision");
   assert.equal(cli("relaunch", lost.taskId).code, 0);
   await waitFor(statusIs(lost.taskId, "ready-for-review"), 15000, "resumed → report");
+  const argvs = fs.readFileSync(ENV.STUB_LOG, "utf8").trim().split("\n").map(JSON.parse).filter((l) => l.argv && l.env.BRIDGE_TASK_ID === lost.taskId).map((l) => l.argv);
+  const minted = argvs[0][argvs[0].indexOf("--session-id") + 1];
+  const resumed = argvs[argvs.length - 1];
+  assert.equal(resumed[resumed.indexOf("--resume") + 1], minted, "the relaunch resumes the interrupted session");
 });
 
 test("deleting a chat clears its to-dos and decisions", async () => {

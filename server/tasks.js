@@ -354,15 +354,6 @@ function addTodo({ key, text, taskId = "", url = "", once = false }) {
   return { todo: t, duplicate: false };
 }
 
-/** Close every open to-do whose key starts with `prefix`. */
-function closeTodos(prefix) {
-  const all = todos();
-  const hit = all.filter((t) => !t.done && String(t.key || "").startsWith(prefix));
-  for (const t of hit) Object.assign(t, { done: true, dismissed: true, doneAt: now() });
-  if (hit.length) writeJson(FILES.todos, all);
-  return hit.length;
-}
-
 function doneTodo(key) {
   const all = todos();
   const t = all.find((x) => x.key === key && !x.done);
@@ -738,7 +729,6 @@ module.exports = {
   addTodo,
   doneTodo,
   closeTaskTodos,
-  closeTodos,
   appendEvent,
   readEvents,
   parseSince,

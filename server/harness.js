@@ -1024,7 +1024,6 @@ function brief({ since = "8h", orchestrator = "" } = {}) {
  */
 function recover() {
   ensureOrchestrator();
-  tasks.closeTodos("review:"); // "Review the PR" to-dos are no longer made; clear what's left
   for (const m of tasks.list()) {
     if (GONE.has(m.status) || m.archived) continue;
     const r = tasks.readReport(m.id);
@@ -1036,15 +1035,6 @@ function recover() {
     if (m.status === "working" || m.status === "worker-stalled") {
       tasks.writeMeta(m.id, { stallFlagged: false });
       outcome(m.id, "worker-gone", { text: "the dashboard restarted while this worker was mid-turn; resume it to continue" });
-    }
-  }
-  // Runs left "running" in the chat file died too.
-  for (const s of store.listRunSummaries()) {
-    if (s.action === "running") {
-      const run = store.loadRun(s.runId);
-      run.action = "error";
-      run.phase = "interrupted";
-      store.saveRun(run);
     }
   }
 }

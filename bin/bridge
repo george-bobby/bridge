@@ -311,7 +311,7 @@ async function main() {
       const by = process.env.BRIDGE_TASK_ID;
       if (cmd === "stop") {
         const out = await call("POST", `${at}/stop`, { by });
-        return console.log(out.ok ? "stopped" : "nothing running");
+        return console.log(out.stopped ? "stopped" : "nothing running");
       }
       if (cmd === "rename") {
         const out = await call("POST", `${at}/title`, { by, title: pos.slice(1).join(" ") });
