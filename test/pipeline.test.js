@@ -76,7 +76,6 @@ test.before(async () => {
   git(["add", "."]);
   git(["commit", "-q", "-m", "init"]);
   fs.mkdirSync(DATA, { recursive: true });
-  fs.writeFileSync(path.join(DATA, "config.json"), JSON.stringify({ harness: { relay: false, mode: "normal" } }));
   server = spawn(process.execPath, [path.join(ROOT, "server")], { env: ENV, stdio: ["ignore", "pipe", "pipe"] });
   server.stderr.on("data", (d) => process.env.BRIDGE_TEST_VERBOSE && process.stderr.write(d));
   await waitFor(async () => fetch(`${URL_}/api/state`).then((r) => r.ok).catch(() => false), 15000, "server up");

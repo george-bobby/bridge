@@ -9,7 +9,7 @@
  *   bridge usage                              compact plan usage for every agent
  *   bridge agent <id> <agent> [--model m]     switch that chat on its next turn
  *   bridge slack <slack thread url>
- *   bridge status [--since 3h] [--json]       decisions waiting, to-dos, every task; --since adds what happened
+ *   bridge status [--since 3h] [--json]       decisions waiting, the user's to-dos, every task; --since adds what happened
  *   bridge sessions [--project <id> | --all] [--json]   every chat (an orchestrator sees its own scope)
  *   bridge read <id>                          any chat: briefing, report, recent turns, transcript path
  *   bridge followup <id> "<message>"          queued if the worker is mid-turn
@@ -19,13 +19,11 @@
  *   bridge decide <decision-id> "<answer>"    | bridge dismiss <decision-id>
  *   bridge defer <decision-id> YYYY-MM-DD
  *   bridge triage <slack-item-id> actionable|skip "<reason>"   (start one with `bridge slack <permalink>`)
- *   bridge todo add <key> "<text>" [--url u] | bridge todo done <key>
  *   bridge cleanup <id> [--force]
  *   bridge archive <id> [--delete-worktree] | bridge unarchive <id>   (orchestrator only, like stop and rename)
  *   bridge stop <id>                          stop a chat's running turn
  *   bridge rename <id> "<title>"
- *   bridge merge <id>                         merge its PR: quiet/away only, and only on green CI
- *   bridge log "<one line>" [--task <id>]     add to the user's digest of what was decided for them
+ *   bridge merge <id>                         merge its PR: relay on only, and only on green CI
  *
  * The dashboard's address comes from $BRIDGE_URL (set in every harness session),
  * else BRIDGE_PORT in .env, else 4319.
@@ -48,8 +46,10 @@ function baseUrl() {
   return `http://127.0.0.1:${port || 4319}`;
 }
 
-/** Who's calling: work the orchestrator starts reports back to it. */
+/** Who's calling: what the orchestrator merges or decides is tagged in the user's digest. */
 const BY = process.env.BRIDGE_ROLE === "orchestrator" ? "orchestrator" : "";
+/** Who decides an Inbox item: a session, never the user (the app sends no `by`). */
+const DECIDER = BY || "worker";
 
 async function call(method, p, body) {
   let res;
@@ -154,7 +154,6 @@ async function main() {
         branch: flags.branch,
         opts,
         start: !flags["no-start"],
-        by: BY,
       });
       console.log(`${out.taskId}  ${out.state}`);
       console.log(`  branch:   ${out.branch}`);
@@ -175,7 +174,7 @@ async function main() {
     }
     case "slack": {
       if (!pos[0]) die("slack <thread url>");
-      const out = await call("POST", "/api/runs", { url: pos[0], start: true, by: BY });
+      const out = await call("POST", "/api/runs", { url: pos[0], start: true });
       console.log(`${out.runId}  ${out.started ? "started" : out.created ? "created" : "already had a chat"}`);
       return;
     }
@@ -183,12 +182,12 @@ async function main() {
       const since = flags.since && flags.since !== true ? String(flags.since) : "";
       const [tasks, out] = await Promise.all([call("GET", "/api/tasks"), call("GET", `/api/catchup?since=${encodeURIComponent(since || "0m")}`)]);
       if (flags.json) return console.log(JSON.stringify({ ...out, events: since ? out.events : undefined, harness: tasks.harness, working: tasks.working }, null, 2));
-      console.log(`${tasks.working} working · mode ${out.mode}`);
+      console.log(`${tasks.working} working`);
       console.log("\n== Waiting on you ==");
       printDecisions(out.decisions);
       if (out.todos.length) {
         console.log("\n== To-dos ==");
-        for (const t of out.todos) console.log(`${t.key}  ${t.text}${t.url ? `  ${t.url}` : ""}  (${ago(t.createdAt)})`);
+        for (const t of out.todos) console.log(`${t.key}  ${String(t.text).split("\n")[0]}${t.url ? `  ${t.url}` : ""}  (${ago(t.createdAt)})`);
       }
       if (out.slack && out.slack.length) {
         console.log("\n== Slack, not started ==");
@@ -259,13 +258,13 @@ async function main() {
       if (!pos[0]) die(`${cmd} <decision-id>${cmd === "decide" ? ' "<answer>"' : ""}`);
       const action = cmd === "dismiss" ? "dismiss" : "answer";
       if (cmd === "decide" && !pos[1]) die('decide <decision-id> "<answer>"');
-      const out = await call("POST", `/api/decisions/${encodeURIComponent(pos[0])}`, { action, answer: pos.slice(1).join(" ") });
+      const out = await call("POST", `/api/decisions/${encodeURIComponent(pos[0])}`, { action, answer: pos.slice(1).join(" "), by: DECIDER });
       console.log(`${out.decision.id} ${out.decision.state}${out.decision.deliveredAs ? ` (${out.decision.deliveredAs})` : ""}`);
       return;
     }
     case "defer": {
       if (!pos[0] || !/^\d{4}-\d{2}-\d{2}$/.test(pos[1] || "")) die("defer <decision-id> YYYY-MM-DD");
-      await call("POST", `/api/decisions/${encodeURIComponent(pos[0])}`, { action: "defer", answer: pos[1] });
+      await call("POST", `/api/decisions/${encodeURIComponent(pos[0])}`, { action: "defer", answer: pos[1], by: DECIDER });
       console.log(`deferred to ${pos[1]}`);
       return;
     }
@@ -274,23 +273,6 @@ async function main() {
       const out = await call("POST", `/api/slack/watch/${encodeURIComponent(pos[0])}`, { action: "triage", verdict: pos[1], reason: pos.slice(2).join(" ") });
       console.log(`${out.item.id} ${out.item.verdict}`);
       return;
-    }
-    case "todo": {
-      const [sub, ...args] = pos;
-      if (sub === "add") {
-        if (!args[0] || !args[1]) die('todo add <key> "<text>"');
-        const out = await call("POST", "/api/todos", { key: args[0], text: args.slice(1).join(" "), url: flags.url || "" });
-        if (out.duplicate) die(`already on the list: ${out.todo.key} (${out.todo.text})`, 3);
-        console.log(`added ${out.todo.key}`);
-        return;
-      }
-      if (sub === "done") {
-        if (!args[0]) die("todo done <key>");
-        await call("POST", "/api/todos/done", { key: args[0] });
-        console.log(`done ${args[0]}`);
-        return;
-      }
-      die('todo add <key> "<text>" | todo done <key>');
     }
     case "cleanup": {
       if (!pos[0]) die("cleanup <id> [--force]");
@@ -325,13 +307,6 @@ async function main() {
       if (!pos[0]) die("merge <id>");
       const out = await call("POST", `/api/tasks/${encodeURIComponent(pos[0])}/merge`, { by: BY });
       console.log(`merged ${out.url}${out.archived ? "; chat archived" : ""}`);
-      return;
-    }
-    case "log": {
-      if (!pos[0]) die('log "<one line>"');
-      const task = flags.task && flags.task !== true ? String(flags.task) : "";
-      await call("POST", "/api/log", { text: pos.join(" "), taskId: task, by: BY });
-      console.log("logged");
       return;
     }
     default:

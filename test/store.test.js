@@ -69,7 +69,7 @@ test("at boot, a turn the last server process was streaming ends stopped with wh
 
 test("the Inbox files are capped by dropping closed items, never an open one", () => {
   const open = tasks.addDecision({ taskId: "t-old", kind: "question", text: "Still waiting: CSV or JSON?" }).decision;
-  const todo = tasks.addTodo({ key: "you:t-old:1", text: "Rotate the key", taskId: "t-old" }).todo;
+  const todo = tasks.addTodo({ key: "dismissed:d-old", text: "Rotate the key?", taskId: "t-old", kind: "question", decisionId: "d-old" }).todo;
   for (let i = 0; i < 510; i++) {
     const d = tasks.addDecision({ taskId: `t-${i}`, kind: "question", text: `q ${i}` }).decision;
     tasks.updateDecision(d.id, { state: "answered" });
@@ -104,10 +104,10 @@ test("config.json keeps only the harness settings that differ from the defaults"
   const store = require("../server/store");
   const file = store.PATHS.config;
   const stored = () => JSON.parse(fs.readFileSync(file, "utf8")).harness;
-  store.writeConfig({ harness: { mode: "away", mcp: { orchestrator: "all" } } });
-  assert.deepEqual(stored(), { mode: "away", mcp: { orchestrator: "all" } });
+  store.writeConfig({ harness: { slackPollSec: 300, mcp: { orchestrator: "all" } } });
+  assert.deepEqual(stored(), { slackPollSec: 300, mcp: { orchestrator: "all" } });
   assert.equal(store.readConfig().harness.mcp.worker, "all", "a role left alone follows the default");
-  store.writeConfig({ harness: { mode: "normal", stallMinutes: 15, mcp: { orchestrator: "none", worker: "all" }, policy: {} } });
+  store.writeConfig({ harness: { slackPollSec: 120, mcp: { orchestrator: "none", worker: "all" }, policy: {} } });
   assert.equal(stored(), undefined, "back on the defaults: nothing stored");
   assert.deepEqual(store.readConfig().harness.mcp, { orchestrator: "none", worker: "all" });
   // A file that holds every default (as older versions wrote it) sheds them on the next save.

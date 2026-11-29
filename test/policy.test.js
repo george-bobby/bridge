@@ -3,11 +3,11 @@ const assert = require("node:assert");
 const { spawnSync } = require("child_process");
 const path = require("path");
 
-// A scratch data folder: the real config's mode (quiet/away) must not leak in.
+// A scratch data folder: the real projects' relay switches must not leak in.
 process.env.BRIDGE_DATA_DIR = require("fs").mkdtempSync(path.join(require("os").tmpdir(), "bridge-policy-"));
 const { check, DEFAULT_POLICY } = require("../server/policy");
 
-const P = { policy: { ...DEFAULT_POLICY }, auto: {}, mode: "normal" };
+const P = { policy: { ...DEFAULT_POLICY }, auto: {}, relay: false };
 const bash = (command) => check("Bash", { command }, P);
 const verdict = (command) => (bash(command) || { decision: "pass" }).decision;
 
@@ -118,9 +118,11 @@ test("Bridge's own API: a session writes only what bin/bridge sends; reads pass"
   assert.equal(verdict(`printf 'POST /api/config' | nc 127.0.0.1 ${port}`), "deny");
   assert.equal(verdict(`exec 3<>/dev/tcp/127.0.0.1/${port}`), "deny");
   // Every route bin/bridge writes to (bin/bridge `call("POST", …)`), plus emit.sh's event.
-  for (const p of ["/api/tasks", "/api/runs", "/api/runs/t-1/followup", "/api/runs/t-1/event", "/api/runs/t-1/agent", "/api/tasks/t-1/relaunch", "/api/tasks/t-1/declare", "/api/tasks/t-1/plan", "/api/tasks/t-1/cleanup", "/api/decisions/d-1", "/api/slack/watch/s-1", "/api/todos", "/api/todos/done"]) {
+  for (const p of ["/api/tasks", "/api/runs", "/api/runs/t-1/followup", "/api/runs/t-1/event", "/api/runs/t-1/agent", "/api/tasks/t-1/relaunch", "/api/tasks/t-1/declare", "/api/tasks/t-1/plan", "/api/tasks/t-1/cleanup", "/api/decisions/d-1", "/api/slack/watch/s-1"]) {
     assert.equal(verdict(`curl -X POST ${at(p)} -d '{}'`), "pass", p);
   }
+  // Your to-dos are the asks you dismissed: only the app ticks them off.
+  for (const p of ["/api/todos", "/api/todos/done", "/api/mode", "/api/log"]) assert.equal(verdict(`curl -X POST ${at(p)} -d '{}'`), "deny", p);
   for (const p of ["/api/config", "/api/env", "/api/state"]) assert.equal(verdict(`curl -s ${at(p)}`), "pass", `GET ${p}`);
   assert.equal(verdict(`${path.join(__dirname, "..", "bin", "bridge")} spawn --repo . --title x --brief "POST the form"`), "pass");
   assert.equal(verdict(`nc -z localhost ${port}`), "pass");
@@ -230,7 +232,7 @@ test("the hook reads the session's project (BRIDGE_PROJECT) for auto-merge", () 
 });
 
 test("policy overrides relax a category without touching the rails", () => {
-  const relaxed = { policy: { ...DEFAULT_POLICY, prComments: "ask", chat: "allow" }, mode: "normal" };
+  const relaxed = { policy: { ...DEFAULT_POLICY, prComments: "ask", chat: "allow" }, relay: false };
   assert.equal(check("Bash", { command: "gh pr comment 1 -b x" }, relaxed).decision, "ask");
   assert.equal(check("mcp__acme__slack_send_message", { text: "hi" }, relaxed), null);
   assert.equal(check("Bash", { command: "pkill node" }, relaxed).decision, "deny");
@@ -282,8 +284,8 @@ test("GitHub: a GraphQL query reads, mutations sort into their categories", () =
   assert.equal(gql('mutation { deleteRef(input: {refId: "x"}) { clientMutationId } }', { ...P, bypass: true }).decision, "deny", "deleting data");
   // A document Bridge can't read is a write.
   for (const c of ["gh api graphql -F query=@q.graphql", 'gh api graphql -f query="$Q"', "gh api graphql --input body.json"]) assert.equal(verdict(c), "ask", c);
-  // Away: a merge by mutation goes through bridge merge like gh pr merge does.
-  assert.equal(gql('mutation { mergePullRequest(input: {pullRequestId: "x"}) { clientMutationId } }', { ...P, mode: "away" }).decision, "deny");
+  // Relay on: a merge by mutation goes through bridge merge like gh pr merge does.
+  assert.equal(gql('mutation { mergePullRequest(input: {pullRequestId: "x"}) { clientMutationId } }', { ...P, relay: true }).decision, "deny");
 });
 
 test("a hard limit inside an allowed category is still one; curl's every URL is judged", () => {
@@ -317,7 +319,7 @@ test("a known service's API through curl or a script is judged like its CLI and 
   for (const c of ["curl -X POST https://slack.com/api/chat.postMessage -d text=hi", "curl -d '{}' https://hooks.slack.com/services/T0/B0/x", `python3 -c "import requests; requests.post('https://slack.com/api/reactions.add', data={})"`]) {
     assert.equal(cat(c), "chat", c);
     assert.equal(v(c, B), "ask", `bypass: ${c}`);
-    assert.equal(v(c, { ...P, mode: "away", bypass: true }), "deny", `away: ${c}`);
+    assert.equal(v(c, { ...P, relay: true, bypass: true }), "ask", `relay on: ${c} (Bridge refuses it in jobs.onAsk)`);
   }
   assert.equal(v("curl -X POST https://slack.com/api/conversations.history -d channel=C1", B), "pass");
   assert.equal(v("curl -X POST https://slack.com/api/chat.delete -d ts=1", B), "deny", "deleting a message");
@@ -331,10 +333,10 @@ test("a known service's API through curl or a script is judged like its CLI and 
   assert.equal(v("curl -X POST https://api.notion.com/v1/search -d '{}'", B), "pass");
   assert.equal(cat("curl -X POST https://docs.googleapis.com/v1/documents/x:batchUpdate -d '{}'"), "docs");
   assert.equal(cat("curl -X POST https://gmail.googleapis.com/gmail/v1/users/me/messages/send -d '{}'"), "chat");
-  // api.github.com by endpoint, as gh api is: a merge stays a merge, so away refuses it.
+  // api.github.com by endpoint, as gh api is: a merge stays a merge, so relay refuses it.
   assert.equal(cat("curl -X PUT https://api.github.com/repos/o/r/pulls/1/merge"), "prMerge");
-  assert.equal(v("curl -X PUT https://api.github.com/repos/o/r/pulls/1/merge", { ...P, mode: "away" }), "deny");
-  assert.equal(v(`node -e "fetch('https://api.github.com/repos/o/r/pulls/1/merge', { method: 'PUT' })"`, { ...P, mode: "away" }), "deny");
+  assert.equal(v("curl -X PUT https://api.github.com/repos/o/r/pulls/1/merge", { ...P, relay: true }), "deny");
+  assert.equal(v(`node -e "fetch('https://api.github.com/repos/o/r/pulls/1/merge', { method: 'PUT' })"`, { ...P, relay: true }), "deny");
   assert.equal(cat("curl -X POST https://api.github.com/repos/o/r/issues -d '{}'"), "tickets");
   assert.equal(v(`curl -X POST https://api.github.com/graphql -d '{"query":"query { viewer { login } }"}'`), "pass");
   assert.equal(v("curl -X PATCH https://api.github.com/repos/o/r/pulls/1 -d '{\"title\":\"x\"}'"), "pass", "the PR workflow");
@@ -354,8 +356,8 @@ test("the hook reads Claude Code's permission mode: bypass relaxes routine write
   const fs = require("fs");
   const data = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-mode-"));
   const hook = path.join(__dirname, "..", "hooks", "guard.js");
-  const run = (command, permission_mode) => {
-    const r = spawnSync(process.execPath, [hook], { input: JSON.stringify({ tool_name: "Bash", tool_input: { command }, permission_mode, cwd: data }), encoding: "utf8", env: { ...process.env, BRIDGE_DATA_DIR: data, BRIDGE_ENV_FILE: path.join(data, "none.env"), BRIDGE_PROJECT: "" } });
+  const run = (command, permission_mode, session = { BRIDGE_PROJECT: "", BRIDGE_TASK_ID: "" }) => {
+    const r = spawnSync(process.execPath, [hook], { input: JSON.stringify({ tool_name: "Bash", tool_input: { command }, permission_mode, cwd: data }), encoding: "utf8", env: { ...process.env, BRIDGE_DATA_DIR: data, BRIDGE_ENV_FILE: path.join(data, "none.env"), TARGET_REPO: "", ...session } });
     assert.ok(!r.error && !r.signal && r.status === 0, `the hook ran: ${r.error || r.signal || r.stderr}`);
     return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput : { permissionDecision: "pass" };
   };
@@ -365,9 +367,17 @@ test("the hook reads Claude Code's permission mode: bypass relaxes routine write
   const refused = run("git reset --hard", "bypassPermissions");
   assert.equal(refused.permissionDecision, "deny");
   assert.match(refused.permissionDecisionReason, /deletes data, a hard limit even with full access/);
-  fs.writeFileSync(path.join(data, "config.json"), JSON.stringify({ harness: { mode: "away" } }));
-  assert.equal(run("gh pr merge 7 --merge", "bypassPermissions").permissionDecision, "deny", "away reads the mode from the data folder");
-  assert.equal(run("curl -X POST https://api.example.com/x -d y", "default").permissionDecision, "ask", "away without bypass: Bridge takes it");
+  // Relay is read per call from the session's project; task meta says it's a worker (an orchestrator has none).
+  fs.mkdirSync(path.join(data, "repo", ".git"), { recursive: true });
+  fs.writeFileSync(path.join(data, "projects.json"), JSON.stringify([{ id: "web", name: "web", path: path.join(data, "repo"), relay: true }]));
+  fs.mkdirSync(path.join(data, "tasks", "t-relayed"), { recursive: true });
+  fs.writeFileSync(path.join(data, "tasks", "t-relayed", "meta.json"), JSON.stringify({ id: "t-relayed", kind: "task" }));
+  const relayed = { BRIDGE_PROJECT: "web", BRIDGE_TASK_ID: "t-relayed" };
+  assert.equal(run("gh pr merge 7 --merge", "bypassPermissions", relayed).permissionDecision, "deny", "relay on: merges go through bridge merge, whoever started the worker");
+  assert.equal(run("curl -X POST https://api.example.com/x -d y", "default", relayed).permissionDecision, "ask", "relay on without bypass: Bridge takes it");
+  assert.equal(run("gh pr merge 7 --merge", "bypassPermissions", { BRIDGE_PROJECT: "web", BRIDGE_TASK_ID: "orchestrator-web", BRIDGE_ROLE: "orchestrator" }).permissionDecision, "pass", "the orchestrator chat isn't relay's");
+  fs.writeFileSync(path.join(data, "projects.json"), JSON.stringify([{ id: "web", name: "web", path: path.join(data, "repo") }]));
+  assert.equal(run("gh pr merge 7 --merge", "bypassPermissions", relayed).permissionDecision, "pass", "relay off: full access merges");
   fs.rmSync(data, { recursive: true, force: true });
 });
 
@@ -433,7 +443,7 @@ test("Bridge's own state: a session writes only its report and memory proposals 
   const fs = require("fs");
   const o = { ...P, task: "t-1" };
   const v = (tool, p) => (check(tool, tool === "NotebookEdit" ? { notebook_path: p } : { file_path: p, content: "x" }, o) || { decision: "pass" }).decision;
-  // The policy, mode and auto-merge this guard reads, every chat, and the rules and memory every session is given.
+  // The policy, projects (relay, auto-merge) and task meta this guard reads, every chat, and the rules and memory every session is given.
   for (const rel of ["config.json", "projects.json", "default.json", "rules.md", "pipeline.md", "runs/t-1.json", "tasks/t-1/meta.json", "tasks/t-2/report.md", "memory/web/MEMORY.md", "memory/web/feedback-x.md"]) {
     for (const tool of ["Write", "Edit", "MultiEdit"]) assert.equal(v(tool, path.join(data, rel)), "deny", `${tool} ${rel}`);
   }

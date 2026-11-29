@@ -527,7 +527,7 @@ function seed(dataDir) {
     "---\nstatus: ready-for-review\npr: https://github.com/acme/storefront/pull/482\n---\n\n## TL;DR\nApple Pay ships behind `wallets`; 20 checkout tests pass and it was verified in Safari with a sandbox card. PR #482 needs a reviewer from payments.\n",
   );
   // One of each kind the Inbox shows: a question with options, an older
-  // one-line question and an approval; a "For you" to-do below.
+  // one-line question and an approval; two asks you dismissed are the to-dos below.
   const ask = (id, taskId, kind, text, ago) => ({ id, key: `${taskId}:${kind}:${id}`, taskId, kind, text, state: "open", createdAt: now() - ago });
   fs.writeFileSync(
     path.join(tdir, "decisions.json"),
@@ -541,25 +541,28 @@ function seed(dataDir) {
       ),
       ask("d-demo2", "t-241125-web-131-rate-limit", "question", "Keep the old `/search/v1` route for one more release? Recommended: yes, two partners still call it.", 4700),
       ask("d-demo3", "t-241125-web-131-rate-limit", "action", 'Post in #api-partners: "Search gets a rate limit next week (600 requests a minute per API key). Reply here if that is too low for you."', 1500),
+      { ...ask("d-demo4", "t-241125-web-124-apple-pay", "question", "Merge #482 now, or wait for the payments team's review?\nA) Wait for payments (recommended)\nB) Merge now: CI is green", 1500), state: "dismissed" },
+      { ...ask("d-demo5", "t-241124-web-127-cdn", "action", "Add `CDN_TOKEN` to `.env` (Cloudflare › My Profile › API Tokens, scope Images:Edit): the image migration can't start without it.", 1000), state: "dismissed" },
     ]),
   );
   fs.writeFileSync(
     path.join(tdir, "todos.json"),
     JSON.stringify([
-      { key: "merge-482", text: "Merge #482 once payments approves", taskId: "t-241125-web-124-apple-pay", url: `${GH}/482`, done: false, createdAt: now() - 1400 },
-      { key: "you:t-241124-web-127-cdn:1", text: "Add `CDN_TOKEN` to `.env`: Cloudflare › My Profile › API Tokens, scope Images:Edit. The image migration can't start without it.", taskId: "t-241124-web-127-cdn", done: false, createdAt: now() - 900 },
+      { key: "dismissed:d-demo4", text: "Merge #482 now, or wait for the payments team's review?\nA) Wait for payments (recommended)\nB) Merge now: CI is green", taskId: "t-241125-web-124-apple-pay", url: "", kind: "question", decisionId: "d-demo4", done: false, createdAt: now() - 1400 },
+      { key: "dismissed:d-demo5", text: "Add `CDN_TOKEN` to `.env` (Cloudflare › My Profile › API Tokens, scope Images:Edit): the image migration can't start without it.", taskId: "t-241124-web-127-cdn", url: "", kind: "action", decisionId: "d-demo5", done: false, createdAt: now() - 900 },
     ]),
   );
   fs.writeFileSync(
     path.join(dataDir, "projects.json"),
     JSON.stringify([
       { id: "storefront", name: "storefront", path: REPO, createdAt: Date.now() },
-      { id: "mobile", name: "mobile", path: "/Users/you/Development/mobile", createdAt: Date.now() },
+      // Relay on where no worker runs: storefront's report, caught up at boot, would start a relay turn.
+      { id: "mobile", name: "mobile", path: "/Users/you/Development/mobile", createdAt: Date.now(), relay: true },
     ]),
   );
   fs.writeFileSync(
     path.join(dataDir, "config.json"),
-    JSON.stringify({ followup: { model: "opus", permissionMode: "bypassPermissions", effort: "medium" }, harness: { relay: false, autoArchiveDays: 0 } }), // auto-archive off: merged chats leave the sidebar by default, and the demo's merged ones are there to be seen
+    JSON.stringify({ followup: { model: "opus", permissionMode: "bypassPermissions", effort: "medium" }, harness: { autoArchiveDays: 0 } }), // auto-archive off: merged chats leave the sidebar by default, and the demo's merged ones are there to be seen
   );
 }
 
@@ -1032,6 +1035,24 @@ function plugins() {
 const demoSavers = { rtk: true, caveman: false, ponytail: false };
 function tokens() {
   const scale = { today: 0.04, week: 0.3, "30days": 1, month: 0.82 };
+  const npx = ["npx", "-y", "github:JuliusBrussee/caveman", "--"];
+  const commands = {
+    rtk: {
+      changes: "On adds RTK's PreToolUse hook to ~/.claude/settings.json, ~/.codex/hooks.json, ~/.cursor/hooks.json and an RTK.md referenced from CLAUDE.md/AGENTS.md (backups as .bak). Off runs RTK's uninstall for each, which removes only its own entries. New sessions pick it up.",
+      enable: [["rtk", "init", "-g", "--auto-patch"], ["rtk", "init", "-g", "--codex"], ["rtk", "init", "-g", "--agent", "cursor", "--auto-patch"]],
+      disable: [["rtk", "init", "-g", "--uninstall"], ["rtk", "init", "-g", "--codex", "--uninstall"], ["rtk", "init", "-g", "--agent", "cursor", "--uninstall"]],
+    },
+    caveman: {
+      changes: "On installs the plugin for Claude Code (user scope) and sets it in enabledPlugins in ~/.claude/settings.json, and runs Caveman's installer for Codex (skills and a SessionStart hook in ~/.codex/hooks.json, which Codex runs once you trust it with /hooks) and Cursor (skills, agents and a sessionStart hook in ~/.cursor/hooks.json). Off disables the Claude Code plugin and leaves it installed. New sessions pick it up.",
+      enable: [["claude", "plugin", "marketplace", "add", "JuliusBrussee/caveman"], ["claude", "plugin", "install", "caveman@caveman", "--scope", "user"], [...npx, "--only", "codex"], [...npx, "--only", "cursor"]],
+      disable: [["claude", "plugin", "disable", "caveman@caveman"]],
+    },
+    ponytail: {
+      changes: "On installs the plugin for Claude Code (user scope) and sets it in enabledPlugins in ~/.claude/settings.json, and adds the Codex plugin (Codex runs its two hooks once you trust them with /hooks) and installs the Devin plugin into your personal plugins (its AGENTS.md is an always-on rule). Off disables the Claude Code plugin and leaves it installed. New sessions pick it up.",
+      enable: [["claude", "plugin", "marketplace", "add", "DietrichGebert/ponytail"], ["claude", "plugin", "install", "ponytail@ponytail", "--scope", "user"], ["codex", "plugin", "marketplace", "add", "DietrichGebert/ponytail"], ["codex", "plugin", "add", "ponytail@ponytail"], ["devin", "plugins", "install", "DietrichGebert/ponytail", "--yes", "--process-model", "in-process"]],
+      disable: [["claude", "plugin", "disable", "ponytail@ponytail"]],
+    },
+  };
   const saver = (id, name, blurb, repo, agents, stats) => ({
     id,
     name,
@@ -1040,15 +1061,13 @@ function tokens() {
     installed: id === "rtk" || demoSavers[id],
     enabled: demoSavers[id],
     agents: agents.map((agent) => ({ agent, on: demoSavers[id] })),
-    changes: id === "rtk" ? "On adds RTK's PreToolUse hook to ~/.claude/settings.json, ~/.codex/hooks.json, ~/.cursor/hooks.json and an RTK.md referenced from CLAUDE.md/AGENTS.md (backups as .bak). Off runs RTK's uninstall, which removes only its own entries. New sessions pick it up." : "On installs the plugin for Claude Code (user scope) and sets it in enabledPlugins in ~/.claude/settings.json. Off disables it and leaves it installed. New sessions pick it up.",
-    enable: id === "rtk" ? [["rtk", "init", "-g", "--auto-patch"], ["rtk", "init", "-g", "--codex"], ["rtk", "init", "-g", "--agent", "cursor", "--auto-patch"]] : [["claude", "plugin", "marketplace", "add", repo], ["claude", "plugin", "install", `${id}@${id}`, "--scope", "user"]],
-    disable: id === "rtk" ? [["rtk", "init", "-g", "--uninstall"], ["rtk", "init", "-g", "--codex", "--uninstall"]] : [["claude", "plugin", "disable", `${id}@${id}`]],
+    ...commands[id],
     ...(stats && demoSavers[id] ? { stats } : {}),
   });
   const savers = () => [
     saver("rtk", "RTK", "Compresses shell output (tests, git, builds, logs) before the agent reads it, through a hook that rewrites commands to `rtk …`.", "rtk-ai/rtk", ["Claude", "Codex", "Cursor"], "1,284 commands, 2,913,402 tokens saved (78%)"),
-    saver("caveman", "Caveman", "Makes the agent's replies terse: drops filler, keeps code, commands and exact errors. Starts with every Claude Code session.", "JuliusBrussee/caveman", ["Claude"]),
-    saver("ponytail", "Ponytail", "Pushes the agent to the smallest change that works: reuse what exists, standard library first, no unrequested abstractions.", "DietrichGebert/ponytail", ["Claude"]),
+    saver("caveman", "Caveman", "Makes the agent's replies terse: drops filler, keeps code, commands and exact errors. Starts with every session.", "JuliusBrussee/caveman", ["Claude", "Codex", "Cursor"]),
+    saver("ponytail", "Ponytail", "Pushes the agent to the smallest change that works: reuse what exists, standard library first, no unrequested abstractions.", "DietrichGebert/ponytail", ["Claude", "Codex", "Devin"]),
   ];
   const k = (n, period) => Math.round(n * scale[period]);
   const c = (n, period) => Math.round(n * scale[period] * 100) / 100;

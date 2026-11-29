@@ -1,8 +1,8 @@
 /**
  * `bridge merge` (harness.merge) merges only the task's own PR. The worker
  * writes the report that names it, so a PR in another repo, from a fork or
- * from another branch is refused, green CI and away mode or not. In-process,
- * on scratch data, with a fake gh.
+ * from another branch is refused, green CI and relay or not. In-process, on
+ * scratch data, with a fake gh.
  */
 
 const test = require("node:test");
@@ -17,6 +17,7 @@ Object.assign(process.env, { BRIDGE_DATA_DIR: path.join(tmp, "data"), BRIDGE_ENV
 
 const store = require("../server/store");
 const tasks = require("../server/tasks");
+const projects = require("../server/projects");
 const harness = require("../server/harness");
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
@@ -37,8 +38,19 @@ const gh = (over = {}) => async (args) => {
   return { state: "OPEN", isDraft: false, mergeable: "MERGEABLE", headRefName: "alex/fix-login", isCrossRepository: false, number: 7, statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }], ...over };
 };
 
+test("merges only with relay on, for any worker in the project", async () => {
+  projects.update("default", { relay: false });
+  task("t-relay-off", "https://github.com/acme/web/pull/7");
+  await assert.rejects(harness.merge("t-relay-off", { gh: gh() }), /relay is off in this task's project/);
+  assert.deepStrictEqual(merged, []);
+  projects.update("default", { relay: true });
+  task("t-yours", "https://github.com/acme/web/pull/7");
+  assert.strictEqual((await harness.merge("t-yours", { gh: gh() })).merged, true, "a worker you started is relay's too");
+  merged.length = 0;
+});
+
 test("merges the task's own PR, never another one its report names", async () => {
-  store.writeConfig({ harness: { mode: "away" } });
+  projects.update("default", { relay: true });
   task("t-other-repo", "https://github.com/acme/payments/pull/9");
   await assert.rejects(harness.merge("t-other-repo", { gh: gh() }), /isn't in this task's repo/);
   task("t-fork", "https://github.com/acme/web/pull/8");
@@ -53,12 +65,12 @@ test("merges the task's own PR, never another one its report names", async () =>
 
   task("t-own", "https://github.com/ACME/web/pull/7");
   const out = await harness.merge("t-own", { gh: gh() });
-  assert.deepStrictEqual([out.merged, out.archived], [true, true], "away archives the chat it merged");
+  assert.deepStrictEqual([out.merged, out.archived], [true, true], "relay archives the chat it merged");
   assert.deepStrictEqual(merged, ["https://github.com/ACME/web/pull/7"]);
 });
 
 test("an origin's SSH and HTTPS forms are the same repo", async () => {
-  store.writeConfig({ harness: { mode: "away" } });
+  projects.update("default", { relay: true });
   const forms = ["https://github.com/acme/web.git", "https://alex@github.com/acme/web", "ssh://git@github.com/acme/web.git", "ssh://git@ssh.github.com:443/acme/web.git", "git@github.com:acme/web.git"];
   for (const [i, origin] of forms.entries()) {
     execFileSync("git", ["remote", "set-url", "origin", origin], { cwd: repo });
