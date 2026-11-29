@@ -681,33 +681,157 @@ struct SessionIcon: View {
     }
 }
 
+/// A faint ring with a third of it turning clockwise once a second, round a dot.
 struct LiveIcon: View {
     var size: CGFloat = 14
-    @StateObject private var spin = Box(false)
-    var body: some View {
-        ZStack {
-            Circle().stroke(T.yellow.opacity(0.3), lineWidth: 1.5)
-            Circle().trim(from: 0, to: 0.3).stroke(T.yellow, style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-                .rotationEffect(.degrees(spin.v ? 360 : 0))
-            Circle().fill(T.yellow).padding(size * 0.32)
-        }
-        .frame(width: size, height: size)
-        .onAppear { withAnimation(.linear(duration: 1).repeatForever(autoreverses: false)) { spin.v = true } }
-    }
+    var body: some View { LayerIcon(kind: .live).frame(width: size, height: size).allowsHitTesting(false) }
 }
 
+/// A dot with a ring swelling out of it and fading, every 1.4 s.
 struct PulseDot: View {
     let color: Color
     var size: CGFloat = 6
-    @StateObject private var on = Box(false)
-    var body: some View {
-        Circle().fill(color).frame(width: size, height: size)
-            .background(
-                Circle().stroke(color, lineWidth: 1.5)
-                    .scaleEffect(on.v ? 2.4 : 1)
-                    .opacity(on.v ? 0 : 0.8)
-            )
-            .onAppear { withAnimation(.easeOut(duration: 1.4).repeatForever(autoreverses: false)) { on.v = true } }
+    var body: some View { LayerIcon(kind: .pulse(NSColor(color))).frame(width: size, height: size).allowsHitTesting(false) }
+}
+
+/// LiveIcon and PulseDot, turned by Core Animation in the render server. As
+/// SwiftUI repeatForever animations, every frame re-rendered the window's whole
+/// display list: a third of a core for as long as the sidebar showed a session
+/// live or waiting on you.
+struct LayerIcon: NSViewRepresentable {
+    enum Kind { case live, pulse(NSColor) }
+    let kind: Kind
+    func makeNSView(context: Context) -> LayerIconView { LayerIconView(kind) }
+    func updateNSView(_ v: LayerIconView, context: Context) { v.kind = kind }
+}
+
+final class LayerIconView: NSView {
+    var kind: LayerIcon.Kind {
+        didSet {
+            switch (kind, oldValue) {
+            case (.live, .live): break
+            case (.pulse, .pulse): paint()
+            default:
+                ring.removeAllAnimations()
+                arc.removeAllAnimations()
+                needsLayout = true
+            }
+        }
+    }
+    private let ring = CAShapeLayer(), arc = CAShapeLayer(), dot = CAShapeLayer()
+
+    init(_ kind: LayerIcon.Kind) {
+        self.kind = kind
+        super.init(frame: .zero)
+        wantsLayer = true
+        clipsToBounds = false
+        for l in [ring, arc, dot] {
+            l.fillColor = nil
+            l.lineWidth = 1.5
+            layer?.addSublayer(l)
+        }
+        arc.lineCap = .round
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    // Clicks and drags belong to the SwiftUI row or button around the icon.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+        super.layout()
+        let b = bounds, r = min(b.width, b.height) / 2, c = CGPoint(x: b.midX, y: b.midY)
+        let circle = { (r: CGFloat) in CGPath(ellipseIn: CGRect(x: c.x - r, y: c.y - r, width: 2 * r, height: 2 * r), transform: nil) }
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for l in [ring, arc, dot] {
+            l.transform = CATransform3DIdentity
+            l.frame = b
+            l.contentsScale = window?.backingScaleFactor ?? 2
+        }
+        ring.path = circle(r)
+        switch kind {
+        case .live:
+            let path = CGMutablePath()
+            path.addArc(center: c, radius: r, startAngle: 0, endAngle: -0.6 * .pi, clockwise: true)
+            arc.path = path
+            dot.path = circle(r * 0.36)
+            ring.opacity = 1
+        case .pulse:
+            arc.path = nil
+            dot.path = circle(r)
+            // Where SwiftUI's animation left it: grown and gone.
+            ring.transform = CATransform3DMakeScale(2.4, 2.4, 1)
+            ring.opacity = 0
+        }
+        CATransaction.commit()
+        paint()
+        animate()
+    }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        needsLayout = true
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        if window != nil { needsLayout = true }
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        needsLayout = true
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        paint()
+    }
+
+    private func paint() {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            switch kind {
+            case .live:
+                ring.strokeColor = NT.yellow.withAlphaComponent(0.3).cgColor
+                arc.strokeColor = NT.yellow.cgColor
+                dot.fillColor = NT.yellow.cgColor
+            case .pulse(let color):
+                ring.strokeColor = color.cgColor
+                dot.fillColor = color.cgColor
+            }
+        }
+        CATransaction.commit()
+    }
+
+    private func animate() {
+        switch kind {
+        case .live where arc.animation(forKey: "turn") == nil:
+            let turn = CABasicAnimation(keyPath: "transform.rotation.z")
+            turn.fromValue = 0
+            turn.toValue = -2 * Double.pi
+            turn.duration = 1
+            turn.repeatCount = .infinity
+            turn.isRemovedOnCompletion = false
+            arc.add(turn, forKey: "turn")
+        case .pulse where ring.animation(forKey: "pulse") == nil:
+            let grow = CABasicAnimation(keyPath: "transform.scale")
+            grow.fromValue = 1
+            grow.toValue = 2.4
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0.8
+            fade.toValue = 0
+            let pulse = CAAnimationGroup()
+            pulse.animations = [grow, fade]
+            pulse.duration = 1.4
+            pulse.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            pulse.repeatCount = .infinity
+            pulse.isRemovedOnCompletion = false
+            ring.add(pulse, forKey: "pulse")
+        default: break
+        }
     }
 }
 

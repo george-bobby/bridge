@@ -649,21 +649,59 @@ struct Rise: ViewModifier {
 
 struct Shimmer: ViewModifier {
     let on: Bool
-    @StateObject private var phase = Box(false)
     func body(content: Content) -> some View {
         content
             .overlay {
-                if on {
-                    GeometryReader { g in
-                        LinearGradient(colors: [.clear, .white.opacity(0.7), .clear], startPoint: .leading, endPoint: .trailing)
-                            .frame(width: max(g.size.width * 0.5, 30))
-                            .offset(x: phase.v ? g.size.width : -max(g.size.width * 0.5, 30))
-                    }
-                    .mask(content)
-                    .allowsHitTesting(false)
-                }
+                if on { ShimmerBand().mask(content).allowsHitTesting(false) }
             }
-            .onAppear { if !phase.v { withAnimation(.linear(duration: 1.5).repeatForever(autoreverses: false)) { phase.v = true } } }
+    }
+}
+
+/// The shimmer's highlight, half the width (at least 30pt), swept left to
+/// right every 1.5 s by Core Animation (as LayerIcon, App.swift): a SwiftUI
+/// repeatForever offset re-rendered the whole window every frame.
+struct ShimmerBand: NSViewRepresentable {
+    func makeNSView(context: Context) -> ShimmerBandView { ShimmerBandView() }
+    func updateNSView(_ v: ShimmerBandView, context: Context) {}
+}
+
+final class ShimmerBandView: NSView {
+    private let band = CAGradientLayer()
+
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        wantsLayer = true
+        band.startPoint = CGPoint(x: 0, y: 0.5)
+        band.endPoint = CGPoint(x: 1, y: 0.5)
+        band.anchorPoint = CGPoint(x: 0, y: 0.5)
+        band.colors = [NSColor.white.withAlphaComponent(0), NSColor.white.withAlphaComponent(0.7), NSColor.white.withAlphaComponent(0)].map(\.cgColor)
+        layer?.addSublayer(band)
+    }
+
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func setFrameSize(_ newSize: NSSize) {
+        super.setFrameSize(newSize)
+        needsLayout = true
+    }
+
+    override func layout() {
+        super.layout()
+        let b = bounds, w = max(b.width * 0.5, 30)
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        band.bounds = CGRect(x: 0, y: 0, width: w, height: b.height)
+        band.position = CGPoint(x: b.width, y: b.midY)
+        CATransaction.commit()
+        let sweep = CABasicAnimation(keyPath: "position.x")
+        sweep.fromValue = -w
+        sweep.toValue = b.width
+        sweep.duration = 1.5
+        sweep.repeatCount = .infinity
+        sweep.isRemovedOnCompletion = false
+        band.add(sweep, forKey: "sweep")
     }
 }
 
