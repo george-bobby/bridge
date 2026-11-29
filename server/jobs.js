@@ -1728,7 +1728,9 @@ function wire(child, runId, msgId, kind) {
     if (!entry.auto || mode) {
       commit((m, run) => {
         if (run.pendingAsk && run.pendingAsk.id === askId) delete run.pendingAsk;
-        if (mode) run.opts = { ...run.opts, permissionMode: mode };
+        // The next turn builds in its agent's working mode: the chat may have
+        // been handed to another agent while this turn planned.
+        if (mode) run.opts = { ...run.opts, permissionMode: workingMode(runId, owner.project, store.jobOpts(store.readConfig(), run).agent) };
       });
     }
     if (mode) {

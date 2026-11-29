@@ -880,12 +880,13 @@ async function handle(req, res) {
           return sendJson(res, 200, { ok: true, compacted: true, native: out.native });
         }
         // While a turn runs: `steer` hands it to that turn, `interrupt` stops
-        // it and sends this next, `queue` waits for it.
+        // it and sends this next; any other send waits its turn, behind the
+        // running one and whatever is already queued.
         const config = store.readConfig();
         const mode = String(body.mode || "");
         if (mode === "steer") return sendJson(res, 200, { ok: true, ...jobs.steer(id, text, { config }) });
         if (mode === "interrupt") return sendJson(res, 200, { ok: true, ...jobs.interrupt(id, text, { config }) });
-        const msg = jobs.startFollowup(id, text, { config, queue: mode === "queue" });
+        const msg = jobs.startFollowup(id, text, { config, queue: true });
         sendJson(res, 200, { ok: true, message: msg, queued: !!(msg && msg.queued), ...(msg && msg.queued ? { id: msg.id } : {}) });
       } catch (e) {
         sendJson(res, 409, { ok: false, error: String(e.message || e) });

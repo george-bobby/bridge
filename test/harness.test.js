@@ -662,6 +662,14 @@ test("Codex under relay: full access to build in; plan is its read-only sandbox,
   assert.equal((await api("POST", `/api/runs/${claude.taskId}/opts`, { opts: { agent: "claude" } })).opts.permissionMode, "acceptEdits");
   assert.equal((await api("POST", `/api/runs/${claude.taskId}/opts`, { opts: { permissionMode: "manual" } })).ok, true);
   assert.equal((await api("POST", `/api/runs/${claude.taskId}/opts`, { opts: { agent: "codex" } })).opts.permissionMode, "manual");
+  // Handed to Codex while its Claude turn plans: the approval builds this turn in Claude's mode, the next in Codex's.
+  const mid = await spawnTask("relay plan handoff", "stub:wait=2\nstub:ask=plan\nstub:report=ready-for-review", { opts: { agent: "claude", permissionMode: "plan" } });
+  await waitFor(async () => (await api("GET", "/api/state")).jobs.running.includes(mid.taskId), 5000, "planning");
+  assert.equal(cliAs({ BRIDGE_ROLE: "orchestrator" }, "agent", mid.taskId, "codex").code, 0);
+  await waitFor(statusIs(mid.taskId, "ready-for-review"), 15000, "approved and built");
+  const steps = (await api("GET", `/api/runs/${mid.taskId}`)).run.messages.filter((m) => m.role === "assistant").flatMap((m) => m.steps || []);
+  assert.equal(steps.find((s) => s.name === "ExitPlanMode").ask.state, "allowed");
+  assert.equal(await modeOf(mid.taskId), "bypassPermissions");
 
   // Codex's turn is one process with its prompt closed: a steer waits for the next turn.
   const s = await spawnTask("codex steer", "stub:wait=2", { opts: { agent: "codex" } });
@@ -1032,6 +1040,9 @@ test("a message never jumps the queue, even when nothing runs to drain it", asyn
   await waitFor(async () => (await users()).length, 10000, "the queue moves");
   assert.deepEqual(await users(), ["older"], "the older one went first");
   assert.deepEqual((await api("GET", `/api/runs/${t.taskId}`)).queue.map((q) => q.text), ["newer"]);
+  // A send with no mode waits its turn too.
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "newest" })).queued, true);
+  assert.deepEqual((await api("GET", `/api/runs/${t.taskId}`)).queue.map((q) => q.text), ["newer", "newest"]);
   await api("POST", `/api/runs/${t.taskId}/stop`);
   await waitFor(idle(t.taskId), 10000, "idle");
 });
