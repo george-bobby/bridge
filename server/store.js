@@ -123,6 +123,9 @@ function jobOpts(config, run) {
  *              "all", "none" or a list of server names (Settings › Tokens).
  *              Every loaded server's tool names ride along on each API call,
  *              so the orchestrator, which delegates, loads none by default
+ *
+ * config.json stores only what differs from these (packHarness), so a default
+ * changed in a later version reaches everyone who never picked that setting.
  * mcpWaitSec   how long a resumed Claude turn that loads MCP servers waits for
  *              them before its first request (0 = don't): connecting after it
  *              drops and re-adds their tools, which stays in the context
@@ -185,6 +188,21 @@ function sanitizeHarness(patch, base) {
   if (Array.isArray(patch.slackChannels)) out.slackChannels = [...new Set(patch.slackChannels.map(String).filter((c) => /^[CG][A-Z0-9]{4,}$/.test(c)))].slice(0, 20);
   if (patch.policy && typeof patch.policy === "object") {
     for (const k of POLICY_KEYS) if (patch.policy[k] === "ask" || patch.policy[k] === "allow") out.policy[k] = patch.policy[k];
+  }
+  return out;
+}
+
+/** The stored form of the harness settings: only what differs from the defaults. */
+function packHarness(h) {
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const out = {};
+  for (const [k, v] of Object.entries(h || {})) {
+    if (k !== "mcp") {
+      if (!same(v, DEFAULT_HARNESS[k])) out[k] = v;
+      continue;
+    }
+    const mcp = Object.fromEntries(MCP_ROLES.filter((r) => !same(v[r], DEFAULT_HARNESS.mcp[r])).map((r) => [r, v[r]]));
+    if (Object.keys(mcp).length) out.mcp = mcp;
   }
   return out;
 }
@@ -258,7 +276,9 @@ function writeConfig(patch) {
     Object.assign(next.followup, opts);
   }
   if (patch.harness && typeof patch.harness === "object") next.harness = sanitizeHarness(patch.harness, next.harness);
-  writeJsonAtomic(PATHS.config, next);
+  const { harness, ...rest } = next;
+  const packed = packHarness(harness);
+  writeJsonAtomic(PATHS.config, Object.keys(packed).length ? { ...rest, harness: packed } : rest);
   return next;
 }
 

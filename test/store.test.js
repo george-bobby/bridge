@@ -99,3 +99,22 @@ test("moving a chat that ran on another agent keeps its folder, like a Claude on
   store.setProject("never-ran", p.id);
   assert.equal(store.loadRun("never-ran").opts.workdir, repo);
 });
+
+test("config.json keeps only the harness settings that differ from the defaults", () => {
+  const store = require("../server/store");
+  const file = store.PATHS.config;
+  const stored = () => JSON.parse(fs.readFileSync(file, "utf8")).harness;
+  store.writeConfig({ harness: { mode: "away", mcp: { orchestrator: "all" } } });
+  assert.deepEqual(stored(), { mode: "away", mcp: { orchestrator: "all" } });
+  assert.equal(store.readConfig().harness.mcp.worker, "all", "a role left alone follows the default");
+  store.writeConfig({ harness: { mode: "normal", stallMinutes: 15, mcp: { orchestrator: "none", worker: "all" }, policy: {} } });
+  assert.equal(stored(), undefined, "back on the defaults: nothing stored");
+  assert.deepEqual(store.readConfig().harness.mcp, { orchestrator: "none", worker: "all" });
+  // A file that holds every default (as older versions wrote it) sheds them on the next save.
+  const defaults = store.readConfig().harness;
+  fs.writeFileSync(file, JSON.stringify({ reply: false, harness: { ...defaults, slackPollSec: 300, policy: { chat: "allow" } } }));
+  store.writeConfig({ botReview: true });
+  assert.deepEqual(stored(), { slackPollSec: 300, policy: { chat: "allow" } });
+  assert.equal(store.readConfig().reply, false, "the toggles are kept as they were");
+  fs.rmSync(file);
+});
