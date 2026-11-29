@@ -30,12 +30,14 @@ report.md, system.md}` and `data/tasks/{decisions.json, todos.json, events.log}`
   worker's, following the repo's CLAUDE.md.
 - **Permissions**: full access plus the guard. Rails are denied outright;
   so are the destructive hard limits (a force-push that can reach main,
-  deleting data, an `--admin` merge). Slack, Linear and GitHub issues and docs
-  come back as exact-payload approvals; on full access the rest of the
-  outward writes (PR merge or close, any other connector write, a force-push
-  to your own branch) pass, and without it they ask too (`harness.policy`).
-  PR comments and review replies default to allow (`/resolve` posts them).
-  Opening and editing your own PR is allowed.
+  deleting data, an `--admin` merge). In normal and quiet, Slack, Linear and
+  GitHub issues and docs come back as exact-payload approvals; on full access
+  the rest of the outward writes (PR merge or close, any other connector
+  write, a force-push to your own branch) pass, and without it they ask too
+  (`harness.policy`). Away refuses Slack, Linear and doc writes and `gh pr
+  merge` (that's `bridge merge`), full access or not, and Bridge answers the
+  rest itself. PR comments and review replies default to allow (`/resolve`
+  posts them). Opening and editing your own PR is allowed.
 - **Capacity**: no worker cap and no lock on shared resources (ports, DBs):
   every task starts right away in its own worktree.
 - **Stall**: 15 minutes of silence, four times that for a declared wait.

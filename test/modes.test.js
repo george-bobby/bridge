@@ -132,7 +132,8 @@ test("live prompts: away leaves nothing waiting, bypass answers Claude Code's ow
     const r = live(m, { ...rm, bypass });
     assert.equal(r.behavior, "deny");
     assert.match(r.message, /^Dangerous rm operation on statically-unresolvable target: command substitution output\. Bridge: deleting data is a hard limit/);
-    for (const c of ["git reset --hard HEAD~1", "psql -c 'drop table users'", "rm -f a.txt"]) assert.equal(live(m, { tool: "Bash", input: { command: c }, bypass }).behavior, "deny", c);
+    for (const c of ["git reset --hard HEAD~1", "psql -c 'drop table users'", "rm -f a.txt", "git branch -D old", "git worktree remove --force /w"]) assert.equal(live(m, { tool: "Bash", input: { command: c }, bypass }).behavior, "deny", c);
+    for (const c of ["git reset HEAD -- README.md", "git reset --soft HEAD~1", "git worktree remove /w", "git branch -d merged"]) assert.equal(live(m, { tool: "Bash", input: { command: c }, bypass }).behavior, "allow", `${c}: keeps the data`);
   }
   assert.equal(live("normal", { tool: "Bash", input: { command: "npm test" } }), null, "normal without bypass waits");
   assert.equal(live("quiet", { tool: "Bash", input: { command: "npm test" } }).behavior, "allow", "quiet takes safe local prompts");
@@ -153,8 +154,9 @@ test("live prompts: away leaves nothing waiting, bypass answers Claude Code's ow
   assert.equal(plan.behavior, "deny");
   assert.match(plan.message, /nobody approves plans now\. .*end the turn with the final plan/);
   for (const m of ["normal", "quiet"]) assert.equal(live(m, { tool: "ExitPlanMode", bypass: true }), null);
-  // Anything else only a person can answer: away says so.
+  // Anything else only a person can answer: away says so, even when the guard had only asked.
   assert.equal(live("away", { tool: "Mystery", requiresUser: true }).behavior, "deny");
+  assert.equal(live("away", { tool: "Mystery", requiresUser: true, verdict: ask() }).behavior, "deny", "never allowed for you");
   assert.equal(live("normal", { tool: "Mystery", requiresUser: true, bypass: true }), null);
 });
 

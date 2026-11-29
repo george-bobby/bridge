@@ -79,9 +79,10 @@ seen work. Then commit and open it without asking (a *Linear issue* still needs
 - **Title and commits:** the repo's conventions (its PR template, commit style,
   where a ticket key goes); otherwise a plain title of 10 words or fewer,
   rebased on `origin/main`.
-- **Description:** real "How to test from the UI" steps, a direct link to the
-  exact page, and every check you ran marked ✅ passed. No em-dashes in it or
-  any other outgoing text.
+- **Description:** real "How to test" steps (from the UI with a direct link
+  to the exact page when there is one, else the commands or repro that show
+  it), and every check you ran marked ✅ passed. No em-dashes in it or any
+  other outgoing text.
 - Move the ticket to **In Review** once the PR is open.
 
 ## 6. After the PR
@@ -103,5 +104,5 @@ accounts.
 
 §2 verdict reported; a bug's root cause named before any fix; plan or build
 chosen without stalling; the change seen working; the PR opened per the repo's
-conventions with UI test steps; review threads resolved and every check green
+conventions with test steps; review threads resolved and every check green
 on the latest head; nothing unrelated in the diff.

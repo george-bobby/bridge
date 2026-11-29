@@ -69,8 +69,8 @@ function ownServer(cwd) {
   };
 }
 
-/** The branch a `git push --force-with-lease` with no refspec would update. */
-const branchAt = (dir, cwd) => run("git", [...(dir ? ["-C", dir] : []), "rev-parse", "--abbrev-ref", "HEAD"], cwd);
+/** The branch a push whose command line names none would update (policy.pushBranch). */
+const branchAt = (dir, cwd, how) => policy.pushBranch((...args) => run("git", [...(dir ? ["-C", dir] : []), ...args], cwd), how);
 
 let raw = "";
 process.stdin.setEncoding("utf8");
@@ -85,7 +85,7 @@ process.stdin.on("end", () => {
   const verdict = policy.check(input.tool_name, input.tool_input || {}, {
     policy: policy.loadPolicy(),
     ownServer: ownServer(input.cwd),
-    branchAt: (dir) => branchAt(dir, input.cwd),
+    branchAt: (dir, how) => branchAt(dir, input.cwd, how),
     // Claude Code says which permission mode the session is in; full access relaxes routine writes.
     bypass: input.permission_mode === "bypassPermissions",
   });

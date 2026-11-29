@@ -59,6 +59,7 @@ if (has("auth", "status")) {
   const urls = Object.entries(req.variables || {}).filter(([k]) => /^u\d+$/.test(k)).map(([, v]) => v);
   if (process.env.FAKE_GH_LOG) require("fs").appendFileSync(process.env.FAKE_GH_LOG, JSON.stringify({ as: me, kind: /resource\(url:/.test(req.query) ? "resource" : "feed", urls }) + "\n");
   if (/resource\(url:/.test(req.query)) {
+    if (process.env.FAKE_GH_FAIL === "resource") process.exit(1);
     const data = {};
     urls.forEach((u, i) => {
       const p = PRS[u];

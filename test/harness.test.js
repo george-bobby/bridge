@@ -58,6 +58,8 @@ const ENV = {
   BRIDGE_URL: URL_,
   BRIDGE_TASK_ID: "",
   BRIDGE_GH: path.join(tmp, "gh"),
+  // A token in the developer's environment isn't one of the fake gh's accounts.
+  GH_TOKEN: "",
 };
 
 let server = null;
@@ -240,7 +242,7 @@ test("a project's GitHub account and Linear team reach its workers", async () =>
   const plain = await spawnTask("as me", "Back to normal.\nstub:report=ready-for-review");
   await waitFor(idle(plain.taskId), 15000, "idle");
   const l2 = fs.readFileSync(ENV.STUB_LOG, "utf8").trim().split("\n").map(JSON.parse).filter((l) => l.argv && l.env.BRIDGE_TASK_ID === plain.taskId).pop();
-  assert.equal(l2.env.GH_TOKEN, process.env.GH_TOKEN, "no account: the server's own env");
+  assert.equal(l2.env.GH_TOKEN, ENV.GH_TOKEN, "no account: the server's own env");
   assert.doesNotMatch(fs.readFileSync(l2.argv[l2.argv.indexOf("--append-system-prompt-file") + 1], "utf8"), /- This project:/);
 });
 

@@ -286,6 +286,20 @@ test("GitHub: a GraphQL query reads, mutations sort into their categories", () =
   assert.equal(gql('mutation { mergePullRequest(input: {pullRequestId: "x"}) { clientMutationId } }', { ...P, mode: "away" }).decision, "deny");
 });
 
+test("a hard limit inside an allowed category is still one; curl's every URL is judged", () => {
+  // PR comments are allowed by default; deleting one deletes data.
+  assert.equal(verdict("gh pr comment 12 -b thanks"), "pass");
+  assert.equal(verdict("gh api -X DELETE repos/o/r/pulls/comments/9"), "ask");
+  assert.equal(check("Bash", { command: "gh api -X DELETE repos/o/r/pulls/comments/9" }, { ...P, bypass: true }).decision, "deny");
+  // Destructive git relaxed to allow is that very choice.
+  assert.equal(check("Bash", { command: "git push --force origin main" }, { ...P, bypass: true, policy: { ...DEFAULT_POLICY, destructiveGit: "allow" } }), null);
+  // One request, several URLs: a read first doesn't let a write after it through.
+  const port = require("../server/env").port;
+  assert.equal(check("Bash", { command: "curl -X POST https://slack.com/api/conversations.history https://hooks.slack.com/services/T0/B0/x -d x" }, { ...P, bypass: true }).category, "chat");
+  assert.equal(verdict(`curl -X POST https://api.example.com/x http://127.0.0.1:${port}/api/config -d x`), "deny", "the strictest answer wins");
+  assert.equal(verdict("curl -X POST http://localhost:39999/login https://api.example.com/x -d x"), "ask");
+});
+
 test("GitHub: editing a PR through gh api is the PR workflow; closing it isn't", () => {
   for (const ok of ["gh api -X PATCH repos/o/r/pulls/12 -F body=@notes.md", "gh api -X PATCH repos/o/r/pulls/12 -f title=x -f base=main", "gh api repos/o/r/pulls -f title=x -f head=feat -f base=main", "gh api -X PATCH repos/o/r/pulls/12 -f state=open"]) {
     assert.equal(verdict(ok), "pass", ok);
@@ -342,6 +356,7 @@ test("the hook reads Claude Code's permission mode: bypass relaxes routine write
   const hook = path.join(__dirname, "..", "hooks", "guard.js");
   const run = (command, permission_mode) => {
     const r = spawnSync(process.execPath, [hook], { input: JSON.stringify({ tool_name: "Bash", tool_input: { command }, permission_mode, cwd: data }), encoding: "utf8", env: { ...process.env, BRIDGE_DATA_DIR: data, BRIDGE_ENV_FILE: path.join(data, "none.env"), BRIDGE_PROJECT: "" } });
+    assert.ok(!r.error && !r.signal && r.status === 0, `the hook ran: ${r.error || r.signal || r.stderr}`);
     return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput : { permissionDecision: "pass" };
   };
   assert.equal(run("gh pr merge 7 --merge", "bypassPermissions").permissionDecision, "pass");
@@ -354,6 +369,40 @@ test("the hook reads Claude Code's permission mode: bypass relaxes routine write
   assert.equal(run("gh pr merge 7 --merge", "bypassPermissions").permissionDecision, "deny", "away reads the mode from the data folder");
   assert.equal(run("curl -X POST https://api.example.com/x -d y", "default").permissionDecision, "ask", "away without bypass: Bridge takes it");
   fs.rmSync(data, { recursive: true, force: true });
+});
+
+test("a push with no refspec is judged by where git would push it, not the branch checked out", () => {
+  const os = require("os");
+  const fs = require("fs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-push-"));
+  const repo = path.join(dir, "repo");
+  const git = (...a) => spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...a], { cwd: repo, encoding: "utf8" });
+  spawnSync("git", ["init", "-q", "--bare", path.join(dir, "origin.git")]);
+  spawnSync("git", ["init", "-q", "-b", "main", repo]);
+  git("commit", "-q", "--allow-empty", "-m", "init");
+  git("remote", "add", "origin", path.join(dir, "origin.git"));
+  git("push", "-q", "-u", "origin", "main");
+  git("checkout", "-q", "-b", "feat");
+  git("push", "-q", "-u", "origin", "feat");
+  const hook = path.join(__dirname, "..", "hooks", "guard.js");
+  const run = (command) => {
+    const r = spawnSync(process.execPath, [hook], { input: JSON.stringify({ tool_name: "Bash", tool_input: { command }, permission_mode: "bypassPermissions", cwd: repo }), encoding: "utf8", env: { ...process.env, BRIDGE_DATA_DIR: path.join(dir, "data"), BRIDGE_ENV_FILE: path.join(dir, "none.env"), BRIDGE_PROJECT: "" } });
+    assert.equal(r.status, 0, r.stderr);
+    return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput.permissionDecision : "pass";
+  };
+  assert.equal(run("git push --force-with-lease"), "pass", "its own branch");
+  // Its upstream is main and push.default follows the upstream: the push lands on main.
+  git("branch", "-q", "--set-upstream-to", "origin/main");
+  git("config", "push.default", "upstream");
+  assert.equal(run("git push --force-with-lease"), "deny");
+  assert.equal(run("git push --force"), "deny");
+  assert.equal(run("git push --force-with-lease origin HEAD"), "pass", "an explicit HEAD goes to its own name");
+  // The remote's own push refspec decides where it goes: unknown, so treated as main.
+  git("config", "--unset", "push.default");
+  git("branch", "-q", "--set-upstream-to", "origin/feat");
+  git("config", "remote.origin.push", "HEAD:refs/heads/main");
+  assert.equal(run("git push --force-with-lease"), "deny");
+  fs.rmSync(dir, { recursive: true, force: true });
 });
 
 test("the hook script speaks the PreToolUse protocol and fails open", () => {

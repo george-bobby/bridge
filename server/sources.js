@@ -176,23 +176,27 @@ function chatPrUrls() {
 const linkedQuery = (n) =>
   `query(${Array.from({ length: n }, (_, i) => `$u${i}: URI!`).join(", ")}) {\n${Array.from({ length: n }, (_, i) => `p${i}: resource(url: $u${i}) { ... on PullRequest { ${PR_FIELDS} } }`).join("\n")}\n}`;
 
+/** { got: PRs by normalized URL, failed: URLs whose request failed (not answered "can't see it") }. */
 async function resolvePrs(urls, token) {
   const got = new Map();
+  const failed = new Set();
   for (let i = 0; i < urls.length; i += LINKED_BATCH) {
     const chunk = urls.slice(i, i + LINKED_BATCH);
     const body = JSON.stringify({ query: linkedQuery(chunk.length), variables: Object.fromEntries(chunk.map((u, j) => [`u${j}`, u])) });
-    let data = {};
+    let data;
     try {
       data = JSON.parse(await gh(["api", "graphql", "--input", "-"], body, token)).data || {};
     } catch {
-      continue; // offline or rate-limited: the next refresh tries again
+      // Offline or rate-limited: the next refresh asks again.
+      for (const u of chunk) failed.add(normPr(u));
+      continue;
     }
     chunk.forEach((u, j) => {
       const n = data[`p${j}`];
       if (n && n.url) got.set(normPr(u), shapePr(n));
     });
   }
-  return got;
+  return { got, failed };
 }
 
 /** Tokens of gh's other github.com accounts, for PRs the feed's account can't see. */
@@ -222,16 +226,19 @@ async function addLinked(feed, token) {
   }
   // The feed's own account first; what it can't see, gh's other accounts.
   let tokens = [token];
+  const failed = new Set();
   for (let i = 0; ask.length && i < tokens.length; i++) {
-    const got = await resolvePrs(ask, tokens[i]);
-    for (const [k, pr] of got) {
+    const r = await resolvePrs(ask, tokens[i]);
+    for (const [k, pr] of r.got) {
       found.push(pr);
       if (pr.state !== "OPEN") settled.set(k, { at: now, pr });
     }
-    ask = ask.filter((u) => !got.has(normPr(u)));
+    for (const k of r.failed) failed.add(k);
+    ask = ask.filter((u) => !r.got.has(normPr(u)));
     if (i === 0 && ask.length) tokens = tokens.concat(await otherTokens(feed.login));
   }
-  for (const u of ask) unseen.set(normPr(u), now);
+  // Left alone a while only when every account answered and none could see it.
+  for (const u of ask) if (!failed.has(normPr(u))) unseen.set(normPr(u), now);
   for (const pr of found) (pr.state === "OPEN" ? feed.mine : pr.state === "MERGED" ? feed.merged : feed.closed).push(pr);
 }
 
@@ -839,8 +846,10 @@ const demo = env.demo ? require("./demo") : null;
 
 /** The demo's feed, for either of its accounts. */
 async function demoPulls({ account = "" } = {}) {
-  if (account && !(await accounts.list()).some((a) => a.login === account)) throw Object.assign(new Error(`gh isn't logged in to ${account} on github.com (gh auth login)`), { status: 400 });
-  return { ...demo.pulls(), ...(account ? { login: account } : {}) };
+  const listed = (await accounts.list()).map((a) => a.login);
+  if (account && !listed.includes(account)) throw Object.assign(new Error(`gh isn't logged in to ${account} on github.com (gh auth login)`), { status: 400 });
+  const pick = account || String((require("./store").readConfig().harness || {}).githubAccount || "");
+  return { ...demo.pulls(), ...(listed.includes(pick) ? { login: pick } : {}) };
 }
 
 module.exports = demo

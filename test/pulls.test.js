@@ -16,6 +16,8 @@ const GH = path.join(tmp, "gh");
 fs.writeFileSync(GH, `#!/bin/sh\nexec "${process.execPath}" "${path.join(__dirname, "gh.js")}" "$@"\n`, { mode: 0o755 });
 const LOG = path.join(tmp, "gh.log");
 Object.assign(process.env, { BRIDGE_DATA_DIR: path.join(tmp, "data"), BRIDGE_ENV_FILE: path.join(tmp, "none.env"), BRIDGE_GH: GH, FAKE_GH_LOG: LOG, BRIDGE_DEMO: "" });
+// A token in the developer's environment isn't one of the fake's accounts.
+delete process.env.GH_TOKEN;
 
 const store = require("../server/store");
 const sources = require("../server/sources");
@@ -74,6 +76,20 @@ test("the feed as another account: ?account, Settings' pick, a cache each, unkno
   store.writeConfig({ harness: { githubAccount: "" } });
   assert.equal((await sources.pulls()).login, "alex");
   assert.equal(store.writeConfig({ harness: { githubAccount: "bad login!" } }).harness.githubAccount, "", "not a login: ignored");
+});
+
+test("a lookup that failed isn't taken for a PR nobody can see: the next refresh asks again", async () => {
+  chat("flaky", `${A}/web/pull/11`);
+  process.env.FAKE_GH_FAIL = "resource";
+  try {
+    await sources.pulls({ refresh: true });
+  } finally {
+    delete process.env.FAKE_GH_FAIL;
+  }
+  fs.rmSync(LOG, { force: true });
+  await sources.pulls({ refresh: true });
+  assert.ok(calls().some((c) => c.kind === "resource" && c.urls.includes(`${A}/web/pull/11`)), "asked again once GitHub answers");
+  store.saveRun({ ...store.loadRun("flaky"), archivedAt: 1 });
 });
 
 test("auto-archive reads the same feed: a merge only the second account can see archives its chat", async () => {

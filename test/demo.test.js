@@ -38,6 +38,15 @@ const get = (p) => fetch(URL_ + p).then((r) => r.json());
 test("demo serves fixture PRs, Linear sub-issues and dev servers", async () => {
   const pulls = await get("/api/sources/pulls");
   assert.ok(pulls.mine.length >= 3 && pulls.review.length >= 1 && pulls.merged.length >= 1);
+  assert.deepEqual(pulls.closed, []);
+  // Either demo account: by ?account, or Settings' pick.
+  assert.equal((await get("/api/sources/pulls?account=alex-acme")).login, "alex-acme");
+  assert.equal((await fetch(URL_ + "/api/sources/pulls?account=nobody")).status, 400);
+  const save = (githubAccount) => fetch(URL_ + "/api/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ harness: { githubAccount } }) });
+  assert.equal((await save("alex-acme")).status, 200);
+  assert.equal((await get("/api/sources/pulls")).login, "alex-acme");
+  await save("");
+  assert.equal((await get("/api/sources/pulls")).login, pulls.login);
   const linear = await get("/api/sources/linear");
   const parent = linear.issues.find((i) => i.key === "WEB-120");
   assert.ok(parent.children.length >= 5, "the parent issue carries its sub-issues");

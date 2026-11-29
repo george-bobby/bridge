@@ -105,7 +105,9 @@ const deny = (reason, category = "safety") => ({ decision: "deny", reason, categ
  * destructive hard limit: "main", "deletes" or "admin" (server/modes.js).
  */
 function gate(category, what, policy, { hard = "" } = {}) {
-  if (policy[category] !== "ask") return null;
+  // A category relaxed to allow passes, except a hard limit inside it (deleting
+  // a PR comment); destructive git relaxed to allow is that very choice.
+  if (policy[category] !== "ask" && (!hard || category === "destructiveGit")) return null;
   const m = modes.gate(policy.mode, { category, hard, bypass: policy.bypass });
   if (m === "allow") return null;
   if (m === "deny") return { decision: "deny", category, reason: modes.denyReason(category, USER, { hard, what, away: modes.mode(policy.mode) === "away" }) };
@@ -360,7 +362,7 @@ function checkBash(cmd, policy, own = NOT_OWN, branchAt = NO_BRANCH) {
 
     if (base === "cd" && t[1]) cdDir = expand(t[1], vars);
     if (base === "git") {
-      const v = checkGit(t.map((x) => expand(x, vars)), policy, (dir) => branchAt(dir ? (cdDir && !path.isAbsolute(dir) ? path.join(cdDir, dir) : dir) : cdDir));
+      const v = checkGit(t.map((x) => expand(x, vars)), policy, (dir, how) => branchAt(dir ? (cdDir && !path.isAbsolute(dir) ? path.join(cdDir, dir) : dir) : cdDir, how));
       if (v) return v;
     }
     if (base === "gh") {
@@ -422,7 +424,8 @@ function checkGit(t, policy, branchAt = NO_BRANCH) {
     // folder. Away refuses a force-push that reaches main (server/modes.js).
     const dst = (r) => (r.replace(/^\+/, "").split(":").pop() || "").replace(/^refs\/heads\//, "").replace(/^HEAD$/, "");
     const pushed = args.filter((a) => !a.startsWith("-")).slice(1).map(dst);
-    const targets = (pushed.length ? pushed : [""]).map((b) => b || branchAt(gitDir));
+    // An explicit HEAD is the branch checked out; no refspec at all is where git would push it.
+    const targets = pushed.length ? pushed.map((b) => b || branchAt(gitDir, "head")) : [branchAt(gitDir, "push")];
     // A target Bridge can't tell counts as main: it may be.
     const main = has(/^(--all|--mirror)$/) || targets.some((b) => !b || /^(main|master)$/.test(b)) ? "main" : "";
     // Deletes and prunes delete data; a force (no lease) is gated whatever the branch.
@@ -719,19 +722,22 @@ function checkHttp(t, policy, own, seg = "") {
   const verb = method.toUpperCase() || "POST";
   const what = `${t[0]} ${verb} ${urls[0] || ""}`.slice(0, 140);
   const hard = verb === "DELETE" ? "deletes" : "";
-  for (const u of urls) {
-    const target = loopTarget(u);
-    if (target) return loopWrite(target, what, policy, own, hard);
-  }
-  // A known service's API, judged like its CLI and MCP tools.
-  for (const u of urls) {
-    const v = serviceWrite(u, { method: verb, text: fromFile ? null : seg }, what, policy);
-    if (v !== undefined) return v;
-  }
-  // Somewhere else, or a URL held in a variable: an outward write.
-  if (urls.some((u) => /^(https?:\/\/|\$)/.test(u))) return gate("otherWrites", what, policy, { hard });
-  return null;
+  // curl sends the request to every URL it's given: each is judged, the strictest answer wins.
+  return strictest(
+    urls.map((u) => {
+      const target = loopTarget(u);
+      if (target) return loopWrite(target, what, policy, own, hard);
+      // A known service's API, judged like its CLI and MCP tools.
+      const v = serviceWrite(u, { method: verb, text: fromFile ? null : seg }, what, policy);
+      if (v !== undefined) return v;
+      // Somewhere else, or a URL held in a variable: an outward write.
+      return /^(https?:\/\/|\$)/.test(u) ? gate("otherWrites", what, policy, { hard }) : null;
+    }),
+  );
 }
+
+/** The strictest of several verdicts: a deny, else an ask, else null. */
+const strictest = (vs) => vs.find((v) => v && v.decision === "deny") || vs.find(Boolean) || null;
 
 /**
  * A script or raw socket writing to the dashboard, or a script writing to a
@@ -753,14 +759,14 @@ function checkLoopScript(c, httpSegs, policy, own) {
   for (const m of c.matchAll(dev)) if (PORTS.has(String(Number(m[1])))) return deny("a /dev/tcp connection to Bridge's own port can make any request to its API. A session's writes go through bin/bridge.");
   if (!INTERPRETER.test(c) || !WRITE_HINT.test(c)) return null;
   const verb = /\bDELETE\b|\.delete\s*\(/.test(c) ? "DELETE" : "POST";
+  const verdicts = [];
   for (const m of c.matchAll(URL_IN_TEXT)) {
     if (httpSegs.some((s) => s.includes(m[0]))) continue;
     const what = `a script writing to ${m[0]}`.slice(0, 140);
     const target = loopTarget(m[0]);
-    const v = target ? loopWrite(target, what, policy, own, verb === "DELETE" ? "deletes" : "") : serviceWrite(m[0], { method: verb, text: c, script: true }, what, policy);
-    if (v) return v;
+    verdicts.push(target ? loopWrite(target, what, policy, own, verb === "DELETE" ? "deletes" : "") : serviceWrite(m[0], { method: verb, text: c, script: true }, what, policy));
   }
-  return null;
+  return strictest(verdicts);
 }
 
 /* ------------------------------------------------------------------- mcp */
@@ -875,6 +881,23 @@ function checkStateWrite(p, task) {
   return deny(`${p} is Bridge's own state (settings, projects, chats, rules, memory). A session writes only its report and memory proposals there; anything else goes through bin/bridge or ${USER}.`);
 }
 
+/**
+ * The branch a push updates when its command line doesn't name one, read
+ * with `git(...args)` (trimmed stdout, "" on failure): for an explicit HEAD
+ * the branch checked out; with no refspec, where git would push it
+ * (`@{push}`: push.default and the upstream), and unknown ("", treated as
+ * main) when the remote has push refspecs of its own. Detached: unknown.
+ */
+function pushBranch(git, how = "push") {
+  const head = git("rev-parse", "--abbrev-ref", "HEAD");
+  if (!head || head === "HEAD") return "";
+  if (how === "head") return head;
+  const push = git("rev-parse", "--abbrev-ref", "@{push}");
+  if (push) return push.replace(/^[^/]+\//, "");
+  const remote = git("config", `branch.${head}.pushRemote`) || git("config", "remote.pushDefault") || git("config", `branch.${head}.remote`) || "origin";
+  return git("config", "--get-all", `remote.${remote}.push`) ? "" : head;
+}
+
 /* ----------------------------------------------------------------- entry */
 
 /** The automation settings of the session's project (BRIDGE_PROJECT), read fresh per call. */
@@ -912,4 +935,4 @@ function check(toolName, toolInput = {}, { policy = loadPolicy(), auto = project
   return null;
 }
 
-module.exports = { check, loadPolicy, DEFAULT_POLICY };
+module.exports = { check, loadPolicy, pushBranch, DEFAULT_POLICY };

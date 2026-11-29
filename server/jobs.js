@@ -150,15 +150,15 @@ function guardVerdict(runId, job, tool, input, { mode, bypass }) {
     auto: (project && project.auto) || {},
     mode,
     bypass,
-    branchAt: (d) => gitBranch(d ? path.resolve(dir, d) : dir),
+    branchAt: (d, how) => require("./policy").pushBranch((...args) => gitOut(d ? path.resolve(dir, d) : dir, args), how),
   });
 }
 
-/** The branch checked out in a folder, or "". */
-function gitBranch(dir) {
+/** A git command's trimmed output in a folder, or "". */
+function gitOut(dir, args) {
   if (!dir) return "";
   try {
-    return execFileSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: dir, encoding: "utf8", timeout: 3000, stdio: ["ignore", "pipe", "ignore"] }).trim();
+    return execFileSync("git", args, { cwd: dir, encoding: "utf8", timeout: 3000, stdio: ["ignore", "pipe", "ignore"] }).trim();
   } catch {
     return "";
   }

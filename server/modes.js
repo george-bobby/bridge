@@ -93,13 +93,16 @@ function autoQuestions(m, questions) {
 }
 
 const SAFE_TOOLS = new Set(["Bash", "Read", "Grep", "Glob", "LS", "Edit", "Write", "MultiEdit", "NotebookEdit", "WebFetch", "WebSearch", "TodoWrite"]);
-// Deleting data: rm -r/-f, SQL drops, dropping a database, git's discards.
-const RISKY = /(^|[;&|\s(])rm\s+-[a-zA-Z]*[rRf]|\b(drop|truncate)\s+(table|database|schema)\b|\bdropdb\b|\bdelete\s+from\b|\bgit\s+(reset|clean|branch\s+-D|stash\s+(drop|clear)|worktree\s+remove)\b/i;
+// Deleting data: rm -r/-f, git's discards as the guard judges them (`reset --hard`, not an
+// unstaging `reset HEAD -- <file>`; `branch -D`, not `-d`), SQL drops, dropping a database.
+const RISKY = /(^|[;&|\s(])rm\s+-[a-zA-Z]*[rRf]|\bgit\s+(reset\b[^;&|\n]*\s--hard\b|clean\b[^;&|\n]*\s-[a-zA-Z]*f|branch\b[^;&|\n]*\s-[a-zA-Z]*D|stash\s+(drop|clear)\b|worktree\s+remove\b[^;&|\n]*\s(--force|-f)\b)/;
+const RISKY_SQL = /\b(drop|truncate)\s+(table|database|schema)\b|\bdropdb\b|\bdelete\s+from\b/i;
 
 /** Whether a live prompt's call deletes data: its command, or Claude Code's own reason for asking (its rm checks). */
 function deletesData({ tool, input = {}, reason = "" } = {}) {
   if (/\brm\b|\bremov|\bdelet/i.test(String(reason))) return true;
-  return tool === "Bash" && RISKY.test(String(input.command || ""));
+  const c = String(input.command || "");
+  return tool === "Bash" && (RISKY.test(c) || RISKY_SQL.test(c));
 }
 
 /**
@@ -136,14 +139,13 @@ function live(m, { tool, input = {}, verdict = null, bypass = false, requiresUse
     if (!away) return null;
     return { behavior: "deny", message: `away mode: ${user} is away, so nobody approves plans now. Don't wait: settle the open points yourself (the options you'd recommend), then end the turn with the final plan and those picks as your reply; ${user} approves it when back.`, log: "kept a plan for you to approve" };
   }
-  if (verdict) {
-    if (verdict.decision === "deny") return away || bypass ? { behavior: "deny", message: verdict.reason, log: `refused ${call} (${verdict.category || "hard limit"})` } : null;
-    return away ? { behavior: "allow", log: `allowed ${call}` } : null;
-  }
+  if (verdict && verdict.decision === "deny") return away || bypass ? { behavior: "deny", message: verdict.reason, log: `refused ${call} (${verdict.category || "hard limit"})` } : null;
+  // Only a person can answer it: never allowed for you.
   if (requiresUser) {
     if (!away) return null;
     return { behavior: "deny", message: `away mode: ${user} is away and nobody can answer this now. Carry on without it and list what you needed under Open questions in your report.`, log: `answered a ${tool} prompt: nobody is there` };
   }
+  if (verdict) return away ? { behavior: "allow", log: `allowed ${call}` } : null;
   if (deletesData({ tool, input, reason })) {
     if (!away && !bypass) return null;
     const limit = away ? `deleting data is a hard limit while ${user} is away` : "deleting data is a hard limit even with full access";
