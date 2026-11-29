@@ -158,11 +158,12 @@ const covered = (runId, projectId) => !!tasks.safeTaskId(runId) && relay.covers(
 
 /**
  * The mode a chat builds in once a plan is approved, and a new worker starts
- * in: accept-edits where relay covers it (Bridge decides every other prompt),
- * else your default (Claude Code's own "default" when that is plan).
+ * in: its agent's working mode where relay covers it (relay.working: Claude's
+ * accept-edits, the others' full access), else your default (Claude Code's
+ * own "default" when that is plan).
  */
-function workingMode(runId, projectId, config = store.readConfig()) {
-  if (covered(runId, projectId)) return relay.WORKING;
+function workingMode(runId, projectId, agent = "claude", config = store.readConfig()) {
+  if (covered(runId, projectId)) return relay.working(agent);
   const mode = store.jobOpts(config, null).permissionMode;
   return mode === "plan" ? "manual" : mode;
 }
@@ -170,12 +171,20 @@ function workingMode(runId, projectId, config = store.readConfig()) {
 /**
  * A new worker's mode from its options: the one they ask for, unless that is
  * only your default (the app's New task page always sends it), which relay
- * replaces with its working mode. Plan is always kept: relay approves the plan.
+ * replaces with its agent's working mode. Plan is always kept: relay approves
+ * the plan.
  */
 function startMode(run, config) {
+  const opts = store.jobOpts(config, run);
   const asked = (run.opts || {}).permissionMode;
   if (asked === "plan" || (asked && asked !== store.jobOpts(config, null).permissionMode)) return asked;
-  return covered(run.runId, projectOf(run)) ? relay.WORKING : asked;
+  return covered(run.runId, projectOf(run)) ? relay.working(opts.agent) : asked;
+}
+
+/** A relay worker handed to another agent moves to that agent's working mode when it was on the old one's; else null. */
+function agentMode(run, from, to) {
+  const mode = (run.opts || {}).permissionMode;
+  return mode && mode === relay.working(from) && mode !== relay.working(to) && covered(run.runId, projectOf(run)) ? relay.working(to) : null;
 }
 
 /** A git command's trimmed output in a folder, or "". */
@@ -664,7 +673,7 @@ function launch(run, { prompt: ask, kind, config, label }) {
     "-p",
     "--model",
     model,
-    ...permissionArgs(opts.permissionMode, opts.permissionMode === "plan" ? workingMode(run.runId, projectOf(run), config) : ""),
+    ...permissionArgs(opts.permissionMode, opts.permissionMode === "plan" ? workingMode(run.runId, projectOf(run), "claude", config) : ""),
     // The prompt travels on stdin as a stream-json message rather than in argv,
     // because stdin has to stay open anyway: it is the channel a permission
     // answer goes back down. See wire()'s control_request handling.
@@ -2356,6 +2365,7 @@ module.exports = {
   drain,
   startMode,
   workingMode,
+  agentMode,
   pendingCount,
   queueOf,
   editQueued,

@@ -845,7 +845,10 @@ async function handle(req, res) {
         const body = JSON.parse((await readBody(req)) || "{}");
         const run = store.loadRun(id);
         if (!run) throw new Error("unknown run");
-        run.opts = { ...run.opts, ...store.sanitizeJobOpts(body.opts) };
+        const clean = store.sanitizeJobOpts(body.opts);
+        // A relay worker handed to another agent takes that agent's working mode (jobs.agentMode).
+        const mode = clean.agent && clean.permissionMode == null && jobs.agentMode(run, store.jobOpts(store.readConfig(), run).agent || "claude", clean.agent);
+        run.opts = { ...run.opts, ...clean, ...(mode ? { permissionMode: mode } : {}) };
         store.saveRun(run);
         bus.broadcast("run-updated", { runId: id });
         sendJson(res, 200, { ok: true, opts: run.opts, effective: store.jobOpts(store.readConfig(), run) });
@@ -898,7 +901,8 @@ async function handle(req, res) {
         const run = store.loadRun(id);
         if (!run) throw new Error("unknown run");
         const before = store.jobOpts(store.readConfig(), run).agent || "claude";
-        run.opts = { ...run.opts, agent: clean.agent };
+        const mode = jobs.agentMode(run, before, clean.agent);
+        run.opts = { ...run.opts, agent: clean.agent, ...(mode ? { permissionMode: mode } : {}) };
         if (clean.agent === "claude") {
           delete run.opts.agentModel;
           if (clean.agentModel) run.opts.model = clean.agentModel;

@@ -4,17 +4,17 @@
  *
  * Relay is one switch per project (`relay: true` on the project; Default's in
  * data/default.json). On, every worker in that project runs without you, the
- * ones you start yourself too: they start in accept-edits (WORKING) unless
- * asked for another mode, their outcomes go to the project's orchestrator,
+ * ones you start yourself too: they start in their working mode (working())
+ * unless asked for another, their outcomes go to the project's orchestrator,
  * which answers and merges, and Bridge decides every prompt they raise (live)
- * and logs each decision in one Inbox digest: plans are approved and built,
- * Slack, Linear and doc writes go out with their exact payload in the digest,
- * hard limits are refused with a reason the worker acts on. Off, nothing goes
- * to the orchestrator and every prompt waits for you. The orchestrator chat
- * itself is yours either way.
+ * but a Slack write, and logs each decision in one Inbox digest: plans are
+ * approved and built, Linear and doc writes go out with their exact payload
+ * in the digest, hard limits are refused with a reason the worker acts on.
+ * Off, nothing goes to the orchestrator and every prompt waits for you. The
+ * orchestrator chat itself is yours either way.
  *
- * Hard limits hold either way: nothing here ever allows a force-push to main,
- * deleting data, an --admin merge or a merge on red CI.
+ * Hard limits hold either way: nothing here ever allows a Slack write, a
+ * force-push to main, deleting data, an --admin merge or a merge on red CI.
  *
  * A session on "Bypass permissions" (the hook's `permission_mode`) has full
  * access either way: its routine writes pass, the destructive hard limits are
@@ -27,10 +27,16 @@ const { clip } = require("./text");
 /** Whether relay covers a chat: a worker (it has task meta; an orchestrator has none) in a project with relay on. */
 const covers = (meta, project) => !!(meta && project && project.relay === true);
 
-/** The mode relay's workers build in: edits pass, and every other prompt comes to Bridge (live), which decides it. */
-const WORKING = "acceptEdits";
+/**
+ * The mode relay's workers build in. Claude's is accept-edits: edits pass and
+ * every other prompt comes to Bridge (live), which decides it. Codex, Cursor
+ * and Devin never ask Bridge mid-turn, and the sandboxes of Codex's and
+ * Devin's accept-edits can't commit, push or write the report: theirs is full
+ * access (Cursor's accept-edits already ran it with --force, as full access does).
+ */
+const working = (agent = "claude") => (agent === "claude" ? "acceptEdits" : "bypassPermissions");
 
-/** Policy categories that write as you: Slack, Linear/issues, docs. They always ask: relay allows them with the exact payload logged, otherwise they wait for you. */
+/** Policy categories that write as you: Slack and the other chat writes (chat), Linear and issues (tickets), docs. They always ask: relay allows tickets and docs with the exact payload logged; a chat write always waits for you, on its card. */
 const HARD = new Set(["chat", "tickets", "docs"]);
 const MAIN = /^(main|master|trunk|develop|production|release)$/;
 
@@ -46,8 +52,8 @@ const MAIN = /^(main|master|trunk|develop|production|release)$/;
  *   relay on     deny        ask                deny         pass on bypass, else ask
  *
  * With relay on, the remaining asks are Bridge's (live(), from jobs.onAsk),
- * which allows them: Slack, Linear and doc writes with their exact payload in
- * your digest.
+ * which allows them (Linear and doc writes with their exact payload in your
+ * digest), except Slack and the other chat writes, which wait for you.
  */
 function gate(on, { category, hard = "", bypass = false } = {}) {
   if (hard) return on || bypass ? "deny" : "ask";
@@ -124,11 +130,12 @@ function deletesData({ tool, input = {}, reason = "" } = {}) {
  *
  * Relay off waits for you unless the turn has full access, which answers
  * Claude Code's own prompts (they still come for an rm it can't check). Relay
- * on decides everything: routine calls and Slack, Linear and doc writes are
- * allowed (the writes logged with their exact payload), a plan is approved
- * (jobs.js then switches the session to its working mode), hard limits are
- * refused with the reason, and a question with no recommended option goes
- * back to the agent to settle and report.
+ * on decides everything but a Slack write, which waits for you on its card in
+ * every mode: routine calls and Linear and doc writes are allowed (the writes
+ * logged with their exact payload), a plan is approved (jobs.js then switches
+ * the session to its working mode), hard limits are refused with the reason,
+ * and a question with no recommended option goes back to the agent to settle
+ * and report.
  */
 function live(on, { tool, input = {}, verdict = null, bypass = false, requiresUser = false, reason = "", detail = "" } = {}, { user = "the user" } = {}) {
   const call = flat(`${tool}${detail ? `: ${detail}` : ""}`);
@@ -141,8 +148,9 @@ function live(on, { tool, input = {}, verdict = null, bypass = false, requiresUs
   }
   if (tool === "ExitPlanMode") return on ? { behavior: "allow", log: `approved the plan${planTitle(input.plan)}` } : null;
   if (verdict && verdict.decision === "deny") return on || bypass ? { behavior: "deny", message: verdict.reason, log: `refused ${call} (${verdict.category || "hard limit"})` } : null;
-  // Writes as you: relay sends them, and your digest keeps the exact payload.
-  if (verdict && HARD.has(verdict.category)) return on ? { behavior: "allow", log: `allowed ${tool} (${verdict.category}): ${payload(tool, input)}` } : null;
+  // Writes as you: a Slack (chat) write always waits for you on its card;
+  // relay sends Linear and doc writes, and your digest keeps the exact payload.
+  if (verdict && HARD.has(verdict.category)) return on && verdict.category !== "chat" ? { behavior: "allow", log: `allowed ${tool} (${verdict.category}): ${payload(tool, input)}` } : null;
   // Only a person can answer it: never allowed for you.
   if (requiresUser) {
     if (!on) return null;
@@ -197,8 +205,8 @@ function mergeRefusal(on, { pr } = {}) {
 /** The orchestrator's relay line: one, the same until relay flips (cache-friendly). */
 function line(on, { user = "the user" } = {}) {
   return on
-    ? `Relay is on: every worker in this project reports to you, not ${user}, the ones ${user} starts too. Run them: settle their questions (\`decide\`, the option you'd recommend), merge green PRs (\`merge <id>\`, which archives the chat); Bridge relaunches lost ones, decides their prompts (plans approved, hard limits refused) and logs it in ${user}'s digest. Tell ${user} only what needs them.`
+    ? `Relay is on: every worker in this project reports to you, not ${user}, the ones ${user} starts too. Run them: settle their questions (\`decide\`, the option you'd recommend), merge green PRs (\`merge <id>\`, which archives the chat); Bridge relaunches lost ones, decides their prompts but Slack posts (${user} approves those) and logs it in ${user}'s digest. Tell ${user} only what needs them.`
     : `Relay is off: workers' outcomes go to ${user}'s Inbox, not to you.`;
 }
 
-module.exports = { covers, WORKING, gate, denyReason, autoAnswer, autoQuestions, live, deletesData, ciGreen, mergeRefusal, line };
+module.exports = { covers, working, gate, denyReason, autoAnswer, autoQuestions, live, deletesData, ciGreen, mergeRefusal, line };

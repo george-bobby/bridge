@@ -529,6 +529,15 @@ test("relay decides every prompt its workers raise, the ones you start too; off,
   assert.match(entries[4].text, /^refused Bash: rm -rf .* \(deletes data\)$/);
   const shown = (await api("GET", "/api/inbox")).decisions.find((d) => d.kind === "digest");
   assert.ok(shown.text.includes('allowed Bash (tickets): "gh issue create --title stub"'), "the Inbox digest shows the payload");
+  // A Slack post waits for you, relay or not, its exact payload on the card; relay logs nothing of it.
+  const slack = await spawnTask("relay slack", "stub:ask=slack\nstub:report=ready-for-review");
+  const post = await waitFor(async () => (await api("GET", "/api/inbox")).permissions.find((p) => p.runId === slack.taskId), 10000, "the Slack post waits for you");
+  assert.equal(post.tool, "mcp__slack__slack_send_message");
+  assert.match(post.command, /Shipped the export fix/);
+  assert.equal((await api("POST", `/api/runs/${slack.taskId}/answer`, { askId: post.askId, behavior: "allow" })).ok, true);
+  await answered(slack.taskId, /answer: allow"/);
+  await waitFor(statusIs(slack.taskId, "ready-for-review"), 15000, "slack report");
+  assert.equal(logged().length, before + cases.length, "your OK on a Slack post isn't relay's to log");
 
   // Relay off, on full access (the default): Claude Code's own prompts are answered, quietly; a ticket write and a question wait.
   await relay(false);
@@ -627,18 +636,32 @@ test("relay off: a plan you approve builds in your default mode, this turn and t
   assert.equal(await modeOf(back.taskId), "plan", "nothing approved, nothing switched");
 });
 
-test("Codex under relay: plan is its read-only sandbox, approved at the turn's end and resumed in workspace-write; a steer queues", async (t0) => {
+test("Codex under relay: full access to build in; plan is its read-only sandbox, approved at the turn's end and resumed in full access; a steer queues; an agent switch moves the mode", async (t0) => {
   await relay(true);
   t0.after(() => relay(false));
+  // Bridge can't decide Codex's prompts, and its accept-edits sandbox can't commit, push or write the report.
+  const full = await spawnTask("codex relay", "stub:report=ready-for-review", { opts: { agent: "codex" } });
+  await waitFor(statusIs(full.taskId, "ready-for-review"), 15000, "report");
+  assert.equal(await modeOf(full.taskId), "bypassPermissions");
+  assert.ok(argvOf(full.taskId)[0].includes("--dangerously-bypass-approvals-and-sandbox"));
+
   const t = await spawnTask("codex plan", "Plan the cache.", { opts: { agent: "codex", permissionMode: "plan" } });
   await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "built after the plan");
   const [plan, build] = argvOf(t.taskId);
   assert.deepEqual(plan.slice(0, 3), ["exec", "--sandbox", "read-only"]);
-  assert.deepEqual(build.slice(0, 3), ["exec", "--sandbox", "workspace-write"]);
-  assert.ok(build.indexOf("--add-dir") < build.indexOf("resume"), "exec's own options go before `resume`, which refuses them");
+  assert.ok(build.includes("--dangerously-bypass-approvals-and-sandbox") && !build.includes("--sandbox"), "built in full access");
   assert.equal(build[build.indexOf("resume") + 1], `th-${stubLines(t.taskId)[0].pid}`, "the same Codex session");
-  assert.equal(await modeOf(t.taskId), "acceptEdits");
-  assert.ok(digest().some((e) => e.taskId === t.taskId && e.text === "approved the plan; building in acceptEdits"));
+  assert.equal(await modeOf(t.taskId), "bypassPermissions");
+  assert.ok(digest().some((e) => e.taskId === t.taskId && e.text === "approved the plan; building in bypassPermissions"));
+
+  // Handed to another agent while on its agent's working mode, a worker takes the new agent's; a mode you set stays.
+  const claude = await spawnTask("relay handoff", "stub:report=ready-for-review", { opts: { agent: "claude" }, start: false });
+  assert.equal(await modeOf(claude.taskId), "acceptEdits");
+  assert.equal(cliAs({ BRIDGE_ROLE: "orchestrator" }, "agent", claude.taskId, "codex").code, 0);
+  assert.equal(await modeOf(claude.taskId), "bypassPermissions");
+  assert.equal((await api("POST", `/api/runs/${claude.taskId}/opts`, { opts: { agent: "claude" } })).opts.permissionMode, "acceptEdits");
+  assert.equal((await api("POST", `/api/runs/${claude.taskId}/opts`, { opts: { permissionMode: "manual" } })).ok, true);
+  assert.equal((await api("POST", `/api/runs/${claude.taskId}/opts`, { opts: { agent: "codex" } })).opts.permissionMode, "manual");
 
   // Codex's turn is one process with its prompt closed: a steer waits for the next turn.
   const s = await spawnTask("codex steer", "stub:wait=2", { opts: { agent: "codex" } });

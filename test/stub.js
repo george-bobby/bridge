@@ -20,6 +20,7 @@
  *                             and wait for the answer
  *   stub:ask=suggest          the same, offering an "always allow" rule
  *   stub:ask=routine          ask for a routine outward write (a POST)
+ *   stub:ask=slack            ask to post to Slack (an MCP tool)
  *   stub:ask=rm               Claude Code's own prompt for an rm it can't resolve
  *   stub:ask=question         a live AskUserQuestion with no recommended option
  *   stub:ask=plan             an ExitPlanMode plan approval
@@ -192,6 +193,7 @@ async function ask(kind) {
   const suggestions = kind === "suggest" ? [{ type: "addRules", rules: [{ toolName: "Bash", ruleContent: "npm test:*" }], behavior: "allow", destination: "localSettings" }] : undefined;
   const asks = {
     routine: { tool_name: "Bash", input: { command: "curl -X POST https://api.example.com/hook -d x" } },
+    slack: { tool_name: "mcp__slack__slack_send_message", input: { channel_id: "C123", text: "Shipped the export fix" } },
     rm: { tool_name: "Bash", input: { command: 'rm -rf "$(mktemp -d)/x"' }, decision_reason: "Dangerous rm operation on statically-unresolvable target: command substitution output" },
     question: { tool_name: "AskUserQuestion", input: { questions: [{ question: "Which store?", options: [{ label: "Redis" }, { label: "Postgres" }] }] }, requires_user_interaction: true },
     plan: { tool_name: "ExitPlanMode", input: { plan: "1. Add the store." }, requires_user_interaction: true },

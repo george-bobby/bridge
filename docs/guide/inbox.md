@@ -33,7 +33,7 @@ Your answer goes to the session as written, and its next turn picks it up.
 
 Each chat's permissions picker, and Settings › Agents for new sessions, set how much a session does unattended:
 
-- **Plan mode**: reads and plans, changes nothing, and asks you to approve its plan before building it. Once you approve, it builds in your default mode (with relay on, Bridge approves and it builds in Accept edits).
+- **Plan mode**: reads and plans, changes nothing, and asks you to approve its plan before building it. Once you approve, it builds in your default mode (with relay on, Bridge approves and it builds in the worker's relay mode).
 - **Ask before acting**: asks before every tool call it isn't already allowed to make.
 - **Accept edits**: edits files freely; shell commands still come to you as Allow or Deny cards.
 - **Bypass permissions** (the default): runs everything without asking, inside Bridge's guard.
@@ -45,7 +45,7 @@ These are Claude Code's modes. Codex, Cursor and Devin map them onto their own s
 On Bypass permissions, Bridge's guard sorts what a Claude Code session does:
 
 - **Routine writes pass**: editing files, running commands, committing, pushing its own branch, opening and updating its PR, replying to review comments.
-- **Slack, Linear and doc writes ask**: you approve the exact text before anything is posted, filed or edited (Notion and Google Workspace count as docs). With relay on they go out without asking, and the Relay digest keeps their exact text.
+- **Slack, Linear and doc writes ask**: you approve the exact text before anything is posted, filed or edited (Notion and Google Workspace count as docs). With relay on, Linear and doc writes go out without asking and the Relay digest keeps their exact text; Slack posts always wait for you.
 - **Hard limits are refused**, always: a force-push that could reach `main`, deleting data (discarding uncommitted work, deleting branches, DELETE requests) and admin merges. The agent is told why, and finds another way or lists it for you.
 
 Workers leave merging to you unless the project's automation allows it (Settings › Projects).
@@ -63,7 +63,7 @@ Codex, Cursor and Devin rely on their own sandboxes and permissions: Bridge's gu
 
 Relay is the switch in the orchestrator panel's header. It decides whether the project's workers run on their own, or wait for you.
 
-- **On**: workers start in Accept edits and nothing they ask waits for you. Bridge allows their commands, approves their plans so they go on to build, sends their Slack, Linear and doc writes, and refuses the hard limits with the reason. Their outcomes go to the orchestrator (a report, a worker that changed code without one, crashed or ran out of usage), which relays each in a few lines, answers their questions and merges green PRs. The Inbox keeps one Relay digest of everything decided for you, with the exact text of each write.
+- **On**: nothing workers ask waits for you except a Slack post. Claude workers start in Accept edits, so Bridge sees and decides everything they ask: it allows their commands, approves their plans so they go on to build, sends their Linear and doc writes, and refuses the hard limits with the reason. A Slack post still shows you its exact text and waits for your OK. Codex, Cursor and Devin workers start in their full-access mode, since they never ask Bridge. Their outcomes go to the orchestrator (a report, a worker that changed code without one, crashed or ran out of usage), which relays each in a few lines, answers their questions and merges green PRs. The Inbox keeps one Relay digest of everything decided for you, with the exact text of each Linear or doc write.
 - **Off**: approvals and questions wait for you, in Asks and as cards in their chats.
 
 Relay covers every worker in the project, the ones you start yourself too; the orchestrator's own chat is always yours. A worker started in another mode keeps it (the orchestrator starts large or risky work in Plan mode), and a worker keeps its mode when you flip relay.

@@ -28,7 +28,7 @@ Its header has:
 
 - **Project picker**: switch to another project's orchestrator.
 - **Git**: Source Control for the project's own checkout: uncommitted changes, commit, sync with its upstream (fast-forward, then push; never a force-push) and the commit graph.
-- **Relay**: whether the project's workers run on their own (Bridge decides what they ask, the orchestrator handles their outcomes) or wait for you. See [Inbox and relay](inbox.md).
+- **Relay**: whether the project's workers run on their own (Bridge decides what they ask except Slack posts, the orchestrator handles their outcomes) or wait for you. See [Inbox and relay](inbox.md).
 
 A project with no chats yet shows a page that says "Start a worker with the orchestrator": the panel beside it is where you start.
 

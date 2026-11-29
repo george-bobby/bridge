@@ -444,7 +444,7 @@ async function hasWork(meta) {
 function approvePlan(taskId) {
   const run = store.loadRun(taskId);
   if (!run || !covered(taskId) || store.jobOpts(store.readConfig(), run).permissionMode !== "plan") return false;
-  const mode = jobs.workingMode(taskId, projectOf(taskId));
+  const mode = jobs.workingMode(taskId, projectOf(taskId), store.jobOpts(store.readConfig(), run).agent);
   run.opts = { ...run.opts, permissionMode: mode };
   store.saveRun(run);
   bus.broadcast("run-updated", { runId: taskId });
@@ -511,7 +511,7 @@ async function spawnTask({ repo, title, brief, branch, base = "", workspace = ""
   const run = store.blankRun(id, { who: t, text: text.slice(0, 400), action: "pending", phase: "queued" });
   run.kind = "task";
   // Its mode: the one named (`bridge spawn --mode`), else with relay on in its
-  // project accept-edits in place of your default (jobs.startMode).
+  // project its agent's working mode in place of your default (jobs.startMode).
   const named = store.sanitizeJobOpts({ permissionMode: mode }).permissionMode;
   run.opts = { ...store.sanitizeJobOpts(opts), workdir: wt.worktree };
   const chosen = named || jobs.startMode(run, store.readConfig());
