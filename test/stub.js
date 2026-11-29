@@ -12,7 +12,7 @@
  *   stub:noreport             end the turn without a report
  *   stub:report-on-nudge      write a ready-for-review report when nudged
  *   stub:edit                 leave an uncommitted file in the worktree (real work to report)
- *   stub:stall=<seconds>      open a Bash call, go silent, then end
+ *   stub:wait=<seconds>       open a Bash call, go silent, then end
  *   stub:limit                end with a usage-limit error
  *   stub:exit                 die without a result
  *   stub:ask                  ask to run a ticket write (the guard's kind of prompt,
@@ -23,6 +23,8 @@
  *   stub:ask=rm               Claude Code's own prompt for an rm it can't resolve
  *   stub:ask=question         a live AskUserQuestion with no recommended option
  *   stub:ask=plan             an ExitPlanMode plan approval
+ *   stub:approve              (in an action request's text) once you approve the
+ *                             request, make the ticket write, which may ask again
  *   stub:stream=<n>           stream a reply as partial messages: n text deltas,
  *                             a tool call and its result, a second call's text
  *   stub:tasks                run a subagent (its own tool call) and a background
@@ -30,8 +32,8 @@
  *   stub:orphan=<seconds>     leave a `sleep` holding stdout open that long
  *                             after the stub itself exits
  *
- * A message written mid-turn steers it, like Claude: during a stall it is read
- * at the stall's end (echoed back with --replay-user-messages, then "Steered:
+ * A message written mid-turn steers it, like Claude: during a wait it is read
+ * at the wait's end (echoed back with --replay-user-messages, then "Steered:
  * <text>"); otherwise it runs as a further turn once this one's result is out.
  *
  * `/compact` compacts (a compact_boundary event); the initialize handshake
@@ -58,7 +60,7 @@ const out = (o) => process.stdout.write(JSON.stringify(o) + "\n");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let waitingAnswer = null;
 const replay = process.argv.includes("--replay-user-messages");
-let steerBox = null; // messages steered into the stall in progress
+let steerBox = null; // messages steered into the wait in progress
 const echo = (content) => replay && out({ type: "user", isReplay: true, message: { role: "user", content } });
 
 function directives(text) {
@@ -135,7 +137,8 @@ async function turn(prompt) {
     out({ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "manual", pre_tokens: 42000, post_tokens: 6000 } });
     return done("", { num_turns: 0 });
   }
-  if (/^\[harness\] (\S+ answered|\S+ approved|You were interrupted)/.test(prompt)) {
+  if (/^\[harness\] (\S+ answered|\S+ approved|Relay is on, so|You were interrupted)/.test(prompt)) {
+    if (/^\[harness\] \S+ approved/.test(prompt) && /stub:approve\b/.test(prompt)) await ask(true);
     writeReport("ready-for-review");
     say("Applied the answer.");
     return done("ok");
@@ -153,11 +156,11 @@ async function turn(prompt) {
     say("You've hit your usage limit. Resets at 5pm.");
     return done("You've hit your usage limit", { subtype: "error_during_execution" });
   }
-  if (d.stall) {
+  if (d.wait) {
     out({ type: "stream_event", event: { type: "message_start" } });
     out({ type: "stream_event", event: { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "tu1", name: "Bash" } } });
     steerBox = [];
-    await sleep(Number([].concat(d.stall)[0]) * 1000);
+    await sleep(Number([].concat(d.wait)[0]) * 1000);
     const steered = steerBox;
     steerBox = null;
     out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu1", content: "ok" }] } });
@@ -166,26 +169,29 @@ async function turn(prompt) {
       say(`Steered: ${t}`);
     }
   }
-  if (d.ask) {
-    // stub:ask=suggest offers "always allow" rules, as Claude Code's own prompts do.
-    const suggestions = d.ask === "suggest" ? [{ type: "addRules", rules: [{ toolName: "Bash", ruleContent: "npm test:*" }], behavior: "allow", destination: "localSettings" }] : undefined;
-    const asks = {
-      routine: { tool_name: "Bash", input: { command: "curl -X POST https://api.example.com/hook -d x" } },
-      rm: { tool_name: "Bash", input: { command: 'rm -rf "$(mktemp -d)/x"' }, decision_reason: "Dangerous rm operation on statically-unresolvable target: command substitution output" },
-      question: { tool_name: "AskUserQuestion", input: { questions: [{ question: "Which store?", options: [{ label: "Redis" }, { label: "Postgres" }] }] }, requires_user_interaction: true },
-      plan: { tool_name: "ExitPlanMode", input: { plan: "1. Add the store." }, requires_user_interaction: true },
-    };
-    const req = asks[d.ask] || { tool_name: "Bash", input: { command: "gh issue create --title stub" } };
-    out({ type: "control_request", request_id: "rq1", request: { subtype: "can_use_tool", tool_use_id: "tu-ask", permission_suggestions: suggestions, ...req } });
-    const answer = await new Promise((r) => (waitingAnswer = r));
-    say(`answer: ${answer.behavior}${answer.updatedPermissions ? ` always: ${answer.updatedPermissions.length}` : ""}${answer.message ? ` (${answer.message})` : ""}`);
-  }
+  if (d.ask) await ask(d.ask);
   if (d.tasks) await tasks();
   if (d.stream) await stream(Number(d.stream) || 20);
   if (d.edit) fs.writeFileSync("stub-edit.txt", "edited\n");
   if (d.report) writeReport(d.report, d);
   say("Stub turn done.");
   return done("stub done");
+}
+
+/** One prompt to the dashboard (the kinds stub:ask names; anything else a ticket write), and its answer said back. */
+async function ask(kind) {
+  // stub:ask=suggest offers "always allow" rules, as Claude Code's own prompts do.
+  const suggestions = kind === "suggest" ? [{ type: "addRules", rules: [{ toolName: "Bash", ruleContent: "npm test:*" }], behavior: "allow", destination: "localSettings" }] : undefined;
+  const asks = {
+    routine: { tool_name: "Bash", input: { command: "curl -X POST https://api.example.com/hook -d x" } },
+    rm: { tool_name: "Bash", input: { command: 'rm -rf "$(mktemp -d)/x"' }, decision_reason: "Dangerous rm operation on statically-unresolvable target: command substitution output" },
+    question: { tool_name: "AskUserQuestion", input: { questions: [{ question: "Which store?", options: [{ label: "Redis" }, { label: "Postgres" }] }] }, requires_user_interaction: true },
+    plan: { tool_name: "ExitPlanMode", input: { plan: "1. Add the store." }, requires_user_interaction: true },
+  };
+  const req = asks[kind] || { tool_name: "Bash", input: { command: "gh issue create --title stub" } };
+  out({ type: "control_request", request_id: "rq1", request: { subtype: "can_use_tool", tool_use_id: "tu-ask", permission_suggestions: suggestions, ...req } });
+  const answer = await new Promise((r) => (waitingAnswer = r));
+  say(`answer: ${answer.behavior}${answer.updatedPermissions ? ` always: ${answer.updatedPermissions.length}` : ""}${answer.message ? ` (${answer.message})` : ""}`);
 }
 
 async function stream(n) {

@@ -12,8 +12,11 @@ These are the defaults. Settings › Shortcuts lists every shortcut and lets you
 - `⇧⌘E`: Sessions
 - `⌘[` and `⌘]`: back and forward (also `⌃-` and `⌃⇧-`)
 - `⌘B`: show or hide the sidebar (also `⌃⌘S`)
-- `⌘O`: the orchestrator of the project you're in
+- `⌘O`: ask the orchestrator of the project you're in
 - `⌥⌘O`: collapse or expand the orchestrator panel
+- `⇧⌘B`: Brief me
+- `⇧⌘U`: Catch up
+- `⌥⌘1`, `⌥⌘2`, `⌥⌘3`: the Inbox's Asks, Decisions and Activity tabs
 - `⌘R`: refresh every source
 - `⌘F`: filter the page; `Esc` clears the filter
 

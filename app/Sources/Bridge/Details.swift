@@ -62,7 +62,7 @@ struct DetailsPanel: View {
         }
     }
 
-    /// A worker's: an orchestrator has no Details (`paneShowsDetails`).
+    /// A worker's (an orchestrator lives in the panel, with none).
     @ViewBuilder func sections(_ s: Session?) -> some View {
         if let s {
             PropSection(title: "Properties") { PropertyRows(session: s) }

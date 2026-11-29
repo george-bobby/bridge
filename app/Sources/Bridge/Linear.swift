@@ -43,7 +43,7 @@ struct LinearView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader(title: "Linear", subtitle: model.linear["viewer"].nonEmpty.map { "assigned to \($0)" } ?? "", icon: "circle.lefthalf.filled") {
+            PageHeader(title: "Linear", subtitle: model.linear["viewer"].nonEmpty.map { "assigned to \($0)" } ?? "", icon: SourceKind.linear.icon) {
                 filterButton
                 displayButton
                 IconButton(icon: "arrow.clockwise", help: "Refresh", spinning: model.refreshing.contains("linear")) { Task { await model.load("linear", refresh: true) } }

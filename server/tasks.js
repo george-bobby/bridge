@@ -5,7 +5,7 @@
  *   data/tasks/<id>/meta.json    repo, worktree, branch, status, timestamps
  *   data/tasks/<id>/report.md    written by the worker; frontmatter `status:`
  *   data/tasks/decisions.json    questions and action requests waiting on you
- *   data/tasks/todos.json        things only you can do, deduplicated by key
+ *   data/tasks/todos.json        the asks you dismissed, to tick off later
  *   data/tasks/events.log        append-only JSON lines: every outcome, ever
  *
  * A task's id is its chat's runId, so a Slack thread's task folder is
@@ -272,7 +272,7 @@ function parseAsk(text) {
  *
  *   kind: question   a worker's open question; answering sends it back
  *         action     an outward write a worker wants; "do it" sends it back
- *         resume     a worker the server lost (restart) or that stalled
+ *         resume     a worker that died, hit a limit or ended without a report
  */
 function decisions() {
   return readJson(FILES.decisions, []);
@@ -348,14 +348,17 @@ function todos() {
   return readJson(FILES.todos, []);
 }
 
-/** Refuses a second open to-do with the same key rather than stacking it.
- *  `once`: one you ticked off (not one a report dropped) never comes back. */
-function addTodo({ key, text, taskId = "", url = "", once = false }) {
+/**
+ * A to-do: an ask you dismissed in the Inbox (`kind` question or action, its
+ * `decisionId`), kept with its text and task so it can be ticked off later.
+ * Refuses a second open one with the same key rather than stacking it.
+ */
+function addTodo({ key, text, taskId = "", url = "", kind = "", decisionId = "" }) {
   const k = String(key || "").trim() || `todo:${hash(text)}`;
   const all = todos();
-  const dup = all.find((t) => t.key === k && (!t.done || (once && !t.superseded)));
+  const dup = all.find((t) => t.key === k && !t.done);
   if (dup) return { todo: dup, duplicate: true };
-  const t = { key: k, text: String(text).slice(0, 500), taskId, url, done: false, createdAt: now() };
+  const t = { key: k, text: String(text).slice(0, 4000), taskId, url, ...(kind ? { kind } : {}), ...(decisionId ? { decisionId } : {}), done: false, createdAt: now() };
   all.push(t);
   writeJson(FILES.todos, cap(all, (x) => !x.done));
   return { todo: t, duplicate: false };
@@ -371,16 +374,14 @@ function doneTodo(key) {
   return t;
 }
 
-/** Close every open to-do of a task (once its chat is deleted), or only the
- *  ones whose key starts with `prefix` and isn't in `keep` (a report's "For you"). */
-function closeTaskTodos(taskId, prefix = "", keep = new Set()) {
+/** Close every open to-do of a task, once its chat is archived, cleaned up or deleted. */
+function closeTaskTodos(taskId) {
   const all = todos();
   let n = 0;
   for (const t of all) {
-    if (t.taskId === taskId && !t.done && String(t.key || "").startsWith(prefix) && !keep.has(t.key)) {
+    if (t.taskId === taskId && !t.done) {
       t.done = true;
       t.dismissed = true;
-      if (prefix) t.superseded = true;
       t.doneAt = now();
       n++;
     }

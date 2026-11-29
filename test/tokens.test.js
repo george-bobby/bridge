@@ -45,6 +45,10 @@ fs.writeFileSync(path.join(tmp, "menubar.json"), JSON.stringify(menubar));
 stub("codeburn", `[ "$1" = "--version" ] && echo 0.9.28 && exit 0\ncat "${path.join(tmp, "menubar.json")}"`);
 stub("rtk", `[ "$1" = "gain" ] && echo '{"summary":{"total_commands":3,"total_saved":4500,"avg_savings_pct":81.2}}'\n[ "$1" = "init" ] && [ "$4" != "--uninstall" ] && [ "$3" = "--auto-patch" ] && echo '{"hooks":{"PreToolUse":[{"hooks":[{"command":"rtk hook claude"}]}]}}' > "${path.join(HOME, ".claude", "settings.json")}"\nexit 0`);
 stub("claude", "exit 0");
+// npm 12 wants --allow-git=root for a git package; its version check isn't logged.
+fs.writeFileSync(path.join(BIN, "npx"), `#!/bin/sh\n[ "$1" = "--version" ] && echo 12.0.1 && exit 0\necho "npx $*" >> "${LOG}"\n`, { mode: 0o755 });
+stub("codex", "exit 0");
+stub("devin", "exit 0");
 
 process.env.BRIDGE_MCP_HOME = HOME;
 process.env.CLAUDE_CONFIG_DIR = path.join(HOME, ".claude");
@@ -81,9 +85,45 @@ test("savers read their state from the agents' config", async () => {
   assert.equal(s.rtk.enabled, true);
   assert.match(s.rtk.stats, /3 commands, 4,500 tokens saved \(81%\)/);
   assert.equal(s.ponytail.enabled, true);
-  assert.deepEqual(s.ponytail.enable, [["claude", "plugin", "enable", "ponytail@ponytail"]]);
+  assert.deepEqual(s.ponytail.agents, [{ agent: "Claude", on: true }, { agent: "Codex", on: false }]); // no ~/.config/devin: no Devin row
+  assert.deepEqual(s.ponytail.enable, [["claude", "plugin", "enable", "ponytail@ponytail"], ["codex", "plugin", "marketplace", "add", "DietrichGebert/ponytail"], ["codex", "plugin", "add", "ponytail@ponytail"]]);
+  assert.deepEqual(s.ponytail.disable, [["claude", "plugin", "disable", "ponytail@ponytail"]], "nothing of Codex's to remove");
   assert.equal(s.caveman.installed, false);
-  assert.deepEqual(s.caveman.enable[0], ["claude", "plugin", "marketplace", "add", "JuliusBrussee/caveman"]);
+  assert.deepEqual(s.caveman.agents, [{ agent: "Claude", on: false }, { agent: "Codex", on: false }]);
+  assert.deepEqual(s.caveman.enable, [["claude", "plugin", "marketplace", "add", "JuliusBrussee/caveman"], ["claude", "plugin", "install", "caveman@caveman", "--scope", "user"], ["npx", "--allow-git=root", "-y", "github:JuliusBrussee/caveman", "--", "--only", "codex"]]);
+  assert.deepEqual(s.caveman.disable, [["claude", "plugin", "disable", "caveman@caveman"]]);
+});
+
+test("each saver offers the other agents what its own project documents for them", async () => {
+  fs.mkdirSync(path.join(HOME, ".cursor"), { recursive: true });
+  fs.mkdirSync(path.join(HOME, ".config", "devin"), { recursive: true });
+  // Caveman's installer hooked Codex; Ponytail is a Codex and a Devin plugin; RTK hooked Cursor.
+  fs.writeFileSync(path.join(HOME, ".codex", "hooks.json"), JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ command: `node "${HOME}/.codex/caveman/hooks/codex-sessionstart.js"` }] }] } }));
+  fs.writeFileSync(path.join(HOME, ".codex", "config.toml"), '[marketplaces.ponytail]\nsource = "DietrichGebert/ponytail"\n\n[plugins."ponytail@ponytail"]\nenabled = true\n');
+  fs.mkdirSync(path.join(HOME, ".local", "share", "devin", "cli", "plugins_cache"), { recursive: true });
+  fs.writeFileSync(path.join(HOME, ".local", "share", "devin", "cli", "plugins_cache", "installed.json"), JSON.stringify({ requirements: [{ spec: { source: "github", repo: "dietrichgebert/Ponytail", sha: "x" }, origin: { scope: "user" } }] }));
+  fs.writeFileSync(path.join(HOME, ".cursor", "hooks.json"), JSON.stringify({ hooks: { preToolUse: [{ command: "rtk hook cursor" }] } }));
+  const s = Object.fromEntries((await t.savers()).map((x) => [x.id, x]));
+  assert.deepEqual(s.rtk.agents.map((a) => [a.agent, a.on]), [["Claude", false], ["Codex", false], ["Cursor", true]]);
+  assert.deepEqual(s.rtk.disable, [["rtk", "init", "-g", "--uninstall"], ["rtk", "init", "-g", "--codex", "--uninstall"], ["rtk", "init", "-g", "--agent", "cursor", "--uninstall"]], "Cursor's hook has its own uninstall");
+  assert.deepEqual(s.caveman.agents, [{ agent: "Claude", on: false }, { agent: "Codex", on: true }, { agent: "Cursor", on: false }]);
+  assert.equal(s.caveman.enabled, true);
+  assert.deepEqual(s.caveman.enable.slice(-2), [["npx", "--allow-git=root", "-y", "github:JuliusBrussee/caveman", "--", "--only", "codex"], ["npx", "--allow-git=root", "-y", "github:JuliusBrussee/caveman", "--", "--only", "cursor"]]);
+  assert.deepEqual(s.caveman.disable, [["npx", "--allow-git=root", "-y", "github:JuliusBrussee/caveman", "--", "--uninstall"]], "one uninstall removes it from every agent");
+  assert.match(s.caveman.changes, /Codex runs once you trust it with \/hooks/);
+  assert.match(s.caveman.changes, /the Claude Code plugin included/);
+  assert.deepEqual(s.ponytail.agents, [{ agent: "Claude", on: true }, { agent: "Codex", on: true }, { agent: "Devin", on: true }]);
+  assert.deepEqual(s.ponytail.enable, [["claude", "plugin", "enable", "ponytail@ponytail"]], "nothing left to add");
+  assert.deepEqual(s.ponytail.disable, [["claude", "plugin", "disable", "ponytail@ponytail"], ["codex", "plugin", "remove", "ponytail@ponytail"], ["devin", "plugins", "remove", "ponytail", "--yes", "--process-model", "in-process"]]);
+
+  fs.writeFileSync(LOG, "");
+  await t.toggle("ponytail", false);
+  assert.deepEqual(fs.readFileSync(LOG, "utf8").trim().split("\n").filter((l) => !l.startsWith("rtk gain")), ["claude plugin disable ponytail@ponytail", "codex plugin remove ponytail@ponytail", "devin plugins remove ponytail --yes --process-model in-process"]);
+  fs.writeFileSync(path.join(HOME, ".local", "share", "devin", "cli", "plugins_cache", "installed.json"), JSON.stringify({ requirements: [] }));
+  const off = (await t.savers()).find((x) => x.id === "ponytail");
+  assert.deepEqual(off.enable.slice(-1), [["devin", "plugins", "install", "DietrichGebert/ponytail", "--yes", "--process-model", "in-process"]]);
+  for (const d of [".cursor", ".config", ".local"]) fs.rmSync(path.join(HOME, d), { recursive: true, force: true });
+  fs.rmSync(path.join(HOME, ".codex", "config.toml"));
 });
 
 test("a toggle runs exactly the commands it showed", async () => {
@@ -92,6 +132,7 @@ test("a toggle runs exactly the commands it showed", async () => {
   assert.deepEqual(fs.readFileSync(LOG, "utf8").trim().split("\n").filter((l) => !l.startsWith("rtk gain")), ["rtk init -g --auto-patch", "rtk init -g --codex"]);
   assert.equal(r.saver.agents[0].on, true);
   fs.writeFileSync(LOG, "");
+  fs.writeFileSync(path.join(HOME, ".codex", "hooks.json"), "{}");
   await t.toggle("caveman", false);
   assert.deepEqual(fs.readFileSync(LOG, "utf8").trim().split("\n").filter((l) => !l.startsWith("rtk gain")), ["claude plugin disable caveman@caveman"]);
   await assert.rejects(t.toggle("nope", true), /unknown saver/);

@@ -51,19 +51,18 @@ enum PanePayload {
 extension AppModel {
     static let maxPanes = 4
 
-    /// What the page container keys its transition on: every session shares
-    /// one page, so moving focus between panes never rebuilds them.
-    var pageId: String {
-        if case .session = route { return "session" }
-        return "\(route)"
-    }
+    /// What the page container keys its transition on: chats, a project's
+    /// page and its Source Control share the chat page, so moving between
+    /// them (or focus between panes) never rebuilds the panel or the panes.
+    var pageId: String { onChatPage ? "chat" : "\(route)" }
 
     var isSplit: Bool { panes.count > 1 }
-    /// Sessions shown in a pane other than the focused one, and the pinned
+    /// Sessions shown in a pane other than the focused one, and the panel's
     /// orchestrator (kept current off the chat page too, so it's never stale).
     var paneRuns: Set<String> {
         var runs = Set(panes.map(\.run))
-        if pinnedSession != nil { runs.insert(pinnedRun) }
+        let o = panelRun
+        if sessions.contains(where: { $0.id == o }) { runs.insert(o) }
         return runs.filter { !$0.isEmpty && $0 != openId }
     }
 
@@ -106,11 +105,10 @@ extension AppModel {
         focusPane(j)
     }
 
-    /// The details are for a worker's chat and its changes; a browser or
-    /// terminal wants the room, and an orchestrator has none (its asks sit over
-    /// its composer). One pane follows ⌥⌘I; side by side, each pane its own.
+    /// The details are for a chat and its changes; a browser or terminal
+    /// wants the room. One pane follows ⌥⌘I; side by side, each pane its own.
     func paneShowsDetails(_ p: Pane) -> Bool {
-        !p.run.isEmpty && (isSplit ? p.details : inspectorShown) && (p.tab == "chat" || p.tab == "changes") && !isOrchestratorRun(p.run)
+        !p.run.isEmpty && (isSplit ? p.details : inspectorShown) && (p.tab == "chat" || p.tab == "changes")
     }
 
     /// By id, as the server names them (projects.js `isOrchestrator`): no scan of
@@ -123,7 +121,6 @@ extension AppModel {
     func toggleDetails(_ paneId: String? = nil) {
         guard let j = paneId.flatMap(pane) ?? (panes.indices.contains(focusedPane) ? focusedPane : nil) else { return inspectorShown.toggle() }
         var p = panes[j]
-        if isOrchestratorRun(p.run) { return }
         if isChatRoute, !p.run.isEmpty, p.tab != "chat" && p.tab != "changes" {
             // The chat may already be in another pane: its details open there.
             if let k = panes.firstIndex(where: { $0.run == p.run && ($0.tab == "chat" || $0.tab == "changes") }) {
@@ -329,54 +326,13 @@ extension AppModel {
         for p in panes where p.details && isSplit && todo.contains(p.run) { await loadTask(p.run) }
     }
 
-    // MARK: pinned orchestrator
+    // MARK: the orchestrator panel
 
-    static let pinShareRange: ClosedRange<CGFloat> = 0.2...0.6
+    static let panelShareRange: ClosedRange<CGFloat> = 0.2...0.6
 
-    /// The pinned orchestrator, while it's a live session.
-    var pinnedSession: Session? {
-        pinnedRun.isEmpty ? nil : sessions.first { $0.id == pinnedRun && $0.isOrchestrator && !$0.archived }
-    }
-
-    /// On every chat page, unless a pane already shows it (no chat twice).
-    var dockShown: Bool { isChatRoute && pinnedSession != nil && !panes.contains { $0.run == pinnedRun } }
-
-    /// Pin an orchestrator to the right. Shown in a pane, it moves out of it:
-    /// the pane goes back to the last worker chat.
-    func pinOrchestrator(_ id: String) {
-        withAnimation(M.snappy) {
-            pinnedRun = id
-            pinnedCollapsed = false
-            for p in panes where p.run == id && isSplit { closePane(p.id) }
-        }
-        if panes.contains(where: { $0.run == id }), let next = lastWorker(besides: id) { open(next) }
-        Task { await refreshPanes() }
-    }
-
-    /// A project's orchestrator, started first when it has none yet.
-    func pinOrchestrator(project pid: String) {
-        let id = orchestratorId(pid)
-        if sessions.contains(where: { $0.id == id }) { return pinOrchestrator(id) }
-        Task { await act { self.pinOrchestrator(try await API.post("/api/projects/\(API.q(pid))/orchestrator")["runId"].nonEmpty ?? id) } }
-    }
-
-    func unpinOrchestrator() { withAnimation(M.snappy) { pinnedRun = "" } }
-
-    func toggleDock() { withAnimation(M.snappy) { pinnedCollapsed.toggle() } }
-
-    /// Pane › Pin Orchestrator: this chat's orchestrator (the one on screen,
-    /// else its project's), or unpin the one that's pinned.
-    func togglePin() {
-        if pinnedSession != nil { return unpinOrchestrator() }
-        guard case .session(let id) = route, let s = sessions.first(where: { $0.id == id }) else { return pinOrchestrator(project: AppModel.rootId) }
-        s.isOrchestrator ? pinOrchestrator(id) : pinOrchestrator(project: s.project)
-    }
-
-    private func lastWorker(besides id: String) -> String? {
-        let live = Set(boardSessions.map(\.id))
-        for case .session(let r) in backStack.reversed() where r != id && live.contains(r) { return r }
-        return chatOrder.first { $0 != id && live.contains($0) }
-    }
+    /// The panel's orchestrator: the chat page's project's.
+    var panelRun: String { orchestratorId(panelProject) }
+    var panelSession: Session? { let o = panelRun; return sessions.first { $0.id == o } }
 
     // MARK: terminal tabs
 
@@ -398,7 +354,7 @@ extension AppModel {
     func tabLabel(_ tab: String, of run: String) -> (icon: String, label: String) {
         switch tab {
         case "chat": return ("bubble.left", "Chat")
-        case "changes": return isOrchestratorRun(run) ? ("arrow.triangle.branch", "Source Control") : ("plusminus", "Changes")
+        case "changes": return ("plusminus", "Changes")
         case "term": return ("terminal", "Terminal")
         case _ where tab.hasPrefix("task-"):
             let t = agentTask(run, String(tab.dropFirst(5)))
@@ -690,7 +646,7 @@ struct PaneHeader: View {
         return HStack(spacing: 8) {
             HStack(spacing: 8) {
                 if let s {
-                    if s.isOrchestrator { Image(systemName: "sparkles").font(.system(size: 12)).foregroundStyle(T.purple) } else { SessionIcon(session: s, size: 13) }
+                    SessionIcon(session: s, size: 13)
                     if !narrow && !s.issueKey.isEmpty && !s.title.hasPrefix(s.issueKey) {
                         Text(s.issueKey).font(T.mono(11.5)).foregroundStyle(T.text3).fixedSize()
                     }
@@ -719,21 +675,14 @@ struct PaneHeader: View {
 
     @ViewBuilder func controls(_ s: Session?, live: Bool) -> some View {
         HStack(spacing: 1) {
-            if let s, s.isOrchestrator {
-                SourceControlButton(on: pane.tab == "changes", size: B.small) {
-                    withAnimation(M.snappy) { model.showTab(pane.tab == "changes" ? "chat" : "changes", of: pane.run, in: pane.id) }
-                }
-            } else if pane.tab == "chat" || pane.tab == "changes" {
-                IconButton(icon: "sidebar.right", help: pane.details ? "Hide details (⌥⌘I)" : "Show details (⌥⌘I)", size: B.small, on: pane.details) {
+            if pane.tab == "chat" || pane.tab == "changes" {
+                IconButton(icon: "sidebar.right", help: "\(pane.details ? "Hide" : "Show") details (\(KeyMap.shared.label("details")))", size: B.small, on: pane.details) {
                     model.toggleDetails(pane.id)
                 }
             }
             MoreMenu(size: B.small) {
-                Section {
-                    if let s, s.isOrchestrator {
-                        Button { model.pinOrchestrator(s.id) } label: { Label("Pin to the Right", systemImage: "pin") }
-                    }
-                    if narrow {
+                if narrow {
+                    Section {
                         Button { model.collapsePane(pane.id) } label: { Label("Minimize Pane", systemImage: "arrow.right.and.line.vertical.and.arrow.left") }
                             .disabled(model.panes.filter { !$0.collapsed }.count < 2)
                     }
@@ -747,7 +696,7 @@ struct PaneHeader: View {
                 IconButton(icon: "minus", help: "Minimize pane", size: B.small) { model.collapsePane(pane.id) }
                     .disabled(model.panes.filter { !$0.collapsed }.count < 2)
             }
-            IconButton(icon: "xmark", help: "Close pane (⌘⇧W): the session stays in the sidebar", size: B.small) { model.closePane(pane.id) }
+            IconButton(icon: "xmark", help: "Close pane (\(KeyMap.shared.label("close-pane"))): the session stays in the sidebar", size: B.small) { model.closePane(pane.id) }
         }
     }
 }
@@ -767,7 +716,7 @@ struct CollapsedPane: View {
             IconButton(icon: "arrow.left.and.right", help: "Expand pane", size: B.small) { expand() }
                 .padding(.top, 8)
             if let s {
-                if s.isOrchestrator { Image(systemName: "sparkles").font(.system(size: 12)).foregroundStyle(T.purple) } else { SessionIcon(session: s, size: 13) }
+                SessionIcon(session: s, size: 13)
                 if model.isLive(s) && !model.isAwaiting(s) { LiveIcon(size: 10) }
             }
             Image(systemName: t.icon).font(.system(size: 10.5, weight: .medium)).foregroundStyle(T.text3)
@@ -796,149 +745,6 @@ struct CollapsedPane: View {
     }
 }
 
-
-// MARK: - Pinned orchestrator
-
-/// The chat page with the pinned orchestrator on its right: its own column,
-/// outside the panes, so opening chats, stepping them (⌥⌘↑/↓) and splitting
-/// never replace it. Drag its edge to resize (a share of the page, kept),
-/// fold it to a strip, or pick another project's orchestrator from its menu.
-struct DockedChat: View {
-    @Environment(AppModel.self) var model
-    let id: String
-
-    static let minWidth: CGFloat = 320
-    /// What the chat beside it keeps, at least; narrower, the dock is a strip.
-    static let chatMin: CGFloat = 420
-
-    var body: some View {
-        GeometryReader { g in
-            let room = g.size.width - Self.chatMin >= Self.minWidth
-            let w = min(max(g.size.width * model.pinnedShare, Self.minWidth), g.size.width - Self.chatMin)
-            HStack(spacing: 0) {
-                ChatView(id: id).frame(maxWidth: .infinity)
-                if model.dockShown, let s = model.pinnedSession {
-                    if model.pinnedCollapsed || !room {
-                        Rectangle().fill(T.line).frame(width: 1)
-                        DockStrip(session: s).frame(width: PaneArea.stripWidth)
-                            .transition(.move(edge: .trailing).combined(with: .opacity))
-                    } else {
-                        DockDivider(total: g.size.width)
-                        PinnedDock(session: s).frame(width: w)
-                            .transition(.move(edge: .trailing).combined(with: .opacity))
-                    }
-                }
-            }
-            .animation(M.snappy, value: model.dockShown)
-            .animation(M.snappy, value: model.pinnedCollapsed)
-        }
-    }
-}
-
-struct PinnedDock: View {
-    @Environment(AppModel.self) var model
-    let session: Session
-    /// Its Source Control instead of the chat, from the header's button.
-    @StateObject private var scm = Box(false)
-
-    var body: some View {
-        VStack(spacing: 0) {
-            header
-            // Its own composer per session: pinning another one starts fresh.
-            PaneContent(run: session.id, tab: scm.v ? "changes" : "chat").id(session.id)
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-        }
-        .background(T.panel)
-        .clipped()
-        .onChange(of: session.id) { scm.v = false }
-    }
-
-    var header: some View {
-        let live = model.isLive(session) && !model.isAwaiting(session)
-        return HStack(spacing: 8) {
-            Image(systemName: "sparkles").font(.system(size: 12)).foregroundStyle(T.purple)
-            Text("Orchestrator").font(T.ui(13.5, .semibold)).foregroundStyle(T.text).fixedSize()
-            OrchestratorProjectPicker(session: session, docked: true)
-            SourceControlButton(on: scm.v, size: B.small) { withAnimation(M.snappy) { scm.v.toggle() } }
-            if live { LiveBadge().fixedSize().transition(.scale.combined(with: .opacity)) }
-            Spacer(minLength: 6)
-            MoreMenu(size: B.small) {
-                Button { model.unpinOrchestrator() } label: { Label("Unpin", systemImage: "pin.slash") }
-            }
-            IconButton(icon: "arrow.right.to.line", help: "Collapse (⌥⌘O): it stays pinned", size: B.small) { model.toggleDock() }
-        }
-        .padding(.leading, 14).padding(.trailing, 8)
-        .frame(height: T.headerHeight)
-        .overlay(alignment: .bottom) { Rectangle().fill(T.line).frame(height: 1) }
-        .animation(M.snappy, value: live)
-    }
-}
-
-/// The folded dock: a strip with the orchestrator's mark; click to unfold.
-struct DockStrip: View {
-    @Environment(AppModel.self) var model
-    let session: Session
-    @StateObject private var hover = Box(false)
-
-    var body: some View {
-        VStack(spacing: 10) {
-            IconButton(icon: "arrow.left.to.line", help: "Expand the orchestrator (⌥⌘O)", size: B.small) { model.toggleDock() }
-                .padding(.top, 10)
-            ZStack {
-                if model.isLive(session) && !model.isAwaiting(session) { LiveIcon(size: 11) }
-                else { Image(systemName: "sparkles").font(.system(size: 12)).foregroundStyle(T.purple) }
-            }
-            .overlay(alignment: .topTrailing) {
-                if session.unread && !model.isLive(session) { Circle().fill(T.accent).frame(width: 6, height: 6).offset(x: 4, y: -3) }
-            }
-            GeometryReader { g in
-                Text(model.orchestratorTitle(session))
-                    .font(T.ui(12.5, .medium)).foregroundStyle(hover.v ? T.text : T.text2)
-                    .lineLimit(1)
-                    .frame(width: g.size.height, height: 20, alignment: .leading)
-                    .rotationEffect(.degrees(90))
-                    .frame(width: g.size.width, height: g.size.height)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(hover.v ? T.hover.opacity(0.5) : T.bg.opacity(0.35))
-        .contentShape(Rectangle())
-        .onTapGesture { model.toggleDock() }
-        .hoverBox(hover)
-        .help("Expand the orchestrator (⌥⌘O)")
-    }
-}
-
-/// The dock's leading hairline: drag to resize, double-click for the default.
-struct DockDivider: View {
-    @Environment(AppModel.self) var model
-    let total: CGFloat
-    @StateObject private var hover = Box(false)
-    @StateObject private var start = Box<CGFloat?>(nil)
-
-    var body: some View {
-        Rectangle().fill(hover.v || start.v != nil ? T.accent.opacity(0.7) : T.line)
-            .frame(width: 1)
-            .overlay {
-                Color.clear.frame(width: 9).contentShape(Rectangle())
-                    .onHover { inside in
-                        withAnimation(M.hover) { hover.v = inside }
-                        if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
-                    }
-                    .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
-                        .onChanged { v in
-                            if start.v == nil { start.v = model.pinnedShare }
-                            let r = AppModel.pinShareRange
-                            model.pinnedShare = min(max((start.v ?? 0.35) - v.translation.width / max(total, 1), r.lowerBound), r.upperBound)
-                        }
-                        .onEnded { _ in start.v = nil })
-                    .onTapGesture(count: 2) { withAnimation(M.snappy) { model.pinnedShare = 0.35 } }
-            }
-            .help("Drag to resize; double-click to reset")
-            .zIndex(1)
-    }
-}
-
 /// One pane's content: the same views the single chat always showed.
 struct PaneContent: View {
     @Environment(AppModel.self) var model
@@ -949,8 +755,7 @@ struct PaneContent: View {
         if run.isEmpty {
             Color.clear
         } else if tab == "changes" {
-            // A worker's Changes (its worktree); an orchestrator's Source Control (its project's checkout).
-            if model.isOrchestratorRun(run) { SourceControlView(runId: run) } else { ChangesView(runId: run) }
+            ChangesView(runId: run)
         } else if tab == "term" {
             TerminalTab(runId: run)
         } else if tab.hasPrefix("web-"), let t = model.browserTabs[run]?.first(where: { "web-\($0.id)" == tab }) {
@@ -1066,36 +871,24 @@ struct PaneCommands: Commands {
 
     var body: some Commands {
         CommandMenu("Pane") {
-            Button { model.splitRight() } label: { Label("Split Right", systemImage: "rectangle.split.2x1") }
-                .keyboardShortcut("\\")
+            HotkeyItem(model: model, id: "split", title: "Split Right", icon: "rectangle.split.2x1")
                 .disabled(!model.isChatRoute)
-            Button { model.closeFocusedPane() } label: { Label("Close Pane", systemImage: "xmark.rectangle") }
-                .keyboardShortcut("w", modifiers: [.command, .shift])
+            HotkeyItem(model: model, id: "close-pane", title: "Close Pane", icon: "xmark.rectangle")
                 .disabled(!model.isSplit || !model.isChatRoute)
             Divider()
-            Button { model.stepPane(-1) } label: { Label("Focus Previous Pane", systemImage: "arrow.left.to.line") }
-                .keyboardShortcut(.leftArrow, modifiers: [.command, .option])
+            HotkeyItem(model: model, id: "prev-pane", title: "Focus Previous Pane", icon: "arrow.left.to.line")
                 .disabled(!model.isSplit || !model.isChatRoute)
-            Button { model.stepPane(1) } label: { Label("Focus Next Pane", systemImage: "arrow.right.to.line") }
-                .keyboardShortcut(.rightArrow, modifiers: [.command, .option])
+            HotkeyItem(model: model, id: "next-pane", title: "Focus Next Pane", icon: "arrow.right.to.line")
                 .disabled(!model.isSplit || !model.isChatRoute)
             Divider()
-            Button { model.togglePin() } label: {
-                Label(model.pinnedSession == nil ? "Pin Orchestrator to the Right" : "Unpin Orchestrator", systemImage: model.pinnedSession == nil ? "pin" : "pin.slash")
-            }
-            Button { model.toggleDock() } label: {
-                Label(model.pinnedCollapsed ? "Expand Pinned Orchestrator" : "Collapse Pinned Orchestrator", systemImage: "sidebar.right")
-            }
-            .keyboardShortcut("o", modifiers: [.command, .option])
-            .disabled(!model.dockShown)
+            HotkeyItem(model: model, id: "panel", title: model.onChatPage && !model.panelCollapsed ? "Hide Orchestrator" : "Show Orchestrator", icon: "sidebar.right")
             Divider()
             // One stop for the focused chat on any tab; the composer's stop square says ⌘. too.
-            Button { let id = model.openId; Task { await model.stop(id) } } label: { Label("Stop Turn", systemImage: "stop.fill") }
-                .keyboardShortcut(".")
+            HotkeyItem(model: model, id: "stop", title: "Stop Turn", icon: "stop.fill")
                 .disabled(!model.isChatRoute || !(model.sessions.first { $0.id == model.openId }.map(model.isLive) ?? false))
             Divider()
-            Button { if case .session(let id) = model.route { withAnimation(M.snappy) { model.showTab("changes", of: id) } } } label: { Label("Changes", systemImage: "plusminus") }
-                .disabled(!model.isChatRoute)
+            HotkeyItem(model: model, id: "changes", title: "Changes", icon: "plusminus")
+                .disabled(!model.onChatPage)
             Button { if case .session(let id) = model.route { model.openTerminalTab(id) } } label: { Label("Terminal", systemImage: "terminal") }
                 .disabled(!model.isChatRoute)
         }
@@ -1121,5 +914,14 @@ extension AppModel {
     }
 
     var showsDetails: Bool { panes.indices.contains(focusedPane) ? paneShowsDetails(panes[focusedPane]) : false }
+    /// A chat in the panes (not a project's page or its Source Control).
     var isChatRoute: Bool { if case .session = route { return true }; return false }
+    /// The page with the orchestrator panel: a chat, a project's page, its Source Control.
+    var onChatPage: Bool { Self.isChatPage(route) }
+    static func isChatPage(_ r: Route) -> Bool {
+        switch r {
+        case .session, .project, .git: return true
+        default: return false
+        }
+    }
 }

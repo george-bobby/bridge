@@ -42,7 +42,7 @@ const mention = (n, { user = "UBOB", thread = n, who = "Bob", channelId = "C1" }
 });
 
 watch.useConnector(fake);
-store.writeConfig({ harness: { slackWatch: "triage", mode: "away", relay: true } });
+store.writeConfig({ harness: { slackWatch: "triage" } });
 // Relay turns are captured rather than run: no agent in these tests.
 const relayed = [];
 require("../server/jobs").startFollowup = (runId, text) => relayed.push({ runId, text });
@@ -68,7 +68,7 @@ test("a new mention becomes one Inbox item per thread; your own are ignored", as
   assert.equal(harness.inbox().counts.slack, 1);
 });
 
-test("triage mode hands new items to the orchestrator, away included", () => {
+test("triage mode hands new items to the orchestrator, whatever relay says", () => {
   const held = relayed;
   assert.equal(held.length, 1, "the second message in the same thread isn't a new item");
   assert.match(held[0].text, /SLACK 1 new item/);

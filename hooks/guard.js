@@ -16,7 +16,7 @@
  *          and outward writes (Slack posts, Linear edits, PR merges, ...).
  *          Under the dashboard's `--permission-prompt-tool stdio` this becomes
  *          an Allow/Deny card showing the exact payload (or Bridge answers it
- *          itself, server/modes.js live()); in a terminal it is the normal
+ *          itself, server/relay.js live()); in a terminal it is the normal
  *          permission prompt.
  *   (none) everything else falls through to the session's own permission mode.
  *
