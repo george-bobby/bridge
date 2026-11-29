@@ -183,6 +183,6 @@ test("the orchestrator's relay line: one, on or off, short and stable", () => {
     assert.equal(text.split("\n").length, 1, "one line");
     assert.ok(text.length / 4 < 100, `~${Math.round(text.length / 4)} tokens`);
   }
-  for (const what of ["`decide`", "`merge <id>`", "relaunch lost", "digest"]) assert.ok(on.includes(what), what);
+  for (const what of ["`decide`", "`merge <id>`", "relaunches lost", "digest"]) assert.ok(on.includes(what), what);
   assert.equal(relay.line(true, { user: "Alex" }), on, "same text every turn");
 });

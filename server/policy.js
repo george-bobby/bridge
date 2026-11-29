@@ -856,10 +856,10 @@ function real(p, hops = 0) {
 
 /**
  * Bridge's data folder holds the policy, projects (relay, auto-merge) and task
- * meta this guard reads,
- * every chat, and the rules and memory every session is given: one Write there
- * would relax every gate. A session writes only its own report, memory
- * proposals and pipeline plans; the rest is the app's (and bin/bridge's).
+ * meta this guard reads, every chat, and the rules and memory every session is
+ * given: one Write there would relax every gate. A session writes only its own
+ * report, memory proposals and pipeline plans; the rest is the app's (and
+ * bin/bridge's).
  */
 function checkStateWrite(p, task) {
   if (!p) return null;
