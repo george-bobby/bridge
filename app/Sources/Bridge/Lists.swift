@@ -234,8 +234,9 @@ struct SessionRow: View {
     }
 }
 
-/// Every session's right-click menu (sidebar, board, lists, panes, the chat's ⋯):
-/// open, then where else it opens, its state, copy, and archive or clear last.
+/// Every session's right-click menu (sidebar, board, lists, panes, the chat's
+/// and the orchestrator panel's ⋯): open, then where else it opens, its
+/// state, copy, and archive or clear last.
 struct SessionMenu: View {
     @Environment(AppModel.self) var model
     let session: Session
@@ -248,7 +249,8 @@ struct SessionMenu: View {
 
     var body: some View {
         let s = session
-        if !inChat {
+        // An orchestrator lives in the panel: no pane or tab of its own.
+        if !inChat && !s.isOrchestrator {
             Section {
                 Button { model.open(s.id) } label: { Label("Open", systemImage: "arrow.up.forward.app") }
                 Button { model.openToSide(s.id) } label: { Label("Open to the Side", systemImage: "rectangle.split.2x1") }
@@ -408,7 +410,7 @@ struct HomeView: View {
     var body: some View {
         VStack(spacing: 0) {
             PageHeader(title: "Home", icon: "house") {
-                IconButton(icon: "arrow.clockwise", help: "Refresh (⌘R)", spinning: !model.refreshing.isEmpty) { Task { await model.refreshAll() } }
+                IconButton(icon: "arrow.clockwise", help: "Refresh (\(KeyMap.shared.label("refresh")))", spinning: !model.refreshing.isEmpty) { Task { await model.refreshAll() } }
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
@@ -421,7 +423,7 @@ struct HomeView: View {
                             AskRow(icon: "lock.open", title: p["title"].nonEmpty ?? p["runId"].string,
                                    text: "Allow \(p["display"].nonEmpty ?? p["tool"].string)? `\(p["command"].nonEmpty ?? p["summary"].string)`")
                         }
-                        ForEach(model.decisions.prefix(4), id: \.self) { d in
+                        ForEach(model.asks.prefix(4), id: \.self) { d in
                             AskRow(icon: d["kind"].string == "action" ? "hand.raised" : "questionmark.bubble", title: d["title"].nonEmpty ?? d["taskId"].string, text: d["text"].string)
                         }
                         ForEach(model.needsSessions.prefix(6)) { SessionRow(session: $0) }
@@ -503,7 +505,7 @@ private struct AskRow: View {
                 Spacer()
             }
         }
-        .onTapGesture { model.inboxTab = "decisions"; model.route = .inbox }
+        .onTapGesture { model.openInbox("asks") }
     }
 }
 
@@ -623,7 +625,7 @@ struct BoardView: View {
                 ArchivedToggle()
                 ProjectFilterMenu()
                 SearchField(text: $query.v).frame(width: 200)
-                IconButton(icon: "plus", help: "New task (⌘N)") { model.compose(in: model.contextProject) }
+                IconButton(icon: "plus", help: "New task (\(KeyMap.shared.label("new-task")))") { model.compose(in: model.contextProject) }
             }
             GeometryReader { g in
                 // Columns share the width, down to 220pt each; below that the board scrolls.
@@ -783,7 +785,7 @@ struct SessionsView: View {
                 ArchivedToggle()
                 ProjectFilterMenu()
                 SearchField(text: $query.v).frame(width: 200)
-                IconButton(icon: "plus", help: "New task (⌘N)") { model.compose(in: model.contextProject) }
+                IconButton(icon: "plus", help: "New task (\(KeyMap.shared.label("new-task")))") { model.compose(in: model.contextProject) }
             }
             if model.showArchived { archivedList } else { liveList }
         }
@@ -813,21 +815,6 @@ struct SessionsView: View {
         return VStack(spacing: 0) {
             ScrollView {
                 LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
-                    if let o = model.sessions.first(where: { $0.id == model.orchestratorId(model.projectFilter) }) ?? model.orchestrator {
-                        HoverRow(height: 40) {
-                            HStack(spacing: 10) {
-                                Image(systemName: "sparkles").foregroundStyle(T.purple).frame(width: 14)
-                                Text("Orchestrator").font(T.ui(13, .medium))
-                                if let p = model.orchestratorProject(o) { Text(p).font(T.ui(12.5)).foregroundStyle(T.text3) }
-                                Text("Hand it work; it starts sessions and keeps track of them").font(T.ui(12.5)).foregroundStyle(T.text3)
-                                Spacer()
-                                if model.isLive(o) { LiveIcon(size: 12) }
-                            }
-                        }
-                        .onTapGesture { model.open(o.id) }
-                        .contextMenu { SessionMenu(session: o) }
-                        Hairline()
-                    }
                     ForEach([Column.needs, .doing, .review, .backlog, .done]) { c in
                         let rows = all.filter { model.column(of: $0) == c }
                         if !rows.isEmpty {
@@ -862,7 +849,7 @@ struct PullsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader(title: "GitHub", subtitle: model.pulls["login"].nonEmpty.map { "@\($0)" } ?? "", icon: "arrow.triangle.pull") {
+            PageHeader(title: "GitHub", subtitle: model.pulls["login"].nonEmpty.map { "@\($0)" } ?? "", icon: SourceKind.github.icon) {
                 if model.githubAccounts.count > 1 { GithubAccountPicker() }
                 SlidingTabs(tabs: [
                     .init(id: "all", label: "All"),

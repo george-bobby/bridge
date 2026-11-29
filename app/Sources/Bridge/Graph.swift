@@ -1,9 +1,9 @@
 import SwiftUI
 
-// MARK: - Source Control (an orchestrator's tab)
+// MARK: - Source Control (a project's Git page)
 
-/// An orchestrator doesn't build, so its second tab isn't a session's diff:
-/// it's VS Code's Source Control for the project's checkout. Branch with
+/// VS Code's Source Control for a project's checkout, through its
+/// orchestrator's run (which works there; `GitPage`). Branch with
 /// ahead/behind, fetch / pull / push / sync, a commit box, the changed files
 /// as a tree and the commit graph; the right side shows the picked file's
 /// diff or the picked commit. Pull only fast-forwards and push never forces.

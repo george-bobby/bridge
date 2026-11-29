@@ -25,13 +25,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// Dev aid: render every page of the window to PNGs, for checking the UI
     /// without screen-recording permission. `BRIDGE_SNAPSHOT_DIR=/tmp/x Bridge`.
     private func snapshots(to dir: String) {
-        let routes: [(String, Route)] = [("home", .home), ("board", .board), ("sessions", .sessions), ("archived", .sessions), ("pulls", .pulls), ("linear", .linear), ("vercel", .vercel), ("incidents", .incidents), ("granola", .granola), ("datadog", .datadog), ("modal", .modal), ("inbox", .inbox), ("inbox-todos", .inbox), ("memory", .memory), ("slack", .slack), ("usage", .usage), ("settings", .settings), ("compose", .compose), ("settings-appearance", .settings), ("settings-agents", .settings), ("settings-rules", .settings), ("settings-pipeline", .settings), ("settings-mcp", .settings), ("settings-skills", .settings), ("skill-edit", .settings), ("settings-plugins", .settings), ("settings-tokens", .settings), ("tokens-mcp", .settings), ("mcp-tools", .settings), ("mcp-add", .settings), ("settings-sources", .settings), ("settings-projects", .settings), ("settings-notifications", .settings), ("settings-advanced", .settings)]
+        let routes: [(String, Route)] = [("home", .home), ("board", .board), ("sessions", .sessions), ("archived", .sessions), ("pulls", .pulls), ("linear", .linear), ("vercel", .vercel), ("incidents", .incidents), ("granola", .granola), ("datadog", .datadog), ("modal", .modal), ("inbox", .inbox), ("inbox-decisions", .inbox), ("inbox-activity", .inbox), ("memory", .memory), ("slack", .slack), ("usage", .usage), ("settings", .settings), ("compose", .compose), ("settings-general", .settings), ("settings-agents", .settings), ("settings-instructions", .settings), ("settings-mcp", .settings), ("settings-skills", .settings), ("skill-edit", .settings), ("settings-plugins", .settings), ("settings-tokens", .settings), ("tokens-mcp", .settings), ("mcp-tools", .settings), ("mcp-add", .settings), ("settings-sources", .settings), ("settings-projects", .settings), ("settings-notifications", .settings), ("settings-shortcuts", .settings), ("settings-advanced", .settings), ("settings-docs", .settings)]
         let browser = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_URL"]
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 8_000_000_000)
             var pages = routes
             let chat = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_CHAT"]
-            if let s = model.sessions.first(where: { $0.id == chat }) ?? model.boardSessions.first(where: { $0.worked }) ?? model.orchestrator { pages.append(("chat", .session(s.id))) }
+            if let s = model.boardSessions.first(where: { $0.id == chat }) ?? model.boardSessions.first(where: { $0.worked }) { pages.append(("chat", .session(s.id))) }
             pages.append(("palette", .board))
             pages.append(("import", .home))
             pages += [("archive-dialog", .sessions), ("archive-dirty", .sessions)]
@@ -39,13 +39,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 pages.append(("collapsed", last.1))
                 if browser != nil { pages.append(("browser", last.1)) }
                 pages.append(("preview", last.1))
-                pages += [("split", last.1), ("split-details", last.1), ("split-wide", last.1), ("split4", last.1), ("messages", last.1), ("messages-split", last.1), ("messages-list", last.1), ("drop", last.1), ("terminal", last.1), ("console", last.1), ("task", last.1), ("task-live", last.1), ("task-bash", last.1), ("tasks", last.1), ("pinned", last.1), ("pinned-collapsed", last.1), ("split-props", last.1)]
+                pages += [("split", last.1), ("split-details", last.1), ("split-wide", last.1), ("split4", last.1), ("messages", last.1), ("messages-split", last.1), ("messages-list", last.1), ("drop", last.1), ("terminal", last.1), ("console", last.1), ("task", last.1), ("task-live", last.1), ("task-bash", last.1), ("tasks", last.1), ("panel-collapsed", last.1), ("split-props", last.1)]
             }
-            // The Changes tree in a worker's chat; Source Control in an orchestrator's.
+            // A worker's Changes tree; a project's page with no chat open and its Source Control (the panel's Git).
             if let last = pages.first(where: { $0.0 == "chat" }) { pages.append(("changes", last.1)) }
-            if let o = model.orchestrator { pages.append(("scm", .session(o.id))) }
+            if let o = model.sessions.filter(\.isOrchestrator).max(by: { $0.j["messages"].int < $1.j["messages"].int }) { pages += [("project", .project(o.project)), ("git", .git(o.project))] }
             let hidden = model.sidebarHidden
-            let pin = (model.pinnedRun, model.pinnedCollapsed)
+            let folded = model.panelCollapsed
             if let only = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_PAGES"]?.split(separator: ",").map(String.init) {
                 pages = pages.filter { only.contains($0.0) }
             }
@@ -54,16 +54,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 model.importOpen = name == "import"
                 model.sidebarHidden = name == "collapsed"
                 model.showArchived = name == "archived"
-                if route == .inbox { model.inboxTab = name == "inbox-todos" ? "todos" : "decisions" }
+                if route == .inbox { model.inboxTab = name.hasPrefix("inbox-") ? String(name.dropFirst(6)) : "asks" }
                 if route == .settings { model.settingsPane = name.hasPrefix("settings-") ? String(name.dropFirst(9)) : "general" }
+                model.panelCollapsed = name == "panel-collapsed"
                 if name == "browser", case .session(let id) = route, let browser { model.open(id); model.openBrowser(id, url: browser) }
                 // A PR's preview deployment, opened the way a click on it does.
                 if name == "preview", case .session(let id) = route, let s = model.sessions.first(where: { $0.id == id }), let p = model.previews(for: s).first {
                     model.openPreview(p.url, run: id); model.openPreview(p.url, run: id)   // twice: the second reuses the tab
                 }
-                if name.hasPrefix("split") || name.hasPrefix("messages") || name.hasPrefix("pinned") || name == "tasks", case .session(let id) = route { model.panes = [Pane(run: id)]; model.focusedPane = 0 }
-                // The orchestrator pinned beside a worker's chat, open and folded.
-                if name.hasPrefix("pinned") { model.pinnedRun = model.orchestrator?.id ?? "orchestrator"; model.pinnedCollapsed = name == "pinned-collapsed" }
+                if name.hasPrefix("split") || name.hasPrefix("messages") || name.hasPrefix("panel") || name == "tasks", case .session(let id) = route { model.panes = [Pane(run: id)]; model.focusedPane = 0 }
                 // + › Show Details in the second of two panes.
                 if name == "split-props", case .session(let id) = route { model.open(id); model.splitRight(); model.toggleDetails(model.panes.last?.id) }
                 if case .session(let id) = route { model.open(id) } else { model.route = route }
@@ -87,7 +86,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 if name == "drop" { model.paneDragActive = true; model.dropZone = model.panes.last.map { DropZone(pane: $0.id, edge: model.isSplit ? .center : .trailing) } }
                 else if model.paneDragActive { model.paneDragActive = false; model.dropZone = nil }
                 if name == "terminal", case .session(let id) = route { model.openTerminalTab(id) }
-                if name == "changes" || name == "scm", case .session(let id) = route { model.panes = [Pane(run: id)]; model.focusedPane = 0; model.open(id); model.showTab("changes", of: id) }
+                if name == "changes", case .session(let id) = route { model.panes = [Pane(run: id)]; model.focusedPane = 0; model.open(id); model.showTab("changes", of: id) }
                 // The VS Code-style panel under the chat, with two shells.
                 if name == "console" {
                     if ConsoleStore.shared.shells.isEmpty { ConsoleStore.shared.add(model.contextFolder); ConsoleStore.shared.add(NSHomeDirectory()) }
@@ -148,7 +147,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 }
             }
             model.sidebarHidden = hidden
-            (model.pinnedRun, model.pinnedCollapsed) = pin
+            model.panelCollapsed = folded
             // The sidebar's usage popover lives in its own window: render it directly.
             let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             let card = ImageRenderer(content: UsageCard(providers: model.usageProviders) {}.background(T.raised).environment(\.colorScheme, dark ? .dark : .light))
@@ -207,75 +206,57 @@ let navOrder: [(label: String, icon: String, route: Route)] = [
     ("Home", "house", .home),
     ("Inbox", "tray", .inbox),
     ("Sessions", "rectangle.stack", .sessions),
-    ("Slack", "number", .slack),
-    ("GitHub", "arrow.triangle.pull", .pulls),
-    ("Linear", "circle.lefthalf.filled", .linear),
-    ("Vercel", "triangle", .vercel),
-    ("incident.io", "flame", .incidents),
-    ("Granola", "note.text", .granola),
-    ("Datadog", "waveform.path.ecg", .datadog),
-    ("Modal", "server.rack", .modal),
+] + SourceKind.allCases.map { ($0.label, $0.icon, $0.route) } + [
     ("Memory", "book.closed", .memory),
     ("Usage", "gauge.with.dots.needle.50percent", .usage),
 ]
 
+/// The menus. Each item with a key is a `HotkeyItem`: the key is Settings ›
+/// Shortcuts' (Keys.swift runs it), the menu only shows it.
 struct BridgeCommands: Commands {
     let model: AppModel
 
-    @MainActor func addSelection() {
-        let pb = NSPasteboard.general
-        let before = pb.changeCount
-        let saved = pb.string(forType: .string)
-        NSApp.sendAction(#selector(NSText.copy(_:)), to: nil, from: nil)
-        if pb.changeCount != before, let picked = pb.string(forType: .string), !picked.isEmpty {
-            model.quoteIntoComposer(picked)
-            if let saved { pb.clearContents(); pb.setString(saved, forType: .string) }
-        } else {
-            model.focusComposer += 1
-        }
-    }
-
     var body: some Commands {
         CommandGroup(replacing: .appSettings) {
-            Button { model.navigate(.settings) } label: { Label("Settings…", systemImage: "gearshape") }.keyboardShortcut(",")
+            HotkeyItem(model: model, id: "settings", title: "Settings…", icon: "gearshape")
         }
         CommandGroup(replacing: .newItem) {
-            Button { model.compose(in: model.contextProject) } label: { Label("New Task…", systemImage: "square.and.pencil") }.keyboardShortcut("n")
-            Button {
-                if case .session(let id) = model.route { model.openBrowser(id, url: "") }
-            } label: { Label("New Browser Tab", systemImage: "globe") }
-            .keyboardShortcut("t")
-            Button { model.openImport() } label: { Label("Import Chat…", systemImage: "square.and.arrow.down.on.square") }
-                .keyboardShortcut("i", modifiers: [.command, .shift])
+            HotkeyItem(model: model, id: "new-task", title: "New Task…", icon: "square.and.pencil")
+            HotkeyItem(model: model, id: "browser-tab", title: "New Browser Tab", icon: "globe")
+            HotkeyItem(model: model, id: "import", title: "Import Chat…", icon: "square.and.arrow.down.on.square")
         }
         CommandGroup(after: .pasteboard) {
             Divider()
-            Button { addSelection() } label: { Label("Quote in Reply", systemImage: "text.quote") }.keyboardShortcut("l")
+            HotkeyItem(model: model, id: "quote", title: "Quote in Reply", icon: "text.quote")
         }
         CommandGroup(before: .sidebar) {
-            Button { model.toggleSidebar() } label: { Label("Toggle Sidebar", systemImage: "sidebar.left") }.keyboardShortcut("b")
-            Button { model.toggleDetails() } label: { Label("Toggle Details", systemImage: "sidebar.right") }.keyboardShortcut("i", modifiers: [.command, .option])
+            HotkeyItem(model: model, id: "sidebar", title: "Toggle Sidebar", icon: "sidebar.left")
+            HotkeyItem(model: model, id: "details", title: "Toggle Details", icon: "sidebar.right")
             Divider()
         }
         CommandMenu("Go") {
-            Button { model.paletteOpen = true } label: { Label("Command Menu…", systemImage: "command") }.keyboardShortcut("k")
+            HotkeyItem(model: model, id: "palette", title: "Command Menu…", icon: "command")
             Divider()
-            // ⌘1…⌘9 for the first nine; the rest are in the menu and ⌘K.
-            ForEach(Array(navOrder.prefix(9).enumerated()), id: \.offset) { i, item in
-                Button { model.navigate(item.route) } label: { Label(item.label, systemImage: item.icon) }.keyboardShortcut(KeyEquivalent(Character("\(i + 1)")))
+            ForEach(navOrder, id: \.label) { item in
+                HotkeyItem(model: model, id: Hotkey.navId(item.label), title: item.label, icon: item.icon)
             }
-            ForEach(navOrder.dropFirst(9), id: \.label) { item in
-                Button { model.navigate(item.route) } label: { Label(item.label, systemImage: item.icon) }
-            }
+            Menu {
+                HotkeyItem(model: model, id: "inbox-asks", title: "Asks", icon: "questionmark.bubble")
+                HotkeyItem(model: model, id: "inbox-decisions", title: "Decisions", icon: "checklist")
+                HotkeyItem(model: model, id: "inbox-activity", title: "Activity", icon: "clock")
+            } label: { Label("Inbox Tabs", systemImage: "tray") }
             Divider()
-            Button { model.back() } label: { Label("Back", systemImage: "chevron.left") }.keyboardShortcut("[")
-            Button { model.forward() } label: { Label("Forward", systemImage: "chevron.right") }.keyboardShortcut("]")
-            Button { model.stepChat(-1) } label: { Label("Previous Chat", systemImage: "chevron.up") }.keyboardShortcut(.upArrow, modifiers: [.command, .option])
-            Button { model.stepChat(1) } label: { Label("Next Chat", systemImage: "chevron.down") }.keyboardShortcut(.downArrow, modifiers: [.command, .option])
+            HotkeyItem(model: model, id: "back", title: "Back", icon: "chevron.left")
+            HotkeyItem(model: model, id: "forward", title: "Forward", icon: "chevron.right")
+            HotkeyItem(model: model, id: "prev-chat", title: "Previous Chat", icon: "chevron.up")
+            HotkeyItem(model: model, id: "next-chat", title: "Next Chat", icon: "chevron.down")
             Divider()
-            Button { model.openOrchestrator(model.contextProject) } label: { Label("Orchestrator", systemImage: "sparkles") }.keyboardShortcut("o")
+            HotkeyItem(model: model, id: "orchestrator", title: "Ask the Orchestrator", icon: "sparkles")
+            HotkeyItem(model: model, id: "brief", title: "Brief Me", icon: "sparkles.rectangle.stack")
+            HotkeyItem(model: model, id: "catch-up", title: "Catch Up", icon: "text.bubble")
+            Divider()
             Button { model.addProject() } label: { Label("Add Project…", systemImage: "folder.badge.plus") }
-            Button { Task { await model.refreshAll() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }.keyboardShortcut("r")
+            HotkeyItem(model: model, id: "refresh", title: "Refresh", icon: "arrow.clockwise")
         }
     }
 }
@@ -314,6 +295,7 @@ struct RootView: View {
             .padding(.leading, model.sidebarHidden ? T.panelInset : 0)
         }
         .onAppear { Keys.install(model) }
+        .onReceive(NotificationCenter.default.publisher(for: .richDocLink)) { model.openDocs($0.object as? String ?? "") }
         .background(VisualEffect(material: .sidebar))
         .background(T.bg.opacity(0.55))
         .background(WindowChrome(center: Chrome.center(sidebarHidden: model.sidebarHidden)))
@@ -322,10 +304,10 @@ struct RootView: View {
         .ignoresSafeArea()
         .overlay(alignment: .topLeading) {
             HStack(spacing: 2) {
-                IconButton(icon: "sidebar.left", help: model.sidebarHidden ? "Show sidebar (⌘B)" : "Hide sidebar (⌘B)") { model.toggleSidebar() }
-                IconButton(icon: "chevron.left", help: "Back (⌘[)") { model.back() }
+                IconButton(icon: "sidebar.left", help: "\(model.sidebarHidden ? "Show" : "Hide") sidebar (\(KeyMap.shared.label("sidebar")))") { model.toggleSidebar() }
+                IconButton(icon: "chevron.left", help: "Back (\(KeyMap.shared.label("back")))") { model.back() }
                     .disabled(model.backStack.isEmpty)
-                IconButton(icon: "chevron.right", help: "Forward (⌘])") { model.forward() }
+                IconButton(icon: "chevron.right", help: "Forward (\(KeyMap.shared.label("forward")))") { model.forward() }
                     .disabled(model.forwardStack.isEmpty)
             }
             .frame(height: 28)
@@ -370,7 +352,7 @@ struct RootView: View {
         case .memory: MemoryView()
         case .settings: SettingsView()
         case .compose: ComposePage()
-        case .session(let id): DockedChat(id: id)
+        case .session, .project, .git: ChatPage()
         }
     }
 }
@@ -512,7 +494,7 @@ struct NavItem: View {
         let on = model.route == route || also.contains(model.route)
         Button { model.route = route } label: {
             HStack(spacing: 10) {
-                Image(systemName: icon).font(.system(size: 13.5, weight: .medium)).frame(width: 18)
+                NavIcon(icon: icon).frame(width: 18)
                     .foregroundStyle(on ? T.accent : T.text2)
                     .symbolEffect(.bounce, value: on)
                 Text(label).font(T.ui(13.5, on ? .medium : .regular)).foregroundStyle(on ? T.text : T.text2)
@@ -552,9 +534,9 @@ struct SessionNavItem: View {
         let pr = model.pr(for: session.prUrl)
         let twoLine = subtitle != nil || pr != nil || !session.prUrl.isEmpty
         HStack(alignment: twoLine ? .top : .center, spacing: 10) {
-            icon.frame(width: 18, height: 18)
+            SessionIcon(session: session).frame(width: 18, height: 18)
             VStack(alignment: .leading, spacing: 2) {
-                Text(session.isOrchestrator ? model.orchestratorTitle(session) : session.title).font(T.ui(13, on ? .medium : .regular)).foregroundStyle(on ? T.text : T.text2).lineLimit(1)
+                Text(session.title).font(T.ui(13, on ? .medium : .regular)).foregroundStyle(on ? T.text : T.text2).lineLimit(1)
                 metaLine(pr)
             }
             Spacer(minLength: 4)
@@ -588,13 +570,6 @@ struct SessionNavItem: View {
         .contextMenu { SessionMenu(session: session) }
     }
 
-    @ViewBuilder var icon: some View {
-        if session.isOrchestrator {
-            Image(systemName: "sparkles").font(.system(size: 12, weight: .medium)).foregroundStyle(T.purple)
-        } else {
-            SessionIcon(session: session)
-        }
-    }
 
     @ViewBuilder func marker(_ twoLine: Bool) -> some View {
         if model.isAwaiting(session) { PulseDot(color: T.orange).padding(.top, twoLine ? 6 : 0).transition(.scale.combined(with: .opacity)) }

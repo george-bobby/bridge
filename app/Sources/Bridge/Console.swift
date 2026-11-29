@@ -152,15 +152,12 @@ final class ConsoleStore: ObservableObject {
 }
 
 extension AppModel {
-    /// Where a new shell starts: the open session's folder, else the
-    /// filtered project's, else Default's folder, else home.
+    /// Where a new shell starts: the open chat's worktree, else the chat
+    /// page's or the filtered project's folder, else Default's, else home.
     var contextFolder: String {
         let fm = FileManager.default
-        if case .session(let id) = route, let s = sessions.first(where: { $0.id == id }) {
-            let dir = s.isOrchestrator || s.worktree.isEmpty ? (project(s.project)?.path ?? "") : s.worktree
-            if !dir.isEmpty, fm.fileExists(atPath: dir) { return dir }
-        }
-        if let p = projectFilter.flatMap(project), fm.fileExists(atPath: p.path) { return p.path }
+        if case .session(let id) = route, let dir = sessions.first(where: { $0.id == id })?.worktree, !dir.isEmpty, fm.fileExists(atPath: dir) { return dir }
+        if let p = contextProject.flatMap(project), fm.fileExists(atPath: p.path) { return p.path }
         if let root = project(AppModel.rootId)?.path, fm.fileExists(atPath: root) { return root }
         return NSHomeDirectory()
     }
