@@ -99,7 +99,7 @@ struct ImportSheet: View {
                 VStack(alignment: .leading, spacing: 2) {
                     Text("Import a chat").font(T.ui(15, .semibold))
                     Text("Your chats with Claude Code, Codex, Cursor and Devin on this Mac. Importing one carries it on here, in the same session.")
-                        .font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1)
+                        .font(T.ui(12)).foregroundStyle(T.text3).lineLimit(2).fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer()
                 Text("Into").font(T.ui(12)).foregroundStyle(T.text3)

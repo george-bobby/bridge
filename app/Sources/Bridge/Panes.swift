@@ -718,10 +718,6 @@ struct PaneHeader: View {
 
     @ViewBuilder func controls(_ s: Session?, live: Bool) -> some View {
         HStack(spacing: 1) {
-            if let s, model.isLive(s) {
-                IconButton(icon: "stop.fill", help: "Stop the running turn", size: 24, tint: T.red) { Task { await model.stop(s.id) } }
-                    .transition(.scale.combined(with: .opacity))
-            }
             if pane.tab == "chat" || pane.tab == "changes" {
                 IconButton(icon: "sidebar.right", help: pane.details ? "Hide details (⌥⌘I)" : "Show details (⌥⌘I)", size: 24, on: pane.details) {
                     model.toggleDetails(pane.id)
@@ -843,7 +839,8 @@ struct PinnedDock: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            PaneContent(run: session.id, tab: "chat")
+            // Its own composer per session: pinning another one starts fresh.
+            PaneContent(run: session.id, tab: "chat").id(session.id)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             if model.pinnedDetails {
                 DetailsDrawer(id: session.id, open: !model.pinnedDrawerFolded) { withAnimation(M.snappy) { model.pinnedDrawerFolded.toggle() } }
@@ -858,27 +855,13 @@ struct PinnedDock: View {
 
     var header: some View {
         let live = model.isLive(session) && !model.isAwaiting(session)
-        let project = model.orchestratorProject(session)
         return HStack(spacing: 8) {
             Image(systemName: "sparkles").font(.system(size: 12)).foregroundStyle(T.purple)
             Text("Orchestrator").font(T.ui(13.5, .semibold)).foregroundStyle(T.text).fixedSize()
-            if let project { Text(project).font(T.ui(12.5)).foregroundStyle(T.text3).lineLimit(1) }
+            OrchestratorProjectPicker(session: session, docked: true)
             if live { LiveBadge().fixedSize().transition(.scale.combined(with: .opacity)) }
             Spacer(minLength: 6)
-            if model.isLive(session) {
-                IconButton(icon: "stop.fill", help: "Stop the running turn", size: 24, tint: T.red) { Task { await model.stop(session.id) } }
-                    .transition(.scale.combined(with: .opacity))
-            }
             MoreMenu(size: B.small) {
-                if model.projects.count > 1 {
-                    Section("Pinned orchestrator") {
-                        ForEach(model.projects) { p in
-                            Toggle(p.name, isOn: Binding(get: { model.orchestratorId(p.id) == session.id },
-                                                         set: { if $0 { model.pinOrchestrator(project: p.id) } }))
-                        }
-                    }
-                    Divider()
-                }
                 Button {
                     withAnimation(M.snappy) { model.pinnedDetails.toggle(); model.pinnedDrawerFolded = false }
                 } label: { Label(model.pinnedDetails ? "Hide Properties" : "Properties", systemImage: "sidebar.right") }
@@ -1106,6 +1089,11 @@ struct PaneCommands: Commands {
             }
             .keyboardShortcut("o", modifiers: [.command, .option])
             .disabled(!model.dockShown)
+            Divider()
+            // One stop for the focused chat on any tab; the composer's stop square says ⌘. too.
+            Button { let id = model.openId; Task { await model.stop(id) } } label: { Label("Stop Turn", systemImage: "stop.fill") }
+                .keyboardShortcut(".")
+                .disabled(!model.isChatRoute || !(model.sessions.first { $0.id == model.openId }.map(model.isLive) ?? false))
             Divider()
             Button { if case .session(let id) = model.route { model.openTerminalTab(id) } } label: { Label("Session Terminal Tab", systemImage: "terminal") }
                 .disabled(!model.isChatRoute)

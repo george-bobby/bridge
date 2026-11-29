@@ -16,7 +16,7 @@ enum SourceKind: String, CaseIterable, Identifiable {
         case .github: return "GitHub"
         case .linear: return "Linear"
         case .vercel: return "Vercel"
-        case .incidents: return "Incidents"
+        case .incidents: return "incident.io"
         case .granola: return "Granola"
         case .datadog: return "Datadog"
         case .modal: return "Modal"
@@ -267,7 +267,7 @@ struct IncidentsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader(title: "Incidents", subtitle: model.incidents["configured"].bool ? "incident.io" : "", icon: "flame") {
+            PageHeader(title: "incident.io", subtitle: model.incidents["configured"].bool ? "live and recent incidents" : "", icon: "flame") {
                 IconButton(icon: "arrow.clockwise", help: "Refresh", spinning: model.refreshing.contains("incidents")) { Task { await model.load("incidents", refresh: true) } }
             }
             if let e = model.errors["incidents"], !e.isEmpty { ErrorBar(text: e) }

@@ -1261,4 +1261,16 @@ function permissions() {
   ];
 }
 
-module.exports = { REPO, changes, archive, seed, writeSessions, seedSkills, plugins, pulls, linear, ports, stopServer, slack, usage, agents, prActivity, mcp, git, history, vercel, incidents, granola, granolaNote, datadog, tokens, modal, modalApp, permissions };
+/** The Terminal tab: a real chat resumes its agent there; the demo only says
+ *  so, rather than starting the real Claude Code in your home folder. */
+function terminal(id) {
+  return {
+    workdir: (require("./tasks").readMeta(id) || {}).worktree || REPO,
+    resumed: true,
+    running: false,
+    path: process.env.PATH || "/usr/bin:/bin",
+    command: `printf '%s\\n' 'Demo: a real chat resumes its agent session here (claude --resume …), in its own worktree.'`,
+  };
+}
+
+module.exports = { REPO, terminal, changes, archive, seed, writeSessions, seedSkills, plugins, pulls, linear, ports, stopServer, slack, usage, agents, prActivity, mcp, git, history, vercel, incidents, granola, granolaNote, datadog, tokens, modal, modalApp, permissions };

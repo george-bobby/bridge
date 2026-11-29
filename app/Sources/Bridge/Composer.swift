@@ -217,7 +217,7 @@ struct PickerChip<Lead: View>: View {
     var body: some View {
         HStack(spacing: 6) {
             lead()
-            Text(text).font(T.ui(12, .medium)).lineLimit(1)
+            if !text.isEmpty { Text(text).font(T.ui(12, .medium)).lineLimit(1) }
             if !detail.isEmpty { Text(detail).font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1) }
             Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(T.text3)
                 .rotationEffect(.degrees(open ? 180 : 0))
@@ -287,12 +287,14 @@ struct AgentModelPicker: View {
     let effort: String
     let pick: (AgentKind, String) -> Void
     let setEffort: (String) -> Void
+    /// A narrow composer: the model without its effort.
+    var compact = false
     @StateObject private var open = Box(false)
     @ObservedObject private var data = ComposerData.shared
 
     var body: some View {
         Button { open.v.toggle() } label: {
-            PickerChip(text: model.modelLabel(agent, modelId), detail: effort.isEmpty || !(agent == .claude || agent == .codex) ? "" : Effort.label(effort), open: open.v) {
+            PickerChip(text: model.modelLabel(agent, modelId), detail: compact || effort.isEmpty || !(agent == .claude || agent == .codex) ? "" : Effort.label(effort), open: open.v) {
                 HStack(spacing: 4) {
                     AgentMark(agent: agent, size: 15)
                     if agent != .claude { Image(systemName: "shield.slash").font(.system(size: 9.5)).foregroundStyle(T.orange) }
@@ -606,6 +608,8 @@ enum AccessMode: String, CaseIterable, Identifiable {
 struct AccessPicker: View {
     let agent: AgentKind
     let mode: String
+    /// A narrow composer: the mode's icon alone.
+    var compact = false
     let pick: (String) -> Void
     @StateObject private var open = Box(false)
     @ObservedObject private var data = ComposerData.shared
@@ -613,7 +617,7 @@ struct AccessPicker: View {
     var body: some View {
         let m = AccessMode.of(mode)
         Button { open.v.toggle() } label: {
-            PickerChip(text: m.short, warn: m == .bypassPermissions, open: open.v) {
+            PickerChip(text: compact ? "" : m.short, warn: m == .bypassPermissions, open: open.v) {
                 Image(systemName: m.icon).font(.system(size: 11, weight: .medium)).foregroundStyle(m == .bypassPermissions ? T.orange : m.tint)
             }
         }
@@ -955,7 +959,11 @@ struct PromptEditor: View {
         .onAppear {
             ctl.focused = focused.wrappedValue
             guard ctl.monitor == nil else { return }
-            ctl.monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak ctl] e in ctl?.handle(e) ?? e }
+            // `ctl?.handle(e) ?? e` would hand back the very key handle() swallowed.
+            ctl.monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak ctl] e in
+                guard let ctl else { return e }
+                return ctl.handle(e)
+            }
         }
         .onDisappear { if let m = ctl.monitor { NSEvent.removeMonitor(m); ctl.monitor = nil } }
     }

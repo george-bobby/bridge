@@ -41,7 +41,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     }
     var blurb: String {
         switch self {
-        case .general: return "The server, how outcomes reach you, and what the Slack pipeline may do."
+        case .general: return "Appearance, the server, and how much Bridge asks you."
         case .agents: return "The agents on this Mac, and what a new session starts with."
         case .rules: return "House rules every session follows, in every repo: added to each worker's and orchestrator's instructions."
         case .pipeline: return "How every new session works its task: gather context, check it isn't built, plan or build, verify, open the PR and see it through review and CI."

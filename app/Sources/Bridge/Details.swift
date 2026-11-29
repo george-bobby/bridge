@@ -87,13 +87,18 @@ struct OrchestratorPanel: View {
 
     var body: some View {
         let p = model.project(session.project) ?? model.projects.first
-        let workers = model.boardSessions.filter { p == nil || $0.project == p!.id }
-        let live = workers.filter(model.isLive)
+        // Default's orchestrator oversees every session; a project's, its own.
+        let workers = model.boardSessions.filter { p == nil || p!.root || $0.project == p!.id }
+        let live = workers.filter { model.isLive($0) && model.column(of: $0) != .needs }
         PropSection(title: "Orchestrator") {
             VStack(alignment: .leading, spacing: 2) {
                 if let p {
-                    PropRow(label: "Project") { Text(p.name).font(T.ui(12.5)) }
-                    if !p.path.isEmpty { PropRow(label: "Repo") { CopyValue(text: p.path, shown: (p.path as NSString).lastPathComponent, what: "Path", reveal: true) } }
+                    PropRow(label: "Project") {
+                        HStack(spacing: 6) { ProjectBadge(project: p, size: 14); Text(p.name).font(T.ui(12.5)) }
+                    }
+                    if !p.path.isEmpty {
+                        PropRow(label: p.root ? "Folder" : "Repo") { CopyValue(text: p.path, shown: p.root ? p.shortPath : (p.path as NSString).lastPathComponent, what: "Path", reveal: true) }
+                    }
                 }
                 PropRow(label: "Sessions") {
                     Text(verbatim: live.isEmpty ? "\(workers.count)" : "\(live.count) running · \(workers.count)").font(T.ui(12.5)).monospacedDigit()
@@ -101,11 +106,9 @@ struct OrchestratorPanel: View {
             }
         }
         PropSection(title: "Actions") {
-            VStack(alignment: .leading, spacing: 6) {
-                Button { Task { await model.brief(session.id) } } label: { Label("Brief me", systemImage: "sparkles").frame(maxWidth: .infinity) }
-                    .buttonStyle(LButton())
-                Button { model.compose(in: p?.id) } label: { Label("New task", systemImage: "square.and.pencil").frame(maxWidth: .infinity) }
-                    .buttonStyle(LButton())
+            HStack(spacing: 6) {
+                BriefButton(orchestrator: session.id, fill: true)
+                CatchUpButton(orchestrator: session.id)
             }
         }
         if !workers.isEmpty {

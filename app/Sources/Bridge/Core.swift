@@ -241,6 +241,9 @@ final class Box<T>: ObservableObject {
 // MARK: - Formatting
 
 enum Fmt {
+    /// "1 turn", "3 turns".
+    static func plural(_ n: Int, _ word: String) -> String { "\(n) \(word)\(n == 1 ? "" : "s")" }
+
     /// "Checked just now" / "Checked 5m ago".
     static func checked(_ seconds: Double) -> String {
         let a = ago(seconds)

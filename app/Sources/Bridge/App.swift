@@ -210,7 +210,7 @@ let navOrder: [(label: String, icon: String, route: Route)] = [
     ("GitHub", "arrow.triangle.pull", .pulls),
     ("Linear", "circle.lefthalf.filled", .linear),
     ("Vercel", "triangle", .vercel),
-    ("Incidents", "flame", .incidents),
+    ("incident.io", "flame", .incidents),
     ("Granola", "note.text", .granola),
     ("Datadog", "waveform.path.ecg", .datadog),
     ("Modal", "server.rack", .modal),
@@ -239,7 +239,7 @@ struct BridgeCommands: Commands {
             Button { model.navigate(.settings) } label: { Label("Settings…", systemImage: "gearshape") }.keyboardShortcut(",")
         }
         CommandGroup(replacing: .newItem) {
-            Button { model.compose(in: model.projectFilter) } label: { Label("New Task…", systemImage: "square.and.pencil") }.keyboardShortcut("n")
+            Button { model.compose(in: model.contextProject) } label: { Label("New Task…", systemImage: "square.and.pencil") }.keyboardShortcut("n")
             Button {
                 if case .session(let id) = model.route { model.openBrowser(id, url: "") }
             } label: { Label("New Browser Tab", systemImage: "globe") }
@@ -273,7 +273,7 @@ struct BridgeCommands: Commands {
             Button { model.stepChat(-1) } label: { Label("Previous Chat", systemImage: "chevron.up") }.keyboardShortcut(.upArrow, modifiers: [.command, .option])
             Button { model.stepChat(1) } label: { Label("Next Chat", systemImage: "chevron.down") }.keyboardShortcut(.downArrow, modifiers: [.command, .option])
             Divider()
-            Button { model.openOrchestrator(model.projectFilter) } label: { Label("Orchestrator", systemImage: "sparkles") }.keyboardShortcut("o")
+            Button { model.openOrchestrator(model.contextProject) } label: { Label("Orchestrator", systemImage: "sparkles") }.keyboardShortcut("o")
             Button { model.addProject() } label: { Label("Add Project…", systemImage: "folder.badge.plus") }
             Button { Task { await model.loadSources(refresh: true); await model.loadAll() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }.keyboardShortcut("r")
         }
@@ -511,7 +511,7 @@ struct NavItem: View {
     var body: some View {
         let on = model.route == route || also.contains(model.route)
         Button { model.route = route } label: {
-            HStack(spacing: 9) {
+            HStack(spacing: 10) {
                 Image(systemName: icon).font(.system(size: 13.5, weight: .medium)).frame(width: 18)
                     .foregroundStyle(on ? T.accent : T.text2)
                     .symbolEffect(.bounce, value: on)
@@ -568,6 +568,7 @@ struct SessionNavItem: View {
         // A tap, not a Button: a Button tracks the mouse itself and a drag
         // never starts. ⌥-click opens the chat beside the focused pane.
         .onTapGesture {
+            card.close()
             if NSEvent.modifierFlags.contains(.option) { model.openToSide(session.id) } else { model.open(session.id) }
         }
         .hoverBox(hover)
@@ -876,11 +877,11 @@ struct MenuBarPanel: View {
             .padding(12)
             Hairline()
             let needs = model.boardSessions.filter { model.column(of: $0) == .needs }
-            let live = model.boardSessions.filter { model.isLive($0) }
+            let live = model.runningSessions
             if needs.isEmpty && live.isEmpty {
                 Text("Nothing running, nothing waiting.").font(T.ui(12)).foregroundStyle(T.text3).padding(12)
             }
-            ForEach(needs + live.filter { s in !needs.contains(where: { $0.id == s.id }) }) { s in
+            ForEach(needs + live) { s in
                 Button { show(s.id) } label: {
                     HStack(spacing: 8) {
                         SessionIcon(session: s)

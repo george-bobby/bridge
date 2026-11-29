@@ -98,7 +98,7 @@ struct ChatView: View {
 
     var header: some View {
         HStack(spacing: 10) {
-            if let s = session, let p = model.project(s.project), model.projects.count > 1 {
+            if let s = session, !s.isOrchestrator, let p = model.project(s.project), model.projects.count > 1 {
                 Button { model.projectFilter = p.id; model.navigate(.sessions) } label: { Text(p.name).font(T.ui(13.5)).foregroundStyle(T.text2) }.buttonStyle(.plain)
                 Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(T.text3)
             }
@@ -106,18 +106,13 @@ struct ChatView: View {
                 if s.isOrchestrator { Image(systemName: "sparkles").foregroundStyle(T.purple) } else { SessionIcon(session: s, size: 14) }
                 if !s.issueKey.isEmpty && !s.title.hasPrefix(s.issueKey) { Text(s.issueKey).font(T.mono(12.5)).foregroundStyle(T.text3) }
                 Text(s.isOrchestrator ? "Orchestrator" : s.title).font(T.ui(14, .semibold)).foregroundStyle(T.text).lineLimit(1)
+                if s.isOrchestrator { OrchestratorProjectPicker(session: s) }
                 if model.isLive(s) && !model.isAwaiting(s) { LiveBadge().transition(.scale.combined(with: .opacity)) }
             } else {
                 Text(run["who"].nonEmpty ?? id).font(T.ui(14, .semibold))
             }
             Spacer(minLength: 12)
             if let s = session {
-                if model.isLive(s) {
-                    Button { Task { await model.stop(id) } } label: { Label("Stop", systemImage: "stop.fill") }
-                        .buttonStyle(LButton(danger: true))
-                        .transition(.scale.combined(with: .opacity))
-                }
-                if s.isOrchestrator { BriefButton(orchestrator: s.id) }
                 if s.archived {
                     Button { Task { await model.setArchived(s.id, false) } } label: { Label("Unarchive", systemImage: "tray.and.arrow.up") }
                         .buttonStyle(LButton())
@@ -330,7 +325,14 @@ struct Transcript: View {
                     if run.isNull {
                         ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(40)
                     } else if messages.isEmpty {
-                        EmptyState(icon: "bubble.left", title: "Nothing here yet", detail: "Send a message below to start the session.")
+                        if let o = model.sessions.first(where: { $0.id == runId }), o.isOrchestrator {
+                            let p = model.projects.count > 1 ? model.project(o.project) : nil
+                            let scope = p.map { $0.root ? " in any project" : " in \($0.name)" } ?? ""
+                            EmptyState(icon: "sparkles", title: p.map { "The \($0.name) orchestrator" } ?? "The orchestrator",
+                                       detail: "Hand it work: it starts sessions\(scope) and keeps track of them.")
+                        } else {
+                            EmptyState(icon: "bubble.left", title: "Nothing here yet", detail: "Send a message below to start the session.")
+                        }
                     }
                     let who = run["who"].string, channel = run["channel"].string
                     ForEach(Array(messages.enumerated()), id: \.offset) { i, m in
@@ -532,7 +534,7 @@ struct AssistantMessage: View {
             HStack(spacing: 10) {
                 if m["durationMs"].double > 0 { Text(duration(m["durationMs"].double)) }
                 if m["usage"]["output"].int > 0 { Text(verbatim: "\(Fmt.tokens(m["usage"]["output"].int)) out") }
-                if m["turns"].int > 0 { Text(verbatim: "\(m["turns"].int) turns") }
+                if m["turns"].int > 0 { Text(verbatim: Fmt.plural(m["turns"].int, "turn")) }
                 if m["acu"].double > 0 { Text(String(format: "%.2f ACUs", m["acu"].double)) }
                 if state == "stopped" { Text("stopped").foregroundStyle(T.orange) }
             }
@@ -967,11 +969,16 @@ struct Composer: View {
     var toolbar: some View {
         let agent = AgentKind.of(value("agent").string)
         return HStack(spacing: 4) {
-            // Scrolls rather than overflowing in a narrow split pane.
-            ScrollView(.horizontal, showsIndicators: false) { toolbarChips(agent) }
-                .scrollBounceBehavior(.basedOnSize)
-                // Fades out under the trailing controls instead of a hard cut.
-                .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.9), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
+            // A narrow split pane drops the chips' labels first, then scrolls
+            // them rather than overflowing.
+            ViewThatFits(in: .horizontal) {
+                toolbarChips(agent, compact: false)
+                toolbarChips(agent, compact: true)
+                ScrollView(.horizontal, showsIndicators: false) { toolbarChips(agent, compact: true) }
+                    .scrollBounceBehavior(.basedOnSize)
+                    // Fades out under the trailing controls instead of a hard cut.
+                    .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.9), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
+            }
             Spacer(minLength: 0)
             ContextButton(runId: runId, run: model.runData(runId), agent: agent, live: live)
             if live && !trimmedEmpty { stopAndSendButton }
@@ -985,13 +992,13 @@ struct Composer: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth.v = $0 }
     }
 
-    func toolbarChips(_ agent: AgentKind) -> some View {
+    func toolbarChips(_ agent: AgentKind, compact: Bool) -> some View {
         HStack(spacing: 4) {
             Button { pickFiles() } label: { ComposerChip(icon: "paperclip", text: "") }
                 .buttonStyle(.plain).help("Attach images or files (or paste / drop them here)")
             AgentModelPicker(agent: agent, modelId: value(agent == .claude ? "model" : "agentModel").string, effort: value("effort").string,
-                             pick: { a, m in pickModel(a, m, was: agent) }, setEffort: { e in Task { await model.setOpts(runId, ["effort": e]) } })
-            AccessPicker(agent: agent, mode: value("permissionMode").string) { m in Task { await model.setOpts(runId, ["permissionMode": m]) } }
+                             pick: { a, m in pickModel(a, m, was: agent) }, setEffort: { e in Task { await model.setOpts(runId, ["effort": e]) } }, compact: compact)
+            AccessPicker(agent: agent, mode: value("permissionMode").string, compact: compact) { m in Task { await model.setOpts(runId, ["permissionMode": m]) } }
             MCPButton(runId: runId, agent: agent)
         }
     }
@@ -1015,8 +1022,6 @@ struct Composer: View {
                 .overlay(Circle().stroke(T.text.opacity(0.25), lineWidth: 3).scaleEffect(1.18).opacity(0.6))
         }
         .buttonStyle(Pressable(scale: 0.88))
-        .keyboardShortcut(".", modifiers: .command)
-        .disabled(model.composeOpen || model.importOpen || model.paletteOpen || runId != model.openId)
         .help("Stop the running turn (⌘.)")
     }
 
@@ -1078,10 +1083,17 @@ struct Composer: View {
         let full = Attachment.compose(t, attached)
         guard !full.isEmpty, !sending.v else { return }
         sending.v = true
+        // Cleared now, draft included: a composer redrawn as the turn starts
+        // must not bring the sent text back. A failed send puts it back.
+        text.v = ""
+        model.drafts[runId] = ""
+        model.attachments[runId]?.removeAll { a in attached.contains { $0.id == a.id } }
         Task {
-            if await model.send(full, to: runId, mode: mode) {
-                if text.v == t { text.v = "" }
-                model.attachments[runId]?.removeAll { a in attached.contains { $0.id == a.id } }
+            // A failed send comes back ahead of anything typed since.
+            if !(await model.send(full, to: runId, mode: mode)) {
+                text.v = text.v.isEmpty ? t : t + "\n" + text.v
+                model.drafts[runId] = text.v
+                model.attachments[runId] = attached + (model.attachments[runId] ?? [])
             }
             sending.v = false
         }
@@ -1205,19 +1217,61 @@ private struct ComposerFrame: ViewModifier {
 }
 
 /// The orchestrator's catch-up: the last 8 hours on a click, another window from the arrow.
+/// The project an orchestrator runs for, as a chip beside its title; another
+/// pick opens that project's orchestrator (in the dock: pins it there).
+struct OrchestratorProjectPicker: View {
+    @Environment(AppModel.self) var model
+    let session: Session
+    var docked = false
+    @StateObject private var open = Box(false)
+
+    var body: some View {
+        if model.projects.count > 1, let p = model.project(session.project) {
+            Button { open.v.toggle() } label: {
+                PickerChip(text: p.name, open: open.v) { ProjectBadge(project: p, size: 14) }
+            }
+            .buttonStyle(Pressable(scale: 0.97))
+            .help(p.root ? "Default's orchestrator: it sees every session. Pick a project for its own orchestrator" : "This orchestrator runs \(p.name)'s sessions. Pick another project for its orchestrator")
+            .popover(isPresented: $open.v, arrowEdge: .bottom) {
+                ProjectPanel(current: p.id) { id in
+                    open.v = false
+                    if docked { model.pinOrchestrator(project: id) } else { model.openOrchestrator(id) }
+                } add: { open.v = false; model.addProject() }
+                .environment(model)
+            }
+        }
+    }
+}
+
 struct BriefButton: View {
     @Environment(AppModel.self) var model
     let orchestrator: String
+    /// Fills its row, beside Catch up in the orchestrator's details.
+    var fill = false
 
     var body: some View {
         Menu {
             ForEach(["3h", "8h", "24h", "3d"], id: \.self) { w in
                 Button { Task { await model.brief(orchestrator, since: w) } } label: { Label("The last \(w)", systemImage: "clock.arrow.circlepath") }
             }
-        } label: { Label("Brief me", systemImage: "sparkles") } primaryAction: {
+        } label: { Label("Brief me", systemImage: "sparkles").frame(maxWidth: fill ? .infinity : nil) } primaryAction: {
             Task { await model.brief(orchestrator) }
         }
-        .menuStyle(.button).buttonStyle(LButton()).fixedSize()
-        .help("Catch up on the last 8 hours: what needs you, Slack, to-dos, workers, what moved (/brief)")
+        .menuStyle(.button).buttonStyle(LButton()).fixedSize(horizontal: !fill, vertical: false)
+        .help("A full brief of the last 8 hours: what needs you, Slack, to-dos, workers, what moved (/brief). The arrow picks another window")
+    }
+}
+
+/// Asks the orchestrator where things stand, in one plain question.
+struct CatchUpButton: View {
+    @Environment(AppModel.self) var model
+    let orchestrator: String
+
+    var body: some View {
+        Button { Task { await model.catchUp(orchestrator) } } label: {
+            Label("Catch up", systemImage: "text.bubble").frame(maxWidth: .infinity)
+        }
+        .buttonStyle(LButton())
+        .help("Ask “\(AppModel.catchUpPrompt)”")
     }
 }
