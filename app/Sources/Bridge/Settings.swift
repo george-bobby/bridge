@@ -121,9 +121,10 @@ struct SettingEntry {
     let query: String
 
     static let all: [SettingEntry] = [
-        .init(pane: .appearance, title: "Theme", words: "appearance theme light dark mode system color", query: "theme"),
         .init(pane: .general, title: "Restart the server", words: "restart server reload", query: "restart server"),
         .init(pane: .general, title: "Relay mode", words: "relay mode normal quiet away off inbox outcomes orchestrator workers", query: "relay mode"),
+        .init(pane: .appearance, title: "Theme", words: "appearance theme light dark mode system color", query: "theme"),
+        .init(pane: .appearance, title: "Hide merged chats", words: "appearance hide merged chats sidebar projects pr done", query: "hide merged"),
         .init(pane: .agents, title: "Installed agents", words: "agent installed version claude codex cursor devin", query: "agent installed"),
         .init(pane: .agents, title: "Default agent", words: "default agent new sessions", query: "default agent"),
         .init(pane: .agents, title: "Default model", words: "default model new sessions", query: "default model"),
@@ -751,6 +752,7 @@ struct AppearanceSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             SSection(title: "Colors") { theme }
+            SSection(title: "Sidebar") { sidebar }
         }
     }
 
@@ -762,6 +764,14 @@ struct AppearanceSettings: View {
                     .init(id: "light", label: "Light", icon: "sun.max"),
                     .init(id: "dark", label: "Dark", icon: "moon"),
                 ], selection: Binding(get: { model.appearance }, set: { v in model.appearance = v }))
+            }
+        }
+    }
+
+    @ViewBuilder var sidebar: some View {
+        if Prefs.hit(q, "appearance hide merged chats sidebar projects pr done") {
+            SRow(title: "Hide merged chats", detail: "Merged chats leave their project in the sidebar; Sessions and ⌘K still list them, and pinned ones stay pinned") {
+                SToggle(on: Binding(get: { model.hideMerged }, set: { v in withAnimation(M.snappy) { model.hideMerged = v } }))
             }
         }
     }

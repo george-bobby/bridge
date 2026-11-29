@@ -464,6 +464,10 @@ final class AppModel {
     var appearance = Appearance.current {
         didSet { Appearance.save(appearance) }
     }
+    /// Settings › Appearance › Hide merged chats: they leave the sidebar's projects (`isMerged`).
+    var hideMerged = UserDefaults.standard.object(forKey: "sidebar.hideMerged") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(hideMerged, forKey: "sidebar.hideMerged") }
+    }
     var sidebarHidden = UserDefaults.standard.bool(forKey: "sidebar.hidden") {
         didSet { UserDefaults.standard.set(sidebarHidden, forKey: "sidebar.hidden") }
     }
@@ -508,9 +512,10 @@ final class AppModel {
 
     /// A project's chats in three groups, newest first within each: waiting on
     /// you (an ask, or the board's Needs You), then in progress or in review,
-    /// then done (PR merged or closed, cleaned up) at the bottom.
+    /// then done (PR merged or closed, cleaned up) at the bottom. Merged ones
+    /// leave it while `hideMerged` is on; Sessions and ⌘K still list them.
     func sidebarSessions(in projectId: String) -> [Session] {
-        sessions(in: projectId).filter { !$0.pinned }
+        sessions(in: projectId).filter { !$0.pinned && !(hideMerged && isMerged($0)) }
             .map { ($0, attentionRank($0)) }
             .sorted { $0.1 != $1.1 ? $0.1 < $1.1 : $0.0.updatedAt > $1.0.updatedAt }
             .map(\.0)
@@ -651,6 +656,15 @@ final class AppModel {
 
     func isLive(_ s: Session) -> Bool { running.contains(s.id) || s.action == "running" || s.j["live"].bool }
     func isAwaiting(_ s: Session) -> Bool { awaiting.contains(s.id) || s.j["awaiting"].bool }
+
+    /// In Done because its PR merged, with nothing live or waiting on you
+    /// since. Past the feed's 14-day merged window an unseen PR counts as
+    /// landed, as on the board.
+    func isMerged(_ s: Session) -> Bool {
+        guard !s.prUrl.isEmpty, !isLive(s), !isAwaiting(s), column(of: s) == .done else { return false }
+        if let p = pr(for: s.prUrl) { return p.state == "MERGED" }
+        return Date().timeIntervalSince1970 - s.updatedAt > 14 * 86400
+    }
 
     /// A URL without its query or fragment, trailing slashes or case.
     func norm(_ u: String) -> String {
