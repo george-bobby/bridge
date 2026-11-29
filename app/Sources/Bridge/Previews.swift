@@ -19,6 +19,8 @@ struct PreviewDeploy: Identifiable, Hashable {
     var failed: Bool { state == "failed" }
     var host: String { URL(string: url)?.host ?? url }
     var name: String { provider == "vercel" ? "Vercel" : provider == "netlify" ? "Netlify" : "Preview" }
+    /// Vercel's triangle, Netlify's diamond, a globe for anything else.
+    var symbol: String { provider == "vercel" ? "triangle.fill" : provider == "netlify" ? "diamond.fill" : "globe" }
     var stateLabel: String { building ? "Building" : failed ? "Failed" : "Ready" }
     var stateTint: Color { building ? T.orange : failed ? T.red : T.green }
 }
@@ -48,13 +50,12 @@ extension AppModel {
     }
 }
 
-/// Vercel's triangle, Netlify's diamond, a globe for anything else.
+/// A preview's provider mark; Vercel's triangle runs a little small.
 struct PreviewGlyph: View {
-    let provider: String
+    let preview: PreviewDeploy
     var size: CGFloat = 10
     var body: some View {
-        Image(systemName: provider == "vercel" ? "triangle.fill" : provider == "netlify" ? "diamond.fill" : "globe")
-            .font(.system(size: provider == "vercel" ? size * 0.85 : size, weight: .semibold))
+        Image(systemName: preview.symbol).font(.system(size: preview.provider == "vercel" ? size * 0.85 : size, weight: .semibold))
     }
 }
 
@@ -73,7 +74,7 @@ struct PreviewChip: View {
     var body: some View {
         Button { model.openPreview(preview.url, run: run) } label: {
             HStack(spacing: 3) {
-                PreviewGlyph(provider: preview.provider, size: size - 2)
+                PreviewGlyph(preview: preview, size: size - 2)
                 if !compact { Text(preview.building ? "Building" : preview.failed ? "Failed" : "Preview").font(T.ui(size)) }
             }
             .foregroundStyle(preview.ready ? (hover.v ? T.text : T.text2) : preview.stateTint)
@@ -96,9 +97,10 @@ struct PreviewMenu: View {
     let preview: PreviewDeploy
     let run: String?
     var body: some View {
-        if run != nil { Button { model.openPreview(preview.url, run: run) } label: { Label("Open in Bridge", systemImage: "macwindow") } }
+        if run != nil { Button { model.openPreview(preview.url, run: run) } label: { Label("Open in Bridge", systemImage: "globe") } }
         Button { openURL(preview.url) } label: { Label("Open in Default Browser", systemImage: "safari") }
-        Button { copyToPasteboard(preview.url) } label: { Label("Copy Preview URL", systemImage: "link") }
+        Divider()
+        Button { copyToPasteboard(preview.url) } label: { Label("Copy Link", systemImage: "link") }
     }
 }
 
@@ -108,7 +110,7 @@ struct PreviewRows: View {
     let session: Session
     var body: some View {
         ForEach(model.previews(for: session)) { p in
-            LinkRow(icon: p.provider == "vercel" ? "triangle.fill" : p.provider == "netlify" ? "diamond.fill" : "globe",
+            LinkRow(icon: p.symbol,
                     tint: p.ready ? T.text2 : p.stateTint, title: "\(p.name) preview", detail: p.host, url: p.url,
                     open: { model.openPreview(p.url, run: session.id) }) {
                 if !p.ready { Text(p.stateLabel).font(T.ui(11, .medium)).foregroundStyle(p.stateTint) }

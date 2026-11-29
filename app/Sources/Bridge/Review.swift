@@ -56,7 +56,7 @@ struct ChangesView: View {
         return VStack(spacing: 0) {
             ScrollView {
                 if s["files"].array.isEmpty { Text("Nothing uncommitted").font(T.ui(12)).foregroundStyle(T.text3).padding(14).frame(maxWidth: .infinity, alignment: .leading) }
-                ChangeList(files: s["files"].array, selected: selected.v, collapsed: collapsed) { open($0) }
+                ChangeList(files: s["files"].array, selected: selected.v, collapsed: collapsed, root: s["dir"].string) { open($0) }
                     .padding(.vertical, 4)
             }
             Hairline()
@@ -77,7 +77,7 @@ struct ChangesView: View {
             LField(placeholder: "Commit message", text: $message.v) { commit() }
             HStack(spacing: 6) {
                 Button(busy.v == "commit" ? "Committing…" : "Commit all") { commit() }
-                    .buttonStyle(LButton(primary: true)).disabled(!busy.v.isEmpty || s["files"].array.isEmpty || message.v.trimmingCharacters(in: .whitespaces).isEmpty)
+                    .buttonStyle(LButton(.primary)).disabled(!busy.v.isEmpty || s["files"].array.isEmpty || message.v.trimmingCharacters(in: .whitespaces).isEmpty)
                 Button(busy.v == "push" ? "Pushing…" : "Push") { act("push") }
                     .buttonStyle(LButton()).disabled(!busy.v.isEmpty || s["unpushed"].int == 0 && !s["upstream"].string.isEmpty)
                 if let pr = session?.prUrl, !pr.isEmpty {
@@ -207,6 +207,8 @@ struct ChangeList: View {
     let files: [JSON]
     let selected: String
     @ObservedObject var collapsed: Box<Set<String>>
+    /// The checkout the paths are relative to, for each row's file menu.
+    var root = ""
     let open: (String) -> Void
 
     var body: some View {
@@ -217,6 +219,7 @@ struct ChangeList: View {
                     .onTapGesture {
                         if r.node.file != nil { open(r.node.path) } else { withAnimation(M.snappy) { collapsed.v.formSymmetricDifference([r.node.path]) } }
                     }
+                    .contextMenu { if !root.isEmpty { FileMenu(path: (root as NSString).appendingPathComponent(r.node.path)) } }
             }
         }
     }

@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-// Where a new worker runs, picked in the New task sheet: a fresh worktree
+// Where a new worker runs, picked on the New task page: a fresh worktree
 // branched from any branch (the default), the main checkout, or an existing
 // worktree. Data from GET /api/git (server/tasks.js `branches`).
 
@@ -25,7 +25,7 @@ struct GitWorktree: Identifiable, Hashable {
     var name: String { j["name"].string }
 }
 
-/// The two chips under the sheet's header: workspace, then base branch.
+/// The two chips under the New task card's header: workspace, then base branch.
 struct WorkspaceBar: View {
     let git: JSON
     @Binding var workspace: String

@@ -7,30 +7,8 @@ import SwiftUI
 /// asks, usage, phases...), so the client reads them through one dynamic type
 /// and thin typed views on top, rather than a Codable mirror that breaks on
 /// every new field.
-enum JSON: Codable, Hashable {
+enum JSON: Hashable {
     case null, bool(Bool), num(Double), str(String), arr([JSON]), obj([String: JSON])
-
-    init(from decoder: Decoder) throws {
-        let c = try decoder.singleValueContainer()
-        if c.decodeNil() { self = .null }
-        else if let b = try? c.decode(Bool.self) { self = .bool(b) }
-        else if let n = try? c.decode(Double.self) { self = .num(n) }
-        else if let s = try? c.decode(String.self) { self = .str(s) }
-        else if let a = try? c.decode([JSON].self) { self = .arr(a) }
-        else { self = .obj(try c.decode([String: JSON].self)) }
-    }
-
-    func encode(to encoder: Encoder) throws {
-        var c = encoder.singleValueContainer()
-        switch self {
-        case .null: try c.encodeNil()
-        case .bool(let b): try c.encode(b)
-        case .num(let n): try c.encode(n)
-        case .str(let s): try c.encode(s)
-        case .arr(let a): try c.encode(a)
-        case .obj(let o): try c.encode(o)
-        }
-    }
 
     subscript(_ key: String) -> JSON {
         if case .obj(let o) = self { return o[key] ?? .null }
@@ -67,10 +45,9 @@ enum JSON: Codable, Hashable {
     var isNull: Bool { if case .null = self { return true }; return false }
     var nonEmpty: String? { let s = string; return s.isEmpty ? nil : s }
 
-    /// Decodes through JSONSerialization. The Codable `init(from:)` above
-    /// tries each case in turn, and every miss throws (and discards) a
-    /// DecodingError: on a long transcript that was most of the time spent
-    /// opening a chat. This is several times faster.
+    /// Decodes through JSONSerialization rather than Codable, which tries each
+    /// case in turn and throws (and discards) an error on every miss: on a
+    /// long transcript that was most of the time spent opening a chat.
     static func parse(_ data: Data) -> JSON? {
         guard !data.isEmpty, let o = try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed]) else { return nil }
         return JSON(any: o)
@@ -244,10 +221,16 @@ enum Fmt {
     /// "1 turn", "3 turns".
     static func plural(_ n: Int, _ word: String) -> String { "\(n) \(word)\(n == 1 ? "" : "s")" }
 
+    /// "just now", "5m ago", or the date ("Nov 24") past a month.
+    static func since(_ seconds: Double) -> String {
+        let a = ago(seconds)
+        return a.isEmpty ? "" : a == "now" ? "just now" : a.contains(" ") ? a : "\(a) ago"
+    }
+
     /// "Checked just now" / "Checked 5m ago".
     static func checked(_ seconds: Double) -> String {
-        let a = ago(seconds)
-        return a.isEmpty ? "" : a == "now" ? "Checked just now" : a.contains(" ") ? "Checked \(a)" : "Checked \(a) ago"
+        let s = since(seconds)
+        return s.isEmpty ? "" : "Checked \(s)"
     }
 
     // Formatters are costly to make (each loads locale data) and these run
@@ -321,7 +304,21 @@ func openURL(_ s: String) {
 /// A package (an .app: a repo can ship a skill folder named like one) is only
 /// revealed, since opening it launches it.
 func showFolder(_ path: String) {
-    if NSWorkspace.shared.isFilePackage(atPath: path) { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)]) } else { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: path) }
+    if NSWorkspace.shared.isFilePackage(atPath: path) { revealInFinder(path) } else { NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: path) }
+}
+
+/// Asks before unsaved edits to `name` are thrown away; true to discard them.
+@MainActor func confirmDiscard(_ name: String) -> Bool {
+    let a = NSAlert()
+    a.messageText = "Discard your changes to \(name)?"
+    a.addButton(withTitle: "Discard")
+    a.addButton(withTitle: "Keep editing")
+    return a.runModal() == .alertFirstButtonReturn
+}
+
+/// Selects a file or folder in its enclosing Finder window.
+func revealInFinder(_ path: String) {
+    NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
 }
 
 func copyToPasteboard(_ s: String) {

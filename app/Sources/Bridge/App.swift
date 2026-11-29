@@ -65,8 +65,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 // The orchestrator pinned beside a worker's chat, open and folded.
                 if name.hasPrefix("pinned") { model.pinnedRun = model.orchestrator?.id ?? "orchestrator"; model.pinnedCollapsed = name == "pinned-collapsed" }
                 model.pinnedDetails = name == "pinned-props"
-                // + › Properties in the second of two panes.
-                if name == "split-props", case .session(let id) = route { model.open(id); model.splitRight(); model.toggleProperties(model.panes.last?.id) }
+                // + › Show Details in the second of two panes.
+                if name == "split-props", case .session(let id) = route { model.open(id); model.splitRight(); model.toggleDetails(model.panes.last?.id) }
                 if case .session(let id) = route { model.open(id) } else { model.route = route }
                 if name == "split" { model.splitRight(); model.splitRight() }
                 if name == "split4" { for _ in 0..<3 { model.splitRight() } }
@@ -249,7 +249,7 @@ struct BridgeCommands: Commands {
         }
         CommandGroup(after: .pasteboard) {
             Divider()
-            Button { addSelection() } label: { Label("Add Selection to Chat", systemImage: "text.quote") }.keyboardShortcut("l")
+            Button { addSelection() } label: { Label("Quote in Reply", systemImage: "text.quote") }.keyboardShortcut("l")
         }
         CommandGroup(before: .sidebar) {
             Button { model.toggleSidebar() } label: { Label("Toggle Sidebar", systemImage: "sidebar.left") }.keyboardShortcut("b")
@@ -258,13 +258,12 @@ struct BridgeCommands: Commands {
         }
         CommandMenu("Go") {
             Button { model.paletteOpen = true } label: { Label("Command Menu…", systemImage: "command") }.keyboardShortcut("k")
-            Button { model.paletteOpen = true } label: { Label("Quick Open…", systemImage: "magnifyingglass") }.keyboardShortcut("p")
             Divider()
             // ⌘1…⌘9 for the first nine; the rest are in the menu and ⌘K.
             ForEach(Array(navOrder.prefix(9).enumerated()), id: \.offset) { i, item in
                 Button { model.navigate(item.route) } label: { Label(item.label, systemImage: item.icon) }.keyboardShortcut(KeyEquivalent(Character("\(i + 1)")))
             }
-            ForEach(Array(navOrder.dropFirst(9).enumerated()), id: \.offset) { _, item in
+            ForEach(navOrder.dropFirst(9), id: \.label) { item in
                 Button { model.navigate(item.route) } label: { Label(item.label, systemImage: item.icon) }
             }
             Divider()
@@ -275,7 +274,7 @@ struct BridgeCommands: Commands {
             Divider()
             Button { model.openOrchestrator(model.contextProject) } label: { Label("Orchestrator", systemImage: "sparkles") }.keyboardShortcut("o")
             Button { model.addProject() } label: { Label("Add Project…", systemImage: "folder.badge.plus") }
-            Button { Task { await model.loadSources(refresh: true); await model.loadAll() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }.keyboardShortcut("r")
+            Button { Task { await model.refreshAll() } } label: { Label("Refresh", systemImage: "arrow.clockwise") }.keyboardShortcut("r")
         }
     }
 }
@@ -324,9 +323,9 @@ struct RootView: View {
             HStack(spacing: 2) {
                 IconButton(icon: "sidebar.left", help: model.sidebarHidden ? "Show sidebar (⌘B)" : "Hide sidebar (⌘B)") { model.toggleSidebar() }
                 IconButton(icon: "chevron.left", help: "Back (⌘[)") { model.back() }
-                    .disabled(model.backStack.isEmpty).opacity(model.backStack.isEmpty ? 0.35 : 1)
+                    .disabled(model.backStack.isEmpty)
                 IconButton(icon: "chevron.right", help: "Forward (⌘])") { model.forward() }
-                    .disabled(model.forwardStack.isEmpty).opacity(model.forwardStack.isEmpty ? 0.35 : 1)
+                    .disabled(model.forwardStack.isEmpty)
             }
             .frame(height: 28)
             .padding(.leading, Chrome.buttonsLeft).padding(.top, Chrome.center(sidebarHidden: model.sidebarHidden) - 14)
@@ -369,7 +368,7 @@ struct RootView: View {
         case .modal: ModalView()
         case .memory: MemoryView()
         case .settings: SettingsView()
-        case .compose: ComposeSheet()
+        case .compose: ComposePage()
         case .session(let id): DockedChat(id: id)
         }
     }
@@ -695,10 +694,9 @@ struct PulseDot: View {
     var body: some View { LayerIcon(kind: .pulse(NSColor(color))).frame(width: size, height: size).allowsHitTesting(false) }
 }
 
-/// LiveIcon and PulseDot, turned by Core Animation in the render server. As
-/// SwiftUI repeatForever animations, every frame re-rendered the window's whole
-/// display list: a third of a core for as long as the sidebar showed a session
-/// live or waiting on you.
+/// LiveIcon and PulseDot, turned by Core Animation in the render server: a
+/// SwiftUI repeatForever animation re-renders the window's whole display list
+/// every frame, a third of a core while a session shows live or waiting.
 struct LayerIcon: NSViewRepresentable {
     enum Kind { case live, pulse(NSColor) }
     let kind: Kind
@@ -761,7 +759,7 @@ final class LayerIconView: NSView {
         case .pulse:
             arc.path = nil
             dot.path = circle(r)
-            // Where SwiftUI's animation left it: grown and gone.
+            // At rest the ring sits where each pulse ends: grown and faded.
             ring.transform = CATransform3DMakeScale(2.4, 2.4, 1)
             ring.opacity = 0
         }

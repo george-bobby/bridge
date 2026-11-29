@@ -101,7 +101,7 @@ private struct AskStyle {
             placeholder = "Anything to add (optional)"
         case "digest":
             (label, icon, tint, verb) = ("Handled for you", "checklist", T.green, "Got it")
-            hint = "What Bridge and the orchestrator decided on their own in quiet or away mode. Open the chat for more."
+            hint = "What Bridge and the orchestrator decided on their own in quiet or away mode. Open the session for more."
             placeholder = ""
         case "resume":
             (label, icon, tint, verb) = ("Stopped", "arrow.clockwise.circle.fill", T.yellow, "Resume")
@@ -157,7 +157,7 @@ struct DecisionRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .onTapGesture { model.open(d["taskId"].string) }
-        .help("Open the chat")
+        .help("Open the session")
     }
 
     var choices: some View {
@@ -170,7 +170,7 @@ struct DecisionRow: View {
                         if o["recommended"].bool { Text("Recommended").font(T.ui(11, .medium)).opacity(0.75) }
                     }
                 }
-                .buttonStyle(LButton(primary: o["recommended"].bool))
+                .buttonStyle(LButton(o["recommended"].bool ? .primary : .secondary))
                 .help(o["label"].string)
             }
         }
@@ -180,12 +180,12 @@ struct DecisionRow: View {
         HStack(spacing: 8) {
             if kind != "digest" { LField(placeholder: style.placeholder, text: $answer.v) { send() } } else { Spacer() }
             if kind == "question" {
-                Button(style.verb) { send() }.buttonStyle(LButton(primary: options.isEmpty)).disabled(typed.isEmpty)
+                Button(style.verb) { send() }.buttonStyle(LButton(options.isEmpty ? .primary : .secondary)).disabled(typed.isEmpty)
             } else {
                 if kind == "action" { Button("Decline") { submit("dismiss") }.buttonStyle(LButton()).help("Don't make this write") }
-                Button(style.verb) { submit("answer", typed) }.buttonStyle(LButton(primary: true))
+                Button(style.verb) { submit("answer", typed) }.buttonStyle(LButton(.primary))
             }
-            Button { model.open(d["taskId"].string) } label: { Label("Open chat", systemImage: "arrow.up.right") }.buttonStyle(LButton())
+            Button { model.open(d["taskId"].string) } label: { Label("Open session", systemImage: "arrow.up.right") }.buttonStyle(LButton())
             MoreMenu(help: "Later, or dismiss") {
                 Button("Remind me tomorrow") { submit("defer", tomorrow()) }
                 Button("Dismiss") { submit("dismiss") }
@@ -255,16 +255,16 @@ struct PermissionRow: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
         .onTapGesture { model.open(p["runId"].string) }
-        .help("Open the chat")
+        .help("Open the session")
     }
 
     var controls: some View {
         HStack(spacing: 8) {
-            Button("Deny") { reply("deny") }.buttonStyle(LButton(danger: true))
-            Button("Allow") { reply("allow") }.buttonStyle(LButton(primary: true))
+            Button("Deny") { reply("deny") }.buttonStyle(LButton(.danger))
+            Button("Allow") { reply("allow") }.buttonStyle(LButton(.primary))
             if p["always"].bool { Button("Always allow") { reply("allow", always: true) }.buttonStyle(LButton()).help("Trust the rules the agent proposed for calls like this one") }
             Spacer()
-            Button { model.open(p["runId"].string) } label: { Label("Open chat", systemImage: "arrow.up.right") }.buttonStyle(LButton())
+            Button { model.open(p["runId"].string) } label: { Label("Open session", systemImage: "arrow.up.right") }.buttonStyle(LButton())
         }
     }
 
@@ -295,7 +295,13 @@ struct TodoRow: View {
             .padding(.vertical, 8)
         }
         .onTapGesture { if let id = t["taskId"].nonEmpty { model.open(id) } }
-        .help(t["taskId"].nonEmpty == nil ? "" : "Open the chat")
+        .help(t["taskId"].nonEmpty == nil ? "" : "Open the session")
+        .contextMenu {
+            if let id = t["taskId"].nonEmpty { Button { model.open(id) } label: { Label("Open Session", systemImage: "bubble.left.and.text.bubble.right") } }
+            if let u = t["url"].nonEmpty { Button { openURL(u) } label: { Label("Open Link", systemImage: "arrow.up.right.square") } }
+            Divider()
+            Button { Task { await model.todoDone(t["key"].string) } } label: { Label("Mark Done", systemImage: "checkmark.circle") }
+        }
     }
 }
 
@@ -312,6 +318,6 @@ struct ActivityRow: View {
             }
         }
         .onTapGesture { if let id = e["taskId"].nonEmpty { model.open(id) } }
-        .help(e["taskId"].nonEmpty == nil ? "" : "Open the chat")
+        .help(e["taskId"].nonEmpty == nil ? "" : "Open the session")
     }
 }

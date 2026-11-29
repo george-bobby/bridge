@@ -328,7 +328,7 @@ struct MCPSettings: View {
                 Task { await store.load(agent, refresh: true) }
             }
             Button { model.mcpSheet = .add(agent) } label: { Label("Add server", systemImage: "plus") }
-                .buttonStyle(LButton(primary: true))
+                .buttonStyle(LButton(.primary))
                 .disabled(!l["installed"].bool && !l.isNull)
         }
         .padding(.horizontal, 2)
@@ -776,7 +776,7 @@ struct MCPEditor: View {
                     Text(editing == nil ? (form.targets.count > 1 ? "Add to \(form.targets.count) agents" : "Add server") : "Save")
                 }
             }
-            .buttonStyle(LButton(primary: true))
+            .buttonStyle(LButton(.primary))
             .keyboardShortcut(.return, modifiers: .command)
             .disabled(form.saving || form.name.trimmingCharacters(in: .whitespaces).isEmpty || (form.type == "stdio" ? form.command.isEmpty : form.url.isEmpty))
         }
@@ -848,7 +848,7 @@ struct ListEditor: View {
                     if !single {
                         SInput(placeholder: row.stored ? "•••••• unchanged" : valuePlaceholder, text: $row.value, secure: true, width: .infinity, mono: true)
                     }
-                    IconButton(icon: "minus.circle", help: "Remove", size: 24) {
+                    IconButton(icon: "minus.circle", help: "Remove", size: B.small) {
                         withAnimation(M.snappy) { rows.removeAll { $0.id == row.id } }
                     }
                 }
@@ -927,7 +927,7 @@ struct MCPToolsSheet: View {
                 VStack(spacing: 12) {
                     EmptyState(icon: d["status"].string == "needs-auth" ? "person.badge.key" : "wrench.and.screwdriver", title: d["status"].string == "needs-auth" ? "Sign in to see its tools" : "No tools listed", detail: d["error"].string)
                     if d["status"].string == "needs-auth" || server.remote {
-                        Button("Sign in through \(server.agent.label)") { Task { await store.login(server, model: model) } }.buttonStyle(LButton(primary: true)).padding(.bottom, 40)
+                        Button("Sign in through \(server.agent.label)") { Task { await store.login(server, model: model) } }.buttonStyle(LButton(.primary)).padding(.bottom, 40)
                     }
                 }
             } else {
@@ -1085,7 +1085,7 @@ struct MCPPanel: View {
                 Text("MCP servers").font(T.ui(13, .semibold))
                 Text(agent.label).font(T.ui(12)).foregroundStyle(T.text3)
                 Spacer()
-                IconButton(icon: "arrow.clockwise", help: "Check again", spinning: store.checking(agent, run: runId), size: 24) {
+                IconButton(icon: "arrow.clockwise", help: "Check again", spinning: store.checking(agent, run: runId), size: B.small) {
                     Task { await store.load(agent, run: runId, refresh: true) }
                 }
             }

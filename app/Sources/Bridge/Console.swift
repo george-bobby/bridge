@@ -249,12 +249,12 @@ struct ConsolePanel: View {
             }
             .scrollIndicators(.never)
             Spacer(minLength: 8)
-            IconButton(icon: "plus", help: "New Terminal (⌃⇧`)", size: 24) { console.add(model.contextFolder) }
-            IconButton(icon: "trash", help: "Kill Terminal", size: 24) { console.kill() }
-            IconButton(icon: console.maximized ? "chevron.down" : "chevron.up", help: console.maximized ? "Restore Panel Size" : "Maximize Panel Size", size: 24) {
+            IconButton(icon: "plus", help: "New terminal (⌃⇧`)", size: B.small) { console.add(model.contextFolder) }
+            IconButton(icon: "trash", help: "Kill terminal", size: B.small) { console.kill() }
+            IconButton(icon: console.maximized ? "chevron.down" : "chevron.up", help: console.maximized ? "Restore panel size" : "Maximize panel size", size: B.small) {
                 console.toggleMaximized()
             }
-            IconButton(icon: "xmark", help: "Hide Panel (⌘J)", size: 24) { console.hide(model) }
+            IconButton(icon: "xmark", help: "Hide panel (⌘J)", size: B.small) { console.hide(model) }
         }
         .padding(.leading, 14).padding(.trailing, 8)
         .frame(height: 34)
@@ -278,7 +278,7 @@ struct ConsoleTab: View {
             }
             .buttonStyle(.plain)
             .opacity(hover.v || on ? 1 : 0)
-            .help("Kill Terminal")
+            .help("Kill terminal")
         }
         .padding(.leading, 9).padding(.trailing, 5)
         .frame(height: 24)

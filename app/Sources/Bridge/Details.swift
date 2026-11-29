@@ -36,7 +36,7 @@ extension AppModel {
     }
 }
 
-struct PropertiesPanel: View {
+struct DetailsPanel: View {
     @Environment(AppModel.self) var model
     let id: String
     var compact = false
@@ -140,6 +140,7 @@ private struct WorkerRow: View {
         .buttonStyle(.plain)
         .padding(.horizontal, -8)
         .hoverBox(hover)
+        .contextMenu { SessionMenu(session: session) }
     }
 }
 
@@ -191,30 +192,19 @@ struct StatusMenu: View {
     var body: some View {
         let s = session
         let d = model.statusDisplay(s)
-        let issue = model.linkedIssue(s)
         // Menu labels drop shapes, so the icon and the source tag sit outside.
         HStack(spacing: 6) {
-        Group {
-            if model.isLive(s) && !model.isAwaiting(s) { LiveIcon(size: 12) } else { StatusIcon(kind: d.kind, color: d.color, size: 12) }
-        }
-        .frame(width: 14)
-        Menu {
-            ForEach(Column.allCases) { c in
-                Button { Task { await model.move(s.id, to: c) } } label: {
-                    Label(c.label, systemImage: s.boardPin == c.rawValue ? "checkmark" : c.symbol)
-                }
+            Group {
+                if model.isLive(s) && !model.isAwaiting(s) { LiveIcon(size: 12) } else { StatusIcon(kind: d.kind, color: d.color, size: 12) }
             }
-            Divider()
-            Button { Task { await model.move(s.id, to: nil) } } label: {
-                Label(issue == nil ? "Automatic" : "Follow Linear (\(issue!.state))", systemImage: s.boardPin.isEmpty ? "checkmark" : "wand.and.stars")
+            .frame(width: 14)
+            Menu { StatusItems(session: s) } label: { MenuLabel(text: d.label) }
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+            if !d.source.isEmpty {
+                Text(d.source).font(T.ui(10.5, .medium)).foregroundStyle(T.text3)
+                    .padding(.horizontal, 5).frame(height: 17)
+                    .background(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(T.line, lineWidth: 1))
             }
-        } label: { MenuLabel(text: d.label) }
-        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-        if !d.source.isEmpty {
-            Text(d.source).font(T.ui(10.5, .medium)).foregroundStyle(T.text3)
-                .padding(.horizontal, 5).frame(height: 17)
-                .background(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(T.line, lineWidth: 1))
-        }
         }
         .help(d.source == "Linear" ? "From Linear; pick a status to override it here" : d.source == "Manual" ? "Set by hand; Automatic goes back to following the work" : "Pick a status to pin it")
     }
@@ -252,10 +242,10 @@ struct CopyValue: View {
             .help("\(text)\nClick to copy")
             .layoutPriority(1)
             if reveal {
-                Button { NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: text)]) } label: {
+                Button { revealInFinder(text) } label: {
                     Image(systemName: "folder").font(.system(size: 10, weight: .medium)).foregroundStyle(T.text3)
                 }
-                .buttonStyle(.plain).help("Show in Finder").opacity(hover.v ? 1 : 0)
+                .buttonStyle(.plain).help("Reveal in Finder").opacity(hover.v ? 1 : 0)
             }
         }
         .hoverBox(hover)
@@ -279,7 +269,7 @@ struct LinkRows: View {
         VStack(alignment: .leading, spacing: 4) {
             if !s.prUrl.isEmpty {
                 let pr = model.pr(for: s.prUrl)
-                LinkRow(icon: "arrow.triangle.pull", tint: pr.map(prTint) ?? T.text3, title: "Pull request", detail: "#\(s.prNumber)", url: s.prUrl)
+                LinkRow(icon: "arrow.triangle.pull", tint: pr?.stateTint ?? T.text3, title: "Pull request", detail: "#\(s.prNumber)", url: s.prUrl)
                 PreviewRows(session: s)
             }
             if let url = linearURL {
@@ -305,10 +295,6 @@ struct LinkRows: View {
     var linearURL: String? {
         if !session.linearUrl.isEmpty { return session.linearUrl }
         return model.linkedIssue(session)?.url
-    }
-
-    func prTint(_ pr: PullRequest) -> Color {
-        pr.state == "MERGED" ? T.purple : pr.state == "CLOSED" ? T.red : pr.draft ? T.text3 : T.green
     }
 }
 
@@ -379,12 +365,7 @@ struct PRActivitySection: View {
             HStack(spacing: 6) {
                 Text("Pull request").font(T.ui(11.5, .semibold)).foregroundStyle(T.text3)
                 Spacer()
-                Button { Task { await reload(true) } } label: {
-                    Image(systemName: "arrow.clockwise").font(.system(size: 10, weight: .semibold)).foregroundStyle(T.text3)
-                        .symbolEffect(.rotate, options: .repeat(.continuous), isActive: loading.v)
-                        .frame(width: 20, height: 20).contentShape(Rectangle())
-                }
-                .buttonStyle(Pressable(scale: 0.88)).help("Refresh from GitHub")
+                IconButton(icon: "arrow.clockwise", help: "Refresh from GitHub", spinning: loading.v, size: B.mini) { Task { await reload(true) } }
             }
             if let pr {
                 PRSummary(pr: pr)
@@ -554,8 +535,7 @@ struct PRConversation: View {
                 Text(items.isEmpty ? "No comments yet" : "Activity").font(T.ui(11.5, .medium)).foregroundStyle(T.text3)
                 Spacer()
                 if items.count > 3 {
-                    Button(all.v ? "Show latest" : "Show all \(items.count)") { withAnimation(M.snappy) { all.v.toggle() } }
-                        .buttonStyle(.plain).font(T.ui(11.5)).foregroundStyle(T.text2)
+                    LinkButton(all.v ? "Show latest" : "Show all \(items.count)") { withAnimation(M.snappy) { all.v.toggle() } }
                 }
             }
             ForEach(Array(shown.enumerated()), id: \.offset) { _, c in CommentCard(item: c) }
@@ -600,10 +580,10 @@ struct CommentCard: View {
             Text(Fmt.ago(Fmt.iso(item["at"].string))).font(T.ui(11)).foregroundStyle(T.text3)
             Spacer(minLength: 2)
             HStack(spacing: 0) {
-                MiniButton(icon: "text.quote", help: "Add to chat") {
+                IconButton(icon: "text.quote", help: "Quote in reply", size: B.mini) {
                     model.quoteIntoComposer("\(who) on the PR\(item["path"].nonEmpty.map { " (\($0))" } ?? ""):\n\(item["body"].string)")
                 }
-                if !item["url"].string.isEmpty { MiniButton(icon: "arrow.up.right", help: "Open on GitHub") { openURL(item["url"].string) } }
+                if !item["url"].string.isEmpty { IconButton(icon: "arrow.up.right", help: "Open in GitHub", size: B.mini) { openURL(item["url"].string) } }
             }
             .opacity(hover.v ? 1 : 0)
         }
@@ -618,13 +598,6 @@ struct CommentCard: View {
         default: return ("commented", T.text3)
         }
     }
-}
-
-struct MiniButton: View {
-    let icon: String
-    let help: String
-    let action: () -> Void
-    var body: some View { IconButton(icon: icon, help: help, size: B.mini, action: action) }
 }
 
 // MARK: report
@@ -649,8 +622,7 @@ struct ReportView: View {
                         .clipped()
                         .mask(fade)
                     if full.v > folded + 8 {
-                        Button(more.v ? "Show less" : "Show more") { withAnimation(M.snappy) { more.v.toggle() } }
-                            .buttonStyle(.plain).font(T.ui(11.5, .medium)).foregroundStyle(T.accent)
+                        LinkButton(more.v ? "Show less" : "Show more") { withAnimation(M.snappy) { more.v.toggle() } }
                     }
                 }
             }
@@ -720,7 +692,7 @@ struct NextStep: View {
             PropSection(title: "Next step") {
                 VStack(alignment: .leading, spacing: 6) {
                     if run {
-                        Button { Task { await model.start(s.id) } } label: { Label("Run the pipeline", systemImage: "play.fill").frame(maxWidth: .infinity) }.buttonStyle(LButton(primary: true))
+                        Button { Task { await model.start(s.id) } } label: { Label("Run the pipeline", systemImage: "play.fill").frame(maxWidth: .infinity) }.buttonStyle(LButton(.primary))
                     }
                     if worker {
                         HStack(spacing: 6) {
@@ -774,7 +746,7 @@ struct DetailsDrawer: View {
             DrawerStrip(id: id, open: open, toggle: toggle)
             if open {
                 Rectangle().fill(T.lineSoft).frame(height: 1)
-                PropertiesPanel(id: id, compact: true)
+                DetailsPanel(id: id, compact: true)
                     .frame(height: 248)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }

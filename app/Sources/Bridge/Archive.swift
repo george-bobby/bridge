@@ -1,7 +1,7 @@
 import SwiftUI
 
-// The archive dialog: every "Archive" (session menus, the chat's ⋯, the
-// palette) asks here first. "Delete the worktree" is on by default when Bridge
+// The archive dialog: every "Archive…" (the session menu, wherever it shows)
+// asks here first. "Delete the worktree" is on by default when Bridge
 // made the worktree and deleting it loses nothing; with uncommitted or unpushed
 // work it starts off and says what would go, so ticking it is the confirmation.
 // A checkout Bridge didn't make (main checkout, adopted, imported) has no box.
@@ -105,7 +105,7 @@ struct ArchiveSheet: View {
         HStack(spacing: 8) {
             Spacer()
             Button("Cancel") { model.archiveAsk = nil }.buttonStyle(LButton())
-            Button(deleting ? "Archive and Delete" : "Archive") {
+            Button(deleting ? "Archive and delete" : "Archive") {
                 busy.v = true
                 Task {
                     await model.setArchived(ask.id, true, deleteWorktree: deleting, force: deleting && ask.risky)
@@ -113,7 +113,7 @@ struct ArchiveSheet: View {
                     model.archiveAsk = nil
                 }
             }
-            .buttonStyle(LButton(kind: deleting && ask.risky ? .danger : .primary))
+            .buttonStyle(LButton(deleting && ask.risky ? .danger : .primary))
             .keyboardShortcut(.defaultAction)
             .disabled(!ask.loaded || busy.v)
         }

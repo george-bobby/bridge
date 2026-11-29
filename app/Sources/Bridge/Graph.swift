@@ -72,7 +72,7 @@ struct SourceControlView: View {
             if dirty {
                 HStack(spacing: 6) {
                     Button { commit() } label: { Label(busy.v == "commit" ? "Committing…" : "Commit", systemImage: "checkmark").frame(maxWidth: .infinity) }
-                        .buttonStyle(LButton(kind: .primary)).disabled(!busy.v.isEmpty || msg.isEmpty)
+                        .buttonStyle(LButton(.primary)).disabled(!busy.v.isEmpty || msg.isEmpty)
                     if behind > 0 || ahead > 0 {
                         Button { run("sync") } label: { Label(syncLabel(behind: behind, ahead: ahead, publish: false).replacingOccurrences(of: "Sync Changes", with: "Sync"), systemImage: "arrow.triangle.2.circlepath") }
                             .buttonStyle(LButton()).disabled(!busy.v.isEmpty)
@@ -83,7 +83,7 @@ struct SourceControlView: View {
                 Button { run("sync") } label: {
                     Label(busy.v == "sync" ? "Syncing…" : syncLabel(behind: behind, ahead: ahead, publish: s["upstream"].string.isEmpty), systemImage: "arrow.triangle.2.circlepath").frame(maxWidth: .infinity)
                 }
-                .buttonStyle(LButton(kind: .primary)).disabled(!busy.v.isEmpty)
+                .buttonStyle(LButton(.primary)).disabled(!busy.v.isEmpty)
                 .help(s["upstream"].string.isEmpty ? "Push this branch and track it on origin" : "Fast-forward to \(s["upstream"].string), then push")
             } else {
                 Text(s.isNull ? " " : "Up to date with \(s["upstream"].nonEmpty ?? "its upstream")").font(T.ui(11.5)).foregroundStyle(T.text3)
@@ -118,7 +118,7 @@ struct SourceControlView: View {
                 if files.isEmpty && !status.v.isNull {
                     Text("No uncommitted changes in the checkout").font(T.ui(12)).foregroundStyle(T.text3).padding(.horizontal, 14).padding(.vertical, 8).frame(maxWidth: .infinity, alignment: .leading)
                 }
-                ChangeList(files: files, selected: pick.v.hasPrefix("file:") ? String(pick.v.dropFirst(5)) : "", collapsed: collapsed) { openFile($0) }
+                ChangeList(files: files, selected: pick.v.hasPrefix("file:") ? String(pick.v.dropFirst(5)) : "", collapsed: collapsed, root: status.v["dir"].string) { openFile($0) }
             }
         }
     }
@@ -375,6 +375,10 @@ struct CommitRow: View {
         .contentShape(Rectangle())
         .hoverBox(hover)
         .help("\(commit["short"].string) · \(commit["author"].string) · \(Fmt.ago(Double(commit["at"].int)))\n\(commit["subject"].string)")
+        .contextMenu {
+            Button { copyToPasteboard(commit["sha"].string) } label: { Label("Copy Commit ID", systemImage: "number") }
+            Button { copyToPasteboard(commit["subject"].string) } label: { Label("Copy Subject", systemImage: "textformat") }
+        }
     }
 }
 

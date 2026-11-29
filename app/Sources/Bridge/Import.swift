@@ -256,11 +256,11 @@ struct ImportSheet: View {
                 Button { Task { await importSelected() } } label: {
                     HStack(spacing: 6) {
                         if busy.v { ProgressView().controlSize(.mini) }
-                        Text(c.runId.isEmpty ? "Import" : "Open chat").font(T.ui(12.5, .semibold))
+                        Text(c.runId.isEmpty ? "Import" : "Open session").font(T.ui(12.5, .semibold))
                         Image(systemName: c.runId.isEmpty ? "arrow.down.circle" : "arrow.up.forward").font(.system(size: 11, weight: .semibold))
                     }
                 }
-                .buttonStyle(LButton(primary: true))
+                .buttonStyle(LButton(.primary))
                 .keyboardShortcut(.return, modifiers: .command)
                 .disabled(busy.v || (c.gone && c.runId.isEmpty))
             }

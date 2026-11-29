@@ -43,13 +43,25 @@ struct ChecksIcon: View {
     }
 }
 
+extension PullRequest {
+    /// GitHub's state glyph and colour: merged purple, closed red, draft grey, open green.
+    var stateSymbol: String { state == "MERGED" ? "arrow.triangle.merge" : state == "CLOSED" ? "xmark.circle" : "arrow.triangle.pull" }
+    var stateTint: Color { state == "MERGED" ? T.purple : state == "CLOSED" ? T.red : draft ? T.text3 : T.green }
+}
+
 struct PRStateIcon: View {
     let pr: PullRequest
     var body: some View {
-        let (icon, color): (String, Color) = pr.state == "MERGED" ? ("arrow.triangle.merge", T.purple)
-            : pr.state == "CLOSED" ? ("xmark.circle", T.red)
-            : pr.draft ? ("arrow.triangle.pull", T.text3) : ("arrow.triangle.pull", T.green)
-        Image(systemName: icon).font(.system(size: 12, weight: .semibold)).foregroundStyle(color).frame(width: 16)
+        Image(systemName: pr.stateSymbol).font(.system(size: 12, weight: .semibold)).foregroundStyle(pr.stateTint).frame(width: 16)
+    }
+}
+
+/// "#482" with its state glyph, opening the PR.
+struct PRChip: View {
+    let pr: PullRequest
+    var body: some View {
+        Button { openURL(pr.url) } label: { Chip(text: "#\(pr.number)", icon: pr.stateSymbol, tint: pr.state == "MERGED" ? T.purple : nil, mono: true) }
+            .buttonStyle(.plain)
     }
 }
 
@@ -61,16 +73,13 @@ struct PRBadge: View {
 
     var body: some View {
         HStack(spacing: 3) {
-            Image(systemName: icon).font(.system(size: size - 1.5, weight: .semibold)).foregroundStyle(tint)
+            Image(systemName: pr.stateSymbol).font(.system(size: size - 1.5, weight: .semibold)).foregroundStyle(pr.stateTint)
             Text(verbatim: "\(pr.number)").font(T.ui(size)).foregroundStyle(T.text3).monospacedDigit()
-            if !pr.open || pr.draft { Text(pr.stateLabel).font(T.ui(size)).foregroundStyle(tint) }
+            if !pr.open || pr.draft { Text(pr.stateLabel).font(T.ui(size)).foregroundStyle(pr.stateTint) }
         }
         .fixedSize()
         .help("\(pr.stateLabel) pull request #\(pr.number)")
     }
-
-    var icon: String { pr.state == "MERGED" ? "arrow.triangle.merge" : pr.state == "CLOSED" ? "xmark.circle" : "arrow.triangle.pull" }
-    var tint: Color { pr.state == "MERGED" ? T.purple : pr.state == "CLOSED" ? T.red : pr.draft ? T.text3 : T.green }
 }
 
 /// The head commit's CI in one word ("passed", "2 failing", "running"),
@@ -225,84 +234,93 @@ struct SessionRow: View {
     }
 }
 
+/// Every session's right-click menu (sidebar, board, lists, panes, the chat's ⋯):
+/// open, then where else it opens, its state, copy, and archive or clear last.
 struct SessionMenu: View {
     @Environment(AppModel.self) var model
     let session: Session
-    /// In the chat's own ⋯ menu: opening it again (or beside itself), the
-    /// terminal (the + menu has it), and anything the header already shows
-    /// (pin star, stop, unarchive, brief, open in) would only repeat what's
-    /// on screen. A split pane's header has none of those, so they stay there.
+    /// In the chat's own ⋯ menu: no Open, Open to the Side or terminal (the
+    /// tab strip's + has it), and no Stop (the composer's stop square, ⌘.).
     var inChat = false
-    /// Header-covered actions drop out only in the single chat; a split
-    /// pane's ⋯ is their only home.
+    /// The single chat's header shows the pin star, Open in and Unarchive;
+    /// a split pane's ⋯ is their only home.
     var ownHeader: Bool { inChat && !model.isSplit }
+
     var body: some View {
+        let s = session
         if !inChat {
             Section {
-                Button { model.open(session.id) } label: { Label("Open", systemImage: "arrow.up.forward.app") }
-                Button { model.openToSide(session.id) } label: { Label("Open to the Side", systemImage: "rectangle.split.2x1") }
-                    .disabled(model.isChatRoute && model.panes.contains { $0.run == session.id && $0.tab == "chat" })
-                Button { model.open(session.id); model.openTerminalTab(session.id) } label: { Label("Terminal", systemImage: "terminal") }
+                Button { model.open(s.id) } label: { Label("Open", systemImage: "arrow.up.forward.app") }
+                Button { model.openToSide(s.id) } label: { Label("Open to the Side", systemImage: "rectangle.split.2x1") }
+                    .disabled(model.isChatRoute && model.panes.contains { $0.run == s.id && $0.tab == "chat" })
+                Button { model.open(s.id); model.openTerminalTab(s.id) } label: { Label("Open Terminal Tab", systemImage: "terminal") }
             }
         }
         if !ownHeader {
-            Section { OpenInMenu(session: session) }
+            Section { OpenInMenu(session: s) }
         }
-        Section {
-            if !inChat {
-                Button { Task { await model.setPinned(session.id, !session.pinned) } } label: {
-                    Label(session.pinned ? "Unpin from Sidebar" : "Pin to Sidebar", systemImage: session.pinned ? "star.slash" : "star")
-                }
-            }
-            Menu {
-                ForEach(Column.allCases) { c in
-                    Button { Task { await model.move(session.id, to: c) } } label: {
-                        Label(c.label, systemImage: !session.boardPin.isEmpty && model.column(of: session) == c ? "checkmark" : c.symbol)
+        // An orchestrator isn't on the board or in the pinned list, and its project is its own.
+        if !s.isOrchestrator {
+            Section {
+                if !ownHeader {
+                    Button { Task { await model.setPinned(s.id, !s.pinned) } } label: {
+                        Label(s.pinned ? "Unpin from Sidebar" : "Pin to Sidebar", systemImage: s.pinned ? "star.slash" : "star")
                     }
                 }
-                Divider()
-                Button { Task { await model.move(session.id, to: nil) } } label: {
-                    Label("Automatic", systemImage: session.boardPin.isEmpty ? "checkmark" : "wand.and.stars")
+                Menu { StatusItems(session: s) } label: { Label("Set Status", systemImage: model.column(of: s).symbol) }
+                if model.projects.count > 1 {
+                    Menu {
+                        ForEach(model.projects) { p in
+                            Button { Task { await model.setProject(s.id, p.id) } } label: { Label(p.name, systemImage: p.id == s.project ? "checkmark" : "folder") }
+                                .disabled(p.id == s.project)
+                        }
+                    } label: { Label("Move to Project", systemImage: "folder") }
                 }
-            } label: { Label("Set Status", systemImage: model.column(of: session).symbol) }
-            if model.projects.count > 1 {
-                Menu {
-                    ForEach(model.projects) { p in
-                        Button { Task { await model.setProject(session.id, p.id) } } label: { Label(p.name, systemImage: p.id == session.project ? "checkmark" : "folder") }
-                            .disabled(p.id == session.project)
-                    }
-                } label: { Label("Move to Project", systemImage: "folder") }
             }
         }
         Menu {
-            if !session.branch.isEmpty { Button { copyToPasteboard(session.branch) } label: { Label("Branch Name", systemImage: "arrow.triangle.branch") } }
-            if !session.prUrl.isEmpty { Button { copyToPasteboard(session.prUrl) } label: { Label("Pull Request Link", systemImage: "link") } }
-            if !session.issueKey.isEmpty { Button { copyToPasteboard(session.issueKey) } label: { Label("Issue ID", systemImage: "number.square") } }
-            Button { copyToPasteboard(session.title) } label: { Label("Title", systemImage: "textformat") }
-            Button { copyToPasteboard(session.id) } label: { Label("Session ID", systemImage: "barcode") }
+            if !s.branch.isEmpty { Button { copyToPasteboard(s.branch) } label: { Label("Branch Name", systemImage: "arrow.triangle.branch") } }
+            if !s.prUrl.isEmpty { Button { copyToPasteboard(s.prUrl) } label: { Label("Pull Request Link", systemImage: "link") } }
+            if !s.issueKey.isEmpty { Button { copyToPasteboard(s.issueKey) } label: { Label("Issue ID", systemImage: "number.square") } }
+            Button { copyToPasteboard(s.title) } label: { Label("Title", systemImage: "textformat") }
+            Button { copyToPasteboard(s.id) } label: { Label("Session ID", systemImage: "barcode") }
         } label: { Label("Copy", systemImage: "doc.on.doc") }
-        if session.isOrchestrator || !session.archived || !ownHeader {
+        if s.isOrchestrator || !s.archived || !ownHeader {
             Section {
-                if model.isLive(session) && !inChat {
-                    Button { Task { await model.stop(session.id) } } label: { Label("Stop", systemImage: "stop.circle") }
+                if model.isLive(s) && !inChat {
+                    Button { Task { await model.stop(s.id) } } label: { Label("Stop", systemImage: "stop.circle") }
                 }
-                if session.isOrchestrator {
-                    if !ownHeader {
-                        Button { Task { await model.brief(session.id) } } label: { Label("Brief Me", systemImage: "sparkles") }
-                    }
-                    Button(role: .destructive) { Task { await model.clearChat(session.id) } } label: { Label("Clear Chat…", systemImage: "eraser") }
-                        .disabled(model.isLive(session))
+                if s.isOrchestrator {
+                    Button { Task { await model.brief(s.id) } } label: { Label("Brief Me", systemImage: "sparkles") }
+                    Button(role: .destructive) { Task { await model.clearChat(s.id) } } label: { Label("Clear Chat…", systemImage: "eraser") }
+                        .disabled(model.isLive(s))
+                } else if s.archived {
+                    Button { Task { await model.setArchived(s.id, false) } } label: { Label("Unarchive", systemImage: "tray.and.arrow.up") }
                 } else {
-                    if session.archived {
-                        if !ownHeader {
-                            Button { Task { await model.setArchived(session.id, false) } } label: { Label("Unarchive", systemImage: "tray.and.arrow.up") }
-                        }
-                    } else {
-                        Button { model.confirmArchive(session.id) } label: { Label("Archive…", systemImage: "archivebox") }
-                            .disabled(model.isLive(session))
-                    }
+                    Button { model.confirmArchive(s.id) } label: { Label("Archive…", systemImage: "archivebox") }
+                        .disabled(model.isLive(s))
                 }
             }
+        }
+    }
+}
+
+/// The board's columns, then Automatic (Follow Linear when an issue is linked):
+/// the session menu's Set Status and the details panel's Status.
+struct StatusItems: View {
+    @Environment(AppModel.self) var model
+    let session: Session
+
+    var body: some View {
+        let s = session
+        ForEach(Column.allCases) { c in
+            Button { Task { await model.move(s.id, to: c) } } label: {
+                Label(c.label, systemImage: s.boardPin == c.rawValue ? "checkmark" : c.symbol)
+            }
+        }
+        Divider()
+        Button { Task { await model.move(s.id, to: nil) } } label: {
+            Label(model.linkedIssue(s).map { "Follow Linear (\($0.state))" } ?? "Automatic", systemImage: s.boardPin.isEmpty ? "checkmark" : "wand.and.stars")
         }
     }
 }
@@ -352,7 +370,7 @@ struct PRMenu: View {
     let mine: Bool
     var body: some View {
         Section {
-            Button { openURL(pr.url) } label: { Label("Open on GitHub", systemImage: "safari") }
+            Button { openURL(pr.url) } label: { Label("Open in GitHub", systemImage: "safari") }
             if let s = model.session(forPR: pr) { Button { model.open(s.id) } label: { Label("Open Session", systemImage: "bubble.left.and.text.bubble.right") } }
             if pr.open, let p = pr.preview {
                 Button { model.openPreview(p.url, run: model.session(forPR: pr)?.id) } label: { Label("Open \(p.name) Preview", systemImage: "globe") }
@@ -361,24 +379,22 @@ struct PRMenu: View {
                 Button { openURL("http://localhost:\(port)") } label: { Label("Open Dev Server :\(port)", systemImage: "play.circle") }
             }
         }
+        // Each one asks the orchestrator, which starts a worker on the PR's branch.
         if pr.open {
-            Section {
+            Section("Ask the Orchestrator") {
                 if mine {
-                    if pr.failing { Button { ask("Spawn a worker for \(pr.url) (branch \(pr.branch)): checks are failing. Check out the existing PR branch, find why CI fails, fix it and push to the same branch.") } label: { Label("Fix CI with Claude", systemImage: "wrench.and.screwdriver") } }
-                    Button { ask("Spawn a worker for \(pr.url) (branch \(pr.branch)): check out the existing PR branch and run /resolve on it.") } label: { Label("Resolve Comments with Claude", systemImage: "text.bubble") }
-                    if pr.mergeable == "CONFLICTING" { Button { ask("Spawn a worker for \(pr.url) (branch \(pr.branch)): check out the PR branch, merge the base branch in, resolve the conflicts, verify, and push.") } label: { Label("Fix Conflicts with Claude", systemImage: "arrow.triangle.merge") } }
+                    if pr.failing { Button { ask("Spawn a worker for \(pr.url) (branch \(pr.branch)): checks are failing. Check out the existing PR branch, find why CI fails, fix it and push to the same branch.") } label: { Label("Fix CI", systemImage: "wrench.and.screwdriver") } }
+                    Button { ask("Spawn a worker for \(pr.url) (branch \(pr.branch)): check out the existing PR branch and run /resolve on it.") } label: { Label("Resolve Comments", systemImage: "text.bubble") }
+                    if pr.mergeable == "CONFLICTING" { Button { ask("Spawn a worker for \(pr.url) (branch \(pr.branch)): check out the PR branch, merge the base branch in, resolve the conflicts, verify, and push.") } label: { Label("Fix Conflicts", systemImage: "arrow.triangle.merge") } }
                 } else {
-                    Button { ask("Spawn a worker to review \(pr.url): run /review on it and report findings. Do not approve or merge.") } label: { Label("Review with Claude", systemImage: "eye") }
+                    Button { ask("Spawn a worker to review \(pr.url): run /review on it and report findings. Do not approve or merge.") } label: { Label("Review", systemImage: "eye") }
                 }
             }
         }
         Section {
             Button { copyToPasteboard(pr.url) } label: { Label("Copy Link", systemImage: "link") }
-                .keyboardShortcut(",", modifiers: [.command, .shift])
             Button { copyToPasteboard(pr.branch) } label: { Label("Copy Branch Name", systemImage: "arrow.triangle.branch") }
-                .keyboardShortcut(".", modifiers: [.command, .shift])
             Button { copyToPasteboard("\(pr.repoName)#\(pr.number)") } label: { Label("Copy Reference", systemImage: "number") }
-                .keyboardShortcut(".", modifiers: .command)
         }
     }
     func ask(_ t: String) { Task { await model.askOrchestrator(t) } }
@@ -392,7 +408,7 @@ struct HomeView: View {
     var body: some View {
         VStack(spacing: 0) {
             PageHeader(title: "Home", icon: "house") {
-                IconButton(icon: "arrow.clockwise", help: "Refresh (⌘R)", spinning: !model.refreshing.isEmpty) { Task { await model.loadSources(refresh: true) } }
+                IconButton(icon: "arrow.clockwise", help: "Refresh (⌘R)", spinning: !model.refreshing.isEmpty) { Task { await model.refreshAll() } }
             }
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
@@ -428,18 +444,16 @@ struct HomeView: View {
                         }
                     }
                     .rise(4)
-                    HStack(alignment: .top, spacing: 18) {
-                        Card(title: "Dev servers", count: model.servers.count, icon: AnyView(Image(systemName: "server.rack").font(.system(size: 11)).foregroundStyle(T.text2))) {
-                            if model.servers.isEmpty { CardEmpty(text: "No dev server is listening in your folders.") }
-                            ForEach(model.servers) { sv in
-                                HoverRow {
-                                    HStack(spacing: 10) {
-                                        PortChips(servers: [sv])
-                                        Text(sv.folder).font(T.ui(12.5)).foregroundStyle(T.text2).lineLimit(1).truncationMode(.head)
-                                        Spacer()
-                                        Text(sv.command).font(T.mono(11)).foregroundStyle(T.text3)
-                                        StopServerButton(server: sv)
-                                    }
+                    Card(title: "Dev servers", count: model.servers.count, icon: AnyView(Image(systemName: "server.rack").font(.system(size: 11)).foregroundStyle(T.text2))) {
+                        if model.servers.isEmpty { CardEmpty(text: "No dev server is listening in your folders.") }
+                        ForEach(model.servers) { sv in
+                            HoverRow {
+                                HStack(spacing: 10) {
+                                    PortChips(servers: [sv])
+                                    Text(sv.folder).font(T.ui(12.5)).foregroundStyle(T.text2).lineLimit(1).truncationMode(.head)
+                                    Spacer()
+                                    Text(sv.command).font(T.mono(11)).foregroundStyle(T.text3)
+                                    StopServerButton(server: sv)
                                 }
                             }
                         }
@@ -468,9 +482,7 @@ struct HomeView: View {
             Stat(value: model.pulls.isNull ? "–" : "\(model.reviewPulls.count)", label: "Reviews for you") { model.route = .pulls }
             Stat(value: model.linear.isNull ? "–" : "\(model.issues.filter { $0.stateType == "started" }.count)", label: "Issues in progress", last: true) { model.route = .linear }
         }
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(T.raised.opacity(0.5)))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(T.line, lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .card()
     }
 }
 
@@ -614,7 +626,7 @@ struct BoardView: View {
                 IconButton(icon: "plus", help: "New task (⌘N)") { model.compose(in: model.contextProject) }
             }
             GeometryReader { g in
-                // Columns share the width, down to 210pt each; below that the board scrolls.
+                // Columns share the width, down to 220pt each; below that the board scrolls.
                 let width = max(220, (g.size.width - 40 - 48) / 5)
                 let cols = columns
                 ScrollView(.horizontal) {
@@ -770,7 +782,7 @@ struct SessionsView: View {
                 LayoutPicker()
                 ArchivedToggle()
                 ProjectFilterMenu()
-                SearchField(text: $query.v).frame(width: 220)
+                SearchField(text: $query.v).frame(width: 200)
                 IconButton(icon: "plus", help: "New task (⌘N)") { model.compose(in: model.contextProject) }
             }
             if model.showArchived { archivedList } else { liveList }
@@ -813,6 +825,7 @@ struct SessionsView: View {
                             }
                         }
                         .onTapGesture { model.open(o.id) }
+                        .contextMenu { SessionMenu(session: o) }
                         Hairline()
                     }
                     ForEach([Column.needs, .doing, .review, .backlog, .done]) { c in
@@ -978,10 +991,7 @@ struct IssueRow: View {
                 Spacer(minLength: 8)
                 if props.contains("labels") { ForEach(issue.labels.prefix(2), id: \.0) { l in Chip(text: l.0, dot: hexColor(l.1)) } }
                 ForEach(props.contains("prs") ? Array(model.pulls(forIssue: issue.key).prefix(2)) : []) { pr in
-                    Button { openURL(pr.url) } label: {
-                        HStack(spacing: 4) { Chip(text: "#\(pr.number)", icon: pr.state == "MERGED" ? "arrow.triangle.merge" : "arrow.triangle.pull", tint: pr.state == "MERGED" ? T.purple : nil, mono: true) }
-                    }
-                    .buttonStyle(.plain)
+                    PRChip(pr: pr)
                     if pr.open { ChecksIcon(pr: pr).font(.system(size: 11.5)) }
                 }
                 if props.contains("project") && !issue.project.isEmpty { Chip(text: issue.project, icon: "cube") }
@@ -1018,7 +1028,7 @@ struct SubIssueRow: View {
                     .strikethrough(child.status == .canceled, color: T.text3)
                 Spacer(minLength: 8)
                 ForEach(model.pulls(forIssue: child.key).prefix(1)) { pr in
-                    Button { openURL(pr.url) } label: { Chip(text: "#\(pr.number)", icon: pr.state == "MERGED" ? "arrow.triangle.merge" : "arrow.triangle.pull", tint: pr.state == "MERGED" ? T.purple : nil, mono: true) }.buttonStyle(.plain)
+                    PRChip(pr: pr)
                     if pr.open { ChecksIcon(pr: pr).font(.system(size: 11.5)) }
                 }
                 if let mine { IssueSessionButton(issue: mine) }
@@ -1038,14 +1048,12 @@ struct SubIssueRow: View {
                 Section {
                     Button { openURL(child.url) } label: { Label("Open in Linear", systemImage: "arrow.up.forward.app") }
                     if let pr = model.pulls(forIssue: child.key).first {
-                        Button { openURL(pr.url) } label: { Label("Open #\(pr.number) on GitHub", systemImage: "arrow.triangle.pull") }
+                        Button { openURL(pr.url) } label: { Label("Open #\(pr.number) in GitHub", systemImage: pr.stateSymbol) }
                     }
                 }
                 Section {
-                    Button { copyToPasteboard(child.key) } label: { Label("Copy ID", systemImage: "number.square") }
-                        .keyboardShortcut(".", modifiers: .command)
                     Button { copyToPasteboard(child.url) } label: { Label("Copy Link", systemImage: "link") }
-                        .keyboardShortcut(",", modifiers: [.command, .shift])
+                    Button { copyToPasteboard(child.key) } label: { Label("Copy ID", systemImage: "number.square") }
                 }
             }
         }
@@ -1064,7 +1072,7 @@ struct IssueSessionButton: View {
                     .foregroundStyle(T.text2).padding(.horizontal, 6).frame(height: 20)
                     .overlay(RoundedRectangle(cornerRadius: 5).stroke(T.line, lineWidth: 1))
             }
-            .buttonStyle(.plain).help("Open the Claude session working on \(issue.key)")
+            .buttonStyle(.plain).help("Open the session working on \(issue.key)")
         } else if issue.active {
             Button {
                 busy.v = true
@@ -1077,7 +1085,7 @@ struct IssueSessionButton: View {
                 .foregroundStyle(T.accent).padding(.horizontal, 6).frame(height: 20)
                 .background(RoundedRectangle(cornerRadius: 5).fill(T.accentSoft))
             }
-            .buttonStyle(.plain).disabled(busy.v).help("Start a Claude session on \(issue.key) in its own worktree")
+            .buttonStyle(.plain).disabled(busy.v).help("Start a session on \(issue.key) in its own worktree")
         }
     }
 }
@@ -1098,17 +1106,14 @@ struct IssueMenu: View {
         if !prs.isEmpty {
             Section {
                 ForEach(prs.prefix(3)) { pr in
-                    Button { openURL(pr.url) } label: { Label("Open #\(pr.number) on GitHub", systemImage: pr.state == "MERGED" ? "arrow.triangle.merge" : "arrow.triangle.pull") }
+                    Button { openURL(pr.url) } label: { Label("Open #\(pr.number) in GitHub", systemImage: pr.stateSymbol) }
                 }
             }
         }
         Section {
-            Button { copyToPasteboard(issue.key) } label: { Label("Copy ID", systemImage: "number.square") }
-                .keyboardShortcut(".", modifiers: .command)
-            Button { copyToPasteboard(issue.branch) } label: { Label("Copy Branch Name", systemImage: "arrow.triangle.branch") }
-                .keyboardShortcut(".", modifiers: [.command, .shift])
             Button { copyToPasteboard(issue.url) } label: { Label("Copy Link", systemImage: "link") }
-                .keyboardShortcut(",", modifiers: [.command, .shift])
+            if !issue.branch.isEmpty { Button { copyToPasteboard(issue.branch) } label: { Label("Copy Branch Name", systemImage: "arrow.triangle.branch") } }
+            Button { copyToPasteboard(issue.key) } label: { Label("Copy ID", systemImage: "number.square") }
             Button { copyToPasteboard("\(issue.key) \(issue.title)") } label: { Label("Copy ID and Title", systemImage: "doc.on.doc") }
         }
     }

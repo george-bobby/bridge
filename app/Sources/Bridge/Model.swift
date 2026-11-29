@@ -329,14 +329,15 @@ final class AppModel {
     var composeProject: String? = nil
 
     var usage: JSON = .null
-    /// Settings: the open section, and whether saved .env edits wait on a server restart.
+    /// The open Settings section (`SettingsPane`).
     var settingsPane = "general"
     /// A search for the Settings page to apply when it shows (⌘K's Settings results); it clears it.
     var settingsQuery = ""
-    /// Settings › Customize: "mcp", "skills" or "plugins" (Customize.swift).
+    /// Settings › Customize: "mcp" or "skills" (Customize.swift).
     var customizeTab = "mcp"
     /// Snapshot runs only: open the first skill in the editor.
     var snapshotSkillEdit = false
+    /// Saved .env edits wait on a server restart.
     var envNeedsRestart = false
     var notifyAsks = UserDefaults.standard.object(forKey: "notify.asks") as? Bool ?? true {
         didSet { UserDefaults.standard.set(notifyAsks, forKey: "notify.asks") }
@@ -352,8 +353,8 @@ final class AppModel {
     }
     var agentCatalog: JSON = .null
     var commands: [JSON] = []
-    /// The chat page's side-by-side panes (Panes.swift). One pane is today's
-    /// single chat; the focused one is the route's session and `chatTab`.
+    /// The chat page's side-by-side panes (Panes.swift). One pane is the plain
+    /// chat; the focused one is the route's session and `chatTab`.
     var panes: [Pane] = [Pane(run: "")]
     var focusedPane = 0
     /// The orchestrator pinned to the right of the chat page (`PinnedDock` in
@@ -616,7 +617,7 @@ final class AppModel {
     /// The archive dialog over the window (Archive.swift).
     var archiveAsk: ArchiveAsk? = nil
     var composeText = ""
-    /// Whether the New Task sheet was on "Start a worker now" when it closed.
+    /// Whether the New task page was on "Start it now" when it closed.
     var composeDirect = false
     var toast: String? = nil
     var toastBad = false
@@ -782,7 +783,7 @@ final class AppModel {
         let p = NSOpenPanel()
         p.canChooseDirectories = true
         p.canChooseFiles = false
-        p.prompt = "Use Folder"
+        p.prompt = "Use folder"
         p.message = "Sessions that aren't in a project run in this folder"
         if let root = projects.first(where: \.root) { p.directoryURL = URL(fileURLWithPath: root.path) }
         guard p.runModal() == .OK, let u = p.url else { return }
@@ -864,7 +865,7 @@ final class AppModel {
     }
 
     var slackItems: [JSON] { inbox["slack"].array }
-    /// The Inbox page's tab: decisions, slack, todos, tasks or activity.
+    /// The Inbox page's tab: decisions, todos or activity.
     var inboxTab = "decisions"
     var slackOpenCount: Int { inbox["counts"]["slack"].int }
 
@@ -918,13 +919,22 @@ final class AppModel {
         return ts.isEmpty ? nil : sessions.first { $0.id == ts }
     }
 
-    func runPipeline(_ permalink: String, project: String? = nil) async {
+    /// A Slack thread link: New task runs the pipeline on it instead.
+    static func isSlackThread(_ text: String) -> Bool {
+        text.trimmingCharacters(in: .whitespacesAndNewlines).range(of: #"^https://[^/]*slack\.com/archives/"#, options: .regularExpression) != nil
+    }
+
+    @discardableResult
+    func runPipeline(_ permalink: String, project: String? = nil) async -> Bool {
+        var ok = false
         await act {
             var body: [String: Any] = ["url": permalink, "start": true]
             if let project { body["project"] = project }
             let out = try await API.post("/api/runs", body)
             self.open(out["runId"].string)
+            ok = true
         }
+        return ok
     }
 
     // MARK: environment + self-development
@@ -934,7 +944,7 @@ final class AppModel {
         await act {
             try await API.post("/api/env", ["values": values])
             if restart {
-                try? await API.post("/api/restart")
+                _ = try? await API.post("/api/restart")
                 self.envNeedsRestart = false
                 self.say("Saved. The server is restarting")
             } else {
@@ -1070,9 +1080,9 @@ final class AppModel {
         guard !stoppingServers.contains(sv.id) else { return }
         let label = sv.ports.first.map { ":\($0)" } ?? sv.command
         let a = NSAlert()
-        a.messageText = "Stop the dev server on \(sv.ports.map { ":\($0)" }.joined(separator: ", "))?"
+        a.messageText = sv.ports.isEmpty ? "Stop \(sv.command)?" : "Stop the dev server on \(sv.ports.map { ":\($0)" }.joined(separator: ", "))?"
         a.informativeText = "\(sv.command) (pid \(sv.id)) in \(sv.folder) gets SIGTERM, then SIGKILL if it's still running after 4 seconds."
-        a.addButton(withTitle: "Stop Server")
+        a.addButton(withTitle: "Stop server")
         a.addButton(withTitle: "Cancel")
         a.buttons.first?.hasDestructiveAction = true
         guard a.runModal() == .alertFirstButtonReturn else { return }
@@ -1149,6 +1159,12 @@ final class AppModel {
             startedServer = false
             serverError = "Couldn't run npm start: \(error.localizedDescription)"
         }
+    }
+
+    /// ⌘R: every source fetched fresh, then the rest of the state.
+    func refreshAll() async {
+        await loadSources(refresh: true)
+        await loadAll()
     }
 
     func loadAll() async {
@@ -1243,7 +1259,7 @@ final class AppModel {
             if id == openId || paneRuns.contains(id) { scheduleRefresh(id, task: true) }
         // Quiet and away mark routine items `notify: false` (server/modes.js).
         case "ask" where notifyAsks && (d["notify"].isNull || d["notify"].bool):
-            notify(title: "\(d["who"].nonEmpty ?? "A session") needs you", body: d["summary"].nonEmpty ?? "Claude is waiting on your answer", runId: d["runId"].string)
+            notify(title: "\(d["who"].nonEmpty ?? "A session") needs you", body: d["summary"].nonEmpty ?? "Waiting on your answer", runId: d["runId"].string)
         case "outcome":
             let st = d["status"].string
             if notifyOutcomes, d["notify"].isNull || d["notify"].bool, ["needs-input", "blocked", "ready-for-review", "worker-gone", "usage-limit", "worker-stalled"].contains(st) || d["name"].string != "report" {
@@ -1371,7 +1387,7 @@ final class AppModel {
         openTask = taskCache[id] ?? .null
         Task {
             await refreshOpen()
-            try? await API.post("/api/runs/\(API.q(id))/seen")
+            _ = try? await API.post("/api/runs/\(API.q(id))/seen")
         }
     }
 
@@ -1459,6 +1475,7 @@ final class AppModel {
     /// it back. Use `confirmArchive` to archive from the UI.
     func setArchived(_ id: String, _ on: Bool, deleteWorktree: Bool = false, force: Bool = false) async {
         let title = sessions.first { $0.id == id }?.title ?? "Session"
+        let short = "\u{201C}\(title.count > 40 ? String(title.prefix(39)) + "…" : title)\u{201D}"
         await act {
             let out = try await API.post("/api/runs/\(API.q(id))/archive", ["archived": on, "deleteWorktree": deleteWorktree, "force": force])
             if let i = self.sessions.firstIndex(where: { $0.id == id }) {
@@ -1473,9 +1490,9 @@ final class AppModel {
                 if self.openId == id { self.openId = "" }
                 self.forgetPanes(of: id)
                 let gone = out["worktree"]["removed"].bool ? " and deleted its worktree" : ""
-                self.say("Archived \u{201C}\(title.count > 40 ? String(title.prefix(39)) + "…" : title)\u{201D}\(gone). Find it under Sessions › Archived")
+                self.say("Archived \(short)\(gone). Find it under Sessions › Archived")
             } else {
-                self.say("Unarchived \u{201C}\(title.count > 40 ? String(title.prefix(39)) + "…" : title)\u{201D}")
+                self.say("Unarchived \(short)")
             }
         }
     }
@@ -1506,7 +1523,7 @@ final class AppModel {
         let a = NSAlert()
         a.messageText = "Clear the orchestrator's chat?"
         a.informativeText = "Every message goes and its next turn starts a fresh session. Workers and their tasks aren't touched."
-        a.addButton(withTitle: "Clear Chat")
+        a.addButton(withTitle: "Clear chat")
         a.addButton(withTitle: "Cancel")
         a.buttons.first?.hasDestructiveAction = true
         guard a.runModal() == .alertFirstButtonReturn else { return false }
@@ -1530,14 +1547,10 @@ final class AppModel {
         let repo = project.flatMap { self.project($0)?.path } ?? ""
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return false }
+        if Self.isSlackThread(t) { return await runPipeline(t, project: project) }
         var ok = false
         await act {
-            if t.range(of: #"^https://[^/]*slack\.com/archives/"#, options: .regularExpression) != nil {
-                var body: [String: Any] = ["url": t, "start": true]
-                if let project { body["project"] = project }
-                let out = try await API.post("/api/runs", body)
-                self.open(out["runId"].string)
-            } else if direct {
+            if direct {
                 var body: [String: Any] = ["brief": t]
                 if !repo.isEmpty { body["repo"] = repo }
                 let out = try await API.post("/api/tasks", body)
@@ -1548,7 +1561,7 @@ final class AppModel {
                 if !self.sessions.contains(where: { $0.id == orch }), let pid = project {
                     orch = try await API.post("/api/projects/\(API.q(pid))/orchestrator")["runId"].string
                 }
-                try await API.post("/api/runs/\(API.q(orch))/followup", ["text": t, "queue": true])
+                try await API.post("/api/runs/\(API.q(orch))/followup", ["text": t, "mode": "queue"])
                 self.open(orch)
             }
             ok = true
@@ -1558,7 +1571,7 @@ final class AppModel {
 
     func askOrchestrator(_ text: String) async {
         await act {
-            try await API.post("/api/runs/orchestrator/followup", ["text": text, "queue": true])
+            try await API.post("/api/runs/orchestrator/followup", ["text": text, "mode": "queue"])
             self.say("Sent to the orchestrator")
         }
     }

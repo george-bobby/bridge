@@ -5,7 +5,7 @@ import UniformTypeIdentifiers
 // MARK: - Split panes
 //
 // The chat page is a row of panes. Each pane shows one tab of one session
-// (its chat, Changes, Terminal or a browser tab); one pane is today's single
+// (its chat, Changes, Terminal or a browser tab); one pane is the plain
 // chat, with the page header, tab strip and details column. Side by side,
 // every pane is self-contained: its own header (title, tabs, details, menu,
 // minimize, close) and its own details (a column when it's wide, a drawer
@@ -112,26 +112,13 @@ extension AppModel {
         !p.run.isEmpty && (isSplit ? p.details : inspectorShown) && (p.tab == "chat" || p.tab == "changes")
     }
 
+    /// ⌥⌘I, the details buttons and + › Show Details: that pane's details (one
+    /// pane: the column). On a browser, terminal or task tab they open on the
+    /// session's chat: only the chat and Changes show them.
     func toggleDetails(_ paneId: String? = nil) {
-        withAnimation(M.snappy) {
-            guard isSplit, let j = paneId.flatMap(pane) ?? (panes.indices.contains(focusedPane) ? focusedPane : nil) else {
-                return inspectorShown.toggle()
-            }
-            panes[j].details.toggle()
-            if panes[j].details { panes[j].drawerFolded = false }
-        }
-        if let j = paneId.flatMap(pane) ?? (panes.indices.contains(focusedPane) ? focusedPane : nil), panes[j].details {
-            let run = panes[j].run
-            Task { await loadTask(run) }
-        }
-    }
-
-    /// The tab strip's + › Properties: that pane's details (one pane: the
-    /// column), on its chat when the pane shows a browser or terminal.
-    func toggleProperties(_ paneId: String?) {
-        guard let j = paneId.flatMap(pane) ?? (panes.indices.contains(focusedPane) ? focusedPane : nil) else { return }
+        guard let j = paneId.flatMap(pane) ?? (panes.indices.contains(focusedPane) ? focusedPane : nil) else { return inspectorShown.toggle() }
         var p = panes[j]
-        if p.tab != "chat" && p.tab != "changes" {
+        if isChatRoute, !p.run.isEmpty, p.tab != "chat" && p.tab != "changes" {
             // The chat may already be in another pane: its details open there.
             if let k = panes.firstIndex(where: { $0.run == p.run && ($0.tab == "chat" || $0.tab == "changes") }) {
                 focusPane(k)
@@ -143,10 +130,22 @@ extension AppModel {
             }
             if paneShowsDetails(p) { return }
         }
-        toggleDetails(isSplit ? p.id : nil)
+        flipDetails(isSplit ? p.id : nil)
     }
 
-    func propertiesShown(_ paneId: String?) -> Bool {
+    private func flipDetails(_ paneId: String?) {
+        withAnimation(M.snappy) {
+            guard isSplit, let j = paneId.flatMap(pane) else { return inspectorShown.toggle() }
+            panes[j].details.toggle()
+            if panes[j].details { panes[j].drawerFolded = false }
+        }
+        if let j = paneId.flatMap(pane), panes[j].details {
+            let run = panes[j].run
+            Task { await loadTask(run) }
+        }
+    }
+
+    func detailsShown(_ paneId: String?) -> Bool {
         guard let j = paneId.flatMap(pane) ?? (panes.indices.contains(focusedPane) ? focusedPane : nil) else { return false }
         return paneShowsDetails(panes[j])
     }
@@ -315,7 +314,7 @@ extension AppModel {
 
     /// Loads the panes' runs that aren't loaded; `all` re-reads every one (on
     /// reconnect). Loaded panes stay current through streamed deltas and
-    /// per-run refreshes, so opening a chat no longer re-downloads its neighbours.
+    /// per-run refreshes, so opening a chat never re-downloads its neighbours.
     func refreshPanes(all: Bool = false) async {
         let todo = paneRuns.filter { all || runs[$0] == nil }
         await withTaskGroup(of: Void.self) { g in
@@ -418,12 +417,11 @@ extension AppModel {
     static let shared = PaneFrames()
     var frames: [String: CGRect] = [:]
     private var monitor: Any?
-    private var keys: Any?
     private var dragTimer: Timer?
     private var dragCount = 0
     weak var model: AppModel?
 
-    /// Two event hooks, installed once. A click inside a pane focuses it
+    /// One event hook, installed once. A click inside a pane focuses it
     /// (whatever view takes the click: text views, the terminal and web views
     /// never let a SwiftUI gesture see it). And a drag of a session or tab
     /// arms the drop zones: the drag pasteboard is polled while the button is
@@ -434,9 +432,6 @@ extension AppModel {
         monitor = NSEvent.addLocalMonitorForEvents(matching: [.leftMouseDown]) { [weak self] e in
             MainActor.assumeIsolated { self?.mouseDown(e) }
             return e
-        }
-        keys = NSEvent.addLocalMonitorForEvents(matching: [.keyDown]) { e in
-            MainActor.assumeIsolated { model.messageKey(e) } ? nil : e
         }
     }
 
@@ -645,7 +640,7 @@ struct PaneView: View {
                 if details && column {
                     HStack(spacing: 0) {
                         DetailsResizer(maxWidth: width * 0.5)
-                        PropertiesPanel(id: pane.run).frame(width: min(model.detailsWidth, width * 0.5))
+                        DetailsPanel(id: pane.run).frame(width: min(model.detailsWidth, width * 0.5))
                     }
                     .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
@@ -719,32 +714,30 @@ struct PaneHeader: View {
     @ViewBuilder func controls(_ s: Session?, live: Bool) -> some View {
         HStack(spacing: 1) {
             if pane.tab == "chat" || pane.tab == "changes" {
-                IconButton(icon: "sidebar.right", help: pane.details ? "Hide details (⌥⌘I)" : "Show details (⌥⌘I)", size: 24, on: pane.details) {
+                IconButton(icon: "sidebar.right", help: pane.details ? "Hide details (⌥⌘I)" : "Show details (⌥⌘I)", size: B.small, on: pane.details) {
                     model.toggleDetails(pane.id)
                 }
             }
             MoreMenu(size: B.small) {
+                Section {
+                    if let s, s.isOrchestrator {
+                        Button { model.pinOrchestrator(s.id) } label: { Label("Pin to the Right", systemImage: "pin") }
+                    }
+                    if narrow {
+                        Button { model.collapsePane(pane.id) } label: { Label("Minimize Pane", systemImage: "arrow.right.and.line.vertical.and.arrow.left") }
+                            .disabled(model.panes.filter { !$0.collapsed }.count < 2)
+                    }
+                }
                 if let s {
-                    Button { Task { await model.setPinned(s.id, !s.pinned) } } label: { Label(s.pinned ? "Unpin" : "Pin to the Sidebar", systemImage: s.pinned ? "star.slash" : "star") }
-                }
-                if let s, s.isOrchestrator {
-                    Button { model.pinOrchestrator(s.id) } label: { Label("Pin to the Right", systemImage: "pin") }
-                }
-                if narrow {
-                    Button { model.collapsePane(pane.id) } label: { Label("Minimize Pane", systemImage: "arrow.right.and.line.vertical.and.arrow.left") }
-                        .disabled(model.panes.filter { !$0.collapsed }.count < 2)
-                }
-                if let s {
-                    Divider()
-                    if !s.permalink.isEmpty { Button { model.openThread(s.permalink) } label: { Label("Read the Slack Thread", systemImage: "number") } }
+                    if !s.permalink.isEmpty { Section { Button { model.openThread(s.permalink) } label: { Label("Read the Slack Thread", systemImage: "number") } } }
                     SessionMenu(session: s, inChat: true)
                 }
             }
             if !narrow {
-                IconButton(icon: "minus", help: "Minimize pane", size: 24) { model.collapsePane(pane.id) }
+                IconButton(icon: "minus", help: "Minimize pane", size: B.small) { model.collapsePane(pane.id) }
                     .disabled(model.panes.filter { !$0.collapsed }.count < 2)
             }
-            IconButton(icon: "xmark", help: "Close pane (⌘⇧W): the session stays in the sidebar", size: 24) { model.closePane(pane.id) }
+            IconButton(icon: "xmark", help: "Close pane (⌘⇧W): the session stays in the sidebar", size: B.small) { model.closePane(pane.id) }
         }
     }
 }
@@ -761,7 +754,7 @@ struct CollapsedPane: View {
         let s = model.sessions.first { $0.id == pane.run }
         let t = model.tabLabel(pane.tab, of: pane.run)
         VStack(spacing: 10) {
-            IconButton(icon: "arrow.left.and.right", help: "Expand pane", size: 24) { expand() }
+            IconButton(icon: "arrow.left.and.right", help: "Expand pane", size: B.small) { expand() }
                 .padding(.top, 8)
             if let s {
                 if s.isOrchestrator { Image(systemName: "sparkles").font(.system(size: 12)).foregroundStyle(T.purple) } else { SessionIcon(session: s, size: 13) }
@@ -776,7 +769,7 @@ struct CollapsedPane: View {
                     .rotationEffect(.degrees(90))
                     .frame(width: g.size.width, height: g.size.height)
             }
-            IconButton(icon: "xmark", help: "Close pane", size: 24) { model.closePane(pane.id) }
+            IconButton(icon: "xmark", help: "Close pane", size: B.small) { model.closePane(pane.id) }
                 .padding(.bottom, 8)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -864,10 +857,10 @@ struct PinnedDock: View {
             MoreMenu(size: B.small) {
                 Button {
                     withAnimation(M.snappy) { model.pinnedDetails.toggle(); model.pinnedDrawerFolded = false }
-                } label: { Label(model.pinnedDetails ? "Hide Properties" : "Properties", systemImage: "sidebar.right") }
+                } label: { Label(model.pinnedDetails ? "Hide Details" : "Show Details", systemImage: "sidebar.right") }
                 Button { model.unpinOrchestrator() } label: { Label("Unpin", systemImage: "pin.slash") }
             }
-            IconButton(icon: "arrow.right.to.line", help: "Collapse (⌥⌘O): it stays pinned", size: 24) { model.toggleDock() }
+            IconButton(icon: "arrow.right.to.line", help: "Collapse (⌥⌘O): it stays pinned", size: B.small) { model.toggleDock() }
         }
         .padding(.leading, 14).padding(.trailing, 8)
         .frame(height: T.headerHeight)
@@ -884,7 +877,7 @@ struct DockStrip: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            IconButton(icon: "arrow.left.to.line", help: "Expand the orchestrator (⌥⌘O)", size: 24) { model.toggleDock() }
+            IconButton(icon: "arrow.left.to.line", help: "Expand the orchestrator (⌥⌘O)", size: B.small) { model.toggleDock() }
                 .padding(.top, 10)
             ZStack {
                 if model.isLive(session) && !model.isAwaiting(session) { LiveIcon(size: 11) }
@@ -1095,9 +1088,9 @@ struct PaneCommands: Commands {
                 .keyboardShortcut(".")
                 .disabled(!model.isChatRoute || !(model.sessions.first { $0.id == model.openId }.map(model.isLive) ?? false))
             Divider()
-            Button { if case .session(let id) = model.route { model.openTerminalTab(id) } } label: { Label("Session Terminal Tab", systemImage: "terminal") }
-                .disabled(!model.isChatRoute)
             Button { if case .session(let id) = model.route { withAnimation(M.snappy) { model.showTab("changes", of: id) } } } label: { Label("Changes", systemImage: "plusminus") }
+                .disabled(!model.isChatRoute)
+            Button { if case .session(let id) = model.route { model.openTerminalTab(id) } } label: { Label("Terminal", systemImage: "terminal") }
                 .disabled(!model.isChatRoute)
         }
     }

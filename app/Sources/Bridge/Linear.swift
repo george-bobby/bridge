@@ -46,14 +46,14 @@ struct LinearView: View {
             PageHeader(title: "Linear", subtitle: model.linear["viewer"].nonEmpty.map { "assigned to \($0)" } ?? "", icon: "circle.lefthalf.filled") {
                 filterButton
                 displayButton
-                IconButton(icon: "arrow.clockwise", help: "Refresh (⌘R)", spinning: model.refreshing.contains("linear")) { Task { await model.load("linear", refresh: true) } }
+                IconButton(icon: "arrow.clockwise", help: "Refresh", spinning: model.refreshing.contains("linear")) { Task { await model.load("linear", refresh: true) } }
             }
             if filterCount > 0 { filterBar.transition(.move(edge: .top).combined(with: .opacity)) }
             if let e = model.errors["linear"], !e.isEmpty { ErrorBar(text: e) }
             if model.linear.isNull {
                 EmptyState(icon: "circle.lefthalf.filled", title: model.loading.contains("linear") ? "Loading from Linear…" : "Nothing loaded")
             } else if !model.linear["configured"].bool {
-                EmptyState(icon: "key", title: "Linear isn't connected", detail: "Add LINEAR_API_KEY to .env and restart the server.")
+                SourceSetup(kind: .linear, how: "Create a personal API key in Linear (Settings › Security & access › Personal API keys) and paste it as LINEAR_API_KEY. Sessions never see the key.")
             } else if layout == "board" {
                 LinearBoard(groups: groups(board: true), showSubs: showSubs)
                     .transition(.opacity)
@@ -140,12 +140,11 @@ struct LinearView: View {
             PopDivider()
             HStack {
                 Spacer()
-                Button("Reset to default") {
+                LinkButton("Reset to default") {
                     withAnimation(M.snappy) {
                         layout = "list"; grouping = "status"; ordering = "priority"; showSubs = true; showDone = false; propsRaw = LinearProps.defaults
                     }
                 }
-                .buttonStyle(.plain).font(T.ui(12)).foregroundStyle(T.text3)
             }
             .padding(.horizontal, 14).padding(.bottom, 2)
         }
@@ -189,7 +188,7 @@ struct LinearView: View {
             }
             if !labels.isEmpty { FilterChip(label: "Label is", value: labels.sorted().joined(separator: ", ")) { fLabels = "" } }
             if !projects.isEmpty { FilterChip(label: "Project is", value: projects.sorted().joined(separator: ", ")) { fProjects = "" } }
-            Button("Clear") { clearFilters() }.buttonStyle(.plain).font(T.ui(11.5, .medium)).foregroundStyle(T.text3).padding(.leading, 4)
+            LinkButton("Clear") { clearFilters() }.padding(.leading, 4)
             Spacer()
         }
         .padding(.horizontal, 20).frame(height: 38)
@@ -402,12 +401,7 @@ struct IssueCard: View {
                 if props.contains("labels") { ForEach(issue.labels.prefix(3), id: \.0) { l in Chip(text: l.0, dot: hexColor(l.1)) } }
                 if props.contains("project") && !issue.project.isEmpty { Chip(text: issue.project, icon: "cube") }
                 if props.contains("cycle"), let c = issue.cycle { Chip(text: "Cycle \(c)", icon: "arrow.triangle.2.circlepath") }
-                ForEach(prs) { pr in
-                    Button { openURL(pr.url) } label: {
-                        Chip(text: "#\(pr.number)", icon: pr.state == "MERGED" ? "arrow.triangle.merge" : "arrow.triangle.pull", tint: pr.state == "MERGED" ? T.purple : nil, mono: true)
-                    }
-                    .buttonStyle(.plain)
-                }
+                ForEach(prs) { PRChip(pr: $0) }
             }
             if subsOpen.v && !issue.children.isEmpty {
                 VStack(alignment: .leading, spacing: 5) {

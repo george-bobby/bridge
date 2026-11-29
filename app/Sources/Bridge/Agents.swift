@@ -167,7 +167,7 @@ struct UsageCard: View {
                 Text("Plan usage").font(T.ui(13, .semibold)).foregroundStyle(T.text)
                 Spacer()
                 if let t = providers.map({ $0.j["fetchedAt"].double }).max(), t > 0 {
-                    Text("Updated \(Fmt.ago(t / 1000) == "now" ? "just now" : Fmt.ago(t / 1000) + " ago")").font(T.ui(11)).foregroundStyle(T.text3)
+                    Text("Updated \(Fmt.since(t / 1000))").font(T.ui(11)).foregroundStyle(T.text3)
                 }
             }
             .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 10)
@@ -259,7 +259,7 @@ struct UsageView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader(title: "Usage", subtitle: "plan limits for every agent, and what Bridge ran on each", icon: "gauge.with.dots.needle.50percent") {
+            PageHeader(title: "Usage", subtitle: "Plan limits for every agent, and what Bridge ran on each", icon: "gauge.with.dots.needle.50percent") {
                 IconButton(icon: "arrow.clockwise", help: "Refresh", spinning: loading.v) {
                     loading.v = true
                     Task { await model.loadUsage(refresh: true); loading.v = false }
@@ -403,7 +403,7 @@ struct LocalStat: View {
 }
 
 
-// MARK: - Model picker
+// MARK: - Agent catalog
 
 extension AppModel {
     func models(for agent: AgentKind) -> [JSON] {
