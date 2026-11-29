@@ -167,10 +167,14 @@ function workingMode(runId, projectId, config = store.readConfig()) {
   return mode === "plan" ? "manual" : mode;
 }
 
-/** A new worker's mode: the one its spawn asked for, unless that is only your default, which relay replaces with its working mode. */
+/**
+ * A new worker's mode from its options: the one they ask for, unless that is
+ * only your default (the app's New task page always sends it), which relay
+ * replaces with its working mode. Plan is always kept: relay approves the plan.
+ */
 function startMode(run, config) {
   const asked = (run.opts || {}).permissionMode;
-  if (asked && asked !== store.jobOpts(config, null).permissionMode) return asked;
+  if (asked === "plan" || (asked && asked !== store.jobOpts(config, null).permissionMode)) return asked;
   return covered(run.runId, projectOf(run)) ? relay.WORKING : asked;
 }
 

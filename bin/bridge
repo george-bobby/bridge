@@ -148,16 +148,14 @@ async function main() {
         if (flags.agent === "claude") opts.model = String(flags["agent-model"]);
         else opts.agentModel = String(flags["agent-model"]);
       }
-      if (flags.mode) {
-        if (!MODES.includes(String(flags.mode))) die(`--mode is ${MODES.join(", ")}`);
-        opts.permissionMode = String(flags.mode);
-      }
+      if (flags.mode && !MODES.includes(String(flags.mode))) die(`--mode is ${MODES.join(", ")}`);
       const out = await call("POST", "/api/tasks", {
         repo: typeof flags.repo === "string" ? path.resolve(flags.repo) : undefined,
         title: flags.title,
         brief,
         branch: flags.branch,
         opts,
+        mode: flags.mode ? String(flags.mode) : undefined,
         start: !flags["no-start"],
       });
       console.log(`${out.taskId}  ${out.state}`);

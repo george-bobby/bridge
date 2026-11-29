@@ -583,6 +583,17 @@ test("relay on: workers start in accept-edits unless asked otherwise; a plan is 
   assert.equal(await modeOf(id), "acceptEdits");
   assert.deepEqual(digest().slice(before).map((e) => e.text), ['approved the plan "Add the store."']);
   assert.equal(cliAs({ BRIDGE_ROLE: "orchestrator" }, "spawn", "--repo", REPO, "--title", "x", "--brief", "x", "--mode", "yolo").code, 1, "an unknown mode is refused");
+  // A mode `bridge spawn` names is kept even when it is your default; plan is kept when it is only your default.
+  const full = cliAs({ BRIDGE_ROLE: "orchestrator" }, "spawn", "--repo", REPO, "--title", "relay full", "--brief", "stub:report=ready-for-review", "--mode", "bypassPermissions", "--no-start");
+  assert.equal(full.code, 0, full.err);
+  assert.equal(await modeOf(full.out.split(/\s/)[0]), "bypassPermissions");
+  assert.equal((await api("POST", "/api/config", { followup: { permissionMode: "plan" } })).ok, true);
+  try {
+    const planDefault = await spawnTask("relay plan default", "x", { opts: { permissionMode: "plan" }, start: false });
+    assert.equal(await modeOf(planDefault.taskId), "plan");
+  } finally {
+    await api("POST", "/api/config", { followup: { permissionMode: "bypassPermissions" } });
+  }
   assert.equal((await api("POST", `/api/runs/${id}/followup`, { text: "one more thing" })).ok, true);
   await waitFor(() => argvOf(id).length === 2, 10000, "next turn");
   await waitFor(idle(id), 10000, "idle");

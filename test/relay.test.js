@@ -122,6 +122,8 @@ test("live prompts: relay decides every one, bypass answers Claude Code's own, r
   assert.deepEqual(live(true, { tool: "mcp__acme__slack_send_message", input, verdict: ask("chat"), detail: "#general" }), { behavior: "allow", log: `allowed mcp__acme__slack_send_message (chat): ${JSON.stringify(input)}` });
   assert.deepEqual(live(true, { tool: "Bash", input: { command: 'gh issue create --title "x"' }, verdict: ask("tickets"), bypass: true }), { behavior: "allow", log: 'allowed Bash (tickets): "gh issue create --title \\"x\\""' });
   assert.equal(live(true, { tool: "mcp__acme__notion_create", input: { body: "y".repeat(5000) }, verdict: ask("docs") }).log.length < 2100, true, "a long payload is clipped");
+  assert.equal(live(true, { tool: "mcp__acme__slack_send_message", input: { text: "two  spaces" }, verdict: ask("chat"), detail: "#a\n#b" }).log, 'allowed mcp__acme__slack_send_message (chat): {"text":"two  spaces"}', "its spacing kept");
+  assert.equal(live(true, { tool: "Bash", input: { command: "cat <<X\nhi\nX" }, verdict: ask(), detail: "cat <<X\nhi\nX" }).log, "allowed Bash: cat <<X hi X", "the rest on one line");
   assert.equal(live(false, { tool: "mcp__acme__slack_send_message", verdict: ask("chat"), bypass: true }), null, "a Slack post keeps its card on bypass");
   assert.equal(live(false, { tool: "mcp__acme__slack_send_message", verdict: ask("chat") }), null);
   // Claude Code's own prompts: relay and bypass take them unless they delete data.

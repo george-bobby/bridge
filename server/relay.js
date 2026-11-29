@@ -22,6 +22,8 @@
  * payload.
  */
 
+const { clip } = require("./text");
+
 /** Whether relay covers a chat: a worker (it has task meta; an orchestrator has none) in a project with relay on. */
 const covers = (meta, project) => !!(meta && project && project.relay === true);
 
@@ -109,6 +111,7 @@ function deletesData({ tool, input = {}, reason = "" } = {}) {
 /**
  * What Bridge answers a live prompt with on its own, or null to leave it to
  * you: { behavior: "allow", answers?, log } or { behavior: "deny", message, log }.
+ * `log` is one line for the digest, kept as it is: a write's exact payload.
  *
  *   on            relay covers the chat
  *   verdict       the guard's verdict on the call, checked again by the server
@@ -128,12 +131,12 @@ function deletesData({ tool, input = {}, reason = "" } = {}) {
  * back to the agent to settle and report.
  */
 function live(on, { tool, input = {}, verdict = null, bypass = false, requiresUser = false, reason = "", detail = "" } = {}, { user = "the user" } = {}) {
-  const call = `${tool}${detail ? `: ${detail}` : ""}`;
+  const call = flat(`${tool}${detail ? `: ${detail}` : ""}`);
   if (tool === "AskUserQuestion") {
     const answers = autoQuestions(on, input.questions);
-    if (answers) return { behavior: "allow", answers, log: `answered "${Object.values(answers).join("; ")}"` };
+    if (answers) return { behavior: "allow", answers, log: flat(`answered "${Object.values(answers).join("; ")}"`) };
     if (!on) return null;
-    const q = String(((input.questions || [])[0] || {}).question || "a question");
+    const q = flat(((input.questions || [])[0] || {}).question || "a question");
     return { behavior: "deny", message: "Relay is on, so nobody answers questions live in this chat. Decide it yourself (take the option you'd recommend), carry on, and list the question with your pick under Open questions in your report.", log: `left "${q}" to the agent to decide and report` };
   }
   if (tool === "ExitPlanMode") return on ? { behavior: "allow", log: `approved the plan${planTitle(input.plan)}` } : null;
@@ -154,14 +157,17 @@ function live(on, { tool, input = {}, verdict = null, bypass = false, requiresUs
   return on || bypass ? { behavior: "allow", log: `allowed ${call}` } : null;
 }
 
+/** Text as one line, for the digest. */
+const flat = (s) => String(s).replace(/\s+/g, " ").trim();
+
 /** A plan's first line, for the digest: ` "Add the store"`, or "". */
 function planTitle(plan) {
   const first = String(plan || "").split("\n").map((l) => l.replace(/^[\s#>*\d.)-]+/, "").trim()).find(Boolean);
-  return first ? ` "${first.slice(0, 100)}"` : "";
+  return first ? ` "${clip(flat(first), 100)}"` : "";
 }
 
-/** A call's exact payload, as JSON (a Bash call's command line as a string), for the digest. */
-const payload = (tool, input = {}) => JSON.stringify(tool === "Bash" ? String(input.command || "") : input).slice(0, 2000);
+/** A call's exact payload, as JSON (a Bash call's command line as a string): one line, its spacing kept. */
+const payload = (tool, input = {}) => clip(JSON.stringify(tool === "Bash" ? String(input.command || "") : input), 2000, "…");
 
 /** Green CI from `gh pr view --json statusCheckRollup`: at least one check, none failing or pending. */
 function ciGreen(rollup) {

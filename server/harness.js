@@ -236,9 +236,10 @@ function note(text) {
  * data/tasks/digest.json, and one open Inbox item, the digest, rewritten in
  * place until you dismiss it. Never a notification.
  */
-function log(text, { taskId = "", by = "bridge" } = {}) {
-  // Long enough for a write's exact payload (relay.live: up to 2000 characters).
-  const t = one(text, 2400);
+function log(text, { taskId = "", by = "bridge", exact = false } = {}) {
+  // Long enough for a write's exact payload (relay.live: up to 2000 characters),
+  // whose spacing relay.live keeps on one line: `exact` leaves it as it is.
+  const t = exact ? String(text || "").trim().slice(0, 2400) : one(text, 2400);
   if (!t) throw new Error("a log line needs text");
   const entries = readJson(DIGEST, []);
   const entry = { at: now(), taskId, by, text: t };
@@ -477,7 +478,7 @@ function workingCount() {
  * A worker from a brief: validate, worktree, chat, task folder, then start.
  * Returns the task id.
  */
-async function spawnTask({ repo, title, brief, branch, base = "", workspace = "", opts = {}, start = true }) {
+async function spawnTask({ repo, title, brief, branch, base = "", workspace = "", opts = {}, mode = "", start = true }) {
   const text = String(brief || "").trim();
   if (!text) throw new Error("a task needs a brief");
   if (text.length > 60000) throw new Error("brief too long");
@@ -509,10 +510,12 @@ async function spawnTask({ repo, title, brief, branch, base = "", workspace = ""
 
   const run = store.blankRun(id, { who: t, text: text.slice(0, 400), action: "pending", phase: "queued" });
   run.kind = "task";
+  // Its mode: the one named (`bridge spawn --mode`), else with relay on in its
+  // project accept-edits in place of your default (jobs.startMode).
+  const named = store.sanitizeJobOpts({ permissionMode: mode }).permissionMode;
   run.opts = { ...store.sanitizeJobOpts(opts), workdir: wt.worktree };
-  // With relay on in its project, a worker starts in accept-edits unless asked for another mode.
-  const mode = jobs.startMode(run, store.readConfig());
-  if (mode) run.opts.permissionMode = mode;
+  const chosen = named || jobs.startMode(run, store.readConfig());
+  if (chosen) run.opts.permissionMode = chosen;
   store.appendMessage(run, { role: "user", text });
   store.saveRun(run);
   tasks.appendEvent({ taskId: id, name: "spawned", text: `${t} · ${wt.branch} in ${wt.worktree}${wt.copied ? ` · ${wt.copied} file(s) from .worktreeinclude` : ""}` });
@@ -1018,7 +1021,7 @@ function start() {
   // A live prompt relay took on its own (jobs.onAsk) goes in the digest.
   jobs.events.on("auto", (e) => {
     try {
-      log(e.text, { taskId: e.runId });
+      log(e.text, { taskId: e.runId, exact: true });
     } catch {}
   });
   recover();
