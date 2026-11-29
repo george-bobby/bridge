@@ -1,0 +1,60 @@
+# Troubleshooting
+
+## The app stays on "Starting Bridge…"
+
+The app couldn't reach the server, so it's starting it (the same as `npm start`). If it stays there:
+
+- Read `logs/dashboard.err.log` in Bridge's folder: the server writes its errors there, and the app shows the exit code when starting failed.
+- `.env` must exist, even empty: if it's missing, run `cp .env.example .env` in Bridge's folder.
+- Node must be on your login shell's `PATH`. After switching Node versions, run `npm start` again: the server keeps running the Node it was started with.
+- The server listens on port 4319, and `npm start` stops anything else listening there. If another program needs that port, set `BRIDGE_PORT` in `.env`, then run `npm start` and `npm run app` (the app is built with the port).
+
+## You moved Bridge's folder
+
+The app and the server still point at the old folder. Run `npm start` and `npm run app` in the new one.
+
+## A key or setting didn't take effect
+
+Changes to `.env` (keys and overrides) apply when the server restarts: use **Save & restart** in Settings, or run `npm restart` in Bridge's folder.
+
+## GitHub shows nothing
+
+- Run `gh auth login`, then refresh in Settings › Sources › GitHub.
+- With several `gh` accounts, check which one the GitHub page reads as (in its header) and the default in Settings › Sources › GitHub. A project's workers use the account set in Settings › Projects.
+
+## An agent is missing or not signed in
+
+- Settings › Agents lists what Bridge finds on your login shell's `PATH`. If an agent is installed elsewhere, add its folder with the `EXTRA_PATH` key in Settings › Advanced.
+- Sign in to the agent's own CLI, for example by running `claude` and logging in. Bridge uses each agent's own login.
+
+## A worker stopped
+
+When the server restarts mid-turn (an update, a crash, a reboot), the turns it cut off end as stopped and keep everything they streamed. A worker that was busy asks to be resumed in your Inbox: Resume carries on the same session, starting with a check of its git state. Sending any stopped chat a message resumes it too, and Relaunch in its Details does the same.
+
+## Archive won't delete a worktree
+
+Bridge won't delete a worktree with uncommitted or unpushed work unless you tell the archive dialog to. Commit and push first, or archive and keep the worktree.
+
+## Import shows no Cursor or Devin chats
+
+Reading their history needs Node 22.5 or later, or the `sqlite3` tool.
+
+## No notifications
+
+Notifications need the installed app (`npm run app`). Allow them in System Settings › Notifications › Bridge, and check Settings › Notifications.
+
+## A source shows an error
+
+- **Vercel**: a team that enforces SAML needs a token scoped to it: add one per team, comma-separated.
+- **Datadog**: set your site if it isn't `datadoghq.com`; the application key needs `monitors_read` and `error_tracking_read`.
+- **Modal**: install the `modal` CLI and sign in to it, or paste a token pair; the bill needs a workspace manager.
+- **Granola**: Only my notes needs git's `user.email` set.
+- **Slack**: the Slack watch's last error shows in the Slack page's header. Some workspaces need an admin to approve the app before you can install it.
+
+## A chat is slow or expensive
+
+A long chat sends its whole context with every call. Compact it from its context meter, check which MCP servers its sessions load (Settings › Tokens), and start a new task for unrelated work. See [Tokens and usage](tokens.md).
+
+## Reporting a bug
+
+Open an issue on GitHub with what you did, what you expected and what happened, plus the relevant lines of `logs/dashboard.err.log`. Check first that nothing you paste contains a token.

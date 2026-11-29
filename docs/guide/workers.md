@@ -1,0 +1,94 @@
+# Workers and sessions
+
+A worker is an agent session doing one task. It runs in the background, normally in its own git worktree, with a chat you can follow, steer and reply in. Every session in Bridge, worker or orchestrator, is a chat.
+
+## Start a task
+
+Press `⌘N` (or New task in the sidebar), pick the project and describe what you want. In the text, `@` adds a file, `#` adds another session's context and `/` picks a skill; paste or attach screenshots and files. Then choose:
+
+- **Plan with the orchestrator**: it writes the brief, picks the agent and starts the worker.
+- **Start it now**: a worker starts on your text right away. Choose where it works (a new worktree off a base branch, named if you like; an existing worktree; or the local checkout, which edits your main checkout), and its agent, model, thinking and permissions.
+
+Paste a Slack thread link instead and the page runs the Slack pipeline on that thread (see [Connecting Slack](slack.md)). Closing the page keeps your draft.
+
+Other ways to start a worker:
+
+- Ask the orchestrator, in its panel.
+- **Linear**: Start on an issue, or right-click it › Start Session With to pick the agent.
+- **Slack**: Start session on a thread.
+- **GitHub**: right-click your PR › Ask the Orchestrator › Fix CI, Resolve Comments or Fix Conflicts; on someone else's PR, Review.
+
+## How a worker works
+
+- **Its own worktree**: a folder beside the repository (`<repo>-worktrees/<branch>`), on its own branch named after your GitHub login and the task. A folder that isn't a git checkout, like Default's, is worked in place.
+- **The pipeline**: every new worker follows the same steps: gather just enough context, check the work isn't already done, find a bug's root cause, then plan a large change with you or build a small one, verify it on the running app, open the PR and see it through review and CI. The steps and the house rules are yours to edit in Settings › Instructions.
+- **Its report**: a worker that changes code keeps a short report: its status, a TL;DR, what it changed and verified, open questions and action requests. The report shows in the chat's Details, and its questions and requests land in your Inbox. A worker that only answers a question just answers.
+- **No cap**: every task starts at once, each in its own worktree unless you picked an existing worktree or the local checkout.
+
+## The chat
+
+The transcript streams as the agent works: its replies, the tools it runs with their output, and inline diffs. Select any text, across paragraphs, lists and code, to copy it, or press `⌘L` to quote the selection in your reply.
+
+- **Cards**: an approval (Allow or Deny, with the exact command or text), a question with options, or a plan to approve. They wait in your Inbox too.
+- **Task progress**: the agent's to-do list as a pill over the message box (`3/10 tasks`); click it for the list.
+- **Subagents and background commands**: a strip over the message box shows what's still running; open one in its own tab, or stop it.
+- **Moving around**: the stepper at the top right jumps from prompt to prompt and lists them all; `⌥↑` and `⌥↓` do the same (add `⇧` for every message).
+
+### Sending
+
+- `↩` sends and `⇧↩` adds a line.
+- While a turn runs, `↩` steers it: Claude Code reads your message mid-turn; other agents get it next.
+- `⌘↩` queues the message as its own turn, after the current one.
+- `⌥↩` interrupts the turn and sends.
+- `⌘.`, or the stop square, stops the turn.
+
+The pickers under the message box set the chat's agent, model and thinking, and its permissions (see [Inbox and relay](inbox.md)). The context meter shows how full the chat's context is, and compacts it (see [Tokens and usage](tokens.md)).
+
+## Tabs
+
+- **Chat**: the transcript.
+- **Changes** (`⇧⌘G`): the files the worker changed, as a tree, with their diffs; Commit all, Push and Create PR, or a link to the PR once there is one.
+- **Terminal**: a shell that resumes the agent's own session, for when you want its CLI.
+- **Browser** (`⌘T`): web pages beside the chat; preview deployments open here.
+- **Task tabs**: a subagent's or background command's output.
+
+`⌃Tab` and `⌃⇧Tab` step through the tabs; `⌘W` closes a browser, terminal or task tab.
+
+## Split panes
+
+- `⌘\` splits the page. Drag a session from the sidebar, or a tab, onto a pane; `⌥`-click a session, or choose Open to the Side, to open it in a new pane.
+- Each pane has its own header and tabs. Minimize one to a strip, or close it (`⇧⌘W`).
+- `⌥⌘←` and `⌥⌘→` move between panes; keys act on the focused one.
+
+## Details
+
+`⌥⌘I` shows a worker's Details beside its chat:
+
+- **Properties**: status (it follows a linked Linear issue unless you set it), project, branch, worktree, and any uncommitted or unpushed work
+- **Links**: the PR, the Linear issue, the Slack thread, preview deployments and dev servers
+- **Pull request**: its state, checks, reviewers and conversation
+- **Tasks**: the agent's to-do list
+- **Report**: the worker's report, with its questions and requests called out
+- **Next step**: Relaunch a worker that stopped
+
+## Terminals
+
+Besides a chat's Terminal tab, a terminal panel opens under any page (`` ⌃` ``): plain login shells in the folder you're in, with VS Code's keys. `` ⌃⇧` `` opens another and `⌘J` hides the panel; drag its top edge to resize it, or double-click it to maximize it.
+
+## The Sessions page
+
+Every worker as a card on a board (Backlog, In Progress, Needs You, In Review, Done), or as a list. Cards move on their own as their sessions work, until you drag one. Filter by project, search, or show archived chats.
+
+Right-click any session (here, in the sidebar or in a pane) for Open, Open to the Side, Open Terminal Tab, Open in (VS Code, Finder, GitHub, Linear, Slack), Pin to Sidebar, Set Status, Move to Project, Copy (branch name, PR link, issue ID, title, session ID), Stop and Archive.
+
+## Archive
+
+Archive puts a finished chat away: it leaves the sidebar, the board and the orchestrator's view.
+
+- The dialog offers to delete the chat's worktree: on by default, and off with a warning when the worktree has uncommitted or unpushed work. Bridge never deletes a checkout it didn't create.
+- Sessions › Archived (or the project's right-click menu) lists archived chats; Unarchive brings one back.
+- Merged chats leave the sidebar on their own (Hide merged chats), and can archive themselves a few days later (Auto-archive merged chats), both in Settings › General.
+
+## Import a chat
+
+`⇧⌘I`, or Import a chat on the New task page, lists your chats with Claude Code, Codex, Cursor and Devin on this Mac. Pick one and the project to file it under: it becomes a worker that carries on the same agent session, in the folder it ran in.

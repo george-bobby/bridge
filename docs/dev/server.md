@@ -1,6 +1,6 @@
 # The server
 
-`server/` internals: projects, a session's lifecycle, streaming, the git side of a chat, worktrees. What sessions are told and how their outcomes come back: docs/harness.md; the feeds: docs/sources.md.
+`server/` internals: projects, a session's lifecycle, streaming, the git side of a chat, worktrees. What sessions are told and how their outcomes come back: docs/dev/harness.md; the feeds: docs/dev/sources.md.
 
 ## Projects
 
@@ -33,4 +33,4 @@
 ## Config
 
 - `data/config.json` (Settings, `store.writeConfig`): the harness block keeps only what differs from `DEFAULT_HARNESS` (`packHarness`), so a default changed later reaches everyone who never picked that setting; reading merges the defaults back (`store.readConfig`). The toggles and the job defaults are stored as set
-- `server/dotenv.js`: `.env` read/write for Settings, schema from `.env.example`; secrets are write-only. `server/env.js` reads `.env` (a real environment variable wins) and strips the secrets (AGENTS.md › Security); what Bridge works out fills the keys `.env` leaves empty (docs/sources.md › Identity)
+- `server/dotenv.js`: `.env` read/write for Settings, schema from `.env.example`; secrets are write-only. `server/env.js` reads `.env` (a real environment variable wins) and strips the secrets (AGENTS.md › Security); what Bridge works out fills the keys `.env` leaves empty (docs/dev/sources.md › Identity)

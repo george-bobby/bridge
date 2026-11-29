@@ -10,7 +10,7 @@ A native macOS command center for coding agents: a zero-dependency Node server (
 - After every change, apply it to the installed app before calling the task done: Swift edits (`app/`) → `npm run app` (rebuilds `dist/Bridge.app`, installs it to `~/Applications`; rebuild after moving the repo, its path is baked in); server edits (`server/`, `prompts/`, `hooks/`, `.env`, `skills/`) → `npm restart` (skip if `npm run dev` is running and only `server/` changed; it reloads those on save)
 - `npm run dev`: server in the foreground, restarting on `server/` saves (stops the launchd server first; `npm start` to go back). No watcher exists for the Swift app
 - Demo: `npm run demo` (fictional team on :4420, fixture feeds from `server/demo.js`, stub agent), then the app with `BRIDGE_PORT=4420`. Try UI changes on scratch data: `BRIDGE_DATA_DIR=/tmp/x BRIDGE_PORT=4400 node server` (`BRIDGE_PORT` only; a stray `PORT` is ignored)
-- Check the UI without screen-recording permission: `BRIDGE_SNAPSHOT_DIR=/tmp/shots app/.build/release/Bridge` writes a PNG per page (docs/app.md › Snapshots)
+- Check the UI without screen-recording permission: `BRIDGE_SNAPSHOT_DIR=/tmp/shots app/.build/release/Bridge` writes a PNG per page (docs/dev/app.md › Snapshots)
 
 ## House rules
 
@@ -43,10 +43,11 @@ A native macOS command center for coding agents: a zero-dependency Node server (
 
 Read the one your task touches before you start:
 
-- `docs/app.md`: UI outside the chat: sidebar, ⌘K palette, key bindings, Sessions page, Settings, theme/menu/motion details, snapshot pages, README screenshots
-- `docs/chat.md`: the chat page: transcript, tabs, split panes, pinned orchestrator, Details panel, terminals, composer, send modes, selectable text
-- `docs/server.md`: `server/` internals: projects and Default, stop/restart/archive/clear/compact, streaming, JSON, changes and Source Control, files, worktrees
-- `docs/harness.md`: what a session is told and what comes back: `prompts/`, `skills/`, context budget, Common rules, pipeline, memory, roster, `bin/bridge`, Inbox, relay
-- `docs/sources.md`: feeds and connections: Vercel, incident.io, Granola, Datadog, Modal, previews, Slack connector and watch, dev servers, identity
-- `docs/agents.md`: per-agent pieces: adapters, Claude's models and subagents, plan usage, MCP servers, skills, plugins, token savers, import, task list, Open in
-- `docs/slack.md` (+ `docs/manifest.json`): Slack app setup; `NOTES.md`: why the harness works the way it does
+- `docs/dev/app.md`: UI outside the chat: sidebar, ⌘K palette, key bindings, Sessions page, Settings, theme/menu/motion details, snapshot pages, README screenshots
+- `docs/dev/chat.md`: the chat page: transcript, tabs, split panes, the orchestrator panel, Details panel, terminals, composer, send modes, selectable text
+- `docs/dev/server.md`: `server/` internals: projects and Default, stop/restart/archive/clear/compact, streaming, JSON, changes and Source Control, files, worktrees
+- `docs/dev/harness.md`: what a session is told and what comes back: `prompts/`, `skills/`, context budget, Common rules, pipeline, memory, roster, `bin/bridge`, Inbox, relay
+- `docs/dev/sources.md`: feeds and connections: Vercel, incident.io, Granola, Datadog, Modal, previews, Slack connector and watch, dev servers, identity
+- `docs/dev/agents.md`: per-agent pieces: adapters, Claude's models and subagents, plan usage, MCP servers, skills, plugins, token savers, import, task list, Open in
+- `docs/guide/`: the user guide, which the app shows as Settings › Docs (`index.json` orders the pages; plain Markdown with each paragraph or list item on one line, no tables or HTML, pages linked by file name); a change users can see updates the page it toucheses. `docs/manifest.json` is the Slack app manifest its Slack page links to
+- `NOTES.md`: why the harness works the way it does

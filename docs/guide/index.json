@@ -1,0 +1,12 @@
+[
+  { "id": "start", "title": "Getting started", "file": "start.md", "section": "Basics" },
+  { "id": "projects", "title": "Projects and orchestrators", "file": "projects.md", "section": "Basics" },
+  { "id": "workers", "title": "Workers and sessions", "file": "workers.md", "section": "Basics" },
+  { "id": "inbox", "title": "Inbox and relay", "file": "inbox.md", "section": "Working" },
+  { "id": "sources", "title": "Sources", "file": "sources.md", "section": "Working" },
+  { "id": "slack", "title": "Connecting Slack", "file": "slack.md", "section": "Working" },
+  { "id": "tokens", "title": "Tokens and usage", "file": "tokens.md", "section": "Working" },
+  { "id": "settings", "title": "Settings", "file": "settings.md", "section": "Reference" },
+  { "id": "shortcuts", "title": "Keyboard shortcuts", "file": "shortcuts.md", "section": "Reference" },
+  { "id": "troubleshooting", "title": "Troubleshooting", "file": "troubleshooting.md", "section": "Reference" }
+]
