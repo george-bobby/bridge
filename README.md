@@ -70,8 +70,8 @@ There's no `npm install`. Rebuild the app after moving the repo (its path is bak
 Try it on demo data without touching yours:
 
 ```bash
-npm run demo                                              # a fictional team on :4420, stub agent
-BRIDGE_PORT=4420 ~/Applications/Bridge.app/Contents/MacOS/Bridge
+npm run demo                                                       # a fictional team on :4420, stub agent; keeps running
+BRIDGE_PORT=4420 ~/Applications/Bridge.app/Contents/MacOS/Bridge   # in a second terminal
 ```
 
 ## Docs

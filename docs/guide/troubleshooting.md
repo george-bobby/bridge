@@ -5,7 +5,7 @@
 The app couldn't reach the server, so it's starting it (the same as `npm start`). If it stays there:
 
 - Read `logs/dashboard.err.log` in Bridge's folder: the server writes its errors there, and the app shows the exit code when starting failed.
-- `.env` must exist, even empty: run `cp .env.example .env` in Bridge's folder.
+- `.env` must exist, even empty: if it's missing, run `cp .env.example .env` in Bridge's folder.
 - Node must be on your login shell's `PATH`. After switching Node versions, run `npm start` again: the server keeps running the Node it was started with.
 - The server listens on port 4319, and `npm start` stops anything else listening there. If another program needs that port, set `BRIDGE_PORT` in `.env`, then run `npm start` and `npm run app` (the app is built with the port).
 

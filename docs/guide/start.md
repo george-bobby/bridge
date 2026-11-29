@@ -2,7 +2,7 @@
 
 Bridge runs coding agents for you on your Mac. Hand it a task and a worker (Claude Code, Codex, Cursor or Devin) does it in its own git worktree, opens the pull request and stops to ask you only where a decision is yours. Each project has an orchestrator you talk to: it writes the briefs, starts the workers and tells you what came back.
 
-Everything stays on your Mac: a small Node server on `127.0.0.1` and the app that talks to it. There's no account and no cloud, and Bridge's state is plain files in its folder.
+Bridge itself runs on your Mac: a small Node server on `127.0.0.1` and the app that talks to it. There's no account and no cloud, and Bridge's state is plain files in its folder. Your code still leaves the Mac the way it does without Bridge: each agent sends its prompts and the code it reads to its own provider, and workers push branches and open pull requests on GitHub.
 
 ## What you need
 
@@ -56,11 +56,11 @@ Settings › Agents lists the agents Bridge finds on your `PATH`, with their ver
 
 ## Try the demo
 
-The demo is a separate server with a fictional team and a stub agent: it doesn't touch your data or spend any usage.
+The demo is a separate server with a fictional team and a stub agent: it doesn't touch your data or spend any usage. `npm run demo` keeps running in its terminal, so open the app from a second one.
 
 ```bash
-npm run demo
-BRIDGE_PORT=4420 ~/Applications/Bridge.app/Contents/MacOS/Bridge
+npm run demo                                                       # terminal 1: keeps running
+BRIDGE_PORT=4420 ~/Applications/Bridge.app/Contents/MacOS/Bridge   # terminal 2
 ```
 
 ## Update
