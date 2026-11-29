@@ -28,10 +28,10 @@ The house rules and the pipeline, side by side, both in plain Markdown. Leave on
 
 ## Customize
 
-What each agent loads, written to the agent's own folders and config, so it applies outside Bridge too:
+What each agent loads, side by side, written to the agent's own folders and config, so it applies outside Bridge too:
 
 - **MCP servers**: every agent's servers: add or edit one, turn it on or off per project, and see its tools.
-- **Skills**: every agent's skills: edit one, create one, open its folder, or delete it (to the Trash).
+- **Skills**: every agent's skills, yours or a project's: edit one, create one, open its folder, or delete it (to the Trash).
 
 ## Plugins
 

@@ -25,7 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// Dev aid: render every page of the window to PNGs, for checking the UI
     /// without screen-recording permission. `BRIDGE_SNAPSHOT_DIR=/tmp/x Bridge`.
     private func snapshots(to dir: String) {
-        let routes: [(String, Route)] = [("home", .home), ("board", .board), ("sessions", .sessions), ("archived", .sessions), ("pulls", .pulls), ("linear", .linear), ("vercel", .vercel), ("incidents", .incidents), ("granola", .granola), ("datadog", .datadog), ("modal", .modal), ("inbox", .inbox), ("inbox-decisions", .inbox), ("inbox-activity", .inbox), ("memory", .memory), ("slack", .slack), ("usage", .usage), ("settings", .settings), ("compose", .compose), ("settings-general", .settings), ("settings-agents", .settings), ("settings-instructions", .settings), ("settings-mcp", .settings), ("settings-skills", .settings), ("skill-edit", .settings), ("settings-plugins", .settings), ("settings-tokens", .settings), ("tokens-mcp", .settings), ("mcp-tools", .settings), ("mcp-add", .settings), ("settings-sources", .settings), ("settings-projects", .settings), ("settings-notifications", .settings), ("settings-shortcuts", .settings), ("settings-advanced", .settings), ("settings-docs", .settings)]
+        let routes: [(String, Route)] = [("home", .home), ("board", .board), ("sessions", .sessions), ("archived", .sessions), ("pulls", .pulls), ("linear", .linear), ("vercel", .vercel), ("incidents", .incidents), ("granola", .granola), ("datadog", .datadog), ("modal", .modal), ("inbox", .inbox), ("inbox-decisions", .inbox), ("inbox-activity", .inbox), ("memory", .memory), ("slack", .slack), ("usage", .usage), ("settings", .settings), ("compose", .compose), ("settings-general", .settings), ("settings-agents", .settings), ("settings-instructions", .settings), ("settings-mcp", .settings), ("skill-edit", .settings), ("settings-plugins", .settings), ("settings-tokens", .settings), ("tokens-mcp", .settings), ("mcp-tools", .settings), ("mcp-add", .settings), ("settings-sources", .settings), ("settings-projects", .settings), ("settings-notifications", .settings), ("settings-shortcuts", .settings), ("settings-advanced", .settings), ("settings-docs", .settings)]
         let browser = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_URL"]
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 8_000_000_000)
@@ -106,12 +106,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 // Settings › Tokens with the Workers' MCP picker open.
                 if name == "tokens-mcp" { model.settingsPane = "tokens" }
                 if name == "tokens-mcp" || ComposerData.shared.snapshotOpen == "mcp-worker" { ComposerData.shared.snapshotOpen = name == "tokens-mcp" ? "mcp-worker" : "" }
-                // Customize's tabs: settings-skills and a skill open in the editor (settings-plugins is its own pane).
-                if route == .settings && name.hasPrefix("settings-") || name == "skill-edit" || name.hasPrefix("mcp-") {
-                    model.customizeTab = name == "settings-skills" || name == "skill-edit" ? "skills" : "mcp"
-                    if name == "settings-skills" || name == "skill-edit" { model.settingsPane = "mcp" }
-                    model.snapshotSkillEdit = name == "skill-edit"
-                }
+                // Customize with a skill open in its editor.
+                if name == "skill-edit" { model.settingsPane = "mcp" }
+                if route == .settings { model.snapshotSkillEdit = name == "skill-edit" }
                 model.mcpSheet = name == "mcp-add" ? .add(.claude) : nil
                 // The archive dialog: a clean worktree (box on), then one with work that isn't pushed (box off, warning).
                 if name.hasPrefix("archive-"), let s = model.sessions.first(where: { $0.id.contains(name == "archive-dirty" ? "web-131" : "web-124") }) { model.confirmArchive(s.id) } else { model.archiveAsk = nil }

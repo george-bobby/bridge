@@ -3,29 +3,67 @@ import SwiftUI
 
 // MARK: - Settings › Customize
 //
-// What each agent loads, in two tabs (`model.customizeTab`): MCP servers
-// (Servers.swift) and skills (server/customize.js). Skills are edited in
-// place, created in any agent's folder, opened in Finder and deleted to the
-// Trash. Plugins have their own pane (Settings › Plugins, below).
+// What each agent loads, side by side like Instructions: MCP servers
+// (Servers.swift) and skills (server/customize.js), each half the page and
+// its full height. Skills are edited in place, created in any agent's
+// folder, opened in Finder and deleted to the Trash. Plugins have their own
+// pane (Settings › Plugins, below).
 
 struct CustomizeSettings: View {
-    @Environment(AppModel.self) var model
     let q: String
+    /// Narrower than two of these side by side, the columns stack and the page scrolls.
+    static let columnMin: CGFloat = 360
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            if q.isEmpty {
-                SlidingTabs(tabs: [
-                    .init(id: "mcp", label: "MCP servers", icon: "server.rack"),
-                    .init(id: "skills", label: "Skills", icon: "wand.and.stars"),
-                ], selection: Binding(get: { model.customizeTab }, set: { model.customizeTab = $0 }))
+        if q.isEmpty {
+            GeometryReader { g in
+                if g.size.width >= Self.columnMin * 2 + 20 {
+                    let w = (g.size.width - 20) / 2
+                    HStack(alignment: .top, spacing: 20) {
+                        servers(fills: true).frame(width: w)
+                        SkillsSettings(fills: true).frame(width: w)
+                    }
+                } else {
+                    ScrollView {
+                        VStack(alignment: .leading, spacing: 32) {
+                            servers(fills: false)
+                            SkillsSettings(fills: false)
+                        }
+                    }
+                    .scrollIndicators(.never)
+                }
             }
-            switch q.isEmpty ? model.customizeTab : "mcp" {
-            case "skills": SkillsSettings()
-            default: MCPSettings(q: q)
-            }
+        } else {
+            // A search lists the servers that match, in the page's results.
+            MCPSettings(q: q)
         }
-        .animation(M.snappy, value: model.customizeTab)
+    }
+
+    @ViewBuilder func servers(fills: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 14) {
+            CustomizeHeader(title: "MCP servers", detail: "Every agent's servers, with their status and tools") { EmptyView() }
+            if fills { ScrollView { MCPSettings(q: "") }.scrollIndicators(.never) } else { MCPSettings(q: "") }
+        }
+    }
+}
+
+/// A Customize column's title and line, with its actions on the right.
+struct CustomizeHeader<Actions: View>: View {
+    let title: String
+    let detail: String
+    @ViewBuilder var actions: () -> Actions
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 8) {
+                Text(title).font(T.ui(13, .semibold)).foregroundStyle(T.text)
+                Spacer(minLength: 8)
+                actions()
+            }
+            .frame(height: B.regular)
+            Text(detail).font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1)
+        }
+        .padding(.horizontal, 2)
     }
 }
 
@@ -64,6 +102,8 @@ struct SkillAgentMark: View {
 
 struct SkillsSettings: View {
     @Environment(AppModel.self) var model
+    /// Its own column, scrolling on its own; else a section of a scrolling page.
+    var fills = true
     @StateObject private var data = Box(JSON.null)
     @StateObject private var agent = Box("")
     @StateObject private var query = Box("")
@@ -81,10 +121,16 @@ struct SkillsSettings: View {
     }
 
     var body: some View {
-        Group {
+        VStack(alignment: .leading, spacing: 14) {
+            CustomizeHeader(title: "Skills", detail: "Every agent's skills: yours, plus the ones in the project you pick") {
+                if editing.v == nil { actions }
+            }
             if let s = editing.v {
                 SkillEditor(skill: s, project: project.v) { withAnimation(M.snappy) { editing.v = nil }; Task { await load() } }
+                    .frame(height: fills ? nil : 520)
                     .transition(.opacity)
+            } else if fills {
+                ScrollView { list }.scrollIndicators(.never).transition(.opacity)
             } else {
                 list.transition(.opacity)
             }
@@ -99,36 +145,37 @@ struct SkillsSettings: View {
         }
     }
 
+    /// Whose skills (yours, plus a project's), read again, and New skill.
+    @ViewBuilder var actions: some View {
+        Button { projectOpen.v.toggle() } label: {
+            PickerChip(text: model.project(project.v).map { $0.root ? "Your skills" : $0.name } ?? "Your skills", open: projectOpen.v) {
+                if let p = model.project(project.v) { ProjectBadge(project: p, size: 14) }
+            }
+        }
+        .buttonStyle(Pressable(scale: B.press))
+        .help("Your own skills, plus a project's skills when you pick one")
+        .popover(isPresented: $projectOpen.v, arrowEdge: .bottom) {
+            ProjectPanel(current: project.v) { id in projectOpen.v = false; project.v = id } add: { projectOpen.v = false; model.addProject() }
+                .environment(model)
+        }
+        IconButton(icon: "arrow.clockwise", help: "Read the folders again", size: B.small) { Task { await load() } }
+        Button { newOpen.v = true } label: { Label("New skill", systemImage: "plus") }
+            .buttonStyle(LButton(.primary, small: true))
+            .popover(isPresented: $newOpen.v, arrowEdge: .bottom) {
+                NewSkillForm(project: project.v) { made in
+                    newOpen.v = false
+                    Task {
+                        await load()
+                        if let s = skills.first(where: { $0.dir == made }) { editing.v = s }
+                    }
+                }
+                .environment(model)
+            }
+    }
+
     var list: some View {
         VStack(alignment: .leading, spacing: 14) {
-            HStack(spacing: 8) {
-                Button { projectOpen.v.toggle() } label: {
-                    PickerChip(text: model.project(project.v).map { $0.root ? "Your skills" : $0.name } ?? "Your skills", open: projectOpen.v) {
-                        if let p = model.project(project.v) { ProjectBadge(project: p, size: 14) }
-                    }
-                }
-                .buttonStyle(Pressable(scale: B.press))
-                .help("Your own skills, plus a project's skills when you pick one")
-                .popover(isPresented: $projectOpen.v, arrowEdge: .bottom) {
-                    ProjectPanel(current: project.v) { id in projectOpen.v = false; project.v = id } add: { projectOpen.v = false; model.addProject() }
-                        .environment(model)
-                }
-                SearchField(placeholder: "Filter skills", text: $query.v).frame(maxWidth: 240)
-                Spacer()
-                IconButton(icon: "arrow.clockwise", help: "Read the folders again") { Task { await load() } }
-                Button { newOpen.v = true } label: { Label("New skill", systemImage: "plus") }
-                    .buttonStyle(LButton(.primary))
-                    .popover(isPresented: $newOpen.v, arrowEdge: .bottom) {
-                        NewSkillForm(project: project.v) { made in
-                            newOpen.v = false
-                            Task {
-                                await load()
-                                if let s = skills.first(where: { $0.dir == made }) { editing.v = s }
-                            }
-                        }
-                        .environment(model)
-                    }
-            }
+            SearchField(placeholder: "Filter skills", text: $query.v)
             filters
             if data.v.isNull {
                 ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(30)
@@ -158,26 +205,35 @@ struct SkillsSettings: View {
         }
     }
 
+    /// By agent; a narrow column drops the agents' names for their marks.
     var filters: some View {
+        ViewThatFits(in: .horizontal) {
+            filterRow(labels: true)
+            filterRow(labels: false)
+        }
+    }
+
+    func filterRow(labels: Bool) -> some View {
         HStack(spacing: 4) {
-            filter("", "All", skills.count)
+            filter("", "All", skills.count, label: true)
             ForEach(["claude", "codex", "cursor", "devin", "shared"], id: \.self) { a in
-                filter(a, a == "shared" ? "Shared" : AgentKind.of(a).label, skills.filter { $0.agent == a }.count)
+                filter(a, a == "shared" ? "Shared" : AgentKind.of(a).label, skills.filter { $0.agent == a }.count, label: labels)
             }
         }
     }
 
-    func filter(_ id: String, _ label: String, _ count: Int) -> some View {
+    func filter(_ id: String, _ name: String, _ count: Int, label: Bool) -> some View {
         let on = agent.v == id
         return Button { withAnimation(M.snappy) { agent.v = id } } label: {
             HStack(spacing: 5) {
                 if !id.isEmpty { SkillAgentMark(agent: id, size: 14) }
-                Text(label)
+                if label { Text(name) }
                 Text(verbatim: "\(count)").foregroundStyle(T.text3).monospacedDigit()
             }
         }
         .buttonStyle(LButton(on ? .secondary : .ghost, small: true))
         .opacity(count == 0 && !id.isEmpty ? 0.45 : 1)
+        .help(label ? "" : name)
     }
 
     func load() async {
@@ -275,7 +331,7 @@ struct SkillEditor: View {
                 .font(T.mono(12.5))
                 .scrollContentBackground(.hidden)
                 .padding(14)
-                .frame(minHeight: 480)
+                .frame(minHeight: 240, maxHeight: .infinity)
                 .background(T.codeBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(T.line, lineWidth: 1))
                 .disabled(loading.v)

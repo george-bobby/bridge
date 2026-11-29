@@ -344,8 +344,6 @@ final class AppModel {
     var settingsPane = "general"
     /// A search for the Settings page to apply when it shows (⌘K's Settings results); it clears it.
     var settingsQuery = ""
-    /// Settings › Customize: "mcp" or "skills" (Customize.swift).
-    var customizeTab = "mcp"
     /// The page Settings › Docs shows (a guide page id; "" is the first).
     var docsPage = ""
     /// Snapshot runs only: open the first skill in the editor.
