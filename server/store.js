@@ -486,10 +486,11 @@ function saveRun(run) {
  * At boot. Every session was a child of the last server process and died
  * with it, so nothing on disk is still running or waiting for an answer: a
  * turn cut off mid-stream ends as stopped, keeping what it streamed (its
- * session resumes on the next message), with its subagents stopped, its
- * steers unread and its asks cancelled (kept, since they did happen); a
- * pipeline still marked running is interrupted. Written without saveRun's
- * updatedAt bump, so a restart marks nothing unread.
+ * session resumes on the next message), with its steers unread; every
+ * subagent or background command still marked running is stopped and every
+ * ask cancelled (kept, since it did happen); a pipeline still marked running
+ * is interrupted. Written without saveRun's updatedAt bump, so a restart marks
+ * nothing unread.
  */
 function settleInterrupted() {
   ensureRunsDir();
@@ -509,7 +510,13 @@ function settleInterrupted() {
       if (cut) {
         m.state = "stopped";
         dirty = true;
-        for (const t of Array.isArray(m.tasks) ? m.tasks : []) if (t.status === "running") Object.assign(t, { status: "stopped", endedAt: Date.now() });
+      }
+      // Subagents and background commands died with their session, even under
+      // a turn that had already finished.
+      for (const t of Array.isArray(m.tasks) ? m.tasks : []) {
+        if (t.status !== "running") continue;
+        Object.assign(t, { status: "stopped", endedAt: Date.now() });
+        dirty = true;
       }
       for (const st of Array.isArray(m.steps) ? m.steps : []) {
         if (st.ask && st.ask.state === "pending") {

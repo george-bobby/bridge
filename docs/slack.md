@@ -23,8 +23,9 @@ What the scopes are for:
 | `channels:read`, `groups:read`, `im:read`, `mpim:read`, `users:read` | channel and people names |
 | `chat:write` | replying in a thread, as you, when you press Reply |
 
-The token stays in `.env` on your machine. The server reads it and strips it
-from the environment that Claude sessions inherit; the app never sees it.
+The app hands the token to the server once, when you save it. The server keeps
+it in `.env` on your machine, never sends it back (Settings only shows that it
+is set), and strips it from the environment that Claude sessions inherit.
 
 The Slack pipeline the workers run still reads threads through Claude Code's
 own Slack connector; this token powers Bridge's own views.

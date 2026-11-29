@@ -29,6 +29,7 @@ test("at boot, a turn the last server process was streaming ends stopped with wh
   run.pendingAsk = { id: "a1", msgId: "m2", tool: "Bash" };
   run.messages = [
     { id: "m1", role: "assistant", state: "done", text: "earlier", steps: [{ kind: "text", text: "earlier" }] },
+    { id: "m0", role: "assistant", state: "done", text: "spawned a build", tasks: [{ id: "bg0", type: "bash", status: "running" }] },
     {
       id: "m2",
       role: "assistant",
@@ -46,7 +47,9 @@ test("at boot, a turn the last server process was streaming ends stopped with wh
   const before = store.loadRun("cut-off").updatedAt;
   store.settleInterrupted();
   const after = store.loadRun("cut-off");
-  const m = after.messages[1];
+  const m = after.messages[2];
+  assert.equal(after.messages[1].tasks[0].status, "stopped", "a background command under a finished turn died too");
+  assert.equal(after.messages[1].state, "done");
   assert.equal(m.state, "stopped");
   assert.equal(m.text, "half a repl");
   assert.equal(m.steps[0].text, "half a repl");
