@@ -33,8 +33,8 @@ test("MCP servers per role: the orchestrator loads none, workers all of yours, a
     assert.deepEqual(Object.keys(w), ["hooks"], `${role}: Claude's own config, untouched`);
   }
 
-  store.writeConfig({ harness: { mcp: { worker: ["chrome-devtools", "mercor-mcp", "chrome-devtools", ""], orchestrator: "all" } } });
-  assert.deepEqual(settings("task").allowedMcpServers, [{ serverName: "chrome-devtools" }, { serverName: "mercor-mcp" }]);
+  store.writeConfig({ harness: { mcp: { worker: ["chrome-devtools", "acme-mcp", "chrome-devtools", ""], orchestrator: "all" } } });
+  assert.deepEqual(settings("task").allowedMcpServers, [{ serverName: "chrome-devtools" }, { serverName: "acme-mcp" }]);
   assert.equal(settings("task").disableClaudeAiConnectors, true, "no connector listed: none fetched");
   assert.equal(settings("orchestrator").allowedMcpServers, undefined);
 
@@ -49,10 +49,10 @@ test("MCP servers per role: the orchestrator loads none, workers all of yours, a
 
 test("a server's cost per call is its tool names, ~1.9 characters a token", () => {
   const { toolTokens } = require("../server/mcp");
-  assert.equal(toolTokens("mercor-mcp", [{ name: "linear_get_issue" }]), Math.round("mcp__mercor-mcp__linear_get_issue\n".length / 1.9));
+  assert.equal(toolTokens("acme-mcp", [{ name: "linear_get_issue" }]), Math.round("mcp__acme-mcp__linear_get_issue\n".length / 1.9));
   assert.equal(toolTokens("claude.ai Claude Docs", [{ name: "guide" }]), Math.round("mcp__claude_ai_Claude_Docs__guide\n".length / 1.9));
-  // 2,147 names like the measured gateway's (~45 characters each) are ~52k tokens.
-  assert.ok(Math.abs(toolTokens("mercor-mcp", Array.from({ length: 2147 }, (_, i) => ({ name: `linear_prepare_save_issue_${i}`.slice(0, 27) }))) - 52000) < 3000);
+  // 2,147 names like the measured gateway's (~43 characters each) are ~49k tokens.
+  assert.ok(Math.abs(toolTokens("acme-mcp", Array.from({ length: 2147 }, (_, i) => ({ name: `linear_prepare_save_issue_${i}`.slice(0, 27) }))) - 49000) < 3000);
 });
 
 test("the orchestrator compacts at a 200k window; workers keep Claude's own", () => {
