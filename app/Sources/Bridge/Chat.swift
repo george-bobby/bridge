@@ -1089,10 +1089,11 @@ struct Composer: View {
         model.drafts[runId] = ""
         model.attachments[runId]?.removeAll { a in attached.contains { $0.id == a.id } }
         Task {
-            if !(await model.send(full, to: runId, mode: mode)), text.v.isEmpty {
-                text.v = t
-                model.drafts[runId] = t
-                model.attachments[runId, default: []] += attached
+            // A failed send comes back ahead of anything typed since.
+            if !(await model.send(full, to: runId, mode: mode)) {
+                text.v = text.v.isEmpty ? t : t + "\n" + text.v
+                model.drafts[runId] = text.v
+                model.attachments[runId] = attached + (model.attachments[runId] ?? [])
             }
             sending.v = false
         }
