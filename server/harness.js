@@ -1086,7 +1086,6 @@ function start() {
 }
 
 module.exports = {
-  ORCH,
   start,
   ensureOrchestrator,
   importChat,
@@ -1109,7 +1108,6 @@ module.exports = {
   log,
   merge,
   note,
-  outcome,
   workingCount,
   autoFailover,
 };

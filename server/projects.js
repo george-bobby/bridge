@@ -213,4 +213,4 @@ function of(run, meta = {}) {
 const orchestratorId = (projectId) => (!projectId || projectId === DEFAULT ? "orchestrator" : `orchestrator-${projectId}`);
 const isOrchestrator = (runId) => runId === "orchestrator" || String(runId || "").startsWith("orchestrator-");
 
-module.exports = { list, withRoot, get, add, update, remove, of, rootDir, automation, AUTO, DEFAULT, orchestratorId, isOrchestrator, FILE };
+module.exports = { list, withRoot, get, add, update, remove, of, rootDir, automation, DEFAULT, orchestratorId, isOrchestrator, FILE };

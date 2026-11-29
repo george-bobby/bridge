@@ -768,4 +768,4 @@ function check(toolName, toolInput = {}, { policy = loadPolicy(), auto = project
   return null;
 }
 
-module.exports = { check, loadPolicy, loadMode, projectAuto, DEFAULT_POLICY, segments };
+module.exports = { check, loadPolicy, DEFAULT_POLICY };

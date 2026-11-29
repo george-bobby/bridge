@@ -1272,4 +1272,4 @@ async function login(agent, name, { dir } = {}) {
   return { started: true };
 }
 
-module.exports = { AGENTS, list, all, tools, save, remove, setEnabled, login, handshake, normalize, codexEdit, tomlPath, fromForm, toRaw, keyOf, toolTokens };
+module.exports = { list, all, tools, save, remove, setEnabled, login, handshake, normalize, codexEdit, tomlPath, fromForm, keyOf, toolTokens };

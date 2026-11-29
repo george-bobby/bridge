@@ -489,4 +489,4 @@ async function catalog({ refresh = false } = {}) {
   return catalogCache.data;
 }
 
-module.exports = { AGENTS, NAMES, command, adapter, handoff, briefing, unwrapShell, catalog, claudeProbe };
+module.exports = { AGENTS, command, adapter, handoff, briefing, catalog, claudeProbe };

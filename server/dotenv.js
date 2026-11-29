@@ -104,4 +104,4 @@ function save(values) {
   return { changed: Object.keys(patch) };
 }
 
-module.exports = { describe, save, isSecret };
+module.exports = { describe, save };

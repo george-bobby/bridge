@@ -382,4 +382,4 @@ function useConnector(c) {
   slack = c;
 }
 
-module.exports = { start, poll, open, all, status, dismiss, triage, markStarted, permalinkOf, useConnector, FILE };
+module.exports = { start, poll, open, all, status, dismiss, triage, markStarted, permalinkOf, useConnector };

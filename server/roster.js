@@ -136,4 +136,4 @@ function refuse(by, id) {
   return "";
 }
 
-module.exports = { list, markdown, row, rows, diff, forOrchestrator, refuse, MAX, PROMPT_MAX };
+module.exports = { list, markdown, rows, diff, forOrchestrator, refuse, PROMPT_MAX };

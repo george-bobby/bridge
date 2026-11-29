@@ -326,4 +326,4 @@ function link() {
   if (json.autoMemoryEnabled !== false) save(settings, JSON.stringify({ ...json, autoMemoryEnabled: false }, null, 2));
 }
 
-module.exports = { ROOT, dirOf, list, read, write, approve, discard, remove, block, connect, addToIndex, removeFromIndex };
+module.exports = { ROOT, dirOf, list, read, write, approve, discard, remove, block, connect, addToIndex };

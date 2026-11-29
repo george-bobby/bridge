@@ -2239,7 +2239,6 @@ module.exports = {
   compact,
   events,
   activity,
-  roleOf,
   startTask,
   takePending,
   pendingCount,
@@ -2250,8 +2249,6 @@ module.exports = {
   systemPrompt,
   sessionSettings,
   mcpWaitMs,
-  automationBlock,
-  identityLine,
   startFollowup,
   startPipeline,
   answerAsk,
@@ -2261,6 +2258,5 @@ module.exports = {
   awaitingIds,
   pendingPermissions,
   resolveWorkdir,
-  sessionWorkdir,
   terminalInfo,
 };

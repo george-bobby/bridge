@@ -243,4 +243,4 @@ async function toggle(id, on) {
   return { saver: (await savers()).find((x) => x.id === id), log: log.join("\n\n").slice(-4000) };
 }
 
-module.exports = { codeburn, savers, toggle, summarize, PERIODS };
+module.exports = { codeburn, savers, toggle };

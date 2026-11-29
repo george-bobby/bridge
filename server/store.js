@@ -21,8 +21,6 @@ const path = require("path");
 const env = require("./env");
 const { json, wellFormed } = require("./text");
 
-const ROOT = path.join(__dirname, "..");
-
 // Everything mutable lives under data/, which is gitignored wholesale (bar the
 // committed config.example.json). Keeping it in one directory is what makes
 // "what is state and what is source" answerable at a glance — and what lets
@@ -785,7 +783,6 @@ module.exports = {
   setPinned,
   setArchived,
   setProject,
-  BOARD_COLUMNS,
   settleInterrupted,
   listRunSummaries,
   runSummary,
@@ -796,5 +793,4 @@ module.exports = {
   parseSlackLink,
   createFromLink,
   deleteRun,
-  ensureRunsDir,
 };

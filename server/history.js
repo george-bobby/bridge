@@ -681,4 +681,4 @@ if (!isMainThread && workerData && workerData.fn) {
   }
 }
 
-module.exports = { list, read, listAsync, readAsync, known, AGENTS, cleanPrompt, isNoise, cursorOrder };
+module.exports = { list, read, listAsync, readAsync, known, AGENTS, cleanPrompt, isNoise };

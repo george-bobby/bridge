@@ -70,4 +70,4 @@ function prompt({ task, values = {}, rules = "" }) {
   return [`# Task\n\n${String(task || "").trim()}`, fill(text, values), rules].filter(Boolean).join("\n\n");
 }
 
-module.exports = { get, save, reset, prompt, sourceUrl, FILE, DEFAULT };
+module.exports = { get, save, reset, prompt, sourceUrl };
