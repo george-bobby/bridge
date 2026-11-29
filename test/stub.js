@@ -13,7 +13,7 @@
  *   stub:report-on-nudge      write a ready-for-review report when nudged
  *   stub:edit                 leave an uncommitted file in the worktree (real work to report)
  *   stub:wait=<seconds>       open a Bash call, go silent, then end
- *   stub:limit                end with a usage-limit error
+ *   stub:limit                end with a usage-limit error (after any wait)
  *   stub:exit                 die without a result
  *   stub:ask                  ask to run a ticket write (the guard's kind of prompt,
  *                             which waits for you in normal mode even on full access)
@@ -48,12 +48,16 @@
  * Follow-up turns: an "[harness] <name> answered" message writes a
  * ready-for-review report; anything else repeats the brief's directives.
  * Every argv and every prompt is appended to $STUB_LOG, so tests can check
- * the flags and what each turn was told.
+ * the flags and what each turn was told; so is each process's exit, with
+ * its pid and time like its argv line, so tests can tell turns never overlap.
  */
 
 const fs = require("fs");
 
-if (process.env.STUB_LOG) fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ argv: process.argv.slice(2), pid: process.pid, env: { BRIDGE_ROLE: process.env.BRIDGE_ROLE, BRIDGE_TASK_ID: process.env.BRIDGE_TASK_ID, BRIDGE_GUARD: process.env.BRIDGE_GUARD, BRIDGE_PROJECT: process.env.BRIDGE_PROJECT, GIT_AUTHOR_EMAIL: process.env.GIT_AUTHOR_EMAIL, GH_TOKEN: process.env.GH_TOKEN, CLAUDE_CODE_MCP_STARTUP_WAIT_MS: process.env.CLAUDE_CODE_MCP_STARTUP_WAIT_MS } }) + "\n");
+if (process.env.STUB_LOG) {
+  fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ argv: process.argv.slice(2), pid: process.pid, at: Date.now(), env: { BRIDGE_ROLE: process.env.BRIDGE_ROLE, BRIDGE_TASK_ID: process.env.BRIDGE_TASK_ID, BRIDGE_GUARD: process.env.BRIDGE_GUARD, BRIDGE_PROJECT: process.env.BRIDGE_PROJECT, GIT_AUTHOR_EMAIL: process.env.GIT_AUTHOR_EMAIL, GH_TOKEN: process.env.GH_TOKEN, CLAUDE_CODE_MCP_STARTUP_WAIT_MS: process.env.CLAUDE_CODE_MCP_STARTUP_WAIT_MS } }) + "\n");
+  process.on("exit", () => fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ exit: true, pid: process.pid, at: Date.now(), env: { BRIDGE_TASK_ID: process.env.BRIDGE_TASK_ID } }) + "\n"));
+}
 
 if (process.argv.includes("--version")) {
   process.stdout.write("0.0.0 (stub)\n");
@@ -156,10 +160,6 @@ async function turn(prompt) {
   }
   if (d.exit) process.exit(1);
   if (d.orphan) require("child_process").spawn("sleep", [String([].concat(d.orphan)[0])], { stdio: ["ignore", "inherit", "ignore"], detached: true }).unref();
-  if (d.limit) {
-    say("You've hit your usage limit. Resets at 5pm.");
-    return done("You've hit your usage limit", { subtype: "error_during_execution" });
-  }
   if (d.wait) {
     out({ type: "stream_event", event: { type: "message_start" } });
     out({ type: "stream_event", event: { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "tu1", name: "Bash" } } });
@@ -172,6 +172,10 @@ async function turn(prompt) {
       echo(t);
       say(`Steered: ${t}`);
     }
+  }
+  if (d.limit) {
+    say("You've hit your usage limit. Resets at 5pm.");
+    return done("You've hit your usage limit", { subtype: "error_during_execution" });
   }
   if (d.ask) await ask(d.ask);
   if (d.tasks) await tasks();
@@ -296,7 +300,7 @@ function claude() {
         r(m.response.response);
       } else if (m.type === "user") {
         const content = typeof m.message.content === "string" ? m.message.content : JSON.stringify(m.message.content);
-        if (process.env.STUB_LOG) fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ prompt: content, env: { BRIDGE_ROLE: process.env.BRIDGE_ROLE, BRIDGE_TASK_ID: process.env.BRIDGE_TASK_ID } }) + "\n");
+        if (process.env.STUB_LOG) fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ prompt: content, pid: process.pid, env: { BRIDGE_ROLE: process.env.BRIDGE_ROLE, BRIDGE_TASK_ID: process.env.BRIDGE_TASK_ID } }) + "\n");
         if (steerBox) steerBox.push(content);
         else busy = busy.then(() => turn(content));
       }

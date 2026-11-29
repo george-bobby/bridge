@@ -877,17 +877,23 @@ function writeLine(child, obj) {
 /**
  * A follow-up: typed by you, or sent by the harness (`role: "relay"` for an
  * outcome relayed to the orchestrator, "harness" for a nudge or an answered
- * decision). `queue: true` waits for a running job to end instead of failing.
+ * decision). `queue: true` waits for a running job to end instead of failing,
+ * and behind what is already queued: the queue goes out in order, one turn
+ * after another, and a message never jumps it.
  */
 function startFollowup(runId, text, { config, label = "follow-up", role = "user", queue = false }) {
-  if (running.has(runId)) {
+  if (running.has(runId) || (queue && pending.has(runId))) {
     if (!queue) throw new Error("a job is already running in this chat");
     const q = pending.get(runId) || [];
     const item = { id: crypto.randomUUID().slice(0, 8), text, label, role, at: Date.now() };
     q.push(item);
     pending.set(runId, q);
     queueChanged(runId);
-    return { queued: true, id: item.id, position: q.length };
+    // Nothing running (a turn that just ended and isn't drained yet, or one
+    // that hit a usage limit): the oldest goes now.
+    drain(runId, config);
+    const at = (pending.get(runId) || []).indexOf(item);
+    return { queued: at >= 0, id: item.id, position: at + 1 };
   }
   const run = store.loadRun(runId);
   if (!run) throw new Error("unknown run");
@@ -988,8 +994,8 @@ function clear(runId) {
   return run;
 }
 
-/** Take the next queued follow-up for a chat, if any (server/harness.js drains).
- *  A message you queued is a turn of its own, like Cursor's queue; the
+/** Take the next queued follow-up for a chat, if any (drain). A message you
+ *  queued is a turn of its own, like Cursor's queue; the
  *  harness's relays and answers queued together fold into one turn, which
  *  keeps the "approved" label when it carries an approval (onAsk). */
 function takePending(runId) {
@@ -1001,6 +1007,25 @@ function takePending(runId) {
   queueChanged(runId);
   const label = all.some((m) => m.label === "approved") ? "approved" : all[0].label;
   return { text: all.map((m) => m.text).join("\n\n---\n\n"), label, role: all[0].role };
+}
+
+/**
+ * Start the oldest queued follow-up when nothing runs in the chat (a turn's
+ * end, server/harness.js; or a message queued while none runs). True when a
+ * turn runs now: started here, or already running, whose end drains next.
+ * Never takes one while a turn runs: it couldn't start, and would be lost.
+ */
+function drain(runId, config = store.readConfig()) {
+  if (running.has(runId)) return true;
+  const next = takePending(runId);
+  if (!next) return false;
+  try {
+    startFollowup(runId, next.text, { config, role: next.role, label: next.label });
+    return true;
+  } catch (e) {
+    tasks.appendEvent({ taskId: runId, name: "followup-failed", text: e.message });
+    return false;
+  }
 }
 const pendingCount = (runId) => (pending.get(runId) || []).length;
 
@@ -2282,7 +2307,7 @@ module.exports = {
   events,
   activity,
   startTask,
-  takePending,
+  drain,
   pendingCount,
   queueOf,
   editQueued,

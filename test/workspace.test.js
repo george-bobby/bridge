@@ -346,7 +346,7 @@ test("import a chat from an agent's own history: a worker in its folder that res
   fs.writeFileSync(ENV.STUB_LOG, "");
   await post(`/api/runs/${out.taskId}/followup`, { text: "Carry on." });
   await waitFor(async () => fs.readFileSync(ENV.STUB_LOG, "utf8").includes(fx.CLAUDE_ID));
-  const argv = fs.readFileSync(ENV.STUB_LOG, "utf8").trim().split("\n").map((l) => JSON.parse(l).argv).find((a) => a.includes(fx.CLAUDE_ID));
+  const argv = fs.readFileSync(ENV.STUB_LOG, "utf8").trim().split("\n").map((l) => JSON.parse(l).argv).find((a) => a && a.includes(fx.CLAUDE_ID));
   assert.strictEqual(argv[argv.indexOf(fx.CLAUDE_ID) - 1], "--resume");
   await waitFor(async () => !(await get("/api/state")).jobs.running.includes(out.taskId));
   await new Promise((r) => setTimeout(r, 600));

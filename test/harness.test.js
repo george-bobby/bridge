@@ -129,7 +129,7 @@ async function spawnTask(title, brief, extra = {}) {
   return r;
 }
 
-/** What the stub logged for a chat: its processes' argv lines and prompts, in order. */
+/** What the stub logged for a chat: its processes' argv lines, prompts and exits, in order. */
 const stubLines = (id) => fs.readFileSync(ENV.STUB_LOG, "utf8").trim().split("\n").map(JSON.parse).filter((l) => l.env && l.env.BRIDGE_TASK_ID === id);
 const argvOf = (id) => stubLines(id).filter((l) => l.argv).map((l) => l.argv);
 
@@ -871,6 +871,44 @@ test("queued messages: listed, edited, removed, then each runs as its own turn",
   const users = (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "user").map((m) => m.text).slice(1);
   assert.deepEqual(users, ["second, edited", "third queued"], "one turn each, the removed one never sent");
   await waitFor(idle(t.taskId), 15000, "idle");
+});
+
+test("queued messages go out one per turn, in order, each only once the turn before has ended", async () => {
+  const t = await spawnTask("queue order", "stub:wait=2\nstub:report=ready-for-review");
+  await waitFor(running(t.taskId), 5000, "running");
+  for (const text of ["first queued", "second queued"]) assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text, mode: "queue" })).queued, true, text);
+  await waitFor(async () => (await api("GET", `/api/runs/${t.taskId}`)).run.messages.some((m) => m.role === "user" && m.text === "second queued"), 30000, "both delivered");
+  await waitFor(idle(t.taskId), 15000, "idle");
+  const users = (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "user").map((m) => m.text).slice(1);
+  assert.deepEqual(users, ["first queued", "second queued"]);
+  const lines = stubLines(t.taskId);
+  const starts = lines.filter((l) => l.argv);
+  const exitOf = (s) => lines.find((l) => l.exit && l.pid === s.pid);
+  assert.equal(starts.length, 3, "the turn, then one per queued message");
+  starts.forEach((s, i) => {
+    assert.ok(exitOf(s), `turn ${i} ended`);
+    if (i) assert.ok(s.at >= exitOf(starts[i - 1]).at, `turn ${i} started after turn ${i - 1} had exited`);
+  });
+  const prompts = lines.filter((l) => l.prompt != null).slice(1).map((l) => [l.pid, l.prompt]);
+  assert.deepEqual(prompts, [[starts[1].pid, "first queued"], [starts[2].pid, "second queued"]], "each in a turn of its own");
+});
+
+test("a message never jumps the queue, even when nothing runs to drain it", async () => {
+  // A usage limit leaves what's queued waiting (another turn would hit it too).
+  const t = await spawnTask("queue stuck", "stub:wait=2\nstub:limit");
+  await waitFor(running(t.taskId), 5000, "running");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "older", mode: "queue" })).queued, true);
+  await waitFor(statusIs(t.taskId, "usage-limit"), 15000, "usage limit");
+  await waitFor(idle(t.taskId), 5000, "idle");
+  assert.deepEqual((await api("GET", `/api/runs/${t.taskId}`)).queue.map((q) => q.text), ["older"]);
+  const r = await api("POST", `/api/runs/${t.taskId}/followup`, { text: "newer", mode: "queue" });
+  assert.equal(r.queued, true, "it waits behind the older one");
+  const users = async () => (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "user").map((m) => m.text).slice(1);
+  await waitFor(async () => (await users()).length, 10000, "the queue moves");
+  assert.deepEqual(await users(), ["older"], "the older one went first");
+  assert.deepEqual((await api("GET", `/api/runs/${t.taskId}`)).queue.map((q) => q.text), ["newer"]);
+  await api("POST", `/api/runs/${t.taskId}/stop`);
+  await waitFor(idle(t.taskId), 10000, "idle");
 });
 
 test("interrupt and send stops the turn, then sends in the same chat", async () => {

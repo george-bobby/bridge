@@ -352,7 +352,7 @@ async function onJobEnd(e) {
   const { runId, role, why, result, stderr, reportHashBefore } = e;
 
   if (role === "orchestrator" || e.kind === "compact") {
-    await drain(runId);
+    jobs.drain(runId);
     return;
   }
   const meta = tasks.readMeta(runId) || {};
@@ -362,7 +362,7 @@ async function onJobEnd(e) {
     tasks.appendEvent({ taskId: runId, name: "stopped", text: "stopped from the dashboard" });
     bus.broadcast("inbox", inbox());
     // A stop with a message behind it (interrupt and send) starts that next.
-    drain(runId);
+    jobs.drain(runId);
     return;
   }
 
@@ -374,7 +374,7 @@ async function onJobEnd(e) {
 
   // A queued follow-up goes in before judging this turn: the worker is about
   // to get another turn, and it will report at the end of that one.
-  if (await drain(runId)) return;
+  if (jobs.drain(runId)) return;
 
   const r = tasks.readReport(runId);
   const changedThisTurn = r && r.hash !== reportHashBefore;
@@ -420,19 +420,6 @@ async function hasWork(meta) {
   if (await git(["status", "--porcelain"])) return true;
   const base = meta.from || meta.base;
   return !!base && Number(await git(["rev-list", "--count", `${base}..HEAD`])) > 0;
-}
-
-/** Start one queued follow-up for a chat, if any. True when one started. */
-async function drain(runId) {
-  const next = jobs.takePending(runId);
-  if (!next) return false;
-  try {
-    jobs.startFollowup(runId, next.text, { config: store.readConfig(), role: next.role, label: next.label });
-    return true;
-  } catch (e) {
-    tasks.appendEvent({ taskId: runId, name: "followup-failed", text: e.message });
-    return false;
-  }
 }
 
 /* -------------------------------------------------------------- capacity */
