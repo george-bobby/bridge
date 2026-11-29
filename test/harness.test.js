@@ -788,6 +788,24 @@ test("cleanup removes only a linked worktree: an event naming any other folder c
   }
 });
 
+test("a worktree another task holds can't be claimed through an event, nor cleaned up through that chat", async () => {
+  const w = await spawnTask("holder", "stub:stall=20");
+  await waitFor(async () => (await api("GET", "/api/state")).jobs.running.includes(w.taskId), 10000, "worker running");
+  const s = "1790000000.000400";
+  await api("POST", `/api/runs/${s}/event`, { phase: "build", text: "Worktree ready", worktree: w.worktree, branch: "test/claim" });
+  assert.equal(meta(s).worktree, undefined, "a running worker's worktree isn't another chat's to record");
+  // Recorded anyway (an older event, a hand edit): cleanup and the archive dialog leave it to its holder.
+  fs.writeFileSync(path.join(DATA, "tasks", s, "meta.json"), JSON.stringify({ ...meta(s), worktree: w.worktree }));
+  assert.equal((await api("GET", `/api/runs/${s}/archive`)).worktree.owned, false);
+  const r = await api("POST", `/api/tasks/${s}/cleanup`, { force: true });
+  assert.equal(r.status, 409);
+  assert.match(r.error, new RegExp(`${w.taskId} is working in`));
+  assert.ok(fs.existsSync(w.worktree));
+  assert.ok((await api("GET", "/api/state")).jobs.running.includes(w.taskId), "the worker still runs");
+  await api("POST", `/api/runs/${w.taskId}/stop`);
+  await waitFor(idle(w.taskId), 10000, "worker idle");
+});
+
 test("modes: quiet takes the recommended option and stays silent; away relays everything to the orchestrator", async () => {
   // Outcomes go to the orchestrator of the task's project (the scratch repo's).
   const first = await spawnTask("modes warm-up", "stub:report=ready-for-review", { by: "orchestrator" });

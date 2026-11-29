@@ -121,6 +121,19 @@ function list() {
     .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 }
 
+/** The task other than `except`, not cleaned up or deleted, whose checkout is the folder `dir` (through links), if any. */
+function holder(dir, except) {
+  const real = (p) => {
+    try {
+      return fs.realpathSync(p);
+    } catch {
+      return path.resolve(p);
+    }
+  };
+  const want = real(dir);
+  return list().find((t) => t.id !== except && t.worktree && !["cleaned", "deleted"].includes(t.status) && real(t.worktree) === want) || null;
+}
+
 function writeBrief(id, text) {
   const p = paths(id);
   fs.mkdirSync(p.dir, { recursive: true });
@@ -710,6 +723,7 @@ module.exports = {
   writeMeta,
   exists,
   list,
+  holder,
   writeBrief,
   readReport,
   parseReport,

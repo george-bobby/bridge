@@ -747,10 +747,10 @@ async function decide(id, { answer = "", action = "answer", by = "" } = {}) {
 
 /* --------------------------------------------------------------- cleanup */
 
-/** Another live task that adopted this task's checkout, if any. */
+/** Another live task working in this task's checkout (it adopted it, or holds it as its own), if any. */
 function borrowerOf(taskId, meta) {
   if (!meta.worktree || meta.adopted) return null;
-  return tasks.list().find((t) => t.id !== taskId && t.adopted && t.worktree && path.resolve(t.worktree) === path.resolve(meta.worktree) && !["cleaned", "deleted"].includes(t.status)) || null;
+  return tasks.holder(meta.worktree, taskId);
 }
 
 async function cleanup(taskId, { force = false } = {}) {
