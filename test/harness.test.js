@@ -433,6 +433,7 @@ test("a Codex chat's next turn resumes its session in the same sandbox: exec's o
   assert.deepEqual(first.slice(0, 3), ["exec", "--sandbox", "workspace-write"]);
   assert.deepEqual(next.slice(0, 3), ["exec", "--sandbox", "workspace-write"], "`exec resume` refuses --sandbox: it goes before");
   assert.ok(next.indexOf("--add-dir") < next.indexOf("resume"), "so does --add-dir");
+  assert.ok(next.includes(path.join(DATA, "tasks", t.taskId)), "its report's folder is writable in the sandbox");
   assert.equal(next[next.indexOf("resume") + 1], `th-${stubLines(t.taskId)[0].pid}`, "the same Codex session");
 });
 

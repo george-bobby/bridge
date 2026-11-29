@@ -836,7 +836,7 @@ function launchAgent(run, { agent, opts, workdir, reply, prompt, kind, role, sys
     memoryDir = memory.dirOf(projects.of(run, tasks.readMeta(run.runId) || {}));
     fs.mkdirSync(path.join(memoryDir, ".proposed"), { recursive: true });
   } catch {}
-  const cmd = agents.command(agent, { workdir, sessionId, permissionMode: opts.permissionMode, model: opts.agentModel || "", effort: agent === "codex" && opts.effort && opts.effort !== "max" ? opts.effort : "", promptFile, exportFile, memoryDir });
+  const cmd = agents.command(agent, { workdir, sessionId, permissionMode: opts.permissionMode, model: opts.agentModel || "", effort: agent === "codex" && opts.effort && opts.effort !== "max" ? opts.effort : "", promptFile, exportFile, memoryDir, taskDir: dir });
   const child = spawn(cmd.bin, cmd.args, { cwd: workdir, stdio: ["pipe", "pipe", "pipe"], env: sessionEnv(run, role) });
 
   // The translated stream wire() reads, and a `close` that waits for it: the
