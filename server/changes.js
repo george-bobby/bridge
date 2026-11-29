@@ -91,6 +91,10 @@ async function diff(dir, file) {
   const out = await git(["diff", "HEAD", "--", rel], dir).catch(() => "");
   if (out.trim()) return out.slice(0, 400_000);
   try {
+    // A linked folder on the way must not lead out of the checkout.
+    const root = fs.realpathSync(dir);
+    const parent = fs.realpathSync(path.dirname(abs));
+    if (parent !== root && !parent.startsWith(root + path.sep)) return "";
     const st = fs.lstatSync(abs);
     if (!st.isFile() || st.size > 4e6) return "";
     const text = fs.readFileSync(abs, "utf8").split("\n").slice(0, 2000);

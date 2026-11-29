@@ -86,3 +86,21 @@ test("ref names: remote vs a local branch with a slash, tags, other local branch
   assert.deepStrictEqual(c.parents, ["a", "b"]);
   assert.strictEqual(c.head, true);
 });
+
+test("diff: an untracked file shows as added, but a linked folder can't lead out of the checkout", async () => {
+  const dir = path.join(tmp, "difflinks");
+  fs.mkdirSync(path.join(dir, "src"), { recursive: true });
+  git(dir, "init", "-q");
+  configure(dir);
+  commit(dir, "README.md", "x\n", "init");
+  fs.writeFileSync(path.join(dir, "src", "new.ts"), "export const a = 1;\n");
+  assert.match(await changes.diff(dir, "src/new.ts"), /^\+\+\+ b\/src\/new\.ts\n@@ -0,0 \+1,2 @@\n\+export const a = 1;/m);
+  const outside = path.join(tmp, "outside-secrets");
+  fs.mkdirSync(outside, { recursive: true });
+  fs.writeFileSync(path.join(outside, "token.txt"), "s3cret\n");
+  fs.symlinkSync(outside, path.join(dir, "linked"));
+  assert.equal(await changes.diff(dir, "linked/token.txt"), "", "nothing read through the link");
+  fs.symlinkSync(path.join(outside, "token.txt"), path.join(dir, "file-link.txt"));
+  assert.equal(await changes.diff(dir, "file-link.txt"), "", "nor through a linked file");
+  await assert.rejects(changes.diff(dir, "../outside-secrets/token.txt"), /outside the working folder/);
+});

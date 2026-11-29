@@ -211,7 +211,10 @@ async function addLinked(feed, token) {
   const now = Date.now();
   const found = [];
   let ask = [];
-  for (const [k, url] of chatPrUrls()) {
+  const chats = chatPrUrls();
+  // Only what a chat still links to is kept.
+  for (const m of [settled, unseen]) for (const k of m.keys()) if (!chats.has(k)) m.delete(k);
+  for (const [k, url] of chats) {
     if (listed.has(k)) continue;
     const hit = settled.get(k);
     if (hit && (hit.pr.state === "MERGED" || now - hit.at < RECHECK)) found.push(hit.pr);

@@ -142,12 +142,11 @@ function commandOf(input) {
  * the relay mode and full access. null when the guard lets it through.
  */
 function guardVerdict(runId, job, tool, input, { mode, bypass }) {
-  const run = store.loadRun(runId);
-  const project = run ? projects.get(projectOf(run)) : null;
+  const project = job.project ? projects.get(job.project) : null;
   const dir = job.workdir || "";
   return require("./policy").check(tool, input, {
     task: runId,
-    role: roleOf(run),
+    role: job.role || "",
     auto: (project && project.auto) || {},
     mode,
     bypass,
@@ -719,8 +718,9 @@ function launch(run, { prompt: ask, kind, config, label }) {
     live: kind !== "compact",
     steers: [],
     // What Bridge answering a prompt itself needs (onAsk): where the session
-    // works and whether the turn has full access.
+    // works, its project and whether the turn has full access.
     workdir,
+    project: projectOf(run),
     permissionMode: opts.permissionMode,
   });
   events.emit("start", { runId: run.runId, kind, role });
