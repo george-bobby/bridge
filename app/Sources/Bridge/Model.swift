@@ -1258,9 +1258,10 @@ final class AppModel {
         Task { await load("pulls") }
     }
 
-    /// Settings › Sources › GitHub's default account ("" is gh's active one); the GitHub page goes back to it.
+    /// Settings › Sources › GitHub's default account ("" is gh's active one); once
+    /// saved, the GitHub page goes back to it (a refused pick leaves the page as it was).
     func setDefaultGithubAccount(_ login: String) async {
-        await saveConfig(["harness": ["githubAccount": login]])
+        guard await saveConfig(["harness": ["githubAccount": login]]) else { return }
         pullsAccount = ""
         pullsGen += 1
         await load("pulls")
@@ -1661,10 +1662,15 @@ final class AppModel {
 
     func setMode(_ mode: String) async { await act { try await API.post("/api/mode", ["mode": mode]) } }
 
-    func saveConfig(_ patch: [String: Any]) async {
-        await act {
+    /// False when the server refused it (said in a toast).
+    @discardableResult func saveConfig(_ patch: [String: Any]) async -> Bool {
+        do {
             try await API.post("/api/config", patch)
-            if let s = try? await API.get("/api/state") { self.applyState(s) }
+            if let s = try? await API.get("/api/state") { applyState(s) }
+            return true
+        } catch {
+            say(error.localizedDescription, bad: true)
+            return false
         }
     }
 
