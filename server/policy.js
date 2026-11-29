@@ -694,13 +694,21 @@ function checkMcp(name, input, policy) {
 
 /* ------------------------------------------------------ Bridge's own state */
 
-/** A path as the filesystem resolves it, through links, whether or not it exists yet. */
-function real(p) {
+/** Where a write to `p` lands: through every link, even one to a file that isn't there yet. null when the links never end. */
+function real(p, hops = 0) {
+  if (hops > 40) return null;
   try {
     return fs.realpathSync(p);
   } catch {
     const dir = path.dirname(p);
-    return dir === p ? p : path.join(real(dir), path.basename(p));
+    if (dir === p) return p;
+    const parent = real(dir, hops + 1);
+    if (parent == null) return null;
+    let link = null;
+    try {
+      link = fs.readlinkSync(p);
+    } catch {}
+    return link == null ? path.join(parent, path.basename(p)) : real(path.resolve(parent, link), hops + 1);
   }
 }
 
@@ -712,9 +720,11 @@ function real(p) {
  */
 function checkStateWrite(p, task) {
   if (!p) return null;
-  const rel = path.relative(real(DATA), real(path.resolve(String(p))));
-  if (!rel || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel)) return null;
-  if ((task && rel === path.join("tasks", task, "report.md")) || /^memory\/[^/]+\/\.proposed\/[^/]+$|^runs\/plans\/[^/]+\.md$/.test(rel)) return null;
+  const to = real(path.resolve(String(p)));
+  const rel = to && path.relative(real(DATA) || DATA, to);
+  // Outside the folder, or the folder itself; links that never end count as inside.
+  if (to && (!rel || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel))) return null;
+  if (rel && ((task && rel === path.join("tasks", task, "report.md")) || /^memory\/[^/]+\/\.proposed\/[^/]+$|^runs\/plans\/[^/]+\.md$/.test(rel))) return null;
   return deny(`${p} is Bridge's own state (settings, projects, chats, rules, memory). A session writes only its report and memory proposals there; anything else goes through bin/bridge or ${USER}.`);
 }
 

@@ -281,4 +281,14 @@ test("Bridge's own state: a session writes only its report and memory proposals 
   fs.writeFileSync(path.join(data, "config.json"), "{}\n");
   fs.symlinkSync(path.join(data, "config.json"), link);
   assert.equal(v("Edit", link), "deny");
+  // A link to a file that isn't there yet: writing through it would create it in the data folder.
+  const dir = path.dirname(link);
+  fs.symlinkSync(path.join(data, "rules.md"), path.join(dir, "notes.md"));
+  assert.equal(v("Write", path.join(dir, "notes.md")), "deny");
+  fs.symlinkSync(path.join(dir, "elsewhere.md"), path.join(dir, "draft.md"));
+  assert.equal(v("Write", path.join(dir, "draft.md")), "pass", "a dangling link that stays outside");
+  // Links that never end fail closed.
+  fs.symlinkSync(path.join(dir, "loop-b"), path.join(dir, "loop-a"));
+  fs.symlinkSync(path.join(dir, "loop-a"), path.join(dir, "loop-b"));
+  assert.equal(v("Write", path.join(dir, "loop-a")), "deny");
 });
