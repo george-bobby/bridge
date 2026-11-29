@@ -153,7 +153,7 @@ function prune(s) {
     const runId = i.state === "new" && chatIdFor(i.threadTs);
     if (runId) Object.assign(i, { state: "started", runId });
   }
-  s.items = s.items.filter((i) => i.state === "new" || i.at > cutoff).slice(-MAX_ITEMS);
+  s.items = tasks.cap(s.items.filter((i) => i.state === "new" || i.at > cutoff), (i) => i.state === "new", MAX_ITEMS);
   for (const id of Object.keys(s.threadMarks)) if (!store.runStamp(id)) delete s.threadMarks[id];
 }
 

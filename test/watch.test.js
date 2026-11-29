@@ -159,3 +159,14 @@ test("off skips the poll unless forced", async () => {
   assert.deepEqual(await watch.poll(), { skipped: true });
   assert.notDeepEqual(await watch.poll({ force: true }), { skipped: true });
 });
+
+test("pruning drops the oldest closed items first, never one still waiting", async () => {
+  const file = path.join(tmp, "data", "slack-watch.json");
+  const s = JSON.parse(fs.readFileSync(file, "utf8"));
+  const waiting = { id: "s-C9-1", kind: "mention", channelId: "C9", threadTs: "1.000001", ts: "1.000001", at: T - 86400, count: 1, state: "new", who: "Old", text: "still waiting" };
+  const closed = Array.from({ length: 320 }, (_, i) => ({ id: `s-C8-${i}`, kind: "channel", channelId: "C8", threadTs: `2.${i}`, ts: `2.${i}`, at: T - 60, count: 1, state: "dismissed", who: "x", text: "y" }));
+  fs.writeFileSync(file, JSON.stringify({ ...s, items: [waiting, ...s.items, ...closed] }));
+  await watch.poll({ force: true });
+  assert.ok(watch.open().some((i) => i.id === waiting.id));
+  assert.ok(watch.all().length <= 300);
+});

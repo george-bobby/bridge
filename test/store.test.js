@@ -63,3 +63,17 @@ test("at boot, a turn the last server process was streaming ends stopped with wh
   assert.equal(s.live, false);
   assert.equal(s.awaiting, false);
 });
+
+test("the Inbox files are capped by dropping closed items, never an open one", () => {
+  const open = tasks.addDecision({ taskId: "t-old", kind: "question", text: "Still waiting: CSV or JSON?" }).decision;
+  const todo = tasks.addTodo({ key: "you:t-old:1", text: "Rotate the key", taskId: "t-old" }).todo;
+  for (let i = 0; i < 510; i++) {
+    const d = tasks.addDecision({ taskId: `t-${i}`, kind: "question", text: `q ${i}` }).decision;
+    tasks.updateDecision(d.id, { state: "answered" });
+    tasks.addTodo({ key: `k-${i}`, text: `t ${i}` });
+    tasks.doneTodo(`k-${i}`);
+  }
+  assert.ok(tasks.openDecisions().some((d) => d.id === open.id), "the old open question is still in the Inbox");
+  assert.ok(tasks.todos().some((t) => t.key === todo.key && !t.done), "the old open to-do too");
+  assert.ok(tasks.decisions().length <= 500 && tasks.todos().length <= 500);
+});

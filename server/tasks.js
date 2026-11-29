@@ -50,6 +50,13 @@ function writeJson(file, value) {
 const now = () => Math.floor(Date.now() / 1000);
 const hash = (s) => crypto.createHash("sha1").update(String(s)).digest("hex").slice(0, 12);
 
+/** At most `n` items, the oldest closed ones dropped first: an open one never goes. */
+function cap(all, open, n = 500) {
+  let extra = all.length - n;
+  return extra > 0 ? all.filter((x) => open(x) || extra-- <= 0) : all;
+}
+const openDecision = (d) => d.state === "open" || d.state === "deferred";
+
 function safeTaskId(id) {
   const s = String(id || "").trim();
   return /^[A-Za-z0-9._-]{1,80}$/.test(s) && !s.startsWith(".") ? s : null;
@@ -297,7 +304,7 @@ function addDecision({ taskId, kind, text, key, fromReport = false }) {
     createdAt: now(),
   };
   all.push(d);
-  writeJson(FILES.decisions, all.slice(-500));
+  writeJson(FILES.decisions, cap(all, openDecision));
   return { decision: d, duplicate: false };
 }
 
@@ -325,7 +332,7 @@ function closeTaskDecisions(taskId, kinds, state = "superseded", keep = () => fa
   const all = decisions();
   let n = 0;
   for (const d of all) {
-    if (d.taskId === taskId && (d.state === "open" || d.state === "deferred") && (!kinds || kinds.includes(d.kind)) && !keep(d)) {
+    if (d.taskId === taskId && openDecision(d) && (!kinds || kinds.includes(d.kind)) && !keep(d)) {
       d.state = state;
       d.updatedAt = now();
       n++;
@@ -350,7 +357,7 @@ function addTodo({ key, text, taskId = "", url = "", once = false }) {
   if (dup) return { todo: dup, duplicate: true };
   const t = { key: k, text: String(text).slice(0, 500), taskId, url, done: false, createdAt: now() };
   all.push(t);
-  writeJson(FILES.todos, all.slice(-500));
+  writeJson(FILES.todos, cap(all, (x) => !x.done));
   return { todo: t, duplicate: false };
 }
 
@@ -696,6 +703,7 @@ function titleFrom(text) {
 }
 
 module.exports = {
+  cap,
   firstUrl,
   titleFrom,
   DIR,
