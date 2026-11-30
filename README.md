@@ -10,7 +10,8 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/board.png" alt="The board: every session as a card" />
+  <img src="docs/screenshots/board.png" width="49%" alt="The board: every session as a card" />
+  <img src="docs/screenshots/light.png" width="49%" alt="The board in light mode" />
 </p>
 
 Hand Bridge a task or a Slack thread and a worker (Claude Code, Codex, Cursor
@@ -38,6 +39,7 @@ watch and steer all of it.
 - **Lean on tokens**: plan usage at a glance, spend by agent and model, the MCP servers each role loads with their cost per call, and token savers.
 - **You stay in control**: routine writes pass, Slack, Linear and doc writes show you the exact text first, and force-pushes to main, deleting data and admin merges are refused.
 - **Yours to tune**: light or dark, keyboard shortcuts you can change, and the user guide in the app (Settings › Docs).
+- **On your phone**: every orchestrator and worker as a chat in the [Paseo](https://paseo.sh) app, paired with a QR code from Settings › Connect.
 - **Local**: a zero-dependency Node server on `127.0.0.1`, plain files for state. No account, no cloud.
 
 ## Screens
@@ -47,7 +49,7 @@ watch and steer all of it.
 | ![Session](docs/screenshots/chat.png) **Session**: the transcript, task progress, PR activity and the worker's report | ![Import a chat](docs/screenshots/import.png) **Import a chat** from any agent's history |
 | ![Home](docs/screenshots/home.png) **Home**: what's running, what needs you, PRs and issues | ![Inbox](docs/screenshots/inbox.png) **Inbox**: asks waiting on you, decisions to tick off, activity |
 | ![Linear](docs/screenshots/linear.png) **Linear**: your issues with sub-issues as a tree | ![Command menu](docs/screenshots/palette.png) **⌘K**: commands and full-text search |
-| ![Light mode](docs/screenshots/light.png) **Light mode**: the whole app, terminals included | ![Vercel](docs/screenshots/vercel.png) **Vercel**: deployments across your teams, opened next to the session on that branch |
+| ![Connect](docs/screenshots/connect.png) **On your phone**: scan a code with Paseo and every chat comes with you | ![Vercel](docs/screenshots/vercel.png) **Vercel**: deployments across your teams, opened next to the session on that branch |
 | ![Orchestrator](docs/screenshots/orchestrator.png) **Orchestrator**: one per project, beside every chat, with Status and Summary on its message box | ![Instructions](docs/screenshots/rules.png) **Instructions**: house rules and the pipeline every session follows |
 
 Every screenshot is the built-in demo (`npm run demo`): a fictional team, no real data.
@@ -88,6 +90,7 @@ and in the app under Settings › Docs.
 app/      SwiftUI app (SwiftPM)          server/   the Node server (stdlib only)
 bin/      bridge, the agents' tool       prompts/  orchestrator, worker, house rules and pipeline
 hooks/    guard.js                       test/     npm test, against a stub agent
+paseo/    the Paseo plugin (your phone)
 ```
 
 ```bash

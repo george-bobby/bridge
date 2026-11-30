@@ -1,0 +1,9 @@
+{
+  "id": "bridge",
+  "name": "Bridge",
+  "description": "Bridge's orchestrators and workers as chats: read, reply, steer, stop and answer their questions from any Paseo app.",
+  "icon": "icon.png",
+  "requirements": {
+    "paseo": ">=0.17.0"
+  }
+}

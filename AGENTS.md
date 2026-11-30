@@ -2,12 +2,12 @@
 
 A native macOS command center for coding agents: a zero-dependency Node server (`server/`, stdlib only, no `npm install`) runs Claude Code, Codex, Cursor and Devin sessions in their own git worktrees; the SwiftUI app (`app/`) is its only client, over HTTP + SSE on 127.0.0.1.
 
-- Layout (README › Development): one-word folders `app/ bin/ data/ docs/ hooks/ prompts/ scripts/ server/ skills/ test/`, one-word file names; keep it that way when adding files
-- `npm run lint`: `node --check` on every server script, JSON parse, and fails on any non-builtin `require` (zero-dependency rule)
+- Layout (README › Development): one-word folders `app/ bin/ data/ docs/ hooks/ paseo/ prompts/ scripts/ server/ skills/ test/`, one-word file names; keep it that way when adding files
+- `npm run lint`: `node --check` on every server script, JSON parse, and fails on any non-builtin `require` (zero-dependency rule; `paseo/`, the Paseo plugin, is TypeScript that Paseo compiles: its packages are for typechecking only)
 - `npm test` (`scripts/test.js`): policy, report parsing, end-to-end harness and workspace tests (stub agent, scratch data dir, scratch `HOME`; never touches `data/` or your home)
 - CI (`.github/workflows/ci.yml`): lint + shellcheck + actionlint, `npm test` on Node 20/22/24 Linux and 22 macOS, `scripts/build.sh` on macos-15, then `scripts/smoke.sh` (the built app renders its main pages against the demo; a missing or blank page fails); locally `./scripts/smoke.sh app/.build/release/Bridge`. The runner's Swift type-checker is slower than a local Mac: keep SwiftUI `body`s split into small computed views or it times out there while building fine locally
 - Releases: bump `package.json` version and merge; `release.yml` sees `v<version>` isn't tagged yet, reruns CI, builds `Bridge-<version>.dmg` (`scripts/build.sh dmg`: no checkout path baked in, the app asks for the clone on first run) and creates the tagged GitHub release with it
-- After every change, apply it to the installed app before calling the task done: Swift edits (`app/`) → `npm run app` (rebuilds `dist/Bridge.app`, installs it to `~/Applications`; rebuild after moving the repo, its path is baked in); server edits (`server/`, `prompts/`, `hooks/`, `.env`, `skills/`) → `npm restart` (skip if `npm run dev` is running and only `server/` changed; it reloads those on save)
+- After every change, apply it to the installed app before calling the task done: Swift edits (`app/`) → `npm run app` (rebuilds `dist/Bridge.app`, installs it to `~/Applications`; rebuild after moving the repo, its path is baked in); server edits (`server/`, `prompts/`, `hooks/`, `.env`, `skills/`) → `npm restart` (skip if `npm run dev` is running and only `server/` changed; it reloads those on save); plugin edits (`paseo/`) → `paseo plugin reload bridge`
 - `npm run dev`: server in the foreground, restarting on `server/` saves (stops the launchd server first; `npm start` to go back). No watcher exists for the Swift app
 - Demo: `npm run demo` (fictional team on :4420, fixture feeds from `server/demo.js`, stub agent), then the app with `BRIDGE_PORT=4420`. Try UI changes on scratch data: `BRIDGE_DATA_DIR=/tmp/x BRIDGE_PORT=4400 node server` (`BRIDGE_PORT` only; a stray `PORT` is ignored)
 - Check the UI without screen-recording permission: `BRIDGE_SNAPSHOT_DIR=/tmp/shots app/.build/release/Bridge` writes a PNG per page (docs/dev/app.md › Snapshots)
@@ -16,7 +16,7 @@ A native macOS command center for coding agents: a zero-dependency Node server (
 
 - Clean cutover: no compat shims for old data, config or names; delete what's superseded
 - No personal data in the repo: paths, workspace ids and names live in `.env` (documented in `.env.example`); fixtures and screenshots come from the demo's fictional team, never real data. The README stays short: features as one-liners, the screenshots it uses and nothing else
-- Env vars are `BRIDGE_*`. Sessions get `BRIDGE_URL`, `BRIDGE_ROLE`, `BRIDGE_TASK_ID`, `BRIDGE_PROJECT`, `BRIDGE_REPORT`, `BRIDGE_GUARD`, `BRIDGE_DATA_DIR` (`sessionEnv` in jobs.js); the server also reads `BRIDGE_PORT`, `BRIDGE_ENV_FILE`, `BRIDGE_WRITE_HOME`; tests use the knob `BRIDGE_TICK_MS` and the scratch homes and fakes `BRIDGE_MCP_HOME`, `BRIDGE_HISTORY_HOME`, `BRIDGE_GH`, `BRIDGE_MODAL`; the app reads `BRIDGE_SNAPSHOT_*`, `BRIDGE_APPEARANCE`
+- Env vars are `BRIDGE_*`. Sessions get `BRIDGE_URL`, `BRIDGE_ROLE`, `BRIDGE_TASK_ID`, `BRIDGE_PROJECT`, `BRIDGE_REPORT`, `BRIDGE_GUARD`, `BRIDGE_DATA_DIR` (`sessionEnv` in jobs.js); the server also reads `BRIDGE_PORT`, `BRIDGE_ENV_FILE`, `BRIDGE_WRITE_HOME`; tests use the knob `BRIDGE_TICK_MS` and the scratch homes and fakes `BRIDGE_MCP_HOME`, `BRIDGE_HISTORY_HOME`, `BRIDGE_GH`, `BRIDGE_MODAL`, `BRIDGE_PASEO`; the app reads `BRIDGE_SNAPSHOT_*`, `BRIDGE_APPEARANCE`
 - `bin/bridge` is the agents' tool, not a user CLI; prompts take its path as `{{BRIDGE}}`
 - What Bridge adds to a session is paid on every API call: terse prompts, each rule said once (`test/context.test.js` pins the sizes)
 
@@ -45,7 +45,7 @@ Read the one your task touches before you start:
 
 - `docs/dev/app.md`: UI outside the chat: sidebar, ⌘K palette, key bindings, Sessions page, Settings, theme/menu/motion details, snapshot pages, README screenshots
 - `docs/dev/chat.md`: the chat page: transcript, tabs, split panes, the orchestrator panel, Details panel, terminals, composer, send modes, selectable text
-- `docs/dev/server.md`: `server/` internals: projects and Default, stop/restart/archive/clear/compact, streaming, JSON, changes and Source Control, files, worktrees
+- `docs/dev/server.md`: `server/` internals: projects and Default, stop/restart/archive/clear/compact, streaming, JSON, changes and Source Control, files, worktrees, the Paseo plugin (`paseo/`) and Settings › Connect
 - `docs/dev/harness.md`: what a session is told and what comes back: `prompts/`, `skills/`, context budget, Common rules, pipeline, memory, roster, `bin/bridge`, Inbox, relay
 - `docs/dev/sources.md`: feeds and connections: Vercel, incident.io, Granola, Datadog, Modal, previews, Slack connector and watch, dev servers, identity
 - `docs/dev/agents.md`: per-agent pieces: adapters, Claude's models and subagents, plan usage, MCP servers, skills, plugins, token savers, import, task list, Open in

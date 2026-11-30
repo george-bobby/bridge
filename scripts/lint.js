@@ -24,7 +24,8 @@ function walk(dir) {
 
 const all = [...FILES.map((f) => path.join(ROOT, f)), ...DIRS.flatMap((d) => walk(path.join(ROOT, d)))];
 const scripts = all.filter((f) => f.endsWith(".js") || FILES.includes(path.relative(ROOT, f)));
-const json = [...all, ...walk(path.join(ROOT, "docs")), path.join(ROOT, "data/config.example.json")].filter((f) => f.endsWith(".json"));
+const plugin = ["paseo-plugin.json", "package.json", "tsconfig.json"].map((f) => path.join(ROOT, "paseo", f));
+const json = [...all, ...walk(path.join(ROOT, "docs")), path.join(ROOT, "data/config.example.json"), ...plugin].filter((f) => f.endsWith(".json"));
 const errors = [];
 
 for (const file of scripts) {
