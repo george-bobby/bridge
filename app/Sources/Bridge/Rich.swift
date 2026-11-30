@@ -179,9 +179,35 @@ final class RichTextView: NSTextView {
     /// Plain text with list markers as Markdown, ready to paste into a prompt.
     override func copy(_ sender: Any?) {
         guard selectedRange().length > 0 else { return }
-        let t = (string as NSString).substring(with: selectedRange())
+        let t = RichTextView.tableRows((string as NSString).substring(with: selectedRange()), in: textStorage, at: selectedRange().location)
         copyToPasteboard(t.replacingOccurrences(of: "•\t", with: "- ")
             .replacingOccurrences(of: #"(?m)^(\d+[.)])\t"#, with: "$1 ", options: .regularExpression))
+    }
+
+    /// Table cells in a copied span (one paragraph each) joined back into `| a | b |` rows.
+    static func tableRows(_ text: String, in storage: NSTextStorage?, at start: Int) -> String {
+        guard let storage, storage.length > 0 else { return text }
+        var out = "", row: [String] = [], lastRow = -1, offset = 0
+        func endRow() {
+            guard !row.isEmpty else { return }
+            out += "| " + row.joined(separator: " | ") + " |\n"
+            if lastRow == 0 { out += "|" + String(repeating: " --- |", count: row.count) + "\n" }
+            row = []
+        }
+        for line in text.components(separatedBy: "\n") {
+            let at = min(start + offset, storage.length - 1)
+            offset += (line as NSString).length + 1
+            let cell = (storage.attribute(.paragraphStyle, at: at, effectiveRange: nil) as? NSParagraphStyle)?.textBlocks.first as? NSTextTableBlock
+            guard let cell, storage.attribute(.richTable, at: at, effectiveRange: nil) != nil else {
+                endRow(); lastRow = -1
+                out += line + "\n"
+                continue
+            }
+            if cell.startingRow != lastRow { endRow(); lastRow = cell.startingRow }
+            row.append(line.trimmingCharacters(in: .whitespaces).replacingOccurrences(of: "|", with: "\\|"))
+        }
+        endRow()
+        return text.hasSuffix("\n") ? out : String(out.dropLast())
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -212,6 +238,8 @@ extension Notification.Name {
 extension NSAttributedString.Key {
     static let richCode = NSAttributedString.Key("bridge.code")
     static let richCodeLabel = NSAttributedString.Key("bridge.codeLabel")
+    /// A Markdown table's cells, so Copy puts its rows back as `| a | b |`.
+    static let richTable = NSAttributedString.Key("bridge.table")
     /// A heading's `#` marker in the Markdown editor: kept in the text, never drawn.
     static let mdHidden = NSAttributedString.Key("bridge.mdHidden")
 }
@@ -266,6 +294,44 @@ final class RichBlock: NSTextBlock {
     }
 }
 
+/// Equal only to itself: TextKit merges cells of equal-looking tables, so two
+/// tables in a row would otherwise lay out as one.
+final class RichTable: NSTextTable {
+    override func isEqual(_ object: Any?) -> Bool { self === object as AnyObject? }
+    override var hash: Int { ObjectIdentifier(self).hashValue }
+}
+
+/// A table cell: hairline borders and a shaded header row, drawn in the view's
+/// appearance so both follow light and dark.
+final class RichCell: NSTextTableBlock {
+    let header: Bool
+
+    init(table: NSTextTable, row: Int, column: Int, header: Bool) {
+        self.header = header
+        super.init(table: table, startingRow: row, rowSpan: 1, startingColumn: column, columnSpan: 1)
+        setWidth(1, type: .absoluteValueType, for: .border)
+        setWidth(10, type: .absoluteValueType, for: .padding, edge: .minX)
+        setWidth(10, type: .absoluteValueType, for: .padding, edge: .maxX)
+        setWidth(5, type: .absoluteValueType, for: .padding, edge: .minY)
+        setWidth(5, type: .absoluteValueType, for: .padding, edge: .maxY)
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func drawBackground(withFrame frame: NSRect, in view: NSView?, characterRange: NSRange, layoutManager: NSLayoutManager) {
+        let box = frame
+        (view?.effectiveAppearance ?? NSApp.effectiveAppearance).performAsCurrentDrawingAppearance {
+            if header { NT.codeBg.setFill(); NSBezierPath(rect: box).fill() }
+            // Right and bottom hairlines per cell; the first row and column add the outer top and left.
+            NT.line.setFill()
+            var lines = [NSRect(x: box.maxX - 1, y: box.minY, width: 1, height: box.height), NSRect(x: box.minX, y: box.maxY - 1, width: box.width, height: 1)]
+            if startingColumn == 0 { lines.append(NSRect(x: box.minX, y: box.minY, width: 1, height: box.height)) }
+            if startingRow == 0 { lines.append(NSRect(x: box.minX, y: box.minY, width: box.width, height: 1)) }
+            lines.forEach { NSBezierPath(rect: $0).fill() }
+        }
+    }
+}
+
 // MARK: - Markdown to an attributed string
 
 enum RichMarkdown {
@@ -316,6 +382,8 @@ enum RichMarkdown {
                 code.append(NSAttributedString(string: s.isEmpty ? " " : s, attributes: [.font: mono(size - 1.5), .foregroundColor: NT.text, .paragraphStyle: p]))
                 code.addAttribute(.richCode, value: true, range: NSRange(location: 0, length: code.length))
                 piece = code
+            case .table(let header, let align, let rows):
+                piece = table(header, align, rows, size: size, color: color, gap: gap, spaced: i < blocks.count - 1)
             case .rule:
                 let p = para(gap: gap)
                 let band = RichBlock(.band(NT.line))
@@ -334,6 +402,36 @@ enum RichMarkdown {
             }
             out.append(piece)
         }
+        return out
+    }
+
+    /// A GFM table as a TextKit table: one paragraph per cell, columns sized to
+    /// their content and wrapped to fit the column the text sits in.
+    static func table(_ header: [String], _ align: [NSTextAlignment], _ rows: [[String]], size: CGFloat, color: NSColor, gap: CGFloat, spaced: Bool) -> NSAttributedString {
+        let table = RichTable()
+        table.numberOfColumns = header.count
+        table.collapsesBorders = true
+        table.hidesEmptyCells = false
+        let out = NSMutableAttributedString()
+        for (r, row) in ([header] + rows).enumerated() {
+            for (c, cell) in row.enumerated() {
+                let block = RichCell(table: table, row: r, column: c, header: r == 0)
+                let p = NSMutableParagraphStyle()
+                p.textBlocks = [block]
+                p.lineSpacing = 2
+                p.alignment = align[c]
+                if out.length > 0 { out.append(NSAttributedString(string: "\n", attributes: out.attributes(at: out.length - 1, effectiveRange: nil))) }
+                out.append(inline(cell.isEmpty ? " " : cell, size: size - 0.5, color: r == 0 ? NT.text : color, style: p, weight: r == 0 ? .semibold : .regular))
+            }
+        }
+        out.addAttribute(.richTable, value: true, range: NSRange(location: 0, length: out.length))
+        guard spaced else { return out }
+        // Table and cell margins aren't laid out, so an empty line keeps the next block off it.
+        let p = NSMutableParagraphStyle()
+        p.minimumLineHeight = gap
+        p.maximumLineHeight = gap
+        out.append(NSAttributedString(string: "\n", attributes: out.attributes(at: out.length - 1, effectiveRange: nil)))
+        out.append(NSAttributedString(string: " ", attributes: [.font: font(1), .paragraphStyle: p]))
         return out
     }
 
