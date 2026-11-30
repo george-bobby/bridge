@@ -120,6 +120,8 @@ struct Project: Identifiable, Hashable {
     var root: Bool { j["root"].bool }
     /// Its workers' outcomes go to its orchestrator (`AppModel.setRelay`).
     var relay: Bool { j["relay"].bool }
+    /// Its orchestrator's and new workers' agent; "" follows Settings' default.
+    var agent: String { j["agent"].string }
     var shortPath: String { path.hasPrefix(NSHomeDirectory()) ? "~" + path.dropFirst(NSHomeDirectory().count) : path }
 }
 
@@ -775,6 +777,19 @@ final class AppModel {
     func orchestratorTitle(_ s: Session) -> String {
         guard projects.count > 1, let p = project(s.project) else { return "Orchestrator" }
         return "Orchestrator · \(p.name)"
+    }
+
+    /// The agent a project's orchestrator and new workers run on (store.js `jobOpts`).
+    func defaultAgent(project id: String?) -> AgentKind {
+        AgentKind.of(id.flatMap { project($0)?.j["agent"].nonEmpty } ?? config["followup"]["agent"].nonEmpty ?? "claude")
+    }
+
+    /// A chat's agent: its own pick, else its project's; an orchestrator always its project's.
+    func agentFor(_ runId: String) -> AgentKind {
+        let run = runData(runId)
+        let pid = isOrchestratorRun(runId) ? project(ofOrchestrator: runId) : run["project"].nonEmpty ?? sessions.first { $0.id == runId }?.project
+        if !isOrchestratorRun(runId), let own = run["opts"]["agent"].nonEmpty { return AgentKind.of(own) }
+        return defaultAgent(project: pid)
     }
 
     /// The project an orchestrator's run id is for (projects.js `orchestratorId`).
@@ -1759,7 +1774,7 @@ final class AppModel {
         var body: [String: Any] = ["title": "\(issue.key) \(issue.title)", "brief": brief]
         let br = branch ?? issue.branch
         if !br.isEmpty { body["branch"] = br }
-        if let agent, agent != .claude { body["opts"] = ["agent": agent.rawValue] }
+        if let agent { body["opts"] = ["agent": agent.rawValue] }
         do {
             let out = try await API.post("/api/tasks", body)
             say("Worker started on \(out["branch"].string)")

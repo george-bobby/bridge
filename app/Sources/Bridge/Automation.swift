@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// Settings › Projects › Automation: how far workers go on their own in one
-/// project (`auto` on /api/projects). The server renders the enabled ones into
+/// Settings › Projects › Automation: the agent a project runs on and how far
+/// its workers go on their own (`agent`, `auto` on /api/projects). The server renders the enabled ones into
 /// each worker's prompt; auto-merge also relaxes the guard's merge gate.
 struct ProjectAutomation: View {
     @Environment(AppModel.self) var model
@@ -36,6 +36,7 @@ struct ProjectAutomation: View {
                         SToggle(on: Binding(get: { p.relay }, set: { v in Task { await model.setRelay(p.id, v) } }))
                     }
                 }
+                agentRow(p)
                 identityRows(p)
                 ForEach(Self.toggles.filter { Prefs.hit(q, $0.title, $0.detail, "automation auto merge review resolve rebase decide") }, id: \.key) { t in
                     SRow(title: t.title, detail: t.detail) {
@@ -52,6 +53,18 @@ struct ProjectAutomation: View {
             .task {
                 if let out = try? await API.get("/api/github/accounts") { accounts.v = out["accounts"].array }
                 if model.identity.isNull { await model.loadIdentity() }
+            }
+        }
+    }
+
+    /// The agent its orchestrator and new workers run on; picking one in its orchestrator sets this too.
+    @ViewBuilder func agentRow(_ p: Project) -> some View {
+        if Prefs.hit(q, "agent default orchestrator workers claude codex cursor devin") {
+            let global = AgentKind.of(model.config["followup"]["agent"].nonEmpty ?? "claude")
+            SRow(title: "Agent", detail: "\(p.name)'s orchestrator and new workers run on it; a worker started with another agent keeps that one") {
+                SSelect(value: p.agent, choices: [("", "Default (\(global.label))")] + AgentKind.allCases.map { ($0.rawValue, $0.label) }) { v in
+                    Task { await model.updateProject(p.id, ["agent": v]) }
+                }
             }
         }
     }

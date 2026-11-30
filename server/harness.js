@@ -72,6 +72,37 @@ function ensureOrchestrator(projectId = projects.DEFAULT) {
   return run;
 }
 
+const LABELS = { claude: "Claude", codex: "Codex", cursor: "Cursor", devin: "Devin" };
+
+/**
+ * A project's agent, set in Settings or by picking one in its orchestrator:
+ * new workers spawn on it and the orchestrator switches on its next turn (the
+ * usual handoff briefing). `model` is a model picked with it in the composer.
+ */
+function setProjectAgent(projectId, agent, model) {
+  const run = store.loadRun(projects.orchestratorId(projectId));
+  const was = run && run.kind === "orchestrator" ? store.jobOpts(store.readConfig(), run).agent || "claude" : "";
+  const project = projects.update(projectId, { agent });
+  if (!was) return project;
+  const now = store.jobOpts(store.readConfig(), run).agent || "claude";
+  const opts = { ...run.opts };
+  delete opts.agent;
+  // A model goes with the agent it was picked for.
+  if (now !== was || model !== undefined) delete opts.agentModel;
+  if (model && now === "claude") opts.model = model;
+  else if (model) opts.agentModel = model;
+  const mode = now !== was && jobs.agentMode(run, was, now);
+  if (mode) opts.permissionMode = mode;
+  run.opts = opts;
+  if (now !== was) {
+    const text = `Agent changed from ${LABELS[was]} to ${LABELS[now]}; the current turn will finish and the next turn will use ${LABELS[now]}`;
+    bus.broadcast("message", { runId: run.runId, message: store.appendMessage(run, { role: "event", phase: "agent", text }) });
+  }
+  store.saveRun(run);
+  bus.broadcast("run-updated", { runId: run.runId });
+  return project;
+}
+
 /** A task's project, from its cached summary (no transcript parse). */
 const projectOf = (taskId) => (store.runSummary(taskId) || {}).project || projects.DEFAULT;
 
@@ -515,6 +546,9 @@ async function spawnTask({ repo, title, brief, branch, base = "", workspace = ""
   // project its agent's working mode in place of your default (jobs.startMode).
   const named = store.sanitizeJobOpts({ permissionMode: mode }).permissionMode;
   run.opts = { ...store.sanitizeJobOpts(opts), workdir: wt.worktree };
+  // Unnamed, it gets its project's agent, pinned: changing that later moves
+  // the orchestrator and new workers, never one mid-task.
+  if (!run.opts.agent) run.opts.agent = store.jobOpts(store.readConfig(), run).agent || "claude";
   const chosen = named || jobs.startMode(run, store.readConfig());
   if (chosen) run.opts.permissionMode = chosen;
   store.appendMessage(run, { role: "user", text });
@@ -1046,6 +1080,7 @@ function start() {
 module.exports = {
   start,
   ensureOrchestrator,
+  setProjectAgent,
   importChat,
   plan,
   spawnTask,

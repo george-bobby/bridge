@@ -873,7 +873,7 @@ struct DefaultsSettings: View {
     var agent: AgentKind { AgentKind.of(model.config["followup"]["agent"].nonEmpty ?? "claude") }
 
     var body: some View {
-        SSection(title: "New sessions start with", detail: "A chat tuned in its composer keeps its own choices") {
+        SSection(title: "New sessions start with", detail: "A project can pick its own agent in Settings › Projects; a chat tuned in its composer keeps its own choices") {
             if Prefs.hit(q, "default agent new sessions") {
                 SRow(title: "Agent") {
                     SSelect(value: agent.rawValue, choices: AgentKind.allCases.map { ($0.rawValue, $0.label) }) { save(["agent": $0]) }

@@ -13,7 +13,8 @@
  * first project is seeded from TARGET_REPO on first use.
  *
  * `relay` is each project's one switch for its orchestrator (server/relay.js):
- * always in what the API returns, stored only when on.
+ * always in what the API returns, stored only when on. `agent` is the agent its
+ * orchestrator and new workers run on ("" = Settings' default; store.jobOpts).
  */
 
 const fs = require("fs");
@@ -48,8 +49,19 @@ function rootDir() {
 const rootProject = () => {
   const r = rootPrefs();
   // The demo's fictional team shows a fictional folder until one is picked, never this Mac's home.
-  return { id: DEFAULT, name: r.name || "Default", path: env.demo && !r.path ? "/Users/you/Development" : rootDir(), root: true, auto: automation(r.auto), relay: r.relay === true, ...(r.github ? { github: r.github } : {}), ...(r.linear ? { linear: r.linear } : {}) };
+  return { id: DEFAULT, name: r.name || "Default", path: env.demo && !r.path ? "/Users/you/Development" : rootDir(), root: true, auto: automation(r.auto), relay: r.relay === true, agent: r.agent || "", ...(r.github ? { github: r.github } : {}), ...(r.linear ? { linear: r.linear } : {}) };
 };
+
+const AGENTS = ["claude", "codex", "cursor", "devin"];
+
+/** The project's agent, applied in place: "" goes back to Settings' default. */
+function applyAgent(target, patch) {
+  if (patch.agent === undefined) return;
+  const a = String(patch.agent || "");
+  if (a && !AGENTS.includes(a)) throw new Error("agent is claude, codex, cursor, devin or \"\" for the default");
+  if (a) target.agent = a;
+  else delete target.agent;
+}
 
 /** Relay on or off, applied in place to the stored object: kept only when on. */
 function applyRelay(target, patch) {
@@ -103,6 +115,7 @@ function updateRoot(patch) {
   if (patch.name !== undefined) next.name = String(patch.name).trim().slice(0, 60) || undefined;
   if (patch.auto !== undefined) next.auto = packAuto(next.auto, patch.auto);
   applyRelay(next, patch);
+  applyAgent(next, patch);
   applyIdentity(next, patch);
   if (patch.path !== undefined) {
     const dir = expand(patch.path);
@@ -150,7 +163,7 @@ function list() {
   return all;
 }
 
-const withAuto = (p) => ({ ...p, auto: automation(p.auto), relay: p.relay === true });
+const withAuto = (p) => ({ ...p, auto: automation(p.auto), relay: p.relay === true, agent: p.agent || "" });
 
 /** Default first, then every project: what the sidebar and pickers show. */
 const withRoot = () => [rootProject(), ...list().map(withAuto)];
@@ -181,6 +194,7 @@ function update(id, patch) {
   if (!p) throw new Error(`no such project: ${id}`);
   if (patch.name) p.name = String(patch.name).slice(0, 60);
   applyRelay(p, patch);
+  applyAgent(p, patch);
   applyIdentity(p, patch);
   if (patch.auto !== undefined) {
     const packed = packAuto(p.auto, patch.auto);
@@ -220,4 +234,4 @@ function of(run, meta = {}) {
 const orchestratorId = (projectId) => (!projectId || projectId === DEFAULT ? "orchestrator" : `orchestrator-${projectId}`);
 const isOrchestrator = (runId) => runId === "orchestrator" || String(runId || "").startsWith("orchestrator-");
 
-module.exports = { list, withRoot, get, add, update, remove, of, rootDir, automation, DEFAULT, orchestratorId, isOrchestrator, FILE };
+module.exports = { list, withRoot, get, add, AGENTS, update, remove, of, rootDir, automation, DEFAULT, orchestratorId, isOrchestrator, FILE };

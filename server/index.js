@@ -132,10 +132,31 @@ async function chatFromLink(link, { project, opts, start } = {}) {
 function applyOpts(id, opts) {
   const clean = store.sanitizeJobOpts(opts);
   if (!Object.keys(clean).length) return;
-  const run = store.loadRun(id);
+  let run = store.loadRun(id);
   if (!run) return;
+  if (orchestratorPick(run, clean)) run = store.loadRun(id);
   run.opts = { ...run.opts, ...clean };
   store.saveRun(run);
+}
+
+/**
+ * An orchestrator runs on its project's agent, so an agent picked in its
+ * composer sets the project's (harness.setProjectAgent) rather than the chat's.
+ * Takes the agent (and, when it changes, its model) out of `clean`; true when
+ * the project's agent changed.
+ */
+function orchestratorPick(run, clean) {
+  if (!clean.agent || run.kind !== "orchestrator") return false;
+  const agent = clean.agent;
+  delete clean.agent;
+  // The agent it already runs on: only the model is the chat's own pick.
+  if (agent === (store.jobOpts(store.readConfig(), run).agent || "claude")) return false;
+  const key = agent === "claude" ? "model" : "agentModel";
+  harness.setProjectAgent(run.project || projects.of(run), agent, clean[key]);
+  delete clean.model;
+  delete clean.agentModel;
+  bus.broadcast("projects", { projects: projects.withRoot() });
+  return true;
 }
 
 /* ---------------------------------------------------------------- payload */
@@ -602,7 +623,12 @@ async function handle(req, res) {
       if (req.method === "GET" && p === "/api/projects") out = { projects: all() };
       else if (req.method === "POST" && p === "/api/projects") out = { project: projects.add(body) };
       else if (m && req.method === "POST" && m[2]) out = { runId: harness.ensureOrchestrator(m[1]).runId };
-      else if (m && req.method === "POST") out = { project: projects.update(m[1], await projectIdentity(body)) };
+      else if (m && req.method === "POST" && body.agent !== undefined) {
+        // The agent moves its orchestrator too: through the one path that does both.
+        const { agent, ...rest } = body;
+        harness.setProjectAgent(m[1], agent);
+        out = { project: Object.keys(rest).length ? projects.update(m[1], await projectIdentity(rest)) : projects.get(m[1]) };
+      } else if (m && req.method === "POST") out = { project: projects.update(m[1], await projectIdentity(body)) };
       else if (m && req.method === "DELETE") out = (projects.remove(m[1]), {});
       else return sendJson(res, 404, { ok: false, error: `no project route for ${req.method} ${p}` });
       if (req.method !== "GET") {
@@ -866,6 +892,7 @@ async function handle(req, res) {
         const run = store.loadRun(id);
         if (!run) throw new Error("unknown run");
         const clean = store.sanitizeJobOpts(body.opts);
+        if (orchestratorPick(run, clean)) Object.assign(run, store.loadRun(id));
         // A relay worker handed to another agent takes that agent's working mode (jobs.agentMode).
         const mode = clean.agent && clean.permissionMode == null && jobs.agentMode(run, store.jobOpts(store.readConfig(), run).agent || "claude", clean.agent);
         run.opts = { ...run.opts, ...clean, ...(mode ? { permissionMode: mode } : {}) };
@@ -921,6 +948,12 @@ async function handle(req, res) {
         if (!clean.agent) throw new Error("agent is claude, codex, cursor or devin");
         const run = store.loadRun(id);
         if (!run) throw new Error("unknown run");
+        if (run.kind === "orchestrator") {
+          harness.setProjectAgent(run.project || projects.of(run), clean.agent, clean.agentModel);
+          bus.broadcast("projects", { projects: projects.withRoot() });
+          const after = store.loadRun(id).opts || {};
+          return sendJson(res, 200, { ok: true, agent: clean.agent, model: clean.agent === "claude" ? after.model || "" : after.agentModel || "", queued: jobs.isRunning(id) });
+        }
         const before = store.jobOpts(store.readConfig(), run).agent || "claude";
         const mode = jobs.agentMode(run, before, clean.agent);
         run.opts = { ...run.opts, agent: clean.agent, ...(mode ? { permissionMode: mode } : {}) };

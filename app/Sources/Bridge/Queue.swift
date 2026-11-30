@@ -13,7 +13,7 @@ extension AppModel {
     func canSteer(_ runId: String) -> Bool {
         let run = runData(runId)
         let turn = run["messages"].array.last { $0["role"].string == "assistant" && $0["state"].string == "running" }
-        let agent = turn?["agent"].nonEmpty ?? run["opts"]["agent"].nonEmpty ?? config["followup"]["agent"].nonEmpty ?? "claude"
+        let agent = turn?["agent"].nonEmpty ?? agentFor(runId).rawValue
         return agent == "claude"
     }
 

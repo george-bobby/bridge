@@ -138,3 +138,18 @@ test("links set by hand add PRs, hide automatic ones and override the Linear iss
   assert.equal(store.loadRun("linked").links, undefined);
   assert.throws(() => store.setLinks("linked", { linear: "WEB-1" }), /must be a URL/);
 });
+
+test("an orchestrator runs on its project's agent; other chats keep their own pick", () => {
+  const store = require("../server/store");
+  const config = { followup: { agent: "claude", agentModel: "swe-2-max" } };
+  const orch = { runId: "orchestrator", kind: "orchestrator", project: "default", opts: { agent: "devin" } };
+  const chat = { runId: "c1", project: "default", opts: { agent: "cursor" } };
+  assert.equal(store.jobOpts(config, orch).agent, "claude", "a stale pin on the orchestrator is ignored");
+  assert.equal(store.jobOpts(config, chat).agent, "cursor");
+  fs.mkdirSync(process.env.BRIDGE_DATA_DIR, { recursive: true });
+  fs.writeFileSync(path.join(process.env.BRIDGE_DATA_DIR, "default.json"), JSON.stringify({ agent: "codex" }));
+  assert.deepEqual([store.jobOpts(config, orch).agent, store.jobOpts(config, orch).agentModel], ["codex", ""], "the project's agent, without another agent's model");
+  assert.equal(store.jobOpts(config, { runId: "c2", project: "default" }).agent, "codex", "an unpinned chat follows its project");
+  assert.equal(store.jobOpts(config, null).agent, "claude", "Settings' default is unchanged");
+  fs.rmSync(path.join(process.env.BRIDGE_DATA_DIR, "default.json"));
+});

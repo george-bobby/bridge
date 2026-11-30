@@ -102,14 +102,22 @@ function sanitizeJobOpts(patch) {
   return out;
 }
 
-/** What a job in this chat actually runs with: chat picks over Settings
- *  defaults over the built-ins. */
+/** What a job in this chat actually runs with: chat picks over its project's
+ *  agent over Settings defaults over the built-ins. An orchestrator always runs
+ *  on its project's agent, so it and the workers it spawns match. */
 function jobOpts(config, run) {
-  return {
-    ...DEFAULT_JOB_OPTS,
-    ...((config && config.followup) || {}),
-    ...((run && run.opts) || {}),
-  };
+  const base = { ...DEFAULT_JOB_OPTS, ...((config && config.followup) || {}) };
+  if (!run) return base;
+  const projects = require("./projects");
+  const p = projects.get(projects.of(run));
+  // Another agent's model must not follow it here: the CLI's own default instead.
+  if (p && p.agent) {
+    if (p.agent !== (base.agent || "claude")) base.agentModel = "";
+    base.agent = p.agent;
+  }
+  const own = { ...(run.opts || {}) };
+  if (run.kind === "orchestrator" || projects.isOrchestrator(run.runId)) delete own.agent;
+  return { ...base, ...own };
 }
 
 /**
