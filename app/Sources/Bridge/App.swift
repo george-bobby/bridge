@@ -133,12 +133,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     wait = 500_000_000
                 }
                 try? await Task.sleep(nanoseconds: wait)
-                guard let content = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil && $0.frame.width > 800 })?.contentView,
-                      let view = content.superview ?? Optional(content),
-                      let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width * 2), pixelsHigh: Int(view.bounds.height * 2), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { continue }
-                rep.size = view.bounds.size
-                view.cacheDisplay(in: view.bounds, to: rep)
-                try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
+                // A chat's transcript draws a beat after the rest of the page
+                // (the run is fetched, then its lazy stack lays out): catching
+                // it early writes a blank center, which the smoke check fails.
+                // Recapture until the center holds real content — bounded, so a
+                // genuinely blank chat still fails rather than hanging the run.
+                // Written only once it does, so the check never sees an early
+                // blank file.
+                var rep: NSBitmapImageRep?
+                for _ in 0..<(name == "chat" ? 20 : 1) {
+                    guard let content = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil && $0.frame.width > 800 })?.contentView,
+                          let view = content.superview ?? Optional(content),
+                          let capture = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width * 2), pixelsHigh: Int(view.bounds.height * 2), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { break }
+                    rep = capture
+                    capture.size = view.bounds.size
+                    view.cacheDisplay(in: view.bounds, to: capture)
+                    if name != "chat" || transcriptFilled(view) { break }
+                    if case .session(let id) = route { model.messageNavs[id]?.proxy?.scrollTo("end", anchor: .bottom) }
+                    try? await Task.sleep(nanoseconds: 500_000_000)
+                }
+                if let rep { try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(name).png")) }
                 // A popover is a window of its own.
                 if name == "tokens-mcp" || name == "tasks" {
                     for w in NSApp.windows where w.isVisible && w.frame.width <= 800 {
@@ -161,6 +175,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 try? png.write(to: URL(fileURLWithPath: "\(dir)/usage-popover.png"))
             }
         }
+    }
+
+    /// The smoke check's own test, in-process: the window's center quarter
+    /// (scripts/smoke.sh's crop), blank until the transcript lays out.
+    private func transcriptFilled(_ view: NSView) -> Bool {
+        let w = view.bounds.width / 2, h = view.bounds.height / 2
+        let y = view.isFlipped ? view.bounds.height / 5 : view.bounds.height - view.bounds.height / 5 - h
+        guard let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(w * 2), pixelsHigh: Int(h * 2), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return true }
+        rep.size = NSSize(width: w, height: h)
+        view.cacheDisplay(in: NSRect(x: view.bounds.width / 4, y: y, width: w, height: h), to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]) else { return true }
+        return png.count >= Int(view.bounds.width * 2) * Int(view.bounds.height * 2) / 100
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
