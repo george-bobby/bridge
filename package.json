@@ -1,6 +1,6 @@
 {
   "name": "bridge",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "private": true,
   "license": "MIT",
   "description": "Zero-dependency local command center for Claude Code: a native macOS app with a Kanban board of sessions, your GitHub PRs and Linear issues, and Slack threads run end to end by headless Claude workers in their own worktrees.",

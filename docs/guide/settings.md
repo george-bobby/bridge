@@ -55,7 +55,7 @@ The macOS notifications Bridge sends: when a session needs you, when a worker re
 
 ## Connect
 
-Bridge on your phone through Paseo: pair a phone with a QR code, get the Paseo app, and the state of Paseo, Bridge's plugin and the relay on this Mac. See [Bridge on your phone](phone.md).
+Bridge on your phone through Paseo: pair a phone with a QR code, get the Paseo app, and set up Bridge's own Paseo host on this Mac, with its plugin and relay. See [Bridge on your phone](phone.md).
 
 ## Shortcuts
 

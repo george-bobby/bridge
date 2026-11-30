@@ -553,7 +553,7 @@ async function handle(req, res) {
     try {
       const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
       if (req.method === "GET" && p === "/api/paseo") return sendJson(res, 200, { ok: true, ...(await paseo.status()) });
-      if (req.method === "POST" && p === "/api/paseo/plugin") return sendJson(res, 200, { ok: true, ...(await paseo.install()) });
+      if (req.method === "POST" && p === "/api/paseo/setup") return sendJson(res, 200, { ok: true, ...(await paseo.setup()) });
       if (req.method === "POST" && p === "/api/paseo/pair") return sendJson(res, 200, { ok: true, ...(await paseo.pair({ relay: body.relay === true })) });
       return sendJson(res, 404, { ok: false, error: "not found" });
     } catch (e) {
@@ -1308,6 +1308,7 @@ async function refreshIdentity() {
 server.listen(PORT, "127.0.0.1", () => {
   setTimeout(() => refreshIdentity(), 1500);
   memory.connect();
+  require("./paseo").boot();
   const config = store.readConfig();
   console.log(`bridge server  ->  http://localhost:${PORT}/api`);
   console.log(`  runs:      ${store.PATHS.runs}`);

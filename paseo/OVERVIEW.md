@@ -10,7 +10,7 @@ While a Paseo client is connected, the plugin keeps one Paseo agent for each Bri
 
 ## Setup
 
-- Bridge must run on the same Mac as the Paseo daemon. Bridge's Settings › Connect installs this plugin and pairs a phone.
+- Bridge must run on the same Mac as the Paseo daemon. Bridge's Settings › Connect runs a Paseo host of Bridge's own with this plugin installed, and pairs a phone with it; installing the plugin on any other daemon on that Mac works too.
 - The plugin talks to Bridge at `http://127.0.0.1:4319`. When Bridge listens on another port, change the address in this plugin's settings. Only loopback addresses are accepted.
 - macOS only, because Bridge is. Requires Paseo 0.17 or later.
 
