@@ -83,10 +83,10 @@ export class Mirror {
       const { agents, busy } = await directory(sub.paseo);
       const live = runs.filter((r) => !r.archived && r.workdir);
       const byRun = new Map(runs.map((r) => [r.runId, r]));
+      const rootOf = new Map(projects.map((p) => [p.id, p.path]));
       for (const run of [...live].sort((a, b) => a.updatedAt - b.updatedAt)) {
         if (agents.has(run.runId) || claimed.has(run.runId)) continue;
-        // The folder's workspace, shared with whatever else runs there.
-        const workspace = await sub.paseo.workspaces.open(run.workdir);
+        const workspace = await workspaceOf(sub.paseo, run.workdir, rootOf.get(run.project));
         const agent = await workspace.agents.create({
           config: { provider: `${PROVIDER}/${run.agent || "claude"}`, options: { runId: run.runId } },
           title: titleOf(run),
@@ -116,6 +116,19 @@ export class Mirror {
       }
     }
   }
+}
+
+/**
+ * The folder's workspace, shared with whatever else runs there. A worker's worktree joins its
+ * Bridge project's Paseo project: opened on its own, Paseo makes the folder a project of its own.
+ */
+async function workspaceOf(paseo: PaseoApi, dir: string, root: string | undefined) {
+  if (!root || root === dir) return paseo.workspaces.open(dir);
+  const { projectId } = await paseo.workspaces.open(root);
+  if (!projectId) return paseo.workspaces.open(dir);
+  const { entries } = await paseo.workspaces.list({ filter: { projectId }, page: { limit: 200 } });
+  const found = entries.find((w) => w.workspaceDirectory === dir);
+  return found ? paseo.workspaces.ref(found) : paseo.workspaces.create({ source: { kind: "directory", path: dir, projectId } });
 }
 
 function titleOf(run: Summary): string {

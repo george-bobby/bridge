@@ -6,7 +6,7 @@ Shows the chats of [Bridge](https://github.com/george-bobby/bridge), a macOS com
 
 Bridge keeps running the agents (Claude Code, Codex, Cursor or Devin). The plugin's `Bridge` provider opens a window onto one Bridge chat: it reads the chat from Bridge's local HTTP API, follows Bridge's event stream for changes, and sends your messages, stops and answers back through the same API.
 
-While a Paseo client is connected, the plugin keeps one Paseo agent for each Bridge chat that isn't archived. Each agent sits in the workspace for the chat's folder. When Bridge archives a chat, the plugin archives its agent, and archives the worker's worktree workspace once nothing else runs there. Paseo never deletes a worktree it didn't create. If you start a new agent on the Bridge provider from Paseo, its first message starts a Bridge task in that same checkout.
+While a Paseo client is connected, the plugin keeps one Paseo agent for each Bridge chat that isn't archived. Each agent sits in the workspace for the chat's folder: an orchestrator in its project's checkout, a worker in its worktree's workspace under that same project. When Bridge archives a chat, the plugin archives its agent, and archives the worker's worktree workspace once nothing else runs there. Paseo never deletes a worktree it didn't create. If you start a new agent on the Bridge provider from Paseo, its first message starts a Bridge task in that same checkout.
 
 ## A separate host
 
