@@ -743,6 +743,7 @@ struct PaneContent: View {
                     TaskStrip(runId: run).frame(width: g.size.width)
                     QueueStrip(runId: run).frame(width: g.size.width)
                     OrchestratorAsks(runId: run).frame(width: g.size.width)
+                    ContextHint(runId: run).frame(width: g.size.width)
                     Composer(runId: run).frame(width: g.size.width)
                 }
             }

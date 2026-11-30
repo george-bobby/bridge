@@ -34,6 +34,7 @@ Settings › Tokens also has three token savers. They're off until you turn them
 ## Keep long chats lean
 
 - The context meter under the message box shows how full a chat's context is. Click it to compact: Claude Code replaces the conversation with its own summary (`/compact`); for other agents, Bridge summarizes the session and the next turn starts fresh from that summary.
+- When a finished turn re-read 100k tokens or more, a note over the message box says so: every call of your next message pays for that whole context. Compact from the note, or start a new task for unrelated work; its close button hides it for that chat until you restart the app.
 - Keep a long chat on one model: a switch loses the prompt cache, so a cheaper model can end up costing more.
 - Start a new task for unrelated work rather than adding it to a long chat.
 - The orchestrator gets only what changed since its last turn, and compacts itself before its context grows large.
