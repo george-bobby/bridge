@@ -367,6 +367,9 @@ final class AppModel {
     var notifyMentions = UserDefaults.standard.object(forKey: "notify.mentions") as? Bool ?? true {
         didSet { UserDefaults.standard.set(notifyMentions, forKey: "notify.mentions") }
     }
+    var notifyMemory = UserDefaults.standard.object(forKey: "notify.memory") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(notifyMemory, forKey: "notify.memory") }
+    }
     var showBadge = UserDefaults.standard.object(forKey: "notify.badge") as? Bool ?? true {
         didSet { UserDefaults.standard.set(showBadge, forKey: "notify.badge"); updateBadge() }
     }
@@ -636,9 +639,21 @@ final class AppModel {
     /// Whose memory the Memory page shows ("" until first opened: then the
     /// filtered project, the chat page's, else Default's).
     var memoryProject = ""
-    func openMemory(_ project: String? = nil) {
+    /// A proposal the Memory page opens once it loads (Edit in the Inbox).
+    var memorySelect = ""
+    func openMemory(_ project: String? = nil, proposal: String = "") {
         memoryProject = project ?? projectFilter ?? (onChatPage ? panelProject : AppModel.rootId)
+        memorySelect = proposal.isEmpty ? "" : "p:\(proposal)"
         navigate(.memory)
+    }
+
+    /// Approve or discard a proposal from the Inbox; the inbox event that
+    /// follows drops its card.
+    func decideMemory(_ p: JSON, approve: Bool) async {
+        await act {
+            try await API.post("/api/memory/\(approve ? "approve" : "discard")", ["project": p["project"].string, "name": p["name"].string])
+            self.say("\(approve ? "Approved" : "Discarded") \(p["name"].string)")
+        }
     }
     func openImport(into project: String? = nil) {
         importProject = project ?? (route == .compose ? composeProject : nil) ?? projectFilter ?? AppModel.rootId
@@ -675,6 +690,8 @@ final class AppModel {
     var asks: [JSON] { inbox["decisions"].array }
     var permissions: [JSON] { inbox["permissions"].array }
     var decisions: [JSON] { inbox["todos"].array }
+    /// Memory proposals waiting on approval, in every project, newest first.
+    var memoryProposals: [JSON] { inbox["memory"].array }
     /// Sessions waiting on you that no Inbox ask already stands for, so one
     /// wait is counted once.
     var needsSessions: [Session] {
@@ -1423,6 +1440,8 @@ final class AppModel {
                 notify(title: d["title"].nonEmpty ?? d["taskId"].string, body: statusLabels[st] ?? d["name"].string.replacingOccurrences(of: "-", with: " "), runId: d["taskId"].string)
             }
             if d["taskId"].string == openId { Task { await refreshOpen() } }
+        case "memory" where notifyMemory:
+            notify(title: "Memory to review in \(d["projectName"].nonEmpty ?? d["project"].string)", body: d["desc"].nonEmpty ?? d["title"].string, runId: "", inboxTab: "memory", id: "memory-\(d["project"].string)/\(d["name"].string)")
         default: break
         }
         // Only these change what the badge counts.
@@ -1796,15 +1815,15 @@ final class AppModel {
     }
 
     /// `slack` is a mention's permalink: clicking opens that thread instead of a chat.
-    private func notify(title: String, body: String, runId: String, slack: String = "") {
+    private func notify(title: String, body: String, runId: String, slack: String = "", inboxTab: String = "", id: String = "") {
         guard canNotify else { return }
         if NSApp.isActive, !runId.isEmpty, openId == runId { return }
         let c = UNMutableNotificationContent()
         c.title = title
         c.body = body
         c.sound = .default
-        c.userInfo = ["runId": runId, "slack": slack]
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: slack.isEmpty ? "ask-\(runId)" : "slack-\(slack)", content: c, trigger: nil))
+        c.userInfo = ["runId": runId, "slack": slack, "inboxTab": inboxTab]
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: !id.isEmpty ? id : slack.isEmpty ? "ask-\(runId)" : "slack-\(slack)", content: c, trigger: nil))
     }
 
     @ObservationIgnored private var badgeShown: Int? = nil

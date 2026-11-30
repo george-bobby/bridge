@@ -9,8 +9,9 @@
  * instructions.
  *
  * Agents never edit it. They write a proposal, a whole topic file, into the
- * folder's `.proposed/`, which nothing loads; you approve or discard it on the
- * Memory page. Approving writes the file and its index line together, so the
+ * folder's `.proposed/`, which nothing loads; it shows in the Inbox's Memory
+ * tab (`pending`, `scan`) and you approve or discard it there or on the Memory
+ * page. Approving writes the file and its index line together, so the
  * index and the folder can't drift.
  */
 
@@ -210,10 +211,83 @@ function remove(projectId, name) {
   return { name };
 }
 
+/* -------------------------------------------------------------- the Inbox */
+
+const BODY_PREVIEW = 600;
+
+/** What would stop or waste an approve, said before you click it. Flags only:
+ *  a proposal is the agent's file, so nothing here deletes one. */
+function problem(meta, body, live) {
+  if (!meta.desc) return "No description: add one before approving, it is the index line";
+  if (!TYPES.includes(meta.type)) return `metadata.type should be ${TYPES.join(" | ")}`;
+  if (live !== null && live.trim() === body.trim()) return "Same as the memory it would replace";
+  return "";
+}
+
+/** Every project's pending proposals, newest first: the Inbox's Memory tab. */
+function pending() {
+  const out = [];
+  for (const p of projects.withRoot()) {
+    const dir = path.join(ROOT, p.id);
+    for (const f of files(path.join(dir, PROPOSED))) {
+      if (f.name === "MEMORY.md") continue;
+      let text = "";
+      let live = null;
+      try {
+        text = fs.readFileSync(path.join(dir, PROPOSED, f.name), "utf8");
+        live = fs.readFileSync(path.join(dir, f.name), "utf8");
+      } catch {}
+      const body = text.startsWith("---\n") ? text.slice(text.indexOf("\n---", 4) + 4) : text;
+      out.push({
+        project: p.id,
+        projectName: p.name,
+        name: f.name,
+        title: f.title,
+        desc: f.desc,
+        type: f.type,
+        updates: live !== null,
+        mtime: f.mtime,
+        body: body.trim().slice(0, BODY_PREVIEW),
+        problem: problem(f, text, live),
+      });
+    }
+  }
+  return out.sort((a, b) => b.mtime - a.mtime);
+}
+
+// project/name -> mtime of every proposal seen by the last scan; null before
+// the first, which only seeds it, so a restart doesn't re-announce them.
+let seen = null;
+
+/** Stat-poll the `.proposed/` folders (agents outside Bridge write them too):
+ *  whether anything changed, and the proposals new since the last scan. */
+function scan() {
+  const now = new Map();
+  for (const p of projects.withRoot()) {
+    const dir = path.join(ROOT, p.id, PROPOSED);
+    let names = [];
+    try {
+      names = fs.readdirSync(dir);
+    } catch {}
+    for (const name of names) {
+      if (!name.endsWith(".md") || name === "MEMORY.md") continue;
+      try {
+        now.set(`${p.id}/${name}`, fs.statSync(path.join(dir, name)).mtimeMs);
+      } catch {}
+    }
+  }
+  const before = seen;
+  seen = now;
+  if (!before) return { changed: false, added: [] };
+  const added = [...now.keys()].filter((k) => !before.has(k));
+  const changed = added.length > 0 || now.size !== before.size || [...now].some(([k, m]) => before.get(k) !== m);
+  return { changed, added: added.map((k) => ({ project: k.slice(0, k.indexOf("/")), name: k.slice(k.indexOf("/") + 1) })) };
+}
+
 /* ------------------------------------------------------------- sessions */
 
 const HOW_TO_PROPOSE = (dir) =>
-  `To remember something durable (beyond this task, not in the repo, non-obvious), never edit these files: write the whole topic file (frontmatter \`name\`, a one-sentence \`description\`, \`metadata.type\` user | feedback | project | reference) to \`${path.join(dir, PROPOSED)}/<kebab-name>.md\`; an existing file's name amends it. It's used once approved in Bridge.`;
+  `Propose a memory only for a durable fact a future agent here would otherwise get wrong: a user preference or correction, a confirmed non-obvious gotcha, where something outside the repo lives. Not task progress, a guess, or what the repo, its docs or the index already cover. Never edit these files: write the whole topic file (frontmatter \`name\`, a one-sentence \`description\`, \`metadata.type\` user | feedback | project | reference) to \`${path.join(dir, PROPOSED)}/<kebab-name>.md\`; an existing file's name amends it. It's used once approved in Bridge.`;
 
 /** What a session is told: the index, capped, and how to propose. The index
  *  is the MEMORY.md the home pointer (`connect`) sends agents to read, so the
@@ -268,7 +342,7 @@ function pointer() {
     "",
     ...lines,
     "",
-    "To remember something, write a proposal into that folder's `.proposed/` (the whole topic file with frontmatter `name`, `description`, `metadata.type`); it is used once approved in Bridge. Never edit the memory files directly.",
+    "To remember a durable fact a future agent in that project would otherwise get wrong (a user preference or correction, a confirmed non-obvious gotcha, where something outside the repo lives), write a proposal into that folder's `.proposed/` (the whole topic file with frontmatter `name`, `description`, `metadata.type`); an existing file's name amends it. Not task progress, a guess, or what the repo, its docs or the index already cover. It is used once approved in Bridge. Never edit the memory files directly.",
   ].join("\n");
 }
 
@@ -326,4 +400,4 @@ function link() {
   if (json.autoMemoryEnabled !== false) save(settings, JSON.stringify({ ...json, autoMemoryEnabled: false }, null, 2));
 }
 
-module.exports = { ROOT, dirOf, list, read, write, approve, discard, remove, block, connect, addToIndex };
+module.exports = { ROOT, dirOf, list, read, write, approve, discard, remove, block, connect, addToIndex, pending, scan };

@@ -929,12 +929,15 @@ function inbox() {
   const slack = require("./watch").open();
   // Allow/deny prompts live sessions are blocked on, answered with POST /api/runs/:id/answer.
   const permissions = (env.demo ? require("./demo").permissions() : jobs.pendingPermissions()).map((p) => ({ ...p, title: p.title || t(p.runId) }));
+  // Memory proposals waiting on approval, in every project.
+  const memory = require("./memory").pending();
   return {
     decisions,
     todos,
     slack,
     permissions,
-    counts: { decisions: decisions.length, todos: todos.length, slack: slack.filter((i) => i.verdict !== "skip").length, permissions: permissions.length },
+    memory,
+    counts: { decisions: decisions.length, todos: todos.length, slack: slack.filter((i) => i.verdict !== "skip").length, permissions: permissions.length, memory: memory.length },
   };
 }
 

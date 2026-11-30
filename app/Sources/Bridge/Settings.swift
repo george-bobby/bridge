@@ -162,6 +162,7 @@ struct SettingEntry {
         .init(pane: .notifications, title: "When a session needs you", words: "notify session needs you question ask", query: "notify ask"),
         .init(pane: .notifications, title: "When a worker reports", words: "notify worker outcome finished blocked review", query: "notify worker"),
         .init(pane: .notifications, title: "When something new reaches you on Slack", words: "notify slack mention message", query: "notify slack"),
+        .init(pane: .notifications, title: "When an agent proposes a memory", words: "notify memory proposal approve", query: "notify memory"),
         .init(pane: .notifications, title: "Dock badge", words: "dock badge count", query: "dock badge"),
         .init(pane: .notifications, title: "Banners and sounds", words: "system notification settings sound banner", query: "sound banner"),
         .init(pane: .connect, title: "Pair a phone", words: "pair phone connect qr code scan paseo mobile iphone ipad android", query: "pair phone"),
@@ -1307,6 +1308,9 @@ struct NotificationSettings: View {
                 }
                 if Prefs.hit(q, "notify slack mention message") {
                     SRow(title: "When something new reaches you on Slack", detail: "New mentions and watched-channel posts, and replies in threads you have a chat on") { SToggle(on: $m.notifyMentions) }
+                }
+                if Prefs.hit(q, "notify memory proposal approve") {
+                    SRow(title: "When an agent proposes a memory", detail: "Once per proposal; it waits in Inbox › Memory for you to approve") { SToggle(on: $m.notifyMemory) }
                 }
                 if Prefs.hit(q, "dock badge count") {
                     SRow(title: "Dock badge", detail: "Count what's waiting on you on the Dock icon") { SToggle(on: $m.showBadge) }

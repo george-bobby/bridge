@@ -663,8 +663,14 @@ async function handle(req, res) {
       if (req.method === "GET" && verb === "") ok(memory.list(project));
       else if (req.method === "GET" && verb === "/file") ok(memory.read(project, body.name, body.proposed === "1"));
       else if (req.method === "POST" && verb === "/file") ok(memory.write(project, body.name, body.text));
-      else if (req.method === "POST" && verb === "/approve") ok(memory.approve(project, body.name, body.text));
-      else if (req.method === "POST" && verb === "/discard") ok(memory.discard(project, body.name));
+      else if (req.method === "POST" && verb === "/approve") {
+        ok(memory.approve(project, body.name, body.text));
+        proposalsChanged();
+      }
+      else if (req.method === "POST" && verb === "/discard") {
+        ok(memory.discard(project, body.name));
+        proposalsChanged();
+      }
       else if (req.method === "POST" && verb === "/delete") ok(memory.remove(project, body.name));
       else sendJson(res, 404, { ok: false, error: `no memory route for ${req.method} ${p}` });
     } catch (e) {
@@ -1269,6 +1275,25 @@ function pollFiles() {
   if (mtime !== configStamp) {
     configStamp = mtime;
     bus.broadcast("state", snapshot());
+  }
+  proposalsChanged();
+}
+
+// Memory proposals can come from any agent, Bridge's or not: a new one is
+// announced once (the app notifies) and the Inbox's Memory tab follows the folder.
+// Never throws: it runs on a timer and after a route has already answered.
+function proposalsChanged() {
+  try {
+    const { changed, added } = memory.scan();
+    if (!changed) return;
+    const list = harness.inbox();
+    for (const a of added) {
+      const p = list.memory.find((m) => m.project === a.project && m.name === a.name);
+      if (p) bus.broadcast("memory", { project: p.project, projectName: p.projectName, name: p.name, title: p.title, desc: p.desc });
+    }
+    bus.broadcast("inbox", list);
+  } catch (e) {
+    console.error("memory proposals:", e.message);
   }
 }
 

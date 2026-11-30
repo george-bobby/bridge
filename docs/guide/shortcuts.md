@@ -16,7 +16,7 @@ These are the defaults. Settings › Shortcuts lists every shortcut and lets you
 - `⌥⌘O`: collapse or expand the orchestrator panel
 - `⇧⌘B`: ask the orchestrator for a summary (Summary)
 - `⇧⌘U`: ask the orchestrator for the status (Status)
-- `⌥⌘1`, `⌥⌘2`, `⌥⌘3`: the Inbox's Asks, Decisions and Activity tabs
+- `⌥⌘1`, `⌥⌘2`, `⌥⌘3`, `⌥⌘4`: the Inbox's Asks, Decisions, Activity and Memory tabs
 - `⌘R`: refresh every source
 - `⌘F`: filter the page; `Esc` clears the filter
 

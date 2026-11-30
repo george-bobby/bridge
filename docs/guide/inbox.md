@@ -7,8 +7,9 @@ The Inbox holds only what Bridge's sessions need from you. Its count shows on th
 - **Asks**: questions and approvals your sessions are waiting on.
 - **Decisions**: asks you dismissed, kept so you can tick them off later.
 - **Activity**: what happened across your sessions, newest first, over the last 3 hours to 3 days.
+- **Memory**: notes agents proposed for a project's memory, from any project and from agents run inside or outside Bridge. Approve keeps one as written, Discard drops it, and Edit (or a click on the card) opens it on the Memory page to change before approving. A card warns when a note can't be approved as is (no description) or would change nothing.
 
-Click any item to open its chat.
+Click any ask or activity row to open its chat.
 
 ## Where asks come from
 
@@ -70,4 +71,4 @@ Relay covers every worker in the project, the ones you start yourself too; the o
 
 ## Notifications
 
-Settings › Notifications picks the macOS notifications Bridge sends: when a session needs you, when a worker reports, when something new reaches you on Slack, and the Dock badge. Banner style and sound are set in System Settings › Notifications. Notifications need the installed app (`npm run app`).
+Settings › Notifications picks the macOS notifications Bridge sends: when a session needs you, when a worker reports, when something new reaches you on Slack, when an agent proposes a memory (once per note; clicking it opens Inbox › Memory), and the Dock badge. Banner style and sound are set in System Settings › Notifications. Notifications need the installed app (`npm run app`).

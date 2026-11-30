@@ -63,6 +63,30 @@ test("a proposal without frontmatter is refused; discarding drops it", () => {
   assert.equal(memory.list(id).proposals.length, 0);
 });
 
+test("the Inbox lists pending proposals, flags the ones not worth approving, and announces each once", () => {
+  memory.scan(); // the first scan only seeds, so a restart doesn't re-announce
+  propose("project-deploy.md", topic("project-deploy", "Deploys go through the release workflow", "Body here."));
+  propose("loose.md", "just a thought\n");
+  propose("feedback-tabs.md", fs.readFileSync(path.join(memory.dirOf(id), "feedback-tabs.md"), "utf8"));
+  let s = memory.scan();
+  assert.equal(s.changed, true);
+  assert.deepEqual(s.added.map((a) => a.name).sort(), ["feedback-tabs.md", "loose.md", "project-deploy.md"]);
+  assert.deepEqual(memory.scan(), { changed: false, added: [] });
+
+  const byName = Object.fromEntries(memory.pending().map((p) => [p.name, p]));
+  assert.equal(byName["project-deploy.md"].problem, "");
+  assert.equal(byName["project-deploy.md"].body, "Body here.");
+  assert.equal(byName["project-deploy.md"].project, id);
+  assert.match(byName["loose.md"].problem, /No description/);
+  assert.match(byName["feedback-tabs.md"].problem, /Same as the memory/);
+  assert.equal(byName["feedback-tabs.md"].updates, true);
+
+  for (const n of Object.keys(byName)) memory.discard(id, n);
+  s = memory.scan();
+  assert.deepEqual(s, { changed: true, added: [] });
+  assert.deepEqual(memory.pending(), []);
+});
+
 test("deleting a memory removes its index line; names can't leave the folder", () => {
   memory.remove(id, "feedback-tabs.md");
   assert.deepEqual(memory.list(id).files.map((f) => f.name), ["MEMORY.md"]);
