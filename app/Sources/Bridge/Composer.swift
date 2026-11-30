@@ -1298,7 +1298,7 @@ struct ComposePage: View {
         .onAppear {
             focused = true
             text.v = model.composeText
-            direct.v = model.composeDirect
+            direct.v = model.composeAsk.direct ?? model.composeDirect
             model.composeText = ""
             project.v = model.composeProject ?? model.projectFilter ?? AppModel.rootId
             let d = model.config["followup"]
@@ -1311,6 +1311,10 @@ struct ComposePage: View {
         .onKeyPress(.escape) { if popoverShown { return .ignored }; model.composeOpen = false; return .handled }
         // Closing keeps what you typed for next time; sending clears it.
         .onDisappear { model.composeText = text.v; model.composeDirect = direct.v }
+        .onChange(of: model.composeAsk.n) {
+            project.v = model.composeProject ?? model.projectFilter ?? AppModel.rootId
+            if let d = model.composeAsk.direct { direct.v = d }
+        }
         .onChange(of: data.snapshotOpen) { if data.snapshotOpen.hasPrefix("compose-") { direct.v = true } }
         .task(id: project.v) {
             // A new project: back to a fresh worktree right away, then its own branches.

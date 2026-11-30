@@ -207,9 +207,9 @@ struct ProjectSection: View {
                 if !sessions.isEmpty {
                     Text(verbatim: "\(sessions.count)").font(T.ui(11.5)).foregroundStyle(T.text3)
                 }
-                // New task, archived chats and the rest are in the right-click menu.
-                IconButton(icon: "book.closed", help: "\(project.name)'s memory", size: B.small, on: model.route == .memory && model.memoryProject == project.id) {
-                    model.openMemory(project.id)
+                // Memory, archived chats and the rest are in the right-click menu.
+                IconButton(icon: "square.and.pencil", help: "New task in \(project.name)", size: B.small, on: model.route == .compose && model.composeProject == project.id) {
+                    model.compose(in: project.id, direct: true)
                 }
             }
             .padding(.leading, 10).padding(.trailing, 3)
@@ -279,7 +279,7 @@ struct ProjectMenu: View {
     let project: Project
     var body: some View {
         Section {
-            Button { model.compose(in: project.id) } label: { Label("New Task in \(project.name)…", systemImage: "square.and.pencil") }
+            Button { model.compose(in: project.id, direct: true) } label: { Label("New Task in \(project.name)…", systemImage: "square.and.pencil") }
             Button { model.openImport(into: project.id) } label: { Label("Import Chat…", systemImage: "square.and.arrow.down.on.square") }
             Button { model.showOrchestrator(project.id) } label: { Label("Ask the Orchestrator", systemImage: "sparkles") }
         }
