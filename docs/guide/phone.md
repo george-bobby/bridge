@@ -1,15 +1,16 @@
 # Bridge on your phone
 
-Bridge's chats come with you through [Paseo](https://paseo.sh), a free app for iPhone, iPad and Android. Every orchestrator and worker shows up there as a chat: read it as it streams, reply, steer or stop a turn, and answer a worker's questions and permission cards. Your phone talks to this Mac over Paseo's end-to-end encrypted relay, so nothing needs a port opened, and Paseo can't read your code or your chats.
+Bridge's chats come with you through [Paseo](https://paseo.sh), a free app for iPhone, iPad and Android. Bridge runs a Paseo host of its own on this Mac, so the app lists Bridge beside your own Paseo, and every orchestrator and worker shows up there as a chat: read it as it streams, reply, steer or stop a turn, and answer a worker's questions and permission cards. Your phone talks to this Mac over Paseo's end-to-end encrypted relay, so nothing needs a port opened, and Paseo can't read your code or your chats.
 
 ## Set it up
 
-1. Install Paseo on this Mac from [paseo.sh/download](https://paseo.sh/download) and open it. It runs the daemon your phone connects to.
-2. In Bridge, open Settings › Connect. Under On this Mac, click **Install** next to Bridge plugin. When it says Running, Paseo shows your Bridge chats.
+1. Install Paseo on this Mac from [paseo.sh/download](https://paseo.sh/download). Bridge's host runs on its daemon.
+2. In Bridge, open Settings › Connect and click **Set up** next to Bridge's host. Bridge starts its own Paseo daemon (its files live in Bridge's `data/paseo`, it listens on port 6768), turns its relay on and installs Bridge's plugin there. When Bridge's host and Bridge plugin both say Running, it's ready. Bridge starts its host again whenever its server starts.
 3. Install Paseo on your phone from the [App Store](https://apps.apple.com/app/paseo-pocket-engineer/id6758887924) or [Google Play](https://play.google.com/store/apps/details?id=sh.paseo).
-4. Click **Show QR code**. In Paseo on your phone, tap Add host, then Scan QR code, and scan it. A phone that can't scan can use **Copy link** and Paste pairing link instead.
+4. Click **Show QR code**. In Paseo on your phone, open Hosts, tap Add host, then Scan QR code, and scan it. A phone that can't scan can use **Copy link** and Paste pairing link instead.
+5. Bridge joins as a second host named after this Mac, beside your own Paseo. Tap it and rename it Bridge.
 
-If the relay is off, Bridge offers to turn it on before it shows a code.
+To see Bridge's chats in Paseo on this Mac too, add a host there with Direct connection, 127.0.0.1 and port 6768.
 
 ## What you see in Paseo
 
@@ -23,5 +24,5 @@ Bridge's Inbox, sources and Details panel stay on the Mac.
 ## Good to know
 
 - Each code pairs one phone, once, and anyone holding it can reach this Mac's agents: don't share it. **New code** makes another.
-- Paseo needs to be running on this Mac for your phone to connect, and shows your chats only while Bridge's server runs.
-- When Bridge runs on a port other than 4319, Settings › Connect says so: copy the address into Paseo's Settings › Plugins › Bridge.
+- Your phone reaches Bridge's host while this Mac is awake, and sees your chats while Bridge's server runs.
+- A new Bridge chat reaches Paseo while a Paseo app is open on Bridge's host.

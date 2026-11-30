@@ -3,51 +3,51 @@ import CoreImage
 import CoreImage.CIFilterBuiltins
 import SwiftUI
 
-// Settings › Connect: Bridge on your phone through Paseo. Its daemon on this
-// Mac runs Bridge's plugin (paseo/), which shows every chat as a Paseo chat;
-// a phone pairs over Paseo's end-to-end encrypted relay by scanning the QR
-// code in `PairSheet`. The server side is server/paseo.js (`/api/paseo`).
+// Settings › Connect: Bridge on your phone through Paseo. Bridge runs a Paseo
+// daemon of its own (its host), whose plugin (paseo/) shows every chat as a
+// Paseo chat; a phone pairs with it over Paseo's end-to-end encrypted relay by
+// scanning the QR code in `PairSheet`. The server side is server/paseo.js.
 
 enum PaseoLinks {
     static let appStore = "https://apps.apple.com/app/paseo-pocket-engineer/id6758887924"
     static let googlePlay = "https://play.google.com/store/apps/details?id=sh.paseo"
-    static let app = "/Applications/Paseo.app"
-}
+    }
 
-/// Paseo on this Mac and Bridge's plugin in it, from `GET /api/paseo`.
+/// Paseo on this Mac, Bridge's own host in it and the plugin there, from `GET /api/paseo`.
 @MainActor
 final class ConnectStore: ObservableObject {
     static let shared = ConnectStore()
     @Published var status: JSON = .null
     @Published var loaded = false
-    @Published var installing = false
+    @Published var settingUp = false
 
     var cli: Bool { status["cli"].bool }
-    var running: Bool { status["daemon"]["running"].bool }
-    var version: String { status["daemon"]["version"].string }
+    var setUp: Bool { status["host"]["setUp"].bool }
+    var running: Bool { status["host"]["running"].bool }
+    var version: String { status["host"]["version"].string }
+    var port: Int { status["host"]["port"].int }
     var relay: Bool { status["relay"].bool }
     var plugin: String { status["plugin"]["state"].string }
     var pluginHere: Bool { status["plugin"]["here"].bool }
     var pluginError: String { status["plugin"]["error"].string }
-    /// Paseo runs and shows Bridge's chats: a phone that pairs sees them.
+    /// Bridge's host runs and shows its chats: a phone that pairs sees them.
     var ready: Bool { running && plugin == "running" }
-    var port: Int { status["port"].int }
-    var portMoved: Bool { loaded && port != 0 && port != status["defaultPort"].int }
 
     func load() async {
         if let s = try? await API.get("/api/paseo") { status = s }
         loaded = true
     }
 
-    func install(_ model: AppModel) async {
-        installing = true
+    /// Sets up Bridge's host, or repairs it: daemon, relay and plugin.
+    func setup(_ model: AppModel) async {
+        settingUp = true
         do {
-            status = try await API.request("POST", "/api/paseo/plugin", [:], timeout: 180)
-            model.say(plugin == "running" ? "Bridge's plugin is running in Paseo" : "Paseo installed the plugin; it isn't running yet")
+            status = try await API.request("POST", "/api/paseo/setup", [:], timeout: 300)
+            model.say(ready ? "Bridge's host is running: pair your phone next" : "Bridge's host is set up but its plugin isn't running yet")
         } catch {
             model.say(error.localizedDescription, bad: true)
         }
-        installing = false
+        settingUp = false
     }
 }
 
@@ -96,8 +96,8 @@ struct ConnectSettings: View {
 
     var phone: some View {
         SSection(title: "Your phone", detail: "Read, reply, steer, stop and answer questions from anywhere") {
-            if Prefs.hit(q, "pair phone connect qr code scan paseo mobile iphone ipad android") {
-                SRow(title: "Pair a phone", detail: store.ready || !store.loaded ? "Scan a code with Paseo on your phone" : "Finish setting up Paseo on this Mac first") {
+            if Prefs.hit(q, "pair phone connect qr code scan paseo mobile iphone ipad android host") {
+                SRow(title: "Pair a phone", detail: store.ready || !store.loaded ? "Scan a code with Paseo on your phone: Bridge joins it as a host of its own" : "Set up Bridge's host first") {
                     Button { model.openPairing() } label: { Label("Show QR code", systemImage: "qrcode") }
                         .buttonStyle(LButton(.primary))
                         .disabled(!store.ready)
@@ -116,8 +116,11 @@ struct ConnectSettings: View {
 
     var mac: some View {
         SSection(title: "On this Mac", detail: "What your phone connects through") {
-            if Prefs.hit(q, "paseo app daemon install download running version") {
-                SRow(title: "Paseo", detail: "Its desktop app runs the daemon your phone talks to") { paseoStatus }
+            if Prefs.hit(q, "paseo app install download") {
+                SRow(title: "Paseo", detail: "Bridge's host runs on Paseo's daemon, from the Paseo app") { paseoStatus }
+            }
+            if Prefs.hit(q, "bridge host paseo daemon set up start port") {
+                SRow(title: "Bridge's host", detail: "A Paseo daemon of Bridge's own, on port \(String(store.port == 0 ? 6768 : store.port)): the app lists it beside your own Paseo") { hostStatus }
             }
             if Prefs.hit(q, "bridge plugin paseo install reload chats mirror") {
                 SRow(title: "Bridge plugin", detail: pluginDetail) { pluginStatus }
@@ -125,33 +128,40 @@ struct ConnectSettings: View {
             if Prefs.hit(q, "relay end-to-end encrypted connection remote network") {
                 SRow(title: "Relay", detail: "End-to-end encrypted, with no port forwarding: Paseo can't read your code or chats") { relayStatus }
             }
-            if store.portMoved && Prefs.hit(q, "bridge address port url plugin") {
-                SRow(title: "Bridge's address", detail: "Bridge runs on port \(String(store.port)), so tell the plugin: in Paseo, Settings › Plugins › Bridge") {
-                    Button("Copy address") {
-                        copyToPasteboard("http://127.0.0.1:\(String(store.port))")
-                        model.say("Address copied")
-                    }
-                    .buttonStyle(LButton())
-                }
-            }
         }
     }
 
     @ViewBuilder var paseoStatus: some View {
         if !store.loaded {
             Chip(text: "Checking…")
-        } else if !store.cli {
+        } else if store.cli {
+            Chip(text: "Installed", dot: T.green)
+        } else {
             Button { openURL(store.status["download"].nonEmpty ?? "https://paseo.sh/download") } label: { Label("Download Paseo", systemImage: "arrow.up.right") }
                 .buttonStyle(LButton(.primary))
-        } else if !store.running {
+        }
+    }
+
+    @ViewBuilder var hostStatus: some View {
+        if !store.loaded {
+            Chip(text: "Checking…")
+        } else if store.settingUp {
             HStack(spacing: 8) {
-                Chip(text: "Not running", dot: T.orange)
-                Button("Open Paseo") { openPaseo() }.buttonStyle(LButton())
+                ProgressView().controlSize(.small)
+                Text("Setting up…").font(T.ui(12)).foregroundStyle(T.text2)
             }
-        } else {
+        } else if store.running {
             VStack(alignment: .trailing, spacing: 3) {
                 Chip(text: "Running", dot: T.green)
                 if !store.version.isEmpty { Text(verbatim: store.version).font(T.mono(10.5)).foregroundStyle(T.text3).lineLimit(1) }
+            }
+        } else {
+            HStack(spacing: 8) {
+                if store.setUp { Chip(text: "Stopped", dot: T.orange) }
+                Button(store.setUp ? "Start" : "Set up") { Task { await store.setup(model) } }
+                    .buttonStyle(LButton(store.setUp ? .secondary : .primary))
+                    .disabled(!store.cli)
+                    .help(store.cli ? "Starts Bridge's own Paseo daemon, with the relay on and Bridge's plugin from \(model.bridgeRoot.isEmpty ? "Bridge's folder" : model.bridgeRoot)/paseo" : "Install Paseo first")
             }
         }
     }
@@ -159,31 +169,24 @@ struct ConnectSettings: View {
     var pluginDetail: String {
         switch store.plugin {
         case "running" where !store.pluginHere: return "Installed from another folder; this checkout's keeps it up to date with Bridge"
-        case "disabled": return "Turned off in Paseo: turn it on in Paseo's Settings › Plugins"
+        case "disabled": return "Turned off in Bridge's host"
         case "missing", "running", "": return "Shows each Bridge chat in Paseo and sends your replies back"
         default: return store.pluginError.isEmpty ? "Paseo couldn't start it" : store.pluginError
         }
     }
 
     @ViewBuilder var pluginStatus: some View {
-        if !store.loaded {
-            Chip(text: "Checking…")
-        } else if store.installing {
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
-                Text("Installing…").font(T.ui(12)).foregroundStyle(T.text2)
-            }
+        if !store.loaded || store.settingUp {
+            Chip(text: store.settingUp ? "Waiting…" : "Checking…")
         } else if store.plugin == "running" && store.pluginHere {
             Chip(text: "Running", dot: T.green)
-        } else if store.plugin == "disabled" {
-            Chip(text: "Off", dot: T.text3)
+        } else if !store.running {
+            Chip(text: "Not running", dot: T.text3)
         } else {
             HStack(spacing: 8) {
-                if store.plugin != "missing" { Chip(text: store.plugin == "running" ? "Elsewhere" : "Not running", dot: store.plugin == "running" ? T.orange : T.red) }
-                Button(store.plugin == "missing" ? "Install" : store.plugin == "running" ? "Use this checkout" : "Reload") { Task { await store.install(model) } }
-                    .buttonStyle(LButton(store.plugin == "missing" ? .primary : .secondary))
-                    .disabled(!store.running)
-                    .help(store.running ? "Runs paseo plugin install from \(model.bridgeRoot.isEmpty ? "Bridge's folder" : model.bridgeRoot)/paseo" : "Paseo isn't running")
+                Chip(text: store.plugin == "missing" ? "Not installed" : store.plugin == "running" ? "Elsewhere" : "Not running", dot: store.plugin == "running" ? T.orange : T.red)
+                Button(store.plugin == "running" ? "Use this checkout" : "Repair") { Task { await store.setup(model) } }
+                    .buttonStyle(LButton())
             }
         }
     }
@@ -193,20 +196,10 @@ struct ConnectSettings: View {
             Chip(text: "Checking…")
         } else if store.relay {
             Chip(text: "On", dot: T.green)
+        } else if store.running {
+            Button("Turn on") { model.openPairing(relay: true) }.buttonStyle(LButton())
         } else {
-            Button("Turn on") { model.openPairing(relay: true) }
-                .buttonStyle(LButton())
-                .disabled(!store.running)
-        }
-    }
-
-    func openPaseo() {
-        let url = URL(fileURLWithPath: PaseoLinks.app)
-        NSWorkspace.shared.openApplication(at: url, configuration: NSWorkspace.OpenConfiguration()) { _, _ in
-            Task { @MainActor in
-                try? await Task.sleep(nanoseconds: 4_000_000_000)
-                await ConnectStore.shared.load()
-            }
+            Chip(text: "Off", dot: T.text3)
         }
     }
 }
@@ -285,7 +278,7 @@ struct PairSheet: View {
             }
             PairStep(n: 2, title: "Open it, tap Add host, then Scan QR code") { EmptyView() }
             PairStep(n: 3, title: "Scan this code") {
-                Text("Every orchestrator and worker shows up as a chat").font(T.ui(12)).foregroundStyle(T.text3).fixedSize(horizontal: false, vertical: true)
+                Text("Bridge joins as a host of its own, named after this Mac: rename it Bridge from its page in Paseo").font(T.ui(12)).foregroundStyle(T.text3).fixedSize(horizontal: false, vertical: true)
             }
             Spacer(minLength: 0)
             Label("Each code pairs one phone, once. Anyone with it can reach this Mac's agents, so keep it to yourself.", systemImage: "lock")

@@ -1,26 +1,45 @@
 #!/usr/bin/env node
 /**
- * A fake `paseo` CLI for the Connect tests (BRIDGE_PASEO): a running daemon,
- * its relay and one plugin slot, kept in $FAKE_PASEO_STATE. Every call is
- * appended to $FAKE_PASEO_LOG; a PASEO_* variable reaching it is an error.
+ * A fake `paseo` CLI for the Connect tests (BRIDGE_PASEO): a daemon per home
+ * (`--home`, else your own), each with a config, a relay, one plugin slot and
+ * its agents, kept in $FAKE_PASEO_STATE. Every call is appended to
+ * $FAKE_PASEO_LOG; a PASEO_* variable reaching it is an error.
  */
 const fs = require("fs");
+const path = require("path");
 
-const a = process.argv.slice(2);
+let a = process.argv.slice(2);
+const at = a.indexOf("--home");
+const homeDir = at >= 0 ? a[at + 1] : "";
+if (at >= 0) a = [...a.slice(0, at), ...a.slice(at + 2)];
 const has = (...w) => w.every((x, i) => a[i] === x);
 const file = process.env.FAKE_PASEO_STATE;
-const state = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : { relay: false, plugin: null };
-const save = () => fs.writeFileSync(file, JSON.stringify(state));
+const all = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : {};
+const key = homeDir || "own";
+const state = (all[key] ||= { running: !homeDir, relay: false, plugin: null, agents: [] });
+const save = () => fs.writeFileSync(file, JSON.stringify(all));
 const out = (o) => process.stdout.write(JSON.stringify(o));
-fs.appendFileSync(process.env.FAKE_PASEO_LOG, JSON.stringify(a) + "\n");
+fs.appendFileSync(process.env.FAKE_PASEO_LOG, JSON.stringify({ home: homeDir ? "bridge" : "own", args: a }) + "\n");
 
 if (Object.keys(process.env).some((k) => k.startsWith("PASEO_"))) {
   process.stderr.write("PASEO_ environment leaked\n");
   process.exit(2);
 }
 
-if (has("daemon", "status", "--json")) {
-  out({ localDaemon: "running", daemonVersion: "0.17.5", desktopManaged: true, relay: { enabled: state.relay } });
+if (has("daemon", "config", "set")) {
+  fs.mkdirSync(homeDir, { recursive: true });
+  const cfg = path.join(homeDir, "config.json");
+  const c = fs.existsSync(cfg) ? JSON.parse(fs.readFileSync(cfg, "utf8")) : {};
+  c[a[3]] = a[4];
+  fs.writeFileSync(cfg, JSON.stringify(c));
+  if (a[3] === "daemon.relay.enabled") state.relay = a[4] === "true";
+  save();
+} else if (has("daemon", "start", "--json")) {
+  state.running = true;
+  save();
+  out({ action: "started" });
+} else if (has("daemon", "status", "--json")) {
+  out({ localDaemon: state.running ? "running" : "stopped", daemonVersion: "0.17.5", relay: { enabled: state.relay } });
 } else if (has("plugin", "ls", "--json")) {
   out(state.plugin ? [{ id: "bridge", path: state.plugin, enabled: true, status: "running", error: null }] : []);
 } else if (has("plugin", "install")) {
@@ -33,6 +52,12 @@ if (has("daemon", "status", "--json")) {
 } else if (has("plugin", "reload", "bridge") || has("plugin", "remove", "bridge")) {
   if (!state.plugin) process.exit(1);
   if (a[1] === "remove") state.plugin = null;
+  save();
+} else if (has("ls", "-a", "--json")) {
+  out(state.agents);
+} else if (has("archive")) {
+  const agent = state.agents.find((x) => x.id === a[1]);
+  if (agent) agent.archived = true;
   save();
 } else if (has("daemon", "pair", "--json")) {
   if (a.includes("--relay")) state.relay = true;
