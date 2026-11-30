@@ -237,6 +237,46 @@ test("per-project automation: saved per project, rendered for its workers, expor
   assert.equal(JSON.parse(fs.readFileSync(path.join(DATA, "projects.json"), "utf8")).find((p) => p.id === project.id).auto, undefined);
 });
 
+test("a project's agent: its workers are pinned to it, its orchestrator follows it and picking one there sets it", async () => {
+  const project = (await api("GET", "/api/projects")).projects.find((p) => !p.root);
+  assert.equal(project.agent, "", "Settings' default until set");
+  assert.equal((await api("POST", `/api/projects/${project.id}`, { agent: "gpt" })).status, 400);
+  assert.equal((await api("POST", `/api/projects/${project.id}`, { agent: "codex" })).project.agent, "codex");
+  const stored = () => JSON.parse(fs.readFileSync(path.join(DATA, "projects.json"), "utf8")).find((p) => p.id === project.id).agent;
+  assert.equal(stored(), "codex");
+
+  const t = await spawnTask("on codex", "Work on Codex.\nstub:report=ready-for-review", { start: false });
+  assert.equal((await api("GET", `/api/runs/${t.taskId}`)).run.opts.agent, "codex", "spawned without --agent: pinned to the project's");
+  const named = await spawnTask("on claude", "Named.\nstub:report=ready-for-review", { start: false, opts: { agent: "claude" } });
+  assert.equal((await api("GET", `/api/runs/${named.taskId}`)).run.opts.agent, "claude", "a named agent wins");
+
+  const orchId = (await api("POST", `/api/projects/${project.id}/orchestrator`)).runId;
+  const effective = async () => (await api("POST", `/api/runs/${orchId}/opts`, { opts: {} })).effective.agent;
+  assert.equal(await effective(), "codex");
+  // Picking an agent in the orchestrator's composer sets the project's.
+  const picked = await api("POST", `/api/runs/${orchId}/opts`, { opts: { agent: "claude", model: "sonnet" } });
+  assert.equal(picked.effective.agent, "claude");
+  assert.equal(picked.opts.agent, undefined, "never pinned on the orchestrator");
+  assert.equal(picked.opts.model, "sonnet");
+  assert.equal(stored(), "claude");
+  const orch = (await api("GET", `/api/runs/${orchId}`)).run;
+  assert.ok(orch.messages.some((m) => m.phase === "agent" && /from Codex to Claude/.test(m.text)), "the switch is announced");
+  // Sending with the agent it already runs on changes nothing.
+  await api("POST", `/api/runs/${orchId}/opts`, { opts: { agent: "claude", effort: "low" } });
+  assert.equal(stored(), "claude");
+  // `bridge agent <orchestrator> <agent>` goes the same way.
+  const switched = await api("POST", `/api/runs/${orchId}/agent`, { agent: "codex", model: "gpt-5" });
+  assert.equal(switched.model, "gpt-5");
+  assert.equal(stored(), "codex");
+  assert.equal((await api("GET", `/api/runs/${t.taskId}`)).run.opts.agent, "codex");
+  assert.equal((await api("GET", `/api/runs/${orchId}`)).run.opts.agent, undefined);
+
+  assert.equal((await api("POST", `/api/projects/${project.id}`, { agent: "" })).project.agent, "");
+  assert.equal(stored(), undefined, "back to Settings' default");
+  assert.equal((await effective()) || "claude", "claude");
+  for (const id of [t.taskId, named.taskId]) await api("POST", `/api/runs/${id}/archive`, {});
+});
+
 test("a project's GitHub account and Linear team reach its workers", async () => {
   const project = (await api("GET", "/api/projects")).projects.find((p) => !p.root);
   assert.deepEqual((await api("GET", "/api/github/accounts")).accounts.map((a) => a.login), ["alex", "alex-work"]);

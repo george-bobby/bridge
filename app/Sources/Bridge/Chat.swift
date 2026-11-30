@@ -922,7 +922,7 @@ struct Composer: View {
     }
 
     var toolbar: some View {
-        let agent = AgentKind.of(value("agent").string)
+        let agent = model.agentFor(runId)
         return HStack(spacing: 4) {
             // A narrow split pane drops the chips' labels first, then scrolls
             // them rather than overflowing.
@@ -1016,6 +1016,8 @@ struct Composer: View {
 
     func value(_ key: String) -> JSON {
         let own = model.runData(runId)["opts"][key]
+        // On its project's agent, not Settings': that agent's own default model (store.js jobOpts).
+        if own.isNull, key == "agentModel", model.agentFor(runId).rawValue != (model.config["followup"]["agent"].nonEmpty ?? "claude") { return JSON(any: "") }
         return own.isNull ? model.config["followup"][key] : own
     }
 

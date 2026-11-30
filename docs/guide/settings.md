@@ -17,7 +17,7 @@ This guide.
 ## Agents
 
 - **Installed agents**: Claude Code, Codex, Cursor and Devin as found on your `PATH`, with their versions.
-- **New sessions start with**: the agent, model, permissions and thinking a new session gets. A chat you change in its own pickers keeps its choices.
+- **New sessions start with**: the agent, model, permissions and thinking a new session gets. A project can run on another agent (Settings › Projects › Agent). A chat you change in its own pickers keeps its choices.
 
 ## Instructions
 
@@ -47,7 +47,7 @@ GitHub, Linear, Slack, Vercel, incident.io, Granola, Datadog and Modal, connecte
 
 ## Projects
 
-Every project, Add project, and each project's GitHub account, Linear team and automation. See [Projects and orchestrators](projects.md).
+Every project, Add project, and each project's agent, GitHub account, Linear team and automation. See [Projects and orchestrators](projects.md).
 
 ## Notifications
 

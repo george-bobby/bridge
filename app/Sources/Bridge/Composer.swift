@@ -1102,7 +1102,7 @@ struct PromptEditor: View {
         return ranked.prefix(30).map { s in
             let key = s.issueKey
             let tag = key.isEmpty ? String(s.title.lowercased().replacingOccurrences(of: #"[^a-z0-9]+"#, with: "-", options: .regularExpression).trimmingCharacters(in: CharacterSet(charactersIn: "-")).prefix(32)) : key
-            let agent = AgentKind.of(s.j["agent"].nonEmpty ?? model.config["followup"]["agent"].nonEmpty ?? "claude")
+            let agent = s.isOrchestrator ? model.defaultAgent(project: s.project) : AgentKind.of(s.j["agent"].nonEmpty ?? model.defaultAgent(project: s.project).rawValue)
             let bits = [key, s.isOrchestrator ? "Orchestrator" : model.column(of: s).label, model.project(s.project)?.name ?? "", Fmt.ago(s.updatedAt)].filter { !$0.isEmpty }
             return TriggerItem(id: s.id, lead: .session(s), title: s.title, subtitle: bits.joined(separator: " · "), trailing: agent.rawValue, insert: "#\(tag.isEmpty ? s.id : tag) ", session: s)
         }
@@ -1257,6 +1257,8 @@ struct ComposePage: View {
     @StateObject private var busy = Box(false)
     @StateObject private var items = Box<[Attachment]>([])
     @StateObject private var agent = Box("claude")
+    /// You picked the agent yourself: a project change no longer resets it.
+    @StateObject private var agentPicked = Box(false)
     @StateObject private var modelId = Box("")
     @StateObject private var effort = Box("")
     @StateObject private var mode = Box("bypassPermissions")
@@ -1271,6 +1273,14 @@ struct ComposePage: View {
     var popoverShown: Bool { NSApp.windows.contains { $0.isVisible && String(describing: type(of: $0)).contains("Popover") } }
 
     var isSlack: Bool { AppModel.isSlackThread(text.v) }
+
+    /// The project's agent, with Settings' model when it's the same agent (else that agent's default).
+    func projectAgent() {
+        let d = model.config["followup"]
+        let a = model.defaultAgent(project: project.v)
+        agent.v = a.rawValue
+        modelId.v = a == .claude ? d["model"].string : a.rawValue == (d["agent"].nonEmpty ?? "claude") ? d["agentModel"].string : ""
+    }
     var empty: Bool { text.v.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && items.v.isEmpty }
 
     var body: some View {
@@ -1302,11 +1312,12 @@ struct ComposePage: View {
             model.composeText = ""
             project.v = model.composeProject ?? model.projectFilter ?? AppModel.rootId
             let d = model.config["followup"]
-            agent.v = d["agent"].nonEmpty ?? "claude"
-            modelId.v = agent.v == "claude" ? d["model"].string : d["agentModel"].string
+            agentPicked.v = false
+            projectAgent()
             effort.v = d["effort"].string
             mode.v = d["permissionMode"].nonEmpty ?? "bypassPermissions"
         }
+        .onChange(of: project.v) { if !agentPicked.v { projectAgent() } }
         // A picker's popover takes Esc for itself; the page only closes on the next one.
         .onKeyPress(.escape) { if popoverShown { return .ignored }; model.composeOpen = false; return .handled }
         // Closing keeps what you typed for next time; sending clears it.
@@ -1412,12 +1423,12 @@ struct ComposePage: View {
                 .buttonStyle(.plain).help("Attach images or files")
             if direct.v && !isSlack {
                 let a = AgentKind.of(agent.v)
-                AgentModelPicker(agent: a, modelId: modelId.v, effort: effort.v, pick: { na, m in agent.v = na.rawValue; modelId.v = m }, setEffort: { effort.v = $0 })
+                AgentModelPicker(agent: a, modelId: modelId.v, effort: effort.v, pick: { na, m in agent.v = na.rawValue; modelId.v = m; agentPicked.v = true }, setEffort: { effort.v = $0 })
                 AccessPicker(agent: a, mode: mode.v) { mode.v = $0 }
                     .transition(.opacity)
             } else if !isSlack {
                 HStack(spacing: 6) {
-                    AgentMark(agent: AgentKind.of(model.config["followup"]["agent"].nonEmpty ?? "claude"), size: 14)
+                    AgentMark(agent: model.defaultAgent(project: project.v), size: 14)
                     Text("The orchestrator chooses the agent").font(T.ui(11.5)).foregroundStyle(T.text3)
                 }
                 .padding(.horizontal, 6)
