@@ -129,10 +129,19 @@ enum API {
         return Bundle.main.object(forInfoDictionaryKey: "BridgePort") as? String ?? "4319"
     }()
     static let base = URL(string: "http://127.0.0.1:\(port)")!
-    static let root: String = {
+    /// The checkout the server runs from: BRIDGE_ROOT, the path a source
+    /// build bakes in, else the folder a downloaded app was pointed at.
+    static var root: String {
         if let r = ProcessInfo.processInfo.environment["BRIDGE_ROOT"], !r.isEmpty { return r }
-        return Bundle.main.object(forInfoDictionaryKey: "BridgeRoot") as? String ?? ""
-    }()
+        if let r = Bundle.main.object(forInfoDictionaryKey: "BridgeRoot") as? String, !r.isEmpty { return r }
+        let saved = UserDefaults.standard.string(forKey: "bridge.root") ?? ""
+        return FileManager.default.isExecutableFile(atPath: saved + "/scripts/install.sh") ? saved : ""
+    }
+    /// Where Relaunch installs the rebuilt app: over the running one.
+    static var appPath: String {
+        let bundle = Bundle.main.bundlePath
+        return bundle.hasSuffix(".app") ? bundle : NSHomeDirectory() + "/Applications/Bridge.app"
+    }
 
     static func url(_ path: String) -> URL { URL(string: base.absoluteString + path)! }
 

@@ -659,6 +659,8 @@ final class AppModel {
     private var startedServer = false
     private var lastStartAttempt = Date.distantPast
     var serverError = ""
+    /// No checkout known to start the server from (a downloaded app on first run).
+    var needsRoot = API.root.isEmpty
 
     // MARK: derived
 
@@ -1067,7 +1069,7 @@ final class AppModel {
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/bin/zsh")
             p.arguments = ["-lc", "cd \"$BRIDGE_ROOT\" && ./scripts/relaunch.sh plan"]
-            p.environment = ProcessInfo.processInfo.environment.merging(["BRIDGE_ROOT": root, "BRIDGE_PORT": API.port]) { $1 }
+            p.environment = ProcessInfo.processInfo.environment.merging(["BRIDGE_ROOT": root, "BRIDGE_PORT": API.port, "BRIDGE_APP_DST": API.appPath]) { $1 }
             let pipe = Pipe()
             p.standardOutput = pipe
             p.standardError = FileHandle.nullDevice
@@ -1095,7 +1097,7 @@ final class AppModel {
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/bin/zsh")
             p.arguments = ["-lc", "cd \"$BRIDGE_ROOT\" && ./scripts/relaunch.sh"]
-            p.environment = ProcessInfo.processInfo.environment.merging(["BRIDGE_ROOT": root, "BRIDGE_PORT": API.port, "BRIDGE_APP_PID": String(pid)].merging(confirmed) { $1 }) { $1 }
+            p.environment = ProcessInfo.processInfo.environment.merging(["BRIDGE_ROOT": root, "BRIDGE_PORT": API.port, "BRIDGE_APP_PID": String(pid), "BRIDGE_APP_DST": API.appPath].merging(confirmed) { $1 }) { $1 }
             let pipe = Pipe()
             p.standardOutput = pipe
             p.standardError = pipe
@@ -1228,6 +1230,32 @@ final class AppModel {
         }
     }
 
+    /// Point a downloaded app at the Bridge clone it runs the server from,
+    /// then start it there (a fresh clone gets .env from .env.example).
+    func chooseRoot() {
+        let panel = NSOpenPanel()
+        panel.canChooseDirectories = true
+        panel.canChooseFiles = false
+        panel.message = "Choose the folder you cloned Bridge into"
+        panel.prompt = "Choose"
+        guard panel.runModal() == .OK, let url = panel.url else { return }
+        let fm = FileManager.default
+        guard fm.isExecutableFile(atPath: url.appendingPathComponent("scripts/install.sh").path) else {
+            serverError = "\(url.path) isn't a Bridge clone (no scripts/install.sh)."
+            return
+        }
+        let env = url.appendingPathComponent(".env")
+        if !fm.fileExists(atPath: env.path) {
+            try? fm.copyItem(at: url.appendingPathComponent(".env.example"), to: env)
+        }
+        UserDefaults.standard.set(url.path, forKey: "bridge.root")
+        needsRoot = false
+        serverError = ""
+        startedServer = true
+        lastStartAttempt = Date()
+        startServer()
+    }
+
     /// Same path as `npm start`: launchd owns the server, so it outlives the app.
     private func startServer() {
         guard !API.root.isEmpty else { return }
@@ -1343,6 +1371,10 @@ final class AppModel {
         awaiting = Set(s["jobs"]["awaiting"].array.map(\.string))
         defaultWorkdir = s["meta"]["workdir"].string
         bridgeRoot = s["meta"]["root"].string
+        if !bridgeRoot.isEmpty {
+            UserDefaults.standard.set(bridgeRoot, forKey: "bridge.root")
+            needsRoot = false
+        }
         projects = s["meta"]["projects"].array.map(Project.init)
     }
 

@@ -402,14 +402,28 @@ struct ConnectingView: View {
             T.bg
             VStack(spacing: 14) {
                 Logo(size: 56).modifier(Breathe()).padding(.bottom, 4)
-                Text("Starting Bridge…").font(T.ui(13, .medium)).foregroundStyle(T.text2)
-                ProgressView().controlSize(.small)
+                if model.needsRoot { locate } else { starting }
                 if !model.serverError.isEmpty {
                     Text(model.serverError).font(T.ui(12)).foregroundStyle(T.orange).multilineTextAlignment(.center).frame(maxWidth: 420).textSelection(.enabled)
                 }
             }
         }
         .ignoresSafeArea()
+    }
+
+    private var starting: some View {
+        VStack(spacing: 14) {
+            Text("Starting Bridge…").font(T.ui(13, .medium)).foregroundStyle(T.text2)
+            ProgressView().controlSize(.small)
+        }
+    }
+
+    private var locate: some View {
+        VStack(spacing: 12) {
+            Text("Bridge's server runs from a clone of its repo").font(T.ui(13, .medium)).foregroundStyle(T.text2)
+            Text(verbatim: "git clone https://github.com/george-bobby/bridge.git").font(T.mono(12)).foregroundStyle(T.text3).textSelection(.enabled)
+            Button("Choose folder…") { model.chooseRoot() }.buttonStyle(LButton(.primary))
+        }
     }
 }
 
