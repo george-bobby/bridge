@@ -1095,19 +1095,23 @@ final class AppModel {
         say("The server is restarting")
     }
 
-    var relaunching = false
-    /// The step scripts/relaunch.sh is on ("Building…"), shown on the button.
-    var relaunchStep = ""
+    /// Checking GitHub for a release, then running scripts/update.sh.
+    var updateChecking = false
+    var updating = false
+    /// The step scripts/update.sh is on ("Downloading…"), shown on the button.
+    var updateStep = ""
+    /// The running app's version (CFBundleShortVersionString).
+    static let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? ""
 
-    /// What `relaunch.sh plan` would do: commits to pull, whether the app
-    /// rebuilds and the server restarts. Fills the confirm.
-    func relaunchPlan() async -> JSON? {
+    /// What `update.sh plan` would do: the latest release, whether it's newer,
+    /// commits to pull, how the app is replaced and whether the server restarts.
+    func updatePlan() async -> JSON? {
         let root = bridgeRoot
         guard !root.isEmpty else { return nil }
         return await Task.detached {
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/bin/zsh")
-            p.arguments = ["-lc", "cd \"$BRIDGE_ROOT\" && ./scripts/relaunch.sh plan"]
+            p.arguments = ["-lc", "cd \"$BRIDGE_ROOT\" && ./scripts/update.sh plan"]
             p.environment = ProcessInfo.processInfo.environment.merging(["BRIDGE_ROOT": root, "BRIDGE_PORT": API.port, "BRIDGE_APP_DST": API.appPath]) { $1 }
             let pipe = Pipe()
             p.standardOutput = pipe
@@ -1119,23 +1123,91 @@ final class AppModel {
         }.value
     }
 
-    /// Update the checkout, rebuild and restart what went stale, swap the app
-    /// in and reopen it: scripts/relaunch.sh does it all and logs to
-    /// logs/relaunch.log. It waits this process out before `open`, so the app
+    /// Help › Check for Updates… and Settings' button: only ever on demand.
+    /// Up to date says so; a newer release asks first, spelling out what moves.
+    func checkForUpdates() {
+        guard !updateChecking, !updating else { return }
+        guard !bridgeRoot.isEmpty else {
+            alert("Couldn't check for updates", "Bridge's folder is unknown until the server answers.")
+            return
+        }
+        updateChecking = true
+        Task {
+            let plan = await updatePlan()
+            updateChecking = false
+            guard let plan else {
+                alert("Couldn't check for updates", "scripts/update.sh didn't run in \(bridgeRoot).")
+                return
+            }
+            guard plan["ok"].bool else {
+                alert("Couldn't check for updates", plan["error"].string.isEmpty ? "GitHub didn't answer." : plan["error"].string)
+                return
+            }
+            // A pending restart (an earlier one failed, say) is offered even
+            // with nothing newer, so the server never stays down.
+            guard plan["newer"].bool || plan["restart"].bool else {
+                alert("Bridge is up to date", "You're on v\(AppModel.version), the latest release is v\(plan["latest"].string).", style: .informational)
+                return
+            }
+            confirmUpdate(plan)
+        }
+    }
+
+    private func alert(_ title: String, _ text: String, style: NSAlert.Style = .warning) {
+        let a = NSAlert()
+        a.messageText = title
+        a.informativeText = text
+        a.alertStyle = style
+        a.runModal()
+    }
+
+    private func confirmUpdate(_ plan: JSON) {
+        var lines: [String] = []
+        if plan["merge"].bool {
+            let n = plan["behind"].int
+            lines.append("Pulls \(n) new commit\(n == 1 ? "" : "s") into \(bridgeRoot).")
+        } else if !plan["reason"].string.isEmpty {
+            lines.append("Git left alone: \(plan["reason"].string).")
+        }
+        switch plan["install"].string {
+        case "dmg": lines.append("Downloads Bridge-\(plan["latest"].string).dmg and replaces this app.")
+        case "build": lines.append("The app will be rebuilt.")
+        default: lines.append("The app is already up to date.")
+        }
+        if plan["restart"].bool {
+            let mid = sessions.filter { running.contains($0.id) }.map { sessionTitle($0.id) }
+            lines.append(mid.isEmpty
+                ? "The server will restart; no chat is mid-turn."
+                : "The server will restart and interrupt \(mid.count) chat\(mid.count == 1 ? "" : "s") mid-turn: \(mid.joined(separator: ", ")). They can be resumed.")
+        } else {
+            lines.append(plan["serverUp"].bool ? "The server keeps running." : "The server stays down.")
+        }
+        let a = NSAlert()
+        let newer = plan["newer"].bool
+        a.messageText = newer ? "Update to v\(plan["latest"].string)?" : "Restart Bridge's server?"
+        a.informativeText = (newer ? "You're on v\(AppModel.version). " : "You're on the latest release, v\(AppModel.version), but the server needs a restart. ") + lines.joined(separator: " ")
+        a.addButton(withTitle: newer ? "Update and relaunch" : "Restart and relaunch")
+        a.addButton(withTitle: "Cancel")
+        if a.runModal() == .alertFirstButtonReturn { update(plan) }
+    }
+
+    /// Move the clone and the app to the release, restart the server if what
+    /// it runs changed and reopen: scripts/update.sh does it all and logs to
+    /// logs/update.log. It waits this process out before `open`, so the app
     /// exits the moment the script reaches "step reopen".
-    /// `plan` is the confirmed `relaunch.sh plan`: the run stops untouched
-    /// if main or the restart decision moved since.
-    func relaunch(_ plan: JSON) {
-        guard !bridgeRoot.isEmpty, !relaunching else { return }
-        relaunching = true
-        relaunchStep = "Updating…"
+    /// `plan` is the confirmed `update.sh plan`: the run stops untouched if a
+    /// newer release or a different restart decision turns up.
+    func update(_ plan: JSON) {
+        guard !bridgeRoot.isEmpty, !updating else { return }
+        updating = true
+        updateStep = "Updating…"
         let root = bridgeRoot
         let pid = ProcessInfo.processInfo.processIdentifier
-        let confirmed = ["BRIDGE_RELAUNCH_HEAD": plan["head"].string, "BRIDGE_RELAUNCH_RESTART": plan["restart"].bool ? "1" : "0"]
+        let confirmed = ["BRIDGE_UPDATE_TAG": "v" + plan["latest"].string, "BRIDGE_UPDATE_HEAD": plan["head"].string, "BRIDGE_UPDATE_RESTART": plan["restart"].bool ? "1" : "0"]
         Task.detached {
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/bin/zsh")
-            p.arguments = ["-lc", "cd \"$BRIDGE_ROOT\" && ./scripts/relaunch.sh"]
+            p.arguments = ["-lc", "cd \"$BRIDGE_ROOT\" && ./scripts/update.sh"]
             p.environment = ProcessInfo.processInfo.environment.merging(["BRIDGE_ROOT": root, "BRIDGE_PORT": API.port, "BRIDGE_APP_PID": String(pid), "BRIDGE_APP_DST": API.appPath].merging(confirmed) { $1 }) { $1 }
             let pipe = Pipe()
             p.standardOutput = pipe
@@ -1156,7 +1228,7 @@ final class AppModel {
                     guard line.hasPrefix("step ") else { continue }
                     let step = String(line.dropFirst(5))
                     Task { @MainActor in
-                        self.relaunchStep = ["updating": "Updating…", "building": "Building…", "restarting": "Restarting…", "reopen": "Reopening…"][step] ?? "Relaunching…"
+                        self.updateStep = ["updating": "Updating…", "downloading": "Downloading…", "building": "Building…", "restarting": "Restarting…", "reopen": "Reopening…"][step] ?? "Updating…"
                         if step == "reopen" { NSApp.terminate(nil) }
                     }
                 }
@@ -1165,18 +1237,14 @@ final class AppModel {
             let ok = p.terminationStatus == 0
             let tailText = tail.trimmingCharacters(in: .whitespacesAndNewlines)
             await MainActor.run {
-                self.relaunching = false
-                self.relaunchStep = ""
+                self.updating = false
+                self.updateStep = ""
                 guard ok else {
-                    let a = NSAlert()
-                    a.messageText = "The relaunch failed"
-                    a.informativeText = tailText.isEmpty ? "See \(root)/logs/relaunch.log" : tailText
-                    a.alertStyle = .warning
-                    a.runModal()
+                    self.alert("The update failed", tailText.isEmpty ? "See \(root)/logs/update.log" : tailText)
                     return
                 }
                 // The script should have waited this process out and opened
-                // the new build; if it somehow didn't, leave anyway.
+                // the new app; if it somehow didn't, leave anyway.
                 NSApp.terminate(nil)
             }
         }

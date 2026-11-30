@@ -36,7 +36,7 @@ const { json } = require("./text");
 
 const ROOT = path.join(__dirname, "..");
 const PORT = env.port;
-// The commit this process serves, captured once: relaunch.sh reads it back
+// The commit this process serves, captured once: update.sh reads it back
 // through /api/state to tell whether a restart is owed after a pull.
 const HEAD = (() => {
   try {

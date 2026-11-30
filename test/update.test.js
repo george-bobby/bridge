@@ -1,0 +1,167 @@
+/**
+ * `scripts/update.sh plan`: what Check for Updates offers. A scratch clone of
+ * a local bare origin, a fake latest-release JSON (BRIDGE_RELEASES_URL) and a
+ * fake installed app (BRIDGE_APP_DST); nothing is fetched from GitHub and
+ * nothing moves. macOS only (it reads the app's Info.plist with PlistBuddy).
+ */
+
+const test = require("node:test");
+const assert = require("node:assert");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const { execFileSync } = require("child_process");
+
+const script = path.join(__dirname, "..", "scripts", "update.sh");
+const skip = process.platform !== "darwin" && "reads Info.plist with PlistBuddy";
+const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bridge-update-")));
+test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+const git = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8" }).trim();
+const origin = path.join(tmp, "origin.git");
+const clone = path.join(tmp, "clone");
+const app = path.join(tmp, "apps", "Bridge.app");
+const releases = path.join(tmp, "latest.json");
+
+function commit(msg) {
+  fs.writeFileSync(path.join(clone, "server.txt"), msg);
+  git(clone, "add", "server.txt");
+  git(clone, "commit", "-qm", msg);
+}
+
+function setup() {
+  git(tmp, "init", "-q", "--bare", "-b", "main", origin);
+  git(tmp, "clone", "-q", origin, clone);
+  git(clone, "checkout", "-qb", "main");
+  // What build.sh stamps: app/, scripts/ and package.json.
+  for (const d of ["app", "scripts"]) {
+    fs.mkdirSync(path.join(clone, d));
+    fs.writeFileSync(path.join(clone, d, "x"), d);
+  }
+  fs.writeFileSync(path.join(clone, "package.json"), JSON.stringify({ version: "1.0.0" }));
+  git(clone, "add", "app", "scripts", "package.json");
+  commit("one");
+  git(clone, "tag", "v1.9.0");
+  commit("two");
+  git(clone, "tag", "v1.10.0");
+  git(clone, "push", "-q", "origin", "main", "--tags");
+  git(clone, "reset", "-q", "--hard", "v1.9.0");
+}
+
+// A downloaded app (no checkout baked in), or a source build of `root` at its HEAD.
+function installed(version, root = "") {
+  const stamp = root ? ["app", "scripts", "package.json"].map((t) => git(root, "rev-parse", `HEAD:${t}`)).join("-") : "";
+  fs.mkdirSync(path.join(app, "Contents"), { recursive: true });
+  fs.writeFileSync(path.join(app, "Contents", "Info.plist"), `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict>
+  <key>CFBundleShortVersionString</key><string>${version}</string>
+  <key>BridgeRoot</key><string>${root}</string>
+  <key>BridgeSourceStamp</key><string>${stamp}</string>
+</dict></plist>`);
+}
+
+function release(tag) {
+  fs.writeFileSync(releases, JSON.stringify({ tag_name: tag, assets: [{ name: `Bridge-${tag.slice(1)}.dmg`, browser_download_url: `https://example.test/${tag}/Bridge.dmg` }] }));
+}
+
+// LAUNCHD_LABEL names no job, so a run that gets past its guards can't restart a real server.
+const env = (extra = {}) => ({ ...process.env, BRIDGE_ROOT: clone, BRIDGE_APP_DST: app, BRIDGE_RELEASES_URL: `file://${releases}`, BRIDGE_PORT: "1", LAUNCHD_LABEL: "bridge-test-no-such-job", ...extra });
+
+function plan(url = `file://${releases}`) {
+  return JSON.parse(execFileSync("bash", [script, "plan"], { encoding: "utf8", env: env({ BRIDGE_RELEASES_URL: url }) }));
+}
+
+test("an older downloaded app is offered the release's DMG and the clone's fast-forward to its tag", { skip }, () => {
+  setup();
+  installed("1.9.0");
+  release("v1.10.0");
+  const p = plan();
+  assert.strictEqual(p.ok, true);
+  assert.strictEqual(p.latest, "1.10.0");
+  assert.strictEqual(p.current, "1.9.0");
+  assert.strictEqual(p.newer, true);
+  assert.strictEqual(p.install, "dmg");
+  assert.strictEqual(p.dmg, "https://example.test/v1.10.0/Bridge.dmg");
+  assert.strictEqual(p.merge, true);
+  assert.strictEqual(p.behind, 1);
+  assert.strictEqual(p.head, git(clone, "rev-parse", "v1.10.0"));
+});
+
+test("the same version is up to date once the clone sits at the tag", { skip }, () => {
+  git(clone, "merge", "-q", "--ff-only", "v1.10.0");
+  installed("1.10.0");
+  const p = plan();
+  assert.strictEqual(p.newer, false);
+  assert.strictEqual(p.install, "");
+  assert.strictEqual(p.merge, false);
+  assert.match(p.reason, /already at v1\.10\.0/);
+});
+
+test("an app newer than the release isn't downgraded, and a clone past the tag isn't pulled", { skip }, () => {
+  commit("three");
+  installed("1.11.0");
+  const p = plan();
+  assert.strictEqual(p.newer, false);
+  assert.strictEqual(p.install, "");
+  assert.strictEqual(p.behind, 0);
+});
+
+test("a clone behind the release is newer even when the app is current, and stays put off main", { skip }, () => {
+  git(clone, "reset", "-q", "--hard", "v1.9.0");
+  installed("1.10.0");
+  assert.strictEqual(plan().merge, true);
+  git(clone, "checkout", "-qb", "alex/wip");
+  const p = plan();
+  assert.strictEqual(p.merge, false);
+  assert.match(p.reason, /on branch alex\/wip/);
+});
+
+test("an unreachable release feed is an error, not an update", { skip }, () => {
+  const p = plan(`file://${path.join(tmp, "missing.json")}`);
+  assert.strictEqual(p.ok, false);
+  assert.match(p.error, /couldn't reach/);
+  assert.strictEqual(p.newer, false);
+});
+
+test("a source build rebuilds when only the version moved (a docs-only release), not otherwise", { skip }, () => {
+  git(clone, "checkout", "-q", "main");
+  git(clone, "merge", "-q", "--ff-only", "v1.10.0");
+  installed("1.9.0", clone);
+  const p = plan();
+  assert.strictEqual(p.install, "build");
+  assert.strictEqual(p.newer, true);
+  installed("1.10.0", clone);
+  assert.strictEqual(plan().install, "");
+});
+
+test("a run stops untouched when the checkout moved since the confirm", { skip }, () => {
+  installed("1.9.0", clone);
+  const head = git(clone, "rev-parse", "HEAD");
+  assert.throws(
+    () => execFileSync("bash", [script], { encoding: "utf8", stdio: "pipe", env: env({ BRIDGE_UPDATE_TAG: "v1.10.0", BRIDGE_UPDATE_HEAD: "0".repeat(40), BRIDGE_UPDATE_RESTART: "1" }) }),
+    (e) => /changed since you confirmed/.test(e.stdout),
+  );
+  assert.strictEqual(git(clone, "rev-parse", "HEAD"), head);
+});
+
+test("a plan never rewrites a local tag that differs from origin's", { skip }, () => {
+  const theirs = git(clone, "ls-remote", "origin", "refs/tags/v1.9.0").split(/\s/)[0];
+  const ours = git(clone, "rev-parse", "v1.10.0^{commit}");
+  git(clone, "tag", "-f", "v1.9.0", ours);
+  plan();
+  assert.strictEqual(git(clone, "rev-parse", "v1.9.0^{commit}"), ours);
+  git(clone, "tag", "-f", "v1.9.0", theirs);
+});
+
+test("a failed DMG download leaves no temporary files behind", { skip }, () => {
+  const scratch = fs.mkdtempSync(path.join(tmp, "tmpdir-"));
+  installed("1.9.0");
+  fs.writeFileSync(releases, JSON.stringify({ tag_name: "v1.10.0", assets: [{ name: "Bridge-1.10.0.dmg", browser_download_url: `file://${path.join(tmp, "no-such.dmg")}` }] }));
+  const p = plan();
+  assert.strictEqual(p.install, "dmg");
+  assert.throws(
+    () => execFileSync("bash", [script], { encoding: "utf8", stdio: "pipe", env: env({ TMPDIR: scratch, BRIDGE_UPDATE_TAG: "v1.10.0", BRIDGE_UPDATE_HEAD: p.head, BRIDGE_UPDATE_RESTART: p.restart ? "1" : "0" }) }),
+    (e) => /couldn't download/.test(e.stdout),
+  );
+  assert.deepStrictEqual(fs.readdirSync(scratch), []);
+});
