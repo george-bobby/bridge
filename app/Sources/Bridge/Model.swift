@@ -1200,7 +1200,7 @@ final class AppModel {
         updateStep = "Updating…"
         let root = bridgeRoot
         let pid = ProcessInfo.processInfo.processIdentifier
-        let confirmed = ["BRIDGE_UPDATE_TAG": "v" + plan["latest"].string, "BRIDGE_UPDATE_RESTART": plan["restart"].bool ? "1" : "0"]
+        let confirmed = ["BRIDGE_UPDATE_TAG": "v" + plan["latest"].string, "BRIDGE_UPDATE_HEAD": plan["head"].string, "BRIDGE_UPDATE_RESTART": plan["restart"].bool ? "1" : "0"]
         Task.detached {
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/bin/zsh")

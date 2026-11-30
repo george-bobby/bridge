@@ -19,8 +19,8 @@
 # BRIDGE_APP_PID (a running Bridge.app to wait out before `open`; the app
 # passes its own pid and exits when it reads "step reopen"),
 # BRIDGE_RELEASES_URL (the latest-release JSON; default the GitHub API for
-# origin's repo), BRIDGE_UPDATE_TAG / BRIDGE_UPDATE_RESTART (the release and
-# restart the user confirmed from `plan`; the run stops before touching
+# origin's repo), BRIDGE_UPDATE_TAG / BRIDGE_UPDATE_HEAD /
+# BRIDGE_UPDATE_RESTART (the release, checkout head and restart the user confirmed from `plan`; the run stops before touching
 # anything if a fresh plan disagrees).
 #
 # "step <name>" lines mark the phases for the app's progress label.
@@ -147,8 +147,18 @@ collect() {
 # A downloaded app (no checkout baked in) takes the release's DMG.
 is_dmg_app() { [[ -d "$APP_DST" && -z "$(plist BridgeRoot)" ]]; }
 
+# The version build.sh would stamp at a commit: the newer of its
+# package.json and the nearest release tag behind it.
+head_version() {
+  local pkg tag
+  pkg="$(gitrepo show "$1:package.json" 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{process.stdout.write(JSON.parse(s).version)}catch{}})')"
+  tag="$(gitrepo describe --tags --abbrev=0 --match 'v[0-9]*' "$1" 2>/dev/null || true)"
+  printf '%s\n%s\n' "$pkg" "${tag#v}" | grep . | sort -V | tail -1
+}
+
 # Rebuild a source app when it's missing, was built from another checkout,
-# or its stamped sources differ from the head we'll be on.
+# or its stamped sources or version differ from the head we'll be on (a
+# docs-only release moves only the version).
 want_build() {
   (( GIT_OK )) || return 1
   [[ -d "$APP_DST" ]] || return 0
@@ -156,7 +166,9 @@ want_build() {
   local ours theirs
   ours="$(head_stamp "$NEW_HEAD")"
   theirs="$(plist BridgeSourceStamp)"
-  [[ -n "$ours" && "$ours" != "$theirs" ]]
+  [[ -n "$ours" && "$ours" != "$theirs" ]] && return 0
+  ours="$(head_version "$NEW_HEAD")"
+  [[ -n "$ours" && "$ours" != "$(plist CFBundleShortVersionString)" ]]
 }
 
 # Restart when the server is down, or what it serves differs from the head
@@ -205,8 +217,8 @@ collect
 decide
 
 [[ -n "$ERROR" ]] && die "$ERROR"
-if [[ -n "${BRIDGE_UPDATE_TAG+x}" ]] && [[ "v$LATEST" != "$BRIDGE_UPDATE_TAG" || "$RESTART" != "${BRIDGE_UPDATE_RESTART:-$RESTART}" ]]; then
-  die "a newer release came out since you confirmed; nothing was changed, check for updates again"
+if [[ -n "${BRIDGE_UPDATE_TAG+x}" ]] && [[ "v$LATEST" != "$BRIDGE_UPDATE_TAG" || "$NEW_HEAD" != "${BRIDGE_UPDATE_HEAD:-$NEW_HEAD}" || "$RESTART" != "${BRIDGE_UPDATE_RESTART:-$RESTART}" ]]; then
+  die "the release or the checkout changed since you confirmed; nothing was changed, check for updates again"
 fi
 say "latest release v$LATEST; this app is v${CURRENT:-?}"
 
@@ -231,9 +243,11 @@ elif [[ "$INSTALL" == dmg ]]; then
   TMP="$(mktemp -d)"
   curl -fsSL --max-time 600 -o "$TMP/Bridge.dmg" "$DMG_URL" || die "couldn't download $DMG_URL"
   hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$TMP/mnt" "$TMP/Bridge.dmg" >/dev/null 2>&1 || die "couldn't open the downloaded DMG"
-  cp -R "$TMP/mnt/Bridge.app" "$TMP/Bridge.app"
+  if ! cp -R "$TMP/mnt/Bridge.app" "$TMP/Bridge.app"; then
+    hdiutil detach "$TMP/mnt" -quiet || true
+    die "couldn't copy Bridge.app out of the DMG; the installed app is untouched"
+  fi
   hdiutil detach "$TMP/mnt" -quiet || true
-  [[ -d "$TMP/Bridge.app" ]] || die "the DMG has no Bridge.app"
   xattr -dr com.apple.quarantine "$TMP/Bridge.app" 2>/dev/null || true
   got="$(plist CFBundleShortVersionString "$TMP/Bridge.app")"
   [[ "$got" == "$LATEST" ]] || die "the DMG holds v${got:-?}, not v$LATEST"

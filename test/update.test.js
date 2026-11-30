@@ -33,6 +33,13 @@ function setup() {
   git(tmp, "init", "-q", "--bare", "-b", "main", origin);
   git(tmp, "clone", "-q", origin, clone);
   git(clone, "checkout", "-qb", "main");
+  // What build.sh stamps: app/, scripts/ and package.json.
+  for (const d of ["app", "scripts"]) {
+    fs.mkdirSync(path.join(clone, d));
+    fs.writeFileSync(path.join(clone, d, "x"), d);
+  }
+  fs.writeFileSync(path.join(clone, "package.json"), JSON.stringify({ version: "1.0.0" }));
+  git(clone, "add", "app", "scripts", "package.json");
   commit("one");
   git(clone, "tag", "v1.9.0");
   commit("two");
@@ -41,13 +48,15 @@ function setup() {
   git(clone, "reset", "-q", "--hard", "v1.9.0");
 }
 
-// A downloaded app: a version, no checkout baked in.
-function installed(version) {
+// A downloaded app (no checkout baked in), or a source build of `root` at its HEAD.
+function installed(version, root = "") {
+  const stamp = root ? ["app", "scripts", "package.json"].map((t) => git(root, "rev-parse", `HEAD:${t}`)).join("-") : "";
   fs.mkdirSync(path.join(app, "Contents"), { recursive: true });
   fs.writeFileSync(path.join(app, "Contents", "Info.plist"), `<?xml version="1.0" encoding="UTF-8"?>
 <plist version="1.0"><dict>
   <key>CFBundleShortVersionString</key><string>${version}</string>
-  <key>BridgeRoot</key><string></string>
+  <key>BridgeRoot</key><string>${root}</string>
+  <key>BridgeSourceStamp</key><string>${stamp}</string>
 </dict></plist>`);
 }
 
@@ -55,12 +64,11 @@ function release(tag) {
   fs.writeFileSync(releases, JSON.stringify({ tag_name: tag, assets: [{ name: `Bridge-${tag.slice(1)}.dmg`, browser_download_url: `https://example.test/${tag}/Bridge.dmg` }] }));
 }
 
+// LAUNCHD_LABEL names no job, so a run that gets past its guards can't restart a real server.
+const env = (extra = {}) => ({ ...process.env, BRIDGE_ROOT: clone, BRIDGE_APP_DST: app, BRIDGE_RELEASES_URL: `file://${releases}`, BRIDGE_PORT: "1", LAUNCHD_LABEL: "bridge-test-no-such-job", ...extra });
+
 function plan(url = `file://${releases}`) {
-  const out = execFileSync("bash", [script, "plan"], {
-    encoding: "utf8",
-    env: { ...process.env, BRIDGE_ROOT: clone, BRIDGE_APP_DST: app, BRIDGE_RELEASES_URL: url, BRIDGE_PORT: "1" },
-  });
-  return JSON.parse(out);
+  return JSON.parse(execFileSync("bash", [script, "plan"], { encoding: "utf8", env: env({ BRIDGE_RELEASES_URL: url }) }));
 }
 
 test("an older downloaded app is offered the release's DMG and the clone's fast-forward to its tag", { skip }, () => {
@@ -113,4 +121,25 @@ test("an unreachable release feed is an error, not an update", { skip }, () => {
   assert.strictEqual(p.ok, false);
   assert.match(p.error, /couldn't reach/);
   assert.strictEqual(p.newer, false);
+});
+
+test("a source build rebuilds when only the version moved (a docs-only release), not otherwise", { skip }, () => {
+  git(clone, "checkout", "-q", "main");
+  git(clone, "merge", "-q", "--ff-only", "v1.10.0");
+  installed("1.9.0", clone);
+  const p = plan();
+  assert.strictEqual(p.install, "build");
+  assert.strictEqual(p.newer, true);
+  installed("1.10.0", clone);
+  assert.strictEqual(plan().install, "");
+});
+
+test("a run stops untouched when the checkout moved since the confirm", { skip }, () => {
+  installed("1.9.0", clone);
+  const head = git(clone, "rev-parse", "HEAD");
+  assert.throws(
+    () => execFileSync("bash", [script], { encoding: "utf8", stdio: "pipe", env: env({ BRIDGE_UPDATE_TAG: "v1.10.0", BRIDGE_UPDATE_HEAD: "0".repeat(40), BRIDGE_UPDATE_RESTART: "1" }) }),
+    (e) => /changed since you confirmed/.test(e.stdout),
+  );
+  assert.strictEqual(git(clone, "rev-parse", "HEAD"), head);
 });
