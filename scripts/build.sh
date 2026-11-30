@@ -20,7 +20,8 @@ APP="$PROJ/dist/$NAME.app"
 VERSION="${BRIDGE_VERSION:-}"
 if [[ -z "$VERSION" ]]; then
   VERSION="$(node -p 'require(process.argv[1]).version' "$PROJ/package.json")"
-  TAG="$(git -C "$PROJ" describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2>/dev/null | sed 's/^v//')"
+  TAG="$(git -C "$PROJ" describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2>/dev/null || true)"
+  TAG="${TAG#v}"
   [[ -n "$TAG" ]] && VERSION="$(printf '%s\n%s\n' "$VERSION" "$TAG" | sort -V | tail -1)"
 fi
 ROOT="$PROJ"
