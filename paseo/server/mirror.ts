@@ -126,9 +126,14 @@ async function workspaceOf(paseo: PaseoApi, dir: string, root: string | undefine
   if (!root || root === dir) return paseo.workspaces.open(dir);
   const { projectId } = await paseo.workspaces.open(root);
   if (!projectId) return paseo.workspaces.open(dir);
-  const { entries } = await paseo.workspaces.list({ filter: { projectId }, page: { limit: 200 } });
-  const found = entries.find((w) => w.workspaceDirectory === dir);
-  return found ? paseo.workspaces.ref(found) : paseo.workspaces.create({ source: { kind: "directory", path: dir, projectId } });
+  let cursor: string | undefined;
+  do {
+    const page = await paseo.workspaces.list({ filter: { projectId }, page: { limit: 200, ...(cursor ? { cursor } : {}) } });
+    const found = page.entries.find((w) => w.workspaceDirectory === dir);
+    if (found) return paseo.workspaces.ref(found);
+    cursor = page.pageInfo.hasMore && page.pageInfo.nextCursor ? page.pageInfo.nextCursor : undefined;
+  } while (cursor);
+  return paseo.workspaces.create({ source: { kind: "directory", path: dir, projectId } });
 }
 
 function titleOf(run: Summary): string {
