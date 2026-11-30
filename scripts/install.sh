@@ -21,6 +21,9 @@
 
 set -euo pipefail
 
+# The app runs this from a login shell that never reads .zshrc, so mise's node isn't on PATH.
+command -v node >/dev/null || export PATH="$HOME/.local/share/mise/shims:/opt/homebrew/bin:/usr/local/bin:$PATH"
+
 # This script lives in scripts/; the project it installs is one level up.
 PROJ="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SCRIPTS="$PROJ/scripts"
