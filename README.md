@@ -67,6 +67,8 @@ npm run app               # build Bridge.app, install it to ~/Applications, open
 
 There's no `npm install`. Rebuild the app after moving the repo (its path is baked in).
 
+Or skip the Swift build: download `Bridge-<version>.dmg` from [Releases](https://github.com/george-bobby/bridge/releases) (Apple silicon), drag Bridge to Applications and point it at your clone on first launch. It isn't notarized, so the first open needs System Settings › Privacy & Security › Open Anyway.
+
 Try it on demo data without touching yours:
 
 ```bash

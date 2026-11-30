@@ -4,6 +4,8 @@
 #
 #   ./scripts/build.sh            build into dist/Bridge.app
 #   ./scripts/build.sh install    build, then copy to ~/Applications and open it
+#   ./scripts/build.sh dmg        build for download into dist/Bridge-<version>.dmg:
+#                                 no checkout path baked in (the app asks for it)
 #
 # Needs only the Xcode command line tools (swift build). The app talks to the
 # server on BRIDGE_PORT and starts it under launchd if it isn't up.
@@ -13,6 +15,9 @@ set -euo pipefail
 PROJ="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 NAME="Bridge"
 APP="$PROJ/dist/$NAME.app"
+VERSION="$(node -p 'require(process.argv[1]).version' "$PROJ/package.json")"
+ROOT="$PROJ"
+[[ "${1:-}" == "dmg" ]] && ROOT=""
 PORT="$(node -e 'process.stdout.write(String(require(process.argv[1]).port))' "$PROJ/server/env.js")"
 
 rm -rf "$APP"
@@ -54,14 +59,14 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleExecutable</key><string>$NAME</string>
   <key>CFBundleIconFile</key><string>$NAME</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>$(node -p 'require(process.argv[1]).version' "$PROJ/package.json")</string>
+  <key>CFBundleShortVersionString</key><string>$VERSION</string>
   <key>CFBundleVersion</key><string>$(date +%Y%m%d%H%M)</string>
   <key>LSMinimumSystemVersion</key><string>15.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSSupportsAutomaticGraphicsSwitching</key><true/>
   <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
-  <key>BridgeRoot</key><string>$PROJ</string>
+  <key>BridgeRoot</key><string>$ROOT</string>
   <key>BridgePort</key><string>$PORT</string>
   <key>BridgeSourceStamp</key><string>${STAMP:-nogit}</string>
 </dict>
@@ -77,4 +82,15 @@ if [[ "${1:-}" == "install" ]]; then
   cp -R "$APP" "$HOME/Applications/"
   echo "installed ~/Applications/$NAME.app"
   open "$HOME/Applications/$NAME.app"
+fi
+
+if [[ "${1:-}" == "dmg" ]]; then
+  DMG="$PROJ/dist/$NAME-$VERSION.dmg"
+  STAGE="$(mktemp -d)"
+  cp -R "$APP" "$STAGE/"
+  ln -s /Applications "$STAGE/Applications"
+  rm -f "$DMG"
+  hdiutil create -volname "$NAME" -srcfolder "$STAGE" -fs HFS+ -format UDZO -ov "$DMG" >/dev/null
+  rm -rf "$STAGE"
+  echo "packaged $DMG"
 fi

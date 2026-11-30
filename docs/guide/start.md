@@ -23,6 +23,8 @@ npm start                 # starts the server under launchd
 npm run app               # builds Bridge.app, installs it to ~/Applications and opens it
 ```
 
+Instead of `npm run app` you can download the app: each release on the repo's Releases page has a `Bridge-<version>.dmg` for Apple silicon. Drag Bridge to Applications and open it. It isn't notarized, so macOS blocks the first open: allow it in System Settings › Privacy & Security › Open Anyway. If the server isn't running yet, the app asks for the folder you cloned Bridge into and starts it from there. The server still runs from the clone, so you need it either way.
+
 There's no `npm install`: the server uses only Node's standard library. The app and the server are set up for this folder, so if you move it, run `npm start` and `npm run app` again.
 
 The server keeps running when the app is closed, and restarts if it stops. If the app can't reach it, the app starts it.
