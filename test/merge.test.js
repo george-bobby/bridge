@@ -13,7 +13,9 @@ const path = require("path");
 const { execFileSync } = require("child_process");
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bridge-merge-")));
-Object.assign(process.env, { BRIDGE_DATA_DIR: path.join(tmp, "data"), BRIDGE_ENV_FILE: path.join(tmp, "none.env"), BRIDGE_DEMO: "" });
+// EXTRA_PATH holds a fake gh; the last test drops gh's real dir from PATH, as launchd does.
+const extra = path.join(tmp, "extra");
+Object.assign(process.env, { BRIDGE_DATA_DIR: path.join(tmp, "data"), BRIDGE_ENV_FILE: path.join(tmp, "none.env"), BRIDGE_DEMO: "", EXTRA_PATH: extra });
 
 const store = require("../server/store");
 const tasks = require("../server/tasks");
@@ -80,4 +82,23 @@ test("an origin's SSH and HTTPS forms are the same repo", async () => {
   execFileSync("git", ["remote", "set-url", "origin", "git@ghe.example.com:acme/web.git"], { cwd: repo });
   task("t-form-ghe", "https://github.com/acme/web/pull/7");
   await assert.rejects(harness.merge("t-form-ghe", { gh: gh() }), /isn't in this task's repo/);
+  execFileSync("git", ["remote", "set-url", "origin", "git@github.com:acme/web.git"], { cwd: repo });
+});
+
+test("the real gh is found through EXTRA_PATH when the server's PATH lacks it", async (t) => {
+  projects.update("default", { relay: true });
+  const log = path.join(tmp, "gh.log");
+  const pr = JSON.stringify({ state: "OPEN", isDraft: false, mergeable: "MERGEABLE", headRefName: "alex/fix-login", isCrossRepository: false, number: 7, statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }] });
+  fs.mkdirSync(extra, { recursive: true });
+  fs.writeFileSync(path.join(extra, "gh"), `#!/bin/sh\necho "$*" >> '${log}'\n[ "$2" = view ] && echo '${pr}'\nexit 0\n`, { mode: 0o755 });
+  // PATH: only git (the merge reads the origin), no gh.
+  const sys = path.join(tmp, "sys");
+  fs.mkdirSync(sys);
+  fs.symlinkSync(execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim(), path.join(sys, "git"));
+  const saved = process.env.PATH;
+  process.env.PATH = sys;
+  t.after(() => (process.env.PATH = saved));
+  task("t-extra-path", "https://github.com/acme/web/pull/7");
+  assert.strictEqual((await harness.merge("t-extra-path")).merged, true);
+  assert.match(fs.readFileSync(log, "utf8"), /^pr merge https:\/\/github\.com\/acme\/web\/pull\/7 --merge$/m);
 });

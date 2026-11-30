@@ -343,7 +343,8 @@ function repoKey(remote) {
 
 function ghJson(args, { raw = false } = {}) {
   return new Promise((resolve, reject) =>
-    require("child_process").execFile("gh", args, { encoding: "utf8", timeout: 60000 }, (err, out, errOut) => {
+    // launchd's bare PATH has no gh: EXTRA_PATH names where it lives (as in changes.js).
+    require("child_process").execFile("gh", args, { encoding: "utf8", timeout: 60000, env: { ...process.env, PATH: `${env.extraPath}:${process.env.PATH || ""}` } }, (err, out, errOut) => {
       if (err) return reject(new Error(String(errOut || err.message).trim().split("\n").pop()));
       if (raw) return resolve(out);
       try {
