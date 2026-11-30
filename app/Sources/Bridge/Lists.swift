@@ -386,10 +386,10 @@ struct PRMenu: View {
             Section("Ask the Orchestrator") {
                 if mine {
                     if pr.failing { Button { ask("Spawn a worker for \(pr.url) (branch \(pr.branch)): checks are failing. Check out the existing PR branch, find why CI fails, fix it and push to the same branch.") } label: { Label("Fix CI", systemImage: "wrench.and.screwdriver") } }
-                    Button { ask("Spawn a worker for \(pr.url) (branch \(pr.branch)): check out the existing PR branch and run /resolve on it.") } label: { Label("Resolve Comments", systemImage: "text.bubble") }
+                    Button { ask("Spawn a worker for \(pr.url) (branch \(pr.branch)): check out the existing PR branch and work every review thread on it (the /resolve skill where installed).") } label: { Label("Resolve Comments", systemImage: "text.bubble") }
                     if pr.mergeable == "CONFLICTING" { Button { ask("Spawn a worker for \(pr.url) (branch \(pr.branch)): check out the PR branch, merge the base branch in, resolve the conflicts, verify, and push.") } label: { Label("Fix Conflicts", systemImage: "arrow.triangle.merge") } }
                 } else {
-                    Button { ask("Spawn a worker to review \(pr.url): run /review on it and report findings. Do not approve or merge.") } label: { Label("Review", systemImage: "eye") }
+                    Button { ask("Spawn a worker to review \(pr.url): review it (the /review skill where installed) and report findings. Do not approve or merge.") } label: { Label("Review", systemImage: "eye") }
                 }
             }
         }

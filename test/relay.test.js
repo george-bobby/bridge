@@ -87,14 +87,14 @@ test("bypass permissions: routine writes pass, hard limits are refused, Slack, L
   for (const c of ["gh pr merge 5 --merge", "gh pr close 5", "curl -X POST https://api.example.com/x -d y", "git push --force origin feature/x", "git push --force", "gh api -X PATCH repos/o/r/releases/1 -f name=x"]) {
     assert.equal(guard(false, c, "feature/x", true), "pass", c);
   }
-  assert.equal(mcp(false, "mcp__acme-mcp__studio", { method: "PATCH", path: "/x" }, true), "pass");
+  assert.equal(mcp(false, "mcp__acme-mcp__items", { method: "PATCH", path: "/x" }, true), "pass");
   for (const c of ["git push --force origin main", "git push --force-with-lease origin master", "git push --mirror origin", "git reset --hard origin/main", "git clean -fdx", "git branch -D x", "git stash drop", "git worktree remove --force /w", "git push origin :old", "gh pr merge 5 --admin --merge", "gh pr close 5 --delete-branch", "gh repo delete o/r --yes", "gh api -X DELETE repos/o/r/git/refs/heads/x", "curl -X DELETE https://api.example.com/x"]) {
     assert.equal(guard(false, c, "feature/x", true), "deny", c);
   }
   assert.equal(guard(false, "git push --force", "", true), "deny", "a branch Bridge can't tell may be main");
   assert.equal(guard(false, "git push --force-with-lease", "main", true), "deny");
   assert.equal(mcp(false, "mcp__acme__delete_record", {}, true), "deny");
-  assert.equal(mcp(false, "mcp__acme-mcp__studio", { method: "DELETE", path: "/x" }, true), "deny");
+  assert.equal(mcp(false, "mcp__acme-mcp__items", { method: "DELETE", path: "/x" }, true), "deny");
   // Writes as you keep their exact-payload card.
   for (const t of ["mcp__acme__slack_send_message", "mcp__acme__linear_save_issue", "mcp__acme__notion_notion-create-pages"]) assert.equal(mcp(false, t, {}, true), "ask", t);
   assert.equal(guard(false, "gh issue create -t x", "feature/x", true), "ask");

@@ -251,11 +251,11 @@ test("mcp: reads pass, outward writes ask, local servers pass", () => {
 test("mcp: a request tool's method decides; a tool that deletes is a hard limit", () => {
   const v = (n, input, o = P) => (check(n, input, o) || { decision: "pass" }).decision;
   // A multiplexed API tool: its GETs were Allow/Deny cards.
-  for (const method of ["GET", "get", "HEAD", "OPTIONS"]) assert.equal(v("mcp__acme-mcp__studio", { method, path: "/v1/items" }), "pass", method);
-  for (const method of ["POST", "PATCH", "PUT"]) assert.equal(v("mcp__acme-mcp__studio", { method, path: "/v1/items" }), "ask", method);
-  assert.equal(v("mcp__acme-mcp__studio", { path: "/v1/items" }), "ask", "no method: still a write");
-  assert.equal(v("mcp__acme-mcp__studio", { method: "DELETE", path: "/v1/items/1" }), "ask", "normal: deleting asks");
-  assert.equal(check("mcp__acme-mcp__studio", { method: "DELETE" }, { ...P, bypass: true }).decision, "deny");
+  for (const method of ["GET", "get", "HEAD", "OPTIONS"]) assert.equal(v("mcp__acme-mcp__items", { method, path: "/v1/items" }), "pass", method);
+  for (const method of ["POST", "PATCH", "PUT"]) assert.equal(v("mcp__acme-mcp__items", { method, path: "/v1/items" }), "ask", method);
+  assert.equal(v("mcp__acme-mcp__items", { path: "/v1/items" }), "ask", "no method: still a write");
+  assert.equal(v("mcp__acme-mcp__items", { method: "DELETE", path: "/v1/items/1" }), "ask", "normal: deleting asks");
+  assert.equal(check("mcp__acme-mcp__items", { method: "DELETE" }, { ...P, bypass: true }).decision, "deny");
   // The method can't turn a Slack or Linear write into a read.
   assert.equal(v("mcp__acme__slack_send_message", { method: "GET" }), "ask");
   assert.equal(v("mcp__acme__linear_save_issue", { method: "GET" }), "ask");
@@ -444,7 +444,7 @@ test("Bridge's own state: a session writes only its report and memory proposals 
   const o = { ...P, task: "t-1" };
   const v = (tool, p) => (check(tool, tool === "NotebookEdit" ? { notebook_path: p } : { file_path: p, content: "x" }, o) || { decision: "pass" }).decision;
   // The policy, projects (relay, auto-merge) and task meta this guard reads, every chat, and the rules and memory every session is given.
-  for (const rel of ["config.json", "projects.json", "default.json", "rules.md", "pipeline.md", "runs/t-1.json", "tasks/t-1/meta.json", "tasks/t-2/report.md", "memory/web/MEMORY.md", "memory/web/feedback-x.md"]) {
+  for (const rel of ["config.json", "projects.json", "default.json", "rules.md", "runs/t-1.json", "tasks/t-1/meta.json", "tasks/t-2/report.md", "memory/web/MEMORY.md", "memory/web/feedback-x.md"]) {
     for (const tool of ["Write", "Edit", "MultiEdit"]) assert.equal(v(tool, path.join(data, rel)), "deny", `${tool} ${rel}`);
   }
   assert.equal(v("NotebookEdit", path.join(data, "x.ipynb")), "deny");

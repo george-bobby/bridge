@@ -269,7 +269,7 @@ async function codex() {
   if (process.env.STUB_LOG) fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ prompt, pid: process.pid, env: { BRIDGE_ROLE: process.env.BRIDGE_ROLE, BRIDGE_TASK_ID: process.env.BRIDGE_TASK_ID } }) + "\n");
   const resume = process.argv.indexOf("resume");
   out({ type: "thread.started", thread_id: resume > 0 ? process.argv[resume + 1] : `th-${process.pid}` });
-  const d = /^\[harness\] Relay is on, so/.test(prompt) ? { report: "ready-for-review" } : directives(prompt);
+  const d = /^\[harness\] Relay is on, so/.test(prompt) ? { report: "ready-for-review" } : directives(briefText(prompt) + "\n" + prompt);
   if (d.wait) await sleep(Number([].concat(d.wait)[0]) * 1000);
   if (d.report && process.env.BRIDGE_REPORT) writeReport([].concat(d.report)[0], d);
   out({ type: "item.completed", item: { id: "m1", type: "agent_message", text: "Codex stub turn done." } });

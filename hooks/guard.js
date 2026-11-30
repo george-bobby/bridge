@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * PreToolUse guard for every session the harness launches (workers, the
- * pipeline, the orchestrator, and the terminal hand-off).
+ * PreToolUse guard for every session the harness launches (workers, Slack
+ * runs, the orchestrator, and the terminal hand-off).
  *
  * It is loaded per session with `claude --settings <json>` rather than written
  * into ~/.claude/settings.json, so it never touches user-level config and never

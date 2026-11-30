@@ -483,8 +483,7 @@ enum RichMarkdown {
 /// and every edit re-applies block and inline attributes over it: a heading
 /// reads big with its `#` marker hidden (`MarkdownEditView` keeps the caret
 /// out of it), a fence sits in a code box and the `*`/`>` markers stay put
-/// but dimmed. Settings › Instructions edits the common rules and the
-/// pipeline with it.
+/// but dimmed. Settings › Instructions edits the common rules with it.
 struct MarkdownEditor: NSViewRepresentable {
     @Binding var text: String
     var enabled = true
