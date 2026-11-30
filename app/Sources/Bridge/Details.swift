@@ -30,9 +30,85 @@ extension AppModel {
 
     func loadPRActivity(_ runId: String, url: String, refresh: Bool = false) async {
         guard !url.isEmpty else { return }
-        if let out = try? await API.get("/api/runs/\(API.q(runId))/pr" + (refresh ? "?refresh=1" : "")), !out["pr"].isNull {
+        if let out = try? await API.get("/api/runs/\(API.q(runId))/pr?url=\(API.q(url))" + (refresh ? "&refresh=1" : "")), !out["pr"].isNull {
             withAnimation(M.snappy) { prActivity[url] = out["pr"] }
         }
+    }
+}
+
+extension AppModel {
+    /// Every PR the session links: its own and its task's, then its Linear
+    /// issue's (attached there, or naming it), minus the ones you removed.
+    func prLinks(_ s: Session) -> [String] {
+        let hidden = Set(s.links["hidden"].array.map { norm($0.string) })
+        let fromIssue = linkedIssue(s).map { i in i.prs + pulls(forIssue: i.key).map(\.url) } ?? []
+        var seen = Set<String>()
+        return (s.prUrls + fromIssue).filter { !hidden.contains(norm($0)) && seen.insert(norm($0)).inserted }
+    }
+
+    /// The session's Linear link: the one you set, else its own, else its issue's from the feed.
+    func linearLink(_ s: Session) -> String? {
+        if s.linearSet || !s.linearUrl.isEmpty { return s.linearUrl.isEmpty ? nil : s.linearUrl }
+        return linkedIssue(s)?.url
+    }
+
+    /// Replace the session's hand-set links (`POST /api/runs/:id/links`); the
+    /// runs broadcast brings the result back.
+    func editLinks(_ s: Session, _ change: (inout [String: JSON]) -> Void) {
+        var links = s.links.object
+        change(&links)
+        var body: [String: Any] = ["prs": links["prs"]?.array.map(\.string) ?? [], "hidden": links["hidden"]?.array.map(\.string) ?? []]
+        if let l = links["linear"], !l.isNull { body["linear"] = l.string }
+        Task { await act { try await API.post("/api/runs/\(API.q(s.id))/links", body) } }
+    }
+
+    func addPR(_ s: Session) {
+        guard let url = askText("Add Pull Request", info: "Paste a GitHub pull request link.", button: "Add") else { return }
+        guard url.range(of: #"^https://github\.com/[\w.-]+/[\w.-]+/pull/\d+"#, options: .regularExpression) != nil else { return say("That isn't a GitHub pull request link", bad: true) }
+        editLinks(s) { l in
+            l["hidden"] = .arr((l["hidden"]?.array ?? []).filter { norm($0.string) != norm(url) })
+            if !prLinks(s).contains(where: { norm($0) == norm(url) }) { l["prs"] = .arr((l["prs"]?.array ?? []) + [.str(url)]) }
+        }
+    }
+
+    /// One you added goes; one that came with the work is hidden from now on.
+    func removePR(_ s: Session, _ url: String) {
+        editLinks(s) { l in
+            let added = l["prs"]?.array ?? []
+            if added.contains(where: { norm($0.string) == norm(url) }) {
+                l["prs"] = .arr(added.filter { norm($0.string) != norm(url) })
+            } else {
+                l["hidden"] = .arr((l["hidden"]?.array ?? []) + [.str(url)])
+            }
+        }
+    }
+
+    func editLinear(_ s: Session, current: String) {
+        guard let v = askText(current.isEmpty ? "Add Linear Issue" : "Edit Linear Issue", info: "Paste the issue's link or its ID. Leave it empty to remove it.", value: current, button: "Save") else { return }
+        var url = v
+        if !v.isEmpty && v.range(of: #"^https?://"#, options: .regularExpression) == nil {
+            let key = v.uppercased()
+            guard key.range(of: #"^[A-Z][A-Z0-9]{1,9}-\d+$"#, options: .regularExpression) != nil, let u = issue(key)?.url ?? linear["org"].nonEmpty.map({ "https://linear.app/\($0)/issue/\(key)" }) else {
+                return say("That isn't a Linear issue link or ID", bad: true)
+            }
+            url = u
+        }
+        editLinks(s) { $0["linear"] = .str(url) }
+    }
+
+    /// A one-line text prompt; nil when cancelled.
+    func askText(_ title: String, info: String, value: String = "", button: String) -> String? {
+        let a = NSAlert()
+        a.messageText = title
+        a.informativeText = info
+        let f = NSTextField(string: value)
+        f.frame = NSRect(x: 0, y: 0, width: 320, height: 24)
+        a.accessoryView = f
+        a.addButton(withTitle: button)
+        a.addButton(withTitle: "Cancel")
+        a.window.initialFirstResponder = f
+        guard a.runModal() == .alertFirstButtonReturn else { return nil }
+        return f.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 }
 
@@ -66,8 +142,9 @@ struct DetailsPanel: View {
     @ViewBuilder func sections(_ s: Session?) -> some View {
         if let s {
             PropSection(title: "Properties") { PropertyRows(session: s) }
-            PropSection(title: "Links") { LinkRows(session: s) }
-            if !s.prUrl.isEmpty { PRActivitySection(runId: id, url: s.prUrl) }
+            PropSection(title: "Links", accessory: AnyView(LinksMenu(session: s))) { LinkRows(session: s) }
+            let prs = model.prLinks(s)
+            if !prs.isEmpty { PRActivitySection(runId: id, urls: prs) }
         }
         PlanSection(runId: id)
         let parsed = model.taskData(id)["parsed"]
@@ -200,15 +277,17 @@ struct LinkRows: View {
 
     var body: some View {
         let s = session
+        let prs = model.prLinks(s)
         VStack(alignment: .leading, spacing: 4) {
-            if !s.prUrl.isEmpty {
-                let pr = model.pr(for: s.prUrl)
-                LinkRow(icon: "arrow.triangle.pull", tint: pr?.stateTint ?? T.text3, title: "Pull request", detail: "#\(s.prNumber)", url: s.prUrl)
-                PreviewRows(session: s)
+            ForEach(prs, id: \.self) { url in
+                let pr = model.pr(for: url)
+                LinkRow(icon: "arrow.triangle.pull", tint: pr?.stateTint ?? T.text3, title: "Pull request", detail: prDetail(url, pr, all: prs), url: url, remove: { model.removePR(s, url) })
             }
-            if let url = linearURL {
+            if !prs.isEmpty { PreviewRows(session: s) }
+            if let url = model.linearLink(s) {
                 let issue = model.linkedIssue(s)
-                LinkRow(icon: "circle.lefthalf.filled", tint: issue.map { hexColor($0.stateColor, fallback: $0.status.color) } ?? T.text3, title: "Linear issue", detail: s.issueKey, url: url)
+                LinkRow(icon: "circle.lefthalf.filled", tint: issue.map { hexColor($0.stateColor, fallback: $0.status.color) } ?? T.text3, title: "Linear issue", detail: s.issueKey, url: url,
+                        edit: { model.editLinear(s, current: url) }, remove: { model.editLinks(s) { $0["linear"] = .str("") } })
             }
             if !s.permalink.isEmpty {
                 LinkRow(icon: "number", tint: T.slack, title: "Slack thread", detail: s.channel, url: s.permalink)
@@ -220,15 +299,38 @@ struct LinkRows: View {
                     }
                 }
             }
-            if s.prUrl.isEmpty && linearURL == nil && s.permalink.isEmpty {
+            if prs.isEmpty && model.linearLink(s) == nil && s.permalink.isEmpty {
                 Text("No PR, issue or thread yet").font(T.ui(12)).foregroundStyle(T.text3).frame(height: 24)
             }
         }
     }
 
-    var linearURL: String? {
-        if !session.linearUrl.isEmpty { return session.linearUrl }
-        return model.linkedIssue(session)?.url
+    /// "#482"; with several, "#482 · Merged", and the repo when they span repos.
+    func prDetail(_ url: String, _ pr: PullRequest?, all: [String]) -> String {
+        let n = url.range(of: #"/pull/(\d+)"#, options: .regularExpression).map { String(url[$0].dropFirst(6)) } ?? ""
+        guard all.count > 1 else { return "#\(n)" }
+        let repo = { (u: String) in u.split(separator: "/").dropFirst(3).first.map(String.init) ?? "" }
+        let many = Set(all.map(repo)).count > 1
+        return ["\(many ? repo(url) : "")#\(n)", pr?.stateLabel ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+}
+
+/// The Links header's "+": add a PR, set the Linear issue, or go back to the automatic one.
+struct LinksMenu: View {
+    @Environment(AppModel.self) var model
+    let session: Session
+
+    var body: some View {
+        let s = session
+        let linear = model.linearLink(s) ?? ""
+        MoreMenu(help: "Add a link", size: B.mini, icon: "plus") {
+            Button { model.addPR(s) } label: { Label("Add Pull Request…", systemImage: "arrow.triangle.pull") }
+            Button { model.editLinear(s, current: linear) } label: { Label(linear.isEmpty ? "Add Linear Issue…" : "Edit Linear Issue…", systemImage: "circle.lefthalf.filled") }
+            if s.linearSet || !s.links["hidden"].array.isEmpty || !s.links["prs"].array.isEmpty {
+                Divider()
+                Button { model.editLinks(s) { $0 = [:] } } label: { Label("Reset Links", systemImage: "arrow.uturn.backward") }
+            }
+        }
     }
 }
 
@@ -241,6 +343,9 @@ struct LinkRow<Trailing: View>: View {
     let url: String
     /// What a click does instead of opening the URL (a preview opens in Bridge's browser).
     var open: (() -> Void)? = nil
+    /// Hover buttons: change the link, or take it off the session.
+    var edit: (() -> Void)? = nil
+    var remove: (() -> Void)? = nil
     @ViewBuilder var trailing: () -> Trailing
     @StateObject private var hover = Box(false)
     @StateObject private var copied = Box(false)
@@ -252,6 +357,8 @@ struct LinkRow<Trailing: View>: View {
             if !detail.isEmpty { Text(detail).font(T.mono(11)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.tail) }
             Spacer(minLength: 4)
             trailing()
+            if let edit { hoverButton("pencil", help: "Edit link", action: edit) }
+            if let remove { hoverButton("xmark", help: "Remove link", action: remove) }
             Button { copy() } label: {
                 Image(systemName: copied.v ? "checkmark" : "link").font(.system(size: 10.5, weight: .medium))
                     .foregroundStyle(copied.v ? T.green : T.text2)
@@ -272,6 +379,10 @@ struct LinkRow<Trailing: View>: View {
         .padding(.horizontal, -8)
     }
 
+    func hoverButton(_ icon: String, help: String, action: @escaping () -> Void) -> some View {
+        IconButton(icon: icon, help: help, size: 22, action: action).opacity(hover.v ? 1 : 0)
+    }
+
     func copy() {
         copyToPasteboard(url)
         withAnimation(M.pop) { copied.v = true }
@@ -280,8 +391,8 @@ struct LinkRow<Trailing: View>: View {
 }
 
 extension LinkRow where Trailing == EmptyView {
-    init(icon: String, tint: Color = T.text3, title: String, detail: String = "", url: String) {
-        self.init(icon: icon, tint: tint, title: title, detail: detail, url: url) { EmptyView() }
+    init(icon: String, tint: Color = T.text3, title: String, detail: String = "", url: String, edit: (() -> Void)? = nil, remove: (() -> Void)? = nil) {
+        self.init(icon: icon, tint: tint, title: title, detail: detail, url: url, edit: edit, remove: remove) { EmptyView() }
     }
 }
 
@@ -290,14 +401,19 @@ extension LinkRow where Trailing == EmptyView {
 struct PRActivitySection: View {
     @Environment(AppModel.self) var model
     let runId: String
-    let url: String
+    /// Every PR the session links; the header picks which one this shows.
+    let urls: [String]
+    @StateObject private var picked = Box("")
     @StateObject private var loading = Box(false)
+
+    var url: String { urls.contains(picked.v) ? picked.v : urls[0] }
 
     var body: some View {
         let pr = model.prActivity[url]
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 6) {
                 Text("Pull request").font(T.ui(11.5, .semibold)).foregroundStyle(T.text3)
+                if urls.count > 1 { picker }
                 Spacer()
                 IconButton(icon: "arrow.clockwise", help: "Refresh from GitHub", spinning: loading.v, size: B.mini) { Task { await reload(true) } }
             }
@@ -315,6 +431,23 @@ struct PRActivitySection: View {
             }
         }
         .task(id: url) { await reload(false) }
+    }
+
+    var picker: some View {
+        Menu {
+            ForEach(urls, id: \.self) { u in
+                Button { withAnimation(M.snappy) { picked.v = u } } label: { Label(label(u), systemImage: u == url ? "checkmark" : "arrow.triangle.pull") }
+            }
+        } label: { Text(verbatim: "#\(number(url)) ▾").font(T.mono(11)).foregroundStyle(T.text2) }
+        .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
+        .help("Pick which pull request to show")
+    }
+
+    func number(_ u: String) -> String { u.range(of: #"/pull/(\d+)"#, options: .regularExpression).map { String(u[$0].dropFirst(6)) } ?? "" }
+
+    func label(_ u: String) -> String {
+        let t = model.pr(for: u).map { "#\(number(u)) \($0.title)" } ?? "#\(number(u))"
+        return t.count > 60 ? String(t.prefix(59)) + "…" : t
     }
 
     func reload(_ refresh: Bool) async {
@@ -542,7 +675,7 @@ struct ReportView: View {
     let parsed: JSON
     @StateObject private var more = Box(false)
     @StateObject private var full = Box<CGFloat>(0)
-    private let folded: CGFloat = 84
+    private let folded: CGFloat = 140
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
@@ -620,21 +753,11 @@ struct NextStep: View {
 
     var body: some View {
         let s = session
-        let run = !s.isTask && !s.worked
-        let worker = s.isTask && !model.isLive(s) && s.taskStatus != "cleaned" && s.taskStatus != "imported"
-        if run || worker {
+        // A Slack chat nothing has run on yet. A worker carries on from the
+        // composer, and Archive removes its worktree.
+        if !s.isTask && !s.worked {
             PropSection(title: "Next step") {
-                VStack(alignment: .leading, spacing: 6) {
-                    if run {
-                        Button { Task { await model.start(s.id) } } label: { Label("Run the pipeline", systemImage: "play.fill").frame(maxWidth: .infinity) }.buttonStyle(LButton(.primary))
-                    }
-                    if worker {
-                        HStack(spacing: 6) {
-                            Button { Task { await model.relaunch(s.id) } } label: { Label("Relaunch", systemImage: "arrow.clockwise").frame(maxWidth: .infinity) }.buttonStyle(LButton())
-                            Button { Task { await model.cleanup(s.id) } } label: { Label("Clean up", systemImage: "trash").frame(maxWidth: .infinity) }.buttonStyle(LButton())
-                        }
-                    }
-                }
+                Button { Task { await model.start(s.id) } } label: { Label("Run the pipeline", systemImage: "play.fill").frame(maxWidth: .infinity) }.buttonStyle(LButton(.primary))
             }
         }
     }
@@ -642,10 +765,14 @@ struct NextStep: View {
 
 struct PropSection<Content: View>: View {
     let title: String
+    var accessory: AnyView? = nil
     @ViewBuilder let content: () -> Content
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text(title).font(T.ui(11.5, .semibold)).foregroundStyle(T.text3)
+            HStack(spacing: 6) {
+                Text(title).font(T.ui(11.5, .semibold)).foregroundStyle(T.text3)
+                if let accessory { Spacer(minLength: 0); accessory }
+            }
             content()
         }
     }
@@ -707,7 +834,7 @@ struct DrawerStrip: View {
                     StatusIcon(kind: d.kind, color: d.color, size: 11)
                     Text(d.label).font(T.ui(11.5)).foregroundStyle(T.text2)
                 }
-                if let pr = model.pr(for: s.prUrl) {
+                if let pr = model.prLinks(s).lazy.compactMap(model.pr(for:)).first {
                     HStack(spacing: 4) {
                         Image(systemName: "arrow.triangle.pull").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(T.text3)
                         Text(verbatim: "#\(pr.number)").font(T.mono(11)).foregroundStyle(T.text2)

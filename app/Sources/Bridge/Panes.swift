@@ -19,10 +19,9 @@ struct Pane: Identifiable, Hashable {
     var run: String
     var tab = "chat"
     var weight: CGFloat = 1
-    /// Side by side: this pane's details are open (one pane uses
-    /// `inspectorShown`), and whether its drawer is folded to the strip.
+    /// Side by side: this pane's details drawer is unfolded (one pane uses
+    /// `inspectorShown`).
     var details = false
-    var drawerFolded = false
     /// Minimized to a narrow strip with its icon and title.
     var collapsed = false
 }
@@ -115,7 +114,7 @@ extension AppModel {
     /// `sessions`, so the views asking per render don't observe the session list.
     func isOrchestratorRun(_ run: String) -> Bool { run == "orchestrator" || run.hasPrefix("orchestrator-") }
 
-    /// ⌥⌘I, the details buttons and + › Show Details: that pane's details (one
+    /// ⌥⌘I, the title's info button and a pane's drawer: that pane's details (one
     /// pane: the column). On a browser, terminal or task tab they open on the
     /// session's chat: only the chat and Changes show them.
     func toggleDetails(_ paneId: String? = nil) {
@@ -140,7 +139,6 @@ extension AppModel {
         withAnimation(M.snappy) {
             guard isSplit, let j = paneId.flatMap(pane) else { return inspectorShown.toggle() }
             panes[j].details.toggle()
-            if panes[j].details { panes[j].drawerFolded = false }
         }
         if let j = paneId.flatMap(pane), panes[j].details {
             let run = panes[j].run
@@ -148,15 +146,6 @@ extension AppModel {
         }
     }
 
-    func detailsShown(_ paneId: String?) -> Bool {
-        guard let j = paneId.flatMap(pane) ?? (panes.indices.contains(focusedPane) ? focusedPane : nil) else { return false }
-        return paneShowsDetails(panes[j])
-    }
-
-    func toggleDrawer(_ paneId: String) {
-        guard let j = pane(paneId) else { return }
-        withAnimation(M.snappy) { panes[j].drawerFolded.toggle() }
-    }
 
     /// Minimize a pane to a strip; the last expanded pane stays put.
     func collapsePane(_ id: String) {
@@ -556,13 +545,10 @@ struct PaneView: View {
     let index: Int
     let width: CGFloat
 
-    /// Wide enough to keep the details beside the content; narrower panes
-    /// dock them underneath.
-    static let columnMin: CGFloat = 800
-
     var focused: Bool { model.focusedPane == index }
     var details: Bool { model.isSplit && model.paneShowsDetails(pane) }
-    var column: Bool { width >= Self.columnMin }
+    /// Side by side, a chat or its changes keep the details folded under them.
+    var drawer: Bool { model.isSplit && !pane.run.isEmpty && (pane.tab == "chat" || pane.tab == "changes") }
 
     var body: some View {
         ZStack {
@@ -595,26 +581,16 @@ struct PaneView: View {
     var full: some View {
         VStack(spacing: 0) {
             if model.isSplit { PaneHeader(pane: pane, focused: focused, width: width).transition(.opacity) }
-            HStack(spacing: 0) {
-                ZStack { PaneContent(run: pane.run, tab: pane.tab).id(pane.run + "|" + pane.tab).transition(.opacity) }
-                    .animation(M.page, value: pane.run + "|" + pane.tab)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity)
-                if details && column {
-                    HStack(spacing: 0) {
-                        DetailsResizer(maxWidth: width * 0.5)
-                        DetailsPanel(id: pane.run).frame(width: min(model.detailsWidth, width * 0.5))
-                    }
-                    .transition(.move(edge: .trailing).combined(with: .opacity))
-                }
-            }
-            .clipped()
-            if details && !column {
-                DetailsDrawer(id: pane.run, open: !pane.drawerFolded) { model.toggleDrawer(pane.id) }
+            ZStack { PaneContent(run: pane.run, tab: pane.tab).id(pane.run + "|" + pane.tab).transition(.opacity) }
+                .animation(M.page, value: pane.run + "|" + pane.tab)
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .clipped()
+            if drawer {
+                DetailsDrawer(id: pane.run, open: details) { model.toggleDetails(pane.id) }
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
-        .animation(M.snappy, value: details)
-        .animation(M.snappy, value: column)
+        .animation(M.snappy, value: drawer)
         .task(id: details ? pane.run : "") { if details { await model.loadTask(pane.run) } }
     }
 }
@@ -675,11 +651,6 @@ struct PaneHeader: View {
 
     @ViewBuilder func controls(_ s: Session?, live: Bool) -> some View {
         HStack(spacing: 1) {
-            if pane.tab == "chat" || pane.tab == "changes" {
-                IconButton(icon: "sidebar.right", help: "\(pane.details ? "Hide" : "Show") details (\(KeyMap.shared.label("details")))", size: B.small, on: pane.details) {
-                    model.toggleDetails(pane.id)
-                }
-            }
             MoreMenu(size: B.small) {
                 if narrow {
                     Section {

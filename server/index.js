@@ -1081,7 +1081,7 @@ async function handle(req, res) {
         const dir = env.demo ? (project ? require("./demo").REPO : meta.worktree) || "" : project && project.path && fs.existsSync(project.path) ? project.path : meta.worktree && fs.existsSync(meta.worktree) ? meta.worktree : jobs.resolveWorkdir(run);
         const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
         if (req.method === "GET" && verb === "pr") {
-          return sendJson(res, 200, { ok: true, ...(await changes.activity(run.prUrl || meta.prUrl, { refresh: url.searchParams.get("refresh") === "1" })) });
+          return sendJson(res, 200, { ok: true, ...(await changes.activity(url.searchParams.get("url") || store.prLinks(run, meta)[0], { refresh: url.searchParams.get("refresh") === "1" })) });
         }
         if (req.method === "GET" && verb === "changes") return sendJson(res, 200, { ok: true, ...(await changes.status(dir)) });
         if (req.method === "GET" && verb === "diff") return sendJson(res, 200, { ok: true, diff: await changes.diff(dir, url.searchParams.get("file")) });
@@ -1113,6 +1113,18 @@ async function handle(req, res) {
         const out = verb === "pin" ? { pinned: store.setPinned(id, !!body.pinned) } : { project: store.setProject(id, String(body.project || "")) };
         bus.broadcast("runs", { runs: store.listRunSummaries() });
         sendJson(res, 200, { ok: true, ...out });
+      } catch (e) {
+        sendJson(res, 400, { ok: false, error: String(e.message || e) });
+      }
+      return;
+    }
+
+    // The PR and Linear links you set by hand in the Details panel.
+    if (req.method === "POST" && verb === "links") {
+      try {
+        const links = store.setLinks(id, JSON.parse((await readBody(req)) || "{}"));
+        bus.broadcast("runs", { runs: store.listRunSummaries() });
+        sendJson(res, 200, { ok: true, links });
       } catch (e) {
         sendJson(res, 400, { ok: false, error: String(e.message || e) });
       }

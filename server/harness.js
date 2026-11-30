@@ -133,11 +133,11 @@ function outcome(taskId, name, info = {}) {
     created.push(tasks.addDecision({ taskId, kind: "resume", text: `${name}: ${text}` }).decision);
   }
 
-  // The chat.
-  const run = store.loadRun(taskId);
+  // The chat, for what the worker didn't say itself: a report is already its
+  // last message's gist and sits in the Details panel.
+  const run = name === "report" ? null : store.loadRun(taskId);
   if (run) {
-    const said = name === "report" ? `Report: ${(parsed && parsed.tldr) || status}` : `**${name}** · ${text}`;
-    const msg = store.appendMessage(run, { role: "event", phase: "outcome", text: said.slice(0, 600) });
+    const msg = store.appendMessage(run, { role: "event", phase: "outcome", text: `**${name}** · ${text}`.slice(0, 600) });
     store.saveRun(run);
     bus.broadcast("message", { runId: taskId, message: msg });
   }
