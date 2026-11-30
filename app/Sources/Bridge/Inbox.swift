@@ -3,9 +3,9 @@ import SwiftUI
 
 // MARK: - Inbox
 
-/// What waits on you, in three tabs in the header: Asks (questions and
+/// What waits on you, in four tabs in the header: Asks (questions and
 /// approvals your sessions wait on), Decisions (asks you dismissed, to tick
-/// off later) and Activity. Every item opens its chat.
+/// off later), Activity, and Memory (proposals agents filed, to approve).
 struct InboxView: View {
     @Environment(AppModel.self) var model
     @StateObject private var activity = Box(JSON.null)
@@ -38,6 +38,7 @@ struct InboxView: View {
                 .init(id: "asks", label: "Asks", count: model.asks.count + model.permissions.count, hot: true),
                 .init(id: "decisions", label: "Decisions", count: model.decisions.count),
                 .init(id: "activity", label: "Activity"),
+                .init(id: "memory", label: "Memory", count: model.memoryProposals.count),
             ], selection: $m.inboxTab)
         }
         .animation(M.snappy, value: model.inboxTab)
@@ -48,6 +49,7 @@ struct InboxView: View {
         switch model.inboxTab {
         case "asks": return "Questions and approvals your sessions are waiting on. Answer here, or click a card to open its chat."
         case "decisions": return "Asks you dismissed, to come back to. Tick one off once it's decided; click it to open its chat."
+        case "memory": return "Memories agents proposed. Every agent reads one once you approve it; edit it first on the Memory page."
         default: return "What happened across your sessions, newest first. Click a row to open its chat."
         }
     }
@@ -61,6 +63,9 @@ struct InboxView: View {
         case "decisions":
             if model.decisions.isEmpty { EmptyState(icon: "checklist", title: "No decisions left", detail: "Dismiss an ask to decide it later: it waits here until you tick it off.") }
             ForEach(model.decisions, id: \.self) { DecisionRow(t: $0).transition(.opacity.combined(with: .move(edge: .trailing))) }
+        case "memory":
+            if model.memoryProposals.isEmpty { EmptyState(icon: "book.closed", title: "No memories to review", detail: "When an agent proposes something to remember, it lands here.") }
+            ForEach(model.memoryProposals, id: \.self) { MemoryProposalRow(p: $0).transition(.opacity.combined(with: .move(edge: .trailing))) }
         default:
             let ev = Array(activity.v["events"].array.reversed())
             if ev.isEmpty { EmptyState(icon: "clock", title: "Quiet", detail: "Nothing happened in the last \(since.v).") }
@@ -257,6 +262,71 @@ struct PermissionRow: View {
     func reply(_ behavior: String, always: Bool = false) {
         busy.v = true
         Task { await model.answer(run: p["runId"].string, askId: p["askId"].string, behavior: behavior, always: always); busy.v = false }
+    }
+}
+
+/// A memory an agent proposed: what it says, its project, and anything that
+/// makes it not worth approving as is. Approve keeps it as written; Edit opens
+/// it on the Memory page.
+struct MemoryProposalRow: View {
+    @Environment(AppModel.self) var model
+    let p: JSON
+    @StateObject private var busy = Box(false)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            summary
+            controls
+        }
+        .padding(18)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(T.raised.opacity(0.45)))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(T.line, lineWidth: 1))
+        .padding(.horizontal, 20).padding(.top, 14)
+        .disabled(busy.v)
+    }
+
+    var summary: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            chips
+            Text(inline(p["desc"].nonEmpty ?? p["title"].string)).font(T.ui(14, .semibold)).foregroundStyle(T.text)
+                .fixedSize(horizontal: false, vertical: true)
+            if let body = p["body"].nonEmpty {
+                Text(body).font(T.mono(11.5)).foregroundStyle(T.text2).lineLimit(6)
+                    .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(T.panel))
+            }
+            if let issue = p["problem"].nonEmpty { Label(issue, systemImage: "exclamationmark.triangle.fill").font(T.ui(12)).foregroundStyle(T.orange) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .onTapGesture { edit() }
+        .help("Open it on the Memory page")
+    }
+
+    var chips: some View {
+        HStack(spacing: 8) {
+            Chip(text: p["updates"].bool ? "Update" : "New memory", icon: "book.closed.fill", tint: T.accent)
+            if let type = p["type"].nonEmpty { Chip(text: type) }
+            Text(verbatim: "\(p["projectName"].nonEmpty ?? p["project"].string) · \(p["name"].string)").font(T.ui(12.5, .medium)).foregroundStyle(T.text2).lineLimit(1)
+            Spacer()
+            Text(Fmt.ago(p["mtime"].double)).font(T.ui(11.5)).foregroundStyle(T.text3)
+        }
+    }
+
+    var controls: some View {
+        HStack(spacing: 8) {
+            Button("Discard") { decide(false) }.buttonStyle(LButton(.danger))
+            Button("Approve") { decide(true) }.buttonStyle(LButton(p["problem"].nonEmpty == nil ? .primary : .secondary))
+            Spacer()
+            Button { edit() } label: { Label("Edit", systemImage: "pencil") }.buttonStyle(LButton()).help("Edit it on the Memory page, then approve")
+        }
+    }
+
+    func edit() { model.openMemory(p["project"].string, proposal: p["name"].string) }
+
+    func decide(_ approve: Bool) {
+        busy.v = true
+        Task { await model.decideMemory(p, approve: approve); busy.v = false }
     }
 }
 

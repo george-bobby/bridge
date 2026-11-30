@@ -565,6 +565,20 @@ function seed(dataDir) {
     path.join(dataDir, "config.json"),
     JSON.stringify({ followup: { model: "opus", permissionMode: "bypassPermissions", effort: "medium" }, harness: { autoArchiveDays: 0 } }), // auto-archive off: merged chats leave the sidebar by default, and the demo's merged ones are there to be seen
   );
+  seedMemory(path.join(dataDir, "memory", "storefront"));
+}
+
+/** storefront's memory: one topic, and for the Inbox's Memory tab a proposal
+ *  worth keeping and one to discard (task progress, no frontmatter). */
+function seedMemory(dir) {
+  const topic = (name, desc, type, body) => `---\nname: ${name}\ndescription: ${desc}\nmetadata:\n  type: ${type}\n---\n\n${body}\n`;
+  fs.mkdirSync(path.join(dir, ".proposed"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "MEMORY.md"), "- [feedback-checkout-e2e](feedback-checkout-e2e.md) — Every checkout change gets a Playwright e2e test before review\n");
+  fs.writeFileSync(path.join(dir, "feedback-checkout-e2e.md"), topic("feedback-checkout-e2e", "Every checkout change gets a Playwright e2e test before review", "feedback", "Alex asks for one on every checkout PR, even copy changes.\nWhy: a copy change once broke the Apple Pay button's selector."));
+  const good = path.join(dir, ".proposed", "reference-stripe-sandbox.md");
+  fs.writeFileSync(good, topic("reference-stripe-sandbox", "Stripe sandbox keys live in 1Password › Payments, not in .env.example", "reference", "Ask in #payments for access. The 4000 0027 6000 3184 card triggers 3DS."));
+  fs.utimesSync(good, now() - 600, now() - 600);
+  fs.writeFileSync(path.join(dir, ".proposed", "rate-limit-progress.md"), "# Rate limit\n\nAdded the middleware; the per-key limit still needs its tests.\n");
 }
 
 /** The chats alone. Rewritten after the server boots, because boot clears

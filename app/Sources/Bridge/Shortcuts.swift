@@ -130,6 +130,7 @@ struct Hotkey: Identifiable {
         Hotkey("inbox-asks", "Inbox › Asks", "Go to", ["⌥⌘1"]) { $0.openInbox("asks"); return true },
         Hotkey("inbox-decisions", "Inbox › Decisions", "Go to", ["⌥⌘2"]) { $0.openInbox("decisions"); return true },
         Hotkey("inbox-activity", "Inbox › Activity", "Go to", ["⌥⌘3"]) { $0.openInbox("activity"); return true },
+        Hotkey("inbox-memory", "Inbox › Memory", "Go to", ["⌥⌘4"]) { $0.openInbox("memory"); return true },
 
         Hotkey("prev-chat", "Previous chat", "Chat", ["⌥⌘↑"]) { $0.stepChat(-1); return true },
         Hotkey("next-chat", "Next chat", "Chat", ["⌥⌘↓"]) { $0.stepChat(1); return true },

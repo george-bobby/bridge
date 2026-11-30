@@ -34,7 +34,12 @@ struct MemoryView: View {
             }
         }
         .onAppear { if model.project(model.memoryProject) == nil { model.openMemory() } }
-        .task(id: model.memoryProject) { if !model.memoryProject.isEmpty { await reload() } }
+        .task(id: model.memoryProject) {
+            guard !model.memoryProject.isEmpty else { return }
+            await reload()
+            // Edit from the Inbox: open that proposal once.
+            if !model.memorySelect.isEmpty { let key = model.memorySelect; model.memorySelect = ""; open(key) }
+        }
     }
 
     var projectPicker: some View {

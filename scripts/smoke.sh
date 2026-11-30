@@ -12,7 +12,7 @@ PROJ="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BIN="${1:-$PROJ/dist/Bridge.app/Contents/MacOS/Bridge}"
 PORT="${SMOKE_PORT:-4431}"
 OUT="$(mktemp -d)"
-PAGES="home,board,sessions,inbox,linear,pulls,usage,settings,palette,import,chat,split,messages"
+PAGES="home,board,sessions,inbox,inbox-memory,linear,pulls,usage,settings,palette,import,chat,split,messages"
 DEMO_DIR="$(mktemp -d)"
 
 cleanup() {
