@@ -67,7 +67,7 @@ BRIDGE_PORT=4420 ~/Applications/Bridge.app/Contents/MacOS/Bridge   # terminal 2
 
 ## Update
 
-The Relaunch button in Settings brings Bridge's folder up to the latest `main`, rebuilds the app if it changed, restarts the server and reopens the app. It tells you first what it will do, including any chat a restart would interrupt. By hand: `git pull`, then `npm restart` and `npm run app`.
+Every change merged to `main` is published as a release on GitHub. Bridge never checks on its own: choose Help › Check for Updates… or the Check for updates button in Settings. If a newer release is out, it tells you what will change (including any chat a server restart would interrupt), then moves Bridge's folder to that release, replaces the app (the release's download, or a rebuild if you built Bridge yourself), restarts the server if needed and reopens. By hand: `git pull`, then `npm restart` and `npm run app`.
 
 ## Where things live
 

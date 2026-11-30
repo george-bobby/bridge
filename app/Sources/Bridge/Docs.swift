@@ -134,7 +134,7 @@ struct DocsSettings: View {
 
     var missing: some View {
         EmptyState(icon: "book", title: "No user guide here",
-                   detail: model.bridgeRoot.isEmpty ? "Bridge's folder is unknown until the server answers." : "It's read from docs/guide in Bridge's folder (\(model.bridgeRoot)). Relaunch to bring Bridge up to date.")
+                   detail: model.bridgeRoot.isEmpty ? "Bridge's folder is unknown until the server answers." : "It's read from docs/guide in Bridge's folder (\(model.bridgeRoot)). Check for updates to bring Bridge up to date.")
             .card(radius: 10)
     }
 }

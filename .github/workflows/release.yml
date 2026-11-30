@@ -1,7 +1,9 @@
 name: Release
 
-# A merge to main that bumps package.json's version releases it: CI, then
-# Bridge-<version>.dmg built on macOS and a GitHub release v<version> with it.
+# Every push to main releases: CI, then Bridge-<version>.dmg built on macOS
+# and a GitHub release v<version> with it. The version is package.json's when
+# that isn't tagged yet, else the next patch after its major.minor's highest
+# tag; it lives only in the tag, so nothing is committed back to main.
 on:
   push:
     branches: [main]
@@ -24,17 +26,26 @@ jobs:
       new: ${{ steps.v.outputs.new }}
     steps:
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
       - id: v
-        name: Is this version released yet?
+        name: Pick the version
         run: |
-          version="$(node -p 'require("./package.json").version')"
-          echo "version=$version" >> "$GITHUB_OUTPUT"
-          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
-            echo "v$version is already released"
+          git fetch --tags --force --quiet origin
+          if [[ -n "$(git tag --points-at HEAD -l 'v[0-9]*')" ]]; then
+            echo "$(git tag --points-at HEAD -l 'v[0-9]*' | head -1) is already this commit's release"
             echo "new=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "new=true" >> "$GITHUB_OUTPUT"
+            exit 0
           fi
+          base="$(node -p 'require("./package.json").version')"
+          version="$base"
+          if git rev-parse -q --verify "refs/tags/v$base" >/dev/null; then
+            last="$(git tag -l "v${base%.*}.*" | sed 's/^v//' | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -1)"
+            version="${last%.*}.$(( ${last##*.} + 1 ))"
+          fi
+          echo "releasing v$version"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "new=true" >> "$GITHUB_OUTPUT"
 
   ci:
     needs: version
@@ -53,6 +64,8 @@ jobs:
         with:
           node-version: 22
       - name: Build Bridge.dmg
+        env:
+          BRIDGE_VERSION: ${{ needs.version.outputs.version }}
         run: ./scripts/build.sh dmg
       - name: Create the GitHub release
         env:

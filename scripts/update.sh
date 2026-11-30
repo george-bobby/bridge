@@ -1,15 +1,15 @@
 #!/usr/bin/env bash
 #
-# Bring this Bridge up to the latest main and reopen it: fast-forward the
-# checkout, rebuild the app only when its sources changed, restart the
-# server only when what it serves changed, swap the app into ~/Applications
-# and open it.
+# Bring this Bridge up to its latest GitHub release and reopen it: the clone
+# fast-forwards to the release's tag, the app becomes that release (the DMG's
+# app on a downloaded install, a rebuild from the clone on a source build),
+# the server restarts only when what it serves changed.
 #
-#   ./scripts/relaunch.sh           the whole run, in the foreground
-#   ./scripts/relaunch.sh plan      print the same decisions as JSON; nothing moves
-#   ./scripts/relaunch.sh --detach  the run in the background on its own
-#                                   process group, so it survives the server
-#                                   restart it performs; logs/relaunch.log
+#   ./scripts/update.sh           the whole run, in the foreground
+#   ./scripts/update.sh plan      print the same decisions as JSON; nothing moves
+#   ./scripts/update.sh --detach  the run in the background on its own
+#                                 process group, so it survives the server
+#                                 restart it performs; logs/update.log
 #
 # Env: BRIDGE_ROOT (the checkout to work on; default this repo — point it at
 # the main checkout to run a worktree's copy of this script against it),
@@ -18,9 +18,10 @@
 # BRIDGE_APP_DST (where the app installs; default ~/Applications/Bridge.app),
 # BRIDGE_APP_PID (a running Bridge.app to wait out before `open`; the app
 # passes its own pid and exits when it reads "step reopen"),
-# BRIDGE_RELAUNCH_HEAD / BRIDGE_RELAUNCH_RESTART (the head and restart the
-# user confirmed from `plan`; the run stops before touching anything if a
-# fresh plan disagrees).
+# BRIDGE_RELEASES_URL (the latest-release JSON; default the GitHub API for
+# origin's repo), BRIDGE_UPDATE_TAG / BRIDGE_UPDATE_RESTART (the release and
+# restart the user confirmed from `plan`; the run stops before touching
+# anything if a fresh plan disagrees).
 #
 # "step <name>" lines mark the phases for the app's progress label.
 
@@ -33,7 +34,7 @@ command -v node >/dev/null || export PATH="$HOME/.local/share/mise/shims:/opt/ho
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="${BRIDGE_ROOT:-$(cd "$HERE/.." && pwd)}"
-LOG="$ROOT/logs/relaunch.log"
+LOG="$ROOT/logs/update.log"
 APP_DST="${BRIDGE_APP_DST:-$HOME/Applications/Bridge.app}"
 
 say() { echo "$*"; }
@@ -48,8 +49,8 @@ if [[ "${1:-}" == "--detach" ]]; then
     const { spawn } = require("child_process"), fs = require("fs");
     const out = fs.openSync(process.argv[1], "a");
     spawn("/bin/bash", [process.argv[2]], { detached: true, stdio: ["ignore", out, out], env: process.env }).unref();
-  ' "$LOG" "$0" || die "couldn't detach the relaunch"
-  echo "relaunching in the background; follow $LOG"
+  ' "$LOG" "$0" || die "couldn't detach the update"
+  echo "updating in the background; follow $LOG"
   exit 0
 fi
 
@@ -66,7 +67,7 @@ DASH_LABEL="${LAUNCHD_LABEL:-$(envval LAUNCHD_LABEL)}"
 DASH_LABEL="${DASH_LABEL:-local.bridge}.dashboard"
 
 gitrepo() { command git -C "$ROOT" "$@"; }
-plist() { /usr/libexec/PlistBuddy -c "Print :$1" "$APP_DST/Contents/Info.plist" 2>/dev/null; }
+plist() { /usr/libexec/PlistBuddy -c "Print :$1" "${2:-$APP_DST}/Contents/Info.plist" 2>/dev/null; }
 
 # The trees build.sh's output depends on: change one and the stamp changes.
 head_stamp() { gitrepo rev-parse "$1:app" "$1:scripts" "$1:package.json" 2>/dev/null | paste -sd- -; }
@@ -79,41 +80,74 @@ served_head() {
 # are no reason to kill live sessions.
 server_files() { grep -Eq '^(server|prompts|hooks|skills|bin|scripts)/|^package\.json$'; }
 
+# owner/repo of origin's GitHub URL (https or ssh).
+releases_url() {
+  [[ -n "${BRIDGE_RELEASES_URL:-}" ]] && { echo "$BRIDGE_RELEASES_URL"; return; }
+  local slug
+  slug="$(gitrepo remote get-url origin 2>/dev/null | sed -nE 's#^.*github\.com[:/]([^/]+/[^/]+)$#\1#p' | sed 's/\.git$//')"
+  [[ -n "$slug" ]] && echo "https://api.github.com/repos/$slug/releases/latest"
+}
+
+# a > b, numerically per dot-separated part.
+newer_than() {
+  node -e 'const p=(v)=>String(v).replace(/^v/,"").split(/[.+-]/).map(Number);const a=p(process.argv[1]),b=p(process.argv[2]);for(let i=0;i<3;i++){const x=a[i]||0,y=b[i]||0;if(x!==y)process.exit(x>y?0:1)}process.exit(1)' "$1" "$2"
+}
+
 GIT_OK=0
 gitrepo rev-parse --git-dir >/dev/null 2>&1 && GIT_OK=1
 
-BRANCH=""; BEHIND=0; AHEAD=0; MERGE=0; REASON=""
+BRANCH=""; BEHIND=0; AHEAD=0; MERGE=0; REASON=""; ERROR=""
 OLD_HEAD=""; NEW_HEAD=""; SERVER_UP=0; SERVER_HEAD=""
+LATEST=""; DMG_URL=""; CURRENT=""; TARGET=""
 
-# Decide git and the server state. Fetch failures land in REASON, not a crash:
-# a relaunch without a pull is still worth doing.
+# The latest release: its version and DMG. Failures land in ERROR.
+release() {
+  local url json
+  url="$(releases_url)"
+  [[ -n "$url" ]] || { ERROR="origin isn't a GitHub repo"; return; }
+  json="$(curl -sfL --max-time 15 -H 'Accept: application/vnd.github+json' "$url")" || { ERROR="couldn't reach $url"; return; }
+  LATEST="$(node -e 'try{process.stdout.write(String(JSON.parse(process.argv[1]).tag_name||"").replace(/^v/,""))}catch{}' "$json")"
+  DMG_URL="$(node -e 'try{const a=(JSON.parse(process.argv[1]).assets||[]).find(a=>/\.dmg$/.test(a.name));process.stdout.write(a?a.browser_download_url:"")}catch{}' "$json")"
+  [[ -n "$LATEST" ]] || ERROR="no release found at $url"
+}
+
+# Decide git and the server state against the release's tag. Fetch failures
+# land in REASON, not a crash: the app can still update without a pull.
 collect() {
+  release
+  CURRENT="$(plist CFBundleShortVersionString)"
   if (( GIT_OK )); then
     OLD_HEAD="$(gitrepo rev-parse HEAD 2>/dev/null)"
-    if ! gitrepo fetch origin --quiet; then
+    if ! gitrepo fetch origin --tags --force --quiet; then
       REASON="couldn't reach origin"
+    elif [[ -z "$LATEST" ]] || ! TARGET="$(gitrepo rev-parse -q --verify "refs/tags/v$LATEST^{commit}")"; then
+      TARGET=""
+      REASON="no tag v$LATEST in the clone"
     else
       BRANCH="$(gitrepo symbolic-ref --short -q HEAD)"
-      BEHIND="$(gitrepo rev-list --count HEAD..origin/main 2>/dev/null || echo 0)"
-      AHEAD="$(gitrepo rev-list --count origin/main..HEAD 2>/dev/null || echo 0)"
-      if [[ "$BRANCH" != main ]]; then REASON="on branch ${BRANCH:-detached HEAD}, not main"
+      BEHIND="$(gitrepo rev-list --count "HEAD..$TARGET" 2>/dev/null || echo 0)"
+      AHEAD="$(gitrepo rev-list --count "origin/main..HEAD" 2>/dev/null || echo 0)"
+      if (( BEHIND == 0 )); then REASON="already at v$LATEST or past it"
+      elif [[ "$BRANCH" != main ]]; then REASON="on branch ${BRANCH:-detached HEAD}, not main"
       elif [[ -n "$(gitrepo status --porcelain --untracked-files=no)" ]]; then REASON="uncommitted changes in the checkout"
       elif (( AHEAD > 0 )); then REASON="$AHEAD unpushed commit(s) on main"
-      elif (( BEHIND == 0 )); then REASON="already on the latest main"
       else MERGE=1; fi
     fi
   else
     REASON="not a git checkout"
   fi
   NEW_HEAD="$OLD_HEAD"
-  (( MERGE )) && NEW_HEAD="$(gitrepo rev-parse origin/main 2>/dev/null)"
+  (( MERGE )) && NEW_HEAD="$TARGET"
   if curl -sf --max-time 2 -o /dev/null "http://127.0.0.1:$PORT/api/state"; then
     SERVER_UP=1
     SERVER_HEAD="$(served_head)"
   fi
 }
 
-# Rebuild when the installed app is missing, was built from another checkout,
+# A downloaded app (no checkout baked in) takes the release's DMG.
+is_dmg_app() { [[ -d "$APP_DST" && -z "$(plist BridgeRoot)" ]]; }
+
+# Rebuild a source app when it's missing, was built from another checkout,
 # or its stamped sources differ from the head we'll be on.
 want_build() {
   (( GIT_OK )) || return 1
@@ -137,8 +171,18 @@ want_restart() {
   server_files <<<"$files"
 }
 
+# INSTALL: "dmg", "build" or "". NEWER: there's something to update: the
+# clone is behind the release, or the app is (a downloaded one by version, a
+# source build by its stamp).
 decide() {
-  BUILD=0; want_build && BUILD=1
+  INSTALL=""
+  if is_dmg_app; then
+    if [[ -n "$LATEST" && -n "$DMG_URL" ]] && newer_than "$LATEST" "${CURRENT:-0}"; then INSTALL=dmg; fi
+  elif want_build; then
+    INSTALL=build
+  fi
+  NEWER=0
+  if (( MERGE )) || [[ -n "$INSTALL" ]]; then NEWER=1; fi
   RESTART=0; want_restart && RESTART=1
 }
 
@@ -146,37 +190,56 @@ if [[ "${1:-}" == "plan" ]]; then
   collect
   decide
   ROOT="$ROOT" PORT="$PORT" BEHIND="$BEHIND" AHEAD="$AHEAD" BRANCH="$BRANCH" MERGE="$MERGE" REASON="$REASON" \
-    BUILD="$BUILD" RESTART="$RESTART" SERVER_UP="$SERVER_UP" NEW_HEAD="$NEW_HEAD" \
+    INSTALL="$INSTALL" RESTART="$RESTART" SERVER_UP="$SERVER_UP" NEW_HEAD="$NEW_HEAD" \
+    CURRENT="$CURRENT" LATEST="$LATEST" NEWER="$NEWER" DMG_URL="$DMG_URL" ERROR="$ERROR" \
     node -e 'const e=process.env,b=(k)=>e[k]==="1";
-      console.log(JSON.stringify({ok:true,root:e.ROOT,port:Number(e.PORT),behind:Number(e.BEHIND),ahead:Number(e.AHEAD),branch:e.BRANCH,merge:e.MERGE==="1",reason:e.REASON,build:b("BUILD"),restart:b("RESTART"),serverUp:b("SERVER_UP"),head:e.NEW_HEAD}))'
+      console.log(JSON.stringify({ok:!e.ERROR,error:e.ERROR,root:e.ROOT,port:Number(e.PORT),current:e.CURRENT,latest:e.LATEST,newer:b("NEWER"),dmg:e.DMG_URL,behind:Number(e.BEHIND),ahead:Number(e.AHEAD),branch:e.BRANCH,merge:b("MERGE"),reason:e.REASON,install:e.INSTALL,restart:b("RESTART"),serverUp:b("SERVER_UP"),head:e.NEW_HEAD}))'
   exit 0
 fi
 
 mkdir -p "$ROOT/logs"
 exec > >(tee -a "$LOG") 2>&1
-say "--- relaunch $(date '+%Y-%m-%d %H:%M:%S') on $ROOT"
+say "--- update $(date '+%Y-%m-%d %H:%M:%S') on $ROOT"
 
 collect
 decide
 
-if [[ -n "${BRIDGE_RELAUNCH_HEAD+x}" ]] && [[ "$NEW_HEAD" != "$BRIDGE_RELAUNCH_HEAD" || "$RESTART" != "${BRIDGE_RELAUNCH_RESTART:-$RESTART}" ]]; then
-  die "main moved since you confirmed; nothing was changed, press Relaunch again"
+[[ -n "$ERROR" ]] && die "$ERROR"
+if [[ -n "${BRIDGE_UPDATE_TAG+x}" ]] && [[ "v$LATEST" != "$BRIDGE_UPDATE_TAG" || "$RESTART" != "${BRIDGE_UPDATE_RESTART:-$RESTART}" ]]; then
+  die "a newer release came out since you confirmed; nothing was changed, check for updates again"
 fi
+say "latest release v$LATEST; this app is v${CURRENT:-?}"
 
 if (( MERGE )); then
   step updating
-  say "pulling $BEHIND commit(s) into $ROOT"
-  gitrepo merge --ff-only origin/main || die "the pull failed; the checkout is untouched"
+  say "fast-forwarding $ROOT $BEHIND commit(s) to v$LATEST"
+  gitrepo merge --ff-only "$TARGET" || die "the pull failed; the checkout is untouched"
   NEW_HEAD="$(gitrepo rev-parse HEAD 2>/dev/null)"
 else
   say "leaving git alone: ${REASON:-nothing to pull}"
 fi
 
-if (( BUILD )); then
+# The app to swap in: a fresh build, or the release DMG's (curl sets no
+# quarantine flag, so the ad-hoc signed app opens without Gatekeeper asking).
+NEW_APP=""
+if [[ "$INSTALL" == build ]]; then
   step building
   (cd "$ROOT" && ./scripts/build.sh) || die "the app build failed"
+  NEW_APP="$ROOT/dist/Bridge.app"
+elif [[ "$INSTALL" == dmg ]]; then
+  step downloading
+  TMP="$(mktemp -d)"
+  curl -fsSL --max-time 600 -o "$TMP/Bridge.dmg" "$DMG_URL" || die "couldn't download $DMG_URL"
+  hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$TMP/mnt" "$TMP/Bridge.dmg" >/dev/null 2>&1 || die "couldn't open the downloaded DMG"
+  cp -R "$TMP/mnt/Bridge.app" "$TMP/Bridge.app"
+  hdiutil detach "$TMP/mnt" -quiet || true
+  [[ -d "$TMP/Bridge.app" ]] || die "the DMG has no Bridge.app"
+  xattr -dr com.apple.quarantine "$TMP/Bridge.app" 2>/dev/null || true
+  got="$(plist CFBundleShortVersionString "$TMP/Bridge.app")"
+  [[ "$got" == "$LATEST" ]] || die "the DMG holds v${got:-?}, not v$LATEST"
+  NEW_APP="$TMP/Bridge.app"
 else
-  say "the app is already built from this code"
+  say "the app is already up to date"
 fi
 
 if (( RESTART )); then
@@ -201,20 +264,21 @@ fi
 
 # Copy beside the installed app first and swap only once the copy is whole,
 # so a failed install leaves the running app and its bundle as they were.
-if (( BUILD )); then
+if [[ -n "$NEW_APP" ]]; then
   APPS="$(dirname "$APP_DST")"
   NEXT="$APPS/.$(basename "$APP_DST").next"
   PREV="$APPS/.$(basename "$APP_DST").prev"
   mkdir -p "$APPS"
   rm -rf "$NEXT" "$PREV"
-  cp -R "$ROOT/dist/Bridge.app" "$NEXT" || { rm -rf "$NEXT"; die "couldn't copy the app into $APPS; the installed one is untouched"; }
+  cp -R "$NEW_APP" "$NEXT" || { rm -rf "$NEXT"; die "couldn't copy the app into $APPS; the installed one is untouched"; }
   if [[ -d "$APP_DST" ]]; then mv "$APP_DST" "$PREV" || { rm -rf "$NEXT"; die "couldn't move the installed app aside"; }; fi
   if ! mv "$NEXT" "$APP_DST"; then
     [[ -d "$PREV" ]] && mv "$PREV" "$APP_DST"
-    die "couldn't swap in the new build; the previous one is back"
+    die "couldn't swap in the new app; the previous one is back"
   fi
   rm -rf "$PREV"
-  say "swapped in the new build"
+  [[ -n "${TMP:-}" ]] && rm -rf "$TMP"
+  say "swapped in the new app"
 fi
 step reopen
 # `open` only focuses a running instance, so the old app has to be gone first:
@@ -227,4 +291,4 @@ if [[ -n "${BRIDGE_APP_PID:-}" ]]; then
   kill -9 "$BRIDGE_APP_PID" 2>/dev/null || true
 fi
 open "$APP_DST" || die "couldn't open $APP_DST"
-say "done: on $(gitrepo rev-parse --short HEAD 2>/dev/null || echo '?'), server on :$PORT"
+say "done: v$(plist CFBundleShortVersionString) on $(gitrepo rev-parse --short HEAD 2>/dev/null || echo '?'), server on :$PORT"

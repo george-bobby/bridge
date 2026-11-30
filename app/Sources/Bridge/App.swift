@@ -223,6 +223,10 @@ struct BridgeCommands: Commands {
         CommandGroup(replacing: .appSettings) {
             HotkeyItem(model: model, id: "settings", title: "Settings…", icon: "gearshape")
         }
+        CommandGroup(after: .help) {
+            Button { model.checkForUpdates() } label: { Label("Check for Updates…", systemImage: "arrow.down.circle") }
+                .disabled(model.updating || model.updateChecking)
+        }
         CommandGroup(replacing: .newItem) {
             HotkeyItem(model: model, id: "new-task", title: "New Task…", icon: "square.and.pencil")
             HotkeyItem(model: model, id: "browser-tab", title: "New Browser Tab", icon: "globe")

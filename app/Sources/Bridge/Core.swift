@@ -137,7 +137,7 @@ enum API {
         let saved = UserDefaults.standard.string(forKey: "bridge.root") ?? ""
         return FileManager.default.isExecutableFile(atPath: saved + "/scripts/install.sh") ? saved : ""
     }
-    /// Where Relaunch installs the rebuilt app: over the running one.
+    /// Where an update installs the new app: over the running one.
     static var appPath: String {
         let bundle = Bundle.main.bundlePath
         return bundle.hasSuffix(".app") ? bundle : NSHomeDirectory() + "/Applications/Bridge.app"

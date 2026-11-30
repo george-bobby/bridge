@@ -15,7 +15,14 @@ set -euo pipefail
 PROJ="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 NAME="Bridge"
 APP="$PROJ/dist/$NAME.app"
-VERSION="$(node -p 'require(process.argv[1]).version' "$PROJ/package.json")"
+# The release workflow passes the version it tags; a local build takes the
+# newer of package.json's and the nearest release tag behind HEAD.
+VERSION="${BRIDGE_VERSION:-}"
+if [[ -z "$VERSION" ]]; then
+  VERSION="$(node -p 'require(process.argv[1]).version' "$PROJ/package.json")"
+  TAG="$(git -C "$PROJ" describe --tags --abbrev=0 --match 'v[0-9]*' HEAD 2>/dev/null | sed 's/^v//')"
+  [[ -n "$TAG" ]] && VERSION="$(printf '%s\n%s\n' "$VERSION" "$TAG" | sort -V | tail -1)"
+fi
 ROOT="$PROJ"
 [[ "${1:-}" == "dmg" ]] && ROOT=""
 PORT="$(node -e 'process.stdout.write(String(require(process.argv[1]).port))' "$PROJ/server/env.js")"
@@ -44,7 +51,7 @@ fi
 iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/$NAME.icns"
 
 # What this build was made from: the app/, scripts/ and package.json trees at
-# HEAD. relaunch.sh compares it with the checkout it's about to run and skips
+# HEAD. update.sh compares it with the checkout it's about to run and skips
 # the rebuild when nothing it packages has moved.
 STAMP="$(git -C "$PROJ" rev-parse HEAD:app HEAD:scripts HEAD:package.json 2>/dev/null | paste -sd- -)"
 
