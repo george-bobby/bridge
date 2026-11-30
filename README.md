@@ -10,7 +10,8 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshots/board.png" alt="The board: every session as a card" />
+  <img src="docs/screenshots/board.png" width="49%" alt="The board: every session as a card" />
+  <img src="docs/screenshots/light.png" width="49%" alt="The board in light mode" />
 </p>
 
 Hand Bridge a task or a Slack thread and a worker (Claude Code, Codex, Cursor
@@ -48,7 +49,7 @@ watch and steer all of it.
 | ![Session](docs/screenshots/chat.png) **Session**: the transcript, task progress, PR activity and the worker's report | ![Import a chat](docs/screenshots/import.png) **Import a chat** from any agent's history |
 | ![Home](docs/screenshots/home.png) **Home**: what's running, what needs you, PRs and issues | ![Inbox](docs/screenshots/inbox.png) **Inbox**: asks waiting on you, decisions to tick off, activity |
 | ![Linear](docs/screenshots/linear.png) **Linear**: your issues with sub-issues as a tree | ![Command menu](docs/screenshots/palette.png) **⌘K**: commands and full-text search |
-| ![Light mode](docs/screenshots/light.png) **Light mode**: the whole app, terminals included | ![Vercel](docs/screenshots/vercel.png) **Vercel**: deployments across your teams, opened next to the session on that branch |
+| ![Connect](docs/screenshots/connect.png) **On your phone**: scan a code with Paseo and every chat comes with you | ![Vercel](docs/screenshots/vercel.png) **Vercel**: deployments across your teams, opened next to the session on that branch |
 | ![Orchestrator](docs/screenshots/orchestrator.png) **Orchestrator**: one per project, beside every chat, with Status and Summary on its message box | ![Instructions](docs/screenshots/rules.png) **Instructions**: house rules and the pipeline every session follows |
 
 Every screenshot is the built-in demo (`npm run demo`): a fictional team, no real data.
