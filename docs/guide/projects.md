@@ -7,6 +7,7 @@ A project is a git checkout you've added to Bridge. Each has its own orchestrato
 - **Add one**: click **+** next to Projects in the sidebar (or Go › Add Project…) and choose a git checkout.
 - **Default** is always first. It holds work outside any repository and runs in your home folder; right-click it to pick another folder (Change Folder…) or rename it.
 - **Right-click a project** for New Task, Import Chat, Memory, its archived sessions, Show Only (filters the Sessions page), Move Up and Move Down, Rename, Reveal in Finder, Copy Path and Remove from Bridge.
+- **New task button** on a project's row: opens the New task page on that project with Start it now chosen, so a worker starts as soon as you describe the task (see [Workers](workers.md)).
 - **Remove from Bridge** only takes the project out of the sidebar: its sessions and files stay.
 
 A chat belongs to the project it was started in. Move it with Move to Project in its right-click menu.
@@ -49,7 +50,7 @@ Each project has one memory, shared by Claude Code, Codex, Cursor and Devin: sho
 
 - Agents don't edit the memory. They propose notes, and you approve, edit or discard each one, here or in Inbox › Memory, where each new proposal also lands with a notification.
 - Agents are told to propose only durable facts a future agent would otherwise get wrong: your preferences and corrections, confirmed gotchas, where things live outside the repo. Not task progress, guesses, or what the repo, its docs or the memory already say.
-- Open it with the Memory button on the project's row in the sidebar.
+- Open it from the project's right-click menu in the sidebar (Memory).
 - Edit a note and press `⌘S` to save it.
 - Bridge sessions read the memory's index with their instructions. Bridge also points each agent's own config at it (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` and Cursor's rules), so sessions you run outside Bridge read the same memory, and it turns Claude Code's own auto-memory off so there's only one.
 

@@ -668,6 +668,9 @@ final class AppModel {
     var composeText = ""
     /// Whether the New task page was on "Start it now" when it closed.
     var composeDirect = false
+    /// Each `compose` call, and the mode it asked for (nil keeps the page's):
+    /// an open New task page takes its project and mode too.
+    var composeAsk: (n: Int, direct: Bool?) = (0, nil)
     var toast: String? = nil
     var toastBad = false
 
@@ -938,8 +941,10 @@ final class AppModel {
         await act { try await API.post("/api/runs/\(API.q(id))/pin", ["pinned": on]) }
     }
 
-    func compose(in projectId: String?) {
+    /// `direct` opens it on "Start it now" (a project row's New task button).
+    func compose(in projectId: String?, direct: Bool? = nil) {
         composeProject = projectId
+        composeAsk = (composeAsk.n + 1, direct)
         withAnimation(M.page) { composeOpen = true }
     }
 
