@@ -224,7 +224,7 @@ const claude = (ago, steps, o = {}) => ({
   cost: o.cost || 0,
   durationMs: o.ms || 0,
   turns: o.turns || 0,
-  usage: { input: 0, output: o.out || 0, cacheRead: 0, cacheWrite: 0, thinking: 0 },
+  usage: { input: 0, output: o.out || 0, cacheRead: o.ctx || 0, cacheWrite: 0, thinking: 0, ...(o.ctx ? { context: o.ctx } : {}) },
   workdir: o.workdir || REPO,
   ...(o.tasks ? { tasks: o.tasks } : {}),
 });
@@ -441,7 +441,7 @@ function sessions() {
       action: "acted",
       messages: [
         user("Rate-limit `/api/search` (WEB-131). Scrapers are hammering it.", 6 * 3600),
-        claude(6 * 3600 - 60, [tool("Read", "src/api/search.ts"), tool("Edit", "src/api/middleware/rateLimit.ts"), say("Token bucket in Redis, 60 req/min. One open question in the report: limit per API key or per IP?")], { cost: 2.38, ms: 410000, turns: 22 }),
+        claude(6 * 3600 - 60, [tool("Read", "src/api/search.ts"), tool("Edit", "src/api/middleware/rateLimit.ts"), say("Token bucket in Redis, 60 req/min. One open question in the report: limit per API key or per IP?")], { cost: 2.38, ms: 410000, turns: 22, ctx: 142000 }),
       ],
     }),
     run("t-241124-web-127-cdn", {

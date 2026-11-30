@@ -802,6 +802,54 @@ struct ContextButton: View {
     }
 }
 
+/// Chats whose large-context hint was closed, for this app run.
+final class ContextHints: ObservableObject {
+    static let shared = ContextHints()
+    @Published var closed: Set<String> = []
+}
+
+/// Over the composer of an idle chat whose last turn re-read a large context:
+/// every call of a follow-up pays for all of it, so offer a compact or a new task.
+struct ContextHint: View {
+    @Environment(AppModel.self) var model
+    let runId: String
+    @ObservedObject private var hints = ContextHints.shared
+
+    static let threshold = 100_000.0
+
+    var body: some View {
+        let used = size
+        if used >= Self.threshold && !live && !hints.closed.contains(runId) {
+            HStack(spacing: 8) {
+                Image(systemName: "gauge.with.dots.needle.67percent").font(.system(size: 11, weight: .medium)).foregroundStyle(T.orange)
+                Text(verbatim: "Each call in this chat re-reads \(Fmt.tokens(Int(used))) tokens. For unrelated work, start a new task.")
+                    .font(T.ui(11.5)).foregroundStyle(T.text2).lineLimit(2)
+                Spacer(minLength: 0)
+                LinkButton("Compact") { Task { await model.compact(runId) } }
+                if !model.isOrchestratorRun(runId) { LinkButton("New task") { model.compose(in: model.contextProject) } }
+                IconButton(icon: "xmark", help: "Hide for this chat", size: B.small) { hints.closed.insert(runId) }
+            }
+            .padding(.horizontal, 12).padding(.vertical, 6)
+            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(T.raised.opacity(0.85)))
+            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(T.line, lineWidth: 1))
+            .padding(.horizontal, 44).padding(.top, 4)
+            .frame(maxWidth: 920)
+            .frame(maxWidth: .infinity)
+            .transition(.opacity.combined(with: .move(edge: .bottom)))
+        }
+    }
+
+    var live: Bool { model.sessions.first { $0.id == runId }.map(model.isLive) ?? false }
+
+    /// The last turn's prompt size, as the context meter reads it.
+    var size: Double {
+        let msgs = model.runData(runId)["messages"].array
+        guard let last = msgs.last(where: { $0["role"].string == "assistant" && $0["usage"]["input"].int + $0["usage"]["cacheRead"].int > 0 }) else { return 0 }
+        let window = msgs.last { $0["contextWindow"].double > 0 }?["contextWindow"].double ?? 200_000
+        return ContextButton.prompt(last["usage"], window: window)
+    }
+}
+
 // MARK: - Prompt editor with @ # / menus
 
 enum TriggerKind: Equatable {
