@@ -1061,7 +1061,7 @@ final class AppModel {
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/bin/zsh")
             p.arguments = ["-lc", "cd \"$BRIDGE_ROOT\" && ./scripts/relaunch.sh plan"]
-            p.environment = ProcessInfo.processInfo.environment.merging(["BRIDGE_ROOT": root, "BRIDGE_PORT": API.port]) { $1 }
+            p.environment = ProcessInfo.processInfo.environment.merging(["BRIDGE_ROOT": root, "BRIDGE_PORT": API.port, "BRIDGE_APP_DST": API.appPath]) { $1 }
             let pipe = Pipe()
             p.standardOutput = pipe
             p.standardError = FileHandle.nullDevice
@@ -1084,14 +1084,12 @@ final class AppModel {
         relaunchStep = "Updating…"
         let root = bridgeRoot
         let pid = ProcessInfo.processInfo.processIdentifier
-        let bundle = Bundle.main.bundlePath
-        let app = bundle.hasSuffix(".app") ? bundle : NSHomeDirectory() + "/Applications/Bridge.app"
         let confirmed = ["BRIDGE_RELAUNCH_HEAD": plan["head"].string, "BRIDGE_RELAUNCH_RESTART": plan["restart"].bool ? "1" : "0"]
         Task.detached {
             let p = Process()
             p.executableURL = URL(fileURLWithPath: "/bin/zsh")
             p.arguments = ["-lc", "cd \"$BRIDGE_ROOT\" && ./scripts/relaunch.sh"]
-            p.environment = ProcessInfo.processInfo.environment.merging(["BRIDGE_ROOT": root, "BRIDGE_PORT": API.port, "BRIDGE_APP_PID": String(pid), "BRIDGE_APP_DST": app].merging(confirmed) { $1 }) { $1 }
+            p.environment = ProcessInfo.processInfo.environment.merging(["BRIDGE_ROOT": root, "BRIDGE_PORT": API.port, "BRIDGE_APP_PID": String(pid), "BRIDGE_APP_DST": API.appPath].merging(confirmed) { $1 }) { $1 }
             let pipe = Pipe()
             p.standardOutput = pipe
             p.standardError = pipe

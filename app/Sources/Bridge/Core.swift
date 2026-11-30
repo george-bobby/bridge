@@ -134,7 +134,13 @@ enum API {
     static var root: String {
         if let r = ProcessInfo.processInfo.environment["BRIDGE_ROOT"], !r.isEmpty { return r }
         if let r = Bundle.main.object(forInfoDictionaryKey: "BridgeRoot") as? String, !r.isEmpty { return r }
-        return UserDefaults.standard.string(forKey: "bridge.root") ?? ""
+        let saved = UserDefaults.standard.string(forKey: "bridge.root") ?? ""
+        return FileManager.default.isExecutableFile(atPath: saved + "/scripts/install.sh") ? saved : ""
+    }
+    /// Where Relaunch installs the rebuilt app: over the running one.
+    static var appPath: String {
+        let bundle = Bundle.main.bundlePath
+        return bundle.hasSuffix(".app") ? bundle : NSHomeDirectory() + "/Applications/Bridge.app"
     }
 
     static func url(_ path: String) -> URL { URL(string: base.absoluteString + path)! }
