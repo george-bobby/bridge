@@ -1143,7 +1143,9 @@ final class AppModel {
                 alert("Couldn't check for updates", plan["error"].string.isEmpty ? "GitHub didn't answer." : plan["error"].string)
                 return
             }
-            guard plan["newer"].bool else {
+            // A pending restart (an earlier one failed, say) is offered even
+            // with nothing newer, so the server never stays down.
+            guard plan["newer"].bool || plan["restart"].bool else {
                 alert("Bridge is up to date", "You're on v\(AppModel.version), the latest release is v\(plan["latest"].string).", style: .informational)
                 return
             }
@@ -1181,9 +1183,10 @@ final class AppModel {
             lines.append(plan["serverUp"].bool ? "The server keeps running." : "The server stays down.")
         }
         let a = NSAlert()
-        a.messageText = "Update to v\(plan["latest"].string)?"
-        a.informativeText = "You're on v\(AppModel.version). " + lines.joined(separator: " ")
-        a.addButton(withTitle: "Update and relaunch")
+        let newer = plan["newer"].bool
+        a.messageText = newer ? "Update to v\(plan["latest"].string)?" : "Restart Bridge's server?"
+        a.informativeText = (newer ? "You're on v\(AppModel.version). " : "You're on the latest release, v\(AppModel.version), but the server needs a restart. ") + lines.joined(separator: " ")
+        a.addButton(withTitle: newer ? "Update and relaunch" : "Restart and relaunch")
         a.addButton(withTitle: "Cancel")
         if a.runModal() == .alertFirstButtonReturn { update(plan) }
     }

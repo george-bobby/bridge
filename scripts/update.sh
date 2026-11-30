@@ -118,7 +118,9 @@ collect() {
   CURRENT="$(plist CFBundleShortVersionString)"
   if (( GIT_OK )); then
     OLD_HEAD="$(gitrepo rev-parse HEAD 2>/dev/null)"
-    if ! gitrepo fetch origin --tags --force --quiet; then
+    # A plain fetch brings the release tag along with main and never rewrites
+    # a local tag, so a plan that's cancelled leaves the clone's tags alone.
+    if ! gitrepo fetch origin --quiet; then
       REASON="couldn't reach origin"
     elif [[ -z "$LATEST" ]] || ! TARGET="$(gitrepo rev-parse -q --verify "refs/tags/v$LATEST^{commit}")"; then
       TARGET=""
@@ -240,13 +242,12 @@ if [[ "$INSTALL" == build ]]; then
   NEW_APP="$ROOT/dist/Bridge.app"
 elif [[ "$INSTALL" == dmg ]]; then
   step downloading
-  TMP="$(mktemp -d)"
+  TMP="$(mktemp -d "${TMPDIR:-/tmp}/bridge-update.XXXXXX")"
+  # However the run ends, the image is unmounted and the download removed.
+  trap 'hdiutil detach "$TMP/mnt" -quiet >/dev/null 2>&1; rm -rf "$TMP"' EXIT
   curl -fsSL --max-time 600 -o "$TMP/Bridge.dmg" "$DMG_URL" || die "couldn't download $DMG_URL"
   hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$TMP/mnt" "$TMP/Bridge.dmg" >/dev/null 2>&1 || die "couldn't open the downloaded DMG"
-  if ! cp -R "$TMP/mnt/Bridge.app" "$TMP/Bridge.app"; then
-    hdiutil detach "$TMP/mnt" -quiet || true
-    die "couldn't copy Bridge.app out of the DMG; the installed app is untouched"
-  fi
+  cp -R "$TMP/mnt/Bridge.app" "$TMP/Bridge.app" || die "couldn't copy Bridge.app out of the DMG; the installed app is untouched"
   hdiutil detach "$TMP/mnt" -quiet || true
   xattr -dr com.apple.quarantine "$TMP/Bridge.app" 2>/dev/null || true
   got="$(plist CFBundleShortVersionString "$TMP/Bridge.app")"
@@ -291,7 +292,6 @@ if [[ -n "$NEW_APP" ]]; then
     die "couldn't swap in the new app; the previous one is back"
   fi
   rm -rf "$PREV"
-  [[ -n "${TMP:-}" ]] && rm -rf "$TMP"
   say "swapped in the new app"
 fi
 step reopen

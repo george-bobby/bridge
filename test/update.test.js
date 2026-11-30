@@ -143,3 +143,25 @@ test("a run stops untouched when the checkout moved since the confirm", { skip }
   );
   assert.strictEqual(git(clone, "rev-parse", "HEAD"), head);
 });
+
+test("a plan never rewrites a local tag that differs from origin's", { skip }, () => {
+  const theirs = git(clone, "ls-remote", "origin", "refs/tags/v1.9.0").split(/\s/)[0];
+  const ours = git(clone, "rev-parse", "v1.10.0^{commit}");
+  git(clone, "tag", "-f", "v1.9.0", ours);
+  plan();
+  assert.strictEqual(git(clone, "rev-parse", "v1.9.0^{commit}"), ours);
+  git(clone, "tag", "-f", "v1.9.0", theirs);
+});
+
+test("a failed DMG download leaves no temporary files behind", { skip }, () => {
+  const scratch = fs.mkdtempSync(path.join(tmp, "tmpdir-"));
+  installed("1.9.0");
+  fs.writeFileSync(releases, JSON.stringify({ tag_name: "v1.10.0", assets: [{ name: "Bridge-1.10.0.dmg", browser_download_url: `file://${path.join(tmp, "no-such.dmg")}` }] }));
+  const p = plan();
+  assert.strictEqual(p.install, "dmg");
+  assert.throws(
+    () => execFileSync("bash", [script], { encoding: "utf8", stdio: "pipe", env: env({ TMPDIR: scratch, BRIDGE_UPDATE_TAG: "v1.10.0", BRIDGE_UPDATE_HEAD: p.head, BRIDGE_UPDATE_RESTART: p.restart ? "1" : "0" }) }),
+    (e) => /couldn't download/.test(e.stdout),
+  );
+  assert.deepStrictEqual(fs.readdirSync(scratch), []);
+});
