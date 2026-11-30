@@ -1088,7 +1088,7 @@ func inline(_ s: String) -> AttributedString {
 }
 
 /// Block-level Markdown the way a transcript needs it: paragraphs, headings,
-/// lists, quotes and fenced code. Inline styling comes from AttributedString.
+/// lists, quotes, fenced code and GFM tables. Inline styling comes from AttributedString.
 struct MarkdownText: View {
     let text: String
     var size: CGFloat = 13
@@ -1096,6 +1096,8 @@ struct MarkdownText: View {
 
     enum Block: Hashable {
         case para(String), heading(Int, String), bullet(String, Int), numbered(String, String), quote(String), code(String, String), rule
+        /// Header cells, column alignments, body rows (each as wide as the header).
+        case table([String], [NSTextAlignment], [[String]])
     }
 
     var body: some View { RichText(markdown: text, size: size, color: color) }
@@ -1108,15 +1110,33 @@ struct MarkdownText: View {
         func flush() {
             if !para.isEmpty { out.append(.para(para.joined(separator: "\n"))); para = [] }
         }
-        for raw in text.components(separatedBy: "\n") {
-            let line = raw.trimmingCharacters(in: CharacterSet(charactersIn: "\r"))
+        let lines = text.components(separatedBy: "\n").map { $0.trimmingCharacters(in: CharacterSet(charactersIn: "\r")) }
+        var i = 0
+        while i < lines.count {
+            let line = lines[i]
             let t = line.trimmingCharacters(in: .whitespaces)
+            i += 1
             if code != nil {
                 if t.hasPrefix("```") { out.append(.code(lang, code!.joined(separator: "\n"))); code = nil } else { code!.append(line) }
                 continue
             }
             if t.hasPrefix("```") { flush(); lang = String(t.dropFirst(3)); code = []; continue }
             if t.isEmpty { flush(); continue }
+            if t.contains("|"), i < lines.count, let align = tableAlignments(lines[i]) {
+                let header = tableCells(t)
+                if header.count == align.count {
+                    flush()
+                    i += 1
+                    var rows: [[String]] = []
+                    while i < lines.count, case let r = lines[i].trimmingCharacters(in: .whitespaces), !r.isEmpty, r.contains("|") {
+                        let cells = tableCells(r)
+                        rows.append((0..<header.count).map { $0 < cells.count ? cells[$0] : "" })
+                        i += 1
+                    }
+                    out.append(.table(header, align, rows))
+                    continue
+                }
+            }
             if t == "---" || t == "***" { flush(); out.append(.rule); continue }
             if let r = t.range(of: #"^#{1,6}\s+"#, options: .regularExpression) {
                 flush()
@@ -1140,6 +1160,37 @@ struct MarkdownText: View {
         if let code { out.append(.code(lang, code.joined(separator: "\n"))) }
         flush()
         return out
+    }
+
+    /// A table row's cells: outer pipes dropped, `\|` kept as a literal pipe.
+    static func tableCells(_ row: String) -> [String] {
+        var t = row.trimmingCharacters(in: .whitespaces)
+        if t.hasPrefix("|") { t.removeFirst() }
+        if t.hasSuffix("|") && !t.hasSuffix("\\|") { t.removeLast() }
+        var cells: [String] = [], cell = "", escaped = false
+        for c in t {
+            if escaped { cell.append(c == "|" ? "|" : "\\\(c)"); escaped = false; continue }
+            if c == "\\" { escaped = true; continue }
+            if c == "|" { cells.append(cell.trimmingCharacters(in: .whitespaces)); cell = ""; continue }
+            cell.append(c)
+        }
+        if escaped { cell.append("\\") }
+        cells.append(cell.trimmingCharacters(in: .whitespaces))
+        return cells
+    }
+
+    /// The `|---|:--:|--:|` line under a header, as each column's alignment; nil if it isn't one.
+    static func tableAlignments(_ line: String) -> [NSTextAlignment]? {
+        let t = line.trimmingCharacters(in: .whitespaces)
+        guard t.contains("-"), t.range(of: #"^\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)*\|?$"#, options: .regularExpression) != nil,
+              t.contains("|") || t.hasPrefix(":") else { return nil }
+        return tableCells(t).map { c in
+            switch (c.hasPrefix(":"), c.hasSuffix(":")) {
+            case (true, true): return .center
+            case (false, true): return .right
+            default: return .left
+            }
+        }
     }
 }
 
