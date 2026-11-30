@@ -28,6 +28,8 @@ set -uo pipefail
 # A reader that goes away mid-run (the app quitting on "step reopen") must not
 # take the script down with a SIGPIPE.
 trap '' PIPE
+# The app runs this from a login shell that never reads .zshrc, so mise's node isn't on PATH.
+command -v node >/dev/null || export PATH="$HOME/.local/share/mise/shims:/opt/homebrew/bin:/usr/local/bin:$PATH"
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="${BRIDGE_ROOT:-$(cd "$HERE/.." && pwd)}"
