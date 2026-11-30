@@ -53,6 +53,10 @@ Every project, Add project, and each project's GitHub account, Linear team and a
 
 The macOS notifications Bridge sends: when a session needs you, when a worker reports, when something new reaches you on Slack, and the Dock badge. Banner style and sound are in System Settings.
 
+## Connect
+
+Bridge on your phone through Paseo: pair a phone with a QR code, get the Paseo app, and the state of Paseo, Bridge's plugin and the relay on this Mac. See [Bridge on your phone](phone.md).
+
 ## Shortcuts
 
 Every keyboard shortcut, and a way to change each one. See [Keyboard shortcuts](shortcuts.md).

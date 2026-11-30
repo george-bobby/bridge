@@ -1,0 +1,23 @@
+{
+  "name": "bridge-paseo",
+  "private": true,
+  "version": "0.0.0",
+  "description": "Bridge's Paseo plugin. Paseo compiles and runs it; these packages are only for typechecking and tests.",
+  "type": "module",
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node --experimental-strip-types --no-warnings --test server/*.test.ts"
+  },
+  "devDependencies": {
+    "@getpaseo/client": "0.17.2",
+    "@getpaseo/plugin": "0.17.2",
+    "@getpaseo/protocol": "0.17.2",
+    "@tanstack/react-query": "5.90.21",
+    "@types/node": "22.20.5",
+    "@types/react": "19.2.18",
+    "react": "19.1.0",
+    "react-native": "0.81.5",
+    "typescript": "5.9.3",
+    "zod": "4.4.3"
+  }
+}

@@ -7,7 +7,7 @@ import SwiftUI
 // save bar. Secrets are write-only: the server only says whether one is set.
 
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, docs, agents, instructions, mcp, plugins, tokens, sources, projects, notifications, shortcuts, advanced
+    case general, docs, agents, instructions, mcp, plugins, tokens, sources, projects, notifications, connect, shortcuts, advanced
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -20,6 +20,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .sources: return "Sources"
         case .projects: return "Projects"
         case .notifications: return "Notifications"
+        case .connect: return "Connect"
         case .shortcuts: return "Shortcuts"
         case .advanced: return "Advanced"
         case .docs: return "Docs"
@@ -36,6 +37,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .sources: return "square.stack.3d.up"
         case .projects: return "folder"
         case .notifications: return "bell"
+        case .connect: return "iphone"
         case .shortcuts: return "keyboard"
         case .advanced: return "slider.horizontal.3"
         case .docs: return "book"
@@ -52,6 +54,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .sources: return "The sidebar's Sources: connect each tool and pick which ones show. Bridge works out who you are and which repo from each connection; keys are stored in .env and never shown again."
         case .projects: return "Default and your repositories, each with its own orchestrator, and what workers in each may do on their own."
         case .notifications: return "When Bridge interrupts you, on this Mac."
+        case .connect: return "Bridge on your phone: every orchestrator and worker as a chat in the Paseo app, over its end-to-end encrypted relay."
         case .shortcuts: return "Every keyboard shortcut. Click one and type the new keys: the menus and the keys follow at once."
         case .advanced: return "Every key set in your .env. Values stay hidden until you reveal them; secrets can only be replaced."
         case .docs: return "The user guide: what Bridge does and how to set it up."
@@ -161,6 +164,9 @@ struct SettingEntry {
         .init(pane: .notifications, title: "When something new reaches you on Slack", words: "notify slack mention message", query: "notify slack"),
         .init(pane: .notifications, title: "Dock badge", words: "dock badge count", query: "dock badge"),
         .init(pane: .notifications, title: "Banners and sounds", words: "system notification settings sound banner", query: "sound banner"),
+        .init(pane: .connect, title: "Pair a phone", words: "pair phone connect qr code scan paseo mobile iphone ipad android", query: "pair phone"),
+        .init(pane: .connect, title: "Get Paseo on your phone", words: "get download paseo app store google play iphone ipad android", query: "download paseo"),
+        .init(pane: .connect, title: "Bridge plugin for Paseo", words: "bridge plugin paseo install reload chats mirror", query: "bridge plugin"),
         .init(pane: .shortcuts, title: "Keyboard shortcuts", words: "keyboard shortcuts keys bindings hotkeys record change reset", query: ""),
         .init(pane: .advanced, title: ".env keys", words: ".env environment keys overrides add key", query: ""),
         .init(pane: .advanced, title: "Relaunch", words: "relaunch update app bridge restart", query: ""),
@@ -284,6 +290,7 @@ struct SettingsView: View {
         case .sources: SourceSettings(env: env, q: q)
         case .projects: ProjectSettings(q: q)
         case .notifications: NotificationSettings(q: q)
+        case .connect: ConnectSettings(q: q)
         case .shortcuts: ShortcutsSettings(q: q)
         case .advanced: AdvancedSettings(env: env, q: q)
         case .docs: DocsSettings(q: q)

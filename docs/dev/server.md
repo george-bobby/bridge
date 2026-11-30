@@ -1,6 +1,6 @@
 # The server
 
-`server/` internals: projects, a session's lifecycle, streaming, the git side of a chat, worktrees. What sessions are told and how their outcomes come back: docs/dev/harness.md; the feeds: docs/dev/sources.md.
+`server/` internals: projects, a session's lifecycle, streaming, the git side of a chat, worktrees, Paseo. What sessions are told and how their outcomes come back: docs/dev/harness.md; the feeds: docs/dev/sources.md.
 
 ## Projects
 
@@ -35,3 +35,10 @@
 
 - `data/config.json` (Settings, `store.writeConfig`): the harness block keeps only what differs from `DEFAULT_HARNESS` (`packHarness`), so a default changed later reaches everyone who never picked that setting; reading merges the defaults back (`store.readConfig`). The toggles and the job defaults are stored as set
 - `server/dotenv.js`: `.env` read/write for Settings, schema from `.env.example`; secrets are write-only. `server/env.js` reads `.env` (a real environment variable wins) and strips the secrets (AGENTS.md › Security); what Bridge works out fills the keys `.env` leaves empty (docs/dev/sources.md › Identity)
+
+## Paseo (Bridge on your phone)
+
+- `paseo/` is a Paseo plugin (TypeScript; Paseo compiles and runs it, so Bridge itself stays zero-dependency; `npm install` there only for `npm run typecheck` and `npm test`, which CI's `plugin` job runs). It registers the `bridge` provider: a Paseo agent on it is a window onto one Bridge chat (`runId` in its provider options and persistence). `server/timeline.ts` turns a run file into timeline rows, turns (an assistant message is one, Bridge-started ones included) and permission requests (pending `step.ask`s); `server/provider.ts` re-reads `GET /api/runs/:id` on the chat's `delta`/`message`/`run-updated`/`jobs` events (coalesced, one read at a time) and sends only what changed; messages go to `followup` (`mode: "steer"` mid-turn), answers to `answer`, stop to `stop`; a Paseo agent opened with no chat starts a Bridge task in its own checkout (`workspace: "local"` or the worktree's path) on its first message
+- Mirror (`server/mirror.ts`): every Paseo client holds the `bridge.mirror` subscription while the plugin runs (`index.client.tsx`), and through the first one's Paseo API the plugin keeps one agent per unarchived chat (`workspaces.open(workdir)`, label `bridge.run`) and archives the agent of an archived or deleted chat. A plugin has no Paseo API outside a handler, hence the subscription
+- Paseo records an opening's rows only while it holds none for the agent: a new agent is created and then reloaded, and the reload's replay fills its timeline. After that, persistence `upto` (the last message Paseo holds every row of; sent ahead of a turn's end, when Paseo saves it) tells a resumed session which messages to send live, half a second after it opens (rows sent sooner are dropped, all but notices) and before any prompt it was opened for
+- `server/paseo.js` (Settings › Connect, `/api/paseo`): status from `paseo daemon status --json` and `paseo plugin ls --json`; `POST /api/paseo/plugin` installs the plugin from this checkout (reloads it if it's already installed from here, swaps one installed from elsewhere); `POST /api/paseo/pair {relay}` returns `paseo daemon pair --json`'s link (`relay: true` turns the relay on first). The link is a single-use invitation to this Mac: POST only (sessions can't, policy.js), never logged. `PASEO_*` is dropped from the CLI's environment; `BRIDGE_PASEO` is the tests' fake (`test/paseo.js`)

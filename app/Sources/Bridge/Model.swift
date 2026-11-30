@@ -648,6 +648,8 @@ final class AppModel {
     var mcpSheet: MCPSheet? = nil
     /// The archive dialog over the window (Archive.swift).
     var archiveAsk: ArchiveAsk? = nil
+    /// The phone pairing dialog over the window (Connect.swift).
+    var pairAsk: PairAsk? = nil
     var composeText = ""
     /// Whether the New task page was on "Start it now" when it closed.
     var composeDirect = false

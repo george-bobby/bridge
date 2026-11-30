@@ -547,6 +547,20 @@ async function handle(req, res) {
     return sendJson(res, 200, { ok: true, ...identity.summary() });
   }
 
+  // --- Settings › Connect: Bridge on your phone through Paseo (server/paseo.js) ---
+  if (p === "/api/paseo" || p.startsWith("/api/paseo/")) {
+    const paseo = require("./paseo");
+    try {
+      const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
+      if (req.method === "GET" && p === "/api/paseo") return sendJson(res, 200, { ok: true, ...(await paseo.status()) });
+      if (req.method === "POST" && p === "/api/paseo/plugin") return sendJson(res, 200, { ok: true, ...(await paseo.install()) });
+      if (req.method === "POST" && p === "/api/paseo/pair") return sendJson(res, 200, { ok: true, ...(await paseo.pair({ relay: body.relay === true })) });
+      return sendJson(res, 404, { ok: false, error: "not found" });
+    } catch (e) {
+      return sendJson(res, 400, { ok: false, error: String(e.message || e) });
+    }
+  }
+
   // --- Settings › Customize: skills and plugins (server/customize.js) ---
   if (p === "/api/customize/skills" || p.startsWith("/api/customize/")) {
     const customize = require("./customize");
