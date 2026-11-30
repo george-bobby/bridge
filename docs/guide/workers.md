@@ -22,7 +22,7 @@ Other ways to start a worker:
 
 - **Its own worktree**: a folder beside the repository (`<repo>-worktrees/<branch>`), on its own branch named after your GitHub login and the task. A folder that isn't a git checkout, like Default's, is worked in place.
 - **The pipeline**: every new worker follows the same steps: gather just enough context, check the work isn't already done, find a bug's root cause, then plan a large change with you or build a small one, verify it on the running app, open the PR and see it through review and CI. The steps and the house rules are yours to edit in Settings › Instructions.
-- **Its report**: a worker that changes code keeps a short report: its status, a TL;DR, what it changed and verified, open questions and action requests. The report shows in the chat's Details, and its questions and requests land in your Inbox. A worker that only answers a question just answers.
+- **Its report**: a worker that changes code keeps a short report: its status, a TL;DR, what it changed and verified, open questions and action requests. The report shows in the chat's Details, not as a line in the chat, and its questions and requests land in your Inbox. A worker that only answers a question just answers.
 - **No cap**: every task starts at once, each in its own worktree unless you picked an existing worktree or the local checkout.
 
 ## The chat
@@ -59,18 +59,21 @@ The pickers under the message box set the chat's agent, model and thinking, and 
 
 - `⌘\` splits the page. Drag a session from the sidebar, or a tab, onto a pane; `⌥`-click a session, or choose Open to the Side, to open it in a new pane.
 - Each pane has its own header and tabs. Minimize one to a strip, or close it (`⇧⌘W`).
+- A chat's Details sit folded under its pane: the strip shows its status, PR and issue, and a click (or `⌥⌘I`) unfolds them.
 - `⌥⌘←` and `⌥⌘→` move between panes; keys act on the focused one.
 
 ## Details
 
-`⌥⌘I` shows a worker's Details beside its chat:
+The info button beside the chat's title (or `⌥⌘I`) shows a worker's Details beside its chat:
 
 - **Properties**: status (it follows a linked Linear issue unless you set it), project, branch, worktree, and any uncommitted or unpushed work
-- **Links**: the PR, the Linear issue, the Slack thread, preview deployments and dev servers
-- **Pull request**: its state, checks, reviewers and conversation
+- **Links**: every PR (the worker's own and the ones attached to its Linear issue), the Linear issue, the Slack thread, preview deployments and dev servers
+- **Pull request**: its state, checks, reviewers and conversation; with several PRs, pick which one from its header
 - **Tasks**: the agent's to-do list
-- **Report**: the worker's report, with its questions and requests called out
-- **Next step**: Relaunch a worker that stopped
+- **Report**: the worker's TL;DR in a few sentences, with its questions and requests called out
+- **Next step**: Run the pipeline on a Slack chat nothing has run on yet
+
+The + beside Links adds a PR or sets the Linear issue (its link or its ID). Hover a link to edit or remove it: a PR you remove stays off even when the worker or Linear names it again, and Reset Links in the same menu goes back to what the work links on its own.
 
 ## Terminals
 

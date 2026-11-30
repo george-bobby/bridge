@@ -22,6 +22,11 @@ struct Session: Identifiable, Hashable {
     var action: String { j["action"].string }
     var prUrl: String { j["prUrl"].string }
     var linearUrl: String { j["linearUrl"].string }
+    /// Every PR the server knows it for (its own, its task's, the ones you added; minus the ones you hid).
+    var prUrls: [String] { j["prUrls"].array.map(\.string) }
+    /// The links you set by hand: `prs`, `hidden`, and `linear` ("" removed; absent follows the work).
+    var links: JSON { j["links"] }
+    var linearSet: Bool { !links["linear"].isNull }
     var permalink: String { j["permalink"].string }
     var boardPin: String { j["board"].string }
     var pinned: Bool { j["pinned"].bool }
@@ -61,7 +66,8 @@ struct Session: Identifiable, Hashable {
     /// Memoised on its inputs: the board, sidebar and details ask for it per
     /// session on every render, and it's two regex scans.
     var issueKey: String {
-        let hay = [linearUrl, branch.uppercased(), title, text].joined(separator: " ")
+        // A Linear link you set (or removed) by hand is the only one that counts.
+        let hay = linearSet ? linearUrl : [linearUrl, branch.uppercased(), title, text].joined(separator: " ")
         return Memo.string(Memo.issueKeys, hay) {
             if let r = hay.range(of: #"/issue/[A-Za-z][A-Za-z0-9]{1,9}-\d+"#, options: .regularExpression) {
                 return String(hay[r].dropFirst(7)).uppercased()
@@ -193,6 +199,8 @@ struct Issue: Identifiable, Hashable {
     var statePos: Double { j["statePos"].double }
     /// The Slack thread the issue came from (an attachment or a link in its description).
     var slackUrl: String { j["slackUrl"].string }
+    /// The GitHub PRs attached to the issue.
+    var prs: [String] { j["prs"].array.map(\.string) }
     var team: String { j["team"].string }
     var project: String { j["project"].string }
     var cycle: Int? { j["cycle"].isNull ? nil : j["cycle"].int }
@@ -1564,11 +1572,6 @@ final class AppModel {
 
     func stop(_ id: String) async { await act { try await API.post("/api/runs/\(API.q(id))/stop") } }
     func start(_ id: String) async { await act { try await API.post("/api/runs/\(API.q(id))/start") } }
-    func relaunch(_ id: String) async { await act { try await API.post("/api/tasks/\(API.q(id))/relaunch") } }
-    func cleanup(_ id: String, force: Bool = false) async {
-        await act { try await API.post("/api/tasks/\(API.q(id))/cleanup", ["force": force]) }
-        await refreshOpen()
-    }
 
     /// Every Archive goes through the dialog: it asks the server what the
     /// chat's worktree holds, then offers to delete it along with archiving.

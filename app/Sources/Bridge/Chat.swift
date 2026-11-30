@@ -102,6 +102,9 @@ struct ChatView: View {
                 SessionIcon(session: s, size: 14)
                 if !s.issueKey.isEmpty && !s.title.hasPrefix(s.issueKey) { Text(s.issueKey).font(T.mono(12.5)).foregroundStyle(T.text3) }
                 Text(s.title).font(T.ui(14, .semibold)).foregroundStyle(T.text).lineLimit(1)
+                IconButton(icon: model.inspectorShown ? "info.circle.fill" : "info.circle", help: "\(model.inspectorShown ? "Hide" : "Show") details (\(KeyMap.shared.label("details")))", size: B.small, on: model.inspectorShown) {
+                    model.toggleDetails()
+                }
                 if model.isLive(s) && !model.isAwaiting(s) { LiveBadge().transition(.scale.combined(with: .opacity)) }
             } else {
                 Text(run["who"].nonEmpty ?? id).font(T.ui(14, .semibold))
@@ -119,9 +122,6 @@ struct ChatView: View {
                     if !s.permalink.isEmpty { Button { model.openThread(s.permalink) } label: { Label("Read the Slack Thread", systemImage: "number") } }
                     SessionMenu(session: s, inChat: true)
                 }
-            }
-            IconButton(icon: "sidebar.right", help: "\(model.inspectorShown ? "Hide" : "Show") details (\(KeyMap.shared.label("details")))") {
-                model.toggleDetails()
             }
         }
         .padding(.horizontal, 20)
@@ -208,9 +208,6 @@ struct SessionTabs: View {
             }
             Section {
                 Button { model.openTerminalTab(runId) } label: { Label("Terminal", systemImage: "terminal") }
-                Button { model.toggleDetails(pane?.id) } label: {
-                    Label(model.detailsShown(pane?.id) ? "Hide Details" : "Show Details", systemImage: "sidebar.right")
-                }
                 Button { model.splitRight() } label: { Label("Split Right", systemImage: "rectangle.split.2x1") }
             }
         }

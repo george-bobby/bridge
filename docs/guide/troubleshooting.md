@@ -29,7 +29,7 @@ Changes to `.env` (keys and overrides) apply when the server restarts: use **Sav
 
 ## A worker stopped
 
-When the server restarts mid-turn (an update, a crash, a reboot), the turns it cut off end as stopped and keep everything they streamed. A worker that was busy asks to be resumed in your Inbox: Resume carries on the same session, starting with a check of its git state. Sending any stopped chat a message resumes it too, and Relaunch in its Details does the same.
+When the server restarts mid-turn (an update, a crash, a reboot), the turns it cut off end as stopped and keep everything they streamed. A worker that was busy asks to be resumed in your Inbox: Resume carries on the same session, starting with a check of its git state. Sending any stopped chat a message resumes it too.
 
 ## Archive won't delete a worktree
 

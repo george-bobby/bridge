@@ -492,6 +492,37 @@ function setProject(id, project) {
   return p.id;
 }
 
+/**
+ * The links you set by hand in the Details panel: PRs added, PRs hidden (an
+ * automatic one that's wrong) and the Linear issue (`linear`: "" removes it,
+ * absent follows the work). Each call replaces the whole set.
+ */
+function setLinks(id, links) {
+  const run = loadRun(id);
+  if (!run) throw new Error("no such run");
+  const urls = (v) => [...new Set((Array.isArray(v) ? v : []).map((u) => prLink(u)).filter((u) => /^https?:\/\//.test(u)))];
+  const next = { prs: urls(links && links.prs), hidden: urls(links && links.hidden) };
+  if (links && typeof links.linear === "string") {
+    const l = links.linear.trim();
+    if (l && !/^https?:\/\//.test(l)) throw new Error("the Linear link must be a URL");
+    next.linear = l;
+  }
+  if (!next.prs.length) delete next.prs;
+  if (!next.hidden.length) delete next.hidden;
+  if (Object.keys(next).length) run.links = next;
+  else delete run.links;
+  writeRun(run);
+  return run.links || {};
+}
+
+/** Every PR a chat links, in order: its own, its task's (a report may name several), then the ones you added; minus the ones you hid. */
+function prLinks(run, meta) {
+  const links = run.links || {};
+  const all = [run.prUrl, ...String((meta && meta.prUrl) || "").match(/https?:\/\/[^\s<>"'`)\],]+/g) || [], ...(links.prs || [])].map(prLink).filter(Boolean);
+  const hidden = new Set((links.hidden || []).map((u) => u.toLowerCase()));
+  return [...new Set(all)].filter((u) => !hidden.has(u.toLowerCase()));
+}
+
 function saveRun(run) {
   ensureRunsDir();
   run.updatedAt = Math.floor(Date.now() / 1000);
@@ -644,8 +675,10 @@ function summariseRun(run) {
     worked: hasWorked(run),
     phase: run.phase,
     // One URL per PR, however it was linked: the sidebar and auto-archive match it against the feed.
-    prUrl: prLink(run.prUrl || (task && task.prUrl) || ""),
-    linearUrl: run.linearUrl,
+    prUrl: prLinks(run, meta)[0] || "",
+    prUrls: prLinks(run, meta),
+    linearUrl: run.links && typeof run.links.linear === "string" ? run.links.linear : run.linearUrl,
+    links: run.links || {},
     board: run.board ? run.board.column : "",
     pinned: !!run.pinned,
     archived: !!run.archivedAt,
@@ -809,6 +842,8 @@ module.exports = {
   saveRun,
   setBoard,
   setPinned,
+  setLinks,
+  prLinks,
   setArchived,
   setProject,
   hasSession,

@@ -166,8 +166,10 @@ function chatPrUrls() {
   const out = new Map();
   for (const s of require("./store").listRunSummaries()) {
     if (s.archived || s.kind === "orchestrator") continue;
-    const m = PR_URL.exec(String(s.prUrl || ""));
-    if (m) out.set(normPr(m[0]), m[0]);
+    for (const u of s.prUrls || []) {
+      const m = PR_URL.exec(String(u));
+      if (m) out.set(normPr(m[0]), m[0]);
+    }
   }
   return out;
 }
@@ -301,6 +303,12 @@ function slackLink(n) {
   return m ? m[0] : "";
 }
 
+/** The GitHub PRs linked on an issue (Linear's GitHub integration attaches each one). */
+function prAttachments(n) {
+  const urls = ((n.attachments && n.attachments.nodes) || []).map((a) => (PR_URL.exec(a.url || "") || [])[0]).filter(Boolean);
+  return [...new Set(urls)];
+}
+
 async function loadLinear() {
   if (!env.linearApiKey) return { configured: false, issues: [], at: Date.now() };
   const res = await fetch("https://api.linear.app/graphql", {
@@ -329,6 +337,7 @@ async function loadLinear() {
     labels: (n.labels ? n.labels.nodes : []).map((l) => ({ name: l.name, color: l.color })),
     description: String(n.description || "").slice(0, 4000),
     slackUrl: slackLink(n),
+    prs: prAttachments(n),
     assignee: n.assignee ? n.assignee.name : "",
     assigneeAvatar: n.assignee ? n.assignee.avatarUrl || "" : "",
     parent: n.parent

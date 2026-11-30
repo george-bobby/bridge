@@ -66,7 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     model.openPreview(p.url, run: id); model.openPreview(p.url, run: id)   // twice: the second reuses the tab
                 }
                 if name.hasPrefix("split") || name.hasPrefix("messages") || name.hasPrefix("panel") || name == "tasks", case .session(let id) = route { model.panes = [Pane(run: id)]; model.focusedPane = 0 }
-                // + › Show Details in the second of two panes.
+                // The details drawer unfolded in the second of two panes.
                 if name == "split-props", case .session(let id) = route { model.open(id); model.splitRight(); model.toggleDetails(model.panes.last?.id) }
                 if case .session(let id) = route { model.open(id) } else { model.route = route }
                 if name == "split" { model.splitRight(); model.splitRight() }
@@ -77,7 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     if let i = order.firstIndex(of: id), i + 1 < order.count { model.openToSide(order[i + 1]) }
                     model.toggleDetails(model.panes[0].id)
                 }
-                // A wide pane with its details column, a minimized one, and a third.
+                // A wide pane with its details drawer, a minimized one, and a third.
                 if name == "split-wide" {
                     model.splitRight(); model.splitRight()
                     model.panes[0].weight = 2

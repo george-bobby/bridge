@@ -272,12 +272,13 @@ function briefing(run, { meta = {}, report = null, since = 0, title = "", intro 
       lines.push(`- Event: ${clip(m.text, 300)}`);
     }
   }
+  const linear = run.links && typeof run.links.linear === "string" ? run.links.linear : run.linearUrl;
   const where = [
     meta.worktree && `- Worktree (work here): ${meta.worktree}`,
     meta.branch && `- Branch: ${meta.branch}`,
     meta.repo && `- Main checkout (do not edit): ${meta.repo}`,
-    run.prUrl && `- Pull request: ${run.prUrl}`,
-    run.linearUrl && `- Linear issue: ${run.linearUrl}`,
+    ...require("./store").prLinks(run, meta).map((u) => `- Pull request: ${u}`),
+    linear && `- Linear issue: ${linear}`,
     run.permalink && `- Slack thread: ${run.permalink}`,
     transcript && `- Full transcript (JSON): ${transcript}`,
   ].filter(Boolean);

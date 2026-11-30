@@ -58,13 +58,14 @@ function pulls() {
       pr(488, "chore(deps): bump Next.js to 15.2", { author: "sam-ortiz", branch: "sam/next-15-2", checks: "PENDING", review: "REVIEW_REQUIRED", add: 41, del: 39, comments: 1, ago: 7200 }),
     ],
     merged: [
+      pr(484, "chore(checkout): serve the Apple Pay domain association file (WEB-124)", { branch: "alex/web-124-apple-pay-domain", state: "MERGED", review: "APPROVED", add: 18, del: 0, comments: 1, ago: 2 * 3600 }),
       pr(470, "fix(theme): keep the dark-mode choice across reloads (WEB-118)", { state: "MERGED", review: "APPROVED", add: 36, del: 12, comments: 3, ago: DAY }),
       pr(468, "feat(checkout): address autocomplete (WEB-121)", { state: "MERGED", review: "APPROVED", add: 402, del: 66, comments: 11, ago: 3 * DAY }),
       pr(451, "fix(email): currency symbol in order confirmations", { state: "MERGED", review: "APPROVED", add: 22, del: 9, comments: 2, ago: 7 * DAY }),
       pr(465, "feat(checkout): saved cards (WEB-122)", { state: "MERGED", review: "APPROVED", add: 517, del: 93, comments: 17, ago: 5 * DAY }),
     ],
     closed: [],
-    totals: { mine: 4, review: 2, merged: 4 },
+    totals: { mine: 4, review: 2, merged: 5 },
     at: Date.now(),
   };
 }
@@ -137,6 +138,7 @@ const issue = (key, title, state, o = {}) => ({
   labels: o.labels || [],
   description: o.description || "",
   slackUrl: o.slackUrl || "",
+  prs: o.prs || [],
   updatedAt: iso(o.ago || 3600),
   createdAt: iso((o.ago || 3600) + 7 * DAY),
   parent: o.parent || null,
@@ -164,7 +166,7 @@ function linear() {
           child("WEB-126", "Guest checkout", "backlog", "sam", 4),
         ],
       }),
-      issue("WEB-124", "Apple Pay in the payment step", "review", { priority: 2, project: "Checkout v2", parent: checkout, ago: 1500 }),
+      issue("WEB-124", "Apple Pay in the payment step", "review", { priority: 2, project: "Checkout v2", parent: checkout, ago: 1500, prs: [`${GH}/482`, `${GH}/484`] }),
       issue("WEB-131", "Rate-limit the search API", "progress", { priority: 1, labels: [{ name: "backend", color: "#4ea7fc" }], ago: 5400, slackUrl: "https://acme.slack.com/archives/C02/p1732530002000200", description: "Search is being scraped. Add a limit that doesn't punish B2B customers behind shared NAT." }),
       issue("WEB-133", "Flaky checkout e2e suite", "todo", { priority: 2, labels: [{ name: "bug", color: "#eb5757" }], ago: 9000 }),
       issue("WEB-127", "Move product images to the new CDN", "todo", { priority: 3, labels: [{ name: "infra", color: "#bb87fc" }], ago: 2 * DAY, description: "Serve product images from the new CDN with responsive sizes. Keep the old URLs redirecting for a month." }),
@@ -408,7 +410,6 @@ function sessions() {
           ],
           { cost: 4.12, ms: 612000, turns: 38, out: 18400, workdir: `${WT}/web-124-apple-pay` },
         ),
-        event("Report: PR #482 opened", 1500, "outcome"),
         user('Does the button show up on Chrome for desktop too, or only Safari?', 1400),
         claude(1360, [say('Only where `canMakePayment()` says Apple Pay is available: Safari on macOS and iOS. Chrome gets Google Pay through the same Payment Request Button when the flag is on, which is what we want.')], { cost: 0.3, ms: 40000, turns: 3, workdir: `${WT}/web-124-apple-pay` }),
         user("Let's keep Google Pay out of this PR. Can you scope it to Apple Pay only?", 1280),
@@ -524,7 +525,7 @@ function seed(dataDir) {
   }
   fs.writeFileSync(
     path.join(tdir, "t-241125-web-124-apple-pay", "report.md"),
-    "---\nstatus: ready-for-review\npr: https://github.com/acme/storefront/pull/482\n---\n\n## TL;DR\nApple Pay ships behind `wallets`; 20 checkout tests pass and it was verified in Safari with a sandbox card. PR #482 needs a reviewer from payments.\n",
+    "---\nstatus: ready-for-review\npr: https://github.com/acme/storefront/pull/482\n---\n\n## TL;DR\nWEB-124 asked for Apple Pay in the checkout payment step. It now renders Stripe's Payment Request Button behind the `wallets` flag, Apple Pay only, and falls back to the card form when cancelled or unsupported. 23 checkout tests pass, including cancel and 3DS, and it was checked in Safari with a sandbox card. PR #482 is open and waits on a reviewer from payments.\n",
   );
   // One of each kind the Inbox shows: a question with options, an older
   // one-line question and an approval; two asks you dismissed are the to-dos below.

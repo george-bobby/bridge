@@ -29,6 +29,7 @@ watch and steer all of it.
 - **Task progress**: the agent's to-do list as a ticking `3/10 tasks` pill, plus live subagents and background commands you can open or stop.
 - **Import chats** you had in Claude Code, Codex, Cursor or Devin; each becomes a worker that resumes the same session.
 - **Open anywhere**: one click to VS Code, Finder, GitHub, Linear or the Slack thread.
+- **Links you can fix**: a session's PRs (its own and its Linear issue's) and Linear issue sit in its Details; add, edit or remove one by hand.
 - **Archive, don't delete**: done chats leave the sidebar and come back from Sessions › Archived; merged ones can archive themselves.
 - **Sources**: GitHub (any of your `gh` accounts), Linear, Slack, Vercel, incident.io, Granola, Datadog and Modal, cross-linked to the sessions working on them, plus each PR's preview deployment.
 - **Projects**: a memory per project shared by every agent (they propose, you approve), its own GitHub account, Linear team and automation, and **Default** for work outside a repo.

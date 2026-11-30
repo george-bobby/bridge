@@ -118,3 +118,23 @@ test("config.json keeps only the harness settings that differ from the defaults"
   assert.equal(store.readConfig().reply, false, "the toggles are kept as they were");
   fs.rmSync(file);
 });
+
+test("links set by hand add PRs, hide automatic ones and override the Linear issue", () => {
+  const store = require("../server/store");
+  const gh = "https://github.com/acme/web/pull";
+  const run = store.blankRun("linked", { prUrl: `${gh}/1/files`, linearUrl: "https://linear.app/acme/issue/WEB-1" });
+  store.saveRun(run);
+  const summary = () => store.runSummary("linked");
+  assert.deepEqual(summary().prUrls, [`${gh}/1`]);
+  store.setLinks("linked", { prs: [`${gh}/2`, `${gh}/2#discussion`], hidden: [`${gh}/1`], linear: "https://linear.app/acme/issue/WEB-9" });
+  assert.deepEqual(summary().prUrls, [`${gh}/2`], "added once, the automatic one hidden");
+  assert.equal(summary().prUrl, `${gh}/2`);
+  assert.equal(summary().linearUrl, "https://linear.app/acme/issue/WEB-9");
+  store.setLinks("linked", { linear: "" });
+  assert.equal(summary().linearUrl, "", "removed by hand");
+  assert.deepEqual(summary().prUrls, [`${gh}/1`], "back to the work's own PR");
+  store.setLinks("linked", {});
+  assert.equal(summary().linearUrl, "https://linear.app/acme/issue/WEB-1", "reset follows the work again");
+  assert.equal(store.loadRun("linked").links, undefined);
+  assert.throws(() => store.setLinks("linked", { linear: "WEB-1" }), /must be a URL/);
+});

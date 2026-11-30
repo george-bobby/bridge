@@ -18,7 +18,8 @@ branch: <branch, if any>
 pr: <PR url, if any>
 ---
 ## TL;DR
-One or two sentences.
+3-5 plain sentences someone new to the task follows: what was asked or
+wrong, what you changed, how you checked it, what's left. No filler.
 
 ## Changes
 ## Verification
