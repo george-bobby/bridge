@@ -339,13 +339,21 @@ final class RichTextView: NSTextView {
         NotificationCenter.default.post(name: .richDocLink, object: String(u.absoluteString.dropFirst(Guide.scheme.count + 1)))
     }
 
-    /// The selection as plain text with list markers as Markdown, ready to
-    /// paste into a prompt: what Copy and Quote in Reply take.
+    /// The selection as plain text with the renderer's list markers as Markdown,
+    /// ready to paste into a prompt: what Copy and Quote in Reply take. Tool
+    /// output and code keep their own tabs.
     var selectionMarkdown: String? {
-        guard selectedRange().length > 0 else { return nil }
-        let t = RichTextView.tableRows((string as NSString).substring(with: selectedRange()), in: textStorage, at: selectedRange().location)
-        return t.replacingOccurrences(of: "•\t", with: "- ")
-            .replacingOccurrences(of: #"(?m)^(\d+[.)])\t"#, with: "$1 ", options: .regularExpression)
+        let sel = selectedRange()
+        guard sel.length > 0, let s = textStorage else { return nil }
+        let out = NSMutableString(string: (s.string as NSString).substring(with: sel))
+        // Each marker's Markdown is as long as the marker, so offsets hold for the table rows below.
+        s.enumerateAttribute(.richMarker, in: sel) { v, r, _ in
+            guard let md = v as? NSString else { return }
+            var full = NSRange()
+            _ = s.attribute(.richMarker, at: r.location, longestEffectiveRange: &full, in: NSRange(location: 0, length: s.length))
+            out.replaceCharacters(in: NSRange(location: r.location - sel.location, length: r.length), with: md.substring(with: NSRange(location: r.location - full.location, length: r.length)))
+        }
+        return RichTextView.tableRows(out as String, in: s, at: sel.location)
     }
 
     override func copy(_ sender: Any?) {
@@ -662,6 +670,8 @@ extension NSAttributedString.Key {
     /// A Markdown table's cells, so Copy puts its rows back as `| a | b |`; its
     /// value is the table's Markdown, for Copy table.
     static let richTable = NSAttributedString.Key("bridge.table")
+    /// A list item's marker (`•\t`, `1.\t`), its value the Markdown for it (`- `, `1. `), as long as the marker.
+    static let richMarker = NSAttributedString.Key("bridge.marker")
     /// A heading's `#` marker in the Markdown editor: kept in the text, never drawn.
     static let mdHidden = NSAttributedString.Key("bridge.mdHidden")
 }
@@ -777,12 +787,12 @@ enum RichMarkdown {
             case .bullet(let s, let depth):
                 let indent = CGFloat(depth) * 18
                 let p = para(gap: nextIsList(blocks, i) ? 4 : gap, indent: indent, marker: 16)
-                let line = NSMutableAttributedString(string: "•\t", attributes: [.font: font(size, .bold), .foregroundColor: NT.text3, .paragraphStyle: p])
+                let line = NSMutableAttributedString(string: "•\t", attributes: [.font: font(size, .bold), .foregroundColor: NT.text3, .paragraphStyle: p, .richMarker: "- "])
                 line.append(inline(s, size: size, color: color, style: p))
                 piece = line
             case .numbered(let n, let s):
                 let p = para(gap: nextIsList(blocks, i) ? 4 : gap, marker: wide ? 28 : 22)
-                let line = NSMutableAttributedString(string: "\(n)\t", attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: .regular), .foregroundColor: NT.text3, .paragraphStyle: p])
+                let line = NSMutableAttributedString(string: "\(n)\t", attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: .regular), .foregroundColor: NT.text3, .paragraphStyle: p, .richMarker: "\(n) "])
                 line.append(inline(s, size: size, color: color, style: p))
                 piece = line
             case .quote(let s):
