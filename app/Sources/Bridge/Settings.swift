@@ -57,7 +57,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .sources: return "The sidebar's Sources: connect each tool and pick which ones show. Bridge works out who you are and which repo from each connection; keys are stored in .env and never shown again."
         case .projects: return "Default and your repositories, each with its own orchestrator, and what workers in each may do on their own."
         case .notifications: return "When Bridge interrupts you, on this Mac."
-        case .connect: return "Bridge on your phone: every orchestrator and worker as a chat in the Paseo app, on a host of its own."
+        case .connect: return "Bridge on your phone: every orchestrator and worker as a chat in the Paseo app, on a host of its own. Or an approvals page for an old iPad or any browser on your Wi-Fi."
         case .shortcuts: return "Every keyboard shortcut. Click one and type the new keys: the menus and the keys follow at once."
         case .advanced: return "Every key set in your .env. Values stay hidden until you reveal them; secrets can only be replaced."
         case .docs: return "The user guide: what Bridge does and how to set it up."
@@ -161,6 +161,8 @@ struct SettingEntry {
         .init(pane: .connect, title: "Get Paseo on your phone", words: "get download paseo app store google play iphone ipad android", query: "download paseo"),
         .init(pane: .connect, title: "Bridge plugin for Paseo", words: "bridge plugin paseo install reload chats mirror", query: "bridge plugin"),
         .init(pane: .connect, title: "Bridge's host", words: "bridge host paseo daemon set up start port", query: "bridge host"),
+        .init(pane: .connect, title: "Approvals page", words: "approvals page browser ipad safari web wifi network mobile port", query: "approvals page"),
+        .init(pane: .connect, title: "Pair a browser", words: "approvals page pair browser code ipad", query: "pair browser"),
     ]
 }
 

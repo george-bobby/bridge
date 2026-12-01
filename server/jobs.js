@@ -114,12 +114,19 @@ const NOT_PERMISSION = new Set(["AskUserQuestion", "ExitPlanMode"]);
  * asks come without any, so they are allowed once at a time.
  */
 function pendingPermissions() {
+  return liveAsks()
+    .filter((p) => !NOT_PERMISSION.has(p.tool))
+    .map(({ questions, plan, ...p }) => p);
+}
+
+/** Every prompt a live session is blocked on, its questions and plans too, oldest first (the approvals page, server/mobile.js). */
+function liveAsks() {
   const out = [];
   for (const [runId, j] of running) {
     for (const [askId, e] of j.asks || []) {
-      if (!e.ask || e.auto || NOT_PERMISSION.has(e.tool)) continue;
+      if (!e.ask || e.auto) continue;
       const a = e.ask;
-      out.push({ runId, askId, tool: a.tool, display: a.display, detail: a.detail, description: a.description, reason: a.reason, blockedPath: a.blockedPath, command: commandOf(e.input), summary: askSummary(a), askedAt: a.askedAt, always: a.suggestions.length > 0 });
+      out.push({ runId, askId, tool: a.tool, display: a.display, detail: a.detail, description: a.description, reason: a.reason, blockedPath: a.blockedPath, command: commandOf(e.input), summary: askSummary(a), askedAt: a.askedAt, always: a.suggestions.length > 0, questions: a.questions, plan: a.plan });
     }
   }
   return out.sort((x, y) => x.askedAt - y.askedAt);
@@ -2190,6 +2197,7 @@ module.exports = {
   runningIds,
   awaitingIds,
   pendingPermissions,
+  liveAsks,
   resolveWorkdir,
   terminalInfo,
 };

@@ -551,6 +551,22 @@ async function handle(req, res) {
     }
   }
 
+  // --- Settings › Connect: the approvals page on your network (server/mobile.js) ---
+  // Its code comes only from a POST, which sessions can't send (policy.js).
+  if (p === "/api/mobile" || p.startsWith("/api/mobile/")) {
+    const mobile = require("./mobile");
+    try {
+      const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
+      if (req.method === "GET" && p === "/api/mobile") return sendJson(res, 200, { ok: true, ...mobile.status() });
+      if (req.method === "POST" && p === "/api/mobile") return sendJson(res, 200, { ok: true, ...(await mobile.setEnabled(body.enabled === true)) });
+      if (req.method === "POST" && p === "/api/mobile/code") return sendJson(res, 200, { ok: true, ...mobile.newCode() });
+      if (req.method === "POST" && p === "/api/mobile/revoke") return sendJson(res, 200, { ok: true, ...mobile.revoke(String(body.id || "")) });
+      return sendJson(res, 404, { ok: false, error: "not found" });
+    } catch (e) {
+      return sendJson(res, 400, { ok: false, error: String(e.message || e) });
+    }
+  }
+
   // --- Settings › Skills and Settings › Plugins (server/customize.js) ---
   if (p === "/api/customize/skills" || p.startsWith("/api/customize/")) {
     const customize = require("./customize");
@@ -1274,6 +1290,7 @@ server.listen(PORT, "127.0.0.1", () => {
   setTimeout(() => refreshIdentity(), 1500);
   memory.connect();
   require("./paseo").boot();
+  require("./mobile").boot();
   const config = store.readConfig();
   console.log(`bridge server  ->  http://localhost:${PORT}/api`);
   console.log(`  runs:      ${store.PATHS.runs}`);

@@ -1519,6 +1519,7 @@ final class AppModel {
         case "projects": projects = d["projects"].array.map(Project.init)
         case "mcp": MCPStore.shared.changed(d["agent"].string, live: paneRuns.union([openId]))
         case "identity": identity = d
+        case "mobile": ConnectStore.shared.changed(d)
         case "queue": withAnimation(M.snappy) { queues[d["runId"].string] = d["queue"].array }
         case "delta":
             // Tokens stream at dozens a second: patched into the chat held

@@ -1093,6 +1093,7 @@ module.exports = {
   worktreeState,
   status,
   inbox,
+  titleOf,
   catchup,
   brief,
   merge,

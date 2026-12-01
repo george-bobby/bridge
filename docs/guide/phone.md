@@ -19,7 +19,7 @@ To see Bridge's chats in Paseo on this Mac too, add a host there with Direct con
 - Messages you send from your phone go to the same session as the Mac app's composer. A message sent while a turn runs waits its turn, as it does in Bridge.
 - Starting a new Bridge agent in a folder from Paseo starts a Bridge task there, in that same checkout.
 
-Bridge's Inbox, sources and Details panel stay on the Mac.
+Bridge's Inbox, sources and Details panel stay on the Mac. An iPad too old for Paseo can still answer what's waiting on you in Safari: see [Approvals in a browser](mobile.md).
 
 ## Good to know
 
