@@ -467,11 +467,9 @@ async function defaultBranch(repo) {
   }
 }
 
-/** Where `repo`'s worktrees go: WORKTREE_ROOT for the target repo, else `<repo>-worktrees`. */
+/** Where `repo`'s worktrees go: the sibling folder `<repo>-worktrees`. */
 function worktreeRootFor(repo) {
-  const clean = repo.replace(/\/+$/, "");
-  if (env.worktreeRoot && env.targetRepo && path.resolve(env.targetRepo) === path.resolve(clean)) return path.resolve(env.worktreeRoot);
-  return `${clean}-worktrees`;
+  return `${repo.replace(/\/+$/, "")}-worktrees`;
 }
 
 /**

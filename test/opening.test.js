@@ -1,5 +1,5 @@
 /**
- * What a new worker and a Slack run open with, and the orchestrator's
+ * What a new worker and a Slack-thread worker open with, and the orchestrator's
  * session roster, against a real dashboard,
  * a scratch repo, a scratch data dir and the stub agent. Nothing here touches
  * the real data/ or ~/.claude.
@@ -31,8 +31,6 @@ const ENV = {
   BRIDGE_MCP_HOME: path.join(tmp, "home"),
   BRIDGE_PORT: String(PORT),
   BRIDGE_ENV_FILE: path.join(tmp, "none.env"),
-  TARGET_REPO: REPO,
-  WORKTREE_ROOT: path.join(tmp, "wt"),
   SLACK_USER_NAME: "Alex",
   SLACK_USER_TOKEN: "",
   LINEAR_API_KEY: "",
@@ -86,7 +84,7 @@ test.after(async () => {
 });
 
 test("a worker opens on its brief, no pipeline text; a plan-mode worker is told its mode", async () => {
-  assert.equal((await api("GET", "/api/pipeline")).status, 404, "the pipeline route is gone");
+  assert.equal((await api("POST", "/api/runs/x/event", {})).status, 404, "the event route is gone");
 
   const t = await spawnTask("ABC-12 Fix the export", `Linear issue ABC-12: Fix the export\n${LINEAR}\n\nRead the issue.\nstub:report=ready-for-review`);
   const brief = path.join(DATA, "tasks", t.taskId, "brief.md");
@@ -103,24 +101,36 @@ test("a worker opens on its brief, no pipeline text; a plan-mode worker is told 
   await waitFor(idle(plan.taskId), 15000, "plan worker idle");
 });
 
-test("a Slack thread run invokes the slack-fetch-pipeline skill, with the closing verdict", async () => {
-  const r = await api("POST", "/api/runs", { url: SLACK, start: true });
+test("a Slack thread run is an ordinary worker in its chat's project", async () => {
+  const project = (await api("POST", "/api/projects", { path: REPO })).project;
+  const r = await api("POST", "/api/runs", { url: SLACK, start: true, project: project.id });
   assert.equal(r.ok, true, r.error);
   assert.equal(r.started, true);
   const prompt = await promptOf(r.runId);
-  assert.match(prompt, /^Invoke the `slack-fetch-pipeline` skill/, prompt.slice(0, 200));
-  assert.ok(prompt.includes(SLACK));
-  assert.match(prompt, /"action":"acted"/);
-  assert.match(prompt, /scripts\/emit\.sh/);
-  await waitFor(idle(r.runId), 15000, "pipeline idle");
-  const sys = fs.readFileSync(path.join(DATA, "tasks", r.runId, "system.md"), "utf8");
-  assert.match(sys, /the `slack-fetch-pipeline` skill governs the work/);
+  const brief = path.join(DATA, "tasks", r.runId, "brief.md");
+  assert.equal(prompt, `Read ${brief} and begin.`, prompt.slice(0, 200));
+  const text = fs.readFileSync(brief, "utf8");
+  assert.ok(text.includes(SLACK), "the thread link is the brief");
+  const meta = JSON.parse(fs.readFileSync(path.join(DATA, "tasks", r.runId, "meta.json"), "utf8"));
+  assert.equal(meta.kind, "task");
+  assert.equal(meta.repo, REPO);
+  assert.ok(meta.worktree.includes("-worktrees"), `worktree beside the repo: ${meta.worktree}`);
+  await waitFor(idle(r.runId), 15000, "worker idle");
+  const run = (await api("GET", `/api/runs/${r.runId}`)).run;
+  assert.equal(run.kind, "task");
+  assert.equal(run.project, project.id);
 });
 
-test("`bridge slack` from a project's session starts the worker in that project, not the pipeline repo", async () => {
+test("`bridge slack` from a project's session starts the worker in that project", async () => {
   const other = path.join(tmp, "other");
   fs.mkdirSync(other);
   git(["init", "-q", "-b", "main"], other);
+  git(["config", "user.email", "t@example.com"], other);
+  git(["config", "user.name", "t"], other);
+  git(["config", "commit.gpgsign", "false"], other);
+  fs.writeFileSync(path.join(other, "README.md"), "other\n");
+  git(["add", "."], other);
+  git(["commit", "-q", "-m", "init"], other);
   const project = (await api("POST", "/api/projects", { path: other })).project;
   const url = "https://acme.slack.com/archives/C0123ABCD/p1784615086259090";
   const r = spawnSync(process.execPath, [path.join(ROOT, "bin", "bridge"), "slack", url], { env: { ...ENV, BRIDGE_PROJECT: project.id }, encoding: "utf8" });
@@ -130,7 +140,7 @@ test("`bridge slack` from a project's session starts the worker in that project,
   assert.equal(meta.repo, other);
   const run = await api("GET", `/api/runs/${id}`);
   assert.equal((run.run || run).project, project.id);
-  await waitFor(idle(id), 15000, "pipeline idle");
+  await waitFor(idle(id), 15000, "worker idle");
 });
 
 test("the orchestrator's prompt carries a compact roster; later turns carry only what changed", async () => {

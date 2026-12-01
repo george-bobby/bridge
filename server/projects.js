@@ -9,8 +9,7 @@
  * folder but not moved or removed, and its orchestrator keeps the original
  * `orchestrator` id; every real project gets `orchestrator-<id>`.
  *
- * Stored in data/projects.json, in sidebar order (Default isn't stored). The
- * first project is seeded from TARGET_REPO on first use.
+ * Stored in data/projects.json, in sidebar order (Default isn't stored).
  *
  * `relay` is each project's one switch for its orchestrator (server/relay.js):
  * always in what the API returns, stored only when on. `agent` is the agent its
@@ -152,17 +151,9 @@ function write(all) {
   fs.renameSync(tmp, FILE);
 }
 
-/** Real projects (git checkouts), in sidebar order. Seeds one from TARGET_REPO on first use. */
+/** Real projects (git checkouts), in sidebar order. */
 function list() {
-  let all = read();
-  if (!all.length) {
-    const repo = env.targetRepo;
-    if (repo) {
-      all = [{ id: slug(path.basename(repo)), name: path.basename(repo), path: path.resolve(repo), createdAt: Date.now() }];
-      write(all);
-    }
-  }
-  return all;
+  return read();
 }
 
 const withAuto = (p) => ({ ...p, auto: automation(p.auto), relay: p.relay === true, agent: p.agent || "" });

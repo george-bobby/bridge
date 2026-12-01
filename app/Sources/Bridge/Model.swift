@@ -413,7 +413,7 @@ final class AppModel {
     @ObservationIgnored let terms = TermStore()
     var slack: JSON = .null
     /// What the server worked out (server/identity.js): GitHub, Slack and Linear
-    /// identities, the pipeline repo, and `derived` values for each overridable key.
+    /// identities, and `derived` values for each overridable key.
     var identity: JSON = .null
     func loadIdentity(refresh: Bool = false) async {
         if let out = try? await (refresh ? API.post("/api/identity/refresh") : API.get("/api/identity")) { identity = out }
@@ -1008,7 +1008,7 @@ final class AppModel {
         await act {
             let out = try await API.post("/api/slack/watch/\(API.q(id))", extra.merging(["action": action]) { a, _ in a })
             if action == "start", let run = out["runId"].nonEmpty {
-                self.say("Started the pipeline")
+                self.say("Started a worker")
                 self.open(run)
             }
         }
@@ -1054,13 +1054,13 @@ final class AppModel {
         return ts.isEmpty ? nil : sessions.first { $0.id == ts }
     }
 
-    /// A Slack thread link: New task runs the pipeline on it instead.
+    /// A Slack thread link: New task starts a worker on it instead.
     static func isSlackThread(_ text: String) -> Bool {
         text.trimmingCharacters(in: .whitespacesAndNewlines).range(of: #"^https://[^/]*slack\.com/archives/"#, options: .regularExpression) != nil
     }
 
     @discardableResult
-    func runPipeline(_ permalink: String, project: String? = nil) async -> Bool {
+    func startSlack(_ permalink: String, project: String? = nil) async -> Bool {
         var ok = false
         await act {
             var body: [String: Any] = ["url": permalink, "start": true]
@@ -1799,14 +1799,14 @@ final class AppModel {
 
     // MARK: creating work
 
-    /// The one box work starts from: a Slack thread link opens a chat and runs
-    /// the pipeline; anything else becomes a task, written up either by the
-    /// orchestrator or handed straight to a worker.
+    /// The one box work starts from: a Slack thread link opens a chat and
+    /// starts a worker on it; anything else becomes a task, written up either
+    /// by the orchestrator or handed straight to a worker.
     func create(_ text: String, direct: Bool, project: String?) async -> Bool {
         let repo = project.flatMap { self.project($0)?.path } ?? ""
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return false }
-        if Self.isSlackThread(t) { return await runPipeline(t, project: project) }
+        if Self.isSlackThread(t) { return await startSlack(t, project: project) }
         var ok = false
         await act {
             if direct {

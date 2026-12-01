@@ -45,8 +45,6 @@ const ENV = {
   CLAUDE_BIN: STUB,
   BRIDGE_PORT: String(PORT),
   BRIDGE_ENV_FILE: path.join(tmp, "none.env"),
-  TARGET_REPO: REPO,
-  WORKTREE_ROOT: path.join(tmp, "wt"),
   SLACK_USER_NAME: "Alex",
   BRANCH_PREFIX: "test",
   BRIDGE_TICK_MS: "300",
@@ -148,6 +146,7 @@ test.before(async () => {
   fs.writeFileSync(ENV.CODEX_BIN, `#!/bin/sh\nexec "${process.execPath}" "${STUB}" "$@"\n`, { mode: 0o755 });
   fs.mkdirSync(DATA, { recursive: true });
   await startServer();
+  await api("POST", "/api/projects", { path: REPO });
   assert.equal((await api("GET", "/api/projects")).projects.find((p) => !p.root).relay, false, "relay is off until switched on");
 });
 test.after(async () => {
@@ -1148,7 +1147,7 @@ test("cleanup refuses unpushed work, removes with --force, keeps the branch", as
   assert.deepEqual([...inbox.decisions, ...inbox.todos].filter((x) => x.taskId === t.taskId || x.taskId === u.taskId), []);
 });
 
-test("cleanup removes only a linked worktree: an event naming any other folder can't make it stop what runs there", async () => {
+test("cleanup removes only a linked worktree: a meta naming any other folder can't make it stop what runs there", async () => {
   const plain = path.join(tmp, "not-a-worktree");
   fs.mkdirSync(plain, { recursive: true });
   const sleeper = spawn("sleep", ["60"], { cwd: plain, stdio: "ignore" });
@@ -1160,13 +1159,15 @@ test("cleanup removes only a linked worktree: an event naming any other folder c
       return false;
     }
   };
+  const writeMeta = (id, m) => {
+    const dir = path.join(DATA, "tasks", id);
+    fs.mkdirSync(dir, { recursive: true });
+    fs.writeFileSync(path.join(dir, "meta.json"), JSON.stringify({ id, ...m }));
+  };
   try {
-    // Any session can post emit.sh's event: a folder that isn't a worktree is not recorded.
+    // A folder that isn't a worktree: the archive dialog doesn't offer it and cleanup refuses, even forced.
     const id = "1790000000.000100";
-    await api("POST", `/api/runs/${id}/event`, { phase: "build", text: "Worktree ready", worktree: plain, branch: "test/x" });
-    assert.equal(meta(id).worktree, undefined);
-    // One recorded anyway (an older event, a hand edit): the archive dialog doesn't offer it and cleanup refuses, even forced.
-    fs.writeFileSync(path.join(DATA, "tasks", id, "meta.json"), JSON.stringify({ ...meta(id), worktree: plain }));
+    writeMeta(id, { kind: "task", repo: REPO, worktree: plain, branch: "test/x", status: "new" });
     assert.equal((await api("GET", `/api/runs/${id}/archive`)).worktree.owned, false);
     const r = await api("POST", `/api/tasks/${id}/cleanup`, { force: true });
     assert.equal(r.status, 409);
@@ -1174,24 +1175,19 @@ test("cleanup removes only a linked worktree: an event naming any other folder c
     await new Promise((done) => setTimeout(done, 300));
     assert.ok(alive(), "nothing in the folder was stopped");
     assert.ok(fs.existsSync(plain));
-    // The pipeline's own worktree is recorded and cleaned up; a worker's chat keeps the one Bridge made for it.
-    const wt = path.join(tmp, "wt", "pipeline-run");
-    git(["worktree", "add", "-q", "-b", "test/pipeline-run", wt]);
-    // A copy of its .git file doesn't make another folder a worktree: git's registration points back at the real one.
-    fs.copyFileSync(path.join(wt, ".git"), path.join(plain, ".git"));
-    await api("POST", "/api/runs/1790000000.000300/event", { phase: "build", text: "x", worktree: plain, branch: "test/y" });
-    assert.equal(meta("1790000000.000300").worktree, undefined);
-    assert.match((await api("POST", `/api/tasks/${id}/cleanup`, { force: true })).error || "", /isn't a git worktree/);
+    // A copy of a worktree's .git file doesn't make another folder a worktree: git's registration points back at the real one.
+    const wt = path.join(tmp, "wt", "real-worktree");
+    git(["worktree", "add", "-q", "-b", "test/real-worktree", wt]);
+    const plain2 = path.join(tmp, "copied-git");
+    fs.mkdirSync(plain2, { recursive: true });
+    fs.copyFileSync(path.join(wt, ".git"), path.join(plain2, ".git"));
+    writeMeta("1790000000.000300", { kind: "task", repo: REPO, worktree: plain2, branch: "test/y", status: "new" });
+    assert.match((await api("POST", `/api/tasks/1790000000.000300/cleanup`, { force: true })).error || "", /isn't a git worktree/);
     await new Promise((done) => setTimeout(done, 300));
     assert.ok(alive(), "nothing in the folder was stopped");
-    fs.rmSync(path.join(plain, ".git"));
-    const w = await spawnTask("event target", "stub:report=ready-for-review");
-    await waitFor(idle(w.taskId), 15000);
-    await api("POST", `/api/runs/${w.taskId}/event`, { phase: "build", text: "x", worktree: wt });
-    assert.equal(meta(w.taskId).worktree, w.worktree);
+    // A linked worktree recorded in meta is the archive's and cleanup's target.
     const pid = "1790000000.000200";
-    await api("POST", `/api/runs/${pid}/event`, { phase: "build", text: "Worktree ready", worktree: wt, branch: "test/pipeline-run" });
-    assert.equal(meta(pid).worktree, wt);
+    writeMeta(pid, { kind: "task", repo: REPO, worktree: wt, branch: "test/real-worktree", status: "new" });
     assert.equal((await api("GET", `/api/runs/${pid}/archive`)).worktree.owned, true);
     const c = await api("POST", `/api/tasks/${pid}/cleanup`, {});
     assert.equal(c.ok, true, c.error);
@@ -1201,14 +1197,13 @@ test("cleanup removes only a linked worktree: an event naming any other folder c
   }
 });
 
-test("a worktree another task holds can't be claimed through an event, nor cleaned up through that chat", async () => {
+test("a worktree another task holds isn't cleaned up through a chat whose meta names it", async () => {
   const w = await spawnTask("holder", "stub:wait=20");
   await waitFor(async () => (await api("GET", "/api/state")).jobs.running.includes(w.taskId), 10000, "worker running");
   const s = "1790000000.000400";
-  await api("POST", `/api/runs/${s}/event`, { phase: "build", text: "Worktree ready", worktree: w.worktree, branch: "test/claim" });
-  assert.equal(meta(s).worktree, undefined, "a running worker's worktree isn't another chat's to record");
-  // Recorded anyway (an older event, a hand edit): cleanup and the archive dialog leave it to its holder.
-  fs.writeFileSync(path.join(DATA, "tasks", s, "meta.json"), JSON.stringify({ ...meta(s), worktree: w.worktree }));
+  const dir = path.join(DATA, "tasks", s);
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "meta.json"), JSON.stringify({ id: s, kind: "task", repo: REPO, worktree: w.worktree, branch: "test/claim", status: "new" }));
   assert.equal((await api("GET", `/api/runs/${s}/archive`)).worktree.owned, false);
   const r = await api("POST", `/api/tasks/${s}/cleanup`, { force: true });
   assert.equal(r.status, 409);
@@ -1389,7 +1384,7 @@ test("archiving a chat clears its Inbox items and hides it; unarchiving brings i
 });
 
 test("worktrees live at <repo>-worktrees/<branch minus user/>; a taken name moves on to -2", async () => {
-  const WT = ENV.WORKTREE_ROOT;
+  const WT = `${REPO}-worktrees`;
   const named = await spawnTask("named", "x", { branch: "alex/foo", start: false });
   assert.equal(named.worktree, path.join(WT, "foo"));
   assert.equal(named.branch, "alex/foo");

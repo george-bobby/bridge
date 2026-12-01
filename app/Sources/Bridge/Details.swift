@@ -765,7 +765,7 @@ struct NextStep: View {
         // composer, and Archive removes its worktree.
         if !s.isTask && !s.worked {
             PropSection(title: "Next step") {
-                Button { Task { await model.start(s.id) } } label: { Label("Run the pipeline", systemImage: "play.fill").frame(maxWidth: .infinity) }.buttonStyle(LButton(.primary))
+                Button { Task { await model.start(s.id) } } label: { Label("Start a worker", systemImage: "play.fill").frame(maxWidth: .infinity) }.buttonStyle(LButton(.primary))
             }
         }
     }

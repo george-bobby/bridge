@@ -117,8 +117,8 @@ test("Bridge's own API: a session writes only what bin/bridge sends; reads pass"
   }
   assert.equal(verdict(`printf 'POST /api/config' | nc 127.0.0.1 ${port}`), "deny");
   assert.equal(verdict(`exec 3<>/dev/tcp/127.0.0.1/${port}`), "deny");
-  // Every route bin/bridge writes to (bin/bridge `call("POST", …)`), plus emit.sh's event.
-  for (const p of ["/api/tasks", "/api/runs", "/api/runs/t-1/followup", "/api/runs/t-1/event", "/api/runs/t-1/agent", "/api/tasks/t-1/relaunch", "/api/tasks/t-1/declare", "/api/tasks/t-1/plan", "/api/tasks/t-1/cleanup", "/api/decisions/d-1", "/api/slack/watch/s-1"]) {
+  // Every route bin/bridge writes to (bin/bridge `call("POST", …)`).
+  for (const p of ["/api/tasks", "/api/runs", "/api/runs/t-1/followup", "/api/runs/t-1/agent", "/api/tasks/t-1/relaunch", "/api/tasks/t-1/declare", "/api/tasks/t-1/plan", "/api/tasks/t-1/cleanup", "/api/decisions/d-1", "/api/slack/watch/s-1"]) {
     assert.equal(verdict(`curl -X POST ${at(p)} -d '{}'`), "pass", p);
   }
   // Your to-dos are the asks you dismissed: only the app ticks them off.
@@ -142,7 +142,7 @@ test("Bridge's own API under another spelling of loopback is still Bridge's", ()
   for (const c of [`curl -X POST http://127.0.0.1:0${port}/api/config -d '{}'`, `curl -XPOST localhost:00${port}/api/env -d x`, `printf 'POST /api/config' | nc 127.0.0.1 0${port}`, `socat - TCP:127.0.0.1:0${port}`, `exec 3<>/dev/tcp/127.0.0.1/0${port}`]) {
     assert.equal(verdict(c), "deny", c);
   }
-  assert.equal(verdict(`curl -X POST http://2130706433:${port}/api/runs/t-1/event -d '{}'`), "pass", "bin/bridge's routes stay open");
+  assert.equal(verdict(`curl -X POST http://2130706433:${port}/api/runs/t-1/followup -d '{}'`), "pass", "bin/bridge's routes stay open");
   assert.equal(verdict("curl -X POST https://example.com/hook -d x"), "ask", "an outward write still asks");
   assert.equal(verdict(`node -e "fetch('https://example.com/x', { method: 'POST' })"`), "pass", "a script's outward call isn't this rule's");
 });
@@ -357,7 +357,7 @@ test("the hook reads Claude Code's permission mode: bypass relaxes routine write
   const data = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-mode-"));
   const hook = path.join(__dirname, "..", "hooks", "guard.js");
   const run = (command, permission_mode, session = { BRIDGE_PROJECT: "", BRIDGE_TASK_ID: "" }) => {
-    const r = spawnSync(process.execPath, [hook], { input: JSON.stringify({ tool_name: "Bash", tool_input: { command }, permission_mode, cwd: data }), encoding: "utf8", env: { ...process.env, BRIDGE_DATA_DIR: data, BRIDGE_ENV_FILE: path.join(data, "none.env"), TARGET_REPO: "", ...session } });
+    const r = spawnSync(process.execPath, [hook], { input: JSON.stringify({ tool_name: "Bash", tool_input: { command }, permission_mode, cwd: data }), encoding: "utf8", env: { ...process.env, BRIDGE_DATA_DIR: data, BRIDGE_ENV_FILE: path.join(data, "none.env"), ...session } });
     assert.ok(!r.error && !r.signal && r.status === 0, `the hook ran: ${r.error || r.signal || r.stderr}`);
     return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput : { permissionDecision: "pass" };
   };
@@ -448,7 +448,8 @@ test("Bridge's own state: a session writes only its report and memory proposals 
     for (const tool of ["Write", "Edit", "MultiEdit"]) assert.equal(v(tool, path.join(data, rel)), "deny", `${tool} ${rel}`);
   }
   assert.equal(v("NotebookEdit", path.join(data, "x.ipynb")), "deny");
-  for (const rel of ["tasks/t-1/report.md", "memory/web/.proposed/feedback-x.md", "runs/plans/1790000000.000100.md"]) assert.equal(v("Write", path.join(data, rel)), "pass", rel);
+  for (const rel of ["tasks/t-1/report.md", "memory/web/.proposed/feedback-x.md"]) assert.equal(v("Write", path.join(data, rel)), "pass", rel);
+  assert.equal(v("Write", path.join(data, "runs/plans/1790000000.000100.md")), "deny", "no other file in Bridge's state is a session's");
   for (const p of ["/tmp/config.json", path.join(path.dirname(data), "data-notes.md")]) assert.equal(v("Write", p), "pass", p);
   // Through a link it is the same file.
   const link = path.join(fs.mkdtempSync(path.join(require("os").tmpdir(), "bridge-link-")), "cfg.json");

@@ -74,52 +74,16 @@ function num(key, fallback) {
   return Number.isFinite(v) ? v : fallback;
 }
 
-/** `Name:U123,Other:U456` -> [{ name, id }]. Used for the roster the pipeline
- *  weighs when deciding whether a thread earns a Linear ticket. */
-function roster(key) {
-  return str(key)
-    .split(",")
-    .map((entry) => entry.trim())
-    .filter(Boolean)
-    .map((entry) => {
-      const i = entry.lastIndexOf(":");
-      return i < 0
-        ? { name: entry, id: "" }
-        : { name: entry.slice(0, i).trim(), id: entry.slice(i + 1).trim() };
-    })
-    .filter((p) => p.name);
-}
-
 /**
  * Every value the prompts and the code are parameterised on, resolved once.
- *
- * This is also the substitution table for `skills/` — see server/render.js —
- * so a `{{SLACK_USER_ID}}` in a prompt and `env.slackUserId` in the server can
- * never drift apart.
  */
 const env = {
   // --- who the bridge acts as ---------------------------------------------
-  slackUserId: str("SLACK_USER_ID"),
   slackUserName: str("SLACK_USER_NAME", "the user"),
   githubLogin: str("GITHUB_LOGIN"),
-  // owner/name of the repo PRs are opened against.
-  githubRepo: str("GITHUB_REPO"),
 
-  // --- what the pipeline works on ----------------------------------------
-  targetRepo: str("TARGET_REPO"),
-  targetScope: str("TARGET_SCOPE"),
-  // Where a run creates its git worktree. Empty means a sibling folder of the
-  // repo named `<repo>-worktrees`.
-  worktreeRoot: str("WORKTREE_ROOT"),
   defaultDir: str("DEFAULT_DIR"),
-  productName: str("PRODUCT_NAME", "the product"),
-  productUrl: str("PRODUCT_URL"),
 
-  // --- Linear -------------------------------------------------------------
-  linearWorkspace: str("LINEAR_WORKSPACE"),
-  linearTeam: str("LINEAR_TEAM"),
-  linearProject: str("LINEAR_PROJECT"),
-  linearIssuePrefix: str("LINEAR_ISSUE_PREFIX", "ISSUE"),
   // Personal API key for the Linear view. Read by the server only, never sent
   // to the app or a session; empty hides the view's data.
   linearApiKey: str("LINEAR_API_KEY"),
@@ -139,10 +103,6 @@ const env = {
   // Linear key.
   slackUserToken: str("SLACK_USER_TOKEN"),
 
-  // --- who gets a ticket filed for them, and who doesn't ------------------
-  productTeam: roster("SLACK_PRODUCT_TEAM"),
-  engineerTeam: roster("SLACK_ENGINEER_TEAM"),
-
   // --- runtime ------------------------------------------------------------
   port: num("BRIDGE_PORT", 4319),
   launchdLabel: str("LAUNCHD_LABEL", "local.bridge"),
@@ -150,7 +110,6 @@ const env = {
   // directories holding `claude` and `uvx` have to be named somewhere. The
   // dashboard runs under launchd and spawns every job, so its jobs inherit this.
   extraPath: str("EXTRA_PATH", `${process.env.HOME || "~"}/.local/bin:/opt/homebrew/bin`),
-  pipelineModel: str("PIPELINE_MODEL", "opus"),
   // Extra MCP tool-name prefixes the guard treats as read-only, for tools on
   // your own MCP servers that don't start with a read verb. Comma-separated
   // regex fragments, e.g. `docs_,brain_,ddsql_(get|read)`.
@@ -174,24 +133,14 @@ const env = {
   // of GitHub, Linear and your repos.
   demo: str("BRIDGE_DEMO") === "1",
 
-  // Named in server/render.js's "you haven't set this yet" error, so the message
-  // points at the file the reader actually has to edit.
   ENV_FILE,
 
   // What .env itself says for the keys Bridge can also work out (server/
   // identity.js): an explicit value here is an override and always wins.
   raw: {
     githubLogin: str("GITHUB_LOGIN"),
-    githubRepo: str("GITHUB_REPO"),
     branchPrefix: str("BRANCH_PREFIX"),
-    slackUserId: str("SLACK_USER_ID"),
     slackUserName: str("SLACK_USER_NAME"),
-    linearWorkspace: str("LINEAR_WORKSPACE"),
-    linearTeam: str("LINEAR_TEAM"),
-    linearIssuePrefix: str("LINEAR_ISSUE_PREFIX"),
-    targetRepo: str("TARGET_REPO"),
-    productName: str("PRODUCT_NAME"),
-    pipelineModel: str("PIPELINE_MODEL"),
     extraPath: str("EXTRA_PATH"),
   },
 };

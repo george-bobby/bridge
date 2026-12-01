@@ -12,15 +12,15 @@
  *
  *   - a thread with a chat already: the message goes into that chat (unread),
  *     and its agent sees it at the start of its next turn. A follow-up in a
- *     worked thread is never a second pipeline run.
+ *     worked thread is never a second worker.
  *   - anything else: an Inbox item (who, where, what) you can Start, open or
  *     dismiss. Everything is filed, including what the triage would skip: a
  *     skip you cannot see is a decision nobody can correct.
  *
  * Modes (`slackWatch`): "off"; "watch" files and notifies; "triage" also hands
- * new items to Default's orchestrator, which starts the actionable ones
- * (`bridge slack`) and records a verdict on the rest (`bridge triage`). Triage
- * is its own switch: it doesn't wait on a project's relay.
+ * new items to Default's orchestrator, which starts workers on the actionable
+ * ones (`bridge slack`) and records a verdict on the rest (`bridge triage`).
+ * Triage is its own switch: it doesn't wait on a project's relay.
  *
  * A first tick only sets the watermark, so turning this on never replays
  * history. State lives in data/slack-watch.json.
@@ -315,7 +315,7 @@ function handToOrchestrator(items) {
     "",
     ...items.map((i) => `- ${i.id} · ${i.kind === "mention" ? "mentioned" : "posted"} by ${i.who} in ${i.channel || "Slack"}: "${String(i.text).replace(/\s+/g, " ").slice(0, 400)}"${i.permalink ? ` ${i.permalink}` : ""}`),
     "",
-    `Triage each one. Real work for a worker (a bug, a request, a question about the code): start the pipeline with \`${BRIDGE} slack <permalink>\` unless a live worker already owns it. Everything else: \`${BRIDGE} triage <id> skip "<reason>"\`. Work that should wait for ${USER}: \`${BRIDGE} triage <id> actionable "<reason>"\`. When unsure, skip: a missed mention is cheaper than a PR off a casual one.`,
+    `Triage each one. Real work for a worker (a bug, a request, a question about the code): start a worker on the thread with \`${BRIDGE} slack <permalink>\` unless a live worker already owns it. Everything else: \`${BRIDGE} triage <id> skip "<reason>"\`. Work that should wait for ${USER}: \`${BRIDGE} triage <id> actionable "<reason>"\`. When unsure, skip: a missed mention is cheaper than a PR off a casual one.`,
     `Then tell ${USER} in 1-3 lines what you started and what you skipped.`,
   ];
   require("./harness").note(lines.join("\n"));

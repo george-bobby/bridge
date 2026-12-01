@@ -11,10 +11,9 @@ data/       runtime state (gitignored; config.example.json is the template)
 docs/       guide/ (the user guide, also Settings › Docs in the app), dev/ (the reference behind AGENTS.md), the Slack app manifest, screenshots
 hooks/      guard.js, the safety hook every session loads
 prompts/    orchestrator.md, worker.md and rules.md (Common rules), the harness's instructions
-scripts/    install.sh, build.sh, update.sh, demo.js, smoke.sh, lint.js, test.js, emit.sh (run narration), launchd.plist, icon.swift
+scripts/    install.sh, build.sh, update.sh, demo.js, smoke.sh, lint.js, test.js, launchd.plist, icon.swift
 server/     the Node server (stdlib only): index.js routes; jobs (sessions), harness, tasks,
             watch (Slack), slack, sources (GitHub, Linear, ports), store, policy, memory, ...
-skills/     the Slack pipeline skill, rendered with values from .env (skills.local/ overrides it)
 test/       npm test: policy, report parsing, end to end against stub.js
 ```
 

@@ -152,7 +152,6 @@ struct SettingEntry {
         .init(pane: .sources, title: "Linear", words: "linear issues api key team tickets", query: "linear"),
         .init(pane: .sources, title: "Slack", words: "slack token mentions channels threads", query: "slack"),
         .init(pane: .sources, title: "Slack watch", words: "slack watch mentions mode off triage poll interval check every minutes watched channels", query: "slack watch"),
-        .init(pane: .sources, title: "Slack pipeline", words: "slack pipeline works in model reply linear ticket bot review memories", query: "slack pipeline"),
         .init(pane: .sources, title: "Vercel", words: "vercel deployments token", query: "vercel"),
         .init(pane: .sources, title: "incident.io", words: "incident.io incidents api key", query: "incidents"),
         .init(pane: .sources, title: "Granola", words: "granola meeting notes api key", query: "granola"),
@@ -543,14 +542,10 @@ struct EnvField: View {
     @StateObject private var shown = Box(false)
 
     static let titles: [String: String] = [
-        "SLACK_USER_TOKEN": "User OAuth token", "SLACK_USER_ID": "Member ID", "SLACK_USER_NAME": "Display name",
-        "SLACK_PRODUCT_TEAM": "Product team", "SLACK_ENGINEER_TEAM": "Engineering team",
-        "GITHUB_LOGIN": "GitHub login", "GITHUB_REPO": "Pull request repository",
-        "LINEAR_API_KEY": "Personal API key", "LINEAR_WORKSPACE": "Workspace", "LINEAR_TEAM": "Team",
-        "LINEAR_ISSUE_PREFIX": "Issue prefix", "LINEAR_PROJECT": "Project",
-        "TARGET_REPO": "Pipeline repository", "TARGET_SCOPE": "Subdirectory scope", "WORKTREE_ROOT": "Worktree folder", "BRANCH_PREFIX": "Branch prefix",
-        "PRODUCT_NAME": "Product name", "PRODUCT_URL": "Product URL",
-        "BRIDGE_PORT": "Server port", "LAUNCHD_LABEL": "launchd label", "PIPELINE_MODEL": "Pipeline model",
+        "SLACK_USER_TOKEN": "User OAuth token", "SLACK_USER_NAME": "Display name",
+        "GITHUB_LOGIN": "GitHub login", "BRANCH_PREFIX": "Branch prefix",
+        "LINEAR_API_KEY": "Personal API key",
+        "BRIDGE_PORT": "Server port", "LAUNCHD_LABEL": "launchd label",
         "EXTRA_PATH": "Extra PATH", "MCP_READ_PREFIXES": "Read-only MCP prefixes",
         "VERCEL_TOKEN": "Access token", "VERCEL_TEAM_ID": "Vercel team", "INCIDENT_API_KEY": "API key", "GRANOLA_API_KEY": "API key",
         "DD_API_KEY": "API key", "DD_APP_KEY": "Application key", "DD_SITE": "Site",
@@ -558,10 +553,7 @@ struct EnvField: View {
         "DEFAULT_DIR": "Default folder",
     ]
     static let details: [String: String] = [
-        "SLACK_PRODUCT_TEAM": "Ticket hints, as Name:MemberID,Name:MemberID",
-        "SLACK_ENGINEER_TEAM": "Ticket hints, as Name:MemberID,Name:MemberID",
-        "SLACK_USER_NAME": "How the pipeline refers to you",
-        "PRODUCT_NAME": "Named in the skill the pipeline renders",
+        "SLACK_USER_NAME": "How Bridge refers to you",
     ]
     static func title(_ key: String) -> String { titles[key] ?? key }
 
@@ -915,7 +907,7 @@ struct SourceSettings: View {
     static let groups: [(SourceKind, String)] = [
         (.github, "github pull requests gh login checks default account accounts"),
         (.linear, "linear issues api key team tickets"),
-        (.slack, "slack token watch mentions channels pipeline threads triage"),
+        (.slack, "slack token watch mentions channels threads triage"),
         (.vercel, "vercel deployments token"),
         (.incidents, "incident.io incidents api key"),
         (.granola, "granola meeting notes api key only my private shared public"),
@@ -1005,18 +997,11 @@ struct SourceSettings: View {
     }
 
     var linear: some View {
-        let teams = id["linear"]["teams"].array
         let on = model.linear["configured"].bool
         return VStack(alignment: .leading, spacing: 0) {
             SourceHeader(kind: .linear, title: "Linear", detail: "Issues assigned to you, cross-linked to the sessions working on them. Sessions never see the key.", connected: on, status: id["linear"]["org"].nonEmpty ?? model.linear["viewer"].nonEmpty ?? "")
             SSection(title: "") {
                 ForEach(env.rows(["LINEAR_API_KEY"], ""), id: \.self) { EnvField(env: env, e: $0) }
-                if on && !teams.isEmpty {
-                    SRow(title: "Team", detail: "Where the Slack pipeline files tickets; their keys start with its prefix") {
-                        SSelect(value: model.config["harness"]["linearTeam"].nonEmpty ?? teams.first?["key"].string ?? "",
-                                choices: teams.map { ($0["key"].string, "\($0["name"].string) · \($0["key"].string)") }) { save(["linearTeam": $0]) }
-                    }
-                }
             }
         }
     }
@@ -1042,7 +1027,6 @@ struct SourceSettings: View {
             }
             if on {
                 SlackWatchSettings()
-                SlackPipelineSettings()
             }
         }
     }
@@ -1116,49 +1100,6 @@ struct GranolaMine: View {
             SToggle(on: Binding(get: { model.config["harness"]["granolaMine"].bool }, set: { v in Task { await model.saveConfig(["harness": ["granolaMine": v]]) } }))
         }
     }
-}
-
-/// Where a run started from a Slack thread works, with which model, and what it may prepare.
-struct SlackPipelineSettings: View {
-    @Environment(AppModel.self) var model
-
-    var h: JSON { model.config["harness"] }
-    var repo: JSON { model.identity["repo"] }
-
-    var body: some View {
-        SSection(title: "Slack pipeline", detail: "What a run started from a Slack thread works on, and may prepare for you") {
-            let real = model.projects.filter { !$0.root }
-            if !real.isEmpty {
-                SRow(title: "Works in", detail: repo["github"].nonEmpty.map { "Opens pull requests on \($0)" } ?? "The project Slack threads are worked in") {
-                    SSelect(value: h["pipelineProject"].nonEmpty ?? repo["project"].nonEmpty ?? real.first?.id ?? "", choices: real.map { ($0.id, $0.name) }) { save(["pipelineProject": $0]) }
-                }
-            }
-            SRow(title: "Model", detail: "The Claude model the pipeline runs on") {
-                let catalog = model.models(for: .claude).map { ($0["id"].string, $0["label"].nonEmpty ?? $0["id"].string) }
-                SSelect(value: h["pipelineModel"].nonEmpty ?? model.identity["derived"]["PIPELINE_MODEL"].nonEmpty ?? "opus",
-                        choices: catalog.isEmpty ? [("opus", "Opus"), ("sonnet", "Sonnet")] : catalog) { save(["pipelineModel": $0]) }
-            }
-            toggle("Draft the reply in the thread", "reply", "Posted only after you approve it")
-            let noLinear = model.project(h["pipelineProject"].nonEmpty ?? repo["project"].nonEmpty ?? real.first?.id ?? "")?.noLinear ?? false
-            if noLinear {
-                SRow(title: "Offer a Linear ticket", detail: "Off: the pipeline project's Linear team is None") {
-                    SToggle(on: .constant(false)).disabled(true)
-                }
-            } else {
-                toggle("Offer a Linear ticket", "createLinearIssue", "Created only after you approve it")
-            }
-            toggle("Wait for bot review, then resolve", "botReview", "After the PR opens, wait for the review bots, then run /resolve")
-            toggle("Propose memories", "saveToMemory", "Nothing is saved without your approval")
-        }
-    }
-
-    func toggle(_ title: String, _ key: String, _ hint: String) -> some View {
-        SRow(title: title, detail: hint) {
-            SToggle(on: Binding(get: { model.config[key].bool }, set: { v in Task { await model.saveConfig([key: v]) } }))
-        }
-    }
-
-    func save(_ patch: [String: Any]) { Task { await model.saveConfig(["harness": patch]); await model.loadIdentity() } }
 }
 
 /// server/watch.js: what Bridge reads from Slack on its own, and how often.

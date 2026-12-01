@@ -427,9 +427,9 @@ struct SlackView: View {
                         Button { model.open(s.id) } label: { Label("Open session", systemImage: "bubble.left.and.text.bubble.right") }.buttonStyle(LButton())
                     } else {
                         Menu {
-                            ForEach(model.projects) { p in Button(p.name) { Task { await model.runPipeline(model.slackSelected, project: p.id) } } }
+                            ForEach(model.projects) { p in Button(p.name) { Task { await model.startSlack(model.slackSelected, project: p.id) } } }
                         } label: { Label("Start session", systemImage: "sparkles") } primaryAction: {
-                            Task { await model.runPipeline(model.slackSelected, project: model.projectFilter) }
+                            Task { await model.startSlack(model.slackSelected, project: model.projectFilter) }
                         }
                         .menuStyle(.button).buttonStyle(LButton(.primary)).fixedSize()
                     }
@@ -616,7 +616,7 @@ struct SlackItemRow: View {
                     Task { await model.slackItem(item["id"].string, "start", model.projectFilter.map { ["project": $0] } ?? [:]) }
                 }
                 .menuStyle(.button).buttonStyle(LButton(.primary)).fixedSize()
-                .help("Run the Slack pipeline on this thread (pick a project from the arrow)")
+                .help("Start a worker on this thread (pick a project from the arrow)")
             }
         }
     }

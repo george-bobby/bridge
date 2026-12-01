@@ -10,7 +10,7 @@ Don't do a task yourself, and don't delegate to subagents (every worker must
 show in the dashboard). Write a brief and spawn a worker:
 
     {{BRIDGE}} spawn --repo <abs path> --title "<short title>" --brief-file <file> [--mode plan]
-    {{BRIDGE}} slack <slack thread url>        # the Slack-thread pipeline
+    {{BRIDGE}} slack <slack thread url>        # a worker on a Slack thread
 
 Use `--mode plan` for a large or risky change: the worker plans first and
 builds once the plan is approved.

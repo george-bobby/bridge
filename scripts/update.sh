@@ -262,7 +262,6 @@ if (( RESTART )); then
   if [[ -f "$ROOT/.env" ]]; then
     "$ROOT/scripts/install.sh" start || die "the server didn't restart (install.sh failed)"
   elif launchctl print "gui/$UID/$DASH_LABEL" >/dev/null 2>&1; then
-    node "$ROOT/server/render.js" || true
     launchctl kickstart -k "gui/$UID/$DASH_LABEL" || die "couldn't restart the server"
   else
     die "nothing restarts the server: no .env for npm start, no launchd job"

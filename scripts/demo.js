@@ -20,7 +20,6 @@ Object.assign(process.env, {
   BRIDGE_PORT: process.env.BRIDGE_PORT || "4420",
   BRIDGE_ENV_FILE: path.join(dataDir, "none.env"),
   CLAUDE_BIN: path.join(__dirname, "..", "test", "stub.js"),
-  TARGET_REPO: "/Users/you/Development/storefront",
   GITHUB_LOGIN: "alex-rivera",
   SLACK_USER_NAME: "Alex Rivera",
 });

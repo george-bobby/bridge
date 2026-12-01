@@ -8,7 +8,7 @@
  *   bridge spawn --repo <path> --title "<t>" (--brief "<text>" | --brief-file <f>) [--branch b] [--agent a] [--agent-model m] [--mode plan|manual|acceptEdits|bypassPermissions] [--no-start]
  *   bridge usage                              compact plan usage for every agent
  *   bridge agent <id> <agent> [--model m]     switch that chat on its next turn
- *   bridge slack <slack thread url>
+ *   bridge slack <slack thread url>           start a worker on a Slack thread
  *   bridge status [--since 3h] [--json]       decisions waiting, the user's to-dos, every task; --since adds what happened
  *   bridge sessions [--project <id> | --all] [--json]   every chat (an orchestrator sees its own scope)
  *   bridge read <id>                          any chat: briefing, report, recent turns, transcript path

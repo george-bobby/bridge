@@ -1,15 +1,15 @@
 /**
  * Persistence for the dashboard.
  *
- *   config.json     the pipeline gates and the job defaults (Settings writes it)
- *   runs/<id>.json  the chat record — one file per Slack thread you handed the
- *                   bridge, holding the whole conversation: the Slack message,
- *                   every phase the pipeline reported, the outcome, and every
- *                   follow-up you typed plus what Claude did about it.
+ *   config.json     the harness settings and the job defaults (Settings writes it)
+ *   runs/<id>.json  the chat record — one file per chat: a task you spawned, a
+ *                   Slack thread you handed the bridge, an orchestrator. It
+ *                   holds the whole conversation: what was asked, every turn
+ *                   and follow-up, and what came back.
  *
- * Nothing here is written by a background process. A chat exists because you
- * pasted its Slack link (or a run you started from a terminal narrated itself
- * through scripts/emit.sh).
+ * Nothing here is written by a background process. A Slack chat exists because
+ * you pasted its link or the watch filed the thread; starting it spawns an
+ * ordinary worker.
  *
  * Per-run files rather than one big log because a follow-up streams for
  * minutes: appending a token to a 5MB JSON array means rewriting 5MB.
@@ -34,10 +34,6 @@ const PATHS = {
   runs: RUNS_DIR,
 };
 
-// The toggles the pipeline is gated on, passed through to slack-fetch-pipeline
-// as `toggles`.
-const TOGGLE_KEYS = ["createLinearIssue", "botReview", "saveToMemory", "reply"];
-
 /* --------------------------------------------------------------- job opts */
 
 /**
@@ -50,7 +46,7 @@ const PERMISSION_MODES = ["plan", "manual", "acceptEdits", "bypassPermissions"];
 const EFFORT_LEVELS = ["", "low", "medium", "high", "xhigh", "max"];
 
 const DEFAULT_JOB_OPTS = {
-  model: env.pipelineModel,
+  model: "opus",
   // How much the session may do unattended: plan, manual and acceptEdits hand
   // it less rope, and their prompts reach you (the ask lifecycle in jobs.js).
   permissionMode: "bypassPermissions",
@@ -171,12 +167,6 @@ function sanitizeHarness(patch, base) {
   if (["off", "watch", "triage"].includes(patch.slackWatch)) out.slackWatch = patch.slackWatch;
   // Granola: list only the notes you own (Settings › Sources › Granola).
   if (patch.granolaMine != null) out.granolaMine = Boolean(patch.granolaMine);
-  // Picked in Settings instead of typed into .env (server/identity.js): the
-  // project Slack threads are worked in, the Linear team tickets go to, and the
-  // Slack pipeline's model. "" falls back to .env.
-  if (patch.pipelineProject != null && /^[a-z0-9-]{0,40}$/.test(String(patch.pipelineProject))) out.pipelineProject = String(patch.pipelineProject);
-  if (patch.linearTeam != null && /^[A-Za-z0-9]{0,12}$/.test(String(patch.linearTeam))) out.linearTeam = String(patch.linearTeam).toUpperCase();
-  if (patch.pipelineModel != null && /^[\w.:\[\]-]{0,64}$/.test(String(patch.pipelineModel))) out.pipelineModel = String(patch.pipelineModel);
   // The GitHub feed's default account (Settings › Sources): a login gh holds, checked by the route; "" is gh's active one.
   if (patch.githubAccount != null && /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))?$/.test(String(patch.githubAccount))) out.githubAccount = String(patch.githubAccount);
   if (Number.isFinite(Number(patch.slackPollSec)) && patch.slackPollSec !== "") out.slackPollSec = int(patch.slackPollSec, 30, 3600);
@@ -206,16 +196,6 @@ function packHarness(h) {
 }
 
 const DEFAULT_CONFIG = {
-  // Offer to file a Linear ticket once the verdict is in. The run drafts it and
-  // asks you before creating anything.
-  createLinearIssue: true,
-  // After the PR opens, wait for the review bots that run on every push to a
-  // ready PR, then run /resolve.
-  botReview: true,
-  // Let a pipeline run propose a memory (server/memory.js); nothing is kept
-  // until you approve it on the Memory page.
-  saveToMemory: true,
-  reply: true,
   // The harness: how outcomes reach you.
   harness: { ...DEFAULT_HARNESS },
   // The starting point for every new chat's job options. A chat that has been
@@ -257,7 +237,6 @@ function readConfig() {
     followup: { ...DEFAULT_CONFIG.followup, ...raw.followup },
     harness: sanitizeHarness(raw.harness, DEFAULT_HARNESS),
   };
-  for (const key of TOGGLE_KEYS) if (key in raw) config[key] = Boolean(raw[key]);
   return config;
 }
 
@@ -266,9 +245,6 @@ function readConfig() {
 // chat with none runs in Default's folder (jobs.resolveWorkdir).
 function writeConfig(patch) {
   const next = readConfig();
-  for (const key of TOGGLE_KEYS) {
-    if (key in patch) next[key] = Boolean(patch[key]);
-  }
   if (patch.followup && typeof patch.followup === "object") {
     const { workdir, ...opts } = sanitizeJobOpts(patch.followup);
     Object.assign(next.followup, opts);
@@ -361,8 +337,8 @@ function summariseUsage() {
 
 /* -------------------------------------------------------------------- runs */
 
-// runId is a Slack ts ("1784560120.179279"). Never trust it as a filename —
-// it arrives over HTTP from emit.sh and the app.
+// runId is a Slack ts ("1784560120.179279") or a task id ("t-260101-...").
+// Never trust it as a filename — it arrives over HTTP.
 function safeId(runId) {
   const id = String(runId || "").trim();
   return /^[A-Za-z0-9._-]{1,80}$/.test(id) && !id.startsWith(".") ? id : null;
@@ -393,8 +369,8 @@ function blankRun(id, seed = {}) {
     text: seed.text || "",
     permalink: seed.permalink || "",
     // pending  added from a Slack link, no job has touched it yet
-    // running  a pipeline or a follow-up is in flight
-    // acted / skipped / error  terminal, as reported by the pipeline
+    // running  a worker or a follow-up is in flight
+    // acted / skipped / error  terminal, as reported by the run
     action: seed.action || "pending",
     outcome: seed.outcome || "",
     prUrl: seed.prUrl || "",
@@ -544,8 +520,8 @@ function saveRun(run) {
  * turn cut off mid-stream ends as stopped, keeping what it streamed (its
  * session resumes on the next message), with its steers unread; every
  * subagent or background command still marked running is stopped and every
- * ask cancelled (kept, since it did happen); a pipeline still marked running
- * is interrupted. Written without saveRun's updatedAt bump, so a restart marks
+ * ask cancelled (kept, since it did happen); a run still marked running is
+ * interrupted. Written without saveRun's updatedAt bump, so a restart marks
  * nothing unread.
  */
 function settleInterrupted() {
@@ -591,7 +567,7 @@ function settleInterrupted() {
 /**
  * Every chat, newest first, as the sidebar needs them.
  *
- * Summarised rather than whole: a thread carrying a 40-minute pipeline run is
+ * Summarised rather than whole: a thread carrying a 40-minute worker run is
  * megabytes of transcript, and the sidebar draws one line from it. The two
  * halves are never wanted apart — every caller (the SSE seed, GET /api/runs,
  * and the four `runs` broadcasts) wants exactly this — so they are one call.
@@ -754,7 +730,7 @@ function appendMessage(run, msg) {
  * starting a second, half-informed run against the same request.
  */
 
-/** Has a pipeline or a job actually run against this thread? */
+/** Has a worker actually run against this chat? */
 function hasWorked(run) {
   return (
     hasSession(run) ||
@@ -800,10 +776,9 @@ function parseSlackLink(link) {
 /**
  * Open (or create) the chat for a pasted Slack link.
  *
- * Nothing is fetched here — this process holds no Slack credentials. The chat
- * starts as just the link; the pipeline reads the thread through the Slack
- * connector inside its Claude session and narrates who asked and what they
- * said back into the chat (see emit.sh's `who=`/`message=` fields).
+ * Nothing is fetched here — this process holds no Slack credentials beyond
+ * the user's token. The chat starts as just the link; the caller fills in who
+ * asked and what they said from the Slack connector when it has one.
  */
 function createFromLink(link) {
   const parsed = parseSlackLink(link);

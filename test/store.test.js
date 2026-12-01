@@ -110,12 +110,13 @@ test("config.json keeps only the harness settings that differ from the defaults"
   store.writeConfig({ harness: { slackPollSec: 120, mcp: { orchestrator: "none", worker: "all" }, policy: {} } });
   assert.equal(stored(), undefined, "back on the defaults: nothing stored");
   assert.deepEqual(store.readConfig().harness.mcp, { orchestrator: "none", worker: "all" });
-  // A file that holds every default (as older versions wrote it) sheds them on the next save.
+  // A file that holds every default (as older versions wrote it) sheds them on
+  // the next save, and a stray top-level key goes with them.
   const defaults = store.readConfig().harness;
   fs.writeFileSync(file, JSON.stringify({ reply: false, harness: { ...defaults, slackPollSec: 300, policy: { chat: "allow" } } }));
-  store.writeConfig({ botReview: true });
+  store.writeConfig({ followup: { model: "opus" } });
   assert.deepEqual(stored(), { slackPollSec: 300, policy: { chat: "allow" } });
-  assert.equal(store.readConfig().reply, false, "the toggles are kept as they were");
+  assert.equal(store.readConfig().reply, undefined, "a key writeConfig doesn't know is dropped");
   fs.rmSync(file);
 });
 

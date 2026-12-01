@@ -14,7 +14,7 @@ process.env.BRIDGE_DATA_DIR = path.join(tmp, "data");
 process.env.BRIDGE_ENV_FILE = path.join(tmp, "none.env");
 process.env.CLAUDE_CONFIG_DIR = path.join(tmp, "claude");
 process.env.CLAUDE_BIN = path.join(__dirname, "stub.js");
-process.env.TARGET_REPO = REPO;
+process.env.DEFAULT_DIR = REPO;
 // A cursor-agent that's installed and reports one server ready.
 const fakeCursor = path.join(tmp, "cursor-agent");
 fs.writeFileSync(fakeCursor, `#!/bin/sh\ncase "$1" in --version) echo 1.0;; mcp) echo "files: ready";; esac\n`, { mode: 0o755 });
