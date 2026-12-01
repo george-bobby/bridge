@@ -298,7 +298,7 @@ struct Transcript: View {
 
     var body: some View {
         let messages = run["messages"].array
-        let nav = holder.nav, quote = holder.quote
+        let nav = holder.nav, selection = holder.selection
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 26) {
@@ -332,8 +332,8 @@ struct Transcript: View {
                 .frame(maxWidth: .infinity)
             }
             .scrollIndicators(.never)
-            .environment(\.selectionQuote, quote)
-            .background(SelectionAnchor(quote: quote))
+            .environment(\.transcriptSelection, selection)
+            .background(SelectionAnchor(selection: selection))
             .scrollPosition(id: Binding(get: { nav.top }, set: { v in if nav.top != v { nav.top = v } }), anchor: .top)
             .onScrollGeometryChange(for: Bool.self) { g in
                 g.contentOffset.y + g.containerSize.height >= g.contentSize.height - 24
@@ -342,25 +342,25 @@ struct Transcript: View {
             }
             // Streaming text, a new step or an ask card: stay at the end if you were there.
             // Shrinking too: rows measured shorter than guessed must not leave the view past the end.
-            // The quote button moves with its text.
+            // The selection chip moves with its text.
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { old, new in
                 if abs(new - old) > 0.5, nav.following, nav.pinned == nil, !nav.userScrolling { proxy.scrollTo("end", anchor: .bottom) }
-                DispatchQueue.main.async { quote.refresh() }
+                DispatchQueue.main.async { selection.refresh() }
             }
             .onScrollPhaseChange { _, phase in
                 nav.userScrolling = phase == .interacting || phase == .decelerating
                 if phase == .interacting { nav.scrolledByHand() }
             }
-            // A scroll or a resize moves the text from under the quote button.
-            .onScrollGeometryChange(for: CGRect.self) { $0.visibleRect } action: { _, _ in quote.hide() }
-            .overlay { QuoteButton(quote: quote) }
+            // A scroll or a resize moves the text from under the selection chip.
+            .onScrollGeometryChange(for: CGRect.self) { $0.visibleRect } action: { _, _ in selection.hide() }
+            .overlay { SelectionChip(selection: selection) }
             .overlay(alignment: .topTrailing) {
                 MessageStepper(nav: nav, list: nav.list, messages: messages)
                     .padding(.top, 14).padding(.trailing, 10).padding(.leading, 16)
             }
             .onAppear {
                 nav.proxy = proxy
-                quote.runId = runId
+                selection.runId = runId
                 model.messageNavs[runId] = nav
                 // `defaultScrollAnchor(.bottom)` asks a lazy stack for its
                 // bottom before its variable-height rows exist. Its estimated
@@ -408,7 +408,6 @@ struct UserMessage: View {
     let m: JSON
     let who: String
     let channel: String
-    @StateObject private var hover = Box(false)
     var body: some View {
         let role = m["role"].string
         let fromSlack = role == "slack"
@@ -418,49 +417,20 @@ struct UserMessage: View {
         HStack(alignment: .top, spacing: 14) {
             Avatar(name: name, size: 28)
             VStack(alignment: .leading, spacing: 6) {
-                HStack(spacing: 0) {
-                    MessageHead(name: name, detail: fromSlack ? (channel.isEmpty ? "Slack" : "in \(channel)") : "", ts: m["ts"].double)
-                    Spacer(minLength: 8)
-                    MessageActions(text: raw, shown: hover.v)
-                }
-                .frame(height: 18)
+                MessageHead(name: name, detail: fromSlack ? (channel.isEmpty ? "Slack" : "in \(channel)") : "", ts: m["ts"].double)
+                    .frame(height: 18)
                 if !text.isEmpty { MarkdownText(text: text) }
                 if !files.isEmpty { MessageFiles(files: files) }
                 if m["queued"].bool { Chip(text: "Queued", icon: "clock") }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .hoverBox(hover)
-    }
-}
-
-/// Copy and Quote, in the message's own header line (never over its content,
-/// so they can't steal a click from a tool row or a selection).
-struct MessageActions: View {
-    @Environment(AppModel.self) var model
-    let text: String
-    let shown: Bool
-    @StateObject private var copied = Box(false)
-
-    var body: some View {
-        HStack(spacing: 2) {
-            IconButton(icon: copied.v ? "checkmark" : "doc.on.doc", help: "Copy message", size: B.mini) {
-                copyToPasteboard(text)
-                withAnimation(M.pop) { copied.v = true }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { withAnimation(M.hover) { copied.v = false } }
-            }
-            IconButton(icon: "text.quote", help: "Quote in reply (select text and press ⌘L to quote just that)", size: B.mini) { model.quoteIntoComposer(text) }
-        }
-        .opacity(shown && !text.isEmpty ? 1 : 0)
-        .allowsHitTesting(shown && !text.isEmpty)
-        .animation(M.hover, value: shown)
     }
 }
 
 struct AssistantMessage: View {
     let m: JSON
     let runId: String
-    @StateObject private var hover = Box(false)
 
     var body: some View {
         let state = m["state"].string
@@ -468,12 +438,8 @@ struct AssistantMessage: View {
         HStack(alignment: .top, spacing: 14) {
             AgentMark(agent: agent)
             VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 0) {
-                    MessageHead(name: agent.label, detail: m["model"].string, ts: m["ts"].double)
-                    Spacer(minLength: 8)
-                    MessageActions(text: replyText, shown: hover.v && state != "running")
-                }
-                .frame(height: 18)
+                MessageHead(name: agent.label, detail: m["model"].string, ts: m["ts"].double)
+                    .frame(height: 18)
                 let steps = m["steps"].array
                 if steps.isEmpty && !m["text"].string.isEmpty { MarkdownText(text: m["text"].string) }
                 let tasks = m["tasks"].array
@@ -482,12 +448,6 @@ struct AssistantMessage: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .hoverBox(hover)
-    }
-
-    var replyText: String {
-        let steps = m["steps"].array.filter { $0["kind"].string == "text" }.map { $0["text"].string }.filter { !$0.isEmpty }
-        return steps.isEmpty ? m["text"].string : steps.joined(separator: "\n\n")
     }
 
     @ViewBuilder func footer(_ state: String) -> some View {
