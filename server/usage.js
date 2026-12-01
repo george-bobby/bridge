@@ -60,6 +60,22 @@ const rejected = (who) => ({ status: "unavailable", reason: `${who}: login rejec
 const pct = (v) => (v == null || Number.isNaN(Number(v)) ? null : Math.max(0, Math.min(100, Number(v))));
 const ms = (t) => (t == null ? null : typeof t === "number" ? (t < 1e11 ? t * 1000 : t) : Date.parse(t) || null);
 
+/* Money as {amount_minor, currency, exponent} (or a bare minor amount):
+ * spend figures in Anthropic's and Cursor's answers. */
+const money = (v, fb = {}) => {
+  const m = typeof v === "number" ? { amount_minor: v } : v;
+  if (!m || m.amount_minor == null) return null;
+  const minor = Number(m.amount_minor);
+  const exponent = m.exponent ?? fb.exponent ?? 2;
+  let str;
+  try {
+    str = new Intl.NumberFormat("en-US", { style: "currency", currency: m.currency || fb.currency || "USD" }).format(minor / 10 ** exponent);
+  } catch {
+    str = String(minor / 10 ** exponent);
+  }
+  return { minor, str };
+};
+
 function jwtClaims(token) {
   try {
     return JSON.parse(Buffer.from(String(token).split(".")[1], "base64url").toString("utf8"));
@@ -98,7 +114,10 @@ async function claude() {
     throw new Error(`Rate limited by Claude; trying again in ${Math.ceil(secs / 60)}m`);
   }
   if (u.error) throw new Error(u.error);
-  const j = u.json;
+  return claudeResult(u.json, c, p.json);
+}
+
+function claudeResult(j, c, p) {
   const windows = [];
   const add = (id, label, short, w, duration) => w && windows.push({ id, label, short, usedPct: pct(w.utilization ?? w.percent), resetsAt: ms(w.resets_at), duration });
   add("session", "Session", "5h", j.five_hour, 18000);
@@ -115,8 +134,20 @@ async function claude() {
   const tier = String(c.rateLimitTier || "").split("_").pop();
   const plan = c.subscriptionType ? `${c.subscriptionType[0].toUpperCase()}${c.subscriptionType.slice(1)}${/^\d+x$/.test(tier) ? ` ${tier}` : ""}` : "";
   const details = [];
-  if (j.extra_usage) details.push({ label: "Extra usage", value: j.extra_usage.is_enabled ? "Enabled" : "Disabled" });
-  return { status: "ok", plan, account: (p.json && p.json.account && p.json.account.email) || "", windows, details };
+  const eu = j.extra_usage || {};
+  if (j.extra_usage) details.push({ label: "Extra usage", value: eu.is_enabled ? "Enabled" : "Disabled" });
+  // Enterprise seats publish spend, not rate windows: used so far vs a monthly cap.
+  const s = j.spend || {};
+  const fb = { currency: eu.currency, exponent: eu.decimal_places };
+  const used = money(s.used, fb) || money(eu.used_credits, fb);
+  const cap = money(s.limit, fb) || money(s.cap, fb) || money(eu.monthly_limit, fb);
+  if (cap && cap.minor > 0) {
+    windows.push({ id: "spend", label: "Monthly spend", short: "mo", usedPct: pct(s.percent ?? (((used && used.minor) || 0) / cap.minor) * 100), resetsAt: null, duration: 2592000 });
+    details.push({ label: "Spend", value: `${used ? used.str : "$0.00"} of ${cap.str}` });
+  } else if (used && used.minor > 0) {
+    details.push({ label: "Spend", value: `${used.str} this cycle, no spend limit` });
+  }
+  return { status: "ok", plan, account: (p && p.account && p.account.email) || "", windows, details };
 }
 
 /* ---------------------------------------------------------------- Codex */
@@ -314,4 +345,4 @@ async function all({ refresh = false } = {}) {
   return { providers: providers.map((p) => ({ ...p, local: counts[p.id] || null })), at: Date.now() };
 }
 
-module.exports = { all, claudeCreds };
+module.exports = { all, claudeCreds, claudeResult };
