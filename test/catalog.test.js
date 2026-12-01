@@ -10,10 +10,16 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-catalog-"));
 process.env.BRIDGE_DATA_DIR = tmp;
 process.env.BRIDGE_ENV_FILE = path.join(tmp, "none.env");
 process.env.EXTRA_PATH = tmp;
-// An executable with no shebang: execve fails with ENOEXEC, which execFile
-// throws synchronously (a broken npm install of Claude Code leaves one).
+// A broken npm install of Claude Code leaves a shebang-less placeholder; on
+// macOS execve rejects it and execFile throws ENOEXEC synchronously (glibc
+// falls back to /bin/sh instead), so the throw is reproduced here.
 const broken = path.join(tmp, "claude");
-fs.writeFileSync(broken, 'echo "native binary not installed"\n', { mode: 0o755 });
+const cp = require("child_process");
+const execFile = cp.execFile;
+cp.execFile = (bin, ...rest) => {
+  if (bin === broken) throw Object.assign(new Error("spawn ENOEXEC"), { code: "ENOEXEC", errno: -8, syscall: "spawn" });
+  return execFile(bin, ...rest);
+};
 const works = path.join(tmp, "codex");
 fs.writeFileSync(works, '#!/bin/sh\n[ "$1" = --version ] && echo "codex-cli 9.9.9"\n', { mode: 0o755 });
 process.env.CLAUDE_BIN = broken;
