@@ -261,7 +261,7 @@ extension AppModel {
 
     func refreshAgents() async {
         ComposerData.shared.refreshingModels = true
-        if let c = try? await API.get("/api/agents?refresh=1") { agentCatalog = c }
+        await loadAgents(refresh: true)
         ComposerData.shared.refreshingModels = false
     }
 }

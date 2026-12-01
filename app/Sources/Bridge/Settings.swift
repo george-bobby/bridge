@@ -807,6 +807,8 @@ struct AgentSettings: View {
                 Chip(text: "Installed", dot: T.green)
                 if !j["version"].string.isEmpty { Text(j["version"].string).font(T.mono(10.5)).foregroundStyle(T.text3).lineLimit(1) }
             }
+        } else if j == nil, !model.agentCatalogError.isEmpty {
+            Chip(text: "Couldn't check", dot: T.red).help(model.agentCatalogError)
         } else if j == nil {
             Chip(text: "Checking…")
         } else {
