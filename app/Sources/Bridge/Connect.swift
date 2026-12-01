@@ -41,6 +41,8 @@ final class ConnectStore: ObservableObject {
     @Published var codeUntil: Double = 0
     @Published var switching = false
     var mobileOn: Bool { mobile["enabled"].bool }
+    /// On and actually listening: a busy port leaves it on with an error.
+    var mobileUp: Bool { mobile["listening"].bool }
     var addresses: [String] { mobile["addresses"].array.map(\.string) }
     var devices: [JSON] { mobile["devices"].array }
 
@@ -66,8 +68,11 @@ final class ConnectStore: ObservableObject {
     func newCode(_ model: AppModel) async {
         do {
             let out = try await API.post("/api/mobile/code")
-            code = out["code"].string
+            let made = out["code"].string
+            code = made
             codeUntil = out["expiresAt"].double
+            try? await Task.sleep(nanoseconds: UInt64(max(0, codeUntil - Date().timeIntervalSince1970) * 1_000_000_000))
+            if code == made { code = "" }
         } catch {
             model.say(error.localizedDescription, bad: true)
         }
@@ -182,14 +187,14 @@ struct ConnectSettings: View {
             if Prefs.hit(q, "approvals page browser ipad safari web wifi network mobile port") {
                 SRow(title: "Approvals page", detail: pageDetail) { pageSwitch }
             }
-            if store.mobileOn && Prefs.hit(q, "approvals page address url link ipad browser wifi") {
+            if store.mobileUp && Prefs.hit(q, "approvals page address url link ipad browser wifi") {
                 SRow(title: "Address", detail: "Open one on the iPad, on the same Wi-Fi", key: store.addresses.joined(separator: "\n")) {
                     Button { copyToPasteboard(store.addresses.first ?? ""); model.say("Address copied") } label: { Label("Copy link", systemImage: "link") }
                         .buttonStyle(LButton())
                         .disabled(store.addresses.isEmpty)
                 }
             }
-            if store.mobileOn && Prefs.hit(q, "approvals page pair browser code ipad") {
+            if store.mobileUp && Prefs.hit(q, "approvals page pair browser code ipad") {
                 SRow(title: "Pair a browser", detail: codeDetail) { codeControl }
             }
             ForEach(store.mobileOn ? store.devices : [], id: \.self) { d in
@@ -201,7 +206,7 @@ struct ConnectSettings: View {
     var pageDetail: String {
         if let e = store.mobile["error"].nonEmpty { return e }
         let port = store.mobile["port"].int == 0 ? 4321 : store.mobile["port"].int
-        return store.mobileOn ? "On, on port \(String(port)): plain HTTP, so anyone on your Wi-Fi can read it as it goes by" : "Off: nothing beyond this Mac reaches Bridge"
+        return store.mobileOn ? "On, on port \(String(port)): plain HTTP, so anyone on your Wi-Fi can read it as it goes by" : "Off: the page isn't served to your network"
     }
 
     @ViewBuilder var pageSwitch: some View {

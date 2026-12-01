@@ -165,6 +165,26 @@ test("an Inbox question is answered with an option and words; the worker hears b
   assert.ok(!(await api("GET", "/api/inbox")).decisions.some((d) => d.taskId === t.taskId && /rate limit/.test(d.text)));
 });
 
+test("a port the listener can't take is an error in Settings, not a server that won't start", async () => {
+  const data = path.join(tmp, "bad-port");
+  fs.mkdirSync(data, { recursive: true });
+  fs.writeFileSync(path.join(data, "mobile.json"), JSON.stringify({ enabled: true, devices: [] }));
+  const port = PORT + 350;
+  const other = spawn(process.execPath, [path.join(__dirname, "..", "server")], {
+    env: { ...process.env, BRIDGE_DATA_DIR: data, BRIDGE_PORT: String(port), BRIDGE_MOBILE_PORT: "70000", BRIDGE_ENV_FILE: path.join(tmp, "none.env"), BRIDGE_MCP_HOME: path.join(tmp, "home"), CLAUDE_CONFIG_DIR: path.join(tmp, "claude-home"), CLAUDE_BIN: path.join(__dirname, "stub.js") },
+    stdio: "ignore",
+  });
+  try {
+    const s = await waitFor(() => fetch(`http://127.0.0.1:${port}/api/mobile`).then((r) => r.json()).catch(() => null), 10000, "the server up with a bad port");
+    await new Promise((r) => setTimeout(r, 500));
+    assert.equal(other.exitCode, null, "still running");
+    assert.deepEqual([s.enabled, s.listening], [true, false]);
+    assert.match(s.error, /isn't a port/);
+  } finally {
+    other.kill("SIGTERM"); // the exact PID this test started
+  }
+});
+
 test("workers and a chat read back; revoke and off end the pairing", async () => {
   const w = await page("/m/workers", { cookie });
   assert.match(w.text, /ticket write/);

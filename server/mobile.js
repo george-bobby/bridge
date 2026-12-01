@@ -86,12 +86,18 @@ function start() {
       if (server === s) server = null;
       resolve();
     });
-    // Every interface: the iPad reaches it over the Wi-Fi.
-    s.listen(PORT, () => {
-      error = "";
-      unlisten = bus.listen(changed);
+    // Every interface: the iPad reaches it over the Wi-Fi. A port out of range throws here.
+    try {
+      s.listen(PORT, () => {
+        error = "";
+        unlisten = bus.listen(changed);
+        resolve();
+      });
+    } catch (e) {
+      error = `BRIDGE_MOBILE_PORT ${PORT} isn't a port: ${e.message}`;
+      server = null;
       resolve();
-    });
+    }
   });
 }
 
@@ -179,13 +185,18 @@ function revoke(id) {
   const left = s.devices.filter((d) => d.id !== id);
   if (left.length === s.devices.length) throw new Error("no such browser");
   save({ ...s, devices: left });
+  endStreams(id);
+  bus.broadcast("mobile", status());
+  return status();
+}
+
+/** A browser that no longer pairs hears nothing more. */
+function endStreams(device) {
   for (const st of [...streams]) {
-    if (st.device !== id) continue;
+    if (st.device !== device) continue;
     st.res.end();
     streams.delete(st);
   }
-  bus.broadcast("mobile", status());
-  return status();
 }
 
 /* ------------------------------------------------------------------ guard */
@@ -310,6 +321,7 @@ async function handle(req, res) {
     if (p === "/m/forget") {
       const s = read();
       save({ ...s, devices: s.devices.filter((d) => d.id !== who.device.id) });
+      endStreams(who.device.id);
       bus.broadcast("mobile", status());
       return redirect(res, "/m", { "Set-Cookie": `${COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict` });
     }
@@ -339,7 +351,10 @@ function pair(req, res, form) {
   }
   if (!(typed.length === 6 && crypto.timingSafeEqual(Buffer.from(typed), Buffer.from(code.value)))) {
     const left = CODE_TRIES - ++code.misses;
-    if (left <= 0) code = null;
+    if (left <= 0) {
+      code = null;
+      bus.broadcast("mobile", status());
+    }
     return pairPage(res, left > 0 ? `That code doesn't match: ${left} ${left === 1 ? "try" : "tries"} left.` : "That code doesn't match, and it no longer works. Make a new one in Settings › Connect.", 401);
   }
   code = null;
@@ -424,7 +439,6 @@ function queue() {
 const workers = () => harness.status().filter((t) => t.status !== "cleaned");
 const workersStamp = (list = workers()) => sha(JSON.stringify(list.map((t) => [t.id, t.status, t.live, t.awaiting, t.tldr, t.pr]))).slice(0, 12);
 
-const last = { queue: "", workers: "" };
 const chats = new Set();
 let timer = null;
 
@@ -434,15 +448,13 @@ function send(res, event, data) {
   } catch {}
 }
 
-/** Each stream hears the queue's and the workers' stamps, then every change: a page whose stamp differs reloads. */
+/** Each stream hears the queue's and the workers' stamps, then each change to them (against what it was last sent): a page whose stamp differs reloads. */
 function stream(req, res, device) {
   res.writeHead(200, { ...HEADERS, "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", Connection: "keep-alive" });
   res.write("retry: 5000\n\n");
-  last.queue = queue().stamp;
-  last.workers = workersStamp();
-  send(res, "queue", last.queue);
-  send(res, "workers", last.workers);
-  const st = { res, device: device.id };
+  const st = { res, device: device.id, queue: queue().stamp, workers: workersStamp() };
+  send(res, "queue", st.queue);
+  send(res, "workers", st.workers);
   streams.add(st);
   const ping = setInterval(() => send(res, "ping", ""), 20000);
   const close = () => {
@@ -463,14 +475,13 @@ function changed(event, data) {
 
 function flush() {
   timer = null;
-  const out = [];
-  const q = queue().stamp;
-  if (q !== last.queue) out.push(["queue", (last.queue = q)]);
-  const w = workersStamp();
-  if (w !== last.workers) out.push(["workers", (last.workers = w)]);
-  for (const id of chats) out.push(["chat", id]);
+  const stamps = { queue: queue().stamp, workers: workersStamp() };
+  const ids = [...chats];
   chats.clear();
-  for (const st of streams) for (const [e, d] of out) send(st.res, e, d);
+  for (const st of streams) {
+    for (const key of ["queue", "workers"]) if (st[key] !== stamps[key]) send(st.res, key, (st[key] = stamps[key]));
+    for (const id of ids) send(st.res, "chat", id);
+  }
 }
 
 /* ----------------------------------------------------------------- render */
