@@ -35,7 +35,11 @@ func runs(_ path: String) -> Bool {
 
 var args = Array(CommandLine.arguments.dropFirst())
 if args.first == "--check" { exit(0) }
-let me: String = realpath(CommandLine.arguments[0], nil).map { defer { free($0) }; return String(cString: $0) } ?? CommandLine.arguments[0]
+let me: String = {
+    guard let p = realpath(CommandLine.arguments[0], nil) else { return CommandLine.arguments[0] }
+    defer { free(p) }
+    return String(cString: p)
+}()
 
 for sig in [SIGTERM, SIGINT, SIGHUP] { signal(sig) { if child > 0 { kill(child, $0) } } }
 
