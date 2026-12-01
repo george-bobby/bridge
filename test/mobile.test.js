@@ -117,7 +117,6 @@ test("a code pairs once; five wrong tries void it; the file keeps only a hash", 
   assert.equal(r.status, 303);
   const set = String(r.headers["set-cookie"]);
   assert.match(set, /HttpOnly/);
-  assert.match(set, /SameSite=Strict/);
   cookie = set.split(";")[0];
   assert.equal((await page("/m/pair", { method: "POST", form: { code: good } })).status, 401, "it works once");
 
@@ -128,6 +127,24 @@ test("a code pairs once; five wrong tries void it; the file keeps only a hash", 
   assert.ok(!stored.includes(cookie.split("=")[1]), "no token on disk");
   assert.ok(!JSON.stringify(s).includes(cookie.split("=")[1]), "nor in the API");
   assert.match(unesc((await page("/m", { cookie })).text), /You're all caught up/);
+});
+
+// iOS 12's cookie jar (WebKit bug 228261): a cookie with any SameSite is never sent to a host whose TLD
+// isn't on its list, `.local` and IPs included; without SameSite it is.
+const ios12Jar = (setCookie) => (/;\s*SameSite=/i.test(setCookie) ? "" : setCookie.split(";")[0]);
+
+test("an iPad on Safari 12 stays paired: it pairs at mac.local, follows the redirect and sends the cookie", async () => {
+  const host = { Host: `mac.local:${MOBILE}` };
+  const r = await page("/m/pair", { method: "POST", form: { code: await code() }, headers: host });
+  assert.equal(r.status, 303);
+  const jar = ios12Jar(String(r.headers["set-cookie"]));
+  assert.ok(jar, "Safari 12 keeps the cookie for this host");
+  const next = await page(r.headers.location, { cookie: jar, headers: host });
+  assert.match(unesc(next.text), /You're all caught up/, "the page after pairing is the Inbox, not the code again");
+  assert.ok(!/name="code"/.test(next.text));
+  assert.equal(ios12Jar(String(next.headers["set-cookie"])), jar, "and each page re-sends it as Safari 12 keeps it");
+  const dev = (await api("GET", "/api/mobile")).devices.at(-1);
+  await api("POST", "/api/mobile/revoke", { id: dev.id });
 });
 
 test("a permission card is answered from the page, with the CSRF token, and logged in Activity", async () => {

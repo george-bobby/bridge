@@ -16,7 +16,8 @@
  *   - a 6-digit code from Settings › Connect (POST /api/mobile/code, which
  *     sessions can't send; held in memory, never logged) works once, for 10
  *     minutes, and 5 wrong tries void it;
- *   - pairing sets a random cookie (HttpOnly, SameSite=Strict); mobile.json
+ *   - pairing sets a random cookie (HttpOnly; no SameSite, which iOS 12
+ *     refuses to send on a .local or IP host); mobile.json
  *     keeps only its hash, so reading the file pairs nobody; Settings revokes
  *     it, and 90 days unused ends it;
  *   - every form carries a CSRF token derived from that cookie.
@@ -241,7 +242,9 @@ function csrfOk(form, token) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-const sessionCookie = (token) => `${COOKIE}=${token}; Path=/; Max-Age=${IDLE_DAYS * DAY}; HttpOnly; SameSite=Strict`;
+// No SameSite: iOS 12 never sends back a cookie that has one when the host's TLD isn't on its list
+// (`.local`, an IP: WebKit bug 228261), so pairing looped. The Origin check and CSRF token guard the forms.
+const sessionCookie = (token, age = IDLE_DAYS * DAY) => `${COOKIE}=${token}; Path=/; Max-Age=${age}; HttpOnly`;
 const remote = (req) => String(req.socket.remoteAddress || "").replace(/^::ffff:/, "");
 
 /** Last seen, written at most once a minute. */
@@ -347,7 +350,7 @@ async function handle(req, res) {
       save({ ...s, devices: s.devices.filter((d) => d.id !== who.device.id) });
       endStreams(who.device.id);
       bus.broadcast("mobile", status());
-      return redirect(res, "/m", { "Set-Cookie": `${COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict` });
+      return redirect(res, "/m", { "Set-Cookie": sessionCookie("", 0) });
     }
     const act = ACTIONS[p];
     if (!act) return text(res, 404, "Not found.");
