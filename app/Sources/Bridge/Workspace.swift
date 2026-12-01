@@ -50,6 +50,9 @@ struct Sidebar: View {
             .scrollIndicators(.never)
 
             Spacer(minLength: 0)
+            if let plan = model.restartPlan {
+                RestartCard(plan: plan).padding(.horizontal, 10).transition(.opacity.combined(with: .move(edge: .bottom)))
+            }
             NavItem(icon: "gearshape", label: "Settings", route: .settings)
                 .overlay(alignment: .trailing) { ServerStatus().padding(.trailing, 10).allowsHitTesting(false) }
                 .help(model.connected ? "\(model.liveCount) running · the server at \(API.base.host ?? "localhost"):\(API.base.port ?? 80)" : "Offline: the server isn't answering")
@@ -57,6 +60,7 @@ struct Sidebar: View {
             SidebarFooter()
         }
         .animation(M.snappy, value: model.route)
+        .animation(M.snappy, value: model.restartPlan == nil)
     }
 
     /// A source's row: what needs you as the badge, what's open as the count.
@@ -107,6 +111,42 @@ struct ActionRow: View {
         }
         .buttonStyle(Pressable(scale: 0.98))
         .hoverBox(hover)
+    }
+}
+
+/// A restart waiting for chats mid-turn (server/restart.js): what it waits
+/// on and when it goes anyway; Cancel lets the held turns start, Restart now
+/// cuts the running ones off.
+struct RestartCard: View {
+    @Environment(AppModel.self) var model
+    let plan: JSON
+
+    var body: some View {
+        let ready = plan["ready"].bool
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 7) {
+                Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: 11, weight: .semibold)).foregroundStyle(T.orange)
+                Text(ready ? "Restarting the server…" : "Server restart waiting").font(T.ui(12.5, .medium)).foregroundStyle(T.text).lineLimit(1)
+            }
+            if !ready {
+                Text(detail).font(T.ui(11.5)).foregroundStyle(T.text2).lineLimit(5).fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: 6) {
+                    Spacer(minLength: 0)
+                    Button("Cancel") { Task { await model.cancelRestart() } }.buttonStyle(LButton(small: true))
+                    Button("Restart now") { Task { await model.restartServer(now: true) } }.buttonStyle(LButton(.primary, small: true))
+                        .help("Restart now, stopping the chats mid-turn")
+                }
+            }
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(T.orange.opacity(0.07)))
+        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(T.orange.opacity(0.3), lineWidth: 1))
+    }
+
+    var detail: String {
+        let names = plan["waiting"].array.map { $0["title"].string + ($0["awaiting"].bool ? " (asking you)" : "") }
+        return "Waiting for \(names.joined(separator: ", ")) to finish. New turns wait for it; it restarts anyway at \(Fmt.clock(plan["deadline"].double / 1000))."
     }
 }
 

@@ -161,8 +161,9 @@ function outcome(taskId, name, info = {}) {
   }
 
   // The chat, for what the worker didn't say itself: a report is already its
-  // last message's gist and sits in the Details panel.
-  const run = name === "report" ? null : store.loadRun(taskId);
+  // last message's gist and sits in the Details panel, and a restart's
+  // stopped turn has its line already (store.settleInterrupted).
+  const run = name === "report" || info.restart ? null : store.loadRun(taskId);
   if (run) {
     const msg = store.appendMessage(run, { role: "event", phase: "outcome", text: `**${name}** · ${text}`.slice(0, 600) });
     store.saveRun(run);
@@ -184,27 +185,38 @@ function outcome(taskId, name, info = {}) {
   bus.broadcast("inbox", inbox());
   bus.broadcast("runs", { runs: store.listRunSummaries() });
 
-  if (on) relayOutcome(taskId, name, { status, text, title, parsed, decisions: created, auto });
+  const resumes = on && recovers(taskId, name);
+  // Resumed now, its Resume item closes at once: the orchestrator hears neither.
+  if (on) relayOutcome(taskId, name, { status, text: resumes && info.resumed ? info.resumed : text, title, parsed, decisions: resumes ? [] : created, auto });
   for (const [id, answer] of auto) {
     decide(id, { answer, by: "auto" })
       .then(() => log(`answered "${one(tasks.parseAsk(created.find((d) => d.id === id).text).question, 100)}" with ${answer}`, { taskId }))
       .catch((e) => tasks.appendEvent({ taskId, name: "auto-answer-failed", text: e.message }));
   }
   if (name === "report") tasks.writeMeta(taskId, { autoRecoveries: 0 });
-  else if (on) autoRecover(taskId, name).catch((e) => tasks.appendEvent({ taskId, name: "auto-recover-failed", text: e.message }));
+  else if (resumes) autoRecover(taskId, { restart: !!info.restart }).catch((e) => tasks.appendEvent({ taskId, name: "auto-recover-failed", text: e.message }));
 }
 
 /**
  * Relay relaunches a lost worker itself. A usage limit stays the Inbox's and
  * the orchestrator's: the same agent would hit it again. Twice per report.
  */
-async function autoRecover(taskId, name) {
-  if (name !== "worker-gone" || jobs.isRunning(taskId)) return;
+function recovers(taskId, name) {
+  if (name !== "worker-gone" || jobs.isRunning(taskId)) return false;
   const meta = tasks.readMeta(taskId) || {};
-  if ((meta.autoRecoveries || 0) >= 2 || meta.archived) return;
-  tasks.writeMeta(taskId, { autoRecoveries: (meta.autoRecoveries || 0) + 1 });
+  return (meta.autoRecoveries || 0) < 2 && !meta.archived;
+}
+
+async function autoRecover(taskId, { restart = false } = {}) {
+  tasks.writeMeta(taskId, { autoRecoveries: ((tasks.readMeta(taskId) || {}).autoRecoveries || 0) + 1 });
+  const run = restart && store.loadRun(taskId);
+  if (run) {
+    const msg = store.appendMessage(run, { role: "event", phase: "restart", text: "Resumed automatically after a restart" });
+    store.saveRun(run);
+    bus.broadcast("message", { runId: taskId, message: msg });
+  }
   await relaunch(taskId, "Picked up automatically (relay is on). Continue toward the definition of done.");
-  log("relaunched a lost worker", { taskId });
+  log(restart ? "resumed a worker a restart stopped" : "relaunched a lost worker", { taskId });
 }
 
 /* ----------------------------------------------------------------- relay */
@@ -538,11 +550,8 @@ async function spawnTask({ repo, title, brief, branch, base = "", workspace = ""
   store.saveRun(run);
   tasks.appendEvent({ taskId: id, name: "spawned", text: `${t} · ${wt.branch} in ${wt.worktree}${wt.copied ? ` · ${wt.copied} file(s) from .worktreeinclude` : ""}` });
 
-  let state = "created";
-  if (start) {
-    jobs.startTask(id, { config: store.readConfig() });
-    state = "started";
-  }
+  // Held: a restart is waiting for the running turns, and the next server starts it.
+  const state = !start ? "created" : jobs.startTask(id, { config: store.readConfig() }) ? "started" : "held";
   bus.broadcast("runs", { runs: store.listRunSummaries() });
   bus.broadcast("inbox", inbox());
   return { taskId: id, state, worktree: wt.worktree, branch: wt.branch, brief: p.brief };
@@ -611,9 +620,9 @@ async function spawnSlack(runId) {
   if (run.action === "running" || store.hasSession(run)) throw new Error("this chat already has a session; send a follow-up instead");
   if (!tasks.exists(runId)) await prepareSlack(runId);
   run = store.loadRun(runId);
-  jobs.startTask(runId, { config: store.readConfig() });
+  const state = jobs.startTask(runId, { config: store.readConfig() }) ? "started" : "held";
   bus.broadcast("runs", { runs: store.listRunSummaries() });
-  return { taskId: runId, state: "started", worktree: (run.opts || {}).workdir || "" };
+  return { taskId: runId, state, worktree: (run.opts || {}).workdir || "" };
 }
 
 /**
@@ -1015,6 +1024,8 @@ function brief({ since = "8h", orchestrator = "" } = {}) {
 
 /* ---------------------------------------------------------------- boot */
 
+const RESTARTED = "stopped by a server restart (the session didn't crash)";
+
 /**
  * After a restart. Every child died with the old process, so a task still
  * marked `working` was lost mid-turn, and a report written while nobody
@@ -1030,7 +1041,8 @@ function recover() {
       outcome(m.id, "report", { parsed: r.parsed });
       continue;
     }
-    if (m.status === "working") outcome(m.id, "worker-gone", { text: "the dashboard restarted while this worker was mid-turn; resume it to continue" });
+    // One a held follow-up already resumed (jobs.resumeHeld) wasn't lost.
+    if (m.status === "working" && !jobs.isRunning(m.id)) outcome(m.id, "worker-gone", { text: `${RESTARTED}; resume it to continue`, resumed: `${RESTARTED}; relay resumed it automatically`, restart: true });
   }
 }
 

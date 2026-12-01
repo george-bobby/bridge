@@ -4,8 +4,11 @@
 # app is and comes back after Settings' restart or a crash.
 #
 #   ./scripts/install.sh            start (or restart) the server under launchd
-#   ./scripts/install.sh start      the same
-#   ./scripts/install.sh stop       stop it and remove the launchd job (project files left alone)
+#   ./scripts/install.sh start      the same (npm start, npm restart); a running
+#                                   server restarts once no turn is running
+#   ./scripts/install.sh start --now   restart without waiting, cutting off turns
+#   ./scripts/install.sh stop       stop it at once and remove the launchd job
+#                                   (project files left alone)
 #
 set -euo pipefail
 
@@ -33,6 +36,15 @@ DASH_LABEL="$LABEL.dashboard"
 DASH_PLIST_SRC="$SCRIPTS/launchd.plist"
 DASH_PLIST_DST="$HOME/Library/LaunchAgents/$DASH_LABEL.plist"
 PORT="${BRIDGE_PORT:-4319}"
+
+CMD="${1:-start}"
+NOW=0
+for a in "${@:2}"; do
+  case "$a" in
+    --now) NOW=1 ;;
+    *) echo "error: unknown option '$a'" >&2; exit 2 ;;
+  esac
+done
 
 # `launchctl bootout` returns before the job is actually gone — if it's busy
 # the teardown outlives the command, and the bootstrap that follows dies with
@@ -97,6 +109,13 @@ dashboard_start() {
   LAUNCH_SED=(-e "s|__LAUNCHER__|$LAUNCHER|g")
   [[ -n "$LAUNCHER" ]] || LAUNCH_SED=(-e "/__LAUNCHER__/d")
 
+  # A server that's up restarts once no turn is running: scripts/idle.js
+  # holds new turns for the next server and says what it waits on (--now
+  # doesn't wait; ^C or Cancel in the app calls it off).
+  local idle=("$PORT")
+  (( NOW )) && idle+=(--now)
+  node "$SCRIPTS/idle.js" "${idle[@]}" || exit $?
+
   # Stop the old dashboard job BEFORE freeing the port — under KeepAlive it
   # would just respawn onto the port we're about to clear.
   bootout_wait "$DASH_LABEL"
@@ -140,8 +159,8 @@ dashboard_stop() {
   return 0
 }
 
-case "${1:-}" in
-  start | "")
+case "$CMD" in
+  start)
     dashboard_start
     echo
     if [[ "${DASH_UP:-}" == "1" ]]; then
@@ -158,8 +177,8 @@ case "${1:-}" in
     echo "dashboard stopped."
     ;;
   *)
-    echo "error: unknown command '$1'" >&2
-    echo "usage: ./scripts/install.sh [start|stop]" >&2
+    echo "error: unknown command '$CMD'" >&2
+    echo "usage: ./scripts/install.sh [start [--now]|stop]" >&2
     exit 2
     ;;
 esac

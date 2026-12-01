@@ -20,6 +20,7 @@
   },
   "scripts": {
     "start": "./scripts/install.sh start",
+    "restart": "./scripts/install.sh start",
     "stop": "./scripts/install.sh stop",
     "dev": "./scripts/install.sh stop >/dev/null; BRIDGE_WRITE_HOME=1 node --watch-path=server server",
     "test": "node scripts/test.js",

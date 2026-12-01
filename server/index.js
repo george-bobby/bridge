@@ -30,6 +30,7 @@ const accounts = require("./accounts");
 const dotenv = require("./dotenv");
 const slack = env.demo ? require("./demo").slack : require("./slack");
 const rules = require("./rules");
+const restart = require("./restart");
 const { json } = require("./text");
 
 const ROOT = path.join(__dirname, "..");
@@ -158,13 +159,15 @@ function orchestratorPick(run, clean) {
 /* ---------------------------------------------------------------- payload */
 
 /** GET /api/state and the `state` event: settings, live jobs, the folder a
- *  new chat runs in (Default's), Bridge's checkout and commit, projects. */
+ *  new chat runs in (Default's), Bridge's checkout and commit, projects, and
+ *  a pending restart with what one would apply (server/restart.js). */
 function snapshot() {
   const config = store.readConfig();
   return {
     config,
     jobs: { running: jobs.runningIds(), awaiting: jobs.awaitingIds() },
     meta: { workdir: jobs.resolveWorkdir(), root: ROOT, head: HEAD, projects: projects.withRoot() },
+    restart: restart.view(),
   };
 }
 
@@ -497,11 +500,16 @@ async function handle(req, res) {
         const body = JSON.parse((await readBody(req)) || "{}");
         return sendJson(res, 200, { ok: true, ...dotenv.save(body.values) });
       }
-      if (req.method === "POST" && p === "/api/restart") {
-        // launchd (KeepAlive) starts a fresh server, which rereads .env.
-        sendJson(res, 200, { ok: true, restarting: true });
-        setTimeout(() => process.exit(0), 250);
-        return;
+      // Once no turn runs (server/restart.js): `now` forces it, `hold` is
+      // scripts/idle.js renewing its lease, `wait` moves the bound (seconds),
+      // DELETE calls it off.
+      if (p === "/api/restart") {
+        if (req.method === "GET") return sendJson(res, 200, { ok: true, ...restart.view() });
+        if (req.method === "DELETE") return sendJson(res, 200, { ok: true, cancelled: restart.cancel() });
+        if (req.method === "POST") {
+          const body = JSON.parse((await readBody(req)) || "{}");
+          return sendJson(res, 200, { ok: true, plan: restart.request({ now: !!body.now, hold: !!body.hold, renew: !!body.renew, except: String(body.except || ""), wait: body.wait == null ? null : Number(body.wait) }) });
+        }
       }
     } catch (e) {
       return sendJson(res, 400, { ok: false, error: String(e.message || e) });
@@ -838,7 +846,7 @@ async function handle(req, res) {
         }
         // `/compact` typed in the composer compacts for real, whatever the agent.
         const c = /^\/compact(?:\s+([\s\S]*))?$/.exec(text);
-        if (c && !jobs.isRunning(id)) {
+        if (c && !jobs.isRunning(id) && !jobs.held()) {
           const out = jobs.compact(id, { config: store.readConfig(), instructions: c[1] || "" });
           return sendJson(res, 200, { ok: true, compacted: true, native: out.native });
         }
@@ -854,7 +862,7 @@ async function handle(req, res) {
         const pre = store.loadRun(id);
         if (pre && !store.hasSession(pre) && pre.channelId && pre.threadTs && !tasks.exists(id)) await harness.prepareSlack(id);
         const msg = jobs.startFollowup(id, text, { config, queue: true });
-        sendJson(res, 200, { ok: true, message: msg, queued: !!(msg && msg.queued), ...(msg && msg.queued ? { id: msg.id } : {}) });
+        sendJson(res, 200, { ok: true, message: msg, queued: !!(msg && msg.queued), ...(msg && msg.queued ? { id: msg.id, held: msg.held } : {}) });
       } catch (e) {
         sendJson(res, 409, { ok: false, error: String(e.message || e) });
       }
@@ -1211,6 +1219,7 @@ function pollFiles() {
     bus.broadcast("state", snapshot());
   }
   proposalsChanged();
+  restart.announce();
 }
 
 // Memory proposals can come from any agent, Bridge's or not: a new one is
@@ -1234,8 +1243,10 @@ function proposalsChanged() {
 /* -------------------------------------------------------------------- go */
 
 // Every session died with the last process: settle what it left running
-// before the first render, then recovery turns lost workers into outcomes.
+// before the first render, start what a restart held, then recovery turns
+// lost workers into outcomes.
 store.settleInterrupted();
+jobs.resumeHeld();
 harness.start();
 setInterval(pollFiles, 1500).unref();
 pollFiles();
