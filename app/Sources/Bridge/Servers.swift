@@ -215,7 +215,7 @@ final class MCPStore: ObservableObject {
 extension AppModel {
     func openMCPSettings(_ agent: AgentKind) {
         MCPStore.shared.selected = agent.rawValue
-        settingsPane = SettingsPane.mcp.rawValue
+        settingsPane = SettingsPane.servers.rawValue
         navigate(.settings)
     }
 }

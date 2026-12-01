@@ -35,8 +35,10 @@ function task(id, pr) {
 }
 
 const merged = [];
-const gh = (over = {}) => async (args) => {
-  if (args[1] === "merge") return merged.push(args[2]), "";
+let how = "";
+const gh = (over = {}, repoAllows = {}) => async (args) => {
+  if (args[1] === "merge") return merged.push(args[2]), (how = args[3]), "";
+  if (args[0] === "repo") return repoAllows;
   return { state: "OPEN", isDraft: false, mergeable: "MERGEABLE", headRefName: "alex/fix-login", isCrossRepository: false, number: 7, statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }], ...over };
 };
 
@@ -48,6 +50,17 @@ test("merges only with relay on, for any worker in the project", async () => {
   projects.update("default", { relay: true });
   task("t-yours", "https://github.com/acme/web/pull/7");
   assert.strictEqual((await harness.merge("t-yours", { gh: gh() })).merged, true, "a worker you started is relay's too");
+  merged.length = 0;
+});
+
+test("squashes, or rebases, where the repo allows no merge commits", async () => {
+  projects.update("default", { relay: true });
+  task("t-squash", "https://github.com/acme/web/pull/7");
+  await harness.merge("t-squash", { gh: gh({}, { mergeCommitAllowed: false, squashMergeAllowed: true }) });
+  assert.strictEqual(how, "--squash");
+  task("t-rebase", "https://github.com/acme/web/pull/7");
+  await harness.merge("t-rebase", { gh: gh({}, { mergeCommitAllowed: false, squashMergeAllowed: false }) });
+  assert.strictEqual(how, "--rebase");
   merged.length = 0;
 });
 

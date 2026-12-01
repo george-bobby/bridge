@@ -610,7 +610,6 @@ const BRIDGE_WRITES = [
   /^\/api\/runs$/,
   /^\/api\/runs\/[^/]+\/(followup|agent)$/,
   /^\/api\/decisions\/[^/]+$/,
-  /^\/api\/slack\/watch\/[^/]+$/,
 ];
 /** Writes only an orchestrator session makes: `bridge archive|unarchive|stop|rename`. */
 const ORCHESTRATOR_WRITES = [/^\/api\/runs\/[^/]+\/(archive|stop|title)$/];

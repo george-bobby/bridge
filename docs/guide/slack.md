@@ -23,24 +23,13 @@ The app hands the token to the server once, when you save it. The server keeps i
 
 ## The Slack page
 
-- **Mentions**: messages that mention you. Pick one to read its thread.
-- **Not started**: what the Slack watch found that no session has picked up yet. Start it or dismiss it.
+- **Mentions**: messages that mention you, read again every couple of minutes while Bridge is on screen. Pick one to read its thread.
 - **A thread**: read it, Reply in it as yourself, open it in Slack, or Start session on it in the project you pick. A thread that has a session links to it.
 
-## Slack watch
-
-The Slack watch (Settings › Sources › Slack) reads Slack on a timer, with your token:
-
-- **Off**: nothing is read on its own.
-- **Watch** (the default): new mentions, and new top-level posts in your watched channels, are listed on the Slack page under Not started.
-- **Triage**: the orchestrator also goes through each new item, starts the real work and skips the rest.
-- **Check every**: how often, in minutes (every 2 by default).
-- **Watched channels**: the channels whose new posts count too.
-
-A reply in a thread that has a chat is added to that chat, and the worker reads it on its next turn. No agent runs unless you start one, or triage is on.
+Nothing on Slack starts work on its own: a worker runs only on a thread you hand it.
 
 ## Workers on threads
 
 Paste a Slack thread link on the New task page, or Start session on a thread, and a worker starts on it in the project you pick: its brief is the thread link and the thread's text, and it works it like any other task, reporting back when it's done.
 
-Workers read threads through Claude Code's own Slack connector; your token powers Bridge's own pages and replies.
+Workers read threads through Claude Code's own Slack connector, so to have one pick up a later reply, tell it in its chat; your token powers Bridge's own pages and replies.

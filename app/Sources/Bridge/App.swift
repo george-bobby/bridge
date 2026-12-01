@@ -25,7 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// Dev aid: render every page of the window to PNGs, for checking the UI
     /// without screen-recording permission. `BRIDGE_SNAPSHOT_DIR=/tmp/x Bridge`.
     private func snapshots(to dir: String) {
-        let routes: [(String, Route)] = [("home", .home), ("board", .board), ("sessions", .sessions), ("archived", .sessions), ("pulls", .pulls), ("linear", .linear), ("vercel", .vercel), ("incidents", .incidents), ("granola", .granola), ("datadog", .datadog), ("modal", .modal), ("inbox", .inbox), ("inbox-decisions", .inbox), ("inbox-activity", .inbox), ("inbox-memory", .inbox), ("memory", .memory), ("slack", .slack), ("usage", .usage), ("settings", .settings), ("compose", .compose), ("settings-general", .settings), ("settings-agents", .settings), ("settings-instructions", .settings), ("settings-mcp", .settings), ("skill-edit", .settings), ("settings-plugins", .settings), ("settings-tokens", .settings), ("tokens-mcp", .settings), ("mcp-tools", .settings), ("mcp-add", .settings), ("settings-sources", .settings), ("settings-projects", .settings), ("settings-notifications", .settings), ("settings-connect", .settings), ("connect-qr", .settings), ("settings-shortcuts", .settings), ("settings-advanced", .settings), ("settings-docs", .settings)]
+        let routes: [(String, Route)] = [("home", .home), ("board", .board), ("sessions", .sessions), ("archived", .sessions), ("pulls", .pulls), ("linear", .linear), ("vercel", .vercel), ("incidents", .incidents), ("granola", .granola), ("datadog", .datadog), ("modal", .modal), ("inbox", .inbox), ("inbox-decisions", .inbox), ("inbox-activity", .inbox), ("inbox-memory", .inbox), ("memory", .memory), ("slack", .slack), ("usage", .usage), ("settings", .settings), ("compose", .compose), ("settings-general", .settings), ("settings-agents", .settings), ("settings-rules", .settings), ("settings-servers", .settings), ("settings-skills", .settings), ("skill-edit", .settings), ("settings-plugins", .settings), ("settings-tokens", .settings), ("tokens-mcp", .settings), ("mcp-tools", .settings), ("mcp-add", .settings), ("settings-sources", .settings), ("settings-projects", .settings), ("settings-notifications", .settings), ("settings-connect", .settings), ("connect-qr", .settings), ("settings-shortcuts", .settings), ("settings-advanced", .settings), ("settings-docs", .settings)]
         let browser = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_URL"]
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 8_000_000_000)
@@ -102,13 +102,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     if let t = pick { model.openTaskTab(id, t.id) }
                 }
                 if name == "slack", let m = model.mentions.first { model.openThread(m.permalink) }
-                if name == "mcp-tools" || name == "mcp-add" { model.settingsPane = "mcp" }
+                if name == "mcp-tools" || name == "mcp-add" { model.settingsPane = "servers" }
                 // Settings › Tokens with the Workers' MCP picker open.
                 if name == "tokens-mcp" { model.settingsPane = "tokens" }
                 if name == "tokens-mcp" || ComposerData.shared.snapshotOpen == "mcp-worker" { ComposerData.shared.snapshotOpen = name == "tokens-mcp" ? "mcp-worker" : "" }
-                // Customize with a skill open in its editor.
-                if name == "skill-edit" { model.settingsPane = "mcp" }
-                if route == .settings { model.snapshotSkillEdit = name == "skill-edit" }
+                // Settings › Skills with a skill open in its editor.
+                if name == "skill-edit" { model.settingsPane = "skills"; model.editSkill = "" }
                 model.mcpSheet = name == "mcp-add" ? .add(.claude) : nil
                 // Settings › Connect with the pairing dialog open on its QR code.
                 if name == "connect-qr" { model.settingsPane = "connect"; model.openPairing() } else { model.pairAsk = nil }
@@ -197,11 +196,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
         let info = response.notification.request.content.userInfo
-        let id = info["runId"] as? String ?? "", link = info["slack"] as? String ?? "", tab = info["inboxTab"] as? String ?? ""
+        let id = info["runId"] as? String ?? "", tab = info["inboxTab"] as? String ?? ""
         Task { @MainActor in
             NSApp.activate(ignoringOtherApps: true)
             NSApp.windows.first { $0.canBecomeMain }?.makeKeyAndOrderFront(nil)
-            if !link.isEmpty { self.model.openThread(link) } else if !tab.isEmpty { self.model.openInbox(tab) } else if !id.isEmpty { self.model.open(id) }
+            if !tab.isEmpty { self.model.openInbox(tab) } else if !id.isEmpty { self.model.open(id) }
         }
         done()
     }

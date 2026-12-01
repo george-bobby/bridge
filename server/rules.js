@@ -1,14 +1,15 @@
 /**
  * Common rules: house rules appended to every session's system prompt,
  * worker and orchestrator alike. The default ships in prompts/rules.md;
- * Settings › Agents › Common rules saves an edited copy to data/rules.md,
- * which wins (empty turns them off) until it is reset.
+ * Settings › Rules saves an edited copy to data/rules.md, which wins (empty
+ * turns them off) until it is reset.
  */
 
 const fs = require("fs");
 const path = require("path");
 
 const env = require("./env");
+const { writeAtomic } = require("./text");
 
 const DEFAULT = path.join(__dirname, "..", "prompts", "rules.md");
 const FILE = path.join(env.dataDir, "rules.md");
@@ -34,10 +35,7 @@ function save(text) {
   const t = String(text == null ? "" : text).replace(/\r\n/g, "\n").trim();
   if (t.length > MAX) throw new Error(`rules are limited to ${MAX} characters`);
   if (t === defaults()) return reset();
-  fs.mkdirSync(path.dirname(FILE), { recursive: true });
-  const tmp = `${FILE}.${process.pid}.tmp`;
-  fs.writeFileSync(tmp, t + "\n");
-  fs.renameSync(tmp, FILE);
+  writeAtomic(FILE, t + "\n");
   return get();
 }
 

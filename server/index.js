@@ -29,7 +29,6 @@ const identity = require("./identity");
 const accounts = require("./accounts");
 const dotenv = require("./dotenv");
 const slack = env.demo ? require("./demo").slack : require("./slack");
-const watcher = require("./watch");
 const rules = require("./rules");
 const { json } = require("./text");
 
@@ -102,10 +101,10 @@ function sameOrigin(req) {
 /* -------------------------------------------------------------- job opts */
 
 /**
- * Open (or create) the chat for a Slack link, optionally starting a worker on
- * it. Shared by a pasted link, `bridge slack` and the Inbox's Start.
+ * Open (or create) the chat for a Slack link and start a worker on it unless
+ * a job already ran there. Shared by a pasted link and `bridge slack`.
  */
-async function chatFromLink(link, { project, opts, start } = {}) {
+async function chatFromLink(link, { project } = {}) {
   const { run, created } = store.createFromLink(link);
   if (created && project) store.setProject(run.runId, String(project));
   // With the Slack connector on, the chat starts knowing who asked and what.
@@ -117,12 +116,10 @@ async function chatFromLink(link, { project, opts, start } = {}) {
       store.saveRun(fresh0);
     }
   }
-  applyOpts(run.runId, opts);
-  let started = false;
+  // One that already ran opens as it is (spawnSlack would refuse it).
   const fresh = store.loadRun(run.runId);
-  if (start && !jobs.isRunning(run.runId) && !store.hasSession(fresh) && fresh.action !== "running") {
-    started = (await harness.spawnSlack(run.runId)).state === "started";
-  }
+  const started = !jobs.isRunning(run.runId) && !store.hasSession(fresh) && fresh.action !== "running";
+  if (started) await harness.spawnSlack(run.runId);
   return { runId: run.runId, created, started };
 }
 
@@ -172,6 +169,10 @@ function snapshot() {
 }
 
 /* ----------------------------------------------------------------- routes */
+
+// A task's output file never changes once named, and the app tails it every
+// second: found once, it is served without parsing the transcript again.
+const outputFiles = new Map(); // `<run>/<task>` -> { id, outputFile }
 
 const server = http.createServer((req, res) => {
   handle(req, res).catch((e) => {
@@ -244,7 +245,7 @@ async function handle(req, res) {
       const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
       const ok = (extra) => sendJson(res, 200, { ok: true, ...extra });
 
-      if (req.method === "GET" && p === "/api/tasks") return ok({ tasks: harness.status(), working: harness.workingCount().total, harness: store.readConfig().harness });
+      if (req.method === "GET" && p === "/api/tasks") return ok({ tasks: harness.status(), working: harness.workingCount(), harness: store.readConfig().harness });
       if (req.method === "POST" && p === "/api/tasks") {
         return ok(await harness.spawnTask({ repo: body.repo, title: body.title, brief: body.brief, branch: body.branch, base: body.base, workspace: body.workspace, opts: body.opts, mode: body.mode, start: body.start !== false }));
       }
@@ -266,7 +267,7 @@ async function handle(req, res) {
       }
       const tm = p.match(/^\/api\/tasks\/([^/]+)(?:\/(\w+))?$/);
       if (tm) {
-        const id = tasks.safeTaskId(decodeURIComponent(tm[1]));
+        const id = store.safeId(decodeURIComponent(tm[1]));
         if (!id || !tasks.exists(id)) return sendJson(res, 404, { ok: false, error: "no such task" });
         const verb = tm[2];
         if (req.method === "GET" && !verb) {
@@ -321,27 +322,7 @@ async function handle(req, res) {
     const proj = url.searchParams.get("project") ? projects.get(String(url.searchParams.get("project"))) : null;
     const dir = run ? jobs.resolveWorkdir(run) : proj && proj.path && fs.existsSync(proj.path) ? proj.path : jobs.resolveWorkdir();
     const out = new Map();
-    const frontmatter = (text) => {
-      const fm = /^---\n([\s\S]*?)\n---/.exec(text);
-      const get = (k) => {
-        if (!fm) return "";
-        const m = new RegExp(`^${k}:[ \\t]*(.*)$`, "m").exec(fm[1]);
-        if (!m) return "";
-        let v = m[1].trim();
-        // Folded / literal blocks: the indented lines after `key: >`.
-        if (/^[>|][-+]?$/.test(v) || v === "") {
-          const rest = fm[1].slice(m.index + m[0].length).split("\n").slice(1);
-          const lines = [];
-          for (const l of rest) {
-            if (/^\s+\S/.test(l)) lines.push(l.trim());
-            else break;
-          }
-          v = lines.join(" ");
-        }
-        return v.replace(/^["']|["']$/g, "");
-      };
-      return { name: get("name"), description: get("description"), hint: get("argument-hint") };
-    };
+    const { frontmatter } = require("./customize");
     const add = (c) => {
       if (!c.name || out.has(c.name)) return;
       out.set(c.name, { name: c.name, description: String(c.description || "").slice(0, 240), source: c.source, scope: c.scope || "", hint: c.hint || "" });
@@ -365,7 +346,7 @@ async function handle(req, res) {
         const f = frontmatter(text);
         const name = kind === "skill" ? f.name || n : n.replace(/\.md$/, "");
         const desc = f.description || text.replace(/^---[\s\S]*?---/, "").trim().split("\n")[0] || "";
-        add({ name, description: desc, source: kind, scope, hint: f.hint });
+        add({ name, description: desc, source: kind, scope, hint: f["argument-hint"] });
       }
     };
     const probe = env.demo ? null : await require("./agents").claudeProbe(dir, { refresh: url.searchParams.get("refresh") === "1" });
@@ -390,7 +371,7 @@ async function handle(req, res) {
     }
     for (const [base, scope] of [[path.join(dir, ".agents", "skills"), "project"], [path.join(dir, ".devin", "skills"), "devin · project"], [path.join(dir, ".cursor", "skills"), "cursor · project"], [path.join(home, ".agents", "skills"), "user"], [path.join(home, ".devin", "skills"), "devin"], [path.join(home, ".config", "devin", "skills"), "devin"], [path.join(home, ".codex", "skills"), "codex"]]) read(base, "skill", scope);
     // Bridge's own, handled by the app before anything reaches the agent.
-    if (run && run.kind === "orchestrator") add({ name: "brief", description: "Summary: what needs you, Slack, to-dos, workers and what moved", source: "built-in", scope: "bridge", hint: "[3h | 8h | 24h | 3d]" });
+    if (run && run.kind === "orchestrator") add({ name: "brief", description: "Summary: what needs you, to-dos, workers and what moved", source: "built-in", scope: "bridge", hint: "[3h | 8h | 24h | 3d]" });
     for (const b of [["compact", "Summarise the conversation so far to free up context"], ["review", "Review the current changes"], ["init", "Write a CLAUDE.md for this repo"], ["security-review", "Security review of the pending changes"]]) add({ name: b[0], description: b[1], source: "built-in", scope: "built-in" });
     return sendJson(res, 200, { ok: true, dir, commands: [...out.values()].sort((a, b) => a.name.localeCompare(b.name)) });
   }
@@ -536,23 +517,6 @@ async function handle(req, res) {
       if (req.method === "GET" && p === "/api/slack/mentions") return sendJson(res, 200, { ok: true, mentions: await slack.mentions() });
       if (req.method === "GET" && p === "/api/slack/thread") return sendJson(res, 200, { ok: true, ...(await slack.thread(link(url.searchParams.get("url")))) });
       if (req.method === "POST" && p === "/api/slack/reply") return sendJson(res, 200, { ok: true, ...(await slack.reply({ ...link(body.url), text: body.text })) });
-      if (req.method === "GET" && p === "/api/slack/channels") return sendJson(res, 200, { ok: true, channels: await slack.channels() });
-      if (req.method === "GET" && p === "/api/slack/watch") return sendJson(res, 200, { ok: true, status: watcher.status(), items: watcher.all() });
-      if (req.method === "POST" && p === "/api/slack/watch/poll") return sendJson(res, 200, { ok: true, ...(await watcher.poll({ force: true })), status: watcher.status() });
-      const item = p.match(/^\/api\/slack\/watch\/([\w-]+)$/);
-      if (req.method === "POST" && item) {
-        const id = item[1];
-        if (body.action === "dismiss") return sendJson(res, 200, { ok: true, item: watcher.dismiss(id) });
-        if (body.action === "triage") return sendJson(res, 200, { ok: true, item: watcher.triage(id, String(body.verdict || ""), String(body.reason || "")) });
-        if (body.action === "start") {
-          const out = await chatFromLink(watcher.permalinkOf(id), { project: body.project, start: true });
-          watcher.markStarted(id, out.runId);
-          bus.broadcast("runs", { runs: store.listRunSummaries() });
-          bus.broadcast("inbox", harness.inbox());
-          return sendJson(res, 200, { ok: true, ...out });
-        }
-        return sendJson(res, 400, { ok: false, error: "action is start, dismiss or triage" });
-      }
       return sendJson(res, 404, { ok: false, error: `no slack route for ${req.method} ${p}` });
     } catch (e) {
       return sendJson(res, 400, { ok: false, error: String(e.message || e) });
@@ -560,7 +524,7 @@ async function handle(req, res) {
   }
 
   // --- what Bridge works out itself (server/identity.js) -------------------
-  if (p === "/api/identity" || p === "/api/identity/refresh") {
+  if ((req.method === "GET" && p === "/api/identity") || (req.method === "POST" && p === "/api/identity/refresh")) {
     if (req.method === "POST") await refreshIdentity();
     return sendJson(res, 200, { ok: true, ...identity.summary() });
   }
@@ -579,7 +543,7 @@ async function handle(req, res) {
     }
   }
 
-  // --- Settings › Customize: skills and plugins (server/customize.js) ---
+  // --- Settings › Skills and Settings › Plugins (server/customize.js) ---
   if (p === "/api/customize/skills" || p.startsWith("/api/customize/")) {
     const customize = require("./customize");
     try {
@@ -594,7 +558,7 @@ async function handle(req, res) {
       if (req.method === "POST" && p === "/api/customize/skills/delete") return ok(customize.deleteSkill(body.path, repo));
       if (req.method === "GET" && p === "/api/customize/plugins") {
         const refresh = url.searchParams.get("refresh") === "1";
-        const [claude, devin] = await Promise.all([customize.claudePlugins({ refresh }), customize.devinPlugins()]);
+        const [claude, devin] = await Promise.all([customize.claudePlugins({ refresh }), customize.devinPlugins({ refresh })]);
         return ok({ claude, codex: customize.codexPlugins(), cursor: customize.cursorPlugins(), devin });
       }
       const agentPlugin = req.method === "POST" && p.match(/^\/api\/customize\/plugins\/(claude|codex|devin)$/);
@@ -663,6 +627,14 @@ async function handle(req, res) {
     const r = await sources.stopServer(Number(stop[1]));
     return sendJson(res, r.ok ? 200 : r.status || 500, r.ok ? { ok: true, signal: r.signal } : { ok: false, error: r.error });
   }
+  // Bridge's own merged PRs, newest first (Settings › Docs › Changelog).
+  if (req.method === "GET" && p === "/api/changelog") {
+    try {
+      return sendJson(res, 200, { ok: true, ...(await sources.changelog({ refresh: url.searchParams.get("refresh") === "1" })) });
+    } catch (e) {
+      return sendJson(res, e.status || 502, { ok: false, error: String(e.message || e) });
+    }
+  }
   const src = req.method === "GET" && p.match(/^\/api\/sources\/(pulls|linear|ports|vercel|incidents|granola|datadog|modal)$/);
   if (src) {
     try {
@@ -714,14 +686,13 @@ async function handle(req, res) {
     return;
   }
 
-  // --- a chat from a pasted Slack link --------------------------------------
-  // The only way a chat is born from the dashboard. Pasting a link to a thread
-  // that already has a chat opens that chat rather than minting a second one;
-  // `start` spawns a worker on it straight away unless a job already ran.
+  // --- a chat from a Slack link (pasted, or `bridge slack`) -----------------
+  // A link to a thread that already has a chat opens that chat rather than
+  // minting a second one; a new one gets its worker straight away.
   if (req.method === "POST" && p === "/api/runs") {
     try {
       const body = JSON.parse((await readBody(req)) || "{}");
-      const out = await chatFromLink(body.url, body);
+      const out = await chatFromLink(body.url, { project: body.project });
       bus.broadcast("runs", { runs: store.listRunSummaries() });
       sendJson(res, 200, { ok: true, ...out });
     } catch (e) {
@@ -735,8 +706,12 @@ async function handle(req, res) {
   const taskMatch = p.match(/^\/api\/runs\/([^/]+)\/tasks\/([A-Za-z0-9_-]{1,80})\/(output|stop)$/);
   if (taskMatch) {
     const id = store.safeId(decodeURIComponent(taskMatch[1]));
-    const run = id ? store.loadRun(id) : null;
-    const task = run && (run.messages || []).flatMap((m) => m.tasks || []).find((t) => t.id === taskMatch[2] || t.toolUseId === taskMatch[2]);
+    const key = `${id}/${taskMatch[2]}`;
+    let task = req.method === "GET" && outputFiles.get(key);
+    if (!task) {
+      const run = id ? store.loadRun(id) : null;
+      task = run && (run.messages || []).flatMap((m) => m.tasks || []).find((t) => t.id === taskMatch[2] || t.toolUseId === taskMatch[2]);
+    }
     if (!task) return sendJson(res, 404, { ok: false, error: "no such task" });
     if (req.method === "POST" && taskMatch[3] === "stop") {
       if (task.status !== "running") return sendJson(res, 409, { ok: false, error: "that task isn't running" });
@@ -746,6 +721,10 @@ async function handle(req, res) {
     if (req.method === "GET" && taskMatch[3] === "output") {
       // Only the file Claude named for this task: `<task id>.output`.
       const file = task.outputFile && path.basename(task.outputFile) === `${task.id}.output` ? task.outputFile : "";
+      if (file) {
+        if (outputFiles.size >= 1000) outputFiles.clear();
+        outputFiles.set(key, { id: task.id, outputFile: file });
+      }
       let text = "";
       let size = 0;
       let fd = null;
@@ -1182,32 +1161,15 @@ async function handle(req, res) {
       }
       return;
     }
-
-    if (req.method === "DELETE" && !verb) {
-      if (projects.isOrchestrator(id)) {
-        sendJson(res, 409, { ok: false, error: "the orchestrator chat can't be deleted" });
-        return;
-      }
-      if (jobs.isRunning(id)) {
-        sendJson(res, 409, { ok: false, error: "stop the running job first" });
-        return;
-      }
-      store.deleteRun(id);
-      harness.discard(id);
-      bus.broadcast("runs", { runs: store.listRunSummaries() });
-      sendJson(res, 200, { ok: true });
-      return;
-    }
   }
 
   // --- toggles + settings --------------------------------------------------
   // Common rules: { text, default, custom }.
-  const editable = { "/api/rules": rules }[p];
-  if (editable && (req.method === "GET" || req.method === "POST")) {
+  if (p === "/api/rules" && (req.method === "GET" || req.method === "POST")) {
     try {
-      if (req.method === "GET") return sendJson(res, 200, { ok: true, ...editable.get() });
+      if (req.method === "GET") return sendJson(res, 200, { ok: true, ...rules.get() });
       const body = JSON.parse((await readBody(req)) || "{}");
-      sendJson(res, 200, { ok: true, ...(body.reset ? editable.reset() : editable.save(body.text)) });
+      sendJson(res, 200, { ok: true, ...(body.reset ? rules.reset() : rules.save(body.text)) });
     } catch (e) {
       sendJson(res, 400, { ok: false, error: String(e.message || e) });
     }
@@ -1275,7 +1237,6 @@ function proposalsChanged() {
 // before the first render, then recovery turns lost workers into outcomes.
 store.settleInterrupted();
 harness.start();
-watcher.start();
 setInterval(pollFiles, 1500).unref();
 pollFiles();
 

@@ -35,7 +35,7 @@ test.after(() => {
 
 const get = (p) => fetch(URL_ + p).then((r) => r.json());
 
-test("demo serves fixture PRs, Linear sub-issues and dev servers", async () => {
+test("demo serves fixture PRs, Linear sub-issues, dev servers and the changelog", async () => {
   const pulls = await get("/api/sources/pulls");
   assert.ok(pulls.mine.length >= 3 && pulls.review.length >= 1 && pulls.merged.length >= 1);
   assert.deepEqual(pulls.closed, []);
@@ -52,6 +52,10 @@ test("demo serves fixture PRs, Linear sub-issues and dev servers", async () => {
   assert.ok(parent.children.length >= 5, "the parent issue carries its sub-issues");
   assert.ok(linear.issues.some((i) => i.parent && i.parent.key === "WEB-120"));
   assert.ok((await get("/api/sources/ports")).servers.length >= 1);
+  const log = await get("/api/changelog");
+  assert.equal(log.repo, "acme/bridge");
+  assert.ok(log.prs.length === 3 && log.prs.every((p) => typeof p.mergedAt === "number" && p.body));
+  assert.ok(log.prs[0].mergedAt > log.prs[1].mergedAt, "newest first");
 });
 
 test("demo serves Vercel, incident.io, Granola, Datadog and Modal fixtures", async () => {
@@ -76,7 +80,6 @@ test("demo sessions cover the board, and the pending question survives boot", as
   const csv = runs.find((r) => r.runId === "1732530001.000100");
   assert.strictEqual(csv.awaiting, true);
   assert.ok(runs.some((r) => r.kind === "task" && r.task && r.task.status === "ready-for-review"));
-  assert.ok(runs.some((r) => r.action === "skipped"));
   const inbox = await get("/api/inbox");
   assert.strictEqual(inbox.counts.decisions, 3);
   assert.deepEqual(inbox.decisions.find((d) => d.id === "d-demo1").options.map((o) => o.key), ["A", "B", "C"]);

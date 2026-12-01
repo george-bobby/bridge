@@ -19,6 +19,7 @@
 const fs = require("fs");
 const path = require("path");
 const env = require("./env");
+const { readJson, writeJson } = require("./text");
 
 const os = require("os");
 
@@ -28,13 +29,7 @@ const DEFAULT = "default";
 // Default's name and folder, as you set them in the app (data/default.json);
 // the folder falls back to DEFAULT_DIR in .env, then your home folder.
 const ROOT_FILE = path.join(env.dataDir, "default.json");
-function rootPrefs() {
-  try {
-    return JSON.parse(fs.readFileSync(ROOT_FILE, "utf8")) || {};
-  } catch {
-    return {};
-  }
-}
+const rootPrefs = () => readJson(ROOT_FILE, {}) || {};
 
 const expand = (d) => path.resolve(String(d).replace(/^~(?=$|\/)/, os.homedir()));
 
@@ -92,7 +87,7 @@ function applyIdentity(target, patch) {
 }
 
 /**
- * How autonomous workers are in a project (Settings › Agents › Automation). Only
+ * How autonomous workers are in a project (Settings › Projects › Automation). Only
  * "rebase" is on by default: it is already a house rule. Hard limits (no
  * Slack, Linear or new threads; no admin merge) hold whatever these say.
  */
@@ -123,8 +118,7 @@ function updateRoot(patch) {
     if (!fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) throw new Error(`not a folder: ${dir}`);
     next.path = dir;
   }
-  fs.mkdirSync(path.dirname(ROOT_FILE), { recursive: true });
-  fs.writeFileSync(ROOT_FILE, JSON.stringify(next, null, 2));
+  writeJson(ROOT_FILE, next);
   return rootProject();
 }
 
@@ -135,42 +129,29 @@ const slug = (s) =>
     .replace(/^-+|-+$/g, "")
     .slice(0, 40) || "project";
 
-function read() {
-  try {
-    const all = JSON.parse(fs.readFileSync(FILE, "utf8"));
-    return Array.isArray(all) ? all.filter((p) => p && p.id && p.path) : [];
-  } catch {
-    return [];
-  }
-}
-
-function write(all) {
-  fs.mkdirSync(path.dirname(FILE), { recursive: true });
-  const tmp = `${FILE}.tmp-${process.pid}`;
-  fs.writeFileSync(tmp, JSON.stringify(all, null, 2));
-  fs.renameSync(tmp, FILE);
-}
-
 /** Real projects (git checkouts), in sidebar order. */
-function list() {
-  return read();
+function read() {
+  const all = readJson(FILE, []);
+  return Array.isArray(all) ? all.filter((p) => p && p.id && p.path) : [];
 }
+
+const write = (all) => writeJson(FILE, all);
 
 const withAuto = (p) => ({ ...p, auto: automation(p.auto), relay: p.relay === true, agent: p.agent || "" });
 
 /** Default first, then every project: what the sidebar and pickers show. */
-const withRoot = () => [rootProject(), ...list().map(withAuto)];
+const withRoot = () => [rootProject(), ...read().map(withAuto)];
 
 function get(id) {
   if (id === DEFAULT) return rootProject();
-  const p = list().find((x) => x.id === id);
+  const p = read().find((x) => x.id === id);
   return p ? withAuto(p) : null;
 }
 
 function add({ path: repo, name }) {
   const dir = path.resolve(String(repo || ""));
   if (!path.isAbsolute(dir) || !fs.existsSync(path.join(dir, ".git"))) throw new Error(`not a git checkout: ${dir}`);
-  const all = list();
+  const all = read();
   const existing = all.find((p) => p.path === dir);
   if (existing) return withAuto(existing);
   let id = slug(name || path.basename(dir));
@@ -182,7 +163,7 @@ function add({ path: repo, name }) {
 
 function update(id, patch) {
   if (id === DEFAULT) return updateRoot(patch);
-  const all = list();
+  const all = read();
   const p = all.find((x) => x.id === id);
   if (!p) throw new Error(`no such project: ${id}`);
   if (patch.name) p.name = String(patch.name).slice(0, 60);
@@ -206,14 +187,14 @@ function update(id, patch) {
 
 function remove(id) {
   if (id === DEFAULT) throw new Error("Default can't be removed");
-  write(list().filter((p) => p.id !== id));
+  write(read().filter((p) => p.id !== id));
 }
 
 const inside = (dir, root) => !!dir && (dir === root || dir.startsWith(root + path.sep));
 
 /** The project a run belongs to. `meta` is its task meta, when it has one. */
 function of(run, meta = {}) {
-  const all = list();
+  const all = read();
   if (run.project === DEFAULT || (run.project && all.some((p) => p.id === run.project))) return run.project;
   const dirs = [meta.repo, meta.worktree, run.opts && run.opts.workdir, ...(run.messages || []).filter((m) => m.workdir).slice(0, 1).map((m) => m.workdir)].filter(Boolean);
   for (const dir of dirs) {
@@ -227,4 +208,4 @@ function of(run, meta = {}) {
 const orchestratorId = (projectId) => (!projectId || projectId === DEFAULT ? "orchestrator" : `orchestrator-${projectId}`);
 const isOrchestrator = (runId) => runId === "orchestrator" || String(runId || "").startsWith("orchestrator-");
 
-module.exports = { list, withRoot, get, add, AGENTS, update, remove, of, rootDir, automation, DEFAULT, orchestratorId, isOrchestrator, FILE };
+module.exports = { withRoot, get, add, update, remove, of, rootDir, automation, DEFAULT, orchestratorId, isOrchestrator, FILE };

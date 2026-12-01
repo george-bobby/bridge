@@ -1,13 +1,11 @@
 #!/usr/bin/env bash
 #
-# Set the project up on this machine: run the dashboard under launchd, so it
-# is always there to paste a Slack link into. Nothing here watches Slack or
-# runs on a timer. Every run is one you start.
+# Run the Bridge server under launchd (KeepAlive), so it is up whenever the
+# app is and comes back after Settings' restart or a crash.
 #
-#   ./scripts/install.sh            start the dashboard under launchd
+#   ./scripts/install.sh            start (or restart) the server under launchd
 #   ./scripts/install.sh start      the same
-#   ./scripts/install.sh stop       stop the dashboard
-#   ./scripts/install.sh uninstall  remove the launchd job (project files left alone)
+#   ./scripts/install.sh stop       stop it and remove the launchd job (project files left alone)
 #
 set -euo pipefail
 
@@ -62,6 +60,16 @@ reload_job() {
   launchctl bootstrap "gui/$UID" "$plist"  # run once more, unmuted, for the real message
 }
 
+# Nothing else trims the logs: one past 5 MB moves to <name>.1 (replacing the
+# last) while the server is down, and the new one starts empty.
+rotate_logs() {
+  local f
+  for f in "$PROJ"/logs/*.log; do
+    [[ -f "$f" ]] || continue
+    if (( $(wc -c <"$f") > 5 * 1024 * 1024 )); then mv -f "$f" "$f.1"; fi
+  done
+}
+
 dashboard_start() {
   [[ -f "$DASH_PLIST_SRC" ]] || { echo "error: missing $DASH_PLIST_SRC" >&2; exit 1; }
   mkdir -p "$HOME/Library/LaunchAgents" "$PROJ/logs"
@@ -90,6 +98,8 @@ dashboard_start() {
     done
     kill -9 $OLD_PIDS 2>/dev/null || true
   fi
+
+  rotate_logs
 
   sed -e "s|__PROJ__|$PROJ|g" \
       -e "s|__LABEL__|$LABEL|g" \
@@ -131,13 +141,9 @@ case "${1:-}" in
     dashboard_stop
     echo "dashboard stopped."
     ;;
-  uninstall)
-    dashboard_stop
-    echo "done — project files untouched at $PROJ"
-    ;;
   *)
     echo "error: unknown command '$1'" >&2
-    echo "usage: ./scripts/install.sh [start|stop|uninstall]" >&2
+    echo "usage: ./scripts/install.sh [start|stop]" >&2
     exit 2
     ;;
 esac

@@ -1,6 +1,6 @@
 /**
- * Settings › Customize: the skills and plugins each agent loads, next to the
- * MCP servers (server/mcp.js).
+ * Settings › Skills and Settings › Plugins: the skills and plugins each agent
+ * loads, beside its MCP servers (server/mcp.js, Settings › Servers).
  *
  * Skills are folders with a SKILL.md, in the places each agent reads them:
  *
@@ -32,6 +32,7 @@ const os = require("os");
 const path = require("path");
 const { execFile } = require("child_process");
 const env = require("./env");
+const { writeAtomic } = require("./text");
 
 function home() {
   if (!env.demo) return process.env.BRIDGE_MCP_HOME || os.homedir();
@@ -64,13 +65,24 @@ function roots(repo = "") {
   return out.map(([agent, scope, dir]) => ({ agent, scope, dir }));
 }
 
+/** A SKILL.md's or command's frontmatter keys. A folded or literal block
+ *  (`description: >`, or nothing after the colon) is its indented lines, joined. */
 function frontmatter(text) {
-  const m = /^---\n([\s\S]*?)\n---/.exec(text);
+  const m = /^---\r?\n([\s\S]*?)\r?\n---/.exec(String(text || ""));
   const out = {};
   if (!m) return out;
-  for (const line of m[1].split("\n")) {
-    const kv = /^([A-Za-z_-]+):\s*(.*)$/.exec(line);
-    if (kv) out[kv[1]] = kv[2].replace(/^["']|["']$/g, "").trim();
+  const lines = m[1].split(/\r?\n/);
+  for (let i = 0; i < lines.length; i++) {
+    const kv = /^([A-Za-z_-]+):[ \t]*(.*)$/.exec(lines[i]);
+    if (!kv) continue;
+    let v = kv[2].trim();
+    if (v === "" || /^[>|][-+]?$/.test(v)) {
+      const block = [];
+      // Indented lines, blank ones included (a paragraph break), until the next key.
+      while (i + 1 < lines.length && /^(\s+\S|\s*$)/.test(lines[i + 1])) block.push(lines[++i].trim());
+      v = block.filter(Boolean).join(" ");
+    }
+    out[kv[1]] = v.replace(/^["']|["']$/g, "");
   }
   return out;
 }
@@ -143,10 +155,7 @@ function writeSkill(p, text, repo) {
   const { abs } = checkPath(p, repo, { file: true });
   if (typeof text !== "string" || text.length > 400_000) throw new Error("a SKILL.md needs text (under 400 KB)");
   // Through the link, if it is one: the skill's own file is what agents read.
-  const real = fs.existsSync(abs) ? fs.realpathSync(abs) : abs;
-  const tmp = `${real}.tmp-${process.pid}`;
-  fs.writeFileSync(tmp, text);
-  fs.renameSync(tmp, real);
+  writeAtomic(fs.existsSync(abs) ? fs.realpathSync(abs) : abs, text);
   return { path: abs, size: text.length };
 }
 
@@ -188,14 +197,9 @@ function deleteSkill(p, repo) {
 
 /* -------------------------------------------------------------- plugins */
 
-const cliEnv = () => {
-  const e = { ...process.env, PATH: `${env.extraPath}:${process.env.PATH || "/usr/bin:/bin"}` };
-  delete e.ACP_BACKEND;
-  return e;
-};
 const sh = (cmd, args, timeout = 60000) =>
   new Promise((resolve) =>
-    execFile(cmd, args, { cwd: home(), timeout, maxBuffer: 64e6, env: cliEnv() }, (err, out, errOut) =>
+    execFile(cmd, args, { cwd: home(), timeout, maxBuffer: 64e6, env: env.childEnv() }, (err, out, errOut) =>
       resolve({ ok: !err, out: String(out || ""), err: String(errOut || (err && err.message) || "").trim() }),
     ),
   );
@@ -358,12 +362,27 @@ function codexPlugins() {
   };
 }
 
-/** Devin's installed plugins, from `devin plugins list` ("• name (source) v1.2.0"). */
-async function devinPlugins() {
+/** Devin's installed plugins, from `devin plugins list` ("• name (source) v1.2.0"):
+ *  kept a minute while its installed.json stays put, dropped by a remove here. */
+let devinListed = null; // { at, stamp, data }
+const devinInstalled = () => path.join(home(), ".local", "share", "devin", "cli", "plugins_cache", "installed.json");
+const stampOf = (f) => {
+  try {
+    const st = fs.statSync(f);
+    return `${st.mtimeMs}:${st.size}`;
+  } catch {
+    return "";
+  }
+};
+async function devinPlugins({ refresh = false } = {}) {
   if (env.demo) return require("./demo").plugins().devin;
-  const r = await sh("devin", ["plugins", "list", "--process-model", "in-process"], 30000);
+  const stamp = stampOf(devinInstalled());
+  if (!refresh && devinListed && devinListed.stamp === stamp && Date.now() - devinListed.at < 60_000) return devinListed.data;
+  const r = await sh(process.env.DEVIN_BIN || "devin", ["plugins", "list", "--process-model", "in-process"], 30000);
   if (!r.ok) return { ok: false, error: /ENOENT/.test(r.err) ? "Devin isn't installed" : r.err.split("\n")[0] || "devin plugins list failed", plugins: [] };
-  return { ok: true, plugins: parseDevinPlugins(r.out) };
+  const data = { ok: true, plugins: parseDevinPlugins(r.out) };
+  devinListed = { at: Date.now(), stamp, data };
+  return data;
 }
 
 function parseDevinPlugins(text) {
@@ -384,11 +403,12 @@ async function agentPlugin(agent, action, id) {
   if (!/^[A-Za-z0-9][A-Za-z0-9._@/#:-]*$/.test(String(id || ""))) throw new Error("bad plugin id");
   if (action !== "remove") throw new Error(`unknown action: ${action}`);
   if (env.demo) return { ok: true, demo: true };
-  const args = { codex: ["codex", ["plugin", "remove", id]], devin: ["devin", ["plugins", "remove", id, "--yes", "--process-model", "in-process"]] }[agent];
+  const args = { codex: ["codex", ["plugin", "remove", id]], devin: [process.env.DEVIN_BIN || "devin", ["plugins", "remove", id, "--yes", "--process-model", "in-process"]] }[agent];
   if (!args) throw new Error(`${agent} plugins can't be changed from Bridge`);
   const r = await sh(args[0], args[1], 120000);
+  if (agent === "devin") devinListed = null;
   if (!r.ok) throw new Error(r.err.split("\n").filter(Boolean).slice(-1)[0] || `${agent} plugin remove failed`);
   return { ok: true, output: r.out.trim().slice(-2000) };
 }
 
-module.exports = { listSkills, readSkill, writeSkill, createSkill, deleteSkill, claudePlugins, claudePlugin, cursorPlugins, codexPlugins, devinPlugins, parseDevinPlugins, agentPlugin };
+module.exports = { frontmatter, listSkills, readSkill, writeSkill, createSkill, deleteSkill, claudePlugins, claudePlugin, cursorPlugins, codexPlugins, devinPlugins, parseDevinPlugins, agentPlugin };

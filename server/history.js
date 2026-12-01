@@ -9,15 +9,13 @@
  *   Devin        ~/.local/share/devin/cli/sessions.db           devin -r <id>
  *
  * Everything here is read-only: the files belong to the agents. Cursor and
- * Devin keep SQLite databases, read with node:sqlite (Node 22.5+) or the
- * sqlite3 CLI; without either those two simply list nothing.
+ * Devin keep SQLite databases, opened read-only with node:sqlite.
  * BRIDGE_HISTORY_HOME points every path at a scratch home in tests.
  */
 
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { execFileSync } = require("child_process");
 const { clip: clipText } = require("./text");
 
 const HOME = () => process.env.BRIDGE_HISTORY_HOME || os.homedir();
@@ -105,43 +103,22 @@ function sqliteModule() {
   return nodeSqlite;
 }
 
-let cliChecked;
-function hasSqliteCli() {
-  if (cliChecked !== undefined) return cliChecked;
-  try {
-    execFileSync("sqlite3", ["-version"], { stdio: "ignore", timeout: 5000 });
-    cliChecked = true;
-  } catch {
-    cliChecked = false;
-  }
-  return cliChecked;
-}
-
-/** Rows of a read-only query. `?` params are inlined for the CLI (strings only). */
+/** Rows of a read-only query; none when the file is missing, or still locked after a second. */
 function query(db, sql, params = []) {
-  if (!stat(db)) return [];
   const m = sqliteModule();
-  if (m && m.DatabaseSync) {
-    let conn;
-    try {
-      conn = new m.DatabaseSync(db, { readOnly: true });
-      return conn.prepare(sql).all(...params);
-    } catch {
-      // An older node:sqlite without readOnly, or a locked file: try the CLI.
-    } finally {
-      try {
-        if (conn) conn.close();
-      } catch {}
-    }
-  }
-  if (!hasSqliteCli()) return [];
-  let i = 0;
-  const inlined = sql.replace(/\?/g, () => `'${String(params[i++]).replace(/'/g, "''")}'`);
+  if (!stat(db) || !m) return [];
+  let conn;
   try {
-    const out = execFileSync("sqlite3", ["-readonly", "-json", db, inlined], { encoding: "utf8", timeout: 20000, maxBuffer: 256e6 });
-    return out.trim() ? JSON.parse(out) : [];
+    conn = new m.DatabaseSync(db, { readOnly: true });
+    // A running Cursor or Devin can hold a write lock for a moment: wait it out.
+    conn.exec("PRAGMA busy_timeout = 1000");
+    return conn.prepare(sql).all(...params);
   } catch {
     return [];
+  } finally {
+    try {
+      if (conn) conn.close();
+    } catch {}
   }
 }
 
@@ -643,7 +620,7 @@ function list({ agents = AGENTS, q = "", runs = [], limit = 800 } = {}) {
   const words = String(q || "").toLowerCase().split(/\s+/).filter(Boolean);
   const hits = words.length ? out.filter((it) => words.every((w) => `${it.title} ${it.prompt} ${it.cwd}`.toLowerCase().includes(w))) : out;
   hits.sort((a, b) => b.updatedAt - a.updatedAt);
-  return { chats: hits.slice(0, limit), counts, sqlite: !!(sqliteModule() || hasSqliteCli()) };
+  return { chats: hits.slice(0, limit), counts };
 }
 
 function read(agent, id) {
@@ -655,9 +632,9 @@ function read(agent, id) {
 }
 
 /**
- * list/read off the server's event loop: a scan reads hundreds of files (and,
- * on the sqlite3 fallback, runs subprocesses), which would otherwise stall
- * every other request and every worker's stream while it runs.
+ * list/read off the server's event loop: a scan reads hundreds of files,
+ * which would otherwise stall every other request and every worker's stream
+ * while it runs.
  */
 function inWorker(fn, args) {
   const { Worker } = require("worker_threads");

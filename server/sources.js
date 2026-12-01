@@ -1,10 +1,14 @@
 /**
  * Read-only feeds for the workspace views: your pull requests (through `gh`,
- * already signed in on this machine, as any of its accounts) and your Linear
- * issues (through LINEAR_API_KEY). Nothing here writes anywhere.
+ * already signed in on this machine, as any of its accounts), Linear issues,
+ * Vercel deployments, incident.io, Granola notes, Datadog and Modal (each on
+ * its own key from .env), the dev servers listening on this Mac, and Bridge's
+ * own changelog. Nothing here writes anywhere but `stopServer`, which stops a
+ * listed dev server for the app.
  *
- * Each feed is cached for a minute and fetched at most once at a time, so a
- * page that polls, plus a second window, still costs one request per minute.
+ * Each feed is cached (a minute by default) and fetched at most once at a
+ * time, so a page that polls, plus a second window, still costs one request
+ * per minute.
  */
 
 const { execFile } = require("child_process");
@@ -79,7 +83,7 @@ function gh(args, input, token = "") {
     const child = execFile(
       process.env.BRIDGE_GH || "gh",
       args,
-      { maxBuffer: 20e6, timeout: 30_000, env: { ...process.env, PATH: `${env.extraPath}:${process.env.PATH || "/usr/bin:/bin"}`, ...(token ? { GH_TOKEN: token, GH_HOST: "github.com" } : {}) } },
+      { maxBuffer: 20e6, timeout: 30_000, env: env.childEnv(token ? { GH_TOKEN: token, GH_HOST: "github.com" } : {}) },
       (err, stdout, stderr) => (err ? reject(new Error(String(stderr || err.message).trim().split("\n")[0])) : resolve(stdout)),
     );
     if (input) child.stdin.end(input);
@@ -537,16 +541,17 @@ const GRANOLA = "https://public-api.granola.ai/v1";
 const granolaAuth = () => ({ Authorization: `Bearer ${env.granolaApiKey}` });
 
 /**
- * Who you are to Granola: git's user.email. The API has no "me" endpoint and
- * no visibility flag; a note's owner is the one signal that a note is yours
- * (Granola notes are private until shared), so `mine` is owner === you.
+ * Who you are to Granola: git's user.email, read once. The API has no "me"
+ * endpoint and no visibility flag; a note's owner is the one signal that a
+ * note is yours (Granola notes are private until shared), so `mine` is owner === you.
  */
+let email = "";
 function myEmail() {
+  if (email) return email;
   try {
-    return require("child_process").execFileSync("git", ["config", "--global", "user.email"], { encoding: "utf8", timeout: 5000 }).trim().toLowerCase();
-  } catch {
-    return "";
-  }
+    email = require("child_process").execFileSync("git", ["config", "--global", "user.email"], { encoding: "utf8", timeout: 5000 }).trim().toLowerCase();
+  } catch {}
+  return email;
 }
 
 /** Your recent Granola notes (the list has no summary or link: see granolaNote). */
@@ -675,7 +680,7 @@ function modal(args, { json = true, timeout = 60_000 } = {}) {
     execFile(
       modalBin(),
       json ? [...args, "--json"] : args,
-      { maxBuffer: 40e6, timeout, env: { ...process.env, ...modalAuth(), NO_COLOR: "1", TERM: "dumb", PATH: `${env.extraPath}:${process.env.PATH || "/usr/bin:/bin"}` } },
+      { maxBuffer: 40e6, timeout, env: env.childEnv({ ...modalAuth(), NO_COLOR: "1", TERM: "dumb" }) },
       (err, stdout, stderr) => {
         if (err && err.code === "ENOENT") return reject(new Error("The modal CLI isn't installed: `uv tool install modal` (or pip install modal)"));
         if (err) {
@@ -851,6 +856,66 @@ async function modalApp(id, envName) {
   });
 }
 
+/* -------------------------------------------------------------- changelog */
+
+const CHANGELOG_TTL = 600_000;
+
+/** owner/name of a GitHub remote (https or ssh), else "". */
+function repoSlug(remote) {
+  const m = String(remote || "").trim().match(/github\.com[:/]([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/);
+  return m ? `${m[1]}/${m[2]}` : "";
+}
+
+/** A PR description for reading: no leading Summary heading, no Test plan
+ *  section (and nothing after it), no agent sign-offs or co-author trailers. */
+function readableBody(text) {
+  const lines = String(text || "").replace(/\r\n/g, "\n").split("\n");
+  const plan = lines.findIndex((l) => /^\s{0,3}#{1,6}\s.*\btest plan\b/i.test(l));
+  return lines
+    .slice(0, plan < 0 ? lines.length : plan)
+    .filter((l) => !/^\s*(?:🤖\s*)?Generated with \[/i.test(l) && !/^\s*Co-Authored-By:/i.test(l))
+    .join("\n")
+    .trim()
+    .replace(/^#{1,6}\s*Summary\s*(?:\n+|$)/i, "")
+    .replace(/(?:\n\s*(?:-{3,}|\*{3,}|_{3,})\s*)+$/, "")
+    .trim();
+}
+
+/** `run(token)` as gh's active account, else as each of its other github.com accounts: the first that answers. */
+async function asAnyAccount(run) {
+  try {
+    return await run("");
+  } catch (e) {
+    for (const a of await accounts.list()) {
+      if (a.host !== "github.com" || a.active) continue;
+      const token = await accounts.tokenFor(a.login);
+      if (!token) continue;
+      try {
+        return await run(token);
+      } catch {}
+    }
+    throw e;
+  }
+}
+
+/**
+ * Bridge's merged PRs, newest first (Settings › Docs › Changelog), from its
+ * checkout's origin. The repo can be private to one of gh's accounts.
+ */
+async function loadChangelog(root) {
+  const remote = await require("./tasks").git(["remote", "get-url", "origin"], root, 5000).catch(() => "");
+  const repo = repoSlug(remote);
+  if (!repo) throw new Error("Bridge's checkout has no GitHub origin");
+  const args = ["pr", "list", "--repo", repo, "--state", "merged", "--limit", "200", "--json", "number,title,body,mergedAt,url"];
+  const list = await asAnyAccount(async (token) => JSON.parse(await gh(args, "", token)));
+  const prs = list
+    .map((p) => ({ number: p.number, title: p.title, url: p.url, mergedAt: Math.floor(Date.parse(p.mergedAt) / 1000) || 0, body: readableBody(p.body) }))
+    .sort((a, b) => b.mergedAt - a.mergedAt || b.number - a.number);
+  return { repo, prs };
+}
+
+const changelog = ({ refresh = false, root = ROOT } = {}) => cached(`changelog:${root}`, () => loadChangelog(root), { refresh, ttl: CHANGELOG_TTL });
+
 const demo = env.demo ? require("./demo") : null;
 
 /** The demo's feed, for either of its accounts. */
@@ -862,12 +927,14 @@ async function demoPulls({ account = "" } = {}) {
 }
 
 module.exports = demo
-  ? { pulls: demoPulls, linear: async () => demo.linear(), ports: async () => demo.ports(), vercel: async () => demo.vercel(), incidents: async () => demo.incidents(), granola: async () => demo.granola(), datadog: async () => demo.datadog(), modal: async () => demo.modal(), granolaNote, modalApp, stopServer: async (pid) => demo.stopServer(pid), stopListed }
+  ? { pulls: demoPulls, changelog: async () => demo.changelog(), linear: async () => demo.linear(), ports: async () => demo.ports(), vercel: async () => demo.vercel(), incidents: async () => demo.incidents(), granola: async () => demo.granola(), datadog: async () => demo.datadog(), modal: async () => demo.modal(), granolaNote, modalApp, stopServer: async (pid) => demo.stopServer(pid), stopListed }
   : {
-  ports: () => cached("ports", loadPorts, { refresh: true }),
+  // Two lsof runs a load: a few seconds' reuse covers a page and the Details panel asking together.
+  ports: (o) => cached("ports", loadPorts, { ttl: 5000, ...o }),
   stopServer,
   stopListed,
   pulls: (o) => pullsFor(o),
+  changelog,
   linear: (o) => cached("linear", loadLinear, o),
   vercel: (o) => cached("vercel", loadVercel, o),
   incidents: (o) => cached("incidents", loadIncidents, o),

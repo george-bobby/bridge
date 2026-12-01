@@ -68,21 +68,23 @@ enum Sources {
 
 extension AppModel {
     func sourceShown(_ s: SourceKind) -> Bool { !hiddenSources.contains(s.rawValue) }
+    func feed(_ s: SourceKind) -> JSON {
+        switch s {
+        case .slack: return slack
+        case .github: return pulls
+        case .linear: return linear
+        case .vercel: return vercel
+        case .incidents: return incidents
+        case .granola: return granola
+        case .datadog: return datadog
+        case .modal: return modal
+        }
+    }
     /// In the sidebar and connected (or not loaded yet): ⌘K leaves the rest out.
     func sourceLive(_ s: SourceKind) -> Bool {
         guard sourceShown(s) else { return false }
-        let feed: JSON
-        switch s {
-        case .slack: feed = slack
-        case .linear: feed = linear
-        case .vercel: feed = vercel
-        case .incidents: feed = incidents
-        case .granola: feed = granola
-        case .datadog: feed = datadog
-        case .modal: feed = modal
-        case .github: return true
-        }
-        return feed["configured"].isNull || feed["configured"].bool
+        let f = feed(s)
+        return s == .github || f["configured"].isNull || f["configured"].bool
     }
     /// A page that isn't a source, or a source that's live.
     func routeLive(_ r: Route) -> Bool {
@@ -109,7 +111,7 @@ struct SourceSetup: View {
         VStack(spacing: 12) {
             EmptyState(icon: kind.icon, title: "Connect \(kind.label)", detail: how)
                 .frame(maxHeight: 260)
-            OpenSettingsButton(pane: "sources", label: "Add \(kind.key ?? "the key") in Settings")
+            OpenSettingsButton(pane: .sources, label: "Add \(kind.key ?? "the key") in Settings")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
@@ -142,7 +144,6 @@ struct VercelView: View {
                         .init(id: "failed", label: "Failed", count: all.filter { $0["state"].string == "failed" }.count, hot: true),
                     ], selection: $tab)
                 }
-                IconButton(icon: "arrow.clockwise", help: "Refresh", spinning: model.refreshing.contains("vercel")) { Task { await model.load("vercel", refresh: true) } }
             }
             if let e = model.errors["vercel"], !e.isEmpty { ErrorBar(text: e) }
             if !blocked.isEmpty { ErrorBar(text: blockedText) }
@@ -257,9 +258,7 @@ struct IncidentsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader(title: "incident.io", subtitle: model.incidents["configured"].bool ? "Live and recent incidents" : "", icon: SourceKind.incidents.icon) {
-                IconButton(icon: "arrow.clockwise", help: "Refresh", spinning: model.refreshing.contains("incidents")) { Task { await model.load("incidents", refresh: true) } }
-            }
+            PageHeader(title: "incident.io", subtitle: model.incidents["configured"].bool ? "Live and recent incidents" : "", icon: SourceKind.incidents.icon)
             if let e = model.errors["incidents"], !e.isEmpty { ErrorBar(text: e) }
             if model.incidents.isNull {
                 EmptyState(icon: "flame", title: model.loading.contains("incidents") ? "Loading from incident.io…" : "Nothing loaded")
@@ -342,9 +341,7 @@ struct GranolaView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader(title: "Granola", subtitle: model.granola["configured"].bool ? "Your meeting notes" : "", icon: SourceKind.granola.icon) {
-                IconButton(icon: "arrow.clockwise", help: "Refresh", spinning: model.refreshing.contains("granola")) { Task { await model.load("granola", refresh: true) } }
-            }
+            PageHeader(title: "Granola", subtitle: model.granola["configured"].bool ? "Your meeting notes" : "", icon: SourceKind.granola.icon)
             if let e = model.errors["granola"], !e.isEmpty { ErrorBar(text: e) }
             if model.granola.isNull {
                 EmptyState(icon: "note.text", title: model.loading.contains("granola") ? "Loading from Granola…" : "Nothing loaded")
@@ -448,7 +445,6 @@ struct DatadogView: View {
                         .init(id: "errors", label: "Errors", count: issues.count),
                     ], selection: $tab)
                 }
-                IconButton(icon: "arrow.clockwise", help: "Refresh", spinning: model.refreshing.contains("datadog")) { Task { await model.load("datadog", refresh: true) } }
             }
             if let e = model.errors["datadog"], !e.isEmpty { ErrorBar(text: e) }
             if let e = model.datadog["errors"][tab == "errors" ? "issues" : "monitors"].nonEmpty { ErrorBar(text: e) }
@@ -578,7 +574,6 @@ struct ModalView: View {
             if tab == "apps" { SearchField(placeholder: "Filter apps", text: $query.v).frame(width: 180) }
             IconButton(icon: "arrow.up.right", help: "Open the Modal dashboard") { openURL(feed["dashboard"].string) }
         }
-        IconButton(icon: "arrow.clockwise", help: "Refresh", spinning: model.refreshing.contains("modal")) { Task { await model.load("modal", refresh: true) } }
     }
 
     @ViewBuilder var content: some View {

@@ -5,7 +5,8 @@
  * `auth git-credential get` handing git that token. `api graphql --input -`
  * answers the pulls feed's searches as that account (no GH_TOKEN: the active
  * one) and `resource(url:)` lookups for the PRs in PRS, each visible only to
- * the accounts it lists. Every graphql call is appended to $FAKE_GH_LOG.
+ * the accounts it lists. `pr list --repo` answers a repo in REPOS for the
+ * accounts it lists. Every graphql and `pr list` call is appended to $FAKE_GH_LOG.
  */
 const ACCOUNTS = { alex: { id: 7, name: "Alex Rivera", email: "alex@example.com", token: "tok-alex" }, "alex-work": { id: 42, name: "", email: null, token: "tok-work" } };
 const DAY = 86400_000;
@@ -21,6 +22,17 @@ const PRS = {
   [`${GH}/private/pull/9`]: { state: "MERGED", visible: ["alex-work"], author: "alex-work" },
   [`${GH}/web/pull/8`]: { state: "CLOSED", visible: ["alex", "alex-work"], author: "alex" },
   [`${GH}/web/pull/10`]: { state: "OPEN", visible: ["alex", "alex-work"], author: "alex-work" },
+};
+// Merged PRs, as `gh pr list --state merged --json …` answers them (its order, not merge order).
+const REPOS = {
+  "acme/bridge": {
+    visible: ["alex-work"],
+    prs: [
+      { number: 2, title: "Second", url: `${GH}/bridge/pull/2`, mergedAt: at(3 * DAY), body: "### Summary\nA short paragraph.\n\n---\n\nGenerated with [Devin](https://devin.ai)\n" },
+      { number: 3, title: "Third", url: `${GH}/bridge/pull/3`, mergedAt: at(1 * DAY), body: "## Summary\n- One\n- Two\n\n## Test plan\n- [x] npm test\n\n## After the plan\nGone too.\n\n🤖 Generated with [Claude Code](https://claude.com/claude-code)" },
+      { number: 1, title: "First", url: `${GH}/bridge/pull/1`, mergedAt: at(5 * DAY), body: "Plain words.\r\n\r\nCo-Authored-By: Claude <noreply@anthropic.com>" },
+    ],
+  },
 };
 const node = (url, state, author) => ({
   number: Number(url.split("/").pop()),
@@ -52,6 +64,16 @@ if (has("auth", "status")) {
   const hit = byToken();
   if (!hit) process.exit(1);
   process.stdout.write(`protocol=https\nhost=github.com\nusername=${hit[0]}\npassword=${hit[1].token}\n`);
+} else if (has("pr", "list")) {
+  const me = process.env.GH_TOKEN ? (byToken() || [])[0] : "alex";
+  const repo = a[a.indexOf("--repo") + 1];
+  if (process.env.FAKE_GH_LOG) require("fs").appendFileSync(process.env.FAKE_GH_LOG, JSON.stringify({ as: me, kind: "pr list", repo }) + "\n");
+  const r = REPOS[repo];
+  if (!me || !r || !r.visible.includes(me)) {
+    process.stderr.write(`GraphQL: Could not resolve to a Repository with the name '${repo}'. (repository)\n`);
+    process.exit(1);
+  }
+  process.stdout.write(JSON.stringify(r.prs));
 } else if (has("api", "graphql")) {
   const me = process.env.GH_TOKEN ? (byToken() || [])[0] : "alex";
   if (!me) process.exit(1);

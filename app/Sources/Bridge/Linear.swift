@@ -46,7 +46,6 @@ struct LinearView: View {
             PageHeader(title: "Linear", subtitle: model.linear["viewer"].nonEmpty.map { "assigned to \($0)" } ?? "", icon: SourceKind.linear.icon) {
                 filterButton
                 displayButton
-                IconButton(icon: "arrow.clockwise", help: "Refresh", spinning: model.refreshing.contains("linear")) { Task { await model.load("linear", refresh: true) } }
             }
             if filterCount > 0 { filterBar.transition(.move(edge: .top).combined(with: .opacity)) }
             if let e = model.errors["linear"], !e.isEmpty { ErrorBar(text: e) }

@@ -20,6 +20,7 @@ const os = require("os");
 const path = require("path");
 const env = require("./env");
 const projects = require("./projects");
+const { writeAtomic } = require("./text");
 
 const ROOT = path.join(env.dataDir, "memory");
 const REPO = path.join(__dirname, "..");
@@ -96,12 +97,7 @@ function read(projectId, name, proposed = false) {
   return { name, text: fs.readFileSync(resolve(projectId, name, proposed), "utf8") };
 }
 
-function save(file, text) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp-${process.pid}`;
-  fs.writeFileSync(tmp, text.endsWith("\n") ? text : text + "\n");
-  fs.renameSync(tmp, file);
-}
+const save = (file, text) => writeAtomic(file, text.endsWith("\n") ? text : text + "\n");
 
 function checkText(text) {
   if (typeof text !== "string" || !text.trim()) throw new Error("a memory needs text");
@@ -131,26 +127,13 @@ function readIndex(dir) {
   }
 }
 
-/** Add one entry under `section` (a new trailing section if it's missing);
- *  never a second line for a file already listed. */
-function addToIndex(text, { name, title, hook, section }) {
-  const lines = text.split("\n");
-  if (lines.some((l) => (l.match(ENTRY) || [, ""])[1] === name)) return text;
+/** Add one entry, one line, at the end; never a second line for a file already listed. */
+function addToIndex(text, { name, title, hook }) {
+  if (text.split("\n").some((l) => (l.match(ENTRY) || [, ""])[1] === name)) return text;
   const one = (s) => String(s || "").replace(/\s+/g, " ").trim();
   const entry = `- [${one(title).replace(/[[\]]/g, "")}](${name})${one(hook) ? ` — ${one(hook)}` : ""}`;
-  const heading = one(section);
-  const at = heading ? lines.findIndex((l) => /^#{1,6}\s/.test(l) && l.replace(/^#{1,6}\s*/, "").trim() === heading) : -1;
-  if (at === -1) {
-    const body = text.replace(/\s*$/, "");
-    return `${body ? `${body}\n\n` : ""}${heading ? `# ${heading}\n\n` : ""}${entry}\n`;
-  }
-  let end = at + 1;
-  for (let i = at + 1; i < lines.length; i++) {
-    if (/^#{1,6}\s/.test(lines[i])) break;
-    if (lines[i].trim()) end = i + 1;
-  }
-  lines.splice(end, 0, entry);
-  return lines.join("\n");
+  const body = text.replace(/\s*$/, "");
+  return `${body ? `${body}\n\n` : ""}${entry}\n`;
 }
 
 /** Drop a file's entry, and its heading if that leaves the section empty. */

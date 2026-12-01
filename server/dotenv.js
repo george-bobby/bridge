@@ -13,6 +13,7 @@
 const fs = require("fs");
 const path = require("path");
 const env = require("./env");
+const { writeAtomic } = require("./text");
 
 const ROOT = path.join(__dirname, "..");
 const EXAMPLE = path.join(ROOT, ".env.example");
@@ -98,9 +99,7 @@ function save(values) {
     if (lines.length && lines[lines.length - 1] !== "") lines.push("");
     for (const k of added) lines.push(`${k}=${quote(patch[k])}`);
   }
-  const tmp = `${env.ENV_FILE}.tmp-${process.pid}`;
-  fs.writeFileSync(tmp, lines.join("\n").replace(/\n*$/, "\n"), { mode: 0o600 });
-  fs.renameSync(tmp, env.ENV_FILE);
+  writeAtomic(env.ENV_FILE, lines.join("\n").replace(/\n*$/, "\n"), { mode: 0o600 });
   return { changed: Object.keys(patch) };
 }
 

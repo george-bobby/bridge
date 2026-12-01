@@ -361,7 +361,8 @@ struct CommandPalette: View {
             all.append(PaletteItem(id: "go-\(n.label)", icon: AnyView(NavIcon(icon: n.icon, size: 12).foregroundStyle(T.text2)), title: n.label, hint: k(Hotkey.navId(n.label)), group: "Go to") { model.navigate(n.route) })
         }
         all.append(PaletteItem(id: "go-settings", icon: sym("gearshape"), title: "Settings", hint: k("settings"), group: "Go to") { model.navigate(.settings) })
-        all.append(PaletteItem(id: "go-docs", icon: sym("book"), title: "User guide", group: "Go to", words: "docs documentation help") { model.openDocs() })
+        all.append(PaletteItem(id: "go-docs", icon: sym("book"), title: "User guide", group: "Go to", words: "docs documentation help changelog") { model.openDocs() })
+        all.append(PaletteItem(id: "update", icon: sym("arrow.down.circle"), title: "Check for updates", words: "update version release relaunch") { model.checkForUpdates() })
         all.append(PaletteItem(id: "board-view", icon: sym("rectangle.split.3x1"), title: "Sessions as a board", group: "Go to") { model.route = .board })
         all.append(PaletteItem(id: "list-view", icon: sym("list.bullet"), title: "Sessions as a list", group: "Go to") { model.showArchived = false; model.route = .sessions })
         all.append(PaletteItem(id: "archived-view", icon: sym("archivebox"), title: "Archived sessions", group: "Go to") { model.showArchived = true; model.route = .sessions })

@@ -6,7 +6,13 @@
  * parsers refuse: the app's JSONSerialization drops the whole chat, the
  * Anthropic API the whole turn. `json` writes U+FFFD in its place; `clip`
  * never cuts a pair in two.
+ *
+ * And the files Bridge keeps: `writeAtomic` replaces one in a single rename,
+ * so a reader (a job, the app, the guard) never sees half of it.
  */
+
+const fs = require("fs");
+const path = require("path");
 
 // A U+D800-U+DFFF escape after an even run of backslashes (so not escaped
 // text), with a high + low pair matched whole so it is kept.
@@ -31,4 +37,26 @@ function clip(s, n, more = "") {
   return t.slice(0, end) + more;
 }
 
-module.exports = { json, wellFormed, clip };
+/** A JSON file's value, or `fallback` when it's missing or won't parse. */
+function readJson(file, fallback = null) {
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    return fallback;
+  }
+}
+
+/** Write `text` beside `file`, then rename it over it; the folder is made on
+ *  the way (a fresh clone has no data/). `mode`: the file's permissions. */
+function writeAtomic(file, text, { mode } = {}) {
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = `${file}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 7)}`;
+  fs.writeFileSync(tmp, text, mode == null ? undefined : { mode });
+  if (mode != null) fs.chmodSync(tmp, mode);
+  fs.renameSync(tmp, file);
+}
+
+/** `value` as JSON through writeAtomic: indented for hand-editing unless `compact`. */
+const writeJson = (file, value, { compact = false, mode } = {}) => writeAtomic(file, json(value, compact ? undefined : 2) + "\n", { mode });
+
+module.exports = { json, wellFormed, clip, readJson, writeAtomic, writeJson };

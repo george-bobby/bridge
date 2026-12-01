@@ -183,3 +183,28 @@ test("writes keep a config's permissions, refuse a file that won't parse, and ne
   const fromHome = await mcp.list("cursor", { dir: HOME });
   assert.deepEqual(fromHome.servers.map((s) => [s.name, s.scope, s.editable]), [["docs", "user", true]]);
 });
+
+test("Devin's server list is read once a minute: again on ?refresh, after a write or a changed config", async () => {
+  const log = path.join(tmp, "devin.log");
+  const fake = path.join(tmp, "devin");
+  const server = JSON.stringify([{ name: "docs", transport: "http", url: "https://example.invalid/mcp", source: "~/.config/devin/mcp_config.json", enabled: false }]);
+  fs.writeFileSync(fake, `#!/bin/sh\necho "$*" >> "${log}"\ncase "$1" in --version) echo 1.0;; mcp) echo '${server}';; esac\n`, { mode: 0o755 });
+  process.env.DEVIN_BIN = fake;
+  const reads = () => fs.readFileSync(log, "utf8").split("\n").filter((l) => l.startsWith("mcp list")).length;
+  try {
+    assert.deepEqual((await mcp.list("devin", { dir: REPO })).servers.map((s) => [s.name, s.scope]), [["docs", "user"]]);
+    await mcp.list("devin", { dir: REPO });
+    assert.equal(reads(), 1, "cached");
+    await mcp.list("devin", { dir: REPO, refresh: true });
+    assert.equal(reads(), 2, "?refresh reads it again");
+    await mcp.setEnabled("devin", "docs", true, { dir: REPO });
+    await mcp.list("devin", { dir: REPO });
+    assert.equal(reads(), 3, "a write drops it");
+    fs.mkdirSync(path.join(HOME, ".config", "devin"), { recursive: true });
+    fs.writeFileSync(path.join(HOME, ".config", "devin", "mcp_config.json"), "{}");
+    await mcp.list("devin", { dir: REPO });
+    assert.equal(reads(), 4, "so does a change to a file it reads");
+  } finally {
+    delete process.env.DEVIN_BIN;
+  }
+});

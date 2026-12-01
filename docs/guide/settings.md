@@ -12,25 +12,26 @@ Settings opens in the window (`⌘,`, or Settings at the bottom of the sidebar),
 
 ## Docs
 
-This guide.
+This guide, and below Troubleshooting the Changelog: every pull request merged into Bridge, newest first, read from GitHub. Click one to unfold what it changed.
 
 ## Agents
 
 - **Installed agents**: Claude Code, Codex, Cursor and Devin as found on your `PATH`, with their versions.
 - **New sessions start with**: the agent, model, permissions and thinking a new session gets. A project can run on another agent (Settings › Projects › Agent). A chat you change in its own pickers keeps its choices.
 
-## Instructions
+## Rules
 
 The house rules, in plain Markdown, added to every worker's and orchestrator's instructions in every repository: work in a worktree off a fresh `main`, rebase before each push, verify on the running app, keep posts as drafts, and how to work a Linear issue or Slack thread through to a reviewed PR. A repository's own `CLAUDE.md` or `AGENTS.md` wins where it's stricter. Leave it blank to turn it off, or reset it to Bridge's default.
 
 A project's own way of working a ticket (its team, its PR title format, a skill to follow) goes in that project's memory, which its workers read too.
 
-## Customize
+## Servers
 
-What each agent loads, side by side, written to the agent's own folders and config, so it applies outside Bridge too:
+Every agent's MCP servers, written to the agent's own config so it applies outside Bridge too: add or edit one, turn it on or off (Claude Code's per project, the others' everywhere), and see its status and tools.
 
-- **MCP servers**: every agent's servers: add or edit one, turn it on or off per project, and see its tools.
-- **Skills**: every agent's skills, yours or a project's: edit one, create one, open its folder, or delete it (to the Trash).
+## Skills
+
+Every agent's skills, yours or a project's, in the agent's own folders: edit one, create one, open its folder, or delete it (to the Trash).
 
 ## Plugins
 
@@ -50,7 +51,7 @@ Every project, Add project, and each project's agent, GitHub account, Linear tea
 
 ## Notifications
 
-The macOS notifications Bridge sends: when a session needs you, when a worker reports, when something new reaches you on Slack, and the Dock badge. Banner style and sound are in System Settings.
+The macOS notifications Bridge sends: when a session needs you, when a worker reports, when an agent proposes a memory, and the Dock badge. Banner style and sound are in System Settings.
 
 ## Connect
 

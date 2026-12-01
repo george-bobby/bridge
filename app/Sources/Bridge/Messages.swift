@@ -34,7 +34,7 @@ import SwiftUI
     var userScrolling = false
 
     static func isPrompt(_ m: JSON) -> Bool {
-        !["assistant", "event", "outcome", "relay", "harness"].contains(m["role"].string)
+        !["assistant", "event", "relay", "harness"].contains(m["role"].string)
     }
 
     /// `jumpOnSend`: a message you just sent takes the chat to its end, even

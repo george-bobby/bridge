@@ -13,7 +13,7 @@ const path = require("path");
 const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bridge-history-")));
 process.env.BRIDGE_HISTORY_HOME = home;
 const history = require("../server/history");
-const { writeFixtures, sqlite } = require("./fixtures");
+const { writeFixtures } = require("./fixtures");
 
 test.before(() => writeFixtures(home));
 test.after(() => fs.rmSync(home, { recursive: true, force: true }));
@@ -28,12 +28,10 @@ test("lists every agent's chats newest first, with what you asked and where", ()
   assert.strictEqual(claude.cwd, path.join(home, "repo"));
   const codex = chats.find((c) => c.agent === "codex");
   assert.strictEqual(codex.prompt, "Why is the export slow?", "injected context isn't the prompt");
-  if (sqlite) {
-    assert.strictEqual(counts.cursor, 1);
-    assert.strictEqual(counts.devin, 1);
-    assert.strictEqual(chats.find((c) => c.agent === "cursor").title, "Run the tests");
-    assert.strictEqual(chats.find((c) => c.agent === "devin").title, "Upgrade the SDK");
-  }
+  assert.strictEqual(counts.cursor, 1);
+  assert.strictEqual(counts.devin, 1);
+  assert.strictEqual(chats.find((c) => c.agent === "cursor").title, "Run the tests");
+  assert.strictEqual(chats.find((c) => c.agent === "devin").title, "Upgrade the SDK");
   for (let i = 1; i < chats.length; i++) assert.ok(chats[i - 1].updatedAt >= chats[i].updatedAt, "newest first");
   assert.strictEqual(history.list({ q: "csv export" }).chats.length, 1, "search matches every word");
 });
@@ -66,7 +64,7 @@ test("Codex: messages, function calls and their output", () => {
   assert.strictEqual(t.model, "gpt-6");
 });
 
-test("Cursor and Devin: read out of their SQLite stores", { skip: !sqlite && "no node:sqlite or sqlite3 here" }, () => {
+test("Cursor and Devin: read out of their SQLite stores", () => {
   const c = history.read("cursor", "33333333-3333-4333-8333-333333333333");
   assert.deepStrictEqual(c.messages.map((m) => m.role), ["user", "assistant"]);
   assert.strictEqual(c.messages[0].text, "Run the tests", "the <user_query> wrapper comes off");

@@ -5,13 +5,6 @@
 .env.local
 .env.*.local
 
-# ─── Generated prompts ───────────────────────────────────────────────────────
-# scripts/install.sh renders skills/ into .claude/skills/ with this
-# machine's .env baked in, then symlinks the result into ~/.claude. The
-# sources in skills/ are committed; these are build output.
-.claude/commands/
-.claude/skills/
-
 # ─── Runtime state ───────────────────────────────────────────────────────────
 # Everything the dashboard writes: config.json and runs/ (chat transcripts,
 # which contain Slack message text, plus plans and memory proposals). One
@@ -34,10 +27,6 @@ package-lock.json
 .vscode/
 *.swp
 *~
-
-# Your own copies of skills/ (e.g. a repo-specific skill). Rendered in
-# preference to skills/ and never committed.
-skills.local/
 
 # ─── Native app build output (scripts/build.sh) ─────────────────────────────
 dist/

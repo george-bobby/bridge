@@ -32,6 +32,7 @@ const tasks = require("./tasks");
 const bus = require("./bus");
 const projects = require("./projects");
 const relay = require("./relay");
+const { readJson, writeJson } = require("./text");
 
 const ROOT = path.join(__dirname, "..");
 const ORCH = "orchestrator";
@@ -62,7 +63,7 @@ function ensureOrchestrator(projectId = projects.DEFAULT) {
     }
     return run;
   }
-  run = run || store.blankRun(id, { who: "Orchestrator", action: "acted", phase: "idle" });
+  run = run || store.blankRun(id, { who: "Orchestrator", action: "acted" });
   run.kind = "orchestrator";
   run.who = "Orchestrator";
   run.project = projectId;
@@ -126,15 +127,10 @@ function titleOf(taskId) {
 
 const NEEDS_YOU = new Set(["needs-input", "blocked", "idle-without-report", "worker-gone", "usage-limit"]);
 
-/** Status written to meta.json for each outcome. */
-function statusFor(name, parsed) {
-  if (name === "report") return parsed ? parsed.status : "unknown";
-  return name;
-}
-
 function outcome(taskId, name, info = {}) {
   const parsed = info.parsed || null;
-  const status = statusFor(name, parsed);
+  // Written to meta.json: a report's own status, else the outcome's name.
+  const status = name !== "report" ? name : parsed ? parsed.status : "unknown";
   const title = titleOf(taskId);
   const text =
     name === "report"
@@ -253,12 +249,6 @@ function send(orch, text) {
   }
 }
 
-/** Something for the default orchestrator that isn't a worker's outcome: the
- *  Slack watch's triage mode, its own switch whatever relay says. */
-function note(text) {
-  send(ensureOrchestrator().runId, text);
-}
-
 /* ---------------------------------------------------------------- digest */
 
 /**
@@ -319,7 +309,10 @@ async function merge(taskId, { by = "", gh = ghJson } = {}) {
   const pr = await gh(["pr", "view", url, "--json", "state,isDraft,mergeable,headRefName,isCrossRepository,statusCheckRollup,number"]);
   const why = relay.mergeRefusal(on, { pr }) || (await notOwnPr(meta, url, pr));
   if (why) return refuse(why);
-  await gh(["pr", "merge", url, "--merge"], { raw: true });
+  // A merge commit where the repo allows one, else squash, else rebase.
+  const base = (url.match(/github\.com\/([^/]+\/[^/]+)\/pull\//) || [])[1];
+  const allows = base ? await gh(["repo", "view", base, "--json", "mergeCommitAllowed,squashMergeAllowed"]).catch(() => ({})) : {};
+  await gh(["pr", "merge", url, allows.mergeCommitAllowed === false ? (allows.squashMergeAllowed === false ? "--rebase" : "--squash") : "--merge"], { raw: true });
   tasks.writeMeta(taskId, { status: "merged", mergedAt: now() });
   tasks.appendEvent({ taskId, name: "merged", text: `${url} merged (relay on, CI green)` });
   log(`merged ${url}`, { taskId, by: by || "bridge" });
@@ -374,8 +367,8 @@ function repoKey(remote) {
 
 function ghJson(args, { raw = false } = {}) {
   return new Promise((resolve, reject) =>
-    // launchd's bare PATH has no gh: EXTRA_PATH names where it lives (as in changes.js).
-    require("child_process").execFile("gh", args, { encoding: "utf8", timeout: 60000, env: { ...process.env, PATH: `${env.extraPath}:${process.env.PATH || ""}` } }, (err, out, errOut) => {
+    // launchd's bare PATH has no gh: EXTRA_PATH names where it lives.
+    require("child_process").execFile("gh", args, { encoding: "utf8", timeout: 60000, env: env.childEnv() }, (err, out, errOut) => {
       if (err) return reject(new Error(String(errOut || err.message).trim().split("\n").pop()));
       if (raw) return resolve(out);
       try {
@@ -436,7 +429,7 @@ async function onJobEnd(e) {
       // has a report, ends like any chat's: no nudge (a nudge is a whole extra
       // turn), no outcome. An imported chat never took on the report contract.
       // The status goes back to what the report says (a turn sets "working").
-      tasks.writeMeta(runId, { status: r ? statusFor("report", r.parsed) : "idle" });
+      tasks.writeMeta(runId, { status: r ? r.parsed.status : "idle" });
     } else if (!meta.nudged) {
       // Work in the worktree and no report: one automatic nudge, then it's yours.
       tasks.writeMeta(runId, { nudged: true });
@@ -459,8 +452,7 @@ async function onJobEnd(e) {
 async function hasWork(meta) {
   const dir = meta.worktree;
   if (!dir || !fs.existsSync(dir)) return false;
-  const git = (args) =>
-    new Promise((resolve) => require("child_process").execFile("git", ["-C", dir, ...args], { encoding: "utf8", timeout: 5000 }, (err, out) => resolve(err ? "" : String(out).trim())));
+  const git = (args) => tasks.git(args, dir, 5000).catch(() => "");
   if (await git(["status", "--porcelain"])) return true;
   const base = meta.from || meta.base;
   return !!base && Number(await git(["rev-list", "--count", `${base}..HEAD`])) > 0;
@@ -492,17 +484,8 @@ function approvePlan(taskId) {
 
 /* -------------------------------------------------------------- capacity */
 
-// No cap on parallel workers: every task starts right away.
-function workingCount() {
-  let total = 0;
-  for (const id of jobs.runningIds()) {
-    if (projects.isOrchestrator(id)) continue;
-    const meta = tasks.readMeta(id) || {};
-    if (meta.declared && meta.declared.state === "waiting") continue; // waiting doesn't count
-    total++;
-  }
-  return { total };
-}
+// No cap on parallel workers: every task starts right away. A declared wait doesn't count.
+const workingCount = () => jobs.runningIds().filter((id) => !projects.isOrchestrator(id) && ((tasks.readMeta(id) || {}).declared || {}).state !== "waiting").length;
 
 /* ----------------------------------------------------------------- spawn */
 
@@ -540,7 +523,7 @@ async function spawnTask({ repo, title, brief, branch, base = "", workspace = ""
   tasks.writeBrief(id, `# ${t}\n\n${text}\n`);
   tasks.writeMeta(id, { kind: "task", title: t, repo: repoPath, worktree: wt.worktree, branch: wt.branch, base: wt.base, from: wt.from, status: "new", ...(wt.adopted ? { adopted: wt.adopted } : {}) });
 
-  const run = store.blankRun(id, { who: t, text: text.slice(0, 400), action: "pending", phase: "queued" });
+  const run = store.blankRun(id, { who: t, text: text.slice(0, 400), action: "pending" });
   run.kind = "task";
   // Its mode: the one named (`bridge spawn --mode`), else with relay on in its
   // project its agent's working mode in place of your default (jobs.startMode).
@@ -583,8 +566,7 @@ async function importChat({ agent, id, project = "", history = require("./histor
   // Its session only makes sense in the folder it ran in: never carry it on elsewhere.
   if (!env.demo && (!t.cwd || !fs.existsSync(t.cwd))) throw new Error(`the folder this chat ran in is gone${t.cwd ? ` (${t.cwd})` : ""}, so it can't carry on`);
   const cwd = t.cwd;
-  const git = (args) =>
-    new Promise((resolve) => require("child_process").execFile("git", ["-C", cwd, ...args], { encoding: "utf8", timeout: 5000 }, (err, out) => resolve(err ? "" : String(out).trim())));
+  const git = (args) => tasks.git(args, cwd, 5000).catch(() => "");
   const [branch, common] = cwd ? await Promise.all([git(["rev-parse", "--abbrev-ref", "HEAD"]), git(["rev-parse", "--path-format=absolute", "--git-common-dir"])]) : ["", ""];
   if (known()) return { taskId: known(), existing: true };
   const repo = common ? path.dirname(common) : cwd;
@@ -597,7 +579,7 @@ async function importChat({ agent, id, project = "", history = require("./histor
   tasks.writeBrief(taskId, `# ${title}\n\nImported from ${label} (session \`${id}\`${cwd ? ` in ${cwd}` : ""}). The transcript is the chat itself; carry on from where it left off.\n`);
   tasks.writeMeta(taskId, { kind: "task", title, repo, worktree: cwd, branch, base: "", from: "", status: "imported", adopted: "import", imported: { agent, id } });
 
-  const run = store.blankRun(taskId, { who: title, text: String(chat.prompt || title).slice(0, 400), action: "pending", phase: "idle" });
+  const run = store.blankRun(taskId, { who: title, text: String(chat.prompt || title).slice(0, 400), action: "pending" });
   run.kind = "task";
   run.imported = { agent, id, at: now() };
   run.opts = { ...run.opts, agent, workdir: cwd, ...(t.model && agent !== "claude" ? { agentModel: t.model } : {}) };
@@ -619,28 +601,25 @@ async function importChat({ agent, id, project = "", history = require("./histor
 }
 
 /**
- * A worker on a Slack thread. The chat already exists — the watch filed it or
- * a link was pasted — and this gives it what every task has: a worktree in the
- * chat's project, the thread as its brief, the worker contract. The run keeps
- * the thread's id, so the watch keeps filing replies into the same chat.
- * start:false sets it up without launching (a first follow-up starts it).
+ * A worker on a Slack thread. The chat already exists (a link was pasted, or
+ * `bridge slack`), and this gives it what every task has: a worktree in the
+ * chat's project, the thread as its brief, the worker contract.
  */
-async function spawnSlack(runId, { start = true } = {}) {
+async function spawnSlack(runId) {
   let run = store.loadRun(runId);
   if (!run) throw new Error("unknown run");
   if (run.action === "running" || store.hasSession(run)) throw new Error("this chat already has a session; send a follow-up instead");
   if (!tasks.exists(runId)) await prepareSlack(runId);
   run = store.loadRun(runId);
-  const state = start ? "started" : "created";
-  if (start) jobs.startTask(runId, { config: store.readConfig() });
+  jobs.startTask(runId, { config: store.readConfig() });
   bus.broadcast("runs", { runs: store.listRunSummaries() });
-  return { taskId: runId, state, worktree: (run.opts || {}).workdir || "" };
+  return { taskId: runId, state: "started", worktree: (run.opts || {}).workdir || "" };
 }
 
 /**
  * Turn a Slack-thread chat into a task: worktree, brief, meta, kind. Shared by
- * spawnSlack and jobs.startFollowup (a first message typed into an unstarted
- * thread chat still lands on a worker). Idempotent.
+ * spawnSlack and the follow-up route (server/index.js: a first message typed
+ * into an unstarted thread chat still lands on a worker). Idempotent.
  */
 async function prepareSlack(runId) {
   const run = store.loadRun(runId);
@@ -856,25 +835,12 @@ async function cleanup(taskId, { force = false } = {}) {
   return { removed: insp.exists, killed, branch: meta.branch };
 }
 
-/** A cleaned-up or deleted task has nothing left to ask: its open decisions and to-dos close. */
+/** A cleaned-up or archived task has nothing left to ask: its open decisions and to-dos close. */
 function closeInbox(taskId) {
   const decisions = tasks.closeTaskDecisions(taskId, null, "dismissed");
   const todos = tasks.closeTaskTodos(taskId);
   if (decisions || todos) bus.broadcast("inbox", inbox());
   return { decisions, todos };
-}
-
-/**
- * A deleted chat takes its task out of the Inbox and the roster: open
- * decisions and to-dos close, the task is marked `deleted`. The worktree and
- * branch stay on disk (`bridge cleanup` is still the way to remove those).
- */
-function discard(taskId) {
-  if (tasks.exists(taskId)) {
-    tasks.writeMeta(taskId, { status: "deleted", deletedAt: now() });
-    tasks.appendEvent({ taskId, name: "deleted", text: "chat deleted; its open decisions and to-dos were dismissed" });
-  }
-  return closeInbox(taskId);
 }
 
 /**
@@ -890,7 +856,7 @@ async function worktreeState(id) {
     const what = meta.adopted === "local" ? "the main checkout" : meta.adopted === "folder" ? "a plain folder" : meta.adopted === "import" ? "an imported chat's folder" : "an existing worktree";
     return { ...base, owned: false, exists: fs.existsSync(meta.worktree), reason: `${what}, not Bridge's to delete` };
   }
-  if (GONE.has(meta.status)) return { ...base, owned: false, exists: false, reason: "already removed" };
+  if (meta.status === "cleaned") return { ...base, owned: false, exists: false, reason: "already removed" };
   const borrower = borrowerOf(id, meta);
   if (borrower) return { ...base, owned: false, exists: true, reason: `${borrower.id} is working in it` };
   const insp = await tasks.inspectWorktree(meta.worktree);
@@ -955,10 +921,8 @@ async function autoArchive(pulls, nowMs = Date.now()) {
 
 /* -------------------------------------------------------- status/catchup */
 
-const GONE = new Set(["cleaned", "deleted"]);
-
 function status() {
-  return tasks.list().filter((m) => m.status !== "deleted" && !m.archived).map((m) => {
+  return tasks.list().filter((m) => !m.archived).map((m) => {
     const live = jobs.isRunning(m.id);
     const act = jobs.activity(m.id);
     const r = tasks.readReport(m.id);
@@ -998,8 +962,6 @@ function inbox() {
   };
   const decisions = tasks.openDecisions().map((d) => ({ ...d, ...tasks.parseAsk(d.text), title: d.kind === "digest" ? "Relay" : t(d.taskId) }));
   const todos = tasks.todos().filter((x) => !x.done).map((x) => ({ ...x, ...tasks.parseAsk(x.text), title: x.taskId ? t(x.taskId) : "" }));
-  // Required here, not at the top: watch.js starts workers through this module.
-  const slack = require("./watch").open();
   // Allow/deny prompts live sessions are blocked on, answered with POST /api/runs/:id/answer.
   const permissions = (env.demo ? require("./demo").permissions() : jobs.pendingPermissions()).map((p) => ({ ...p, title: p.title || t(p.runId) }));
   // Memory proposals waiting on approval, in every project.
@@ -1007,16 +969,15 @@ function inbox() {
   return {
     decisions,
     todos,
-    slack,
     permissions,
     memory,
-    counts: { decisions: decisions.length, todos: todos.length, slack: slack.filter((i) => i.verdict !== "skip").length, permissions: permissions.length, memory: memory.length },
+    counts: { decisions: decisions.length, todos: todos.length, permissions: permissions.length, memory: memory.length },
   };
 }
 
 function catchup(since) {
-  const from = typeof since === "number" ? since : tasks.parseSince(since);
-  return { since: from, ...inbox(), tasks: status().filter((s) => !GONE.has(s.status)), events: tasks.readEvents({ since: from }) };
+  const from = tasks.parseSince(since);
+  return { since: from, ...inbox(), tasks: status().filter((s) => s.status !== "cleaned"), events: tasks.readEvents({ since: from }) };
 }
 
 /* ----------------------------------------------------------------- brief */
@@ -1043,8 +1004,7 @@ function brief({ since = "8h", orchestrator = "" } = {}) {
     `[harness] BRIEF ${USER} asked for a Summary of the last ${since}. This is the current state; answer from it.`,
     "",
     ...section("Waiting on you", c.decisions.map((d) => `- ${d.id} (${d.kind}) ${one(d.title, 80)}: ${one(d.text)}`)),
-    ...section("Slack, not started", c.slack.map((i) => `- ${i.id} ${i.who} in ${i.channel || "Slack"}${i.verdict ? ` [triage: ${i.verdict}${i.reason ? `, ${one(i.reason, 80)}` : ""}]` : ""}: ${one(i.text)}`)),
-    ...section("To-dos", c.todos.map((t) => `- ${t.key}: ${one(t.text)}${t.url ? ` ${t.url}` : ""}`)),
+    ...section("To-dos", c.todos.map((t) => `- ${t.key}: ${one(t.text)}`)),
     ...section("Workers", c.tasks.map((t) => `- ${t.id} [${t.status || "?"}${t.live ? ", live" : ""}] ${one(t.title, 80)}${t.pr ? ` ${t.pr}` : ""}${t.tldr ? `: ${one(t.tldr)}` : ""}`)),
     ...section(`What happened (last ${since})`, c.events.slice(-40).map((e) => `- ${ago(e.at)} ago ${e.name} ${e.taskId}: ${one(e.text, 160)}`)),
     `Brief ${USER} in a few lines: what needs them first (name the Inbox item or chat), then what moved. Skip what they can't act on.`,
@@ -1063,7 +1023,7 @@ function brief({ since = "8h", orchestrator = "" } = {}) {
 function recover() {
   ensureOrchestrator();
   for (const m of tasks.list()) {
-    if (GONE.has(m.status) || m.archived) continue;
+    if (m.status === "cleaned" || m.archived) continue;
     const r = tasks.readReport(m.id);
     if (r && r.hash !== m.reportHash) {
       tasks.writeMeta(m.id, { reportHash: r.hash, nudged: false });
@@ -1075,18 +1035,6 @@ function recover() {
 }
 
 /* -------------------------------------------------------------- wiring */
-
-function readJson(f, fb) {
-  try {
-    return JSON.parse(fs.readFileSync(f, "utf8"));
-  } catch {
-    return fb;
-  }
-}
-function writeJson(f, v) {
-  fs.mkdirSync(path.dirname(f), { recursive: true });
-  fs.writeFileSync(f, JSON.stringify(v, null, 2) + "\n");
-}
 
 let started = false;
 function start() {
@@ -1128,7 +1076,6 @@ module.exports = {
   declare,
   decide,
   cleanup,
-  discard,
   archive,
   autoArchive,
   worktreeState,
@@ -1137,6 +1084,5 @@ module.exports = {
   catchup,
   brief,
   merge,
-  note,
   workingCount,
 };

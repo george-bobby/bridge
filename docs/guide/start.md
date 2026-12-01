@@ -8,7 +8,7 @@ Bridge itself runs on your Mac: a small Node server on `127.0.0.1` and the app t
 
 - macOS 15 or later
 - The Xcode Command Line Tools: `xcode-select --install`
-- Node 18 or later (22.5 or later, or the `sqlite3` tool, to import Cursor and Devin chats)
+- Node 22.13 or later
 - Claude Code, signed in
 - The GitHub CLI, `gh`, signed in
 

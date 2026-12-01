@@ -7,14 +7,15 @@ import SwiftUI
 // save bar. Secrets are write-only: the server only says whether one is set.
 
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, docs, agents, instructions, mcp, plugins, tokens, sources, projects, notifications, connect, shortcuts, advanced
+    case general, docs, agents, rules, servers, skills, plugins, tokens, sources, projects, notifications, connect, shortcuts, advanced
     var id: String { rawValue }
     var label: String {
         switch self {
         case .general: return "General"
         case .agents: return "Agents"
-        case .instructions: return "Instructions"
-        case .mcp: return "Customize"
+        case .rules: return "Rules"
+        case .servers: return "Servers"
+        case .skills: return "Skills"
         case .plugins: return "Plugins"
         case .tokens: return "Tokens"
         case .sources: return "Sources"
@@ -30,8 +31,9 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         switch self {
         case .general: return "paintbrush"
         case .agents: return "cpu"
-        case .instructions: return "text.book.closed"
-        case .mcp: return "wrench.and.screwdriver"
+        case .rules: return "text.book.closed"
+        case .servers: return "server.rack"
+        case .skills: return "wand.and.stars"
         case .plugins: return "puzzlepiece.extension"
         case .tokens: return "flame"
         case .sources: return "square.stack.3d.up"
@@ -47,8 +49,9 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         switch self {
         case .general: return "Light or dark, which chats the sidebar keeps, where a chat scrolls when you send, and whether the Mac stays awake."
         case .agents: return "The agents on this Mac, and what a new session starts with."
-        case .instructions: return "What every session is told: the house rules for every repo."
-        case .mcp: return "What each agent loads: MCP servers and skills. Changes go into the agent's own folders and config."
+        case .rules: return "The house rules every worker and orchestrator follows, in every repo."
+        case .servers: return "Every agent's MCP servers, their status and tools. Changes go into the agent's own config."
+        case .skills: return "Every agent's skills: yours, plus the ones in the project you pick. Changes go into the agent's own folders."
         case .plugins: return "Plugins for every agent on this Mac, by agent. Changes go through each agent's own CLI."
         case .tokens: return "What the agents on this Mac spent, from CodeBurn, which MCP servers Bridge's sessions load, and the token savers you can switch on for them."
         case .sources: return "The sidebar's Sources: connect each tool and pick which ones show. Bridge works out who you are and which repo from each connection; keys are stored in .env and never shown again."
@@ -61,7 +64,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         }
     }
     /// Fills the page (its own columns and scrolling) rather than a column of cards.
-    var fills: Bool { self == .instructions || self == .mcp || self == .docs }
+    var fills: Bool { self == .rules || self == .skills || self == .docs }
     /// A search's results: the settings, then the guide's pages that mention it.
     static let searchOrder = allCases.filter { $0 != .docs } + [.docs]
 }
@@ -104,10 +107,6 @@ enum Prefs {
         let hay = parts.joined(separator: " ").lowercased()
         return words.allSatisfy { hay.contains($0) }
     }
-
-    /// The connection keys: edited in Sources. Everything else in .env is
-    /// an override for something Bridge works out itself, under Advanced.
-    static let connectionKeys = ["SLACK_USER_TOKEN", "LINEAR_API_KEY", "VERCEL_TOKEN", "INCIDENT_API_KEY", "GRANOLA_API_KEY", "DD_API_KEY", "DD_APP_KEY", "DD_SITE", "MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET"]
 }
 
 extension AppModel {
@@ -139,27 +138,22 @@ struct SettingEntry {
         .init(pane: .agents, title: "Default permissions", words: "default permissions permission mode access", query: "default permissions"),
         .init(pane: .agents, title: "Default thinking", words: "default thinking effort reasoning", query: "default thinking"),
 
-        .init(pane: .projects, title: "Projects", words: "project projects repository default add orchestrator", query: ""),
         .init(pane: .projects, title: "Relay", words: "relay orchestrator outcomes approvals digest workers project", query: "relay"),
         .init(pane: .projects, title: "Automation", words: "automation auto merge review resolve rebase decide workers project github account linear team", query: "automation"),
-        .init(pane: .instructions, title: "Common rules", words: "common rules house rules instructions prompt worktree rebase branch pr ticket linear capture markdown edit", query: "common rules"),
-        .init(pane: .mcp, title: "MCP servers", words: "mcp server tools customize", query: ""),
-        .init(pane: .mcp, title: "Skills", words: "skills skill.md agents customize new skill", query: ""),
-        .init(pane: .plugins, title: "Plugins", words: "plugins plugin claude code codex cursor devin marketplace install remove", query: ""),
+        .init(pane: .rules, title: "Common rules", words: "common rules house rules instructions prompt worktree rebase branch pr ticket linear capture markdown edit", query: "common rules"),
         .init(pane: .tokens, title: "MCP servers in Bridge sessions", words: "mcp servers tools tokens bridge sessions orchestrator workers", query: "mcp servers"),
         .init(pane: .sources, title: "GitHub", words: "github pull requests gh login checks", query: "github"),
         .init(pane: .sources, title: "GitHub default account", words: "github default account accounts gh login", query: "github account"),
         .init(pane: .sources, title: "Linear", words: "linear issues api key team tickets", query: "linear"),
-        .init(pane: .sources, title: "Slack", words: "slack token mentions channels threads", query: "slack"),
-        .init(pane: .sources, title: "Slack watch", words: "slack watch mentions mode off triage poll interval check every minutes watched channels", query: "slack watch"),
+        .init(pane: .sources, title: "Slack", words: "slack token mentions threads", query: "slack"),
         .init(pane: .sources, title: "Vercel", words: "vercel deployments token", query: "vercel"),
         .init(pane: .sources, title: "incident.io", words: "incident.io incidents api key", query: "incidents"),
         .init(pane: .sources, title: "Granola", words: "granola meeting notes api key", query: "granola"),
+        .init(pane: .sources, title: "Datadog", words: "datadog monitors errors error tracking api application key site", query: "datadog"),
         .init(pane: .sources, title: "Modal", words: "modal apps containers gpu inference billing spend token", query: "modal"),
         .init(pane: .sources, title: "Only my Granola notes", words: "granola only my notes private shared public hide", query: "granola"),
         .init(pane: .notifications, title: "When a session needs you", words: "notify session needs you question ask", query: "notify ask"),
         .init(pane: .notifications, title: "When a worker reports", words: "notify worker outcome finished blocked review", query: "notify worker"),
-        .init(pane: .notifications, title: "When something new reaches you on Slack", words: "notify slack mention message", query: "notify slack"),
         .init(pane: .notifications, title: "When an agent proposes a memory", words: "notify memory proposal approve", query: "notify memory"),
         .init(pane: .notifications, title: "Dock badge", words: "dock badge count", query: "dock badge"),
         .init(pane: .notifications, title: "Banners and sounds", words: "system notification settings sound banner", query: "sound banner"),
@@ -167,10 +161,6 @@ struct SettingEntry {
         .init(pane: .connect, title: "Get Paseo on your phone", words: "get download paseo app store google play iphone ipad android", query: "download paseo"),
         .init(pane: .connect, title: "Bridge plugin for Paseo", words: "bridge plugin paseo install reload chats mirror", query: "bridge plugin"),
         .init(pane: .connect, title: "Bridge's host", words: "bridge host paseo daemon set up start port", query: "bridge host"),
-        .init(pane: .shortcuts, title: "Keyboard shortcuts", words: "keyboard shortcuts keys bindings hotkeys record change reset", query: ""),
-        .init(pane: .advanced, title: ".env keys", words: ".env environment keys overrides add key", query: ""),
-        .init(pane: .advanced, title: "Check for updates", words: "check updates update version release relaunch app bridge restart", query: ""),
-        .init(pane: .docs, title: "User guide", words: "docs documentation guide help manual how to", query: ""),
     ]
 }
 
@@ -206,6 +196,7 @@ struct SettingsView: View {
             // Dev aid: BRIDGE_SNAPSHOT_SETTINGS_QUERY=token snapshots the search.
             if let q = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_SETTINGS_QUERY"], ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_DIR"] != nil { query.v = q }
             Task { await env.load() }
+            Task { await model.loadIdentity() }
         }
         .onChange(of: model.settingsQuery, initial: true) { takeQuery() }
     }
@@ -268,7 +259,7 @@ struct SettingsView: View {
         }
     }
 
-    /// Instructions, Customize and Docs: the whole page, below the title.
+    /// Rules, Skills and Docs: the whole page, below the title.
     var filled: some View {
         VStack(alignment: .leading, spacing: 0) {
             if model.envNeedsRestart { RestartBanner().padding(.bottom, 20) }
@@ -284,9 +275,10 @@ struct SettingsView: View {
         let q = searching ? query.v : ""
         switch p {
         case .general: GeneralSettings(q: q)
-        case .agents: AgentSettings(env: env, q: q)
-        case .instructions: InstructionsSettings(q: q)
-        case .mcp: CustomizeSettings(q: q)
+        case .agents: AgentSettings(q: q)
+        case .rules: RulesSettings(q: q)
+        case .servers: MCPSettings(q: q)
+        case .skills: SkillsSettings(q: q)
         case .plugins: PluginsSettings(q: q)
         case .tokens: TokensSettings(q: q)
         case .sources: SourceSettings(env: env, q: q)
@@ -473,37 +465,6 @@ struct SSelect: View {
     }
 }
 
-/// − value + in one bordered capsule.
-struct SStepper: View {
-    let value: Int
-    let range: ClosedRange<Int>
-    var step = 1
-    var unit = ""
-    let set: (Int) -> Void
-
-    var body: some View {
-        HStack(spacing: 0) {
-            button("minus", value - step >= range.lowerBound) { set(max(range.lowerBound, value - step)) }
-            Text(verbatim: unit.isEmpty ? "\(value)" : "\(value) \(unit)").font(T.ui(12.5, .medium)).monospacedDigit()
-                .foregroundStyle(T.text).frame(minWidth: 52).contentTransition(.numericText())
-            button("plus", value + step <= range.upperBound) { set(min(range.upperBound, value + step)) }
-        }
-        .frame(height: 28)
-        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(T.raised))
-        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(T.line, lineWidth: 1))
-        .animation(M.snappy, value: value)
-    }
-
-    func button(_ icon: String, _ enabled: Bool, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon).font(.system(size: 10, weight: .bold)).foregroundStyle(enabled ? T.text2 : T.text3.opacity(0.5))
-                .frame(width: 28, height: 28).contentShape(Rectangle())
-        }
-        .buttonStyle(Pressable(scale: 0.85))
-        .disabled(!enabled)
-    }
-}
-
 /// A bordered text input with Linear's focus ring; secure for secrets.
 struct SInput: View {
     let placeholder: String
@@ -552,14 +513,11 @@ struct EnvField: View {
         "MODAL_TOKEN_ID": "Token ID", "MODAL_TOKEN_SECRET": "Token secret",
         "DEFAULT_DIR": "Default folder",
     ]
-    static let details: [String: String] = [
-        "SLACK_USER_NAME": "How Bridge refers to you",
-    ]
     static func title(_ key: String) -> String { titles[key] ?? key }
 
     var key: String { e["key"].string }
     var detail: String {
-        let d = e["hint"].nonEmpty ?? EnvField.details[key] ?? ""
+        let d = e["hint"].string
         return d.prefix(1).uppercased() + d.dropFirst()
     }
 
@@ -786,7 +744,6 @@ struct GeneralSettings: View {
 
 struct AgentSettings: View {
     @Environment(AppModel.self) var model
-    @ObservedObject var env: EnvStore
     let q: String
 
     var body: some View {
@@ -909,7 +866,7 @@ struct SourceSettings: View {
     static let groups: [(SourceKind, String)] = [
         (.github, "github pull requests gh login checks default account accounts"),
         (.linear, "linear issues api key team tickets"),
-        (.slack, "slack token watch mentions channels threads triage"),
+        (.slack, "slack token mentions threads"),
         (.vercel, "vercel deployments token"),
         (.incidents, "incident.io incidents api key"),
         (.granola, "granola meeting notes api key only my private shared public"),
@@ -924,26 +881,12 @@ struct SourceSettings: View {
             ForEach(shown.filter(connected) + shown.filter { !connected($0) }) { group($0) }
         }
         .animation(M.snappy, value: shown.map(connected))
-        .task { await model.loadIdentity() }
         // A source hidden from the sidebar isn't polled: read it once to say whether it's connected.
-        .task { for k in [SourceKind.vercel, .incidents, .granola, .datadog, .modal] where feed(k).isNull { await model.load(k.rawValue) } }
-    }
-
-    func feed(_ k: SourceKind) -> JSON {
-        switch k {
-        case .github: return model.pulls
-        case .linear: return model.linear
-        case .slack: return model.slack
-        case .vercel: return model.vercel
-        case .incidents: return model.incidents
-        case .granola: return model.granola
-        case .datadog: return model.datadog
-        case .modal: return model.modal
-        }
+        .task { for k in [SourceKind.vercel, .incidents, .granola, .datadog, .modal] where model.feed(k).isNull { await model.load(k.rawValue) } }
     }
 
     func connected(_ k: SourceKind) -> Bool {
-        k == .github ? githubLogin != nil : feed(k)["configured"].bool
+        k == .github ? githubLogin != nil : model.feed(k)["configured"].bool
     }
 
     @ViewBuilder func group(_ k: SourceKind) -> some View {
@@ -1012,7 +955,7 @@ struct SourceSettings: View {
         let on = model.slack["configured"].bool
         let me = id["slack"]
         return VStack(alignment: .leading, spacing: 0) {
-            SourceHeader(kind: .slack, title: "Slack", detail: "Mentions, watched channels and threads, read as you with a user token: no bot to invite.", connected: on, status: model.slack["team"].nonEmpty ?? "")
+            SourceHeader(kind: .slack, title: "Slack", detail: "Your mentions and their threads, read as you with a user token: no bot to invite.", connected: on, status: model.slack["team"].nonEmpty ?? "")
             SSection(title: "") {
                 ForEach(env.rows(["SLACK_USER_TOKEN"], ""), id: \.self) { EnvField(env: env, e: $0) }
                 if on, let name = me["name"].nonEmpty {
@@ -1026,9 +969,6 @@ struct SourceSettings: View {
                         }
                     }
                 }
-            }
-            if on {
-                SlackWatchSettings()
             }
         }
     }
@@ -1084,7 +1024,6 @@ struct SourceSettings: View {
                  link: ("A token pair from modal.com › Settings › API Tokens, or run `modal setup` once", "https://modal.com/settings/tokens"))
     }
 
-    func save(_ patch: [String: Any]) { Task { await model.saveConfig(["harness": patch]); await model.loadIdentity() } }
 }
 
 /// Granola's API has no visibility flag and notes are private until shared, so
@@ -1102,69 +1041,6 @@ struct GranolaMine: View {
             SToggle(on: Binding(get: { model.config["harness"]["granolaMine"].bool }, set: { v in Task { await model.saveConfig(["harness": ["granolaMine": v]]) } }))
         }
     }
-}
-
-/// server/watch.js: what Bridge reads from Slack on its own, and how often.
-struct SlackWatchSettings: View {
-    @Environment(AppModel.self) var model
-    @StateObject private var channels = Box(JSON.null)
-    @StateObject private var channelsError = Box("")
-
-    var h: JSON { model.config["harness"] }
-    var watched: [String] { h["slackChannels"].array.map(\.string) }
-
-    var body: some View {
-        SSection(title: "Slack watch", detail: "Mentions, watched channels and replies in threads that have a chat, read on a timer with your token. No agent runs unless you start one, or triage is on") {
-            SRow(title: "Watch", detail: "Off; Watch lists them on the Slack page; Triage also lets the orchestrator start the real work and skip the rest") {
-                SlidingTabs(tabs: [
-                    .init(id: "off", label: "Off", icon: "pause"),
-                    .init(id: "watch", label: "Watch", icon: "eye"),
-                    .init(id: "triage", label: "Triage", icon: "sparkles"),
-                ], selection: Binding(get: { h["slackWatch"].nonEmpty ?? "watch" }, set: { v in save(["slackWatch": v]) }))
-            }
-            SRow(title: "Check every", detail: Fmt.checked(model.slackWatch["lastPollAt"].double)) {
-                SStepper(value: max(1, (h["slackPollSec"].int == 0 ? 120 : h["slackPollSec"].int) / 60), range: 1...60, unit: "min") { save(["slackPollSec": $0 * 60]) }
-            }
-            SRow(title: "Watched channels", detail: watched.isEmpty ? "New top-level posts in these land on the Slack page too" : watched.map(name).joined(separator: ", ")) {
-                channelMenu
-            }
-        }
-        .task(id: model.slack["configured"].bool) { await loadChannels() }
-    }
-
-    /// Keyed to the connection: connecting Slack while this page is open loads them then.
-    func loadChannels() async {
-        guard model.slack["configured"].bool else { return }
-        channelsError.v = ""
-        do { channels.v = try await API.get("/api/slack/channels") } catch { channelsError.v = error.localizedDescription }
-    }
-
-    var channelMenu: some View {
-        Menu {
-            let list = channels.v["channels"].array
-            if !model.slack["configured"].bool {
-                Text("Connect Slack first")
-            } else if !channelsError.v.isEmpty {
-                Text("Couldn't load channels: \(channelsError.v)")
-                Button("Retry") { Task { await loadChannels() } }
-            } else if channels.v.isNull {
-                Text("Loading channels…")
-            } else if list.isEmpty {
-                Text("You aren't in any channels")
-            }
-            ForEach(list, id: \.self) { c in
-                let id = c["id"].string, on = watched.contains(id)
-                Button { save(["slackChannels": on ? watched.filter { $0 != id } : watched + [id]]) } label: {
-                    if on { Label(c["name"].string, systemImage: "checkmark") } else { Text(c["name"].string) }
-                }
-            }
-        } label: { Label(watched.isEmpty ? "Choose" : "\(watched.count) watched", systemImage: "number") }
-        .menuStyle(.button).buttonStyle(LButton()).fixedSize()
-    }
-
-    func name(_ id: String) -> String { channels.v["channels"].array.first { $0["id"].string == id }?["name"].string ?? id }
-
-    func save(_ patch: [String: Any]) { Task { await model.saveConfig(["harness": patch]) } }
 }
 
 // MARK: - Projects
@@ -1213,17 +1089,12 @@ struct NotificationSettings: View {
                 if Prefs.hit(q, "notify worker outcome finished blocked review") {
                     SRow(title: "When a worker reports", detail: "Ready for review, blocked, gone or out of usage") { SToggle(on: $m.notifyOutcomes) }
                 }
-                if Prefs.hit(q, "notify slack mention message") {
-                    SRow(title: "When something new reaches you on Slack", detail: "New mentions and watched-channel posts, and replies in threads you have a chat on") { SToggle(on: $m.notifyMentions) }
-                }
                 if Prefs.hit(q, "notify memory proposal approve") {
                     SRow(title: "When an agent proposes a memory", detail: "Once per proposal; it waits in Inbox › Memory for you to approve") { SToggle(on: $m.notifyMemory) }
                 }
                 if Prefs.hit(q, "dock badge count") {
                     SRow(title: "Dock badge", detail: "Count what's waiting on you on the Dock icon") { SToggle(on: $m.showBadge) }
                 }
-            }
-            SSection(title: "System") {
                 if Prefs.hit(q, "system notification settings sound banner") {
                     SRow(title: "Banners and sounds", detail: Bundle.main.bundlePath.hasSuffix(".app") ? "Style and sound are set in System Settings" : "Notifications need the packaged app (npm run app)") {
                         Button { openURL("x-apple.systempreferences:com.apple.Notifications-Settings.extension") } label: { Label("System Settings", systemImage: "arrow.up.right") }
@@ -1256,7 +1127,6 @@ struct AdvancedSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Color.clear.frame(height: 0).task { await model.loadIdentity() }
             if env.loaded && shown.isEmpty && Prefs.hit(q, ".env environment keys empty") {
                 SSection(title: "") {
                     SRow(title: "Nothing set in .env", detail: "Bridge works out the rest itself. Add a key to override it") { addMenu }

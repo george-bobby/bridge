@@ -11,7 +11,7 @@
  * A task's id is its chat's runId, so a Slack thread's task folder is
  * `data/tasks/<thread_ts>/` and a typed task's is `data/tasks/t-<stamp>-<slug>/`.
  * The chat (data/runs/<id>.json) is the transcript; the task folder is the
- * contract. A restarted server rereads these and carries on (server/watch.js).
+ * contract. A restarted server rereads these and carries on (harness.recover).
  */
 
 const fs = require("fs");
@@ -20,6 +20,8 @@ const crypto = require("crypto");
 const { execFile } = require("child_process");
 
 const env = require("./env");
+const { safeId } = require("./store");
+const { readJson, writeAtomic, writeJson } = require("./text");
 
 const DIR = path.join(env.dataDir, "tasks");
 const FILES = {
@@ -32,21 +34,6 @@ const REPORT_STATUSES = ["ready-for-review", "needs-input", "blocked", "pushed-f
 
 /* ----------------------------------------------------------------- basics */
 
-function readJson(file, fallback) {
-  try {
-    return JSON.parse(fs.readFileSync(file, "utf8"));
-  } catch {
-    return fallback;
-  }
-}
-
-function writeJson(file, value) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp-${process.pid}-${Math.random().toString(36).slice(2, 7)}`;
-  fs.writeFileSync(tmp, JSON.stringify(value, null, 2) + "\n");
-  fs.renameSync(tmp, file);
-}
-
 const now = () => Math.floor(Date.now() / 1000);
 const hash = (s) => crypto.createHash("sha1").update(String(s)).digest("hex").slice(0, 12);
 
@@ -57,13 +44,8 @@ function cap(all, open, n = 500) {
 }
 const openDecision = (d) => d.state === "open" || d.state === "deferred";
 
-function safeTaskId(id) {
-  const s = String(id || "").trim();
-  return /^[A-Za-z0-9._-]{1,80}$/.test(s) && !s.startsWith(".") ? s : null;
-}
-
 function taskDir(id) {
-  const safe = safeTaskId(id);
+  const safe = safeId(id);
   if (!safe) throw new Error(`bad task id: ${id}`);
   return path.join(DIR, safe);
 }
@@ -122,13 +104,13 @@ function list() {
     return [];
   }
   return names
-    .filter((d) => d.isDirectory() && safeTaskId(d.name))
+    .filter((d) => d.isDirectory() && safeId(d.name))
     .map((d) => readMeta(d.name))
     .filter(Boolean)
     .sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
 }
 
-/** The task other than `except`, not cleaned up or deleted, whose checkout is the folder `dir` (through links), if any. */
+/** The task other than `except`, not cleaned up, whose checkout is the folder `dir` (through links), if any. */
 function holder(dir, except) {
   const real = (p) => {
     try {
@@ -138,7 +120,7 @@ function holder(dir, except) {
     }
   };
   const want = real(dir);
-  return list().find((t) => t.id !== except && t.worktree && !["cleaned", "deleted"].includes(t.status) && real(t.worktree) === want) || null;
+  return list().find((t) => t.id !== except && t.worktree && t.status !== "cleaned" && real(t.worktree) === want) || null;
 }
 
 function writeBrief(id, text) {
@@ -181,7 +163,7 @@ function firstUrl(v) {
  *   ## Proposed commit/PR text
  *
  * Lenient on purpose: a report a worker got slightly wrong is still a report,
- * and the watcher would rather relay it with `status: unknown` than drop it.
+ * and the harness would rather relay it with `status: unknown` than drop it.
  */
 function parseReport(text) {
   const src = String(text || "");
@@ -318,13 +300,9 @@ function updateDecision(id, patch) {
 }
 
 /** Open decisions, minus the ones deferred to a later day. */
-function openDecisions({ includeDeferred = false } = {}) {
+function openDecisions() {
   const today = new Date().toISOString().slice(0, 10);
-  return decisions().filter((d) => {
-    if (d.state === "open") return true;
-    if (d.state === "deferred") return includeDeferred || !d.deferUntil || d.deferUntil <= today;
-    return false;
-  });
+  return decisions().filter((d) => d.state === "open" || (d.state === "deferred" && (!d.deferUntil || d.deferUntil <= today)));
 }
 
 /** Close every open decision of a task, e.g. once it reports again. */
@@ -353,12 +331,11 @@ function todos() {
  * `decisionId`), kept with its text and task so it can be ticked off later.
  * Refuses a second open one with the same key rather than stacking it.
  */
-function addTodo({ key, text, taskId = "", url = "", kind = "", decisionId = "" }) {
-  const k = String(key || "").trim() || `todo:${hash(text)}`;
+function addTodo({ key, text, taskId = "", kind = "", decisionId = "" }) {
   const all = todos();
-  const dup = all.find((t) => t.key === k && !t.done);
+  const dup = all.find((t) => t.key === key && !t.done);
   if (dup) return { todo: dup, duplicate: true };
-  const t = { key: k, text: String(text).slice(0, 4000), taskId, url, ...(kind ? { kind } : {}), ...(decisionId ? { decisionId } : {}), done: false, createdAt: now() };
+  const t = { key, text: String(text).slice(0, 4000), taskId, ...(kind ? { kind } : {}), ...(decisionId ? { decisionId } : {}), done: false, createdAt: now() };
   all.push(t);
   writeJson(FILES.todos, cap(all, (x) => !x.done));
   return { todo: t, duplicate: false };
@@ -407,9 +384,7 @@ function appendEvent(ev) {
         const cut = text.indexOf("\n", text.length / 2);
         // A record straddling the midpoint would leave nothing: keep the newest one whole.
         const keep = cut >= 0 && cut < text.length - 1 ? text.slice(cut + 1) : text.slice(text.lastIndexOf("\n", text.length - 2) + 1);
-        const tmp = `${FILES.events}.tmp-${process.pid}`;
-        fs.writeFileSync(tmp, keep);
-        fs.renameSync(tmp, FILES.events);
+        writeAtomic(FILES.events, keep);
       }
     } catch {}
   }
@@ -580,7 +555,7 @@ async function branches(repo) {
     if (!remote) seen.add(name);
     list.push({ name, remote, date: Number(when) || 0, subject: String(subject || "").slice(0, 120), worktree: remote ? "" : inTree.get(name) || "", default: short === def });
   }
-  return { repo, default: def, current, branches: list, worktrees: worktrees.filter((w) => !w.prunable).map((w) => ({ ...w, path: w.path, name: path.basename(w.path) })) };
+  return { repo, default: def, current, branches: list, worktrees: worktrees.filter((w) => !w.prunable).map((w) => ({ ...w, name: path.basename(w.path) })) };
 }
 
 /** Is anything from `root` down to `file` (inclusive) a symlink, or does
@@ -707,7 +682,6 @@ module.exports = {
   titleFrom,
   DIR,
   paths,
-  safeTaskId,
   newTaskId,
   slugify,
   readMeta,
@@ -741,5 +715,4 @@ module.exports = {
   linkedWorktree,
   pidsInside,
   removeWorktree,
-  hash,
 };

@@ -60,7 +60,6 @@ test("at boot, a turn the last server process was streaming ends stopped with wh
   assert.equal(after.messages[0].state, "done");
   assert.equal(after.pendingAsk, undefined);
   assert.equal(after.action, "error");
-  assert.equal(after.phase, "interrupted");
   assert.equal(after.updatedAt, before, "a restart marks nothing unread");
   const s = store.listRunSummaries().find((x) => x.runId === "cut-off");
   assert.equal(s.live, false);
@@ -104,18 +103,18 @@ test("config.json keeps only the harness settings that differ from the defaults"
   const store = require("../server/store");
   const file = store.PATHS.config;
   const stored = () => JSON.parse(fs.readFileSync(file, "utf8")).harness;
-  store.writeConfig({ harness: { slackPollSec: 300, mcp: { orchestrator: "all" } } });
-  assert.deepEqual(stored(), { slackPollSec: 300, mcp: { orchestrator: "all" } });
+  store.writeConfig({ harness: { mcpWaitSec: 60, mcp: { orchestrator: "all" } } });
+  assert.deepEqual(stored(), { mcpWaitSec: 60, mcp: { orchestrator: "all" } });
   assert.equal(store.readConfig().harness.mcp.worker, "all", "a role left alone follows the default");
-  store.writeConfig({ harness: { slackPollSec: 120, mcp: { orchestrator: "none", worker: "all" }, policy: {} } });
+  store.writeConfig({ harness: { mcpWaitSec: 30, mcp: { orchestrator: "none", worker: "all" }, policy: {} } });
   assert.equal(stored(), undefined, "back on the defaults: nothing stored");
   assert.deepEqual(store.readConfig().harness.mcp, { orchestrator: "none", worker: "all" });
   // A file that holds every default (as older versions wrote it) sheds them on
-  // the next save, and a stray top-level key goes with them.
+  // the next save, and a stray top-level key or a retired setting goes with them.
   const defaults = store.readConfig().harness;
-  fs.writeFileSync(file, JSON.stringify({ reply: false, harness: { ...defaults, slackPollSec: 300, policy: { chat: "allow" } } }));
+  fs.writeFileSync(file, JSON.stringify({ reply: false, harness: { ...defaults, mcpWaitSec: 60, slackWatch: "triage", policy: { chat: "allow" } } }));
   store.writeConfig({ followup: { model: "opus" } });
-  assert.deepEqual(stored(), { slackPollSec: 300, policy: { chat: "allow" } });
+  assert.deepEqual(stored(), { mcpWaitSec: 60, policy: { chat: "allow" } });
   assert.equal(store.readConfig().reply, undefined, "a key writeConfig doesn't know is dropped");
   fs.rmSync(file);
 });

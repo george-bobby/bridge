@@ -284,10 +284,8 @@ function run(runId, o) {
     text: o.text,
     permalink: o.permalink || "",
     action: o.action || "pending",
-    phase: o.phase || "queued",
     prUrl: o.prUrl || "",
     linearUrl: o.linearUrl || "",
-    outcome: o.outcome || "",
     kind: o.kind || "slack",
     sessionId: o.messages && o.messages.length ? `demo-${runId}` : null,
     opts: o.opts || {},
@@ -329,7 +327,6 @@ function sessions() {
       updated: 180,
       text: "Your second-in-command. Hand it work; it spawns workers and tells you what happened.",
       action: "acted",
-      phase: "idle",
       opts: { workdir: "/Users/you/Development/storefront" },
       messages: [
         user("Start a worker on the CSV export bug Jordan filed", 800),
@@ -345,7 +342,6 @@ function sessions() {
       text: "CSV export drops the last row whenever a filter is applied. Repro: Orders, filter status = paid, export. 41 rows on screen, 40 in the file.",
       permalink: "https://acme.slack.com/archives/C01/p1732530001000100",
       action: "running",
-      phase: "root-cause",
       pendingAsk: { id: csvAsk.id, msgId: "x", tool: "AskUserQuestion", summary: "Scope: fix only CSV, or every export?", askedAt: csvAsk.askedAt },
       messages: [
         { id: id(), role: "slack", who: "Jordan Lee", text: "CSV export drops the last row whenever a filter is applied. Repro: Orders, filter status = paid, export. 41 rows on screen, 40 in the file.", ts: now() - 2400 },
@@ -374,7 +370,6 @@ function sessions() {
       text: "EU customers are seeing prices without VAT on the cart page, but checkout charges the VAT-inclusive total.",
       permalink: "https://acme.slack.com/archives/C02/p1732530002000200",
       action: "running",
-      phase: "build",
       messages: [
         { id: id(), role: "slack", who: "Maya Chen", text: "EU customers are seeing prices without VAT on the cart page, but checkout charges the VAT-inclusive total.", ts: now() - 1500 },
         claude(1400, [tool("Bash", "rg -n 'formatPrice\\(' src/cart", "src/cart/LineItem.tsx:22\nsrc/cart/Summary.tsx:40"), tool("Edit", "src/cart/LineItem.tsx"), say("Cart line items call `formatPrice(net)`; switching them to the VAT-inclusive helper the checkout already uses.")], {
@@ -394,7 +389,6 @@ function sessions() {
       prUrl: `${GH}/482`,
       linearUrl: `${LINEAR}/WEB-124`,
       action: "acted",
-      phase: "review",
       seen: true,
       messages: [
         user("Add Apple Pay to the checkout payment step (WEB-124), behind the `wallets` flag. Use the existing Stripe Payment Request integration.", 3 * 3600),
@@ -461,7 +455,6 @@ function sessions() {
       text: "Dark mode resets to light every time I reload the page.",
       prUrl: `${GH}/470`,
       action: "acted",
-      outcome: "True positive: theme read before hydration. Fixed in #470.",
       seen: true,
       messages: [claude(3 * DAY - 300, [say("The theme is read from `localStorage` after hydration, so the server-rendered light theme wins on reload. Fixed in **#470**.")], { cost: 1.06, ms: 190000, turns: 12, kind: "task", label: "worker" })],
     }),
@@ -471,8 +464,7 @@ function sessions() {
       channel: "#eng-bugs",
       age: 5 * DAY,
       text: "Search feels slow for long queries, maybe 2s?",
-      action: "skipped",
-      outcome: "Not reproducible: p95 is 180ms; the 2s was a cold dev server.",
+      action: "acted",
       seen: true,
       messages: [claude(5 * DAY - 300, [say("Couldn't reproduce: production p95 for queries over 40 characters is 180ms. The 2s was a cold local dev server.")], { cost: 0.42, ms: 95000, turns: 6, kind: "task", label: "worker" })],
     }),
@@ -555,8 +547,8 @@ function seed(dataDir) {
   fs.writeFileSync(
     path.join(tdir, "todos.json"),
     JSON.stringify([
-      { key: "dismissed:d-demo4", text: "Merge #482 now, or wait for the payments team's review?\nA) Wait for payments (recommended)\nB) Merge now: CI is green", taskId: "t-241125-web-124-apple-pay", url: "", kind: "question", decisionId: "d-demo4", done: false, createdAt: now() - 1400 },
-      { key: "dismissed:d-demo5", text: "Add `CDN_TOKEN` to `.env` (Cloudflare › My Profile › API Tokens, scope Images:Edit): the image migration can't start without it.", taskId: "t-241124-web-127-cdn", url: "", kind: "action", decisionId: "d-demo5", done: false, createdAt: now() - 900 },
+      { key: "dismissed:d-demo4", text: "Merge #482 now, or wait for the payments team's review?\nA) Wait for payments (recommended)\nB) Merge now: CI is green", taskId: "t-241125-web-124-apple-pay", kind: "question", decisionId: "d-demo4", done: false, createdAt: now() - 1400 },
+      { key: "dismissed:d-demo5", text: "Add `CDN_TOKEN` to `.env` (Cloudflare › My Profile › API Tokens, scope Images:Edit): the image migration can't start without it.", taskId: "t-241124-web-127-cdn", kind: "action", decisionId: "d-demo5", done: false, createdAt: now() - 900 },
     ]),
   );
   fs.writeFileSync(
@@ -627,13 +619,6 @@ const slack = {
   reply: async () => {
     throw new Error("the demo workspace doesn't post replies");
   },
-  history: async () => [],
-  replies: async () => [],
-  channels: async () => [
-    { id: "C0BUGS", name: "#eng-bugs", private: false },
-    { id: "C0OPS", name: "#ops", private: false },
-    { id: "C0SUPPORT", name: "#support", private: false },
-  ],
   describeThread: async (link) => {
     const t = THREADS[link.threadTs];
     return t ? { who: t.messages[0][0], channel: t.channel, text: t.messages[0][1], userId: "" } : null;
@@ -822,7 +807,7 @@ const history = {
     const chats = all.filter((c) => words.every((w) => `${c.title} ${c.prompt} ${c.cwd}`.toLowerCase().includes(w))).map((c) => ({ ...c, size: 0, gone: false, runId: have.get(`${c.agent}:${c.id}`) || "" }));
     const counts = {};
     for (const c of all) counts[c.agent] = (counts[c.agent] || 0) + 1;
-    return { chats, counts, sqlite: true };
+    return { chats, counts };
   },
   read(agent, id) {
     const c = historyChats().find((x) => x.agent === agent && x.id === id);
@@ -998,7 +983,7 @@ function modalApp(id) {
 
 /* ------------------------------------------------- skills and plugins */
 
-/** A fake home with a few skills, for Settings › Customize (server/customize.js). */
+/** A fake home with a few skills, for Settings › Skills (server/customize.js). */
 function seedSkills(h) {
   const skill = (rel, name, desc, body) => {
     const dir = path.join(h, rel, name);
@@ -1282,4 +1267,19 @@ function terminal(id) {
   };
 }
 
-module.exports = { REPO, terminal, changes, archive, seed, writeSessions, seedSkills, plugins, pulls, linear, ports, stopServer, slack, usage, agents, prActivity, mcp, git, history, vercel, incidents, granola, granolaNote, datadog, tokens, modal, modalApp, permissions };
+/* ---------------------------------------------------------- changelog */
+
+/** Settings › Docs › Changelog: the merged PRs of a fictional Bridge repo. */
+function changelog() {
+  const pr = (number, title, days, body) => ({ number, title, url: `https://github.com/acme/bridge/pull/${number}`, mergedAt: now() - days * DAY, body });
+  return {
+    repo: "acme/bridge",
+    prs: [
+      pr(42, "Archive merged chats a day after their PR lands", 1, "- Settings › Sessions: Auto-archive merged chats, one day by default\n- The worktree stays on disk, and Unarchive brings the chat back\n- A chat you unarchived by hand is left alone"),
+      pr(41, "Read Slack threads live", 3, "The Slack page reads your mentions and a thread's replies when you open them, through your own user token. Nothing polls Slack in the background."),
+      pr(40, "Open a worker's preview in its own browser tab", 6, "- The Details panel lists every preview deployment of the PR\n- Opening one reuses the tab already on it"),
+    ],
+  };
+}
+
+module.exports = { REPO, terminal, changes, archive, seed, writeSessions, seedSkills, plugins, pulls, linear, ports, stopServer, slack, usage, changelog, agents, prActivity, mcp, git, history, vercel, incidents, granola, granolaNote, datadog, tokens, modal, modalApp, permissions };

@@ -27,9 +27,10 @@ const propose = (name, text) => {
   fs.writeFileSync(path.join(dir, name), text);
 };
 
-test("an index entry stays one line, whatever the title, hook or section hold", () => {
-  const text = memory.addToIndex("# Code\n", { name: "a.md", title: "Two\nlines [x]", hook: "a\n# Injected", section: "Code\n" });
-  assert.equal(text, "# Code\n- [Two lines x](a.md) — a # Injected\n");
+test("an index entry stays one line, whatever the title or hook hold", () => {
+  const text = memory.addToIndex("# Code\n", { name: "a.md", title: "Two\nlines [x]", hook: "a\n# Injected" });
+  assert.equal(text, "# Code\n\n- [Two lines x](a.md) — a # Injected\n");
+  assert.equal(memory.addToIndex(text, { name: "a.md", title: "Again" }), text, "a file is listed once");
 });
 
 test("a proposal is used only once approved, and approving lists it in the index", () => {

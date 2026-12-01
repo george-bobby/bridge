@@ -11,12 +11,6 @@ process.env.BRIDGE_DATA_DIR = tmp;
 process.env.BRIDGE_ENV_FILE = path.join(tmp, "none.env");
 const id = require("../server/identity");
 
-test("owner/name from any GitHub remote", () => {
-  assert.equal(id.slugOf("git@github.com:Acme-io/web.git"), "Acme-io/web");
-  assert.equal(id.slugOf("https://github.com/alex-rivera/bridge"), "alex-rivera/bridge");
-  assert.equal(id.slugOf("https://gitlab.com/a/b.git"), "");
-});
-
 const facts = {
   github: { login: "octo" },
   slack: { userId: "U1", name: "Octo Cat" },

@@ -7,7 +7,8 @@ import SwiftUI
 // index.json lists the pages in order ([{id, title, file, section}]) and the
 // Markdown files sit beside it. A link to another page (`slack.md`,
 // `./slack.md#setup`) becomes a `bridge-doc:<id>` link: clicked anywhere, it
-// opens that page here (`model.openDocs`).
+// opens that page here (`model.openDocs`). The Changelog under the last
+// section isn't a file: it's every merged pull request, from GitHub.
 
 struct GuidePage: Identifiable, Hashable {
     let id: String
@@ -82,8 +83,9 @@ struct DocsSettings: View {
     }
 
     /// The pages by section on the left, the open one on the right.
-    func reader(_ all: [GuidePage]) -> some View {
-        let open = all.first { $0.id == model.docsPage || $0.file == model.docsPage } ?? all[0]
+    func reader(_ guide: [GuidePage]) -> some View {
+        let all = guide + [GuidePage(id: "changelog", title: "Changelog", file: "", section: guide.last?.section ?? "")]
+        let open = all.first { !model.docsPage.isEmpty && ($0.id == model.docsPage || $0.file == model.docsPage) } ?? all[0]
         return HStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 1) {
@@ -98,10 +100,12 @@ struct DocsSettings: View {
             .frame(width: 230)
             Rectangle().fill(T.line).frame(width: 1)
             ScrollView {
-                MarkdownText(text: Guide.linked(open.text, all), size: 13.5)
-                    .padding(.horizontal, 32).padding(.vertical, 26)
-                    .frame(maxWidth: 760, alignment: .leading)
-                    .frame(maxWidth: .infinity, alignment: .leading)
+                Group {
+                    if open.id == "changelog" { Changelog() } else { MarkdownText(text: Guide.linked(open.text, guide), size: 13.5) }
+                }
+                .padding(.horizontal, 32).padding(.vertical, 26)
+                .frame(maxWidth: 760, alignment: .leading)
+                .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollIndicators(.never)
             .id(open.id)
@@ -129,6 +133,11 @@ struct DocsSettings: View {
                     Button("Read") { model.openDocs(p.id) }.buttonStyle(LButton(small: true))
                 }
             }
+            if Prefs.hit(q, "changelog release notes what changed pull requests version") {
+                SRow(title: "Changelog", detail: "Every pull request merged into Bridge") {
+                    Button("Read") { model.openDocs("changelog") }.buttonStyle(LButton(small: true))
+                }
+            }
         }
     }
 
@@ -153,5 +162,57 @@ struct DocsRow: View {
             .contentShape(Rectangle())
             .onTapGesture(perform: action)
             .hoverBox(hover)
+    }
+}
+
+/// Every pull request merged into Bridge, newest first, from GitHub
+/// (`GET /api/changelog`): one row each, its description folded under it.
+struct Changelog: View {
+    @StateObject private var data = Box(JSON.null)
+    @StateObject private var unfolded = Box(Set<Int>())
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            Text("Changelog").font(T.ui(22, .semibold)).foregroundStyle(T.text)
+            Text("What each pull request merged into Bridge changed, newest first, from \(data.v["repo"].nonEmpty ?? "GitHub").").font(T.ui(13)).foregroundStyle(T.text3)
+            if let e = data.v["error"].nonEmpty {
+                ErrorBar(text: e)
+            } else if data.v.isNull {
+                ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(30)
+            } else {
+                VStack(spacing: 0) {
+                    ForEach(data.v["prs"].array, id: \.self) { pr in entry(pr) }
+                }
+                .card(radius: 10)
+            }
+        }
+        .task {
+            do { data.v = try await API.get("/api/changelog") } catch { data.v = .obj(["error": .str(error.localizedDescription)]) }
+        }
+    }
+
+    func entry(_ pr: JSON) -> some View {
+        let n = pr["number"].int, open = unfolded.v.contains(n)
+        return VStack(alignment: .leading, spacing: 0) {
+            HoverRow(height: 40) {
+                HStack(spacing: 10) {
+                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(T.text3)
+                        .rotationEffect(.degrees(open ? 90 : 0))
+                    Text(verbatim: "#\(n)").font(T.mono(11.5)).foregroundStyle(T.text3)
+                    Text(pr["title"].string).font(T.ui(13, .medium)).foregroundStyle(T.text).lineLimit(1)
+                    Spacer(minLength: 8)
+                    Text(Fmt.day(pr["mergedAt"].double)).font(T.ui(11.5)).foregroundStyle(T.text3)
+                }
+            }
+            .onTapGesture { withAnimation(M.snappy) { if open { unfolded.v.remove(n) } else { unfolded.v.insert(n) } } }
+            if open {
+                VStack(alignment: .leading, spacing: 10) {
+                    if !pr["body"].string.isEmpty { MarkdownText(text: pr["body"].string, size: 13) }
+                    LinkButton("Open in GitHub") { openURL(pr["url"].string) }
+                }
+                .padding(.horizontal, 40).padding(.top, 4).padding(.bottom, 16)
+                .transition(.opacity)
+            }
+        }
     }
 }

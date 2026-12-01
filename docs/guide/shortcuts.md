@@ -17,7 +17,7 @@ These are the defaults. Settings › Shortcuts lists every shortcut and lets you
 - `⇧⌘B`: ask the orchestrator for a summary (Summary)
 - `⇧⌘U`: ask the orchestrator for the status (Status)
 - `⌥⌘1`, `⌥⌘2`, `⌥⌘3`, `⌥⌘4`: the Inbox's Asks, Decisions, Activity and Memory tabs
-- `⌘R`: refresh every source
+- `⌘R`: read every source again now (they refresh on their own while Bridge is on screen)
 - `⌘F`: filter the page; `Esc` clears the filter
 
 ## Chats
@@ -59,5 +59,5 @@ Hover the send button to see these keys for the chat as it is.
 
 ## Editing
 
-- `⌘S`: save a memory note, a skill or Instructions
+- `⌘S`: save a memory note, a skill or the rules
 - `⌘↩`: send or start, on the New task page, in Import a chat and in dialogs

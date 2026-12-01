@@ -21,7 +21,7 @@ A session sends the tool names of every MCP server it loads with every call, so 
 - **Orchestrator**: none by default. It delegates, so work that needs a server goes to a worker.
 - **Workers**: all by default.
 
-Pick All, None or only the servers you tick. This applies to Claude Code sessions, from their next turn. The servers themselves (add, edit, turn off per project) are in Settings › Customize.
+Pick All, None or only the servers you tick. This applies to Claude Code sessions, from their next turn. The servers themselves (add, edit, turn off per project) are in Settings › Servers.
 
 ## Token savers
 

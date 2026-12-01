@@ -46,7 +46,7 @@ function command(agent, { workdir, sessionId, permissionMode, model, effort, pro
   }
   if (agent === "cursor") {
     // --approve-mcps: headless, an unapproved server is silently skipped, so
-    // the servers enabled in Settings › MCP servers would never load. Not when
+    // the servers enabled in Settings › Servers would never load. Not when
     // the repo brings its own .cursor/mcp.json: those still need your OK in Cursor.
     const ownServers = fs.existsSync(path.join(workdir, ".cursor", "mcp.json"));
     const args = ["-p", "--output-format", "stream-json", "--trust", ...(ownServers ? [] : ["--approve-mcps"]), "--workspace", workdir];
@@ -91,10 +91,10 @@ const toolResult = (id, content, isError) => ({ type: "user", message: { content
 
 /** A translator for one turn: `line(json)` returns Claude-shaped events,
  *  `end()` returns whatever closes the turn. */
-function adapter(agent, { started = Date.now() } = {}) {
+function adapter(agent) {
+  const started = Date.now();
   let last = "";
   let usage = null;
-  let sessionId = "";
   let thinking = "";
   let out = "";
   let resulted = false;
@@ -112,7 +112,7 @@ function adapter(agent, { started = Date.now() } = {}) {
   };
 
   const codex = (ev) => {
-    if (ev.type === "thread.started") return [{ type: "system", subtype: "init", session_id: (sessionId = ev.thread_id), bridgeAgent: agent }];
+    if (ev.type === "thread.started") return [{ type: "system", subtype: "init", session_id: ev.thread_id, bridgeAgent: agent }];
     const it = ev.item || {};
     if (ev.type === "item.started" && it.type === "command_execution") return [toolUse(it.id, "Bash", { command: unwrapShell(it.command) })];
     if (ev.type === "item.completed") {
@@ -137,7 +137,7 @@ function adapter(agent, { started = Date.now() } = {}) {
   };
 
   const cursor = (ev) => {
-    if (ev.type === "system" && ev.subtype === "init") return [{ type: "system", subtype: "init", session_id: (sessionId = ev.session_id), bridgeAgent: agent, model: ev.model }];
+    if (ev.type === "system" && ev.subtype === "init") return [{ type: "system", subtype: "init", session_id: ev.session_id, bridgeAgent: agent, model: ev.model }];
     if (ev.type === "thinking") {
       if (ev.subtype === "delta") thinking += ev.text || "";
       if (ev.subtype === "completed" && thinking) {
@@ -171,9 +171,6 @@ function adapter(agent, { started = Date.now() } = {}) {
   };
 
   return {
-    get sessionId() {
-      return sessionId;
-    },
     line(raw) {
       if (agent === "devin") {
         out += raw + "\n";
@@ -197,7 +194,7 @@ function adapter(agent, { started = Date.now() } = {}) {
         let acu = 0;
         try {
           const x = JSON.parse(fs.readFileSync(exportFile, "utf8"));
-          if (x.session_id) evs.push({ type: "system", subtype: "init", session_id: (sessionId = x.session_id), bridgeAgent: agent });
+          if (x.session_id) evs.push({ type: "system", subtype: "init", session_id: x.session_id, bridgeAgent: agent });
           for (const st of x.steps || []) acu += Number((st.extra || {}).committed_acu_cost) || 0;
           const f = x.final_metrics || {};
           usage = { input_tokens: f.total_prompt_tokens || f.input_tokens || 0, output_tokens: f.total_completion_tokens || f.output_tokens || 0, cache_read_input_tokens: f.total_cached_tokens || 0 };
@@ -266,9 +263,9 @@ function briefing(run, { meta = {}, report = null, since = 0, title = "", intro 
       // Messages steered into the turn were the user's too.
       for (const s of (m.steps || []).filter((x) => x.kind === "steer")) lines.push(`- User (mid-turn): ${clip(s.text, 1500)}`);
       lines.push(`- ${(AGENTS[m.agent] || { label: m.agent }).label}${tools.length ? ` (used: ${tools.slice(-8).join("; ")})` : ""}: ${clip(m.text, 1200) || "(no reply)"}`);
-    } else if (m.role === "user" || m.role === "slack" || m.role === "thread") {
+    } else if (m.role === "user" || m.role === "slack") {
       lines.push(`- ${m.role === "user" ? "User" : m.who || "Slack"}: ${clip(m.text, 1500)}`);
-    } else if (m.role === "event" || m.role === "outcome") {
+    } else if (m.role === "event") {
       lines.push(`- Event: ${clip(m.text, 300)}`);
     }
   }
@@ -306,17 +303,12 @@ function briefing(run, { meta = {}, report = null, since = 0, title = "", intro 
 
 const { execFile } = require("child_process");
 
-const cliEnv = () => {
-  const e = { ...process.env, PATH: `${env.extraPath}:${process.env.PATH || "/usr/bin:/bin"}` };
-  delete e.ACP_BACKEND;
-  return e;
-};
 // A binary the OS can't run (ENOEXEC, EACCES) makes execFile throw instead of
 // calling back: count it as missing rather than failing the whole catalog.
 const sh = (bin, args, timeout = 30000) =>
   new Promise((resolve) => {
     try {
-      execFile(bin, args, { timeout, maxBuffer: 64e6, env: cliEnv() }, (err, out) => resolve(err ? null : String(out)));
+      execFile(bin, args, { timeout, maxBuffer: 64e6, env: env.childEnv() }, (err, out) => resolve(err ? null : String(out)));
     } catch {
       resolve(null);
     }
@@ -348,7 +340,7 @@ function claudeProbe(dir, { refresh = false } = {}) {
     const [cmd, argv] = bin.endsWith(".js") ? [process.execPath, [bin, ...args]] : [bin, args];
     let child;
     try {
-      child = spawn(cmd, argv, { cwd: dir && fs.existsSync(dir) ? dir : require("os").homedir(), stdio: ["pipe", "pipe", "ignore"], env: cliEnv() });
+      child = spawn(cmd, argv, { cwd: dir && fs.existsSync(dir) ? dir : require("os").homedir(), stdio: ["pipe", "pipe", "ignore"], env: env.childEnv() });
     } catch {
       return resolve(null);
     }
