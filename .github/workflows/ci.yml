@@ -1,8 +1,12 @@
 name: CI
 
+# Runs on pull requests. Pushes to main get CI once, inside the Release
+# workflow's `ci` job (no separate push trigger, which ran the whole thing a
+# second time on every merge). Minutes are billed on a private repo and macOS
+# costs 10x, so the macOS `app` job only runs when files that can change the
+# built app or its smoke test change.
+
 on:
-  push:
-    branches: [main]
   pull_request:
   workflow_call:
   workflow_dispatch:
@@ -31,23 +35,39 @@ jobs:
         with:
           args: -color
 
+  # Gates the macOS `app` job. A diff that can't be computed fails open: the
+  # app job runs. A skipped job counts as a passed check for branch
+  # protection, so `app` can stay required.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      app: ${{ steps.diff.outputs.app }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: diff
+        name: Did app-affecting files change?
+        run: |
+          base="${{ github.event.pull_request.base.sha || github.event.before }}"
+          head="${{ github.event.pull_request.head.sha || github.sha }}"
+          changed="$(git diff --name-only "$base" "$head" 2>/dev/null || echo ALL)"
+          if [[ "$changed" == ALL ]] ||
+             grep -qE '^(app/|scripts/|server/|package\.json|\.github/workflows/)' <<<"$changed"; then
+            echo "app=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "app=false" >> "$GITHUB_OUTPUT"
+          fi
+
   test:
-    name: test (node ${{ matrix.node }}, ${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ubuntu-latest
     timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [ubuntu-latest]
-        node: [20, 22, 24]
-        include:
-          - os: macos-15
-            node: 22
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
         with:
-          node-version: ${{ matrix.node }}
+          node-version: 22
       - run: git config --global user.email ci@example.com && git config --global user.name CI
       - run: npm test
 
@@ -68,6 +88,8 @@ jobs:
       - run: npm test
 
   app:
+    needs: changes
+    if: needs.changes.outputs.app == 'true'
     runs-on: macos-15
     timeout-minutes: 30
     steps:

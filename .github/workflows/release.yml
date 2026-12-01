@@ -1,9 +1,13 @@
 name: Release
 
-# Every push to main releases: CI, then Bridge-<version>.dmg built on macOS
-# and a GitHub release v<version> with it. The version is package.json's when
-# that isn't tagged yet, else the next patch after its major.minor's highest
-# tag; it lives only in the tag, so nothing is committed back to main.
+# Every push to main runs CI once (this is the only CI a merge gets; the CI
+# workflow has no push trigger). A push then releases Bridge-<version>.dmg on
+# macOS and tags v<version> only when the app bundle could have changed: its
+# inputs are app/, scripts/ and package.json, the BridgeSourceStamp in
+# scripts/build.sh. A push touching nothing else still gets CI but no DMG and
+# no tag. The version is package.json's when that isn't tagged yet, else the
+# next patch after its major.minor's highest tag; it lives only in the tag,
+# so nothing is committed back to main.
 on:
   push:
     branches: [main]
@@ -24,6 +28,7 @@ jobs:
     outputs:
       version: ${{ steps.v.outputs.version }}
       new: ${{ steps.v.outputs.new }}
+      ship: ${{ steps.v.outputs.ship }}
     steps:
       - uses: actions/checkout@v7
         with:
@@ -32,6 +37,13 @@ jobs:
         name: Pick the version
         run: |
           git fetch --tags --force --quiet origin
+          before="${{ github.event.before }}"
+          changed="$(git diff --name-only "$before" HEAD 2>/dev/null || echo ALL)"
+          if [[ "$changed" == ALL ]] || grep -qE '^(app/|scripts/|package\.json)' <<<"$changed"; then
+            echo "ship=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "ship=false" >> "$GITHUB_OUTPUT"
+          fi
           if [[ -n "$(git tag --points-at HEAD -l 'v[0-9]*')" ]]; then
             echo "$(git tag --points-at HEAD -l 'v[0-9]*' | head -1) is already this commit's release"
             echo "new=false" >> "$GITHUB_OUTPUT"
@@ -54,6 +66,7 @@ jobs:
 
   release:
     needs: [version, ci]
+    if: needs.version.outputs.ship == 'true'
     runs-on: macos-15
     timeout-minutes: 30
     permissions:
