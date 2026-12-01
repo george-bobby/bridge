@@ -522,7 +522,7 @@ async function message(form, device) {
   else if (!store.loadRun(id)) throw new Error("No such chat.");
   const out = await harness.followup(id, text);
   record(id, device, `sent "${clip(text, 160, "…")}"`);
-  const said = out.cleared ? "Chat cleared" : out.compacted ? "Compacting the chat" : out.queued ? "Queued: it goes in once the current turn ends" : "Sent";
+  const said = out.cleared ? "Chat cleared" : out.compacted ? "Compacting the chat" : out.held ? "Held: it goes in once Bridge's server has restarted" : out.queued ? "Queued: it goes in once the current turn ends" : "Sent";
   return { said, to: `/m/chat/${id}` };
 }
 
