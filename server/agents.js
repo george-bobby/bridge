@@ -311,8 +311,16 @@ const cliEnv = () => {
   delete e.ACP_BACKEND;
   return e;
 };
+// A binary the OS can't run (ENOEXEC, EACCES) makes execFile throw instead of
+// calling back: count it as missing rather than failing the whole catalog.
 const sh = (bin, args, timeout = 30000) =>
-  new Promise((resolve) => execFile(bin, args, { timeout, maxBuffer: 64e6, env: cliEnv() }, (err, out) => resolve(err ? null : String(out))));
+  new Promise((resolve) => {
+    try {
+      execFile(bin, args, { timeout, maxBuffer: 64e6, env: cliEnv() }, (err, out) => resolve(err ? null : String(out)));
+    } catch {
+      resolve(null);
+    }
+  });
 
 const CLAUDE_MODELS = [
   { id: "opus", label: "Opus", hint: "Latest Opus · most capable", alias: true },

@@ -378,6 +378,8 @@ final class AppModel {
         didSet { UserDefaults.standard.set(showBadge, forKey: "notify.badge"); updateBadge() }
     }
     var agentCatalog: JSON = .null
+    /// Why the last /api/agents load failed; empty once one succeeds.
+    var agentCatalogError = ""
     var commands: [JSON] = []
     /// The chat page's side-by-side panes (Panes.swift). One pane is the plain
     /// chat; the focused one is the route's session and `chatTab`.
@@ -1401,13 +1403,22 @@ final class AppModel {
         if let s = try? await API.get("/api/state") { applyState(s) }
         Task { await loadSlack() }
         Task { await loadUsage() }
-        Task { if let c = try? await API.get("/api/agents") { agentCatalog = c } }
+        Task { await loadAgents() }
         if let r = try? await API.get("/api/runs") { sessions = r["runs"].array.map(Session.init) }
         if let i = try? await API.get("/api/inbox") { inbox = i }
         await loadSources(refresh: false)
         if !openId.isEmpty { await refreshOpen() }
         await refreshPanes(all: true)
         updateBadge()
+    }
+
+    func loadAgents(refresh: Bool = false) async {
+        do {
+            agentCatalog = try await API.get(refresh ? "/api/agents?refresh=1" : "/api/agents")
+            agentCatalogError = ""
+        } catch {
+            agentCatalogError = error.localizedDescription
+        }
     }
 
     func loadSources(refresh: Bool) async {
