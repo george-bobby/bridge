@@ -914,7 +914,7 @@ struct Composer: View {
     }
 
     var editor: some View {
-        PromptEditor(text: $text.v, placeholder: live ? (model.canSteer(runId) ? "Steer this turn (↩), queue for after it (⌘↩), or stop and send (⌥↩)…" : "Queue a follow-up for when this turn ends…") : "Reply, paste an image, @ a file, # a session, / a skill…",
+        PromptEditor(text: $text.v, placeholder: live ? (model.canSteer(runId) ? "Steer this turn (↩), queue for after it (⌘↩), or interrupt and send (⌥↩)…" : "Queue a follow-up for when this turn ends…") : "Reply, paste an image, @ a file, # a session, / a skill…",
                      source: .run(runId), exclude: runId, focused: $focused, onReturn: { send($0) }) { a in
             if !items.contains(where: { $0.id == a.id }) { add(a) }
         }
@@ -936,7 +936,6 @@ struct Composer: View {
             }
             Spacer(minLength: 0)
             ContextButton(runId: runId, run: model.runData(runId), agent: agent, live: live)
-            if live && !trimmedEmpty { stopAndSendButton }
             if barWidth.v > 620 && !(live && trimmedEmpty && items.isEmpty) { Text(keyHint).font(T.ui(11)).foregroundStyle(T.text3).transition(.opacity) }
             if live { stopButton.transition(.scale.combined(with: .opacity)) }
             if !live || !trimmedEmpty || !items.isEmpty { sendButton.transition(.scale.combined(with: .opacity)) }
@@ -954,13 +953,7 @@ struct Composer: View {
             AgentModelPicker(agent: agent, modelId: value(agent == .claude ? "model" : "agentModel").string, effort: value("effort").string,
                              pick: { a, m in pickModel(a, m, was: agent) }, setEffort: { e in Task { await model.setOpts(runId, ["effort": e]) } }, compact: compact)
             AccessPicker(agent: agent, mode: value("permissionMode").string, compact: compact) { m in Task { await model.setOpts(runId, ["permissionMode": m]) } }
-            MCPButton(runId: runId, agent: agent)
         }
-    }
-
-    var stopAndSendButton: some View {
-        Button { send(.interrupt) } label: { Label("Stop & send", systemImage: "bolt.fill").font(T.ui(11.5, .medium)) }
-            .buttonStyle(LButton()).tooltip("Stop the running turn and send this now (⌥↩)")
     }
 
     var keyHint: String {
@@ -972,33 +965,19 @@ struct Composer: View {
     var stopButton: some View {
         Button { Task { await model.stop(runId) } } label: {
             RoundedRectangle(cornerRadius: 2.5).fill(T.panel).frame(width: 9, height: 9)
-                .frame(width: 26, height: 26)
-                .background(Circle().fill(T.text))
-                .overlay(Circle().stroke(T.text.opacity(0.25), lineWidth: 3).scaleEffect(1.18).opacity(0.6))
+                .frame(width: SendButton.size, height: SendButton.size)
+                .background(SendButton.shape.fill(T.text))
+                .overlay(SendButton.shape.stroke(T.text.opacity(0.25), lineWidth: 3).scaleEffect(1.18).opacity(0.6))
         }
         .buttonStyle(Pressable(scale: 0.88))
         .tooltip("Stop the running turn (\(KeyMap.shared.label("stop")))")
     }
 
     var sendButton: some View {
-        let empty = trimmedEmpty && items.isEmpty
-        return Button {
-            // ⌘↩ with the editor unfocused lands here: it queues, a click steers.
-            send(NSApp.currentEvent?.type == .keyDown ? .queue : .steer)
-        } label: {
-            Image(systemName: "arrow.up").font(.system(size: 12, weight: .bold)).foregroundStyle(.white)
-                .frame(width: 26, height: 26)
-                .background(Circle().fill(empty ? T.text3.opacity(0.6) : T.accent))
-                .shadow(color: T.accent.opacity(empty ? 0 : 0.5), radius: 6)
-                .scaleEffect(empty ? 0.92 : 1)
-                .animation(M.pop, value: empty)
+        SendButton(runId: runId, live: live, empty: trimmedEmpty && items.isEmpty, busy: sending.v) { m in
+            send(m)
+            focused = true
         }
-        .buttonStyle(Pressable(scale: 0.88))
-        // ⌘↩ with no editor focused: the focused pane's composer's (side by
-        // side and beside the panel); the New task page and ⌘K keep theirs.
-        .keyboardShortcut(runId == model.openId ? KeyboardShortcut(.return, modifiers: .command) : nil)
-        .disabled(sending.v || model.composeOpen || model.importOpen || model.paletteOpen)
-        .tooltip(SendKeys.help(live: live, steers: model.canSteer(runId)))
     }
 
     @ViewBuilder var dropOverlay: some View {
