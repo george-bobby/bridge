@@ -32,6 +32,10 @@ struct ChatPage: View {
             }
             .animation(M.snappy, value: model.panelCollapsed)
         }
+        // Quote in Reply from a text view's menu: the chat it's in (a pane, the panel), else the open one.
+        .onReceive(NotificationCenter.default.publisher(for: .richQuote)) { n in
+            if let t = n.object as? String { model.quoteIntoComposer(t, into: n.userInfo?["run"] as? String) }
+        }
     }
 
     /// A chat, a project page and Source Control cross-fade; moving between

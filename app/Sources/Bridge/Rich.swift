@@ -36,6 +36,7 @@ struct RichText: NSViewRepresentable {
     func makeNSView(context: Context) -> RichTextView { RichTextView() }
 
     func updateNSView(_ v: RichTextView, context: Context) {
+        v.transcript = context.environment.transcriptSelection
         if v.key != key { v.set(RichCache.get(key, build), key: key) }
     }
 
@@ -70,6 +71,15 @@ final class RichTextView: NSTextView {
     private var copyButtons: [NSButton] = []
     /// Code blocks, as ranges in the text, for their copy buttons.
     var codeRanges: [NSRange] = []
+    /// Tables, as ranges in the text and where they're drawn: a hovered one
+    /// shows Copy table and Copy as image at its top right.
+    private(set) var tableRanges: [NSRange] = []
+    private var tableRects: [NSRect] = []
+    private var tableTools: TableTools?
+    private var hoverArea: NSTrackingArea?
+    var hoveredTable: Int? { didSet { if hoveredTable != oldValue { placeTableTools() } } }
+    /// The transcript's selection, when this text is in one (its chip).
+    weak var transcript: TranscriptSelection? { didSet { if transcript !== oldValue { transcript?.texts.add(self) } } }
 
     convenience init() {
         let storage = NSTextStorage()
@@ -99,10 +109,14 @@ final class RichTextView: NSTextView {
         self.key = key
         heights = [:]
         codeRanges = []
+        tableRanges = []
+        hoveredTable = nil
         s.enumerateAttribute(.richCode, in: NSRange(location: 0, length: s.length)) { v, r, _ in if v != nil { codeRanges.append(r) } }
+        s.enumerateAttribute(.richTable, in: NSRange(location: 0, length: s.length)) { v, r, _ in if v != nil { tableRanges.append(r) } }
         textStorage?.setAttributedString(s)
         setSelectedRange(NSRange(location: min(selectedRange().location, s.length), length: 0))
-        placeCopyButtons()
+        placeButtons()
+        updateTrackingAreas()
         invalidateIntrinsicContentSize()
     }
 
@@ -128,27 +142,181 @@ final class RichTextView: NSTextView {
         if let tc = textContainer, tc.size.width != bounds.width {
             tc.size = NSSize(width: bounds.width, height: .greatestFiniteMagnitude)
         }
-        placeCopyButtons()
+        placeButtons()
     }
 
-    private func placeCopyButtons() {
+    /// A small icon button drawn in the text, like a code block's copy button.
+    static func iconButton(_ symbol: String, _ tip: String, target: AnyObject, action: Selector) -> NSButton {
+        let b = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: tip)!, target: target, action: action)
+        b.isBordered = false
+        b.contentTintColor = NT.text3
+        b.symbolConfiguration = .init(pointSize: 10.5, weight: .regular)
+        b.toolTip = tip
+        return b
+    }
+
+    /// A check for a moment where the button was: it did its copy.
+    static func flash(_ b: NSButton) {
+        guard b.image?.accessibilityDescription != "Copied" else { return }
+        let image = b.image, tint = b.contentTintColor
+        b.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: "Copied")
+        b.contentTintColor = NT.green
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { b.image = image; b.contentTintColor = tint }
+    }
+
+    private func placeButtons() {
         while copyButtons.count > codeRanges.count { copyButtons.removeLast().removeFromSuperview() }
         while copyButtons.count < codeRanges.count {
-            let b = NSButton(image: NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: "Copy code")!, target: self, action: #selector(copyCode(_:)))
-            b.isBordered = false
-            b.contentTintColor = NT.text3
-            b.symbolConfiguration = .init(pointSize: 10.5, weight: .regular)
-            b.toolTip = "Copy code"
+            let b = Self.iconButton("doc.on.doc", "Copy code", target: self, action: #selector(copyCode(_:)))
             addSubview(b)
             copyButtons.append(b)
         }
         guard let lm = layoutManager, let tc = textContainer else { return }
+        let was = copyButtons.map(\.frame)
         for (i, r) in codeRanges.enumerated() where r.location + r.length <= (textStorage?.length ?? 0) {
             let g = lm.glyphRange(forCharacterRange: NSRange(location: r.location, length: min(1, r.length)), actualCharacterRange: nil)
             let rect = lm.boundingRect(forGlyphRange: g, in: tc)
             copyButtons[i].tag = i
             copyButtons[i].frame = NSRect(x: bounds.width - 30, y: rect.minY - 2, width: 22, height: 18)
         }
+        tableRects = tableRanges.map(tableRect)
+        placeTableTools()
+        if copyButtons.map(\.frame) != was { window?.invalidateCursorRects(for: self) }
+    }
+
+    /// Where a table is drawn: the union of its cells.
+    private func tableRect(_ r: NSRange) -> NSRect {
+        guard let lm = layoutManager, r.location + r.length <= (textStorage?.length ?? 0) else { return .zero }
+        lm.ensureLayout(forCharacterRange: r)
+        var out = NSRect.null
+        forEachCell(r) { cell, para, _ in out = out.union(lm.boundsRect(for: cell, glyphRange: lm.glyphRange(forCharacterRange: para, actualCharacterRange: nil))) }
+        return out.isNull ? .zero : out.offsetBy(dx: textContainerOrigin.x, dy: textContainerOrigin.y)
+    }
+
+    /// Each cell of a table (one paragraph each), with its text.
+    private func forEachCell(_ r: NSRange, _ body: (NSTextTableBlock, NSRange, String) -> Void) {
+        guard let s = textStorage else { return }
+        let text = s.string as NSString
+        var at = r.location
+        while at < NSMaxRange(r) {
+            let para = text.paragraphRange(for: NSRange(location: at, length: 0))
+            if let cell = (s.attribute(.paragraphStyle, at: at, effectiveRange: nil) as? NSParagraphStyle)?.textBlocks.first as? NSTextTableBlock {
+                body(cell, para, text.substring(with: para).trimmingCharacters(in: .whitespacesAndNewlines))
+            }
+            at = NSMaxRange(para)
+        }
+    }
+
+    private func placeTableTools() {
+        guard let i = hoveredTable, tableRects.indices.contains(i), tableRects[i].width > TableTools.size.width else {
+            if tableTools?.isHidden == false { tableTools?.isHidden = true; window?.invalidateCursorRects(for: self) }
+            return
+        }
+        let tools = tableTools ?? {
+            let t = TableTools(copy: Self.iconButton("doc.on.doc", "Copy table", target: self, action: #selector(copyTable(_:))),
+                               image: Self.iconButton("photo", "Copy as image", target: self, action: #selector(copyTableImage(_:))))
+            addSubview(t)
+            tableTools = t
+            return t
+        }()
+        tools.frame = toolsFrame(i)
+        tools.isHidden = false
+        window?.invalidateCursorRects(for: self)
+    }
+
+    /// Just above the table's top right when no text is there (a short lead-in
+    /// line), else inside its header row's right end.
+    private func toolsFrame(_ i: Int) -> NSRect {
+        let r = tableRects[i], size = TableTools.size
+        let above = NSRect(x: r.maxX - size.width, y: r.minY - size.height - 3, width: size.width, height: size.height)
+        if above.minY >= 0, !hasText(in: above) { return above }
+        var header = r.height
+        forEachCell(NSRange(location: tableRanges[i].location, length: 1)) { cell, para, _ in
+            if let lm = layoutManager { header = lm.boundsRect(for: cell, glyphRange: lm.glyphRange(forCharacterRange: para, actualCharacterRange: nil)).height }
+        }
+        return NSRect(x: r.maxX - size.width - 4, y: r.minY + max(0, (header - size.height) / 2), width: size.width, height: size.height)
+    }
+
+    private func hasText(in rect: NSRect) -> Bool {
+        guard let lm = layoutManager, let tc = textContainer else { return false }
+        let local = rect.offsetBy(dx: -textContainerOrigin.x, dy: -textContainerOrigin.y)
+        var hit = false
+        lm.enumerateLineFragments(forGlyphRange: lm.glyphRange(forBoundingRect: local, in: tc)) { _, used, _, _, stop in
+            if used.intersects(local) { hit = true; stop.pointee = true }
+        }
+        return hit
+    }
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        if let hoverArea { removeTrackingArea(hoverArea) }
+        hoverArea = tableRanges.isEmpty ? nil : NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .mouseMoved, .activeInKeyWindow, .inVisibleRect], owner: self)
+        if let hoverArea { addTrackingArea(hoverArea) }
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        guard !tableRanges.isEmpty else { return }
+        let p = convert(event.locationInWindow, from: nil)
+        // Its icons may sit just above it: on the way up to them it stays hovered.
+        if let i = hoveredTable, let t = tableTools, !t.isHidden, tableRects.indices.contains(i), tableRects[i].union(t.frame).contains(p) { return }
+        hoveredTable = tableRects.firstIndex { $0.contains(p) }
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        if event.trackingArea === hoverArea { hoveredTable = nil } else { super.mouseExited(with: event) }
+    }
+
+    /// NSTextView's own cursor area is the same scroll-view-wide one as its
+    /// cursor rect: it sets the I-beam only over its text, off the buttons.
+    override func cursorUpdate(with event: NSEvent) {
+        let p = convert(event.locationInWindow, from: nil)
+        if bounds.contains(p), !holes.contains(where: { $0.contains(p) }) { super.cursorUpdate(with: event) }
+    }
+
+    /// Markdown rows for a prompt, and the cells as tab-separated text for a spreadsheet.
+    @objc private func copyTable(_ sender: NSButton) {
+        guard let i = hoveredTable, tableRanges.indices.contains(i), let s = textStorage else { return }
+        let r = tableRanges[i]
+        var rows: [Int: [Int: String]] = [:]
+        forEachCell(r) { cell, _, text in rows[cell.startingRow, default: [:]][cell.startingColumn] = text }
+        let tsv = rows.keys.sorted().map { k in
+            let row = rows[k] ?? [:]
+            return (0...(row.keys.max() ?? 0)).map { (row[$0] ?? "").replacingOccurrences(of: "\t", with: " ") }.joined(separator: "\t")
+        }.joined(separator: "\n")
+        let markdown = s.attribute(.richTable, at: r.location, effectiveRange: nil) as? String ?? ""
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setString(markdown, forType: .string)
+        pb.setString(tsv, forType: .tabularText)
+        Self.flash(sender)
+    }
+
+    /// The table as drawn, on the chat's own surface, at 2x.
+    @objc private func copyTableImage(_ sender: NSButton) {
+        guard let i = hoveredTable, tableRanges.indices.contains(i), let s = textStorage else { return }
+        var r = tableRanges[i]
+        if r.length > 1, (s.string as NSString).character(at: NSMaxRange(r) - 1) == 10 { r.length -= 1 }
+        let pad: CGFloat = 16
+        let text = RichTextView()
+        text.set(s.attributedSubstring(from: r), key: "")
+        let height = text.fit(width: bounds.width, natural: false).height
+        text.frame = NSRect(x: pad, y: pad, width: bounds.width, height: height)
+        let back = Backdrop(frame: NSRect(x: 0, y: 0, width: bounds.width + 2 * pad, height: height + 2 * pad))
+        back.appearance = effectiveAppearance
+        back.addSubview(text)
+        text.layoutSubtreeIfNeeded()
+        let table = text.tableRect(NSRange(location: 0, length: text.textStorage?.length ?? 0))
+        let crop = NSRect(x: table.minX, y: table.minY, width: table.width + 2 * pad, height: table.height + 2 * pad).integral.intersection(back.bounds)
+        guard !crop.isEmpty, let rep = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(crop.width * 2), pixelsHigh: Int(crop.height * 2), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return }
+        rep.size = crop.size
+        back.effectiveAppearance.performAsCurrentDrawingAppearance { back.cacheDisplay(in: crop, to: rep) }
+        guard let png = rep.representation(using: .png, properties: [:]) else { return }
+        let pb = NSPasteboard.general
+        pb.clearContents()
+        pb.setData(png, forType: .png)
+        if let tiff = rep.tiffRepresentation { pb.setData(tiff, forType: .tiff) }
+        Self.flash(sender)
     }
 
     @objc private func copyCode(_ sender: NSButton) {
@@ -159,12 +327,7 @@ final class RichTextView: NSTextView {
             ? code.split(separator: "\n", maxSplits: 1, omittingEmptySubsequences: false).dropFirst().joined()
             : code
         copyToPasteboard(body)
-        sender.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: "Copied")
-        sender.contentTintColor = NT.green
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
-            sender.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: "Copy code")
-            sender.contentTintColor = NT.text3
-        }
+        Self.flash(sender)
     }
 
     // Scrolling over the text scrolls the transcript, not nothing.
@@ -176,12 +339,88 @@ final class RichTextView: NSTextView {
         NotificationCenter.default.post(name: .richDocLink, object: String(u.absoluteString.dropFirst(Guide.scheme.count + 1)))
     }
 
-    /// Plain text with list markers as Markdown, ready to paste into a prompt.
+    /// The selection as plain text with the renderer's list markers as Markdown,
+    /// ready to paste into a prompt: what Copy and Quote in Reply take. Tool
+    /// output and code keep their own tabs.
+    var selectionMarkdown: String? {
+        let sel = selectedRange()
+        guard sel.length > 0, let s = textStorage else { return nil }
+        let out = NSMutableString(string: (s.string as NSString).substring(with: sel))
+        // Each marker's Markdown is as long as the marker, so offsets hold for the table rows below.
+        s.enumerateAttribute(.richMarker, in: sel) { v, r, _ in
+            guard let md = v as? NSString else { return }
+            var full = NSRange()
+            _ = s.attribute(.richMarker, at: r.location, longestEffectiveRange: &full, in: NSRange(location: 0, length: s.length))
+            out.replaceCharacters(in: NSRange(location: r.location - sel.location, length: r.length), with: md.substring(with: NSRange(location: r.location - full.location, length: r.length)))
+        }
+        return RichTextView.tableRows(out as String, in: s, at: sel.location)
+    }
+
     override func copy(_ sender: Any?) {
-        guard selectedRange().length > 0 else { return }
-        let t = RichTextView.tableRows((string as NSString).substring(with: selectedRange()), in: textStorage, at: selectedRange().location)
-        copyToPasteboard(t.replacingOccurrences(of: "•\t", with: "- ")
-            .replacingOccurrences(of: #"(?m)^(\d+[.)])\t"#, with: "$1 ", options: .regularExpression))
+        if let t = selectionMarkdown { copyToPasteboard(t) }
+    }
+
+    /// NSTextView claims its I-beam over the whole visible area of the scroll
+    /// view it's in (a transcript's), not just its own text, so the cursor over
+    /// the buttons beside it was an I-beam too. Each rect keeps to the text and
+    /// off the buttons over it (the selection chip, code and table icons),
+    /// which get a pointing hand.
+    override func addCursorRect(_ rect: NSRect, cursor object: NSCursor) {
+        var pieces = [rect.intersection(bounds)]
+        for hole in holes { pieces = pieces.flatMap { Self.cut($0, hole) } }
+        for p in pieces where !p.isEmpty { super.addCursorRect(p, cursor: object) }
+    }
+
+    override func resetCursorRects() {
+        super.resetCursorRects()
+        let tools = tableTools.flatMap { $0.isHidden ? nil : $0 }
+        for b in copyButtons + (tools?.buttons ?? []) { super.addCursorRect(b.convert(b.bounds, to: self).intersection(bounds), cursor: .pointingHand) }
+    }
+
+    private var holes: [NSRect] {
+        var out = copyButtons.map(\.frame)
+        if let chip = transcript?.hole(in: self) { out.append(chip) }
+        if let t = tableTools, !t.isHidden { out.append(t.frame) }
+        return out
+    }
+
+    /// What's left of `r` around `hole`: up to four rects.
+    static func cut(_ r: NSRect, _ hole: NSRect) -> [NSRect] {
+        let h = hole.intersection(r)
+        guard !h.isEmpty else { return [r] }
+        return [NSRect(x: r.minX, y: r.minY, width: r.width, height: h.minY - r.minY),
+                NSRect(x: r.minX, y: h.maxY, width: r.width, height: r.maxY - h.maxY),
+                NSRect(x: r.minX, y: h.minY, width: h.minX - r.minX, height: h.height),
+                NSRect(x: h.maxX, y: h.minY, width: r.maxX - h.maxX, height: h.height)].filter { $0.width > 0 && $0.height > 0 }
+    }
+
+    override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
+        super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
+        transcript?.changed(self, settled: !stillSelecting)
+    }
+
+    /// The cursor gone to a composer (or any editor) takes the button with it.
+    override func resignFirstResponder() -> Bool {
+        guard super.resignFirstResponder() else { return false }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, (self.window?.firstResponder as? NSTextView)?.isEditable == true else { return }
+            self.transcript?.drop(self)
+        }
+        return true
+    }
+
+    /// The selection's first and last line fragments, in this view's coordinates.
+    func selectionLines() -> (top: NSRect, bottom: NSRect)? {
+        guard let lm = layoutManager, let tc = textContainer, selectedRange().length > 0 else { return nil }
+        let glyphs = lm.glyphRange(forCharacterRange: selectedRange(), actualCharacterRange: nil)
+        var top: NSRect?, bottom: NSRect?
+        lm.enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: glyphs, in: tc) { r, _ in
+            if top.map({ r.minY < $0.minY }) ?? true { top = r }
+            if bottom.map({ r.maxY > $0.maxY }) ?? true { bottom = r }
+        }
+        let o = textContainerOrigin
+        guard let top, let bottom else { return nil }
+        return (top.offsetBy(dx: o.x, dy: o.y), bottom.offsetBy(dx: o.x, dy: o.y))
     }
 
     /// Table cells in a copied span (one paragraph each) joined back into `| a | b |` rows.
@@ -225,10 +464,200 @@ final class RichTextView: NSTextView {
         return menu
     }
 
-    @objc private func quoteSelection() {
-        let s = (string as NSString).substring(with: selectedRange())
-        NotificationCenter.default.post(name: .richQuote, object: s)
+    /// Into the composer of the chat this text is in (a pane's, the panel's),
+    /// else the open chat's.
+    @objc func quoteSelection() {
+        guard let s = selectionMarkdown else { return }
+        NotificationCenter.default.post(name: .richQuote, object: s, userInfo: transcript.map { ["run": $0.runId] })
     }
+}
+
+// MARK: - The selection chip
+
+/// A transcript's selected text and where it sits, for the chip floated beside
+/// it (`SelectionChip`: Quote in reply, Copy). The transcript holds one in its
+/// non-publishing `NavHolder`, so a selection redraws only the chip; its text
+/// views find it in the environment.
+@MainActor final class TranscriptSelection: ObservableObject {
+    struct Spot: Equatable {
+        /// As Copy takes it (`selectionMarkdown`).
+        let text: String
+        /// The first and last selected line, in the transcript's coordinates,
+        /// and the transcript's size: the chip sits above the first, else below the last.
+        let top: CGRect
+        let bottom: CGRect
+        let bounds: CGSize
+
+        func origin(_ size: CGSize) -> CGPoint {
+            let gap: CGFloat = 6, edge: CGFloat = 8
+            let above = top.minY - gap - size.height >= edge
+            let line = above ? top : bottom
+            let y = above ? top.minY - gap - size.height : bottom.maxY + gap
+            return CGPoint(x: min(max(line.midX - size.width / 2, edge), bounds.width - size.width - edge),
+                           y: min(max(y, edge), bounds.height - size.height - edge))
+        }
+    }
+
+    @Published private(set) var spot: Spot?
+    var runId = ""
+    /// The chip's frame while it shows, in the transcript's coordinates: the
+    /// transcript's text views keep their I-beam off it.
+    var chip: CGRect = .zero {
+        didSet { if chip != oldValue { texts.allObjects.forEach { $0.window?.invalidateCursorRects(for: $0) } } }
+    }
+    let texts = NSHashTable<RichTextView>.weakObjects()
+    static let space = "selection"
+    /// The transcript's frame as an NSView (`SelectionAnchor`), to place a selection in.
+    weak var anchor: NSView?
+    private weak var view: RichTextView?
+
+    /// A drag still selecting hides it; a settled selection shows it there,
+    /// and that selection going away hides it.
+    func changed(_ v: RichTextView, settled: Bool) {
+        guard settled else { return hide() }
+        guard let text = v.selectionMarkdown, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty,
+              let anchor, v.window != nil, v.window === anchor.window, let lines = v.selectionLines() else { return drop(v) }
+        view = v
+        let s = Spot(text: text, top: anchor.convert(lines.top, from: v), bottom: anchor.convert(lines.bottom, from: v), bounds: anchor.bounds.size)
+        if spot != s { spot = s }
+    }
+
+    func drop(_ v: RichTextView) { if view === v { hide() } }
+
+    /// The transcript's content changed size (a step unfolded, a reply
+    /// streamed): the chip follows its text.
+    func refresh() { if let view { changed(view, settled: true) } }
+
+    func hide() {
+        view = nil
+        chip = .zero
+        if spot != nil { spot = nil }
+    }
+
+    /// The chip's frame in `v`'s coordinates, while it shows.
+    func hole(in v: NSView) -> NSRect? {
+        guard spot != nil, !chip.isEmpty, let anchor else { return nil }
+        return v.convert(chip, from: anchor)
+    }
+}
+
+private struct TranscriptSelectionKey: EnvironmentKey { static let defaultValue: TranscriptSelection? = nil }
+extension EnvironmentValues {
+    var transcriptSelection: TranscriptSelection? {
+        get { self[TranscriptSelectionKey.self] }
+        set { self[TranscriptSelectionKey.self] = newValue }
+    }
+}
+
+/// The transcript's frame as a flipped NSView behind it, so a selection's
+/// rect converts into SwiftUI's top-left coordinates exactly.
+struct SelectionAnchor: NSViewRepresentable {
+    let selection: TranscriptSelection
+
+    func makeNSView(context: Context) -> NSView { AnchorView() }
+    func updateNSView(_ v: NSView, context: Context) { selection.anchor = v }
+
+    private final class AnchorView: NSView {
+        override var isFlipped: Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+}
+
+/// Over a transcript, by the selected text: Quote in reply (into that chat's
+/// composer) and Copy, for the selection only. Gone once the selection is, or on a scroll.
+struct SelectionChip: View {
+    @Environment(AppModel.self) var model
+    @ObservedObject var selection: TranscriptSelection
+    @StateObject private var copied = Box(false)
+
+    var body: some View {
+        // The clear layer spans the transcript (taking no clicks), so the
+        // chip's guides place it in the transcript's coordinates.
+        ZStack(alignment: .topLeading) {
+            Color.clear.allowsHitTesting(false)
+            if let s = selection.spot {
+                chip(s)
+                    .alignmentGuide(.leading) { d in -s.origin(CGSize(width: d.width, height: d.height)).x }
+                    .alignmentGuide(.top) { d in -s.origin(CGSize(width: d.width, height: d.height)).y }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TranscriptSelection.space)) } action: { f in
+                        selection.chip = selection.spot == nil ? .zero : f
+                    }
+                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
+            }
+        }
+        .coordinateSpace(.named(TranscriptSelection.space))
+        .animation(M.pop, value: selection.spot)
+    }
+
+    func chip(_ s: TranscriptSelection.Spot) -> some View {
+        let shape = RoundedRectangle(cornerRadius: B.radius(B.small) + 2, style: .continuous)
+        return HStack(spacing: 0) {
+            IconButton(icon: "text.quote", size: B.small) {
+                model.quoteIntoComposer(s.text, into: selection.runId)
+                selection.hide()
+            }
+            .background(HandCursor())
+            .tooltip("Quote in reply")
+            IconButton(icon: copied.v ? "checkmark" : "doc.on.doc", size: B.small, tint: copied.v ? T.green : nil) {
+                copyToPasteboard(s.text)
+                withAnimation(M.pop) { copied.v = true }
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { withAnimation(M.hover) { copied.v = false } }
+            }
+            .background(HandCursor())
+            .tooltip("Copy")
+        }
+        .padding(2)
+        .background(T.raised, in: shape)
+        .overlay(shape.stroke(T.rim, lineWidth: 1))
+        .shadow(color: T.shade.opacity(0.35), radius: 8, y: 3)
+        .fixedSize()
+    }
+}
+
+/// A pointing hand over the view: a cursor rect on an NSView behind it, so
+/// clicks still reach the control.
+struct HandCursor: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { HandView() }
+    func updateNSView(_ v: NSView, context: Context) {}
+
+    private final class HandView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+        override func setFrameSize(_ newSize: NSSize) { super.setFrameSize(newSize); window?.invalidateCursorRects(for: self) }
+        override func setFrameOrigin(_ newOrigin: NSPoint) { super.setFrameOrigin(newOrigin); window?.invalidateCursorRects(for: self) }
+    }
+}
+
+/// A hovered table's icons, Copy table and Copy as image, on a patch of the
+/// header's shade so they read over its text.
+final class TableTools: NSView {
+    static let size = NSSize(width: 48, height: 22)
+    let buttons: [NSButton]
+
+    init(copy: NSButton, image: NSButton) {
+        buttons = [copy, image]
+        super.init(frame: NSRect(origin: .zero, size: Self.size))
+        for (i, b) in buttons.enumerated() {
+            b.frame = NSRect(x: 3 + CGFloat(i) * 21, y: 2, width: 21, height: 18)
+            addSubview(b)
+        }
+    }
+
+    required init?(coder: NSCoder) { fatalError() }
+
+    override var isFlipped: Bool { true }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 5, yRadius: 5)
+        NT.codeBg.setFill(); path.fill()
+        NT.line.setStroke(); path.lineWidth = 1; path.stroke()
+    }
+}
+
+/// The surface behind a table copied as an image: the chat's own, in its appearance.
+final class Backdrop: NSView {
+    override var isFlipped: Bool { true }
+    override func draw(_ dirtyRect: NSRect) { NT.panel.setFill(); dirtyRect.fill() }
 }
 
 extension Notification.Name {
@@ -238,8 +667,11 @@ extension Notification.Name {
 extension NSAttributedString.Key {
     static let richCode = NSAttributedString.Key("bridge.code")
     static let richCodeLabel = NSAttributedString.Key("bridge.codeLabel")
-    /// A Markdown table's cells, so Copy puts its rows back as `| a | b |`.
+    /// A Markdown table's cells, so Copy puts its rows back as `| a | b |`; its
+    /// value is the table's Markdown, for Copy table.
     static let richTable = NSAttributedString.Key("bridge.table")
+    /// A list item's marker (`•\t`, `1.\t`), its value the Markdown for it (`- `, `1. `), as long as the marker.
+    static let richMarker = NSAttributedString.Key("bridge.marker")
     /// A heading's `#` marker in the Markdown editor: kept in the text, never drawn.
     static let mdHidden = NSAttributedString.Key("bridge.mdHidden")
 }
@@ -355,12 +787,12 @@ enum RichMarkdown {
             case .bullet(let s, let depth):
                 let indent = CGFloat(depth) * 18
                 let p = para(gap: nextIsList(blocks, i) ? 4 : gap, indent: indent, marker: 16)
-                let line = NSMutableAttributedString(string: "•\t", attributes: [.font: font(size, .bold), .foregroundColor: NT.text3, .paragraphStyle: p])
+                let line = NSMutableAttributedString(string: "•\t", attributes: [.font: font(size, .bold), .foregroundColor: NT.text3, .paragraphStyle: p, .richMarker: "- "])
                 line.append(inline(s, size: size, color: color, style: p))
                 piece = line
             case .numbered(let n, let s):
                 let p = para(gap: nextIsList(blocks, i) ? 4 : gap, marker: wide ? 28 : 22)
-                let line = NSMutableAttributedString(string: "\(n)\t", attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: .regular), .foregroundColor: NT.text3, .paragraphStyle: p])
+                let line = NSMutableAttributedString(string: "\(n)\t", attributes: [.font: NSFont.monospacedDigitSystemFont(ofSize: size, weight: .regular), .foregroundColor: NT.text3, .paragraphStyle: p, .richMarker: "\(n) "])
                 line.append(inline(s, size: size, color: color, style: p))
                 piece = line
             case .quote(let s):
@@ -424,7 +856,10 @@ enum RichMarkdown {
                 out.append(inline(cell.isEmpty ? " " : cell, size: size - 0.5, color: r == 0 ? NT.text : color, style: p, weight: r == 0 ? .semibold : .regular))
             }
         }
-        out.addAttribute(.richTable, value: true, range: NSRange(location: 0, length: out.length))
+        let row = { (cells: [String]) in "| " + cells.map { $0.replacingOccurrences(of: "|", with: "\\|") }.joined(separator: " | ") + " |" }
+        let marks = "| " + align.map { $0 == .center ? ":---:" : $0 == .right ? "---:" : "---" }.joined(separator: " | ") + " |"
+        let source = ([row(header), marks] + rows.map(row)).joined(separator: "\n")
+        out.addAttribute(.richTable, value: source, range: NSRange(location: 0, length: out.length))
         guard spaced else { return out }
         // Table and cell margins aren't laid out, so an empty line keeps the next block off it.
         let p = NSMutableParagraphStyle()

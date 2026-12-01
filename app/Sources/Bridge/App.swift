@@ -39,10 +39,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 pages.append(("collapsed", last.1))
                 if browser != nil { pages.append(("browser", last.1)) }
                 pages.append(("preview", last.1))
-                pages += [("split", last.1), ("split-details", last.1), ("split-wide", last.1), ("split4", last.1), ("messages", last.1), ("messages-split", last.1), ("messages-list", last.1), ("drop", last.1), ("terminal", last.1), ("console", last.1), ("task", last.1), ("task-live", last.1), ("task-bash", last.1), ("tasks", last.1), ("panel-collapsed", last.1), ("panel-narrow", last.1), ("split-props", last.1)]
+                pages += [("split", last.1), ("split-details", last.1), ("split-wide", last.1), ("split4", last.1), ("messages", last.1), ("messages-split", last.1), ("messages-list", last.1), ("quote", last.1), ("drop", last.1), ("terminal", last.1), ("console", last.1), ("task", last.1), ("task-live", last.1), ("task-bash", last.1), ("tasks", last.1), ("panel-collapsed", last.1), ("panel-narrow", last.1), ("split-props", last.1)]
             }
             // A worker's Changes tree; a project's page with no chat open and its Source Control (the panel's Git).
             if let last = pages.first(where: { $0.0 == "chat" }) { pages.append(("changes", last.1)) }
+            // The CSV chat's table, hovered: Copy table and Copy as image.
+            if let csv = model.sessions.first(where: { $0.id.contains("1732530001") }) { pages.append(("table", .session(csv.id))) }
             if let o = model.sessions.filter(\.isOrchestrator).max(by: { $0.j["messages"].int < $1.j["messages"].int }) { pages += [("project", .project(o.project)), ("git", .git(o.project))] }
             let hidden = model.sidebarHidden
             let folded = model.panelCollapsed
@@ -131,6 +133,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     if name == "messages-list" { model.messageNavs[long.id]?.list.show() }
                     wait = 500_000_000
                 }
+                if name == "table" {
+                    try? await Task.sleep(nanoseconds: 2_500_000_000)
+                    hoverTable()
+                    wait = 800_000_000
+                }
+                // Text selected in the transcript, its chip (Quote in reply, Copy) over it.
+                if name == "quote" {
+                    model.messageNavs.values.forEach { $0.list.close() }
+                    try? await Task.sleep(nanoseconds: 2_500_000_000)
+                    selectInTranscript()
+                    wait = 800_000_000
+                }
                 try? await Task.sleep(nanoseconds: wait)
                 // A chat's transcript draws a beat after the rest of the page
                 // (the run is fetched, then its lazy stack lays out): catching
@@ -174,6 +188,28 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 try? png.write(to: URL(fileURLWithPath: "\(dir)/usage-popover.png"))
             }
         }
+    }
+
+    /// The first table in the window, scrolled into view and hovered.
+    private func hoverTable() {
+        func find(_ v: NSView) -> RichTextView? {
+            if let t = v as? RichTextView, !t.tableRanges.isEmpty { return t }
+            return v.subviews.lazy.compactMap(find).first
+        }
+        guard let root = NSApp.windows.first(where: { $0.isVisible && $0.frame.width > 800 })?.contentView, let t = find(root) else { return }
+        t.scrollToVisible(t.bounds)
+        t.hoveredTable = 0
+    }
+
+    /// A few words of the first reply fully in view, selected as a drag would.
+    private func selectInTranscript() {
+        func find(_ v: NSView) -> RichTextView? {
+            if let t = v as? RichTextView, t.transcript != nil, t.string.count > 120, t.visibleRect.height >= t.bounds.height - 1 { return t }
+            return v.subviews.lazy.compactMap(find).first
+        }
+        guard let root = NSApp.windows.first(where: { $0.isVisible && $0.frame.width > 800 })?.contentView, let t = find(root) else { return }
+        t.window?.makeFirstResponder(t)
+        t.setSelectedRange(t.selectionRange(forProposedRange: NSRange(location: 12, length: 60), granularity: .selectByWord))
     }
 
     /// The smoke check's own test, in-process: the window's center quarter

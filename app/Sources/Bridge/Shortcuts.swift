@@ -302,6 +302,8 @@ struct HotkeyItem: View {
 extension AppModel {
     /// ⌘L: the selected text as a quote in the composer, else just the cursor there.
     func quoteSelection() {
+        // A transcript's text: into the composer of the chat it's in.
+        if let v = NSApp.keyWindow?.firstResponder as? RichTextView, v.selectedRange().length > 0 { return v.quoteSelection() }
         let pb = NSPasteboard.general
         let before = pb.changeCount
         let saved = pb.string(forType: .string)
