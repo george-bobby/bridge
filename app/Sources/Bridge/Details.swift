@@ -9,9 +9,13 @@ import SwiftUI
 // otherwise.
 
 extension AppModel {
+    /// A project whose Linear team is "none" is off Linear entirely: its
+    /// sessions get no issue, status or link affordances.
+    func noLinear(_ s: Session) -> Bool { project(s.project)?.noLinear ?? false }
+
     /// The Linear issue this session is about, when the feed has it: its
     /// link, branch, title or brief names the key.
-    func linkedIssue(_ s: Session) -> Issue? { issue(s.issueKey) }
+    func linkedIssue(_ s: Session) -> Issue? { noLinear(s) ? nil : issue(s.issueKey) }
 
     func issue(_ key: String) -> Issue? {
         _ = linear // observe the feed: the index itself isn't tracked
@@ -48,6 +52,7 @@ extension AppModel {
 
     /// The session's Linear link: the one you set, else its own, else its issue's from the feed.
     func linearLink(_ s: Session) -> String? {
+        if noLinear(s) { return nil }
         if s.linearSet || !s.linearUrl.isEmpty { return s.linearUrl.isEmpty ? nil : s.linearUrl }
         return linkedIssue(s)?.url
     }
@@ -84,6 +89,7 @@ extension AppModel {
     }
 
     func editLinear(_ s: Session, current: String) {
+        if noLinear(s) { return }
         guard let v = askText(current.isEmpty ? "Add Linear Issue" : "Edit Linear Issue", info: "Paste the issue's link or its ID. Leave it empty to remove it.", value: current, button: "Save") else { return }
         var url = v
         if !v.isEmpty && v.range(of: #"^https?://"#, options: .regularExpression) == nil {
@@ -325,7 +331,9 @@ struct LinksMenu: View {
         let linear = model.linearLink(s) ?? ""
         MoreMenu(help: "Add a link", size: B.mini, icon: "plus") {
             Button { model.addPR(s) } label: { Label("Add Pull Request…", systemImage: "arrow.triangle.pull") }
-            Button { model.editLinear(s, current: linear) } label: { Label(linear.isEmpty ? "Add Linear Issue…" : "Edit Linear Issue…", systemImage: "circle.lefthalf.filled") }
+            if !model.noLinear(s) {
+                Button { model.editLinear(s, current: linear) } label: { Label(linear.isEmpty ? "Add Linear Issue…" : "Edit Linear Issue…", systemImage: "circle.lefthalf.filled") }
+            }
             if s.linearSet || !s.links["hidden"].array.isEmpty || !s.links["prs"].array.isEmpty {
                 Divider()
                 Button { model.editLinks(s) { $0 = [:] } } label: { Label("Reset Links", systemImage: "arrow.uturn.backward") }
@@ -841,7 +849,7 @@ struct DrawerStrip: View {
                         ChecksIcon(pr: pr).font(.system(size: 10.5))
                     }
                 }
-                if !s.issueKey.isEmpty { Text(s.issueKey).font(T.mono(11)).foregroundStyle(T.text3) }
+                if !s.issueKey.isEmpty && !model.noLinear(s) { Text(s.issueKey).font(T.mono(11)).foregroundStyle(T.text3) }
             }
             Spacer(minLength: 4)
             Image(systemName: "chevron.up").font(.system(size: 9.5, weight: .bold)).foregroundStyle(hover.v ? T.text : T.text3)

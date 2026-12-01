@@ -85,9 +85,20 @@ function table() {
   };
 }
 
+/**
+ * `{{IF KEY}}…{{ELSE}}…{{ENDIF}}` keeps one side by whether KEY has a value:
+ * the Linear steps drop out of the render when the pipeline's project has no
+ * Linear tickets (`linear: "none"` resolves no LINEAR_TEAM at all). Optional
+ * {{ELSE}}; no nesting.
+ */
 function render(text, values, file) {
+  const kept = text.replace(/\{\{IF ([A-Z0-9_]+)\}\}([\s\S]*?)\{\{ENDIF\}\}/g, (m, key, body) => {
+    const i = body.indexOf("{{ELSE}}");
+    const [yes, no] = i < 0 ? [body, ""] : [body.slice(0, i), body.slice(i + "{{ELSE}}".length)];
+    return values[key] ? yes : no;
+  });
   const missing = new Set();
-  const out = text.replace(/\{\{([A-Z0-9_]+)\}\}/g, (whole, key) => {
+  const out = kept.replace(/\{\{([A-Z0-9_]+)\}\}/g, (whole, key) => {
     const v = values[key];
     if (v === undefined || v === "") {
       missing.add(key);
@@ -119,7 +130,7 @@ function main() {
     try {
       out = render(text, values, rel);
     } catch (e) {
-      console.warn(`  skipped ${e.message.replace(/ — set .*$/, "")}. Connect Linear and GitHub and pick the pipeline's project in Settings › Sources, or set them in .env.`);
+      console.warn(`  skipped ${e.message.replace(/ — set .*$/, "")}. Pick the pipeline's project in Settings › Sources and connect GitHub, or set them in .env.`);
       continue;
     }
     fs.mkdirSync(path.dirname(dest), { recursive: true });

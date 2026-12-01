@@ -315,6 +315,23 @@ test("a project's GitHub account and Linear team reach its workers", async () =>
   assert.doesNotMatch(fs.readFileSync(l2.argv[l2.argv.indexOf("--append-system-prompt-file") + 1], "utf8"), /- This project:/);
 });
 
+test("a project's \"none\" Linear pick strips its workers' Linear steps", async () => {
+  const project = (await api("GET", "/api/projects")).projects.find((p) => !p.root);
+  const saved = (await api("POST", `/api/projects/${project.id}`, { linear: "NONE" })).project;
+  assert.equal(saved.linear, "none");
+
+  const t = await spawnTask("no tickets", "Work without Linear.\nstub:report=ready-for-review");
+  await waitFor(idle(t.taskId), 15000, "idle");
+  const line = stubLines(t.taskId).filter((l) => l.argv).pop();
+  const sys = fs.readFileSync(line.argv[line.argv.indexOf("--append-system-prompt-file") + 1], "utf8");
+  assert.match(sys, /has no Linear tickets: skip every Linear step/);
+  assert.doesNotMatch(sys, /its Linear team is/);
+  await api("POST", `/api/runs/${t.taskId}/archive`, {});
+
+  const cleared = (await api("POST", `/api/projects/${project.id}`, { linear: "" })).project;
+  assert.equal(cleared.linear, undefined);
+});
+
 test("needs-input → decision → answer goes back to the worker → ready", async () => {
   const t = await spawnTask("pick a format", "stub:report=needs-input\nstub:question=CSV or JSON? (recommend CSV)");
   await waitFor(statusIs(t.taskId, "needs-input"), 15000, "needs-input");

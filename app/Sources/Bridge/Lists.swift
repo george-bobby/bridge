@@ -207,7 +207,7 @@ struct SessionRow: View {
             HStack(spacing: 12) {
                 SessionIcon(session: session)
                 Text(session.isTask ? "TASK" : "SLACK").font(T.mono(10, .semibold)).foregroundStyle(session.isTask ? T.accent : T.slack).frame(width: 38, alignment: .leading)
-                if !session.issueKey.isEmpty && !session.title.hasPrefix(session.issueKey) { Text(session.issueKey).font(T.mono(11.5)).foregroundStyle(T.text3) }
+                if !session.issueKey.isEmpty && !model.noLinear(session) && !session.title.hasPrefix(session.issueKey) { Text(session.issueKey).font(T.mono(11.5)).foregroundStyle(T.text3) }
                 Text(session.title).font(T.ui(13, .medium)).foregroundStyle(T.text).lineLimit(1)
                 if session.pinned { Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(T.yellow) }
                 Text(model.isAwaiting(session) ? session.askedFor : session.statusLine.isEmpty ? session.snippet : session.statusLine)
@@ -283,7 +283,7 @@ struct SessionMenu: View {
         Menu {
             if !s.branch.isEmpty { Button { copyToPasteboard(s.branch) } label: { Label("Branch Name", systemImage: "arrow.triangle.branch") } }
             if !s.prUrl.isEmpty { Button { copyToPasteboard(s.prUrl) } label: { Label("Pull Request Link", systemImage: "link") } }
-            if !s.issueKey.isEmpty { Button { copyToPasteboard(s.issueKey) } label: { Label("Issue ID", systemImage: "number.square") } }
+            if !s.issueKey.isEmpty && !model.noLinear(s) { Button { copyToPasteboard(s.issueKey) } label: { Label("Issue ID", systemImage: "number.square") } }
             Button { copyToPasteboard(s.title) } label: { Label("Title", systemImage: "textformat") }
             Button { copyToPasteboard(s.id) } label: { Label("Session ID", systemImage: "barcode") }
         } label: { Label("Copy", systemImage: "doc.on.doc") }
@@ -716,7 +716,7 @@ struct BoardCard: View {
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 6) {
                 Text(session.isTask ? "TASK" : "SLACK").font(T.mono(10, .semibold)).foregroundStyle(session.isTask ? T.accent : T.slack)
-                if !session.issueKey.isEmpty && !session.title.hasPrefix(session.issueKey) { Text(session.issueKey).font(T.mono(11)).foregroundStyle(T.text3).fixedSize() }
+                if !session.issueKey.isEmpty && !model.noLinear(session) && !session.title.hasPrefix(session.issueKey) { Text(session.issueKey).font(T.mono(11)).foregroundStyle(T.text3).fixedSize() }
                 ProjectChip(session: session).lineLimit(1)
                 Spacer(minLength: 4)
                 if session.pinned { Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(T.yellow) }

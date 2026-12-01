@@ -196,9 +196,11 @@ async function projectIdentity(body) {
   }
   if (body.linear) {
     const key = String(body.linear).trim().toUpperCase();
-    const teams = ((identity.cached().linear || {}).teams || []).map((t) => t.key);
-    if (teams.length && !teams.includes(key)) throw new Error(`no Linear team ${key} (yours: ${teams.join(", ")})`);
-    out.linear = key;
+    if (key !== "NONE") {
+      const teams = ((identity.cached().linear || {}).teams || []).map((t) => t.key);
+      if (teams.length && !teams.includes(key)) throw new Error(`no Linear team ${key} (yours: ${teams.join(", ")})`);
+    }
+    out.linear = key === "NONE" ? "none" : key;
   }
   return out;
 }
@@ -632,6 +634,12 @@ async function handle(req, res) {
       else return sendJson(res, 404, { ok: false, error: `no project route for ${req.method} ${p}` });
       if (req.method !== "GET") {
         memory.connect();
+        // A project's Linear pick feeds the rendered pipeline skill (none
+        // strips its ticket steps): re-resolve env and re-render in the back.
+        if (body.linear !== undefined) {
+          identity.apply(env);
+          require("child_process").execFile(process.execPath, [path.join(ROOT, "server", "render.js")], { timeout: 20000 }, () => {});
+        }
         bus.broadcast("projects", { projects: all() });
         bus.broadcast("runs", { runs: store.listRunSummaries() });
       }

@@ -82,7 +82,7 @@ struct OpenPlaces {
         let dir = s.isOrchestrator ? (model.project(s.project)?.path ?? "") : s.worktree.isEmpty ? (model.project(s.project)?.path ?? "") : s.worktree
         folder = FileManager.default.fileExists(atPath: dir) ? dir : ""
         github = !s.prUrl.isEmpty ? s.prUrl : OpenPlaces.branchURL(folder: folder, branch: s.branch)
-        linear = s.linearUrl.isEmpty ? (issue?.url ?? "") : s.linearUrl
+        linear = model.noLinear(s) ? "" : s.linearUrl.isEmpty ? (issue?.url ?? "") : s.linearUrl
         slack = s.permalink.isEmpty ? (issue?.slackUrl ?? "") : s.permalink
     }
 

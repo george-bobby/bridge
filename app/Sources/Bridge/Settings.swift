@@ -1139,7 +1139,14 @@ struct SlackPipelineSettings: View {
                         choices: catalog.isEmpty ? [("opus", "Opus"), ("sonnet", "Sonnet")] : catalog) { save(["pipelineModel": $0]) }
             }
             toggle("Draft the reply in the thread", "reply", "Posted only after you approve it")
-            toggle("Offer a Linear ticket", "createLinearIssue", "Created only after you approve it")
+            let noLinear = model.project(h["pipelineProject"].nonEmpty ?? repo["project"].nonEmpty ?? real.first?.id ?? "")?.noLinear ?? false
+            if noLinear {
+                SRow(title: "Offer a Linear ticket", detail: "Off: the pipeline project's Linear team is None") {
+                    SToggle(on: .constant(false)).disabled(true)
+                }
+            } else {
+                toggle("Offer a Linear ticket", "createLinearIssue", "Created only after you approve it")
+            }
             toggle("Wait for bot review, then resolve", "botReview", "After the PR opens, wait for the review bots, then run /resolve")
             toggle("Propose memories", "saveToMemory", "Nothing is saved without your approval")
         }
