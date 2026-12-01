@@ -10,7 +10,8 @@ How to turn one Slack thread into shipped work on {{PRODUCT_NAME}}. This is an
 **attended, run-to-completion job**: decide everything you can determine
 yourself, ask only at the gates below, and don't stop at PR-open.
 
-Repo rules win over this file: follow `{{TARGET_REPO}}/CLAUDE.md` and any rules
+Repo rules win over this file: follow `{{TARGET_REPO}}`'s own rules file
+(`CLAUDE.md`, `AGENTS.md`, `.agents/rules/` — whichever it ships) and anything
 it points to. This file is the generic version. For repo-specific commands
 (checks, log queries, prod read paths), put a copy in
 `skills.local/slack-fetch-pipeline/SKILL.md`, which is used instead and never

@@ -143,24 +143,31 @@ function resolve() {
 
 /**
  * Fill env from the facts wherever .env left the key empty. `env.raw` keeps
- * what .env said, so this can run again after a new resolve.
+ * what .env said, so this can run again after a new resolve. An explicit .env
+ * value is an override and wins — with one exception. The pipeline's picked
+ * project records the account its PRs open as (`github.login`, the same one
+ * jobs.identityLine tells its sessions): a global `GITHUB_LOGIN` (documented
+ * as "default: gh's login") can't express a per-repo account, so for that one
+ * key the order is project > .env > facts. The project's `linear` team key is
+ * a lesser fallback: it joins the Settings pick and still loses to .env.
  */
 function apply(e = env, facts = cached(), config = safeConfig()) {
   const raw = e.raw;
   const set = (k, v) => {
     if (v) e[k] = v;
   };
-  set("githubLogin", raw.githubLogin || (facts.github || {}).login);
+  const repo = pipelineRepo(config);
+  const project = repo.project ? require("./projects").get(repo.project) : null;
+  set("githubLogin", (project && project.github && project.github.login) || raw.githubLogin || (facts.github || {}).login);
   set("branchPrefix", raw.branchPrefix || e.githubLogin || "task");
   set("slackUserId", raw.slackUserId || (facts.slack || {}).userId);
   set("slackUserName", raw.slackUserName || (facts.slack || {}).name || "the user");
   const li = facts.linear || {};
   set("linearWorkspace", raw.linearWorkspace || li.workspace);
-  const pick = (config.harness || {}).linearTeam;
+  const pick = (config.harness || {}).linearTeam || (project && project.linear);
   const team = (li.teams || []).find((t) => t.key === pick) || (raw.linearTeam ? null : (li.teams || [])[0]);
   set("linearTeam", raw.linearTeam || (team && team.name));
   set("linearIssuePrefix", raw.linearIssuePrefix || (team && team.key) || "ISSUE");
-  const repo = pipelineRepo(config);
   set("targetRepo", repo.path);
   set("githubRepo", raw.githubRepo || ((facts.repo || {}).path === repo.path ? (facts.repo || {}).github : ""));
   set("productName", raw.productName || repo.name || "the product");

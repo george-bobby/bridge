@@ -1,6 +1,7 @@
 // What Bridge works out instead of asking (server/identity.js): an explicit
-// .env value always wins; otherwise the facts fill in, and the Linear team
-// picked in Settings sets the issue prefix.
+// .env value always wins (the pipeline's picked project is the one exception:
+// its github.login is the pipeline's account); otherwise the facts fill in,
+// and the Linear team picked in Settings sets the issue prefix.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -36,6 +37,20 @@ test("an explicit .env value is an override and always wins", () => {
   // env.js has already set extraPath from EXTRA_PATH; apply leaves it alone.
   const e = id.apply({ ...fresh({ githubLogin: "me", branchPrefix: "ar", linearTeam: "Web", linearIssuePrefix: "WEB", extraPath: "/only" }), extraPath: "/only" }, facts, { harness: { linearTeam: "MOB" } });
   assert.deepEqual([e.githubLogin, e.branchPrefix, e.linearTeam, e.linearIssuePrefix, e.extraPath], ["me", "ar", "Web", "WEB", "/only"]);
+});
+
+test("the pipeline's picked project supplies its GitHub account and Linear team", () => {
+  fs.writeFileSync(path.join(tmp, "projects.json"), JSON.stringify([{ id: "web", name: "web", path: "/repo/web", github: { login: "octo-web" }, linear: "MOB" }]));
+  try {
+    const e = id.apply(fresh(), facts, { harness: { pipelineProject: "web" } });
+    assert.deepEqual([e.githubLogin, e.linearTeam, e.linearIssuePrefix], ["octo-web", "Mobile", "MOB"]);
+    // The project's account beats even an explicit GITHUB_LOGIN; the team
+    // key stays a lesser fallback that .env still overrides.
+    const o = id.apply(fresh({ githubLogin: "me", linearTeam: "Web" }), facts, { harness: { pipelineProject: "web" } });
+    assert.deepEqual([o.githubLogin, o.linearTeam], ["octo-web", "Web"]);
+  } finally {
+    fs.rmSync(path.join(tmp, "projects.json"), { force: true });
+  }
 });
 
 test("nothing known: the old defaults", () => {
