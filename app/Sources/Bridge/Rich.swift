@@ -314,6 +314,10 @@ final class RichTextView: NSTextView {
 
     func drop(_ v: RichTextView) { if view === v { hide() } }
 
+    /// The transcript's content changed size (a step unfolded, a reply
+    /// streamed): the button follows its text.
+    func refresh() { if let view { changed(view, settled: true) } }
+
     func hide() {
         view = nil
         if spot != nil { spot = nil }

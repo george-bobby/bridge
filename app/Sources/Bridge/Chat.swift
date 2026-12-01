@@ -342,8 +342,10 @@ struct Transcript: View {
             }
             // Streaming text, a new step or an ask card: stay at the end if you were there.
             // Shrinking too: rows measured shorter than guessed must not leave the view past the end.
+            // The quote button moves with its text.
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { old, new in
                 if abs(new - old) > 0.5, nav.following, nav.pinned == nil, !nav.userScrolling { proxy.scrollTo("end", anchor: .bottom) }
+                DispatchQueue.main.async { quote.refresh() }
             }
             .onScrollPhaseChange { _, phase in
                 nav.userScrolling = phase == .interacting || phase == .decelerating
