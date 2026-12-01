@@ -27,7 +27,7 @@ Other ways to start a worker:
 
 ## The chat
 
-The transcript streams as the agent works: its replies, the tools it runs with their output, and inline diffs. Select any text, across paragraphs, lists and code, to copy it, or press `⌘L` to quote the selection in your reply.
+The transcript streams as the agent works: its replies, the tools it runs with their output, and inline diffs. Select any text, across paragraphs, lists and code, to copy it. A Quote in reply button appears above the selection: click it (or press `⌘L`) to add the selection to that chat's reply as a quote, ready for you to write under it.
 
 - **Cards**: an approval (Allow or Deny, with the exact command or text), a question with options, or a plan to approve. They wait in your Inbox too.
 - **Task progress**: the agent's to-do list as a pill over the message box (`3/10 tasks`); click it for the list.

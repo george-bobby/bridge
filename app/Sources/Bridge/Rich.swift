@@ -36,6 +36,7 @@ struct RichText: NSViewRepresentable {
     func makeNSView(context: Context) -> RichTextView { RichTextView() }
 
     func updateNSView(_ v: RichTextView, context: Context) {
+        v.quote = context.environment.selectionQuote
         if v.key != key { v.set(RichCache.get(key, build), key: key) }
     }
 
@@ -70,6 +71,8 @@ final class RichTextView: NSTextView {
     private var copyButtons: [NSButton] = []
     /// Code blocks, as ranges in the text, for their copy buttons.
     var codeRanges: [NSRange] = []
+    /// The transcript's selection, when this text is in one (its Quote in reply button).
+    weak var quote: SelectionQuote?
 
     convenience init() {
         let storage = NSTextStorage()
@@ -176,12 +179,46 @@ final class RichTextView: NSTextView {
         NotificationCenter.default.post(name: .richDocLink, object: String(u.absoluteString.dropFirst(Guide.scheme.count + 1)))
     }
 
-    /// Plain text with list markers as Markdown, ready to paste into a prompt.
-    override func copy(_ sender: Any?) {
-        guard selectedRange().length > 0 else { return }
+    /// The selection as plain text with list markers as Markdown, ready to
+    /// paste into a prompt: what Copy and Quote in Reply take.
+    var selectionMarkdown: String? {
+        guard selectedRange().length > 0 else { return nil }
         let t = RichTextView.tableRows((string as NSString).substring(with: selectedRange()), in: textStorage, at: selectedRange().location)
-        copyToPasteboard(t.replacingOccurrences(of: "•\t", with: "- ")
-            .replacingOccurrences(of: #"(?m)^(\d+[.)])\t"#, with: "$1 ", options: .regularExpression))
+        return t.replacingOccurrences(of: "•\t", with: "- ")
+            .replacingOccurrences(of: #"(?m)^(\d+[.)])\t"#, with: "$1 ", options: .regularExpression)
+    }
+
+    override func copy(_ sender: Any?) {
+        if let t = selectionMarkdown { copyToPasteboard(t) }
+    }
+
+    override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
+        super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
+        quote?.changed(self, settled: !stillSelecting)
+    }
+
+    /// The cursor gone to a composer (or any editor) takes the button with it.
+    override func resignFirstResponder() -> Bool {
+        guard super.resignFirstResponder() else { return false }
+        DispatchQueue.main.async { [weak self] in
+            guard let self, (self.window?.firstResponder as? NSTextView)?.isEditable == true else { return }
+            self.quote?.drop(self)
+        }
+        return true
+    }
+
+    /// The selection's first and last line fragments, in this view's coordinates.
+    func selectionLines() -> (top: NSRect, bottom: NSRect)? {
+        guard let lm = layoutManager, let tc = textContainer, selectedRange().length > 0 else { return nil }
+        let glyphs = lm.glyphRange(forCharacterRange: selectedRange(), actualCharacterRange: nil)
+        var top: NSRect?, bottom: NSRect?
+        lm.enumerateEnclosingRects(forGlyphRange: glyphs, withinSelectedGlyphRange: glyphs, in: tc) { r, _ in
+            if top.map({ r.minY < $0.minY }) ?? true { top = r }
+            if bottom.map({ r.maxY > $0.maxY }) ?? true { bottom = r }
+        }
+        let o = textContainerOrigin
+        guard let top, let bottom else { return nil }
+        return (top.offsetBy(dx: o.x, dy: o.y), bottom.offsetBy(dx: o.x, dy: o.y))
     }
 
     /// Table cells in a copied span (one paragraph each) joined back into `| a | b |` rows.
@@ -225,9 +262,112 @@ final class RichTextView: NSTextView {
         return menu
     }
 
-    @objc private func quoteSelection() {
-        let s = (string as NSString).substring(with: selectedRange())
-        NotificationCenter.default.post(name: .richQuote, object: s)
+    /// Into the composer of the chat this text is in (a pane's, the panel's),
+    /// else the open chat's.
+    @objc func quoteSelection() {
+        guard let s = selectionMarkdown else { return }
+        NotificationCenter.default.post(name: .richQuote, object: s, userInfo: quote.map { ["run": $0.runId] })
+    }
+}
+
+// MARK: - Quote a selection
+
+/// A transcript's selected text and where it sits, for the Quote in reply
+/// button floated beside it (`QuoteButton`). The transcript holds one in its
+/// non-publishing `NavHolder`, so a selection redraws only the button; its
+/// text views find it in the environment.
+@MainActor final class SelectionQuote: ObservableObject {
+    struct Spot: Equatable {
+        let text: String
+        /// The first and last selected line, in the transcript's coordinates,
+        /// and the transcript's size: the button sits above the first, else below the last.
+        let top: CGRect
+        let bottom: CGRect
+        let bounds: CGSize
+
+        func origin(_ size: CGSize) -> CGPoint {
+            let gap: CGFloat = 6, edge: CGFloat = 8
+            let above = top.minY - gap - size.height >= edge
+            let line = above ? top : bottom
+            let y = above ? top.minY - gap - size.height : bottom.maxY + gap
+            return CGPoint(x: min(max(line.midX - size.width / 2, edge), bounds.width - size.width - edge),
+                           y: min(max(y, edge), bounds.height - size.height - edge))
+        }
+    }
+
+    @Published private(set) var spot: Spot?
+    var runId = ""
+    /// The transcript's frame as an NSView (`SelectionAnchor`), to place a selection in.
+    weak var anchor: NSView?
+    private weak var view: RichTextView?
+
+    /// A drag still selecting hides it; a settled selection shows it there,
+    /// and that selection going away hides it.
+    func changed(_ v: RichTextView, settled: Bool) {
+        guard settled else { return hide() }
+        guard let text = v.selectionMarkdown?.trimmingCharacters(in: .whitespacesAndNewlines), !text.isEmpty,
+              let anchor, v.window != nil, v.window === anchor.window, let lines = v.selectionLines() else { return drop(v) }
+        view = v
+        let s = Spot(text: text, top: anchor.convert(lines.top, from: v), bottom: anchor.convert(lines.bottom, from: v), bounds: anchor.bounds.size)
+        if spot != s { spot = s }
+    }
+
+    func drop(_ v: RichTextView) { if view === v { hide() } }
+
+    func hide() {
+        view = nil
+        if spot != nil { spot = nil }
+    }
+}
+
+private struct SelectionQuoteKey: EnvironmentKey { static let defaultValue: SelectionQuote? = nil }
+extension EnvironmentValues {
+    var selectionQuote: SelectionQuote? {
+        get { self[SelectionQuoteKey.self] }
+        set { self[SelectionQuoteKey.self] = newValue }
+    }
+}
+
+/// The transcript's frame as a flipped NSView behind it, so a selection's
+/// rect converts into SwiftUI's top-left coordinates exactly.
+struct SelectionAnchor: NSViewRepresentable {
+    let quote: SelectionQuote
+
+    func makeNSView(context: Context) -> NSView { AnchorView() }
+    func updateNSView(_ v: NSView, context: Context) { quote.anchor = v }
+
+    private final class AnchorView: NSView {
+        override var isFlipped: Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    }
+}
+
+/// Over a transcript: a small Quote in reply button by the selected text, which
+/// adds it to that chat's composer as a quote. Gone once the selection is, or on a scroll.
+struct QuoteButton: View {
+    @Environment(AppModel.self) var model
+    @ObservedObject var quote: SelectionQuote
+
+    var body: some View {
+        // The clear layer spans the transcript (taking no clicks), so the
+        // button's guides place it in the transcript's coordinates.
+        ZStack(alignment: .topLeading) {
+            Color.clear.allowsHitTesting(false)
+            if let s = quote.spot {
+                Button {
+                    model.quoteIntoComposer(s.text, into: quote.runId)
+                    quote.hide()
+                } label: { Label("Quote in reply", systemImage: "text.quote") }
+                    .buttonStyle(LButton(small: true))
+                    .fixedSize()
+                    .shadow(color: T.shade.opacity(0.35), radius: 8, y: 3)
+                    .help("Add the selection to your reply as a quote (\(KeyMap.shared.label("quote")))")
+                    .alignmentGuide(.leading) { d in -s.origin(CGSize(width: d.width, height: d.height)).x }
+                    .alignmentGuide(.top) { d in -s.origin(CGSize(width: d.width, height: d.height)).y }
+                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
+            }
+        }
+        .animation(M.pop, value: quote.spot)
     }
 }
 

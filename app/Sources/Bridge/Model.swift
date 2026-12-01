@@ -608,12 +608,17 @@ final class AppModel {
         web.drop(tabId)
     }
 
-    func quoteIntoComposer(_ text: String) {
-        guard case .session(let id) = route else { return }
+    /// `text` as a quote at the end of a chat's draft, the cursor after it: the
+    /// open chat's, or `run`'s (a pane's, the panel's orchestrator).
+    func quoteIntoComposer(_ text: String, into run: String? = nil) {
+        var id = run ?? ""
+        if id.isEmpty, case .session(let open) = route { id = open }
+        guard !id.isEmpty else { return }
         let quoted = text.trimmingCharacters(in: .whitespacesAndNewlines).split(separator: "\n", omittingEmptySubsequences: false).map { "> \($0)" }.joined(separator: "\n")
         guard !quoted.isEmpty else { return }
         let cur = drafts[id] ?? ""
         drafts[id] = (cur.isEmpty ? "" : cur.hasSuffix("\n") ? cur : cur + "\n\n") + quoted + "\n\n"
+        if id == panelRun { focusPanel = true; return }
         showTab("chat", of: id)
         focusComposer += 1
     }

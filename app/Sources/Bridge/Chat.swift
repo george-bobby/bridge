@@ -40,9 +40,6 @@ struct ChatView: View {
         }
         .animation(M.snappy, value: model.showsDetails)
         .animation(M.snappy, value: model.isSplit)
-        .onReceive(NotificationCenter.default.publisher(for: .richQuote)) { n in
-            if let t = n.object as? String { model.quoteIntoComposer(t) }
-        }
         .task(id: id) {
             let tab = model.chatTab
             let known = tab == "chat" || tab == "changes" || (tab == "term" && model.terminalTabs.contains(id))
@@ -301,7 +298,7 @@ struct Transcript: View {
 
     var body: some View {
         let messages = run["messages"].array
-        let nav = holder.nav
+        let nav = holder.nav, quote = holder.quote
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 26) {
@@ -335,6 +332,8 @@ struct Transcript: View {
                 .frame(maxWidth: .infinity)
             }
             .scrollIndicators(.never)
+            .environment(\.selectionQuote, quote)
+            .background(SelectionAnchor(quote: quote))
             .scrollPosition(id: Binding(get: { nav.top }, set: { v in if nav.top != v { nav.top = v } }), anchor: .top)
             .onScrollGeometryChange(for: Bool.self) { g in
                 g.contentOffset.y + g.containerSize.height >= g.contentSize.height - 24
@@ -350,12 +349,16 @@ struct Transcript: View {
                 nav.userScrolling = phase == .interacting || phase == .decelerating
                 if phase == .interacting { nav.scrolledByHand() }
             }
+            // A scroll or a resize moves the text from under the quote button.
+            .onScrollGeometryChange(for: CGRect.self) { $0.visibleRect } action: { _, _ in quote.hide() }
+            .overlay { QuoteButton(quote: quote) }
             .overlay(alignment: .topTrailing) {
                 MessageStepper(nav: nav, list: nav.list, messages: messages)
                     .padding(.top, 14).padding(.trailing, 10).padding(.leading, 16)
             }
             .onAppear {
                 nav.proxy = proxy
+                quote.runId = runId
                 model.messageNavs[runId] = nav
                 // `defaultScrollAnchor(.bottom)` asks a lazy stack for its
                 // bottom before its variable-height rows exist. Its estimated

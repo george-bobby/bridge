@@ -119,6 +119,8 @@ import SwiftUI
 /// highlights observe the nav.
 final class NavHolder: ObservableObject {
     @MainActor let nav = MessageNav()
+    /// The selection's Quote in reply button (Rich.swift), apart for the same reason.
+    @MainActor let quote = SelectionQuote()
     @MainActor init() {}
 }
 
