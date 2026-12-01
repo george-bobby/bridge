@@ -35,9 +35,12 @@ echo "building app/ (swift build -c release)"
 # pipefail (set above) makes a failed compile fatal here, so a stale binary
 # from an earlier build is never packaged.
 (cd "$PROJ/app" && swift build -c release 2>&1 | grep -E "error|warning: |Compiling|Build complete")
-BIN="$(cd "$PROJ/app" && swift build -c release --show-bin-path)/Bridge"
-[[ -x "$BIN" ]] || { echo "error: build failed" >&2; exit 1; }
-cp "$BIN" "$APP/Contents/MacOS/$NAME"
+BINS="$(cd "$PROJ/app" && swift build -c release --show-bin-path)"
+[[ -x "$BINS/Bridge" && -x "$BINS/BridgeServer" ]] || { echo "error: build failed" >&2; exit 1; }
+cp "$BINS/Bridge" "$APP/Contents/MacOS/$NAME"
+# The launcher launchd runs the server through (scripts/install.sh), so macOS
+# attributes the server and its sessions to this app.
+cp "$BINS/BridgeServer" "$APP/Contents/MacOS/BridgeServer"
 
 # App icon: scripts/icon.swift draws every size at its own resolution
 # (heavier strokes at 16/32px); fall back to downscaling app/icon.png.
@@ -81,7 +84,11 @@ cat > "$APP/Contents/Info.plist" <<PLIST
 </plist>
 PLIST
 
-codesign --force --deep --sign - "$APP" >/dev/null 2>&1 || true
+# Ad-hoc signed, with the bundle id as its designated requirement: the default
+# for ad-hoc code is its hash, which every build changes, so macOS would drop
+# Bridge's privacy grants (Screen Recording, Accessibility) on every update.
+codesign --force --sign - --identifier local.bridge.server "$APP/Contents/MacOS/BridgeServer" >/dev/null 2>&1 || true
+codesign --force --sign - --requirements '=designated => identifier "local.bridge.app"' "$APP" >/dev/null 2>&1 || true
 echo "built $APP (dashboard on :$PORT)"
 
 if [[ "${1:-}" == "install" ]]; then

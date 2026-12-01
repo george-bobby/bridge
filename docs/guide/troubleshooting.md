@@ -13,6 +13,14 @@ The app couldn't reach the server, so it's starting it (the same as `npm start`)
 
 The app and the server still point at the old folder. Run `npm start` and `npm run app` in the new one.
 
+## macOS asks for a permission, or lists node
+
+Workers that take screenshots, control the Mac or open your Desktop, Documents or Downloads need macOS's permission. macOS asks for Bridge, and Bridge is what you allow in System Settings › Privacy & Security (Screen & System Audio Recording, Accessibility, Files and Folders): one grant covers the app, the server and every worker.
+
+Bridge used to ask as "node". After updating, allow Bridge when macOS asks, then remove node from those lists with the − button: Bridge no longer uses it, and a grant to node lets any Node script on your Mac record the screen. If a prompt still says node, run `npm start` in Bridge's folder: the server picks Bridge up when it starts.
+
+With the server running under `npm run dev`, macOS asks for your terminal app instead.
+
 ## A key or setting didn't take effect
 
 Changes to `.env` (keys and overrides) apply when the server restarts: use **Save & restart** in Settings, or run `npm restart` in Bridge's folder.
