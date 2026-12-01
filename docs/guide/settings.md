@@ -25,7 +25,7 @@ The house rules, in plain Markdown, added to every worker's and orchestrator's i
 
 A project's own way of working a ticket (its team, its PR title format, a skill to follow) goes in that project's memory, which its workers read too.
 
-## MCP servers
+## Servers
 
 Every agent's MCP servers, written to the agent's own config so it applies outside Bridge too: add or edit one, turn it on or off per project, and see its status and tools.
 

@@ -85,7 +85,7 @@ struct DocsSettings: View {
     /// The pages by section on the left, the open one on the right.
     func reader(_ guide: [GuidePage]) -> some View {
         let all = guide + [GuidePage(id: "changelog", title: "Changelog", file: "", section: guide.last?.section ?? "")]
-        let open = all.first { $0.id == model.docsPage || $0.file == model.docsPage } ?? all[0]
+        let open = all.first { !model.docsPage.isEmpty && ($0.id == model.docsPage || $0.file == model.docsPage) } ?? all[0]
         return HStack(spacing: 0) {
             ScrollView {
                 VStack(alignment: .leading, spacing: 1) {

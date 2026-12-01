@@ -7,14 +7,14 @@ import SwiftUI
 // save bar. Secrets are write-only: the server only says whether one is set.
 
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, docs, agents, rules, mcp, skills, plugins, tokens, sources, projects, notifications, connect, shortcuts, advanced
+    case general, docs, agents, rules, servers, skills, plugins, tokens, sources, projects, notifications, connect, shortcuts, advanced
     var id: String { rawValue }
     var label: String {
         switch self {
         case .general: return "General"
         case .agents: return "Agents"
         case .rules: return "Rules"
-        case .mcp: return "MCP servers"
+        case .servers: return "Servers"
         case .skills: return "Skills"
         case .plugins: return "Plugins"
         case .tokens: return "Tokens"
@@ -32,7 +32,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .general: return "paintbrush"
         case .agents: return "cpu"
         case .rules: return "text.book.closed"
-        case .mcp: return "server.rack"
+        case .servers: return "server.rack"
         case .skills: return "wand.and.stars"
         case .plugins: return "puzzlepiece.extension"
         case .tokens: return "flame"
@@ -50,7 +50,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .general: return "Light or dark, which chats the sidebar keeps, where a chat scrolls when you send, and whether the Mac stays awake."
         case .agents: return "The agents on this Mac, and what a new session starts with."
         case .rules: return "The house rules every worker and orchestrator follows, in every repo."
-        case .mcp: return "Every agent's MCP servers, their status and tools. Changes go into the agent's own config."
+        case .servers: return "Every agent's MCP servers, their status and tools. Changes go into the agent's own config."
         case .skills: return "Every agent's skills: yours, plus the ones in the project you pick. Changes go into the agent's own folders."
         case .plugins: return "Plugins for every agent on this Mac, by agent. Changes go through each agent's own CLI."
         case .tokens: return "What the agents on this Mac spent, from CodeBurn, which MCP servers Bridge's sessions load, and the token savers you can switch on for them."
@@ -277,7 +277,7 @@ struct SettingsView: View {
         case .general: GeneralSettings(q: q)
         case .agents: AgentSettings(q: q)
         case .rules: RulesSettings(q: q)
-        case .mcp: MCPSettings(q: q)
+        case .servers: MCPSettings(q: q)
         case .skills: SkillsSettings(q: q)
         case .plugins: PluginsSettings(q: q)
         case .tokens: TokensSettings(q: q)

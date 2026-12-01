@@ -46,7 +46,7 @@ function command(agent, { workdir, sessionId, permissionMode, model, effort, pro
   }
   if (agent === "cursor") {
     // --approve-mcps: headless, an unapproved server is silently skipped, so
-    // the servers enabled in Settings › MCP servers would never load. Not when
+    // the servers enabled in Settings › Servers would never load. Not when
     // the repo brings its own .cursor/mcp.json: those still need your OK in Cursor.
     const ownServers = fs.existsSync(path.join(workdir, ".cursor", "mcp.json"));
     const args = ["-p", "--output-format", "stream-json", "--trust", ...(ownServers ? [] : ["--approve-mcps"]), "--workspace", workdir];
