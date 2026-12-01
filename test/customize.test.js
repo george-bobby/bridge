@@ -49,6 +49,7 @@ test("edit, create and delete, all inside the skills folders", () => {
   c.writeSkill(fetch.file, "---\nname: fetch\ndescription: >\n  Gather a ticket's context,\n  then plan it.\nargument-hint: \"[url]\"\n---\n");
   assert.equal(c.listSkills().skills.find((s) => s.name === "fetch").description, "Gather a ticket's context, then plan it.");
   assert.equal(c.frontmatter(c.readSkill(fetch.file).text)["argument-hint"], "[url]");
+  assert.equal(c.frontmatter("---\ndescription: >\n  One.\n\n  Two.\nname: x\n---\n").description, "One. Two.", "a blank line inside the block is a paragraph, not its end");
 
   const made = c.createSkill({ agent: "cursor", scope: "user", name: "Figma to Code", description: "Frames to components" });
   assert.equal(made.dir, path.join(HOME, ".cursor", "skills", "figma-to-code"));

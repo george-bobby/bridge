@@ -133,6 +133,11 @@ struct DocsSettings: View {
                     Button("Read") { model.openDocs(p.id) }.buttonStyle(LButton(small: true))
                 }
             }
+            if Prefs.hit(q, "changelog release notes what changed pull requests version") {
+                SRow(title: "Changelog", detail: "Every pull request merged into Bridge") {
+                    Button("Read") { model.openDocs("changelog") }.buttonStyle(LButton(small: true))
+                }
+            }
         }
     }
 

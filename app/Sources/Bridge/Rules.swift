@@ -23,9 +23,13 @@ final class RulesFile: ObservableObject {
     func load() async { apply(try? await API.get("/api/rules")) }
 
     func post(_ body: [String: Any], done: String, _ model: AppModel) {
+        let sent = text
         Task {
             await model.act {
+                let typed = self.text
                 self.apply(try await API.post("/api/rules", body))
+                // Typing went on while a save was out: keep it, unsaved.
+                if body["text"] != nil, typed != sent { self.text = typed }
                 model.say(done)
             }
         }

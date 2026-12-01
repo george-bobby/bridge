@@ -27,7 +27,7 @@ A project's own way of working a ticket (its team, its PR title format, a skill 
 
 ## Servers
 
-Every agent's MCP servers, written to the agent's own config so it applies outside Bridge too: add or edit one, turn it on or off per project, and see its status and tools.
+Every agent's MCP servers, written to the agent's own config so it applies outside Bridge too: add or edit one, turn it on or off (Claude Code's per project, the others' everywhere), and see its status and tools.
 
 ## Skills
 

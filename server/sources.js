@@ -545,14 +545,12 @@ const granolaAuth = () => ({ Authorization: `Bearer ${env.granolaApiKey}` });
  * endpoint and no visibility flag; a note's owner is the one signal that a
  * note is yours (Granola notes are private until shared), so `mine` is owner === you.
  */
-let email = null;
+let email = "";
 function myEmail() {
-  if (email != null) return email;
+  if (email) return email;
   try {
     email = require("child_process").execFileSync("git", ["config", "--global", "user.email"], { encoding: "utf8", timeout: 5000 }).trim().toLowerCase();
-  } catch {
-    email = "";
-  }
+  } catch {}
   return email;
 }
 

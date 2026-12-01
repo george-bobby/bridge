@@ -92,7 +92,10 @@ struct SkillsSettings: View {
                 }
             }
         }
-        .task { await load() }
+        .task {
+            if project.v.isEmpty { project.v = model.projectFilter ?? AppModel.rootId }
+            await load()
+        }
     }
 
     /// The skill `model.editSkill` asks for ("" is the first), in the editor.

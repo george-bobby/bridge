@@ -78,8 +78,9 @@ function frontmatter(text) {
     let v = kv[2].trim();
     if (v === "" || /^[>|][-+]?$/.test(v)) {
       const block = [];
-      while (i + 1 < lines.length && /^\s+\S/.test(lines[i + 1])) block.push(lines[++i].trim());
-      v = block.join(" ");
+      // Indented lines, blank ones included (a paragraph break), until the next key.
+      while (i + 1 < lines.length && /^(\s+\S|\s*$)/.test(lines[i + 1])) block.push(lines[++i].trim());
+      v = block.filter(Boolean).join(" ");
     }
     out[kv[1]] = v.replace(/^["']|["']$/g, "");
   }

@@ -966,7 +966,8 @@ final class AppModel {
 
     /// `quiet` is the background poll: a failure there waits for the next one.
     func loadSlack(quiet: Bool = false) async {
-        slack = (try? await API.get("/api/slack/status")) ?? .null
+        guard let status = try? await API.get("/api/slack/status") else { return feedRead("slack", ok: false) }
+        slack = status
         guard slack["configured"].bool else { return feedRead("slack", ok: true) }
         do { mentions = try await API.get("/api/slack/mentions")["mentions"].array.map(Mention.init) } catch {
             if !quiet { say(error.localizedDescription, bad: true) }
