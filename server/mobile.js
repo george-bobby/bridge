@@ -27,6 +27,7 @@
  */
 
 const crypto = require("crypto");
+const fs = require("fs");
 const http = require("http");
 const os = require("os");
 const path = require("path");
@@ -52,6 +53,8 @@ const CODE_TRIES = 5;
 const now = () => Math.floor(Date.now() / 1000);
 const sha = (s) => crypto.createHash("sha256").update(String(s)).digest("hex");
 const file = () => path.join(env.dataDir, "mobile.json");
+const EVENTS = path.join(tasks.DIR, "events.log");
+const FORM_MAX = 2e6;
 
 /* ------------------------------------------------------------------ state */
 
@@ -72,6 +75,10 @@ const streams = new Set(); // { res, device }
 
 function start() {
   if (server) return Promise.resolve();
+  if (!Number.isInteger(PORT) || PORT < 1 || PORT > 65535) {
+    error = `BRIDGE_MOBILE_PORT ${PORT} isn't a port: pick one from 1 to 65535`;
+    return Promise.resolve();
+  }
   return new Promise((resolve) => {
     const s = http.createServer((req, res) =>
       handle(req, res).catch((e) => {
@@ -111,8 +118,7 @@ function stop() {
   code = null;
   if (unlisten) unlisten();
   unlisten = null;
-  for (const st of streams) st.res.end();
-  streams.clear();
+  for (const st of [...streams]) st.close();
   if (!s) return Promise.resolve();
   return new Promise((resolve) => {
     s.close(() => resolve());
@@ -196,11 +202,7 @@ function revoke(id) {
 
 /** A browser that no longer pairs hears nothing more. */
 function endStreams(device) {
-  for (const st of [...streams]) {
-    if (st.device !== device) continue;
-    st.res.end();
-    streams.delete(st);
-  }
+  for (const st of [...streams]) if (st.device === device) st.close();
 }
 
 /* ------------------------------------------------------------------ guard */
@@ -262,7 +264,11 @@ function deviceName(ua) {
 
 /** What was done from here, in Activity beside the app's own. */
 function record(taskId, device, what) {
-  tasks.appendEvent({ taskId, name: "mobile", text: clip(`${device.name}: ${what}`.replace(/\s+/g, " "), 300, "…") });
+  try {
+    tasks.appendEvent({ taskId, name: "mobile", text: clip(`${device.name}: ${what}`.replace(/\s+/g, " "), 300, "…") });
+  } catch (e) {
+    console.error("browser inbox: Activity:", e.message);
+  }
 }
 
 /* ----------------------------------------------------------------- routes */
@@ -286,8 +292,8 @@ function readForm(req) {
     let size = 0;
     req.on("data", (c) => {
       size += c.length;
-      if (size > 65536) {
-        reject(new Error("form too large"));
+      if (size > FORM_MAX) {
+        reject(Object.assign(new Error("form too large"), { tooLarge: true }));
         req.destroy();
         return;
       }
@@ -318,7 +324,13 @@ async function handle(req, res) {
   if (post && !sameOrigin(req)) return text(res, 403, "Cross-origin request refused.");
   if (p === "/") return redirect(res, "/m");
   if (p !== "/m" && !p.startsWith("/m/")) return text(res, 404, "Not found.");
-  const form = post ? await readForm(req) : null;
+  let form = null;
+  try {
+    form = post ? await readForm(req) : null;
+  } catch (e) {
+    if (e.tooLarge) return text(res, 413, "That's too long to send from here.");
+    throw e;
+  }
   if (post && p === "/m/pair") return pair(req, res, form);
 
   const who = paired(req);
@@ -346,8 +358,14 @@ async function handle(req, res) {
       return redirect(res, `${to}?said=${encodeURIComponent(said)}`);
     } catch (e) {
       const err = clip(String(e.message || e), 200);
-      // A memory edited here keeps its text when approving it fails.
-      if (p === "/m/memory" && form.get("text") !== null) return memoryEditPage(res, who, form.get("project"), form.get("name"), { text: form.get("text"), err, status: 400 });
+      // A memory edited here keeps its text when approving it fails, unless the agent rewrote it meanwhile.
+      if (p === "/m/memory" && form.get("text") !== null) return memoryEditPage(res, who, form.get("project"), form.get("name"), { text: e.stale ? null : form.get("text"), err, status: 400 });
+      // A message that didn't go keeps its words in the box.
+      if (p === "/m/send") {
+        const chat = /^\/m\/chat\/(.+)$/.exec(back);
+        const draft = { text: form.get("text") || "", to: form.get("run") || "", err, status: 400 };
+        return chat ? chatPage(res, who, null, chat[1], draft) : chatsPage(res, who, null, draft);
+      }
       return redirect(res, `${back}?err=${encodeURIComponent(err)}`);
     }
   }
@@ -421,7 +439,8 @@ function answer(form, device) {
 
 /** Tomorrow on this Mac's calendar, as the Inbox's Remind Me Tomorrow sends it. */
 function tomorrow() {
-  const d = new Date(Date.now() + DAY * 1000);
+  const d = new Date();
+  d.setDate(d.getDate() + 1);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
@@ -467,6 +486,7 @@ function memoryAct(form, device) {
   const name = String(form.get("name") || "");
   const p = projects.get(project);
   if (!p || !memory.pending().some((m) => m.project === project && m.name === name)) throw new Error("That proposal was already approved or discarded.");
+  if (version(p.id, name) !== form.get("seen")) throw Object.assign(new Error("The agent changed this proposal since you opened it. This is its new version: check it again."), { stale: true });
   const where = `${p.name} · ${name}`;
   if (form.get("action") === "discard") {
     memory.discard(project, name);
@@ -479,6 +499,15 @@ function memoryAct(form, device) {
   bus.broadcast("inbox", harness.inbox());
   record("", device, `approved the memory ${where}${edited === null ? "" : " (edited)"}`);
   return { said: "Approved: every agent reads it now", to: "/m/memory" };
+}
+
+/** Which version of a proposal a page showed you, so an approve or discard applies to that one only. */
+function version(projectId, name) {
+  try {
+    return sha(memory.read(projectId, name, true).text).slice(0, 16);
+  } catch {
+    return "";
+  }
 }
 
 /** A message into a chat, through the composer's own path (harness.followup): queued behind a running turn. */
@@ -515,15 +544,31 @@ function box() {
   return { asks, decisions: ib.decisions, todos: ib.todos, memory: ib.memory, counts, stamp };
 }
 
-const workers = () => harness.status().filter((t) => t.status !== "cleaned");
-const workersStamp = (list = workers()) => sha(JSON.stringify(list.map((t) => [t.id, t.status, t.live, t.awaiting, t.tldr, t.pr]))).slice(0, 12);
+const workers = () =>
+  harness
+    .status()
+    .filter((t) => t.status !== "cleaned")
+    .sort((a, b) => b.live - a.live || (b.updatedAt || 0) - (a.updatedAt || 0));
+const workersStamp = (list = workers()) => sha(JSON.stringify(list.map((t) => [t.id, t.title, t.status, t.live, t.awaiting, t.tldr, t.pr]))).slice(0, 12);
+/** The event log's size and time: Activity's stamp. */
+function eventsStamp() {
+  try {
+    const s = fs.statSync(EVENTS);
+    return `${s.size}-${Math.floor(s.mtimeMs)}`;
+  } catch {
+    return "0";
+  }
+}
+const stampsNow = () => ({ inbox: box().stamp, workers: workersStamp(), events: eventsStamp() });
 
 const chats = new Set();
 let timer = null;
 
-function send(res, event, data) {
+/** One frame to a stream; one that stopped reading (over 1 MB queued) is ended, as the desktop bus does. */
+function send(st, event, data) {
+  if (st.res.writableLength > 1e6) return st.close();
   try {
-    res.write(`event: ${event}\ndata: ${data}\n\n`);
+    st.res.write(`event: ${event}\ndata: ${data}\n\n`);
   } catch {}
 }
 
@@ -531,35 +576,43 @@ function send(res, event, data) {
 function stream(req, res, device) {
   res.writeHead(200, { ...HEADERS, "Content-Type": "text/event-stream", "Cache-Control": "no-cache, no-transform", Connection: "keep-alive" });
   res.write("retry: 5000\n\n");
-  const st = { res, device: device.id, inbox: box().stamp, workers: workersStamp() };
-  send(res, "inbox", st.inbox);
-  send(res, "workers", st.workers);
-  streams.add(st);
-  const ping = setInterval(() => send(res, "ping", ""), 20000);
-  const close = () => {
+  const st = { res, device: device.id, ...stampsNow() };
+  const ping = setInterval(() => send(st, "ping", ""), 20000);
+  st.close = () => {
     clearInterval(ping);
     streams.delete(st);
+    if (!res.writableEnded) res.end();
   };
-  req.on("close", close);
-  res.on("error", close);
+  for (const key of STAMPS) send(st, key, st[key]);
+  streams.add(st);
+  req.on("close", st.close);
+  res.on("error", st.close);
 }
+
+const STAMPS = ["inbox", "workers", "events"];
 
 /** Every bus event (bus.listen): the ones that move the Inbox, the workers or a chat, coalesced. */
 function changed(event, data) {
   if (!streams.size) return;
   if ((event === "message" || event === "run-updated") && data && data.runId) chats.add(String(data.runId));
-  else if (!["inbox", "ask", "jobs", "runs", "outcome"].includes(event)) return;
+  else if (!["inbox", "ask", "jobs", "runs", "outcome", "mobile"].includes(event)) return;
   if (!timer) timer = setTimeout(flush, 400);
 }
 
 function flush() {
   timer = null;
-  const stamps = { inbox: box().stamp, workers: workersStamp() };
+  const stamps = stampsNow();
   const ids = [...chats];
   chats.clear();
-  for (const st of streams) {
-    for (const key of ["inbox", "workers"]) if (st[key] !== stamps[key]) send(st.res, key, (st[key] = stamps[key]));
-    for (const id of ids) send(st.res, "chat", id);
+  // A browser that expired (90 days unused) hears nothing more.
+  const paired = new Set(read().devices.map((d) => d.id));
+  for (const st of [...streams]) {
+    if (!paired.has(st.device)) {
+      st.close();
+      continue;
+    }
+    for (const key of STAMPS) if (st[key] !== stamps[key]) send(st, key, (st[key] = stamps[key]));
+    for (const id of ids) send(st, "chat", id);
   }
 }
 
@@ -669,7 +722,7 @@ function memoryCard(m, ctx) {
   const edit = `/m/memory/edit?project=${encodeURIComponent(m.project)}&name=${encodeURIComponent(m.name)}`;
   return `<section class="card"><div class="top">${chip(m.updates ? "Update" : "New memory", "blue")}${m.type ? ` ${chip(m.type)}` : ""}<span class="title">${esc(`${m.projectName || m.project} · ${m.name}`)}</span><span class="ago">${esc(ago(m.mtime))}</span></div>
 <h2>${esc(m.desc || m.title)}</h2>${m.body ? `<pre>${esc(m.body)}</pre>` : ""}${m.problem ? `<p class="warn">${esc(m.problem)}</p>` : ""}
-${form(ctx, "/m/memory", { project: m.project, name: m.name }, `<div class="row">${button("Discard", { name: "action", value: "discard", tone: "danger" })}<a class="btn" href="${esc(edit)}">Edit</a>${button("Approve", { name: "action", value: "approve", tone: m.problem ? "" : "primary" })}</div>`)}</section>`;
+${form(ctx, "/m/memory", { project: m.project, name: m.name, seen: version(m.project, m.name) }, `<div class="row">${button("Discard", { name: "action", value: "discard", tone: "danger" })}<a class="btn" href="${esc(edit)}">Edit</a>${button("Approve", { name: "action", value: "approve", tone: m.problem ? "" : "primary" })}</div>`)}</section>`;
 }
 
 const CSS = `*{box-sizing:border-box}html{-webkit-text-size-adjust:100%}
@@ -762,6 +815,7 @@ const JS = `(function () {
     es.onerror = function () { if (dot) dot.className = "dot"; };
     es.addEventListener("inbox", differs("data-inbox"));
     if (b.getAttribute("data-workers") !== null) es.addEventListener("workers", differs("data-workers"));
+    if (b.getAttribute("data-events") !== null) es.addEventListener("events", differs("data-events"));
     if (run) es.addEventListener("chat", function (e) { if (e.data === run) reload(); });
   }
   connect();
@@ -855,7 +909,7 @@ function activityPage(res, who, url) {
     });
   const seg = `<nav class="seg">${SINCE.map((s) => `<a href="/m/activity?since=${s}"${s === since ? ' class="on"' : ""}>${s}</a>`).join("")}</nav>`;
   const body = lead("What happened across your sessions, newest first. Tap a row to open its chat.") + seg + (rows.length ? rows.join("\n") : empty("Quiet", `Nothing happened in the last ${since}.`));
-  page(res, { title: "Activity", body, who, ib, tab: "activity", url, self: `/m/activity?since=${since}`, attrs: { "data-workers": workersStamp() } });
+  page(res, { title: "Activity", body, who, ib, tab: "activity", url, self: `/m/activity?since=${since}`, attrs: { "data-events": eventsStamp() } });
 }
 
 function memoryPage(res, who, url) {
@@ -876,7 +930,7 @@ function memoryEditPage(res, who, projectId, name, { text: edited = null, err = 
   if (current === null) return page(res, { title: "Memory", body: empty("That proposal is gone", "It was approved or discarded already.") + `<div class="row"><a class="btn" href="/m/memory">Back to Memory</a></div>`, who, ib, tab: "memory", url, status: 404 });
   const ctx = { token: who.token, back: "/m/memory" };
   const body = `<h1>Edit memory</h1><p class="hint">${esc(`${p.name} · ${name}`)}. Approve saves it as you edited it, and every agent reads it from then on.</p>${err ? `<div class="flash err">${esc(err)}</div>` : ""}
-${form(ctx, "/m/memory", { project: p.id, name }, `<textarea name="text" class="code" rows="18" autocapitalize="off" autocorrect="off" spellcheck="false">${esc(edited === null ? current : edited)}</textarea><div class="row">${button("Discard", { name: "action", value: "discard", tone: "danger" })}${button("Approve as edited", { name: "action", value: "approve", tone: "primary" })}</div>`)}
+${form(ctx, "/m/memory", { project: p.id, name, seen: sha(current).slice(0, 16) }, `<textarea name="text" class="code" rows="18" autocapitalize="off" autocorrect="off" spellcheck="false">${esc(edited === null ? current : edited)}</textarea><div class="row">${button("Discard", { name: "action", value: "discard", tone: "danger" })}${button("Approve as edited", { name: "action", value: "approve", tone: "primary" })}</div>`)}
 <div class="row sub"><a class="btn small" href="/m/memory">Back to Memory</a></div>`;
   page(res, { title: "Edit memory", body, who, ib, tab: "memory", url, self: `/m/memory/edit?project=${encodeURIComponent(p.id)}&name=${encodeURIComponent(name)}`, status });
 }
@@ -887,17 +941,14 @@ const STATUS_TONE = { working: "blue", "ready-for-review": "green", "needs-input
 const orchestrators = () => projects.withRoot().map((p) => ({ id: projects.orchestratorId(p.id), name: p.name, run: store.runSummary(projects.orchestratorId(p.id)) }));
 
 /** A message box to an orchestrator or any chat, then the orchestrators and the workers to open. */
-function chatsPage(res, who, url) {
+function chatsPage(res, who, url, draft = {}) {
   const ib = box();
   const orch = orchestrators();
-  const list = workers().sort((a, b) => b.live - a.live || (b.updatedAt || 0) - (a.updatedAt || 0));
-  const others = store
-    .listRunSummaries()
-    .filter((s) => !s.archived && !projects.isOrchestrator(s.runId))
-    .slice(0, 60);
-  const option = (id, label) => `<option value="${esc(id)}">${esc(clip(label, 80, "…"))}</option>`;
+  const list = workers();
+  const others = store.listRunSummaries().filter((s) => !s.archived && !projects.isOrchestrator(s.runId));
+  const option = (id, label) => `<option value="${esc(id)}"${id === draft.to ? " selected" : ""}>${esc(clip(label, 80, "…"))}</option>`;
   const to = `<div class="to"><select name="run" id="to"><optgroup label="Orchestrators">${orch.map((o) => option(o.id, `${o.name}'s orchestrator`)).join("")}</optgroup><optgroup label="Chats">${others.map((s) => option(s.runId, titleFor(s.runId))).join("")}</optgroup></select></div>`;
-  const compose = `<section class="card"><h2>Send a message</h2>${form({ token: who.token, back: "/m/chats" }, "/m/send", {}, `<label class="lbl" for="to">To</label>${to}<textarea name="text" rows="3" placeholder="Message"></textarea><div class="row">${button("Send", { tone: "primary" })}</div>`)}<p class="hint">It goes in as your next message there; a chat that's mid-turn gets it once that turn ends.</p></section>`;
+  const compose = `<section class="card"><h2>Send a message</h2>${draft.err ? `<div class="flash err">${esc(draft.err)}</div>` : ""}${form({ token: who.token, back: "/m/chats" }, "/m/send", {}, `<label class="lbl" for="to">To</label>${to}<textarea name="text" rows="3" placeholder="Message">${esc(draft.text || "")}</textarea><div class="row">${button("Send", { tone: "primary" })}</div>`)}<p class="hint">It goes in as your next message there; a chat that's mid-turn gets it once that turn ends.</p></section>`;
   const orchRows = orch.map((o) => {
     const live = jobs.isRunning(o.id);
     const inner = `<div class="top">${chip("Orchestrator", live ? "blue" : "")}<span class="title">${esc(o.name)}</span><span class="ago">${esc(o.run ? ago(o.run.updatedAt) : "not started")}</span></div>`;
@@ -908,7 +959,7 @@ function chatsPage(res, who, url) {
 ${t.tldr ? `<p class="muted">${esc(t.tldr)}${t.tldr.length >= 300 ? "…" : ""}</p>` : ""}${t.pr ? `<p class="hint">${esc(t.pr)}</p>` : ""}</a>`,
   );
   const body = `${compose}<h3>Orchestrators</h3>${orchRows.join("\n")}<h3>Workers</h3>${rows.length ? rows.join("\n") : empty("No workers", "Tasks you or an orchestrator start show up here.")}`;
-  page(res, { title: "Chats", body, who, ib, tab: "chats", url, attrs: { "data-workers": workersStamp(list) } });
+  page(res, { title: "Chats", body, who, ib, tab: "chats", url, attrs: { "data-workers": workersStamp(list) }, self: "/m/chats", status: draft.status || 200 });
 }
 
 const AGENTS = { claude: "Claude", codex: "Codex", cursor: "Cursor", devin: "Devin" };
@@ -923,7 +974,7 @@ function turn(m) {
 }
 
 /** One chat: its report's TL;DR and PR, the last turns, what it waits on you for, and a box to message it. */
-function chatPage(res, who, url, id) {
+function chatPage(res, who, url, id, draft = {}) {
   const run = store.loadRun(id);
   const ib = box();
   if (!run) return page(res, { title: "Not found", body: empty("No such chat", "It may have been removed."), who, ib, tab: "chats", url, status: 404 });
@@ -938,8 +989,8 @@ function chatPage(res, who, url, id) {
   const head = `<h1>${esc(title)}</h1><p>${status}${pr ? ` <a href="${esc(pr)}">Open the PR</a>` : ""}</p>${report && report.parsed.tldr ? `<p class="muted">${esc(report.parsed.tldr)}</p>` : ""}`;
   const turns = run.messages.filter((m) => m.text || m.role === "assistant").slice(-15).map(turn).join("\n");
   const asks = [...ib.asks.filter((a) => a.runId === id).map((a) => askCard(a, ctx)), ...ib.decisions.filter((d) => d.taskId === id).map((d) => decisionCard(d, ctx))].join("\n");
-  const compose = `<section class="card">${form(ctx, "/m/send", { run: id }, `<textarea name="text" rows="3" placeholder="${esc(`Message ${clip(title, 60, "…")}`)}"></textarea><div class="row">${button("Send", { tone: "primary" })}</div>`)}<p class="hint">${live ? "A turn is running: this goes in once it ends." : "It starts the chat's next turn."}</p></section>`;
-  page(res, { title, body: `${head}${turns || '<p class="hint">Nothing here yet.</p>'}${asks}${compose}`, who, ib, tab: "chats", url, attrs: { "data-run": id } });
+  const compose = `<section class="card">${draft.err ? `<div class="flash err">${esc(draft.err)}</div>` : ""}${form(ctx, "/m/send", { run: id }, `<textarea name="text" rows="3" placeholder="${esc(`Message ${clip(title, 60, "…")}`)}">${esc(draft.text || "")}</textarea><div class="row">${button("Send", { tone: "primary" })}</div>`)}<p class="hint">${live ? "A turn is running: this goes in once it ends." : "It starts the chat's next turn."}</p></section>`;
+  page(res, { title, body: `${head}${turns || '<p class="hint">Nothing here yet.</p>'}${asks}${compose}`, who, ib, tab: "chats", url, attrs: { "data-run": id }, self: `/m/chat/${id}`, status: draft.status || 200 });
 }
 
 module.exports = { boot, status, setEnabled, newCode, revoke, stop, PORT };

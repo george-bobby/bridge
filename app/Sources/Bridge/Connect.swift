@@ -40,6 +40,8 @@ final class ConnectStore: ObservableObject {
     @Published var code = ""
     @Published var codeUntil: Double = 0
     @Published var switching = false
+    /// One code request at a time: a late answer to an earlier one would show a code that no longer works.
+    private var makingCode = false
     var mobileOn: Bool { mobile["enabled"].bool }
     /// On and actually listening: a busy port leaves it on with an error.
     var mobileUp: Bool { mobile["listening"].bool }
@@ -66,11 +68,15 @@ final class ConnectStore: ObservableObject {
 
     /// A fresh code; the one before it stops working.
     func newCode(_ model: AppModel) async {
+        guard !makingCode else { return }
+        makingCode = true
+        defer { makingCode = false }
         do {
             let out = try await API.post("/api/mobile/code")
             let made = out["code"].string
             code = made
             codeUntil = out["expiresAt"].double
+            makingCode = false
             try? await Task.sleep(nanoseconds: UInt64(max(0, codeUntil - Date().timeIntervalSince1970) * 1_000_000_000))
             if code == made { code = "" }
         } catch {

@@ -1288,6 +1288,8 @@ final class AppModel {
                 self.startedServer = false
                 self.serverError = ""
                 Task { await self.loadAll() }
+                // A restart sends no `mobile` event: Settings › Connect reads the browser Inbox again.
+                Task { await ConnectStore.shared.load() }
             } else if !self.startedServer && Date().timeIntervalSince(self.lastStartAttempt) > 15 {
                 self.startedServer = true
                 self.lastStartAttempt = Date()

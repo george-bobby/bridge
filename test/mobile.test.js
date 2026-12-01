@@ -165,13 +165,13 @@ test("an Inbox question is answered with an option and words; the worker hears b
   assert.ok(!(await api("GET", "/api/inbox")).decisions.some((d) => d.taskId === t.taskId && /rate limit/.test(d.text)));
 });
 
-test("a port the listener can't take is an error in Settings, not a server that won't start", async () => {
-  const data = path.join(tmp, "bad-port");
+for (const bad of ["70000", "0"]) test(`a port the listener can't take (${bad}) is an error in Settings, not a server that won't start`, async () => {
+  const data = path.join(tmp, `bad-port-${bad}`);
   fs.mkdirSync(data, { recursive: true });
   fs.writeFileSync(path.join(data, "mobile.json"), JSON.stringify({ enabled: true, devices: [] }));
-  const port = PORT + 350;
+  const port = PORT + 350 + Number(bad === "0");
   const other = spawn(process.execPath, [path.join(__dirname, "..", "server")], {
-    env: { ...process.env, BRIDGE_DATA_DIR: data, BRIDGE_PORT: String(port), BRIDGE_MOBILE_PORT: "70000", BRIDGE_ENV_FILE: path.join(tmp, "none.env"), BRIDGE_MCP_HOME: path.join(tmp, "home"), CLAUDE_CONFIG_DIR: path.join(tmp, "claude-home"), CLAUDE_BIN: path.join(__dirname, "stub.js") },
+    env: { ...process.env, BRIDGE_DATA_DIR: data, BRIDGE_PORT: String(port), BRIDGE_MOBILE_PORT: bad, BRIDGE_ENV_FILE: path.join(tmp, "none.env"), BRIDGE_MCP_HOME: path.join(tmp, "home"), CLAUDE_CONFIG_DIR: path.join(tmp, "claude-home"), CLAUDE_BIN: path.join(__dirname, "stub.js") },
     stdio: "ignore",
   });
   try {
@@ -220,11 +220,21 @@ test("Memory: a proposal is approved as edited here; one that can't be approved 
   assert.match(list, /href="\/m\/memory\/edit\?project=[^"]+&amp;name=port-fact\.md"/);
   const edit = await page(`/m/memory/edit?project=${project}&name=port-fact.md`, { cookie });
   assert.match(edit.text, /The browser Inbox listens on 4321\./);
-  const form = { csrf: field(edit.text, "csrf"), project, name: "port-fact.md", action: "approve" };
+  const form = { csrf: field(edit.text, "csrf"), project, name: "port-fact.md", action: "approve", seen: field(edit.text, "seen") };
+  assert.equal(form.seen, field(list, "seen"), "the card and the editor show the same version");
   const bad = await page("/m/memory", { method: "POST", cookie, form: { ...form, text: "no frontmatter, my edit" } });
   assert.equal(bad.status, 400);
   assert.match(bad.text, /frontmatter needs a description/);
   assert.match(bad.text, /no frontmatter, my edit/, "the edit is still in the box");
+  // The agent rewrites it while the editor is open: that approve shows the new version instead of overwriting it.
+  const rewritten = "---\nname: port-fact\ndescription: The page listens on 4321\nmetadata:\n  type: project\n---\nRewritten by the agent.\n";
+  fs.writeFileSync(path.join(dir, "port-fact.md"), rewritten);
+  const stale = await page("/m/memory", { method: "POST", cookie, form: { ...form, text: "my edit of the old version" } });
+  assert.equal(stale.status, 400);
+  assert.match(unesc(stale.text), /changed this proposal since you opened it/);
+  assert.match(stale.text, /Rewritten by the agent\./);
+  assert.ok(!fs.existsSync(path.join(DATA, "memory", project, "port-fact.md")), "nothing approved");
+  form.seen = field(stale.text, "seen");
   const text = "---\nname: port-fact\ndescription: The page listens on 4321 by default\nmetadata:\n  type: project\n---\nEdited on the iPad.\n";
   // As a browser sends a textarea: CRLF line endings.
   assert.equal((await page("/m/memory", { method: "POST", cookie, form: { ...form, text: text.replace(/\n/g, "\r\n") } })).headers.location, "/m/memory?said=Approved%3A%20every%20agent%20reads%20it%20now");
@@ -253,10 +263,50 @@ test("Activity lists what was done, from here too; Chats sends to an orchestrato
   await waitFor(async () => (await api("GET", "/api/state")).jobs.running.includes(busy.taskId), 10000, "running");
   const q = await page("/m/send", { method: "POST", cookie, form: { csrf: csrfv, run: busy.taskId, text: "And add a test" } });
   assert.match(decodeURIComponent(q.headers.location), /^\/m\/chat\/t-[^?]+\?said=Queued/);
-  assert.equal((await page("/m/send", { method: "POST", cookie, form: { csrf: csrfv, run: busy.taskId, text: "  " } })).headers.location.includes("err="), true, "an empty message is refused");
+  const empty = await page("/m/send", { method: "POST", cookie, form: { csrf: csrfv, run: busy.taskId, text: "  ", back: `/m/chat/${busy.taskId}` } });
+  assert.equal(empty.status, 400, "an empty message is refused");
+  const long = "x".repeat(20001);
+  const refused = await page("/m/send", { method: "POST", cookie, form: { csrf: csrfv, run: busy.taskId, text: long, back: "/m/chats" } });
+  assert.equal(refused.status, 400);
+  assert.match(refused.text, /follow-up too long/);
+  assert.ok(refused.text.includes(`>${long}</textarea>`), "the draft stays in the box");
+  assert.match(refused.text, new RegExp(`<option value="${busy.taskId}" selected>`), "and so does who it was for");
   assert.equal((await page("/m/send", { method: "POST", cookie, form: { run: busy.taskId, text: "no token" } })).status, 403);
   const events = (await api("GET", "/api/catchup?since=1h")).events.filter((e) => e.name === "mobile").map((e) => e.text);
   assert.ok(events.includes('iPad Safari: sent "What needs me today?"'), events.join("\n"));
+});
+
+/** The first `event` frame a fresh /m/events stream sends. */
+function firstEvent(event) {
+  return new Promise((resolve) => {
+    const req = http.request({ host: "127.0.0.1", port: MOBILE, path: "/m/events", headers: { Host: `192.168.1.20:${MOBILE}`, Cookie: cookie } }, (res) => {
+      let buf = "";
+      res.on("data", (c) => {
+        buf += c;
+        const m = new RegExp(`event: ${event}\ndata: ([^\n]*)\n`).exec(buf);
+        if (m) {
+          req.destroy();
+          resolve(m[1]);
+        }
+      });
+    });
+    req.on("error", () => {});
+    req.end();
+  });
+}
+
+test("a page's stamps match what the stream sends for the same state, so nothing reloads in a loop", async () => {
+  const live = await api("POST", "/api/tasks", { repo: REPO, title: "still running", brief: "stub:wait=5\nstub:report=ready-for-review" });
+  await waitFor(async () => (await api("GET", "/api/state")).jobs.running.includes(live.taskId), 10000, "running");
+  // A newer idle worker behind the running one: newest-made and live-first orders differ.
+  await new Promise((r) => setTimeout(r, 1100));
+  assert.equal((await api("POST", "/api/tasks", { repo: REPO, title: "not started", brief: "x", start: false })).ok, true);
+  const chats = await page("/m/chats", { cookie });
+  assert.equal(/data-workers="([^"]+)"/.exec(chats.text)[1], await firstEvent("workers"));
+  assert.equal(/data-inbox="([^"]+)"/.exec(chats.text)[1], await firstEvent("inbox"));
+  const act = await page("/m/activity", { cookie });
+  assert.equal(/data-events="([^"]+)"/.exec(act.text)[1], await firstEvent("events"));
+  await waitFor(async () => !(await api("GET", "/api/state")).jobs.running.includes(live.taskId), 15000, "done");
 });
 
 test("workers and a chat read back; revoke and off end the pairing", async () => {

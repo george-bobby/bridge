@@ -848,11 +848,13 @@ async function handle(req, res) {
     if (req.method === "POST" && verb === "followup") {
       try {
         const body = JSON.parse((await readBody(req)) || "{}");
-        if (!String(body.text || "").trim()) throw new Error("empty follow-up");
+        const text = String(body.text || "").trim();
+        if (!text) throw new Error("empty follow-up");
+        if (text.length > 20000) throw new Error("follow-up too long");
         // The composer sends what it is showing along with the message, so the
         // job can never run under options you changed but that hadn't landed.
         applyOpts(id, body.opts);
-        sendJson(res, 200, { ok: true, ...(await harness.followup(id, body.text, { mode: String(body.mode || "") })) });
+        sendJson(res, 200, { ok: true, ...(await harness.followup(id, text, { mode: String(body.mode || "") })) });
       } catch (e) {
         sendJson(res, 409, { ok: false, error: String(e.message || e) });
       }
