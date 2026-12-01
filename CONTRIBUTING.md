@@ -5,7 +5,7 @@ Thanks for helping. Bridge is two pieces: a zero-dependency Node server that run
 ## Layout
 
 ```
-app/        the desktop app (SwiftPM, SwiftUI); scripts/build.sh packages it
+app/        the desktop app (SwiftPM, SwiftUI) and BridgeServer, the server's launcher; scripts/build.sh packages both
 bin/        bridge, the agents' tool for the harness (spawn, status, declare, ...)
 data/       runtime state (gitignored; config.example.json is the template)
 docs/       guide/ (the user guide, also Settings › Docs in the app), dev/ (the reference behind AGENTS.md), the Slack app manifest, screenshots

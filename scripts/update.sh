@@ -257,27 +257,9 @@ else
   say "the app is already up to date"
 fi
 
-if (( RESTART )); then
-  step restarting
-  if [[ -f "$ROOT/.env" ]]; then
-    "$ROOT/scripts/install.sh" start || die "the server didn't restart (install.sh failed)"
-  elif launchctl print "gui/$UID/$DASH_LABEL" >/dev/null 2>&1; then
-    launchctl kickstart -k "gui/$UID/$DASH_LABEL" || die "couldn't restart the server"
-  else
-    die "nothing restarts the server: no .env for npm start, no launchd job"
-  fi
-  for _ in $(seq 1 60); do
-    curl -sf --max-time 1 -o /dev/null "http://127.0.0.1:$PORT/api/state" && break
-    sleep 0.5
-  done
-  curl -sf --max-time 2 -o /dev/null "http://127.0.0.1:$PORT/api/state" || die "the server isn't answering on :$PORT"
-  say "the server is back on :$PORT"
-else
-  say "the server keeps running"
-fi
-
 # Copy beside the installed app first and swap only once the copy is whole,
 # so a failed install leaves the running app and its bundle as they were.
+# Before the restart: the server starts from the new app's BridgeServer.
 if [[ -n "$NEW_APP" ]]; then
   APPS="$(dirname "$APP_DST")"
   NEXT="$APPS/.$(basename "$APP_DST").next"
@@ -293,6 +275,26 @@ if [[ -n "$NEW_APP" ]]; then
   rm -rf "$PREV"
   say "swapped in the new app"
 fi
+
+if (( RESTART )); then
+  step restarting
+  if [[ -f "$ROOT/.env" ]]; then
+    BRIDGE_APP="$APP_DST" "$ROOT/scripts/install.sh" start || die "the server didn't restart (install.sh failed)"
+  elif launchctl print "gui/$UID/$DASH_LABEL" >/dev/null 2>&1; then
+    launchctl kickstart -k "gui/$UID/$DASH_LABEL" || die "couldn't restart the server"
+  else
+    die "nothing restarts the server: no .env for npm start, no launchd job"
+  fi
+  for _ in $(seq 1 60); do
+    curl -sf --max-time 1 -o /dev/null "http://127.0.0.1:$PORT/api/state" && break
+    sleep 0.5
+  done
+  curl -sf --max-time 2 -o /dev/null "http://127.0.0.1:$PORT/api/state" || die "the server isn't answering on :$PORT"
+  say "the server is back on :$PORT"
+else
+  say "the server keeps running"
+fi
+
 step reopen
 # `open` only focuses a running instance, so the old app has to be gone first:
 # the app exits on "step reopen"; a stray pid gets a moment, then a push.

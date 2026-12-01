@@ -1358,12 +1358,13 @@ final class AppModel {
     }
 
     /// Same path as `npm start`: launchd owns the server, so it outlives the app.
+    /// It runs under this app's BridgeServer, so macOS asks for its privacy access as Bridge.
     private func startServer() {
         guard !API.root.isEmpty else { return }
         let p = Process()
         p.executableURL = URL(fileURLWithPath: "/bin/zsh")
         p.arguments = ["-lc", "cd \"$BRIDGE_ROOT\" && ./scripts/install.sh start"]
-        p.environment = ProcessInfo.processInfo.environment.merging(["BRIDGE_ROOT": API.root]) { $1 }
+        p.environment = ProcessInfo.processInfo.environment.merging(["BRIDGE_ROOT": API.root, "BRIDGE_APP": API.appPath]) { $1 }
         p.standardOutput = FileHandle.nullDevice
         p.standardError = FileHandle.nullDevice
         // A failed start allows another attempt (after a pause) instead of

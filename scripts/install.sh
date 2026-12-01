@@ -82,6 +82,21 @@ dashboard_start() {
   NODE_BIN="$(node -p 'process.execPath')"
   [[ -x "$NODE_BIN" ]] || { echo "error: could not resolve the node binary (got '$NODE_BIN')" >&2; exit 1; }
 
+  # Node runs under Bridge.app's BridgeServer (app/Sources/Server), so macOS's
+  # privacy prompts and lists (Screen Recording, Accessibility, Files and
+  # Folders) name Bridge, not node, for the server and every session it starts.
+  # BRIDGE_APP is the app that asked (the app, update.sh); before the app is
+  # built, or while its launcher won't run, node runs on its own. A browser
+  # download's quarantine flag is skipped: Gatekeeper would stop it with a dialog.
+  LAUNCHER=""
+  for app in "${BRIDGE_APP:-}" "$HOME/Applications/Bridge.app" /Applications/Bridge.app; do
+    [[ -n "$app" && -x "$app/Contents/MacOS/BridgeServer" ]] || continue
+    xattr -p com.apple.quarantine "$app/Contents/MacOS/BridgeServer" >/dev/null 2>&1 && continue
+    if "$app/Contents/MacOS/BridgeServer" --check 2>/dev/null; then LAUNCHER="$app/Contents/MacOS/BridgeServer"; break; fi
+  done
+  LAUNCH_SED=(-e "s|__LAUNCHER__|$LAUNCHER|g")
+  [[ -n "$LAUNCHER" ]] || LAUNCH_SED=(-e "/__LAUNCHER__/d")
+
   # Stop the old dashboard job BEFORE freeing the port — under KeepAlive it
   # would just respawn onto the port we're about to clear.
   bootout_wait "$DASH_LABEL"
@@ -101,7 +116,8 @@ dashboard_start() {
 
   rotate_logs
 
-  sed -e "s|__PROJ__|$PROJ|g" \
+  sed "${LAUNCH_SED[@]}" \
+      -e "s|__PROJ__|$PROJ|g" \
       -e "s|__LABEL__|$LABEL|g" \
       -e "s|__NODE__|$NODE_BIN|g" \
       -e "s|__PORT__|$PORT|g" \
