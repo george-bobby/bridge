@@ -15,14 +15,18 @@ These hold in every repo. A repo's own CLAUDE.md or AGENTS.md wins where it is s
 10. Report only checks you ran, and say plainly what went unverified.
 
 ### Pull requests
-11. After every push, re-check CI on the new head before calling a PR ready, and read every red check.
+11. After every push, wait for CI on the new head with one `gh pr checks <n> --watch` (no polling loop) before calling a PR ready, and read every red check.
 12. A code change re-syncs the PR description (and the ticket's, if it describes the change) in place.
 13. Opening a PR, writing its description and replying to review threads need no approval. Linear issues and comments and Slack messages are drafts for {{USER}} until they say post.
 
 ### Writing
 14. Anything under {{USER}}'s name is short and plain: a lead-in line, then a numbered list of complete sentences. No em-dashes (use colons or commas), no filler.
-15. Before creating a Linear issue, confirm; fold requests from one chat into its existing issue; plain titles under ten words; attach every source.
+15. Before creating a Linear issue, confirm (except one for a Slack thread {{USER}} handed over); fold requests from one chat into its existing issue; plain titles under ten words; attach every source.
+
+### Tickets
+16. A Linear issue or Slack thread to ship: follow the project's memory or the repo's flow where it has one; otherwise read all of it (images too), check it isn't already built, name a bug's cause before fixing, plan a large change with {{USER}} and build a small one.
+17. After opening a PR: link its Linear ticket (moved to In Review), assign {{USER}}, answer its review threads, and add screenshots for a UI change (`/capture` where installed).
 
 ### Working style
-16. At most one background subagent unless {{USER}} asks for more, each with its own scratch folder.
-17. Outputs that must outlive the session go in a git-ignored folder in the repo, not a scratch folder a restart wipes.
+18. At most one background subagent unless {{USER}} asks for more, each with its own scratch folder.
+19. Outputs that must outlive the session go in a git-ignored folder in the repo, not a scratch folder a restart wipes.

@@ -47,7 +47,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         switch self {
         case .general: return "Light or dark, which chats the sidebar keeps, where a chat scrolls when you send, and whether the Mac stays awake."
         case .agents: return "The agents on this Mac, and what a new session starts with."
-        case .instructions: return "What every session is told: the house rules for every repo, and how a new session works its task."
+        case .instructions: return "What every session is told: the house rules for every repo."
         case .mcp: return "What each agent loads: MCP servers and skills. Changes go into the agent's own folders and config."
         case .plugins: return "Plugins for every agent on this Mac, by agent. Changes go through each agent's own CLI."
         case .tokens: return "What the agents on this Mac spent, from CodeBurn, which MCP servers Bridge's sessions load, and the token savers you can switch on for them."
@@ -142,8 +142,7 @@ struct SettingEntry {
         .init(pane: .projects, title: "Projects", words: "project projects repository default add orchestrator", query: ""),
         .init(pane: .projects, title: "Relay", words: "relay orchestrator outcomes approvals digest workers project", query: "relay"),
         .init(pane: .projects, title: "Automation", words: "automation auto merge review resolve rebase decide workers project github account linear team", query: "automation"),
-        .init(pane: .instructions, title: "Common rules", words: "common rules house rules instructions prompt worktree rebase branch pr markdown edit", query: "common rules"),
-        .init(pane: .instructions, title: "Pipeline", words: "pipeline opening fetch new session first message plan build pr review markdown edit", query: "pipeline"),
+        .init(pane: .instructions, title: "Common rules", words: "common rules house rules instructions prompt worktree rebase branch pr ticket linear capture markdown edit", query: "common rules"),
         .init(pane: .mcp, title: "MCP servers", words: "mcp server tools customize", query: ""),
         .init(pane: .mcp, title: "Skills", words: "skills skill.md agents customize new skill", query: ""),
         .init(pane: .plugins, title: "Plugins", words: "plugins plugin claude code codex cursor devin marketplace install remove", query: ""),

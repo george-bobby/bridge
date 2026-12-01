@@ -21,10 +21,9 @@ This guide.
 
 ## Instructions
 
-The house rules and the pipeline, side by side, both in plain Markdown. Leave one blank to turn it off, or reset it to Bridge's default.
+The house rules, in plain Markdown, added to every worker's and orchestrator's instructions in every repository: work in a worktree off a fresh `main`, rebase before each push, verify on the running app, keep posts as drafts, and how to work a Linear issue or Slack thread through to a reviewed PR. A repository's own `CLAUDE.md` or `AGENTS.md` wins where it's stricter. Leave it blank to turn it off, or reset it to Bridge's default.
 
-- **House rules**: added to every worker's and orchestrator's instructions, in every repository: work in a worktree off a fresh `main`, rebase before each push, verify on the running app, keep posts as drafts. A repository's own `CLAUDE.md` or `AGENTS.md` wins where it's stricter.
-- **Pipeline**: the steps every new worker follows on its task: gather context, check it isn't built, plan or build, verify, open the PR and see it through review and CI. Add your team's own steps here.
+A project's own way of working a ticket (its team, its PR title format, a skill to follow) goes in that project's memory, which its workers read too.
 
 ## Customize
 

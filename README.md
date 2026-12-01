@@ -34,7 +34,7 @@ watch and steer all of it.
 - **Archive, don't delete**: done chats leave the sidebar and come back from Sessions › Archived; merged ones can archive themselves.
 - **Sources**: GitHub (any of your `gh` accounts), Linear, Slack, Vercel, incident.io, Granola, Datadog and Modal, cross-linked to the sessions working on them, plus each PR's preview deployment.
 - **Projects**: a memory per project shared by every agent (they propose, you approve), its own GitHub account, Linear team and automation, and **Default** for work outside a repo.
-- **Instructions**: the house rules and the pipeline every worker follows, edited side by side.
+- **Instructions**: the house rules every worker and orchestrator follows.
 - **Customize** each agent: MCP servers, skills and plugins.
 - **Lean on tokens**: plan usage at a glance, spend by agent and model, the MCP servers each role loads with their cost per call, and token savers.
 - **You stay in control**: routine writes pass, Slack, Linear and doc writes show you the exact text first, and force-pushes to main, deleting data and admin merges are refused.
@@ -50,7 +50,7 @@ watch and steer all of it.
 | ![Home](docs/screenshots/home.png) **Home**: what's running, what needs you, PRs and issues | ![Inbox](docs/screenshots/inbox.png) **Inbox**: asks waiting on you, decisions to tick off, activity |
 | ![Linear](docs/screenshots/linear.png) **Linear**: your issues with sub-issues as a tree | ![Command menu](docs/screenshots/palette.png) **⌘K**: commands and full-text search |
 | ![Connect](docs/screenshots/connect.png) **On your phone**: scan a code with Paseo and every chat comes with you | ![Vercel](docs/screenshots/vercel.png) **Vercel**: deployments across your teams, opened next to the session on that branch |
-| ![Orchestrator](docs/screenshots/orchestrator.png) **Orchestrator**: one per project, beside every chat, with Status and Summary on its message box | ![Instructions](docs/screenshots/rules.png) **Instructions**: house rules and the pipeline every session follows |
+| ![Orchestrator](docs/screenshots/orchestrator.png) **Orchestrator**: one per project, beside every chat, with Status and Summary on its message box | ![Instructions](docs/screenshots/rules.png) **Instructions**: the house rules every session follows |
 
 Every screenshot is the built-in demo (`npm run demo`): a fictional team, no real data.
 
@@ -88,7 +88,7 @@ and in the app under Settings › Docs.
 
 ```
 app/      SwiftUI app (SwiftPM)          server/   the Node server (stdlib only)
-bin/      bridge, the agents' tool       prompts/  orchestrator, worker, house rules and pipeline
+bin/      bridge, the agents' tool       prompts/  orchestrator, worker and house rules
 hooks/    guard.js                       test/     npm test, against a stub agent
 paseo/    the Paseo plugin (your phone)
 ```

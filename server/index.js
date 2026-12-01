@@ -31,7 +31,6 @@ const dotenv = require("./dotenv");
 const slack = env.demo ? require("./demo").slack : require("./slack");
 const watcher = require("./watch");
 const rules = require("./rules");
-const pipeline = require("./pipeline");
 const { json } = require("./text");
 
 const ROOT = path.join(__dirname, "..");
@@ -1260,8 +1259,8 @@ async function handle(req, res) {
   }
 
   // --- toggles + settings --------------------------------------------------
-  // Common rules and the pipeline share one shape: { text, default, custom }.
-  const editable = { "/api/rules": rules, "/api/pipeline": pipeline }[p];
+  // Common rules: { text, default, custom }.
+  const editable = { "/api/rules": rules }[p];
   if (editable && (req.method === "GET" || req.method === "POST")) {
     try {
       if (req.method === "GET") return sendJson(res, 200, { ok: true, ...editable.get() });

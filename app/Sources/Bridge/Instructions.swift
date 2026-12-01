@@ -1,9 +1,8 @@
 import SwiftUI
 
-/// One of the Markdown files the server ships a default for (`GET`/`POST
-/// path` with `{text}` or `{reset}`): the common rules (server/rules.js,
-/// prompts/rules.md until edited, then data/rules.md) and the pipeline
-/// (server/pipeline.js, prompts/pipeline.md, then data/pipeline.md).
+/// A Markdown file the server ships a default for (`GET`/`POST path` with
+/// `{text}` or `{reset}`): the common rules (server/rules.js,
+/// prompts/rules.md until edited, then data/rules.md).
 @MainActor
 final class MarkdownFile: ObservableObject, Identifiable {
     let title: String
@@ -45,44 +44,31 @@ final class MarkdownFile: ObservableObject, Identifiable {
     }
 }
 
-/// Settings › Instructions: what every session is told. The common rules and
-/// the pipeline side by side, each half the page and its full height, edited
-/// in place: Revert while dirty, Reset to default once it's your own, ⌘S saves.
+/// Settings › Instructions: what every session is told. The common rules,
+/// the page's full height, edited in place: Revert while dirty, Reset to
+/// default once it's your own, ⌘S saves.
 struct InstructionsSettings: View {
     @Environment(AppModel.self) var model
     let q: String
     @StateObject private var rules = MarkdownFile("Common rules", "/api/rules",
         detail: "Every session's house rules, on top of each repo's CLAUDE.md or AGENTS.md",
         help: "Added to every worker's and orchestrator's instructions, in every repo. {{USER}} becomes your name. Clear it to turn the rules off",
-        words: "common rules house rules instructions prompt worktree rebase branch pr markdown edit")
-    @StateObject private var pipeline = MarkdownFile("Pipeline", "/api/pipeline",
-        detail: "How a new session works its task, sent with it in its first message",
-        help: "Sent after the task in a new session's first message (Linear, Slack, New task, bridge spawn, relaunch), for every agent. {{URL}} is the task's Linear or Slack link, {{BRIEF}} the brief's path, {{USER}} your name, {{BRIDGE}} the bridge tool. Clear it to turn it off",
-        words: "pipeline opening fetch new session first message linear slack plan build pr review markdown edit")
+        words: "common rules house rules instructions prompt worktree rebase branch pr ticket linear capture markdown edit")
 
     var body: some View {
-        let shown = [rules, pipeline].filter { Prefs.hit(q, $0.words) }
         Group {
-            if !shown.isEmpty {
-                GeometryReader { g in
-                    let w = max((g.size.width - 20 * CGFloat(shown.count - 1)) / CGFloat(shown.count), 0)
-                    Grid(alignment: .topLeading, horizontalSpacing: 20, verticalSpacing: 10) {
-                        GridRow {
-                            ForEach(shown) { MarkdownFileHeader(file: $0).frame(width: w, alignment: .leading) }
-                        }
-                        GridRow {
-                            ForEach(shown) { MarkdownFileEditor(file: $0).frame(width: w).frame(maxHeight: .infinity) }
-                        }
-                    }
+            if Prefs.hit(q, rules.words) {
+                VStack(alignment: .leading, spacing: 10) {
+                    MarkdownFileHeader(file: rules)
+                    MarkdownFileEditor(file: rules).frame(maxHeight: .infinity)
                 }
-                // In a search's results the page scrolls: the editors get a height of their own.
+                // In a search's results the page scrolls: the editor gets a height of its own.
                 .frame(height: q.isEmpty ? nil : 460)
                 .padding(.bottom, q.isEmpty ? 0 : 28)
             }
         }
-        .background(Button("") { for f in [rules, pipeline] where f.dirty { f.post(["text": f.text], done: "\(f.title) saved", model) } }.keyboardShortcut("s").opacity(0).allowsHitTesting(false))
+        .background(Button("") { if rules.dirty { rules.post(["text": rules.text], done: "\(rules.title) saved", model) } }.keyboardShortcut("s").opacity(0).allowsHitTesting(false))
         .task { await rules.load() }
-        .task { await pipeline.load() }
     }
 }
 

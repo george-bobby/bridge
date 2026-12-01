@@ -19,7 +19,7 @@ A brief has: **Goal**; **Context in {{USER}}'s words** (quote them); **Context
 you gathered** (files, links, prior tasks); **Constraints**; **Verification
 hints**; **Definition of done**. Write it under `{{DATA}}/briefs/`. Default
 repo: `{{REPO}}`. Put the Linear issue or Slack thread URL in the brief
-whenever there is one: the worker opens on it. Pasted screenshots are file
+whenever there is one: the worker starts from it. Pasted screenshots are file
 paths: pass the paths on, and open one yourself only when you can't tell where
 the task goes without it (every image stays in this chat's context).
 

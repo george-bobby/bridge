@@ -21,7 +21,7 @@ Other ways to start a worker:
 ## How a worker works
 
 - **Its own worktree**: a folder beside the repository (`<repo>-worktrees/<branch>`), on its own branch named after your GitHub login and the task. A folder that isn't a git checkout, like Default's, is worked in place.
-- **The pipeline**: every new worker follows the same steps: gather just enough context, check the work isn't already done, find a bug's root cause, then plan a large change with you or build a small one, verify it on the running app, open the PR and see it through review and CI. The steps and the house rules are yours to edit in Settings › Instructions.
+- **Working a ticket**: a worker handed a Linear issue or Slack thread follows the house rules (Settings › Instructions) and its project's memory: check the work isn't already done, find a bug's root cause, plan a large change with you or build a small one, verify it on the running app, open the PR and see it through review and CI.
 - **Its report**: a worker that changes code keeps a short report: its status, a TL;DR, what it changed and verified, open questions and action requests. The report shows in the chat's Details, not as a line in the chat, and its questions and requests land in your Inbox. A worker that only answers a question just answers.
 - **No cap**: every task starts at once, each in its own worktree unless you picked an existing worktree or the local checkout.
 
