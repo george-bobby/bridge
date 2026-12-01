@@ -149,7 +149,9 @@ function resolve() {
  * jobs.identityLine tells its sessions): a global `GITHUB_LOGIN` (documented
  * as "default: gh's login") can't express a per-repo account, so for that one
  * key the order is project > .env > facts. The project's `linear` team key is
- * a lesser fallback: it joins the Settings pick and still loses to .env.
+ * a lesser fallback: it joins the Settings pick and still loses to .env —
+ * except its "none" pick, which takes the project off Linear entirely: no
+ * team resolves at all, so the rendered pipeline skill drops every ticket step.
  */
 function apply(e = env, facts = cached(), config = safeConfig()) {
   const raw = e.raw;
@@ -166,8 +168,13 @@ function apply(e = env, facts = cached(), config = safeConfig()) {
   set("linearWorkspace", raw.linearWorkspace || li.workspace);
   const pick = (config.harness || {}).linearTeam || (project && project.linear);
   const team = (li.teams || []).find((t) => t.key === pick) || (raw.linearTeam ? null : (li.teams || [])[0]);
-  set("linearTeam", raw.linearTeam || (team && team.name));
-  set("linearIssuePrefix", raw.linearIssuePrefix || (team && team.key) || "ISSUE");
+  if (project && project.linear === "none") {
+    e.linearTeam = "";
+    e.linearIssuePrefix = "";
+  } else {
+    set("linearTeam", raw.linearTeam || (team && team.name));
+    set("linearIssuePrefix", raw.linearIssuePrefix || (team && team.key) || "ISSUE");
+  }
   set("targetRepo", repo.path);
   set("githubRepo", raw.githubRepo || ((facts.repo || {}).path === repo.path ? (facts.repo || {}).github : ""));
   set("productName", raw.productName || repo.name || "the product");
@@ -217,4 +224,4 @@ function summary() {
   };
 }
 
-module.exports = { resolve, apply, cached, summary, slugOf };
+module.exports = { resolve, apply, cached, summary, slugOf, pipelineRepo };

@@ -53,6 +53,18 @@ test("the pipeline's picked project supplies its GitHub account and Linear team"
   }
 });
 
+test("a project's \"none\" pick takes it off Linear entirely", () => {
+  fs.writeFileSync(path.join(tmp, "projects.json"), JSON.stringify([{ id: "web", name: "web", path: "/repo/web", linear: "none" }]));
+  try {
+    // Even an explicit .env LINEAR_TEAM loses to the pick: no team resolves, so
+    // the rendered pipeline skill drops every ticket step.
+    const e = id.apply(fresh({ linearTeam: "Web", linearIssuePrefix: "WEB" }), facts, { harness: { pipelineProject: "web" } });
+    assert.deepEqual([e.linearTeam, e.linearIssuePrefix], ["", ""]);
+  } finally {
+    fs.rmSync(path.join(tmp, "projects.json"), { force: true });
+  }
+});
+
 test("nothing known: the old defaults", () => {
   const e = id.apply(fresh(), {}, {});
   assert.deepEqual([e.branchPrefix, e.slackUserName, e.linearIssuePrefix, e.pipelineModel], ["task", "the user", "ISSUE", "opus"]);

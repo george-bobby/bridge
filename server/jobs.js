@@ -340,8 +340,8 @@ function projectOf(run) {
  * A project's automation settings as a few lines for the worker prompt: only
  * what differs from the house rules, nothing at all when everything is default.
  */
-function automationBlock(auto) {
-  const a = projects.automation(auto);
+function automationBlock(project) {
+  const a = projects.automation(project && project.auto);
   const lines = [
     a.review && "- Review: after opening the PR, run the repo's review flow (the `/review` skill where installed, else a careful self-review of the diff), fix what it finds and push.",
     a.resolve && "- Resolve: work every review thread on your PR: fix the real ones, reply briefly to all (like the `/resolve` skill).",
@@ -350,19 +350,24 @@ function automationBlock(auto) {
     !a.rebase && "- Rebase: optional in this project; rebase onto `origin/main` only to resolve conflicts.",
   ].filter(Boolean);
   if (!lines.length) return "";
-  return `## This project's automation\n\n${lines.join("\n")}\n- None of this extends to Slack, Linear or new threads anywhere: those stay drafts for {{USER}}.\n`;
+  const outward = project && project.linear === "none" ? "Slack or new threads" : "Slack, Linear or new threads";
+  return `## This project's automation\n\n${lines.join("\n")}\n- None of this extends to ${outward} anywhere: those stay drafts for {{USER}}.\n`;
 }
 
-/** One line for a project's GitHub account and Linear team, or "". */
+/** One line for a project's GitHub account and Linear team, or "". A "none"
+ *  pick adds the no-Linear line instead of the team clause. */
 function identityLine(project) {
   const g = project && project.github;
   const li = project && project.linear;
   if (!g && !li) return "";
   const parts = [
     g && `commits, \`gh\` and pushes already run as GitHub \`${g.login}\` (don't switch gh accounts or set git user)`,
-    li && `its Linear team is \`${li}\` (issues, keys and branch names)`,
+    li && li !== "none" && `its Linear team is \`${li}\` (issues, keys and branch names)`,
   ].filter(Boolean);
-  return `- This project: ${parts.join("; ")}.`;
+  return [
+    parts.length ? `- This project: ${parts.join("; ")}.` : "",
+    li === "none" ? "- This project has no Linear tickets: skip every Linear step (no issue, key or branch name)." : "",
+  ].filter(Boolean).join("\n");
 }
 
 /** The appended system prompt for a session: worker contract or orchestrator. */
@@ -379,7 +384,8 @@ function systemPrompt(run, config) {
       REPO: project ? project.path : resolveWorkdir(),
     });
     const mcp = mcpPolicy("orchestrator", config) === "none" ? `${MCP_OFF}\n\n` : "";
-    return `${base}\n\n${relayLine(relayOf(run))}\n\n${mcp}${house}${orchestratorRoster(run)}\n`;
+    const ident = project && project.linear === "none" ? `${identityLine(project)}\n\n` : "";
+    return `${base}\n\n${ident}${relayLine(relayOf(run))}\n\n${mcp}${house}${orchestratorRoster(run)}\n`;
   }
   const p = tasks.paths(run.runId);
   const meta = tasks.readMeta(run.runId) || {};
@@ -403,7 +409,7 @@ function systemPrompt(run, config) {
           "",
           memory.block((config.harness && config.harness.pipelineProject) || projects.of(run, meta)),
         ].join("\n");
-  const auto = fill(automationBlock(project && project.auto), { USER });
+  const auto = fill(automationBlock(project), { USER });
   return `${fill(read("worker.md"), { USER, BRIDGE, TASK_ID: run.runId, REPORT: p.report, BRIEF: p.brief, WHERE: where }).trimEnd()}\n\n${auto ? `${auto}\n` : ""}${house}`;
 }
 
@@ -509,6 +515,10 @@ ${rule ? `- ${rule}\n` : ""}- ${ASK_RULE}
  */
 function buildPipelinePrompt(run, config, opts) {
   const rule = ruleFor(run, opts);
+  // The pipeline project is what the rendered skill was built against; a "none"
+  // pick there leaves it no Linear steps, so the ticket toggle can't be on.
+  const pp = projects.get(require("./identity").pipelineRepo(config).project);
+  const noLinear = !!(pp && pp.linear === "none");
   const arg = {
     permalink: run.permalink || undefined,
     channel: run.channelId || run.channel || "",
@@ -517,7 +527,7 @@ function buildPipelinePrompt(run, config, opts) {
     text: run.text || "",
     runId: run.runId,
     toggles: {
-      createLinearIssue: !!config.createLinearIssue,
+      createLinearIssue: !!config.createLinearIssue && !noLinear,
       botReview: !!config.botReview,
       saveToMemory: !!config.saveToMemory,
       reply: !!config.reply,

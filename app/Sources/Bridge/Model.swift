@@ -122,6 +122,8 @@ struct Project: Identifiable, Hashable {
     var relay: Bool { j["relay"].bool }
     /// Its orchestrator's and new workers' agent; "" follows Settings' default.
     var agent: String { j["agent"].string }
+    /// Its Linear team set to None: no tickets, no issue affordances on its sessions.
+    var noLinear: Bool { j["linear"].string == "none" }
     var shortPath: String { path.hasPrefix(NSHomeDirectory()) ? "~" + path.dropFirst(NSHomeDirectory().count) : path }
 }
 

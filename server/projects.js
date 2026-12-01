@@ -74,7 +74,8 @@ function applyRelay(target, patch) {
 /**
  * A project's GitHub account ({login, host, name, email}: the route checks it
  * with gh and fills the commit identity) and Linear team key ("WEB"). Empty
- * clears either. Applied in place to the stored object.
+ * clears either; "none" takes the project off Linear entirely (no tickets).
+ * Applied in place to the stored object.
  */
 function applyIdentity(target, patch) {
   if (patch.github !== undefined) {
@@ -84,8 +85,9 @@ function applyIdentity(target, patch) {
   }
   if (patch.linear !== undefined) {
     const key = String(patch.linear || "").trim().toUpperCase();
-    if (key && !/^[A-Z][A-Z0-9]{0,9}$/.test(key)) throw new Error(`not a Linear team key: ${patch.linear}`);
-    if (key) target.linear = key;
+    if (key && !/^[A-Z][A-Z0-9]{0,9}$/.test(key) && key !== "NONE") throw new Error(`not a Linear team key: ${patch.linear}`);
+    if (key === "NONE") target.linear = "none";
+    else if (key) target.linear = key;
     else delete target.linear;
   }
 }

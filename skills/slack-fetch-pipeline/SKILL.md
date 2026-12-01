@@ -1,6 +1,6 @@
 ---
 name: slack-fetch-pipeline
-description: Turn one Slack thread about {{PRODUCT_NAME}} into shipped work, when {{SLACK_USER_NAME}} hands it over from the bridge dashboard or with "/slack-fetch-pipeline <slack-thread-url>". Reads the thread -> root-causes it to a true/false-positive verdict (code, read-only prod, logs) -> drafts a Linear ticket in team {{LINEAR_TEAM}} -> builds in a fresh worktree (or plans big work) -> verifies -> opens the PR on {{GITHUB_REPO}} -> waits for the review bots -> /resolve -> folds thread follow-ups into the same PR -> drafts the Slack reply. Never started by a timer.
+description: Turn one Slack thread about {{PRODUCT_NAME}} into shipped work, when {{SLACK_USER_NAME}} hands it over from the bridge dashboard or with "/slack-fetch-pipeline <slack-thread-url>". Reads the thread -> root-causes it to a true/false-positive verdict (code, read-only prod, logs) -> {{IF LINEAR_TEAM}}drafts a Linear ticket in team {{LINEAR_TEAM}} -> {{ENDIF}}builds in a fresh worktree (or plans big work) -> verifies -> opens the PR on {{GITHUB_REPO}} -> waits for the review bots -> /resolve -> folds thread follow-ups into the same PR -> drafts the Slack reply. Never started by a timer.
 argument-hint: <slack-thread-url | {json from the dashboard}>
 ---
 
@@ -26,7 +26,7 @@ A bare Slack URL (terminal) or JSON (dashboard):
 
 ```json
 {"permalink": "https://…/archives/C0123/p1719000000000100", "channel": "C0123", "thread_ts": "1719000000.000100", "runId": "1719000000.000100",
- "toggles": {"createLinearIssue": true, "botReview": true, "saveToMemory": true, "reply": true}}
+ "toggles": {{{IF LINEAR_TEAM}}"createLinearIssue": true, {{ENDIF}}"botReview": true, "saveToMemory": true, "reply": true}}
 ```
 
 From a bare URL: `channel` is the `C…` after `/archives/`; the message ts is the
@@ -36,8 +36,8 @@ Unparseable: stop and say so.
 
 ## Gates ({{SLACK_USER_NAME}}'s call)
 
-1. **Creating a Linear issue** (§4)
-2. **Building big work** after the plan (§5)
+{{IF LINEAR_TEAM}}1. **Creating a Linear issue** (§4)
+{{ENDIF}}2. **Building big work** after the plan (§5)
 3. **A backwards-incompatible change** (API contract, renamed field, data shape, removed endpoint)
 4. **Who gets a new feature** (roles, permissions), if the thread doesn't say
 5. **Posting the Slack reply** (§10)
@@ -45,10 +45,10 @@ Unparseable: stop and say so.
 Ask with `AskUserQuestion`: short, standalone, recommended option first. Never
 guess past a gate; an unanswered one keeps the run blocked.
 
-**Under the harness, gates 1 and 5 are the tool call itself**: the guard shows
-{{SLACK_USER_NAME}} the exact payload of every Linear write and Slack post (a
-denial carries their edit). So write the draft out, then call `save_issue` /
-`slack_send_message` directly. From a plain terminal, ask first.
+**Under the harness, {{IF LINEAR_TEAM}}gates 1 and 5 are{{ELSE}}gate 5 is{{ENDIF}} the tool call itself**: the guard shows
+{{SLACK_USER_NAME}} the exact payload of every {{IF LINEAR_TEAM}}Linear write and {{ENDIF}}Slack post (a
+denial carries their edit). So write the draft out, then call {{IF LINEAR_TEAM}}`save_issue` /
+{{ENDIF}}`slack_send_message` directly. From a plain terminal, ask first.
 
 ## Guardrails
 
@@ -56,7 +56,7 @@ denial carries their edit). So write the draft out, then call `save_issue` /
   against prod or shared environments. Fixes ship as a PR.
 - **Stay in scope:** `{{TARGET_SCOPE}}` in `{{TARGET_REPO}}`. A thread about
   anything else: no code, say so in the reply.
-- **Outgoing text** (reply, Linear, PR body, review replies): no em dashes,
+- **Outgoing text** (reply, {{IF LINEAR_TEAM}}Linear, {{ENDIF}}PR body, review replies): no em dashes,
   bare URLs (never `<url|label>` or `[label](url)`), no secrets, PII or raw
   prod data.
 - **`gh` as {{GITHUB_LOGIN}}:** `GH_TOKEN=$(gh auth token --user {{GITHUB_LOGIN}}) gh …`.
@@ -76,8 +76,8 @@ stage to the dashboard (best-effort, always exits 0, never retry it):
 {{PROJECT_DIR}}/scripts/emit.sh "<runId>" <phase> "<one line, past tense>" [key=value ...]
 ```
 
-Phases, in order: `context` · `root-cause` · `verdict` · `linear`
-(`linearUrl=`) · `plan` (the whole plan) · `build` · `verify` · `pr` (`prUrl=`)
+Phases, in order: `context` · `root-cause` · `verdict`{{IF LINEAR_TEAM}} · `linear`
+(`linearUrl=`){{ENDIF}} · `plan` (the whole plan) · `build` · `verify` · `pr` (`prUrl=`)
 · `review` · `resolve` · `sweep` · `memory` · `reply`.
 
 `context` must carry who asked and what they said; the dashboard only knows the link:
@@ -96,8 +96,9 @@ Phases, in order: `context` · `root-cause` · `verdict` · `linear`
 - Note the claim, the reporter, the time window, every entity id, error
   strings and links.
 - **Note the newest message `ts`**: §9 uses it to spot follow-ups.
-- **Linear:** follow a linked issue, else one `list_issues` search in team
+{{IF LINEAR_TEAM}}- **Linear:** follow a linked issue, else one `list_issues` search in team
   {{LINEAR_TEAM}}. Found: `get_issue` + `list_comments`, skip §4, and that issue is the spec.
+{{ENDIF}}
 
 ## 2. Root cause (bug reports)
 
@@ -124,7 +125,7 @@ Search routes, components, models, config options and feature flags for the
 feature or a close equivalent. Exists (even partly or behind a flag) -> don't
 rebuild; explain how to turn it on in §10. Doesn't exist and worth building -> §4.
 
-## 4. Linear ticket (`createLinearIssue`)
+{{IF LINEAR_TEAM}}## 4. Linear ticket (`createLinearIssue`)
 
 The ticket's key goes in the PR title. Toggle off and no ticket found -> no key.
 
@@ -142,7 +143,9 @@ pages, screenshots described). Team {{LINEAR_TEAM}}{{LINEAR_PROJECT_CLAUSE}},
 assignee me, status In Progress.
 
 **Gate 1**, then `save_issue`, then `get_issue` for the key, URL and
-`gitBranchName`. From here the issue is the spec.
+`gitBranchName`. From here the issue is the spec.{{ELSE}}## 4. Linear ticket
+
+This project has no Linear tickets: nothing to file, search or move.{{ENDIF}}
 
 ## 5. Build or plan
 
@@ -157,7 +160,7 @@ Write it to `{{PROJECT_DIR}}/data/runs/plans/<runId>.md`, then
 `emit.sh "<runId>" plan "$(cat <that file>)"`. Cover: verdict + root cause at
 `path:line`; why it's too big to just build; ordered steps naming files;
 open questions with your recommended answers; rejected alternatives. It never
-goes to Slack or Linear.
+goes to Slack{{IF LINEAR_TEAM}} or Linear{{ENDIF}}.
 
 ## 6. Implement
 
@@ -167,7 +170,7 @@ git -C {{TARGET_REPO}} worktree add -b <branch> {{WORKTREE_ROOT}}/<branch-withou
 {{PROJECT_DIR}}/scripts/emit.sh "<runId>" build "Worktree ready" worktree=<abs path> branch=<branch>
 ```
 
-`<branch>` is the issue's `gitBranchName` (no ticket: one short kebab name).
+`<branch>` is {{IF LINEAR_TEAM}}the issue's `gitBranchName` (no ticket: one short kebab name){{ELSE}}one short kebab name{{ENDIF}}.
 
 - **Setup:** a fresh worktree has no env files or installed dependencies.
   Follow the repo's setup docs; copy env files by name, never print or commit them.
@@ -183,11 +186,11 @@ tests covering what you changed. Name anything unverified.
 ## 8. PR and review
 
 - **One squashed, signed commit** on the latest `origin/main`, message = PR title.
-- **Title** `type(scope): <Linear title> ({{LINEAR_ISSUE_PREFIX}}-NNNNN)`, matching
-  `git log origin/main --oneline -20`. Wrong title? Rename the ticket first.
+- **Title** {{IF LINEAR_TEAM}}`type(scope): <Linear title> ({{LINEAR_ISSUE_PREFIX}}-NNNNN)`, matching
+  `git log origin/main --oneline -20`. Wrong title? Rename the ticket first.{{ELSE}}`type(scope): <title>`, matching `git log origin/main --oneline -20`.{{ENDIF}}
 - **Body:** the repo's PR template, short, with real click-through steps, only
-  checks actually run, and caveats that affect merging. Link the issue and the thread.
-- **Open ready**, then move Linear to In Review:
+  checks actually run, and caveats that affect merging. Link {{IF LINEAR_TEAM}}the issue and {{ENDIF}}the thread.
+- **Open ready**{{IF LINEAR_TEAM}}, then move Linear to In Review{{ENDIF}}:
 
   ```bash
   GH_TOKEN=$(gh auth token --user {{GITHUB_LOGIN}}) gh pr create --repo {{GITHUB_REPO}} \
@@ -213,7 +216,7 @@ Compare each against `gh pr diff <n>`:
 - **Covered** -> nothing.
 - **Needs code** (missed case, spec correction, same mechanism) -> same
   worktree, branch and PR; §6 and §7; rebase and push `--force-with-lease`;
-  repeat §8's bot wait. Then update the Linear description and the PR body
+  repeat §8's bot wait. Then update {{IF LINEAR_TEAM}}the Linear description and {{ENDIF}}the PR body
   **in place** (no "Update:" blocks, titles untouched).
 - **A question** -> answer it in the reply.
 - **Out of scope or big** -> don't build; name it in the reply.
@@ -233,8 +236,8 @@ files themselves.
 
 Off -> post nothing. On -> one message in the thread, as {{SLACK_USER_NAME}}, for a
 non-engineer, leading with the answer: the verdict (bug / not a bug / already
-exists / needs a plan), the root cause in plain words, PR and Linear as bare
-URLs, what follow-ups changed, and anything left out. Lead-in sentences and
+exists / needs a plan), the root cause in plain words, {{IF LINEAR_TEAM}}PR and Linear as bare
+URLs{{ELSE}}the PR as a bare URL{{ENDIF}}, what follow-ups changed, and anything left out. Lead-in sentences and
 short bullets, no headers or bold. Planned instead of built: one line on what
 and why, never the plan itself.
 
@@ -247,11 +250,11 @@ and why, never the plan itself.
    every time you end a turn. `ready-for-review` once §8 to §10 are done;
    `needs-input` or `blocked` at a gate or blocker.
 2. **Return value** (dashboard): end with only
-   `{"action":"acted","outcome":"<verdict + what shipped>","prUrl":"","linearUrl":""}`.
+   `{"action":"acted","outcome":"<verdict + what shipped>","prUrl":""{{IF LINEAR_TEAM}},"linearUrl":""{{ENDIF}}}`.
    Use `"skipped"` for false positive, already built, planned, out of scope or
    stopped at a gate, and `"error"` on failure. From a terminal, give the same
    facts as a short summary.
 
 **Done when** every applicable step ran: thread and media read, verdict
-committed, ticket gated, built or planned, checks green and seen working, PR
+committed, {{IF LINEAR_TEAM}}ticket gated, {{ENDIF}}built or planned, checks green and seen working, PR
 ready and reviewed, follow-ups folded in, reply gated, and **nothing mutated in prod**.

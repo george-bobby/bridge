@@ -79,7 +79,7 @@ struct ProjectAutomation: View {
             }
         }
         if Prefs.hit(q, "linear team key issues branches") {
-            SRow(title: "Linear team", detail: "Issues and branch names for this project; overrides the team in Sources › Linear") {
+            SRow(title: "Linear team", detail: "Issues and branch names for this project; overrides the team in Sources › Linear. None takes it off Linear entirely") {
                 SSelect(value: p.j["linear"].string, choices: linearChoices(p)) { v in
                     Task { await model.updateProject(p.id, ["linear": v]) }
                 }
@@ -96,7 +96,7 @@ struct ProjectAutomation: View {
     }
 
     func linearChoices(_ p: Project) -> [(String, String)] {
-        var out: [(String, String)] = [("", "Same as Sources › Linear")]
+        var out: [(String, String)] = [("", "Same as Sources › Linear"), ("none", "None (no Linear tickets)")]
         for t in model.identity["linear"]["teams"].array { out.append((t["key"].string, "\(t["name"].string) · \(t["key"].string)")) }
         let cur = p.j["linear"].string
         if !cur.isEmpty && !out.contains(where: { $0.0 == cur }) { out.append((cur, cur)) }

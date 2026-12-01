@@ -46,7 +46,7 @@ Paste a Slack thread link on the New task page, or Start session on a thread, an
 - **Works in**: the project Slack threads are worked in
 - **Model**: the Claude model the pipeline runs on
 - **Draft the reply in the thread**: posted only after you approve it
-- **Offer a Linear ticket**: created only after you approve it
+- **Offer a Linear ticket**: created only after you approve it; off when the pipeline's project has no Linear team (Settings › Projects)
 - **Wait for bot review, then resolve**: once the PR is open, wait for the review bots, then resolve their comments
 - **Propose memories**: nothing is saved without your approval
 

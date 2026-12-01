@@ -623,7 +623,7 @@ struct PaneHeader: View {
             HStack(spacing: 8) {
                 if let s {
                     SessionIcon(session: s, size: 13)
-                    if !narrow && !s.issueKey.isEmpty && !s.title.hasPrefix(s.issueKey) {
+                    if !narrow && !s.issueKey.isEmpty && !model.noLinear(s) && !s.title.hasPrefix(s.issueKey) {
                         Text(s.issueKey).font(T.mono(11.5)).foregroundStyle(T.text3).fixedSize()
                     }
                 }
