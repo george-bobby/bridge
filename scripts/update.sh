@@ -104,12 +104,28 @@ BRANCH=""; BEHIND=0; AHEAD=0; MERGE=0; REASON=""; ERROR=""
 OLD_HEAD=""; NEW_HEAD=""; SERVER_UP=0; SERVER_HEAD=""; SERVER_STALE=""
 LATEST=""; DMG_URL=""; CURRENT=""; TARGET=""
 
-# The latest release: its version and DMG. Failures land in ERROR.
+# The latest release: its version and DMG. Failures land in ERROR, with
+# GitHub's reason (the check never signs in).
 release() {
-  local url json
+  local url out json code left reset rc=0
   url="$(releases_url)"
   [[ -n "$url" ]] || { ERROR="origin isn't a GitHub repo"; return; }
-  json="$(curl -sfL --max-time 15 -H 'Accept: application/vnd.github+json' "$url")" || { ERROR="couldn't reach $url"; return; }
+  # The body, then a line with the status and GitHub's rate-limit headers.
+  out="$(curl -sL --max-time 15 -H 'Accept: application/vnd.github+json' -w '\n%{http_code} %header{x-ratelimit-remaining} %header{x-ratelimit-reset}' "$url")" || rc=$?
+  read -r code left reset <<<"${out##*$'\n'}"
+  json="${out%$'\n'*}"
+  case "$code" in
+    200|000) (( rc == 0 )) || { ERROR="couldn't reach $url; check the connection and try again"; return; } ;;
+    403|429)
+      if [[ "$left" == 0 && -n "$reset" ]]; then
+        ERROR="GitHub's hourly limit for requests without a sign-in is used up on this network; try again after $(node -e 'process.stdout.write(new Date(process.argv[1]*1000).toTimeString().slice(0,5))' "$reset")"
+      else
+        ERROR="GitHub turned the check away (HTTP $code); try again later"
+      fi
+      return ;;
+    404) ERROR="GitHub has no release at $url: none is published, or the repo is private (the check doesn't sign in)"; return ;;
+    *) ERROR="GitHub answered HTTP $code for $url; try again later"; return ;;
+  esac
   LATEST="$(node -e 'try{process.stdout.write(String(JSON.parse(process.argv[1]).tag_name||"").replace(/^v/,""))}catch{}' "$json")"
   DMG_URL="$(node -e 'try{const a=(JSON.parse(process.argv[1]).assets||[]).find(a=>/\.dmg$/.test(a.name));process.stdout.write(a?a.browser_download_url:"")}catch{}' "$json")"
   [[ -n "$LATEST" ]] || ERROR="no release found at $url"
@@ -138,6 +154,14 @@ collect() {
       elif [[ -n "$(gitrepo status --porcelain --untracked-files=no)" ]]; then REASON="uncommitted changes in the checkout"
       elif (( AHEAD > 0 )); then REASON="$AHEAD unpushed commit(s) on main"
       else MERGE=1; fi
+    fi
+    # A feed behind origin's newest release tag gave an old answer (a saved
+    # copy, a cache): it can't say what's latest, so it's no "up to date".
+    local tag
+    tag="$(gitrepo tag --merged refs/remotes/origin/main -l 'v[0-9]*' --sort=-v:refname 2>/dev/null | head -1)"
+    if [[ -z "$ERROR" && -n "$tag" ]] && newer_than "${tag#v}" "$LATEST"; then
+      ERROR="$(releases_url) says the latest release is v$LATEST, but origin already has $tag: that's an old copy"
+      [[ -n "${BRIDGE_RELEASES_URL:-}" ]] && ERROR+=" (BRIDGE_RELEASES_URL is set: quit Bridge and open it from Finder or the Dock to check GitHub)"
     fi
   else
     REASON="not a git checkout"
@@ -316,5 +340,7 @@ if [[ -n "${BRIDGE_APP_PID:-}" ]]; then
   done
   kill -9 "$BRIDGE_APP_PID" 2>/dev/null || true
 fi
-open "$APP_DST" || die "couldn't open $APP_DST"
+# With launchd's environment, as from the Dock: `open` hands the new app this
+# run's, and a one-off BRIDGE_RELEASES_URL would answer every later check.
+env -i /usr/bin/open "$APP_DST" || die "couldn't open $APP_DST"
 say "done: v$(plist CFBundleShortVersionString) on $(gitrepo rev-parse --short HEAD 2>/dev/null || echo '?'), server on :$PORT"

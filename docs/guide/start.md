@@ -67,7 +67,7 @@ BRIDGE_PORT=4420 ~/Applications/Bridge.app/Contents/MacOS/Bridge   # terminal 2
 
 ## Update
 
-Every change merged to `main` is published as a release on GitHub. Bridge never checks on its own: choose Help › Check for Updates… or the Check for updates button in Settings. If a newer release is out, it tells you what will change, then moves Bridge's folder to that release, replaces the app (the release's download, or a rebuild if you built Bridge yourself), restarts the server if the release changed it and reopens. By hand: `git pull`, then `npm restart` and `npm run app`.
+Every change merged to `main` is published as a release on GitHub. Bridge never checks on its own: choose Help › Check for Updates… or the Check for updates button in Settings. If a newer release is out, it tells you what will change, then moves Bridge's folder to that release, replaces the app (the release's download, or a rebuild if you built Bridge yourself), restarts the server if the release changed it and reopens. The check asks GitHub without signing in: when GitHub turns it away (its hourly limit for this network, or a private repo) or can't be reached, it says it couldn't check and why, never that you're up to date. By hand: `git pull`, then `npm restart` and `npm run app`.
 
 ## Restarting the server
 

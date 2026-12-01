@@ -98,7 +98,9 @@ if [[ "${1:-}" == "install" ]]; then
   rm -rf "$HOME/Applications/$NAME.app"
   cp -R "$APP" "$HOME/Applications/"
   echo "installed ~/Applications/$NAME.app"
-  open "$HOME/Applications/$NAME.app"
+  # With launchd's environment, as from the Dock, not this shell's (a
+  # session's GH_TOKEN and BRIDGE_* would follow the app into everything it runs).
+  env -i /usr/bin/open "$HOME/Applications/$NAME.app"
   # A new app never restarts the server (BridgeServer moves over to it in
   # place): say whether what the server runs moved since it started.
   node -e '
