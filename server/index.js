@@ -85,7 +85,7 @@ function readBody(req) {
  *   - an Origin, when sent, must be this server's own: same host set, same port;
  *   - without one, a browser's Sec-Fetch-Site must say same-origin (or none).
  *
- * The app's URLSession, curl, emit.sh and bin/bridge send none of these.
+ * The app's URLSession, curl and bin/bridge send none of these.
  */
 function loopbackHost(req) {
   return /^(127\.0\.0\.1|\[::1\]|localhost)(:\d+)?$/i.test(String(req.headers.host || ""));
@@ -102,8 +102,8 @@ function sameOrigin(req) {
 /* -------------------------------------------------------------- job opts */
 
 /**
- * Open (or create) the chat for a Slack link, optionally starting the
- * pipeline on it. Shared by a pasted link, `bridge slack` and the Inbox's Start.
+ * Open (or create) the chat for a Slack link, optionally starting a worker on
+ * it. Shared by a pasted link, `bridge slack` and the Inbox's Start.
  */
 async function chatFromLink(link, { project, opts, start } = {}) {
   const { run, created } = store.createFromLink(link);
@@ -121,7 +121,7 @@ async function chatFromLink(link, { project, opts, start } = {}) {
   let started = false;
   const fresh = store.loadRun(run.runId);
   if (start && !jobs.isRunning(run.runId) && !store.hasSession(fresh) && fresh.action !== "running") {
-    started = harness.startSlack(run.runId).state === "started";
+    started = (await harness.spawnSlack(run.runId)).state === "started";
   }
   return { runId: run.runId, created, started };
 }
@@ -517,11 +517,7 @@ async function handle(req, res) {
         return sendJson(res, 200, { ok: true, ...dotenv.save(body.values) });
       }
       if (req.method === "POST" && p === "/api/restart") {
-        // launchd (KeepAlive) starts a fresh server, which rereads .env. The
-        // skill is rendered first so a changed repo or team lands in it too.
-        try {
-          require("child_process").execFileSync(process.execPath, [path.join(ROOT, "server", "render.js")], { stdio: "ignore", timeout: 20000 });
-        } catch {}
+        // launchd (KeepAlive) starts a fresh server, which rereads .env.
         sendJson(res, 200, { ok: true, restarting: true });
         setTimeout(() => process.exit(0), 250);
         return;
@@ -634,12 +630,6 @@ async function handle(req, res) {
       else return sendJson(res, 404, { ok: false, error: `no project route for ${req.method} ${p}` });
       if (req.method !== "GET") {
         memory.connect();
-        // A project's Linear pick feeds the rendered pipeline skill (none
-        // strips its ticket steps): re-resolve env and re-render in the back.
-        if (body.linear !== undefined) {
-          identity.apply(env);
-          require("child_process").execFile(process.execPath, [path.join(ROOT, "server", "render.js")], { timeout: 20000 }, () => {});
-        }
         bus.broadcast("projects", { projects: all() });
         bus.broadcast("runs", { runs: store.listRunSummaries() });
       }
@@ -727,7 +717,7 @@ async function handle(req, res) {
   // --- a chat from a pasted Slack link --------------------------------------
   // The only way a chat is born from the dashboard. Pasting a link to a thread
   // that already has a chat opens that chat rather than minting a second one;
-  // `start` runs the pipeline on it straight away unless a job already ran.
+  // `start` spawns a worker on it straight away unless a job already ran.
   if (req.method === "POST" && p === "/api/runs") {
     try {
       const body = JSON.parse((await readBody(req)) || "{}");
@@ -829,66 +819,6 @@ async function handle(req, res) {
       return;
     }
 
-    // The pipeline narrates itself through here. Best-effort by design:
-    // `emit.sh` swallows failures, so a dashboard that isn't running never
-    // blocks or breaks a run started from a terminal.
-    if (req.method === "POST" && verb === "event") {
-      try {
-        const body = JSON.parse((await readBody(req)) || "{}");
-        // Only a linked worktree (the pipeline's `git worktree add`) that no other
-        // task holds is recorded: cleanup removes it and stops what runs in it, and
-        // any session can post here. Checked before the run is read, so
-        // read-append-save stays in one tick.
-        const named = body.worktree && path.isAbsolute(String(body.worktree)) ? String(body.worktree) : "";
-        const worktree = named && !tasks.holder(named, id) && (await tasks.linkedWorktree(named)) ? named : "";
-        const run = store.loadRun(id) || store.blankRun(id, body);
-        // The pipeline read the thread through the Slack connector; `message`
-        // is the opening ask. Seed it once, at the top of the transcript, so
-        // the chat starts where Slack did even though this server never saw it.
-        if (body.message && !run.messages.some((m) => m.role === "slack")) {
-          const ask = {
-            id: `slack-${run.runId}`,
-            ts: Math.floor(Number(run.rootTs || run.threadTs) || Date.now() / 1000),
-            role: "slack",
-            author: body.who || run.who,
-            text: String(body.message),
-            permalink: body.permalink || run.permalink || "",
-          };
-          run.messages.unshift(ask);
-          run.text = ask.text;
-        }
-        for (const k of ["who", "channel", "channelId", "userId", "permalink", "threadTs", "prUrl", "linearUrl", "action"]) {
-          if (body[k]) run[k] = body[k];
-        }
-        const phase = String(body.phase || "step");
-        // A pipeline run records its worktree for cleanup and status; a worker's
-        // or orchestrator's task keeps what Bridge recorded for it.
-        if (!run.kind && (worktree || body.branch || body.prUrl)) {
-          const patch = {};
-          if (worktree) patch.worktree = worktree;
-          if (body.branch) patch.branch = String(body.branch).slice(0, 120);
-          if (body.prUrl) patch.prUrl = String(body.prUrl);
-          if (Object.keys(patch).length && tasks.safeTaskId(id)) tasks.writeMeta(id, { kind: "slack", repo: jobs.resolveWorkdir(run), ...patch });
-        }
-
-        const msg = store.appendMessage(run, {
-          role: body.role === "outcome" ? "outcome" : "event",
-          phase,
-          text: String(body.detail || body.text || ""),
-          prUrl: body.prUrl || "",
-          linearUrl: body.linearUrl || "",
-        });
-        run.phase = phase;
-        store.saveRun(run);
-        bus.broadcast("message", { runId: id, message: msg });
-        bus.broadcast("run-updated", { runId: id });
-        sendJson(res, 200, { ok: true });
-      } catch (e) {
-        sendJson(res, 400, { ok: false, error: String(e.message || e) });
-      }
-      return;
-    }
-
     // This chat's job options — which repo, model, permission mode, effort and
     // context window its next job runs with. Sparse: only the keys you have
     // actually changed are stored, so a chat you never tuned keeps following
@@ -940,6 +870,10 @@ async function handle(req, res) {
         const mode = String(body.mode || "");
         if (mode === "steer") return sendJson(res, 200, { ok: true, ...jobs.steer(id, text, { config }) });
         if (mode === "interrupt") return sendJson(res, 200, { ok: true, ...jobs.interrupt(id, text, { config }) });
+        // A Slack-thread chat that was never started gets a worktree and a
+        // brief first: whatever you type into it lands on an ordinary worker.
+        const pre = store.loadRun(id);
+        if (pre && !store.hasSession(pre) && pre.channelId && pre.threadTs && !tasks.exists(id)) await harness.prepareSlack(id);
         const msg = jobs.startFollowup(id, text, { config, queue: true });
         sendJson(res, 200, { ok: true, message: msg, queued: !!(msg && msg.queued), ...(msg && msg.queued ? { id: msg.id } : {}) });
       } catch (e) {
@@ -981,12 +915,12 @@ async function handle(req, res) {
       }
     }
 
-    // Run the pipeline on a chat that hasn't had one yet.
+    // Spawn a worker on a chat that hasn't had one yet (a Slack thread).
     if (req.method === "POST" && verb === "start") {
       try {
         const body = JSON.parse((await readBody(req)) || "{}");
         applyOpts(id, body.opts);
-        const out = harness.startSlack(id);
+        const out = await harness.spawnSlack(id);
         bus.broadcast("runs", { runs: store.listRunSummaries() });
         sendJson(res, 200, { ok: true, ...out });
       } catch (e) {
@@ -1287,8 +1221,6 @@ async function handle(req, res) {
       const gha = incoming.harness && incoming.harness.githubAccount;
       if (gha && !(await accounts.list({ refresh: true })).some((a) => a.host === "github.com" && a.login === String(gha))) throw new Error(`gh isn't logged in to ${gha} on github.com (gh auth login)`);
       const config = store.writeConfig(incoming);
-      const h = incoming.harness || {};
-      if (h.pipelineProject != null || h.linearTeam != null || h.pipelineModel != null) refreshIdentity();
       bus.broadcast("state", snapshot());
       sendJson(res, 200, { ok: true, config });
     } catch (e) {
@@ -1360,13 +1292,9 @@ server.on("error", (err) => {
   process.exit(1);
 });
 
-/** Work out identities, repo and PATH again; re-render the pipeline skill when they moved. */
+/** Work out identities and PATH again; broadcast what changed to the app. */
 async function refreshIdentity() {
-  const before = JSON.stringify(identity.summary().derived);
   await identity.resolve().catch(() => null);
-  if (JSON.stringify(identity.summary().derived) !== before && !env.demo) {
-    await new Promise((done) => require("child_process").execFile(process.execPath, [path.join(ROOT, "server", "render.js")], { timeout: 20000 }, () => done()));
-  }
   bus.broadcast("identity", identity.summary());
 }
 

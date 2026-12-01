@@ -10,8 +10,6 @@ const path = require("path");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-cache-"));
 process.env.BRIDGE_DATA_DIR = tmp;
 process.env.BRIDGE_ENV_FILE = path.join(tmp, "none.env");
-process.env.TARGET_REPO = path.join(tmp, "repo");
-fs.mkdirSync(path.join(tmp, "repo"), { recursive: true });
 const store = require("../server/store");
 const projects = require("../server/projects");
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -26,8 +24,6 @@ test("warm reads reuse the index instead of re-parsing transcripts", () => {
   assert.equal(store.listRunSummaries()[0].messages, 1);
   assert.equal(store.summariseUsage().codex.week.tokens, 30);
   assert.equal(store.searchRuns("needle")[0].runId, "big");
-  // The first summary seeds data/projects.json, which re-stamps once.
-  store.listRunSummaries();
 
   const original = fs.readFileSync;
   let reads = 0;

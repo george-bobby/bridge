@@ -337,6 +337,7 @@ function sessions() {
       ],
     }),
     run("1732530001.000100", {
+      kind: "task",
       who: "Jordan Lee",
       channel: "#eng-bugs",
       age: 2400,
@@ -360,11 +361,12 @@ function sessions() {
             { ...tool("Bash", "npm test -- export --watch", "Command running in background with ID: bk9x2m4q."), id: "tu-demo-bg", raw: JSON.stringify({ command: "npm test -- export --watch", run_in_background: true }) },
             { ...tool("AskUserQuestion", "Scope of the fix"), ask: csvAsk },
           ],
-          { kind: "pipeline", label: "pipeline", state: "running", model: "opus", tasks: csvTasks() },
+          { kind: "task", label: "worker", state: "running", model: "opus", tasks: csvTasks() },
         ),
       ],
     }),
     run("1732530002.000200", {
+      kind: "task",
       who: "Maya Chen",
       channel: "#support",
       age: 1500,
@@ -376,8 +378,8 @@ function sessions() {
       messages: [
         { id: id(), role: "slack", who: "Maya Chen", text: "EU customers are seeing prices without VAT on the cart page, but checkout charges the VAT-inclusive total.", ts: now() - 1500 },
         claude(1400, [tool("Bash", "rg -n 'formatPrice\\(' src/cart", "src/cart/LineItem.tsx:22\nsrc/cart/Summary.tsx:40"), tool("Edit", "src/cart/LineItem.tsx"), say("Cart line items call `formatPrice(net)`; switching them to the VAT-inclusive helper the checkout already uses.")], {
-          kind: "pipeline",
-          label: "pipeline",
+          kind: "task",
+          label: "worker",
           state: "running",
         }),
       ],
@@ -452,6 +454,7 @@ function sessions() {
       linearUrl: `${LINEAR}/WEB-127`,
     }),
     run("1732530003.000300", {
+      kind: "task",
       who: "Priya Raman",
       channel: "#design",
       age: 3 * DAY,
@@ -460,9 +463,10 @@ function sessions() {
       action: "acted",
       outcome: "True positive: theme read before hydration. Fixed in #470.",
       seen: true,
-      messages: [claude(3 * DAY - 300, [say("The theme is read from `localStorage` after hydration, so the server-rendered light theme wins on reload. Fixed in **#470**.")], { cost: 1.06, ms: 190000, turns: 12, kind: "pipeline", label: "pipeline" })],
+      messages: [claude(3 * DAY - 300, [say("The theme is read from `localStorage` after hydration, so the server-rendered light theme wins on reload. Fixed in **#470**.")], { cost: 1.06, ms: 190000, turns: 12, kind: "task", label: "worker" })],
     }),
     run("1732530004.000400", {
+      kind: "task",
       who: "Sam Ortiz",
       channel: "#eng-bugs",
       age: 5 * DAY,
@@ -470,9 +474,10 @@ function sessions() {
       action: "skipped",
       outcome: "Not reproducible: p95 is 180ms; the 2s was a cold dev server.",
       seen: true,
-      messages: [claude(5 * DAY - 300, [say("Couldn't reproduce: production p95 for queries over 40 characters is 180ms. The 2s was a cold local dev server.")], { cost: 0.42, ms: 95000, turns: 6, kind: "pipeline", label: "pipeline" })],
+      messages: [claude(5 * DAY - 300, [say("Couldn't reproduce: production p95 for queries over 40 characters is 180ms. The 2s was a cold local dev server.")], { cost: 0.42, ms: 95000, turns: 6, kind: "task", label: "worker" })],
     }),
     run("1732530007.000700", {
+      kind: "task",
       who: "Kai Nakamura",
       channel: "#mobile",
       age: 7200,
@@ -482,9 +487,10 @@ function sessions() {
       action: "acted",
       project: "mobile",
       prUrl: "",
-      messages: [claude(7000, [tool("Bash", "grep -rn 'UIScene' ios/App", "ios/App/SceneDelegate.swift:18"), say("4.12 calls a scene API that only exists on iOS 18. Guarded it with `#available(iOS 18, *)`; build passes on the iOS 17 simulator.")], { cost: 1.73, ms: 300000, turns: 15, kind: "pipeline", label: "pipeline", workdir: "/Users/you/Development/mobile" })],
+      messages: [claude(7000, [tool("Bash", "grep -rn 'UIScene' ios/App", "ios/App/SceneDelegate.swift:18"), say("4.12 calls a scene API that only exists on iOS 18. Guarded it with `#available(iOS 18, *)`; build passes on the iOS 17 simulator.")], { cost: 1.73, ms: 300000, turns: 15, kind: "task", label: "worker", workdir: "/Users/you/Development/mobile" })],
     }),
     run("1732530005.000500", {
+      kind: "task",
       who: "Jordan Lee",
       channel: "#eng-bugs",
       age: 8 * DAY,
@@ -492,7 +498,7 @@ function sessions() {
       action: "acted",
       prUrl: `${GH}/451`,
       seen: true,
-      messages: [claude(8 * DAY - 300, [say("Fixed: the email template hard-coded `$`. Now uses `Intl.NumberFormat` with the order's currency.")], { cost: 0.88, ms: 150000, turns: 9, kind: "pipeline", label: "pipeline" })],
+      messages: [claude(8 * DAY - 300, [say("Fixed: the email template hard-coded `$`. Now uses `Intl.NumberFormat` with the order's currency.")], { cost: 0.88, ms: 150000, turns: 9, kind: "task", label: "worker" })],
     }),
   ];
 }

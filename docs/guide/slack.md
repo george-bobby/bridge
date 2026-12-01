@@ -39,15 +39,8 @@ The Slack watch (Settings › Sources › Slack) reads Slack on a timer, with yo
 
 A reply in a thread that has a chat is added to that chat, and the worker reads it on its next turn. No agent runs unless you start one, or triage is on.
 
-## Slack pipeline
+## Workers on threads
 
-Paste a Slack thread link on the New task page, or Start session on a thread, and a worker runs the pipeline on it: it triages the thread, then fixes it or replies, with a PR when it needs one. Settings › Sources › Slack sets:
+Paste a Slack thread link on the New task page, or Start session on a thread, and a worker starts on it in the project you pick: its brief is the thread link and the thread's text, and it works it like any other task, reporting back when it's done.
 
-- **Works in**: the project Slack threads are worked in
-- **Model**: the Claude model the pipeline runs on
-- **Draft the reply in the thread**: posted only after you approve it
-- **Offer a Linear ticket**: created only after you approve it; off when the pipeline's project has no Linear team (Settings › Projects)
-- **Wait for bot review, then resolve**: once the PR is open, wait for the review bots, then resolve their comments
-- **Propose memories**: nothing is saved without your approval
-
-The pipeline's workers read threads through Claude Code's own Slack connector; your token powers Bridge's own pages and replies.
+Workers read threads through Claude Code's own Slack connector; your token powers Bridge's own pages and replies.

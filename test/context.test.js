@@ -28,10 +28,8 @@ test("MCP servers per role: the orchestrator loads none, workers all of yours, a
   const o = settings("orchestrator");
   assert.deepEqual([o.allowedMcpServers, o.disableClaudeAiConnectors], [[], true]);
   assert.ok(o.hooks.PreToolUse[0].hooks[0].command.endsWith("guard.js"), "the guard hook stays");
-  for (const role of ["task", "slack"]) {
-    const w = settings(role);
-    assert.deepEqual(Object.keys(w), ["hooks"], `${role}: Claude's own config, untouched`);
-  }
+  const w = settings("task");
+  assert.deepEqual(Object.keys(w), ["hooks"], "task: Claude's own config, untouched");
 
   store.writeConfig({ harness: { mcp: { worker: ["chrome-devtools", "acme-mcp", "chrome-devtools", ""], orchestrator: "all" } } });
   assert.deepEqual(settings("task").allowedMcpServers, [{ serverName: "chrome-devtools" }, { serverName: "acme-mcp" }]);
@@ -39,7 +37,7 @@ test("MCP servers per role: the orchestrator loads none, workers all of yours, a
   assert.equal(settings("orchestrator").allowedMcpServers, undefined);
 
   store.writeConfig({ harness: { mcp: { worker: ["claude.ai Linear"] } } });
-  assert.deepEqual(settings("slack"), { allowedMcpServers: [{ serverName: "claude.ai Linear" }], hooks: settings("slack").hooks });
+  assert.deepEqual(settings("task"), { allowedMcpServers: [{ serverName: "claude.ai Linear" }], hooks: settings("task").hooks });
 
   // Anything else is ignored; the stored value stays.
   store.writeConfig({ harness: { mcp: { worker: "some", orchestrator: 3 } } });

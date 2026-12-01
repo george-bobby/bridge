@@ -408,7 +408,7 @@ async function anthropicModels() {
 const tokensLabel = (n) => (!n ? "" : n >= 1e6 ? `${Math.round(n / 1e5) / 10}M context` : `${Math.round(n / 1000)}k context`);
 
 async function claudeModels() {
-  const [probe, api] = await Promise.all([claudeProbe(env.targetRepo), anthropicModels()]);
+  const [probe, api] = await Promise.all([claudeProbe(require("./projects").rootDir()), anthropicModels()]);
   const out = [];
   const seen = new Set();
   const apiById = new Map(api.map((m) => [m.id, m]));

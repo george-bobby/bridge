@@ -62,7 +62,7 @@ test("POST /api/servers/:pid/stop refuses a pid the listing didn't return", asyn
   const child = await devServer(); // in os.tmpdir(), outside your home folder: never listed
   const PORT = 48400 + Math.floor(Math.random() * 500);
   const server = spawn(process.execPath, [path.join(__dirname, "..", "server")], {
-    env: { ...process.env, BRIDGE_DATA_DIR: path.join(tmp, "srv"), BRIDGE_PORT: String(PORT), BRIDGE_ENV_FILE: path.join(tmp, "none.env"), CLAUDE_BIN: path.join(__dirname, "stub.js"), TARGET_REPO: tmp },
+    env: { ...process.env, BRIDGE_DATA_DIR: path.join(tmp, "srv"), BRIDGE_PORT: String(PORT), BRIDGE_ENV_FILE: path.join(tmp, "none.env"), CLAUDE_BIN: path.join(__dirname, "stub.js") },
     stdio: "ignore",
   });
   kids.push(server);

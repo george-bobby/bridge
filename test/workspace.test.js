@@ -22,7 +22,6 @@ const ENV = {
   CLAUDE_BIN: path.join(__dirname, "stub.js"),
   BRIDGE_PORT: String(PORT),
   BRIDGE_ENV_FILE: path.join(tmp, "none.env"),
-  TARGET_REPO: tmp,
   LINEAR_API_KEY: "",
   CODEX_BIN: path.join(tmp, "fake-codex"),
   CLAUDE_CONFIG_DIR: path.join(tmp, "claude-home"),
@@ -61,6 +60,7 @@ printf '%s\\n' '{"type":"turn.completed","usage":{"input_tokens":100,"cached_inp
       messages: [{ role: "assistant", agent: "claude", text: "The off-by-one is in paginateRows." }],
     }),
   );
+  fs.writeFileSync(path.join(DATA, "projects.json"), JSON.stringify([{ id: "scratch", name: "scratch", path: tmp }]));
   server = spawn(process.execPath, [path.join(ROOT, "server")], { env: ENV, stdio: "ignore" });
   const end = Date.now() + 10000;
   while (Date.now() < end) {
@@ -374,7 +374,7 @@ test("import a chat from an agent's own history: a worker in its folder that res
   fs.renameSync(`${repo}-moved`, repo);
 });
 
-test("Default's folder is the fallback everywhere, not the first project; only Slack pipeline runs default to its repo", async () => {
+test("Default's folder is the fallback everywhere, not the first project", async () => {
   const root = path.join(tmp, "default-root");
   fs.mkdirSync(root, { recursive: true });
   await post("/api/projects/default", { path: root });
@@ -391,10 +391,10 @@ test("Default's folder is the fallback everywhere, not the first project; only S
   assert.strictEqual(t.worktree, root);
   // Its Terminal tab tells the guard which report is its own.
   assert.ok((await get(`/api/runs/${t.taskId}/terminal`)).command.includes(` && BRIDGE_TASK_ID=${t.taskId} BRIDGE_DATA_DIR=`));
-  // A Slack chat with no project still runs in the pipeline's repo (TARGET_REPO).
+  // A Slack chat with no project runs in Default's folder like anything else.
   const slack = "1700000002.000200";
   fs.writeFileSync(path.join(DATA, "runs", `${slack}.json`), JSON.stringify({ runId: slack, createdAt: 1700000000, updatedAt: 1700000000, who: "Sam", text: "a thread", action: "pending", messages: [] }));
-  assert.strictEqual((await get(`/api/runs/${slack}/terminal`)).workdir, tmp);
+  assert.strictEqual((await get(`/api/runs/${slack}/terminal`)).workdir, root);
 });
 
 test("relaunching a worker that ran on Codex resumes its session instead of starting the task over", async () => {
@@ -414,9 +414,9 @@ test("relaunching a worker that ran on Codex resumes its session instead of star
   assert.doesNotMatch(prompt, /# Task/);
 });
 
-test("a Slack chat on Codex gets the thread preamble once, not on every turn", async () => {
+test("a Slack chat's first typed message turns it into its worker", async () => {
   const id = "1700000004.000400";
-  fs.writeFileSync(path.join(DATA, "runs", `${id}.json`), JSON.stringify({ runId: id, createdAt: 1700000000, updatedAt: 1700000000, who: "Sam", text: "the export is slow", permalink: "https://acme.slack.com/archives/C1/p1700000004000400", action: "pending", opts: { agent: "codex" }, messages: [] }));
+  fs.writeFileSync(path.join(DATA, "runs", `${id}.json`), JSON.stringify({ runId: id, createdAt: 1700000000, updatedAt: 1700000000, who: "Sam", text: "the export is slow", permalink: "https://acme.slack.com/archives/C1/p1700000004000400", channelId: "C1", threadTs: "1700000004.000400", action: "pending", opts: { agent: "codex" }, messages: [] }));
   const turn = async (text) => {
     fs.writeFileSync(path.join(tmp, "codex-prompt.txt"), "");
     const before = (await get(`/api/runs/${id}`)).run.messages.length;
@@ -428,9 +428,10 @@ test("a Slack chat on Codex gets the thread preamble once, not on every turn", a
     });
     return fs.readFileSync(path.join(tmp, "codex-prompt.txt"), "utf8");
   };
-  assert.match(await turn("Why is it slow?"), /continuing work on one Slack thread/);
+  assert.match(await turn("Work the thread."), /Work the thread\./);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(DATA, "tasks", id, "meta.json"), "utf8")).kind, "task", "the thread's chat became a task");
+  assert.equal((await get(`/api/runs/${id}`)).run.kind, "task");
   const second = await turn("And the fix?");
-  assert.doesNotMatch(second, /continuing work on one Slack thread/);
   assert.match(second, /And the fix\?/);
   assert.strictEqual((await get("/api/runs")).runs.find((r) => r.runId === id).worked, true, "a chat Codex worked on counts as worked");
 });

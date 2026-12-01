@@ -9,7 +9,7 @@ Press `⌘N` (or New task in the sidebar), pick the project and describe what yo
 - **Plan with the orchestrator**: it writes the brief, picks the agent and starts the worker.
 - **Start it now**: a worker starts on your text right away. Choose where it works (a new worktree off a base branch, named if you like; an existing worktree; or the local checkout, which edits your main checkout), and its agent, model, thinking and permissions.
 
-Paste a Slack thread link instead and the page runs the Slack pipeline on that thread (see [Connecting Slack](slack.md)). Closing the page keeps your draft.
+Paste a Slack thread link instead and the page opens the thread's chat and starts a worker on it (see [Connecting Slack](slack.md)). Closing the page keeps your draft.
 
 Other ways to start a worker:
 
@@ -71,7 +71,7 @@ The info button beside the chat's title (or `⌥⌘I`) shows a worker's Details 
 - **Pull request**: its state, checks, reviewers and conversation; with several PRs, pick which one from its header
 - **Tasks**: the agent's to-do list
 - **Report**: the worker's TL;DR in a few sentences, with its questions and requests called out
-- **Next step**: Run the pipeline on a Slack chat nothing has run on yet
+- **Next step**: Start a worker on a Slack chat nothing has run on yet
 
 The + beside Links adds a PR or sets the Linear issue (its link or its ID). Hover a link to edit or remove it: a PR you remove stays off even when the worker or Linear names it again, and Reset Links in the same menu goes back to what the work links on its own.
 

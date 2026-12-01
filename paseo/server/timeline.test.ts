@@ -8,7 +8,7 @@ const run = (messages: Run["messages"]): Run => ({ runId: "t-1", messages });
 test("a chat becomes rows, one turn per agent reply", () => {
   const view = project(run([
     { id: "u1", ts: 100, role: "user", text: "Fix the bug" },
-    { id: "e1", ts: 100, role: "event", text: "Started with the pipeline" },
+    { id: "e1", ts: 100, role: "event", text: "Started a worker" },
     {
       id: "a1", ts: 101, role: "assistant", text: "Fixed it.", state: "done", agent: "codex", model: "gpt-5", cost: 1.5, durationMs: 65000,
       steps: [

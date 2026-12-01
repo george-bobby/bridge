@@ -1,24 +1,14 @@
 #!/usr/bin/env bash
 #
-# Set the project up on this machine.
+# Set the project up on this machine: run the dashboard under launchd, so it
+# is always there to paste a Slack link into. Nothing here watches Slack or
+# runs on a timer. Every run is one you start.
 #
-#   1. Render skills/ into .claude/ with your .env baked in. The skill is
-#      read by a Claude session, which cannot see environment variables, so the
-#      repo path, Slack id and Linear parameters must be substituted in first.
-#   2. Symlink the rendered skill into ~/.claude so `/slack-fetch-pipeline
-#      <slack-url>` works from any Claude Code session — in particular one
-#      rooted at TARGET_REPO, where the pipeline actually does its work.
-#   3. Optionally run the dashboard under launchd, so it is always there to
-#      paste a Slack link into.
+#   ./scripts/install.sh            start the dashboard under launchd
+#   ./scripts/install.sh start      the same
+#   ./scripts/install.sh stop       stop the dashboard
+#   ./scripts/install.sh uninstall  remove the launchd job (project files left alone)
 #
-# Nothing here watches Slack or runs on a timer. Every run is one you start.
-#
-#   ./scripts/install.sh            render + create/refresh the symlink
-#   ./scripts/install.sh render     render only (after editing .env or skills/)
-#   ./scripts/install.sh start      render + link + start the dashboard under launchd
-#   ./scripts/install.sh stop       stop the dashboard (the symlink stays)
-#   ./scripts/install.sh uninstall  remove the symlink (project files are left alone)
-
 set -euo pipefail
 
 # The app runs this from a login shell that never reads .zshrc, so mise's node isn't on PATH.
@@ -46,9 +36,6 @@ DASH_PLIST_SRC="$SCRIPTS/launchd.plist"
 DASH_PLIST_DST="$HOME/Library/LaunchAgents/$DASH_LABEL.plist"
 PORT="${BRIDGE_PORT:-4319}"
 
-SKILL_SRC="$PROJ/.claude/skills/slack-fetch-pipeline"
-SKILL_DST="$HOME/.claude/skills/slack-fetch-pipeline"
-
 # `launchctl bootout` returns before the job is actually gone — if it's busy
 # the teardown outlives the command, and the bootstrap that follows dies with
 # "5: Input/output error", leaving NOTHING loaded. Wait for the service to
@@ -73,28 +60,6 @@ reload_job() {
   done
   echo "error: could not bootstrap $label" >&2
   launchctl bootstrap "gui/$UID" "$plist"  # run once more, unmuted, for the real message
-}
-
-# --- render skills/ -> .claude/ -----------------------------------------
-# Always run before anything that reads .claude/, so an edited .env can never
-# leave a stale prompt pointing at the previous repo.
-render() {
-  echo "rendering skills with $PROJ/.env:"
-  node "$PROJ/server/render.js"
-}
-
-link() {
-  render
-  [[ -e "$SKILL_SRC" ]] || { echo "error: missing $SKILL_SRC — did the render step fail?" >&2; exit 1; }
-  mkdir -p "$HOME/.claude/skills"
-  # Refuse to clobber a real directory that isn't our link.
-  if [[ -e "$SKILL_DST" && ! -L "$SKILL_DST" ]]; then
-    echo "error: $SKILL_DST exists and is not a symlink — move it aside first." >&2
-    exit 1
-  fi
-  ln -sfn "$SKILL_SRC" "$SKILL_DST"
-  chmod +x "$SCRIPTS/emit.sh"
-  echo "linked $SKILL_DST -> $SKILL_SRC"
 }
 
 dashboard_start() {
@@ -150,11 +115,7 @@ dashboard_stop() {
 }
 
 case "${1:-}" in
-  render)
-    render
-    ;;
-  start)
-    link
+  start | "")
     dashboard_start
     echo
     if [[ "${DASH_UP:-}" == "1" ]]; then
@@ -165,27 +126,18 @@ case "${1:-}" in
     fi
     echo "  logs:   $PROJ/logs/dashboard.{out,err}.log"
     echo "  stop:   npm stop"
-    echo "Or from any Claude Code session: /slack-fetch-pipeline <slack-thread-url>"
     ;;
   stop)
     dashboard_stop
     echo "dashboard stopped."
     ;;
   uninstall)
-    # Only remove it if it's a symlink — never delete a real directory.
-    [[ -L "$SKILL_DST" ]] && rm "$SKILL_DST" && echo "unlinked $SKILL_DST"
+    dashboard_stop
     echo "done — project files untouched at $PROJ"
-    ;;
-  "")
-    link
-    echo
-    echo "next:"
-    echo "  ./scripts/install.sh start   # the dashboard, on http://localhost:$PORT"
-    echo "  or in any Claude Code session: /slack-fetch-pipeline <slack-thread-url>"
     ;;
   *)
     echo "error: unknown command '$1'" >&2
-    echo "usage: ./scripts/install.sh [render|start|stop|uninstall]" >&2
+    echo "usage: ./scripts/install.sh [start|stop|uninstall]" >&2
     exit 2
     ;;
 esac

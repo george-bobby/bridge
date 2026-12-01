@@ -1,12 +1,6 @@
 {
   "_comment": "Runtime settings, written by the app's Settings. config.json is gitignored and this file documents its shape. You do not need to create it: it is written the first time you change a setting, and everything below is the default until then. The harness block (Slack watch, MCP servers per role, ...) is documented in server/store.js.",
 
-  "createLinearIssue": true,
-  "botReview": true,
-  "saveToMemory": true,
-  "reply": true,
-  "_toggles": "Passed through to the pipeline. createLinearIssue: draft a Linear ticket once the verdict is in and create it only after you say yes. botReview: after the PR opens, wait for the review bots on the head commit, then run /resolve. saveToMemory: let a run propose a memory into the project memory folder's .proposed/; it is kept only once you approve it on the Memory page. reply: draft the verdict for the Slack thread and post it once you approve.",
-
   "followup": {
     "model": "opus",
     "permissionMode": "bypassPermissions",

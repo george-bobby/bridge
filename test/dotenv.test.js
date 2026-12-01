@@ -12,12 +12,12 @@ test("dotenv edits values in place and keeps comments and unknown keys", () => {
   delete require.cache[require.resolve("../server/env")];
   delete require.cache[require.resolve("../server/dotenv")];
   const dotenv = require("../server/dotenv");
-  dotenv.save({ GITHUB_LOGIN: "new", PRODUCT_NAME: "Acme Store" });
+  dotenv.save({ GITHUB_LOGIN: "new", BRIDGE_PORT: "4319" });
   const text = fs.readFileSync(file, "utf8");
   assert.match(text, /^# mine$/m);
   assert.match(text, /^GITHUB_LOGIN=new   # who opens PRs$/m);
   assert.match(text, /^CUSTOM_THING=1$/m);
-  assert.match(text, /^PRODUCT_NAME="Acme Store"$/m);
+  assert.match(text, /^BRIDGE_PORT=4319$/m);
   const { entries } = dotenv.describe();
   assert.ok(entries.some((e) => e.key === "CUSTOM_THING" && e.section === "Other"));
   assert.throws(() => dotenv.save({ X: "a\nb" }), /one line/);

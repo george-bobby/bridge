@@ -900,7 +900,7 @@ const repoDefined = (e) => e.scope === "project" && e.cfg.type === "stdio";
  *  a check in the background and a `mcp` bus event says when it's done. */
 async function list(agent, { dir, refresh = false } = {}) {
   if (!AGENTS.includes(agent)) throw new Error(`unknown agent: ${agent}`);
-  dir = dir || env.targetRepo || home();
+  dir = dir || require("./projects").rootDir() || home();
   if (!(await installed(agent))) return { agent, label: LABEL[agent], installed: false, servers: [], checking: false, files: [] };
   let entries;
   try {
@@ -972,7 +972,7 @@ async function all({ dir, refresh = false } = {}) {
 
 /** A server's tools with descriptions and parameters. */
 async function tools(agent, name, { dir, refresh = false } = {}) {
-  dir = dir || env.targetRepo || home();
+  dir = dir || require("./projects").rootDir() || home();
   const entries = (await entriesFor(agent, dir)) || [];
   let e = entries.find((x) => x.name === name);
   if (!e && agent === "claude") {
@@ -1065,7 +1065,7 @@ async function claudeCli(args, dir) {
 
 /** Add (no `original`) or edit a server. */
 async function save(agent, { name, original, form }, { dir } = {}) {
-  dir = dir || env.targetRepo || home();
+  dir = dir || require("./projects").rootDir() || home();
   name = String(name || "").trim();
   if (!NAME.test(name)) throw new Error("names are letters, digits, spaces and . _ - @ : (up to 64)");
   const entries = (await entriesFor(agent, dir)) || [];
@@ -1134,7 +1134,7 @@ async function save(agent, { name, original, form }, { dir } = {}) {
 }
 
 async function remove(agent, name, { dir } = {}) {
-  dir = dir || env.targetRepo || home();
+  dir = dir || require("./projects").rootDir() || home();
   const entries = (await entriesFor(agent, dir)) || [];
   const e = entries.find((x) => x.name === name);
   if (!e) throw new Error(`no MCP server called ${name}`);
@@ -1161,7 +1161,7 @@ async function remove(agent, name, { dir } = {}) {
 }
 
 async function setEnabled(agent, name, on, { dir } = {}) {
-  dir = dir || env.targetRepo || home();
+  dir = dir || require("./projects").rootDir() || home();
   const entries = (await entriesFor(agent, dir)) || [];
   let e = entries.find((x) => x.name === name);
   if (!e && agent === "claude") e = { name, scope: "claudeai", toggleable: true, enabled: !on };

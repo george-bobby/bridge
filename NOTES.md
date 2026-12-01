@@ -24,8 +24,8 @@ report.md, system.md}` and `data/tasks/{decisions.json, todos.json, events.log}`
 
 ## Defaults
 
-- **Worktrees**: `<repo>-worktrees/<branch without its user/>` (`WORKTREE_ROOT`
-  for the target repo), on branches `<BRANCH_PREFIX>/<slug>` (the prefix
+- **Worktrees**: `<repo>-worktrees/<branch without its user/>`,
+  on branches `<BRANCH_PREFIX>/<slug>` (the prefix
   defaults to your GitHub login; `-2`, `-3` when taken). Setup is the
   worker's, following the repo's CLAUDE.md.
 - **Permissions**: full access plus the guard. Rails are denied outright;

@@ -599,16 +599,16 @@ function serviceWrite(url, { method = "POST", text = null, script = false } = {}
 /* ------------------------------------------------------- Bridge's own API */
 
 /**
- * The writes a session may make to the dashboard: what bin/bridge and
- * scripts/emit.sh send. Every other write is the app's (Settings, .env,
- * restart, Slack replies, answering an ask), or a session could relax its own
- * policy, post to Slack as you or approve its own tool calls.
+ * The writes a session may make to the dashboard: what bin/bridge sends.
+ * Every other write is the app's (Settings, .env, restart, Slack replies,
+ * answering an ask), or a session could relax its own policy, post to Slack
+ * as you or approve its own tool calls.
  */
 const BRIDGE_WRITES = [
   /^\/api\/tasks$/,
   /^\/api\/tasks\/[^/]+\/(relaunch|declare|plan|cleanup|merge)$/,
   /^\/api\/runs$/,
-  /^\/api\/runs\/[^/]+\/(followup|event|agent)$/,
+  /^\/api\/runs\/[^/]+\/(followup|agent)$/,
   /^\/api\/decisions\/[^/]+$/,
   /^\/api\/slack\/watch\/[^/]+$/,
 ];
@@ -858,8 +858,7 @@ function real(p, hops = 0) {
  * Bridge's data folder holds the policy, projects (relay, auto-merge) and task
  * meta this guard reads, every chat, and the rules and memory every session is
  * given: one Write there would relax every gate. A session writes only its own
- * report, memory proposals and Slack-run plans; the rest is the app's (and
- * bin/bridge's).
+ * report and memory proposals; the rest is the app's (and bin/bridge's).
  */
 function checkStateWrite(p, task) {
   if (!p) return null;
@@ -867,7 +866,7 @@ function checkStateWrite(p, task) {
   const rel = to && path.relative(real(DATA) || DATA, to);
   // Outside the folder, or the folder itself; links that never end count as inside.
   if (to && (!rel || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel))) return null;
-  if (rel && ((task && rel === path.join("tasks", task, "report.md")) || /^memory\/[^/]+\/\.proposed\/[^/]+$|^runs\/plans\/[^/]+\.md$/.test(rel))) return null;
+  if (rel && ((task && rel === path.join("tasks", task, "report.md")) || /^memory\/[^/]+\/\.proposed\/[^/]+$/.test(rel))) return null;
   return deny(`${p} is Bridge's own state (settings, projects, chats, rules, memory). A session writes only its report and memory proposals there; anything else goes through bin/bridge or ${USER}.`);
 }
 

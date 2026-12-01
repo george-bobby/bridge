@@ -1450,7 +1450,7 @@ struct ComposePage: View {
 
     @ViewBuilder var modes: some View {
         if isSlack {
-            ModeCard(icon: "number", tint: T.slack, title: "Slack thread", detail: "Runs the pipeline on the thread: triage, fix or reply, and a PR if it needs one.", on: true) {}
+            ModeCard(icon: "number", tint: T.slack, title: "Slack thread", detail: "Starts a worker on the thread: it reads it, does the work, and reports back.", on: true) {}
                 .transition(.opacity)
         } else {
             HStack(spacing: 10) {
@@ -1487,7 +1487,7 @@ struct ComposePage: View {
             Button { submit() } label: {
                 HStack(spacing: 6) {
                     if busy.v { ProgressView().controlSize(.mini) }
-                    Text(isSlack ? "Run pipeline" : direct.v ? "Start" : "Send to orchestrator")
+                    Text(isSlack || direct.v ? "Start" : "Send to orchestrator")
                     Image(systemName: "arrow.up").font(.system(size: 10, weight: .bold))
                 }
             }

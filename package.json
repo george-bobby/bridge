@@ -21,9 +21,8 @@
   "scripts": {
     "start": "./scripts/install.sh start",
     "stop": "./scripts/install.sh stop",
-    "dev": "./scripts/install.sh stop >/dev/null; node server/render.js && BRIDGE_WRITE_HOME=1 node --watch-path=server server",
-    "foreground": "node server/render.js && node server",
-    "render": "node server/render.js",
+    "dev": "./scripts/install.sh stop >/dev/null; BRIDGE_WRITE_HOME=1 node --watch-path=server server",
+    "foreground": "node server",
     "test": "node scripts/test.js",
     "app": "./scripts/build.sh install",
     "demo": "node scripts/demo.js",
