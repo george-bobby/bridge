@@ -9,7 +9,7 @@ const path = require("path");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-text-"));
 process.env.BRIDGE_DATA_DIR = tmp;
 process.env.BRIDGE_ENV_FILE = path.join(tmp, "none.env");
-const { json, wellFormed, clip } = require("../server/text");
+const { json, wellFormed, clip, readJson, writeJson, writeAtomic } = require("../server/text");
 const store = require("../server/store");
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
@@ -55,4 +55,18 @@ test("a run with a cut emoji is saved and served well-formed, whoever wrote the 
   const bytes = store.runBytes("cut").toString("utf8");
   assert.doesNotMatch(bytes, lone);
   assert.equal(JSON.parse(bytes).messages[0].text, "ok \ufffd");
+});
+
+test("files are replaced in one rename, folder made on the way, nothing left beside them", () => {
+  const file = path.join(tmp, "new", "deep", "a.json");
+  assert.equal(readJson(file, "none"), "none", "missing: the fallback");
+  writeJson(file, { a: "\ud83d" });
+  assert.equal(fs.readFileSync(file, "utf8"), '{\n  "a": "\\ufffd"\n}\n', "indented, well-formed");
+  writeJson(file, { b: 1 }, { compact: true });
+  assert.deepEqual(readJson(file), { b: 1 });
+  fs.writeFileSync(file, "{ half");
+  assert.equal(readJson(file, null), null, "won't parse: the fallback");
+  writeAtomic(path.join(tmp, "new", "secret"), "x", { mode: 0o600 });
+  assert.equal(fs.statSync(path.join(tmp, "new", "secret")).mode & 0o777, 0o600);
+  assert.deepEqual(fs.readdirSync(path.join(tmp, "new", "deep")), ["a.json"]);
 });

@@ -18,7 +18,6 @@
  *   bridge plan set "<item>" "<item>" … | plan add "<item>" | plan start|done|skip <n> | plan clear
  *   bridge decide <decision-id> "<answer>"    | bridge dismiss <decision-id>
  *   bridge defer <decision-id> YYYY-MM-DD
- *   bridge triage <slack-item-id> actionable|skip "<reason>"   (start one with `bridge slack <permalink>`)
  *   bridge cleanup <id> [--force]
  *   bridge archive <id> [--delete-worktree] | bridge unarchive <id>   (orchestrator only, like stop and rename)
  *   bridge stop <id>                          stop a chat's running turn
@@ -178,7 +177,7 @@ async function main() {
     case "slack": {
       if (!pos[0]) die("slack <thread url>");
       const project = process.env.BRIDGE_PROJECT && process.env.BRIDGE_PROJECT !== "default" ? process.env.BRIDGE_PROJECT : undefined;
-      const out = await call("POST", "/api/runs", { url: pos[0], start: true, project });
+      const out = await call("POST", "/api/runs", { url: pos[0], project });
       console.log(`${out.runId}  ${out.started ? "started" : out.created ? "created" : "already had a chat"}`);
       return;
     }
@@ -191,14 +190,7 @@ async function main() {
       printDecisions(out.decisions);
       if (out.todos.length) {
         console.log("\n== To-dos ==");
-        for (const t of out.todos) console.log(`${t.key}  ${String(t.text).split("\n")[0]}${t.url ? `  ${t.url}` : ""}  (${ago(t.createdAt)})`);
-      }
-      if (out.slack && out.slack.length) {
-        console.log("\n== Slack, not started ==");
-        for (const i of out.slack) {
-          console.log(`${i.id}  ${i.who} in ${i.channel || "Slack"} (${ago(Math.floor(Number(i.ts)))} ago${i.count > 1 ? `, ${i.count} messages` : ""})${i.verdict ? `  [${i.verdict}${i.reason ? `: ${i.reason}` : ""}]` : ""}`);
-          console.log(`    ${String(i.text).replace(/\s+/g, " ").slice(0, 200)}${i.permalink ? `\n    ${i.permalink}` : ""}`);
-        }
+        for (const t of out.todos) console.log(`${t.key}  ${String(t.text).split("\n")[0]}  (${ago(t.createdAt)})`);
       }
       console.log("\n== Tasks ==");
       if (!out.tasks.length) console.log("No tasks.");
@@ -270,12 +262,6 @@ async function main() {
       if (!pos[0] || !/^\d{4}-\d{2}-\d{2}$/.test(pos[1] || "")) die("defer <decision-id> YYYY-MM-DD");
       await call("POST", `/api/decisions/${encodeURIComponent(pos[0])}`, { action: "defer", answer: pos[1], by: DECIDER });
       console.log(`deferred to ${pos[1]}`);
-      return;
-    }
-    case "triage": {
-      if (!pos[0] || !["actionable", "skip"].includes(pos[1])) die('triage <slack-item-id> actionable|skip "<reason>"');
-      const out = await call("POST", `/api/slack/watch/${encodeURIComponent(pos[0])}`, { action: "triage", verdict: pos[1], reason: pos.slice(2).join(" ") });
-      console.log(`${out.item.id} ${out.item.verdict}`);
       return;
     }
     case "cleanup": {

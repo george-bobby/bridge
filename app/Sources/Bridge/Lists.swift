@@ -409,9 +409,7 @@ struct HomeView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader(title: "Home", icon: "house") {
-                IconButton(icon: "arrow.clockwise", help: "Refresh (\(KeyMap.shared.label("refresh")))", spinning: !model.refreshing.isEmpty) { Task { await model.refreshAll() } }
-            }
+            PageHeader(title: "Home", icon: "house")
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
                     Text(greeting).font(T.ui(22, .semibold)).foregroundStyle(T.text).padding(.top, 6).rise(0)
@@ -858,7 +856,6 @@ struct PullsView: View {
                     .init(id: "open", label: "Open", count: model.openPulls.count),
                     .init(id: "merged", label: "Merged"),
                 ], selection: $tab)
-                IconButton(icon: "arrow.clockwise", help: "Refresh", spinning: model.refreshing.contains("pulls")) { Task { await model.load("pulls", refresh: true) } }
             }
             if let e = model.errors["pulls"], !e.isEmpty { ErrorBar(text: e) }
             if model.pulls.isNull {

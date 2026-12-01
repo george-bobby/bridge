@@ -32,6 +32,7 @@ const crypto = require("crypto");
 const { execFile, spawn } = require("child_process");
 const env = require("./env");
 const bus = require("./bus");
+const { readJson, writeAtomic } = require("./text");
 
 const AGENTS = ["claude", "codex", "cursor", "devin"];
 const LABEL = { claude: "Claude", codex: "Codex", cursor: "Cursor", devin: "Devin" };
@@ -44,28 +45,14 @@ const bin = {
   devin: () => process.env.DEVIN_BIN || "devin",
 };
 
-const cliEnv = () => {
-  const e = { ...process.env, PATH: `${env.extraPath}:${process.env.PATH || "/usr/bin:/bin"}` };
-  delete e.ACP_BACKEND;
-  return e;
-};
-
 function sh(cmd, args, { cwd, timeout = 30000, input } = {}) {
   return new Promise((resolve) => {
-    const child = execFile(cmd, args, { cwd: cwd && fs.existsSync(cwd) ? cwd : home(), timeout, maxBuffer: 32e6, env: cliEnv() }, (err, out, errOut) =>
+    const child = execFile(cmd, args, { cwd: cwd && fs.existsSync(cwd) ? cwd : home(), timeout, maxBuffer: 32e6, env: env.childEnv() }, (err, out, errOut) =>
       resolve({ ok: !err, out: String(out || ""), err: String(errOut || (err && err.message) || "").trim() }),
     );
     if (input != null) child.stdin.end(input);
   });
 }
-
-const readJson = (f, fallback = null) => {
-  try {
-    return JSON.parse(fs.readFileSync(f, "utf8"));
-  } catch {
-    return fallback;
-  }
-};
 
 /** The file as it is, for a read-modify-write: missing is empty, but a file
  *  that won't parse is an error rather than a blank page to write over. */
@@ -84,15 +71,11 @@ function writeTextAtomic(file, text) {
   try {
     file = fs.realpathSync(file);
   } catch {}
-  fs.mkdirSync(path.dirname(file), { recursive: true });
   let mode = 0o600;
   try {
     mode = fs.statSync(file).mode & 0o777;
   } catch {}
-  const tmp = `${file}.${process.pid}.${Date.now()}.tmp`;
-  fs.writeFileSync(tmp, text, { mode });
-  fs.chmodSync(tmp, mode);
-  fs.renameSync(tmp, file);
+  writeAtomic(file, text, { mode });
 }
 
 const writeJsonAtomic = (file, value) => writeTextAtomic(file, JSON.stringify(value, null, 2) + "\n");
@@ -183,7 +166,7 @@ function handshakeStdio(cfg, timeout) {
     try {
       child = spawn(expand(cfg.command), cfg.args.map(expand), {
         cwd: cfg.cwd && fs.existsSync(cfg.cwd) ? cfg.cwd : home(),
-        env: { ...cliEnv(), ...Object.fromEntries(Object.entries(cfg.env || {}).map(([k, v]) => [k, expand(v)])) },
+        env: env.childEnv(Object.fromEntries(Object.entries(cfg.env || {}).map(([k, v]) => [k, expand(v)]))),
         stdio: ["pipe", "pipe", "pipe"],
       });
     } catch (e) {
@@ -402,7 +385,7 @@ function claudeProbe(dir, { refresh = false } = {}) {
     const [cmd, argv] = b.endsWith(".js") ? [process.execPath, [b, ...args]] : [b, args];
     let child;
     try {
-      child = spawn(cmd, argv, { cwd: dir && fs.existsSync(dir) ? dir : home(), stdio: ["pipe", "pipe", "ignore"], env: cliEnv() });
+      child = spawn(cmd, argv, { cwd: dir && fs.existsSync(dir) ? dir : home(), stdio: ["pipe", "pipe", "ignore"], env: env.childEnv() });
     } catch {
       return resolve(null);
     }
@@ -477,7 +460,7 @@ function claudeToggle(dir, name, enabled) {
     const [cmd, argv] = b.endsWith(".js") ? [process.execPath, [b, ...args]] : [b, args];
     let child;
     try {
-      child = spawn(cmd, argv, { cwd: dir && fs.existsSync(dir) ? dir : home(), stdio: ["pipe", "pipe", "ignore"], env: cliEnv() });
+      child = spawn(cmd, argv, { cwd: dir && fs.existsSync(dir) ? dir : home(), stdio: ["pipe", "pipe", "ignore"], env: env.childEnv() });
     } catch (e) {
       return resolve({ ok: false, error: e.message });
     }
@@ -701,23 +684,44 @@ function codexEdit(text, name, op) {
   return out;
 }
 
-const codexLists = new Map();
-/** In the checkout: a trusted project's own .codex/config.toml adds to the list. */
-async function codexList(dir, { refresh = false } = {}) {
-  const hit = codexLists.get(dir);
-  if (hit && !refresh && Date.now() - hit.at < 60_000) return hit.data;
-  const r = await sh(bin.codex(), ["mcp", "list", "--json"], { cwd: dir, timeout: 20000 });
-  let data = null;
+/* A CLI's server list (`codex mcp list`, `devin mcp list`: seconds each) is
+ * kept a minute while the files it reads stay as they were; a write here
+ * (invalidate) or ?refresh=1 reads it again. */
+const LIST_TTL = 60_000;
+const stampOf = (f) => {
   try {
-    data = JSON.parse(r.out);
-  } catch {}
-  if (!data) throw new Error(`Couldn't read Codex's servers: ${r.err.split("\n").filter(Boolean).pop() || "codex mcp list failed"}`);
-  codexLists.set(dir, { at: Date.now(), data });
-  return data;
+    const st = fs.statSync(f);
+    return `${st.mtimeMs}:${st.size}`;
+  } catch {
+    return "";
+  }
+};
+function listed(cache, key, files, refresh, load) {
+  const stamp = files.map(stampOf).join("|");
+  const hit = cache.get(key);
+  if (hit && !refresh && hit.stamp === stamp && Date.now() - hit.at < LIST_TTL) return hit.promise;
+  const promise = load();
+  cache.set(key, { at: Date.now(), stamp, promise });
+  promise.catch(() => cache.get(key) && cache.get(key).promise === promise && cache.delete(key));
+  return promise;
 }
 
-async function codexEntries(dir) {
-  const list = await codexList(dir, { refresh: true });
+const codexLists = new Map();
+/** In the checkout: a trusted project's own .codex/config.toml adds to the list. */
+function codexList(dir, { refresh = false } = {}) {
+  return listed(codexLists, dir, [codexFile(), path.join(dir, ".codex", "config.toml")], refresh, async () => {
+    const r = await sh(bin.codex(), ["mcp", "list", "--json"], { cwd: dir, timeout: 20000 });
+    let data = null;
+    try {
+      data = JSON.parse(r.out);
+    } catch {}
+    if (!data) throw new Error(`Couldn't read Codex's servers: ${r.err.split("\n").filter(Boolean).pop() || "codex mcp list failed"}`);
+    return data;
+  });
+}
+
+async function codexEntries(dir, { refresh = false } = {}) {
+  const list = await codexList(dir, { refresh });
   const text = fs.existsSync(codexFile()) ? fs.readFileSync(codexFile(), "utf8") : "";
   let repoText = "";
   const repoFile = path.join(dir, ".codex", "config.toml");
@@ -786,14 +790,24 @@ async function cursorStatus(dir, { refresh = false } = {}) {
 /* ------------------------------------------------------------- Devin */
 
 const devinFile = () => path.join(home(), ".config", "devin", "mcp_config.json");
+const devinPluginsFile = () => path.join(home(), ".local", "share", "devin", "cli", "plugins_cache", "installed.json");
 
-async function devinEntries() {
-  const r = await sh(bin.devin(), ["mcp", "list", "--json"], { timeout: 30000 });
-  let list = null;
-  try {
-    list = JSON.parse(r.out);
-  } catch {}
-  if (!list) throw new Error(`Couldn't read Devin's servers: ${r.err.split("\n").filter(Boolean).pop() || "devin mcp list failed"}`);
+const devinLists = new Map();
+/** Devin's own servers, its plugins' and Cursor's file's. */
+function devinList({ refresh = false } = {}) {
+  return listed(devinLists, "devin", [devinFile(), cursorFile(), devinPluginsFile()], refresh, async () => {
+    const r = await sh(bin.devin(), ["mcp", "list", "--json"], { timeout: 30000 });
+    let list = null;
+    try {
+      list = JSON.parse(r.out);
+    } catch {}
+    if (!list) throw new Error(`Couldn't read Devin's servers: ${r.err.split("\n").filter(Boolean).pop() || "devin mcp list failed"}`);
+    return list;
+  });
+}
+
+async function devinEntries({ refresh = false } = {}) {
+  const list = await devinList({ refresh });
   const stash = readStash();
   const overrides = stash.devin || {};
   const cursorServers = (readJson(cursorFile(), {}) || {}).mcpServers || {};
@@ -874,11 +888,11 @@ function authAware(agent, e, st, extra) {
   return st;
 }
 
-async function entriesFor(agent, dir) {
+async function entriesFor(agent, dir, { refresh = false } = {}) {
   if (agent === "claude") return claudeEntries(dir).entries;
-  if (agent === "codex") return codexEntries(dir);
+  if (agent === "codex") return codexEntries(dir, { refresh });
   if (agent === "cursor") return cursorEntries(dir);
-  return devinEntries();
+  return devinEntries({ refresh });
 }
 
 const installedCache = new Map();
@@ -904,7 +918,7 @@ async function list(agent, { dir, refresh = false } = {}) {
   if (!(await installed(agent))) return { agent, label: LABEL[agent], installed: false, servers: [], checking: false, files: [] };
   let entries;
   try {
-    entries = (await entriesFor(agent, dir)) || [];
+    entries = (await entriesFor(agent, dir, { refresh })) || [];
   } catch (e) {
     return { agent, label: LABEL[agent], installed: true, servers: [], checking: false, files: [], dir, error: String(e.message || e) };
   }
@@ -1053,6 +1067,7 @@ function toRaw(agent, cfg, prevRaw = {}) {
 
 const invalidate = (agent) => {
   codexLists.clear();
+  devinLists.clear();
   cursorStatuses.clear();
   if (agent === "claude") claudeProbes.clear();
   bus.broadcast("mcp", { agent });
@@ -1242,7 +1257,7 @@ async function setEnabled(agent, name, on, { dir } = {}) {
 async function login(agent, name, { dir } = {}) {
   if (!AGENTS.includes(agent)) throw new Error(`unknown agent: ${agent}`);
   if (!NAME.test(String(name || ""))) throw new Error("bad server name");
-  const child = spawn(bin[agent](), ["mcp", "login", name], { cwd: dir && fs.existsSync(dir) ? dir : home(), env: cliEnv(), stdio: ["ignore", "ignore", "pipe"], detached: false });
+  const child = spawn(bin[agent](), ["mcp", "login", name], { cwd: dir && fs.existsSync(dir) ? dir : home(), env: env.childEnv(), stdio: ["ignore", "ignore", "pipe"], detached: false });
   let errOut = "";
   child.stderr.setEncoding("utf8");
   child.stderr.on("data", (c) => (errOut = (errOut + c).slice(-2000)));

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
- * PreToolUse guard for every session the harness launches (workers, Slack
- * runs, the orchestrator, and the terminal hand-off).
+ * PreToolUse guard for every Claude session the harness launches (workers,
+ * the orchestrator, and the terminal hand-off).
  *
  * It is loaded per session with `claude --settings <json>` rather than written
  * into ~/.claude/settings.json, so it never touches user-level config and never
@@ -83,7 +83,6 @@ process.stdin.on("end", () => {
     process.exit(0);
   }
   const verdict = policy.check(input.tool_name, input.tool_input || {}, {
-    policy: policy.loadPolicy(),
     ownServer: ownServer(input.cwd),
     branchAt: (dir, how) => branchAt(dir, input.cwd, how),
     // Claude Code says which permission mode the session is in; full access relaxes routine writes.

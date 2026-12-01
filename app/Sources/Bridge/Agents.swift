@@ -126,8 +126,10 @@ struct UsageProvider: Identifiable {
 extension AppModel {
     var usageProviders: [UsageProvider] { usage["providers"].array.map(UsageProvider.init) }
 
-    func loadUsage(refresh: Bool = false) async {
-        if let u = try? await API.get("/api/usage\(refresh ? "?refresh=1" : "")") { usage = u }
+    func loadUsage() async {
+        let u = try? await API.get("/api/usage")
+        if let u { usage = u }
+        feedRead("usage", ok: u != nil)
     }
 }
 
@@ -255,19 +257,12 @@ struct UsageBar: View {
 /// The Usage page: plan windows per agent, and what Bridge ran on each.
 struct UsageView: View {
     @Environment(AppModel.self) var model
-    @StateObject private var loading = Box(false)
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader(title: "Usage", subtitle: "Plan limits for every agent, and what Bridge ran on each", icon: "gauge.with.dots.needle.50percent") {
-                IconButton(icon: "arrow.clockwise", help: "Refresh", spinning: loading.v) {
-                    loading.v = true
-                    Task { await model.loadUsage(refresh: true); loading.v = false }
-                }
-            }
+            PageHeader(title: "Usage", subtitle: "Plan limits for every agent, and what Bridge ran on each", icon: "gauge.with.dots.needle.50percent")
             ScrollView { content }
         }
-        .onAppear { Task { await model.loadUsage() } }
     }
 
     var content: some View {

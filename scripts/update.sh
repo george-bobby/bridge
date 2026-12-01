@@ -78,7 +78,7 @@ served_head() {
 
 # Paths that change what the server runs. app/, docs/, tests and the rest
 # are no reason to kill live sessions.
-server_files() { grep -Eq '^(server|prompts|hooks|skills|bin|scripts)/|^package\.json$'; }
+server_files() { grep -Eq '^(server|prompts|hooks|bin|scripts)/|^package\.json$'; }
 
 # owner/repo of origin's GitHub URL (https or ssh).
 releases_url() {

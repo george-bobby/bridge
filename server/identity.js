@@ -19,6 +19,7 @@ const os = require("os");
 const path = require("path");
 const { execFile } = require("child_process");
 const env = require("./env");
+const { writeJson } = require("./text");
 
 const FILE = path.join(env.dataDir, "identity.json");
 const DEFAULT_EXTRA = `${process.env.HOME || "~"}/.local/bin:/opt/homebrew/bin`;
@@ -37,12 +38,6 @@ function sh(cmd, args, { cwd, timeout = 10000, extraPath = env.extraPath } = {})
       resolve(err ? "" : String(out || "").trim()),
     ),
   );
-}
-
-/** owner/name from a GitHub remote URL (https or ssh), else "". */
-function slugOf(remote) {
-  const m = String(remote || "").match(/github\.com[:/]([^/\s]+)\/([^/\s]+?)(?:\.git)?\/?$/);
-  return m ? `${m[1]}/${m[2]}` : "";
 }
 
 async function github() {
@@ -105,8 +100,7 @@ function resolve() {
         path: p || prev.path || "",
         at: Date.now(),
       };
-      fs.mkdirSync(path.dirname(FILE), { recursive: true });
-      fs.writeFileSync(FILE, JSON.stringify(next, null, 2));
+      writeJson(FILE, next);
       apply(env, next);
       return next;
     })
@@ -155,4 +149,4 @@ function summary() {
   };
 }
 
-module.exports = { resolve, apply, cached, summary, slugOf };
+module.exports = { resolve, apply, cached, summary };

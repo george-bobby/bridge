@@ -1,0 +1,82 @@
+import SwiftUI
+
+/// The common rules (server/rules.js: prompts/rules.md until edited, then
+/// data/rules.md), through `GET`/`POST /api/rules` with `{text}` or `{reset}`.
+@MainActor
+final class RulesFile: ObservableObject {
+    static let words = "common rules house rules instructions prompt worktree rebase branch pr ticket linear capture markdown edit"
+    @Published var text = ""
+    @Published var saved = ""
+    @Published var custom = false
+    @Published var loaded = false
+
+    var dirty: Bool { text != saved }
+
+    func apply(_ j: JSON?) {
+        guard let j else { return }
+        text = j["text"].string
+        saved = text
+        custom = j["custom"].bool
+        loaded = true
+    }
+
+    func load() async { apply(try? await API.get("/api/rules")) }
+
+    func post(_ body: [String: Any], done: String, _ model: AppModel) {
+        Task {
+            await model.act {
+                self.apply(try await API.post("/api/rules", body))
+                model.say(done)
+            }
+        }
+    }
+}
+
+/// Settings › Rules: the common rules at the page's full height, edited in
+/// place: Revert while dirty, Reset to default once it's your own, ⌘S saves.
+struct RulesSettings: View {
+    @Environment(AppModel.self) var model
+    @Environment(\.settingsPrefix) private var prefix
+    let q: String
+    @StateObject private var rules = RulesFile()
+
+    var body: some View {
+        Group {
+            if Prefs.hit(q, RulesFile.words) {
+                VStack(alignment: .leading, spacing: 10) {
+                    header
+                    MarkdownEditor(text: $rules.text, enabled: rules.loaded)
+                        .padding(8)
+                        .opacity(rules.loaded ? 1 : 0.5)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .card(radius: 10)
+                }
+                // In a search's results the page scrolls: the editor gets a height of its own.
+                .frame(height: q.isEmpty ? nil : 460)
+                .padding(.bottom, q.isEmpty ? 0 : 28)
+            }
+        }
+        .background(Button("") { save() }.keyboardShortcut("s").opacity(0).allowsHitTesting(false))
+        .task { await rules.load() }
+    }
+
+    var header: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            HStack(spacing: 8) {
+                Text(prefix.isEmpty ? "Common rules" : "\(prefix) · Common rules").font(T.ui(13, .semibold)).foregroundStyle(T.text)
+                Image(systemName: "info.circle").font(.system(size: 11)).foregroundStyle(T.text3)
+                    .help("Added to every worker's and orchestrator's instructions, in every repo. {{USER}} becomes your name. Clear it to turn the rules off")
+                Spacer(minLength: 8)
+                if rules.dirty { Button("Revert") { rules.text = rules.saved }.buttonStyle(LButton(small: true)) }
+                else if rules.custom { Button("Reset to default") { rules.post(["reset": true], done: "Common rules reset", model) }.buttonStyle(LButton(small: true)) }
+                Button("Save") { save() }
+                    .buttonStyle(LButton(.primary, small: true)).disabled(!rules.dirty).help("Save (⌘S)")
+            }
+            .frame(height: B.small)
+            Text("Every session's house rules, on top of each repo's CLAUDE.md or AGENTS.md").font(T.ui(12)).foregroundStyle(T.text3).fixedSize(horizontal: false, vertical: true)
+        }
+        .padding(.horizontal, 2)
+    }
+
+    func save() { if rules.dirty { rules.post(["text": rules.text], done: "Common rules saved", model) } }
+}

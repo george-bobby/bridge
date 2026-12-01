@@ -10,9 +10,9 @@
  *   mentions   recent messages that mention you, newest first
  *   thread     a thread's messages, with names
  *   reply      post in a thread, as you (only ever on your click)
- *   history    a watched channel's new top-level messages
- *   replies    a thread's messages after a ts (keeps a chat in step with Slack)
- *   channels   the channels you're in, for the watch list in Settings
+ *
+ * Read when asked (the app's Slack page, a chat made from a link); nothing
+ * reads Slack in the background.
  *
  * The token lives in .env as SLACK_USER_TOKEN, is read by the server only,
  * and is removed from the environment sessions inherit.
@@ -34,11 +34,7 @@ async function call(method, params = {}) {
     signal: AbortSignal.timeout(20_000),
   });
   const out = await res.json().catch(() => ({}));
-  if (!out.ok) {
-    const e = new Error(out.error === "missing_scope" ? `Slack token is missing the ${out.needed || "required"} scope` : `Slack: ${out.error || res.status}`);
-    e.slack = out.error;
-    throw e;
-  }
+  if (!out.ok) throw new Error(out.error === "missing_scope" ? `Slack token is missing the ${out.needed || "required"} scope` : `Slack: ${out.error || res.status}`);
   return out;
 }
 
@@ -65,7 +61,7 @@ async function user(id) {
     users.set(
       id,
       call("users.info", { user: id })
-        .then((u) => ({ name: u.user.profile.display_name || u.user.real_name || u.user.name, real: u.user.real_name || "", avatar: u.user.profile.image_72 || "" }))
+        .then((u) => ({ name: u.user.profile.display_name || u.user.real_name || u.user.name, avatar: u.user.profile.image_72 || "" }))
         .catch(() => {
           users.delete(id);
           return { name: id, avatar: "" };
@@ -143,48 +139,6 @@ async function reply({ channelId, threadTs, text }) {
   return { ts: out.ts };
 }
 
-/** One message as the watcher files it: who, where, and a link back. */
-async function shape(m, channelId) {
-  const u = await user(m.user);
-  const threadTs = m.thread_ts || m.ts;
-  const name = await channel(channelId);
-  let permalink = "";
-  try {
-    permalink = (await call("chat.getPermalink", { channel: channelId, message_ts: m.ts })).permalink || "";
-  } catch {}
-  return { ts: m.ts, user: m.user || "", threadTs, channelId, channel: name, who: m.user ? u.name : m.username || "bot", avatar: u.avatar, text: await humanize(m.text), permalink, bot: !!m.bot_id };
-}
-
-const CHATTER = new Set(["channel_join", "channel_leave", "channel_topic", "channel_purpose", "channel_name", "pinned_item", "bot_add", "bot_remove"]);
-
-/** Every page of a cursor-paginated call, up to `max` pages. */
-async function pages(method, params, key, max = 10) {
-  const all = [];
-  let cursor = "";
-  for (let i = 0; i < max; i++) {
-    const out = await call(method, { ...params, cursor });
-    all.push(...(out[key] || []));
-    cursor = (out.response_metadata && out.response_metadata.next_cursor) || "";
-    if (!cursor) break;
-  }
-  return all;
-}
-
-async function history({ channelId, oldest }) {
-  // Every page since the mark: the watermark moves past whatever is returned.
-  const msgs = (await pages("conversations.history", { channel: channelId, oldest, limit: 200 }, "messages")).filter((m) => !CHATTER.has(m.subtype) && (!m.thread_ts || m.thread_ts === m.ts));
-  return Promise.all(msgs.map((m) => shape(m, channelId)));
-}
-
-async function replies({ channelId, threadTs, oldest }) {
-  const msgs = (await pages("conversations.replies", { channel: channelId, ts: threadTs, oldest, limit: 200 }, "messages")).filter((m) => m.ts !== threadTs && Number(m.ts) > Number(oldest || 0) && !CHATTER.has(m.subtype));
-  return Promise.all(msgs.map(async (m) => ({ ts: m.ts, user: m.user || "", who: m.user ? (await user(m.user)).name : m.username || "bot", text: await humanize(m.text) })));
-}
-
-async function listChannels() {
-  return (await pages("users.conversations", { types: "public_channel,private_channel", exclude_archived: true, limit: 500 }, "channels", 20)).map((c) => ({ id: c.id, name: `#${c.name}`, private: !!c.is_private })).sort((a, b) => a.name.localeCompare(b.name));
-}
-
 /** Who asked and what, for a chat made from a pasted link. Best effort. */
 async function describeThread({ channelId, threadTs }) {
   if (!configured()) return null;
@@ -193,4 +147,4 @@ async function describeThread({ channelId, threadTs }) {
   return root ? { who: root.who, channel: t.channel, text: root.text, userId: root.user } : null;
 }
 
-module.exports = { configured, status, mentions, thread, reply, describeThread, history, replies, channels: listChannels };
+module.exports = { configured, status, mentions, thread, reply, describeThread };

@@ -34,24 +34,18 @@ const cursorDir = () => path.join(home(), ".cursor");
 const devinDir = () => path.join(home(), ".config", "devin");
 const devinInstalled = () => path.join(home(), ".local", "share", "devin", "cli", "plugins_cache", "installed.json");
 
-const cliPath = () => `${env.extraPath}:${process.env.PATH || "/usr/bin:/bin"}`;
-const cliEnv = () => {
-  const e = { ...process.env, PATH: cliPath() };
-  delete e.ACP_BACKEND;
-  return e;
-};
 
 /** Runs a command with stdin closed, so a CLI that would prompt gets EOF instead of hanging. */
 const sh = (cmd, args, timeout = 120000) =>
   new Promise((resolve) => {
-    const child = execFile(cmd, args, { cwd: home(), timeout, maxBuffer: 64e6, env: cliEnv() }, (err, out, errOut) =>
+    const child = execFile(cmd, args, { cwd: home(), timeout, maxBuffer: 64e6, env: env.childEnv() }, (err, out, errOut) =>
       resolve({ ok: !err, out: String(out || ""), err: String(errOut || (err && err.message) || "").trim() }),
     );
     child.stdin && child.stdin.end();
   });
 
 function which(bin) {
-  for (const dir of cliPath().split(":")) {
+  for (const dir of env.childPath().split(":")) {
     const p = path.join(dir, bin);
     try {
       fs.accessSync(p, fs.constants.X_OK);

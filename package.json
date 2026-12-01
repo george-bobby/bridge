@@ -3,7 +3,7 @@
   "version": "2.2.0",
   "private": true,
   "license": "MIT",
-  "description": "Zero-dependency local command center for Claude Code: a native macOS app with a Kanban board of sessions, your GitHub PRs and Linear issues, and Slack threads run end to end by headless Claude workers in their own worktrees.",
+  "description": "A native macOS command center for coding agents: Claude Code, Codex, Cursor and Devin sessions in their own git worktrees, run by a zero-dependency local server.",
   "keywords": [
     "claude-code",
     "orchestrator",
@@ -16,13 +16,12 @@
   "main": "server/index.js",
   "type": "commonjs",
   "engines": {
-    "node": ">=18"
+    "node": ">=22.13"
   },
   "scripts": {
     "start": "./scripts/install.sh start",
     "stop": "./scripts/install.sh stop",
     "dev": "./scripts/install.sh stop >/dev/null; BRIDGE_WRITE_HOME=1 node --watch-path=server server",
-    "foreground": "node server",
     "test": "node scripts/test.js",
     "app": "./scripts/build.sh install",
     "demo": "node scripts/demo.js",

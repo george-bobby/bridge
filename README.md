@@ -34,11 +34,11 @@ watch and steer all of it.
 - **Archive, don't delete**: done chats leave the sidebar and come back from Sessions › Archived; merged ones can archive themselves.
 - **Sources**: GitHub (any of your `gh` accounts), Linear, Slack, Vercel, incident.io, Granola, Datadog and Modal, cross-linked to the sessions working on them, plus each PR's preview deployment.
 - **Projects**: a memory per project shared by every agent (they propose, you approve), its own GitHub account, Linear team and automation, and **Default** for work outside a repo.
-- **Instructions**: the house rules every worker and orchestrator follows.
-- **Customize** each agent: MCP servers, skills and plugins.
+- **Rules**: the house rules every worker and orchestrator follows.
+- **MCP servers, skills and plugins** for every agent, edited where each agent keeps them.
 - **Lean on tokens**: plan usage at a glance, spend by agent and model, the MCP servers each role loads with their cost per call, and token savers.
 - **You stay in control**: routine writes pass, Slack, Linear and doc writes show you the exact text first, and force-pushes to main, deleting data and admin merges are refused.
-- **Yours to tune**: light or dark, keyboard shortcuts you can change, and the user guide in the app (Settings › Docs).
+- **Yours to tune**: light or dark, keyboard shortcuts you can change, and the user guide and changelog in the app (Settings › Docs).
 - **On your phone**: every orchestrator and worker as a chat in the [Paseo](https://paseo.sh) app, paired with a QR code from Settings › Connect.
 - **Local**: a zero-dependency Node server on `127.0.0.1`, plain files for state. No account, no cloud.
 
@@ -50,14 +50,14 @@ watch and steer all of it.
 | ![Home](docs/screenshots/home.png) **Home**: what's running, what needs you, PRs and issues | ![Inbox](docs/screenshots/inbox.png) **Inbox**: asks waiting on you, decisions to tick off, activity |
 | ![Linear](docs/screenshots/linear.png) **Linear**: your issues with sub-issues as a tree | ![Command menu](docs/screenshots/palette.png) **⌘K**: commands and full-text search |
 | ![Connect](docs/screenshots/connect.png) **On your phone**: scan a code with Paseo and every chat comes with you | ![Vercel](docs/screenshots/vercel.png) **Vercel**: deployments across your teams, opened next to the session on that branch |
-| ![Orchestrator](docs/screenshots/orchestrator.png) **Orchestrator**: one per project, beside every chat, with Status and Summary on its message box | ![Instructions](docs/screenshots/rules.png) **Instructions**: the house rules every session follows |
+| ![Orchestrator](docs/screenshots/orchestrator.png) **Orchestrator**: one per project, beside every chat, with Status and Summary on its message box | ![Rules](docs/screenshots/rules.png) **Rules**: the house rules every session follows |
 
 Every screenshot is the built-in demo (`npm run demo`): a fictional team, no real data.
 
 ## Quick start
 
 You need macOS 15+, the Xcode Command Line Tools (`xcode-select --install`),
-Node 18+, [Claude Code](https://docs.anthropic.com/en/docs/claude-code) signed
+Node 22.13+, [Claude Code](https://docs.anthropic.com/en/docs/claude-code) signed
 in, and [`gh`](https://cli.github.com) signed in. Other agents, Linear,
 [Slack](docs/guide/slack.md) and the other sources are optional.
 
@@ -100,8 +100,8 @@ cd app && swift build         # the app
 
 House rules and the index of the developer reference (`docs/dev/`) are in
 [AGENTS.md](AGENTS.md); more in [CONTRIBUTING.md](CONTRIBUTING.md) and
-[NOTES.md](NOTES.md). To release, bump `version` in `package.json`, merge, and
-push a matching `v<version>` tag.
+[NOTES.md](NOTES.md). Every merge to main that changes the app releases it;
+bump `version` in `package.json` only for a new major or minor.
 
 ## License
 

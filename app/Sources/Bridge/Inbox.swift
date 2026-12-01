@@ -347,7 +347,6 @@ struct DecisionRow: View {
                     if let title = t["title"].nonEmpty { Text("From \(title)").font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1) }
                 }
                 Spacer()
-                if let u = t["url"].nonEmpty { IconButton(icon: "arrow.up.right.square", help: u, size: B.small) { openURL(u) } }
             }
             .padding(.vertical, 8)
         }
@@ -355,7 +354,6 @@ struct DecisionRow: View {
         .help(t["taskId"].nonEmpty == nil ? "" : "Open the session")
         .contextMenu {
             if let id = t["taskId"].nonEmpty { Button { model.open(id) } label: { Label("Open Session", systemImage: "bubble.left.and.text.bubble.right") } }
-            if let u = t["url"].nonEmpty { Button { openURL(u) } label: { Label("Open Link", systemImage: "arrow.up.right.square") } }
             Divider()
             Button { Task { await model.tickOff(t["key"].string) } } label: { Label("Mark Decided", systemImage: "checkmark.circle") }
         }

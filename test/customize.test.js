@@ -1,4 +1,4 @@
-// Settings › Customize: skills are listed from every agent's folders, edited,
+// Settings › Skills: skills are listed from every agent's folders, edited,
 // created and deleted (to the Trash), and nothing outside a skills folder can
 // be read or written through it.
 const test = require("node:test");
@@ -45,6 +45,10 @@ test("edit, create and delete, all inside the skills folders", () => {
   assert.match(c.readSkill(fetch.file).text, /Body of fetch/);
   c.writeSkill(fetch.file, "---\nname: fetch\ndescription: Changed\n---\n");
   assert.equal(c.listSkills().skills.find((s) => s.name === "fetch").description, "Changed");
+  // A folded description reads as its lines, never as ">" (the commands list parses it the same way).
+  c.writeSkill(fetch.file, "---\nname: fetch\ndescription: >\n  Gather a ticket's context,\n  then plan it.\nargument-hint: \"[url]\"\n---\n");
+  assert.equal(c.listSkills().skills.find((s) => s.name === "fetch").description, "Gather a ticket's context, then plan it.");
+  assert.equal(c.frontmatter(c.readSkill(fetch.file).text)["argument-hint"], "[url]");
 
   const made = c.createSkill({ agent: "cursor", scope: "user", name: "Figma to Code", description: "Frames to components" });
   assert.equal(made.dir, path.join(HOME, ".cursor", "skills", "figma-to-code"));
@@ -103,6 +107,31 @@ test("Devin's plugin list parses, same-named installs kept apart", () => {
     ["linear@devin-marketplace#plugins/linear", "linear", "", false],
     ["old", "old", "0.1.0", true],
   ]);
+});
+
+test("Devin's plugin list is read once a minute: again on ?refresh, after a remove or a change to installed.json", async () => {
+  const log = path.join(tmp, "devin.log");
+  const fake = path.join(tmp, "devin");
+  fs.writeFileSync(fake, `#!/bin/sh\necho "$*" >> "${log}"\necho "  • slack v1.1.0"\n`, { mode: 0o755 });
+  process.env.DEVIN_BIN = fake;
+  const lists = () => fs.readFileSync(log, "utf8").split("\n").filter((l) => l.startsWith("plugins list")).length;
+  try {
+    assert.deepEqual((await c.devinPlugins()).plugins.map((p) => p.id), ["slack"]);
+    await c.devinPlugins();
+    assert.equal(lists(), 1, "cached");
+    await c.devinPlugins({ refresh: true });
+    assert.equal(lists(), 2);
+    await c.agentPlugin("devin", "remove", "slack");
+    await c.devinPlugins();
+    assert.equal(lists(), 3, "a remove drops it");
+    const installed = path.join(HOME, ".local", "share", "devin", "cli", "plugins_cache", "installed.json");
+    fs.mkdirSync(path.dirname(installed), { recursive: true });
+    fs.writeFileSync(installed, "{}");
+    await c.devinPlugins();
+    assert.equal(lists(), 4, "an install from elsewhere shows");
+  } finally {
+    delete process.env.DEVIN_BIN;
+  }
 });
 
 test("Codex and Devin plugins only take remove, and no flags", async () => {

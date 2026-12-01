@@ -1,5 +1,5 @@
 {
-  "_comment": "Runtime settings, written by the app's Settings. config.json is gitignored and this file documents its shape. You do not need to create it: it is written the first time you change a setting, and everything below is the default until then. The harness block (Slack watch, MCP servers per role, ...) is documented in server/store.js.",
+  "_comment": "Runtime settings, written by the app's Settings. config.json is gitignored and this file documents its shape. You do not need to create it: it is written the first time you change a setting, and everything below is the default until then. The harness block (auto-archive, MCP servers per role, ...) is documented in server/store.js.",
 
   "followup": {
     "model": "opus",

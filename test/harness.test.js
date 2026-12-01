@@ -423,7 +423,8 @@ test("Summary hands the orchestrator the catch-up in one turn", async () => {
   const out = await api("POST", "/api/brief", { since: "1h" });
   assert.equal(out.runId, "orchestrator");
   const msg = await waitFor(async () => (await api("GET", "/api/runs/orchestrator")).run.messages.find((m) => m.role === "relay" && m.text.startsWith("[harness] BRIEF")), 10000, "brief turn");
-  for (const h of ["## Waiting on you", "## Slack, not started", "## To-dos", "## Workers", "## What happened (last 1h)"]) assert.ok(msg.text.includes(h), h);
+  for (const h of ["## Waiting on you", "## To-dos", "## Workers", "## What happened (last 1h)"]) assert.ok(msg.text.includes(h), h);
+  assert.doesNotMatch(msg.text, /Slack, not started/, "nothing watches Slack");
   assert.match(msg.text, /First\?/, "the open question is in it");
 });
 
@@ -964,22 +965,6 @@ test("a stale running chat with no process behind it stops when asked", async ()
   assert.equal(after.messages.filter((m) => m.role === "assistant").pop().state, "stopped");
 });
 
-test("Slack replies filed into a chat reach its agent on the next turn, once", async () => {
-  const t = await spawnTask("thread news", "stub:report=ready-for-review");
-  await waitFor(statusIs(t.taskId, "ready-for-review"), 15000);
-  await waitFor(idle(t.taskId), 5000, "idle");
-  const file = path.join(DATA, "runs", `${t.taskId}.json`);
-  const run = JSON.parse(fs.readFileSync(file, "utf8"));
-  run.messages.push({ id: "slack-1.000001", ts: 1, role: "slack", who: "Cat", text: "it also breaks on XLSX", undelivered: true });
-  fs.writeFileSync(file, JSON.stringify(run));
-  assert.equal(cli("followup", t.taskId, "take a look").code, 0);
-  await waitFor(() => fs.readFileSync(ENV.STUB_LOG, "utf8").includes("it also breaks on XLSX"), 10000, "slack news in the prompt");
-  const prompt = fs.readFileSync(ENV.STUB_LOG, "utf8").split("\n").filter((l) => l.includes("it also breaks on XLSX")).map((l) => JSON.parse(l).prompt);
-  assert.match(JSON.stringify(prompt), /\[slack\] New in the Slack thread/);
-  const after = (await api("GET", `/api/runs/${t.taskId}`)).run;
-  assert.ok(!after.messages.find((m) => m.id === "slack-1.000001").undelivered, "delivered once");
-});
-
 test("only a loopback Host gets an answer, GETs included", async () => {
   const http = require("http");
   const status = (host) => new Promise((resolve, reject) => http.get({ host: "127.0.0.1", port: PORT, path: "/api/runs", headers: { Host: host } }, (r) => resolve(r.statusCode)).on("error", reject));
@@ -1329,32 +1314,6 @@ test("restart: a worker lost mid-turn is reported and resumable; reports written
   const minted = argvs[0][argvs[0].indexOf("--session-id") + 1];
   const resumed = argvs[argvs.length - 1];
   assert.equal(resumed[resumed.indexOf("--resume") + 1], minted, "the relaunch resumes the interrupted session");
-});
-
-test("deleting a chat clears its to-dos and decisions", async () => {
-  const mine = async (id) => {
-    const i = await api("GET", "/api/inbox");
-    return [...i.decisions, ...i.todos].filter((x) => x.taskId === id);
-  };
-  const done = await spawnTask("delete me", "stub:report=needs-input\nstub:question=Merge it?");
-  const asking = await spawnTask("delete me too", "stub:report=needs-input\nstub:question=Keep it?");
-  await waitFor(statusIs(done.taskId, "needs-input"), 15000);
-  await waitFor(statusIs(asking.taskId, "needs-input"), 15000);
-  await waitFor(idle(done.taskId), 5000);
-  await waitFor(idle(asking.taskId), 5000);
-  await api("POST", `/api/decisions/${(await mine(done.taskId))[0].id}`, { action: "dismiss" });
-  assert.deepEqual((await api("GET", "/api/inbox")).todos.filter((x) => x.taskId === done.taskId).map((x) => x.text), ["Merge it?"], "the ask you dismissed is a to-do");
-  assert.ok((await mine(asking.taskId)).length >= 1, "open decision");
-
-  assert.equal((await api("DELETE", `/api/runs/${done.taskId}`)).ok, true);
-  assert.deepEqual(await mine(done.taskId), []);
-  assert.equal(meta(done.taskId).status, "deleted");
-  assert.ok(fs.existsSync(done.worktree), "worktree left for bridge cleanup");
-  assert.ok(!(await api("GET", "/api/tasks")).tasks.some((t) => t.id === done.taskId), "gone from bridge status");
-
-  assert.equal((await api("DELETE", `/api/runs/${asking.taskId}`)).ok, true);
-  assert.deepEqual(await mine(asking.taskId), []);
-  assert.equal(meta(asking.taskId).status, "deleted");
 });
 
 test("archiving a chat clears its Inbox items and hides it; unarchiving brings it back", async () => {

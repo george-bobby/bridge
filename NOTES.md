@@ -28,21 +28,10 @@ report.md, system.md}` and `data/tasks/{decisions.json, todos.json, events.log}`
   on branches `<BRANCH_PREFIX>/<slug>` (the prefix
   defaults to your GitHub login; `-2`, `-3` when taken). Setup is the
   worker's, following the repo's CLAUDE.md.
-- **Permissions**: full access plus the guard. Rails are denied outright;
-  so are the destructive hard limits (a force-push that can reach main,
-  deleting data, an `--admin` merge). Slack, Linear and GitHub issues and
-  docs come back as exact-payload approvals; on full access the rest of the
-  outward writes (PR merge or close, any other connector write, a force-push
-  to your own branch) pass, and without it they ask too (`harness.policy`).
-  Workers relay covers (every worker in a project with relay on) run on
-  their own. Claude's start in accept-edits, so every other prompt reaches
-  Bridge, which decides it and logs it in your digest: hard limits and `gh
-  pr merge` (that's `bridge merge`) refused, Linear and doc writes sent with
-  their exact payload logged, plans approved, the rest allowed. A Slack post
-  is the exception: it waits for you on its exact-payload card in every
-  mode. Codex, Cursor and Devin never ask Bridge, so they run in full
-  access. PR comments and review replies default to allow
-  (`/resolve` posts them). Opening and editing your own PR is allowed.
+- **Permissions**: full access plus the guard: the hard limits (a force-push
+  that can reach main, deleting data, an `--admin` merge) are denied, and a
+  Slack, Linear or doc write waits for you on its exact payload. What relay
+  decides instead, and why: docs/dev/harness.md › Outcomes.
 - **Capacity**: no worker cap and no lock on shared resources (ports, DBs):
   every task starts right away in its own worktree.
 - **Secrets**: workers copy env files by name and never print them; the guard

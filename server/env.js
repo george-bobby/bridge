@@ -105,7 +105,6 @@ const env = {
 
   // --- runtime ------------------------------------------------------------
   port: num("BRIDGE_PORT", 4319),
-  launchdLabel: str("LAUNCHD_LABEL", "local.bridge"),
   // launchd hands a job /usr/bin:/bin:/usr/sbin:/sbin and nothing else, so the
   // directories holding `claude` and `uvx` have to be named somewhere. The
   // dashboard runs under launchd and spawns every job, so its jobs inherit this.
@@ -143,6 +142,17 @@ const env = {
     slackUserName: str("SLACK_USER_NAME"),
     extraPath: str("EXTRA_PATH"),
   },
+};
+
+/** PATH for a child process: EXTRA_PATH ahead of the server's own. */
+env.childPath = () => `${env.extraPath}:${process.env.PATH || "/usr/bin:/bin"}`;
+/** The environment a child process (a CLI, an agent) runs in: the server's,
+ *  that PATH, `extra` on top. Without ACP_BACKEND, which Bridge inherits when
+ *  it runs inside an IDE agent's session: Devin then says "Not logged in". */
+env.childEnv = (extra = {}) => {
+  const e = { ...process.env, PATH: env.childPath(), ...extra };
+  delete e.ACP_BACKEND;
+  return e;
 };
 
 // Server-only secret: keep it out of the environment every session inherits.

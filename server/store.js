@@ -7,9 +7,8 @@
  *                   holds the whole conversation: what was asked, every turn
  *                   and follow-up, and what came back.
  *
- * Nothing here is written by a background process. A Slack chat exists because
- * you pasted its link or the watch filed the thread; starting it spawns an
- * ordinary worker.
+ * A Slack chat exists because you pasted its link (or `bridge slack`); it
+ * starts as an ordinary worker.
  *
  * Per-run files rather than one big log because a follow-up streams for
  * minutes: appending a token to a 5MB JSON array means rewriting 5MB.
@@ -19,7 +18,7 @@ const fs = require("fs");
 const path = require("path");
 
 const env = require("./env");
-const { json, wellFormed } = require("./text");
+const { wellFormed, readJson, writeJson } = require("./text");
 
 // Everything mutable lives under data/, which is gitignored wholesale (bar the
 // committed config.example.json). Keeping it in one directory is what makes
@@ -134,11 +133,8 @@ function jobOpts(config, run) {
  *              context on every call, so it is summarized well before 1M
  * githubAccount  the gh account the GitHub feed is read as ("" = gh's active one)
  */
-// slackWatch: "off" | "watch" (file mentions in the Inbox) | "triage" (and let
-// the orchestrator decide which ones to start); server/watch.js.
 const DEFAULT_HARNESS = {
   autoArchiveDays: 1, policy: {},
-  slackWatch: "watch", slackPollSec: 120, slackChannels: [],
   mcp: { orchestrator: "none", worker: "all" }, mcpWaitSec: 30, orchestratorCompactK: 200,
   githubAccount: "",
 };
@@ -164,16 +160,13 @@ function sanitizeHarness(patch, base) {
   const int = (v, lo, hi) => Math.min(hi, Math.max(lo, Math.round(Number(v))));
   // Up to two weeks: the merged search covers 14 days (a chat's own PR is looked up by URL).
   if (Number.isFinite(Number(patch.autoArchiveDays)) && patch.autoArchiveDays !== "") out.autoArchiveDays = int(patch.autoArchiveDays, 0, 14);
-  if (["off", "watch", "triage"].includes(patch.slackWatch)) out.slackWatch = patch.slackWatch;
   // Granola: list only the notes you own (Settings › Sources › Granola).
   if (patch.granolaMine != null) out.granolaMine = Boolean(patch.granolaMine);
   // The GitHub feed's default account (Settings › Sources): a login gh holds, checked by the route; "" is gh's active one.
   if (patch.githubAccount != null && /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))?$/.test(String(patch.githubAccount))) out.githubAccount = String(patch.githubAccount);
-  if (Number.isFinite(Number(patch.slackPollSec)) && patch.slackPollSec !== "") out.slackPollSec = int(patch.slackPollSec, 30, 3600);
   if (Number.isFinite(Number(patch.mcpWaitSec)) && patch.mcpWaitSec !== "") out.mcpWaitSec = int(patch.mcpWaitSec, 0, 120);
   // Claude takes a window of at least 100k tokens.
   if (Number.isFinite(Number(patch.orchestratorCompactK)) && patch.orchestratorCompactK !== "") out.orchestratorCompactK = Number(patch.orchestratorCompactK) <= 0 ? 0 : int(patch.orchestratorCompactK, 100, 1000);
-  if (Array.isArray(patch.slackChannels)) out.slackChannels = [...new Set(patch.slackChannels.map(String).filter((c) => /^[CG][A-Z0-9]{4,}$/.test(c)))].slice(0, 20);
   if (patch.policy && typeof patch.policy === "object") {
     for (const k of POLICY_KEYS) if (patch.policy[k] === "ask" || patch.policy[k] === "allow") out.policy[k] = patch.policy[k];
   }
@@ -204,29 +197,10 @@ const DEFAULT_CONFIG = {
   followup: { ...DEFAULT_JOB_OPTS },
 };
 
-function readJson(file, fallback) {
-  try {
-    return JSON.parse(fs.readFileSync(file, "utf8"));
-  } catch {
-    return fallback;
-  }
-}
-
-// Atomic write so a reader (a job, the app, us) never sees a
-// half-written file. The mkdir is here rather than at boot because a fresh
-// clone has no data/ at all, and the first thing to touch it may as well be
-// whichever writer got there first.
-function writeJsonAtomic(file, value, { compact = false } = {}) {
-  fs.mkdirSync(path.dirname(file), { recursive: true });
-  const tmp = `${file}.tmp-${process.pid}`;
-  fs.writeFileSync(tmp, json(value, compact ? undefined : 2) + "\n");
-  fs.renameSync(tmp, file);
-}
-
 /** Run files are rewritten every 600ms while a turn streams and can run to
  *  megabytes: written compact, which is a third smaller and quicker to
  *  serialise than the indented form config.json keeps for hand-editing. */
-const writeRun = (run) => writeJsonAtomic(runPath(run.runId), run, { compact: true });
+const writeRun = (run) => writeJson(runPath(run.runId), run, { compact: true });
 
 /* ------------------------------------------------------------------ config */
 
@@ -252,7 +226,7 @@ function writeConfig(patch) {
   if (patch.harness && typeof patch.harness === "object") next.harness = sanitizeHarness(patch.harness, next.harness);
   const { harness, ...rest } = next;
   const packed = packHarness(harness);
-  writeJsonAtomic(PATHS.config, Object.keys(packed).length ? { ...rest, harness: packed } : rest);
+  writeJson(PATHS.config, Object.keys(packed).length ? { ...rest, harness: packed } : rest);
   return next;
 }
 
@@ -361,24 +335,18 @@ function blankRun(id, seed = {}) {
     channel: seed.channel || "",
     channelId: seed.channelId || "",
     threadTs: seed.threadTs || id,
-    // The ts of the message that *opened* this chat. Everything after it is a
-    // later message in the same thread, and must not be allowed to rewrite who
-    // asked or what they asked for — see upsertMention.
+    // The ts of the message whose link opened this chat.
     rootTs: seed.rootTs || "",
     userId: seed.userId || "",
     text: seed.text || "",
     permalink: seed.permalink || "",
-    // pending  added from a Slack link, no job has touched it yet
-    // running  a worker or a follow-up is in flight
-    // acted / skipped / error  terminal, as reported by the run
+    // pending  no worker turn has run (or the last one was stopped)
+    // running  a worker's turn is in flight
+    // acted / error  how its last turn ended
     action: seed.action || "pending",
-    outcome: seed.outcome || "",
     prUrl: seed.prUrl || "",
     linearUrl: seed.linearUrl || "",
-    phase: seed.phase || "queued",
-    // The uuid the follow-up sessions resume. Minted on the first follow-up so
-    // the second one continues the same conversation instead of re-reading the
-    // whole thread from scratch.
+    // The Claude session every turn resumes, minted on Claude's first turn.
     sessionId: null,
     // This chat's overrides of the Settings job defaults, written by the
     // composer. Sparse on purpose: a key that isn't here follows the default,
@@ -534,7 +502,6 @@ function settleInterrupted() {
     delete run.pendingAsk;
     if (run.action === "running") {
       run.action = "error";
-      run.phase = "interrupted";
       dirty = true;
     }
     for (const m of Array.isArray(run.messages) ? run.messages : []) {
@@ -651,13 +618,12 @@ function summariseRun(run) {
     updatedAt: run.updatedAt,
     who: run.who,
     channel: run.channel,
-    channelId: run.channelId, // server/watch.js syncs the chats on a Slack thread
+    channelId: run.channelId,
     text: run.text,
     action: run.action,
     // Has a job actually *run* against this thread? Drives the sidebar's Start
     // button.
     worked: hasWorked(run),
-    phase: run.phase,
     // One URL per PR, however it was linked: the sidebar and auto-archive match it against the feed.
     prUrl: prLinks(run, meta)[0] || "",
     prUrls: prLinks(run, meta),
@@ -799,18 +765,6 @@ function createFromLink(link) {
   return { run, created: true };
 }
 
-/** Forget a chat, for good. The Slack thread, PR and Linear issue stay. */
-function deleteRun(id) {
-  const safe = safeId(id);
-  if (!safe) return false;
-  try {
-    fs.unlinkSync(runPath(safe));
-  } catch {
-    // Already gone.
-  }
-  return true;
-}
-
 module.exports = {
   PATHS,
   sanitizeJobOpts,
@@ -839,5 +793,4 @@ module.exports = {
   appendMessage,
   parseSlackLink,
   createFromLink,
-  deleteRun,
 };

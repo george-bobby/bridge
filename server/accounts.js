@@ -13,11 +13,10 @@ const os = require("os");
 const env = require("./env");
 
 const gh = () => process.env.BRIDGE_GH || "gh";
-const shellEnv = (extra = {}) => ({ ...process.env, PATH: `${env.extraPath}:${process.env.PATH || "/usr/bin:/bin"}`, ...extra });
 
 function run(args, extra) {
   return new Promise((resolve) =>
-    execFile(gh(), args, { cwd: os.homedir(), timeout: 15000, env: shellEnv(extra) }, (err, out) => resolve(err ? null : String(out || ""))),
+    execFile(gh(), args, { cwd: os.homedir(), timeout: 15000, env: env.childEnv(extra) }, (err, out) => resolve(err ? null : String(out || ""))),
   );
 }
 
@@ -45,22 +44,34 @@ async function list({ refresh = false } = {}) {
   return all;
 }
 
-/** The token gh holds for one account, or "" (sync: read at session spawn, from the keychain). */
+// Each account's token, read from gh (the keychain) at most every 5 minutes;
+// only a token found is kept. In memory only, like the rest of this module's.
+const tokens = new Map(); // `${host}/${login}` -> { at, token }
+const TOKEN_TTL = 5 * 60_000;
+const known = (login, host) => {
+  const hit = tokens.get(`${host}/${login}`);
+  return hit && Date.now() - hit.at < TOKEN_TTL ? hit.token : "";
+};
+const keep = (login, host, t) => {
+  if (t) tokens.set(`${host}/${login}`, { at: Date.now(), token: t });
+  return t;
+};
+
+/** The token gh holds for one account, or "" (sync: read at session spawn). */
 function token(login, host = "github.com") {
   if (!login || env.demo) return "";
+  if (known(login, host)) return known(login, host);
   try {
-    return execFileSync(gh(), ["auth", "token", "--user", login, "--hostname", host], { timeout: 5000, env: shellEnv(), stdio: ["ignore", "pipe", "ignore"] })
-      .toString()
-      .trim();
+    return keep(login, host, execFileSync(gh(), ["auth", "token", "--user", login, "--hostname", host], { timeout: 5000, env: env.childEnv(), stdio: ["ignore", "pipe", "ignore"] }).toString().trim());
   } catch {
     return "";
   }
 }
 
-/** The same token without blocking: for the feeds, read per fetch rather than per session. */
+/** The same token without blocking: for the feeds. */
 async function tokenFor(login, host = "github.com") {
   if (!login || env.demo) return "";
-  return String((await run(["auth", "token", "--user", login, "--hostname", host])) || "").trim();
+  return known(login, host) || keep(login, host, String((await run(["auth", "token", "--user", login, "--hostname", host])) || "").trim());
 }
 
 /**

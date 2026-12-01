@@ -19,7 +19,7 @@ Changes to `.env` (keys and overrides) apply when the server restarts: use **Sav
 
 ## GitHub shows nothing
 
-- Run `gh auth login`, then refresh in Settings › Sources › GitHub.
+- Run `gh auth login`, then click Check again in Settings › Sources › GitHub.
 - With several `gh` accounts, check which one the GitHub page reads as (in its header) and the default in Settings › Sources › GitHub. A project's workers use the account set in Settings › Projects.
 
 ## An agent is missing or not signed in
@@ -35,10 +35,6 @@ When the server restarts mid-turn (an update, a crash, a reboot), the turns it c
 
 Bridge won't delete a worktree with uncommitted or unpushed work unless you tell the archive dialog to. Commit and push first, or archive and keep the worktree.
 
-## Import shows no Cursor or Devin chats
-
-Reading their history needs Node 22.5 or later, or the `sqlite3` tool.
-
 ## No notifications
 
 Notifications need the installed app (`npm run app`). Allow them in System Settings › Notifications › Bridge, and check Settings › Notifications.
@@ -49,7 +45,7 @@ Notifications need the installed app (`npm run app`). Allow them in System Setti
 - **Datadog**: set your site if it isn't `datadoghq.com`; the application key needs `monitors_read` and `error_tracking_read`.
 - **Modal**: install the `modal` CLI and sign in to it, or paste a token pair; the bill needs a workspace manager.
 - **Granola**: Only my notes needs git's `user.email` set.
-- **Slack**: the Slack watch's last error shows in the Slack page's header. Some workspaces need an admin to approve the app before you can install it.
+- **Slack**: some workspaces need an admin to approve the app before you can install it.
 
 ## A chat is slow or expensive
 

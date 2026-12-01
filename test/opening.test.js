@@ -103,7 +103,7 @@ test("a worker opens on its brief, no pipeline text; a plan-mode worker is told 
 
 test("a Slack thread run is an ordinary worker in its chat's project", async () => {
   const project = (await api("POST", "/api/projects", { path: REPO })).project;
-  const r = await api("POST", "/api/runs", { url: SLACK, start: true, project: project.id });
+  const r = await api("POST", "/api/runs", { url: SLACK, project: project.id });
   assert.equal(r.ok, true, r.error);
   assert.equal(r.started, true);
   const prompt = await promptOf(r.runId);

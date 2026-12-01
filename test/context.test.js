@@ -114,8 +114,8 @@ test("what Bridge adds to every call stays small", () => {
   const worker = jobs.systemPrompt({ runId: "t-size-worker", kind: "task" }, config);
   const orch = jobs.systemPrompt({ runId: "orchestrator", kind: "orchestrator" }, config);
   // Paths here are a scratch data dir's; a real home's are about as long.
-  assert.ok(worker.length < 6900, `worker system prompt: ${worker.length} chars`);
-  assert.ok(orch.length < 10000, `orchestrator system prompt (no sessions yet): ${orch.length} chars`);
+  assert.ok(worker.length < 6700, `worker system prompt: ${worker.length} chars`);
+  assert.ok(orch.length < 8900, `orchestrator system prompt (no sessions yet): ${orch.length} chars`);
   // The memory index is delivered once: Bridge's prompt says it's already here.
   assert.match(worker, /## This project's memory\nIts MEMORY\.md, shared by every agent, is below: no need to read it\./);
 });

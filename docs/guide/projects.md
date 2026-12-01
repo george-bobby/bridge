@@ -58,7 +58,7 @@ Each project has one memory, shared by Claude Code, Codex, Cursor and Devin: sho
 
 Settings › Projects lists every project. Pick one in its Automation section to set:
 
-- **Agent** (Default: the one in Settings › General): the agent the project's orchestrator and its new workers run on, so they always match. A worker started with another agent (New task's picker, `--agent`) keeps that one, and changing this never moves a worker mid-task. Picking an agent in the orchestrator's own composer changes this setting too; the orchestrator switches on its next turn with a handoff briefing.
+- **Agent** (Default: the one in Settings › Agents): the agent the project's orchestrator and its new workers run on, so they always match. A worker started with another agent (New task's picker, `--agent`) keeps that one, and changing this never moves a worker mid-task. Picking an agent in the orchestrator's own composer changes this setting too; the orchestrator switches on its next turn with a handoff briefing.
 - **GitHub account**: workers in the project commit, push and use `gh` as this account. Your active `gh` account doesn't change.
 - **Linear team**: the team for the project's issues and branch names. None takes the project off Linear entirely: no tickets, and every Linear step drops out of its workers' and orchestrator's prompts.
 - **Merge PRs when green** (off): workers merge their own PR once CI passes and it's mergeable; never an admin merge.

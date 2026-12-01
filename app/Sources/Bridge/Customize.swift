@@ -1,79 +1,16 @@
 import AppKit
 import SwiftUI
 
-// MARK: - Settings › Customize
+// MARK: - Settings › Skills
 //
-// What each agent loads, side by side like Instructions: MCP servers
-// (Servers.swift) and skills (server/customize.js), each half the page and
-// its full height. Skills are edited in place, created in any agent's
-// folder, opened in Finder and deleted to the Trash. Plugins have their own
-// pane (Settings › Plugins, below).
-
-struct CustomizeSettings: View {
-    let q: String
-    /// Narrower than two of these side by side, the columns stack and the page scrolls.
-    static let columnMin: CGFloat = 360
-
-    var body: some View {
-        if q.isEmpty {
-            GeometryReader { g in
-                if g.size.width >= Self.columnMin * 2 + 20 {
-                    let w = (g.size.width - 20) / 2
-                    HStack(alignment: .top, spacing: 20) {
-                        servers(fills: true).frame(width: w)
-                        SkillsSettings(fills: true).frame(width: w)
-                    }
-                } else {
-                    ScrollView {
-                        VStack(alignment: .leading, spacing: 32) {
-                            servers(fills: false)
-                            SkillsSettings(fills: false)
-                        }
-                    }
-                    .scrollIndicators(.never)
-                }
-            }
-        } else {
-            // A search lists the servers that match, in the page's results.
-            MCPSettings(q: q)
-        }
-    }
-
-    @ViewBuilder func servers(fills: Bool) -> some View {
-        VStack(alignment: .leading, spacing: 14) {
-            CustomizeHeader(title: "MCP servers", detail: "Every agent's servers, with their status and tools") { EmptyView() }
-            if fills { ScrollView { MCPSettings(q: "") }.scrollIndicators(.never) } else { MCPSettings(q: "") }
-        }
-    }
-}
-
-/// A Customize column's title and line, with its actions on the right.
-struct CustomizeHeader<Actions: View>: View {
-    let title: String
-    let detail: String
-    @ViewBuilder var actions: () -> Actions
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 8) {
-                Text(title).font(T.ui(13, .semibold)).foregroundStyle(T.text)
-                Spacer(minLength: 8)
-                actions()
-            }
-            .frame(height: B.regular)
-            Text(detail).font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1)
-        }
-        .padding(.horizontal, 2)
-    }
-}
-
-// MARK: Skills
+// Every agent's skills (server/customize.js): edited in place, created in any
+// agent's folder, opened in Finder and deleted to the Trash. Plugins have
+// their own pane (Settings › Plugins, below).
 
 struct SkillItem: Identifiable, Hashable {
     let j: JSON
     var id: String { j["dir"].string }
     var name: String { j["name"].string }
-    var folder: String { j["folder"].string }
     var description: String { j["description"].string }
     var agent: String { j["agent"].string }
     var agentLabel: String { j["agentLabel"].string }
@@ -102,8 +39,7 @@ struct SkillAgentMark: View {
 
 struct SkillsSettings: View {
     @Environment(AppModel.self) var model
-    /// Its own column, scrolling on its own; else a section of a scrolling page.
-    var fills = true
+    let q: String
     @StateObject private var data = Box(JSON.null)
     @StateObject private var agent = Box("")
     @StateObject private var query = Box("")
@@ -121,28 +57,49 @@ struct SkillsSettings: View {
     }
 
     var body: some View {
+        if q.isEmpty { page } else { results }
+    }
+
+    var page: some View {
         VStack(alignment: .leading, spacing: 14) {
-            CustomizeHeader(title: "Skills", detail: "Every agent's skills: yours, plus the ones in the project you pick") {
-                if editing.v == nil { actions }
-            }
             if let s = editing.v {
                 SkillEditor(skill: s, project: project.v) { withAnimation(M.snappy) { editing.v = nil }; Task { await load() } }
-                    .frame(height: fills ? nil : 520)
                     .transition(.opacity)
-            } else if fills {
-                ScrollView { list }.scrollIndicators(.never).transition(.opacity)
             } else {
-                list.transition(.opacity)
+                HStack(spacing: 8) {
+                    SearchField(placeholder: "Filter skills", text: $query.v).frame(maxWidth: 320)
+                    Spacer(minLength: 8)
+                    actions
+                }
+                filters
+                ScrollView { list }.scrollIndicators(.never).transition(.opacity)
             }
         }
         .animation(M.snappy, value: editing.v?.id)
-        .task(id: project.v) { await load() }
         .onAppear { if project.v.isEmpty { project.v = model.projectFilter ?? AppModel.rootId } }
-        .task(id: model.snapshotSkillEdit) {
-            guard model.snapshotSkillEdit, editing.v == nil else { return }
-            await load()
-            editing.v = skills.first
+        .task(id: project.v) { await load(); openAsked() }
+        .onChange(of: model.editSkill) { openAsked() }
+    }
+
+    /// In a Settings search: the skills it matches, each opening in its editor.
+    var results: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            SSection(title: "Skills") {
+                ForEach(skills.filter { Prefs.hit(q, $0.name, $0.description, "skill skills") }) { s in
+                    SRow(title: s.name, detail: s.description, icon: AnyView(SkillAgentMark(agent: s.agent, size: 20))) {
+                        Button("Edit") { model.editSkill = s.dir; model.openSettings(.skills) }.buttonStyle(LButton(small: true))
+                    }
+                }
+            }
         }
+        .task { await load() }
+    }
+
+    /// The skill `model.editSkill` asks for ("" is the first), in the editor.
+    func openAsked() {
+        guard let dir = model.editSkill, !skills.isEmpty else { return }
+        editing.v = skills.first { $0.dir == dir } ?? (dir.isEmpty ? skills.first : nil)
+        model.editSkill = nil
     }
 
     /// Whose skills (yours, plus a project's), read again, and New skill.
@@ -175,8 +132,6 @@ struct SkillsSettings: View {
 
     var list: some View {
         VStack(alignment: .leading, spacing: 14) {
-            SearchField(placeholder: "Filter skills", text: $query.v)
-            filters
             if data.v.isNull {
                 ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(30)
             } else if shown.isEmpty {

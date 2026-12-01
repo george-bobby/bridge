@@ -136,7 +136,6 @@ struct Mention: Identifiable, Hashable {
     var text: String { j["text"].string }
     var permalink: String { j["permalink"].string }
     var user: String { j["user"].string }
-    var threadTs: String { j["threadTs"].string }
     var ts: Double { j["ts"].double }
 }
 
@@ -358,8 +357,8 @@ final class AppModel {
     var settingsQuery = ""
     /// The page Settings › Docs shows (a guide page id; "" is the first).
     var docsPage = ""
-    /// Snapshot runs only: open the first skill in the editor.
-    var snapshotSkillEdit = false
+    /// A skill for Settings › Skills to open in its editor (its folder; "" is the first); it clears this.
+    var editSkill: String? = nil
     /// Saved .env edits wait on a server restart.
     var envNeedsRestart = false
     var notifyAsks = UserDefaults.standard.object(forKey: "notify.asks") as? Bool ?? true {
@@ -367,9 +366,6 @@ final class AppModel {
     }
     var notifyOutcomes = UserDefaults.standard.object(forKey: "notify.outcomes") as? Bool ?? true {
         didSet { UserDefaults.standard.set(notifyOutcomes, forKey: "notify.outcomes") }
-    }
-    var notifyMentions = UserDefaults.standard.object(forKey: "notify.mentions") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(notifyMentions, forKey: "notify.mentions") }
     }
     var notifyMemory = UserDefaults.standard.object(forKey: "notify.memory") as? Bool ?? true {
         didSet { UserDefaults.standard.set(notifyMemory, forKey: "notify.memory") }
@@ -425,8 +421,6 @@ final class AppModel {
     var slackSeen = UserDefaults.standard.double(forKey: "slack.seen") {
         didSet { UserDefaults.standard.set(slackSeen, forKey: "slack.seen") }
     }
-    /// The server's Slack watcher (server/watch.js): mode, last poll, last error.
-    var slackWatch: JSON = .null
     var slackUnread: Int { mentions.filter { $0.ts > slackSeen && $0.user != slack["userId"].string }.count }
     var slackThread: JSON = .null
     var slackSelected = ""
@@ -479,8 +473,6 @@ final class AppModel {
     /// Sources hidden from the sidebar (each Settings › Sources group's "In sidebar").
     var hiddenSources = Sources.hidden
     var loading: Set<String> = []
-    /// Sources a refresh button asked for; background polls never spin a button.
-    var refreshing: Set<String> = []
     var errors: [String: String] = [:]
 
     var openRun: JSON = .null
@@ -757,7 +749,7 @@ final class AppModel {
         if !s.prUrl.isEmpty { return Date().timeIntervalSince1970 - s.updatedAt > 14 * 86400 ? .done : .review }
         // "idle": it answered and stopped without code to report.
         if st == "ready-for-review" || st == "pushed-follow-up" || st == "idle" { return .review }
-        if ["acted", "skipped", "error"].contains(s.action) { return .done }
+        if s.action == "acted" || s.action == "error" { return .done }
         if !s.worked || s.j["messages"].int == 0 { return .backlog }
         return .needs
     }
@@ -975,55 +967,18 @@ final class AppModel {
     /// `quiet` is the background poll: a failure there waits for the next one.
     func loadSlack(quiet: Bool = false) async {
         slack = (try? await API.get("/api/slack/status")) ?? .null
-        guard slack["configured"].bool else { return }
+        guard slack["configured"].bool else { return feedRead("slack", ok: true) }
         do { mentions = try await API.get("/api/slack/mentions")["mentions"].array.map(Mention.init) } catch {
             if !quiet { say(error.localizedDescription, bad: true) }
-            return
+            return feedRead("slack", ok: false)
         }
-        if let w = try? await API.get("/api/slack/watch") { slackWatch = w["status"] }
+        feedRead("slack", ok: true)
         let newest = mentions.map(\.ts).max() ?? 0
         if slackSeen == 0 || (route == .slack && NSApp.isActive) { slackSeen = max(slackSeen, newest) }
     }
 
-    /// What the watcher found this poll: new Inbox items, and replies filed into chats.
-    private func slackFound(_ d: JSON) {
-        slackWatch = d["status"]
-        let fresh = d["fresh"].array, replies = d["followups"].array
-        if !fresh.isEmpty { Task { await loadSlack(quiet: true) } }
-        guard notifyMentions else { return }
-        if let m = fresh.first, !(NSApp.isActive && route == .slack) {
-            let title = fresh.count == 1 ? "\(m["who"].string) in \(m["channel"].nonEmpty ?? "Slack")" : "\(fresh.count) new on Slack"
-            let body = fresh.count == 1 ? Session.plain(m["text"].string) : fresh.prefix(3).map { "\($0["who"].string): \(Session.plain($0["text"].string))" }.joined(separator: "\n")
-            notify(title: title, body: body, runId: "", slack: m["permalink"].string)
-        }
-        for r in replies.prefix(3) {
-            notify(title: "\(r["who"].string) replied in Slack", body: "\(r["title"].string)\n\(Session.plain(r["text"].string))", runId: r["runId"].string)
-        }
-    }
-
-    var slackItems: [JSON] { inbox["slack"].array }
     /// The Inbox page's tab: asks, decisions or activity.
     var inboxTab = "asks"
-    var slackOpenCount: Int { inbox["counts"]["slack"].int }
-
-    func slackItem(_ id: String, _ action: String, _ extra: [String: Any] = [:]) async {
-        await act {
-            let out = try await API.post("/api/slack/watch/\(API.q(id))", extra.merging(["action": action]) { a, _ in a })
-            if action == "start", let run = out["runId"].nonEmpty {
-                self.say("Started a worker")
-                self.open(run)
-            }
-        }
-    }
-
-    func slackCheckNow() async {
-        await act {
-            let out = try await API.post("/api/slack/watch/poll")
-            self.slackWatch = out["status"]
-            if let e = out["error"].nonEmpty { self.say(e, bad: true) } else { self.say(out["fresh"].int + out["followups"].int > 0 ? "Found \(out["fresh"].int) new, \(out["followups"].int) in chats" : "Nothing new on Slack") }
-        }
-    }
-
     func openThread(_ permalink: String) {
         slackSelected = permalink
         slackThread = .null
@@ -1065,7 +1020,7 @@ final class AppModel {
     func startSlack(_ permalink: String, project: String? = nil) async -> Bool {
         var ok = false
         await act {
-            var body: [String: Any] = ["url": permalink, "start": true]
+            var body: [String: Any] = ["url": permalink]
             if let project { body["project"] = project }
             let out = try await API.post("/api/runs", body)
             self.open(out["runId"].string)
@@ -1323,22 +1278,56 @@ final class AppModel {
         })
         Task {
             while true {
-                try? await Task.sleep(nanoseconds: 60_000_000_000)
-                await loadSources(refresh: false)
+                try? await Task.sleep(for: .seconds(5))
+                pollDue()
             }
         }
-        Task {
-            while true {
-                try? await Task.sleep(nanoseconds: 15_000_000_000)
-                await load("ports")
+        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.pollDue() }
+        }
+    }
+
+    // MARK: polling
+
+    /// Seconds between reads of each feed while Bridge is on screen: about each
+    /// one's server cache, longer for what changes slowly or costs CLI runs.
+    static let pollEvery: [String: Double] = ["ports": 15, "pulls": 60, "linear": 120, "vercel": 60, "incidents": 60, "datadog": 120, "granola": 300, "modal": 180, "slack": 120, "usage": 240]
+    @ObservationIgnored private var readAt: [String: Date] = [:]
+    @ObservationIgnored private var failures: [String: Int] = [:]
+
+    /// GitHub and Linear always (every session's column reads them), the other sources while they're in the sidebar.
+    private func polled(_ feed: String) -> Bool {
+        switch feed {
+        case "ports", "pulls", "linear", "usage": return true
+        default: return SourceKind(rawValue: feed).map(sourceShown) ?? false
+        }
+    }
+
+    /// Reads every feed that's due, never while no Bridge window is on screen.
+    /// A failing feed waits twice as long per failure (up to 16×). Runs every
+    /// few seconds and when Bridge comes to the front, so coming back catches
+    /// up on whatever went stale.
+    func pollDue() {
+        guard NSApp.occlusionState.contains(.visible) else { return }
+        let now = Date()
+        for (feed, every) in Self.pollEvery where polled(feed) {
+            let wait = every * Double(1 << min(failures[feed] ?? 0, 4))
+            guard now.timeIntervalSince(readAt[feed] ?? .distantPast) >= wait else { continue }
+            readAt[feed] = now
+            Task {
+                switch feed {
+                case "slack": await loadSlack(quiet: true)
+                case "usage": await loadUsage()
+                default: await load(feed)
+                }
             }
         }
-        Task {
-            while true {
-                try? await Task.sleep(nanoseconds: 150_000_000_000)
-                await loadUsage()
-            }
-        }
+    }
+
+    /// When `feed` is next due: a read resets its clock, a failure backs it off.
+    func feedRead(_ feed: String, ok: Bool) {
+        readAt[feed] = Date()
+        failures[feed] = ok ? 0 : (failures[feed] ?? 0) + 1
     }
 
     /// Point a downloaded app at the Bridge clone it runs the server from,
@@ -1393,20 +1382,16 @@ final class AppModel {
         }
     }
 
-    /// ⌘R: every source fetched fresh, then the rest of the state.
-    func refreshAll() async {
-        await loadSources(refresh: true)
-        await loadAll()
-    }
+    /// ⌘R: every source read fresh, then the rest.
+    func refreshAll() async { await loadAll(refresh: true) }
 
-    func loadAll() async {
-        if let s = try? await API.get("/api/state") { applyState(s) }
+    /// On connecting and on ⌘R: what the live stream doesn't carry (it opens
+    /// with the state, the sessions and the Inbox).
+    func loadAll(refresh: Bool = false) async {
         Task { await loadSlack() }
         Task { await loadUsage() }
         Task { await loadAgents() }
-        if let r = try? await API.get("/api/runs") { sessions = r["runs"].array.map(Session.init) }
-        if let i = try? await API.get("/api/inbox") { inbox = i }
-        await loadSources(refresh: false)
+        await loadSources(refresh: refresh)
         if !openId.isEmpty { await refreshOpen() }
         await refreshPanes(all: true)
         updateBadge()
@@ -1422,22 +1407,17 @@ final class AppModel {
     }
 
     func loadSources(refresh: Bool) async {
-        async let a: Void = load("pulls", refresh: refresh)
-        async let b: Void = load("linear", refresh: refresh)
-        async let c: Void = load("ports")
-        async let d: Void = sourceShown(.vercel) ? load("vercel", refresh: refresh) : ()
-        async let e: Void = sourceShown(.incidents) ? load("incidents", refresh: refresh) : ()
-        async let f: Void = sourceShown(.granola) ? load("granola", refresh: refresh) : ()
-        async let g: Void = sourceShown(.datadog) ? load("datadog", refresh: refresh) : ()
-        async let h: Void = sourceShown(.modal) ? load("modal", refresh: refresh) : ()
-        _ = await (a, b, c, d, e, f, g, h)
+        await withTaskGroup(of: Void.self) { g in
+            for feed in Self.pollEvery.keys where polled(feed) && feed != "slack" && feed != "usage" {
+                g.addTask { await self.load(feed, refresh: refresh) }
+            }
+        }
     }
 
     func load(_ name: String, refresh: Bool = false) async {
         if loading.contains(name) { return }
         loading.insert(name)
-        if refresh { refreshing.insert(name) }
-        defer { loading.remove(name); refreshing.remove(name) }
+        defer { loading.remove(name) }
         let account = name == "pulls" ? pullsAccount : "", gen = pullsGen
         let query = [refresh ? "refresh=1" : "", account.isEmpty ? "" : "account=\(API.q(account))"].filter { !$0.isEmpty }.joined(separator: "&")
         // The account changed while this feed was on its way: read the new one instead.
@@ -1456,9 +1436,11 @@ final class AppModel {
             default: ports = out
             }
             errors[name] = out["stale"].nonEmpty
+            feedRead(name, ok: errors[name] == nil)
         } catch {
             if switched() { Task { await self.load(name) }; return }
             errors[name] = error.localizedDescription
+            feedRead(name, ok: false)
         }
     }
 
@@ -1513,7 +1495,6 @@ final class AppModel {
             let r = Set(d["running"].array.map(\.string)), a = Set(d["awaiting"].array.map(\.string))
             if r != running || a != awaiting { withAnimation(M.snappy) { running = r; awaiting = a } }
         case "inbox": withAnimation(M.snappy) { inbox = d }
-        case "slack": slackFound(d)
         case "projects": projects = d["projects"].array.map(Project.init)
         case "mcp": MCPStore.shared.changed(d["agent"].string, live: paneRuns.union([openId]))
         case "identity": identity = d
@@ -1915,16 +1896,15 @@ final class AppModel {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
     }
 
-    /// `slack` is a mention's permalink: clicking opens that thread instead of a chat.
-    private func notify(title: String, body: String, runId: String, slack: String = "", inboxTab: String = "", id: String = "") {
+    private func notify(title: String, body: String, runId: String, inboxTab: String = "", id: String = "") {
         guard canNotify else { return }
         if NSApp.isActive, !runId.isEmpty, openId == runId { return }
         let c = UNMutableNotificationContent()
         c.title = title
         c.body = body
         c.sound = .default
-        c.userInfo = ["runId": runId, "slack": slack, "inboxTab": inboxTab]
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: !id.isEmpty ? id : slack.isEmpty ? "ask-\(runId)" : "slack-\(slack)", content: c, trigger: nil))
+        c.userInfo = ["runId": runId, "inboxTab": inboxTab]
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id.isEmpty ? "ask-\(runId)" : id, content: c, trigger: nil))
     }
 
     @ObservationIgnored private var badgeShown: Int? = nil

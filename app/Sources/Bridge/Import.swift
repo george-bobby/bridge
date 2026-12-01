@@ -42,7 +42,6 @@ struct ImportSheet: View {
     @StateObject private var sel = Box<String?>(nil)
     @StateObject private var preview = Box(JSON.null)
     @StateObject private var busy = Box(false)
-    @StateObject private var sqlite = Box(true)
     /// Only chats that ran in the target project's checkout or its worktrees (opt-in).
     @StateObject private var scoped = Box(false)
     @StateObject private var projectOpen = Box(false)
@@ -185,7 +184,6 @@ struct ImportSheet: View {
                             if scoping && !chats.v.isEmpty {
                                 Button("Show every folder") { withAnimation(M.snappy) { scoped.v = false } }.buttonStyle(LButton())
                             }
-                            if !sqlite.v { Text("Cursor and Devin chats need Node 22.5+ or the sqlite3 tool").font(T.ui(11.5)).foregroundStyle(T.text3) }
                         }
                         .padding(.top, 60)
                     }
@@ -280,7 +278,6 @@ struct ImportSheet: View {
         let out = (try? await API.get("/api/history")) ?? .null
         chats.v = out["chats"].array.map(HistoryChat.init)
         counts.v = out["counts"]
-        sqlite.v = out.isNull || out["sqlite"].bool
         loading.v = false
         await loadPreview()
     }
@@ -299,7 +296,7 @@ struct ImportSheet: View {
         busy.v = true
         await model.act {
             let out = try await API.post("/api/history/import", ["agent": c.agent.rawValue, "id": c.chatId, "project": self.model.importProject])
-            await self.model.loadAll()
+            if let r = try? await API.get("/api/runs") { self.model.sessions = r["runs"].array.map(Session.init) }
             self.model.importOpen = false
             self.model.open(out["taskId"].string)
             self.model.say(out["existing"].bool ? "Opened the chat you imported before" : "Imported from \(c.agent.product)")

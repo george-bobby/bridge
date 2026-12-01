@@ -26,17 +26,14 @@ function list({ project = "", all = false, self = "", isRunning = () => false } 
     .map((s) => {
       const t = s.task || {};
       const p = tasks.paths(s.runId);
-      let report = null;
-      try {
-        report = tasks.readReport(s.runId);
-      } catch {}
+      const report = tasks.readReport(s.runId);
       return {
         id: s.runId,
         title: String(t.title || (s.kind === "orchestrator" ? `Orchestrator (${s.project || "default"})` : s.who && s.who !== "Slack thread" ? s.who : s.text || s.permalink || s.runId)).replace(/\s+/g, " ").slice(0, 100),
         kind: s.kind,
         project: s.project || "",
         status: t.status || s.action || "",
-        phase: t.phase || s.phase || "",
+        phase: t.phase || "",
         live: isRunning(s.runId) || !!s.live,
         awaiting: !!s.awaiting,
         agent: s.agent || "claude",

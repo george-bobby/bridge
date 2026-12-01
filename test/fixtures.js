@@ -5,42 +5,22 @@
 
 const fs = require("fs");
 const path = require("path");
-const { execFileSync } = require("child_process");
 
 const CLAUDE_ID = "11111111-1111-4111-8111-111111111111";
 const CODEX_ID = "22222222-2222-4222-8222-222222222222";
 const CURSOR_ID = "33333333-3333-4333-8333-333333333333";
 const DEVIN_ID = "quiet-harbor";
 
-/** Run SQL against a new database: node:sqlite when there is one, else the CLI. */
+/** Run SQL against a new database. */
 function sqliteExec(db, sql) {
   const emit = process.emitWarning;
   process.emitWarning = () => {};
-  let m = null;
-  try {
-    m = require("node:sqlite");
-  } catch {}
+  const { DatabaseSync } = require("node:sqlite");
   process.emitWarning = emit;
-  if (m && m.DatabaseSync) {
-    const conn = new m.DatabaseSync(db);
-    conn.exec(sql);
-    conn.close();
-    return true;
-  }
-  try {
-    execFileSync("sqlite3", [db], { input: sql, stdio: ["pipe", "ignore", "ignore"] });
-    return true;
-  } catch {
-    return false;
-  }
+  const conn = new DatabaseSync(db);
+  conn.exec(sql);
+  conn.close();
 }
-
-const sqlite = (() => {
-  const probe = path.join(require("os").tmpdir(), `bridge-sqlite-probe-${process.pid}.db`);
-  const ok = sqliteExec(probe, "create table t (x int);");
-  fs.rmSync(probe, { force: true });
-  return ok;
-})();
 
 const jsonl = (rows) => rows.map((r) => JSON.stringify(r)).join("\n") + "\n";
 const q = (s) => `'${String(s).replace(/'/g, "''")}'`;
@@ -93,8 +73,6 @@ function writeFixtures(home) {
   );
   fs.utimesSync(xf, new Date("2026-11-19T09:00:05Z"), new Date("2026-11-19T09:00:05Z"));
 
-  if (!sqlite) return { repo };
-
   // Cursor: a store.db of blobs whose root lists the messages in order.
   const kdir = path.join(home, ".cursor", "chats", "0123456789abcdef0123456789abcdef", CURSOR_ID);
   fs.mkdirSync(kdir, { recursive: true });
@@ -143,4 +121,4 @@ function writeFixtures(home) {
   return { repo };
 }
 
-module.exports = { writeFixtures, sqlite, CLAUDE_ID, CODEX_ID, CURSOR_ID, DEVIN_ID };
+module.exports = { writeFixtures, CLAUDE_ID, CODEX_ID, CURSOR_ID, DEVIN_ID };

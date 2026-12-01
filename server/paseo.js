@@ -30,13 +30,13 @@ const configured = () => fs.existsSync(path.join(home(), "config.json"));
 function cli() {
   if (process.env.BRIDGE_PASEO) return fs.existsSync(process.env.BRIDGE_PASEO) ? process.env.BRIDGE_PASEO : "";
   if (fs.existsSync(BUNDLED)) return BUNDLED;
-  const dirs = `${env.extraPath}:${process.env.PATH || ""}`.split(":").filter(Boolean);
+  const dirs = env.childPath().split(":").filter(Boolean);
   return dirs.map((d) => path.join(d, "paseo")).find((p) => fs.existsSync(p)) || "";
 }
 
 /** Bridge's own environment minus Paseo's: a server started from a Paseo terminal mustn't act as that agent. */
 function shellEnv() {
-  const out = { ...process.env, PATH: `${env.extraPath}:${process.env.PATH || "/usr/bin:/bin"}` };
+  const out = env.childEnv();
   for (const key of Object.keys(out)) if (key.startsWith("PASEO_")) delete out[key];
   return out;
 }

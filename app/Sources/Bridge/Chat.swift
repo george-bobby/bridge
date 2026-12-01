@@ -379,7 +379,7 @@ struct MessageView: View, Equatable {
     var body: some View {
         switch m["role"].string {
         case "assistant": AssistantMessage(m: m, runId: runId)
-        case "event", "outcome": EventLine(m: m)
+        case "event": EventLine(m: m)
         case "relay", "harness": HarnessMessage(m: m)
         default: UserMessage(m: m, who: who, channel: channel)
         }

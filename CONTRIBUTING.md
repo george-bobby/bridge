@@ -1,6 +1,6 @@
 # Contributing to Bridge
 
-Thanks for helping. Bridge is two pieces: a zero-dependency Node server that runs Claude Code sessions, and a SwiftUI desktop app that talks to it over HTTP and server-sent events.
+Thanks for helping. Bridge is two pieces: a zero-dependency Node server that runs Claude Code, Codex, Cursor and Devin sessions, and a SwiftUI desktop app that talks to it over HTTP and server-sent events.
 
 ## Layout
 
@@ -13,7 +13,7 @@ hooks/      guard.js, the safety hook every session loads
 prompts/    orchestrator.md, worker.md and rules.md (Common rules), the harness's instructions
 scripts/    install.sh, build.sh, update.sh, demo.js, smoke.sh, lint.js, test.js, launchd.plist, icon.swift
 server/     the Node server (stdlib only): index.js routes; jobs (sessions), harness, tasks,
-            watch (Slack), slack, sources (GitHub, Linear, ports), store, policy, memory, ...
+            slack, sources (GitHub, Linear and the other feeds, dev servers), store, policy, memory, ...
 test/       npm test: policy, report parsing, end to end against stub.js
 ```
 
@@ -36,14 +36,14 @@ To check UI changes without screen-recording permission, `BRIDGE_SNAPSHOT_DIR=/t
 - `cd app && swift build -c release` builds cleanly
 - UI changes: include a before/after from the snapshot hook, taken against the demo
 
-CI (`.github/workflows/ci.yml`) runs the same checks on every pull request, plus shellcheck and actionlint; the packaged app build and UI smoke test run on macOS only when the change can affect the app (`app/`, `scripts/`, `server/`, `package.json`).
+CI runs the same checks on every pull request: [AGENTS.md](AGENTS.md) says which, and when the macOS build runs.
 
 ## Conventions
 
 - **The server stays dependency-free.** Node's standard library only; no `npm install`.
 - **The app builds with the Command Line Tools alone.** That rules out SwiftUI's `@State` (its macro plugin ships only with Xcode): keep view state in `@StateObject private var x = Box(value)`. Use `Text(verbatim:)` for interpolated numbers.
 - **Follow the design system.** Colors, type, icons, rows and buttons come from `Theme.swift`; don't add one-off colors or sizes.
-- **Safety rails are not optional.** Anything that writes outside the repo (Slack, Linear, GitHub issues, merges, destructive git) goes through the guard in `hooks/guard.js` and asks with the exact payload. Never log or return secrets; `LINEAR_API_KEY` stays in the server.
+- **Safety rails are not optional.** Anything that writes outside the repo (Slack, Linear, GitHub issues, merges, destructive git) goes through the guard in `hooks/guard.js` and asks with the exact payload. Never log or return secrets: AGENTS.md › Security lists the ones that stay in the server.
 - **No personal data in the repo.** Paths, workspace ids and names belong in `.env` (documented in `.env.example`), never in code or templates.
 - **The rest is in [AGENTS.md](AGENTS.md)**: every house rule, plus an index of the per-area reference in `docs/dev/` (read the one your change touches) and of the user guide in `docs/guide/`.
 
