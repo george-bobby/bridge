@@ -72,7 +72,7 @@ final class RichTextView: NSTextView {
     /// Code blocks, as ranges in the text, for their copy buttons.
     var codeRanges: [NSRange] = []
     /// The transcript's selection, when this text is in one (its Quote in reply button).
-    weak var quote: SelectionQuote?
+    weak var quote: SelectionQuote? { didSet { if quote !== oldValue { quote?.texts.add(self) } } }
 
     convenience init() {
         let storage = NSTextStorage()
@@ -192,6 +192,21 @@ final class RichTextView: NSTextView {
         if let t = selectionMarkdown { copyToPasteboard(t) }
     }
 
+    /// NSTextView claims its I-beam over the whole visible area of the scroll
+    /// view it's in (a transcript's), not just its own text, so the cursor over
+    /// the buttons beside it was an I-beam too. Each rect keeps to the text, and
+    /// off the quote button floating over it.
+    override func addCursorRect(_ rect: NSRect, cursor object: NSCursor) {
+        let r = rect.intersection(bounds)
+        guard !r.isEmpty else { return }
+        guard let hole = quote?.hole(in: self)?.intersection(r), !hole.isEmpty else { return super.addCursorRect(r, cursor: object) }
+        let around = [NSRect(x: r.minX, y: r.minY, width: r.width, height: hole.minY - r.minY),
+                      NSRect(x: r.minX, y: hole.maxY, width: r.width, height: r.maxY - hole.maxY),
+                      NSRect(x: r.minX, y: hole.minY, width: hole.minX - r.minX, height: hole.height),
+                      NSRect(x: hole.maxX, y: hole.minY, width: r.maxX - hole.maxX, height: hole.height)]
+        for piece in around where piece.width > 0 && piece.height > 0 { super.addCursorRect(piece, cursor: object) }
+    }
+
     override func setSelectedRanges(_ ranges: [NSValue], affinity: NSSelectionAffinity, stillSelecting: Bool) {
         super.setSelectedRanges(ranges, affinity: affinity, stillSelecting: stillSelecting)
         quote?.changed(self, settled: !stillSelecting)
@@ -297,6 +312,13 @@ final class RichTextView: NSTextView {
 
     @Published private(set) var spot: Spot?
     var runId = ""
+    /// The button's frame while it shows, in the transcript's coordinates: the
+    /// transcript's text views keep their I-beam off it.
+    var button: CGRect = .zero {
+        didSet { if button != oldValue { texts.allObjects.forEach { $0.window?.invalidateCursorRects(for: $0) } } }
+    }
+    let texts = NSHashTable<RichTextView>.weakObjects()
+    static let space = "quote"
     /// The transcript's frame as an NSView (`SelectionAnchor`), to place a selection in.
     weak var anchor: NSView?
     private weak var view: RichTextView?
@@ -320,7 +342,14 @@ final class RichTextView: NSTextView {
 
     func hide() {
         view = nil
+        button = .zero
         if spot != nil { spot = nil }
+    }
+
+    /// The button's frame in `v`'s coordinates, while it shows.
+    func hole(in v: NSView) -> NSRect? {
+        guard spot != nil, !button.isEmpty, let anchor else { return nil }
+        return v.convert(button, from: anchor)
     }
 }
 
@@ -364,14 +393,33 @@ struct QuoteButton: View {
                 } label: { Label("Quote in reply", systemImage: "text.quote") }
                     .buttonStyle(LButton(small: true))
                     .fixedSize()
+                    .background(HandCursor())
                     .shadow(color: T.shade.opacity(0.35), radius: 8, y: 3)
                     .help("Add the selection to your reply as a quote (\(KeyMap.shared.label("quote")))")
                     .alignmentGuide(.leading) { d in -s.origin(CGSize(width: d.width, height: d.height)).x }
                     .alignmentGuide(.top) { d in -s.origin(CGSize(width: d.width, height: d.height)).y }
+                    .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(SelectionQuote.space)) } action: { f in
+                        quote.button = quote.spot == nil ? .zero : f
+                    }
                     .transition(.opacity.combined(with: .scale(scale: 0.92)))
             }
         }
+        .coordinateSpace(.named(SelectionQuote.space))
         .animation(M.pop, value: quote.spot)
+    }
+}
+
+/// A pointing hand over the view: a cursor rect on an NSView behind it, so
+/// clicks still reach the control.
+struct HandCursor: NSViewRepresentable {
+    func makeNSView(context: Context) -> NSView { HandView() }
+    func updateNSView(_ v: NSView, context: Context) {}
+
+    private final class HandView: NSView {
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+        override func resetCursorRects() { addCursorRect(bounds, cursor: .pointingHand) }
+        override func setFrameSize(_ newSize: NSSize) { super.setFrameSize(newSize); window?.invalidateCursorRects(for: self) }
+        override func setFrameOrigin(_ newOrigin: NSPoint) { super.setFrameOrigin(newOrigin); window?.invalidateCursorRects(for: self) }
     }
 }
 
