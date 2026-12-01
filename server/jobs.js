@@ -119,7 +119,7 @@ function pendingPermissions() {
     .map(({ questions, plan, ...p }) => p);
 }
 
-/** Every prompt a live session is blocked on, its questions and plans too, oldest first (the approvals page, server/mobile.js). */
+/** Every prompt a live session is blocked on, its questions and plans too, oldest first (the browser Inbox, server/mobile.js). */
 function liveAsks() {
   const out = [];
   for (const [runId, j] of running) {

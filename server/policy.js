@@ -630,7 +630,7 @@ try {
   const u = new URL(process.env.BRIDGE_URL);
   PORTS.add(u.port || "80");
 } catch {}
-/** The approvals page's port (server/mobile.js), on this Mac and on your network: answering there is yours alone. */
+/** The browser Inbox's port (server/mobile.js), on this Mac and on your network: answering there is yours alone. */
 const MOBILE = String(env.mobilePort);
 PORTS.add(MOBILE);
 
@@ -660,7 +660,7 @@ function loopTarget(a) {
   return { path: p.replace(/\/+$/, "") || "/", port, bridge: !!v || PORTS.has(port) };
 }
 
-/** A URL on any host at the approvals page's port (its LAN address or .local name), or null. */
+/** A URL on any host at the browser Inbox's port (its LAN address or .local name), or null. */
 function mobileTarget(a) {
   try {
     const u = new URL(canonical(String(a || "")));
@@ -677,7 +677,7 @@ function mobileTarget(a) {
  * guard): a scratch Bridge or dev server the session started to test with.
  */
 function loopWrite(target, what, policy, own = NOT_OWN, hard = "") {
-  if (target.port === MOBILE) return deny(`${what} writes to Bridge's approvals page. Only ${USER} answers there; a session's writes go through bin/bridge.`);
+  if (target.port === MOBILE) return deny(`${what} writes to Bridge's browser Inbox. Only ${USER} answers or sends there; a session's writes go through bin/bridge.`);
   if (BRIDGE_WRITES.some((re) => re.test(target.path))) return null;
   if (role === "orchestrator" && ORCHESTRATOR_WRITES.some((re) => re.test(target.path))) return null;
   if (target.bridge) {

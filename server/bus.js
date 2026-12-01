@@ -38,7 +38,7 @@ function subscribe(req, res) {
   res.on("error", close);
 }
 
-/** Every event as it is broadcast, in this process (the approvals page's stream, server/mobile.js). */
+/** Every event as it is broadcast, in this process (the browser Inbox's stream, server/mobile.js). */
 function listen(fn) {
   listeners.add(fn);
   return () => listeners.delete(fn);

@@ -1,5 +1,5 @@
 /**
- * The approvals page (server/mobile.js): off until switched on, pairing by a
+ * The browser Inbox (server/mobile.js): off until switched on, pairing by a
  * one-time code with a capped number of tries, the cookie and CSRF token on
  * every write, and its forms answering a live permission card and an Inbox
  * question. A real server on a scratch data dir, with the stub agent.
@@ -58,7 +58,7 @@ async function api(method, p, body) {
   return { status: r.status, ...(await r.json().catch(() => ({}))) };
 }
 
-/** A request to the approvals page as a browser on the network makes it. */
+/** A request to the browser Inbox as a browser on the network makes it. */
 function page(p, { method = "GET", form = null, cookie = "", headers = {} } = {}) {
   const body = form ? new URLSearchParams(form).toString() : undefined;
   return new Promise((resolve) => {
@@ -127,7 +127,7 @@ test("a code pairs once; five wrong tries void it; the file keeps only a hash", 
   const stored = fs.readFileSync(path.join(DATA, "mobile.json"), "utf8");
   assert.ok(!stored.includes(cookie.split("=")[1]), "no token on disk");
   assert.ok(!JSON.stringify(s).includes(cookie.split("=")[1]), "nor in the API");
-  assert.match((await page("/m", { cookie })).text, /You're all caught up/);
+  assert.match(unesc((await page("/m", { cookie })).text), /You're all caught up/);
 });
 
 test("a permission card is answered from the page, with the CSRF token, and logged in Activity", async () => {
@@ -185,8 +185,82 @@ test("a port the listener can't take is an error in Settings, not a server that 
   }
 });
 
+test("Decisions: an ask dismissed or put off from Asks leaves it; a dismissed one is ticked off from Decisions", async () => {
+  const t = await api("POST", "/api/tasks", { repo: REPO, title: "two asks", brief: "stub:report=needs-input\nstub:question=Cache it?\\nA) Yes\\nB) No\nstub:action=Post the changelog" });
+  const html = await waitFor(async () => {
+    const r = await page("/m", { cookie });
+    return r.text.includes("Cache it?") && r.text.includes("Post the changelog") && r.text;
+  }, 10000, "both asks");
+  const ids = [...html.matchAll(/name="id" value="([^"]+)"/g)].map((m) => m[1]);
+  const inbox = (await api("GET", "/api/inbox")).decisions.filter((d) => d.taskId === t.taskId);
+  const q = inbox.find((d) => d.kind === "question").id;
+  const a = inbox.find((d) => d.kind === "action").id;
+  assert.ok(ids.includes(q) && ids.includes(a));
+  const csrfv = field(html, "csrf");
+  assert.equal((await page("/m/decide", { method: "POST", cookie, form: { csrf: csrfv, id: q, action: "dismiss" } })).headers.location, "/m?said=Dismissed%20to%20Decisions");
+  assert.equal((await page("/m/decide", { method: "POST", cookie, form: { csrf: csrfv, id: a, action: "defer" } })).headers.location, "/m?said=It%20comes%20back%20tomorrow");
+  assert.ok(!(await api("GET", "/api/inbox")).decisions.some((d) => d.id === q || d.id === a), "both left Asks");
+  const dec = await page("/m/decisions", { cookie });
+  assert.match(dec.text, /Cache it\?/);
+  assert.match(dec.text, /<span class="count quiet">1<\/span>/, "the tab counts it");
+  const r = await page("/m/done", { method: "POST", cookie, form: { csrf: field(dec.text, "csrf"), key: field(dec.text, "key"), back: "/m/decisions" } });
+  assert.equal(r.headers.location, "/m/decisions?said=Ticked%20off");
+  assert.equal((await api("GET", "/api/inbox")).todos.length, 0);
+});
+
+test("Memory: a proposal is approved as edited here; one that can't be approved keeps its edits", async () => {
+  const project = (await api("GET", "/api/projects")).projects.find((p) => p.path === REPO).id;
+  const dir = path.join(DATA, "memory", project, ".proposed");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "port-fact.md"), "---\nname: port-fact\ndescription: The page listens on 4321\nmetadata:\n  type: project\n---\nThe browser Inbox listens on 4321.\n");
+  const list = await waitFor(async () => {
+    const r = await page("/m/memory", { cookie });
+    return r.text.includes("The page listens on 4321") && r.text;
+  }, 5000, "the proposal");
+  assert.match(list, /href="\/m\/memory\/edit\?project=[^"]+&amp;name=port-fact\.md"/);
+  const edit = await page(`/m/memory/edit?project=${project}&name=port-fact.md`, { cookie });
+  assert.match(edit.text, /The browser Inbox listens on 4321\./);
+  const form = { csrf: field(edit.text, "csrf"), project, name: "port-fact.md", action: "approve" };
+  const bad = await page("/m/memory", { method: "POST", cookie, form: { ...form, text: "no frontmatter, my edit" } });
+  assert.equal(bad.status, 400);
+  assert.match(bad.text, /frontmatter needs a description/);
+  assert.match(bad.text, /no frontmatter, my edit/, "the edit is still in the box");
+  const text = "---\nname: port-fact\ndescription: The page listens on 4321 by default\nmetadata:\n  type: project\n---\nEdited on the iPad.\n";
+  // As a browser sends a textarea: CRLF line endings.
+  assert.equal((await page("/m/memory", { method: "POST", cookie, form: { ...form, text: text.replace(/\n/g, "\r\n") } })).headers.location, "/m/memory?said=Approved%3A%20every%20agent%20reads%20it%20now");
+  assert.equal(fs.readFileSync(path.join(DATA, "memory", project, "port-fact.md"), "utf8"), text);
+  assert.ok(!fs.existsSync(path.join(dir, "port-fact.md")));
+  assert.match((await page("/m/memory", { cookie })).text, /No memories to review/);
+});
+
+test("Activity lists what was done, from here too; Chats sends to an orchestrator and queues behind a running turn", async () => {
+  const act = await page("/m/activity?since=3h", { cookie });
+  assert.match(act.text, /iPad Safari: allowed Bash: gh issue create --title stub/);
+  assert.match(act.text, /<a href="\/m\/activity\?since=3h" class="on">3h<\/a>/);
+
+  const chats = await page("/m/chats", { cookie });
+  assert.match(chats.text, /<option value="orchestrator">/, "Default's orchestrator");
+  assert.match(chats.text, /<option value="orchestrator-[^"]+">/, "the project's");
+  const csrfv = field(chats.text, "csrf");
+  const sent = await page("/m/send", { method: "POST", cookie, form: { csrf: csrfv, run: "orchestrator", text: "What needs me today?" } });
+  assert.equal(sent.headers.location.split("?")[0], "/m/chat/orchestrator");
+  await waitFor(async () => {
+    const r = (await api("GET", "/api/runs/orchestrator")).run;
+    return r && r.messages.some((m) => m.role === "user" && m.text === "What needs me today?");
+  }, 10000, "the orchestrator got it");
+
+  const busy = await api("POST", "/api/tasks", { repo: REPO, title: "long turn", brief: "stub:wait=3\nstub:report=ready-for-review" });
+  await waitFor(async () => (await api("GET", "/api/state")).jobs.running.includes(busy.taskId), 10000, "running");
+  const q = await page("/m/send", { method: "POST", cookie, form: { csrf: csrfv, run: busy.taskId, text: "And add a test" } });
+  assert.match(decodeURIComponent(q.headers.location), /^\/m\/chat\/t-[^?]+\?said=Queued/);
+  assert.equal((await page("/m/send", { method: "POST", cookie, form: { csrf: csrfv, run: busy.taskId, text: "  " } })).headers.location.includes("err="), true, "an empty message is refused");
+  assert.equal((await page("/m/send", { method: "POST", cookie, form: { run: busy.taskId, text: "no token" } })).status, 403);
+  const events = (await api("GET", "/api/catchup?since=1h")).events.filter((e) => e.name === "mobile").map((e) => e.text);
+  assert.ok(events.includes('iPad Safari: sent "What needs me today?"'), events.join("\n"));
+});
+
 test("workers and a chat read back; revoke and off end the pairing", async () => {
-  const w = await page("/m/workers", { cookie });
+  const w = await page("/m/chats", { cookie });
   assert.match(w.text, /ticket write/);
   const id = /href="\/m\/chat\/([^"]+)"/.exec(w.text)[1];
   assert.equal((await page(`/m/chat/${id}`, { cookie })).status, 200);

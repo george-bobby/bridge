@@ -147,7 +147,7 @@ test("Bridge's own API under another spelling of loopback is still Bridge's", ()
   assert.equal(verdict(`node -e "fetch('https://example.com/x', { method: 'POST' })"`), "pass", "a script's outward call isn't this rule's");
 });
 
-test("the approvals page's port is never a session's to write to, on this Mac or across the network", () => {
+test("the browser Inbox's port is never a session's to write to, on this Mac or across the network", () => {
   const port = require("../server/env").mobilePort;
   for (const host of ["127.0.0.1", "localhost", "192.168.1.20", "mac.local", "[fe80::1]", "example.com"]) {
     for (const c of [`curl -X POST http://${host}:${port}/m/answer -d x`, `curl -d code=123456 ${host}:${port}/m/pair`, `node -e "fetch('http://${host}:${port}/m/decide', { method: 'POST' })"`, `curl -X POST http://${host}:${port}/api/decisions/d-1 -d '{}'`]) {

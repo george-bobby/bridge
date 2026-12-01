@@ -57,7 +57,7 @@ The macOS notifications Bridge sends: when a session needs you, when a worker re
 
 Bridge on your phone through Paseo: pair a phone with a QR code, get the Paseo app, and set up Bridge's own Paseo host on this Mac, with its plugin and relay. See [Bridge on your phone](phone.md).
 
-Below it, the approvals page for an old iPad or any browser on your Wi-Fi: turn it on, see its address, show a pairing code, and revoke a paired browser. See [Approvals in a browser](mobile.md).
+Below it, the browser Inbox for an old iPad or any browser on your Wi-Fi: turn it on, see its address, show a pairing code, and revoke a paired browser. See [The Inbox in a browser](mobile.md).
 
 ## Shortcuts
 

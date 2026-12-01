@@ -7,7 +7,7 @@ import SwiftUI
 // daemon of its own (its host), whose plugin (paseo/) shows every chat as a
 // Paseo chat; a phone pairs with it over Paseo's end-to-end encrypted relay by
 // scanning the QR code in `PairSheet`. The server side is server/paseo.js.
-// Below it, the approvals page (server/mobile.js): a small web page on your
+// Below it, the browser Inbox (server/mobile.js): a small web page on your
 // Wi-Fi for an old iPad or any browser, paired with a one-time code.
 
 enum PaseoLinks {
@@ -35,7 +35,7 @@ final class ConnectStore: ObservableObject {
     /// Bridge's host runs and shows its chats: a phone that pairs sees them.
     var ready: Bool { running && plugin == "running" }
 
-    /// The approvals page, from `GET /api/mobile`; its code only from the POST that made it.
+    /// The browser Inbox, from `GET /api/mobile`; its code only from the POST that made it.
     @Published var mobile: JSON = .null
     @Published var code = ""
     @Published var codeUntil: Double = 0
@@ -183,22 +183,22 @@ struct ConnectSettings: View {
     }
 
     var browser: some View {
-        SSection(title: "Approvals in a browser", detail: "A small page for an old iPad or any browser on your Wi-Fi: answer what's waiting on you") {
-            if Prefs.hit(q, "approvals page browser ipad safari web wifi network mobile port") {
-                SRow(title: "Approvals page", detail: pageDetail) { pageSwitch }
+        SSection(title: "The Inbox in a browser", detail: "Asks, Decisions, Activity, Memory and a message box, for an old iPad or any browser on your Wi-Fi") {
+            if Prefs.hit(q, "browser inbox approvals page ipad safari web wifi network mobile port message") {
+                SRow(title: "Browser Inbox", detail: pageDetail) { pageSwitch }
             }
-            if store.mobileUp && Prefs.hit(q, "approvals page address url link ipad browser wifi") {
+            if store.mobileUp && Prefs.hit(q, "browser inbox approvals address url link ipad wifi") {
                 SRow(title: "Address", detail: "Open one on the iPad, on the same Wi-Fi", key: store.addresses.joined(separator: "\n")) {
                     Button { copyToPasteboard(store.addresses.first ?? ""); model.say("Address copied") } label: { Label("Copy link", systemImage: "link") }
                         .buttonStyle(LButton())
                         .disabled(store.addresses.isEmpty)
                 }
             }
-            if store.mobileUp && Prefs.hit(q, "approvals page pair browser code ipad") {
+            if store.mobileUp && Prefs.hit(q, "browser inbox approvals pair code ipad") {
                 SRow(title: "Pair a browser", detail: codeDetail) { codeControl }
             }
             ForEach(store.mobileOn ? store.devices : [], id: \.self) { d in
-                if Prefs.hit(q, "approvals page paired browser ipad revoke", d["name"].string) { deviceRow(d) }
+                if Prefs.hit(q, "browser inbox approvals paired ipad revoke", d["name"].string) { deviceRow(d) }
             }
         }
     }

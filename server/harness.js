@@ -658,6 +658,38 @@ async function prepareSlack(runId) {
   return run;
 }
 
+/* -------------------------------------------------------------- follow-up */
+
+/**
+ * A message into a chat: the composer's, bin/bridge's and the approvals
+ * page's (server/mobile.js). While a turn runs, `steer` hands it to that
+ * turn, `interrupt` stops it and sends this next; any other send waits its
+ * turn, behind the running one and whatever is already queued.
+ */
+async function followup(id, raw, { mode = "" } = {}) {
+  const text = String(raw || "").trim();
+  if (!text) throw new Error("empty follow-up");
+  if (text.length > 20000) throw new Error("follow-up too long");
+  // `/clear` in an orchestrator wipes its chat instead of reaching the agent.
+  if (text === "/clear" && projects.isOrchestrator(id)) {
+    jobs.clear(id);
+    bus.broadcast("runs", { runs: store.listRunSummaries() });
+    return { cleared: true };
+  }
+  // `/compact` typed in the composer compacts for real, whatever the agent.
+  const c = /^\/compact(?:\s+([\s\S]*))?$/.exec(text);
+  if (c && !jobs.isRunning(id) && !jobs.held()) return { compacted: true, native: jobs.compact(id, { config: store.readConfig(), instructions: c[1] || "" }).native };
+  const config = store.readConfig();
+  if (mode === "steer") return jobs.steer(id, text, { config });
+  if (mode === "interrupt") return jobs.interrupt(id, text, { config });
+  // A Slack-thread chat that was never started gets a worktree and a
+  // brief first: whatever you type into it lands on an ordinary worker.
+  const pre = store.loadRun(id);
+  if (pre && !store.hasSession(pre) && pre.channelId && pre.threadTs && !tasks.exists(id)) await prepareSlack(id);
+  const msg = jobs.startFollowup(id, text, { config, queue: true });
+  return { message: msg, queued: !!(msg && msg.queued), ...(msg && msg.queued ? { id: msg.id, held: msg.held } : {}) };
+}
+
 /* -------------------------------------------------------------- relaunch */
 
 async function relaunch(taskId, note = "") {
@@ -1085,6 +1117,7 @@ module.exports = {
   spawnSlack,
   prepareSlack,
   relaunch,
+  followup,
   declare,
   decide,
   cleanup,
