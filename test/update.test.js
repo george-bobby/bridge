@@ -143,17 +143,25 @@ test("a feed behind origin's newest release tag is an old answer, not up to date
   assert.match(p.error, /says the latest release is v1\.9\.0, but origin already has v1\.10\.0: that's an old copy \(BRIDGE_RELEASES_URL is set/);
   release("v1.10.0");
   assert.strictEqual(plan().ok, true);
+  // A tag origin doesn't list (made here, never pushed) isn't a newer release.
+  git(clone, "tag", "v1.11.0", "origin/main");
+  assert.strictEqual(plan().ok, true);
+  git(clone, "tag", "-d", "v1.11.0");
 });
 
 test("GitHub turning the check away says why: the hourly limit, a private repo, an outage, no network", { skip }, async (t) => {
   const reset = Math.floor(Date.now() / 1000) + 600;
   const port = await freePort();
+  // A release-shaped body on every answer: the status decides, not the body.
+  const body = JSON.stringify({ tag_name: "v1.10.0", assets: [{ name: "Bridge-1.10.0.dmg", browser_download_url: "https://example.test/v1.10.0/Bridge.dmg" }] });
   const fake = spawn(process.execPath, ["-e", `require("http").createServer((q, s) => {
-    const [code, headers] = { "/limited": [403, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "${reset}" }], "/secondary": [403, { "retry-after": "60" }], "/private": [404, {}], "/down": [502, {}] }[q.url] || [500, {}];
-    s.writeHead(code, { "content-type": "application/json", ...headers }).end(JSON.stringify({ message: "no" }));
+    const [code, headers] = { "/ok": [200, { "x-ratelimit-remaining": "59", "x-ratelimit-reset": "${reset}" }], "/limited": [403, { "x-ratelimit-remaining": "0", "x-ratelimit-reset": "${reset}" }], "/secondary": [403, { "retry-after": "60" }], "/private": [404, {}], "/down": [502, {}] }[q.url] || [500, {}];
+    s.writeHead(code, { "content-type": "application/json", ...headers }).end(${JSON.stringify(body)});
   }).listen(${port}, "127.0.0.1")`], { stdio: "ignore" });
   t.after(() => fake.kill());
   await up(`http://127.0.0.1:${port}/`);
+  const ok = plan(`http://127.0.0.1:${port}/ok`);
+  assert.deepStrictEqual([ok.ok, ok.error, ok.latest, ok.dmg], [true, "", "1.10.0", "https://example.test/v1.10.0/Bridge.dmg"]);
   const error = (p) => plan(`http://127.0.0.1:${port}${p}`).error;
   const at = new Date(reset * 1000).toTimeString().slice(0, 5);
   assert.strictEqual(error("/limited"), `GitHub's hourly limit for requests without a sign-in is used up on this network; try again after ${at}`);

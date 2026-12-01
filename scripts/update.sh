@@ -155,10 +155,11 @@ collect() {
       elif (( AHEAD > 0 )); then REASON="$AHEAD unpushed commit(s) on main"
       else MERGE=1; fi
     fi
-    # A feed behind origin's newest release tag gave an old answer (a saved
-    # copy, a cache): it can't say what's latest, so it's no "up to date".
-    local tag
-    tag="$(gitrepo tag --merged refs/remotes/origin/main -l 'v[0-9]*' --sort=-v:refname 2>/dev/null | head -1)"
+    # A feed behind origin's newest release tag (as origin lists them: a local
+    # tag doesn't count) gave an old answer, a saved copy or a cache: it can't
+    # say what's latest, so it's no "up to date".
+    local tag=""
+    [[ "$REASON" == "couldn't reach origin" ]] || tag="$(gitrepo ls-remote --tags --refs origin 'v[0-9]*' 2>/dev/null | sed 's#.*refs/tags/##' | sort -V | tail -1)"
     if [[ -z "$ERROR" && -n "$tag" ]] && newer_than "${tag#v}" "$LATEST"; then
       ERROR="$(releases_url) says the latest release is v$LATEST, but origin already has $tag: that's an old copy"
       [[ -n "${BRIDGE_RELEASES_URL:-}" ]] && ERROR+=" (BRIDGE_RELEASES_URL is set: quit Bridge and open it from Finder or the Dock to check GitHub)"
@@ -340,7 +341,8 @@ if [[ -n "${BRIDGE_APP_PID:-}" ]]; then
   done
   kill -9 "$BRIDGE_APP_PID" 2>/dev/null || true
 fi
-# With launchd's environment, as from the Dock: `open` hands the new app this
-# run's, and a one-off BRIDGE_RELEASES_URL would answer every later check.
-env -i /usr/bin/open "$APP_DST" || die "couldn't open $APP_DST"
+# With launchd's environment, as from the Dock, plus the port of the server
+# this run used: `open` hands the new app this run's, and a one-off
+# BRIDGE_RELEASES_URL would answer every later check.
+env -i BRIDGE_PORT="$PORT" /usr/bin/open "$APP_DST" || die "couldn't open $APP_DST"
 say "done: v$(plist CFBundleShortVersionString) on $(gitrepo rev-parse --short HEAD 2>/dev/null || echo '?'), server on :$PORT"
