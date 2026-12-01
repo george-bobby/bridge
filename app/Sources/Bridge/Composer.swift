@@ -188,15 +188,23 @@ struct SectionLabel: View {
     }
 }
 
+/// A key as a keycap: the pickers' hints, the send modes' keys.
+struct KeyCap: View {
+    let key: String
+    var body: some View {
+        Text(key).font(T.ui(10.5, .semibold)).foregroundStyle(T.text2)
+            .padding(.horizontal, 4).frame(minWidth: 16, minHeight: 16)
+            .background(RoundedRectangle(cornerRadius: 4).fill(T.hover))
+    }
+}
+
 struct KeyHints: View {
     let hints: [(String, String)]
     var body: some View {
         HStack(spacing: 12) {
             ForEach(hints, id: \.0) { k, v in
                 HStack(spacing: 4) {
-                    Text(k).font(T.ui(10.5, .semibold)).foregroundStyle(T.text2)
-                        .padding(.horizontal, 4).frame(minWidth: 16, minHeight: 16)
-                        .background(RoundedRectangle(cornerRadius: 4).fill(T.hover))
+                    KeyCap(key: k)
                     Text(v).font(T.ui(11)).foregroundStyle(T.text3)
                 }
             }
@@ -1636,8 +1644,13 @@ enum ComposerSnapshots {
             setText("Short again")
             try? await Task.sleep(nanoseconds: 1_200_000_000)
             shoot(dir, "shrink")
+            data.snapshotOpen = "send"
+            try? await Task.sleep(nanoseconds: 1_800_000_000)
+            shoot(dir, "send")
+            data.snapshotOpen = "none"
+            try? await Task.sleep(nanoseconds: 600_000_000)
             setText("")
-            for name in ["model", "access", "context", "mcp", "tasks"] {
+            for name in ["model", "access", "context", "tasks"] {
                 data.snapshotOpen = name
                 try? await Task.sleep(nanoseconds: 1_800_000_000)
                 shoot(dir, name)

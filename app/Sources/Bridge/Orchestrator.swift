@@ -303,54 +303,57 @@ struct GitPage: View {
 
 // MARK: - Status and Summary over the composer
 
-/// The orchestrator's two asks, one pill resting on its composer's top edge:
-/// Status sends a plain question; Summary has the server gather the catch-up
-/// (`/api/brief`) of the last 8 hours, or of the window its chevron picks.
-/// A worker's composer has none.
+/// The orchestrator's two asks, over its composer's right edge: Status sends
+/// a plain question about right now; Summary has the server gather the
+/// catch-up (`/api/brief`) of the last 8 hours, or of the window its chevron
+/// picks. A worker's composer has none.
 struct OrchestratorAsks: View {
     @Environment(AppModel.self) var model
     let runId: String
 
-    static let windows = [("3h", "Last 3 Hours"), ("8h", "Last 8 Hours"), ("24h", "Last 24 Hours"), ("3d", "Last 3 Days")]
-    static var statusHelp: String { "Sends “\(AppModel.catchUpPrompt)” to the orchestrator, after its current turn if one is running (\(KeyMap.shared.label("catch-up")))" }
+    static let windows = [("3h", "Summary of the Last 3 Hours"), ("8h", "Summary of the Last 8 Hours"), ("24h", "Summary of the Last 24 Hours"), ("3d", "Summary of the Last 3 Days")]
+    static var statusHelp: String {
+        "Status: where things stand right now. Asks “\(AppModel.catchUpPrompt)”, after the current turn if one is running (\(KeyMap.shared.label("catch-up")))"
+    }
     static var summaryHelp: String {
-        "Sends the orchestrator what's waiting on you, Slack not yet started, to-dos, workers and the last 8 hours of events, and asks for a brief in a few lines (\(KeyMap.shared.label("brief")))"
+        "Summary: a catch-up on the last 8 hours. Bridge gathers what's waiting on you, Slack not yet started, to-dos, workers and events, and the orchestrator sums them up in a few lines (\(KeyMap.shared.label("brief")))"
     }
 
     var body: some View {
         if model.isOrchestratorRun(runId) {
-            HStack(spacing: 0) {
+            HStack(spacing: 6) {
                 Spacer(minLength: 0)
-                pill
+                Button { Task { await model.catchUp(runId) } } label: { Label("Status", systemImage: "text.bubble") }
+                    .buttonStyle(LButton(small: true))
+                    .tooltip(Self.statusHelp)
+                summary
             }
-            // The composer's frame is inset 32 with 8 above it: the pill sits
-            // clear of its corner, its lower edge under the composer's border.
-            .padding(.horizontal, 44).padding(.top, 6).padding(.bottom, -9)
+            // In line with the composer's frame (inset 32, 8 above it).
+            .padding(.horizontal, 32).padding(.top, 6).padding(.bottom, -2)
             .frame(maxWidth: 920)
             .frame(maxWidth: .infinity)
         }
     }
 
-    var pill: some View {
-        HStack(spacing: 0) {
-            Button("Status") { Task { await model.catchUp(runId) } }.tooltip(Self.statusHelp)
-            divider
-            Button("Summary") { Task { await model.brief(runId) } }.tooltip(Self.summaryHelp)
-            divider
+    /// Summary and its window, one split button: the chevron only ever
+    /// changes how far back the summary goes.
+    var summary: some View {
+        let shape = RoundedRectangle(cornerRadius: B.radius(B.small), style: .continuous)
+        return HStack(spacing: 0) {
+            Button { Task { await model.brief(runId) } } label: { Label("Summary", systemImage: "sparkles.rectangle.stack") }
+                .buttonStyle(LButton(.ghost, small: true))
+                .tooltip(Self.summaryHelp)
+            Rectangle().fill(T.line).frame(width: 1, height: 14)
             MoreMenu(help: "", size: B.small, icon: "chevron.down") {
                 ForEach(Self.windows, id: \.0) { w in
                     Button(w.1) { Task { await model.brief(runId, since: w.0) } }
                 }
             }
-            .tooltip("A summary of another window: the last 3 hours, 8 hours, 24 hours or 3 days")
+            .tooltip("How far back the summary goes: 3 hours, 8 hours, 24 hours or 3 days")
         }
-        .buttonStyle(LButton(.ghost, small: true))
-        // Circular: a continuous capsule's border flattens its ends.
-        .background(Capsule(style: .circular).fill(T.raised))
-        .clipShape(Capsule(style: .circular))
-        .overlay(Capsule(style: .circular).stroke(T.line, lineWidth: 1))
+        .background(shape.fill(T.raised))
+        .clipShape(shape)
+        .overlay(shape.stroke(T.line, lineWidth: 1))
         .fixedSize()
     }
-
-    var divider: some View { Rectangle().fill(T.line).frame(width: 1, height: 12) }
 }

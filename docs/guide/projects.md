@@ -35,10 +35,10 @@ A project with no chats yet shows a page that says "Start a worker with the orch
 
 ### Status and Summary
 
-A pill on top of the orchestrator's message box asks it for one of two things:
+Two buttons above the orchestrator's message box ask it for one of two things:
 
-- **Status** (`⇧⌘U`): asks "What's the status now?" for a short answer.
-- **Summary** (`⇧⌘B`): a full catch-up on the last 8 hours: what needs you, Slack, your workers and what moved. Its arrow picks the last 3 hours, 24 hours or 3 days instead. Typing `/brief 24h` does the same.
+- **Status** (`⇧⌘U`): where things stand right now. It asks "What's the status now?" and the orchestrator answers from what it already knows, in a line or two.
+- **Summary** (`⇧⌘B`): a catch-up on a stretch of time, 8 hours by default. Bridge gathers what needs you, Slack, your to-dos, your workers and what moved, and the orchestrator sums it up. The arrow beside it picks how far back: Summary of the Last 3 Hours, 8 Hours, 24 Hours or 3 Days. Typing `/brief 24h` does the same.
 
 Hover either one to see exactly what it sends.
 

@@ -41,7 +41,7 @@ The transcript streams as the agent works: its replies, the tools it runs with t
 - `⌘↩` queues the message as its own turn, after the current one.
 - `⌥↩` interrupts the turn and sends.
 - `⌘.`, or the stop square, stops the turn.
-- Hover the send button to see these keys for the chat as it is.
+- The arrow beside the send button lists the ways to send for the chat as it is (Send, or Steer, Queue and Interrupt and Send while a turn runs), each with its keys; hover the send button to see the keys too.
 
 The pickers under the message box set the chat's agent, model and thinking, and its permissions (see [Inbox and relay](inbox.md)). The context meter shows how full the chat's context is, and compacts it (see [Tokens and usage](tokens.md)).
 

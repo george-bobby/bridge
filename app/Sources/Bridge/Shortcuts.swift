@@ -75,7 +75,7 @@ struct Combo: Hashable {
     static let reserved: [String: String] = [
         "⌘Q": "Quit", "⌘H": "Hide", "⌥⌘H": "Hide Others", "⌘M": "Minimize", "⌃⌘F": "Full Screen", "⌘`": "the next window", "⌃⌘Space": "Emoji & Symbols",
         "⌘C": "Copy", "⌘V": "Paste", "⌘X": "Cut", "⌘A": "Select All", "⌘Z": "Undo", "⇧⌘Z": "Redo",
-        "⌘F": "the page filter", "⌘S": "Save", "⌘↩": "queue in the composer", "⌥↩": "stop and send in the composer",
+        "⌘F": "the page filter", "⌘S": "Save", "⌘↩": "queue in the composer", "⌥↩": "interrupt and send in the composer",
     ]
 }
 
@@ -382,7 +382,7 @@ struct ShortcutsSettings: View {
         .onDisappear { keys.recording = nil }
     }
 
-    static let fixed = [("Send", "↩"), ("New line", "⇧↩"), ("Queue after the turn", "⌘↩"), ("Stop and send", "⌥↩"), ("Save an editor", "⌘S"), ("Filter the page", "⌘F"), ("Close a menu or clear a filter", "esc")]
+    static let fixed = [("Send", "↩"), ("New line", "⇧↩"), ("Queue after the turn", "⌘↩"), ("Interrupt and send", "⌥↩"), ("Save an editor", "⌘S"), ("Filter the page", "⌘F"), ("Close a menu or clear a filter", "esc")]
 }
 
 /// A hotkey's row: its combos as keys (click one to record a new one, ⌫

@@ -35,7 +35,181 @@ extension AppModel {
 enum SendKeys {
     static func help(live: Bool, steers: Bool) -> String {
         guard live else { return "↩ Send · ⇧↩ New line · ⌘↩ Queue" }
-        return [steers ? "↩ Steer" : "↩ Queue (this agent can't steer)", "⇧↩ New line", "⌘↩ Queue for after this turn", "⌥↩ Stop and send"].joined(separator: " · ")
+        return [steers ? "↩ Steer" : "↩ Queue (this agent can't steer)", "⇧↩ New line", "⌘↩ Queue for after this turn", "⌥↩ Interrupt and send"].joined(separator: " · ")
+    }
+
+    /// The send button's menu: the ways to send with their keys (the editor's
+    /// onReturn). Idle, only Send works; the rest show dimmed under it.
+    static func choices(live: Bool, steers: Bool) -> [SendChoice] {
+        var during: [SendChoice] = []
+        if steers { during.append(SendChoice(title: "Steer", mode: .steer, keys: ["↩"], icon: "arrow.turn.down.right", tint: T.accent, detail: "Claude reads it mid-turn, at its next step")) }
+        during.append(SendChoice(title: "Queue", mode: .queue, keys: steers ? ["⌘↩"] : ["↩", "⌘↩"], icon: "clock", tint: T.yellow, detail: "Runs as its own turn after this one"))
+        during.append(SendChoice(title: "Interrupt and Send", mode: .interrupt, keys: ["⌥↩"], icon: "bolt.fill", tint: T.orange, detail: "Stops this turn and sends it now"))
+        guard !live else { return during }
+        return [SendChoice(title: "Send", mode: .steer, keys: ["↩"], icon: "arrow.up", tint: T.accent, detail: "Starts a turn with this message")] + during.map { $0.dimmed() }
+    }
+}
+
+struct SendChoice: Identifiable {
+    let title: String
+    let mode: SendMode
+    let keys: [String]
+    let icon: String
+    let tint: Color
+    let detail: String
+    var enabled = true
+    var id: String { title }
+    func dimmed() -> SendChoice { var c = self; c.enabled = false; return c }
+}
+
+/// The composer's send button: a rounded square that sends as ↩ does, and a
+/// chevron beside it opening the ways to send (`SendPanel`).
+struct SendButton: View {
+    @Environment(AppModel.self) var model
+    let runId: String
+    let live: Bool
+    let empty: Bool
+    let busy: Bool
+    let send: (SendMode) -> Void
+    @StateObject private var open = Box(false)
+    @ObservedObject private var data = ComposerData.shared
+
+    static let size: CGFloat = 26
+    static var shape: RoundedRectangle { RoundedRectangle(cornerRadius: B.radius(size), style: .continuous) }
+
+    var body: some View {
+        let steers = model.canSteer(runId)
+        HStack(spacing: 0) {
+            main(steers)
+            Rectangle().fill(.white.opacity(0.3)).frame(width: 1, height: 14)
+            chevron(steers)
+        }
+        .background(Self.shape.fill(empty ? T.text3.opacity(0.6) : T.accent))
+        .clipShape(Self.shape)
+        .shadow(color: T.accent.opacity(empty ? 0 : 0.45), radius: 6)
+        .animation(M.pop, value: empty)
+        .onChange(of: data.snapshotOpen) { if data.snapshotOpen == "send" { open.v = true } else if open.v && !data.snapshotOpen.isEmpty { open.v = false } }
+    }
+
+    func main(_ steers: Bool) -> some View {
+        Button {
+            // ⌘↩ with the editor unfocused lands here: it queues, a click steers.
+            send(NSApp.currentEvent?.type == .keyDown ? .queue : .steer)
+        } label: {
+            SendSegment(width: Self.size) { Image(systemName: "arrow.up").font(.system(size: 12, weight: .bold)) }
+        }
+        .buttonStyle(Pressable(scale: 0.88))
+        // ⌘↩ with no editor focused: the focused pane's composer's (side by
+        // side and beside the panel); the New task page and ⌘K keep theirs.
+        .keyboardShortcut(runId == model.openId ? KeyboardShortcut(.return, modifiers: .command) : nil)
+        .disabled(busy || model.composeOpen || model.importOpen || model.paletteOpen)
+        .tooltip(SendKeys.help(live: live, steers: steers))
+    }
+
+    func chevron(_ steers: Bool) -> some View {
+        Button { open.v.toggle() } label: {
+            SendSegment(width: 17) {
+                Image(systemName: "chevron.down").font(.system(size: 8.5, weight: .bold)).rotationEffect(.degrees(open.v ? 180 : 0))
+            }
+        }
+        .buttonStyle(Pressable(scale: 0.88))
+        .disabled(busy)
+        .tooltip(live ? "Steer, queue, or interrupt and send" : "Ways to send")
+        .popover(isPresented: $open.v, arrowEdge: .top) {
+            SendPanel(choices: SendKeys.choices(live: live, steers: steers), canSend: !empty,
+                      pick: { m in open.v = false; send(m) }, close: { open.v = false })
+        }
+        .animation(M.snappy, value: open.v)
+    }
+}
+
+/// One side of the send button: its glyph on the accent, lighter on hover.
+private struct SendSegment<Glyph: View>: View {
+    let width: CGFloat
+    @ViewBuilder let glyph: () -> Glyph
+    @StateObject private var hover = Box(false)
+
+    var body: some View {
+        glyph()
+            .foregroundStyle(.white)
+            .frame(width: width, height: SendButton.size)
+            .background(Color.white.opacity(hover.v ? 0.12 : 0))
+            .contentShape(Rectangle())
+            .hoverBox(hover)
+    }
+}
+
+/// What the send button's chevron opens: each way to send, what it does and
+/// its key. ↩ here picks the highlighted one (the composer's ↩ at first), ⌘↩
+/// and ⌥↩ queue and interrupt, as they do in the composer.
+struct SendPanel: View {
+    let choices: [SendChoice]
+    let canSend: Bool
+    let pick: (SendMode) -> Void
+    let close: () -> Void
+    @StateObject private var hi = Box("")
+    @FocusState private var focused: Bool
+
+    var pickable: [SendChoice] { canSend ? choices.filter(\.enabled) : [] }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            ForEach(Array(choices.enumerated()), id: \.element.id) { i, c in
+                if i > 0 && !c.enabled && choices[i - 1].enabled { SectionLabel(text: "While a turn runs") }
+                if canSend && c.enabled {
+                    Button { pick(c.mode) } label: { SendRow(choice: c, dim: false, highlighted: hi.v == c.id) }
+                        .buttonStyle(.plain)
+                        .onHover { if $0 { hi.v = c.id } }
+                } else {
+                    SendRow(choice: c, dim: true, highlighted: false)
+                }
+            }
+        }
+        .padding(6)
+        .frame(width: 350)
+        .background(T.raised)
+        .focusable()
+        .focusEffectDisabled()
+        .focused($focused)
+        .onKeyPress(.upArrow) { step(-1); return .handled }
+        .onKeyPress(.downArrow) { step(1); return .handled }
+        .onKeyPress(.return, phases: .down) { press in
+            guard let c = pickable.first(where: { $0.id == hi.v }) else { return .handled }
+            pick(press.modifiers.contains(.command) ? .queue : press.modifiers.contains(.option) ? .interrupt : c.mode)
+            return .handled
+        }
+        .onKeyPress(.escape) { close(); return .handled }
+        .onAppear { hi.v = pickable.first?.id ?? ""; DispatchQueue.main.async { focused = true } }
+    }
+
+    func step(_ by: Int) {
+        guard !pickable.isEmpty else { return }
+        let i = pickable.firstIndex { $0.id == hi.v } ?? 0
+        hi.v = pickable[(i + by + pickable.count) % pickable.count].id
+    }
+}
+
+struct SendRow: View {
+    let choice: SendChoice
+    let dim: Bool
+    let highlighted: Bool
+
+    var body: some View {
+        let c = choice
+        HStack(alignment: .top, spacing: 10) {
+            Image(systemName: c.icon).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(dim ? T.text3 : c.tint)
+                .frame(width: 26, height: 26)
+                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill((dim ? T.text3 : c.tint).opacity(0.12)))
+            VStack(alignment: .leading, spacing: 2) {
+                Text(c.title).font(T.ui(13, .medium)).foregroundStyle(dim ? T.text3 : T.text)
+                Text(c.detail).font(T.ui(11.5)).foregroundStyle(dim ? T.text3 : T.text2).fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 6)
+            HStack(spacing: 4) { ForEach(c.keys, id: \.self) { KeyCap(key: $0) } }.padding(.top, 4).opacity(dim ? 0.6 : 1)
+        }
+        .padding(.horizontal, 8).padding(.vertical, 7)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(highlighted ? T.selected : .clear))
+        .contentShape(Rectangle())
     }
 }
 
