@@ -486,7 +486,8 @@ function saveRun(run) {
  * At boot. Every session was a child of the last server process and died
  * with it, so nothing on disk is still running or waiting for an answer: a
  * turn cut off mid-stream ends as stopped, keeping what it streamed (its
- * session resumes on the next message), with its steers unread; every
+ * session resumes on the next message), with its steers unread and a line
+ * saying the restart stopped it, so it doesn't read as a crash; every
  * subagent or background command still marked running is stopped and every
  * ask cancelled (kept, since it did happen); a run still marked running is
  * interrupted. Written without saveRun's updatedAt bump, so a restart marks
@@ -499,6 +500,7 @@ function settleInterrupted() {
     const run = readJson(path.join(RUNS_DIR, f), null);
     if (!run || !run.runId) continue;
     let dirty = !!run.pendingAsk;
+    let stopped = false;
     delete run.pendingAsk;
     if (run.action === "running") {
       run.action = "error";
@@ -508,7 +510,7 @@ function settleInterrupted() {
       const cut = m.role === "assistant" && m.state === "running";
       if (cut) {
         m.state = "stopped";
-        dirty = true;
+        dirty = stopped = true;
       }
       // Subagents and background commands died with their session, even under
       // a turn that had already finished.
@@ -527,6 +529,7 @@ function settleInterrupted() {
         if (st.kind === "steer" && st.state === "sent") st.state = "unread";
       }
     }
+    if (stopped) appendMessage(run, { role: "event", phase: "restart", text: "Stopped by a server restart (the session didn't crash)" });
     if (dirty) writeRun(run);
   }
 }

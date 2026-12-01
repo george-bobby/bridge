@@ -25,7 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// Dev aid: render every page of the window to PNGs, for checking the UI
     /// without screen-recording permission. `BRIDGE_SNAPSHOT_DIR=/tmp/x Bridge`.
     private func snapshots(to dir: String) {
-        let routes: [(String, Route)] = [("home", .home), ("board", .board), ("sessions", .sessions), ("archived", .sessions), ("pulls", .pulls), ("linear", .linear), ("vercel", .vercel), ("incidents", .incidents), ("granola", .granola), ("datadog", .datadog), ("modal", .modal), ("inbox", .inbox), ("inbox-decisions", .inbox), ("inbox-activity", .inbox), ("inbox-memory", .inbox), ("memory", .memory), ("slack", .slack), ("usage", .usage), ("settings", .settings), ("compose", .compose), ("settings-general", .settings), ("settings-agents", .settings), ("settings-rules", .settings), ("settings-servers", .settings), ("settings-skills", .settings), ("skill-edit", .settings), ("settings-plugins", .settings), ("settings-tokens", .settings), ("tokens-mcp", .settings), ("mcp-tools", .settings), ("mcp-add", .settings), ("settings-sources", .settings), ("settings-projects", .settings), ("settings-notifications", .settings), ("settings-connect", .settings), ("connect-qr", .settings), ("settings-shortcuts", .settings), ("settings-advanced", .settings), ("settings-docs", .settings)]
+        let routes: [(String, Route)] = [("home", .home), ("board", .board), ("sessions", .sessions), ("archived", .sessions), ("pulls", .pulls), ("linear", .linear), ("vercel", .vercel), ("incidents", .incidents), ("granola", .granola), ("datadog", .datadog), ("modal", .modal), ("inbox", .inbox), ("inbox-decisions", .inbox), ("inbox-activity", .inbox), ("inbox-memory", .inbox), ("memory", .memory), ("slack", .slack), ("usage", .usage), ("settings", .settings), ("compose", .compose), ("settings-general", .settings), ("settings-agents", .settings), ("settings-rules", .settings), ("settings-servers", .settings), ("settings-skills", .settings), ("skill-edit", .settings), ("settings-plugins", .settings), ("settings-tokens", .settings), ("tokens-mcp", .settings), ("mcp-tools", .settings), ("mcp-add", .settings), ("settings-sources", .settings), ("settings-projects", .settings), ("settings-notifications", .settings), ("settings-connect", .settings), ("connect-qr", .settings), ("settings-shortcuts", .settings), ("settings-advanced", .settings), ("settings-docs", .settings), ("restart", .settings), ("restart-owed", .settings)]
         let browser = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_URL"]
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 8_000_000_000)
@@ -49,6 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             let hidden = model.sidebarHidden
             let folded = model.panelCollapsed
             let share = model.panelShare
+            let restart = model.restart
             if let only = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_PAGES"]?.split(separator: ",").map(String.init) {
                 pages = pages.filter { only.contains($0.0) }
             }
@@ -104,6 +105,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     if let t = pick { model.openTaskTab(id, t.id) }
                 }
                 if name == "slack", let m = model.mentions.first { model.openThread(m.permalink) }
+                // A restart waiting on two chats mid-turn (the sidebar's card); .env changed since the server started (Settings' banner).
+                if name == "restart" {
+                    let now = Date().timeIntervalSince1970 * 1000
+                    let busy = model.boardSessions.filter { !$0.isOrchestrator }.prefix(2).map { ["runId": $0.id, "title": model.sessionTitle($0.id), "awaiting": false] as [String: Any] }
+                    model.restart = JSON(any: ["plan": ["since": now, "deadline": now + 600_000, "ready": false, "forced": false, "scripted": false, "waiting": busy, "held": 1] as [String: Any], "stale": [".env"]] as [String: Any])
+                } else if name == "restart-owed" {
+                    model.restart = JSON(any: ["stale": [".env", "server/"]])
+                } else { model.restart = restart }
                 if name == "mcp-tools" || name == "mcp-add" { model.settingsPane = "servers" }
                 // Settings › Tokens with the Workers' MCP picker open.
                 if name == "tokens-mcp" { model.settingsPane = "tokens" }

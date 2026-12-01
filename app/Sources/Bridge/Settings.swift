@@ -234,7 +234,7 @@ struct SettingsView: View {
 
     var content: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if model.envNeedsRestart { RestartBanner().padding(.bottom, 24) }
+            if model.restartOwed { RestartBanner().padding(.bottom, 24) }
             if searching {
                 Text("Results for “\(query.v.trimmingCharacters(in: .whitespaces))”").font(T.ui(13)).foregroundStyle(T.text3).padding(.bottom, 20)
                 ForEach(SettingsPane.searchOrder) { p in
@@ -262,7 +262,7 @@ struct SettingsView: View {
     /// Rules, Skills and Docs: the whole page, below the title.
     var filled: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if model.envNeedsRestart { RestartBanner().padding(.bottom, 20) }
+            if model.restartOwed { RestartBanner().padding(.bottom, 20) }
             title.padding(.bottom, 20)
             paneBody(pane).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -627,6 +627,7 @@ struct SaveBar: View {
     }
 }
 
+/// What changed since the server started (`model.serverStale`), until a restart applies it.
 struct RestartBanner: View {
     @Environment(AppModel.self) var model
     var body: some View {
@@ -635,11 +636,11 @@ struct RestartBanner: View {
                 .frame(width: 28, height: 28).background(Circle().fill(T.orange.opacity(0.14)))
             VStack(alignment: .leading, spacing: 2) {
                 Text("Restart the server to apply your changes").font(T.ui(13, .medium)).foregroundStyle(T.text)
-                Text(".env is saved, but the running server still uses the old values. Running sessions restart with it.").font(T.ui(12)).foregroundStyle(T.text2)
+                Text("\(model.serverStale.joined(separator: " and ")) changed since the server started. It restarts once no chat is mid-turn, and new turns wait for it.").font(T.ui(12)).foregroundStyle(T.text2)
             }
             Spacer()
-            Button("Later") { withAnimation(M.snappy) { model.envNeedsRestart = false } }.buttonStyle(LButton())
-            Button("Restart now") { Task { await model.restartServer() } }.buttonStyle(LButton(.primary))
+            Button("Later") { withAnimation(M.snappy) { model.restartLater = model.serverStale } }.buttonStyle(LButton())
+            Button("Restart") { Task { await model.restartServer() } }.buttonStyle(LButton(.primary))
         }
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(T.orange.opacity(0.07)))

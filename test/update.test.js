@@ -10,7 +10,7 @@ const assert = require("node:assert");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { execFileSync } = require("child_process");
+const { execFileSync, spawn } = require("child_process");
 
 const script = path.join(__dirname, "..", "scripts", "update.sh");
 const skip = process.platform !== "darwin" && "reads Info.plist with PlistBuddy";
@@ -164,4 +164,48 @@ test("a failed DMG download leaves no temporary files behind", { skip }, () => {
     (e) => /couldn't download/.test(e.stdout),
   );
   assert.deepStrictEqual(fs.readdirSync(scratch), []);
+});
+
+test("only a change to what the server runs restarts it: an app or scripts release leaves it running", { skip }, async (t) => {
+  git(clone, "checkout", "-q", "main");
+  git(clone, "reset", "-q", "--hard", "v1.10.0");
+  installed("1.10.0");
+  // A server answering /api/state with the commit it started on.
+  const headFile = path.join(tmp, "served-head");
+  const serve = (rev) => fs.writeFileSync(headFile, git(clone, "rev-parse", rev));
+  serve("v1.10.0");
+  const port = await new Promise((r) => {
+    const l = require("net").createServer().listen(0, "127.0.0.1", () => {
+      const p = l.address().port;
+      l.close(() => r(p));
+    });
+  });
+  const fake = spawn(process.execPath, ["-e", `require("http").createServer((q, s) => s.end(JSON.stringify({ meta: { head: require("fs").readFileSync(${JSON.stringify(headFile)}, "utf8") }, restart: { stale: [] } }))).listen(${port}, "127.0.0.1")`], { stdio: "ignore" });
+  t.after(() => fake.kill());
+  for (let i = 0; i < 50 && !(await fetch(`http://127.0.0.1:${port}/api/state`).then(() => true, () => false)); i++) await new Promise((r) => setTimeout(r, 100));
+  const cut = (tag, files) => {
+    for (const f of files) {
+      fs.mkdirSync(path.dirname(path.join(clone, f)), { recursive: true });
+      fs.writeFileSync(path.join(clone, f), tag);
+      git(clone, "add", f);
+    }
+    git(clone, "commit", "-qm", tag);
+    git(clone, "tag", tag);
+    git(clone, "push", "-q", "origin", "main", "--tags");
+    release(tag);
+  };
+  const planAt = () => JSON.parse(execFileSync("bash", [script, "plan"], { encoding: "utf8", env: env({ BRIDGE_PORT: String(port) }) }));
+
+  cut("v1.11.0", ["app/x", "scripts/build.sh", "bin/bridge", "prompts/worker.md", "hooks/guard.js", "package.json"]);
+  git(clone, "reset", "-q", "--hard", "v1.10.0");
+  let p = planAt();
+  assert.strictEqual(p.serverUp, true);
+  assert.strictEqual(p.merge, true);
+  assert.strictEqual(p.restart, false, "app, scripts, bin, prompts and hooks need no restart");
+
+  git(clone, "reset", "-q", "--hard", "v1.11.0");
+  cut("v1.12.0", ["server/index.js"]);
+  git(clone, "reset", "-q", "--hard", "v1.10.0");
+  p = planAt();
+  assert.strictEqual(p.restart, true, "the server's own code does");
 });

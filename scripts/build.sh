@@ -3,7 +3,9 @@
 # Build Bridge.app, the native desktop client (SwiftUI, app/).
 #
 #   ./scripts/build.sh            build into dist/Bridge.app
-#   ./scripts/build.sh install    build, then copy to ~/Applications and open it
+#   ./scripts/build.sh install    build, then copy to ~/Applications and open it;
+#                                 the server keeps running (it says when the
+#                                 server's code or .env changed since it started)
 #   ./scripts/build.sh dmg        build for download into dist/Bridge-<version>.dmg:
 #                                 no checkout path baked in (the app asks for it)
 #
@@ -97,6 +99,24 @@ if [[ "${1:-}" == "install" ]]; then
   cp -R "$APP" "$HOME/Applications/"
   echo "installed ~/Applications/$NAME.app"
   open "$HOME/Applications/$NAME.app"
+  # A new app never restarts the server (BridgeServer moves over to it in
+  # place): say whether what the server runs moved since it started.
+  node -e '
+    const [port, proj] = process.argv.slice(1);
+    fetch("http://127.0.0.1:" + port + "/api/state", { signal: AbortSignal.timeout(3000) })
+      .then((r) => r.json())
+      .then((j) => {
+        const stale = j.restart ? j.restart.stale : null;
+        const real = (p) => { try { return require("fs").realpathSync(p); } catch { return p; } };
+        const where = real(j.meta.root) === real(proj) ? "" : " (it runs from " + j.meta.root + ", not this checkout)";
+        console.log(!stale
+          ? "the server keeps running" + where + "; it is too old to say what changed since it started: npm restart applies any server/ or .env change"
+          : stale.length
+            ? "the server keeps running" + where + ", on what it started with: " + stale.join(" and ") + " changed since. npm restart applies that once no turn is running"
+            : "the server keeps running" + where + ": nothing it runs changed since it started, no restart needed");
+      })
+      .catch(() => console.log("the server is not running: the app starts it"));
+  ' "$PORT" "$PROJ"
 fi
 
 if [[ "${1:-}" == "dmg" ]]; then

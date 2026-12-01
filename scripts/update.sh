@@ -3,7 +3,8 @@
 # Bring this Bridge up to its latest GitHub release and reopen it: the clone
 # fast-forwards to the release's tag, the app becomes that release (the DMG's
 # app on a downloaded install, a rebuild from the clone on a source build),
-# the server restarts only when what it serves changed.
+# the server restarts only when what it runs changed, and only once no turn
+# is running (scripts/idle.js).
 #
 #   ./scripts/update.sh           the whole run, in the foreground
 #   ./scripts/update.sh plan      print the same decisions as JSON; nothing moves
@@ -72,13 +73,16 @@ plist() { /usr/libexec/PlistBuddy -c "Print :$1" "${2:-$APP_DST}/Contents/Info.p
 # The trees build.sh's output depends on: change one and the stamp changes.
 head_stamp() { gitrepo rev-parse "$1:app" "$1:scripts" "$1:package.json" 2>/dev/null | paste -sd- -; }
 
-served_head() {
-  curl -sf --max-time 2 "http://127.0.0.1:$PORT/api/state" 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{process.stdout.write(String(JSON.parse(s).meta.head||""))}catch{}})'
+# The commit the server started on, and what changed on disk since (server/,
+# .env), one per line.
+served() {
+  curl -sf --max-time 2 "http://127.0.0.1:$PORT/api/state" 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const j=JSON.parse(s);process.stdout.write((j.meta.head||"")+"\n"+((j.restart||{}).stale||[]).join(" "))}catch{}})'
 }
 
-# Paths that change what the server runs. app/, docs/, tests and the rest
-# are no reason to kill live sessions.
-server_files() { grep -Eq '^(server|prompts|hooks|bin|scripts)/|^package\.json$'; }
+# Paths whose change only a restart applies: the server's own code and the
+# launchd job. prompts/ and hooks/ are read fresh every turn and tool call;
+# app/, scripts/, docs/ and the rest are no reason to restart at all.
+server_files() { grep -Eq '^server/|^scripts/launchd\.plist$'; }
 
 # owner/repo of origin's GitHub URL (https or ssh).
 releases_url() {
@@ -97,7 +101,7 @@ GIT_OK=0
 gitrepo rev-parse --git-dir >/dev/null 2>&1 && GIT_OK=1
 
 BRANCH=""; BEHIND=0; AHEAD=0; MERGE=0; REASON=""; ERROR=""
-OLD_HEAD=""; NEW_HEAD=""; SERVER_UP=0; SERVER_HEAD=""
+OLD_HEAD=""; NEW_HEAD=""; SERVER_UP=0; SERVER_HEAD=""; SERVER_STALE=""
 LATEST=""; DMG_URL=""; CURRENT=""; TARGET=""
 
 # The latest release: its version and DMG. Failures land in ERROR.
@@ -142,7 +146,7 @@ collect() {
   (( MERGE )) && NEW_HEAD="$TARGET"
   if curl -sf --max-time 2 -o /dev/null "http://127.0.0.1:$PORT/api/state"; then
     SERVER_UP=1
-    SERVER_HEAD="$(served_head)"
+    { read -r SERVER_HEAD; read -r SERVER_STALE; } < <(served; echo)
   fi
 }
 
@@ -277,9 +281,14 @@ if [[ -n "$NEW_APP" ]]; then
 fi
 
 if (( RESTART )); then
+  # Once no turn is running: new ones wait for the next server meanwhile.
+  if (( SERVER_UP )); then
+    step waiting
+    node "$HERE/idle.js" "$PORT" || die "the restart was called off; the server still runs the old code: check for updates again to restart it"
+  fi
   step restarting
   if [[ -f "$ROOT/.env" ]]; then
-    BRIDGE_APP="$APP_DST" "$ROOT/scripts/install.sh" start || die "the server didn't restart (install.sh failed)"
+    BRIDGE_APP="$APP_DST" "$ROOT/scripts/install.sh" start --now || die "the server didn't restart (install.sh failed)"
   elif launchctl print "gui/$UID/$DASH_LABEL" >/dev/null 2>&1; then
     launchctl kickstart -k "gui/$UID/$DASH_LABEL" || die "couldn't restart the server"
   else
@@ -291,6 +300,8 @@ if (( RESTART )); then
   done
   curl -sf --max-time 2 -o /dev/null "http://127.0.0.1:$PORT/api/state" || die "the server isn't answering on :$PORT"
   say "the server is back on :$PORT"
+elif [[ -n "$SERVER_STALE" ]]; then
+  say "the server keeps running; ${SERVER_STALE// /, } changed since it started: npm restart applies that"
 else
   say "the server keeps running"
 fi

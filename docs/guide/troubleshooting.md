@@ -23,7 +23,7 @@ With the server running under `npm run dev`, macOS asks for your terminal app in
 
 ## A key or setting didn't take effect
 
-Changes to `.env` (keys and overrides) apply when the server restarts: use **Save & restart** in Settings, or run `npm restart` in Bridge's folder.
+Changes to `.env` (keys and overrides) apply when the server restarts: use **Save & restart** in Settings, or run `npm restart` in Bridge's folder. Either waits until no chat is mid-turn; see [Restarting the server](start.md).
 
 ## GitHub shows nothing
 
@@ -37,7 +37,7 @@ Changes to `.env` (keys and overrides) apply when the server restarts: use **Sav
 
 ## A worker stopped
 
-When the server restarts mid-turn (an update, a crash, a reboot), the turns it cut off end as stopped and keep everything they streamed. A worker that was busy asks to be resumed in your Inbox: Resume carries on the same session, starting with a check of its git state. Sending any stopped chat a message resumes it too.
+A restart waits for running turns, but one you force, one that waited ten minutes, a crash or a reboot can still stop a chat mid-turn. Its turn ends as stopped, keeps everything it streamed, and the chat says "Stopped by a server restart": the session didn't crash. A worker that was busy asks to be resumed in your Inbox: Resume carries on the same session, starting with a check of its git state. With relay on, Bridge resumes it for you and the chat says "Resumed automatically after a restart". Sending any stopped chat a message resumes it too.
 
 ## Archive won't delete a worktree
 

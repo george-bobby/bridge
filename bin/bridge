@@ -223,7 +223,7 @@ async function main() {
     case "followup": {
       if (!pos[0] || !pos[1]) die('followup <id> "<message>"');
       const out = await call("POST", `/api/runs/${encodeURIComponent(pos[0])}/followup`, { text: pos.slice(1).join(" "), mode: "queue" });
-      console.log(out.queued ? "queued: delivered when the worker's current turn ends" : "sent");
+      console.log(out.held ? "queued: delivered once Bridge's server has restarted" : out.queued ? "queued: delivered when the worker's current turn ends" : "sent");
       return;
     }
     case "relaunch": {

@@ -359,8 +359,15 @@ final class AppModel {
     var docsPage = ""
     /// A skill for Settings › Skills to open in its editor (its folder; "" is the first); it clears this.
     var editSkill: String? = nil
-    /// Saved .env edits wait on a server restart.
-    var envNeedsRestart = false
+    /// The server's `restart`: a pending restart (`plan`: what it waits on) and
+    /// what one would apply (`stale`: server/, .env changed since it started).
+    var restart: JSON = .null
+    /// The `stale` list Later was clicked on: the banner stays away until it changes.
+    var restartLater: [String] = []
+    var restartPlan: JSON? { connected && !restart["plan"].isNull ? restart["plan"] : nil }
+    var serverStale: [String] { restart["stale"].array.map(\.string) }
+    /// Settings' restart banner: something to apply, no restart under way, not put off.
+    var restartOwed: Bool { !serverStale.isEmpty && serverStale != restartLater && restartPlan == nil }
     var notifyAsks = UserDefaults.standard.object(forKey: "notify.asks") as? Bool ?? true {
         didSet { UserDefaults.standard.set(notifyAsks, forKey: "notify.asks") }
     }
@@ -1041,23 +1048,26 @@ final class AppModel {
         var ok = false
         await act {
             try await API.post("/api/env", ["values": values])
-            if restart {
-                _ = try? await API.post("/api/restart")
-                self.envNeedsRestart = false
-                self.say("Saved. The server is restarting")
-            } else {
-                self.envNeedsRestart = true
-                self.say("Saved to .env. Restart the server to apply it")
-            }
+            if restart { await self.restartServer() } else { self.say("Saved to .env. Restart the server to apply it") }
             ok = true
         }
         return ok
     }
 
-    func restartServer() async {
-        _ = try? await API.post("/api/restart")
-        envNeedsRestart = false
-        say("The server is restarting")
+    /// Once no turn is running (new ones wait for it), or `now`, cutting them off.
+    func restartServer(now: Bool = false) async {
+        do {
+            let plan = try await API.post("/api/restart", now ? ["now": true] : [:])["plan"]
+            let n = plan["waiting"].array.count
+            say(now || n == 0 ? "The server is restarting" : "The server restarts once \(n) chat\(n == 1 ? "" : "s") finish\(n == 1 ? "es" : "")")
+        } catch {
+            say("Couldn't restart the server: \(error.localizedDescription)", bad: true)
+        }
+    }
+
+    func cancelRestart() async {
+        _ = try? await API.delete("/api/restart")
+        say("Restart called off: held turns start now")
     }
 
     /// Checking GitHub for a release, then running scripts/update.sh.
@@ -1143,9 +1153,11 @@ final class AppModel {
             let mid = sessions.filter { running.contains($0.id) }.map { sessionTitle($0.id) }
             lines.append(mid.isEmpty
                 ? "The server will restart; no chat is mid-turn."
-                : "The server will restart and interrupt \(mid.count) chat\(mid.count == 1 ? "" : "s") mid-turn: \(mid.joined(separator: ", ")). They can be resumed.")
+                : "The server will restart once \(mid.count == 1 ? "this chat finishes its turn" : "these \(mid.count) chats finish their turns"): \(mid.joined(separator: ", ")). New turns wait for it.")
+        } else if !plan["serverUp"].bool {
+            lines.append("The server stays down.")
         } else {
-            lines.append(plan["serverUp"].bool ? "The server keeps running." : "The server stays down.")
+            lines.append(serverStale.isEmpty ? "The server keeps running." : "The server keeps running; \(serverStale.joined(separator: " and ")) changed since it started, which a restart applies.")
         }
         let a = NSAlert()
         let newer = plan["newer"].bool
@@ -1193,7 +1205,7 @@ final class AppModel {
                     guard line.hasPrefix("step ") else { continue }
                     let step = String(line.dropFirst(5))
                     Task { @MainActor in
-                        self.updateStep = ["updating": "Updating…", "downloading": "Downloading…", "building": "Building…", "restarting": "Restarting…", "reopen": "Reopening…"][step] ?? "Updating…"
+                        self.updateStep = ["updating": "Updating…", "downloading": "Downloading…", "building": "Building…", "waiting": "Waiting for chats…", "restarting": "Restarting…", "reopen": "Reopening…"][step] ?? "Updating…"
                         if step == "reopen" { NSApp.terminate(nil) }
                     }
                 }
@@ -1485,11 +1497,13 @@ final class AppModel {
             needsRoot = false
         }
         projects = s["meta"]["projects"].array.map(Project.init)
+        restart = s["restart"]
     }
 
     private func handle(_ name: String, _ d: JSON) {
         switch name {
         case "state": applyState(d)
+        case "restart": withAnimation(M.snappy) { restart = d }
         case "runs":
             // Animate only when rows come, go or change place; animating every
             // in-place update cross-fades the whole window while sessions stream.

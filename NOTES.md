@@ -48,12 +48,18 @@ work.
 
 ## Recovery
 
-Workers are children of the server and die with it. At boot every turn they
-left running ends as stopped, keeping what it streamed, and every pending ask
-is cancelled (`store.settleInterrupted`); a task still marked working becomes
-`worker-gone` with a Resume decision, and a report written while the server
-was down is caught up (`harness.recover`). Resume is a relaunch of the same
-session (`--resume`, with a note to check git state), not a reattach.
+Workers are children of the server and die with it, so a restart waits for
+the turns running (`server/restart.js`): new ones are held meanwhile and the
+next server starts them, and only a forced restart, or one past its
+ten-minute bound, cuts a turn off. At boot every turn the last process left
+running ends as stopped, keeping what it streamed, with a line saying a
+restart stopped it (not a crash), and every pending ask is cancelled
+(`store.settleInterrupted`); a task still marked working becomes
+`worker-gone` with a Resume decision, which relay takes itself, and a report
+written while the server was down is caught up (`harness.recover`). Resume is
+a relaunch of the same session (`--resume`, with a note to check git state),
+not a reattach. Sessions surviving a restart (detached from the server) was
+considered and left out.
 
 ## Quirks
 

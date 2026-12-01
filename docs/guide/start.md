@@ -67,7 +67,13 @@ BRIDGE_PORT=4420 ~/Applications/Bridge.app/Contents/MacOS/Bridge   # terminal 2
 
 ## Update
 
-Every change merged to `main` is published as a release on GitHub. Bridge never checks on its own: choose Help › Check for Updates… or the Check for updates button in Settings. If a newer release is out, it tells you what will change (including any chat a server restart would interrupt), then moves Bridge's folder to that release, replaces the app (the release's download, or a rebuild if you built Bridge yourself), restarts the server if needed and reopens. By hand: `git pull`, then `npm restart` and `npm run app`.
+Every change merged to `main` is published as a release on GitHub. Bridge never checks on its own: choose Help › Check for Updates… or the Check for updates button in Settings. If a newer release is out, it tells you what will change, then moves Bridge's folder to that release, replaces the app (the release's download, or a rebuild if you built Bridge yourself), restarts the server if the release changed it and reopens. By hand: `git pull`, then `npm restart` and `npm run app`.
+
+## Restarting the server
+
+`npm restart`, `npm start` while the server runs, Check for Updates and Restart in Settings all wait until no chat is mid-turn. New turns wait meanwhile: a message you send is queued, a new task waits to start, and they go out once the server is back. The sidebar shows what the restart waits on: **Cancel** calls it off and lets the waiting turns start, **Restart now** stops the running chats. After ten minutes it restarts anyway. In a terminal, `npm restart` prints the chats it waits on, `npm restart -- --now` doesn't wait, and `⌃C` calls it off.
+
+`npm run app` never restarts the server. It says when the server still runs code from before your changes (to `server/` or `.env`), and Settings shows a banner with a Restart button.
 
 ## Where things live
 

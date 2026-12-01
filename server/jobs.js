@@ -66,7 +66,7 @@ const memory = require("./memory");
 const roster = require("./roster");
 const commonRules = require("./rules");
 const relay = require("./relay");
-const { json, clip } = require("./text");
+const { json, clip, readJson, writeJson } = require("./text");
 
 const ROOT = path.join(__dirname, "..");
 const USER = env.slackUserName;
@@ -727,8 +727,8 @@ function writeLine(child, obj) {
  * after another, and a message never jumps it.
  */
 function startFollowup(runId, text, { config, label = "follow-up", role = "user", queue = false }) {
-  if (running.has(runId) || (queue && pending.has(runId))) {
-    if (!queue) throw new Error("a job is already running in this chat");
+  if (holding || running.has(runId) || (queue && pending.has(runId))) {
+    if (!queue && !holding) throw new Error("a job is already running in this chat");
     const q = pending.get(runId) || [];
     const item = { id: crypto.randomUUID().slice(0, 8), text, label, role, at: Date.now() };
     q.push(item);
@@ -738,7 +738,7 @@ function startFollowup(runId, text, { config, label = "follow-up", role = "user"
     // that hit a usage limit): the oldest goes now.
     drain(runId, config);
     const at = (pending.get(runId) || []).indexOf(item);
-    return { queued: at >= 0, id: item.id, position: at + 1 };
+    return { queued: at >= 0, held: holding, id: item.id, position: at + 1 };
   }
   const run = store.loadRun(runId);
   if (!run) throw new Error("unknown run");
@@ -773,6 +773,7 @@ function compact(runId, { config, instructions = "" }) {
   const last = done[done.length - 1].agent;
   const extra = String(instructions || "").replace(/\s+/g, " ").trim().slice(0, 500);
   if (agent === "claude" && last === "claude" && run.sessionId) {
+    if (holding) throw new Error("Bridge's server restarts once no turn is running: compact after that");
     const userMsg = store.appendMessage(run, { role: "user", text: `/compact${extra ? ` ${extra}` : ""}` });
     bus.broadcast("message", { runId, message: userMsg });
     return { native: true, message: launch(run, { kind: "compact", label: "compact", config, prompt: `/compact${extra ? ` ${extra}` : ""}` }) };
@@ -839,6 +840,8 @@ function takePending(runId) {
  */
 function drain(runId, config = store.readConfig()) {
   if (running.has(runId)) return true;
+  // Held for a restart: the queue's next turn runs after it.
+  if (holding) return pending.has(runId);
   const next = takePending(runId);
   if (!next) return false;
   try {
@@ -854,7 +857,10 @@ const pendingCount = (runId) => (pending.get(runId) || []).length;
 /** What you queued in a chat, for the strip over its composer. The harness's
  *  own relays wait in the same line but aren't yours to edit. */
 const queueOf = (runId) => (pending.get(runId) || []).filter((m) => m.role === "user").map(({ id, text, at }) => ({ id, text, at }));
-const queueChanged = (runId) => bus.broadcast("queue", { runId, queue: queueOf(runId) });
+const queueChanged = (runId) => {
+  saveHeld();
+  bus.broadcast("queue", { runId, queue: queueOf(runId) });
+};
 
 /** Edit or drop a message you queued. False when it has already gone out. */
 function editQueued(runId, id, text) {
@@ -866,6 +872,64 @@ function editQueued(runId, id, text) {
   if (!q.length) pending.delete(runId);
   queueChanged(runId);
   return true;
+}
+
+/* -------------------------------------------------------------------- hold */
+
+/**
+ * While a restart waits for the running turns (server/restart.js), no new
+ * turn starts: every follow-up queues, the harness's too (`pending`, shown
+ * in its chat like one sent mid-turn), and a worker's first turn waits in
+ * `heldStarts`. Both, with the whole queue, are kept in data/held.json on
+ * every change, so the next server starts them (resumeHeld); a restart
+ * called off starts them here.
+ */
+let holding = false;
+const heldStarts = new Map(); // runId -> the start's note
+const HELD = path.join(env.dataDir, "held.json");
+const held = () => holding;
+const heldCount = () => heldStarts.size + [...pending.values()].reduce((n, q) => n + q.length, 0);
+
+function saveHeld() {
+  if (!holding) return;
+  const queues = Object.fromEntries([...pending].filter(([, q]) => q.length));
+  writeJson(HELD, { at: Date.now(), queues, starts: [...heldStarts].map(([runId, note]) => ({ runId, note })) });
+}
+
+function hold(on, config) {
+  if (on === holding) return;
+  holding = on;
+  if (on) return saveHeld();
+  fs.rmSync(HELD, { force: true });
+  const starts = [...heldStarts].map(([runId, note]) => ({ runId, note }));
+  heldStarts.clear();
+  release(starts, [...pending.keys()], config || store.readConfig());
+}
+
+function release(starts, chats, config) {
+  for (const { runId, note } of starts) {
+    try {
+      startTask(runId, { config, note });
+    } catch (e) {
+      tasks.appendEvent({ taskId: runId, name: "start-failed", text: e.message });
+    }
+  }
+  for (const runId of chats) drain(runId, config);
+}
+
+/** At boot: what the last server held for its restart, started now. */
+function resumeHeld(config = store.readConfig()) {
+  const h = readJson(HELD, null);
+  fs.rmSync(HELD, { force: true });
+  if (!h) return;
+  const chats = [];
+  for (const [runId, q] of Object.entries(h.queues || {})) {
+    if (!store.safeId(runId) || !Array.isArray(q) || !q.length) continue;
+    pending.set(runId, q);
+    queueChanged(runId);
+    chats.push(runId);
+  }
+  release(Array.isArray(h.starts) ? h.starts.filter((s) => s && store.safeId(s.runId)) : [], chats, config);
 }
 
 /**
@@ -897,8 +961,8 @@ function interrupt(runId, text, { config, id = "" }) {
   const job = running.get(runId);
   if (!job) {
     if (id) editQueued(runId, id, null);
-    startFollowup(runId, text, { config });
-    return { interrupted: false, started: true };
+    const out = startFollowup(runId, text, { config });
+    return out && out.queued ? { interrupted: false, queued: true, id: out.id } : { interrupted: false, started: true };
   }
   const q = (pending.get(runId) || []).filter((m) => m.id !== id);
   q.unshift({ id: crypto.randomUUID().slice(0, 8), text, label: "follow-up", role: "user", at: Date.now() });
@@ -910,11 +974,21 @@ function interrupt(runId, text, { config, id = "" }) {
 
 const LINEAR = /https:\/\/linear\.app\/[^\s)>\]"'`]+\/issue\/[^\s)>\]"'`]+/;
 
-/** A worker's first turn: read the brief and begin. */
+/** A worker's first turn: read the brief and begin. Null while it's held for a restart. */
 function startTask(runId, { config, note = "" }) {
   if (running.has(runId)) throw new Error("a job is already running in this chat");
   const run = store.loadRun(runId);
   if (!run) throw new Error("unknown run");
+  if (holding) {
+    if (!heldStarts.has(runId)) {
+      const msg = store.appendMessage(run, { role: "event", phase: "restart", text: "Starts once Bridge's server has restarted" });
+      store.saveRun(run);
+      bus.broadcast("message", { runId, message: msg });
+    }
+    heldStarts.set(runId, note);
+    saveHeld();
+    return null;
+  }
   run.action = "running";
   const p = tasks.paths(runId);
   let brief = "";
@@ -1958,6 +2032,7 @@ function stop(runId, { keepQueue = false } = {}) {
   // Messages queued behind this turn would start the next one the moment it
   // ends; an interrupt keeps them, its own message first.
   if (!keepQueue && pending.delete(runId)) queueChanged(runId);
+  if (heldStarts.delete(runId)) saveHeld();
   const job = running.get(runId);
   if (!job) return settleStopped(runId);
   job.stopped = true;
@@ -1969,6 +2044,17 @@ function stop(runId, { keepQueue = false } = {}) {
     } catch {}
   }, 3000).unref();
   return true;
+}
+
+/** A restart's exit (server/restart.js): every session goes down with this
+ *  process, as launchd would take them, its run file still saying `running`
+ *  for the next server to settle (store.settleInterrupted). */
+function killAll() {
+  for (const j of running.values()) {
+    try {
+      j.child.kill("SIGTERM");
+    } catch {}
+  }
 }
 
 /** Stop with no process behind it: a chat whose file still says "running"
@@ -2085,6 +2171,11 @@ module.exports = {
   workingMode,
   agentMode,
   pendingCount,
+  hold,
+  held,
+  killAll,
+  heldCount,
+  resumeHeld,
   queueOf,
   editQueued,
   steer,
