@@ -1288,6 +1288,8 @@ final class AppModel {
                 self.startedServer = false
                 self.serverError = ""
                 Task { await self.loadAll() }
+                // A restart sends no `mobile` event: Settings › Connect reads the browser Inbox again.
+                Task { await ConnectStore.shared.load() }
             } else if !self.startedServer && Date().timeIntervalSince(self.lastStartAttempt) > 15 {
                 self.startedServer = true
                 self.lastStartAttempt = Date()
@@ -1519,6 +1521,7 @@ final class AppModel {
         case "projects": projects = d["projects"].array.map(Project.init)
         case "mcp": MCPStore.shared.changed(d["agent"].string, live: paneRuns.union([openId]))
         case "identity": identity = d
+        case "mobile": ConnectStore.shared.changed(d)
         case "queue": withAnimation(M.snappy) { queues[d["runId"].string] = d["queue"].array }
         case "delta":
             // Tokens stream at dozens a second: patched into the chat held

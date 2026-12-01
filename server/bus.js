@@ -6,6 +6,7 @@
 const { json } = require("./text");
 
 const clients = new Set();
+const listeners = new Set();
 const MAX_BUFFERED = 16e6;
 
 function subscribe(req, res) {
@@ -37,7 +38,18 @@ function subscribe(req, res) {
   res.on("error", close);
 }
 
+/** Every event as it is broadcast, in this process (the browser Inbox's stream, server/mobile.js). */
+function listen(fn) {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+}
+
 function broadcast(event, data) {
+  for (const fn of listeners) {
+    try {
+      fn(event, data);
+    } catch {}
+  }
   if (!clients.size) return;
   const frame = `event: ${event}\ndata: ${json(data)}\n\n`;
   for (const res of clients) {
@@ -54,4 +66,4 @@ function broadcast(event, data) {
   }
 }
 
-module.exports = { subscribe, broadcast };
+module.exports = { subscribe, broadcast, listen };

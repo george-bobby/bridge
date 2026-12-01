@@ -7,6 +7,8 @@ import SwiftUI
 // daemon of its own (its host), whose plugin (paseo/) shows every chat as a
 // Paseo chat; a phone pairs with it over Paseo's end-to-end encrypted relay by
 // scanning the QR code in `PairSheet`. The server side is server/paseo.js.
+// Below it, the browser Inbox (server/mobile.js): a small web page on your
+// Wi-Fi for an old iPad or any browser, paired with a one-time code.
 
 enum PaseoLinks {
     static let appStore = "https://apps.apple.com/app/paseo-pocket-engineer/id6758887924"
@@ -33,9 +35,63 @@ final class ConnectStore: ObservableObject {
     /// Bridge's host runs and shows its chats: a phone that pairs sees them.
     var ready: Bool { running && plugin == "running" }
 
+    /// The browser Inbox, from `GET /api/mobile`; its code only from the POST that made it.
+    @Published var mobile: JSON = .null
+    @Published var code = ""
+    @Published var codeUntil: Double = 0
+    @Published var switching = false
+    /// One code request at a time: a late answer to an earlier one would show a code that no longer works.
+    private var makingCode = false
+    var mobileOn: Bool { mobile["enabled"].bool }
+    /// On and actually listening: a busy port leaves it on with an error.
+    var mobileUp: Bool { mobile["listening"].bool }
+    var addresses: [String] { mobile["addresses"].array.map(\.string) }
+    var devices: [JSON] { mobile["devices"].array }
+
     func load() async {
+        if let m = try? await API.get("/api/mobile") { mobile = m }
         if let s = try? await API.get("/api/paseo") { status = s }
         loaded = true
+    }
+
+    func setMobile(_ on: Bool, _ model: AppModel) async {
+        switching = true
+        do {
+            mobile = try await API.post("/api/mobile", ["enabled": on])
+            code = ""
+            if let e = mobile["error"].nonEmpty { model.say(e, bad: true) }
+        } catch {
+            model.say(error.localizedDescription, bad: true)
+        }
+        switching = false
+    }
+
+    /// A fresh code; the one before it stops working.
+    func newCode(_ model: AppModel) async {
+        guard !makingCode else { return }
+        makingCode = true
+        defer { makingCode = false }
+        do {
+            let out = try await API.post("/api/mobile/code")
+            let made = out["code"].string
+            code = made
+            codeUntil = out["expiresAt"].double
+            makingCode = false
+            try? await Task.sleep(nanoseconds: UInt64(max(0, codeUntil - Date().timeIntervalSince1970) * 1_000_000_000))
+            if code == made { code = "" }
+        } catch {
+            model.say(error.localizedDescription, bad: true)
+        }
+    }
+
+    func revoke(_ id: String, _ model: AppModel) async {
+        do { mobile = try await API.post("/api/mobile/revoke", ["id": id]) } catch { model.say(error.localizedDescription, bad: true) }
+    }
+
+    /// The server's `mobile` event: a browser paired (its code is spent) or was revoked.
+    func changed(_ d: JSON) {
+        mobile = d
+        if d["code"].isNull { code = "" }
     }
 
     /// Sets up Bridge's host, or repairs it: daemon, relay and plugin.
@@ -91,6 +147,7 @@ struct ConnectSettings: View {
             Color.clear.frame(height: 0).task { await store.load() }
             phone
             mac
+            browser
         }
     }
 
@@ -128,6 +185,61 @@ struct ConnectSettings: View {
             if Prefs.hit(q, "relay end-to-end encrypted connection remote network") {
                 SRow(title: "Relay", detail: "End-to-end encrypted, with no port forwarding: Paseo can't read your code or chats") { relayStatus }
             }
+        }
+    }
+
+    var browser: some View {
+        SSection(title: "The Inbox in a browser", detail: "Asks, Decisions, Activity, Memory and a message box, for an old iPad or any browser on your Wi-Fi") {
+            if Prefs.hit(q, "browser inbox approvals page ipad safari web wifi network mobile port message") {
+                SRow(title: "Browser Inbox", detail: pageDetail) { pageSwitch }
+            }
+            if store.mobileUp && Prefs.hit(q, "browser inbox approvals address url link ipad wifi") {
+                SRow(title: "Address", detail: "Open one on the iPad, on the same Wi-Fi", key: store.addresses.joined(separator: "\n")) {
+                    Button { copyToPasteboard(store.addresses.first ?? ""); model.say("Address copied") } label: { Label("Copy link", systemImage: "link") }
+                        .buttonStyle(LButton())
+                        .disabled(store.addresses.isEmpty)
+                }
+            }
+            if store.mobileUp && Prefs.hit(q, "browser inbox approvals pair code ipad") {
+                SRow(title: "Pair a browser", detail: codeDetail) { codeControl }
+            }
+            ForEach(store.mobileOn ? store.devices : [], id: \.self) { d in
+                if Prefs.hit(q, "browser inbox approvals paired ipad revoke", d["name"].string) { deviceRow(d) }
+            }
+        }
+    }
+
+    var pageDetail: String {
+        if let e = store.mobile["error"].nonEmpty { return e }
+        let port = store.mobile["port"].int == 0 ? 4321 : store.mobile["port"].int
+        return store.mobileOn ? "On, on port \(String(port)): plain HTTP, so anyone on your Wi-Fi can read it as it goes by" : "Off: the page isn't served to your network"
+    }
+
+    @ViewBuilder var pageSwitch: some View {
+        if store.switching {
+            ProgressView().controlSize(.small)
+        } else {
+            SToggle(on: Binding(get: { store.mobileOn }, set: { v in Task { await store.setMobile(v, model) } }))
+        }
+    }
+
+    var codeDetail: String {
+        store.code.isEmpty ? "Open the address, then type a code there: each works once, for 10 minutes" : "Type it on the pairing page before \(Fmt.time(store.codeUntil)): it works once"
+    }
+
+    var codeControl: some View {
+        HStack(spacing: 10) {
+            if !store.code.isEmpty { Text(verbatim: store.code).font(T.mono(20, .semibold)).foregroundStyle(T.text).textSelection(.enabled) }
+            Button(store.code.isEmpty ? "Show code" : "New code") { Task { await store.newCode(model) } }
+                .buttonStyle(LButton(store.code.isEmpty ? .primary : .secondary))
+        }
+    }
+
+    func deviceRow(_ d: JSON) -> some View {
+        SRow(title: d["name"].string, detail: "Paired \(Fmt.clock(d["createdAt"].double)), last seen \(Fmt.clock(d["lastSeenAt"].double)) from \(d["ip"].string)") {
+            Button("Revoke") { Task { await store.revoke(d["id"].string, model) } }
+                .buttonStyle(LButton(.danger))
+                .help("This browser has to pair again")
         }
     }
 

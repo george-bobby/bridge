@@ -147,6 +147,18 @@ test("Bridge's own API under another spelling of loopback is still Bridge's", ()
   assert.equal(verdict(`node -e "fetch('https://example.com/x', { method: 'POST' })"`), "pass", "a script's outward call isn't this rule's");
 });
 
+test("the browser Inbox's port is never a session's to write to, on this Mac or across the network", () => {
+  const port = require("../server/env").mobilePort;
+  for (const host of ["127.0.0.1", "localhost", "192.168.1.20", "mac.local", "[fe80::1]", "example.com"]) {
+    for (const c of [`curl -X POST http://${host}:${port}/m/answer -d x`, `curl -d code=123456 ${host}:${port}/m/pair`, `node -e "fetch('http://${host}:${port}/m/decide', { method: 'POST' })"`, `curl -X POST http://${host}:${port}/api/decisions/d-1 -d '{}'`]) {
+      assert.equal(verdict(c), "deny", c);
+    }
+  }
+  assert.equal(verdict(`printf 'POST /m/answer' | nc 127.0.0.1 ${port}`), "deny");
+  assert.equal(verdict(`curl -s http://192.168.1.20:${port}/m`), "pass", "a read needs the paired browser's cookie anyway");
+  assert.equal(verdict("curl -X POST http://192.168.1.20:3000/api/x -d x"), "ask", "another port on the network is an outward write as before");
+});
+
 test("archive, stop and rename (bridge archive|unarchive|stop|rename) are an orchestrator's writes only", () => {
   const port = require("../server/env").port;
   const as = (role, p) => (check("Bash", { command: `curl -X POST http://127.0.0.1:${port}${p} -d '{}'` }, { ...P, role }) || { decision: "pass" }).decision;

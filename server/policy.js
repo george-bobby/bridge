@@ -630,6 +630,9 @@ try {
   const u = new URL(process.env.BRIDGE_URL);
   PORTS.add(u.port || "80");
 } catch {}
+/** The browser Inbox's port (server/mobile.js), on this Mac and on your network: answering there is yours alone. */
+const MOBILE = String(env.mobilePort);
+PORTS.add(MOBILE);
 
 /** `s` with its host read the way curl reaches it (the URL parser agrees with getaddrinfo):
  *  2130706433, 0x7f000001 and 0177.0.0.1 are 127.0.0.1, `localhost.` is localhost. */
@@ -657,6 +660,16 @@ function loopTarget(a) {
   return { path: p.replace(/\/+$/, "") || "/", port, bridge: !!v || PORTS.has(port) };
 }
 
+/** A URL on any host at the browser Inbox's port (its LAN address or .local name), or null. */
+function mobileTarget(a) {
+  try {
+    const u = new URL(canonical(String(a || "")));
+    return u.port === MOBILE ? { path: u.pathname.replace(/\/+$/, "") || "/", port: MOBILE, bridge: true } : null;
+  } catch {
+    return null;
+  }
+}
+
 /**
  * A write to a server on this machine. Bridge's own API: only what bin/bridge
  * sends. Another local server's API asks (it may be a daemon that acts
@@ -664,6 +677,7 @@ function loopTarget(a) {
  * guard): a scratch Bridge or dev server the session started to test with.
  */
 function loopWrite(target, what, policy, own = NOT_OWN, hard = "") {
+  if (target.port === MOBILE) return deny(`${what} writes to Bridge's browser Inbox. Only ${USER} answers or sends there; a session's writes go through bin/bridge.`);
   if (BRIDGE_WRITES.some((re) => re.test(target.path))) return null;
   if (role === "orchestrator" && ORCHESTRATOR_WRITES.some((re) => re.test(target.path))) return null;
   if (target.bridge) {
@@ -713,7 +727,7 @@ function checkHttp(t, policy, own, seg = "") {
   // curl sends the request to every URL it's given: each is judged, the strictest answer wins.
   return strictest(
     urls.map((u) => {
-      const target = loopTarget(u);
+      const target = loopTarget(u) || mobileTarget(u);
       if (target) return loopWrite(target, what, policy, own, hard);
       // A known service's API, judged like its CLI and MCP tools.
       const v = serviceWrite(u, { method: verb, text: fromFile ? null : seg }, what, policy);
@@ -751,7 +765,7 @@ function checkLoopScript(c, httpSegs, policy, own) {
   for (const m of c.matchAll(URL_IN_TEXT)) {
     if (httpSegs.some((s) => s.includes(m[0]))) continue;
     const what = `a script writing to ${m[0]}`.slice(0, 140);
-    const target = loopTarget(m[0]);
+    const target = loopTarget(m[0]) || mobileTarget(m[0]);
     verdicts.push(target ? loopWrite(target, what, policy, own, verb === "DELETE" ? "deletes" : "") : serviceWrite(m[0], { method: verb, text: c, script: true }, what, policy));
   }
   return strictest(verdicts);

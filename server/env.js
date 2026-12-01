@@ -70,7 +70,7 @@ function str(key, fallback = "") {
 }
 
 function num(key, fallback) {
-  const v = Number(process.env[key]);
+  const v = process.env[key] ? Number(process.env[key]) : NaN;
   return Number.isFinite(v) ? v : fallback;
 }
 
@@ -105,6 +105,9 @@ const env = {
 
   // --- runtime ------------------------------------------------------------
   port: num("BRIDGE_PORT", 4319),
+  // The browser Inbox (server/mobile.js): its own listener on your network,
+  // off until Settings › Connect turns it on.
+  mobilePort: num("BRIDGE_MOBILE_PORT", 4321),
   // launchd hands a job /usr/bin:/bin:/usr/sbin:/sbin and nothing else, so the
   // directories holding `claude` and `uvx` have to be named somewhere. The
   // dashboard runs under launchd and spawns every job, so its jobs inherit this.

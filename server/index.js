@@ -551,6 +551,22 @@ async function handle(req, res) {
     }
   }
 
+  // --- Settings › Connect: the browser Inbox on your network (server/mobile.js) ---
+  // Its code comes only from a POST, which sessions can't send (policy.js).
+  if (p === "/api/mobile" || p.startsWith("/api/mobile/")) {
+    const mobile = require("./mobile");
+    try {
+      const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
+      if (req.method === "GET" && p === "/api/mobile") return sendJson(res, 200, { ok: true, ...mobile.status() });
+      if (req.method === "POST" && p === "/api/mobile") return sendJson(res, 200, { ok: true, ...(await mobile.setEnabled(body.enabled === true)) });
+      if (req.method === "POST" && p === "/api/mobile/code") return sendJson(res, 200, { ok: true, ...mobile.newCode() });
+      if (req.method === "POST" && p === "/api/mobile/revoke") return sendJson(res, 200, { ok: true, ...mobile.revoke(String(body.id || "")) });
+      return sendJson(res, 404, { ok: false, error: "not found" });
+    } catch (e) {
+      return sendJson(res, 400, { ok: false, error: String(e.message || e) });
+    }
+  }
+
   // --- Settings › Skills and Settings › Plugins (server/customize.js) ---
   if (p === "/api/customize/skills" || p.startsWith("/api/customize/")) {
     const customize = require("./customize");
@@ -838,31 +854,7 @@ async function handle(req, res) {
         // The composer sends what it is showing along with the message, so the
         // job can never run under options you changed but that hadn't landed.
         applyOpts(id, body.opts);
-        // `/clear` in an orchestrator wipes its chat instead of reaching the agent.
-        if (text === "/clear" && projects.isOrchestrator(id)) {
-          jobs.clear(id);
-          bus.broadcast("runs", { runs: store.listRunSummaries() });
-          return sendJson(res, 200, { ok: true, cleared: true });
-        }
-        // `/compact` typed in the composer compacts for real, whatever the agent.
-        const c = /^\/compact(?:\s+([\s\S]*))?$/.exec(text);
-        if (c && !jobs.isRunning(id) && !jobs.held()) {
-          const out = jobs.compact(id, { config: store.readConfig(), instructions: c[1] || "" });
-          return sendJson(res, 200, { ok: true, compacted: true, native: out.native });
-        }
-        // While a turn runs: `steer` hands it to that turn, `interrupt` stops
-        // it and sends this next; any other send waits its turn, behind the
-        // running one and whatever is already queued.
-        const config = store.readConfig();
-        const mode = String(body.mode || "");
-        if (mode === "steer") return sendJson(res, 200, { ok: true, ...jobs.steer(id, text, { config }) });
-        if (mode === "interrupt") return sendJson(res, 200, { ok: true, ...jobs.interrupt(id, text, { config }) });
-        // A Slack-thread chat that was never started gets a worktree and a
-        // brief first: whatever you type into it lands on an ordinary worker.
-        const pre = store.loadRun(id);
-        if (pre && !store.hasSession(pre) && pre.channelId && pre.threadTs && !tasks.exists(id)) await harness.prepareSlack(id);
-        const msg = jobs.startFollowup(id, text, { config, queue: true });
-        sendJson(res, 200, { ok: true, message: msg, queued: !!(msg && msg.queued), ...(msg && msg.queued ? { id: msg.id, held: msg.held } : {}) });
+        sendJson(res, 200, { ok: true, ...(await harness.followup(id, text, { mode: String(body.mode || "") })) });
       } catch (e) {
         sendJson(res, 409, { ok: false, error: String(e.message || e) });
       }
@@ -1274,6 +1266,7 @@ server.listen(PORT, "127.0.0.1", () => {
   setTimeout(() => refreshIdentity(), 1500);
   memory.connect();
   require("./paseo").boot();
+  require("./mobile").boot();
   const config = store.readConfig();
   console.log(`bridge server  ->  http://localhost:${PORT}/api`);
   console.log(`  runs:      ${store.PATHS.runs}`);
