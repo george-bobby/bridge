@@ -103,13 +103,15 @@ function sqliteModule() {
   return nodeSqlite;
 }
 
-/** Rows of a read-only query; none when the file is missing or locked. */
+/** Rows of a read-only query; none when the file is missing, or still locked after a second. */
 function query(db, sql, params = []) {
   const m = sqliteModule();
   if (!stat(db) || !m) return [];
   let conn;
   try {
     conn = new m.DatabaseSync(db, { readOnly: true });
+    // A running Cursor or Devin can hold a write lock for a moment: wait it out.
+    conn.exec("PRAGMA busy_timeout = 1000");
     return conn.prepare(sql).all(...params);
   } catch {
     return [];
