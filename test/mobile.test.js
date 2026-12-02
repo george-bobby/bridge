@@ -19,7 +19,7 @@ const REPO = path.join(tmp, "repo");
 const PORT = 48400 + Math.floor(Math.random() * 600);
 const MOBILE = PORT + 700;
 const API = `http://127.0.0.1:${PORT}`;
-const IPAD = "Mozilla/5.0 (iPad; CPU OS 12_5_8 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/12.1.2 Mobile/15E148 Safari/604.1";
+const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0";
 let server;
 
 const git = (args) => execFileSync("git", args, { cwd: REPO, stdio: ["ignore", "pipe", "pipe"] });
@@ -63,7 +63,7 @@ function page(p, { method = "GET", form = null, cookie = "", headers = {} } = {}
   const body = form ? new URLSearchParams(form).toString() : undefined;
   return new Promise((resolve) => {
     const req = http.request(
-      { host: "127.0.0.1", port: MOBILE, path: p, method, headers: { Host: `192.168.1.20:${MOBILE}`, "User-Agent": IPAD, ...(cookie ? { Cookie: cookie } : {}), ...(body ? { "Content-Type": "application/x-www-form-urlencoded" } : {}), ...headers } },
+      { host: "127.0.0.1", port: MOBILE, path: p, method, headers: { Host: `192.168.1.20:${MOBILE}`, "User-Agent": UA, ...(cookie ? { Cookie: cookie } : {}), ...(body ? { "Content-Type": "application/x-www-form-urlencoded" } : {}), ...headers } },
       (res) => {
         let text = "";
         res.on("data", (c) => (text += c));
@@ -122,27 +122,27 @@ test("a code pairs once; five wrong tries void it; the file keeps only a hash", 
 
   const s = await api("GET", "/api/mobile");
   assert.equal(s.code, null);
-  assert.deepEqual(s.devices.map((d) => d.name), ["iPad Safari"]);
+  assert.deepEqual(s.devices.map((d) => d.name), ["Windows Firefox"]);
   const stored = fs.readFileSync(path.join(DATA, "mobile.json"), "utf8");
   assert.ok(!stored.includes(cookie.split("=")[1]), "no token on disk");
   assert.ok(!JSON.stringify(s).includes(cookie.split("=")[1]), "nor in the API");
   assert.match(unesc((await page("/m", { cookie })).text), /You're all caught up/);
 });
 
-// iOS 12's cookie jar (WebKit bug 228261): a cookie with any SameSite is never sent to a host whose TLD
-// isn't on its list, `.local` and IPs included; without SameSite it is.
-const ios12Jar = (setCookie) => (/;\s*SameSite=/i.test(setCookie) ? "" : setCookie.split(";")[0]);
+// A strict WebKit cookie jar (WebKit bug 228261): a cookie with any SameSite is never sent to a host whose
+// TLD isn't on its list, `.local` and IPs included; without SameSite it is.
+const strictJar = (setCookie) => (/;\s*SameSite=/i.test(setCookie) ? "" : setCookie.split(";")[0]);
 
-test("an iPad on Safari 12 stays paired: it pairs at mac.local, follows the redirect and sends the cookie", async () => {
+test("a browser with a strict cookie jar stays paired: it pairs at mac.local, follows the redirect and sends the cookie", async () => {
   const host = { Host: `mac.local:${MOBILE}` };
   const r = await page("/m/pair", { method: "POST", form: { code: await code() }, headers: host });
   assert.equal(r.status, 303);
-  const jar = ios12Jar(String(r.headers["set-cookie"]));
-  assert.ok(jar, "Safari 12 keeps the cookie for this host");
+  const jar = strictJar(String(r.headers["set-cookie"]));
+  assert.ok(jar, "the jar keeps the cookie for this host");
   const next = await page(r.headers.location, { cookie: jar, headers: host });
   assert.match(unesc(next.text), /You're all caught up/, "the page after pairing is the Inbox, not the code again");
   assert.ok(!/name="code"/.test(next.text));
-  assert.equal(ios12Jar(String(next.headers["set-cookie"])), jar, "and each page re-sends it as Safari 12 keeps it");
+  assert.equal(strictJar(String(next.headers["set-cookie"])), jar, "and each page re-sends it as the jar keeps it");
   const dev = (await api("GET", "/api/mobile")).devices.at(-1);
   await api("POST", "/api/mobile/revoke", { id: dev.id });
 });
@@ -166,7 +166,7 @@ test("a permission card is answered from the page, with the CSRF token, and logg
   const again = await page("/m/answer", { method: "POST", cookie, form: { ...form, csrf: field(html, "csrf") } });
   assert.match(decodeURIComponent(again.headers.location), /already answered/);
   const events = (await api("GET", "/api/catchup?since=1h")).events.filter((e) => e.name === "mobile").map((e) => e.text);
-  assert.ok(events.includes("iPad Safari: allowed Bash: gh issue create --title stub"), events.join("\n"));
+  assert.ok(events.includes("Windows Firefox: allowed Bash: gh issue create --title stub"), events.join("\n"));
 });
 
 test("an Inbox question is answered with an option and words; the worker hears both", async () => {
@@ -252,7 +252,7 @@ test("Memory: a proposal is approved as edited here; one that can't be approved 
   assert.match(stale.text, /Rewritten by the agent\./);
   assert.ok(!fs.existsSync(path.join(DATA, "memory", project, "port-fact.md")), "nothing approved");
   form.seen = field(stale.text, "seen");
-  const text = "---\nname: port-fact\ndescription: The page listens on 4321 by default\nmetadata:\n  type: project\n---\nEdited on the iPad.\n";
+  const text = "---\nname: port-fact\ndescription: The page listens on 4321 by default\nmetadata:\n  type: project\n---\nEdited in the browser.\n";
   // As a browser sends a textarea: CRLF line endings.
   assert.equal((await page("/m/memory", { method: "POST", cookie, form: { ...form, text: text.replace(/\n/g, "\r\n") } })).headers.location, "/m/memory?said=Approved%3A%20every%20agent%20reads%20it%20now");
   assert.equal(fs.readFileSync(path.join(DATA, "memory", project, "port-fact.md"), "utf8"), text);
@@ -262,7 +262,7 @@ test("Memory: a proposal is approved as edited here; one that can't be approved 
 
 test("Activity lists what was done, from here too; Chats sends to an orchestrator and queues behind a running turn", async () => {
   const act = await page("/m/activity?since=3h", { cookie });
-  assert.match(act.text, /iPad Safari: allowed Bash: gh issue create --title stub/);
+  assert.match(act.text, /Windows Firefox: allowed Bash: gh issue create --title stub/);
   assert.match(act.text, /<a href="\/m\/activity\?since=3h" class="on">3h<\/a>/);
 
   const chats = await page("/m/chats", { cookie });
@@ -290,7 +290,7 @@ test("Activity lists what was done, from here too; Chats sends to an orchestrato
   assert.match(refused.text, new RegExp(`<option value="${busy.taskId}" selected>`), "and so does who it was for");
   assert.equal((await page("/m/send", { method: "POST", cookie, form: { run: busy.taskId, text: "no token" } })).status, 403);
   const events = (await api("GET", "/api/catchup?since=1h")).events.filter((e) => e.name === "mobile").map((e) => e.text);
-  assert.ok(events.includes('iPad Safari: sent "What needs me today?"'), events.join("\n"));
+  assert.ok(events.includes('Windows Firefox: sent "What needs me today?"'), events.join("\n"));
 });
 
 /** The first `event` frame a fresh /m/events stream sends. */
