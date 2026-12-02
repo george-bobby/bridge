@@ -272,11 +272,11 @@ test("only a change to what the server runs restarts it: an app or scripts relea
 
 test("the check reads as gh's active account and says plainly whether it can see the repo", { skip }, async (t) => {
   const port = await freePort();
-  // Answers only alex's token: the 404 a private repo gives anyone else.
+  // The token goes to GitHub only: this feed isn't GitHub, so a request carrying one gets a 400.
   const body = JSON.stringify({ tag_name: "v1.12.0", assets: [{ name: "Bridge-1.12.0.dmg", url: "https://api.example.test/assets/1", browser_download_url: "https://example.test/v1.12.0/Bridge.dmg" }] });
   const fake = spawn(process.execPath, ["-e", `require("http").createServer((q, s) => {
-    const ok = q.headers.authorization === "Bearer tok-alex";
-    s.writeHead(ok ? 200 : 404, { "content-type": "application/json" }).end(ok ? ${JSON.stringify(body)} : "{}");
+    const leaked = !!q.headers.authorization;
+    s.writeHead(leaked ? 400 : 200, { "content-type": "application/json" }).end(leaked ? "{}" : ${JSON.stringify(body)});
   }).listen(${port}, "127.0.0.1")`], { stdio: "ignore" });
   t.after(() => fake.kill());
   await up(`http://127.0.0.1:${port}/`);
@@ -304,8 +304,8 @@ test("the check reads as gh's active account and says plainly whether it can see
   assert.strictEqual(p.note, "acme/open is public; checked as gh's active account alex");
 
   p = as("team", path.join(tmp, "no-gh"));
-  assert.strictEqual(p.access, "no-gh");
-  assert.match(p.error, /or the repo is private and gh isn't installed to sign in with$/);
+  assert.deepStrictEqual([p.ok, p.access], [true, "no-gh"]);
+  assert.match(p.note, /^gh isn't installed/);
 
   // gh can read the repo but git can't fetch it: the plan says which side fails.
   fs.unlinkSync(path.join(remotes, "team.git"));

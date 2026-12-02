@@ -141,10 +141,11 @@ access_note() {
   esac
 }
 
-# curl, with LOGIN's token when there is one (handed over on stdin; curl
-# keeps it off a redirect to another host, like the DMG's storage).
+# curl, with LOGIN's token when there is one and the URL (the last argument)
+# is GitHub's: handed over on stdin, and curl keeps it off a redirect to
+# another host, like the DMG's storage.
 ghcurl() {
-  if [[ -n "$TOKEN" ]]; then
+  if [[ -n "$TOKEN" && "${*: -1}" =~ ^https://(api\.)?github\.com/ ]]; then
     printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" | curl -K - "$@"
   else
     curl "$@"
@@ -238,10 +239,10 @@ collect() {
       elif (( AHEAD > 0 )); then REASON="$AHEAD unpushed commit(s) on main"
       else MERGE=1; fi
     fi
+    [[ "$ACCESS" == denied ]] && (( fetched )) && ERROR+=" (git fetch origin works with the clone's own credentials, so git pull by hand still does)"
     # A feed behind origin's newest release tag (as origin lists them: a local
     # tag doesn't count) gave an old answer, a saved copy or a cache: it can't
     # say what's latest, so it's no "up to date".
-    [[ "$ACCESS" == denied ]] && (( fetched )) && ERROR+=" (git fetch origin works with the clone's own credentials, so git pull by hand still does)"
     local tag=""
     (( fetched )) && tag="$(gitrepo ls-remote --tags --refs origin 'v[0-9]*' 2>/dev/null | sed 's#.*refs/tags/##' | sort -V | tail -1)"
     if [[ -z "$ERROR" && -n "$tag" ]] && newer_than "${tag#v}" "$LATEST"; then
