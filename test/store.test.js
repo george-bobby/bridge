@@ -78,9 +78,10 @@ test("the unread dot lights only once a turn has ended with something new", () =
   run.messages[0].state = "done";
   store.saveRun(run);
   assert.equal(unread(), true, "the ended turn is there to read");
-  run.seenAt = Math.floor(Date.now() / 1000);
-  store.saveRun(run);
+  const at = store.loadRun("dot").updatedAt;
+  store.markSeen("dot");
   assert.equal(unread(), false, "opening it clears the dot");
+  assert.equal(store.loadRun("dot").updatedAt, at, "seeing a chat isn't activity: the sidebar keeps its order");
 });
 
 test("the Inbox files are capped by dropping closed items, never an open one", () => {
