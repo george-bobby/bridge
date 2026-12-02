@@ -39,7 +39,11 @@ Each agent's plugins, through its own CLI: install, enable, disable and remove C
 
 ## Tokens
 
-Spend, the MCP servers the orchestrator and workers load, and token savers. See [Tokens and usage](tokens.md).
+Spend, and the MCP servers the orchestrator and workers load. See [Tokens and usage](tokens.md).
+
+## Savers
+
+The token savers (RTK, Caveman, Ponytail): switch each on for your agents, and set its own options. See [Tokens and usage](tokens.md).
 
 ## Sources
 

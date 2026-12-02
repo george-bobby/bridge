@@ -7,7 +7,7 @@ import SwiftUI
 // save bar. Secrets are write-only: the server only says whether one is set.
 
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, docs, agents, rules, servers, skills, plugins, tokens, sources, projects, notifications, connect, shortcuts, advanced
+    case general, docs, agents, rules, servers, skills, plugins, tokens, savers, sources, projects, notifications, connect, shortcuts, advanced
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -18,6 +18,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .skills: return "Skills"
         case .plugins: return "Plugins"
         case .tokens: return "Tokens"
+        case .savers: return "Savers"
         case .sources: return "Sources"
         case .projects: return "Projects"
         case .notifications: return "Notifications"
@@ -36,6 +37,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .skills: return "wand.and.stars"
         case .plugins: return "puzzlepiece.extension"
         case .tokens: return "flame"
+        case .savers: return "leaf"
         case .sources: return "square.stack.3d.up"
         case .projects: return "folder"
         case .notifications: return "bell"
@@ -53,7 +55,8 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .servers: return "Every agent's MCP servers, their status and tools. Changes go into the agent's own config."
         case .skills: return "Every agent's skills: yours, plus the ones in the project you pick. Changes go into the agent's own folders."
         case .plugins: return "Plugins for every agent on this Mac, by agent. Changes go through each agent's own CLI."
-        case .tokens: return "What the agents on this Mac spent, from CodeBurn, which MCP servers Bridge's sessions load, and the token savers you can switch on for them."
+        case .tokens: return "What the agents on this Mac spent, from CodeBurn, and which MCP servers Bridge's sessions load."
+        case .savers: return "Token savers you can switch on for the agents on this Mac, and each one's own options, saved where the saver reads them."
         case .sources: return "The sidebar's Sources: connect each tool and pick which ones show. Bridge works out who you are and which repo from each connection; keys are stored in .env and never shown again."
         case .projects: return "Default and your repositories, each with its own orchestrator, and what workers in each may do on their own."
         case .notifications: return "When Bridge interrupts you, on this Mac."
@@ -142,6 +145,10 @@ struct SettingEntry {
         .init(pane: .projects, title: "Automation", words: "automation auto merge review resolve rebase decide workers project github account linear team", query: "automation"),
         .init(pane: .rules, title: "Common rules", words: "common rules house rules instructions prompt worktree rebase branch pr ticket linear capture markdown edit", query: "common rules"),
         .init(pane: .tokens, title: "MCP servers in Bridge sessions", words: "mcp servers tools tokens bridge sessions orchestrator workers", query: "mcp servers"),
+        .init(pane: .savers, title: "Token savers", words: "token savers reduce rtk caveman ponytail", query: "token savers"),
+        .init(pane: .savers, title: "RTK options", words: "token savers options rtk awareness recall exclude commands telemetry tracking ignore limits grep", query: "rtk"),
+        .init(pane: .savers, title: "Caveman options", words: "token savers options caveman mode ultracave megacave reinforce", query: "caveman"),
+        .init(pane: .savers, title: "Ponytail options", words: "token savers options ponytail mode lite ultra status task board webhook", query: "ponytail"),
         .init(pane: .sources, title: "GitHub", words: "github pull requests gh login checks", query: "github"),
         .init(pane: .sources, title: "GitHub default account", words: "github default account accounts gh login", query: "github account"),
         .init(pane: .sources, title: "Linear", words: "linear issues api key team tickets", query: "linear"),
@@ -283,6 +290,7 @@ struct SettingsView: View {
         case .skills: SkillsSettings(q: q)
         case .plugins: PluginsSettings(q: q)
         case .tokens: TokensSettings(q: q)
+        case .savers: SaversSettings(q: q)
         case .sources: SourceSettings(env: env, q: q)
         case .projects: ProjectSettings(q: q)
         case .notifications: NotificationSettings(q: q)

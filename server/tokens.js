@@ -1,6 +1,7 @@
 /**
- * Settings › Tokens: what the agents on this Mac actually spent, and the
- * token savers that can be switched on for them.
+ * Settings › Tokens: what the agents on this Mac actually spent. Settings ›
+ * Savers: the token savers that can be switched on for them, and each one's
+ * own options.
  *
  * Spend comes from CodeBurn (github.com/getagentseal/codeburn), which reads
  * each agent's local session logs and prices them. Bridge shells out to
@@ -35,13 +36,13 @@ const devinDir = () => path.join(home(), ".config", "devin");
 const devinInstalled = () => path.join(home(), ".local", "share", "devin", "cli", "plugins_cache", "installed.json");
 
 
-/** Runs a command with stdin closed, so a CLI that would prompt gets EOF instead of hanging. */
-const sh = (cmd, args, timeout = 120000) =>
+/** Runs a command with stdin closed (after `input`, if any), so a CLI that would prompt gets EOF instead of hanging. */
+const sh = (cmd, args, timeout = 120000, input) =>
   new Promise((resolve) => {
     const child = execFile(cmd, args, { cwd: home(), timeout, maxBuffer: 64e6, env: env.childEnv() }, (err, out, errOut) =>
       resolve({ ok: !err, out: String(out || ""), err: String(errOut || (err && err.message) || "").trim() }),
     );
-    child.stdin && child.stdin.end();
+    child.stdin && child.stdin.end(input);
   });
 
 function which(bin) {
@@ -282,13 +283,247 @@ async function rtkGain(s) {
   return s;
 }
 
+/* -------------------------------------------------------- saver options */
+
+// Each saver's own settings, only the ones its code reads, from where it keeps them:
+//   RTK      config.toml, read through `rtk config` (defaults included); written a key at a
+//            time, `retriever.mode` through `rtk config recall`, `awareness.level` followed by
+//            `rtk init -g` for each hooked agent (it rewrites RTK.md from the level)
+//   Caveman  ~/.config/caveman/config.json (src/hooks/caveman-config.js)
+//   Ponytail ~/.config/ponytail/config.json (hooks/ponytail-config.js), and its Claude Code
+//            plugin options through `claude plugin configure` (the token lives in the keychain)
+
+const opt = (key, title, detail, type, dflt, extra = {}) => ({ key, title, detail, type, default: dflt, value: dflt, ...extra });
+const choices = (...pairs) => ({ choices: pairs.map(([value, label]) => ({ value, label })) });
+
+const CATALOG = {
+  rtk: [
+    opt("awareness.level", "Agent instructions", "How much of RTK the RTK.md it adds for the agent describes. Default: how to read condensed output. High: also rtk gain, rtk bypass and rtk discover. Full: also tells the agent to put rtk before commands.", "choice", "default", choices(["default", "Default"], ["high", "High"], ["full", "Full"])),
+    opt("hooks.exclude_commands", "Never rewrite", "Commands the hook leaves alone, comma separated. Start one with ^ for a regex.", "list", []),
+    opt("retriever.mode", "Recall", "Where RTK keeps the output it cut, so the agent can fetch it back with rtk recall.", "choice", "sqlite", choices(["sqlite", "Database"], ["tee", "Files"], ["disabled", "Off"])),
+    opt("tracking.enabled", "Track savings", "Records what each command saved: the numbers above come from it.", "bool", true),
+    opt("tracking.history_days", "Savings history", "Days of savings history kept.", "number", 90),
+    opt("telemetry.enabled", "Telemetry", "An anonymous ping to RTK, at most once a day.", "bool", false),
+    opt("filters.ignore_dirs", "Skip folders", "Folders ls, find, grep and rtk read leave out, comma separated.", "list", [".git", "node_modules", "target", "__pycache__", ".venv", "vendor"]),
+    opt("filters.ignore_files", "Skip files", "File patterns the same commands leave out, comma separated.", "list", ["*.lock", "*.min.js", "*.min.css"]),
+    opt("limits.grep_max_results", "Grep matches", "The most matches a grep shows.", "number", 200),
+    opt("limits.grep_max_per_file", "Grep matches per file", "The most matches a grep shows from one file.", "number", 25),
+    opt("limits.status_max_files", "git status files", "The most changed files git status lists.", "number", 15),
+    opt("limits.status_max_untracked", "git status untracked", "The most untracked files git status lists.", "number", 10),
+  ],
+  caveman: [
+    opt("defaultMode", "Starts in", "The mode each session starts in, for every agent it's on. Manual waits for /caveman. CAVEMAN_DEFAULT_MODE or a repo's .caveman/config.json override it.", "choice", "caveman", choices(["caveman", "Caveman"], ["ultracave", "Ultracave"], ["megacave", "Megacave (文言文)"], ["manual", "Manual"], ["off", "Off"])),
+    opt("reinforce", "Remind every turn", "A one-line reminder with each prompt. Off still loads the rules at the start of a session.", "bool", true),
+  ],
+  ponytail: [
+    opt("defaultMode", "Starts in", "How hard it pushes, from the start of each session, for every agent it's on. PONYTAIL_DEFAULT_MODE overrides it.", "choice", "full", choices(["lite", "Lite"], ["full", "Full"], ["ultra", "Ultra"], ["off", "Off"])),
+    opt("hideStatus", "Hide status badge", "Hides Ponytail's mark in Claude Code's status line; it stays on.", "bool", false),
+  ],
+};
+
+const tilde = (p) => (p.startsWith(home() + path.sep) ? `~${p.slice(home().length)}` : p);
+const xdgConfig = (name) => path.join(process.env.XDG_CONFIG_HOME || path.join(home(), ".config"), name, "config.json");
+const fill = (id, values) => CATALOG[id].map((o) => (values[o.key] === undefined ? { ...o } : { ...o, value: values[o.key] }));
+
+/** The values in TOML `rtk config` prints: sections, `key = value`, arrays over several lines. */
+function tomlRead(text) {
+  const out = {};
+  let sec = null;
+  const lines = text.split("\n");
+  const clean = (s) => s.replace(/'([^']*)'/g, (_, v) => JSON.stringify(v)).replace(/("(?:[^"\\]|\\.)*")|\s*#.*$/g, (m, str) => str || "");
+  for (let i = 0; i < lines.length; i++) {
+    const l = lines[i].trim();
+    const h = /^\[([\w.-]+)\]$/.exec(l);
+    if (h) {
+      sec = out[h[1]] = out[h[1]] || {};
+      continue;
+    }
+    const m = /^([\w-]+)\s*=\s*(.*)$/.exec(l);
+    if (!m || !sec) continue;
+    let v = clean(m[2]);
+    if (v.startsWith("[")) while (!v.trim().endsWith("]") && i + 1 < lines.length) v += " " + clean(lines[++i].trim());
+    try {
+      sec[m[1]] = JSON.parse(v.replace(/,\s*\]$/, "]"));
+    } catch {}
+  }
+  return out;
+}
+
+/** `text` with `[section] key` set to the TOML `value`, everything else kept as it was. */
+function tomlSet(text, section, key, value) {
+  const lines = text.split("\n");
+  const line = `${key} = ${value}`;
+  const start = lines.findIndex((l) => l.trim() === `[${section}]`);
+  if (start < 0) {
+    while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
+    return [...lines, ...(lines.length ? [""] : []), `[${section}]`, line, ""].join("\n");
+  }
+  let end = start + 1;
+  while (end < lines.length && !/^\s*\[[\w.-]+\]\s*(#.*)?$/.test(lines[end])) end++;
+  for (let i = start + 1; i < end; i++) {
+    const m = new RegExp(`^\\s*${key}\\s*=\\s*(.*)$`).exec(lines[i]);
+    if (!m) continue;
+    let j = i;
+    if (m[1].startsWith("[")) while (j < end - 1 && !lines[j].replace(/\s*#.*$/, "").trim().endsWith("]")) j++;
+    lines.splice(i, j - i + 1, line);
+    return lines.join("\n");
+  }
+  let at = end;
+  while (at > start + 1 && !lines[at - 1].trim()) at--;
+  lines.splice(at, 0, line);
+  return lines.join("\n");
+}
+
+const tomlValue = (v) => (Array.isArray(v) ? `[${v.map((s) => JSON.stringify(s)).join(", ")}]` : typeof v === "string" ? JSON.stringify(v) : String(v));
+
+async function rtkConfig() {
+  const r = await sh(which("rtk"), ["config"], 15000);
+  const file = ((/^Config:\s*(.+)$/m.exec(r.out) || [])[1] || "").trim();
+  return { file, values: tomlRead(r.out) };
+}
+
+/** `rtk init -g` again for each agent RTK already hooked, so RTK.md follows awareness.level. */
+const rtkReinit = (s) =>
+  s.agents.filter((a) => a.on).map((a) => ({ Claude: ["rtk", "init", "-g", "--auto-patch"], Codex: ["rtk", "init", "-g", "--codex"], Cursor: ["rtk", "init", "-g", "--agent", "cursor", "--auto-patch"] })[a.agent]);
+
+async function rtkOptions(s) {
+  if (!s.installed) return s;
+  const { file, values } = await rtkConfig();
+  if (!file) return s;
+  const flat = {};
+  for (const [sec, kv] of Object.entries(values)) for (const [k, v] of Object.entries(kv)) flat[`${sec}.${k}`] = v;
+  s.config = tilde(file);
+  const reinit = rtkReinit(s).map((c) => c.join(" "));
+  s.options = fill("rtk", flat).map((o) => ({
+    ...o,
+    how:
+      o.key === "retriever.mode"
+        ? "runs rtk config recall with it"
+        : `writes ${o.key} in ${tilde(file)}${o.key === "awareness.level" && reinit.length ? `, then runs ${reinit.join(", ")} to rewrite RTK.md` : ""}`,
+  }));
+  return s;
+}
+
+const LEGACY_CAVEMAN = { lite: "caveman", full: "caveman", ultra: "ultracave", wenyan: "megacave", "wenyan-lite": "megacave", "wenyan-full": "megacave", "wenyan-ultra": "megacave" };
+const offWord = (v) => v === false || ["0", "false", "off", "no"].includes(String(v).trim().toLowerCase());
+
+function jsonOptions(s, id) {
+  const file = xdgConfig(id);
+  const j = readJson(file) || {};
+  const values = {};
+  if (typeof j.defaultMode === "string") {
+    const m = j.defaultMode.trim().toLowerCase();
+    values.defaultMode = id === "caveman" ? LEGACY_CAVEMAN[m] || m : m;
+  }
+  if (id === "caveman" && j.reinforce !== undefined) values.reinforce = !offWord(j.reinforce);
+  if (id === "ponytail" && j.hideStatus !== undefined) values.hideStatus = j.hideStatus === true;
+  s.config = tilde(file);
+  s.options = fill(id, values).map((o) => ({ ...o, how: `writes ${o.key} in ${tilde(file)}` }));
+  return s;
+}
+
+/** Ponytail's Claude Code plugin options, as Claude itself lists them; a secret only says whether it's set. */
+async function ponytailPlugin(s) {
+  if (!pluginState("ponytail").installed) return s;
+  const r = await sh(env.claudeBin, ["plugin", "configure", PLUGINS.ponytail.id, "--json"], 30000);
+  let j;
+  try {
+    j = JSON.parse(r.out);
+  } catch {
+    return s;
+  }
+  const inputs = j.inputs || {};
+  const configured = j.configured || [];
+  for (const [k, f] of Object.entries(j.schema || {})) {
+    const key = `plugin.${k}`;
+    const how = `saves it with claude plugin configure ${PLUGINS.ponytail.id}${f.sensitive ? " (kept in the keychain)" : ""}`;
+    const base = { key, title: f.title || k, detail: `Claude Code plugin: ${f.description || ""}`.trim(), how };
+    if (f.sensitive) s.options.push({ ...base, type: "secret", value: configured.includes(k) || !!inputs[k], default: false });
+    else if (f.type === "boolean") s.options.push({ ...base, type: "bool", value: String(inputs[k] ?? f.default) === "true", default: f.default !== false });
+    else s.options.push({ ...base, type: "text", value: String(inputs[k] ?? f.default ?? ""), default: String(f.default ?? "") });
+  }
+  return s;
+}
+
+/** `raw` as the option's type wants it, or an error naming what's wrong. */
+function coerce(o, raw) {
+  const bad = (why) => {
+    throw new Error(`${o.title}: ${why}`);
+  };
+  switch (o.type) {
+    case "bool":
+      if (typeof raw !== "boolean") bad("expected on or off");
+      return raw;
+    case "choice":
+      if (!o.choices.some((c) => c.value === raw)) bad(`not one of ${o.choices.map((c) => c.value).join(", ")}`);
+      return raw;
+    case "number": {
+      const n = Number(String(raw).trim());
+      if (String(raw).trim() === "" || !Number.isInteger(n) || n < 0) bad("expected a whole number");
+      return n;
+    }
+    case "list":
+      return (Array.isArray(raw) ? raw : String(raw).split(",")).map((x) => String(x).trim()).filter(Boolean);
+    default:
+      if (typeof raw !== "string" || /[\r\n]/.test(raw)) bad("expected one line of text");
+      return raw.trim();
+  }
+}
+
+/** Runs one command, throwing with its last line of stderr if it fails. */
+async function run([cmd, ...args], input) {
+  const bin = cmd === "claude" || cmd === path.basename(env.claudeBin) ? env.claudeBin : which(cmd) || cmd;
+  const r = await sh(bin, args, 300000, input);
+  if (!r.ok) throw new Error(`${[cmd, ...args].join(" ")} failed: ${r.err.split("\n").filter(Boolean).slice(-1)[0] || "error"}`);
+  return `$ ${[cmd, ...args].join(" ")}\n${(r.out + (r.err ? `\n${r.err}` : "")).trim()}`.trim();
+}
+
+/** Writes JSON `key: value` into a saver's config.json, keeping its other keys. */
+function writeJsonKey(file, key, value) {
+  let j = {};
+  if (fs.existsSync(file)) {
+    j = readJson(file);
+    if (!j || typeof j !== "object" || Array.isArray(j)) throw new Error(`couldn't read ${tilde(file)}: fix or remove it first`);
+  }
+  j[key] = value;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify(j, null, 2) + "\n");
+}
+
+/** Sets one of a saver's options where the saver reads it. */
+async function setOption(id, key, raw) {
+  if (env.demo) return require("./demo").tokens().setOption(id, key, raw);
+  const s = (await savers()).find((x) => x.id === id);
+  if (!s) throw new Error(`unknown saver: ${id}`);
+  const o = (s.options || []).find((x) => x.key === key);
+  if (!o) throw new Error(`${s.name} has no option ${key}`);
+  const value = coerce(o, raw);
+  const log = [];
+  if (id === "rtk") {
+    const [section, k] = key.split(".");
+    if (key === "retriever.mode") log.push(await run(["rtk", "config", "recall", value]));
+    else {
+      const { file } = await rtkConfig();
+      if (!file) throw new Error("rtk config didn't say where its config file is");
+      if (!fs.existsSync(file)) log.push(await run(["rtk", "config", "--create"]));
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(file, tomlSet(readText(file), section, k, tomlValue(value)));
+      if (key === "awareness.level") for (const c of rtkReinit(s)) log.push(await run(c));
+    }
+  } else if (key.startsWith("plugin.")) {
+    // The value goes on stdin and is never logged: the token is a secret.
+    await run(["claude", "plugin", "configure", PLUGINS.ponytail.id, "--values-stdin"], JSON.stringify({ [key.slice(7)]: o.type === "bool" ? String(value) : value }));
+    log.push(`$ claude plugin configure ${PLUGINS.ponytail.id} --values-stdin`);
+  } else writeJsonKey(xdgConfig(id), key, value);
+  return { saver: (await savers()).find((x) => x.id === id), log: log.join("\n\n").slice(-4000) };
+}
+
 async function savers() {
   if (env.demo) return require("./demo").tokens().savers();
-  return [
-    await rtkGain(rtkSaver()),
-    await caveman(),
-    await ponytail(),
-  ];
+  const rtk = rtkSaver();
+  rtk.options = [];
+  const [r, c, p] = await Promise.all([rtkGain(rtk).then(rtkOptions), caveman().then((s) => jsonOptions(s, "caveman")), ponytail().then((s) => ponytailPlugin(jsonOptions(s, "ponytail")))]);
+  return [r, c, p];
 }
 
 /** Switches one saver on or off by running the commands its status lists. */
@@ -297,13 +532,8 @@ async function toggle(id, on) {
   const s = (await savers()).find((x) => x.id === id);
   if (!s) throw new Error(`unknown saver: ${id}`);
   const log = [];
-  for (const [cmd, ...args] of on ? s.enable : s.disable) {
-    const bin = cmd === "claude" || cmd === path.basename(env.claudeBin) ? env.claudeBin : which(cmd) || cmd;
-    const r = await sh(bin, args, 300000);
-    log.push(`$ ${[cmd, ...args].join(" ")}\n${(r.out + (r.err ? `\n${r.err}` : "")).trim()}`.trim());
-    if (!r.ok) throw new Error(`${[cmd, ...args].join(" ")} failed: ${r.err.split("\n").filter(Boolean).slice(-1)[0] || "error"}`);
-  }
+  for (const c of on ? s.enable : s.disable) log.push(await run(c));
   return { saver: (await savers()).find((x) => x.id === id), log: log.join("\n\n").slice(-4000) };
 }
 
-module.exports = { codeburn, savers, toggle };
+module.exports = { codeburn, savers, toggle, setOption, coerce, CATALOG, tomlRead, tomlSet };

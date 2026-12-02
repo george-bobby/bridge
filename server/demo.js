@@ -1039,6 +1039,20 @@ function plugins() {
 
 /** Settings › Tokens (server/tokens.js): CodeBurn's spend and the token savers. */
 const demoSavers = { rtk: true, caveman: false, ponytail: false };
+// Each saver's options as the demo has them set (server/tokens.js CATALOG has the rest at their defaults).
+const demoOptions = { rtk: { "awareness.level": "high", "hooks.exclude_commands": ["docker compose logs"] }, caveman: {}, ponytail: { "plugin.ledger": true, "plugin.sendNames": true, "plugin.webhookUrl": "", "plugin.webhookToken": false } };
+const DEMO_CONFIG = { rtk: "~/Library/Application Support/rtk/config.toml", caveman: "~/.config/caveman/config.json", ponytail: "~/.config/ponytail/config.json" };
+const DEMO_PONYTAIL_PLUGIN = [
+  { key: "plugin.ledger", title: "Task board", detail: "Claude Code plugin: After every turn, write this task's row (cost, turns, agent time, tokens, reuse, tests) to ~/.config/ponytail/band/<project>.csv for the board.", type: "bool", default: true },
+  { key: "plugin.webhookUrl", title: "Webhook URL", detail: "Claude Code plugin: Optional: an https address that gets this task's row as JSON after every turn. Empty: nothing leaves this machine.", type: "text", default: "" },
+  { key: "plugin.webhookToken", title: "Webhook token", detail: "Claude Code plugin: Optional: sent to the webhook as a Bearer token. Kept in the system keychain.", type: "secret", default: false },
+  { key: "plugin.sendNames", title: "Send task names", detail: "Claude Code plugin: Send each task's name to the webhook. Off: the board shows the task without a name.", type: "bool", default: true },
+];
+function demoSaverOptions(id) {
+  const { CATALOG } = require("./tokens");
+  const how = (o) => (o.key.startsWith("plugin.") ? "saves it with claude plugin configure ponytail@ponytail" : `writes ${o.key} in ${DEMO_CONFIG[id]}`);
+  return [...CATALOG[id], ...(id === "ponytail" ? DEMO_PONYTAIL_PLUGIN : [])].map((o) => ({ ...o, value: demoOptions[id][o.key] ?? o.default, how: how(o) }));
+}
 function tokens() {
   const scale = { today: 0.04, week: 0.3, "30days": 1, month: 0.82 };
   const npx = ["npx", "-y", "github:JuliusBrussee/caveman", "--"];
@@ -1069,6 +1083,8 @@ function tokens() {
     agents: agents.map((agent) => ({ agent, on: demoSavers[id] })),
     ...commands[id],
     ...(stats && demoSavers[id] ? { stats } : {}),
+    config: DEMO_CONFIG[id],
+    options: demoSaverOptions(id),
   });
   const savers = () => [
     saver("rtk", "RTK", "Compresses shell output (tests, git, builds, logs) before the agent reads it, through a hook that rewrites commands to `rtk …`.", "rtk-ai/rtk", ["Claude", "Codex", "Cursor"], "1,284 commands, 2,913,402 tokens saved (78%)"),
@@ -1121,6 +1137,14 @@ function tokens() {
     toggle(id, on) {
       if (!(id in demoSavers)) throw new Error(`unknown saver: ${id}`);
       demoSavers[id] = !!on;
+      return { saver: savers().find((s) => s.id === id), log: "" };
+    },
+    setOption(id, key, value) {
+      if (!(id in demoOptions)) throw new Error(`unknown saver: ${id}`);
+      const o = demoSaverOptions(id).find((x) => x.key === key);
+      if (!o) throw new Error(`no option ${key}`);
+      const v = require("./tokens").coerce(o, value);
+      demoOptions[id][key] = o.type === "secret" ? v !== "" : v;
       return { saver: savers().find((s) => s.id === id), log: "" };
     },
   };
