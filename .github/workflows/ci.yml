@@ -4,11 +4,17 @@ name: CI
 # workflow's `ci` job (no separate push trigger, which ran the whole thing a
 # second time on every merge). Minutes are billed on a private repo and macOS
 # costs 10x, so the macOS `app` job only runs when files that can change the
-# built app or its smoke test change.
+# built app or its smoke test change, and reuses main's Swift build when app/
+# didn't change (the Release job saves it).
 
 on:
   pull_request:
   workflow_call:
+    inputs:
+      app:
+        description: Run the macOS app job (Release builds and smoke-tests the DMG itself)
+        type: boolean
+        default: true
   workflow_dispatch:
 
 permissions:
@@ -89,7 +95,7 @@ jobs:
 
   app:
     needs: changes
-    if: needs.changes.outputs.app == 'true'
+    if: needs.changes.outputs.app == 'true' && inputs.app != false
     runs-on: macos-15
     timeout-minutes: 30
     steps:
@@ -97,6 +103,14 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+      - id: swift
+        name: Swift build cache key
+        run: ./scripts/swiftcache.sh
+      # Only main's builds are saved (release.yml): a PR that leaves app/ alone rebuilds nothing.
+      - uses: actions/cache/restore@v6
+        with:
+          path: app/.build
+          key: ${{ steps.swift.outputs.key }}
       - name: Build and package Bridge.app
         run: ./scripts/build.sh
       - name: UI smoke test (render every main page against the demo)
