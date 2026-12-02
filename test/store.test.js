@@ -66,6 +66,23 @@ test("at boot, a turn the last server process was streaming ends stopped with wh
   assert.equal(s.awaiting, false);
 });
 
+test("the unread dot lights only once a turn has ended with something new", () => {
+  const store = require("../server/store");
+  const unread = () => store.listRunSummaries().find((x) => x.runId === "dot").unread;
+  const run = store.blankRun("dot", { action: "running" });
+  run.seenAt = 1;
+  run.messages = [{ id: "m1", role: "assistant", state: "running", text: "working", steps: [{ kind: "tool", name: "Bash" }] }];
+  store.saveRun(run);
+  assert.equal(unread(), false, "a tool call mid-turn lights nothing");
+  run.action = "done";
+  run.messages[0].state = "done";
+  store.saveRun(run);
+  assert.equal(unread(), true, "the ended turn is there to read");
+  run.seenAt = Math.floor(Date.now() / 1000);
+  store.saveRun(run);
+  assert.equal(unread(), false, "opening it clears the dot");
+});
+
 test("the Inbox files are capped by dropping closed items, never an open one", () => {
   const open = tasks.addDecision({ taskId: "t-old", kind: "question", text: "Still waiting: CSV or JSON?" }).decision;
   const todo = tasks.addTodo({ key: "dismissed:d-old", text: "Rotate the key?", taskId: "t-old", kind: "question", decisionId: "d-old" }).todo;

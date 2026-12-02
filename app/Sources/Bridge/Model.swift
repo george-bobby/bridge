@@ -316,6 +316,8 @@ final class AppModel {
     var route: Route = .home {
         didSet {
             guard route != oldValue else { return }
+            // What streamed while you watched is read: leaving must not light its dot.
+            if case .session(let left) = oldValue { Task { _ = try? await API.post("/api/runs/\(API.q(left))/seen") } }
             // The New task page isn't history: Back from its session skips it.
             if !travelling && oldValue != .compose {
                 backStack.append(oldValue)
