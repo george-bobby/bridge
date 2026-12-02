@@ -1,7 +1,7 @@
 /**
  * The browser Inbox: a listener of its own, off until Settings › Connect
- * turns it on, serving a few small pages to a browser on your network (an old
- * iPad's Safari 12 included). It is the Inbox in five tabs: Asks (permission
+ * turns it on, serving a few small pages to any browser on your network, as a simple
+ * browser interface. It is the Inbox in five tabs: Asks (permission
  * cards, live questions and plans, the Inbox's asks), Decisions, Activity,
  * Memory, and Chats, where a message box reaches any project's orchestrator
  * or any chat. All of it plain HTML forms.
@@ -16,8 +16,8 @@
  *   - a 6-digit code from Settings › Connect (POST /api/mobile/code, which
  *     sessions can't send; held in memory, never logged) works once, for 10
  *     minutes, and 5 wrong tries void it;
- *   - pairing sets a random cookie (HttpOnly; no SameSite, which iOS 12
- *     refuses to send on a .local or IP host); mobile.json
+ *   - pairing sets a random cookie (HttpOnly; no SameSite, which some WebKit
+ *     browsers never send back to a .local or IP host); mobile.json
  *     keeps only its hash, so reading the file pairs nobody; Settings revokes
  *     it, and 90 days unused ends it;
  *   - every form carries a CSRF token derived from that cookie.
@@ -98,7 +98,7 @@ function start() {
       if (server === s) server = null;
       resolve();
     });
-    // Every interface: the iPad reaches it over the Wi-Fi. A port out of range throws here.
+    // Every interface: a browser reaches it over the Wi-Fi. A port out of range throws here.
     try {
       s.listen(PORT, () => {
         error = "";
@@ -134,7 +134,7 @@ function boot() {
 }
 
 let localName;
-/** This Mac's Bonjour name (`<name>.local`), as the iPad looks it up. */
+/** This Mac's Bonjour name (`<name>.local`), as a browser on the network looks it up. */
 function bonjour() {
   if (localName === undefined) {
     try {
@@ -242,8 +242,8 @@ function csrfOk(form, token) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
-// No SameSite: iOS 12 never sends back a cookie that has one when the host's TLD isn't on its list
-// (`.local`, an IP: WebKit bug 228261), so pairing looped. The Origin check and CSRF token guard the forms.
+// No SameSite: some WebKit browsers never send back a cookie that has one when the host's TLD isn't on
+// their list (`.local`, an IP: WebKit bug 228261), so pairing looped. The Origin check and CSRF token guard the forms.
 const sessionCookie = (token, age = IDLE_DAYS * DAY) => `${COOKIE}=${token}; Path=/; Max-Age=${age}; HttpOnly`;
 const remote = (req) => String(req.socket.remoteAddress || "").replace(/^::ffff:/, "");
 
@@ -790,7 +790,7 @@ footer{max-width:760px;margin:0 auto;padding:0 16px 40px;color:#555;font-size:15
 footer form{display:inline}
 a{color:#0b57d0}`;
 
-// ES5 for Safari 12: no arrows, optional chaining or flex gap. The stream says
+// ES5, so older browsers run it too: no arrows, optional chaining or flex gap. The stream says
 // when the Inbox, the workers or this chat moved; the page reloads unless
 // you're typing, then offers to.
 const JS = `(function () {
