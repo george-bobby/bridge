@@ -334,6 +334,7 @@ struct Transcript: View {
             .scrollIndicators(.never)
             .environment(\.transcriptSelection, selection)
             .background(SelectionAnchor(selection: selection))
+            .background(WheelWatch(nav: nav))
             .scrollPosition(id: Binding(get: { nav.top }, set: { v in if nav.top != v { nav.top = v } }), anchor: .top)
             .onScrollGeometryChange(for: Bool.self) { g in
                 g.contentOffset.y + g.containerSize.height >= g.contentSize.height - 24
@@ -344,7 +345,7 @@ struct Transcript: View {
             // Shrinking too: rows measured shorter than guessed must not leave the view past the end.
             // The selection chip moves with its text.
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { old, new in
-                if abs(new - old) > 0.5, nav.following, nav.pinned == nil, !nav.userScrolling { proxy.scrollTo("end", anchor: .bottom) }
+                if abs(new - old) > 0.5, nav.following, nav.pinned == nil, !nav.userScrolling { nav.toEnd(proxy, count: messages.count) }
                 DispatchQueue.main.async { selection.refresh() }
             }
             .onScrollPhaseChange { _, phase in
@@ -362,11 +363,9 @@ struct Transcript: View {
                 nav.proxy = proxy
                 selection.runId = runId
                 model.messageNavs[runId] = nav
-                // `defaultScrollAnchor(.bottom)` asks a lazy stack for its
-                // bottom before its variable-height rows exist. Its estimated
-                // offset can land beyond the rendered rows and leave the chat
-                // blank. Mount at the top, then move to the real end.
-                if nav.following { DispatchQueue.main.async { proxy.scrollTo("end", anchor: .bottom) } }
+                // Not `defaultScrollAnchor(.bottom)`: it asks the lazy stack
+                // for its bottom before any row is measured (see `toEnd`).
+                if nav.following { DispatchQueue.main.async { nav.toEnd(proxy, count: messages.count) } }
             }
             .onDisappear { if model.messageNavs[runId] === nav { model.messageNavs[runId] = nil } }
             .onChange(of: messages.count, initial: true) { nav.update(messages, jumpOnSend: model.jumpOnSend) }

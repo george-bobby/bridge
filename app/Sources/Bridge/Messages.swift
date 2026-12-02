@@ -46,7 +46,7 @@ import SwiftUI
         if jumpOnSend, old > 0, messages.count > old, messages[old...].contains(where: { $0["role"].string == "user" }) {
             pinned = nil
             following = true
-            DispatchQueue.main.async { [weak self] in withAnimation(M.page) { self?.proxy?.scrollTo("end", anchor: .bottom) } }
+            DispatchQueue.main.async { [weak self] in withAnimation(M.page) { self?.toEnd() } }
         }
         // A cleared chat: nothing stepped to survives it.
         if let t = pinned, t >= count { pinned = nil }
@@ -75,13 +75,39 @@ import SwiftUI
         return atBottom && pinned == nil ? nil : .some(nil)
     }
 
+    /// To the end of the chat: the last message's bottom, then again a beat
+    /// later. The lazy stack places a target by its unmeasured rows'
+    /// estimated heights, which can run far past the real content; it lays
+    /// out for the offset it had, so the view lands below the last row and
+    /// stays blank until a hand scroll. The second pass scrolls with the
+    /// rows there measured. A message rather than the empty `end` spacer, so
+    /// the target is a row the stack has to measure and draw.
+    func toEnd(_ proxy: ScrollViewProxy? = nil, count n: Int? = nil) {
+        guard let p = proxy ?? self.proxy else { return }
+        let n = n ?? count
+        let go = { if n > 0 { p.scrollTo(n - 1, anchor: .bottom) } else { p.scrollTo("end", anchor: .bottom) } }
+        go()
+        DispatchQueue.main.async { go() }
+    }
+
     func scrolledByHand() { if pinned != nil { pinned = nil } }
 
     /// The scroll view's bottom edge moved: only a hand scroll changes whether we follow.
     func bottomChanged(_ bottom: Bool) {
         if atBottom != bottom { atBottom = bottom }
-        if bottom { following = true } else if userScrolling { following = false }
+        if bottom { following = true } else if userScrolling || wheeled.timeIntervalSinceNow > -0.3 { following = false }
     }
+
+    /// A wheel or trackpad scroll toward the top, seen as the event itself:
+    /// a mouse wheel has no scroll phase, so `userScrolling` never sees it.
+    /// Away from the end it stops following now; at the end, once the
+    /// bottom edge leaves (a chat too short to scroll never does).
+    func wheeledUp() {
+        wheeled = Date()
+        if !atBottom { following = false }
+        scrolledByHand()
+    }
+    private var wheeled = Date.distantPast
 
     func step(_ delta: Int, all: Bool = false) {
         guard proxy != nil, let t = target(delta, all: all) else { NSSound.beep(); return }
@@ -93,7 +119,7 @@ import SwiftUI
         guard let proxy else { return }
         withAnimation(M.page) {
             // A little air above the target, so its highlight isn't clipped.
-            if let i = t { proxy.scrollTo(i, anchor: UnitPoint(x: 0.5, y: 0.035)) } else { proxy.scrollTo("end", anchor: .bottom) }
+            if let i = t { proxy.scrollTo(i, anchor: UnitPoint(x: 0.5, y: 0.035)) } else { toEnd(proxy) }
         }
         pinned = t
         following = t == nil
@@ -111,6 +137,33 @@ import SwiftUI
         guard messages.indices.contains(i) else { return "" }
         let text = Session.plain(messages[i]["text"].string).replacingOccurrences(of: "\n", with: " ")
         return text.count > limit ? String(text.prefix(limit - 1)) + "…" : text
+    }
+}
+
+/// Tells the nav about wheel and trackpad scrolls up over the transcript.
+struct WheelWatch: NSViewRepresentable {
+    let nav: MessageNav
+
+    func makeNSView(context: Context) -> WatchView { WatchView() }
+    func updateNSView(_ v: WatchView, context: Context) { v.nav = nav }
+
+    final class WatchView: NSView {
+        weak var nav: MessageNav?
+        private var monitor: Any?
+        override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+        override func viewDidMoveToWindow() {
+            if let monitor { NSEvent.removeMonitor(monitor) }
+            monitor = nil
+            guard window != nil else { return }
+            monitor = NSEvent.addLocalMonitorForEvents(matching: .scrollWheel) { [weak self] e in
+                if let self, e.window === self.window, e.scrollingDeltaY > 0,
+                   self.bounds.contains(self.convert(e.locationInWindow, from: nil)) {
+                    MainActor.assumeIsolated { self.nav?.wheeledUp() }
+                }
+                return e
+            }
+        }
     }
 }
 
