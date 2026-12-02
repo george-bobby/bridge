@@ -230,14 +230,19 @@ extension AppModel {
         if tab == "term" { terminalTabs.insert(run) }
         withAnimation(M.snappy) {
             let existing = panes.firstIndex { $0.run == run && $0.tab == tab }
+            // A pane already on screen moves as itself (same id): a new one
+            // would rebuild its whole chat, a long stall on every move.
+            var placed = Pane(run: run, tab: tab)
             if edge == .center {
                 if let e = existing, e != t {
-                    panes[t].weight += panes[e].weight
-                    panes.remove(at: e)
+                    placed = panes.remove(at: e)
                     if e < t { t -= 1 }
+                    placed.weight += panes[t].weight
+                    panes[t] = placed
+                } else {
+                    panes[t].run = run
+                    panes[t].tab = tab
                 }
-                panes[t].run = run
-                panes[t].tab = tab
                 panes[t].collapsed = false
                 focusedPane = t
                 return
@@ -254,10 +259,13 @@ extension AppModel {
                         focusedPane = at
                         return
                     }
-                    panes[t].tab = other
+                    placed = panes[t]
+                    placed.collapsed = false
+                    placed.details = false
+                    panes[t] = Pane(run: run, tab: other, weight: placed.weight, details: panes[t].details)
                 } else {
-                    panes[t].weight += panes[e].weight
-                    panes.remove(at: e)
+                    placed = panes.remove(at: e)
+                    placed.collapsed = false
                     if e < t { t -= 1 }
                 }
             }
@@ -267,7 +275,7 @@ extension AppModel {
             }
             // A new split evens the row out; the divider tunes it from there.
             let at = edge == .leading ? t : t + 1
-            panes.insert(Pane(run: run, tab: tab), at: at)
+            panes.insert(placed, at: at)
             for i in panes.indices { panes[i].weight = 1 }
             focusedPane = at
         }
