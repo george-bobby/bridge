@@ -404,6 +404,15 @@ function setBoard(id, column) {
   return run.board || null;
 }
 
+/** You've seen this chat up to now: clears its unread dot. Not activity: it
+ *  must not reorder the sidebar, and it fires on every chat open and leave. */
+function markSeen(id) {
+  const run = loadRun(id);
+  if (!run) return;
+  run.seenAt = Math.floor(Date.now() / 1000);
+  writeRun(run);
+}
+
 /** Pin a chat to the top of its project, or unpin it. Not activity either. */
 function setPinned(id, pinned) {
   const run = loadRun(id);
@@ -607,6 +616,7 @@ function summariseRun(run) {
   // not take the sidebar down.
   const messages = Array.isArray(run.messages) ? run.messages : [];
   const last = messages[messages.length - 1] || null;
+  const live = run.action === "running" || (last && last.state === "running") || false;
   let task = null;
   let meta = {};
   try {
@@ -641,7 +651,10 @@ function summariseRun(run) {
     agent: (run.opts && run.opts.agent) || "",
     permalink: run.permalink,
     messages: messages.length,
-    unread: (run.updatedAt || 0) > (run.seenAt || 0),
+    // Something new since you last looked, once the turn has ended: every
+    // streamed event bumps updatedAt, so a working chat would light it after
+    // each tool call.
+    unread: !live && (run.updatedAt || 0) > (run.seenAt || 0),
     // A job blocked on you, rather than merely working. Deliberately louder
     // than `unread` in the sidebar: an unread chat is something to read when
     // you get to it, an awaiting one is a session sitting idle burning nothing
@@ -649,7 +662,7 @@ function summariseRun(run) {
     // at boot by settleInterrupted().
     awaiting: !!(run.pendingAsk && run.pendingAsk.id),
     askedFor: (run.pendingAsk && run.pendingAsk.summary) || "",
-    live: run.action === "running" || (last && last.state === "running") || false,
+    live,
     lastText: last ? String(last.text || "").slice(0, 160) : "",
   };
 }
@@ -781,6 +794,7 @@ module.exports = {
   runBytes,
   saveRun,
   setBoard,
+  markSeen,
   setPinned,
   setLinks,
   prLinks,

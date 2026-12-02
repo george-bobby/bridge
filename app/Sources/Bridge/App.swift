@@ -667,7 +667,7 @@ struct SessionNavItem: View {
 
     @ViewBuilder func marker(_ twoLine: Bool) -> some View {
         if model.isAwaiting(session) { PulseDot(color: T.orange).padding(.top, twoLine ? 6 : 0).transition(.scale.combined(with: .opacity)) }
-        else if session.unread && model.route != .session(session.id) { Circle().fill(T.accent).frame(width: 6, height: 6).padding(.top, twoLine ? 6 : 0).transition(.scale.combined(with: .opacity)) }
+        else if session.unread && !model.isLive(session) && model.route != .session(session.id) { Circle().fill(T.accent).frame(width: 6, height: 6).padding(.top, twoLine ? 6 : 0).transition(.scale.combined(with: .opacity)) }
     }
 
     /// Under the title: what the session wants or is doing, else its PR

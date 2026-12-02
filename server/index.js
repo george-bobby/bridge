@@ -1117,13 +1117,10 @@ async function handle(req, res) {
       return;
     }
 
-    // Clears the unread dot. Cheap enough to fire on every chat open.
+    // Clears the unread dot (on every chat open and leave).
     if (req.method === "POST" && verb === "seen") {
-      const run = store.loadRun(id);
-      if (run) {
-        run.seenAt = Math.floor(Date.now() / 1000);
-        store.saveRun(run);
-      }
+      store.markSeen(id);
+      bus.broadcast("runs", { runs: store.listRunSummaries() });
       sendJson(res, 200, { ok: true });
       return;
     }
