@@ -46,7 +46,7 @@ import SwiftUI
         if jumpOnSend, old > 0, messages.count > old, messages[old...].contains(where: { $0["role"].string == "user" }) {
             pinned = nil
             following = true
-            DispatchQueue.main.async { [weak self] in withAnimation(M.page) { self?.toEnd() } }
+            DispatchQueue.main.async { [weak self] in self?.toEnd(animation: M.page) }
         }
         // A cleared chat: nothing stepped to survives it.
         if let t = pinned, t >= count { pinned = nil }
@@ -82,10 +82,10 @@ import SwiftUI
     /// stays blank until a hand scroll. The second pass scrolls with the
     /// rows there measured. A message rather than the empty `end` spacer, so
     /// the target is a row the stack has to measure and draw.
-    func toEnd(_ proxy: ScrollViewProxy? = nil, count n: Int? = nil) {
+    func toEnd(_ proxy: ScrollViewProxy? = nil, count n: Int? = nil, animation: Animation? = nil) {
         guard let p = proxy ?? self.proxy else { return }
         let n = n ?? count
-        let go = { if n > 0 { p.scrollTo(n - 1, anchor: .bottom) } else { p.scrollTo("end", anchor: .bottom) } }
+        let go = { withAnimation(animation) { if n > 0 { p.scrollTo(n - 1, anchor: .bottom) } else { p.scrollTo("end", anchor: .bottom) } } }
         go()
         DispatchQueue.main.async { go() }
     }
@@ -117,10 +117,8 @@ import SwiftUI
     /// Scroll message `t` to the top and flash it (nil: the end of the chat).
     func go(_ t: Int?) {
         guard let proxy else { return }
-        withAnimation(M.page) {
-            // A little air above the target, so its highlight isn't clipped.
-            if let i = t { proxy.scrollTo(i, anchor: UnitPoint(x: 0.5, y: 0.035)) } else { toEnd(proxy) }
-        }
+        // A little air above the target, so its highlight isn't clipped.
+        if let i = t { withAnimation(M.page) { proxy.scrollTo(i, anchor: UnitPoint(x: 0.5, y: 0.035)) } } else { toEnd(proxy, animation: M.page) }
         pinned = t
         following = t == nil
         guard let i = t else { return }
