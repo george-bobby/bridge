@@ -346,7 +346,7 @@ struct UpdateButton: View {
         }
         .buttonStyle(LButton())
         .disabled(model.updating || model.updateChecking || model.bridgeRoot.isEmpty)
-        .help(model.bridgeRoot.isEmpty ? "Bridge's source folder is unknown" : "You're on v\(AppModel.version). Checks GitHub for a newer release, then updates \(model.bridgeRoot) and the app to it and reopens")
+        .help(model.bridgeRoot.isEmpty ? "Bridge's source folder is unknown" : "You're on v\(AppModel.version). Checks GitHub as gh's active account for a newer release, then updates \(model.bridgeRoot) and the app to it and reopens")
     }
 }
 

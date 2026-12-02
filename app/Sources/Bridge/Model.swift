@@ -1123,7 +1123,7 @@ final class AppModel {
             // A pending restart (an earlier one failed, say) is offered even
             // with nothing newer, so the server never stays down.
             guard plan["newer"].bool || plan["restart"].bool else {
-                alert("Bridge is up to date", "You're on v\(AppModel.version), the latest release is v\(plan["latest"].string).", style: .informational)
+                alert("Bridge is up to date", "You're on v\(AppModel.version), the latest release is v\(plan["latest"].string).\(accessLine(plan))", style: .informational)
                 return
             }
             confirmUpdate(plan)
@@ -1136,6 +1136,11 @@ final class AppModel {
         a.informativeText = text
         a.alertStyle = style
         a.runModal()
+    }
+
+    /// Which gh account the check read GitHub as, and whether it can see the repo.
+    private func accessLine(_ plan: JSON) -> String {
+        plan["note"].string.isEmpty ? "" : " \(plan["note"].string)."
     }
 
     private func confirmUpdate(_ plan: JSON) {
@@ -1164,7 +1169,7 @@ final class AppModel {
         let a = NSAlert()
         let newer = plan["newer"].bool
         a.messageText = newer ? "Update to v\(plan["latest"].string)?" : "Restart Bridge's server?"
-        a.informativeText = (newer ? "You're on v\(AppModel.version). " : "You're on the latest release, v\(AppModel.version), but the server needs a restart. ") + lines.joined(separator: " ")
+        a.informativeText = (newer ? "You're on v\(AppModel.version). " : "You're on the latest release, v\(AppModel.version), but the server needs a restart. ") + lines.joined(separator: " ") + accessLine(plan)
         a.addButton(withTitle: newer ? "Update and relaunch" : "Restart and relaunch")
         a.addButton(withTitle: "Cancel")
         if a.runModal() == .alertFirstButtonReturn { update(plan) }

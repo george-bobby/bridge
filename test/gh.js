@@ -6,7 +6,8 @@
  * answers the pulls feed's searches as that account (no GH_TOKEN: the active
  * one) and `resource(url:)` lookups for the PRs in PRS, each visible only to
  * the accounts it lists. `pr list --repo` answers a repo in REPOS for the
- * accounts it lists. Every graphql and `pr list` call is appended to $FAKE_GH_LOG.
+ * accounts it lists, and `api repos/<slug>` says whether that account can
+ * see it (a 404 when not). No GH_TOKEN is the active account, alex. Every graphql and `pr list` call is appended to $FAKE_GH_LOG.
  */
 const ACCOUNTS = { alex: { id: 7, name: "Alex Rivera", email: "alex@example.com", token: "tok-alex" }, "alex-work": { id: 42, name: "", email: null, token: "tok-work" } };
 const DAY = 86400_000;
@@ -24,7 +25,10 @@ const PRS = {
   [`${GH}/web/pull/10`]: { state: "OPEN", visible: ["alex", "alex-work"], author: "alex-work" },
 };
 // Merged PRs, as `gh pr list --state merged --json …` answers them (its order, not merge order).
+// `api repos/<slug>` answers a private repo for the accounts it lists, a public one (no `visible`) for all.
 const REPOS = {
+  "acme/open": {},
+  "acme/team": { visible: ["alex", "alex-work"] },
   "acme/bridge": {
     visible: ["alex-work"],
     prs: [
@@ -53,13 +57,23 @@ const byToken = () => Object.entries(ACCOUNTS).find(([, v]) => v.token === proce
 if (has("auth", "status")) {
   process.stdout.write(JSON.stringify({ hosts: { "github.com": [{ login: "alex", active: true, state: "success" }, { login: "alex-work", active: false, state: "success" }] } }));
 } else if (has("auth", "token")) {
-  const u = ACCOUNTS[a[a.indexOf("--user") + 1]];
+  const u = ACCOUNTS[a.includes("--user") ? a[a.indexOf("--user") + 1] : "alex"];
   if (!u) process.exit(1);
   process.stdout.write(`${u.token}\n`);
 } else if (has("api", "user")) {
-  const hit = byToken();
+  const hit = process.env.GH_TOKEN ? byToken() : ["alex", ACCOUNTS.alex];
   if (!hit) process.exit(1);
   process.stdout.write(JSON.stringify({ login: hit[0], id: hit[1].id, name: hit[1].name || null, email: hit[1].email }));
+} else if (a[0] === "api" && /^repos\/[^/]+\/[^/]+$/.test(a[1] || "")) {
+  const me = process.env.GH_TOKEN ? (byToken() || [])[0] : "alex";
+  const slug = a[1].slice(6);
+  const r = REPOS[slug];
+  if (!r || (r.visible && !r.visible.includes(me))) {
+    process.stdout.write(JSON.stringify({ message: "Not Found", status: "404" }));
+    process.stderr.write("gh: Not Found (HTTP 404)\n");
+    process.exit(1);
+  }
+  process.stdout.write(JSON.stringify({ full_name: slug, private: !!r.visible, permissions: { admin: false, push: false, pull: true } }));
 } else if (has("auth", "git-credential", "get")) {
   const hit = byToken();
   if (!hit) process.exit(1);
@@ -69,11 +83,11 @@ if (has("auth", "status")) {
   const repo = a[a.indexOf("--repo") + 1];
   if (process.env.FAKE_GH_LOG) require("fs").appendFileSync(process.env.FAKE_GH_LOG, JSON.stringify({ as: me, kind: "pr list", repo }) + "\n");
   const r = REPOS[repo];
-  if (!me || !r || !r.visible.includes(me)) {
+  if (!me || !r || (r.visible && !r.visible.includes(me))) {
     process.stderr.write(`GraphQL: Could not resolve to a Repository with the name '${repo}'. (repository)\n`);
     process.exit(1);
   }
-  process.stdout.write(JSON.stringify(r.prs));
+  process.stdout.write(JSON.stringify(r.prs || []));
 } else if (has("api", "graphql")) {
   const me = process.env.GH_TOKEN ? (byToken() || [])[0] : "alex";
   if (!me) process.exit(1);

@@ -20,7 +20,8 @@
 # BRIDGE_APP_PID (a running Bridge.app to wait out before `open`; the app
 # passes its own pid and exits when it reads "step reopen"),
 # BRIDGE_RELEASES_URL (the latest-release JSON; default the GitHub API for
-# origin's repo), BRIDGE_UPDATE_TAG / BRIDGE_UPDATE_HEAD /
+# origin's repo, read as gh's active account), BRIDGE_GH (the gh to ask;
+# the tests' fake), BRIDGE_UPDATE_TAG / BRIDGE_UPDATE_HEAD /
 # BRIDGE_UPDATE_RESTART (the release, checkout head and restart the user confirmed from `plan`; the run stops before touching
 # anything if a fresh plan disagrees).
 #
@@ -84,12 +85,71 @@ served() {
 # app/, scripts/, docs/ and the rest are no reason to restart at all.
 server_files() { grep -Eq '^server/|^scripts/launchd\.plist$'; }
 
-# owner/repo of origin's GitHub URL (https or ssh).
+# owner/repo of origin's GitHub URL (https or ssh), as configured.
+slug() { gitrepo config --get remote.origin.url 2>/dev/null | sed -nE 's#^.*github\.com[:/]([^/]+/[^/]+)$#\1#p' | sed 's/\.git$//'; }
+
 releases_url() {
   [[ -n "${BRIDGE_RELEASES_URL:-}" ]] && { echo "$BRIDGE_RELEASES_URL"; return; }
-  local slug
-  slug="$(gitrepo remote get-url origin 2>/dev/null | sed -nE 's#^.*github\.com[:/]([^/]+/[^/]+)$#\1#p' | sed 's/\.git$//')"
-  [[ -n "$slug" ]] && echo "https://api.github.com/repos/$slug/releases/latest"
+  local s
+  s="$(slug)"
+  [[ -n "$s" ]] && echo "https://api.github.com/repos/$s/releases/latest"
+}
+
+GH="${BRIDGE_GH:-gh}"
+# ACCESS: public | private (gh's active account LOGIN reads it) | denied
+# (it can't; OTHERS: gh's other accounts that can) | signed-out | no-gh |
+# unknown (GitHub didn't say). TOKEN is LOGIN's: it stays in this shell and
+# reaches curl on stdin, never in argv, the log or the plan.
+ACCESS=""; LOGIN=""; OTHERS=""; TOKEN=""; SLUG=""
+access() {
+  SLUG="$(slug)"
+  [[ -n "$SLUG" ]] || return
+  command -v "$GH" >/dev/null || { ACCESS=no-gh; return; }
+  TOKEN="$("$GH" auth token 2>/dev/null)"
+  LOGIN="$("$GH" api user 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{process.stdout.write(JSON.parse(s).login||"")}catch{}})')"
+  [[ -n "$TOKEN" && -n "$LOGIN" ]] || { TOKEN=""; LOGIN=""; ACCESS=signed-out; return; }
+  local out rc=0 l t
+  out="$("$GH" api "repos/$SLUG" 2>&1)" || rc=$?
+  if (( rc == 0 )); then
+    ACCESS="$(node -e 'try{const j=JSON.parse(process.argv[1]);process.stdout.write(!j.private?"public":j.permissions&&j.permissions.pull?"private":"denied")}catch{process.stdout.write("unknown")}' "$out")"
+  elif grep -q 'HTTP 404' <<<"$out"; then
+    ACCESS=denied
+  else
+    ACCESS=unknown
+  fi
+  [[ "$ACCESS" == denied ]] || return
+  for l in $("$GH" auth status --json hosts 2>/dev/null | node -e 'let s="";process.stdin.on("data",d=>s+=d).on("end",()=>{try{const a=(JSON.parse(s).hosts||{})["github.com"]||[];process.stdout.write([...new Set(a.filter(x=>x.state!=="error"&&x.login!==process.argv[1]).map(x=>x.login))].join(" "))}catch{}})' "$LOGIN"); do
+    t="$("$GH" auth token --user "$l" 2>/dev/null)" || continue
+    GH_TOKEN="$t" "$GH" api "repos/$SLUG" >/dev/null 2>&1 && OTHERS+="${OTHERS:+, }$l"
+  done
+}
+
+# What the access check found, as one line for the plan and the log.
+access_note() {
+  case "$ACCESS" in
+    public) echo "$SLUG is public; checked as gh's active account $LOGIN" ;;
+    private) echo "$SLUG is private; gh's active account $LOGIN can read it" ;;
+    denied)
+      if [[ -n "$OTHERS" ]]; then
+        echo "gh's active account $LOGIN can't see $SLUG (it's private, or gone), but $OTHERS can: run gh auth switch --user ${OTHERS%%,*}, then check again"
+      else
+        echo "gh's active account $LOGIN can't see $SLUG (it's private, or gone), nor can gh's other accounts: ask its owner to invite $LOGIN, or gh auth login as an account that can"
+      fi ;;
+    signed-out) echo "gh isn't signed in, so the check doesn't sign in: gh auth login lets it read a private repo" ;;
+    no-gh) echo "gh isn't installed, so the check doesn't sign in: install gh and gh auth login to read a private repo" ;;
+    unknown) echo "GitHub didn't say whether gh's active account $LOGIN can read $SLUG" ;;
+  esac
+}
+
+# curl, with LOGIN's token when there is one and the URL (the last argument)
+# is GitHub's: handed over on stdin, and curl keeps it off a redirect to
+# another host, like the DMG's storage.
+ghcurl() {
+  if [[ -n "$TOKEN" && "${*: -1}" =~ ^https://(api\.)?github\.com/ ]]; then
+    printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" | curl -K - "$@"
+  else
+    curl "$@"
+  fi
 }
 
 # a > b, numerically per dot-separated part.
@@ -104,30 +164,44 @@ BRANCH=""; BEHIND=0; AHEAD=0; MERGE=0; REASON=""; ERROR=""
 OLD_HEAD=""; NEW_HEAD=""; SERVER_UP=0; SERVER_HEAD=""; SERVER_STALE=""
 LATEST=""; DMG_URL=""; CURRENT=""; TARGET=""
 
-# The latest release: its version and DMG. Failures land in ERROR, with
-# GitHub's reason (the check never signs in).
+# The latest release: its version and DMG, read as gh's active account (or
+# without a sign-in when gh has none). Failures land in ERROR, with GitHub's
+# reason.
 release() {
   local url out json code left reset rc=0
+  access
+  [[ "$ACCESS" == denied ]] && { ERROR="$(access_note)"; return; }
   url="$(releases_url)"
   [[ -n "$url" ]] || { ERROR="origin isn't a GitHub repo"; return; }
   # The body, then a line with the status and GitHub's rate-limit headers.
-  out="$(curl -sL --max-time 15 -H 'Accept: application/vnd.github+json' -w '\n%{http_code} %header{x-ratelimit-remaining} %header{x-ratelimit-reset}' "$url")" || rc=$?
+  out="$(ghcurl -sL --max-time 15 -H 'Accept: application/vnd.github+json' -w '\n%{http_code} %header{x-ratelimit-remaining} %header{x-ratelimit-reset}' "$url")" || rc=$?
   read -r code left reset <<<"${out##*$'\n'}"
   json="${out%$'\n'*}"
   case "$code" in
     200|000) (( rc == 0 )) || { ERROR="couldn't reach $url; check the connection and try again"; return; } ;;
     403|429)
       if [[ "$left" == 0 && -n "$reset" ]]; then
-        ERROR="GitHub's hourly limit for requests without a sign-in is used up on this network; try again after $(node -e 'process.stdout.write(new Date(process.argv[1]*1000).toTimeString().slice(0,5))' "$reset")"
+        local who="requests without a sign-in is used up on this network"
+        [[ -n "$TOKEN" ]] && who="$LOGIN is used up"
+        ERROR="GitHub's hourly limit for $who; try again after $(node -e 'process.stdout.write(new Date(process.argv[1]*1000).toTimeString().slice(0,5))' "$reset")"
       else
         ERROR="GitHub turned the check away (HTTP $code); try again later"
       fi
       return ;;
-    404) ERROR="GitHub has no release at $url: none is published, or the repo is private (the check doesn't sign in)"; return ;;
+    404)
+      ERROR="GitHub has no release at $url: none is published"
+      case "$ACCESS" in
+        signed-out) ERROR+=", or the repo is private and gh isn't signed in (gh auth login)" ;;
+        no-gh) ERROR+=", or the repo is private and gh isn't installed to sign in with" ;;
+        public|private) ;;
+        *) ERROR+=", or the repo is private" ;;
+      esac
+      return ;;
     *) ERROR="GitHub answered HTTP $code for $url; try again later"; return ;;
   esac
   LATEST="$(node -e 'try{process.stdout.write(String(JSON.parse(process.argv[1]).tag_name||"").replace(/^v/,""))}catch{}' "$json")"
-  DMG_URL="$(node -e 'try{const a=(JSON.parse(process.argv[1]).assets||[]).find(a=>/\.dmg$/.test(a.name));process.stdout.write(a?a.browser_download_url:"")}catch{}' "$json")"
+  # A private repo's asset downloads only from its API URL, signed in.
+  DMG_URL="$(node -e 'try{const a=(JSON.parse(process.argv[1]).assets||[]).find(a=>/\.dmg$/.test(a.name));process.stdout.write(a?(process.argv[2]==="private"?a.url:a.browser_download_url):"")}catch{}' "$json" "$ACCESS")"
   [[ -n "$LATEST" ]] || ERROR="no release found at $url"
 }
 
@@ -140,8 +214,18 @@ collect() {
     OLD_HEAD="$(gitrepo rev-parse HEAD 2>/dev/null)"
     # A plain fetch brings the release tag along with main and never rewrites
     # a local tag, so a plan that's cancelled leaves the clone's tags alone.
-    if ! gitrepo fetch origin --quiet; then
-      REASON="couldn't reach origin"
+    # It signs in with the clone's own credentials, which can disagree with gh.
+    local err fetched=1
+    if ! err="$(GIT_TERMINAL_PROMPT=0 gitrepo fetch origin --quiet 2>&1)"; then
+      fetched=0
+      REASON="git fetch origin failed ($(grep -m1 . <<<"$err" | sed 's/^fatal: //'))"
+      if [[ "$ACCESS" == public || "$ACCESS" == private ]]; then
+        if [[ "$(gitrepo config --get remote.origin.url)" == http* ]]; then
+          REASON+=", though gh's $LOGIN can read $SLUG: git signs in to https on its own; gh auth setup-git has it sign in as gh's account"
+        else
+          REASON+=", though gh's $LOGIN can read $SLUG: origin uses ssh, so this Mac's ssh key must be on a GitHub account that can read it (ssh -T git@github.com says which)"
+        fi
+      fi
     elif [[ -z "$LATEST" ]] || ! TARGET="$(gitrepo rev-parse -q --verify "refs/tags/v$LATEST^{commit}")"; then
       TARGET=""
       REASON="no tag v$LATEST in the clone"
@@ -155,11 +239,12 @@ collect() {
       elif (( AHEAD > 0 )); then REASON="$AHEAD unpushed commit(s) on main"
       else MERGE=1; fi
     fi
+    [[ "$ACCESS" == denied ]] && (( fetched )) && ERROR+=" (git fetch origin works with the clone's own credentials, so git pull by hand still does)"
     # A feed behind origin's newest release tag (as origin lists them: a local
     # tag doesn't count) gave an old answer, a saved copy or a cache: it can't
     # say what's latest, so it's no "up to date".
     local tag=""
-    [[ "$REASON" == "couldn't reach origin" ]] || tag="$(gitrepo ls-remote --tags --refs origin 'v[0-9]*' 2>/dev/null | sed 's#.*refs/tags/##' | sort -V | tail -1)"
+    (( fetched )) && tag="$(gitrepo ls-remote --tags --refs origin 'v[0-9]*' 2>/dev/null | sed 's#.*refs/tags/##' | sort -V | tail -1)"
     if [[ -z "$ERROR" && -n "$tag" ]] && newer_than "${tag#v}" "$LATEST"; then
       ERROR="$(releases_url) says the latest release is v$LATEST, but origin already has $tag: that's an old copy"
       [[ -n "${BRIDGE_RELEASES_URL:-}" ]] && ERROR+=" (BRIDGE_RELEASES_URL is set: quit Bridge and open it from Finder or the Dock to check GitHub)"
@@ -235,8 +320,9 @@ if [[ "${1:-}" == "plan" ]]; then
   ROOT="$ROOT" PORT="$PORT" BEHIND="$BEHIND" AHEAD="$AHEAD" BRANCH="$BRANCH" MERGE="$MERGE" REASON="$REASON" \
     INSTALL="$INSTALL" RESTART="$RESTART" SERVER_UP="$SERVER_UP" NEW_HEAD="$NEW_HEAD" \
     CURRENT="$CURRENT" LATEST="$LATEST" NEWER="$NEWER" DMG_URL="$DMG_URL" ERROR="$ERROR" \
+    ACCESS="$ACCESS" LOGIN="$LOGIN" OTHERS="$OTHERS" NOTE="$(access_note)" \
     node -e 'const e=process.env,b=(k)=>e[k]==="1";
-      console.log(JSON.stringify({ok:!e.ERROR,error:e.ERROR,root:e.ROOT,port:Number(e.PORT),current:e.CURRENT,latest:e.LATEST,newer:b("NEWER"),dmg:e.DMG_URL,behind:Number(e.BEHIND),ahead:Number(e.AHEAD),branch:e.BRANCH,merge:b("MERGE"),reason:e.REASON,install:e.INSTALL,restart:b("RESTART"),serverUp:b("SERVER_UP"),head:e.NEW_HEAD}))'
+      console.log(JSON.stringify({ok:!e.ERROR,error:e.ERROR,root:e.ROOT,port:Number(e.PORT),current:e.CURRENT,latest:e.LATEST,newer:b("NEWER"),dmg:e.DMG_URL,behind:Number(e.BEHIND),ahead:Number(e.AHEAD),branch:e.BRANCH,merge:b("MERGE"),reason:e.REASON,install:e.INSTALL,restart:b("RESTART"),serverUp:b("SERVER_UP"),head:e.NEW_HEAD,access:e.ACCESS,login:e.LOGIN,others:e.OTHERS?e.OTHERS.split(", "):[],note:e.NOTE}))'
   exit 0
 fi
 
@@ -247,6 +333,7 @@ say "--- update $(date '+%Y-%m-%d %H:%M:%S') on $ROOT"
 collect
 decide
 
+[[ -n "$ACCESS" ]] && say "$(access_note)"
 [[ -n "$ERROR" ]] && die "$ERROR"
 if [[ -n "${BRIDGE_UPDATE_TAG+x}" ]] && [[ "v$LATEST" != "$BRIDGE_UPDATE_TAG" || "$NEW_HEAD" != "${BRIDGE_UPDATE_HEAD:-$NEW_HEAD}" || "$RESTART" != "${BRIDGE_UPDATE_RESTART:-$RESTART}" ]]; then
   die "the release or the checkout changed since you confirmed; nothing was changed, check for updates again"
@@ -274,7 +361,7 @@ elif [[ "$INSTALL" == dmg ]]; then
   TMP="$(mktemp -d "${TMPDIR:-/tmp}/bridge-update.XXXXXX")"
   # However the run ends, the image is unmounted and the download removed.
   trap 'hdiutil detach "$TMP/mnt" -quiet >/dev/null 2>&1; rm -rf "$TMP"' EXIT
-  curl -fsSL --max-time 600 -o "$TMP/Bridge.dmg" "$DMG_URL" || die "couldn't download $DMG_URL"
+  ghcurl -fsSL --max-time 600 -H 'Accept: application/octet-stream' -o "$TMP/Bridge.dmg" "$DMG_URL" || die "couldn't download $DMG_URL"
   hdiutil attach -nobrowse -readonly -noautoopen -mountpoint "$TMP/mnt" "$TMP/Bridge.dmg" >/dev/null 2>&1 || die "couldn't open the downloaded DMG"
   cp -R "$TMP/mnt/Bridge.app" "$TMP/Bridge.app" || die "couldn't copy Bridge.app out of the DMG; the installed app is untouched"
   hdiutil detach "$TMP/mnt" -quiet || true

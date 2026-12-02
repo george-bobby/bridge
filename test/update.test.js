@@ -29,9 +29,19 @@ function commit(msg) {
   git(clone, "commit", "-qm", msg);
 }
 
+// origin is https://github.com/acme/<name>.git, which git reads from remotes/<name>.git.
+const remotes = path.join(tmp, "remotes");
+function remote(name) {
+  git(clone, "remote", "set-url", "origin", `https://github.com/acme/${name}.git`);
+}
+
 function setup() {
   git(tmp, "init", "-q", "--bare", "-b", "main", origin);
   git(tmp, "clone", "-q", origin, clone);
+  fs.mkdirSync(remotes);
+  for (const n of ["bridge", "open", "team"]) fs.symlinkSync(origin, path.join(remotes, `${n}.git`));
+  git(clone, "config", `url.${remotes}/.insteadOf`, "https://github.com/acme/");
+  remote("bridge");
   git(clone, "checkout", "-qb", "main");
   // What build.sh stamps: app/, scripts/ and package.json.
   for (const d of ["app", "scripts"]) {
@@ -65,10 +75,14 @@ function release(tag) {
 }
 
 // LAUNCHD_LABEL names no job, so a run that gets past its guards can't restart a real server.
-const env = (extra = {}) => ({ ...process.env, BRIDGE_ROOT: clone, BRIDGE_APP_DST: app, BRIDGE_RELEASES_URL: `file://${releases}`, BRIDGE_PORT: "1", LAUNCHD_LABEL: "bridge-test-no-such-job", ...extra });
+// BRIDGE_GH is no gh at all unless a test hands it the fake (test/gh.js).
+const { GH_TOKEN, GH_HOST, ...inherited } = process.env;
+const env = (extra = {}) => ({ ...inherited, BRIDGE_ROOT: clone, BRIDGE_APP_DST: app, BRIDGE_RELEASES_URL: `file://${releases}`, BRIDGE_PORT: "1", LAUNCHD_LABEL: "bridge-test-no-such-job", BRIDGE_GH: path.join(tmp, "no-gh"), ...extra });
+const fakeGh = path.join(tmp, "gh");
+fs.writeFileSync(fakeGh, `#!/bin/sh\nexec "${process.execPath}" "${path.join(__dirname, "gh.js")}" "$@"\n`, { mode: 0o755 });
 
-function plan(url = `file://${releases}`) {
-  return JSON.parse(execFileSync("bash", [script, "plan"], { encoding: "utf8", env: env({ BRIDGE_RELEASES_URL: url }) }));
+function plan(url = `file://${releases}`, extra = {}) {
+  return JSON.parse(execFileSync("bash", [script, "plan"], { encoding: "utf8", env: env({ BRIDGE_RELEASES_URL: url, ...extra }) }));
 }
 
 const freePort = () =>
@@ -166,7 +180,8 @@ test("GitHub turning the check away says why: the hourly limit, a private repo, 
   const at = new Date(reset * 1000).toTimeString().slice(0, 5);
   assert.strictEqual(error("/limited"), `GitHub's hourly limit for requests without a sign-in is used up on this network; try again after ${at}`);
   assert.strictEqual(error("/secondary"), "GitHub turned the check away (HTTP 403); try again later");
-  assert.match(error("/private"), /^GitHub has no release at .*: none is published, or the repo is private \(the check doesn't sign in\)$/);
+  assert.match(error("/private"), /^GitHub has no release at .*: none is published, or the repo is private and gh isn't installed to sign in with$/);
+  assert.match(plan(`http://127.0.0.1:${port}/private`, { BRIDGE_GH: "/usr/bin/false" }).error, /or the repo is private and gh isn't signed in \(gh auth login\)$/);
   assert.match(error("/down"), /^GitHub answered HTTP 502 for .*; try again later$/);
   fake.kill();
   await new Promise((r) => fake.once("exit", r));
@@ -253,4 +268,51 @@ test("only a change to what the server runs restarts it: an app or scripts relea
   git(clone, "reset", "-q", "--hard", "v1.10.0");
   p = planAt();
   assert.strictEqual(p.restart, true, "the server's own code does");
+});
+
+test("the check reads as gh's active account and says plainly whether it can see the repo", { skip }, async (t) => {
+  const port = await freePort();
+  // The token goes to GitHub only: this feed isn't GitHub, so a request carrying one gets a 400.
+  const body = JSON.stringify({ tag_name: "v1.12.0", assets: [{ name: "Bridge-1.12.0.dmg", url: "https://api.example.test/assets/1", browser_download_url: "https://example.test/v1.12.0/Bridge.dmg" }] });
+  const fake = spawn(process.execPath, ["-e", `require("http").createServer((q, s) => {
+    const leaked = !!q.headers.authorization;
+    s.writeHead(leaked ? 400 : 200, { "content-type": "application/json" }).end(leaked ? "{}" : ${JSON.stringify(body)});
+  }).listen(${port}, "127.0.0.1")`], { stdio: "ignore" });
+  t.after(() => fake.kill());
+  await up(`http://127.0.0.1:${port}/`);
+  const url = `http://127.0.0.1:${port}/latest`;
+  const as = (name, gh = fakeGh) => {
+    remote(name);
+    return plan(url, { BRIDGE_GH: gh });
+  };
+
+  let p = as("bridge");
+  assert.deepStrictEqual([p.ok, p.access, p.login, p.others], [false, "denied", "alex", ["alex-work"]]);
+  assert.strictEqual(p.error, "gh's active account alex can't see acme/bridge (it's private, or gone), but alex-work can: run gh auth switch --user alex-work, then check again (git fetch origin works with the clone's own credentials, so git pull by hand still does)");
+
+  p = as("secret");
+  assert.strictEqual(p.access, "denied");
+  assert.match(p.error, /nor can gh's other accounts: ask its owner to invite alex, or gh auth login as an account that can$/);
+
+  p = as("team");
+  assert.deepStrictEqual([p.ok, p.access, p.latest], [true, "private", "1.12.0"]);
+  assert.strictEqual(p.note, "acme/team is private; gh's active account alex can read it");
+  assert.strictEqual(p.dmg, "https://api.example.test/assets/1", "a private repo's DMG comes from its API URL");
+
+  p = as("open");
+  assert.deepStrictEqual([p.ok, p.access, p.dmg], [true, "public", "https://example.test/v1.12.0/Bridge.dmg"]);
+  assert.strictEqual(p.note, "acme/open is public; checked as gh's active account alex");
+
+  p = as("team", path.join(tmp, "no-gh"));
+  assert.deepStrictEqual([p.ok, p.access], [true, "no-gh"]);
+  assert.match(p.note, /^gh isn't installed/);
+
+  // gh can read the repo but git can't fetch it: the plan says which side fails.
+  fs.unlinkSync(path.join(remotes, "team.git"));
+  t.after(() => fs.existsSync(path.join(remotes, "team.git")) || fs.symlinkSync(origin, path.join(remotes, "team.git")));
+  p = as("team");
+  assert.strictEqual(p.ok, true);
+  assert.match(p.reason, /^git fetch origin failed \(.+\), though gh's alex can read acme\/team: git signs in to https on its own; gh auth setup-git has it sign in as gh's account$/);
+  fs.symlinkSync(origin, path.join(remotes, "team.git"));
+  remote("bridge");
 });

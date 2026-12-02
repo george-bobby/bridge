@@ -59,10 +59,14 @@ jobs:
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "new=true" >> "$GITHUB_OUTPUT"
 
+  # Without CI's macOS app job: its PR ran it, and `release` builds and
+  # smoke-tests the DMG's app when one ships.
   ci:
     needs: version
     if: needs.version.outputs.new == 'true'
     uses: ./.github/workflows/ci.yml
+    with:
+      release: true
 
   release:
     needs: [version, ci]
@@ -76,10 +80,23 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+      - id: swift
+        name: Swift build cache key
+        run: ./scripts/swiftcache.sh
+      # Saved here, on main, so PRs that leave app/ alone restore it.
+      - uses: actions/cache@v6
+        with:
+          path: app/.build
+          key: ${{ steps.swift.outputs.key }}
       - name: Build Bridge.dmg
         env:
           BRIDGE_VERSION: ${{ needs.version.outputs.version }}
         run: ./scripts/build.sh dmg
+      # The DMG's app has no checkout baked in: BRIDGE_ROOT stands in for the folder a user picks.
+      - name: UI smoke test (render every main page against the demo)
+        env:
+          BRIDGE_ROOT: ${{ github.workspace }}
+        run: ./scripts/smoke.sh
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
