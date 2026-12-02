@@ -1,6 +1,6 @@
 # The Inbox in a browser
 
-Bridge's Inbox as a simple web page for any browser on your home Wi-Fi, with a message box to reach your chats while you're away from the Mac. For everything else on your phone, see [Bridge on your phone](phone.md).
+Bridge's Inbox is a simple web page for any browser on your home Wi-Fi, with a message box to reach your chats while you're away from the Mac. For everything else on your phone, see [Bridge on your phone](phone.md).
 
 ## What it does
 
