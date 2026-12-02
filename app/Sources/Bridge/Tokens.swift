@@ -2,9 +2,9 @@ import SwiftUI
 import AppKit
 
 // Settings › Tokens: what the agents on this Mac spent (CodeBurn reads their
-// local session logs and prices them), which MCP servers Bridge's sessions
-// load (harness `mcp`), and the token savers that can be switched on for them
-// (RTK, Caveman, Ponytail). Server: server/tokens.js, server/jobs.js.
+// local session logs and prices them) and which MCP servers Bridge's sessions
+// load (harness `mcp`). The token savers are Settings › Savers (Savers.swift).
+// Server: server/tokens.js, server/jobs.js.
 
 struct TokensSettings: View {
     let q: String
@@ -13,7 +13,6 @@ struct TokensSettings: View {
         VStack(alignment: .leading, spacing: 0) {
             SpendSection(q: q)
             MCPRolesSection(q: q)
-            SaversSection(q: q)
         }
     }
 }
@@ -337,71 +336,5 @@ struct Breakdown: View {
             }
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
-    }
-}
-
-// MARK: Token savers
-
-struct SaversSection: View {
-    let q: String
-    @Environment(AppModel.self) var model
-    @StateObject private var savers = Box<[JSON]>([])
-    @StateObject private var busy = Box("")
-
-    var body: some View {
-        // SSection hides itself with no rows, so the load hangs off a wrapper that is always there.
-        VStack(alignment: .leading, spacing: 0) {
-            SSection(title: "Token savers", detail: "Off unless you turn them on. Each switch runs the commands its project documents, shown to you first; new sessions pick up the change") {
-                ForEach(savers.v, id: \.self["id"].string) { s in
-                    if Prefs.hit(q, "token savers reduce", s["name"].string, s["blurb"].string) { row(s) }
-                }
-            }
-        }
-        .task { await load() }
-    }
-
-    func row(_ s: JSON) -> some View {
-        let id = s["id"].string
-        var detail = s["blurb"].string
-        if let stats = s["stats"].nonEmpty { detail += "\n\(stats)" }
-        return SRow(title: s["name"].string, detail: detail) {
-            HStack(spacing: 10) {
-                ForEach(s["agents"].array, id: \.self["agent"].string) { a in
-                    Chip(text: a["agent"].string, dot: a["on"].bool ? T.green : T.text3.opacity(0.4))
-                }
-                Chip(text: s["installed"].bool ? "Installed" : "Not installed")
-                if let u = URL(string: s["url"].string) {
-                    IconButton(icon: "arrow.up.right.square", help: s["url"].string, size: B.small) { NSWorkspace.shared.open(u) }
-                }
-                if busy.v == id { ProgressView().controlSize(.small) }
-                SToggle(on: Binding(get: { s["enabled"].bool }, set: { on in flip(s, on) }))
-                    .disabled(!busy.v.isEmpty)
-            }
-        }
-    }
-
-    func load() async {
-        if let j = try? await API.get("/api/tokens/savers") { savers.v = j["savers"].array }
-    }
-
-    /// Shows the exact commands and what they touch, then runs them.
-    func flip(_ s: JSON, _ on: Bool) {
-        let cmds = s[on ? "enable" : "disable"].array.map { $0.array.map(\.string).joined(separator: " ") }
-        let a = NSAlert()
-        a.messageText = "\(on ? "Turn on" : "Turn off") \(s["name"].string)?"
-        a.informativeText = "Bridge will run:\n\n" + cmds.joined(separator: "\n") + "\n\n" + s["changes"].string
-        a.addButton(withTitle: on ? "Turn on" : "Turn off")
-        a.addButton(withTitle: "Cancel")
-        guard a.runModal() == .alertFirstButtonReturn else { return }
-        let id = s["id"].string
-        busy.v = id
-        Task {
-            await model.act {
-                _ = try await API.request("POST", "/api/tokens/savers", ["id": id, "on": on], timeout: 900)
-                model.say("\(s["name"].string) \(on ? "on" : "off") for new sessions")
-            }
-            await load()
-            busy.v = ""
-        }
     }
 }

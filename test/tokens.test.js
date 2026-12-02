@@ -1,6 +1,6 @@
-// Settings › Tokens: CodeBurn's JSON is summarized, each saver's state is
-// read from the files its own commands change, and a toggle runs exactly the
-// commands it listed (stub CLIs in a scratch home, nothing real is touched).
+// Settings › Tokens and Savers: CodeBurn's JSON is summarized, each saver's state is
+// read from the files its own commands change, a toggle runs exactly the
+// commands it listed, and each saver's options are read and written where it keeps them (stub CLIs in a scratch home, nothing real is touched).
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -43,14 +43,23 @@ const menubar = {
 };
 fs.writeFileSync(path.join(tmp, "menubar.json"), JSON.stringify(menubar));
 stub("codeburn", `[ "$1" = "--version" ] && echo 0.9.28 && exit 0\ncat "${path.join(tmp, "menubar.json")}"`);
-stub("rtk", `[ "$1" = "gain" ] && echo '{"summary":{"total_commands":3,"total_saved":4500,"avg_savings_pct":81.2}}'\n[ "$1" = "init" ] && [ "$4" != "--uninstall" ] && [ "$3" = "--auto-patch" ] && echo '{"hooks":{"PreToolUse":[{"hooks":[{"command":"rtk hook claude"}]}]}}' > "${path.join(HOME, ".claude", "settings.json")}"\nexit 0`);
-stub("claude", "exit 0");
+// `rtk config` prints its file's path, then the file (or its defaults); --create writes the defaults.
+const RTKCONF = path.join(HOME, "Library", "Application Support", "rtk", "config.toml");
+const RTKDEFAULTS = path.join(tmp, "rtk-defaults.toml");
+fs.writeFileSync(RTKDEFAULTS, '[tracking]\nenabled = true\nhistory_days = 90\n\n[filters]\n# folders rtk skips\nignore_dirs = [\n    ".git",\n    "node_modules",\n]\nignore_files = ["*.lock"]\n\n[hooks]\nexclude_commands = []\n\n[awareness]\nlevel = "default"\n');
+stub("rtk", `[ "$1" = "config" ] && [ -z "$2" ] && { echo "Config: ${RTKCONF}"; echo; cat "${RTKCONF}" 2>/dev/null || cat "${RTKDEFAULTS}"; exit 0; }\n[ "$1" = "config" ] && [ "$2" = "--create" ] && mkdir -p "${path.dirname(RTKCONF)}" && cp "${RTKDEFAULTS}" "${RTKCONF}"\n[ "$1" = "gain" ] && echo '{"summary":{"total_commands":3,"total_saved":4500,"avg_savings_pct":81.2}}'\n[ "$1" = "init" ] && [ "$4" != "--uninstall" ] && [ "$3" = "--auto-patch" ] && echo '{"hooks":{"PreToolUse":[{"hooks":[{"command":"rtk hook claude"}]}]}}' > "${path.join(HOME, ".claude", "settings.json")}"\nexit 0`);
+// Ponytail's plugin options as `claude plugin configure --json` lists them, a token set; --values-stdin's input is kept.
+const PLUGIN_JSON = path.join(tmp, "plugin.json");
+const PLUGIN_IN = path.join(tmp, "plugin-stdin.json");
+fs.writeFileSync(PLUGIN_JSON, JSON.stringify({ schema: { ledger: { type: "boolean", title: "Task board", description: "Write a row.", default: true }, webhookUrl: { type: "string", title: "Webhook URL", default: "" }, webhookToken: { type: "string", title: "Webhook token", sensitive: true } }, inputs: { ledger: "false", webhookUrl: "", webhookToken: "s3cret-token" }, configured: ["ledger", "webhookToken"] }));
+stub("claude", `[ "$2" = "configure" ] && [ "$4" = "--json" ] && cat "${PLUGIN_JSON}"\n[ "$2" = "configure" ] && [ "$4" = "--values-stdin" ] && cat > "${PLUGIN_IN}"\nexit 0`);
 // npm 12 wants --allow-git=root for a git package; its version check isn't logged.
 fs.writeFileSync(path.join(BIN, "npx"), `#!/bin/sh\n[ "$1" = "--version" ] && echo 12.0.1 && exit 0\necho "npx $*" >> "${LOG}"\n`, { mode: 0o755 });
 stub("codex", "exit 0");
 stub("devin", "exit 0");
 
 process.env.BRIDGE_MCP_HOME = HOME;
+delete process.env.XDG_CONFIG_HOME;
 process.env.CLAUDE_CONFIG_DIR = path.join(HOME, ".claude");
 delete process.env.CODEX_HOME;
 process.env.EXTRA_PATH = BIN;
@@ -58,6 +67,8 @@ process.env.CLAUDE_BIN = path.join(BIN, "claude");
 process.env.BRIDGE_DATA_DIR = path.join(tmp, "data");
 process.env.BRIDGE_ENV_FILE = path.join(tmp, "none.env");
 const t = require("../server/tokens");
+/** A logged call that changes something (status reads dropped). */
+const changing = (l) => !l.startsWith("rtk gain") && l !== "rtk config" && !l.endsWith("configure ponytail@ponytail --json");
 
 test("summarizes CodeBurn's menubar JSON", async () => {
   const d = await t.codeburn({ period: "30days" });
@@ -118,7 +129,7 @@ test("each saver offers the other agents what its own project documents for them
 
   fs.writeFileSync(LOG, "");
   await t.toggle("ponytail", false);
-  assert.deepEqual(fs.readFileSync(LOG, "utf8").trim().split("\n").filter((l) => !l.startsWith("rtk gain")), ["claude plugin disable ponytail@ponytail", "codex plugin remove ponytail@ponytail", "devin plugins remove ponytail --yes --process-model in-process"]);
+  assert.deepEqual(fs.readFileSync(LOG, "utf8").trim().split("\n").filter(changing), ["claude plugin disable ponytail@ponytail", "codex plugin remove ponytail@ponytail", "devin plugins remove ponytail --yes --process-model in-process"]);
   fs.writeFileSync(path.join(HOME, ".local", "share", "devin", "cli", "plugins_cache", "installed.json"), JSON.stringify({ requirements: [] }));
   const off = (await t.savers()).find((x) => x.id === "ponytail");
   assert.deepEqual(off.enable.slice(-1), [["devin", "plugins", "install", "DietrichGebert/ponytail", "--yes", "--process-model", "in-process"]]);
@@ -129,13 +140,68 @@ test("each saver offers the other agents what its own project documents for them
 test("a toggle runs exactly the commands it showed", async () => {
   fs.writeFileSync(LOG, "");
   const r = await t.toggle("rtk", true);
-  assert.deepEqual(fs.readFileSync(LOG, "utf8").trim().split("\n").filter((l) => !l.startsWith("rtk gain")), ["rtk init -g --auto-patch", "rtk init -g --codex"]);
+  assert.deepEqual(fs.readFileSync(LOG, "utf8").trim().split("\n").filter(changing), ["rtk init -g --auto-patch", "rtk init -g --codex"]);
   assert.equal(r.saver.agents[0].on, true);
   fs.writeFileSync(LOG, "");
   fs.writeFileSync(path.join(HOME, ".codex", "hooks.json"), "{}");
   await t.toggle("caveman", false);
-  assert.deepEqual(fs.readFileSync(LOG, "utf8").trim().split("\n").filter((l) => !l.startsWith("rtk gain")), ["claude plugin disable caveman@caveman"]);
+  assert.deepEqual(fs.readFileSync(LOG, "utf8").trim().split("\n").filter(changing), ["claude plugin disable caveman@caveman"]);
   await assert.rejects(t.toggle("nope", true), /unknown saver/);
+});
+
+test("each saver's options are read from where it keeps them, a secret only as set", async () => {
+  fs.mkdirSync(path.join(HOME, ".config", "caveman"), { recursive: true });
+  fs.writeFileSync(path.join(HOME, ".config", "caveman", "config.json"), JSON.stringify({ defaultMode: "ultra", reinforce: "off" }));
+  const all = await t.savers();
+  const s = Object.fromEntries(all.map((x) => [x.id, x]));
+  const val = (id, key) => s[id].options.find((o) => o.key === key).value;
+  assert.equal(s.rtk.config, "~/Library/Application Support/rtk/config.toml");
+  assert.deepEqual(val("rtk", "filters.ignore_dirs"), [".git", "node_modules"], "a multi-line array, comment and trailing comma");
+  assert.equal(val("rtk", "tracking.history_days"), 90);
+  assert.equal(val("rtk", "limits.grep_max_results"), 200, "a key the file lacks keeps its default");
+  assert.equal(val("caveman", "defaultMode"), "ultracave", "a legacy level maps forward");
+  assert.equal(val("caveman", "reinforce"), false);
+  assert.equal(val("ponytail", "defaultMode"), "full");
+  assert.equal(val("ponytail", "plugin.ledger"), false);
+  assert.equal(val("ponytail", "plugin.webhookToken"), true);
+  assert.doesNotMatch(JSON.stringify(all), /s3cret/);
+});
+
+test("an RTK option edits one key of config.toml, or runs RTK's own command", async () => {
+  fs.rmSync(RTKCONF, { force: true });
+  fs.writeFileSync(path.join(HOME, ".claude", "settings.json"), "{}");
+  fs.writeFileSync(path.join(HOME, ".codex", "hooks.json"), JSON.stringify({ hooks: { PreToolUse: [{ hooks: [{ command: "rtk hook codex" }] }] } }));
+  fs.writeFileSync(LOG, "");
+  await t.setOption("rtk", "filters.ignore_dirs", " .git, dist ,");
+  const text = fs.readFileSync(RTKCONF, "utf8");
+  assert.match(text, /# folders rtk skips\nignore_dirs = \[".git", "dist"\]\nignore_files = \["\*.lock"\]\n/, "the old array's lines go, the comment and the next key stay");
+  await t.setOption("rtk", "limits.grep_max_results", "50");
+  assert.match(fs.readFileSync(RTKCONF, "utf8"), /\n\[limits\]\ngrep_max_results = 50\n/, "a missing section is added");
+  await assert.rejects(t.setOption("rtk", "tracking.history_days", "soon"), /whole number/);
+  await assert.rejects(t.setOption("rtk", "awareness.level", "max"), /not one of/);
+  await assert.rejects(t.setOption("rtk", "display.emoji", false), /no option/);
+  await t.setOption("rtk", "retriever.mode", "tee");
+  const r = await t.setOption("rtk", "awareness.level", "full");
+  assert.match(fs.readFileSync(RTKCONF, "utf8"), /\[awareness\]\nlevel = "full"/);
+  assert.deepEqual(fs.readFileSync(LOG, "utf8").trim().split("\n").filter(changing), ["rtk config --create", "rtk config recall tee", "rtk init -g --codex"], "init again only for the agent RTK hooked");
+  assert.match(r.saver.options.find((o) => o.key === "awareness.level").how, /then runs rtk init -g --codex to rewrite RTK.md/);
+});
+
+test("Caveman and Ponytail options keep the rest of their file; plugin options go to claude on stdin", async () => {
+  fs.writeFileSync(path.join(HOME, ".config", "caveman", "config.json"), JSON.stringify({ defaultMode: "caveman", mine: 1 }));
+  await t.setOption("caveman", "defaultMode", "megacave");
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(HOME, ".config", "caveman", "config.json"), "utf8")), { defaultMode: "megacave", mine: 1 });
+  await assert.rejects(t.setOption("caveman", "defaultMode", "commit"), /not one of/);
+  fs.writeFileSync(path.join(HOME, ".config", "caveman", "config.json"), "{ nope");
+  await assert.rejects(t.setOption("caveman", "reinforce", true), /fix or remove it/);
+  await t.setOption("ponytail", "hideStatus", true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(HOME, ".config", "ponytail", "config.json"), "utf8")), { hideStatus: true });
+  const r = await t.setOption("ponytail", "plugin.webhookToken", "new-token");
+  assert.deepEqual(JSON.parse(fs.readFileSync(PLUGIN_IN, "utf8")), { webhookToken: "new-token" });
+  assert.doesNotMatch(JSON.stringify(r), /new-token/);
+  await t.setOption("ponytail", "plugin.ledger", true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(PLUGIN_IN, "utf8")), { ledger: "true" });
+  await assert.rejects(t.setOption("ponytail", "plugin.webhookUrl", "a\nb"), /one line/);
 });
 
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));

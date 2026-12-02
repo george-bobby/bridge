@@ -405,7 +405,7 @@ async function handle(req, res) {
     }
   }
 
-  // --- Settings › Tokens: CodeBurn spend and the token savers (server/tokens.js) ---
+  // --- Settings › Tokens and Savers: CodeBurn spend, the token savers and their options (server/tokens.js) ---
   if (p.startsWith("/api/tokens/")) {
     const tokens = require("./tokens");
     try {
@@ -416,6 +416,10 @@ async function handle(req, res) {
       if (req.method === "POST" && p === "/api/tokens/savers") {
         const body = JSON.parse((await readBody(req)) || "{}");
         return sendJson(res, 200, { ok: true, ...(await tokens.toggle(String(body.id || ""), body.on === true)) });
+      }
+      if (req.method === "POST" && p === "/api/tokens/savers/option") {
+        const body = JSON.parse((await readBody(req)) || "{}");
+        return sendJson(res, 200, { ok: true, ...(await tokens.setOption(String(body.id || ""), String(body.key || ""), body.value)) });
       }
       return sendJson(res, 404, { ok: false, error: `no tokens route for ${req.method} ${p}` });
     } catch (e) {

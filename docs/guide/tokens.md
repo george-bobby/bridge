@@ -25,11 +25,17 @@ Pick All, None or only the servers you tick. This applies to Claude Code session
 
 ## Token savers
 
-Settings › Tokens also has three token savers. They're off until you turn them on; each switch shows you the commands it will run first, and new sessions pick up the change.
+Settings › Savers has three token savers. They're off until you turn them on; each switch shows you the commands it will run first, and new sessions pick up the change.
 
 - **RTK**: compresses shell output (tests, git, builds, logs) before the agent reads it. Works with Claude Code, Codex and Cursor.
 - **Caveman**: makes the agent's replies terse, keeping code, commands and exact errors. A Claude Code plugin.
 - **Ponytail**: pushes the agent toward the smallest change that works. A Claude Code plugin.
+
+Below the switches, each saver has its own options, read from and saved to the file the saver itself reads (shown under its name). Each change tells you what it writes or runs before it does.
+
+- **RTK** (its `config.toml`): how much the agent's instructions say about RTK, commands it never rewrites, where it keeps cut output for `rtk recall`, savings tracking and history, telemetry, the folders and files it skips, and how many grep matches and `git status` files it shows. Changing the instructions level re-runs `rtk init -g` for each agent RTK is on for.
+- **Caveman** (`~/.config/caveman/config.json`): the mode each session starts in (Caveman, Ultracave, Megacave, Manual or Off), and whether it adds a one-line reminder every turn.
+- **Ponytail** (`~/.config/ponytail/config.json`): the level each session starts in (Lite, Full, Ultra or Off) and its status-line badge; once its Claude Code plugin is installed, also the plugin's own options (task board, webhook URL and token, task names), saved with `claude plugin configure`. The webhook token goes to the keychain and is never shown.
 
 ## Keep long chats lean
 
