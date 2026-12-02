@@ -171,7 +171,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     capture.size = view.bounds.size
                     view.cacheDisplay(in: view.bounds, to: capture)
                     if name != "chat" || transcriptFilled(view) { break }
-                    if case .session(let id) = route { model.messageNavs[id]?.proxy?.scrollTo("end", anchor: .bottom) }
+                    if case .session(let id) = route { model.messageNavs[id]?.toEnd() }
                     try? await Task.sleep(nanoseconds: 500_000_000)
                 }
                 if let rep { try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(name).png")) }
