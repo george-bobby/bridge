@@ -4,7 +4,7 @@
  * none).
  *
  *   GitHub   `gh api user` (the gh CLI's own login)
- *   Slack    auth.test + users.info on SLACK_USER_TOKEN
+ *   Slack    auth.test + users.info on SLACK_TOKEN (a bot token: on SLACK_USER_ID)
  *   Linear   viewer, organization and teams on LINEAR_API_KEY
  *   PATH     `$SHELL -ilc 'echo $PATH'`
  *
@@ -48,11 +48,11 @@ async function github() {
 
 async function slack() {
   if (env.demo) return { userId: "U0DEMO", name: "Alex Rivera", team: "Acme" };
-  if (!env.slackUserToken) return {};
+  if (!env.slackToken) return {};
   try {
     const s = require("./slack");
     const me = await s.status();
-    const u = me.userId ? await fetch(`https://slack.com/api/users.info?user=${encodeURIComponent(me.userId)}`, { headers: { Authorization: `Bearer ${env.slackUserToken}` }, signal: AbortSignal.timeout(10000) }).then((r) => r.json()) : {};
+    const u = me.userId ? await fetch(`https://slack.com/api/users.info?user=${encodeURIComponent(me.userId)}`, { headers: { Authorization: `Bearer ${env.slackToken}` }, signal: AbortSignal.timeout(10000) }).then((r) => r.json()) : {};
     const p = (u.user && u.user.profile) || {};
     return { userId: me.userId || "", name: p.real_name || p.display_name || me.user || "", team: me.team || "" };
   } catch {
@@ -95,7 +95,7 @@ function resolve() {
       const prev = cached();
       const next = {
         github: gh.login ? gh : prev.github || {},
-        slack: sl.userId ? sl : env.slackUserToken ? prev.slack || {} : {},
+        slack: sl.userId ? sl : env.slackToken ? prev.slack || {} : {},
         linear: li.workspace ? li : env.linearApiKey ? prev.linear || {} : {},
         path: p || prev.path || "",
         at: Date.now(),

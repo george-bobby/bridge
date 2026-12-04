@@ -513,7 +513,7 @@ struct EnvField: View {
     @StateObject private var shown = Box(false)
 
     static let titles: [String: String] = [
-        "SLACK_USER_TOKEN": "User OAuth token", "SLACK_USER_NAME": "Display name",
+        "SLACK_TOKEN": "OAuth token", "SLACK_USER_ID": "Your member ID", "SLACK_USER_NAME": "Display name",
         "GITHUB_LOGIN": "GitHub login", "BRANCH_PREFIX": "Branch prefix",
         "LINEAR_API_KEY": "Personal API key",
         "BRIDGE_PORT": "Server port", "LAUNCHD_LABEL": "launchd label",
@@ -966,14 +966,14 @@ struct SourceSettings: View {
         let on = model.slack["configured"].bool
         let me = id["slack"]
         return VStack(alignment: .leading, spacing: 0) {
-            SourceHeader(kind: .slack, title: "Slack", detail: "Your mentions and their threads, read as you with a user token: no bot to invite.", connected: on, status: model.slack["team"].nonEmpty ?? "")
+            SourceHeader(kind: .slack, title: "Slack", detail: "Your mentions and their threads: read as you with a user token, or with a bot token in the channels its bot is in.", connected: on, status: model.slack["team"].nonEmpty ?? "")
             SSection(title: "") {
-                ForEach(env.rows(["SLACK_USER_TOKEN"], ""), id: \.self) { EnvField(env: env, e: $0) }
+                ForEach(env.rows(["SLACK_TOKEN", "SLACK_USER_ID"], ""), id: \.self) { EnvField(env: env, e: $0) }
                 if on, let name = me["name"].nonEmpty {
                     SRow(title: "Signed in as \(name)", detail: [me["team"].string, me["userId"].string].filter { !$0.isEmpty }.joined(separator: " · ")) { EmptyView() }
                 }
                 if !on {
-                    SRow(title: "Set up the Slack app", detail: "Create it from the manifest once, install it to yourself, and paste its xoxp- token above") {
+                    SRow(title: "Set up the Slack app", detail: "Create it from a manifest once and paste its token above: xoxp- (user) or xoxb- (bot, with your member ID)") {
                         HStack(spacing: 8) {
                             Button { openURL("https://api.slack.com/apps?new_app=1") } label: { Label("Create the app", systemImage: "arrow.up.right") }.buttonStyle(LButton())
                             SlackGuideButton()

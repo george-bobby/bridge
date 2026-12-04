@@ -1,0 +1,30 @@
+{
+  "display_information": {
+    "name": "Bridge",
+    "description": "Shows you messages that mention you in the channels you invite it to, and adds reactions to them when you click.",
+    "background_color": "#5e6ad2"
+  },
+  "features": {
+    "bot_user": {
+      "display_name": "Bridge",
+      "always_online": false
+    }
+  },
+  "oauth_config": {
+    "scopes": {
+      "bot": [
+        "channels:history",
+        "groups:history",
+        "channels:read",
+        "groups:read",
+        "users:read",
+        "reactions:write"
+      ]
+    }
+  },
+  "settings": {
+    "org_deploy_enabled": false,
+    "socket_mode_enabled": false,
+    "token_rotation_enabled": false
+  }
+}
