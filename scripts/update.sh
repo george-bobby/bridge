@@ -389,6 +389,7 @@ if [[ -n "$NEW_APP" ]]; then
     die "couldn't swap in the new app; the previous one is back"
   fi
   rm -rf "$PREV"
+  "$HERE/register.sh" "$APP_DST" >/dev/null
   say "swapped in the new app"
 fi
 

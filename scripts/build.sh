@@ -98,6 +98,9 @@ if [[ "${1:-}" == "install" ]]; then
   rm -rf "$HOME/Applications/$NAME.app"
   cp -R "$APP" "$HOME/Applications/"
   echo "installed ~/Applications/$NAME.app"
+  # The only copy macOS keeps: dist/ and older installs would each be another
+  # "Bridge" in System Settings, and a notification could open one of them.
+  "$PROJ/scripts/register.sh" "$HOME/Applications/$NAME.app"
   # With launchd's environment, as from the Dock, not this shell's (a
   # session's GH_TOKEN and BRIDGE_* would follow the app into everything it runs).
   env -i /usr/bin/open "$HOME/Applications/$NAME.app"
