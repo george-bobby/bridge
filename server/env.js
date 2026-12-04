@@ -98,12 +98,10 @@ const env = {
   // without it the feed uses the modal CLI's own ~/.modal.toml profile.
   modalTokenId: str("MODAL_TOKEN_ID"),
   modalTokenSecret: str("MODAL_TOKEN_SECRET"),
-  // Slack token for the native Slack connector (server/slack.js): a user token
-  // (xoxp-) acts as you; a bot token (xoxb-) reads only the channels its bot is
-  // in. Server-only, like the Linear key.
-  slackToken: str("SLACK_TOKEN"),
-  // Your Slack member ID, for a bot token (a user token knows who you are).
-  slackUserId: str("SLACK_USER_ID"),
+  // Slack user token (xoxp-) for the native Slack connector (server/slack.js).
+  // Acts as you: no bot, nothing to add to a channel. Server-only, like the
+  // Linear key.
+  slackUserToken: str("SLACK_USER_TOKEN"),
 
   // --- runtime ------------------------------------------------------------
   port: num("BRIDGE_PORT", 4319),
@@ -169,7 +167,7 @@ delete process.env.DD_API_KEY;
 delete process.env.DD_APP_KEY;
 delete process.env.MODAL_TOKEN_ID;
 delete process.env.MODAL_TOKEN_SECRET;
-delete process.env.SLACK_TOKEN;
+delete process.env.SLACK_USER_TOKEN;
 
 module.exports = env;
 

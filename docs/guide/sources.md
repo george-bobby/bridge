@@ -29,7 +29,7 @@ Create a personal API key in Linear (Settings › Security & access › Personal
 
 ## Slack
 
-Bridge reads Slack through a small Slack app you create once: with a user token it reads as you, and with a bot token, for workspaces that don't allow that, it reads only the channels you invite its bot to. See [Connecting Slack](slack.md).
+Bridge reads Slack as you, with a user token from a small Slack app you install to yourself once. See [Connecting Slack](slack.md).
 
 ## Vercel
 

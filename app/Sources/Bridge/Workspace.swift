@@ -414,7 +414,7 @@ struct SlackView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader(title: "Slack", subtitle: subtitle, icon: SourceKind.slack.icon)
+            PageHeader(title: "Slack", subtitle: model.slack["configured"].bool ? "\(model.slack["team"].string) · mentions of @\(model.slack["user"].string)" : "", icon: SourceKind.slack.icon)
             if !model.slack["configured"].bool {
                 SlackSetup()
             } else {
@@ -436,7 +436,7 @@ struct SlackView: View {
 
     @ViewBuilder var thread: some View {
         if model.slackSelected.isEmpty {
-            EmptyState(icon: "bubble.left.and.bubble.right", title: "Pick a thread", detail: bot ? "Read it here, react as Bridge, or start a session on it." : "Read it here, reply as yourself, or start a session on it.")
+            EmptyState(icon: "bubble.left.and.bubble.right", title: "Pick a thread", detail: "Read it here, reply as yourself, or start a session on it.")
         } else if model.slackThread.isNull {
             ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
@@ -479,35 +479,12 @@ struct SlackView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .defaultScrollAnchor(.bottom)
-                composer
-                    .padding(12)
-                    .overlay(alignment: .top) { Hairline() }
-            }
-        }
-    }
-
-    var bot: Bool { model.slack["mode"].string == "bot" }
-
-    var subtitle: String {
-        guard model.slack["configured"].bool else { return "" }
-        let s = model.slack
-        return bot ? "\(s["team"].string) · mentions of @\(s["user"].string) in @\(s["bot"].string)'s channels" : "\(s["team"].string) · mentions of @\(s["user"].string)"
-    }
-
-    /// A user token replies as you; a bot token can only react, as the bot.
-    @ViewBuilder var composer: some View {
-        if bot {
-            HStack(spacing: 8) {
-                Text("A bot token can't reply as you: react as Bridge, or reply in Slack").font(T.ui(12)).foregroundStyle(T.text3)
-                Spacer()
-                ForEach([("eyes", "👀"), ("white_check_mark", "✅"), ("thumbsup", "👍")], id: \.0) { name, glyph in
-                    Button(glyph) { Task { await model.reactInThread(name) } }.buttonStyle(LButton()).help("React :\(name): as Bridge")
+                HStack(spacing: 8) {
+                    LField(placeholder: "Reply in the thread as @\(model.slack["user"].string)…", text: $reply.v) { send() }
+                    Button("Reply") { send() }.buttonStyle(LButton(.primary)).disabled(reply.v.trimmingCharacters(in: .whitespaces).isEmpty || sending.v)
                 }
-            }
-        } else {
-            HStack(spacing: 8) {
-                LField(placeholder: "Reply in the thread as @\(model.slack["user"].string)…", text: $reply.v) { send() }
-                Button("Reply") { send() }.buttonStyle(LButton(.primary)).disabled(reply.v.trimmingCharacters(in: .whitespaces).isEmpty || sending.v)
+                .padding(12)
+                .overlay(alignment: .top) { Hairline() }
             }
         }
     }
@@ -574,7 +551,7 @@ struct SlackSetup: View {
         VStack(alignment: .leading, spacing: 14) {
             Image(systemName: "number").font(.system(size: 26, weight: .light)).foregroundStyle(T.text3)
             Text("Connect Slack").font(T.ui(16, .semibold))
-            Text("Create a small Slack app from one of Bridge's manifests once and paste its token into Settings › Sources › Slack. A user token (xoxp-…) reads Slack as you and replies as you. If your workspace doesn't allow that, a bot token (xoxb-…) reads only the channels you invite its bot to, and reacts instead of replying.")
+            Text("Bridge reads Slack as you, with a user token: no bot to invite and nothing to add to any channel. Create a small Slack app from the manifest once, install it to yourself, and paste its User OAuth Token (xoxp-…) into Settings › Sources › Slack.")
                 .font(T.ui(13)).foregroundStyle(T.text2).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8) {
                 Button { openURL("https://api.slack.com/apps?new_app=1") } label: { Label("Create the app", systemImage: "arrow.up.right") }.buttonStyle(LButton(.primary))

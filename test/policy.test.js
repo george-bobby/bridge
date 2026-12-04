@@ -110,7 +110,7 @@ test("destructive git inside substitutions, shells, eval and wrappers still asks
 test("Bridge's own API: a session writes only what bin/bridge sends; reads pass", () => {
   const port = require("../server/env").port;
   const at = (p) => `http://127.0.0.1:${port}${p}`;
-  for (const p of ["/api/config", "/api/env", "/api/restart", "/api/slack/reply", "/api/slack/react", "/api/slack/watch/s-1", "/api/runs/x/answer", "/api/paseo/pair", "/api/paseo/setup", "/api/tasks/../config"]) {
+  for (const p of ["/api/config", "/api/env", "/api/restart", "/api/slack/reply", "/api/slack/watch/s-1", "/api/runs/x/answer", "/api/paseo/pair", "/api/paseo/setup", "/api/tasks/../config"]) {
     for (const c of [`curl -X POST ${at(p)} -d '{}'`, `curl --json '{}' "$BRIDGE_URL${p}"`, `wget --post-data=x localhost:${port}${p}`, `http POST :${port}${p} a=b`, `node -e "fetch('${at(p)}', { method: 'POST' })"`, `python3 -c "urlopen('${at(p)}', data=b'x')"`, `bash -c "curl -XPOST [::1]:${port}${p}"`]) {
       assert.equal(verdict(c), "deny", c);
     }

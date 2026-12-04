@@ -53,7 +53,7 @@ Notifications need the installed app (`npm run app`). Allow them in System Setti
 - **Datadog**: set your site if it isn't `datadoghq.com`; the application key needs `monitors_read` and `error_tracking_read`.
 - **Modal**: install the `modal` CLI and sign in to it, or paste a token pair; the bill needs a workspace manager.
 - **Granola**: Only my notes needs git's `user.email` set.
-- **Slack**: some workspaces need an admin to approve the app before you can install it. If they decline the user-token app, use the bot-token one instead, or no app at all: see [Connecting Slack](slack.md).
+- **Slack**: some workspaces need an admin to approve the app before you can install it.
 
 ## A chat is slow or expensive
 

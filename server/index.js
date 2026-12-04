@@ -520,7 +520,7 @@ async function handle(req, res) {
     }
   }
 
-  // --- the native Slack connector (a user or bot token, server/slack.js) ---
+  // --- the native Slack connector (a user token; no bot, no channel installs) ---
   if (p.startsWith("/api/slack/")) {
     try {
       const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
@@ -529,7 +529,6 @@ async function handle(req, res) {
       if (req.method === "GET" && p === "/api/slack/mentions") return sendJson(res, 200, { ok: true, mentions: await slack.mentions() });
       if (req.method === "GET" && p === "/api/slack/thread") return sendJson(res, 200, { ok: true, ...(await slack.thread(link(url.searchParams.get("url")))) });
       if (req.method === "POST" && p === "/api/slack/reply") return sendJson(res, 200, { ok: true, ...(await slack.reply({ ...link(body.url), text: body.text })) });
-      if (req.method === "POST" && p === "/api/slack/react") return sendJson(res, 200, { ok: true, ...(await slack.react({ ...link(body.url), name: body.name })) });
       return sendJson(res, 404, { ok: false, error: `no slack route for ${req.method} ${p}` });
     } catch (e) {
       return sendJson(res, 400, { ok: false, error: String(e.message || e) });
