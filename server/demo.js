@@ -606,7 +606,7 @@ const THREADS = {
 
 const slack = {
   configured: () => true,
-  status: async () => ({ configured: true, team: "Acme", teamId: "T0ACME", user: "alex", userId: "U0ALEX", url: "https://acme.slack.com/" }),
+  status: async () => ({ configured: true, mode: "user", team: "Acme", teamId: "T0ACME", user: "alex", userId: "U0ALEX", url: "https://acme.slack.com/" }),
   mentions: async () =>
     Object.entries(THREADS).map(([ts, t]) => {
       const m = t.messages.find((x) => x[1].includes("@Alex")) || t.messages[0];
@@ -618,6 +618,9 @@ const slack = {
   },
   reply: async () => {
     throw new Error("the demo workspace doesn't post replies");
+  },
+  react: async () => {
+    throw new Error("the demo workspace doesn't take reactions");
   },
   describeThread: async (link) => {
     const t = THREADS[link.threadTs];

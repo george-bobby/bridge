@@ -28,7 +28,7 @@ test("every key kept out of sessions' environment is write-only through Settings
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-env-"));
   const file = path.join(dir, ".env");
   const stripped = [...fs.readFileSync(path.join(__dirname, "..", "server", "env.js"), "utf8").matchAll(/^delete process\.env\.(\w+);/gm)].map((m) => m[1]);
-  assert.ok(stripped.includes("MODAL_TOKEN_ID") && stripped.includes("SLACK_USER_TOKEN"));
+  assert.ok(stripped.includes("MODAL_TOKEN_ID") && stripped.includes("SLACK_TOKEN"));
   fs.writeFileSync(file, stripped.map((k) => `${k}=value-of-${k}`).join("\n") + "\n");
   process.env.BRIDGE_ENV_FILE = file;
   delete require.cache[require.resolve("../server/env")];

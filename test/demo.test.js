@@ -128,14 +128,14 @@ test("Default is first and fixed; real projects reorder behind it", async () => 
 });
 
 test(".env editing keeps secrets out of responses and comments in the file", async () => {
-  await post("/api/env", { values: { GITHUB_LOGIN: "octocat", SLACK_USER_TOKEN: "xoxp-secret-value" } });
+  await post("/api/env", { values: { GITHUB_LOGIN: "octocat", SLACK_TOKEN: "xoxp-secret-value" } });
   const { entries, file } = await get("/api/env");
   const login = entries.find((e) => e.key === "GITHUB_LOGIN");
-  const token = entries.find((e) => e.key === "SLACK_USER_TOKEN");
+  const token = entries.find((e) => e.key === "SLACK_TOKEN");
   assert.strictEqual(login.value, "octocat");
   assert.deepStrictEqual([token.secret, token.set, token.value], [true, true, ""], "a secret is reported as set, never returned");
   assert.ok(!JSON.stringify(entries).includes("xoxp-secret-value"));
-  assert.match(fs.readFileSync(file, "utf8"), /^SLACK_USER_TOKEN=xoxp-secret-value$/m);
+  assert.match(fs.readFileSync(file, "utf8"), /^SLACK_TOKEN=xoxp-secret-value$/m);
   assert.strictEqual((await post("/api/env", { values: { "BAD KEY": "x" } })).status, 400);
 });
 
