@@ -1015,15 +1015,6 @@ final class AppModel {
         return ok
     }
 
-    /// A bot token can't reply as you: it reacts on the linked message instead, as the bot.
-    func reactInThread(_ name: String) async {
-        let link = slackSelected
-        await act {
-            try await API.post("/api/slack/react", ["url": link, "name": name])
-            self.say("Reacted :\(name): as Bridge")
-        }
-    }
-
     func session(forPermalink link: String) -> Session? {
         var ts = ""
         if let r = link.range(of: #"thread_ts=\d+\.\d+"#, options: .regularExpression) {

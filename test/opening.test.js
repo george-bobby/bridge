@@ -32,7 +32,7 @@ const ENV = {
   BRIDGE_PORT: String(PORT),
   BRIDGE_ENV_FILE: path.join(tmp, "none.env"),
   SLACK_USER_NAME: "Alex",
-  SLACK_TOKEN: "",
+  SLACK_USER_TOKEN: "",
   LINEAR_API_KEY: "",
   BRANCH_PREFIX: "test",
   STUB_LOG: path.join(tmp, "stub.log"),
