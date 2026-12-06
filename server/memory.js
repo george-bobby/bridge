@@ -127,13 +127,18 @@ function readIndex(dir) {
   }
 }
 
-/** Add one entry, one line, at the end; never a second line for a file already listed. */
+/** One line per file: a new one goes at the end; a listed one keeps its place and title and takes the new hook. */
 function addToIndex(text, { name, title, hook }) {
-  if (text.split("\n").some((l) => (l.match(ENTRY) || [, ""])[1] === name)) return text;
   const one = (s) => String(s || "").replace(/\s+/g, " ").trim();
-  const entry = `- [${one(title).replace(/[[\]]/g, "")}](${name})${one(hook) ? ` — ${one(hook)}` : ""}`;
+  const line = (t) => `- [${one(t).replace(/[[\]]/g, "")}](${name})${one(hook) ? ` — ${one(hook)}` : ""}`;
+  const lines = text.split("\n");
+  const at = lines.findIndex((l) => (l.match(ENTRY) || [, ""])[1] === name);
+  if (at >= 0) {
+    lines[at] = line(lines[at].match(/\[([^\]]*)\]/)[1]);
+    return lines.join("\n");
+  }
   const body = text.replace(/\s*$/, "");
-  return `${body ? `${body}\n\n` : ""}${entry}\n`;
+  return `${body ? `${body}\n\n` : ""}${line(title)}\n`;
 }
 
 /** Drop a file's entry, and its heading if that leaves the section empty. */
