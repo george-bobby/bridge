@@ -30,7 +30,12 @@ const propose = (name, text) => {
 test("an index entry stays one line, whatever the title or hook hold", () => {
   const text = memory.addToIndex("# Code\n", { name: "a.md", title: "Two\nlines [x]", hook: "a\n# Injected" });
   assert.equal(text, "# Code\n\n- [Two lines x](a.md) — a # Injected\n");
-  assert.equal(memory.addToIndex(text, { name: "a.md", title: "Again" }), text, "a file is listed once");
+  assert.equal(memory.addToIndex(text, { name: "a.md", title: "Again", hook: "a # Injected" }), text, "a file is listed once");
+  assert.equal(
+    memory.addToIndex("# Code\n- [Tabs](a.md) — old\n\n# Other\n", { name: "a.md", title: "a", hook: "new" }),
+    "# Code\n- [Tabs](a.md) — new\n\n# Other\n",
+    "an amended file keeps its place and title and takes the new hook",
+  );
 });
 
 test("a proposal is used only once approved, and approving lists it in the index", () => {
@@ -54,7 +59,10 @@ test("a proposal with an existing name amends that memory without a second index
   assert.equal(memory.list(id).proposals[0].updates, true);
   memory.approve(id, "feedback-tabs.md");
   assert.match(memory.read(id, "feedback-tabs.md").text, /except YAML/);
+  propose("feedback-tabs.md", topic("feedback-tabs", "Indent with tabs, except YAML", "Tabs, except YAML."));
+  memory.approve(id, "feedback-tabs.md");
   assert.equal(memory.read(id, "MEMORY.md").text.match(/feedback-tabs\.md/g).length, 1);
+  assert.match(memory.read(id, "MEMORY.md").text, /— Indent with tabs, except YAML$/m);
 });
 
 test("a proposal without frontmatter is refused; discarding drops it", () => {
