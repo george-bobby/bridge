@@ -87,7 +87,7 @@ struct RulesSettings: View {
                 Button("Save") { save() }
                     .buttonStyle(LButton(.primary, small: true)).disabled(!rules.dirty).help("Save (⌘S)")
             }
-            .frame(height: B.small)
+            .frame(height: B.small.z)
             Text(rules.reach)
                 .font(T.ui(12)).foregroundStyle(T.text3).fixedSize(horizontal: false, vertical: true).opacity(rules.loaded ? 1 : 0)
         }

@@ -46,11 +46,11 @@ struct AgentMark: View {
     let agent: AgentKind
     var size: CGFloat = 26
     var body: some View {
-        RoundedRectangle(cornerRadius: size * 0.27)
+        RoundedRectangle(cornerRadius: size.z * 0.27)
             .fill(agent == .claude ? agent.color : T.raised)
-            .overlay(RoundedRectangle(cornerRadius: size * 0.27).stroke(agent == .claude ? .clear : T.line, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: size.z * 0.27).stroke(agent == .claude ? .clear : T.line, lineWidth: 1))
             .overlay(Image(systemName: agent.symbol).font(T.ui(size * 0.5, .bold)).foregroundStyle(agent == .claude ? .white : agent.color))
-            .frame(width: size, height: size)
+            .frame(width: size.z, height: size.z)
     }
 }
 
@@ -246,11 +246,11 @@ struct UsageBar: View {
         GeometryReader { g in
             ZStack(alignment: .leading) {
                 Capsule().fill(T.line)
-                Capsule().fill(window.tone).frame(width: max(height, g.size.width * CGFloat((window.used ?? 0) / 100)))
+                Capsule().fill(window.tone).frame(width: max(height.z, g.size.width * CGFloat((window.used ?? 0) / 100)))
                     .opacity(window.used == nil ? 0 : 1)
             }
         }
-        .frame(height: height)
+        .frame(height: height.z)
     }
 }
 
@@ -268,7 +268,7 @@ struct UsageView: View {
     var content: some View {
         VStack(alignment: .leading, spacing: 18.z) {
             if model.usageProviders.isEmpty { ProgressView().controlSize(.small.z).frame(maxWidth: .infinity).padding(40.z) }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 360), spacing: 16.z, alignment: .top)], alignment: .leading, spacing: 16.z) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 360.z), spacing: 16.z, alignment: .top)], alignment: .leading, spacing: 16.z) {
                 ForEach(Array(model.usageProviders.enumerated()), id: \.element.id) { i, p in ProviderCard(provider: p).rise(i) }
             }
             HStack(spacing: 6.z) {

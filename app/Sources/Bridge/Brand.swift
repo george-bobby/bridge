@@ -59,9 +59,9 @@ struct NavIcon: View {
     var body: some View {
         if let b = Brand.of(icon) {
             // A mark fills its box where a symbol has air round it.
-            BrandShape(brand: b).frame(width: size * 0.92, height: size * 0.92).frame(width: size, height: size)
+            BrandShape(brand: b).frame(width: size.z * 0.92, height: size.z * 0.92).frame(width: size.z, height: size.z)
         } else {
-            Image(systemName: icon).font(.system(size: size, weight: weight))
+            Image(systemName: icon).font(T.ui(size, weight))
         }
     }
 }

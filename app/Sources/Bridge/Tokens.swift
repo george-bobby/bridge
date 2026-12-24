@@ -333,7 +333,7 @@ struct Breakdown: View {
                     HStack(spacing: 10.z) {
                         Text(r["name"].string).font(T.ui(12)).foregroundStyle(T.text2).lineLimit(1).frame(width: 130.z, alignment: .leading)
                         GeometryReader { g in
-                            Capsule().fill(T.accent.opacity(0.55)).frame(width: max(3, g.size.width * r["cost"].double / peak), height: 6.z)
+                            Capsule().fill(T.accent.opacity(0.55)).frame(width: max(3.z, g.size.width * r["cost"].double / peak), height: 6.z)
                                 .frame(maxHeight: .infinity, alignment: .center)
                         }
                         .frame(height: 14.z)

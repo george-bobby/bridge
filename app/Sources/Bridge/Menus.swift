@@ -138,7 +138,7 @@ struct PopoverButton<Content: View>: View {
             .popover(isPresented: $open.v, arrowEdge: .bottom) {
                 VStack(alignment: .leading, spacing: 0) { content() }
                     .padding(.vertical, 8.z)
-                    .frame(width: width)
+                    .frame(width: width.z)
             }
     }
 }
@@ -354,7 +354,7 @@ struct FlowRows: Layout {
     var spacing: CGFloat = 6
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        let width = proposal.width ?? 280
+        let width = proposal.width ?? 280.z, spacing = spacing.z
         var x: CGFloat = 0, y: CGFloat = 0, row: CGFloat = 0
         for s in subviews {
             let sz = s.sizeThatFits(.unspecified)
@@ -367,6 +367,7 @@ struct FlowRows: Layout {
 
     func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
         var x = bounds.minX, y = bounds.minY, row: CGFloat = 0
+        let spacing = spacing.z
         for s in subviews {
             let sz = s.sizeThatFits(.unspecified)
             if x > bounds.minX && x + sz.width > bounds.maxX { x = bounds.minX; y += row + spacing; row = 0 }

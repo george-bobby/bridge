@@ -433,7 +433,7 @@ extension AppModel {
 struct PaneArea: View {
     @Environment(AppModel.self) var model
 
-    static let stripWidth: CGFloat = 40
+    static var stripWidth: CGFloat { 40.z }
 
     var body: some View {
         GeometryReader { g in
@@ -534,10 +534,12 @@ struct DetailsResizer: View {
                     }
                     .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
                         .onChanged { v in
-                            if start.v == nil { start.v = min(model.detailsWidth, maxWidth ?? .infinity) }
+                            // The width is kept in points at 100%.
+                            let f = Zoom.shared.factor, most = (maxWidth ?? .infinity) / f
+                            if start.v == nil { start.v = min(model.detailsWidth, most) }
                             let lo = AppModel.detailsRange.lowerBound
-                            let hi = max(lo, min(AppModel.detailsRange.upperBound, maxWidth ?? .infinity))
-                            model.detailsWidth = min(max((start.v ?? 312) - v.translation.width, lo), hi)
+                            let hi = max(lo, min(AppModel.detailsRange.upperBound, most))
+                            model.detailsWidth = min(max((start.v ?? 312) - v.translation.width / f, lo), hi)
                         }
                         .onEnded { _ in start.v = nil })
                     .onTapGesture(count: 2) { withAnimation(M.snappy) { model.detailsWidth = 312 } }
@@ -611,7 +613,7 @@ struct PaneHeader: View {
     let focused: Bool
     let width: CGFloat
 
-    var narrow: Bool { width < 430 }
+    var narrow: Bool { width < 430.z }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -779,7 +781,7 @@ struct DropZones: View {
                                 .background(Capsule().fill(T.raised))
                                 .overlay(Capsule().stroke(T.line, lineWidth: 1))
                         }
-                        .frame(width: zone == .center ? w - 16 : w / 2 - 12)
+                        .frame(width: zone == .center ? w - 16.z : w / 2 - 12.z)
                         .padding(8.z)
                         .transition(.opacity)
                 }

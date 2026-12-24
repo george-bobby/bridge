@@ -34,14 +34,14 @@ struct ChangesView: View {
             } else {
                 // Side by side when there's room; stacked in a narrow split pane.
                 GeometryReader { g in
-                    if g.size.width >= 620 {
+                    if g.size.width >= 620.z {
                         HSplitView {
                             files.frame(minWidth: 240.z, idealWidth: 300.z, maxWidth: 380.z)
                             diffView.frame(minWidth: 300.z, maxWidth: .infinity, maxHeight: .infinity)
                         }
                     } else {
                         VSplitView {
-                            files.frame(minHeight: 200.z, idealHeight: min(g.size.height * 0.45, 380), maxHeight: .infinity)
+                            files.frame(minHeight: 200.z, idealHeight: min(g.size.height * 0.45, 380.z), maxHeight: .infinity)
                             diffView.frame(maxWidth: .infinity, minHeight: 160.z, maxHeight: .infinity)
                         }
                     }
@@ -229,7 +229,7 @@ struct ChangeRow: View {
             Spacer(minLength: 4.z)
             if let f = node.file { stats(f) } else { Text(verbatim: "\(node.count)").font(T.ui(10.5, .medium)).foregroundStyle(T.text3) }
         }
-        .padding(.leading, 8 + CGFloat(depth) * 14).padding(.trailing, 10.z)
+        .padding(.leading, (8 + CGFloat(depth) * 14).z).padding(.trailing, 10.z)
         .frame(height: 24.z)
         .background(alignment: .leading) { guides }
         .background(selected ? T.selected : hover.v ? T.hover : Color.clear)

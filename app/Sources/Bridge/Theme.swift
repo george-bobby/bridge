@@ -201,7 +201,7 @@ struct StatusIcon: View {
                 Circle().stroke(c, lineWidth: 1.5)
             case .progress, .review:
                 Circle().stroke(c, lineWidth: 1.5)
-                Pie(fraction: kind == .review ? 0.75 : 0.5).fill(c).padding(size * 0.2)
+                Pie(fraction: kind == .review ? 0.75 : 0.5).fill(c).padding(size.z * 0.2)
             case .done:
                 Circle().fill(c)
                 Image(systemName: "checkmark").font(T.ui(size * 0.5, .heavy)).foregroundStyle(T.panel)
@@ -210,13 +210,13 @@ struct StatusIcon: View {
                 Image(systemName: "xmark").font(T.ui(size * 0.45, .heavy)).foregroundStyle(T.panel)
             case .triage:
                 Circle().stroke(c, lineWidth: 1.5)
-                Circle().fill(c).padding(size * 0.3)
+                Circle().fill(c).padding(size.z * 0.3)
             case .attention:
                 Circle().fill(c)
                 Text("!").font(T.ui(size * 0.7, .heavy)).foregroundStyle(T.panel)
             }
         }
-        .frame(width: size, height: size)
+        .frame(width: size.z, height: size.z)
     }
 }
 
@@ -245,7 +245,7 @@ struct Ring: View {
                 .stroke(done == total ? T.accent : T.green, style: StrokeStyle(lineWidth: 2, lineCap: .round))
                 .rotationEffect(.degrees(-90))
         }
-        .frame(width: size, height: size)
+        .frame(width: size.z, height: size.z)
     }
 }
 
@@ -266,7 +266,7 @@ struct PriorityIcon: View {
                     ForEach(0..<3, id: \.self) { i in
                         RoundedRectangle(cornerRadius: 0.8)
                             .fill(i < lit ? T.text2 : T.text3.opacity(0.45))
-                            .frame(width: 3.z, height: CGFloat(5 + i * 3))
+                            .frame(width: 3.z, height: CGFloat(5 + i * 3).z)
                     }
                 }
             }
@@ -313,7 +313,7 @@ struct Avatar: View {
                     .clipShape(Circle())
             }
         }
-        .frame(width: size, height: size)
+        .frame(width: size.z, height: size.z)
     }
 
     static func initials(_ s: String) -> String {
@@ -350,7 +350,7 @@ struct HoverRow<Content: View>: View {
 
     var body: some View {
         content()
-            .frame(minHeight: height)
+            .frame(minHeight: height?.z)
             .padding(.horizontal, 20.z)
             .background(selected ? T.selected : hover.v ? T.hover : Color.clear)
             .overlay(alignment: .bottom) { if divider { RowDivider() } }
@@ -362,7 +362,7 @@ struct HoverRow<Content: View>: View {
 /// The hairline between list rows.
 struct RowDivider: View {
     var inset: CGFloat = 20
-    var body: some View { Rectangle().fill(T.line.opacity(0.7)).frame(height: 1).padding(.horizontal, inset) }
+    var body: some View { Rectangle().fill(T.line.opacity(0.7)).frame(height: 1).padding(.horizontal, inset.z) }
 }
 
 /// Group header in a list: icon, label, count — on a faint band.
@@ -485,8 +485,8 @@ struct IconFace: View {
             // A symbol effect stops as soon as `spinning` goes false; a
             // repeatForever rotation could keep turning after the load ended.
             .symbolEffect(.rotate, options: .repeat(.continuous), isActive: spinning)
-            .frame(width: size, height: size)
-            .background(RoundedRectangle(cornerRadius: B.radius(size), style: .continuous).fill(hover.v && enabled ? T.hover : on ? T.selected : .clear))
+            .frame(width: size.z, height: size.z)
+            .background(RoundedRectangle(cornerRadius: B.radius(size).z, style: .continuous).fill(hover.v && enabled ? T.hover : on ? T.selected : .clear))
             .contentShape(Rectangle())
             .hoverBox(hover)
     }
@@ -551,13 +551,13 @@ private struct LButtonBody<Label: View>: View {
     }
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: B.radius(height), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: B.radius(height).z, style: .continuous)
         label
             .font(T.ui(height < B.regular ? 11.5 : 12.5, .medium))
             .labelStyle(ButtonLabel())
             .foregroundStyle(kind == .primary ? .white : kind == .danger ? T.red : T.text)
             .padding(.horizontal, square ? 0 : height < B.regular ? 9.z : 12.z)
-            .frame(width: square ? height : nil, height: height)
+            .frame(width: square ? height.z : nil, height: height.z)
             .background(shape.fill(fill))
             .overlay(shape.fill(.white.opacity(kind == .primary && hover.v ? 0.08 : 0)))
             .overlay(shape.stroke(kind == .primary || kind == .ghost ? Color.clear : T.line, lineWidth: 1))
@@ -675,7 +675,7 @@ extension View {
 
     /// The grouped-card surface shared by Settings and Usage.
     func card(radius: CGFloat = 12) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: radius.z, style: .continuous)
         return self
             .background(T.raised.opacity(0.5), in: shape)
             .clipShape(shape)
@@ -683,7 +683,7 @@ extension View {
     }
 
     func floatingPanel(radius: CGFloat = 14) -> some View {
-        let shape = RoundedRectangle(cornerRadius: radius, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: radius.z, style: .continuous)
         return self
             .background(T.raised.opacity(0.72), in: shape)
             .background(.regularMaterial, in: shape)

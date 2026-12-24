@@ -79,7 +79,7 @@ struct PlanRing: View {
                 .rotationEffect(.degrees(-90))
             if progress >= 1 { Image(systemName: "checkmark").font(T.ui(size * 0.45, .bold)).foregroundStyle(T.green) }
         }
-        .frame(width: size, height: size)
+        .frame(width: size.z, height: size.z)
         .animation(M.snappy, value: progress)
     }
 }
@@ -190,7 +190,7 @@ struct PlanSection: View {
                         GeometryReader { g in
                             ZStack(alignment: .leading) {
                                 Capsule().fill(T.line)
-                                Capsule().fill(plan.finished ? T.green : T.accent).frame(width: max(4, g.size.width * plan.progress))
+                                Capsule().fill(plan.finished ? T.green : T.accent).frame(width: max(4.z, g.size.width * plan.progress))
                             }
                         }
                         .frame(height: 5.z)

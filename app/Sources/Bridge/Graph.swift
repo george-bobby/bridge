@@ -27,7 +27,7 @@ struct SourceControlView: View {
                 EmptyState(icon: "folder.badge.questionmark", title: "Not a git checkout", detail: status.v["dir"].string)
             } else {
                 GeometryReader { g in
-                    if g.size.width >= 680 {
+                    if g.size.width >= 680.z {
                         HSplitView {
                             sidebar.frame(minWidth: 280.z, idealWidth: 360.z, maxWidth: 460.z)
                             detail.frame(minWidth: 300.z, maxWidth: .infinity, maxHeight: .infinity)
@@ -54,7 +54,7 @@ struct SourceControlView: View {
             GeometryReader { g in
                 let rows = ChangeNode.rows(ChangeNode.tree(status.v["files"].array), collapsed: collapsed.v).count
                 VStack(spacing: 0) {
-                    changesSection.frame(height: min(max(CGFloat(rows) * 24 + 42, 74), max(74, g.size.height / 3)))
+                    changesSection.frame(height: min(max((CGFloat(rows) * 24 + 42).z, 74.z), max(74.z, g.size.height / 3)))
                     graphSection.frame(maxHeight: .infinity)
                 }
             }
@@ -360,7 +360,7 @@ struct CommitRow: View {
     var body: some View {
         HStack(spacing: 6.z) {
             GraphLanes(row: row, head: commit["head"].bool)
-                .frame(width: 8 + CGFloat(lanes) * CommitGraph.lane, height: 24.z)
+                .frame(width: (8 + CGFloat(lanes) * CommitGraph.lane).z, height: 24.z)
                 .clipped()
             Text(commit["subject"].string).font(T.ui(12.5, commit["head"].bool ? .semibold : .regular)).foregroundStyle(T.text).lineLimit(1)
             Spacer(minLength: 4.z)
@@ -389,8 +389,9 @@ struct GraphLanes: View {
     let head: Bool
 
     var body: some View {
+        let lane = CommitGraph.lane.z, left = 8.z, r = 4.z
         Canvas { ctx, size in
-            let x = { (i: Int) in 8 + CGFloat(i) * CommitGraph.lane }
+            let x = { (i: Int) in left + CGFloat(i) * lane }
             let mid = size.height / 2
             func stroke(_ s: GraphRow.Seg, _ y0: CGFloat, _ y1: CGFloat) {
                 var p = Path()
@@ -403,7 +404,7 @@ struct GraphLanes: View {
             for s in row.up { stroke(s, 0, mid) }
             for s in row.down { stroke(s, mid, size.height) }
             let c = CommitGraph.palette[row.color % CommitGraph.palette.count]
-            let dot = CGRect(x: x(row.col) - 4, y: mid - 4, width: 8, height: 8)
+            let dot = CGRect(x: x(row.col) - r, y: mid - r, width: 2 * r, height: 2 * r)
             if head {
                 ctx.fill(Path(ellipseIn: dot), with: .color(T.panel))
                 ctx.stroke(Path(ellipseIn: dot.insetBy(dx: 0.5, dy: 0.5)), with: .color(c), lineWidth: 2)

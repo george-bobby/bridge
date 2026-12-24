@@ -10,9 +10,9 @@ import SwiftUI
 struct ChatPage: View {
     @Environment(AppModel.self) var model
 
-    static let minWidth: CGFloat = 320
+    static var minWidth: CGFloat { 320.z }
     /// What the middle keeps, at least; narrower, the panel is a strip.
-    static let mainMin: CGFloat = 420
+    static var mainMin: CGFloat { 420.z }
 
     var body: some View {
         GeometryReader { g in
@@ -350,7 +350,7 @@ struct OrchestratorAsks: View {
     /// Summary and its window, one split button: the chevron only ever
     /// changes how far back the summary goes.
     var summary: some View {
-        let shape = RoundedRectangle(cornerRadius: B.radius(B.small), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: B.radius(B.small).z, style: .continuous)
         return HStack(spacing: 0) {
             Button { Task { await model.brief(runId) } } label: { Label("Summary", systemImage: "sparkles.rectangle.stack") }
                 .buttonStyle(LButton(.ghost, small: true))

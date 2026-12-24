@@ -29,7 +29,7 @@ struct ChatView: View {
                 if model.showsDetails && !model.isSplit {
                     HStack(spacing: 0) {
                         DetailsResizer(maxWidth: nil)
-                        DetailsPanel(id: id).frame(width: model.detailsWidth)
+                        DetailsPanel(id: id).frame(width: model.detailsWidth.z)
                     }
                     // A drag let go over the details still means "beside it".
                     .overlay { if model.paneDragActive { inspectorCatcher } }
@@ -1089,8 +1089,8 @@ struct ComposerChip: View {
             if !text.isEmpty { Text(text).font(T.ui(12, .medium)) }
         }
         .foregroundStyle(warn ? T.orange : T.text2)
-        .padding(.horizontal, 8.z).frame(minWidth: B.regular).frame(height: B.regular)
-        .background(RoundedRectangle(cornerRadius: B.radius(B.regular), style: .continuous).fill(hover.v ? T.hover : .clear))
+        .padding(.horizontal, 8.z).frame(minWidth: B.regular.z).frame(height: B.regular.z)
+        .background(RoundedRectangle(cornerRadius: B.radius(B.regular).z, style: .continuous).fill(hover.v ? T.hover : .clear))
         .hoverBox(hover)
     }
 }

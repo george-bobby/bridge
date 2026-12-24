@@ -5,6 +5,7 @@ Settings opens in the window (`⌘,`, or Settings at the bottom of the sidebar),
 ## General
 
 - **Theme**: light, dark, or follow macOS.
+- **Zoom**: the size of everything in the window, text and controls, from 75% to 200%; 100% by default. `⌘+`, `⌘-` and `⌘0` change it too (View › Zoom In, Zoom Out, Actual Size).
 - **Hide merged chats**: on by default. Merged chats leave their project in the sidebar; Sessions and `⌘K` still list them, and pinned ones stay pinned.
 - **Jump to the latest message when I send**: off by default, so sending keeps your place and the chat follows the reply only if you were already at the end.
 - **Keep the Mac awake**: so sessions keep working while you're away from it.

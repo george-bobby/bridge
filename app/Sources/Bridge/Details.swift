@@ -136,7 +136,7 @@ struct DetailsPanel: View {
     @ViewBuilder var content: some View {
         let s = model.sessions.first { $0.id == id }
         if compact {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 250), spacing: 28.z, alignment: .top)], alignment: .leading, spacing: 22.z) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 250.z), spacing: 28.z, alignment: .top)], alignment: .leading, spacing: 22.z) {
                 sections(s)
             }
         } else {
@@ -683,7 +683,7 @@ struct ReportView: View {
     let parsed: JSON
     @StateObject private var more = Box(false)
     @StateObject private var full = Box<CGFloat>(0)
-    private let folded: CGFloat = 140
+    private var folded: CGFloat { 140.z }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10.z) {
@@ -693,10 +693,10 @@ struct ReportView: View {
                     MarkdownText(text: tldr, size: 12.5, color: NT.text2)
                         .fixedSize(horizontal: false, vertical: true)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { full.v = $0 }
-                        .frame(maxHeight: more.v || full.v <= folded + 8 ? nil : folded, alignment: .top)
+                        .frame(maxHeight: more.v || full.v <= folded + 8.z ? nil : folded, alignment: .top)
                         .clipped()
                         .mask(fade)
-                    if full.v > folded + 8 {
+                    if full.v > folded + 8.z {
                         LinkButton(more.v ? "Show less" : "Show more") { withAnimation(M.snappy) { more.v.toggle() } }
                     }
                 }

@@ -407,8 +407,8 @@ struct ImageTile: View {
         let shape = RoundedRectangle(cornerRadius: 8.z, style: .continuous)
         Group {
             if let i = img.v {
-                let h: CGFloat = 120
-                let w = min(260, max(60, h * i.size.width / max(1, i.size.height)))
+                let h = 120.z
+                let w = min(260.z, max(60.z, h * i.size.width / max(1, i.size.height)))
                 Image(nsImage: i).resizable().scaledToFill().frame(width: w, height: h).clipped()
             } else {
                 Image(systemName: missing.v ? "photo.badge.exclamationmark" : "photo").font(T.ui(18)).foregroundStyle(T.text3)

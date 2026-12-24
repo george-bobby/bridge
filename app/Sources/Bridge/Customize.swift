@@ -27,10 +27,10 @@ struct SkillAgentMark: View {
     var size: CGFloat = 22
     var body: some View {
         if agent == "shared" {
-            RoundedRectangle(cornerRadius: size * 0.27).fill(T.raised)
-                .overlay(RoundedRectangle(cornerRadius: size * 0.27).stroke(T.line, lineWidth: 1))
+            RoundedRectangle(cornerRadius: size.z * 0.27).fill(T.raised)
+                .overlay(RoundedRectangle(cornerRadius: size.z * 0.27).stroke(T.line, lineWidth: 1))
                 .overlay(Image(systemName: "person.2.fill").font(T.ui(size * 0.42, .semibold)).foregroundStyle(T.text2))
-                .frame(width: size, height: size)
+                .frame(width: size.z, height: size.z)
         } else {
             AgentMark(agent: AgentKind.of(agent), size: size)
         }
@@ -389,9 +389,9 @@ struct NewSkillForm: View {
             Text(label).font(T.ui(11.5, .medium)).foregroundStyle(T.text3)
             TextField("", text: text, prompt: Text(placeholder).foregroundStyle(T.text3))
                 .textFieldStyle(.plain).font(T.ui(13))
-                .padding(.horizontal, 10.z).frame(height: B.regular)
-                .background(RoundedRectangle(cornerRadius: B.radius(B.regular), style: .continuous).fill(T.raised))
-                .overlay(RoundedRectangle(cornerRadius: B.radius(B.regular), style: .continuous).stroke(T.line, lineWidth: 1))
+                .padding(.horizontal, 10.z).frame(height: B.regular.z)
+                .background(RoundedRectangle(cornerRadius: B.radius(B.regular).z, style: .continuous).fill(T.raised))
+                .overlay(RoundedRectangle(cornerRadius: B.radius(B.regular).z, style: .continuous).stroke(T.line, lineWidth: 1))
         }
     }
 }

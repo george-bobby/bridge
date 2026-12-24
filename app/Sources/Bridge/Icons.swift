@@ -19,19 +19,19 @@ struct FileGlyph: View {
             switch g {
             case .badge(let text, let fill, let ink):
                 Text(verbatim: text)
-                    .font(.system(size: size * (text.count > 2 ? 0.40 : 0.48), weight: .heavy, design: .rounded))
+                    .font(.system(size: size.z * (text.count > 2 ? 0.40 : 0.48), weight: .heavy, design: .rounded))
                     .tracking(-0.3)
                     .foregroundStyle(ink)
                     .lineLimit(1).minimumScaleFactor(0.5)
-                    .frame(width: size * 0.86, height: size * 0.86)
-                    .background(RoundedRectangle(cornerRadius: size * 0.2, style: .continuous).fill(fill))
+                    .frame(width: size.z * 0.86, height: size.z * 0.86)
+                    .background(RoundedRectangle(cornerRadius: size.z * 0.2, style: .continuous).fill(fill))
             case .symbol(let symbol, let tint):
                 Image(systemName: symbol)
                     .font(T.ui(size * (folder ? 0.78 : 0.74), .semibold))
                     .foregroundStyle(tint)
             }
         }
-        .frame(width: size, height: size)
+        .frame(width: size.z, height: size.z)
         .accessibilityHidden(true)
     }
 

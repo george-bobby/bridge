@@ -552,7 +552,7 @@ final class RichTextView: NSTextView {
         let bounds: CGSize
 
         func origin(_ size: CGSize) -> CGPoint {
-            let gap: CGFloat = 6, edge: CGFloat = 8
+            let gap = 6.z, edge = 8.z
             let above = top.minY - gap - size.height >= edge
             let line = above ? top : bottom
             let y = above ? top.minY - gap - size.height : bottom.maxY + gap
@@ -653,7 +653,7 @@ struct SelectionChip: View {
     }
 
     func chip(_ s: TranscriptSelection.Spot) -> some View {
-        let shape = RoundedRectangle(cornerRadius: B.radius(B.small) + 2, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: (B.radius(B.small) + 2).z, style: .continuous)
         return HStack(spacing: 0) {
             IconButton(icon: "text.quote", size: B.small) {
                 model.quoteIntoComposer(s.text, into: selection.runId)

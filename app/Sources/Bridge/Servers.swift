@@ -234,17 +234,17 @@ struct MCPMark: View {
 
     var body: some View {
         let tone = server.status == "unknown" && checking ? T.yellow : MCPStatus.tone(server.status)
-        RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
+        RoundedRectangle(cornerRadius: size.z * 0.27, style: .continuous)
             .fill(T.raised)
-            .overlay(RoundedRectangle(cornerRadius: size * 0.27, style: .continuous).stroke(T.line, lineWidth: 1))
+            .overlay(RoundedRectangle(cornerRadius: size.z * 0.27, style: .continuous).stroke(T.line, lineWidth: 1))
             .overlay(Image(systemName: server.scope == "claudeai" ? "cloud" : server.remote ? "globe" : "terminal").font(T.ui(size * 0.42, .medium)).foregroundStyle(server.enabled ? T.text2 : T.text3))
             .overlay(alignment: .bottomTrailing) {
-                Circle().fill(tone).frame(width: size * 0.3, height: size * 0.3)
+                Circle().fill(tone).frame(width: size.z * 0.3, height: size.z * 0.3)
                     .overlay(Circle().stroke(T.panel, lineWidth: 2))
                     .offset(x: 2.z, y: 2.z)
                     .opacity(server.status == "unknown" && !checking ? 0.6 : 1)
             }
-            .frame(width: size, height: size)
+            .frame(width: size.z, height: size.z)
             .opacity(server.enabled ? 1 : 0.7)
     }
 }
@@ -354,7 +354,7 @@ struct AgentCards: View {
             AgentCard(agent: a, list: store.list(a), checking: store.checking(a), on: store.selected == a.rawValue) {
                 store.selected = a.rawValue
             }
-            .frame(minWidth: min)
+            .frame(minWidth: min?.z)
         }
     }
 }
@@ -896,7 +896,7 @@ struct MCPToolsSheet: View {
         VStack(spacing: 0) {
             header
             Hairline()
-            content.frame(height: height)
+            content.frame(height: height.z)
             if let note = data?["note"].nonEmpty {
                 Hairline()
                 Label(note, systemImage: "info.circle").font(T.ui(11.5)).foregroundStyle(T.text3)

@@ -631,7 +631,7 @@ struct BoardView: View {
             }
             GeometryReader { g in
                 // Columns share the width, down to 220pt each; below that the board scrolls.
-                let width = max(220, (g.size.width - 40 - 48) / 5)
+                let width = max(220.z, (g.size.width - 40.z - 48.z) / 5)
                 let cols = columns
                 ScrollView(.horizontal) {
                     HStack(alignment: .top, spacing: 12.z) {

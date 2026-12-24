@@ -74,8 +74,8 @@ struct SendButton: View {
     @StateObject private var open = Box(false)
     @ObservedObject private var data = ComposerData.shared
 
-    static let size: CGFloat = 26
-    static var shape: RoundedRectangle { RoundedRectangle(cornerRadius: B.radius(size), style: .continuous) }
+    static var size: CGFloat { 26.z }
+    static var shape: RoundedRectangle { RoundedRectangle(cornerRadius: B.radius(26).z, style: .continuous) }
 
     var body: some View {
         let steers = model.canSteer(runId)
@@ -108,7 +108,7 @@ struct SendButton: View {
 
     func chevron(_ steers: Bool) -> some View {
         Button { open.v.toggle() } label: {
-            SendSegment(width: 17) {
+            SendSegment(width: 17.z) {
                 Image(systemName: "chevron.down").font(T.ui(8.5, .bold)).rotationEffect(.degrees(open.v ? 180 : 0))
             }
         }

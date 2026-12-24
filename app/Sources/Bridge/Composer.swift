@@ -168,7 +168,7 @@ struct PickRow<Lead: View, Trail: View>: View {
                 .opacity(checked ? 1 : 0).frame(width: 14.z)
         }
         .padding(.horizontal, 10.z)
-        .frame(height: height)
+        .frame(height: height.z)
         .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(highlighted ? T.selected : .clear))
         .contentShape(Rectangle())
     }
@@ -232,9 +232,9 @@ struct PickerChip<Lead: View>: View {
                 .rotationEffect(.degrees(open ? 180 : 0))
         }
         .foregroundStyle(warn ? T.orange : T.text2)
-        .padding(.horizontal, 8.z).frame(height: B.regular)
-        .background(RoundedRectangle(cornerRadius: B.radius(B.regular), style: .continuous).fill(open ? T.selected : hover.v ? T.hover : .clear))
-        .overlay(RoundedRectangle(cornerRadius: B.radius(B.regular), style: .continuous).stroke(warn ? T.orange.opacity(0.35) : .clear, lineWidth: 1))
+        .padding(.horizontal, 8.z).frame(height: B.regular.z)
+        .background(RoundedRectangle(cornerRadius: B.radius(B.regular).z, style: .continuous).fill(open ? T.selected : hover.v ? T.hover : .clear))
+        .overlay(RoundedRectangle(cornerRadius: B.radius(B.regular).z, style: .continuous).stroke(warn ? T.orange.opacity(0.35) : .clear, lineWidth: 1))
         .contentShape(Rectangle())
         .hoverBox(hover)
         .animation(M.snappy, value: open)
@@ -457,7 +457,7 @@ struct ModelPanel: View {
                 if case .item = e { return h + 41 }
                 if case .empty = e { return h + 170 }
                 return h + 30
-            })))
+            })).z)
             .onChange(of: hi.v) { if items.indices.contains(hi.v) { withAnimation(M.hover) { proxy.scrollTo(items[hi.v].id) } } }
         }
     }
@@ -775,7 +775,7 @@ struct ContextButton: View {
             GeometryReader { g in
                 ZStack(alignment: .leading) {
                     Capsule().fill(T.line)
-                    Capsule().fill(tone).frame(width: max(6, g.size.width * f))
+                    Capsule().fill(tone).frame(width: max(6.z, g.size.width * f))
                 }
             }
             .frame(height: 6.z)
@@ -995,7 +995,7 @@ struct PromptEditor: View {
                     .scrollContentBackground(.hidden)
                     .scrollIndicators(.never)
                     .focused(focused)
-                    .frame(height: min(maxHeight, max(minHeight, measured.v)))
+                    .frame(height: min(maxHeight.z, max(minHeight.z, measured.v)))
                     .background(alignment: .topLeading) { sizer }
             }
             .overlay(alignment: .topLeading) {
@@ -1245,7 +1245,7 @@ struct TriggerMenu: View {
                         .padding(4.z)
                     }
                     .scrollIndicators(.never)
-                    .frame(height: min(CGFloat(items.count) * 39 + 8, 290))
+                    .frame(height: min(CGFloat(items.count) * 39 + 8, 290).z)
                     .onChange(of: highlight) { if items.indices.contains(highlight) { proxy.scrollTo(items[highlight].id) } }
                 }
             }
@@ -1253,7 +1253,8 @@ struct TriggerMenu: View {
             KeyHints(hints: [("↑↓", "navigate"), ("↩", trigger.kind == .session ? "reference" : "insert"), ("esc", "dismiss")])
                 .padding(.horizontal, 12.z).frame(height: 28.z)
         }
-        .frame(width: 500.z)
+        // Never wider than the composer it opens from (a narrow pane, a zoomed page).
+        .frame(maxWidth: 500.z)
         .background(T.raised, in: RoundedRectangle(cornerRadius: 11.z, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 11.z, style: .continuous).stroke(T.rim, lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: 11.z, style: .continuous))
@@ -1605,7 +1606,7 @@ struct ProjectPanel: View {
                 }
                 .padding(5.z)
             }
-            .frame(height: min(CGFloat(hits.count) * 41 + 10, 280))
+            .frame(height: min(CGFloat(hits.count) * 41 + 10, 280).z)
             Hairline()
             Button(action: add) {
                 PickRow(title: "Add project…", dim: true, height: 34) { Image(systemName: "plus").font(T.ui(11, .semibold)).foregroundStyle(T.text3) } trail: { EmptyView() }

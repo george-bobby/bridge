@@ -283,7 +283,7 @@ struct LinearBoard: View {
     var body: some View {
         GeometryReader { g in
             let n = CGFloat(max(groups.count, 1))
-            let width = min(360, max(270, (g.size.width - 40 - 12 * (n - 1)) / n))
+            let width = min(360.z, max(270.z, (g.size.width - 40.z - 12.z * (n - 1)) / n))
             ScrollView(.horizontal) {
                 HStack(alignment: .top, spacing: 12.z) {
                     ForEach(groups) { group in
@@ -291,7 +291,7 @@ struct LinearBoard: View {
                             .transition(.opacity.combined(with: .scale(scale: 0.98)))
                     }
                     if groups.isEmpty {
-                        EmptyState(icon: "rectangle.split.3x1", title: "No issues", detail: "Nothing matches this view.").frame(width: g.size.width - 40)
+                        EmptyState(icon: "rectangle.split.3x1", title: "No issues", detail: "Nothing matches this view.").frame(width: g.size.width - 40.z)
                     }
                 }
                 .animation(M.snappy, value: groups.map { "\($0.id):\($0.issues.map(\.key))" })

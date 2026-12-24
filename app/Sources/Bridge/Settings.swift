@@ -49,7 +49,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     }
     var blurb: String {
         switch self {
-        case .general: return "Light or dark, which chats the sidebar keeps, where a chat scrolls when you send, and whether the Mac stays awake."
+        case .general: return "Light or dark and how big, which chats the sidebar keeps, where a chat scrolls when you send, and whether the Mac stays awake."
         case .agents: return "The agents on this Mac, and what a new session starts with."
         case .rules: return "The house rules every agent follows, in every repo."
         case .servers: return "Every agent's MCP servers, their status and tools. Changes go into the agent's own config."
@@ -493,7 +493,7 @@ struct SInput: View {
         .font(mono ? T.mono(12) : T.ui(12.5))
         .focused($focused)
         .padding(.horizontal, 9.z)
-        .frame(width: width == .infinity ? nil : width, height: 28.z)
+        .frame(width: width == .infinity ? nil : width.z, height: 28.z)
         .frame(maxWidth: width == .infinity ? .infinity : nil)
         .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(T.bg.opacity(0.6)))
         .overlay(RoundedRectangle(cornerRadius: 7.z, style: .continuous).stroke(focused ? T.accent.opacity(0.7) : T.line, lineWidth: 1))
@@ -597,7 +597,7 @@ struct Dots: View {
         Text(verbatim: "••••••••••")
             .font(T.mono(12)).foregroundStyle(T.text3)
             .padding(.horizontal, 9.z)
-            .frame(width: width, height: 28.z, alignment: .leading)
+            .frame(width: width.z, height: 28.z, alignment: .leading)
             .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(T.bg.opacity(0.6)))
             .overlay(RoundedRectangle(cornerRadius: 7.z, style: .continuous).stroke(T.line, lineWidth: 1))
             .accessibilityLabel("Hidden value")

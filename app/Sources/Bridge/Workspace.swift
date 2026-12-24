@@ -9,7 +9,7 @@ struct Sidebar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Clears the traffic lights and the sidebar/back/forward row.
-            Color.clear.frame(height: Chrome.top + 20)
+            Color.clear.frame(height: Chrome.top + 20.z)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: 2.z) {
@@ -368,12 +368,12 @@ struct ProjectBadge: View {
     let project: Project
     var size: CGFloat = 18
     var body: some View {
-        RoundedRectangle(cornerRadius: size * 0.28, style: .continuous).fill(project.root ? T.text3.opacity(0.75) : Avatar.color(for: project.name))
+        RoundedRectangle(cornerRadius: size.z * 0.28, style: .continuous).fill(project.root ? T.text3.opacity(0.75) : Avatar.color(for: project.name))
             .overlay {
                 if project.root { Image(systemName: "house.fill").font(T.ui(size * 0.5, .semibold)).foregroundStyle(.white) }
                 else { Text(project.name.prefix(1).uppercased()).font(T.ui(size * 0.58, .bold)).foregroundStyle(.white) }
             }
-            .frame(width: size, height: size)
+            .frame(width: size.z, height: size.z)
     }
 }
 

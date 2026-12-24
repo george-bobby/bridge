@@ -396,7 +396,7 @@ struct RootView: View {
                     .disabled(model.forwardStack.isEmpty)
             }
             .frame(height: 28.z)
-            .padding(.leading, Chrome.buttonsLeft).padding(.top, Chrome.center(sidebarHidden: model.sidebarHidden) - 14)
+            .padding(.leading, Chrome.buttonsLeft).padding(.top, Chrome.center(sidebarHidden: model.sidebarHidden) - 14.z)
             .ignoresSafeArea()
         }
         .overlay {
@@ -528,7 +528,7 @@ struct Breathe: ViewModifier {
 struct Logo: View {
     var size: CGFloat = 20
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: size.z * 0.225, style: .continuous)
         // Heavier strokes and no hangers at sidebar sizes, as the icon does at 16/32px.
         let small = size < 24
         ZStack {
@@ -539,7 +539,7 @@ struct Logo: View {
                 .fill(LinearGradient(colors: [Color(red: 0.48, green: 0.51, blue: 0.94), T.accent, Color(red: 0.23, green: 0.17, blue: 0.61)], startPoint: .top, endPoint: .bottom))
         }
         .overlay(shape.strokeBorder(Color.black.opacity(0.08), lineWidth: max(0.5, size * 0.012)))
-        .frame(width: size, height: size)
+        .frame(width: size.z, height: size.z)
     }
 }
 
@@ -761,14 +761,14 @@ struct SessionIcon: View {
 /// A faint ring with a third of it turning clockwise once a second, round a dot.
 struct LiveIcon: View {
     var size: CGFloat = 14
-    var body: some View { LayerIcon(kind: .live).frame(width: size, height: size).allowsHitTesting(false) }
+    var body: some View { LayerIcon(kind: .live).frame(width: size.z, height: size.z).allowsHitTesting(false) }
 }
 
 /// A dot with a ring swelling out of it and fading, every 1.4 s.
 struct PulseDot: View {
     let color: Color
     var size: CGFloat = 6
-    var body: some View { LayerIcon(kind: .pulse(NSColor(color))).frame(width: size, height: size).allowsHitTesting(false) }
+    var body: some View { LayerIcon(kind: .pulse(NSColor(color))).frame(width: size.z, height: size.z).allowsHitTesting(false) }
 }
 
 /// LiveIcon and PulseDot, turned by Core Animation in the render server: a

@@ -114,11 +114,11 @@ struct TaskMark: View {
     var body: some View {
         let tone = TaskTone.color(task.status)
         ZStack {
-            RoundedRectangle(cornerRadius: size * 0.28, style: .continuous).fill(tone.opacity(0.12))
-            RoundedRectangle(cornerRadius: size * 0.28, style: .continuous).stroke(tone.opacity(0.35), lineWidth: 1)
+            RoundedRectangle(cornerRadius: size.z * 0.28, style: .continuous).fill(tone.opacity(0.12))
+            RoundedRectangle(cornerRadius: size.z * 0.28, style: .continuous).stroke(tone.opacity(0.35), lineWidth: 1)
             Image(systemName: task.icon).font(T.ui(size * 0.44, .medium)).foregroundStyle(tone)
         }
-        .frame(width: size, height: size)
+        .frame(width: size.z, height: size.z)
         .overlay(alignment: .bottomTrailing) {
             Group {
                 if task.running { LiveIcon(size: size * 0.42) } else {

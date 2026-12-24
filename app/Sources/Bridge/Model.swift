@@ -518,7 +518,7 @@ final class AppModel {
     var inspectorShown = !UserDefaults.standard.bool(forKey: "inspector.hidden") {
         didSet { UserDefaults.standard.set(!inspectorShown, forKey: "inspector.hidden") }
     }
-    /// Width of the details column, dragged from its leading edge (`DetailsResizer`).
+    /// Width of the details column at 100% zoom, dragged from its leading edge (`DetailsResizer`).
     static let detailsRange: ClosedRange<CGFloat> = 260...560
     var detailsWidth: CGFloat = {
         let w = UserDefaults.standard.double(forKey: "details.width")
