@@ -130,8 +130,27 @@ function client(send) {
   };
 }
 
+/** What a JSON-RPC error says, never the protocol method it answered: its
+ *  message, and a detail its data carries as words (not just a kind's name). */
+function rpcWords(e) {
+  const d = (e && e.data) || "";
+  const more = [typeof d === "string" ? d : "", d.message, d.details, d.detail].find((x) => typeof x === "string" && /\s/.test(x)) || "";
+  const msg = String((e && e.message) || "").trim();
+  return [msg, more && !msg.includes(more) ? more : ""].filter(Boolean).join(": ") || "failed";
+}
+
+/** The last lines an agent wrote to stderr, without a log line's time, level and source. */
+function lastWords(stderr) {
+  const lines = String(stderr || "")
+    .split("\n")
+    .map((l) => l.replace(/^\S*\d{4}-\d\d-\d\dT\S+\s+(?:WARN|ERROR)\s+(?:[\w:{}=.-]+:\s+)?/, "").trim())
+    .filter(Boolean);
+  return clipText(lines.slice(-3).join(" "), 600, "…");
+}
+
 /** A translator for one turn: `line(json)` returns Claude-shaped events,
- *  `end()` returns whatever closes the turn. Codex's (`appServer`) and
+ *  `end(stderr)` returns whatever closes the turn (a turn that ends without
+ *  its answer fails in the agent's last words on stderr). Codex's (`appServer`) and
  *  Devin's (`acp`) also answer back through `opts.send` and start with
  *  `prompt(text)`. */
 function adapter(agent, opts = {}) {
@@ -218,8 +237,9 @@ function cursor() {
       }
       return line(ev);
     },
-    end() {
-      return resulted ? [] : result({ subtype: "error", result: "Cursor ended without finishing the turn" });
+    /** Cursor exits with its error on stderr and nothing on stdout (offline, signed out). */
+    end(stderr = "") {
+      return resulted ? [] : result({ subtype: "error", result: lastWords(stderr) || "Cursor ended without finishing the turn" });
     },
   };
 }
@@ -265,6 +285,7 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
   let last = "";
   let window = 0;
   let counted = "";
+  let trouble = ""; // what Codex last said went wrong (its `error` notices while it retries)
   const usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0 };
   const deltas = new Set(); // items whose text streamed
   const opened = new Set(); // tool items already shown
@@ -273,15 +294,15 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
     resulted = true;
     return [...p.close(), { type: "result", subtype: "success", result: last, duration_ms: Date.now() - started, usage, total_cost_usd: 0, ...(window ? { modelUsage: { [model || "codex"]: { contextWindow: window } } } : {}), ...extra }];
   };
-  // What Codex said, never the protocol method it answered.
-  const fail = (_method, e) => (resulted ? [] : result({ subtype: "error", result: e.message || "Codex failed" }));
+  const fail = (e) => (resulted ? [] : result({ subtype: "error", result: rpcWords(e) }));
+  const words = (er) => [er.message, er.additionalDetails].filter(Boolean).join(": ");
 
   // The thread id goes to the chat with the prompt, as Devin's does.
   const go = () => {
     live = true;
     const sandboxPolicy = codexSandbox(permissionMode, [memoryDir, taskDir].filter(Boolean));
     const params = { threadId: thread, input: [{ type: "text", text, text_elements: [] }], cwd: workdir, approvalPolicy: "never", sandboxPolicy, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(tier ? { serviceTier: tier } : {}) };
-    return [{ type: "system", subtype: "init", session_id: thread, bridgeAgent: "codex" }, ...rpc.request("turn/start", params, (_, e) => (e ? fail("turn/start", e) : []))];
+    return [{ type: "system", subtype: "init", session_id: thread, bridgeAgent: "codex" }, ...rpc.request("turn/start", params, (_, e) => (e ? fail(e) : []))];
   };
 
   /** A tool item as Claude's tool_use, or null for one that isn't a tool. */
@@ -347,11 +368,15 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
       window = Number(t.modelContextWindow) || window;
       return p.usage(one, window);
     }
+    if (method === "error") {
+      trouble = words(q.error || {}) || trouble;
+      return [];
+    }
     if (method === "turn/completed") {
       const turn = q.turn || {};
       // Bridge stopped it: the stop says how it ended.
       if (turn.status === "interrupted") return p.close();
-      return turn.status === "failed" ? result({ subtype: "error", result: (turn.error && turn.error.message) || last || "Codex failed" }) : result();
+      return turn.status === "failed" ? result({ subtype: "error", result: words(turn.error || {}) || trouble || last || "Codex failed" }) : result();
     }
     return [];
   };
@@ -378,18 +403,20 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
     prompt(t) {
       text = t;
       rpc.request("initialize", { clientInfo: { name: "bridge", title: "Bridge", version: "1" }, capabilities: { experimentalApi: false, requestAttestation: false } }, (r, e) => {
-        if (e) return fail("initialize", e);
+        if (e) return fail(e);
         send({ jsonrpc: "2.0", method: "initialized" });
-        if (thread) return rpc.request("thread/resume", { threadId: thread, cwd: workdir, excludeTurns: true }, (_, e2) => (e2 ? fail("thread/resume", e2) : go()));
+        if (thread) return rpc.request("thread/resume", { threadId: thread, cwd: workdir, excludeTurns: true }, (_, e2) => (e2 ? fail(e2) : go()));
         return rpc.request("thread/start", { cwd: workdir, approvalPolicy: "never", ...(model ? { model } : {}) }, (r2, e2) => {
-          if (e2) return fail("thread/start", e2);
+          if (e2) return fail(e2);
           thread = (r2.thread || {}).id || "";
           return go();
         });
       });
     },
-    end() {
-      return resulted ? [] : result({ subtype: "error", result: last || "Codex ended without finishing the turn" });
+    end(stderr = "") {
+      if (resulted) return [];
+      const why = trouble || lastWords(stderr) || "Codex ended without finishing the turn";
+      return result({ subtype: "error", result: last || why, ...(last ? { error: why } : {}) });
     },
   };
 }
@@ -512,17 +539,21 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
       { type: "result", subtype: "success", result: said.trim() ? said : before, duration_ms: Date.now() - started, usage, total_cost_usd: 0, acu, ...(window ? { modelUsage: { [model || "devin"]: { contextWindow: window } } } : {}), ...extra },
     ];
   };
-  // What Devin said (`message`; `data` when it's more than a kind's name), never the protocol method it answered.
-  const fail = (_method, e) => (resulted ? [] : result({ subtype: "error", result: `${e.message || "Devin failed"}${typeof e.data === "string" && /\s/.test(e.data) ? ` (${e.data})` : ""}` }));
+  // Devin's own words (an IP allowlist, a login, the network), and whether it says trying again can help.
+  const fail = (e) => {
+    if (resulted) return [];
+    const again = e.data && typeof e.data === "object" ? e.data["cognition.ai/retryable"] : undefined;
+    return result({ subtype: "error", result: rpcWords(e), ...(typeof again === "boolean" ? { retryable: again } : {}) });
+  };
 
   // The session, then its mode, its model and the prompt, one request at a time.
   const opened = (r, e) => {
-    if (e) return fail(sid ? "session/load" : "session/new", e);
+    if (e) return fail(e);
     sid = sid || r.sessionId;
     const mode = DEVIN_MODES[permissionMode] || "ask";
     const options = r.configOptions || [];
     if ((r.modes || {}).currentModeId === mode) return configure(options);
-    return call("session/set_mode", { sessionId: sid, modeId: mode }, (_, e2) => (e2 ? fail("session/set_mode", e2) : configure(options)));
+    return call("session/set_mode", { sessionId: sid, modeId: mode }, (_, e2) => (e2 ? fail(e2) : configure(options)));
   };
   const configure = (options) => {
     const next = model && tries++ < 4 && devinSetting(model, options);
@@ -538,7 +569,7 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
     live = true;
     const init = { type: "system", subtype: "init", session_id: sid, bridgeAgent: "devin", ...(model ? { model } : {}) };
     return [init, ...call("session/prompt", { sessionId: sid, prompt: [{ type: "text", text }] }, (r, e) => {
-      if (e) return fail("session/prompt", e);
+      if (e) return fail(e);
       const reason = r.stopReason || "end_turn";
       // Devin cancels the turn when Bridge stops it (SIGTERM): the stop says how it ended.
       if (reason === "cancelled") return p.close();
@@ -649,11 +680,14 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
     /** The turn's prompt, once its checkpoint is taken: the session opens now. */
     prompt(t) {
       text = t;
-      call("initialize", { protocolVersion: 1, clientCapabilities: {} }, (r, e) => (e ? fail("initialize", e) : call(sid ? "session/load" : "session/new", { ...(sid ? { sessionId: sid } : {}), cwd: workdir, mcpServers: [] }, opened)));
+      call("initialize", { protocolVersion: 1, clientCapabilities: {} }, (r, e) => (e ? fail(e) : call(sid ? "session/load" : "session/new", { ...(sid ? { sessionId: sid } : {}), cwd: workdir, mcpServers: [] }, opened)));
     },
     /** The child closed its stdout before the turn's answer. */
-    end() {
-      return resulted ? [] : result({ subtype: "error", result: said.trim() || before || "Devin ended without finishing the turn" });
+    end(stderr = "") {
+      if (resulted) return [];
+      const why = lastWords(stderr) || "Devin ended without finishing the turn";
+      const words = said.trim() || before;
+      return result({ subtype: "error", result: words || why, ...(words ? { error: why } : {}) });
     },
   };
 }
@@ -1106,6 +1140,53 @@ async function models(agent) {
   return [];
 }
 
+/* -------------------------------------------------------- agent errors */
+
+// Failures that pass on their own: the network or a proxy, an IP allowlist, a
+// login, the API's rate limits and overloads, a server error. Anything else (a
+// bad request, a session or model that isn't there) would fail the same way again.
+const TRANSIENT = /network|connect|ECONN|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|socket|timed? ?out|unavailable|overloaded|rate[ -]?limit|too many requests|\b(?:429|5\d\d)\b|allow ?list|permission denied|authenticat|unauthori[sz]ed|\blog ?in\b|expired|disconnected|temporar|try again|server error|stopped arriving|went to sleep|no response/i;
+
+/** Whether a failed turn (`jobs` `result`: `error`, else `text`) is worth running
+ *  again once its agent answers: what the agent says (Devin's `retryable`), else its words. */
+const transient = ({ text = "", error = "", retryable } = {}) => (typeof retryable === "boolean" ? retryable : TRANSIENT.test(error || text));
+
+/**
+ * Whether an agent's service answers now, checked before a failed turn runs
+ * again: the model list Devin and Cursor fetch (it fails as their turns do,
+ * the IP allowlist included), Anthropic's API (Claude Code's base URL) for
+ * Claude. Codex waits out the network itself, so it has no check.
+ */
+async function answers(agent) {
+  if (agent === "devin") return (await sh(AGENTS.devin.bin(), ["models", "list", "--format", "json"])) !== null;
+  if (agent === "cursor") return (await sh(AGENTS.cursor.bin(), ["--list-models"])) !== null;
+  if (agent === "claude") {
+    const base = String(process.env.ANTHROPIC_BASE_URL || "https://api.anthropic.com").replace(/\/+$/, "");
+    return fetch(`${base}/v1/models`, { method: "HEAD", signal: AbortSignal.timeout(10_000) }).then(
+      () => true,
+      () => false,
+    );
+  }
+  return true;
+}
+
+/**
+ * `id` when `agent` lists it (a model's id or one of its variants'), else an
+ * error naming the ones it does: a model it doesn't know would run as its
+ * default instead (Devin's `--model` falls back without a word). An id the
+ * cached catalog lacks is looked for in the agent's own list, asked now.
+ */
+async function checkModel(agent, id) {
+  const label = AGENTS[agent].label;
+  const bare = String(id).replace(/\[[^\]]*\]$/, "");
+  const known = (list) => list.some((m) => m.id === bare || (m.variants || []).some((v) => v.id === bare));
+  const data = env.demo ? { agents: require("./demo").agents() } : catalogCache && Date.now() - catalogCache.at < 30 * 60_000 ? catalogCache.data : null;
+  let list = data ? (data.agents.find((a) => a.id === agent) || {}).models || [] : [];
+  if (!known(list) && !env.demo) list = (await sh(AGENTS[agent].bin(), ["--version"], 10000)) ? await models(agent) : [];
+  if (known(list)) return id;
+  throw new Error(list.length ? `${label} has no model "${id}". Its models: ${list.map((m) => m.id).join(", ")}` : `${label} lists no models here, so "${id}" can't be checked: is it installed and signed in?`);
+}
+
 let catalogCache = null;
 /** Which agents are installed, their versions and models. Cached 30 minutes. */
 async function catalog({ refresh = false } = {}) {
@@ -1121,4 +1202,4 @@ async function catalog({ refresh = false } = {}) {
   return catalogCache.data;
 }
 
-module.exports = { AGENTS, EFFORTS, command, tune, adapter, handoff, briefing, catalog, claudeProbe, forgetProbes };
+module.exports = { AGENTS, EFFORTS, command, tune, adapter, handoff, briefing, catalog, claudeProbe, forgetProbes, transient, answers, checkModel };

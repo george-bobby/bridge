@@ -110,9 +110,10 @@ test("full access allows once what asks; a session Devin can't open fails the tu
   const d = devin({ sessionId: "gone", permissionMode: "bypassPermissions" });
   d.ad.prompt("Go.");
   d.reply({});
-  const evs = d.feed({ jsonrpc: "2.0", id: d.last().id, error: { code: -32016, message: "Session not found" } });
+  const evs = d.feed({ jsonrpc: "2.0", id: d.last().id, error: { code: -32016, message: "Session not found", data: { "cognition.ai/errorKind": "session_not_found", "cognition.ai/retryable": false } } });
   assert.equal(evs.at(-1).subtype, "error");
-  assert.equal(evs.at(-1).result, "Session not found");
+  assert.equal(evs.at(-1).result, "Session not found", "Devin's own words");
+  assert.equal(evs.at(-1).retryable, false, "and its say on trying again");
 
   const f = devin({ permissionMode: "bypassPermissions" });
   f.ad.prompt("Go.");
@@ -127,6 +128,40 @@ test("full access allows once what asks; a session Devin can't open fails the tu
   const stopped = f.reply({ stopReason: "cancelled" });
   assert.deepEqual(stopped.map((e) => e.event && e.event.type), ["content_block_stop"], "a turn Bridge stopped ends as its stop says, not as an error");
   assert.equal(f.ad.end().at(-1).result, "Work", "a turn that dies says what it had said");
+});
+
+test("Devin's errors reach the turn in its own words: an IP allowlist at session/new, a refused prompt, its last words on stderr", () => {
+  // Recorded from `devin acp` with this Mac's IP off the team's allowlist (the IP is made up).
+  const allowlist = "Authentication failed: that API key was rejected by the Windsurf API server: Permission denied: Your IP address (203.0.113.7) is not on your team's IP allowlist. Ask your administrator to add it.";
+  const d = devin({ permissionMode: "bypassPermissions" });
+  d.ad.prompt("Go.");
+  d.reply({ protocolVersion: 1 });
+  const failed = d.feed({ jsonrpc: "2.0", id: d.last().id, error: { code: -32000, message: allowlist } });
+  assert.deepEqual(failed.map((e) => e.type), ["result"], "no session id: nothing reached Devin");
+  assert.deepEqual([failed[0].subtype, failed[0].result, failed[0].retryable], ["error", allowlist, undefined]);
+  assert.equal(agents.transient({ text: failed[0].result }), true, "an IP allowlist passes once the proxy is back");
+
+  // The prompt refused mid-session (`devin -p` logged it as -32022), before a word came back.
+  const p = devin({ sessionId: "s1", permissionMode: "bypassPermissions" });
+  p.ad.prompt("Go on.");
+  p.reply({});
+  p.reply({ modes: modes("bypass"), configOptions: [] });
+  const refused = p.feed({ jsonrpc: "2.0", id: p.last().id, error: { code: -32022, message: "Permission denied: Your IP address (203.0.113.7) is not on your team's IP allowlist.", data: "agent error (PermissionDenied)" } });
+  assert.equal(refused.at(-1).result, "Permission denied: Your IP address (203.0.113.7) is not on your team's IP allowlist.: agent error (PermissionDenied)");
+
+  // Gone without an answer: its last WARN/ERROR lines, without their time, level and source.
+  const g = devin({ permissionMode: "bypassPermissions" });
+  g.ad.prompt("Go.");
+  const end = g.ad.end("2026-12-24T18:06:16.180015Z  WARN chisel_core::translator: ACP: agent error (PermissionDenied): Permission denied\n").at(-1);
+  assert.deepEqual([end.subtype, end.result, end.error], ["error", "ACP: agent error (PermissionDenied): Permission denied", undefined]);
+  assert.equal(devin().ad.end("").at(-1).result, "Devin ended without finishing the turn");
+});
+
+test("which failures pass on their own: the network, a login, an allowlist, a rate limit, not a bad request", () => {
+  for (const text of ["API Error: Can't reach the API server — check your internet or DNS (ENOTFOUND)", "Failed to authenticate: OAuth session expired and could not be refreshed", "API Error: 529 Overloaded", "Rate limit reached for requests", "[unavailable] connect ECONNREFUSED 127.0.0.1:9", "stream disconnected before completion: Connection refused (os error 61)"]) assert.equal(agents.transient({ text }), true, text);
+  for (const text of ['API Error: 400 {"type":"invalid_request_error"}', "Session not found", "Devin ended without finishing the turn", "Devin stopped: max_tokens"]) assert.equal(agents.transient({ text }), false, text);
+  assert.equal(agents.transient({ text: "Network is down", retryable: false }), false, "the agent's own say wins");
+  assert.equal(agents.transient({ text: "Said it all.", error: "socket hang up" }), true, "judged by why it failed, not what it said");
 });
 
 test("a Devin subagent's steps go to its task, not the parent's transcript", () => {
@@ -208,7 +243,38 @@ test("Codex resumes its thread in the chat's sandbox, a stop ends as stopped, an
   const gone = agents.adapter("codex", { send: (m) => sent.push(m), workdir: "/w", sessionId: "lost", permissionMode: "bypassPermissions" });
   gone.prompt("Go.");
   gone.line(JSON.stringify({ jsonrpc: "2.0", id: last().id, result: {} }));
-  assert.equal(gone.line(JSON.stringify({ jsonrpc: "2.0", id: last().id, error: { code: -32600, message: "thread not found" } })).at(-1).result, "thread not found");
+  assert.equal(gone.line(JSON.stringify({ jsonrpc: "2.0", id: last().id, error: { code: -32600, message: "thread not found" } })).at(-1).result, "thread not found", "Codex's own words");
+});
+
+test("Codex's failed turn says why in its words: the turn's error, else what it last retried on, else its stderr", () => {
+  const turn = () => {
+    const sent = [];
+    const ad = agents.adapter("codex", { send: (m) => sent.push(m), workdir: "/w", sessionId: "th1", permissionMode: "bypassPermissions" });
+    const last = () => sent.filter((m) => m.method && m.id != null).at(-1);
+    const feed = (m) => ad.line(JSON.stringify(m));
+    ad.prompt("Go.");
+    feed({ jsonrpc: "2.0", id: last().id, result: {} });
+    feed({ jsonrpc: "2.0", id: last().id, result: { thread: { id: "th1" } } });
+    feed({ jsonrpc: "2.0", id: last().id, result: { turn: { id: "tu1", status: "inProgress" } } });
+    return { ad, feed };
+  };
+  // Recorded with its proxy unreachable: it retries, saying so, before it gives up.
+  const retrying = { jsonrpc: "2.0", method: "error", params: { error: { message: "Reconnecting... 5/5", codexErrorInfo: { responseStreamDisconnected: { httpStatusCode: null } }, additionalDetails: "stream disconnected before completion: Connection refused (os error 61)" }, willRetry: true, threadId: "th1", turnId: "tu1" } };
+  const a = turn();
+  assert.deepEqual(a.feed(retrying), []);
+  const failed = a.feed({ jsonrpc: "2.0", method: "turn/completed", params: { turn: { id: "tu1", status: "failed", error: { message: "stream disconnected before completion", additionalDetails: "Connection refused (os error 61)" } } } }).at(-1);
+  assert.deepEqual([failed.subtype, failed.result], ["error", "stream disconnected before completion: Connection refused (os error 61)"]);
+  const b = turn();
+  b.feed(retrying);
+  assert.equal(b.ad.end("").at(-1).result, "Reconnecting... 5/5: stream disconnected before completion: Connection refused (os error 61)");
+  assert.equal(turn().ad.end("2026-12-25T00:00:00Z ERROR codex_core::client: unauthorized: sign in again\n").at(-1).result, "unauthorized: sign in again");
+});
+
+test("Cursor that exits with its error on stderr and nothing on stdout fails in those words", () => {
+  // Recorded: `cursor-agent -p` offline prints only this, then exits 1.
+  const end = agents.adapter("cursor").end("Error: [unavailable] connect ECONNREFUSED 127.0.0.1:9\n").at(-1);
+  assert.deepEqual([end.type, end.subtype, end.result], ["result", "error", "Error: [unavailable] connect ECONNREFUSED 127.0.0.1:9"]);
+  assert.equal(agents.adapter("cursor").end().at(-1).result, "Cursor ended without finishing the turn");
 });
 
 test("Cursor streams text and thinking as deltas; one model call's prompt is the window's fill; its 1M models say so in their name", () => {

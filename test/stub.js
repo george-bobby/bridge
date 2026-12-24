@@ -46,6 +46,17 @@
  * thread or session per process unless resumed (Devin's load replays a line
  * first); every request is logged (`rpc`, its params, the prompt's text as
  * `prompt`); a turn streams its words around stub:wait and honours stub:report.
+ * Run as `cursor-agent -p … --workspace` (CURSOR_AGENT_BIN) it is Cursor: the
+ * prompt on stdin (logged as `prompt`), one stream-json turn that honours
+ * stub:report. Each answers its model list (`devin models list --format json`,
+ * `codex debug models`, `cursor-agent --list-models`) with a small catalog.
+ *
+ * While the file $STUB_DOWN exists, the agent's service is down, failing the
+ * way the real ones do: Devin's session/new and session/load refuse with its
+ * IP-allowlist error (the file says `prompt`: session/prompt does, before a
+ * word), its model list exits 1; Claude ends each turn with its API error
+ * (`bad` in the file: a 400 that trying again won't fix); Cursor exits 1 with
+ * its error on stderr. Removing the file brings it back.
  *
  * `/compact` compacts (a compact_boundary event); the initialize handshake
  * answers with a small command and model list; `mcp_status` lists one
@@ -72,6 +83,15 @@ if (process.argv.includes("--version")) {
 }
 
 const out = (o) => process.stdout.write(JSON.stringify(o) + "\n");
+/** What $STUB_DOWN says while the service is down ("" for the usual way), else null. */
+const down = () => {
+  try {
+    return process.env.STUB_DOWN ? fs.readFileSync(process.env.STUB_DOWN, "utf8").trim() : null;
+  } catch {
+    return null;
+  }
+};
+const ALLOWLIST = "Permission denied: Your IP address (203.0.113.7) is not on your team's IP allowlist. Ask your administrator to add it.";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let waitingAnswer = null;
 const replay = process.argv.includes("--replay-user-messages");
@@ -147,6 +167,12 @@ const done = (text, extra = {}) => out({ type: "result", subtype: "success", res
 async function turn(prompt) {
   out({ type: "system", subtype: "init", session_id: "stub" });
   echo(prompt);
+  const off = down();
+  if (off !== null) {
+    const text = off === "bad" ? 'API Error: 400 {"type":"invalid_request_error","message":"prompt is malformed"}' : "API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)";
+    say(text);
+    return done(text, { is_error: true, terminal_reason: "api_error", api_error: off === "bad" ? "invalid_request" : "connection_failed" });
+  }
   if (/^\/compact\b/.test(prompt)) {
     out({ type: "system", subtype: "status", status: "compacting" });
     out({ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "manual", pre_tokens: 42000, post_tokens: 6000 } });
@@ -301,7 +327,7 @@ function claude() {
         continue;
       }
       if (m.type === "control_request" && m.request && m.request.subtype === "initialize") {
-        out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response: { commands: [{ name: "stub-skill", description: "A skill the stub reports (user)", argumentHint: "" }, { name: "compact", description: "Clear conversation history but keep a summary in context", argumentHint: "" }], models: [{ value: "default", displayName: "Default" }, { value: "opus", resolvedModel: "claude-opus-stub", displayName: "Opus", description: "Stub opus", supportedEffortLevels: ["low", "high"] }] } } });
+        out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response: { commands: [{ name: "stub-skill", description: "A skill the stub reports (user)", argumentHint: "" }, { name: "compact", description: "Clear conversation history but keep a summary in context", argumentHint: "" }], models: [{ value: "default", displayName: "Default" }, { value: "opus", resolvedModel: "claude-opus-stub", displayName: "Opus", description: "Stub opus", supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"], supportsFastMode: true }, { value: "sonnet", displayName: "Sonnet" }, { value: "haiku", displayName: "Haiku" }] } } });
       } else if (m.type === "control_request" && m.request && m.request.subtype === "mcp_status") {
         out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response: { mcpServers: MCP_STATUS } } });
       } else if (m.type === "control_request" && m.request && (m.request.subtype === "mcp_toggle" || m.request.subtype === "stop_task")) {
@@ -409,9 +435,15 @@ function devin() {
     out({ jsonrpc: "2.0", method: "_cognition.ai/turn_stats", params: { sessionId: session, responseDimensions: [{ uid: "acu", kind: { type: "cumulativeMetric", value: 0.5 } }] } });
     rpcReply(id, { stopReason: "end_turn" });
   }
+  const refuse = (id, code, message, data) => out({ jsonrpc: "2.0", id, error: { code, message, ...(data ? { data } : {}) } });
   rpcServer((m, p) => {
+    const off = down();
     if (m.method === "initialize") rpcReply(m.id, { protocolVersion: 1 });
-    else if (m.method === "session/new") {
+    else if (off !== null && off !== "prompt" && (m.method === "session/new" || m.method === "session/load")) refuse(m.id, -32000, `Authentication failed: that API key was rejected by the Windsurf API server: ${ALLOWLIST}`);
+    else if (off === "prompt" && m.method === "session/prompt") {
+      rpcLog({ prompt: (p.prompt || []).map((b) => b.text).join("") });
+      refuse(m.id, -32022, ALLOWLIST);
+    } else if (m.method === "session/new") {
       session = `dv-${process.pid}`;
       rpcReply(m.id, { sessionId: session, modes, configOptions: [] });
     } else if (m.method === "session/load") {
@@ -423,6 +455,43 @@ function devin() {
   });
 }
 
-if (process.argv[2] === "app-server") codex();
-else if (process.argv[2] === "acp") devin();
+/** `cursor-agent -p --output-format stream-json …`: the prompt on stdin, one turn. */
+function cursor() {
+  let prompt = "";
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (c) => (prompt += c));
+  process.stdin.on("end", () => {
+    rpcLog({ prompt });
+    if (down() !== null) {
+      process.stderr.write("Error: [unavailable] connect ECONNREFUSED 127.0.0.1:9\n");
+      process.exit(1);
+    }
+    const d = turnDirectives(prompt);
+    const model = process.argv.includes("--model") ? process.argv[process.argv.indexOf("--model") + 1] : "Auto";
+    out({ type: "system", subtype: "init", session_id: `cu-${process.pid}`, model });
+    if (d.report && process.env.BRIDGE_REPORT) writeReport([].concat(d.report)[0], d);
+    out({ type: "assistant", model_call_id: "mc1", message: { role: "assistant", content: [{ type: "text", text: "Cursor stub turn done." }] } });
+    out({ type: "result", subtype: "success", is_error: false, result: "Cursor stub turn done.", duration_ms: 5, usage: { inputTokens: 10, outputTokens: 5 } });
+  });
+}
+
+/** Each agent's model list, small. */
+const MODELS = {
+  devin: { families: [{ slug: "swe-2.1", family_uid: "swe-2-1", family_label: "SWE-2.1", variants: [{ model_uid: "swe-2-1", label: "SWE-2.1" }, { model_uid: "swe-2-1-max", label: "SWE-2.1 Max" }] }] },
+  codex: { models: ["gpt-5", "gpt-6-luna"].map((slug) => ({ slug, display_name: slug, supported_reasoning_levels: ["low", "medium", "high", "max", "ultra"].map((effort) => ({ effort })), service_tiers: [{ id: "priority", name: "Fast" }] })) },
+  cursor: "auto - Auto\nclaude-opus-5-5-medium - Claude Opus 5.5 (default)\nclaude-opus-5-5-max - Claude Opus 5.5 Max\n",
+};
+
+const argv = process.argv.slice(2);
+if (argv[0] === "models" && argv[1] === "list") {
+  if (down() !== null) {
+    process.stderr.write(`Error: ${ALLOWLIST}\n`);
+    process.exit(1);
+  }
+  process.stdout.write(JSON.stringify(MODELS.devin));
+} else if (argv[0] === "debug" && argv[1] === "models") process.stdout.write(JSON.stringify(MODELS.codex));
+else if (argv.includes("--list-models")) process.stdout.write(down() !== null ? "" : MODELS.cursor);
+else if (argv[0] === "app-server") codex();
+else if (argv[0] === "acp") devin();
+else if (argv.includes("--workspace")) cursor();
 else claude();

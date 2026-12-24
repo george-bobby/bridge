@@ -716,28 +716,42 @@ function launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, ro
   });
   let drained;
   const done = new Promise((r) => (drained = r));
-  child.stdout.on("end", () => {
+  // The turn closes once stdout and stderr are both read: an agent that dies
+  // without its answer says why on stderr, and the reply fails in those words.
+  let said = "";
+  let open = 2;
+  const close = () => {
+    if (--open) return;
     if (buf) emit(ad.line(buf));
     // A turn you stopped ends as stopped, not as one that died without an answer.
-    if (!(running.get(run.runId) || {}).stopped) emit(ad.end());
+    if (!(running.get(run.runId) || {}).stopped) emit(ad.end(said));
     out.end();
-  });
+  };
+  child.stdout.on("end", close);
   out.on("end", drained);
   child.on("error", () => out.end());
   // The protocol servers log every step to stderr (Devin to its log file
   // too): only their warnings and errors say anything about a turn that failed.
-  let errors = child.stderr;
-  if (cmd.rpc) {
-    errors = new PassThrough();
-    let rest = "";
-    child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (c) => {
-      const lines = (rest + c).split("\n");
-      rest = lines.pop();
-      for (const l of lines) if (!/^\S+\s+(TRACE|DEBUG|INFO)\s/.test(l)) errors.write(`${l}\n`);
-    });
-    child.stderr.on("end", () => errors.end());
-  }
+  const errors = new PassThrough();
+  let rest = "";
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (c) => {
+    const lines = (rest + c).split("\n");
+    rest = lines.pop();
+    for (const l of lines) {
+      if (cmd.rpc && /^\S+\s+(TRACE|DEBUG|INFO)\s/.test(l)) continue;
+      errors.write(`${l}\n`);
+      said = `${said}${l}\n`.slice(-4000);
+    }
+  });
+  child.stderr.on("end", () => {
+    if (rest) {
+      errors.write(rest);
+      said += rest;
+    }
+    errors.end();
+    close();
+  });
   const proxy = {
     stdout: out,
     stderr: errors,
@@ -752,7 +766,8 @@ function launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, ro
   };
 
   const reportBefore = role === "orchestrator" ? null : tasks.readReport(run.runId);
-  running.set(run.runId, { child, msgId: reply.id, kind, role, agent, startedAt: Date.now(), lastEventAt: Date.now(), openTool: "", asks: new Map(), reportHashBefore: reportBefore ? reportBefore.hash : "", permissionMode: opts.permissionMode, gate });
+  // `fresh`: this turn opens the agent's session (a failed one that never got a word in is forgotten).
+  running.set(run.runId, { child, msgId: reply.id, kind, role, agent, fresh: !sessionId, startedAt: Date.now(), lastEventAt: Date.now(), openTool: "", asks: new Map(), reportHashBefore: reportBefore ? reportBefore.hash : "", permissionMode: opts.permissionMode, gate });
   events.emit("start", { runId: run.runId, kind, role });
   bus.broadcast("jobs", { running: runningIds(), awaiting: awaitingIds() });
   wire(proxy, run.runId, reply.id, kind, gate);
@@ -1158,10 +1173,11 @@ const FAILURES = {
   refusal: "The model refused to go on",
 };
 
-/** The red line under a failed turn: an adapter's failure (`error`) says
- *  what the agent's server wrote on stderr (its warnings and errors), the
- *  rest what their subtype means; "" leaves the app's own words. */
-const failure = (subtype, stderr) => (subtype === "error" && String(stderr || "").trim().split("\n").slice(-3).join(" ")) || FAILURES[subtype] || "";
+/** The red line under a failed turn whose result has no `error` of its own
+ *  (an adapter names one when its reply holds what the agent said before it
+ *  died): what its subtype means; "" leaves the app's own words, as for an
+ *  agent's error that is the reply itself. */
+const failure = (subtype) => FAILURES[subtype] || "";
 
 function wire(child, runId, msgId, kind, gate = null) {
   let buf = "";
@@ -1895,9 +1911,12 @@ function wire(child, runId, msgId, kind, gate = null) {
       } catch {
         /* already gone; `close` is on its way */
       }
-      const failed = ev.subtype && ev.subtype !== "success";
+      // Claude Code ends an API error (offline, signed out, refused) as a
+      // "success" with `is_error`, its words in `result`.
+      const failed = (ev.subtype && ev.subtype !== "success") || ev.is_error === true;
       const jr = running.get(runId);
-      if (jr) jr.result = { failed: !!failed, text: String(ev.result || "").slice(-2000), subtype: ev.subtype || "" };
+      // `error`: why it failed, when `text` holds what the agent said before; `retryable`: the agent's own say.
+      if (jr) jr.result = { failed: !!failed, text: String(ev.result || "").slice(-2000), error: String(ev.error || "").slice(0, 2000), subtype: ev.subtype || "", ...(typeof ev.retryable === "boolean" ? { retryable: ev.retryable } : {}) };
       // The result event's usage is the whole run's, counted by the CLI rather
       // than summed by us — so it wins over the running total wherever it
       // exists, and the running total covers the case where it doesn't.
@@ -1935,7 +1954,11 @@ function wire(child, runId, msgId, kind, gate = null) {
         m.turns = (Number(ev.num_turns) || 0) + carry.turns;
         m.usage = kind === "compact" && compacted ? { input: compacted.post, output: 0, cacheRead: 0, cacheWrite: 0, thinking: 0, context: compacted.post } : final;
         if (contextWindow) m.contextWindow = contextWindow;
-        if (failed) m.error = failure(ev.subtype, stderr);
+        if (failed) m.error = ev.error ? clip(String(ev.error), 600) : failure(ev.subtype);
+        // A session this turn opened that failed before a word came back holds
+        // nothing (perhaps not even the prompt): the next turn opens a fresh
+        // one, with the instructions only a new session gets.
+        if (failed && jr && jr.fresh && jr.agent && !(m.steps || []).length) run.agentSessions = { ...(run.agentSessions || {}), [jr.agent]: "" };
         if (kind === "task") run.action = failed ? "error" : "acted";
       });
       push({

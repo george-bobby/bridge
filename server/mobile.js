@@ -935,7 +935,7 @@ ${form(ctx, "/m/memory", { project: p.id, name, seen: sha(current).slice(0, 16) 
   page(res, { title: "Edit memory", body, who, ib, tab: "memory", url, self: `/m/memory/edit?project=${encodeURIComponent(p.id)}&name=${encodeURIComponent(name)}`, status });
 }
 
-const STATUS_TONE = { working: "blue", "ready-for-review": "green", "needs-input": "orange", blocked: "orange", "worker-gone": "orange", "usage-limit": "orange", "idle-without-report": "orange" };
+const STATUS_TONE = { working: "blue", "ready-for-review": "green", "needs-input": "orange", blocked: "orange", "worker-gone": "orange", "usage-limit": "orange", "idle-without-report": "orange", "agent-error": "orange", retrying: "blue" };
 
 /** Every project's orchestrator (made on its first message), Default first. */
 const orchestrators = () => projects.withRoot().map((p) => ({ id: projects.orchestratorId(p.id), name: p.name, run: store.runSummary(projects.orchestratorId(p.id)) }));

@@ -55,9 +55,14 @@ const ENV = {
   BRIDGE_URL: URL_,
   BRIDGE_TASK_ID: "",
   BRIDGE_GH: path.join(tmp, "gh"),
-  // test/stub.js as Codex (`codex app-server`) and Devin (`devin acp`).
+  // test/stub.js as Codex (`codex app-server`), Devin (`devin acp`) and Cursor.
   CODEX_BIN: path.join(tmp, "codex"),
   DEVIN_BIN: path.join(tmp, "devin"),
+  CURSOR_AGENT_BIN: path.join(tmp, "cursor-agent"),
+  // While this file exists the stub agents' service is down (test/stub.js).
+  STUB_DOWN: path.join(tmp, "down"),
+  // Claude's check that its API answers again (agents.answers): this server, which does.
+  ANTHROPIC_BASE_URL: URL_,
   // A token in the developer's environment isn't one of the fake gh's accounts.
   GH_TOKEN: "",
 };
@@ -145,7 +150,7 @@ const relayLines = () => {
 test.before(async () => {
   makeRepo();
   fs.writeFileSync(ENV.BRIDGE_GH, `#!/bin/sh\nexec "${process.execPath}" "${path.join(__dirname, "gh.js")}" "$@"\n`, { mode: 0o755 });
-  for (const bin of [ENV.CODEX_BIN, ENV.DEVIN_BIN]) fs.writeFileSync(bin, `#!/bin/sh\nexec "${process.execPath}" "${STUB}" "$@"\n`, { mode: 0o755 });
+  for (const bin of [ENV.CODEX_BIN, ENV.DEVIN_BIN, ENV.CURSOR_AGENT_BIN]) fs.writeFileSync(bin, `#!/bin/sh\nexec "${process.execPath}" "${STUB}" "$@"\n`, { mode: 0o755 });
   fs.mkdirSync(DATA, { recursive: true });
   await startServer();
   await api("POST", "/api/projects", { path: REPO });
@@ -606,8 +611,7 @@ test("a Devin process that dies mid-turn says why: its error line, not its INFO,
   await waitFor(idle(t.taskId), 10000, "idle");
   const m = (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((x) => x.role === "assistant").pop();
   assert.equal(m.text, "Devin stub");
-  assert.match(m.error, /ERROR agent: Permission denied: not on your team's IP allowlist/);
-  assert.doesNotMatch(m.error, /INFO/);
+  assert.equal(m.error, "Permission denied: not on your team's IP allowlist", "its words, without the log line's time, level and source");
   await api("POST", `/api/runs/${t.taskId}/archive`, {});
 });
 
@@ -626,7 +630,8 @@ test("an interrupted first Devin turn keeps its session: the message sent with t
 });
 
 test("a chat's thinking level and fast mode reach the agent: Claude's --effort and fastMode, Codex's turn/start", async () => {
-  // No catalog fetched here: Claude gets the nearest level its --effort takes, Codex the one asked.
+  // Fetched or not (a model check fetches it), the stub's catalog changes nothing here: Claude
+  // gets the nearest level its --effort takes, which its opus offers, Codex the one asked.
   const c = await spawnTask("tuned claude", "stub:report=ready-for-review", { opts: { effort: "ultra", fast: true } });
   await waitFor(statusIs(c.taskId, "ready-for-review"), 15000, "report");
   const [claude] = argvOf(c.taskId);
@@ -654,6 +659,136 @@ test("a usage limit and a dead worker each become an outcome", async () => {
   const g = await spawnTask("crashy", "stub:exit");
   await waitFor(statusIs(g.taskId, "worker-gone"), 15000, "worker-gone");
   assert.ok((await api("GET", "/api/inbox")).decisions.some((d) => d.taskId === g.taskId && d.kind === "resume"));
+});
+
+/** The stub agents' service down (`how`: test/stub.js › STUB_DOWN), or back up. */
+const down = (how = "") => fs.writeFileSync(ENV.STUB_DOWN, how);
+const up = () => fs.rmSync(ENV.STUB_DOWN, { force: true });
+const eventsOf = (id) => fs.readFileSync(path.join(DATA, "tasks", "events.log"), "utf8").trim().split("\n").map(JSON.parse).filter((e) => e.taskId === id);
+/** A worker whose checkout has work to report, started now: one the harness would nudge. */
+async function worker(title, brief, opts) {
+  const t = await spawnTask(title, brief, { start: false, opts });
+  fs.writeFileSync(path.join(t.worktree, "work.txt"), "done\n");
+  assert.equal((await api("POST", `/api/tasks/${t.taskId}/relaunch`, {})).ok, true);
+  return t;
+}
+
+test("a turn Devin fails shows its words, gets no nudge, and runs again on its own once Devin answers", async (t0) => {
+  t0.after(up);
+  down();
+  const t = await worker("devin down", "stub:report=ready-for-review", { agent: "devin", permissionMode: "bypassPermissions" });
+  await waitFor(statusIs(t.taskId, "retrying"), 15000, "retrying");
+  const [failed] = await replies(t.taskId);
+  assert.equal(failed.state, "error");
+  assert.match(failed.text, /^Authentication failed: that API key was rejected by the Windsurf API server: Permission denied: Your IP address \(203\.0\.113\.7\) is not on your team's IP allowlist/, "Devin's own words, not \"returned nothing\"");
+  const run = (await api("GET", `/api/runs/${t.taskId}`)).run;
+  assert.ok(run.messages.some((m) => m.phase === "outcome" && /^\*\*agent-error\*\* · Devin failed: Authentication failed.*Bridge runs the turn again once Devin answers$/.test(m.text)));
+  assert.ok(!eventsOf(t.taskId).some((e) => e.name === "nudged"), "no nudge for a report");
+  assert.ok(!stubLines(t.taskId).some((l) => l.prompt && l.prompt.includes("haven't written")));
+  assert.ok(!(await api("GET", "/api/inbox")).decisions.some((d) => d.taskId === t.taskId), "nothing for you while Bridge is on it");
+  assert.ok(!run.agentSessions.devin, "no session to resume: Devin never opened one");
+
+  up();
+  await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "the turn again, once Devin answers");
+  const after = (await api("GET", `/api/runs/${t.taskId}`)).run;
+  assert.deepEqual(after.messages.filter((m) => m.role === "assistant").map((m) => m.state), ["done"], "the failed try is gone with its prompt");
+  assert.ok(after.messages.some((m) => /^Retried automatically: Devin answers again \(it had failed: Authentication failed/.test(m.text || "")));
+  assert.ok(stubLines(t.taskId).some((l) => l.prompt && l.prompt.includes("<instructions>")), "a fresh session gets the instructions");
+});
+
+test("a Devin prompt refused mid-session runs again in the same session, sent once", async (t0) => {
+  t0.after(up);
+  const t = await spawnTask("devin resumes", "stub:report=ready-for-review", { opts: { agent: "devin", permissionMode: "bypassPermissions" } });
+  await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "report");
+  await waitFor(idle(t.taskId), 5000, "idle");
+  const session = `dv-${stubLines(t.taskId).find((l) => l.argv).pid}`;
+  down("prompt");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "one more thing" })).ok, true);
+  await waitFor(statusIs(t.taskId, "retrying"), 15000, "retrying");
+  assert.equal((await replies(t.taskId)).at(-1).text, "Permission denied: Your IP address (203.0.113.7) is not on your team's IP allowlist. Ask your administrator to add it.");
+  up();
+  await waitFor(async () => (await replies(t.taskId)).at(-1).state === "done" && (await replies(t.taskId)).length === 2, 15000, "the turn again");
+  const calls = stubLines(t.taskId).filter((l) => l.rpc === "session/new" || l.rpc === "session/load").map((l) => [l.rpc, l.params.sessionId || ""]);
+  assert.deepEqual(calls, [["session/new", ""], ["session/load", session], ["session/load", session]], "the same session, not a fresh one from a briefing");
+  const run = (await api("GET", `/api/runs/${t.taskId}`)).run;
+  assert.equal(run.messages.filter((m) => m.role === "user" && m.text === "one more thing").length, 1, "the prompt shows once");
+  assert.equal(run.agentSessions.devin, session);
+});
+
+test("Claude's API errors fail the turn in its words: one that passes is retried, a bad request is yours, and neither is nudged", async (t0) => {
+  t0.after(up);
+  down();
+  const t = await worker("claude offline", "stub:report=ready-for-review");
+  await waitFor(statusIs(t.taskId, "retrying"), 15000, "retrying");
+  const [failed] = await replies(t.taskId);
+  assert.deepEqual([failed.state, failed.text], ["error", "API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)"]);
+  up();
+  await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "retried once its API answers");
+
+  down("bad");
+  const b = await worker("claude bad request", "stub:report=ready-for-review");
+  await waitFor(statusIs(b.taskId, "agent-error"), 15000, "agent-error");
+  assert.match((await replies(b.taskId))[0].text, /^API Error: 400/);
+  assert.ok(!eventsOf(b.taskId).some((e) => e.name === "nudged"), "no nudge");
+  const d = (await api("GET", "/api/inbox")).decisions.find((x) => x.taskId === b.taskId);
+  assert.equal(d.kind, "resume");
+  assert.match(d.text, /^agent-error: Claude failed: API Error: 400/);
+});
+
+test("Cursor that dies offline fails in its stderr's words, and is retried once it lists its models again", async (t0) => {
+  t0.after(up);
+  down();
+  const t = await spawnTask("cursor offline", "stub:report=ready-for-review", { opts: { agent: "cursor", permissionMode: "bypassPermissions" } });
+  await waitFor(statusIs(t.taskId, "retrying"), 15000, "retrying");
+  assert.equal((await replies(t.taskId))[0].text, "Error: [unavailable] connect ECONNREFUSED 127.0.0.1:9");
+  up();
+  await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "the turn again");
+});
+
+test("spawn pins a worker to the model named for its agent, every turn on, and refuses one the agent doesn't list", async () => {
+  const spawned = (r) => r.out.split(/\s+/)[0];
+  const devin = cliAs({ BRIDGE_ROLE: "orchestrator" }, "spawn", "--repo", REPO, "--title", "on swe max", "--brief", "stub:report=ready-for-review", "--agent", "devin", "--agent-model", "swe-2-1-max", "--mode", "bypassPermissions");
+  assert.equal(devin.code, 0, devin.err);
+  const dv = spawned(devin);
+  await waitFor(statusIs(dv, "ready-for-review"), 15000, "report");
+  await waitFor(idle(dv), 5000, "idle");
+  assert.equal((await api("POST", `/api/runs/${dv}/followup`, { text: "again" })).ok, true);
+  await waitFor(() => argvOf(dv).length === 2, 10000, "the next turn");
+  await waitFor(idle(dv), 10000, "idle");
+  for (const a of argvOf(dv)) assert.equal(a[a.indexOf("--model") + 1], "swe-2-1-max");
+
+  const codex = cliAs({ BRIDGE_ROLE: "orchestrator" }, "spawn", "--repo", REPO, "--title", "on luna", "--brief", "stub:report=ready-for-review", "--agent", "codex", "--agent-model", "gpt-6-luna");
+  assert.equal(codex.code, 0, codex.err);
+  const cx = spawned(codex);
+  await waitFor(statusIs(cx, "ready-for-review"), 15000, "report");
+  assert.deepEqual(stubLines(cx).filter((l) => l.rpc === "thread/start" || l.rpc === "turn/start").map((l) => l.params.model), ["gpt-6-luna", "gpt-6-luna"]);
+
+  const cursor = cliAs({ BRIDGE_ROLE: "orchestrator" }, "spawn", "--repo", REPO, "--title", "on opus max", "--brief", "stub:report=ready-for-review", "--agent", "cursor", "--agent-model", "claude-opus-5-5-max");
+  assert.equal(cursor.code, 0, cursor.err);
+  const cu = spawned(cursor);
+  await waitFor(statusIs(cu, "ready-for-review"), 15000, "report");
+  const [cuArgv] = argvOf(cu);
+  assert.equal(cuArgv[cuArgv.indexOf("--model") + 1], "claude-opus-5-5-max");
+
+  // No --agent: the project's, Claude here, gets the model (it used to go to the other agents' slot).
+  const claude = cliAs({ BRIDGE_ROLE: "orchestrator" }, "spawn", "--repo", REPO, "--title", "on opus", "--brief", "stub:report=ready-for-review", "--agent-model", "opus");
+  assert.equal(claude.code, 0, claude.err);
+  const cl = spawned(claude);
+  await waitFor(statusIs(cl, "ready-for-review"), 15000, "report");
+  const [clArgv] = argvOf(cl);
+  assert.equal(clArgv[clArgv.indexOf("--model") + 1], "opus");
+  assert.equal((await api("GET", `/api/runs/${cl}`)).run.opts.model, "opus");
+
+  const before = fs.readdirSync(path.join(DATA, "tasks")).length;
+  const wrong = cliAs({ BRIDGE_ROLE: "orchestrator" }, "spawn", "--repo", REPO, "--title", "on a typo", "--brief", "x", "--agent", "devin", "--agent-model", "swe-9");
+  assert.equal(wrong.code, 1);
+  assert.equal(wrong.err.trim(), 'bridge: Devin has no model "swe-9". Its models: swe-2.1');
+  assert.equal(fs.readdirSync(path.join(DATA, "tasks")).length, before, "nothing made for it");
+  const switched = cliAs({ BRIDGE_ROLE: "orchestrator" }, "agent", dv, "codex", "--model", "gpt-9");
+  assert.equal(switched.code, 1);
+  assert.match(switched.err, /Codex has no model "gpt-9". Its models: gpt-5, gpt-6-luna/);
+  assert.equal((await api("GET", `/api/runs/${dv}`)).run.opts.agent, "devin", "a refused switch changes nothing");
+  for (const id of [dv, cx, cu, cl]) await api("POST", `/api/runs/${id}/archive`, {});
 });
 
 test("a stop you ask for ends the turn as stopped, not as an error", async () => {

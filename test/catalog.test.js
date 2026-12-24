@@ -72,7 +72,7 @@ process.env.DEVIN_BIN = fake("devin", "devin 3000.18.2", "models list --format j
     { family_label: "Fusion", family_uid: "fusion", slug: "fusion", variants: [v("fusion-claude-opus-5-5-high-sidekick-gpt-6-luna-high", "Fusion (Claude Opus 5.5 High + GPT-6 Luna High Thinking)"), v("fusion-claude-opus-5-5-high-fast-sidekick-gpt-6-luna-high-priority", "Fusion (Claude Opus 5.5 High Fast + GPT-6 Luna High Thinking Fast)")] },
   ],
 });
-const { catalog, tune, command, adapter } = require("../server/agents");
+const { catalog, tune, command, adapter, checkModel } = require("../server/agents");
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 const row = (agents, agent, id) => agents.find((a) => a.id === agent).models.find((m) => m.id === id);
@@ -158,4 +158,16 @@ test("a chat's effort and fast mode reach each agent its own way", async () => {
   assert.equal(cursor[cursor.indexOf("--model") + 1], "claude-opus-5-5-max-fast");
   const devin = argv("devin", { model: "swe-2.1", fast: true });
   assert.equal(devin[devin.indexOf("--model") + 1], "swe-2-1-medium-lightning");
+});
+
+test("a model a worker is pinned to must be one its agent lists: a model's id or a variant's, else refused with the ones it has", async () => {
+  await catalog();
+  assert.equal(await checkModel("devin", "swe-2.1"), "swe-2.1");
+  assert.equal(await checkModel("devin", "swe-2-1-high"), "swe-2-1-high", "a variant by its own id");
+  assert.equal(await checkModel("cursor", "claude-opus-5-5-max-fast"), "claude-opus-5-5-max-fast");
+  assert.equal(await checkModel("codex", "gpt-a"), "gpt-a");
+  // Devin's `--model` would quietly fall back to the default on any of these.
+  await assert.rejects(checkModel("devin", "swe-9"), { message: 'Devin has no model "swe-9". Its models: swe-2.1, gpt-6-sol, glm-5.2, glm-5-2-1m, fusion-claude-opus-5-5-high-sidekick-gpt-6-luna-high' });
+  await assert.rejects(checkModel("codex", "gpt-hidden"), /Codex has no model "gpt-hidden". Its models: gpt-a, gpt-b$/, "one it hides isn't offered");
+  await assert.rejects(checkModel("claude", "opus"), /Claude lists no models here, so "opus" can't be checked/, "an agent that can't run checks nothing");
 });
