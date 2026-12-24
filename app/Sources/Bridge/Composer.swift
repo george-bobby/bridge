@@ -590,9 +590,10 @@ enum AccessMode: String, CaseIterable, Identifiable {
         case (.cursor, .manual): return "Without --force: Cursor refuses commands it isn't allowed to run."
         case (.cursor, .acceptEdits): return "--force: edits and runs commands (Cursor has no edits-only mode)."
         case (.cursor, .bypassPermissions): return "--force: everything runs unless explicitly denied."
-        case (.devin, .plan), (.devin, .manual): return "auto: only read-only tools run; anything else is refused headless. Devin has no plan mode."
-        case (.devin, .acceptEdits): return "accept-edits: read-only tools and workspace edits run without asking."
-        case (.devin, .bypassPermissions): return "dangerous: every tool is auto-approved."
+        case (.devin, .plan): return "Devin's plan mode: reads and plans, no edits."
+        case (.devin, .manual): return "Ask mode: reads and answers; it has no tools that change anything."
+        case (.devin, .acceptEdits): return "Code mode: edits in the folder run; commands that would ask are refused headless."
+        case (.devin, .bypassPermissions): return "Bypass mode: every tool runs without asking. Bridge's guard doesn't apply to Devin."
         }
     }
 
@@ -600,15 +601,16 @@ enum AccessMode: String, CaseIterable, Identifiable {
         switch (a, self) {
         case (.claude, .bypassPermissions): return "--dangerously-skip-permissions"
         case (.claude, _): return "--permission-mode \(rawValue)"
-        case (.codex, .plan): return "--sandbox read-only"
-        case (.codex, .bypassPermissions): return "--dangerously-bypass-approvals-and-sandbox"
-        case (.codex, _): return "--sandbox workspace-write"
+        case (.codex, .plan): return "sandbox read-only"
+        case (.codex, .bypassPermissions): return "sandbox danger-full-access"
+        case (.codex, _): return "sandbox workspace-write"
         case (.cursor, .plan): return "--mode plan"
         case (.cursor, .manual): return "no --force"
         case (.cursor, _): return "--force"
-        case (.devin, .acceptEdits): return "--permission-mode accept-edits"
-        case (.devin, .bypassPermissions): return "--permission-mode dangerous"
-        case (.devin, _): return "--permission-mode auto"
+        case (.devin, .plan): return "session mode plan"
+        case (.devin, .manual): return "session mode ask"
+        case (.devin, .acceptEdits): return "session mode accept-edits"
+        case (.devin, .bypassPermissions): return "session mode bypass"
         }
     }
 }
@@ -711,6 +713,36 @@ extension AppModel {
     }
 }
 
+/// What the context meter reads: the last turn that reported usage, the
+/// prompt its last model call sent (`usage.context`) and the window it ran in
+/// (its own, else the chat's latest). 0 means the agent didn't say: never a guess.
+struct ContextFill {
+    let turn: JSON
+    let used: Double
+    let window: Double
+
+    init(_ msgs: [JSON]) {
+        let u = { (m: JSON) in m["usage"]["input"].double + m["usage"]["cacheRead"].double + m["usage"]["output"].double + m["usage"]["context"].double }
+        turn = msgs.last { $0["role"].string == "assistant" && u($0) > 0 } ?? .null
+        used = turn["usage"]["context"].double
+        let own = turn["contextWindow"].double
+        window = own > 0 ? own : msgs.last { $0["contextWindow"].double > 0 }?["contextWindow"].double ?? 0
+    }
+
+    var fraction: Double { window > 0 ? min(1, used / window) : 0 }
+    var tone: Color { fraction > 0.85 ? T.red : fraction > 0.65 ? T.orange : T.text2 }
+    var label: String { used == 0 ? "Context" : window == 0 ? Fmt.tokens(Int(used)) : "\(Int(fraction * 100))%" }
+    var help: String { used == 0 ? "Context. Click to compact." : "Context: \(Fmt.tokens(Int(used)))\(window > 0 ? " of \(Fmt.tokens(Int(window)))" : "") tokens. Click to compact." }
+
+    /// The line under the bar, in the words of the agent that ran the turn.
+    var detail: String {
+        let who = AgentKind.of(turn["agent"].string)
+        if used == 0 { return who == .cursor ? "Cursor reports a turn's total, not how full its window is" : "\(who.label) didn't say how full its window was on the last turn" }
+        let compacted = turn["compact"]
+        return "\(Fmt.tokens(Int(used)))\(window > 0 ? " of \(Fmt.tokens(Int(window)))" : "") tokens on the last turn" + (compacted.isNull ? "" : " · compacted from \(Fmt.tokens(compacted["pre"].int))")
+    }
+}
+
 /// How full the context window was on the last turn; click to compact it.
 struct ContextButton: View {
     @Environment(AppModel.self) var model
@@ -725,70 +757,39 @@ struct ContextButton: View {
 
     var body: some View {
         let msgs = run["messages"].array
-        let last = msgs.last { $0["role"].string == "assistant" && $0["usage"]["input"].int + $0["usage"]["cacheRead"].int > 0 }
-        let window = msgs.last { $0["contextWindow"].double > 0 }?["contextWindow"].double ?? 200_000
-        let worked = msgs.contains { $0["role"].string == "assistant" && ["done", "stopped"].contains($0["state"].string) }
-        if last != nil || worked {
-            let m = last ?? .null
-            let used = Self.prompt(m["usage"], window: window)
-            let f = min(1, used / max(window, 1))
-            let tone = f > 0.85 ? T.red : f > 0.65 ? T.orange : T.text2
-            Button { open.v.toggle() } label: {
-                HStack(spacing: 5) {
-                    ZStack {
-                        Circle().stroke(T.line, lineWidth: 2)
-                        Circle().trim(from: 0, to: f).stroke(tone, style: StrokeStyle(lineWidth: 2, lineCap: .round)).rotationEffect(.degrees(-90))
-                    }
-                    .frame(width: 13, height: 13)
-                    Text(verbatim: used == 0 ? "Context" : "\(Int(f * 100))%").font(T.ui(11, .medium)).foregroundStyle(f > 0.65 ? tone : T.text3).monospacedDigit()
-                }
-                .padding(.horizontal, 8).frame(height: B.regular)
-                .background(RoundedRectangle(cornerRadius: B.radius(B.regular), style: .continuous).fill(open.v ? T.selected : hover.v ? T.hover : .clear))
-                .contentShape(Rectangle())
-                .animation(M.snappy, value: f)
-            }
-            .buttonStyle(Pressable())
-            .hoverBox(hover)
-            .help("Context: \(Fmt.tokens(Int(used))) of \(Fmt.tokens(Int(window))) tokens. Click to compact.")
-            .popover(isPresented: $open.v, arrowEdge: .top) { panel(used: used, window: window, f: f, tone: tone, compacted: m["compact"]) }
-            .onChange(of: data.snapshotOpen) { if data.snapshotOpen == "context" { open.v = true } else if open.v && !data.snapshotOpen.isEmpty { open.v = false } }
+        let c = ContextFill(msgs)
+        if !c.turn.isNull || msgs.contains(where: { $0["role"].string == "assistant" && ["done", "stopped"].contains($0["state"].string) }) {
+            button(c)
         }
     }
 
-    /// The last API call's prompt size (`usage.context`). The other usage fields
-    /// sum every call in the turn, so they only stand in when that sum still fits
-    /// the window (one-call turns, agents that don't report per call).
-    static func prompt(_ u: JSON, window: Double) -> Double {
-        if u["context"].double > 0 { return u["context"].double }
-        let sum = u["input"].double + u["cacheRead"].double + u["cacheWrite"].double
-        return sum <= window ? sum : 0
+    func button(_ c: ContextFill) -> some View {
+        Button { open.v.toggle() } label: {
+            HStack(spacing: 5) {
+                ZStack {
+                    Circle().stroke(T.line, lineWidth: 2)
+                    Circle().trim(from: 0, to: c.fraction).stroke(c.tone, style: StrokeStyle(lineWidth: 2, lineCap: .round)).rotationEffect(.degrees(-90))
+                }
+                .frame(width: 13, height: 13)
+                Text(verbatim: c.label).font(T.ui(11, .medium)).foregroundStyle(c.fraction > 0.65 ? c.tone : T.text3).monospacedDigit()
+            }
+            .padding(.horizontal, 8).frame(height: B.regular)
+            .background(RoundedRectangle(cornerRadius: B.radius(B.regular), style: .continuous).fill(open.v ? T.selected : hover.v ? T.hover : .clear))
+            .contentShape(Rectangle())
+            .animation(M.snappy, value: c.fraction)
+        }
+        .buttonStyle(Pressable())
+        .hoverBox(hover)
+        .help(c.help)
+        .popover(isPresented: $open.v, arrowEdge: .top) { panel(c) }
+        .onChange(of: data.snapshotOpen) { if data.snapshotOpen == "context" { open.v = true } else if open.v && !data.snapshotOpen.isEmpty { open.v = false } }
     }
 
-    func panel(used: Double, window: Double, f: Double, tone: Color, compacted: JSON) -> some View {
+    func panel(_ c: ContextFill) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            HStack {
-                Text("Context window").font(T.ui(13, .semibold))
-                Spacer()
-                Text(verbatim: "\(Int(f * 100))%").font(T.ui(13, .semibold)).foregroundStyle(tone).monospacedDigit()
-            }
-            GeometryReader { g in
-                ZStack(alignment: .leading) {
-                    Capsule().fill(T.line)
-                    Capsule().fill(tone).frame(width: max(6, g.size.width * f))
-                }
-            }
-            .frame(height: 6)
-            Text(verbatim: used == 0 ? "\(agent.label) didn't report context usage for the last turn" : "\(Fmt.tokens(Int(used))) of \(Fmt.tokens(Int(window))) tokens on the last turn" + (compacted.isNull ? "" : " · compacted from \(Fmt.tokens(compacted["pre"].int))"))
-                .font(T.ui(11.5)).foregroundStyle(T.text3)
+            gauge(c)
             Hairline()
-            VStack(alignment: .leading, spacing: 6) {
-                Text("Compact the conversation").font(T.ui(12.5, .medium))
-                Text(agent == .claude
-                     ? "Claude replaces the conversation with its own summary (/compact). The session keeps going with far less context."
-                     : "\(agent.label) has no headless /compact: Bridge summarises the session and \(agent.label)'s next turn starts a fresh session from that summary.")
-                    .font(T.ui(11.5)).foregroundStyle(T.text2).fixedSize(horizontal: false, vertical: true)
-                LField(placeholder: "Focus the summary on… (optional)", text: $focus.v) { go() }
-            }
+            compactSection
             HStack {
                 if live { Text("Waits for the running turn to finish").font(T.ui(11)).foregroundStyle(T.text3) }
                 Spacer()
@@ -800,6 +801,44 @@ struct ContextButton: View {
         .padding(16)
         .frame(width: 340)
         .background(T.raised)
+    }
+
+    func gauge(_ c: ContextFill) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("Context window").font(T.ui(13, .semibold))
+                Spacer()
+                if c.used > 0 && c.window > 0 { Text(verbatim: "\(Int(c.fraction * 100))%").font(T.ui(13, .semibold)).foregroundStyle(c.tone).monospacedDigit() }
+            }
+            GeometryReader { g in
+                ZStack(alignment: .leading) {
+                    Capsule().fill(T.line)
+                    if c.fraction > 0 { Capsule().fill(c.tone).frame(width: max(6, g.size.width * c.fraction)) }
+                }
+            }
+            .frame(height: 6)
+            Text(verbatim: c.detail).font(T.ui(11.5)).foregroundStyle(T.text3)
+        }
+    }
+
+    var compactSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("Compact the conversation").font(T.ui(12.5, .medium))
+            Text(compactNote).font(T.ui(11.5)).foregroundStyle(T.text2).fixedSize(horizontal: false, vertical: true)
+            LField(placeholder: "Focus the summary on… (optional)", text: $focus.v) { go() }
+        }
+    }
+
+    /// What Compact now does in this chat, decided as jobs.compact decides:
+    /// Claude compacts its own session; the others can't headless, so Bridge
+    /// starts their next turn from its summary of the chat.
+    var compactNote: String {
+        let last = run["messages"].array.last { $0["role"].string == "assistant" && $0["kind"].string != "compact" && ["done", "stopped"].contains($0["state"].string) }
+        if agent == .claude && last?["agent"].string == "claude" && !run["sessionId"].string.isEmpty {
+            return "Claude replaces the conversation with its own summary (/compact) and keeps the session."
+        }
+        let bridge = "Bridge writes a summary of this chat, and \(agent.label)'s next turn starts a new session from it."
+        return agent == .claude ? bridge : "\(agent.label) can't compact a session it runs headless. \(bridge)"
     }
 
     func go() {
@@ -850,12 +889,7 @@ struct ContextHint: View {
     var live: Bool { model.sessions.first { $0.id == runId }.map(model.isLive) ?? false }
 
     /// The last turn's prompt size, as the context meter reads it.
-    var size: Double {
-        let msgs = model.runData(runId)["messages"].array
-        guard let last = msgs.last(where: { $0["role"].string == "assistant" && $0["usage"]["input"].int + $0["usage"]["cacheRead"].int > 0 }) else { return 0 }
-        let window = msgs.last { $0["contextWindow"].double > 0 }?["contextWindow"].double ?? 200_000
-        return ContextButton.prompt(last["usage"], window: window)
-    }
+    var size: Double { ContextFill(model.runData(runId)["messages"].array).used }
 }
 
 // MARK: - Prompt editor with @ # / menus

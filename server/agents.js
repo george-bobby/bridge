@@ -4,8 +4,9 @@
  *
  * Each non-Claude agent runs headless in the session's folder and its output
  * is translated, line by line, into the same stream-json events Claude Code
- * emits. So one transcript, one watcher and one report contract serve all four:
- * the rest of Bridge never needs to know which agent ran a turn.
+ * emits (Devin's from the Agent Client Protocol it speaks on stdio). So one
+ * transcript, one watcher and one report contract serve all four: the rest of
+ * Bridge never needs to know which agent ran a turn.
  *
  * Switching agents mid-session is a handoff: the incoming agent has none of
  * the conversation, so its first turn opens with a briefing built from the
@@ -26,46 +27,31 @@ const AGENTS = {
 };
 const NAMES = Object.keys(AGENTS);
 
-/** Command line for one turn. The prompt always goes on stdin (or a file):
- *  briefings run long, and a long argv is fragile. */
-function command(agent, { workdir, sessionId, permissionMode, model, effort, promptFile, exportFile, memoryDir, taskDir }) {
+/** Command line for one turn. Cursor takes the prompt on stdin (briefings
+ *  run long, and a long argv is fragile); Codex and Devin (`rpc`) run a
+ *  protocol server on stdio, and the session, its permissions, model and the
+ *  prompt go over it (`appServer`, `acp`). */
+function command(agent, { workdir, sessionId, permissionMode, model }) {
   const full = permissionMode === "bypassPermissions";
   const bin = AGENTS[agent].bin();
-  if (agent === "codex") {
-    // Plan is its read-only sandbox. `--sandbox` and `--add-dir` are exec's
-    // own options: `exec resume` refuses them, so they go before it.
-    const sandbox = full ? [] : ["--sandbox", permissionMode === "plan" ? "read-only" : "workspace-write"];
-    // The shared memory and the task folder sit outside the worktree: memory
-    // proposals and the report must be writable.
-    const extra = !full && permissionMode !== "plan" ? [memoryDir, taskDir].filter(Boolean).flatMap((d) => ["--add-dir", d]) : [];
-    const base = ["exec", ...sandbox, ...extra, ...(sessionId ? ["resume", sessionId] : []), "--json", "--skip-git-repo-check", ...(full ? ["--dangerously-bypass-approvals-and-sandbox"] : [])];
-    if (!sessionId) base.push("-C", workdir);
-    if (model) base.push("-m", model);
-    if (effort) base.push("-c", `model_reasoning_effort=${effort}`);
-    return { bin, args: [...base, "-"], stdin: true };
-  }
+  // Codex's app server streams each message as it is written; `exec --json`
+  // only hands one over whole.
+  if (agent === "codex") return { bin, args: ["app-server"], rpc: true };
   if (agent === "cursor") {
     // --approve-mcps: headless, an unapproved server is silently skipped, so
     // the servers enabled in Settings › Servers would never load. Not when
     // the repo brings its own .cursor/mcp.json: those still need your OK in Cursor.
     const ownServers = fs.existsSync(path.join(workdir, ".cursor", "mcp.json"));
-    const args = ["-p", "--output-format", "stream-json", "--trust", ...(ownServers ? [] : ["--approve-mcps"]), "--workspace", workdir];
+    const args = ["-p", "--output-format", "stream-json", "--stream-partial-output", "--trust", ...(ownServers ? [] : ["--approve-mcps"]), "--workspace", workdir];
     // Cursor has no edits-only mode: --force lets it edit and run commands.
     if (full || permissionMode === "acceptEdits") args.push("--force");
     else if (permissionMode === "plan") args.push("--mode", "plan");
     if (sessionId) args.push("--resume", sessionId);
     if (model) args.push("--model", model);
-    return { bin, args, stdin: true };
+    return { bin, args };
   }
-  if (agent === "devin") {
-    const mode = full ? "dangerous" : permissionMode === "acceptEdits" ? "accept-edits" : "auto";
-    // Print mode answers in plain text; --export leaves the session id and
-    // ACU cost in a JSON trajectory after the turn.
-    const args = ["-p", "--permission-mode", mode, "--respect-workspace-trust", "false", "--prompt-file", promptFile, "--export", exportFile];
-    if (sessionId) args.push("-r", sessionId);
-    if (model) args.push("--model", model);
-    return { bin, args, stdin: false };
-  }
+  // In-process, so stopping the process stops the turn.
+  if (agent === "devin") return { bin, args: ["acp", "--process-model", "in-process", ...(model ? ["--model", model] : [])], rpc: true };
   throw new Error(`unknown agent: ${agent}`);
 }
 
@@ -85,79 +71,125 @@ const TOOL = {
   fetchToolCall: "WebFetch",
 };
 
-const text = (t) => ({ type: "assistant", message: { content: [{ type: "text", text: t }] } });
 const toolUse = (id, name, input) => ({ type: "assistant", message: { content: [{ type: "tool_use", id, name, input }] } });
 const toolResult = (id, content, isError) => ({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: String(content || "").slice(0, 20000), is_error: !!isError }] } });
 
+/**
+ * Claude's partial messages for an agent that streams: `delta` writes text or
+ * thinking into the open block (opening the model call and the block as
+ * needed), `close` ends the block, `usage` ends the model call with what it
+ * cost and the window it ran in (`context_window`).
+ */
+function partial() {
+  const ev = (event) => ({ type: "stream_event", event });
+  let open = false;
+  let block = null;
+  let index = 0;
+  const begin = () => (open ? [] : ((open = true), [ev({ type: "message_start", message: { usage: {} } })]));
+  const close = () => {
+    if (!block) return [];
+    const i = block.index;
+    block = null;
+    return [ev({ type: "content_block_stop", index: i })];
+  };
+  return {
+    close,
+    delta(kind, t) {
+      const out = [...begin(), ...(block && block.kind !== kind ? close() : [])];
+      if (!block) {
+        block = { kind, index: index++ };
+        out.push(ev({ type: "content_block_start", index: block.index, content_block: kind === "text" ? { type: "text", text: "" } : { type: "thinking", thinking: "" } }));
+      }
+      out.push(ev({ type: "content_block_delta", index: block.index, delta: kind === "text" ? { type: "text_delta", text: t } : { type: "thinking_delta", thinking: t } }));
+      return out;
+    },
+    usage(u, window) {
+      const out = [...begin(), ...close(), ev({ type: "message_delta", usage: u, context_window: window })];
+      open = false;
+      return out;
+    },
+  };
+}
+
+/** A JSON-RPC client over the child's stdin: `request` remembers what to do
+ *  with the answer, `answered` does it (returning its events). */
+function client(send) {
+  let id = 0;
+  const calls = new Map();
+  return {
+    request(method, params, then) {
+      calls.set(++id, then);
+      send({ jsonrpc: "2.0", id, method, params });
+      return [];
+    },
+    answered(m) {
+      const then = calls.get(m.id);
+      calls.delete(m.id);
+      return then ? then(m.result || {}, m.error) : [];
+    },
+  };
+}
+
 /** A translator for one turn: `line(json)` returns Claude-shaped events,
- *  `end()` returns whatever closes the turn. */
-function adapter(agent) {
+ *  `end()` returns whatever closes the turn. Codex's (`appServer`) and
+ *  Devin's (`acp`) also answer back through `opts.send` and start with
+ *  `prompt(text)`. */
+function adapter(agent, opts = {}) {
+  if (agent === "devin") return acp(opts);
+  if (agent === "codex") return appServer(opts);
+  return cursor();
+}
+
+/**
+ * One Cursor turn: `cursor-agent -p --output-format stream-json
+ * --stream-partial-output`. Text arrives as deltas (assistant events without
+ * a model_call_id), then once whole (with one), which closes the block;
+ * thinking as `thinking` deltas. Tool calls are started and completed.
+ */
+function cursor() {
   const started = Date.now();
-  let last = "";
-  let usage = null;
-  let thinking = "";
-  let out = "";
+  const p = partial();
   let resulted = false;
+  let streamed = ""; // the text block in flight, to tell its whole copy from a delta
+  let window = 0;
+  let model = "";
+  let tools = 0;
   const result = (extra = {}) => {
     resulted = true;
-    return {
-      type: "result",
-      subtype: "success",
-      result: last,
-      duration_ms: Date.now() - started,
-      usage: usage || {},
-      total_cost_usd: 0,
-      ...extra,
-    };
+    return [...p.close(), { type: "result", subtype: "success", result: "", duration_ms: Date.now() - started, usage: {}, total_cost_usd: 0, ...(window ? { modelUsage: { [model || "cursor"]: { contextWindow: window } } } : {}), ...extra }];
   };
-
-  const codex = (ev) => {
-    if (ev.type === "thread.started") return [{ type: "system", subtype: "init", session_id: ev.thread_id, bridgeAgent: agent }];
-    const it = ev.item || {};
-    if (ev.type === "item.started" && it.type === "command_execution") return [toolUse(it.id, "Bash", { command: unwrapShell(it.command) })];
-    if (ev.type === "item.completed") {
-      if (it.type === "agent_message") return [text((last = it.text || ""))];
-      if (it.type === "reasoning") return [{ type: "assistant", message: { content: [{ type: "thinking", thinking: it.text || "" }] } }];
-      if (it.type === "command_execution") return [toolResult(it.id, it.aggregated_output, it.exit_code !== 0)];
-      if (it.type === "file_change") {
-        const files = (it.changes || []).map((c) => `${c.kind || "edit"} ${c.path}`).join("\n");
-        return [toolUse(it.id, "Edit", { file_path: (it.changes || []).map((c) => c.path).join(", ") }), toolResult(it.id, files, it.status === "failed")];
-      }
-      if (it.type === "mcp_tool_call") return [toolUse(it.id, `mcp__${it.server}__${it.tool}`, it.arguments || {}), toolResult(it.id, JSON.stringify(it.result || it.error || ""), !!it.error)];
-      if (it.type === "web_search") return [toolUse(it.id, "WebSearch", { query: it.query }), toolResult(it.id, "", false)];
-      if (it.type === "error") return [text(`Error: ${it.message}`)];
+  const line = (ev) => {
+    if (ev.type === "system" && ev.subtype === "init") {
+      model = ev.model || "";
+      window = cursorWindow(model);
+      return [{ type: "system", subtype: "init", session_id: ev.session_id, bridgeAgent: "cursor", model: ev.model }];
     }
-    if (ev.type === "turn.completed") {
-      const u = ev.usage || {};
-      usage = { input_tokens: u.input_tokens || 0, output_tokens: (u.output_tokens || 0) + (u.reasoning_output_tokens || 0), cache_read_input_tokens: u.cached_input_tokens || 0 };
-      return [result()];
-    }
-    if (ev.type === "turn.failed" || ev.type === "error") return [result({ subtype: "error", result: (ev.error && ev.error.message) || ev.message || "Codex failed" })];
-    return [];
-  };
-
-  const cursor = (ev) => {
-    if (ev.type === "system" && ev.subtype === "init") return [{ type: "system", subtype: "init", session_id: ev.session_id, bridgeAgent: agent, model: ev.model }];
     if (ev.type === "thinking") {
-      if (ev.subtype === "delta") thinking += ev.text || "";
-      if (ev.subtype === "completed" && thinking) {
-        const t = thinking;
-        thinking = "";
-        return [{ type: "assistant", message: { content: [{ type: "thinking", thinking: t }] } }];
-      }
-      return [];
+      if (ev.subtype === "delta" && ev.text) return p.delta("thinking", ev.text);
+      return ev.subtype === "completed" ? p.close() : [];
     }
     if (ev.type === "assistant") {
       const t = ((ev.message || {}).content || []).filter((c) => c.type === "text").map((c) => c.text).join("");
-      if (t) last = t;
-      return t ? [text(t)] : [];
+      if (!t) return [];
+      // The whole message after its deltas: the block is done.
+      if (ev.model_call_id || (streamed && t === streamed)) {
+        const out = streamed ? p.close() : [...p.delta("text", t), ...p.close()];
+        streamed = "";
+        return out;
+      }
+      streamed += t;
+      return p.delta("text", t);
     }
     if (ev.type === "tool_call") {
       const [key, call] = Object.entries(ev.tool_call || {})[0] || ["tool", {}];
       const name = TOOL[key] || key.replace(/ToolCall$/, "");
       const args = call.args || {};
       const input = name === "Bash" ? { command: args.command } : args.path ? { file_path: args.path, ...args } : args;
-      if (ev.subtype === "started") return [toolUse(ev.call_id, name, input)];
+      if (ev.subtype === "started") {
+        tools++;
+        streamed = "";
+        return [...p.close(), toolUse(ev.call_id, name, input)];
+      }
       if (ev.subtype === "completed") {
         const r = call.result || {};
         const ok = r.success || (!r.error && !r.failure);
@@ -166,42 +198,457 @@ function adapter(agent) {
       }
       return [];
     }
-    if (ev.type === "result") return [result({ subtype: ev.is_error ? "error" : "success", result: ev.result || last, duration_ms: ev.duration_ms || Date.now() - started })];
+    if (ev.type === "result") {
+      const u = ev.usage || {};
+      const usage = { input_tokens: u.inputTokens || 0, output_tokens: u.outputTokens || 0, cache_read_input_tokens: u.cacheReadTokens || 0, cache_creation_input_tokens: u.cacheWriteTokens || 0 };
+      // Cursor reports the turn's sum only. A turn without tool calls is one
+      // model call, so that sum is what the window held; otherwise no one knows.
+      const context = tools ? 0 : usage.input_tokens + usage.cache_read_input_tokens + usage.cache_creation_input_tokens;
+      return result({ subtype: ev.is_error ? "error" : "success", result: ev.result || "", duration_ms: ev.duration_ms || Date.now() - started, usage, ...(context ? { context } : {}) });
+    }
     return [];
   };
-
   return {
     line(raw) {
-      if (agent === "devin") {
-        out += raw + "\n";
-        return [];
-      }
       let ev;
       try {
         ev = JSON.parse(raw);
       } catch {
         return [];
       }
-      return agent === "codex" ? codex(ev) : cursor(ev);
+      return line(ev);
     },
-    /** The child closed its stdout. Devin answers in plain text, all at once;
-     *  its export file has the session id, tokens and ACU cost. */
-    end(exportFile) {
-      if (agent === "devin") {
-        const answer = out.trim();
-        last = answer;
-        const evs = [];
-        let acu = 0;
-        try {
-          const x = JSON.parse(fs.readFileSync(exportFile, "utf8"));
-          if (x.session_id) evs.push({ type: "system", subtype: "init", session_id: x.session_id, bridgeAgent: agent });
-          for (const st of x.steps || []) acu += Number((st.extra || {}).committed_acu_cost) || 0;
-          const f = x.final_metrics || {};
-          usage = { input_tokens: f.total_prompt_tokens || f.input_tokens || 0, output_tokens: f.total_completion_tokens || f.output_tokens || 0, cache_read_input_tokens: f.total_cached_tokens || 0 };
-        } catch {}
-        return [...evs, ...(answer ? [text(answer), result({ acu })] : [result({ subtype: "error", result: "Devin returned nothing", acu })])];
+    end() {
+      return resulted ? [] : result({ subtype: "error", result: "Cursor ended without finishing the turn" });
+    },
+  };
+}
+
+/** Cursor's window for a model, by the label it runs under ("Claude Opus 5 1M
+ *  Thinking"): the 1M variants say so; the rest run in Cursor's standard 200k. */
+const cursorWindow = (label) => (!label ? 0 : /\b1M\b/.test(label) ? 1_000_000 : 200_000);
+
+/* ---------------------------------------------- Codex over its app server */
+
+/** Bridge's permission modes as Codex sandboxes. It never asks (approvals
+ *  `never`, as `codex exec`): what the sandbox refuses fails. */
+function codexSandbox(permissionMode, writable) {
+  if (permissionMode === "bypassPermissions") return { type: "dangerFullAccess" };
+  if (permissionMode === "plan") return { type: "readOnly", networkAccess: false };
+  // The shared memory and the task folder sit outside the worktree: memory
+  // proposals and the report must be writable.
+  return { type: "workspaceWrite", writableRoots: writable, networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false };
+}
+
+/**
+ * One Codex turn over its app server (`codex app-server`, JSON-RPC on stdio:
+ * the protocol Codex's own apps use, where `codex exec --json` hands over a
+ * message only once it is whole). `prompt(text)` starts or resumes the thread
+ * and starts the turn with the chat's sandbox, model and effort. What streams
+ * back, translated:
+ *
+ *   item/agentMessage/delta, item/reasoning/*Delta   text and thinking deltas
+ *   item/started, item/completed                     tool_use, then its tool_result
+ *   thread/tokenUsage/updated                        one model call: its prompt and
+ *                                                    Codex's window for the model
+ *   turn/completed                                   the result
+ */
+function appServer({ send, workdir = "", sessionId = "", permissionMode = "", model = "", effort = "", memoryDir = "", taskDir = "" }) {
+  const started = Date.now();
+  const full = permissionMode === "bypassPermissions";
+  const rpc = client(send);
+  const p = partial();
+  let thread = sessionId;
+  let text = "";
+  let live = false;
+  let resulted = false;
+  let last = "";
+  let window = 0;
+  let counted = "";
+  const usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0 };
+  const deltas = new Set(); // items whose text streamed
+  const opened = new Set(); // tool items already shown
+
+  const result = (extra = {}) => {
+    resulted = true;
+    return [...p.close(), { type: "result", subtype: "success", result: last, duration_ms: Date.now() - started, usage, total_cost_usd: 0, ...(window ? { modelUsage: { [model || "codex"]: { contextWindow: window } } } : {}), ...extra }];
+  };
+  const fail = (method, e) => (resulted ? [] : result({ subtype: "error", result: `Codex ${method}: ${e.message || "failed"}` }));
+
+  // The thread id goes to the chat with the prompt, as Devin's does.
+  const go = () => {
+    live = true;
+    const sandboxPolicy = codexSandbox(permissionMode, [memoryDir, taskDir].filter(Boolean));
+    const params = { threadId: thread, input: [{ type: "text", text, text_elements: [] }], cwd: workdir, approvalPolicy: "never", sandboxPolicy, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+    return [{ type: "system", subtype: "init", session_id: thread, bridgeAgent: "codex" }, ...rpc.request("turn/start", params, (_, e) => (e ? fail("turn/start", e) : []))];
+  };
+
+  /** A tool item as Claude's tool_use, or null for one that isn't a tool. */
+  const tool = (it) => {
+    if (it.type === "commandExecution") return { name: "Bash", input: { command: unwrapShell(it.command) } };
+    if (it.type === "fileChange") return { name: "Edit", input: { file_path: (it.changes || []).map((c) => c.path).join(", ") } };
+    if (it.type === "mcpToolCall") return { name: `mcp__${it.server}__${it.tool}`, input: it.arguments || {} };
+    if (it.type === "webSearch") return { name: "WebSearch", input: { query: it.query || "" } };
+    return null;
+  };
+  const output = (it) => {
+    if (it.type === "commandExecution") return [it.aggregatedOutput, it.status === "failed" || it.status === "declined" || (it.exitCode != null && it.exitCode !== 0)];
+    if (it.type === "fileChange") return [(it.changes || []).map((c) => `${(c.kind || {}).type || "update"} ${c.path}`).join("\n"), it.status === "failed" || it.status === "declined"];
+    if (it.type === "mcpToolCall") return [JSON.stringify(it.result || it.error || ""), !!it.error];
+    return ["", false];
+  };
+
+  const item = (it, done) => {
+    if (it.type === "agentMessage") {
+      if (!done) return [];
+      if (it.text) last = it.text;
+      // A message that didn't stream arrives whole.
+      return deltas.has(it.id) || !it.text ? p.close() : [...p.delta("text", it.text), ...p.close()];
+    }
+    if (it.type === "reasoning") {
+      if (!done) return [];
+      const t = [...(it.summary || []), ...(it.content || [])].join("\n\n");
+      return deltas.has(it.id) || !t ? p.close() : [...p.delta("thinking", t), ...p.close()];
+    }
+    const t = tool(it);
+    if (!t) return [];
+    const out = [];
+    if (!opened.has(it.id)) {
+      opened.add(it.id);
+      out.push(...p.close(), toolUse(it.id, t.name, t.input));
+    }
+    if (done) {
+      const [body, failed] = output(it);
+      out.push(toolResult(it.id, body, failed));
+    }
+    return out;
+  };
+
+  const notified = (method, q) => {
+    if (method === "item/agentMessage/delta" || method === "item/reasoning/summaryTextDelta" || method === "item/reasoning/textDelta") {
+      if (!q.delta) return [];
+      deltas.add(q.itemId);
+      return p.delta(method === "item/agentMessage/delta" ? "text" : "thinking", q.delta);
+    }
+    if (method === "item/reasoning/summaryPartAdded") return deltas.has(q.itemId) ? p.delta("thinking", "\n\n") : [];
+    if (method === "item/started" || method === "item/completed") return item(q.item || {}, method === "item/completed");
+    if (method === "thread/tokenUsage/updated") {
+      const t = q.tokenUsage || {};
+      const l = t.last || {};
+      const key = [l.totalTokens, l.inputTokens, l.outputTokens, (t.total || {}).totalTokens].join();
+      if (key === counted) return [];
+      counted = key;
+      // Codex counts cached input inside inputTokens; Claude's leaves it out.
+      const one = { input_tokens: Math.max(0, (l.inputTokens || 0) - (l.cachedInputTokens || 0)), cache_read_input_tokens: l.cachedInputTokens || 0, cache_creation_input_tokens: 0, output_tokens: (l.outputTokens || 0) + (l.reasoningOutputTokens || 0) };
+      usage.input_tokens += one.input_tokens;
+      usage.cache_read_input_tokens += one.cache_read_input_tokens;
+      usage.output_tokens += one.output_tokens;
+      window = Number(t.modelContextWindow) || window;
+      return p.usage(one, window);
+    }
+    if (method === "turn/completed") {
+      const turn = q.turn || {};
+      // Bridge stopped it: the stop says how it ended.
+      if (turn.status === "interrupted") return p.close();
+      return turn.status === "failed" ? result({ subtype: "error", result: (turn.error && turn.error.message) || last || "Codex failed" }) : result();
+    }
+    return [];
+  };
+
+  return {
+    line(raw) {
+      let m;
+      try {
+        m = JSON.parse(raw);
+      } catch {
+        return [];
       }
-      return resulted ? [] : [result({ subtype: "error", result: last || `${AGENTS[agent].label} ended without finishing the turn` })];
+      if (m.id != null && !m.method) return rpc.answered(m);
+      // It asks only what its sandbox refuses, which approvals `never` rules out;
+      // full access allows it, the rest refuses.
+      if (m.id != null) {
+        if (/requestApproval$/.test(m.method)) send({ jsonrpc: "2.0", id: m.id, result: { decision: full ? "accept" : "decline" } });
+        else send({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "Method not found" } });
+        return [];
+      }
+      if (!live || resulted) return [];
+      return notified(m.method, m.params || {});
+    },
+    prompt(t) {
+      text = t;
+      rpc.request("initialize", { clientInfo: { name: "bridge", title: "Bridge", version: "1" }, capabilities: { experimentalApi: false, requestAttestation: false } }, (r, e) => {
+        if (e) return fail("initialize", e);
+        send({ jsonrpc: "2.0", method: "initialized" });
+        if (thread) return rpc.request("thread/resume", { threadId: thread, cwd: workdir, excludeTurns: true }, (_, e2) => (e2 ? fail("thread/resume", e2) : go()));
+        return rpc.request("thread/start", { cwd: workdir, approvalPolicy: "never", ...(model ? { model } : {}) }, (r2, e2) => {
+          if (e2) return fail("thread/start", e2);
+          thread = (r2.thread || {}).id || "";
+          return go();
+        });
+      });
+    },
+    end() {
+      return resulted ? [] : result({ subtype: "error", result: last || "Codex ended without finishing the turn" });
+    },
+  };
+}
+
+/* ------------------------------------------------------- Devin over ACP */
+
+// Bridge's permission modes as Devin's session modes. Plan is Devin's own: it
+// writes a plan and asks to leave plan mode, which is refused, so the turn
+// ends on the plan (relay approves it then: docs/dev/harness.md). Manual is
+// Ask, read-only, since no one can be asked mid-turn.
+const DEVIN_MODES = { plan: "plan", manual: "ask", acceptEdits: "accept-edits", bypassPermissions: "bypass" };
+
+// Devin's tools under Claude Code's names, so the transcript, the task list and
+// the subagent cards read them the same way.
+const DEVIN_TOOLS = {
+  read: "Read",
+  write: "Write",
+  edit: "Edit",
+  exec: "Bash",
+  grep: "Grep",
+  find_file_by_name: "Glob",
+  todo_write: "TodoWrite",
+  webfetch: "WebFetch",
+  web_search: "WebSearch",
+  skill: "Skill",
+  ask_user_question: "AskUserQuestion",
+  exit_plan_mode: "ExitPlanMode",
+  notebook_edit: "NotebookEdit",
+  get_output: "BashOutput",
+  kill_shell: "KillShell",
+};
+
+/** A Devin tool call as Claude's tool_use: `{ name, input }`. */
+function devinTool(u) {
+  const raw = u.rawInput || {};
+  const name = (u._meta || {})["cognition.ai/inferenceToolName"] || "";
+  const file = ((u.locations || [])[0] || {}).path || ((u.content || []).find((c) => c.type === "diff") || {}).path || "";
+  if (name === "run_subagent") return { name: "Task", input: { description: raw.title || "", prompt: raw.task || "", subagent_type: raw.profile || "" } };
+  if (name === "mcp_call_tool") return { name: `mcp__${raw.server_name}__${raw.tool_name}`, input: raw.arguments || {} };
+  if (name === "write_plan") return { name: "Write", input: { ...raw, file_path: file } };
+  return { name: DEVIN_TOOLS[name] || name || "tool", input: Object.keys(raw).length ? raw : file ? { file_path: file } : { title: u.title || "" } };
+}
+
+/** What a finished tool call returned: its text, or the files a diff touched. */
+const devinOutput = (content) =>
+  (content || [])
+    .map((c) => (c.type === "diff" ? c.path : c.type === "content" && c.content && c.content.type === "text" ? c.content.text : ""))
+    .filter(Boolean)
+    .join("\n");
+
+const SPEED_WORDS = { lightning: "ultrafast", priority: "fast" };
+
+/**
+ * The next session setting toward Devin model `uid`, or null once the session
+ * runs it. ACP lists each model family once (as its default variant's id), its
+ * thinking level and speed as settings of their own, so a variant such as
+ * `claude-opus-5-5-max-fast` is its family's entry, then `max`, then `fast`.
+ * `--model` sets a new session; a loaded one keeps its own until told.
+ */
+function devinSetting(uid, options) {
+  const opt = (id) => options.find((o) => o.id === id) || {};
+  const values = (id) => (opt(id).options || []).map((x) => x.value);
+  const family = values("model")
+    .map((v) => ({ v, base: v.replace(/-[^-]+$/, "") }))
+    .filter(({ v, base }) => uid === v || uid === base || uid.startsWith(`${base}-`))
+    .sort((a, b) => b.base.length - a.base.length)[0];
+  if (!family) return null;
+  if (opt("model").currentValue !== family.v) return { configId: "model", value: family.v };
+  const words = uid.slice(family.base.length + 1).split("-").filter(Boolean);
+  const levels = values("thought_level");
+  const level = words.find((w) => levels.includes(w)) || family.v.slice(family.base.length + 1);
+  if (levels.includes(level) && opt("thought_level").currentValue !== level) return { configId: "thought_level", value: level };
+  const speeds = values("speed");
+  const speed = speeds.find((s) => s !== "standard" && words.some((w) => w === s || SPEED_WORDS[w] === s)) || (speeds.includes("standard") ? "standard" : "");
+  if (speed && opt("speed").currentValue !== speed) return { configId: "speed", value: speed };
+  return null;
+}
+
+/**
+ * One Devin turn over ACP (`devin acp`, JSON-RPC on stdio). `prompt(text)`
+ * opens the session (`session/load` replays its history first: ignored), sets
+ * its mode and model and sends the prompt. What streams back, translated:
+ *
+ *   agent_message_chunk, agent_thought_chunk   text and thinking deltas (stream_event)
+ *   tool_call, tool_call_update                 tool_use, then its tool_result
+ *   usage_update                                one model call: message_delta with its
+ *                                               prompt, `context_window` its window
+ *   a subagent's tool calls                     its task (task_started, parent_tool_use_id)
+ *   _cognition.ai/turn_stats                    the turn's ACUs, its subagents' included
+ *
+ * A permission request is refused, or allowed once in full access: no one can
+ * be asked mid-turn, as in Devin's own headless mode.
+ */
+function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = "" }) {
+  const started = Date.now();
+  const rpc = client(send);
+  const call = rpc.request;
+  const p = partial();
+  let sid = sessionId;
+  let text = "";
+  let live = false; // the prompt is out: what streams now is this turn
+  let resulted = false;
+  let acu = 0;
+  let window = 0;
+  let tries = 0;
+  const usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0 };
+  let counted = ""; // the model call last counted: Devin reports each one twice
+  let said = ""; // text since the last tool call: the answer, when the turn ends
+  let before = ""; // the last stretch of text before that, if the turn ends on a tool
+  const tools = new Map(); // tool call id -> { u, name, input }
+  const subagents = new Map(); // subagent id -> the run_subagent call that started it
+
+  const result = (extra = {}) => {
+    resulted = true;
+    return [
+      ...p.close(),
+      { type: "result", subtype: "success", result: said.trim() ? said : before, duration_ms: Date.now() - started, usage, total_cost_usd: 0, acu, ...(window ? { modelUsage: { [model || "devin"]: { contextWindow: window } } } : {}), ...extra },
+    ];
+  };
+  const fail = (method, e) => (resulted ? [] : result({ subtype: "error", result: `Devin ${method}: ${e.message || "failed"}${typeof e.data === "string" ? ` (${e.data})` : ""}` }));
+
+  // The session, then its mode, its model and the prompt, one request at a time.
+  const opened = (r, e) => {
+    if (e) return fail(sid ? "session/load" : "session/new", e);
+    sid = sid || r.sessionId;
+    const mode = DEVIN_MODES[permissionMode] || "ask";
+    const options = r.configOptions || [];
+    if ((r.modes || {}).currentModeId === mode) return configure(options);
+    return call("session/set_mode", { sessionId: sid, modeId: mode }, (_, e2) => (e2 ? fail("session/set_mode", e2) : configure(options)));
+  };
+  const configure = (options) => {
+    const next = model && tries++ < 4 && devinSetting(model, options);
+    // A setting Devin refuses leaves the session's own: worth more than a failed turn.
+    if (next) return call("session/set_config_option", { sessionId: sid, ...next }, (r, e) => (e ? go() : configure(r.configOptions || [])));
+    return go();
+  };
+  // The session id goes to the chat with the prompt, before a word comes back:
+  // a turn stopped or interrupted from here on is resumed by the next. One
+  // stopped earlier never told Devin anything, so the next starts afresh with
+  // the instructions only a new session gets.
+  const go = () => {
+    live = true;
+    const init = { type: "system", subtype: "init", session_id: sid, bridgeAgent: "devin", ...(model ? { model } : {}) };
+    return [init, ...call("session/prompt", { sessionId: sid, prompt: [{ type: "text", text }] }, (r, e) => {
+      if (e) return fail("session/prompt", e);
+      const reason = r.stopReason || "end_turn";
+      // Devin cancels the turn when Bridge stops it (SIGTERM): the stop says how it ended.
+      if (reason === "cancelled") return p.close();
+      return reason === "end_turn" ? result() : result({ subtype: reason, result: said.trim() || before || `Devin stopped: ${reason}` });
+    })];
+  };
+
+  const update = (u) => {
+    const meta = u._meta || {};
+    const parent = (meta["cognition.ai/subagent_context"] || {}).parentAgentId;
+    const mine = !parent || parent === "root";
+    switch (u.sessionUpdate) {
+      case "agent_message_chunk":
+      case "agent_thought_chunk": {
+        const t = (u.content || {}).type === "text" ? u.content.text : "";
+        if (!t || !mine) return [];
+        if (u.sessionUpdate === "agent_message_chunk") said += t;
+        return p.delta(u.sessionUpdate === "agent_message_chunk" ? "text" : "thinking", t);
+      }
+      case "usage_update": {
+        const input = Number(meta["cognition.ai/inputTokens"]) || 0;
+        const cached = Number(meta["cognition.ai/cachedReadTokens"]) || 0;
+        const output = Number(meta["cognition.ai/outputTokens"]) || 0;
+        const key = [u.used, input, cached, output].join();
+        if (!mine || key === counted) return [];
+        counted = key;
+        // Devin's input counts the cached part; Claude's leaves it out.
+        const one = { input_tokens: Math.max(0, (input || Number(u.used) - output || 0) - cached), cache_read_input_tokens: cached, cache_creation_input_tokens: 0, output_tokens: output };
+        usage.input_tokens += one.input_tokens;
+        usage.cache_read_input_tokens += cached;
+        usage.output_tokens += output;
+        window = Number(u.size) || window;
+        return p.usage(one, window);
+      }
+      case "tool_call": {
+        const t = devinTool(u);
+        if (!mine) {
+          const use = subagents.get(parent);
+          return use ? [{ type: "assistant", parent_tool_use_id: use, message: { content: [{ type: "tool_use", id: u.toolCallId, name: t.name, input: t.input }] } }] : [];
+        }
+        tools.set(u.toolCallId, { u, ...t });
+        if (said.trim()) before = said;
+        said = "";
+        return [...p.close(), toolUse(u.toolCallId, t.name, t.input)];
+      }
+      case "tool_call_update": {
+        const start = meta["cognition.ai/subagent_started"];
+        if (start) {
+          const tasks = [...tools.entries()].filter(([, t]) => t.name === "Task").reverse();
+          const [use] = tasks.find(([, t]) => t.input.prompt === start.task) || tasks[0] || [];
+          if (!use) return [];
+          subagents.set(start.agentId, use);
+          return [{ type: "system", subtype: "task_started", task_id: start.agentId, tool_use_id: use, description: start.title || "", subagent_type: start.profile || "", prompt: start.task || "" }];
+        }
+        const done = meta["cognition.ai/subagent_completed"];
+        if (done) {
+          const use = subagents.get(done.agentId);
+          return use ? [{ type: "system", subtype: "task_notification", task_id: done.agentId, tool_use_id: use, status: done.success === false ? "failed" : "completed", summary: done.summary || "" }] : [];
+        }
+        const tool = tools.get(u.toolCallId);
+        if (!tool) return [];
+        const out = [];
+        if (u.content && u.content.length) tool.u = { ...tool.u, content: u.content };
+        if (u.rawInput && Object.keys(u.rawInput).length) {
+          Object.assign(tool, devinTool({ ...tool.u, rawInput: u.rawInput }));
+          out.push(toolUse(u.toolCallId, tool.name, tool.input));
+        }
+        if (u.status === "completed" || u.status === "failed") {
+          tools.delete(u.toolCallId);
+          // Leaving plan mode, refused on purpose: the plan is done, not failed.
+          const held = tool.name === "ExitPlanMode" && meta["cognition.ai/rejected"];
+          out.push(toolResult(u.toolCallId, held ? "Plan ready for review" : devinOutput(tool.u.content), u.status === "failed" && !held));
+        }
+        return out;
+      }
+      default:
+        return [];
+    }
+  };
+
+  return {
+    line(raw) {
+      let m;
+      try {
+        m = JSON.parse(raw);
+      } catch {
+        return [];
+      }
+      if (m.id != null && !m.method) return rpc.answered(m);
+      if (m.method === "session/request_permission") {
+        const pick = ((m.params || {}).options || []).find((o) => o.kind === (permissionMode === "bypassPermissions" ? "allow_once" : "reject_once"));
+        send({ jsonrpc: "2.0", id: m.id, result: { outcome: pick ? { outcome: "selected", optionId: pick.optionId } : { outcome: "cancelled" } } });
+        return [];
+      }
+      // Files and terminals: Bridge never offers them, so Devin never needs to ask.
+      if (m.id != null) {
+        send({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "Method not found" } });
+        return [];
+      }
+      if (!live || resulted) return [];
+      if (m.method === "session/update") return update((m.params || {}).update || {});
+      if (m.method === "_cognition.ai/turn_stats") {
+        const d = ((m.params || {}).responseDimensions || []).find((x) => x.uid === "acu");
+        if (d) acu = Number((d.kind || {}).value) || acu;
+      }
+      return [];
+    },
+    /** The turn's prompt, once its checkpoint is taken: the session opens now. */
+    prompt(t) {
+      text = t;
+      call("initialize", { protocolVersion: 1, clientCapabilities: {} }, (r, e) => (e ? fail("initialize", e) : call(sid ? "session/load" : "session/new", { ...(sid ? { sessionId: sid } : {}), cwd: workdir, mcpServers: [] }, opened)));
+    },
+    /** The child closed its stdout before the turn's answer. */
+    end() {
+      return resulted ? [] : result({ subtype: "error", result: said.trim() || before || "Devin ended without finishing the turn" });
     },
   };
 }

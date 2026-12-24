@@ -685,27 +685,20 @@ function launchAgent(run, { agent, opts, workdir, reply, prompt, kind, role, sys
   const text = [instructions && `<instructions>\n${instructions}\n</instructions>`, prompt].filter(Boolean).join("\n\n");
   const dir = tasks.paths(run.runId).dir;
   fs.mkdirSync(dir, { recursive: true });
-  const promptFile = path.join(dir, `prompt-${agent}.md`);
-  fs.writeFileSync(promptFile, text);
-
-  const exportFile = path.join(dir, `devin-export.json`);
   let memoryDir = "";
   try {
     memoryDir = memory.dirOf(projects.of(run, tasks.readMeta(run.runId) || {}));
     fs.mkdirSync(path.join(memoryDir, ".proposed"), { recursive: true });
   } catch {}
-  const cmd = agents.command(agent, { workdir, sessionId, permissionMode: opts.permissionMode, model: opts.agentModel || "", effort: agent === "codex" && opts.effort && opts.effort !== "max" ? opts.effort : "", promptFile, exportFile, memoryDir, taskDir: dir });
-  // The prompt goes once the turn's checkpoint is taken: on stdin, or for an
-  // agent that reads it from a file, by holding its start behind a shell that
-  // waits for stdin to close.
-  const [bin, args] = cmd.stdin ? [cmd.bin, cmd.args] : ["/bin/sh", ["-c", 'cat >/dev/null; exec "$0" "$@"', cmd.bin, ...cmd.args]];
-  const child = spawn(bin, args, { cwd: workdir, stdio: ["pipe", "pipe", "pipe"], env: sessionEnv(run, role) });
+  const turn = { workdir, sessionId, permissionMode: opts.permissionMode, model: opts.agentModel || "", effort: agent === "codex" && opts.effort && opts.effort !== "max" ? opts.effort : "", memoryDir, taskDir: dir };
+  const cmd = agents.command(agent, turn);
+  const child = spawn(cmd.bin, cmd.args, { cwd: workdir, stdio: ["pipe", "pipe", "pipe"], env: sessionEnv(run, role) });
 
   // The translated stream wire() reads, and a `close` that waits for it: the
   // child can exit before the last translated line has been consumed.
   const { PassThrough } = require("stream");
   const out = new PassThrough();
-  const ad = agents.adapter(agent);
+  const ad = agents.adapter(agent, { send: (m) => writeLine(child, m), ...turn });
   const emit = (evs) => evs.forEach((ev) => out.write(JSON.stringify(ev) + "\n"));
   let buf = "";
   child.stdout.setEncoding("utf8");
@@ -721,14 +714,29 @@ function launchAgent(run, { agent, opts, workdir, reply, prompt, kind, role, sys
   const done = new Promise((r) => (drained = r));
   child.stdout.on("end", () => {
     if (buf) emit(ad.line(buf));
-    emit(ad.end(exportFile));
+    // A turn you stopped ends as stopped, not as one that died without an answer.
+    if (!(running.get(run.runId) || {}).stopped) emit(ad.end());
     out.end();
   });
   out.on("end", drained);
   child.on("error", () => out.end());
+  // The protocol servers log every step to stderr (Devin to its log file
+  // too): only their warnings and errors say anything about a turn that failed.
+  let errors = child.stderr;
+  if (cmd.rpc) {
+    errors = new PassThrough();
+    let rest = "";
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (c) => {
+      const lines = (rest + c).split("\n");
+      rest = lines.pop();
+      for (const l of lines) if (!/^\S+\s+(TRACE|DEBUG|INFO)\s/.test(l)) errors.write(`${l}\n`);
+    });
+    child.stderr.on("end", () => errors.end());
+  }
   const proxy = {
     stdout: out,
-    stderr: child.stderr,
+    stderr: errors,
     stdin: child.stdin,
     pid: child.pid,
     kill: (...a) => child.kill(...a),
@@ -745,7 +753,8 @@ function launchAgent(run, { agent, opts, workdir, reply, prompt, kind, role, sys
   bus.broadcast("jobs", { running: runningIds(), awaiting: awaitingIds() });
   wire(proxy, run.runId, reply.id, kind, gate);
   child.stdin.on("error", () => {});
-  gate.then(() => child.stdin.end(cmd.stdin ? text : ""));
+  // The prompt goes once the turn's checkpoint is taken: all of stdin, or over the protocol.
+  gate.then(() => (cmd.rpc ? ad.prompt(text) : child.stdin.end(text)));
   return reply;
 }
 
@@ -1469,10 +1478,14 @@ function wire(child, runId, msgId, kind, gate = null) {
       spread(thinks, think);
       spread(rest, Math.max(0, out - think));
       call = [];
+      // An adapter that knows the window says so with every call (Devin's
+      // `size`), so the meter fills against it while the turn runs.
+      const window = Number(e.context_window) || 0;
       patch((m) => {
         m.usage = { ...usage };
+        if (window) m.contextWindow = window;
       });
-      push({ usage: { ...usage } });
+      push({ usage: { ...usage }, ...(window ? { contextWindow: window } : {}) });
     }
   }
 
@@ -1758,6 +1771,8 @@ function wire(child, runId, msgId, kind, gate = null) {
           } else {
             const i = addStep({ kind: "tool", name: block.name, detail, id: block.id || "", raw });
             if (i >= 0 && block.id) toolStep.set(block.id, i);
+            const j = running.get(runId);
+            if (j) j.openTool = block.name || "tool";
           }
           continue;
         }
@@ -1860,7 +1875,9 @@ function wire(child, runId, msgId, kind, gate = null) {
         cacheRead: Number(u.cache_read_input_tokens) || usage.cacheRead,
         cacheWrite: Number(u.cache_creation_input_tokens) || usage.cacheWrite,
         thinking: usage.thinking,
-        context: usage.context,
+        // The last call's prompt, from the stream; an adapter without one per
+        // call names it on the result (Codex's session log, a one-call Cursor turn).
+        context: usage.context || Number(ev.context) || 0,
       };
       // Every model the run touched reports its own window; the largest is the
       // one worth measuring "how full is the context" against.

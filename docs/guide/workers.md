@@ -27,7 +27,7 @@ Other ways to start a worker:
 
 ## The chat
 
-The transcript streams as the agent works: its replies, the tools it runs with their output, and inline diffs. Select any text, across paragraphs, lists and code, and two icons appear by it: Quote in reply adds the selection to that chat's reply as a quote, ready for you to write under it (or press `⌘L`), and Copy copies it. Hover a table for Copy table (its Markdown, with tab-separated cells for spreadsheets) and Copy as image.
+The transcript streams as the agent works, on every agent: its replies and thinking as they are written, the tools it runs with their output, and inline diffs. "Working…" shows only while nothing is streaming; a tool still running has a live mark on its row. Select any text, across paragraphs, lists and code, and two icons appear by it: Quote in reply adds the selection to that chat's reply as a quote, ready for you to write under it (or press `⌘L`), and Copy copies it. Hover a table for Copy table (its Markdown, with tab-separated cells for spreadsheets) and Copy as image.
 
 - **Cards**: an approval (Allow or Deny, with the exact command or text), a question with options, or a plan to approve. They wait in your Inbox too.
 - **Explain and Summary**: two buttons over the message box ask the chat itself, as your message (after the current turn, if one runs). Explain (`⇧⌘U`) has it explain itself in plain words: what it is, whether a PR is open, the fix, what users see change and open questions, through your own `/explain` skill when it runs on Claude Code and has one. Summary (`⇧⌘B`) has it say where its work stands: what's done, what's in flight, what waits on you, and its links.
