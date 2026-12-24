@@ -665,6 +665,56 @@ test("relay decides every prompt its workers raise, the ones you start too; off,
   assert.equal(logged().length, quiet, "relay off logs nothing");
 });
 
+test("the Inbox's bulk actions: Approve All allows only Claude Code's own prompts, Deny All declines the rest, Answer All with Recommended takes the one recommended option", async () => {
+  const transcript = async (id) => JSON.stringify((await api("GET", `/api/runs/${id}`)).run.messages);
+  const answered = (id, re) => waitFor(async () => re.test(await transcript(id)), 15000, `${id} answered ${re}`);
+  const bulk = async (action, ids) => {
+    const r = await api("POST", "/api/inbox/bulk", { action, ids });
+    assert.equal(r.ok, true, r.error);
+    return [r.prompts, r.asks, r.skipped, r.gone];
+  };
+  // Relay off, in accept-edits: every prompt but an edit waits for you.
+  const accept = { opts: { permissionMode: "acceptEdits" } };
+  const spawned = [];
+  for (const [i, k] of ["own", "own", "slack", "", "rm"].entries()) spawned.push(await spawnTask(`bulk ${i}`, `stub:ask${k ? `=${k}` : ""}\nstub:report=ready-for-review`, accept));
+  const [own, later, slack, ticket, rm] = spawned;
+  const prompt = (t) => waitFor(async () => (await api("GET", "/api/inbox")).permissions.find((p) => p.runId === t.taskId), 15000, `${t.taskId}'s prompt`);
+  const [a, b, c, d, e] = await Promise.all([own, later, slack, ticket, rm].map(prompt));
+  assert.deepEqual([a, b, c, d, e].map((p) => p.routine), [true, true, false, false, false], "a Slack post, a ticket write and a deletion are never routine");
+  // Approve All on what you confirmed: the one prompt that arrived since isn't in it, and stays.
+  assert.deepEqual(await bulk("approve", [a, c, d, e].map((p) => p.askId)), [1, 0, 3, 0]);
+  await answered(own.taskId, /answer: allow"/);
+  const left = (await api("GET", "/api/inbox")).permissions.map((p) => p.askId);
+  for (const p of [b, c, d, e]) assert.ok(left.includes(p.askId), `${p.runId} still waits for you`);
+  assert.deepEqual(await bulk("approve", [a.askId]), [0, 0, 0, 1], "an answered prompt is gone, not answered twice");
+
+  // A report's asks: a question with one recommended option, one without, and an action request.
+  const w = await spawnTask("bulk asks", "stub:report=needs-input\nstub:question=Per user or per IP?\\nA) Per user\\nB) Per IP (recommended)\nstub:question=Which name?\nstub:action=Post the release note in #general");
+  const asks = await waitFor(async () => {
+    const l = (await api("GET", "/api/inbox")).decisions.filter((x) => x.taskId === w.taskId);
+    return l.length === 3 && l;
+  }, 15000, "three asks");
+  await waitFor(idle(w.taskId), 5000, "idle");
+  const [rec, open, action] = ["Per user or per IP?", "Which name?", "Post the release note"].map((q) => asks.find((x) => x.text.startsWith(q)));
+  assert.equal(rec.pick, "B) Per IP");
+  assert.equal(open.pick, "");
+  assert.equal(action.pick, "");
+  const ids = asks.map((x) => x.id);
+  assert.deepEqual(await bulk("approve", ids), [0, 0, 3, 0], "an action request is a write: never approved in bulk");
+  assert.deepEqual(await bulk("recommended", ids), [0, 1, 2, 0]);
+  await waitFor(async () => /Answer, in Alex's words: B\) Per IP/.test(await transcript(w.taskId)), 15000, "the recommended answer reaches the worker");
+
+  // Deny All: every prompt you confirmed is denied; the action request is declined to your Decisions, the open question stays.
+  assert.deepEqual(await bulk("deny", [c, d, e].map((p) => p.askId).concat(open.id, action.id)), [3, 1, 1, 0]);
+  for (const t of [slack, ticket, rm]) await answered(t.taskId, /answer: deny \(Denied by Alex from the dashboard\.\)/);
+  const inbox = await api("GET", "/api/inbox");
+  assert.ok(inbox.todos.some((x) => x.key === `dismissed:${action.id}`), "a declined action request moves to Decisions");
+  assert.ok(inbox.decisions.some((x) => x.id === open.id), "a question isn't an approval: it stays");
+  assert.ok(inbox.permissions.some((p) => p.askId === b.askId), "the prompt you never confirmed still waits");
+  assert.deepEqual(await bulk("deny", [b.askId]), [1, 0, 0, 0]);
+  assert.equal((await api("POST", "/api/inbox/bulk", { action: "everything", ids: [] })).status, 400);
+});
+
 test("relay on: workers start in accept-edits unless asked otherwise; a plan is approved, live or at the turn's end, and built in accept-edits", async (t0) => {
   await relay(true);
   t0.after(() => relay(false));

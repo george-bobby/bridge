@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import UserNotifications
 
 // MARK: - Inbox
 
@@ -22,9 +23,14 @@ struct InboxView: View {
                 LazyVStack(spacing: 0) { content }.padding(.bottom, 14)
             }
         }
-        .onAppear(perform: load)
-        .onChange(of: model.inboxTab) { if model.inboxTab == "activity" { load() } }
+        .onAppear { load(); read() }
+        .onChange(of: model.inboxTab) { if model.inboxTab == "activity" { load() }; read() }
+        .onChange(of: model.inbox) { read() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in read() }
     }
+
+    /// Asks on screen are read: the sidebar's badge goes quiet.
+    func read() { if model.inboxTab == "asks" && NSApp.isActive { model.markInboxRead() } }
 
     var header: some View {
         @Bindable var m = model
@@ -39,6 +45,7 @@ struct InboxView: View {
                 .init(id: "decisions", label: "Decisions", count: model.decisions.count),
                 .init(id: "activity", label: "Activity"),
             ], selection: $m.inboxTab)
+            MoreMenu(help: "Mark all as read, or act on every ask at once") { InboxMenu() }
         }
         .animation(M.snappy, value: model.inboxTab)
     }
@@ -316,5 +323,154 @@ struct ActivityRow: View {
         }
         .onTapGesture { if let id = e["taskId"].nonEmpty { model.open(id) } }
         .help(e["taskId"].nonEmpty == nil ? "" : "Open the session")
+    }
+}
+
+// MARK: - Bulk actions
+
+enum InboxAction: String { case approve, deny, recommended }
+
+/// The Inbox's bulk actions, on the sidebar row's right-click and the page's
+/// ⋯: each with what it would act on as its badge, or disabled with why.
+struct InboxMenu: View {
+    @Environment(AppModel.self) var model
+
+    var body: some View {
+        Section {
+            item("Mark All as Read", "envelope.open", model.inboxUnread.count, off: "Nothing new since you last looked") { model.markInboxRead(say: true) }
+        }
+        Section {
+            let held = model.heldApprovals.count
+            item("Approve All…", "checkmark.circle", model.routinePrompts.count, off: held == 0 ? "Nothing waits on your OK" : "\(held) \(held == 1 ? "needs" : "need") your OK one by one") { model.bulk(.approve) }
+            item("Deny All…", "xmark.circle", model.deniable.count, off: "Nothing waits on your OK") { model.bulk(.deny) }
+        }
+        Section {
+            item("Answer All with Recommended…", "checkmark.bubble", model.recommendable.count, off: "No question has a recommended option") { model.bulk(.recommended) }
+        }
+    }
+
+    func item(_ title: String, _ icon: String, _ count: Int, off reason: String, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label(title, systemImage: icon)
+            if count == 0 { Text(reason) }
+        }
+        .badge(count)
+        .disabled(count == 0)
+    }
+}
+
+extension AppModel {
+    private static let day: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        f.timeZone = TimeZone(identifier: "UTC")
+        f.dateFormat = "yyyy-MM-dd"
+        return f
+    }()
+
+    /// When an ask reached the Inbox: a deferred one again on the day it's due.
+    func arrived(_ j: JSON) -> Double {
+        let at = j["askedAt"].double > 0 ? j["askedAt"].double : j["createdAt"].double
+        guard j["state"].string == "deferred", let due = AppModel.day.date(from: j["deferUntil"].string) else { return at }
+        return max(at, due.timeIntervalSince1970)
+    }
+
+    /// Asks and prompts that came in since you last looked at Asks or marked them read: the sidebar's badge.
+    var inboxUnread: [JSON] { (permissions + asks).filter { arrived($0) > inboxSeen } }
+    /// What Approve All allows: Claude Code's own prompts, for calls the guard lets through (the server's `routine`).
+    var routinePrompts: [JSON] { permissions.filter { $0["routine"].bool } }
+    /// What Approve All leaves for you, one by one: the guard's exact-payload prompts, deletions, every action request.
+    var heldApprovals: [JSON] { permissions.filter { !$0["routine"].bool } + asks.filter { $0["kind"].string == "action" } }
+    /// What Deny All declines: every prompt and action request.
+    var deniable: [JSON] { permissions + asks.filter { $0["kind"].string == "action" } }
+    /// What Answer All with Recommended answers: questions with one recommended option (the server's `pick`).
+    var recommendable: [JSON] { asks.filter { $0["pick"].nonEmpty != nil } }
+
+    /// Moves the read line past every ask in the Inbox and takes back their
+    /// delivered notifications. Nothing is answered: they stay in Asks.
+    func markInboxRead(say: Bool = false) {
+        let new = inboxUnread
+        guard let last = new.map(arrived).max() else { return }
+        inboxSeen = last
+        if canNotify {
+            UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: Array(Set(new.map { "ask-\($0["runId"].nonEmpty ?? $0["taskId"].string)" })))
+        }
+        if say { self.say("Marked \(Fmt.plural(new.count, "ask")) as read") }
+    }
+
+    /// One bulk action, on exactly what its confirmation counted: the server
+    /// acts on those ids only, and judges each again.
+    func bulk(_ action: InboxAction) {
+        let items = action == .approve ? routinePrompts : action == .deny ? deniable : recommendable
+        guard !items.isEmpty else { return }
+        let a = NSAlert()
+        a.messageText = bulkTitle(action, items)
+        a.informativeText = bulkDetail(action, items)
+        a.addButton(withTitle: action == .approve ? "Approve all" : action == .deny ? "Deny all" : "Answer all")
+        a.addButton(withTitle: "Cancel")
+        a.buttons.first?.hasDestructiveAction = action == .deny
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        let held = heldApprovals.count
+        Task {
+            await act {
+                let out = try await API.post("/api/inbox/bulk", ["action": action.rawValue, "ids": items.map { $0["askId"].nonEmpty ?? $0["id"].string }])
+                self.say(self.bulkDone(action, out, held: held))
+            }
+        }
+    }
+
+    private func bulkTitle(_ action: InboxAction, _ items: [JSON]) -> String {
+        let prompts = items.filter { !$0["askId"].string.isEmpty }.count, requests = items.count - prompts
+        switch action {
+        case .approve: return "Approve \(Fmt.plural(prompts, "permission prompt"))?"
+        case .recommended: return "Answer \(Fmt.plural(items.count, "question")) with the recommended option?"
+        case .deny: return "\(AppModel.denied(prompts, requests, deny: "Deny", decline: "decline", Decline: "Decline"))?"
+        }
+    }
+
+    /// "Deny 2 permission prompts and decline 1 action request", either half alone.
+    private static func denied(_ prompts: Int, _ requests: Int, deny: String, decline: String, Decline: String) -> String {
+        let a = "\(deny) \(Fmt.plural(prompts, "permission prompt"))", b = Fmt.plural(requests, "action request")
+        return requests == 0 ? a : prompts == 0 ? "\(Decline) \(b)" : "\(a) and \(decline) \(b)"
+    }
+
+    /// What the alert lists, four at most: each ask and, under it, its pick or
+    /// its chat. Then what the action leaves.
+    private func bulkDetail(_ action: InboxAction, _ items: [JSON]) -> String {
+        func one(_ s: String) -> String {
+            let line = s.replacingOccurrences(of: "\n", with: " ")
+            return line.count > 120 ? "\(line.prefix(119))…" : line
+        }
+        let entries = items.prefix(4).map { j in
+            action == .recommended
+                ? "\(one(j["question"].nonEmpty ?? j["text"].string))\n\(j["pick"].string)"
+                : "\(one(j["summary"].nonEmpty ?? j["question"].nonEmpty ?? j["text"].string))\n\(j["title"].string)"
+        }
+        let list = (entries + (items.count > 4 ? ["and \(items.count - 4) more"] : [])).joined(separator: "\n\n")
+        let n = items.count
+        switch action {
+        case .approve:
+            let held = heldApprovals.count
+            return "\(n == 1 ? "It runs" : "Each runs") once, as Allow does.\n\n\(list)" + (held == 0 ? "" : "\n\n\(held == 1 ? "1 approval stays" : "\(held) approvals stay") for you to review one by one: Slack, Linear and doc writes, merges and deletions.")
+        case .deny:
+            let declines = items.contains { $0["askId"].string.isEmpty }
+            return "\(n == 1 ? "Its session hears no and carries on without it." : "Their sessions hear no and carry on without them.")\(declines ? " A declined action request moves to Decisions." : "")\n\n\(list)"
+        case .recommended:
+            let open = asks.filter { $0["kind"].string == "question" }.count - n
+            return "\(n == 1 ? "It goes" : "Each goes") back as if you picked it.\n\n\(list)" + (open == 0 ? "" : "\n\n\(open == 1 ? "1 question has" : "\(open) questions have") no recommended option and stays.")
+        }
+    }
+
+    /// The result, in one line.
+    private func bulkDone(_ action: InboxAction, _ out: JSON, held: Int) -> String {
+        let prompts = out["prompts"].int, asks = out["asks"].int, gone = out["gone"].int
+        guard prompts + asks > 0 else { return "Nothing left to act on: \(gone == 1 ? "it was" : "they were") already answered" }
+        let did: String
+        switch action {
+        case .approve: did = "Approved \(Fmt.plural(prompts, "permission prompt"))\(held == 0 ? "" : "; \(held) left for you")"
+        case .recommended: did = "Answered \(Fmt.plural(asks, "question"))"
+        case .deny: did = AppModel.denied(prompts, asks, deny: "Denied", decline: "declined", Decline: "Declined")
+        }
+        return gone == 0 ? did : "\(did); \(gone) already answered"
     }
 }

@@ -451,6 +451,10 @@ final class AppModel {
     var slackSelected = ""
     var sessions: [Session] = []
     var inbox: JSON = .null
+    /// When the newest ask you've seen reached the Inbox (Inbox.swift `markInboxRead`); persists so a relaunch doesn't relight them.
+    var inboxSeen = UserDefaults.standard.double(forKey: "inbox.seen") {
+        didSet { UserDefaults.standard.set(inboxSeen, forKey: "inbox.seen") }
+    }
 
     /// The PR and Linear feeds, with their rows decoded and indexed once per
     /// fetch: every card's column, status and links look a PR up by URL and an
@@ -2025,7 +2029,7 @@ final class AppModel {
 
     // MARK: notifications + badge
 
-    private var canNotify: Bool { Bundle.main.bundleIdentifier != nil && Bundle.main.bundlePath.hasSuffix(".app") }
+    var canNotify: Bool { Bundle.main.bundleIdentifier != nil && Bundle.main.bundlePath.hasSuffix(".app") }
 
     private func requestNotifications() {
         guard canNotify else { return }

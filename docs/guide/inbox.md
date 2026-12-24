@@ -1,6 +1,6 @@
 # Inbox and relay
 
-The Inbox holds only what Bridge's sessions need from you. Its count shows on the sidebar's Inbox row, and on the Dock icon if you turn that on in Settings › Notifications.
+The Inbox holds only what Bridge's sessions need from you. The sidebar's Inbox row badges the asks that came in since you last looked at Asks, then keeps a quiet count of what still waits. The Dock icon counts what waits if you turn that on in Settings › Notifications.
 
 ## Tabs
 
@@ -28,6 +28,17 @@ A rewritten report keeps the asks it still lists and drops the rest. An ask you'
 - **⋯**: Remind me tomorrow, or Dismiss. A dismissed ask moves to Decisions until you tick it off.
 
 Your answer goes to the session as written, and its next turn picks it up.
+
+## All at once
+
+Right-click Inbox in the sidebar, or click ⋯ in the Inbox's header:
+
+- **Mark All as Read**: clears the badge and the notifications those asks sent, without answering anything. The asks stay, as the quiet count.
+- **Approve All**: allows each permission prompt Claude Code raised on its own, once. Slack, Linear and doc writes, merges, force-pushes, deletions and action requests always stay for you to approve one by one.
+- **Deny All**: denies every permission prompt and declines every action request, which moves to Decisions.
+- **Answer All with Recommended**: answers each question that has a recommended option with that option, as if you picked it. Questions without one stay.
+
+Each menu item shows how many asks it acts on. One with nothing to act on is greyed out, with why under its name. All but Mark All as Read ask first, listing what they act on and what they leave, and act only on what they listed: an ask that arrives meanwhile waits for you. A plan waiting in a chat is never approved in bulk: open the chat to review it.
 
 ## Permissions
 

@@ -72,6 +72,25 @@ test("questions: only relay takes the single recommended option", () => {
   assert.equal(relay.autoAnswer(true, "action", ask), null, "an action request is never auto-approved by the server");
   assert.equal(relay.autoAnswer(true, "question", { options: [{ key: "A", label: "x" }] }), null, "no recommendation");
   assert.equal(relay.autoAnswer(true, "question", { options: [{ key: "A", label: "x", recommended: true }, { key: "B", label: "y", recommended: true }] }), null, "two recommendations");
+  // The Inbox's Answer All with Recommended sends the same answer, relay or not.
+  assert.equal(relay.pick("question", ask), "B) Per IP");
+  assert.equal(relay.pick("action", ask), null);
+  assert.equal(relay.pick("question", { options: [] }), null);
+});
+
+test("Approve All in the Inbox takes only Claude Code's own prompts, never a write you approve on its exact payload", () => {
+  const ask = (category) => ({ decision: "ask", category, reason: "x" });
+  assert.equal(relay.routine({ tool: "Bash", input: { command: "npm test" } }), true);
+  assert.equal(relay.routine({ tool: "Edit", input: { file_path: "a.js" } }), true);
+  for (const category of ["chat", "tickets", "docs", "prMerge", "otherWrites", "destructiveGit"]) {
+    assert.equal(relay.routine({ tool: "Bash", input: { command: "x" }, verdict: ask(category) }), false, category);
+  }
+  assert.equal(relay.routine({ tool: "mcp__slack__slack_send_message", reason: "mcp__slack__slack_send_message is an outward chat write: it needs Ada's OK on this exact call (harness write policy)." }), false, "the guard's ask, even if the server read it differently");
+  assert.equal(relay.routine({ tool: "Bash", input: { command: 'rm -rf "$(mktemp -d)/x"' }, reason: "Dangerous rm operation on statically-unresolvable target" }), false, "a deletion");
+  assert.equal(relay.routine({ tool: "Bash", input: { command: "git reset --hard HEAD~1" } }), false);
+  assert.equal(relay.routine({ tool: "AskUserQuestion", input: { questions: [] } }), false, "a question isn't an approval");
+  assert.equal(relay.routine({ tool: "ExitPlanMode", input: { plan: "1. x" } }), false, "nor a plan");
+  assert.equal(relay.routine({ tool: "Mystery", requiresUser: true }), false, "only a person can answer it");
 });
 
 test("live AskUserQuestion: answered only when every question has one (Recommended)", () => {

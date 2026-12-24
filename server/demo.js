@@ -1253,8 +1253,8 @@ const changes = {
 
 /**
  * Two live allow/deny prompts for the Inbox, in jobs.pendingPermissions'
- * shape: one of the agent's own (Always allow is offered) and one of the
- * guard's hard gates (Allow once only). Demo has no running jobs, so
+ * shape: one of the agent's own (Always allow is offered; Approve All takes
+ * it) and one of the guard's hard gates (Allow once only, never in bulk). Demo has no running jobs, so
  * harness.inbox reads these instead.
  */
 function permissions() {
@@ -1270,6 +1270,7 @@ function permissions() {
       summary: "Bash: npm test -- --watch src/api/limit.test.ts",
       askedAt: now() - 180,
       always: true,
+      routine: true,
     },
     {
       runId: "t-241125-web-124-apple-pay",
@@ -1282,6 +1283,7 @@ function permissions() {
       summary: "Bash: git push --force origin alex/web-124-apple-pay",
       askedAt: now() - 720,
       always: false,
+      routine: false,
     },
   ];
 }
