@@ -6,6 +6,7 @@ Settings opens in the window (`⌘,`, or Settings at the bottom of the sidebar),
 
 - **Theme**: light, dark, or follow macOS.
 - **Hide merged chats**: on by default. Merged chats leave their project in the sidebar; Sessions and `⌘K` still list them, and pinned ones stay pinned.
+- **Share artifact pages to**: the Vercel team an artifact's Share publishes pages, SVG, images and PDFs to (your own by default); Markdown and Mermaid go up as a secret gist. See [Artifacts](artifacts.md).
 - **Jump to the latest message when I send**: off by default, so sending keeps your place and the chat follows the reply only if you were already at the end.
 - **Keep the Mac awake**: so sessions keep working while you're away from it.
 - **Auto-archive merged chats**: archive a chat once its PR has been merged for the days you set (up to 14). Its worktree stays.

@@ -102,6 +102,14 @@ inlining a charting library into every file wastes the agent's tokens, and
 with `connect-src` closed a page can't send anything out; it holds only what
 the agent wrote anyway.
 
+Sharing picks the host by what GitHub renders: Markdown and Mermaid as a
+secret gist (a gist shows HTML as source), everything else as a static page on
+Vercel, where you can share any time. One project per team, `bridge-artifacts`,
+holds every shared page under an unguessable path of its production domain,
+rather than a project per artifact cluttering a company team; the team's
+Vercel Authentication (Mercor's Enterprise teams protect all deployments) is
+turned off for that project alone. Nothing is published unless you click.
+
 ## Quirks
 
 - **Long argv kills node on this machine.** Any `node script.js <arg>` with an

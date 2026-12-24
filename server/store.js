@@ -132,11 +132,13 @@ function jobOpts(config, run) {
  *              tokens (0 = Claude's own): a long-lived chat re-reads its whole
  *              context on every call, so it is summarized well before 1M
  * githubAccount  the gh account the GitHub feed is read as ("" = gh's active one)
+ * artifactTeam   the Vercel team shared artifact pages go to ("" = your own)
  */
 const DEFAULT_HARNESS = {
   autoArchiveDays: 1, policy: {},
   mcp: { orchestrator: "none", worker: "all" }, mcpWaitSec: 30, orchestratorCompactK: 200,
   githubAccount: "",
+  artifactTeam: "",
 };
 const MCP_ROLES = ["orchestrator", "worker"];
 
@@ -164,6 +166,8 @@ function sanitizeHarness(patch, base) {
   if (patch.granolaMine != null) out.granolaMine = Boolean(patch.granolaMine);
   // The GitHub feed's default account (Settings › Sources): a login gh holds, checked by the route; "" is gh's active one.
   if (patch.githubAccount != null && /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))?$/.test(String(patch.githubAccount))) out.githubAccount = String(patch.githubAccount);
+  // Where shared artifact pages go (Settings › General): a Vercel team's slug, "" for your own.
+  if (patch.artifactTeam != null && /^([a-z0-9][a-z0-9-]{0,63})?$/.test(String(patch.artifactTeam))) out.artifactTeam = String(patch.artifactTeam);
   if (Number.isFinite(Number(patch.mcpWaitSec)) && patch.mcpWaitSec !== "") out.mcpWaitSec = int(patch.mcpWaitSec, 0, 120);
   // Claude takes a window of at least 100k tokens.
   if (Number.isFinite(Number(patch.orchestratorCompactK)) && patch.orchestratorCompactK !== "") out.orchestratorCompactK = Number(patch.orchestratorCompactK) <= 0 ? 0 : int(patch.orchestratorCompactK, 100, 1000);

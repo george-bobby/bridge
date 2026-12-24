@@ -604,6 +604,8 @@ final class AppModel {
     var artifactTabs: [String: [String]] = [:]
     @ObservationIgnored let web = WebStore()
     @ObservationIgnored let artifactPages = ArtifactStore()
+    /// GET /api/share/targets per chat: where its artifacts can be shared, and their links.
+    var shareTargets: [String: JSON] = [:]
 
     func openBrowser(_ runId: String, url: String) {
         let tab = BrowserTab(url: url)

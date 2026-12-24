@@ -712,6 +712,14 @@ async function handle(req, res) {
     return;
   }
 
+  // --- where an artifact can be shared, and a chat's shared links ------------
+  if (req.method === "GET" && p === "/api/share/targets") {
+    const share = require("./share");
+    const run = store.safeId(url.searchParams.get("run") || "");
+    sendJson(res, 200, { ok: true, ...(await share.targets({ refresh: url.searchParams.get("refresh") === "1" })), shares: run ? share.shares(run) : {} });
+    return;
+  }
+
   // --- sidebar -------------------------------------------------------------
   if (req.method === "GET" && p === "/api/runs") {
     sendJson(res, 200, { runs: store.listRunSummaries() });
@@ -883,6 +891,18 @@ async function handle(req, res) {
         sendJson(res, 200, { ok: true, ...step });
       } catch (e) {
         sendJson(res, 400, { ok: false, error: String(e.message || e) });
+      }
+      return;
+    }
+
+    // Share an artifact (server/share.js): the app's alone, so no session
+    // publishes anything (not in policy.js BRIDGE_WRITES).
+    if (req.method === "POST" && verb === "share") {
+      try {
+        const body = JSON.parse((await readBody(req)) || "{}");
+        sendJson(res, 200, { ok: true, ...(await require("./share").publish(id, String(body.artifact || ""), { to: String(body.to || ""), file: String(body.file || "") })) });
+      } catch (e) {
+        sendJson(res, 400, { ok: false, error: String(e.message || e), ...(e.needsSso ? { needsSso: true } : {}) });
       }
       return;
     }

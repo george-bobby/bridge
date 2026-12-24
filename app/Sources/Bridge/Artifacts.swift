@@ -67,6 +67,9 @@ extension AppModel {
         artifacts(runId).first { $0.id == id } ?? (runId == panelRun ? nil : artifacts(panelRun).first { $0.id == id })
     }
 
+    /// The chat that showed it: this one, or the panel's orchestrator (an Explain artifact opened here).
+    func artifactSource(_ runId: String, _ id: String) -> String { artifacts(runId).contains { $0.id == id } ? runId : panelRun }
+
     /// Where a card opens: its chat, or for the orchestrator's the chat in front
     /// (nil off the chat page: the default browser shows it instead).
     func artifactHost(_ runId: String) -> String? {
@@ -98,6 +101,26 @@ extension AppModel {
         guard let a = artifact(runId, id), let url = ArtifactDocument.standalone(a) else { return say("The file is gone", bad: true) }
         guard let browser = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.com")!) else { NSWorkspace.shared.open(url); return }
         NSWorkspace.shared.open([url], withApplicationAt: browser, configuration: NSWorkspace.OpenConfiguration())
+    }
+
+    /// Where artifacts can be shared and this chat's shared links (server/share.js), kept per chat.
+    func loadShareTargets(_ runId: String, refresh: Bool = false) async {
+        if let j = try? await API.get("/api/share/targets?run=\(API.q(runId))\(refresh ? "&refresh=1" : "")") { shareTargets[runId] = j }
+    }
+
+    /// Publishes it (a gist, or a page on Vercel; `to` nil for its kind's default) and puts the link on the clipboard.
+    func shareArtifact(_ runId: String, _ a: Artifact, to: String? = nil) async {
+        var body: [String: Any] = ["artifact": a.id, "to": to ?? ""]
+        if a.format == "html", let copy = ArtifactDocument.standalone(a) { body["file"] = copy.path }
+        do {
+            let out = try await API.post("/api/runs/\(API.q(runId))/share", body)
+            let url = out["url"].string
+            copyToPasteboard(url)
+            say(out["updated"].bool ? "Updated, link copied: \(url)" : "Shared, link copied: \(url)")
+            await loadShareTargets(runId)
+        } catch {
+            say(error.localizedDescription, bad: true)
+        }
     }
 
     func closeArtifact(_ runId: String, _ id: String) {
@@ -205,9 +228,7 @@ struct ArtifactPane: View {
             Spacer(minLength: 12)
             IconButton(icon: "doc.on.doc", help: a.format == "image" ? "Copy image" : a.format == "pdf" ? "Copy PDF" : "Copy source") { copy(a) }
                 .disabled(page.missing)
-            ShareLink(item: ArtifactShare(artifact: a), preview: SharePreview(a.title)) { IconFace(icon: "square.and.arrow.up") }
-                .buttonStyle(Pressable(scale: B.press))
-                .help("Share")
+            ArtifactShareButton(artifact: a, runId: model.artifactSource(runId, a.id))
                 .disabled(page.missing)
             IconButton(icon: "safari", help: "Open in default browser") { model.openArtifactInBrowser(runId, a.id) }
                 .disabled(page.missing)
@@ -229,15 +250,60 @@ struct ArtifactPane: View {
     }
 }
 
-/// What Share hands the share menu: the same standalone file Open in Browser
-/// opens (`ArtifactDocument.standalone`), written once a service is picked.
-struct ArtifactShare: Transferable {
+/// Share: a click publishes to the artifact's default place (a secret gist
+/// for Markdown and Mermaid, Vercel for the rest) and copies the link; the
+/// menu picks another Vercel team, copies or opens the last link. Nothing
+/// leaves the Mac until then.
+struct ArtifactShareButton: View {
+    @Environment(AppModel.self) var model
     let artifact: Artifact
+    let runId: String
+    @StateObject private var busy = Box(false)
 
-    static var transferRepresentation: some TransferRepresentation {
-        ProxyRepresentation(exporting: { (s: ArtifactShare) in
-            guard let url = ArtifactDocument.standalone(s.artifact) else { throw CocoaError(.fileNoSuchFile) }
-            return url
-        })
+    var gist: Bool { ["markdown", "mermaid"].contains(artifact.format) }
+    var info: JSON { model.shareTargets[runId] ?? .null }
+    var link: String { info["shares"][artifact.id]["url"].string }
+
+    var body: some View {
+        let account = info["gist"]["account"].string, team = info["vercel"]["team"].string
+        Menu { items } label: { IconFace(icon: "square.and.arrow.up", spinning: busy.v) } primaryAction: { share(nil) }
+            .menuStyle(.borderlessButton).menuIndicator(.visible).fixedSize()
+            .help(gist ? "Share as a secret gist\(account.isEmpty ? "" : " on \(account)"): anyone with the link can see it" : "Share on Vercel\(team.isEmpty ? "" : " (\(teamName(team)))"): anyone with the link can see it")
+            .task(id: runId) { await model.loadShareTargets(runId) }
+    }
+
+    @ViewBuilder var items: some View {
+        Section("Anyone with the link can see it") {
+            if gist {
+                let account = info["gist"]["account"].string
+                Button { share("gist") } label: { Text(account.isEmpty ? "Secret Gist" : "Secret Gist on \(account)") }
+                    .disabled(!info["gist"]["error"].string.isEmpty)
+            } else {
+                ForEach(info["vercel"]["teams"].array, id: \.self) { t in
+                    let slug = t["slug"].string, sso = t["needsSso"].bool
+                    let title = sso ? "Vercel: \(t["name"].string), Needs SSO" : "Vercel: \(t["name"].string)"
+                    Button { share("vercel:\(slug)") } label: { if slug == info["vercel"]["team"].string { Label(title, systemImage: "checkmark") } else { Text(title) } }
+                        .disabled(sso)
+                }
+                if !info["vercel"]["error"].string.isEmpty { Text(info["vercel"]["error"].string) }
+            }
+        }
+        if !link.isEmpty {
+            Section {
+                Button { copyToPasteboard(link); model.say("Link copied") } label: { Label("Copy Link", systemImage: "link") }
+                Button { openURL(link) } label: { Label("Open Link", systemImage: "arrow.up.right") }
+            }
+        }
+    }
+
+    func teamName(_ slug: String) -> String { info["vercel"]["teams"].array.first { $0["slug"].string == slug }?["name"].string ?? slug }
+
+    func share(_ to: String?) {
+        guard !busy.v else { return }
+        busy.v = true
+        Task {
+            await model.shareArtifact(runId, artifact, to: to)
+            busy.v = false
+        }
     }
 }
