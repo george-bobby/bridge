@@ -1101,7 +1101,7 @@ struct NotificationSettings: View {
                     SRow(title: "When a worker reports", detail: "Ready for review, blocked, gone or out of usage") { SToggle(on: $m.notifyOutcomes) }
                 }
                 if Prefs.hit(q, "notify memory proposal approve") {
-                    SRow(title: "When an agent proposes a memory", detail: "Once per proposal; it waits in Inbox › Memory for you to approve") { SToggle(on: $m.notifyMemory) }
+                    SRow(title: "When an agent proposes a memory", detail: "Once per proposal; it waits in Memory › Requests for you to approve") { SToggle(on: $m.notifyMemory) }
                 }
                 if Prefs.hit(q, "dock badge count") {
                     SRow(title: "Dock badge", detail: "Count what's waiting on you on the Dock icon") { SToggle(on: $m.showBadge) }

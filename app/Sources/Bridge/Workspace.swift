@@ -21,6 +21,7 @@ struct Sidebar: View {
                     NavItem(icon: "tray", label: "Inbox", route: .inbox, badge: model.asks.count + model.permissions.count, hot: true)
                     NavItem(icon: "rectangle.stack", label: "Sessions", route: model.sessionsRoute, also: [.board, .sessions],
                             count: model.boardSessions.filter { model.inFilter($0) && model.column(of: $0) != .done }.count)
+                    NavItem(icon: "book.closed", label: "Memory", route: .memory, count: model.memoryProposals.count)
 
                     let sources = SourceKind.allCases.filter(model.sourceShown)
                     if !sources.isEmpty {
