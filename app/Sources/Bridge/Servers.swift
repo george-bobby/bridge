@@ -261,7 +261,6 @@ struct MCPStatusLine: View {
             Circle().fill(busy ? T.yellow : MCPStatus.tone(s.status)).frame(width: 6, height: 6)
             Text(MCPStatus.label(s, checking: checking)).font(T.ui(11.5, .medium))
                 .foregroundStyle(s.status == "failed" ? T.red : s.status == "needs-auth" ? T.orange : T.text3)
-                .shimmer(busy)
             if !s.error.isEmpty && s.enabled && s.status != "oauth" {
                 Text(s.error).font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.tail).help(s.error)
             }
@@ -388,14 +387,14 @@ struct AgentCard: View {
             .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(on ? T.accent.opacity(0.7) : T.line, lineWidth: 1))
             .contentShape(Rectangle())
         }
-        .buttonStyle(Pressable(scale: 0.98))
+        .buttonStyle(Pressable())
         .hoverBox(hover)
         .animation(M.snappy, value: on)
     }
 
     @ViewBuilder func summary(servers: [MCPServer], enabled: Int, bad: Int) -> some View {
         if list.isNull {
-            Text("Loading…").font(T.ui(11.5)).foregroundStyle(T.text3).shimmer()
+            Text("Loading…").font(T.ui(11.5)).foregroundStyle(T.text3)
         } else if !list["installed"].bool {
             Text("Not installed").font(T.ui(11.5)).foregroundStyle(T.text3)
         } else {
@@ -732,7 +731,7 @@ struct MCPEditor: View {
                         .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(on ? T.accent.opacity(0.5) : T.line, lineWidth: 1))
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(Pressable(scale: 0.96))
+                    .buttonStyle(Pressable())
                 }
             }
         }
@@ -860,7 +859,7 @@ struct ListEditor: View {
                         withAnimation(M.snappy) { rows.removeAll { $0.id == row.id } }
                     }
                 }
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .transition(.opacity)
             }
             Button {
                 withAnimation(M.snappy) { rows.append(KV(key: "", value: "")) }
@@ -870,7 +869,7 @@ struct ListEditor: View {
                     .background(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(T.line, style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
                     .contentShape(Rectangle())
             }
-            .buttonStyle(Pressable(scale: 0.97))
+            .buttonStyle(Pressable())
         }
     }
 }
@@ -962,7 +961,7 @@ struct MCPToolsSheet: View {
         } else {
             VStack(spacing: 10) {
                 ProgressView().controlSize(.small)
-                Text("Asking \(server.name) for its tools…").font(T.ui(12)).foregroundStyle(T.text3).shimmer()
+                Text("Asking \(server.name) for its tools…").font(T.ui(12)).foregroundStyle(T.text3)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -992,7 +991,7 @@ struct ToolRow: View {
                 Text(tool["description"].string).font(T.ui(12)).foregroundStyle(T.text2).lineLimit(open ? nil : 2)
                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }
-            if open && !params.isEmpty { paramTable(params).transition(.opacity.combined(with: .move(edge: .top))) }
+            if open && !params.isEmpty { paramTable(params).transition(.opacity) }
         }
         .padding(.horizontal, 16).padding(.vertical, 10)
         .background(hover.v ? T.hover.opacity(0.45) : .clear)

@@ -48,7 +48,7 @@ struct WorkspaceBar: View {
                     Image(systemName: workspace == "worktree" ? "arrow.triangle.branch" : workspace == "local" ? "laptopcomputer" : "folder").font(.system(size: 11)).foregroundStyle(workspace == "local" ? T.orange : T.text2)
                 }
             }
-            .buttonStyle(Pressable(scale: 0.97))
+            .buttonStyle(Pressable())
             .popover(isPresented: $wsOpen.v, arrowEdge: .bottom) {
                 WorkspacePanel(git: git, current: workspace, branchName: $branchName) { workspace = $0; wsOpen.v = false }
             }
@@ -58,11 +58,11 @@ struct WorkspaceBar: View {
                         Image(systemName: "point.topleft.down.to.point.bottomright.curvepath").font(.system(size: 10.5)).foregroundStyle(T.text3)
                     }
                 }
-                .buttonStyle(Pressable(scale: 0.97))
+                .buttonStyle(Pressable())
                 .popover(isPresented: $baseOpen.v, arrowEdge: .bottom) {
                     BranchPanel(git: git, current: base.isEmpty ? defaultBranch : base) { b in base = b == defaultBranch ? "" : b; baseOpen.v = false }
                 }
-                .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .leading)))
+                .transition(.opacity)
             } else if let w = picked {
                 HStack(spacing: 5) {
                     Image(systemName: "arrow.triangle.branch").font(.system(size: 10.5))

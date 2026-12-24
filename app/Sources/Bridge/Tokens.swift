@@ -113,7 +113,7 @@ struct MCPPickButton: View {
         Button { open.v.toggle() } label: {
             PickerChip(text: follows ? "Default (\(inherited?.label ?? "All"))" : pick.label, open: open.v) { Image(systemName: "puzzlepiece.extension").font(.system(size: 11, weight: .medium)).foregroundStyle(T.text3) }
         }
-        .buttonStyle(Pressable(scale: 0.97))
+        .buttonStyle(Pressable())
         .popover(isPresented: $open.v, arrowEdge: .bottom) { panel }
         .onChange(of: data.snapshotOpen) { open.v = data.snapshotOpen == "mcp-\(role)" }
         .task { if data.snapshotOpen == "mcp-\(role)" { try? await Task.sleep(nanoseconds: 600_000_000); open.v = true } }

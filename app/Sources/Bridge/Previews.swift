@@ -84,7 +84,7 @@ struct PreviewChip: View {
             .overlay(RoundedRectangle(cornerRadius: 5).stroke(boxed ? T.line : .clear, lineWidth: 1))
             .contentShape(Rectangle())
         }
-        .buttonStyle(Pressable(scale: 0.92))
+        .buttonStyle(Pressable())
         .fixedSize()
         .hoverBox(hover)
         .help("\(preview.name) preview · \(preview.stateLabel)\n\(preview.url)\n\(run == nil ? "Click to open" : "Click to open in Bridge's browser")")

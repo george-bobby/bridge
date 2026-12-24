@@ -109,10 +109,8 @@ struct DocsSettings: View {
             }
             .scrollIndicators(.never)
             .id(open.id)
-            .transition(.opacity)
         }
         .card(radius: 10)
-        .animation(M.page, value: open.id)
     }
 
     /// Consecutive pages of one section, in the index's order.

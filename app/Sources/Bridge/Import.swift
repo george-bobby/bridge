@@ -101,7 +101,7 @@ struct ImportSheet: View {
                 Button { projectOpen.v.toggle() } label: {
                     PickerChip(text: target?.name ?? "Default", open: projectOpen.v) { if let t = target { ProjectBadge(project: t, size: 14) } }
                 }
-                .buttonStyle(Pressable(scale: 0.97))
+                .buttonStyle(Pressable())
                 .help("The project to file it under")
                 .popover(isPresented: $projectOpen.v, arrowEdge: .bottom) {
                     ProjectPanel(current: model.importProject) { id in projectOpen.v = false; model.importProject = id } add: { projectOpen.v = false; model.addProject() }
@@ -111,14 +111,14 @@ struct ImportSheet: View {
             }
             HStack(spacing: 10) {
                 HStack(spacing: 8) {
-                    Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .medium)).foregroundStyle(query.v.isEmpty ? T.text3 : T.accent)
+                    Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .medium)).foregroundStyle(query.v.isEmpty ? T.text3 : T.text2)
                     TextField("", text: $query.v, prompt: Text("Search titles, prompts and folders").foregroundStyle(T.text3))
                         .textFieldStyle(.plain).font(T.ui(13)).focused($focused)
                         .onSubmit { Task { await importSelected() } }
                 }
                 .padding(.horizontal, 10).frame(height: 32)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(T.bg.opacity(0.6)))
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(focused ? T.accent.opacity(0.6) : T.line, lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(focused ? T.focus : T.line, lineWidth: 1))
                 .frame(minWidth: 220)
                 if let t = target, !t.root {
                     Button { withAnimation(M.snappy) { scoped.v.toggle() } } label: {
@@ -172,7 +172,7 @@ struct ImportSheet: View {
             ScrollView {
                 LazyVStack(spacing: 1) {
                     if loading.v && chats.v.isEmpty {
-                        ForEach(0..<6, id: \.self) { _ in RoundedRectangle(cornerRadius: 8).fill(T.raised.opacity(0.6)).frame(height: 54).shimmer() }
+                        ForEach(0..<6, id: \.self) { _ in RoundedRectangle(cornerRadius: 8).fill(T.raised.opacity(0.6)).frame(height: 54) }
                     } else if items.isEmpty {
                         VStack(spacing: 8) {
                             Image(systemName: "tray").font(.system(size: 22, weight: .light)).foregroundStyle(T.text3)
@@ -193,7 +193,7 @@ struct ImportSheet: View {
                 .padding(8)
             }
             .scrollIndicators(.never)
-            .onChange(of: sel.v) { if let s = sel.v { withAnimation(M.hover) { proxy.scrollTo(s) } } }
+            .onChange(of: sel.v) { if let s = sel.v { proxy.scrollTo(s) } }
         }
     }
 

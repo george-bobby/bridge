@@ -34,10 +34,7 @@ struct Sidebar: View {
                     let pinned = model.boardSessions.filter(\.pinned).sorted { $0.updatedAt > $1.updatedAt }
                     if !pinned.isEmpty {
                         SideLabel("Pinned")
-                        ForEach(pinned) { s in
-                            SessionNavItem(session: s)
-                                .transition(.opacity.combined(with: .move(edge: .leading)))
-                        }
+                        ForEach(pinned) { s in SessionNavItem(session: s).transition(.opacity) }
                     }
 
                     HStack(spacing: 0) {
@@ -54,7 +51,7 @@ struct Sidebar: View {
 
             Spacer(minLength: 0)
             if let plan = model.restartPlan {
-                RestartCard(plan: plan).padding(.horizontal, 10).transition(.opacity.combined(with: .move(edge: .bottom)))
+                RestartCard(plan: plan).padding(.horizontal, 10).transition(.opacity)
             }
             NavItem(icon: "gearshape", label: "Settings", route: .settings)
                 .overlay(alignment: .trailing) { ServerStatus().padding(.trailing, 10).allowsHitTesting(false) }
@@ -62,7 +59,6 @@ struct Sidebar: View {
                 .padding(.horizontal, 10).padding(.top, 6)
             SidebarFooter()
         }
-        .animation(M.snappy, value: model.route)
         .animation(M.snappy, value: model.restartPlan == nil)
     }
 
@@ -112,7 +108,7 @@ struct ActionRow: View {
             .background(NavHighlight(on: on, hover: hover.v))
             .contentShape(Rectangle())
         }
-        .buttonStyle(Pressable(scale: 0.98))
+        .buttonStyle(Pressable())
         .hoverBox(hover)
     }
 }
@@ -162,12 +158,9 @@ struct ServerStatus: View {
         let n = model.liveCount, up = model.connected
         HStack(spacing: 6) {
             if !up { Text("Offline").font(T.ui(11.5)).foregroundStyle(T.text3) }
-            else if n > 0 { Text(verbatim: "\(n)").font(T.ui(11.5)).foregroundStyle(T.text3).monospacedDigit().contentTransition(.numericText()) }
+            else if n > 0 { Text(verbatim: "\(n)").font(T.ui(11.5)).foregroundStyle(T.text3).monospacedDigit() }
             Circle().fill(up ? T.green : T.red).frame(width: 7, height: 7)
-                .shadow(color: (up ? T.green : T.red).opacity(0.6), radius: 3)
         }
-        .animation(M.snappy, value: n)
-        .animation(M.snappy, value: up)
     }
 }
 
@@ -198,7 +191,7 @@ struct SidebarFooter: View {
             .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(usageOpen.v || model.route == .usage ? T.sideSelected : T.sideHover))
             .contentShape(Rectangle())
         }
-        .buttonStyle(Pressable(scale: 0.98))
+        .buttonStyle(Pressable())
         .help("Plan usage")
         .popover(isPresented: $usageOpen.v, arrowEdge: .trailing) {
             UsageCard(providers: model.usageProviders) { usageOpen.v = false; model.route = .usage }
@@ -225,6 +218,8 @@ struct ProjectSection: View {
     @Environment(AppModel.self) var model
     let project: Project
     static let dragPrefix = "bridge-project:"
+    /// The badge and its gap: a chat's icon sits under the project's name.
+    static let indent: CGFloat = 28
     @AppStorage("sidebar.collapsed") private var collapsedRaw = ""
     @StateObject private var targeted = Box(false)
     @StateObject private var hover = Box(false)
@@ -259,8 +254,6 @@ struct ProjectSection: View {
                 if targeted.v { RoundedRectangle(cornerRadius: 7, style: .continuous).fill(T.accentSoft) } else { NavHighlight(on: on, hover: hover.v) }
             }
             .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(targeted.v ? T.accent.opacity(0.6) : .clear, lineWidth: 1))
-            .scaleEffect(targeted.v ? 1.02 : 1)
-            .animation(M.pop, value: targeted.v)
             .contentShape(Rectangle())
             .hoverBox(hover)
             .onTapGesture { model.selectProject(project.id) }
@@ -284,14 +277,14 @@ struct ProjectSection: View {
             if !collapsed {
                 VStack(alignment: .leading, spacing: 1) {
                     ForEach(showAll.v ? sessions : Array(sessions.prefix(8))) { s in
-                        SessionNavItem(session: s)
-                            .transition(.opacity.combined(with: .move(edge: .leading)))
+                        SessionNavItem(session: s, indent: Self.indent).transition(.opacity)
                     }
                     if sessions.count > 8 && !showAll.v {
-                        LinkButton("Show \(sessions.count - 8) more") { withAnimation(M.snappy) { showAll.v = true } }.padding(.leading, 38).frame(height: 24)
+                        // On the chats' titles: past the indent, a chat's icon and its gap.
+                        LinkButton("Show \(sessions.count - 8) more") { withAnimation(M.snappy) { showAll.v = true } }.padding(.leading, 10 + Self.indent + 28).frame(height: 24)
                     }
                 }
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .transition(.opacity)
             }
         }
     }
@@ -328,11 +321,9 @@ struct ProjectMenu: View {
             Button { model.openMemory(project.id) } label: { Label("Memory", systemImage: "book.closed") }
             let archived = model.archivedSessions.filter { $0.project == project.id }.count
             Button {
-                withAnimation(M.snappy) {
-                    model.projectFilter = project.id
-                    model.showArchived = true
-                    model.route = .sessions
-                }
+                model.projectFilter = project.id
+                model.showArchived = true
+                model.route = .sessions
             } label: { Label(archived == 0 ? "Archived Sessions" : "Archived Sessions (\(archived))", systemImage: "archivebox") }
             .disabled(archived == 0)
             let only = model.projectFilter == project.id

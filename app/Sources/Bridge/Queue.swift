@@ -74,7 +74,7 @@ struct SendButton: View {
     @StateObject private var open = Box(false)
     @ObservedObject private var data = ComposerData.shared
 
-    static let size: CGFloat = 26
+    static let size = B.regular
     static var shape: RoundedRectangle { RoundedRectangle(cornerRadius: B.radius(size), style: .continuous) }
 
     var body: some View {
@@ -86,8 +86,6 @@ struct SendButton: View {
         }
         .background(Self.shape.fill(empty ? T.text3.opacity(0.6) : T.accent))
         .clipShape(Self.shape)
-        .shadow(color: T.accent.opacity(empty ? 0 : 0.45), radius: 6)
-        .animation(M.pop, value: empty)
         .onChange(of: data.snapshotOpen) { if data.snapshotOpen == "send" { open.v = true } else if open.v && !data.snapshotOpen.isEmpty { open.v = false } }
     }
 
@@ -98,7 +96,7 @@ struct SendButton: View {
         } label: {
             SendSegment(width: Self.size) { Image(systemName: "arrow.up").font(.system(size: 12, weight: .bold)) }
         }
-        .buttonStyle(Pressable(scale: 0.88))
+        .buttonStyle(Pressable())
         // ⌘↩ with no editor focused: the focused pane's composer's (side by
         // side and beside the panel); the New task page and ⌘K keep theirs.
         .keyboardShortcut(runId == model.openId ? KeyboardShortcut(.return, modifiers: .command) : nil)
@@ -108,11 +106,11 @@ struct SendButton: View {
 
     func chevron(_ steers: Bool) -> some View {
         Button { open.v.toggle() } label: {
-            SendSegment(width: 17) {
+            SendSegment(width: 18) {
                 Image(systemName: "chevron.down").font(.system(size: 8.5, weight: .bold)).rotationEffect(.degrees(open.v ? 180 : 0))
             }
         }
-        .buttonStyle(Pressable(scale: 0.88))
+        .buttonStyle(Pressable())
         .disabled(busy)
         .tooltip(live ? "Steer, queue, or interrupt and send" : "Ways to send")
         .popover(isPresented: $open.v, arrowEdge: .top) {
@@ -196,18 +194,22 @@ struct SendRow: View {
 
     var body: some View {
         let c = choice
-        HStack(alignment: .top, spacing: 10) {
+        // The icon centered on the two lines; the keys on the title's baseline.
+        HStack(spacing: 10) {
             Image(systemName: c.icon).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(dim ? T.text3 : c.tint)
                 .frame(width: 26, height: 26)
                 .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill((dim ? T.text3 : c.tint).opacity(0.12)))
-            VStack(alignment: .leading, spacing: 2) {
-                Text(c.title).font(T.ui(13, .medium)).foregroundStyle(dim ? T.text3 : T.text)
-                Text(c.detail).font(T.ui(11.5)).foregroundStyle(dim ? T.text3 : T.text2).fixedSize(horizontal: false, vertical: true)
+            HStack(alignment: .firstTextBaseline, spacing: 10) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(c.title).font(T.ui(13, .medium)).foregroundStyle(dim ? T.text3 : T.text)
+                    Text(c.detail).font(T.ui(11.5)).foregroundStyle(dim ? T.text3 : T.text2).fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                HStack(spacing: 4) { ForEach(c.keys, id: \.self) { KeyCap(key: $0) } }.opacity(dim ? 0.6 : 1)
             }
-            Spacer(minLength: 6)
-            HStack(spacing: 4) { ForEach(c.keys, id: \.self) { KeyCap(key: $0) } }.padding(.top, 4).opacity(dim ? 0.6 : 1)
         }
-        .padding(.horizontal, 8).padding(.vertical, 7)
+        // 10pt in, so the icons line up with the "While a turn runs" label.
+        .padding(.horizontal, 10).padding(.vertical, 8)
         .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(highlighted ? T.selected : .clear))
         .contentShape(Rectangle())
     }
@@ -242,7 +244,7 @@ struct QueueStrip: View {
             .padding(.horizontal, 44)
             .frame(maxWidth: 920)
             .frame(maxWidth: .infinity)
-            .transition(.opacity.combined(with: .move(edge: .bottom)))
+            .transition(.opacity)
         }
     }
 }
@@ -306,7 +308,7 @@ struct SteerStep: View {
                 HStack(spacing: 6) {
                     Text("You, mid-turn").font(T.ui(11.5, .medium)).foregroundStyle(T.text2)
                     switch state {
-                    case "sent": Text("waiting for its next step").font(T.ui(11.5)).foregroundStyle(T.text3).shimmer()
+                    case "sent": Text("waiting for its next step").font(T.ui(11.5)).foregroundStyle(T.text3)
                     case "unread": Text("not read: the turn ended first").font(T.ui(11.5)).foregroundStyle(T.orange)
                     default: EmptyView()
                     }

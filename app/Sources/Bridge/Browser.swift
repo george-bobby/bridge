@@ -113,7 +113,7 @@ struct BrowserView: View {
                 }
                 .padding(.horizontal, 10).frame(height: 30)
                 .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(T.raised))
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(editing ? T.accent.opacity(0.6) : T.line, lineWidth: 1))
+                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(editing ? T.focus : T.line, lineWidth: 1))
                 .overlay(alignment: .bottomLeading) {
                     if page.loading {
                         GeometryReader { g in
@@ -123,7 +123,6 @@ struct BrowserView: View {
                         .frame(height: 2).padding(.horizontal, 6).transition(.opacity)
                     }
                 }
-                .animation(M.hover, value: editing)
                 IconButton(icon: "safari", help: "Open in default browser") { openURL(page.url) }
                 IconButton(icon: "doc.on.doc", help: "Copy link") { copyToPasteboard(page.url) }
             }
@@ -131,9 +130,8 @@ struct BrowserView: View {
             Hairline()
             ZStack {
                 WebViewHost(view: page.view).opacity(page.url.isEmpty ? 0 : 1)
-                if page.url.isEmpty { start.transition(.opacity) }
+                if page.url.isEmpty { start }
             }
-            .animation(M.page, value: page.url.isEmpty)
         }
         .onAppear {
             address.v = page.url
@@ -161,7 +159,7 @@ extension BrowserView {
                         .padding(.horizontal, 12).frame(width: 440, height: 38)
                         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(T.raised.opacity(0.6)))
                     }
-                    .buttonStyle(Pressable(scale: 0.98))
+                    .buttonStyle(Pressable())
                 }
             }
         }
@@ -305,7 +303,7 @@ struct AttachmentChip: View {
                 Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(T.text)
                     .frame(width: 16, height: 16).background(Circle().fill(T.selected)).overlay(Circle().stroke(T.line, lineWidth: 1))
             }
-            .buttonStyle(Pressable(scale: 0.85))
+            .buttonStyle(Pressable())
             .offset(x: 6, y: -6)
             .opacity(hover.v ? 1 : 0)
         }
@@ -417,7 +415,6 @@ struct ImageTile: View {
         }
         .clipShape(shape)
         .overlay(shape.stroke(hover.v ? T.accent.opacity(0.6) : T.line, lineWidth: 1))
-        .scaleEffect(hover.v ? 1.015 : 1)
         .contentShape(shape)
         .onTapGesture(perform: open)
         .hoverBox(hover)

@@ -328,7 +328,7 @@ extension AppModel {
     /// ⇧⌘G: the focused chat's Changes; on a project's page, its Source Control.
     func showChanges() -> Bool {
         switch route {
-        case .session(let id): withAnimation(M.snappy) { showTab("changes", of: id) }
+        case .session(let id): showTab("changes", of: id)
         case .project(let p), .git(let p): toggleGit(p)
         default: return false
         }

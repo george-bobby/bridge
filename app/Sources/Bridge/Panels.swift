@@ -55,7 +55,6 @@ struct MemoryView: View {
                 .init(id: "memories", label: "Memories"),
             ], selection: Binding(get: { model.memoryTab }, set: switchTab))
         }
-        .animation(M.snappy, value: model.memoryTab)
     }
 
     @ViewBuilder var requests: some View {
@@ -68,7 +67,7 @@ struct MemoryView: View {
         } else {
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    ForEach(model.memoryProposals, id: \.self) { MemoryProposalRow(p: $0).transition(.opacity.combined(with: .move(edge: .trailing))) }
+                    ForEach(model.memoryProposals, id: \.self) { MemoryProposalRow(p: $0).transition(.opacity) }
                 }
                 .padding(.bottom, 14)
             }
@@ -89,7 +88,7 @@ struct MemoryView: View {
                 if let p = model.project(model.memoryProject) { ProjectBadge(project: p, size: 14) }
             }
         }
-        .buttonStyle(Pressable(scale: 0.97))
+        .buttonStyle(Pressable())
         .popover(isPresented: $projectOpen.v, arrowEdge: .bottom) { projectPanel }
     }
 
@@ -381,22 +380,20 @@ struct CommandPalette: View {
     var field: some View {
         HStack(spacing: 12) {
             Image(systemName: "magnifyingglass").font(.system(size: 15, weight: .medium))
-                .foregroundStyle(query.v.isEmpty ? T.text3 : T.accent)
-                .animation(M.hover, value: query.v.isEmpty)
+                .foregroundStyle(query.v.isEmpty ? T.text3 : T.text2)
             TextField("", text: $query.v, prompt: Text("Search or type a command…").foregroundStyle(T.text3))
                 .textFieldStyle(.plain).font(T.ui(16)).focused($focused)
                 .onSubmit { pick(results) }
-            if searching.v { ProgressView().controlSize(.small).transition(.opacity) }
+            if searching.v { ProgressView().controlSize(.small) }
             if !query.v.isEmpty {
                 Button { query.v = "" } label: {
                     Image(systemName: "xmark.circle.fill").font(.system(size: 13)).foregroundStyle(T.text3)
                 }
-                .buttonStyle(.plain).help("Clear").transition(.opacity)
+                .buttonStyle(.plain).help("Clear")
             }
             Kbd(keys: "esc")
         }
         .padding(.horizontal, 18).frame(height: 56)
-        .animation(M.hover, value: query.v.isEmpty)
     }
 
     func list(_ items: [PaletteItem]) -> some View {
@@ -420,7 +417,7 @@ struct CommandPalette: View {
             .scrollIndicators(.never)
             .frame(maxHeight: 420)
             .fixedSize(horizontal: false, vertical: true)
-            .onChange(of: sel.v) { if items.indices.contains(sel.v) { withAnimation(M.hover) { proxy.scrollTo(items[sel.v].id) } } }
+            .onChange(of: sel.v) { if items.indices.contains(sel.v) { proxy.scrollTo(items[sel.v].id) } }
         }
     }
 
@@ -527,7 +524,7 @@ struct CommandPalette: View {
             all.append(PaletteItem(id: "next", icon: sym("chevron.down"), title: "Next chat", hint: k("next-chat")) { model.stepChat(1) })
             all.append(PaletteItem(id: "next-tab", icon: sym("arrow.right.square"), title: "Next tab", hint: k("next-tab")) { model.stepTab(1) })
             all.append(PaletteItem(id: "prev-tab", icon: sym("arrow.left.square"), title: "Previous tab", hint: k("prev-tab")) { model.stepTab(-1) })
-            all.append(PaletteItem(id: "changes", icon: sym("plusminus"), title: "Show changes", hint: k("changes")) { withAnimation(M.snappy) { model.showTab("changes", of: id) } })
+            all.append(PaletteItem(id: "changes", icon: sym("plusminus"), title: "Show changes", hint: k("changes")) { model.showTab("changes", of: id) })
             all.append(PaletteItem(id: "session-term", icon: sym("terminal"), title: "Show Terminal tab", words: "resume this session") { model.openTerminalTab(id) })
             if let nav = model.messageNavs[id] {
                 all.append(PaletteItem(id: "prev-msg", icon: sym("arrow.up.to.line"), title: "Previous prompt", hint: k("prev-prompt")) { nav.step(-1) })

@@ -92,11 +92,10 @@ struct PlanRow: View {
             Group {
                 if item.done { Image(systemName: "checkmark.circle.fill").foregroundStyle(T.green) }
                 else if item.cancelled { Image(systemName: "xmark.circle").foregroundStyle(T.text3) }
-                else if item.active { Image(systemName: "circle.dotted.circle").foregroundStyle(T.accent).symbolEffect(.pulse) }
+                else if item.active { Image(systemName: "circle.dotted.circle").foregroundStyle(T.accent) }
                 else { Image(systemName: "circle").foregroundStyle(T.text3) }
             }
             .font(.system(size: compact ? 11.5 : 12.5))
-            .contentTransition(.symbolEffect(.replace))
             Text(item.text)
                 .font(T.ui(compact ? 12 : 12.5, item.active ? .medium : .regular))
                 .foregroundStyle(item.done || item.cancelled ? T.text3 : T.text)
@@ -124,7 +123,6 @@ struct PlanPill: View {
                     HStack(spacing: 8) {
                         PlanRing(progress: plan.progress)
                         Text(verbatim: "\(plan.done)/\(plan.total) tasks").font(T.ui(12, .semibold)).foregroundStyle(T.text).monospacedDigit()
-                            .contentTransition(.numericText())
                         if let a = plan.active, !plan.finished {
                             Text(a.text).font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.tail).frame(maxWidth: 360, alignment: .leading).fixedSize(horizontal: true, vertical: false)
                         }
@@ -136,7 +134,7 @@ struct PlanPill: View {
                     .overlay(Capsule().stroke(T.line, lineWidth: 1))
                     .contentShape(Capsule())
                 }
-                .buttonStyle(Pressable(scale: 0.97))
+                .buttonStyle(Pressable())
                 .hoverBox(hover)
                 .help("The agent's task list: ticks itself as it works")
                 .popover(isPresented: $open.v, arrowEdge: .top) { PlanPanel(plan: plan).frame(width: 440) }
@@ -146,7 +144,7 @@ struct PlanPill: View {
             .frame(maxWidth: 920)
             .frame(maxWidth: .infinity)
             .animation(M.snappy, value: plan)
-            .transition(.opacity.combined(with: .move(edge: .bottom)))
+            .transition(.opacity)
         }
     }
 }

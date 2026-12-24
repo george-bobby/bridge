@@ -582,11 +582,11 @@ struct SelectionChip: View {
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TranscriptSelection.space)) } action: { f in
                         selection.chip = selection.spot == nil ? .zero : f
                     }
-                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                    .transition(.opacity)
             }
         }
         .coordinateSpace(.named(TranscriptSelection.space))
-        .animation(M.pop, value: selection.spot)
+        .animation(M.snappy, value: selection.spot)
     }
 
     func chip(_ s: TranscriptSelection.Spot) -> some View {
@@ -600,8 +600,8 @@ struct SelectionChip: View {
             .tooltip("Quote in reply")
             IconButton(icon: copied.v ? "checkmark" : "doc.on.doc", size: B.small, tint: copied.v ? T.green : nil) {
                 copyToPasteboard(s.text)
-                withAnimation(M.pop) { copied.v = true }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { withAnimation(M.hover) { copied.v = false } }
+                copied.v = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copied.v = false }
             }
             .background(HandCursor())
             .tooltip("Copy")

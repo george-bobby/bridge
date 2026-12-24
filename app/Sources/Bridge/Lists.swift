@@ -415,7 +415,7 @@ struct HomeView: View {
             PageHeader(title: "Home", icon: "house")
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
-                    stats.rise(1)
+                    stats
                     let live = model.runningSessions
                     Card(title: "Needs you", count: model.needsCount, icon: AnyView(StatusIcon(kind: .attention, size: 13))) {
                         if model.needsCount == 0 { CardEmpty(text: "Nothing is waiting on you.") }
@@ -428,10 +428,8 @@ struct HomeView: View {
                         }
                         ForEach(model.needsSessions.prefix(6)) { SessionRow(session: $0) }
                     }
-                    .rise(2)
                     if !live.isEmpty {
                         Card(title: "Running", count: live.count, icon: AnyView(LiveIcon(size: 13))) { ForEach(live) { SessionRow(session: $0) } }
-                            .rise(3)
                     }
                     HStack(alignment: .top, spacing: 18) {
                         let prs = model.openPulls.filter(\.needsAttention) + model.reviewPulls
@@ -445,7 +443,6 @@ struct HomeView: View {
                             ForEach(issues.prefix(7)) { CompactIssue(issue: $0) }
                         }
                     }
-                    .rise(4)
                     Card(title: "Dev servers", count: model.servers.count, icon: AnyView(Image(systemName: "server.rack").font(.system(size: 11)).foregroundStyle(T.text2))) {
                         if model.servers.isEmpty { CardEmpty(text: "No dev server is listening in your folders.") }
                         ForEach(model.servers) { sv in
@@ -460,7 +457,6 @@ struct HomeView: View {
                             }
                         }
                     }
-                    .rise(5)
                 }
                 .padding(.horizontal, 36)
                 .padding(.top, 28)
@@ -517,7 +513,6 @@ struct Stat: View {
         Button(action: action) {
             VStack(alignment: .leading, spacing: 3) {
                 Text(value).font(.system(size: 22, weight: .semibold)).monospacedDigit().foregroundStyle(tint ?? T.text)
-                    .contentTransition(.numericText())
                 Text(label).font(T.ui(12)).foregroundStyle(T.text2)
                 if !sub.isEmpty { Text(sub).font(T.ui(11)).foregroundStyle(T.text3) }
             }
@@ -611,7 +606,6 @@ struct CompactIssue: View {
 struct BoardView: View {
     @Environment(AppModel.self) var model
     @StateObject private var query = Box("")
-    @Namespace private var cards
 
     var body: some View {
         VStack(spacing: 0) {
@@ -629,17 +623,14 @@ struct BoardView: View {
                 let cols = columns
                 ScrollView(.horizontal) {
                     HStack(alignment: .top, spacing: 12) {
-                        ForEach(Lane.all) { l in BoardColumn(lane: l, sessions: cols[l] ?? [], ns: cards).frame(width: width) }
+                        ForEach(Lane.all) { l in BoardColumn(lane: l, sessions: cols[l] ?? []).frame(width: width) }
                     }
-                    .animation(M.snappy, value: layout(cols))
                     .padding(20)
                     .frame(height: g.size.height, alignment: .top)
                 }
             }
         }
     }
-
-    func layout(_ cols: [Lane: [Session]]) -> [String] { Lane.all.flatMap { l in (cols[l] ?? []).map { "\(l.id):\($0.id)" } } }
 
     var shown: [Session] {
         let q = query.v.lowercased()
@@ -668,7 +659,6 @@ struct BoardColumn: View {
     @Environment(AppModel.self) var model
     let lane: Lane
     let sessions: [Session]
-    let ns: Namespace.ID
     @StateObject private var targeted = Box(false)
     @StateObject private var showAll = Box(false)
 
@@ -678,7 +668,6 @@ struct BoardColumn: View {
                 LaneIcon(lane: lane)
                 Text(lane.label).font(T.ui(12.5, .medium)).foregroundStyle(T.text)
                 Text(verbatim: "\(sessions.count)").font(T.ui(12)).foregroundStyle(T.text3).monospacedDigit()
-                    .contentTransition(.numericText())
                 Spacer()
             }
             .padding(.horizontal, 12).frame(height: 42)
@@ -686,9 +675,7 @@ struct BoardColumn: View {
                 LazyVStack(spacing: 8) {
                     let shown = lane == .state(.done) && !showAll.v ? Array(sessions.prefix(30)) : sessions
                     ForEach(shown) { s in
-                        BoardCard(session: s)
-                            .matchedGeometryEffect(id: s.id, in: ns)
-                            .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                        BoardCard(session: s).transition(.opacity)
                     }
                     if shown.count < sessions.count {
                         LinkButton("Show \(sessions.count - shown.count) more") { showAll.v = true }.padding(6)
@@ -706,7 +693,6 @@ struct BoardColumn: View {
         .frame(maxHeight: .infinity, alignment: .top)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(targeted.v ? T.accentSoft : T.raised.opacity(0.28)))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(targeted.v ? T.accent.opacity(0.6) : Color.clear, lineWidth: 1))
-        .animation(M.hover, value: targeted.v)
         .dropDestination(for: String.self) { ids, _ in
             guard let id = ids.first, let s = model.sessions.first(where: { $0.id == id }) else { return false }
             Task {
@@ -775,8 +761,7 @@ struct BoardCard: View {
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(hover.v ? T.hover : T.raised))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(model.isAwaiting(session) ? T.orange.opacity(0.45) : hover.v ? T.text3.opacity(0.5) : T.line, lineWidth: 1))
-        .shadow(color: T.shade.opacity(hover.v ? 0.35 : 0.18), radius: hover.v ? 10 : 2, y: hover.v ? 4 : 1)
-        .offset(y: hover.v ? -1 : 0)
+        .shadow(color: T.shade.opacity(0.18), radius: 2, y: 1)
         .contentShape(Rectangle())
         .hoverBox(hover)
         .onTapGesture { model.open(session.id) }
@@ -811,13 +796,12 @@ struct SessionsView: View {
         ScrollView {
             LazyVStack(spacing: 0) {
                 ForEach(archived) { s in
-                    SessionRow(session: s, unarchive: true).transition(.opacity.combined(with: .move(edge: .top)))
+                    SessionRow(session: s, unarchive: true).transition(.opacity)
                 }
                 if archived.isEmpty {
                     EmptyState(icon: "archivebox", title: "Nothing archived")
                 }
             }
-            .animation(M.snappy, value: archived.map(\.id))
         }
     }
 
@@ -836,7 +820,7 @@ struct SessionsView: View {
                         let rows = all.filter { model.lane(of: $0) == l }
                         if !rows.isEmpty {
                             Section {
-                                ForEach(rows) { SessionRow(session: $0).transition(.opacity.combined(with: .move(edge: .top))) }
+                                ForEach(rows) { SessionRow(session: $0).transition(.opacity) }
                             } header: {
                                 GroupHeader(title: l.label, count: rows.count, icon: AnyView(LaneIcon(lane: l)))
                             }
@@ -850,7 +834,6 @@ struct SessionsView: View {
                         }
                     }
                 }
-                .animation(M.snappy, value: all.map(\.id))
             }
         }
     }
@@ -893,7 +876,6 @@ struct PullsView: View {
                         if tab == "all" || tab == "merged" { group("Merged · last 14 days", model.mergedPulls, icon: AnyView(StatusIcon(kind: .done, size: 13)), mine: true) }
                         if empty { EmptyState(icon: "checkmark.circle", title: "No pull requests") }
                     }
-                    .animation(M.snappy, value: tab)
                 }
             }
         }
@@ -975,7 +957,7 @@ struct IssueTree: View {
             if showSubs && open.v && !issue.children.isEmpty {
                 ForEach(issue.children) { child in
                     SubIssueRow(child: child, mine: model.issue(child.key))
-                        .transition(.opacity.combined(with: .move(edge: .top)))
+                        .transition(.opacity)
                 }
             }
         }

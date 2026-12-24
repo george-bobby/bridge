@@ -309,7 +309,7 @@ struct AgentModelPicker: View {
                 }
             }
         }
-        .buttonStyle(Pressable(scale: 0.97))
+        .buttonStyle(Pressable())
         .help("\(agent.label) · \(model.modelLabel(agent, modelId)). \(agent.hint)")
         .popover(isPresented: $open.v, arrowEdge: .top) {
             ModelPanel(agent: agent, modelId: modelId, effort: effort, pick: { a, m in open.v = false; pick(a, m) }, setEffort: setEffort, close: { open.v = false })
@@ -457,7 +457,7 @@ struct ModelPanel: View {
                 if case .empty = e { return h + 170 }
                 return h + 30
             })))
-            .onChange(of: hi.v) { if items.indices.contains(hi.v) { withAnimation(M.hover) { proxy.scrollTo(items[hi.v].id) } } }
+            .onChange(of: hi.v) { if items.indices.contains(hi.v) { proxy.scrollTo(items[hi.v].id) } }
         }
     }
 
@@ -629,7 +629,7 @@ struct AccessPicker: View {
                 Image(systemName: m.icon).font(.system(size: 11, weight: .medium)).foregroundStyle(m == .bypassPermissions ? T.orange : m.tint)
             }
         }
-        .buttonStyle(Pressable(scale: 0.97))
+        .buttonStyle(Pressable())
         .help("\(m.label): \(m.detail(agent))")
         .popover(isPresented: $open.v, arrowEdge: .top) {
             AccessPanel(agent: agent, mode: m, pick: { open.v = false; pick($0.rawValue) }, close: { open.v = false })
@@ -742,12 +742,12 @@ struct ContextButton: View {
                     .frame(width: 13, height: 13)
                     Text(verbatim: used == 0 ? "Context" : "\(Int(f * 100))%").font(T.ui(11, .medium)).foregroundStyle(f > 0.65 ? tone : T.text3).monospacedDigit()
                 }
-                .padding(.horizontal, 7).frame(height: 26)
-                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(open.v ? T.selected : hover.v ? T.hover : .clear))
+                .padding(.horizontal, 8).frame(height: B.regular)
+                .background(RoundedRectangle(cornerRadius: B.radius(B.regular), style: .continuous).fill(open.v ? T.selected : hover.v ? T.hover : .clear))
                 .contentShape(Rectangle())
                 .animation(M.snappy, value: f)
             }
-            .buttonStyle(Pressable(scale: 0.95))
+            .buttonStyle(Pressable())
             .hoverBox(hover)
             .help("Context: \(Fmt.tokens(Int(used))) of \(Fmt.tokens(Int(window))) tokens. Click to compact.")
             .popover(isPresented: $open.v, arrowEdge: .top) { panel(used: used, window: window, f: f, tone: tone, compacted: m["compact"]) }
@@ -843,7 +843,7 @@ struct ContextHint: View {
             .padding(.horizontal, 44).padding(.top, 4)
             .frame(maxWidth: 920)
             .frame(maxWidth: .infinity)
-            .transition(.opacity.combined(with: .move(edge: .bottom)))
+            .transition(.opacity)
         }
     }
 
@@ -1000,13 +1000,13 @@ struct PromptEditor: View {
             .overlay(alignment: .topLeading) {
                 if menuAbove, let t = ctl.active {
                     menu(t, items)
-                        .transition(.opacity.combined(with: .offset(y: 6)))
+                        .transition(.opacity)
                         .frame(height: 0, alignment: .bottom)
                         .offset(x: -6, y: -16)
                 }
             }
             if !menuAbove, let t = ctl.active {
-                menu(t, items).padding(.top, 8).transition(.opacity.combined(with: .move(edge: .top)))
+                menu(t, items).padding(.top, 8).transition(.opacity)
             }
         }
         .animation(M.snappy, value: ctl.active?.kind)
@@ -1404,7 +1404,7 @@ struct ComposePage: View {
             if direct.v && !isSlack && !git.v.isNull {
                 WorkspaceBar(git: git.v, workspace: $workspace.v, base: $base.v, branchName: $branchName.v)
                     .padding(.horizontal, 8).padding(.top, 2).padding(.bottom, 2)
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .transition(.opacity)
             }
             PromptEditor(text: $text.v, placeholder: "Describe what you want built, or paste a Slack thread link…  @ files · # sessions · / skills",
                          source: .project(project.v), fontSize: 15, minHeight: 96, maxHeight: 280, menuAbove: false,
@@ -1415,7 +1415,7 @@ struct ComposePage: View {
                     HStack(spacing: 10) {
                         ForEach(items.v) { a in
                             AttachmentChip(item: a) { withAnimation(M.snappy) { items.v.removeAll { $0.id == a.id } } }
-                                .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                                .transition(.opacity)
                         }
                     }
                     .padding(.horizontal, 18).padding(.vertical, 8)
@@ -1437,7 +1437,7 @@ struct ComposePage: View {
                     Image(systemName: "square.stack.3d.up").font(.system(size: 11)).foregroundStyle(T.accent)
                 }
             }
-            .buttonStyle(Pressable(scale: 0.97))
+            .buttonStyle(Pressable())
             .help(model.project(project.v)?.path ?? "Project")
             .popover(isPresented: $projectOpen.v, arrowEdge: .bottom) {
                 ProjectPanel(current: project.v) { id in projectOpen.v = false; project.v = id } add: { projectOpen.v = false; model.addProject() }
@@ -1450,7 +1450,7 @@ struct ComposePage: View {
                     Image(systemName: "square.and.arrow.down.on.square").font(.system(size: 11)).foregroundStyle(T.text2)
                 }
             }
-            .buttonStyle(Pressable(scale: 0.97))
+            .buttonStyle(Pressable())
             .help("Import a chat into \(model.project(project.v)?.name ?? "this project") (\(KeyMap.shared.label("import")))")
         }
         .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 4)
@@ -1552,7 +1552,7 @@ struct ModeCard: View {
                 Spacer(minLength: 0)
                 ZStack {
                     Circle().stroke(on ? T.accent : T.line, lineWidth: 1.5)
-                    Circle().fill(T.accent).padding(3.5).scaleEffect(on ? 1 : 0.2).opacity(on ? 1 : 0)
+                    Circle().fill(T.accent).padding(3.5).opacity(on ? 1 : 0)
                 }
                 .frame(width: 14, height: 14).padding(.top, 2)
             }
@@ -1561,9 +1561,8 @@ struct ModeCard: View {
             .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(on ? T.accentSoft.opacity(0.55) : hover.v ? T.hover : T.panel.opacity(0.4)))
             .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(on ? T.accent.opacity(0.55) : T.line, lineWidth: 1))
             .contentShape(Rectangle())
-            .animation(M.snappy, value: on)
         }
-        .buttonStyle(Pressable(scale: 0.985))
+        .buttonStyle(Pressable())
         .hoverBox(hover)
     }
 }

@@ -105,7 +105,6 @@ struct HeaderPill: View {
                 Text(verbatim: "\(count)").font(T.ui(10.5, .semibold)).monospacedDigit().foregroundStyle(.white)
                     .padding(.horizontal, 5).frame(minWidth: 16, minHeight: 15)
                     .background(Capsule().fill(T.accent))
-                    .contentTransition(.numericText())
             }
             if chevron { Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(T.text3) }
         }
@@ -116,7 +115,6 @@ struct HeaderPill: View {
         .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(active ? T.accent.opacity(0.45) : T.line, lineWidth: 1))
         .contentShape(Rectangle())
         .hoverBox(hover)
-        .animation(M.hover, value: active)
     }
 }
 
@@ -133,7 +131,7 @@ struct PopoverButton<Content: View>: View {
 
     var body: some View {
         Button { open.v.toggle() } label: { HeaderPill(icon: icon, text: text, count: count, active: active || open.v) }
-            .buttonStyle(Pressable(scale: 0.96))
+            .buttonStyle(Pressable())
             .help(help)
             .popover(isPresented: $open.v, arrowEdge: .bottom) {
                 VStack(alignment: .leading, spacing: 0) { content() }
@@ -153,13 +151,12 @@ struct IconTabs: View {
 
     let items: [Item]
     @Binding var selection: String
-    @Namespace private var ns
 
     var body: some View {
         HStack(spacing: 2) {
             ForEach(items) { i in
                 let on = selection == i.id
-                Button { withAnimation(M.snappy) { selection = i.id } } label: {
+                Button { selection = i.id } label: {
                     Image(systemName: i.icon).font(.system(size: 12, weight: .medium))
                         .foregroundStyle(on ? T.text : T.text3)
                         .frame(width: 30, height: 22)
@@ -167,7 +164,6 @@ struct IconTabs: View {
                             if on {
                                 RoundedRectangle(cornerRadius: 6).fill(T.selected)
                                     .shadow(color: T.shade.opacity(0.25), radius: 1.5, y: 0.5)
-                                    .matchedGeometryEffect(id: "pill", in: ns)
                             }
                         }
                         .contentShape(Rectangle())
@@ -200,10 +196,8 @@ struct ArchivedToggle: View {
     var body: some View {
         let on = model.showArchived && model.route == .sessions
         IconButton(icon: "archivebox", help: on ? "Back to sessions" : "Archived sessions (\(model.archivedSessions.count))", on: on) {
-            withAnimation(M.snappy) {
-                model.showArchived = !on
-                if !on { model.route = .sessions }
-            }
+            model.showArchived = !on
+            if !on { model.route = .sessions }
         }
     }
 }
@@ -256,7 +250,7 @@ struct PopCheckRow<Icon: View>: View {
                 Text(label).font(T.ui(12.5)).foregroundStyle(T.text).lineLimit(1)
                 Spacer(minLength: 8)
                 Image(systemName: "checkmark").font(.system(size: 10.5, weight: .bold)).foregroundStyle(T.accent)
-                    .opacity(on ? 1 : 0).scaleEffect(on ? 1 : 0.6)
+                    .opacity(on ? 1 : 0)
             }
             .padding(.horizontal, 10)
             .frame(height: 30)
@@ -266,7 +260,6 @@ struct PopCheckRow<Icon: View>: View {
         }
         .buttonStyle(.plain)
         .hoverBox(hover)
-        .animation(M.pop, value: on)
     }
 }
 
@@ -402,7 +395,7 @@ struct FilterChip: View {
         .background(RoundedRectangle(cornerRadius: 6).fill(T.raised))
         .overlay(RoundedRectangle(cornerRadius: 6).stroke(T.line, lineWidth: 1))
         .clipShape(RoundedRectangle(cornerRadius: 6))
-        .transition(.scale(scale: 0.9).combined(with: .opacity))
+        .transition(.opacity)
     }
 }
 

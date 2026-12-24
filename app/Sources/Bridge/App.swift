@@ -345,24 +345,19 @@ struct BridgeCommands: Commands {
 
 struct RootView: View {
     @Environment(AppModel.self) var model
-    @Namespace private var nav
 
     var body: some View {
         HStack(spacing: 0) {
             if !model.sidebarHidden {
                 Sidebar()
                     .frame(width: T.sidebarWidth)
-                    .environment(\.navNS, nav)
                     .transition(.move(edge: .leading).combined(with: .opacity))
             }
             Workbench {
                 ZStack {
                     T.panel
-                    detail
-                        .id(model.pageId)
-                        .transition(.page)
+                    detail.id(model.pageId)
                 }
-                .animation(M.page, value: model.pageId)
             }
             .background(T.panel)
             // A page's own minimum width must never grow the window.
@@ -376,8 +371,7 @@ struct RootView: View {
         }
         .onAppear { Keys.install(model); ConsoleStore.shared.model = model }
         .onReceive(NotificationCenter.default.publisher(for: .richDocLink)) { model.openDocs($0.object as? String ?? "") }
-        .background(VisualEffect(material: .sidebar))
-        .background(T.bg.opacity(0.55))
+        .background(T.bg)
         .background(WindowChrome(center: Chrome.center(sidebarHidden: model.sidebarHidden)))
         .contentShape(Rectangle())
         .gesture(SpatialTapGesture(count: 2).onEnded { if $0.location.y <= T.headerHeight + T.panelInset { titleBarDoubleClick() } })
@@ -401,19 +395,19 @@ struct RootView: View {
                     .transition(.opacity)
             }
         }
-        .overlay { if model.paletteOpen { CommandPalette().transition(.panel) } }
-        .overlay { if model.importOpen { ImportSheet().transition(.panel) } }
-        .overlay { if let s = model.mcpSheet { MCPSheetHost(sheet: s).transition(.panel) } }
-        .overlay { if let a = model.archiveAsk { ArchiveSheet(ask: a).padding(.top, 120).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).transition(.panel) } }
-        .overlay { if let a = model.pairAsk { PairSheet(ask: a).padding(.top, 120).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).transition(.panel) } }
+        .overlay { if model.paletteOpen { CommandPalette().transition(.opacity) } }
+        .overlay { if model.importOpen { ImportSheet().transition(.opacity) } }
+        .overlay { if let s = model.mcpSheet { MCPSheetHost(sheet: s).transition(.opacity) } }
+        .overlay { if let a = model.archiveAsk { ArchiveSheet(ask: a).padding(.top, 120).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).transition(.opacity) } }
+        .overlay { if let a = model.pairAsk { PairSheet(ask: a).padding(.top, 120).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).transition(.opacity) } }
         .overlay(alignment: .bottom) { ToastView() }
         .overlay { if !model.connected && !model.everConnected { ConnectingView().transition(.opacity) } }
-        .animation(M.pop, value: model.paletteOpen)
-        .animation(M.pop, value: model.importOpen)
-        .animation(M.pop, value: model.mcpSheet)
-        .animation(M.pop, value: model.archiveAsk?.id)
-        .animation(M.pop, value: model.pairAsk == nil)
-        .animation(M.page, value: model.everConnected)
+        .animation(M.snappy, value: model.paletteOpen)
+        .animation(M.snappy, value: model.importOpen)
+        .animation(M.snappy, value: model.mcpSheet)
+        .animation(M.snappy, value: model.archiveAsk?.id)
+        .animation(M.snappy, value: model.pairAsk == nil)
+        .animation(M.snappy, value: model.everConnected)
     }
 
     @ViewBuilder var detail: some View {
@@ -450,29 +444,12 @@ struct RootView: View {
     }
 }
 
-private struct NavNamespaceKey: EnvironmentKey { static let defaultValue: Namespace.ID? = nil }
-extension EnvironmentValues {
-    var navNS: Namespace.ID? {
-        get { self[NavNamespaceKey.self] }
-        set { self[NavNamespaceKey.self] = newValue }
-    }
-}
-
+/// A sidebar row's fill: selected, hovered or none, changing at once.
 struct NavHighlight: View {
-    @Environment(\.navNS) private var ns
     let on: Bool
     let hover: Bool
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 7, style: .continuous).fill(hover && !on ? T.sideHover : .clear)
-            if on {
-                if let ns {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous).fill(T.sideSelected).matchedGeometryEffect(id: "nav-selection", in: ns)
-                } else {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous).fill(T.sideSelected)
-                }
-            }
-        }
+        RoundedRectangle(cornerRadius: 7, style: .continuous).fill(on ? T.sideSelected : hover ? T.sideHover : .clear)
     }
 }
 
@@ -482,7 +459,7 @@ struct ConnectingView: View {
         ZStack {
             T.bg
             VStack(spacing: 14) {
-                Logo(size: 56).modifier(Breathe()).padding(.bottom, 4)
+                Logo(size: 56).padding(.bottom, 4)
                 if model.needsRoot { locate } else { starting }
                 if !model.serverError.isEmpty {
                     Text(model.serverError).font(T.ui(12)).foregroundStyle(T.orange).multilineTextAlignment(.center).frame(maxWidth: 420).textSelection(.enabled)
@@ -505,16 +482,6 @@ struct ConnectingView: View {
             Text(verbatim: "git clone https://github.com/george-bobby/bridge.git").font(T.mono(12)).foregroundStyle(T.text3).textSelection(.enabled)
             Button("Choose folder…") { model.chooseRoot() }.buttonStyle(LButton(.primary))
         }
-    }
-}
-
-struct Breathe: ViewModifier {
-    @StateObject private var on = Box(false)
-    func body(content: Content) -> some View {
-        content
-            .scaleEffect(on.v ? 1.03 : 0.97)
-            .shadow(color: T.accent.opacity(on.v ? 0.5 : 0.18), radius: on.v ? 20 : 8, y: 4)
-            .onAppear { if !on.v { withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) { on.v = true } } }
     }
 }
 
@@ -592,20 +559,16 @@ struct NavItem: View {
             HStack(spacing: 10) {
                 NavIcon(icon: icon).frame(width: 18)
                     .foregroundStyle(on ? T.accent : T.text2)
-                    .symbolEffect(.bounce, value: on)
                 Text(label).font(T.ui(13.5, on ? .medium : .regular)).foregroundStyle(on ? T.text : T.text2)
                 Spacer()
                 if badge > 0 {
                     Text(verbatim: "\(badge)").font(T.ui(10.5, .semibold)).foregroundStyle(.white).monospacedDigit()
-                        .contentTransition(.numericText())
                         .padding(.horizontal, 5).frame(minWidth: 17, minHeight: 16)
                         .background(Capsule().fill(hot ? T.orange : T.text3))
-                        .transition(.scale.combined(with: .opacity))
                 } else if count > 0 {
                     HStack(spacing: 4) {
-                        if hot { Circle().fill(T.red).frame(width: 5, height: 5).transition(.scale) }
+                        if hot { Circle().fill(T.red).frame(width: 5, height: 5) }
                         Text(verbatim: "\(count)").font(T.ui(11.5)).foregroundStyle(T.text3).monospacedDigit()
-                            .contentTransition(.numericText())
                     }
                 }
             }
@@ -614,7 +577,7 @@ struct NavItem: View {
             .background(NavHighlight(on: on, hover: hover.v))
             .contentShape(Rectangle())
         }
-        .buttonStyle(Pressable(scale: 0.98))
+        .buttonStyle(Pressable())
         .hoverBox(hover)
     }
 }
@@ -622,6 +585,9 @@ struct NavItem: View {
 struct SessionNavItem: View {
     @Environment(AppModel.self) var model
     let session: Session
+    /// How far its icon and title sit in, under a project's name; the fill
+    /// and the trailing markers keep the sidebar's full width.
+    var indent: CGFloat = 0
     @StateObject private var hover = Box(false)
     @StateObject private var card = HoverIntent(delay: 0.6)
 
@@ -638,7 +604,7 @@ struct SessionNavItem: View {
             Spacer(minLength: 4)
             marker(twoLine)
         }
-        .padding(.horizontal, 10)
+        .padding(.leading, 10 + indent).padding(.trailing, 10)
         .padding(.vertical, twoLine ? 6 : 0)
         .frame(minHeight: 30)
         .background(NavHighlight(on: on, hover: hover.v))
@@ -668,17 +634,18 @@ struct SessionNavItem: View {
 
 
     @ViewBuilder func marker(_ twoLine: Bool) -> some View {
-        if model.isAwaiting(session) { PulseDot(color: T.orange).padding(.top, twoLine ? 6 : 0).transition(.scale.combined(with: .opacity)) }
-        else if session.unread && !model.isLive(session) && model.route != .session(session.id) { Circle().fill(T.accent).frame(width: 6, height: 6).padding(.top, twoLine ? 6 : 0).transition(.scale.combined(with: .opacity)) }
+        if model.isAwaiting(session) { PulseDot(color: T.orange).padding(.top, twoLine ? 6 : 0) }
+        else if session.unread && !model.isLive(session) && model.route != .session(session.id) { Circle().fill(T.accent).frame(width: 6, height: 6).padding(.top, twoLine ? 6 : 0) }
     }
 
-    /// Under the title: what the session wants or is doing, else its PR
-    /// (state, number, CI) the way GitHub shows it.
+    /// Under the title, only what the icon can't say: the question a waiting
+    /// chat asks or a running one's declared phase, else its PR (state,
+    /// number, CI) the way GitHub shows it.
     @ViewBuilder func metaLine(_ pr: PullRequest?) -> some View {
         if let meta = subtitle {
-            Text(meta.0).font(T.ui(11.5)).foregroundStyle(meta.1).lineLimit(1).transition(.opacity)
+            Text(meta.0).font(T.ui(11.5)).foregroundStyle(meta.1).lineLimit(1)
         } else if let pr {
-            PRMetaLine(pr: pr, run: session.id).transition(.opacity)
+            PRMetaLine(pr: pr, run: session.id)
         } else if !session.prUrl.isEmpty {
             HStack(spacing: 3) {
                 Image(systemName: "arrow.triangle.pull").font(.system(size: 10, weight: .semibold))
@@ -689,8 +656,8 @@ struct SessionNavItem: View {
     }
 
     var subtitle: (String, Color)? {
-        if model.isAwaiting(session) { return (session.askedFor.isEmpty ? "Waiting on you" : session.askedFor, T.orange) }
-        if model.isLive(session) { return (session.statusLine.isEmpty ? "Working…" : session.statusLine, T.yellow.opacity(0.85)) }
+        if model.isAwaiting(session) { return session.askedFor.isEmpty ? nil : (session.askedFor, T.orange) }
+        if model.isLive(session) { return session.statusLine.isEmpty ? nil : (session.statusLine, T.text3) }
         return nil
     }
 }
@@ -701,31 +668,34 @@ struct PRMetaLine: View {
     let pr: PullRequest
     var run: String? = nil
     var body: some View {
-        // The diff size goes first when the row is tight: a row wider than
-        // the sidebar would push the whole sidebar sideways.
+        // A tight row drops the diff size, then approval and preview, then
+        // the checks: a row wider than the sidebar would push the whole
+        // sidebar sideways, and a chat under a project has 28pt less room.
         ViewThatFits(in: .horizontal) {
-            line(diff: true)
-            line(diff: false)
+            line(keep: 3)
+            line(keep: 2)
+            line(keep: 1)
+            line(keep: 0)
         }
     }
 
-    func line(diff: Bool) -> some View {
+    func line(keep: Int) -> some View {
         HStack(spacing: 5) {
             PRBadge(pr: pr)
-            if ChecksBadge(pr: pr).look != nil {
+            if keep >= 1, ChecksBadge(pr: pr).look != nil {
                 Text("·").font(T.ui(11.5)).foregroundStyle(T.text3)
                 ChecksBadge(pr: pr)
             }
-            if pr.open && pr.review == "APPROVED" {
+            if keep >= 2, pr.open && pr.review == "APPROVED" {
                 Text("·").font(T.ui(11.5)).foregroundStyle(T.text3)
                 Text("approved").font(T.ui(11.5)).foregroundStyle(T.green)
             }
-            if pr.open, let p = pr.preview {
+            if keep >= 2, pr.open, let p = pr.preview {
                 Text("·").font(T.ui(11.5)).foregroundStyle(T.text3)
                 PreviewChip(preview: p, run: run, compact: true)
             }
             Spacer(minLength: 4)
-            if diff && pr.open && pr.additions + pr.deletions > 0 {
+            if keep >= 3 && pr.open && pr.additions + pr.deletions > 0 {
                 HStack(spacing: 4) {
                     Text(verbatim: "+\(pr.additions)").foregroundStyle(T.green)
                     Text(verbatim: "−\(pr.deletions)").foregroundStyle(T.red)
@@ -923,10 +893,10 @@ struct ToastView: View {
                 .overlay(Capsule().stroke(T.line, lineWidth: 1))
                 .shadow(color: T.shade.opacity(0.35), radius: 18, y: 6)
                 .padding(.bottom, 22)
-                .transition(.move(edge: .bottom).combined(with: .opacity).combined(with: .scale(scale: 0.9)))
+                .transition(.opacity)
             }
         }
-        .animation(M.pop, value: model.toast)
+        .animation(M.snappy, value: model.toast)
     }
 }
 

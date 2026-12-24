@@ -174,7 +174,7 @@ struct OpenInButton: View {
                         .frame(width: 30, height: 28)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(Pressable(scale: 0.9))
+                .buttonStyle(Pressable())
                 .help("Open in \(main.label)")
                 Rectangle().fill(T.line).frame(width: 1, height: 16)
                 Menu {
