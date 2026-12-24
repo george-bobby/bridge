@@ -69,7 +69,6 @@ struct ChatView: View {
                 Text(verbatim: "\(n) panes").font(T.ui(13, .medium)).contentTransition(.numericText())
             }
             .foregroundStyle(T.text2)
-            Text("Drag a session or tab onto a pane's edge to add one").font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1)
             Spacer(minLength: 12)
             if !even {
                 Button { model.evenOutPanes() } label: { Label("Even out", systemImage: "equal") }
@@ -102,7 +101,6 @@ struct ChatView: View {
                 IconButton(icon: model.inspectorShown ? "info.circle.fill" : "info.circle", help: "\(model.inspectorShown ? "Hide" : "Show") details (\(KeyMap.shared.label("details")))", size: B.small, on: model.inspectorShown) {
                     model.toggleDetails()
                 }
-                if model.isLive(s) && !model.isAwaiting(s) { LiveBadge().transition(.scale.combined(with: .opacity)) }
             } else {
                 Text(run["who"].nonEmpty ?? id).font(T.ui(14, .semibold))
             }
@@ -192,7 +190,7 @@ struct SessionTabs: View {
     var newTabMenu: some View {
         let s = session
         let ports = s.map { model.servers(for: $0) } ?? []
-        return MoreMenu(help: "Open a tab: a browser on this session's dev server, its PR or any page", size: pane == nil ? B.regular : B.small, icon: "plus") {
+        return MoreMenu(help: "Open a tab", size: pane == nil ? B.regular : B.small, icon: "plus") {
             Section("Browser") {
                 ForEach(ports) { sv in
                     ForEach(sv.ports, id: \.self) { p in
@@ -278,18 +276,6 @@ struct SessionTab: View {
     }
 }
 
-struct LiveBadge: View {
-    var body: some View {
-        HStack(spacing: 5) {
-            LiveIcon(size: 10)
-            Text("Running").font(T.ui(11, .medium)).foregroundStyle(T.yellow).shimmer()
-        }
-        .padding(.horizontal, 7).frame(height: 20)
-        .background(Capsule().fill(T.yellow.opacity(0.1)))
-        .overlay(Capsule().stroke(T.yellow.opacity(0.25), lineWidth: 1))
-    }
-}
-
 struct Transcript: View {
     @Environment(AppModel.self) var model
     let run: JSON
@@ -305,14 +291,8 @@ struct Transcript: View {
                     if run.isNull {
                         ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(40)
                     } else if messages.isEmpty {
-                        if let o = model.sessions.first(where: { $0.id == runId }), o.isOrchestrator {
-                            let p = model.projects.count > 1 ? model.project(o.project) : nil
-                            let scope = p.map { $0.root ? " in any project" : " in \($0.name)" } ?? ""
-                            EmptyState(icon: "sparkles", title: p.map { "The \($0.name) orchestrator" } ?? "The orchestrator",
-                                       detail: "Hand it work: it starts sessions\(scope) and keeps track of them.")
-                        } else {
-                            EmptyState(icon: "bubble.left", title: "Nothing here yet", detail: "Send a message below to start the session.")
-                        }
+                        let orchestrator = model.sessions.first { $0.id == runId }?.isOrchestrator ?? false
+                        EmptyState(icon: orchestrator ? "point.3.connected.trianglepath.dotted" : "bubble.left", title: "No messages yet")
                     }
                     let who = run["who"].string, channel = run["channel"].string
                     let lastTurn = messages.lastIndex { $0["role"].string == "assistant" } ?? -1
@@ -509,10 +489,10 @@ struct RewindButtons: View {
         if let s, !model.isLive(s), retry || s.isTask {
             HStack(spacing: 2) {
                 if retry {
-                    IconButton(icon: "arrow.counterclockwise", help: "Retry: send this again from here", size: B.small) { Task { await model.retry(runId, message: message) } }
+                    IconButton(icon: "arrow.counterclockwise", help: "Retry from here", size: B.small) { Task { await model.retry(runId, message: message) } }
                 }
                 if fork {
-                    IconButton(icon: "arrow.triangle.branch", help: "Fork from here: a new chat that carries on from this reply, in a worktree of its own", size: B.small) { Task { await model.fork(runId, message: message) } }
+                    IconButton(icon: "arrow.triangle.branch", help: "Fork from here", size: B.small) { Task { await model.fork(runId, message: message) } }
                 }
             }
         }
@@ -534,11 +514,11 @@ struct TurnRecovery: View {
                 if retry {
                     Button { Task { await model.retry(runId, message: message) } } label: { Label("Retry", systemImage: "arrow.counterclockwise") }
                         .buttonStyle(LButton(small: true))
-                        .help("Send its prompt again from where it was sent")
+                        .help("Send its prompt again")
                 }
                 Button { Task { await model.resume(runId) } } label: { Label("Resume", systemImage: "play") }
                     .buttonStyle(LButton(small: true))
-                    .help("Carry on from where it stopped, in the same session")
+                    .help("Carry on where it stopped")
             }
             .transition(.opacity)
         }

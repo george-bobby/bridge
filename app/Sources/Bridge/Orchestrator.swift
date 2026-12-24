@@ -98,10 +98,10 @@ struct PanelHeader: View {
         let live = s.map { model.isLive($0) && !model.isAwaiting($0) } ?? false
         HStack(spacing: 8) {
             ZStack {
-                if live { LiveIcon(size: 11) } else { Image(systemName: "sparkles").font(.system(size: 12)).foregroundStyle(T.purple) }
+                if live { LiveIcon(size: 11) } else { Image(systemName: "point.3.connected.trianglepath.dotted").font(.system(size: 12)).foregroundStyle(T.purple) }
             }
             .frame(width: 14)
-            .help(live ? "The orchestrator is working" : "The orchestrator: hand it work, it starts workers and follows them")
+            .help(live ? "The orchestrator is working" : "Orchestrator")
             // Narrow, the Git button and the relay switch drop their labels.
             ViewThatFits(in: .horizontal) {
                 controls(compact: false)
@@ -139,7 +139,7 @@ struct OrchestratorProjectPicker: View {
                 PickerChip(text: p.name, open: open.v) { ProjectBadge(project: p, size: 14) }
             }
             .buttonStyle(Pressable(scale: 0.97))
-            .help(p.root ? "Default's orchestrator: it sees every session. Pick a project for its own orchestrator and latest chat" : "\(p.name)'s orchestrator. Pick another project for its orchestrator and latest chat")
+            .help("Pick a project")
             .popover(isPresented: $open.v, arrowEdge: .bottom) {
                 ProjectPanel(current: p.id) { id in open.v = false; model.selectProject(id) } add: { open.v = false; model.addProject() }
                     .environment(model)
@@ -163,7 +163,7 @@ struct GitButton: View {
         }
         .buttonStyle(LButton(on ? .secondary : .ghost, small: true, square: compact))
         .fixedSize()
-        .help(on ? "Back to the chat" : "Source control: the project's checkout, its changes, branches and history")
+        .help(on ? "Back to the chat" : "Source control")
     }
 }
 
@@ -173,7 +173,7 @@ struct RelaySwitch: View {
     let projectId: String
     var compact = false
 
-    static let help = "On: its workers' outcomes come to this orchestrator, which handles their routine approvals, logged in Inbox › Activity. Off: approvals and questions wait for you"
+    static let help = "On: the orchestrator handles its workers' routine approvals, logged in Inbox › Activity"
 
     var body: some View {
         let on = model.project(projectId)?.relay ?? false
@@ -198,7 +198,7 @@ struct PanelStrip: View {
                 .padding(.top, 10)
             ZStack {
                 if let s, model.isLive(s) && !model.isAwaiting(s) { LiveIcon(size: 11) }
-                else { Image(systemName: "sparkles").font(.system(size: 12)).foregroundStyle(T.purple) }
+                else { Image(systemName: "point.3.connected.trianglepath.dotted").font(.system(size: 12)).foregroundStyle(T.purple) }
             }
             .overlay(alignment: .topTrailing) {
                 if let s, s.unread && !model.isLive(s) { Circle().fill(T.accent).frame(width: 6, height: 6).offset(x: 4, y: -3) }
@@ -263,22 +263,13 @@ struct ProjectPage: View {
         VStack(spacing: 0) {
             PageHeader(title: p?.name ?? "Project", subtitle: p?.shortPath ?? "", icon: p?.root == true ? "house" : "folder") {
                 Button { model.compose(in: projectId) } label: { Label("New task", systemImage: "square.and.pencil") }.buttonStyle(LButton())
-                    .help("Write up a task yourself (\(KeyMap.shared.label("new-task")))")
+                    .help("New task (\(KeyMap.shared.label("new-task")))")
             }
-            VStack(spacing: 14) {
-                Image(systemName: "sparkles").font(.system(size: 26, weight: .light)).foregroundStyle(T.purple)
-                    .frame(width: 64, height: 64)
-                    .background(Circle().fill(T.purple.opacity(0.1)))
-                Text("Start a worker with the orchestrator").font(T.ui(17, .semibold)).foregroundStyle(T.text)
-                Text("Tell it what you need in the panel on the right: it writes up the task, starts a worker\(p.map { $0.root ? "" : " in \($0.name)" } ?? "") and follows it through review and CI.")
-                    .font(T.ui(13)).foregroundStyle(T.text2).multilineTextAlignment(.center).frame(maxWidth: 400)
-                Button { model.showOrchestrator(projectId) } label: { Label(model.panelCollapsed ? "Show the orchestrator" : "Ask the orchestrator", systemImage: "arrow.right") }
-                    .buttonStyle(LButton(.primary))
-                    .help("Put the cursor in its composer (\(KeyMap.shared.label("orchestrator")))")
-                    .padding(.top, 4)
+            EmptyState(icon: "bubble.left.and.text.bubble.right", title: "No chats yet") {
+                Button { model.showOrchestrator(projectId) } label: { Label("Ask the orchestrator", systemImage: "point.3.connected.trianglepath.dotted") }
+                    .buttonStyle(LButton())
+                    .help("Ask the orchestrator (\(KeyMap.shared.label("orchestrator")))")
             }
-            .padding(40)
-            .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
 }
@@ -352,7 +343,7 @@ struct OrchestratorAsks: View {
     var summary: some View {
         let shape = RoundedRectangle(cornerRadius: B.radius(B.small), style: .continuous)
         return HStack(spacing: 0) {
-            Button { Task { await model.brief(runId) } } label: { Label("Summary", systemImage: "sparkles.rectangle.stack") }
+            Button { Task { await model.brief(runId) } } label: { Label("Summary", systemImage: "text.alignleft") }
                 .buttonStyle(LButton(.ghost, small: true))
                 .tooltip(Self.summaryHelp)
             Rectangle().fill(T.line).frame(width: 1, height: 14)

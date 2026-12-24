@@ -277,7 +277,7 @@ struct QueueRow: View {
                 HStack(spacing: 2) {
                     IconButton(icon: "pencil", help: "Edit", size: B.small) { editing.v = item["text"].string }
                     IconButton(icon: "trash", help: "Remove from the queue", size: B.small) { Task { await model.removeQueued(runId, id) } }
-                    IconButton(icon: "arrow.up", help: "Send now: stop the running turn and send this (⌥↩)", size: B.small) { Task { await model.sendQueuedNow(runId, id) } }
+                    IconButton(icon: "arrow.up", help: "Interrupt and send (⌥↩)", size: B.small) { Task { await model.sendQueuedNow(runId, id) } }
                 }
                 .opacity(hover.v ? 1 : 0.55)
             }

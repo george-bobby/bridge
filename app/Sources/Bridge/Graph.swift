@@ -76,7 +76,7 @@ struct SourceControlView: View {
                     if behind > 0 || ahead > 0 {
                         Button { run("sync") } label: { Label(syncLabel(behind: behind, ahead: ahead, publish: false).replacingOccurrences(of: "Sync Changes", with: "Sync"), systemImage: "arrow.triangle.2.circlepath") }
                             .buttonStyle(LButton()).disabled(!busy.v.isEmpty)
-                            .help("Fast-forward to \(s["upstream"].string), then push. Git stops if your uncommitted files would be overwritten.")
+                            .help("Fast-forward to \(s["upstream"].string), then push")
                     }
                 }
             } else if behind > 0 || ahead > 0 || s["upstream"].string.isEmpty && !s["branch"].string.isEmpty {

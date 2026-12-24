@@ -263,7 +263,6 @@ struct TaskListPanel: View {
             Text("Tasks").font(T.ui(13, .semibold))
             Text(verbatim: "\(count)").font(T.ui(12)).foregroundStyle(T.text3).monospacedDigit()
             Spacer()
-            Text("Subagents and background commands").font(T.ui(11)).foregroundStyle(T.text3)
         }
         .padding(.horizontal, 14).frame(height: 40)
     }

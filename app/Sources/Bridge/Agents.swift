@@ -242,7 +242,7 @@ struct UsageView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader(title: "Usage", subtitle: "Plan limits for every agent, and what Bridge ran on each", icon: "gauge.with.dots.needle.50percent")
+            PageHeader(title: "Usage", icon: "gauge.with.dots.needle.50percent")
             ScrollView { content }
         }
     }
@@ -255,7 +255,7 @@ struct UsageView: View {
             }
             HStack(spacing: 6) {
                 Image(systemName: "lock").font(.system(size: 10, weight: .medium))
-                Text("Read with each agent's own login on this Mac (Claude Code, Codex, cursor-agent). Bridge never refreshes or stores those tokens.")
+                Text("Read with each agent's own login on this Mac. Bridge never stores those tokens.")
             }
             .font(T.ui(11.5)).foregroundStyle(T.text3)
         }

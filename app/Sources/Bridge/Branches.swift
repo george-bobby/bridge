@@ -187,9 +187,6 @@ struct BranchPanel: View {
             }
             .scrollIndicators(.never)
             .frame(height: min(CGFloat(flat.count) * 41 + 70, 340))
-            Hairline()
-            Text("Fetched fresh from origin when it has the branch").font(T.ui(11)).foregroundStyle(T.text3)
-                .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 12).padding(.vertical, 8)
         }
         .frame(width: 400)
         .background(T.raised)

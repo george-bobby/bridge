@@ -223,7 +223,7 @@ struct StatusMenu: View {
                     .background(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(T.line, lineWidth: 1))
             }
         }
-        .help(d.source == "Linear" ? "From Linear; pick a status to override it here" : d.source == "Manual" ? "Set by hand; Automatic goes back to following the work" : "Pick a status to pin it")
+        .help(d.source == "Linear" ? "From Linear; pick one to override it" : d.source == "Manual" ? "Set by hand; Automatic follows the work again" : "Pick a status to pin it")
     }
 }
 

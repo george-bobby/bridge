@@ -42,9 +42,9 @@ struct MemoryView: View {
     }
 
     var header: some View {
-        PageHeader(title: "Memory", subtitle: "Shared by Claude Code, Codex, Cursor and Devin, one memory per project", icon: "book.closed") {
+        PageHeader(title: "Memory", icon: "book.closed") {
             LinkButton("Rules for every project") { model.openSettings(.rules) }
-                .help("Settings › Rules: the house rules every agent reads, in every project")
+                .help("Settings › Rules")
             if model.memoryTab == "memories" {
                 projectPicker
                 actions
@@ -60,7 +60,7 @@ struct MemoryView: View {
 
     @ViewBuilder var requests: some View {
         if model.memoryProposals.isEmpty {
-            EmptyState(icon: "book.closed", title: "No memory requests", detail: "When an agent proposes something to remember, it lands here for you to approve.") {
+            EmptyState(icon: "book.closed", title: "No memory requests") {
                 Button { projectOpen.v.toggle() } label: { Label("View project", systemImage: "folder") }
                     .buttonStyle(LButton())
                     .popover(isPresented: $projectOpen.v, arrowEdge: .bottom) { projectPanel }
@@ -124,7 +124,7 @@ struct MemoryView: View {
                     SectionLabel(text: "Memories")
                 }
                 if !list.v.isNull && list.v["files"].array.isEmpty {
-                    Text("No memories yet. Agents propose them as they learn this project; approve them here.").font(T.ui(12)).foregroundStyle(T.text3).padding(16)
+                    Text("No memories yet").font(T.ui(12)).foregroundStyle(T.text3).padding(16)
                 }
                 ForEach(list.v["files"].array, id: \.self) { row($0, key: "m:") }
             }
@@ -149,7 +149,7 @@ struct MemoryView: View {
 
     @ViewBuilder var editor: some View {
         if selected.v.isEmpty {
-            EmptyState(icon: "book.closed", title: "Pick a memory", detail: "Every agent reads these. Edit one and press ⌘S; approve a proposal to keep it.")
+            EmptyState(icon: "book.closed", title: "Pick a memory")
         } else {
             TextEditor(text: $text.v)
                 .font(T.mono(12.5))
@@ -295,7 +295,7 @@ struct MemoryProposalRow: View {
 
     var chips: some View {
         HStack(spacing: 8) {
-            Chip(text: p["updates"].bool ? "Update" : "New memory", icon: "book.closed.fill", tint: T.accent)
+            Chip(text: p["updates"].bool ? "Update" : "New", icon: "book.closed.fill", tint: T.accent)
             if let type = p["type"].nonEmpty { Chip(text: type) }
             Text(verbatim: "\(p["projectName"].nonEmpty ?? p["project"].string) · \(p["name"].string)").font(T.ui(12.5, .medium)).foregroundStyle(T.text2).lineLimit(1)
             Spacer()
@@ -487,8 +487,8 @@ struct CommandPalette: View {
             PaletteItem(id: "import", icon: sym("square.and.arrow.down.on.square"), title: "Import chat", hint: k("import"), group: "Suggestions", words: "claude code codex cursor devin history") { model.openImport() },
             PaletteItem(id: "project", icon: sym("folder.badge.plus"), title: "Add a project…") { model.addProject() },
             PaletteItem(id: "refresh", icon: sym("arrow.clockwise"), title: "Refresh", hint: k("refresh")) { Task { await model.refreshAll() } },
-            PaletteItem(id: "orchestrator", icon: sym("sparkles", T.purple), title: "Ask the orchestrator", hint: k("orchestrator"), group: "Suggestions", words: "panel composer") { model.showOrchestrator() },
-            PaletteItem(id: "brief", icon: sym("sparkles", T.purple), title: "Ask for a summary", hint: k("brief"), group: "Suggestions", words: "orchestrator summary brief digest status now catch up last 8 hours") { model.quickAsk() },
+            PaletteItem(id: "orchestrator", icon: sym("point.3.connected.trianglepath.dotted", T.purple), title: "Ask the orchestrator", hint: k("orchestrator"), group: "Suggestions", words: "panel composer") { model.showOrchestrator() },
+            PaletteItem(id: "brief", icon: sym("text.alignleft"), title: "Ask for a summary", hint: k("brief"), group: "Suggestions", words: "orchestrator summary brief digest status now catch up last 8 hours") { model.quickAsk() },
         ]
         if model.explainTarget != nil {
             all.append(PaletteItem(id: "explain", icon: sym("text.magnifyingglass"), title: "Explain this chat", hint: k("explain"), words: "orchestrator explain plain words what is it pr fix") { model.quickAsk(explain: true) })
@@ -544,7 +544,7 @@ struct CommandPalette: View {
             }
         }
         for p in model.projects {
-            all.append(PaletteItem(id: "o-\(p.id)", icon: sym("sparkles", T.purple), title: "Orchestrator · \(p.name)", group: "Go to", words: "project") { model.showOrchestrator(p.id) })
+            all.append(PaletteItem(id: "o-\(p.id)", icon: sym("point.3.connected.trianglepath.dotted", T.purple), title: "Orchestrator · \(p.name)", group: "Go to", words: "project") { model.showOrchestrator(p.id) })
             all.append(PaletteItem(id: "n-\(p.id)", icon: sym("square.and.pencil"), title: "New task in \(p.name)") { model.compose(in: p.id) })
         }
         for s in model.boardSessions {

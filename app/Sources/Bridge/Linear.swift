@@ -70,7 +70,7 @@ struct LinearView: View {
         ScrollView {
             LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
                 let gs = groups(board: false)
-                if gs.isEmpty { EmptyState(icon: "line.3.horizontal.decrease.circle", title: "No issues", detail: filterCount > 0 ? "Nothing matches these filters." : "Nothing assigned to you here.") }
+                if gs.isEmpty { EmptyState(icon: "line.3.horizontal.decrease.circle", title: filterCount > 0 ? "No issues match" : "No issues") }
                 ForEach(gs) { group in
                     Section {
                         if !collapsed.v.contains(group.id) {
@@ -291,7 +291,7 @@ struct LinearBoard: View {
                             .transition(.opacity.combined(with: .scale(scale: 0.98)))
                     }
                     if groups.isEmpty {
-                        EmptyState(icon: "rectangle.split.3x1", title: "No issues", detail: "Nothing matches this view.").frame(width: g.size.width - 40)
+                        EmptyState(icon: "rectangle.split.3x1", title: "No issues").frame(width: g.size.width - 40)
                     }
                 }
                 .animation(M.snappy, value: groups.map { "\($0.id):\($0.issues.map(\.key))" })

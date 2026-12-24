@@ -43,7 +43,7 @@ struct Sidebar: View {
                     HStack(spacing: 0) {
                         SideLabel("Projects")
                         Spacer()
-                        IconButton(icon: "plus", help: "Add a project (a git checkout)") { model.addProject() }.padding(.top, 12)
+                        IconButton(icon: "plus", help: "Add a project") { model.addProject() }.padding(.top, 12)
                     }
                     ForEach(model.projects) { p in ProjectSection(project: p) }
                 }
@@ -322,7 +322,7 @@ struct ProjectMenu: View {
         Section {
             Button { model.compose(in: project.id, direct: true) } label: { Label("New Task in \(project.name)…", systemImage: "square.and.pencil") }
             Button { model.openImport(into: project.id) } label: { Label("Import Chat…", systemImage: "square.and.arrow.down.on.square") }
-            Button { model.showOrchestrator(project.id) } label: { Label("Ask the Orchestrator", systemImage: "sparkles") }
+            Button { model.showOrchestrator(project.id) } label: { Label("Ask the Orchestrator", systemImage: "point.3.connected.trianglepath.dotted") }
         }
         Section {
             Button { model.openMemory(project.id) } label: { Label("Memory", systemImage: "book.closed") }
@@ -424,7 +424,7 @@ struct SlackView: View {
                 HStack(spacing: 0) {
                     ScrollView {
                         LazyVStack(spacing: 0) {
-                            if model.mentions.isEmpty { EmptyState(icon: "at", title: "No mentions", detail: "Messages that mention you show up here.") }
+                            if model.mentions.isEmpty { EmptyState(icon: "at", title: "No mentions") }
                             ForEach(model.mentions) { m in MentionRow(mention: m, selected: model.slackSelected == m.permalink) }
                         }
                     }
@@ -439,7 +439,7 @@ struct SlackView: View {
 
     @ViewBuilder var thread: some View {
         if model.slackSelected.isEmpty {
-            EmptyState(icon: "bubble.left.and.bubble.right", title: "Pick a thread", detail: "Read it here, reply as yourself, or start a session on it.")
+            EmptyState(icon: "bubble.left.and.bubble.right", title: "Pick a thread")
         } else if model.slackThread.isNull {
             ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
@@ -454,7 +454,7 @@ struct SlackView: View {
                     } else {
                         Menu {
                             ForEach(model.projects) { p in Button(p.name) { Task { await model.startSlack(model.slackSelected, project: p.id) } } }
-                        } label: { Label("Start session", systemImage: "sparkles") } primaryAction: {
+                        } label: { Label("Start session", systemImage: "play") } primaryAction: {
                             Task { await model.startSlack(model.slackSelected, project: model.projectFilter) }
                         }
                         .menuStyle(.button).buttonStyle(LButton(.primary)).fixedSize()

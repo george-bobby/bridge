@@ -1188,7 +1188,7 @@ struct PromptEditor: View {
         }
         return hits.prefix(60).map { c in
             let src = c["source"].string
-            let icon = src == "built-in" ? "command" : src == "plugin" ? "puzzlepiece.extension" : src == "command" ? "terminal" : "sparkles"
+            let icon = src == "built-in" ? "command" : src == "plugin" ? "puzzlepiece.extension" : src == "command" ? "terminal" : "wand.and.stars"
             let tint = src == "built-in" ? T.text2 : src == "plugin" ? T.purple : T.yellow
             let scope = c["scope"].string
             return TriggerItem(id: c["name"].string, lead: .symbol(icon, tint), title: "/" + c["name"].string, subtitle: c["description"].string,
@@ -1451,23 +1451,21 @@ struct ComposePage: View {
                 }
             }
             .buttonStyle(Pressable(scale: 0.97))
-            .help("Import a chat from Claude Code, Codex, Cursor or Devin into \(model.project(project.v)?.name ?? "this project") (⇧⌘I)")
+            .help("Import a chat into \(model.project(project.v)?.name ?? "this project") (\(KeyMap.shared.label("import")))")
         }
         .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 4)
     }
 
     @ViewBuilder var modes: some View {
         if isSlack {
-            ModeCard(icon: "number", tint: T.slack, title: "Slack thread", detail: "Starts a worker on the thread: it reads it, does the work, and reports back.", on: true) {}
+            ModeCard(icon: "number", tint: T.slack, title: "Slack thread", detail: "A worker reads the thread and does the work", on: true) {}
                 .transition(.opacity)
         } else {
             HStack(spacing: 10) {
-                let root = model.project(project.v)?.root ?? false
-                let place = root ? "in \(model.project(project.v)?.shortPath ?? "~")" : "in a fresh worktree"
                 ModeCard(icon: "point.3.connected.trianglepath.dotted", tint: T.accent, title: "Plan with the orchestrator",
-                         detail: "It writes the brief, picks the agent and starts a session \(place).", on: !direct.v) { direct.v = false }
+                         detail: "It writes the brief and picks the agent", on: !direct.v) { direct.v = false }
                 ModeCard(icon: "hammer", tint: T.green, title: "Start it now",
-                         detail: root ? "A session starts on this text right away, \(place)." : "A session starts on this text right away, in its own worktree.", on: direct.v) { direct.v = true }
+                         detail: "A session starts on this text right away", on: direct.v) { direct.v = true }
             }
             .transition(.opacity)
         }

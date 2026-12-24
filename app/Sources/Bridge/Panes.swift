@@ -638,11 +638,6 @@ struct PaneHeader: View {
                 Text(model.sessionTitle(pane.run))
                     .font(T.ui(13, .semibold)).foregroundStyle(focused ? T.text : T.text2)
                     .lineLimit(1).truncationMode(.tail)
-                if live {
-                    Group { if narrow { LiveIcon(size: 10) } else { LiveBadge() } }
-                        .fixedSize()
-                        .transition(.scale.combined(with: .opacity))
-                }
                 Spacer(minLength: 6)
             }
             .frame(maxHeight: .infinity)
@@ -675,7 +670,7 @@ struct PaneHeader: View {
                 IconButton(icon: "minus", help: "Minimize pane", size: B.small) { model.collapsePane(pane.id) }
                     .disabled(model.panes.filter { !$0.collapsed }.count < 2)
             }
-            IconButton(icon: "xmark", help: "Close pane (\(KeyMap.shared.label("close-pane"))): the session stays in the sidebar", size: B.small) { model.closePane(pane.id) }
+            IconButton(icon: "xmark", help: "Close pane (\(KeyMap.shared.label("close-pane")))", size: B.small) { model.closePane(pane.id) }
         }
     }
 }

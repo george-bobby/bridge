@@ -107,7 +107,7 @@ struct FileGlyph: View {
         "ini": .symbol("gearshape.fill", slate), "conf": .symbol("gearshape.fill", slate), "cfg": .symbol("gearshape.fill", slate),
         "html": .symbol("chevron.left.forwardslash.chevron.right", orange), "htm": .symbol("chevron.left.forwardslash.chevron.right", orange),
         "css": .badge("#", blue, paper), "scss": .badge("#", pink, paper), "sass": .badge("#", pink, paper), "less": .badge("#", blue, paper),
-        "vue": .symbol("v.square.fill", green), "svelte": .symbol("s.square.fill", orange), "astro": .symbol("sparkles", orange),
+        "vue": .symbol("v.square.fill", green), "svelte": .symbol("s.square.fill", orange), "astro": .symbol("a.square.fill", orange),
         "md": .symbol("arrow.down.square.fill", sky), "mdx": .symbol("arrow.down.square.fill", orange), "txt": .symbol("doc.plaintext", slate),
         "rst": .symbol("doc.richtext", slate), "pdf": .symbol("doc.richtext.fill", red), "csv": .symbol("tablecells", green), "tsv": .symbol("tablecells", green),
         "xlsx": .symbol("tablecells.fill", green), "docx": .symbol("doc.fill", blue),
