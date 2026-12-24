@@ -26,6 +26,8 @@ const tasks = require("./tasks");
 const sources = require("./sources");
 const projects = require("./projects");
 const roster = require("./roster");
+const caller = require("./caller");
+const policy = require("./policy");
 const identity = require("./identity");
 const accounts = require("./accounts");
 const dotenv = require("./dotenv");
@@ -103,11 +105,12 @@ function sameOrigin(req) {
 }
 
 /**
- * The orchestrator a write comes from: bin/bridge sends its chat id as `by`
- * and the route checks the target is in its scope (server/roster.js); the app
- * sends none.
+ * The orchestrator a write comes from, whose scope the route checks
+ * (server/roster.js): the session it was traced to (`req.session`, see
+ * handle()) whatever `by` it sent, else the chat id bin/bridge sends as `by`;
+ * "" for the app and for workers.
  */
-const byOf = (body) => (body && body.by ? store.safeId(String(body.by)) || "-" : "");
+const byOf = (body, req) => (req.session ? (projects.isOrchestrator(req.session) ? req.session : "") : body && body.by ? store.safeId(String(body.by)) || "-" : "");
 
 /* -------------------------------------------------------------- job opts */
 
@@ -233,6 +236,18 @@ async function handle(req, res) {
     return;
   }
 
+  // Sessions run as you and can reach this port, so their word isn't taken: a
+  // write traced to one (server/caller.js) may use only bin/bridge's routes,
+  // and an orchestrator's carries its own id as `by` (byOf). On a route every
+  // session may use, only an orchestrator's id changes anything, so the app's
+  // messages pay for the lookup only while an orchestrator's turn runs.
+  const open = !policy.sessionRefusal(p, "task");
+  if (req.method !== "GET" && req.method !== "HEAD" && (!open || jobs.runningIds().some(projects.isOrchestrator))) {
+    req.session = await caller.of(req, jobs.sessionPids());
+    const why = req.session && policy.sessionRefusal(p, projects.isOrchestrator(req.session) ? "orchestrator" : "task");
+    if (why) return sendJson(res, 403, { ok: false, error: why });
+  }
+
   // --- live stream ---------------------------------------------------------
   if (req.method === "GET" && p === "/api/events") {
     bus.subscribe(req, res);
@@ -261,7 +276,7 @@ async function handle(req, res) {
       const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
       const ok = (extra) => sendJson(res, 200, { ok: true, ...extra });
       const forbid = (why) => sendJson(res, 403, { ok: false, error: why });
-      const by = byOf(body);
+      const by = byOf(body, req);
 
       if (req.method === "GET" && p === "/api/tasks") return ok({ tasks: harness.status(), working: harness.workingCount(), harness: store.readConfig().harness });
       if (req.method === "POST" && p === "/api/tasks") {
@@ -286,7 +301,7 @@ async function handle(req, res) {
         const d = projects.isOrchestrator(by) && tasks.decisions().find((x) => x.id === dm[1]);
         const why = d && roster.refuse(by, d.taskId);
         if (why) return forbid(why);
-        const out = await harness.decide(dm[1], { answer: String(body.answer || "").slice(0, 8000), action: body.action || "answer", by: projects.isOrchestrator(by) ? "orchestrator" : body.by === "worker" ? "worker" : "" });
+        const out = await harness.decide(dm[1], { answer: String(body.answer || "").slice(0, 8000), action: body.action || "answer", by: projects.isOrchestrator(by) ? "orchestrator" : req.session || body.by === "worker" ? "worker" : "" });
         bus.broadcast("inbox", harness.inbox());
         return ok({ decision: out });
       }
@@ -786,7 +801,7 @@ async function handle(req, res) {
     try {
       const body = JSON.parse((await readBody(req)) || "{}");
       // An orchestrator's Slack worker starts in its own project.
-      const by = byOf(body);
+      const by = byOf(body, req);
       const scope = by ? roster.slackScope(by, body.project) : { project: body.project };
       if (scope.why) return sendJson(res, 403, { ok: false, error: scope.why });
       const out = await chatFromLink(body.url, { project: scope.project, by });
@@ -877,7 +892,7 @@ async function handle(req, res) {
     }
     // A write from an orchestrator (`bin/bridge`, body `by`: its chat id) may
     // only touch chats in its scope; `self` lets it write its own (agent, artifact).
-    const outOfScope = (body, opts) => (byOf(body) ? roster.refuse(byOf(body), id, opts) : "");
+    const outOfScope = (body, opts) => (byOf(body, req) ? roster.refuse(byOf(body, req), id, opts) : "");
 
     if (req.method === "GET" && !verb) {
       // Current to the last streamed delta: `seq` tells the app which of the

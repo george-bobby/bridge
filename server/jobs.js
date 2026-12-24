@@ -99,6 +99,8 @@ function reserve(runId) {
   return () => reserved.delete(runId);
 }
 const runningIds = () => [...running.keys()];
+/** Each running job's agent pid -> its run id: server/caller.js traces a request to the session it came from. */
+const sessionPids = () => new Map([...running].filter(([, j]) => j.child && j.child.pid).map(([id, j]) => [j.child.pid, id]));
 /** What a live job was last seen doing, for `bridge status`. */
 function activity(runId) {
   const j = running.get(runId);
@@ -2274,6 +2276,7 @@ function terminalInfo(runId, { config }) {
 }
 
 module.exports = {
+  sessionPids,
   flushLive,
   addLiveStep,
   stopTask,
