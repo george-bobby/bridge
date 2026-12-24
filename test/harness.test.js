@@ -1370,7 +1370,8 @@ test("subagents and background commands become tasks, apart from the parent's st
 });
 
 test("a background command that outlives the turn keeps the session's stdin: it can be stopped, and the turn it starts can still ask", async () => {
-  const t = await spawnTask("outlived", "stub:background=3\nstub:report=ready-for-review");
+  // Outside Bypass, so the ticket write its later turn makes asks you (on Bypass nothing would).
+  const t = await spawnTask("outlived", "stub:background=3\nstub:report=ready-for-review", { mode: "acceptEdits" });
   const reply = async () => (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((x) => x.role === "assistant").pop();
   await waitFor(async () => {
     const m = await reply();
@@ -1394,7 +1395,7 @@ const resultOut = (id) => async () => {
 };
 
 test("a message sent while the session only waits on its background command is a turn of its own at once; the command ending in it is read by Claude's next turn, which can still ask", async () => {
-  const t = await spawnTask("steer-wait", "stub:background=60\nstub:report=ready-for-review");
+  const t = await spawnTask("steer-wait", "stub:background=60\nstub:report=ready-for-review", { mode: "acceptEdits" });
   await waitFor(resultOut(t.taskId), 10000, "the turn's result, its command still running");
   const r = await api("POST", `/api/runs/${t.taskId}/followup`, { text: "is it merged yet?", mode: "steer" });
   assert.equal(r.started, true, "the waiting session takes the message now, not the queue");
@@ -1420,7 +1421,7 @@ test("a message sent while the session only waits on its background command is a
 });
 
 test("queue and interrupt-and-send while background work runs: the message goes in at the turn's end, or now, in the same process, and the work runs on", async () => {
-  const q = await spawnTask("queue-wait", "stub:background=60\nstub:wait=3\nstub:report=ready-for-review");
+  const q = await spawnTask("queue-wait", "stub:background=60\nstub:wait=3\nstub:report=ready-for-review", { mode: "acceptEdits" });
   await waitFor(async () => (await messagesOf(q.taskId)).some((m) => (m.tasks || []).some((x) => x.id === "bg2")), 10000, "the command started");
   const r = await api("POST", `/api/runs/${q.taskId}/followup`, { text: "after this turn", mode: "queue" });
   assert.equal(r.queued, true, "mid-turn, a queued message waits for the turn");
@@ -1433,7 +1434,7 @@ test("queue and interrupt-and-send while background work runs: the message goes 
   assert.ok(u > 0 && msgs[u + 1].role === "assistant" && JSON.stringify(msgs[u + 1].steps).includes("Steered:"), "its own turn, before the command's");
   assert.equal(argvOf(q.taskId).length, 1, "taken by the same process, not after it");
 
-  const i = await spawnTask("interrupt-wait", "stub:background=60\nstub:wait=30\nstub:report=ready-for-review");
+  const i = await spawnTask("interrupt-wait", "stub:background=60\nstub:wait=30\nstub:report=ready-for-review", { mode: "acceptEdits" });
   await waitFor(async () => (await messagesOf(i.taskId)).some((m) => (m.tasks || []).some((x) => x.id === "bg2")), 10000, "the command started");
   assert.equal((await api("POST", `/api/runs/${i.taskId}/followup`, { text: "do this instead", mode: "interrupt" })).interrupted, true);
   const ask2 = await waitFor(async () => (await api("GET", `/api/runs/${i.taskId}`)).run.pendingAsk, 15000, "the ask after the interrupt's message");
@@ -1470,7 +1471,7 @@ test("a Codex background terminal keeps its app server: a message goes into it a
 });
 
 test("resumed, Claude settles what the last process left before reading the prompt: no stray task, and the turn can still ask", async () => {
-  const t = await spawnTask("resume-left", "stub:background=60");
+  const t = await spawnTask("resume-left", "stub:background=60", { mode: "acceptEdits" });
   await waitFor(resultOut(t.taskId), 10000, "the command running");
   assert.equal((await api("POST", `/api/runs/${t.taskId}/stop`)).ok, true);
   await waitFor(idle(t.taskId), 10000, "stopped");

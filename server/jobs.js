@@ -634,6 +634,8 @@ function launch(run, { prompt: ask, kind, config, label }) {
     gate,
     // Where its standard window compacts: the window the meter reads.
     compact: tuned.compact || 0,
+    // The `--model` it runs (its window too): a chat moved to another can't take a turn in it.
+    model: tuned.model,
     // A further turn into this process (jobs.wire deliver), and an interrupt
     // that ends only the turn: its background tasks run on (perTaskStopAffordance).
     sendTurn: (text) => writeLine(child, { type: "user", message: { role: "user", content: text } }),
@@ -1983,7 +1985,7 @@ function wire(child, runId, msgId, kind, gate = null) {
       if (!owner.idle() || !owner.sendTurn || !live) return false;
       const run = current();
       const opts = run ? store.jobOpts(config || store.readConfig(), run) : {};
-      return !!run && (opts.agent || "claude") === (owner.agent || "claude") && opts.permissionMode === owner.permissionMode && (!!owner.agent || modelId(opts) === live.model);
+      return !!run && (opts.agent || "claude") === (owner.agent || "claude") && opts.permissionMode === owner.permissionMode && (!!owner.agent || claudeTune(opts).model === owner.model);
     };
     /** A message into this idle process, as a turn of its own: null when it can't take it. */
     owner.deliver = ({ text, role = "user", label = "follow-up", schedule = "", config }) => {
