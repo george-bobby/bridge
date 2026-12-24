@@ -1770,6 +1770,21 @@ final class AppModel {
         if let r = try? await Self.load(id, box(id)) { adopt(id, r) }
     }
 
+    /// Read a chat's run again (⌘R, ⇧⌘R). `hard` first drops what's held
+    /// (its messages, the pages loaded above them, its index and stamp) and
+    /// fetches the end fresh, without `have`; otherwise only a run whose file
+    /// changed comes back.
+    func reloadRun(_ id: String, hard: Bool) async {
+        if hard, let b = boxes[id] {
+            let old = b.run
+            DispatchQueue.global(qos: .utility).async { withExtendedLifetime(old) {} }
+            b.set(.null, from: 0, index: RunIndex())
+            b.stamp = ""
+            b.bytes = 0
+        }
+        if id == openId { await refreshOpen() } else { await fetchRun(id) }
+    }
+
     /// The end of the chat (`GET /api/runs/:id?rows=`), fetched and merged off
     /// the main thread with what the box holds: `have` its stamp, which comes
     /// back `same` when the file hasn't changed. A changed one keeps the
