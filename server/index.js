@@ -1111,7 +1111,7 @@ async function handle(req, res) {
       }
     }
 
-    // Pinned to the top of its project in the sidebar.
+    // Pinned: the sidebar's Pinned and the board's first column.
     if (req.method === "POST" && (verb === "pin" || verb === "project")) {
       try {
         const body = JSON.parse((await readBody(req)) || "{}");
@@ -1136,11 +1136,13 @@ async function handle(req, res) {
       return;
     }
 
-    // The board column you dragged this chat to ("" = automatic).
+    // The board column you dragged this chat to ("" = automatic); dragged out
+    // of Pinned, `pinned: false` unpins it in the same move.
     if (req.method === "POST" && verb === "board") {
       try {
         const body = JSON.parse((await readBody(req)) || "{}");
         const board = store.setBoard(id, body.column);
+        if (body.pinned === false) store.setPinned(id, false);
         bus.broadcast("runs", { runs: store.listRunSummaries() });
         sendJson(res, 200, { ok: true, board });
       } catch (e) {

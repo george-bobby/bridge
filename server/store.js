@@ -388,9 +388,9 @@ function runBytes(id) {
   return body.includes("\\ud") || body.includes("\\uD") ? Buffer.from(wellFormed(body.toString("utf8"))) : body;
 }
 
-const BOARD_COLUMNS = ["backlog", "doing", "needs", "review", "done"];
+const BOARD_COLUMNS = ["doing", "needs", "done"];
 
-/** Pin a chat to a board column ("" hands it back to automatic placement).
+/** Put a chat in a board column by hand ("" hands it back to automatic placement).
  *  Written without saveRun's updatedAt bump: moving a card isn't activity,
  *  and must not light the unread dot or reorder the sidebar. */
 function setBoard(id, column) {
@@ -413,7 +413,7 @@ function markSeen(id) {
   writeRun(run);
 }
 
-/** Pin a chat to the top of its project, or unpin it. Not activity either. */
+/** Pin a chat (the sidebar's Pinned and the board's), or unpin it. Not activity either. */
 function setPinned(id, pinned) {
   const run = loadRun(id);
   if (!run) throw new Error("no such run");
@@ -616,6 +616,8 @@ function summariseRun(run) {
   // not take the sidebar down.
   const messages = Array.isArray(run.messages) ? run.messages : [];
   const last = messages[messages.length - 1] || null;
+  // The last words said in it, not Bridge's own notes ("Imported from…", "Started").
+  const said = messages.findLast((m) => m && m.role !== "event" && m.text);
   const live = run.action === "running" || (last && last.state === "running") || false;
   let task = null;
   let meta = {};
@@ -663,7 +665,7 @@ function summariseRun(run) {
     awaiting: !!(run.pendingAsk && run.pendingAsk.id),
     askedFor: (run.pendingAsk && run.pendingAsk.summary) || "",
     live,
-    lastText: last ? String(last.text || "").slice(0, 160) : "",
+    lastText: said ? String(said.text).slice(0, 160) : "",
   };
 }
 

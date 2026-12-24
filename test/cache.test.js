@@ -92,9 +92,21 @@ test("a task's meta.json and the project list refresh the summary on their own",
 });
 
 test("board and pin moves show at once", () => {
-  store.setBoard("big", "review");
+  store.setBoard("big", "done");
   store.setPinned("big", true);
   const s = store.listRunSummaries()[0];
-  assert.equal(s.board, "review");
+  assert.equal(s.board, "done");
   assert.equal(s.pinned, true);
+});
+
+test("the preview is the last thing said, not Bridge's own notes", () => {
+  const run = store.loadRun("big");
+  run.messages = [
+    { role: "user", text: "Set up the proxy", ts: now() },
+    { role: "assistant", text: "The proxy is up on :8080.", ts: now() },
+    { role: "assistant", text: "", ts: now() },
+    { role: "event", phase: "imported", text: "Imported from **Claude Code**: 2 messages in `/Users/you/proxy`.", ts: now() },
+  ];
+  store.saveRun(run);
+  assert.equal(store.listRunSummaries()[0].lastText, "The proxy is up on :8080.");
 });

@@ -28,7 +28,8 @@ struct Session: Identifiable, Hashable {
     var links: JSON { j["links"] }
     var linearSet: Bool { !links["linear"].isNull }
     var permalink: String { j["permalink"].string }
-    var boardPin: String { j["board"].string }
+    /// The column you moved it to by hand; nil follows its session.
+    var placed: Column? { Column(rawValue: j["board"].string) }
     var pinned: Bool { j["pinned"].bool }
     var archived: Bool { j["archived"].bool }
     var archivedAt: Double { j["archivedAt"].double }
@@ -46,17 +47,19 @@ struct Session: Identifiable, Hashable {
     }
     var snippet: String {
         let s = isTask ? (lastText.isEmpty ? text : lastText) : text
-        return Session.plain(Session.withoutFiles(s))
+        return Session.plain(Session.preview(s))
     }
 
-    /// Text without the attachment lines the composer adds or a pasted file path
-    /// on its own line: a preview shows the words, never a saved file's path.
-    static func withoutFiles(_ s: String) -> String {
-        guard s.contains("/") else { return s }
-        return Memo.string(Memo.plain, "files:" + s) {
+    /// Text without the attachment lines the composer adds, a pasted file path
+    /// on its own line or a Markdown heading (a brief's repeats its title): a
+    /// preview shows the words, never a saved file's path.
+    static func preview(_ s: String) -> String {
+        guard s.contains("/") || s.contains("#") else { return s }
+        return Memo.string(Memo.plain, "preview:" + s) {
             s.split(separator: "\n", omittingEmptySubsequences: false).filter { line in
                 let t = line.trimmingCharacters(in: .whitespaces)
                 if t.hasPrefix("[Attached ") || t.hasPrefix("[Referenced session ") { return false }
+                if t.range(of: #"^#{1,6} "#, options: .regularExpression) != nil { return false }
                 return t.range(of: #"^["']?(file://|~/|/)\S.*\.[A-Za-z0-9]{1,5}["']?$"#, options: .regularExpression) == nil
             }.joined(separator: "\n")
         }
@@ -231,39 +234,51 @@ struct DevServer: Identifiable, Hashable {
 
 // MARK: - Board columns
 
+/// Where a session's work stands: what Set Status sets, and the board's
+/// columns after Pinned.
 enum Column: String, CaseIterable, Identifiable {
-    case backlog, doing, needs, review, done
+    case doing, needs, done
     var id: String { rawValue }
     init(linear kind: StatusKind) {
         switch kind {
-        case .triage, .backlog, .todo: self = .backlog
-        case .progress: self = .doing
-        case .review: self = .review
-        case .done, .canceled: self = .done
+        case .triage, .backlog, .todo, .progress: self = .doing
+        case .review, .done, .canceled: self = .done
         case .attention: self = .needs
         }
     }
     var label: String {
         switch self {
-        case .backlog: return "Backlog"
-        case .doing: return "In Progress"
+        case .doing: return "Progress"
         case .needs: return "Needs You"
-        case .review: return "In Review"
         case .done: return "Done"
         }
     }
     var status: StatusKind {
         switch self {
-        case .backlog: return .backlog
         case .doing: return .progress
         case .needs: return .attention
-        case .review: return .review
         case .done: return .done
         }
     }
 }
 
+/// The board's columns, left to right: your pinned chats (the sidebar's
+/// Pinned), then each state for the rest.
+enum Lane: Hashable, Identifiable {
+    case pinned
+    case state(Column)
+    static let all: [Lane] = [.pinned] + Column.allCases.map { .state($0) }
+    var id: String { label }
+    var label: String {
+        switch self {
+        case .pinned: return "Pinned"
+        case .state(let c): return c.label
+        }
+    }
+}
+
 let needsStatuses: Set<String> = ["needs-input", "blocked", "worker-gone", "usage-limit", "idle-without-report"]
+let settledStatuses: Set<String> = ["ready-for-review", "pushed-follow-up", "idle", "stopped", "cleaned", "imported", "forked"]
 
 let statusLabels: [String: String] = [
     "ready-for-review": "Ready", "needs-input": "Needs input", "blocked": "Blocked", "pushed-follow-up": "Pushed",
@@ -555,8 +570,8 @@ final class AppModel {
     // MARK: chat order, drafts, browser tabs
 
     /// A project's chats in three groups, newest first within each: waiting on
-    /// you (an ask, or the board's Needs You), then in progress or in review,
-    /// then done (PR merged or closed, cleaned up) at the bottom. Merged ones
+    /// you (an ask, or the board's Needs You), then in progress, then done (a
+    /// PR up, answered, stopped, cleaned up) at the bottom. Merged ones
     /// leave it while `hideMerged` is on; Sessions and ⌘K still list them.
     func sidebarSessions(in projectId: String) -> [Session] {
         sessions(in: projectId).filter { !$0.pinned && !(hideMerged && isMerged($0)) }
@@ -759,21 +774,18 @@ final class AppModel {
         // A linked Linear issue is the source of truth for where the work
         // stands, once nothing live says otherwise (a manual move still wins).
         if let issue = linkedIssue(s) { return Column(linear: issue.status) }
-        if st == "cleaned" || st == "stopped" { return .done }
-        // Brought in from an agent's own history, or forked: nothing has run here yet.
-        if (st == "imported" || st == "forked") && !isLive(s) { return .backlog }
-        // The feed looks up every chat's PR, closed ones too, so one missing from
-        // it is one no gh account can read (or a feed not loaded yet): stay in
-        // review, and past 14 days without a word take it as landed.
-        if !s.prUrl.isEmpty { return Date().timeIntervalSince1970 - s.updatedAt > 14 * 86400 ? .done : .review }
-        // "idle": it answered and stopped without code to report.
-        if st == "ready-for-review" || st == "pushed-follow-up" || st == "idle" { return .review }
-        if s.action == "acted" || s.action == "error" { return .done }
-        if !s.worked || s.j["messages"].int == 0 { return .backlog }
+        // Nothing left for it to do: a PR up, an answer ("idle": it replied
+        // without code to report), stopped or cleaned up, or nothing has run
+        // here yet (brought in from an agent's own history, forked, empty).
+        if !s.prUrl.isEmpty || settledStatuses.contains(st) || s.action == "acted" || s.action == "error" || !s.worked || s.j["messages"].int == 0 { return .done }
         return .needs
     }
 
-    func column(of s: Session) -> Column { Column(rawValue: s.boardPin) ?? autoColumn(s) }
+    func column(of s: Session) -> Column { s.placed ?? autoColumn(s) }
+
+    /// Its board column: Pinned whatever its state (its icon still shows it),
+    /// else its state's.
+    func lane(of s: Session) -> Lane { s.pinned ? .pinned : .state(column(of: s)) }
 
     // MARK: projects
 
@@ -1732,13 +1744,18 @@ final class AppModel {
         await refreshOpen()
     }
 
-    func move(_ id: String, to column: Column?) async {
+    /// `unpin`: dragged out of Pinned, which the same write undoes, so the
+    /// card moves once.
+    func move(_ id: String, to column: Column?, unpin: Bool = false) async {
         if let i = sessions.firstIndex(where: { $0.id == id }) {
             var o = sessions[i].j.object
             o["board"] = .str(column?.rawValue ?? "")
+            if unpin { o["pinned"] = .bool(false) }
             withAnimation(M.snappy) { sessions[i] = Session(j: .obj(o)) }
         }
-        await act { try await API.post("/api/runs/\(API.q(id))/board", ["column": column?.rawValue ?? ""]) }
+        var body: [String: Any] = ["column": column?.rawValue ?? ""]
+        if unpin { body["pinned"] = false }
+        await act { try await API.post("/api/runs/\(API.q(id))/board", body) }
     }
 
     func stop(_ id: String) async { await act { try await API.post("/api/runs/\(API.q(id))/stop") } }

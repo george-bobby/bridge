@@ -92,7 +92,14 @@ Type `exit` (or press `⌃D`) to close a terminal; when the last one closes, the
 
 ## The Sessions page
 
-Every worker as a card on a board (Backlog, In Progress, Needs You, In Review, Done), or as a list. Cards move on their own as their sessions work, until you drag one. Filter by project, search, or show archived chats.
+Every worker as a card on a board, or as a list, in four columns:
+
+- **Pinned**: the chats you pinned, whatever they're doing; each card's icon still shows where it stands. Drag a card in to pin it to the sidebar, or out to unpin it.
+- **Progress**: working now, or its Linear issue is still open.
+- **Needs You**: waiting on your answer, or blocked.
+- **Done**: nothing left for it to do: a PR up or merged, an answer given, stopped, or imported and not run yet.
+
+Cards move on their own as their sessions work, until you drag one; a lock on a card means you placed it, and clicking the lock lets it move on its own again. Filter by project, search, or show archived chats.
 
 Right-click any session (here, in the sidebar or in a pane) for Open, Open to the Side, Open Terminal Tab, Open in (VS Code, Finder, GitHub, Linear, Slack), Pin to Sidebar, Set Status, Move to Project, Copy (branch name, PR link, issue ID, title, session ID), Stop, Fork Chat and Archive.
 

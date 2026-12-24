@@ -26,7 +26,7 @@ extension AppModel {
     /// Linear's workflow state, then Bridge's own guess.
     func statusDisplay(_ s: Session) -> (kind: StatusKind, color: Color?, label: String, source: String) {
         let col = column(of: s)
-        if !s.boardPin.isEmpty { return (col.status, nil, col.label, "Manual") }
+        if s.placed != nil { return (col.status, nil, col.label, "Manual") }
         if isAwaiting(s) || col == .needs || isLive(s) { return (col.status, nil, col.label, "") }
         if let i = linkedIssue(s) { return (i.status, hexColor(i.stateColor, fallback: i.status.color), i.state, "Linear") }
         return (col.status, nil, col.label, "")

@@ -80,16 +80,26 @@ const post = (p, body, headers = {}) =>
 const get = (p, headers = {}) => fetch(URL_ + p, { headers }).then(async (r) => ({ status: r.status, ...(await r.json()) }));
 const summary = async () => (await get("/api/runs")).runs.find((r) => r.runId === RUN_ID);
 
-test("a dragged card keeps its column, doesn't count as activity, and unpins", async () => {
+test("a dragged card keeps its column, doesn't count as activity, and goes back to automatic", async () => {
   const before = await summary();
   assert.strictEqual(before.board, "");
-  assert.strictEqual((await post(`/api/runs/${RUN_ID}/board`, { column: "review" })).ok, true);
+  assert.strictEqual((await post(`/api/runs/${RUN_ID}/board`, { column: "done" })).ok, true);
   const after = await summary();
-  assert.strictEqual(after.board, "review");
+  assert.strictEqual(after.board, "done");
   assert.strictEqual(after.updatedAt, before.updatedAt, "moving a card must not bump updatedAt");
-  assert.strictEqual((await post(`/api/runs/${RUN_ID}/board`, { column: "nowhere" })).status, 400);
+  for (const column of ["nowhere", "backlog", "review", "pinned"]) assert.strictEqual((await post(`/api/runs/${RUN_ID}/board`, { column })).status, 400, column);
   await post(`/api/runs/${RUN_ID}/board`, { column: "" });
   assert.strictEqual((await summary()).board, "");
+});
+
+test("a card dragged out of Pinned moves and unpins in one write", async () => {
+  await post(`/api/runs/${RUN_ID}/pin`, { pinned: true });
+  assert.strictEqual((await post(`/api/runs/${RUN_ID}/board`, { column: "nowhere", pinned: false })).status, 400);
+  assert.strictEqual((await summary()).pinned, true, "a refused move leaves the pin");
+  await post(`/api/runs/${RUN_ID}/board`, { column: "doing", pinned: false });
+  const s = await summary();
+  assert.deepStrictEqual([s.board, s.pinned], ["doing", false]);
+  await post(`/api/runs/${RUN_ID}/board`, { column: "" });
 });
 
 test("search finds text inside a transcript, not just the thread", async () => {
