@@ -121,7 +121,7 @@ const MODES = ["plan", "manual", "acceptEdits", "bypassPermissions"];
 const ARTIFACT_RULES = [
   "Formats: .html (one page; charts, diagrams and React through the CDNs below), .svg, .mmd (Mermaid), .md (Mermaid fences render), .png/.jpg/.gif/.webp, .pdf. One file, data inline.",
   "Sandboxed: scripts, styles and fonts load only from cdn.jsdelivr.net, unpkg.com, cdnjs.cloudflare.com and esm.sh; fetch, XHR and WebSockets are blocked.",
-  "Colors that follow light and dark: var(--bg) var(--surface) var(--text) var(--text-2) var(--text-3) var(--line) var(--accent) var(--green) var(--yellow) var(--orange) var(--red) var(--purple); fonts var(--font) var(--mono).",
+  "Shown in Bridge, a page follows its light and dark through these: var(--bg) var(--surface) var(--text) var(--text-2) var(--text-3) var(--line) var(--accent) var(--green) var(--yellow) var(--orange) var(--red) var(--purple); fonts var(--font) var(--mono). Use them, not fixed colors; a light-only rule for published artifacts (Common rule 20) applies only when it's published outside Bridge.",
 ].join("\n");
 
 function formatUsage(out) {
