@@ -1352,14 +1352,14 @@ function tokens() {
       disable: [["rtk", "init", "-g", "--uninstall"], ["rtk", "init", "-g", "--codex", "--uninstall"], ["rtk", "init", "-g", "--agent", "cursor", "--uninstall"]],
     },
     caveman: {
-      changes: "On installs the plugin for Claude Code (user scope) and sets it in enabledPlugins in ~/.claude/settings.json, and runs Caveman's installer for Codex (skills and a SessionStart hook in ~/.codex/hooks.json, which Codex runs once you trust it with /hooks) and Cursor (skills, agents and a sessionStart hook in ~/.cursor/hooks.json). Off disables the Claude Code plugin and leaves it installed. New sessions pick it up.",
+      changes: "On installs the plugin for Claude Code (user scope) and sets it in enabledPlugins in ~/.claude/settings.json, and runs Caveman's installer for Codex (skills and a SessionStart hook in ~/.codex/hooks.json, which Codex runs once you trust it with /hooks) and Cursor (skills, agents and a sessionStart hook in ~/.cursor/hooks.json). Off uninstalls the Claude Code plugin. New sessions pick it up.",
       enable: [["claude", "plugin", "marketplace", "add", "JuliusBrussee/caveman"], ["claude", "plugin", "install", "caveman@caveman", "--scope", "user"], [...npx, "--only", "codex"], [...npx, "--only", "cursor"]],
-      disable: [["claude", "plugin", "disable", "caveman@caveman"]],
+      disable: [["claude", "plugin", "uninstall", "caveman@caveman", "--scope", "user"]],
     },
     ponytail: {
-      changes: "On installs the plugin for Claude Code (user scope) and sets it in enabledPlugins in ~/.claude/settings.json, and adds the Codex plugin (Codex runs its two hooks once you trust them with /hooks) and installs the Devin plugin into your personal plugins (its AGENTS.md is an always-on rule). Off disables the Claude Code plugin and leaves it installed. New sessions pick it up.",
+      changes: "On installs the plugin for Claude Code (user scope) and sets it in enabledPlugins in ~/.claude/settings.json, and adds the Codex plugin (Codex runs its two hooks once you trust them with /hooks) and installs the Devin plugin into your personal plugins (its AGENTS.md is an always-on rule). Off uninstalls the Claude Code plugin, and removes the Codex plugin and removes the Devin plugin. New sessions pick it up.",
       enable: [["claude", "plugin", "marketplace", "add", "DietrichGebert/ponytail"], ["claude", "plugin", "install", "ponytail@ponytail", "--scope", "user"], ["codex", "plugin", "marketplace", "add", "DietrichGebert/ponytail"], ["codex", "plugin", "add", "ponytail@ponytail"], ["devin", "plugins", "install", "DietrichGebert/ponytail", "--yes", "--process-model", "in-process"]],
-      disable: [["claude", "plugin", "disable", "ponytail@ponytail"]],
+      disable: [["claude", "plugin", "uninstall", "ponytail@ponytail", "--scope", "user"], ["codex", "plugin", "remove", "ponytail@ponytail"], ["devin", "plugins", "remove", "ponytail", "--yes", "--process-model", "in-process"]],
     },
   };
   const saver = (id, name, blurb, repo, agents, stats) => ({
