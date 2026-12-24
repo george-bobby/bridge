@@ -1468,6 +1468,9 @@ test("a Codex background terminal keeps its app server: a message goes into it a
   assert.equal(holders[0].tasks.find((x) => x.id === "ex1").status, "completed");
   assert.equal(argvOf(t.taskId).length, 1, "both turns in one app server");
   assert.equal(stubLines(t.taskId).filter((l) => l.rpc === "turn/start").length, 2);
+  const prompts = stubLines(t.taskId).filter((l) => typeof l.prompt === "string").map((l) => l.prompt);
+  assert.match(prompts[0], /BYPASS/);
+  assert.doesNotMatch(prompts[1], /BYPASS/, "the session already heard it's on Bypass");
 });
 
 test("resumed, Claude settles what the last process left before reading the prompt: no stray task, and the turn can still ask", async () => {

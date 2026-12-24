@@ -1995,6 +1995,7 @@ function wire(child, runId, msgId, kind, gate = null) {
       const opts = store.jobOpts(config || store.readConfig(), run);
       const userMsg = store.appendMessage(run, { role, text, ...(schedule ? { schedule } : {}) });
       const reply = newReply(run, label);
+      const rule = modeLine(run, opts);
       save(run);
       bus.broadcast("message", { runId, message: userMsg });
       bus.broadcast("message", { runId, message: reply });
@@ -2004,7 +2005,7 @@ function wire(child, runId, msgId, kind, gate = null) {
       owner.fresh = false;
       if (schedule) owner.schedule = schedule;
       if (owner.role !== "orchestrator") tasks.writeMeta(runId, { status: "working", lastStartAt: Math.floor(Date.now() / 1000) });
-      const said = lead(text, ruleFor(run, opts));
+      const said = lead(text, rule);
       (cp || Promise.resolve()).then(() => owner.sendTurn(said));
       bus.broadcast("jobs", { running: runningIds(), awaiting: awaitingIds() });
       return reply;
