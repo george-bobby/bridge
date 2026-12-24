@@ -14,8 +14,12 @@ import SwiftUI
     /// The topmost visible message, from the scroll view.
     @Published var top: Int?
     @Published var atBottom = true
-    /// Indices of the prompts (your messages and the Slack thread's).
-    @Published private(set) var prompts: [Int] = []
+    /// The chat's prompts (your messages and the Slack thread's), loaded or not.
+    @Published private(set) var promptRefs: [PromptRef] = []
+    /// Their indices in the chat.
+    private(set) var prompts: [Int] = []
+    private var refByIndex: [Int: PromptRef] = [:]
+    /// Messages in the whole chat.
     private(set) var count = 0
     /// The flashed message lives apart, so a flash doesn't redraw the stepper
     /// and a scroll doesn't redraw every row's highlight.
@@ -32,6 +36,10 @@ import SwiftUI
     /// you scroll up by hand (or step to a message); back at the end, it sticks again.
     var following = true
     var userScrolling = false
+    /// The messages the transcript lays out (below).
+    let window = TranscriptWindow()
+    /// Within a screen or so of the top of what's laid out.
+    private var nearTop = false
 
     static func isPrompt(_ m: JSON) -> Bool {
         !["assistant", "event", "relay", "harness"].contains(m["role"].string)
@@ -40,19 +48,23 @@ import SwiftUI
     /// `jumpOnSend`: a message you just sent takes the chat to its end, even
     /// from further up. Otherwise you stay put, and `following` keeps the end
     /// in view only if you were already there.
-    func update(_ messages: [JSON], jumpOnSend: Bool) {
+    func update(_ box: RunBox, jumpOnSend: Bool) {
         let old = count
-        count = messages.count
-        if jumpOnSend, old > 0, messages.count > old, messages[old...].contains(where: { $0["role"].string == "user" }) {
+        count = box.total
+        let added = box.messages.suffix(max(0, count - max(old, box.from)))
+        if jumpOnSend, old > 0, added.contains(where: { $0["role"].string == "user" }) {
             pinned = nil
             following = true
-            DispatchQueue.main.async { [weak self] in self?.toEnd(animation: M.page) }
+            DispatchQueue.main.async { [weak self] in self?.go(nil) }
         }
         // A cleared chat: nothing stepped to survives it.
         if let t = pinned, t >= count { pinned = nil }
         if let t = top, t >= count { top = nil }
-        let p = messages.indices.filter { Self.isPrompt(messages[$0]) }
-        if p != prompts { prompts = p }
+        let refs = box.prompts
+        guard refs != promptRefs else { return }
+        promptRefs = refs
+        prompts = refs.map(\.index)
+        refByIndex = Dictionary(refs.map { ($0.index, $0) }, uniquingKeysWith: { a, _ in a })
     }
 
     /// Where the reader is: the topmost visible message, or the end.
@@ -90,7 +102,22 @@ import SwiftUI
         DispatchQueue.main.async { go() }
     }
 
-    func scrolledByHand() { if pinned != nil { pinned = nil } }
+    func scrolledByHand() {
+        if pinned != nil { pinned = nil }
+        if !following { window.ensureAbove() }
+        widenIfReading()
+    }
+
+    func topChanged(_ near: Bool) {
+        nearTop = near
+        widenIfReading()
+    }
+
+    /// Reading up past the top of what's laid out, by hand: lay out more.
+    private func widenIfReading() {
+        guard nearTop, !following, userScrolling || wheeled.timeIntervalSinceNow > -0.5 else { return }
+        window.older()
+    }
 
     /// The scroll view's bottom edge moved: only a hand scroll changes whether we follow.
     func bottomChanged(_ bottom: Bool) {
@@ -117,23 +144,45 @@ import SwiftUI
     /// Scroll message `t` to the top and flash it (nil: the end of the chat).
     func go(_ t: Int?) {
         guard let proxy else { return }
+        // Not loaded yet: its page first (off the main thread), then here again.
+        if let i = t, let lo = window.box?.from, i < lo {
+            guard !jumping else { return }
+            jumping = true
+            Task { @MainActor [weak self] in
+                await self?.window.load?(i)
+                guard let self else { return }
+                self.jumping = false
+                if let lo = self.window.box?.from, i >= lo { self.go(t) } else { NSSound.beep() }
+            }
+            return
+        }
+        // Not laid out yet (an older message), or far from the end: change
+        // what's laid out first, then scroll once those rows are there.
+        if t.map({ window.widen(to: $0) }) ?? window.toTail() {
+            DispatchQueue.main.async { [weak self] in self?.go(t) }
+            return
+        }
         // A little air above the target, so its highlight isn't clipped.
-        if let i = t { withAnimation(M.page) { proxy.scrollTo(i, anchor: UnitPoint(x: 0.5, y: 0.035)) } } else { toEnd(proxy, animation: M.page) }
+        if let i = t { withAnimation(M.snappy) { proxy.scrollTo(i, anchor: UnitPoint(x: 0.5, y: 0.035)) } } else { toEnd(proxy, animation: M.snappy) }
         pinned = t
         following = t == nil
         guard let i = t else { return }
         flashGen += 1
         let gen = flashGen
-        withAnimation(M.hover) { flash.v = i }
+        flash.v = i
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) { [weak self] in
             guard let self, self.flashGen == gen else { return }
-            withAnimation(.easeOut(duration: 0.6)) { self.flash.v = nil }
+            withAnimation(M.snappy) { self.flash.v = nil }
         }
     }
 
-    func excerpt(_ messages: [JSON], _ i: Int, limit: Int = 60) -> String {
-        guard messages.indices.contains(i) else { return "" }
-        let text = Session.plain(messages[i]["text"].string).replacingOccurrences(of: "\n", with: " ")
+    private var jumping = false
+
+    /// The start of prompt `i`, on one line.
+    func excerpt(_ i: Int, limit: Int = 60) -> String { refByIndex[i].map { Self.excerpt($0.text, limit: limit) } ?? "" }
+
+    static func excerpt(_ raw: String, limit: Int) -> String {
+        let text = Session.plain(raw).replacingOccurrences(of: "\n", with: " ")
         return text.count > limit ? String(text.prefix(limit - 1)) + "…" : text
     }
 }
@@ -165,6 +214,108 @@ struct WheelWatch: NSViewRepresentable {
     }
 }
 
+/// The messages a transcript lays out: the end of the chat, widened toward
+/// the top as you read up or step to an older message. A lazy stack sizes
+/// every row between where it is and a `scrollTo` target the first time,
+/// so opening a long chat at its end laid out the whole chat (seconds, for
+/// hundreds of replies with their tool steps); now it sizes only the tail.
+/// Past what the chat's `RunBox` holds, it has the model load an older page
+/// first. The stepper and the Prompts list still cover the whole chat.
+@MainActor final class TranscriptWindow: ObservableObject {
+    /// About how many rows (a message, or one of a reply's steps) the end
+    /// of a chat lays out, each widening adds and a page holds.
+    static let budget = 60
+    /// The first message laid out (its index in the chat); nil until the
+    /// chat has messages.
+    private(set) var from: Int?
+    /// The chat's run, as the transcript last rendered it.
+    private(set) weak var box: RunBox?
+    /// Loads older messages into the box: up to a message, or a page.
+    var load: ((Int?) async -> Void)?
+    /// Frees what was loaded above the end once the transcript is back there.
+    var unload: (() -> Void)?
+    private var widened = Date.distantPast
+    private var loading = false
+
+    /// Where a stretch of about `budget` rows ending before `end` starts.
+    static func start(_ messages: [JSON], before end: Int) -> Int {
+        var i = min(end, messages.count), rows = 0
+        while i > 0 && rows < budget {
+            i -= 1
+            rows += 1 + messages[i]["steps"].array.count
+        }
+        return i
+    }
+
+    /// The first message to lay out, read as the transcript renders (not
+    /// published: it only records what that render shows). The end again
+    /// when what it laid out isn't loaded any more.
+    func start(_ box: RunBox) -> Int {
+        self.box = box
+        if let f = from, f >= box.from, f < box.total { return f }
+        let f = box.from + Self.start(box.messages, before: box.messages.count)
+        from = box.total == 0 ? nil : f
+        return f
+    }
+
+    /// Lay out from message `i` on (loaded already); true when that changed
+    /// what's laid out.
+    @discardableResult
+    func widen(to i: Int) -> Bool {
+        guard let f = from, let lo = box?.from, i >= lo, i < f else { return false }
+        objectWillChange.send()
+        from = i
+        widened = Date()
+        return true
+    }
+
+    /// Another stretch above the top, at most a few times a second (the rows
+    /// just added are still being placed). Laid out from what's loaded, the
+    /// reader keeps their place; only a scroll that outran `ensureAbove`
+    /// waits for its page.
+    func older() {
+        guard let f = from, let b = box, f > 0, widened.timeIntervalSinceNow < -0.3, !loading else { return }
+        if f > b.from {
+            widen(to: b.from + Self.start(b.messages, before: f - b.from))
+            ensureAbove()
+            return
+        }
+        guard let load else { return }
+        loading = true
+        Task { @MainActor [weak self] in
+            await load(nil)
+            guard let self else { return }
+            self.loading = false
+            if let f = self.from, let b = self.box, f > b.from { self.widen(to: b.from + Self.start(b.messages, before: f - b.from)) }
+        }
+    }
+
+    /// While you read up: about a window's worth of loaded rows above what's
+    /// laid out, the next page fetched in the background when there's less.
+    func ensureAbove() {
+        guard let f = from, let b = box, b.from > 0, !loading, let load else { return }
+        let above = b.messages.prefix(max(0, f - b.from)).reduce(0) { $0 + 1 + $1["steps"].array.count }
+        guard above < Self.budget else { return }
+        loading = true
+        Task { @MainActor [weak self] in
+            await load(nil)
+            self?.loading = false
+        }
+    }
+
+    /// Back to the end of the chat alone, for a jump there: rows far above
+    /// would all be sized on the way. True when that changed what's laid out.
+    func toTail() -> Bool {
+        guard let f = from, let b = box else { return false }
+        let tail = b.from + Self.start(b.messages, before: b.messages.count)
+        guard f < tail else { return false }
+        objectWillChange.send()
+        from = tail
+        unload?()
+        return true
+    }
+}
+
 /// Owns a transcript's nav without publishing anything itself, so the
 /// transcript never re-renders on scroll; only the stepper and the
 /// highlights observe the nav.
@@ -179,21 +330,20 @@ struct MessageStepper: View {
     @ObservedObject var nav: MessageNav
     /// Observed apart from the nav, so opening the list redraws only this.
     @ObservedObject var list: HoverIntent
-    let messages: [JSON]
     @StateObject private var hover = Box(false)
 
     var body: some View {
         if nav.prompts.count >= 2 {
             HStack(alignment: .top, spacing: 0) {
                 if list.open {
-                    PromptList(nav: nav, messages: messages)
-                        .padding(.trailing, 8)
-                        .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topTrailing)))
+                    PromptList(nav: nav)
+                        .padding(.trailing, 8.z)
+                        .transition(.opacity)
                 }
                 stepper
             }
             .onHover { list.hover($0) }
-            .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .topTrailing)))
+            .transition(.opacity)
         }
     }
 
@@ -202,27 +352,26 @@ struct MessageStepper: View {
         let prev = nav.target(-1).flatMap { $0 }
         let next = nav.target(1)
         return VStack(spacing: 0) {
-            IconButton(icon: "chevron.up", help: "Previous prompt (⌥↑, ⌥⇧↑ for any message)" + (prev.map { ": " + nav.excerpt(messages, $0) } ?? ""), size: B.small) { nav.step(-1) }
+            IconButton(icon: "chevron.up", help: "Previous prompt (⌥↑, ⌥⇧↑ for any message)" + (prev.map { ": " + nav.excerpt($0) } ?? ""), size: B.small) { nav.step(-1) }
                 .disabled(prev == nil)
             Text(verbatim: cur.map { "\($0 + 1)" } ?? "–")
                 .font(T.ui(11, .semibold)).foregroundStyle(T.text)
-                .monospacedDigit().contentTransition(.numericText())
+                .monospacedDigit()
                 .padding(.top, 1)
             Text(verbatim: "\(nav.prompts.count)")
                 .font(T.ui(9.5)).foregroundStyle(T.text3).monospacedDigit()
-                .overlay(alignment: .top) { Rectangle().fill(T.line).frame(width: 12, height: 1).offset(y: -1) }
-                .padding(.top, 2).padding(.bottom, 1)
-            IconButton(icon: "chevron.down", help: next == .some(nil) ? "Jump to the latest" : "Next prompt (⌥↓, ⌥⇧↓ for any message)" + (next.flatMap { $0 }.map { ": " + nav.excerpt(messages, $0) } ?? ""), size: B.small) { nav.step(1) }
+                .overlay(alignment: .top) { Rectangle().fill(T.line).frame(width: 12.z, height: 1).offset(y: -1) }
+                .padding(.top, 2.z).padding(.bottom, 1)
+            IconButton(icon: "chevron.down", help: next == .some(nil) ? "Jump to the latest" : "Next prompt (⌥↓, ⌥⇧↓ for any message)" + (next.flatMap { $0 }.map { ": " + nav.excerpt($0) } ?? ""), size: B.small) { nav.step(1) }
                 .disabled(next == nil)
         }
-        .padding(3)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(T.raised.opacity(0.92)))
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(T.line, lineWidth: 1))
+        .padding(3.z)
+        .background(RoundedRectangle(cornerRadius: 10.z, style: .continuous).fill(T.raised.opacity(0.92)))
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10.z, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10.z, style: .continuous).stroke(T.line, lineWidth: 1))
         .shadow(color: T.shade.opacity(0.35), radius: 10, y: 4)
         .opacity(hover.v || list.open ? 1 : 0.82)
         .hoverBox(hover)
-        .animation(M.snappy, value: cur)
     }
 }
 
@@ -240,7 +389,7 @@ struct MessageStepper: View {
     /// Now, and nothing pending: a click on what opened it.
     func close() {
         gen += 1
-        if open { withAnimation(M.exit) { open = false } }
+        if open { withAnimation(M.snappy) { open = false } }
     }
 
     func hover(_ inside: Bool) {
@@ -248,7 +397,7 @@ struct MessageStepper: View {
         let g = gen
         DispatchQueue.main.asyncAfter(deadline: .now() + (inside ? delay : 0.3)) { [weak self] in
             guard let self, self.gen == g, self.open != inside else { return }
-            withAnimation(inside ? M.pop : M.exit) { self.open = inside }
+            withAnimation(M.snappy) { self.open = inside }
         }
     }
 }
@@ -257,7 +406,6 @@ struct MessageStepper: View {
 /// one to jump there. The one you're reading is marked.
 struct PromptList: View {
     @ObservedObject var nav: MessageNav
-    let messages: [JSON]
 
     var body: some View {
         let cur = nav.current
@@ -267,23 +415,23 @@ struct PromptList: View {
                 Spacer()
                 Text(verbatim: "\(nav.prompts.count)").font(T.ui(11)).foregroundStyle(T.text3).monospacedDigit()
             }
-            .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 6)
+            .padding(.horizontal, 12.z).padding(.top, 10.z).padding(.bottom, 6.z)
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 1) {
-                        ForEach(Array(nav.prompts.enumerated()), id: \.element) { k, i in
-                            PromptRow(number: k + 1, text: nav.excerpt(messages, i, limit: 140), ts: messages.indices.contains(i) ? messages[i]["ts"].double : 0, on: k == cur) { nav.go(i) }
+                        ForEach(Array(nav.promptRefs.enumerated()), id: \.element.index) { k, p in
+                            PromptRow(number: k + 1, text: MessageNav.excerpt(p.text, limit: 140), ts: p.ts, on: k == cur) { nav.go(p.index) }
                                 .id(k)
                         }
                     }
-                    .padding(.horizontal, 5).padding(.bottom, 5)
+                    .padding(.horizontal, 5.z).padding(.bottom, 5.z)
                 }
                 .scrollIndicators(.never)
                 .onAppear { if let cur { proxy.scrollTo(cur, anchor: .center) } }
             }
         }
-        .frame(minWidth: 160, maxWidth: 300)
-        .frame(maxHeight: 380)
+        .frame(minWidth: 160.z, maxWidth: 300.z)
+        .frame(maxHeight: 380.z)
         .fixedSize(horizontal: false, vertical: true)
         .floatingPanel(radius: 12)
     }
@@ -298,15 +446,15 @@ struct PromptRow: View {
     @StateObject private var hover = Box(false)
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: 8.z) {
             Text(verbatim: "\(number)").font(T.ui(11, .semibold)).monospacedDigit()
-                .foregroundStyle(on ? T.accent : T.text3).frame(width: 20, alignment: .trailing)
+                .foregroundStyle(on ? T.accent : T.text3).frame(width: 20.z, alignment: .trailing)
             Text(text.isEmpty ? "(attachment)" : text).font(T.ui(12.5)).foregroundStyle(on ? T.text : T.text2)
                 .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
             if ts > 0 { Text(Fmt.clock(ts)).font(T.ui(10.5)).foregroundStyle(T.text3).monospacedDigit() }
         }
-        .padding(.horizontal, 8).padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(on ? T.accentSoft : hover.v ? T.hover : .clear))
+        .padding(.horizontal, 8.z).padding(.vertical, 6.z)
+        .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(on ? T.accentSoft : hover.v ? T.hover : .clear))
         .contentShape(Rectangle())
         .onTapGesture(perform: action)
         .hoverBox(hover)
@@ -320,10 +468,10 @@ struct FlashMark: View {
 
     var body: some View {
         let on = flash.v == index
-        RoundedRectangle(cornerRadius: 12, style: .continuous)
+        RoundedRectangle(cornerRadius: 12.z, style: .continuous)
             .fill(T.accent.opacity(on ? 0.1 : 0))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(T.accent.opacity(on ? 0.45 : 0), lineWidth: 1))
-            .padding(.horizontal, -14).padding(.vertical, -10)
+            .overlay(RoundedRectangle(cornerRadius: 12.z, style: .continuous).stroke(T.accent.opacity(on ? 0.45 : 0), lineWidth: 1))
+            .padding(.horizontal, -14.z).padding(.vertical, -10.z)
             .allowsHitTesting(false)
     }
 }

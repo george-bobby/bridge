@@ -12,18 +12,20 @@ These are the defaults. Settings › Shortcuts lists every shortcut and lets you
 - `⇧⌘E`: Sessions
 - `⌘[` and `⌘]`: back and forward (also `⌃-` and `⌃⇧-`)
 - `⌘B`: show or hide the sidebar (also `⌃⌘S`)
+- `⌘+` and `⌘-`: zoom in and out (also `⌘=`); `⌘0`: back to 100%
 - `⌘O`: ask the orchestrator of the project you're in
 - `⌥⌘O`: collapse or expand the orchestrator panel
-- `⇧⌘B`: ask the orchestrator for a summary (Summary)
-- `⇧⌘U`: ask the orchestrator to explain the chat you have open (Explain)
+- `⇧⌘B`: Summary: in a chat, where its work stands; elsewhere, or in the orchestrator's message box, the orchestrator's summary
 - `⌥⌘1`, `⌥⌘2`, `⌥⌘3`: the Inbox's Asks, Decisions and Activity tabs
-- `⌘R`: read every source again now (they refresh on their own while Bridge is on screen)
+- `⌘R`: reload the page you're on, the chats in your panes and the sidebar's counts; what Bridge read in the last minute or so comes back as it was
+- `⇧⌘R`: reload it all straight from the source, past every cache (both are in the View menu)
 - `⌘F`: filter the page; `Esc` clears the filter
 
 ## Chats
 
 - `⌥⌘↑` and `⌥⌘↓`: previous and next chat
 - `⌥↑` and `⌥↓`: previous and next prompt in the transcript (`⌥⇧↑` and `⌥⇧↓` for any message)
+- `⇧⌘U`: the chat explains itself in plain words (Explain); in the orchestrator's message box, the orchestrator explains the chat you have open
 - `⌘L`: quote the selected text in your reply
 - `⌥⌘I`: show or hide Details
 - `⇧⌘G`: the Changes tab

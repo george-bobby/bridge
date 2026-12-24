@@ -5,8 +5,8 @@ Every turn a session takes is paid in tokens: its instructions, the conversation
 ## Plan usage
 
 - The gauge at the bottom of the sidebar shows how much of your plan is used.
-- The Usage page (Go › Usage, or `⌘K`) shows each agent's plan limits, such as Claude's 5-hour and weekly windows, and what Bridge ran on each over the last 7 and 30 days.
-- Bridge reads usage with each agent's own login on your Mac, and never stores or refreshes those logins.
+- The Usage page (Go › Usage, or `⌘K`) shows each agent's plan limits, such as Claude's 5-hour and weekly windows or Devin's monthly ACUs, and what Bridge ran on each over the last 7 and 30 days.
+- Bridge reads usage with each agent's own login on your Mac, and never stores or refreshes those logins. Devin's is what the Devin CLI fetched the last time a Devin session started, the same figure as its `/usage`; its ACUs reset at the start of each month.
 
 ## Spend
 
@@ -29,11 +29,11 @@ A project can load its own set instead (Settings › Projects). To keep a huge s
 
 Settings › Savers has three token savers. They're off until you turn them on; each switch shows you the commands it will run first, and new sessions pick up the change.
 
-- **RTK**: compresses shell output (tests, git, builds, logs) before the agent reads it. Works with Claude Code, Codex and Cursor.
+- **RTK**: compresses shell output (tests, git, builds, logs) before the agent reads it. Works with every agent but Devin.
 - **Caveman**: makes the agent's replies terse, keeping code, commands and exact errors. A Claude Code plugin.
 - **Ponytail**: pushes the agent toward the smallest change that works. A Claude Code plugin.
 
-Below the switches, each saver has its own options, read from and saved to the file the saver itself reads (shown under its name). Each change tells you what it writes or runs before it does.
+Below the switches are one saver's options (the tabs beside the title pick which), read from and saved to the file the saver itself reads (shown under its name). Each change tells you what it writes or runs before it does.
 
 - **RTK** (its `config.toml`): how much the agent's instructions say about RTK, commands it never rewrites, where it keeps cut output for `rtk recall`, savings tracking and history, telemetry, the folders and files it skips, and how many grep matches and `git status` files it shows. Changing the instructions level re-runs `rtk init -g` for each agent RTK is on for.
 - **Caveman** (`~/.config/caveman/config.json`): the mode each session starts in (Caveman, Ultracave, Megacave, Manual or Off), and whether it adds a one-line reminder every turn.
@@ -41,7 +41,7 @@ Below the switches, each saver has its own options, read from and saved to the f
 
 ## Keep long chats lean
 
-- The context meter under the message box shows how full a chat's context is. Click it to compact: Claude Code replaces the conversation with its own summary (`/compact`); for other agents, Bridge summarizes the session and the next turn starts fresh from that summary.
+- The context meter under the message box shows how full a chat's context is: what the last model call sent, against that model's own window (1M for a 1M-context model), and it fills while a turn runs. Cursor reports only a turn's total, so after a turn with tool calls its meter says so instead of guessing. Click it to compact: Claude Code replaces the conversation with its own summary (`/compact`); Codex, Cursor and Devin can't compact a session they run headless, so Bridge summarizes the chat and their next turn starts a new session from that summary.
 - When a finished turn re-read 100k tokens or more, a note over the message box says so: every call of your next message pays for that whole context. Compact from the note, or start a new task for unrelated work; its close button hides it for that chat until you restart the app.
 - Keep a long chat on one model: a switch loses the prompt cache, so a cheaper model can end up costing more.
 - Start a new task for unrelated work rather than adding it to a long chat.

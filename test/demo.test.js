@@ -39,8 +39,15 @@ test("demo serves fixture PRs, Linear sub-issues, dev servers and the changelog"
   const pulls = await get("/api/sources/pulls");
   assert.ok(pulls.mine.length >= 3 && pulls.review.length >= 1 && pulls.merged.length >= 1);
   assert.deepEqual(pulls.closed, []);
-  // Either demo account: by ?account, or Settings' pick.
-  assert.equal((await get("/api/sources/pulls?account=alex-acme")).login, "alex-acme");
+  // Both demo accounts by default: Maya's PR asked of both is listed once.
+  assert.deepEqual([pulls.login, pulls.accounts], ["", ["alex-rivera", "alex-acme"]]);
+  assert.ok(pulls.mine.some((p) => p.repo === "acme/payments") && pulls.mine.some((p) => p.repo === "acme/storefront"));
+  assert.equal(pulls.review.filter((p) => p.number === 485).length, 1);
+  assert.equal(pulls.totals.review, pulls.review.length);
+  // Either one: by ?account, or Settings' pick; the PRs the demo's chats link to stay found.
+  const work = await get("/api/sources/pulls?account=alex-acme");
+  assert.equal(work.login, "alex-acme");
+  assert.ok(work.mine.some((p) => p.number === 312) && work.mine.some((p) => p.number === 482));
   assert.equal((await fetch(URL_ + "/api/sources/pulls?account=nobody")).status, 400);
   const save = (githubAccount) => fetch(URL_ + "/api/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ harness: { githubAccount } }) });
   assert.equal((await save("alex-acme")).status, 200);
@@ -58,9 +65,10 @@ test("demo serves fixture PRs, Linear sub-issues, dev servers and the changelog"
   assert.ok(log.prs[0].mergedAt > log.prs[1].mergedAt, "newest first");
 });
 
-test("demo serves Vercel, incident.io, Granola, Datadog and Modal fixtures", async () => {
+test("demo serves Vercel, incident.io, Granola, Datadog, Modal and AWS fixtures", async () => {
   const v = await get("/api/sources/vercel");
-  assert.ok(v.configured && v.deployments.some((d) => d.state === "building") && v.deployments.some((d) => d.target === "production"));
+  assert.ok(v.signedIn && v.deployments.some((d) => d.state === "building") && v.deployments.some((d) => d.target === "production"));
+  assert.ok(v.teams.length > 1 && new Set(v.deployments.map((d) => d.team)).size > 1, "more than one team, for the page's team menu");
   const inc = await get("/api/sources/incidents");
   assert.ok(inc.incidents.some((i) => i.category === "live"));
   const g = await get("/api/sources/granola");
@@ -73,6 +81,8 @@ test("demo serves Vercel, incident.io, Granola, Datadog and Modal fixtures", asy
   assert.ok(md.configured && md.apps.some((a) => a.tasks > 0 && a.gpus.length) && md.containers.length > 0 && md.spend.billed > 0);
   const app = await get(`/api/sources/modal/${md.apps[0].id}?env=${md.apps[0].env}`);
   assert.ok(app.app.functions.some((f) => f.webUrl) && app.app.history.length > 0);
+  const aws = await get("/api/sources/aws");
+  assert.ok(aws.signedIn && aws.regions.length > 1 && aws.instances.some((i) => i.state === "running") && aws.alarms.length > 0);
 });
 
 test("demo sessions cover the board, and the pending question survives boot", async () => {
@@ -83,6 +93,13 @@ test("demo sessions cover the board, and the pending question survives boot", as
   const inbox = await get("/api/inbox");
   assert.strictEqual(inbox.counts.decisions, 3);
   assert.deepEqual(inbox.decisions.find((d) => d.id === "d-demo1").options.map((o) => o.key), ["A", "B", "C"]);
+});
+
+test("demo seeds a schedule of each kind, none due while it runs", async () => {
+  const { schedules } = await get("/api/schedules");
+  assert.deepEqual([...new Set(schedules.map((s) => s.when.kind))].sort(), ["cron", "hours", "once", "weekdays", "weekly"]);
+  assert.ok(schedules.every((s) => (s.paused ? s.nextAt === null : s.nextAt > Date.now())));
+  assert.deepEqual(schedules.filter((s) => s.target.kind === "task").map((s) => s.target.project), ["storefront", "storefront"]);
 });
 
 const post = (p, body) => fetch(URL_ + p, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) }).then(async (r) => ({ status: r.status, ...(await r.json()) }));
@@ -167,4 +184,16 @@ test("demo serves a worker's Changes and the orchestrator's Source Control witho
   const wt = await get(`/api/runs/${worker.runId}/changes`);
   assert.ok(wt.files.some((f) => f.path.includes("/")), "nested paths for the folder tree");
   assert.match((await get(`/api/runs/${worker.runId}/diff?file=${encodeURIComponent(wt.files[0].path)}`)).diff, /^\+\+\+ b\//m);
+});
+
+test("the Details panel's PR: read from the fixture, or why it couldn't be, as an error the app shows", async () => {
+  const pr = (url) => fetch(`${URL_}/api/runs/t-241125-web-124-apple-pay/pr?url=${encodeURIComponent(url)}`).then(async (r) => ({ status: r.status, ...(await r.json()) }));
+  const ok = await pr("https://github.com/acme/storefront/pull/482");
+  assert.deepStrictEqual([ok.status, ok.ok, ok.pr.number], [200, true, 482]);
+  const walled = await pr("https://github.com/globex/api/pull/12");
+  assert.deepStrictEqual([walled.status, walled.ok], [400, false]);
+  assert.match(walled.error, /^globex allows only listed IP addresses.*first on your login shell's PATH/);
+  assert.doesNotMatch(walled.error, /GraphQL|Although you appear/, "gh's own words stay on the server");
+  assert.match((await pr("https://github.com/acme/storefront/pull/999")).error, /^alex-rivera can't see #999 in acme\/storefront/);
+  assert.match((await pr("https://example.com/pull/1")).error, /isn't a GitHub pull request link/);
 });

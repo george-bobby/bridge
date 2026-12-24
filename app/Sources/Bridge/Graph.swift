@@ -18,30 +18,35 @@ struct SourceControlView: View {
     @StateObject private var busy = Box("")
     @StateObject private var collapsed = Box(Set<String>())
     @StateObject private var error = Box("")
+    @StateObject private var failed = Box("")
 
     var base: String { "/api/runs/\(API.q(runId))" }
 
     var body: some View {
         Group {
-            if !status.v.isNull && !status.v["repo"].bool {
+            if status.v.isNull && !failed.v.isEmpty {
+                LoadError(title: "Couldn't read the checkout", message: failed.v) { load() }
+                    .frame(maxWidth: 460.z).padding(24.z).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if !status.v.isNull && !status.v["repo"].bool {
                 EmptyState(icon: "folder.badge.questionmark", title: "Not a git checkout", detail: status.v["dir"].string)
             } else {
                 GeometryReader { g in
-                    if g.size.width >= 680 {
+                    if g.size.width >= 680.z {
                         HSplitView {
-                            sidebar.frame(minWidth: 280, idealWidth: 360, maxWidth: 460)
-                            detail.frame(minWidth: 300, maxWidth: .infinity, maxHeight: .infinity)
+                            sidebar.frame(minWidth: 280.z, idealWidth: 360.z, maxWidth: 460.z)
+                            detail.frame(minWidth: 300.z, maxWidth: .infinity, maxHeight: .infinity)
                         }
                     } else {
                         VSplitView {
-                            sidebar.frame(minHeight: 260, idealHeight: g.size.height * 0.6, maxHeight: .infinity)
-                            detail.frame(maxWidth: .infinity, minHeight: 140, maxHeight: .infinity)
+                            sidebar.frame(minHeight: 260.z, idealHeight: g.size.height * 0.6, maxHeight: .infinity)
+                            detail.frame(maxWidth: .infinity, minHeight: 140.z, maxHeight: .infinity)
                         }
                     }
                 }
             }
         }
         .onAppear { load() }
+        .onReload { _ in load() }
     }
 
     var sidebar: some View {
@@ -54,7 +59,7 @@ struct SourceControlView: View {
             GeometryReader { g in
                 let rows = ChangeNode.rows(ChangeNode.tree(status.v["files"].array), collapsed: collapsed.v).count
                 VStack(spacing: 0) {
-                    changesSection.frame(height: min(max(CGFloat(rows) * 24 + 42, 74), max(74, g.size.height / 3)))
+                    changesSection.frame(height: min(max((CGFloat(rows) * 24 + 42).z, 74.z), max(74.z, g.size.height / 3)))
                     graphSection.frame(maxHeight: .infinity)
                 }
             }
@@ -67,16 +72,16 @@ struct SourceControlView: View {
         let dirty = !s["files"].array.isEmpty
         let behind = s["behind"].int, ahead = s["unpushed"].int
         let msg = message.v.trimmingCharacters(in: .whitespacesAndNewlines)
-        return VStack(spacing: 8) {
+        return VStack(spacing: 8.z) {
             LField(placeholder: "Message (↩ to commit on \"\(s["branch"].nonEmpty ?? "HEAD")\")", text: $message.v) { commit() }
             if dirty {
-                HStack(spacing: 6) {
+                HStack(spacing: 6.z) {
                     Button { commit() } label: { Label(busy.v == "commit" ? "Committing…" : "Commit", systemImage: "checkmark").frame(maxWidth: .infinity) }
                         .buttonStyle(LButton(.primary)).disabled(!busy.v.isEmpty || msg.isEmpty)
                     if behind > 0 || ahead > 0 {
                         Button { run("sync") } label: { Label(syncLabel(behind: behind, ahead: ahead, publish: false).replacingOccurrences(of: "Sync Changes", with: "Sync"), systemImage: "arrow.triangle.2.circlepath") }
                             .buttonStyle(LButton()).disabled(!busy.v.isEmpty)
-                            .help("Fast-forward to \(s["upstream"].string), then push. Git stops if your uncommitted files would be overwritten.")
+                            .help("Fast-forward to \(s["upstream"].string), then push")
                     }
                 }
             } else if behind > 0 || ahead > 0 || s["upstream"].string.isEmpty && !s["branch"].string.isEmpty {
@@ -90,7 +95,7 @@ struct SourceControlView: View {
                     .frame(maxWidth: .infinity).frame(height: B.regular)
             }
         }
-        .padding(12)
+        .padding(12.z)
     }
 
     func syncLabel(behind: Int, ahead: Int, publish: Bool) -> String {
@@ -99,24 +104,22 @@ struct SourceControlView: View {
     }
 
     var errorLine: some View {
-        HStack(alignment: .top, spacing: 6) {
-            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 10.5)).foregroundStyle(T.red)
+        HStack(alignment: .top, spacing: 6.z) {
+            Image(systemName: "exclamationmark.triangle.fill").font(T.ui(10.5)).foregroundStyle(T.red)
             Text(error.v).font(T.ui(11.5)).foregroundStyle(T.text2).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             Spacer(minLength: 0)
             IconButton(icon: "xmark", help: "Dismiss", size: B.mini) { error.v = "" }
         }
-        .padding(.horizontal, 12).padding(.bottom, 10)
+        .padding(.horizontal, 12.z).padding(.bottom, 10.z)
     }
 
     var changesSection: some View {
         let files = status.v["files"].array
         return VStack(spacing: 0) {
-            SectionBar(title: "Changes", count: files.count) {
-                IconButton(icon: "arrow.clockwise", help: "Refresh", spinning: busy.v == "load", size: B.small) { load() }
-            }
+            SectionBar(title: "Changes", count: files.count) { EmptyView() }
             ScrollView {
                 if files.isEmpty && !status.v.isNull {
-                    Text("No uncommitted changes in the checkout").font(T.ui(12)).foregroundStyle(T.text3).padding(.horizontal, 14).padding(.vertical, 8).frame(maxWidth: .infinity, alignment: .leading)
+                    Text("No uncommitted changes in the checkout").font(T.ui(12)).foregroundStyle(T.text3).padding(.horizontal, 14.z).padding(.vertical, 8.z).frame(maxWidth: .infinity, alignment: .leading)
                 }
                 ChangeList(files: files, selected: pick.v.hasPrefix("file:") ? String(pick.v.dropFirst(5)) : "", collapsed: collapsed, root: status.v["dir"].string) { openFile($0) }
             }
@@ -127,7 +130,6 @@ struct SourceControlView: View {
         VStack(spacing: 0) {
             SectionBar(title: "Graph", count: nil) {
                 IconButton(icon: "arrow.down.circle", help: "Fetch", spinning: busy.v == "fetch", size: B.small) { run("fetch") }.disabled(!busy.v.isEmpty)
-                IconButton(icon: "arrow.clockwise", help: "Refresh", size: B.small) { load() }
             }
             CommitGraph(commits: graph.v["commits"].array, selected: pick.v.hasPrefix("commit:") ? String(pick.v.dropFirst(7)) : "") { openCommit($0) }
         }
@@ -135,22 +137,22 @@ struct SourceControlView: View {
 
     var detail: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 6) {
+            HStack(spacing: 6.z) {
                 if pick.v.hasPrefix("file:") {
                     let p = String(pick.v.dropFirst(5))
                     FileGlyph(name: p, size: 14)
                     Text(p).font(T.ui(12)).foregroundStyle(T.text2).lineLimit(1).truncationMode(.head)
                 } else if pick.v.hasPrefix("commit:") {
-                    Image(systemName: "smallcircle.filled.circle").font(.system(size: 11)).foregroundStyle(T.text3)
+                    Image(systemName: "smallcircle.filled.circle").font(T.ui(11)).foregroundStyle(T.text3)
                     Text(String(pick.v.dropFirst(7).prefix(10))).font(T.mono(11.5)).foregroundStyle(T.text2)
                 } else {
                     Text("Pick a file or a commit").font(T.ui(12)).foregroundStyle(T.text3)
                 }
                 Spacer()
             }
-            .padding(.horizontal, 14).frame(height: 34)
+            .padding(.horizontal, 14.z).frame(height: 34.z)
             Hairline()
-            ScrollView(.vertical) { DiffText(diff: diff.v).padding(12) }
+            ScrollView(.vertical) { DiffText(diff: diff.v).padding(12.z) }
                 .defaultScrollAnchor(.topLeading)
         }
         .background(T.bg)
@@ -161,9 +163,14 @@ struct SourceControlView: View {
     func load() {
         if busy.v.isEmpty { busy.v = "load" }
         Task {
-            async let s = try? API.get("\(base)/changes")
+            async let s = API.get("\(base)/changes")
             async let g = try? API.get("\(base)/graph?limit=120")
-            if let s = await s { status.v = s }
+            do {
+                status.v = try await s
+                failed.v = ""
+            } catch {
+                failed.v = error.localizedDescription
+            }
             if let g = await g { graph.v = g }
             if busy.v == "load" { busy.v = "" }
             if pick.v.isEmpty, let f = status.v["files"].array.first?["path"].string { openFile(f) }
@@ -224,20 +231,20 @@ struct SCMHeader: View {
     let run: (String) -> Void
 
     var body: some View {
-        HStack(spacing: 8) {
-            Image(systemName: "arrow.triangle.branch").font(.system(size: 11.5)).foregroundStyle(T.text3)
+        HStack(spacing: 8.z) {
+            Image(systemName: "arrow.triangle.branch").font(T.ui(11.5)).foregroundStyle(T.text3)
             Text(status["branch"].nonEmpty ?? "—").font(T.mono(12, .medium)).foregroundStyle(T.text).lineLimit(1).truncationMode(.middle)
             if status["behind"].int > 0 || status["unpushed"].int > 0 {
                 Text(verbatim: "\(status["behind"].int)↓ \(status["unpushed"].int)↑").font(T.mono(11)).foregroundStyle(T.text2)
                     .help("\(status["behind"].int) to pull from \(status["upstream"].string), \(status["unpushed"].int) to push")
             }
-            Spacer(minLength: 4)
+            Spacer(minLength: 4.z)
             IconButton(icon: "arrow.down.to.line", help: "Pull (fast-forward only)", spinning: busy == "pull", size: B.small) { run("pull") }
                 .disabled(!busy.isEmpty || status["upstream"].string.isEmpty)
             IconButton(icon: "arrow.up.to.line", help: "Push", spinning: busy == "push", size: B.small) { run("push") }
                 .disabled(!busy.isEmpty || status["unpushed"].int == 0 && !status["upstream"].string.isEmpty)
         }
-        .padding(.horizontal, 12).frame(height: 40)
+        .padding(.horizontal, 12.z).frame(height: 40.z)
     }
 }
 
@@ -248,16 +255,16 @@ struct SectionBar<Trailing: View>: View {
     @ViewBuilder var trailing: () -> Trailing
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 6.z) {
             Text(title.uppercased()).font(T.ui(10.5, .semibold)).tracking(0.4).foregroundStyle(T.text2)
             if let count, count > 0 {
                 Text(verbatim: "\(count)").font(T.ui(10, .semibold)).foregroundStyle(T.text2)
-                    .padding(.horizontal, 5).frame(minWidth: 16, minHeight: 16).background(Capsule().fill(T.selected))
+                    .padding(.horizontal, 5.z).frame(minWidth: 16.z, minHeight: 16.z).background(Capsule().fill(T.selected))
             }
             Spacer()
             trailing()
         }
-        .padding(.leading, 14).padding(.trailing, 8).frame(height: 30)
+        .padding(.leading, 14.z).padding(.trailing, 8.z).frame(height: 30.z)
         .overlay(alignment: .top) { Hairline() }
     }
 }
@@ -338,14 +345,14 @@ struct CommitGraph: View {
         let rows = GraphRow.layout(commits)
         let lanes = min(8, rows.map(\.width).max() ?? 1)
         ScrollView {
-            if commits.isEmpty { Text("No commits").font(T.ui(12)).foregroundStyle(T.text3).padding(14).frame(maxWidth: .infinity, alignment: .leading) }
+            if commits.isEmpty { Text("No commits").font(T.ui(12)).foregroundStyle(T.text3).padding(14.z).frame(maxWidth: .infinity, alignment: .leading) }
             LazyVStack(spacing: 0) {
                 ForEach(Array(zip(commits, rows).enumerated()), id: \.offset) { _, pair in
                     CommitRow(commit: pair.0, row: pair.1, lanes: lanes, selected: pair.0["sha"].string == selected)
                         .onTapGesture { open(pair.0["sha"].string) }
                 }
             }
-            .padding(.bottom, 6)
+            .padding(.bottom, 6.z)
         }
     }
 }
@@ -358,19 +365,19 @@ struct CommitRow: View {
     @StateObject private var hover = Box(false)
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 6.z) {
             GraphLanes(row: row, head: commit["head"].bool)
-                .frame(width: 8 + CGFloat(lanes) * CommitGraph.lane, height: 24)
+                .frame(width: (8 + CGFloat(lanes) * CommitGraph.lane).z, height: 24.z)
                 .clipped()
             Text(commit["subject"].string).font(T.ui(12.5, commit["head"].bool ? .semibold : .regular)).foregroundStyle(T.text).lineLimit(1)
-            Spacer(minLength: 4)
+            Spacer(minLength: 4.z)
             ForEach(Array(commit["refs"].array.prefix(3).enumerated()), id: \.offset) { _, r in RefMarker(ref: r, color: CommitGraph.palette[row.color % CommitGraph.palette.count]) }
             if hover.v && commit["refs"].array.isEmpty {
                 Text(Fmt.ago(Double(commit["at"].int))).font(T.ui(10.5)).foregroundStyle(T.text3)
             }
         }
-        .padding(.leading, 6).padding(.trailing, 10)
-        .frame(height: 24)
+        .padding(.leading, 6.z).padding(.trailing, 10.z)
+        .frame(height: 24.z)
         .background(selected ? T.selected : hover.v ? T.hover : Color.clear)
         .contentShape(Rectangle())
         .hoverBox(hover)
@@ -389,8 +396,9 @@ struct GraphLanes: View {
     let head: Bool
 
     var body: some View {
+        let lane = CommitGraph.lane.z, left = 8.z, r = 4.z
         Canvas { ctx, size in
-            let x = { (i: Int) in 8 + CGFloat(i) * CommitGraph.lane }
+            let x = { (i: Int) in left + CGFloat(i) * lane }
             let mid = size.height / 2
             func stroke(_ s: GraphRow.Seg, _ y0: CGFloat, _ y1: CGFloat) {
                 var p = Path()
@@ -403,7 +411,7 @@ struct GraphLanes: View {
             for s in row.up { stroke(s, 0, mid) }
             for s in row.down { stroke(s, mid, size.height) }
             let c = CommitGraph.palette[row.color % CommitGraph.palette.count]
-            let dot = CGRect(x: x(row.col) - 4, y: mid - 4, width: 8, height: 8)
+            let dot = CGRect(x: x(row.col) - r, y: mid - r, width: 2 * r, height: 2 * r)
             if head {
                 ctx.fill(Path(ellipseIn: dot), with: .color(T.panel))
                 ctx.stroke(Path(ellipseIn: dot.insetBy(dx: 0.5, dy: 0.5)), with: .color(c), lineWidth: 2)
@@ -421,14 +429,14 @@ struct RefMarker: View {
 
     var body: some View {
         let kind = ref["kind"].string
-        HStack(spacing: 3) {
+        HStack(spacing: 3.z) {
             Image(systemName: kind == "tag" ? "tag.fill" : kind == "remote" ? "cloud.fill" : "smallcircle.filled.circle")
-                .font(.system(size: 8.5, weight: .bold))
+                .font(T.ui(8.5, .bold))
             Text(ref["name"].string).font(T.ui(10.5, .semibold)).lineLimit(1).truncationMode(.middle)
         }
         .foregroundStyle(color)
-        .padding(.horizontal, 6).frame(height: 17)
-        .frame(maxWidth: 150)
+        .padding(.horizontal, 6.z).frame(height: 17.z)
+        .frame(maxWidth: 150.z)
         .background(Capsule().fill(color.opacity(kind == "branch" ? 0.22 : 0.12)))
         .overlay(Capsule().stroke(color.opacity(kind == "branch" ? 0.7 : 0), lineWidth: 1))
         .help(kind == "remote" ? "Remote branch \(ref["name"].string)" : kind == "tag" ? "Tag \(ref["name"].string)" : "Current branch \(ref["name"].string)")

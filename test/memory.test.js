@@ -92,13 +92,63 @@ test("the Inbox lists pending proposals, flags the ones not worth approving, and
   assert.equal(byName["project-deploy.md"].body, "Body here.");
   assert.equal(byName["project-deploy.md"].project, id);
   assert.match(byName["loose.md"].problem, /No description/);
-  assert.match(byName["feedback-tabs.md"].problem, /Same as the memory/);
+  assert.match(byName["feedback-tabs.md"].problem, /^Unchanged: same as the memory/);
   assert.equal(byName["feedback-tabs.md"].updates, true);
 
   for (const n of Object.keys(byName)) memory.discard(id, n);
   s = memory.scan();
   assert.deepEqual(s, { changed: true, added: [] });
   assert.deepEqual(memory.pending(), []);
+});
+
+test("a proposal's type is set in its file: rewritten in place, or added under metadata", () => {
+  const read = (n) => fs.readFileSync(path.join(memory.dirOf(id), ".proposed", n), "utf8");
+  propose("odd.md", "---\nname: odd\ndescription: Something odd\nmetadata:\n  type: gotcha\n  source: codex\n---\nBody.\n");
+  propose("flat.md", "---\nname: flat\ndescription: Flat\ntype: note\n---\nBody.\n");
+  propose("bare.md", "---\nname: bare\ndescription: No type\n---\nBody.\n");
+  propose("loose.md", "just a thought\n");
+  const byName = () => Object.fromEntries(memory.pending().map((p) => [p.name, p.problem]));
+  assert.equal(byName()["odd.md"], `"gotcha" isn't a memory type: pick user, feedback, project or reference`);
+  assert.equal(byName()["bare.md"], "No type: pick user, feedback, project or reference");
+  assert.throws(() => memory.approve(id, "odd.md"), /metadata\.type of user \| feedback \| project \| reference/);
+  assert.throws(() => memory.setType(id, "odd.md", "gotcha"), /one of user \| feedback \| project \| reference/);
+  assert.throws(() => memory.setType(id, "gone.md", "project"), /no such proposal/);
+
+  ["odd.md", "flat.md", "bare.md", "loose.md"].forEach((n, i) => fs.utimesSync(path.join(memory.dirOf(id), ".proposed", n), 1700000000 - i * 60, 1700000000 - i * 60));
+  const before = memory.pending().map((p) => [p.name, p.mtime]);
+  memory.setType(id, "odd.md", "project");
+  memory.setType(id, "flat.md", "reference");
+  memory.setType(id, "bare.md", "user");
+  memory.setType(id, "loose.md", "feedback");
+  assert.equal(read("odd.md"), "---\nname: odd\ndescription: Something odd\nmetadata:\n  type: project\n  source: codex\n---\nBody.\n", "the rest of the file untouched");
+  assert.equal(read("flat.md"), "---\nname: flat\ndescription: Flat\ntype: reference\n---\nBody.\n");
+  assert.equal(read("bare.md"), "---\nname: bare\ndescription: No type\nmetadata:\n  type: user\n---\nBody.\n");
+  assert.equal(read("loose.md"), "---\nmetadata:\n  type: feedback\n---\njust a thought\n");
+  assert.deepEqual(byName(), { "odd.md": "", "flat.md": "", "bare.md": "", "loose.md": "No description: add one before approving, it is the index line" });
+  assert.deepEqual(memory.pending().map((p) => [p.name, p.mtime]), before, "each keeps its time and its place");
+  for (const n of ["odd.md", "flat.md", "bare.md", "loose.md"]) memory.discard(id, n);
+});
+
+test("Approve All and Discard All act on what was counted, skip what has a problem and count what's gone", () => {
+  propose("project-a.md", topic("project-a", "A", "Body a."));
+  propose("project-b.md", topic("project-b", "B", "Body b."));
+  propose("loose.md", "just a thought\n");
+  propose("project-later.md", topic("project-later", "Later", "Arrived after the count."));
+  const items = ["project-a.md", "project-b.md", "loose.md", "gone.md", "project-a.md"].map((name) => ({ project: id, name }));
+  assert.throws(() => memory.bulk("keep", items), /approve or discard/);
+
+  const out = memory.bulk("approve", items);
+  assert.equal(out.done, 2);
+  assert.equal(out.gone, 2, "one never there, one listed twice");
+  assert.deepEqual(out.skipped.map((s) => [s.name, s.problem.split(":")[0]]), [["loose.md", "No description"]]);
+  assert.deepEqual(memory.pending().map((p) => p.name).sort(), ["loose.md", "project-later.md"]);
+  assert.match(memory.read(id, "MEMORY.md").text, /- \[A\]\(project-a\.md\) — A\n- \[B\]\(project-b\.md\) — B\n$/);
+
+  assert.deepEqual(memory.bulk("discard", items), { done: 1, skipped: [], gone: 4 }, "discard drops one with a problem too");
+  assert.deepEqual(memory.pending().map((p) => p.name), ["project-later.md"], "one that came after the count stays");
+  memory.discard(id, "project-later.md");
+  memory.remove(id, "project-a.md");
+  memory.remove(id, "project-b.md");
 });
 
 test("deleting a memory removes its index line; names can't leave the folder", () => {
@@ -120,7 +170,7 @@ test("connect points every agent at the shared memory and keeps what was already
   assert.match(codex, /^# Mine\n\nKeep this\.\n\n<!-- bridge:memory -->/);
   assert.equal(codex.match(/bridge:memory -->/g).length, 2, "one block, however often it runs");
   assert.ok(codex.includes(path.join(memory.ROOT, id, "MEMORY.md")));
-  assert.match(fs.readFileSync(path.join(HOME, ".claude", "CLAUDE.md"), "utf8"), /Shared memory/);
+  assert.match(fs.readFileSync(path.join(HOME, ".claude", "CLAUDE.md"), "utf8"), /Shared memory[\s\S]*`metadata\.type` user \| feedback \| project \| reference\)/, "the pointer names the types too");
   assert.match(fs.readFileSync(path.join(HOME, ".cursor", "rules", "bridge-memory.mdc"), "utf8"), /alwaysApply: true/);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(HOME, ".claude", "settings.json"), "utf8")), { theme: "dark", autoMemoryEnabled: false });
   // The pointer says how to propose: a session's block only says where.

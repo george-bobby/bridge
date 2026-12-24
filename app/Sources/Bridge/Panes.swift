@@ -80,7 +80,7 @@ extension AppModel {
     func focusPane(_ j: Int) {
         guard panes.indices.contains(j) else { return }
         if panes[j].collapsed { withAnimation(M.snappy) { panes[j].collapsed = false } }
-        if focusedPane != j { withAnimation(M.hover) { focusedPane = j } }
+        if focusedPane != j { focusedPane = j }
         let run = panes[j].run
         if !run.isEmpty, route != .session(run) || openId != run { open(run) }
     }
@@ -126,7 +126,7 @@ extension AppModel {
                 focusPane(k)
                 p = panes[k]
             } else {
-                withAnimation(M.snappy) { showTab("chat", of: p.run, in: isSplit ? p.id : nil) }
+                showTab("chat", of: p.run, in: isSplit ? p.id : nil)
                 guard let k = pane(p.id) else { return }
                 p = panes[k]
             }
@@ -227,6 +227,7 @@ extension AppModel {
         guard var t = pane(target) else { return }
         if tab.hasPrefix("web-") && !(browserTabs[run] ?? []).contains(where: { "web-\($0.id)" == tab }) { return }
         if tab.hasPrefix("task-") && !(taskTabs[run] ?? []).contains(String(tab.dropFirst(5))) { taskTabs[run, default: []].append(String(tab.dropFirst(5))) }
+        if tab.hasPrefix("art-") && !(artifactTabs[run] ?? []).contains(String(tab.dropFirst(4))) { artifactTabs[run, default: []].append(String(tab.dropFirst(4))) }
         if tab == "term" { terminalTabs.insert(run) }
         withAnimation(M.snappy) {
             let existing = panes.firstIndex { $0.run == run && $0.tab == tab }
@@ -316,7 +317,7 @@ extension AppModel {
     /// reconnect). Loaded panes stay current through streamed deltas and
     /// per-run refreshes, so opening a chat never re-downloads its neighbours.
     func refreshPanes(all: Bool = false) async {
-        let todo = paneRuns.filter { all || runs[$0] == nil }
+        let todo = paneRuns.filter { all || !isLoaded($0) }
         await withTaskGroup(of: Void.self) { g in
             for run in todo { g.addTask { await self.fetchRun(run) } }
         }
@@ -356,6 +357,9 @@ extension AppModel {
         case _ where tab.hasPrefix("task-"):
             let t = agentTask(run, String(tab.dropFirst(5)))
             return (t?.icon ?? "square.stack.3d.down.right", t?.title ?? "Task")
+        case _ where tab.hasPrefix("art-"):
+            let a = artifact(run, String(tab.dropFirst(4)))
+            return (a?.icon ?? "doc", a?.title ?? "Artifact")
         default:
             let id = String(tab.dropFirst(4))
             let page = web.existing(id)
@@ -414,14 +418,14 @@ extension AppModel {
                 if NSEvent.pressedMouseButtons & 1 == 0 {
                     timer.invalidate()
                     // Let a drop land before the catchers go away.
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { if model.paneDragActive { withAnimation(M.hover) { model.paneDragActive = false; model.dropZone = nil } } }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { if model.paneDragActive { model.paneDragActive = false; model.dropZone = nil } }
                     return
                 }
                 let pb = NSPasteboard(name: .drag)
                 guard !model.paneDragActive, pb.changeCount != self.dragCount else { return }
                 self.dragCount = pb.changeCount
                 if case .session = model.route, let raw = pb.string(forType: .string), PanePayload.parse(raw, in: model) != nil {
-                    withAnimation(M.hover) { model.paneDragActive = true }
+                    model.paneDragActive = true
                 }
             }
         }
@@ -433,27 +437,43 @@ extension AppModel {
 struct PaneArea: View {
     @Environment(AppModel.self) var model
 
-    static let stripWidth: CGFloat = 40
+    static var stripWidth: CGFloat { 40.z }
+    /// Narrower than this a pane can't hold a chat (at a high zoom, say).
+    static var minWidth: CGFloat { 220.z }
+
+    /// The panes shown as strips: the minimized ones, plus, while the rest
+    /// would be narrower than `minWidth`, the ones farthest from the focused
+    /// pane, until there's room (a click on one focuses it, and it gets the room).
+    static func strips(_ panes: [Pane], focused: Int, width: CGFloat) -> Set<String> {
+        var out = Set(panes.filter(\.collapsed).map(\.id))
+        let gaps = CGFloat(max(panes.count - 1, 0))
+        var open = panes.indices.filter { !panes[$0].collapsed }.sorted { (abs($0 - focused), $0) < (abs($1 - focused), $1) }
+        while open.count > 1, (width - gaps - CGFloat(out.count) * stripWidth) / CGFloat(open.count) < minWidth {
+            out.insert(panes[open.removeLast()].id)
+        }
+        return out
+    }
 
     var body: some View {
         GeometryReader { g in
             let panes = model.panes
-            let open = panes.filter { !$0.collapsed }
+            let strip = Self.strips(panes, focused: model.focusedPane, width: g.size.width)
+            let open = panes.filter { !strip.contains($0.id) }
             let total = max(open.reduce(0) { $0 + $1.weight }, 0.001)
             let gaps = CGFloat(max(panes.count - 1, 0))
-            let strips = CGFloat(panes.count - open.count) * Self.stripWidth
+            let strips = CGFloat(strip.count) * Self.stripWidth
             let usable = max(g.size.width - gaps - strips, 1)
             HStack(spacing: 0) {
                 ForEach(Array(panes.enumerated()), id: \.element.id) { i, p in
                     if i > 0 {
                         PaneDivider(left: panes[i - 1].id, right: p.id, usable: usable, total: total,
-                                    fixed: p.collapsed || panes[i - 1].collapsed)
+                                    fixed: strip.contains(p.id) || strip.contains(panes[i - 1].id))
                     }
-                    let w = p.collapsed ? Self.stripWidth : usable * p.weight / total
-                    PaneView(pane: p, index: i, width: w)
+                    let w = strip.contains(p.id) ? Self.stripWidth : usable * p.weight / total
+                    PaneView(pane: p, index: i, width: w, strip: strip.contains(p.id))
                         .frame(width: w)
                         .clipped()
-                        .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                        .transition(.opacity)
                 }
             }
         }
@@ -484,9 +504,9 @@ struct PaneDivider: View {
         Rectangle().fill(hover.v || start.v != nil ? T.accent.opacity(0.7) : T.line)
             .frame(width: 1)
             .overlay {
-                Color.clear.frame(width: 9).contentShape(Rectangle())
+                Color.clear.frame(width: 9.z).contentShape(Rectangle())
                     .onHover { inside in
-                        withAnimation(M.hover) { hover.v = inside }
+                        hover.v = inside
                         if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
                     }
                     .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
@@ -527,17 +547,19 @@ struct DetailsResizer: View {
         Rectangle().fill(hover.v || start.v != nil ? T.accent.opacity(0.7) : T.line)
             .frame(width: 1)
             .overlay {
-                Color.clear.frame(width: 9).contentShape(Rectangle())
+                Color.clear.frame(width: 9.z).contentShape(Rectangle())
                     .onHover { inside in
-                        withAnimation(M.hover) { hover.v = inside }
+                        hover.v = inside
                         if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
                     }
                     .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
                         .onChanged { v in
-                            if start.v == nil { start.v = min(model.detailsWidth, maxWidth ?? .infinity) }
+                            // The width is kept in points at 100%.
+                            let f = Zoom.shared.factor, most = (maxWidth ?? .infinity) / f
+                            if start.v == nil { start.v = min(model.detailsWidth, most) }
                             let lo = AppModel.detailsRange.lowerBound
-                            let hi = max(lo, min(AppModel.detailsRange.upperBound, maxWidth ?? .infinity))
-                            model.detailsWidth = min(max((start.v ?? 312) - v.translation.width, lo), hi)
+                            let hi = max(lo, min(AppModel.detailsRange.upperBound, most))
+                            model.detailsWidth = min(max((start.v ?? 312) - v.translation.width / f, lo), hi)
                         }
                         .onEnded { _ in start.v = nil })
                     .onTapGesture(count: 2) { withAnimation(M.snappy) { model.detailsWidth = 312 } }
@@ -547,11 +569,24 @@ struct DetailsResizer: View {
     }
 }
 
+private struct PaneNarrowKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    /// The chat pane is narrow (`PaneView.narrow`): its insets shrink and labels give way to icons.
+    var paneNarrow: Bool {
+        get { self[PaneNarrowKey.self] }
+        set { self[PaneNarrowKey.self] = newValue }
+    }
+}
+
 struct PaneView: View {
     @Environment(AppModel.self) var model
     let pane: Pane
     let index: Int
     let width: CGFloat
+    /// Shown as a strip: minimized, or squeezed out (`PaneArea.strips`).
+    var strip = false
+
+    static func narrow(_ width: CGFloat) -> Bool { width < 430.z }
 
     var focused: Bool { model.focusedPane == index }
     var details: Bool { model.isSplit && model.paneShowsDetails(pane) }
@@ -560,14 +595,14 @@ struct PaneView: View {
 
     var body: some View {
         ZStack {
-            if pane.collapsed {
+            if strip {
                 CollapsedPane(pane: pane, focused: focused)
                     .transition(.opacity)
             } else {
                 full.transition(.opacity)
             }
         }
-        .animation(M.snappy, value: pane.collapsed)
+        .animation(M.snappy, value: strip)
         .background(T.panel)
         .clipped()
         .contentShape(Rectangle())
@@ -589,12 +624,13 @@ struct PaneView: View {
     var full: some View {
         VStack(spacing: 0) {
             if model.isSplit { PaneHeader(pane: pane, focused: focused, width: width).transition(.opacity) }
-            ZStack { PaneContent(run: pane.run, tab: pane.tab).id(pane.run + "|" + pane.tab).transition(.opacity) }
-                .animation(M.page, value: pane.run + "|" + pane.tab)
+            ZStack { PaneContent(run: pane.run, tab: pane.tab).id(pane.run + "|" + pane.tab) }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
+                .environment(\.paneNarrow, Self.narrow(width))
             if drawer {
                 DetailsDrawer(id: pane.run, open: details) { model.toggleDetails(pane.id) }
+                    .environment(\.paneNarrow, Self.narrow(width))
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -611,7 +647,7 @@ struct PaneHeader: View {
     let focused: Bool
     let width: CGFloat
 
-    var narrow: Bool { width < 430 }
+    var narrow: Bool { PaneView.narrow(width) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -619,16 +655,15 @@ struct PaneHeader: View {
             SessionTabs(runId: pane.run, session: model.sessions.first { $0.id == pane.run }, pane: pane, narrow: narrow)
         }
         .overlay(alignment: .top) {
-            Rectangle().fill(T.accent).frame(height: 2).opacity(focused ? 1 : 0)
+            Rectangle().fill(T.accent).frame(height: 2.z).opacity(focused ? 1 : 0)
         }
-        .animation(M.hover, value: focused)
     }
 
     var titleRow: some View {
         let s = model.sessions.first { $0.id == pane.run }
         let live = s.map { model.isLive($0) && !model.isAwaiting($0) } ?? false
-        return HStack(spacing: 8) {
-            HStack(spacing: 8) {
+        return HStack(spacing: 8.z) {
+            HStack(spacing: 8.z) {
                 if let s {
                     SessionIcon(session: s, size: 13)
                     if !narrow && !s.issueKey.isEmpty && !model.noLinear(s) && !s.title.hasPrefix(s.issueKey) {
@@ -638,12 +673,7 @@ struct PaneHeader: View {
                 Text(model.sessionTitle(pane.run))
                     .font(T.ui(13, .semibold)).foregroundStyle(focused ? T.text : T.text2)
                     .lineLimit(1).truncationMode(.tail)
-                if live {
-                    Group { if narrow { LiveIcon(size: 10) } else { LiveBadge() } }
-                        .fixedSize()
-                        .transition(.scale.combined(with: .opacity))
-                }
-                Spacer(minLength: 6)
+                Spacer(minLength: 6.z)
             }
             .frame(maxHeight: .infinity)
             .contentShape(Rectangle())
@@ -652,9 +682,8 @@ struct PaneHeader: View {
             .help("Drag onto another pane's edge to move it")
             controls(s, live: live)
         }
-        .padding(.leading, 14).padding(.trailing, 8)
-        .frame(height: 40)
-        .animation(M.snappy, value: live)
+        .padding(.leading, 14.z).padding(.trailing, 8.z)
+        .frame(height: 40.z)
     }
 
     @ViewBuilder func controls(_ s: Session?, live: Bool) -> some View {
@@ -675,7 +704,7 @@ struct PaneHeader: View {
                 IconButton(icon: "minus", help: "Minimize pane", size: B.small) { model.collapsePane(pane.id) }
                     .disabled(model.panes.filter { !$0.collapsed }.count < 2)
             }
-            IconButton(icon: "xmark", help: "Close pane (\(KeyMap.shared.label("close-pane"))): the session stays in the sidebar", size: B.small) { model.closePane(pane.id) }
+            IconButton(icon: "xmark", help: "Close pane (\(KeyMap.shared.label("close-pane")))", size: B.small) { model.closePane(pane.id) }
         }
     }
 }
@@ -691,24 +720,24 @@ struct CollapsedPane: View {
     var body: some View {
         let s = model.sessions.first { $0.id == pane.run }
         let t = model.tabLabel(pane.tab, of: pane.run)
-        VStack(spacing: 10) {
+        VStack(spacing: 10.z) {
             IconButton(icon: "arrow.left.and.right", help: "Expand pane", size: B.small) { expand() }
-                .padding(.top, 8)
+                .padding(.top, 8.z)
             if let s {
                 SessionIcon(session: s, size: 13)
                 if model.isLive(s) && !model.isAwaiting(s) { LiveIcon(size: 10) }
             }
-            Image(systemName: t.icon).font(.system(size: 10.5, weight: .medium)).foregroundStyle(T.text3)
+            Image(systemName: t.icon).font(T.ui(10.5, .medium)).foregroundStyle(T.text3)
             GeometryReader { g in
                 Text(model.sessionTitle(pane.run))
                     .font(T.ui(12.5, .medium)).foregroundStyle(hover.v ? T.text : T.text2)
                     .lineLimit(1).truncationMode(.tail)
-                    .frame(width: g.size.height, height: 20, alignment: .leading)
+                    .frame(width: g.size.height, height: 20.z, alignment: .leading)
                     .rotationEffect(.degrees(90))
                     .frame(width: g.size.width, height: g.size.height)
             }
             IconButton(icon: "xmark", help: "Close pane", size: B.small) { model.closePane(pane.id) }
-                .padding(.bottom, 8)
+                .padding(.bottom, 8.z)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(hover.v ? T.hover.opacity(0.5) : T.bg.opacity(0.35))
@@ -741,22 +770,43 @@ struct PaneContent: View {
             BrowserView(page: model.web.page(for: t))
         } else if tab.hasPrefix("task-") {
             TaskView(runId: run, taskId: String(tab.dropFirst(5)))
+        } else if tab.hasPrefix("art-") {
+            ArtifactView(runId: run, artifactId: String(tab.dropFirst(4)))
         } else {
-            // Pinned to the pane's width: a composer or card that can't
-            // shrink further must not widen (and off-center) the transcript.
-            GeometryReader { g in
-                VStack(spacing: 0) {
-                    Transcript(run: model.runData(run), runId: run).frame(width: g.size.width)
-                    PlanPill(runId: run).frame(width: g.size.width)
-                    TaskStrip(runId: run).frame(width: g.size.width)
-                    QueueStrip(runId: run).frame(width: g.size.width)
-                    ContextHint(runId: run).frame(width: g.size.width)
-                    OrchestratorAsks(runId: run).frame(width: g.size.width)
-                    Composer(runId: run).frame(width: g.size.width)
-                }
+            // Not a VStack: it asks the transcript's scroll view for its
+            // ideal height first, which makes the lazy stack size its rows.
+            ChatColumn {
+                Transcript(box: model.box(run), runId: run)
+                PlanPill(runId: run)
+                TaskStrip(runId: run)
+                QueueStrip(runId: run)
+                ContextHint(runId: run)
+                ChatAsks(runId: run)
+                Composer(runId: run)
             }
-            .task(id: run) { if run != model.openId && model.runs[run] == nil { await model.refreshPanes() } }
+            .task(id: run) { if run != model.openId && !model.isLoaded(run) { await model.refreshPanes() } }
         }
+    }
+}
+
+/// A chat pane's column: the strips and composer at the bottom at their own
+/// height, the transcript in what's left, each at the pane's width (a
+/// composer or card that can't shrink further must not widen and off-center
+/// the transcript).
+struct ChatColumn: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let first = subviews.first else { return }
+        var y = bounds.maxY
+        for s in subviews.dropFirst().reversed() {
+            let h = s.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil)).height
+            y -= h
+            s.place(at: CGPoint(x: bounds.minX, y: y), anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: h))
+        }
+        first.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: max(0, y - bounds.minY)))
     }
 }
 
@@ -769,22 +819,20 @@ struct DropZones: View {
             ZStack(alignment: zone == .trailing ? .trailing : .leading) {
                 Color.clear
                 if let zone {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: 10.z, style: .continuous)
                         .fill(T.accent.opacity(0.14))
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(T.accent.opacity(0.7), lineWidth: 1.5))
+                        .overlay(RoundedRectangle(cornerRadius: 10.z, style: .continuous).stroke(T.accent.opacity(0.7), lineWidth: 1.5))
                         .overlay {
                             Label(zone == .center ? "Open here" : zone == .leading ? "Split left" : "Split right", systemImage: zone == .center ? "rectangle" : "rectangle.split.2x1")
                                 .font(T.ui(12.5, .medium)).foregroundStyle(T.text)
-                                .padding(.horizontal, 12).frame(height: 30)
+                                .padding(.horizontal, 12.z).frame(height: 30.z)
                                 .background(Capsule().fill(T.raised))
                                 .overlay(Capsule().stroke(T.line, lineWidth: 1))
                         }
-                        .frame(width: zone == .center ? w - 16 : w / 2 - 12)
-                        .padding(8)
-                        .transition(.opacity)
+                        .frame(width: zone == .center ? w - 16.z : w / 2 - 12.z)
+                        .padding(8.z)
                 }
             }
-            .animation(M.snappy, value: zone)
         }
     }
 }
@@ -878,18 +926,18 @@ struct PaneCommands: Commands {
 extension AppModel {
     func hintDrop(_ pane: String, _ edge: PaneEdge?) {
         guard let edge else {
-            if dropZone?.pane == pane { withAnimation(M.hover) { dropZone = nil } }
+            if dropZone?.pane == pane { dropZone = nil }
             return
         }
         let z = DropZone(pane: pane, edge: edge)
-        if dropZone != z { withAnimation(M.hover) { dropZone = z } }
+        if dropZone != z { dropZone = z }
     }
 
     @discardableResult func landDrop(_ raw: String, at pane: String, edge: PaneEdge) -> Bool {
         dropZone = nil
         guard let (run, tab) = PanePayload.parse(raw, in: self) else { return false }
         dropInPane(run: run, tab: tab, at: pane, edge: edge)
-        withAnimation(M.hover) { paneDragActive = false }
+        paneDragActive = false
         return true
     }
 

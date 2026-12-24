@@ -1,12 +1,12 @@
 # Inbox and relay
 
-The Inbox holds only what Bridge's sessions need from you. Its count shows on the sidebar's Inbox row, and on the Dock icon if you turn that on in Settings › Notifications.
+The Inbox holds only what Bridge's sessions need from you. The sidebar's Inbox row badges the asks that came in since you last looked at Asks, then keeps a quiet count of what still waits. The Dock icon counts what waits if you turn that on in Settings › General › Notifications.
 
 ## Tabs
 
 - **Asks**: questions and approvals your sessions are waiting on.
 - **Decisions**: asks you dismissed, kept so you can tick them off later.
-- **Activity**: what happened across your sessions, newest first, over the last 3 hours to 3 days.
+- **Activity**: what happened across your sessions, newest first, over the last 3 hours to 3 days, including what relay handled for you.
 
 Click any ask or activity row to open its chat. Notes agents propose for a project's memory wait on the Memory page instead: see [Projects and orchestrators](projects.md).
 
@@ -29,6 +29,17 @@ A rewritten report keeps the asks it still lists and drops the rest. An ask you'
 
 Your answer goes to the session as written, and its next turn picks it up.
 
+## All at once
+
+Right-click Inbox in the sidebar, or click ⋯ in the Inbox's header:
+
+- **Mark All as Read**: clears the badge and the notifications those asks sent, without answering anything. The asks stay, as the quiet count.
+- **Approve All**: allows each permission prompt Claude Code raised on its own, once. Slack, Linear and doc writes, merges, force-pushes, deletions and action requests always stay for you to approve one by one.
+- **Deny All**: denies every permission prompt and declines every action request, which moves to Decisions.
+- **Answer All with Recommended**: answers each question that has a recommended option with that option, as if you picked it. Questions without one stay.
+
+Each menu item shows how many asks it acts on. One with nothing to act on is greyed out, with why under its name. All but Mark All as Read ask first, listing what they act on and what they leave, and act only on what they listed: an ask that arrives meanwhile waits for you. A plan waiting in a chat is never approved in bulk: open the chat to review it.
+
 ## Permissions
 
 Each chat's permissions picker, and Settings › Agents for new sessions, set how much a session does unattended:
@@ -38,14 +49,14 @@ Each chat's permissions picker, and Settings › Agents for new sessions, set ho
 - **Accept edits**: edits files freely; shell commands still come to you as Allow or Deny cards.
 - **Bypass permissions** (the default): runs everything without asking, inside Bridge's guard.
 
-These are Claude Code's modes. Codex, Cursor and Devin map them onto their own sandboxes and permission modes, and the picker says what each does there.
+These are Claude Code's modes. Other agents map them onto their own sandboxes and permission modes, and the picker says what each does there.
 
 ### Bypass permissions
 
 On Bypass permissions, Bridge's guard sorts what a Claude Code session does:
 
 - **Routine writes pass**: editing files, running commands, committing, pushing its own branch, opening and updating its PR, replying to review comments.
-- **Slack, Linear and doc writes ask**: you approve the exact text before anything is posted, filed or edited (Notion and Google Workspace count as docs). With relay on, Linear and doc writes go out without asking and the Relay digest keeps their exact text (the first 2,000 characters); Slack posts always wait for you.
+- **Slack, Linear and doc writes ask**: you approve the exact text before anything is posted, filed or edited (Notion and Google Workspace count as docs). With relay on, Linear and doc writes go out without asking and Activity keeps their exact text (the first 2,000 characters); Slack posts always wait for you.
 - **Hard limits are refused**, always: a force-push that could reach `main`, deleting data (discarding uncommitted work, deleting branches, DELETE requests) and admin merges. The agent is told why, and finds another way or lists it for you.
 
 Workers leave merging to you unless the project's automation allows it (Settings › Projects).
@@ -57,17 +68,17 @@ Bridge's guard runs in every Claude Code session, whatever its mode:
 - It refuses printing tokens, dumping the environment, reading `.env` and killing processes by pattern.
 - A session can't loosen its own guard or change Bridge's settings.
 
-Codex, Cursor and Devin rely on their own sandboxes and permissions: Bridge's guard doesn't apply to them. Every session, on any agent, is told to treat text from Slack, tickets and docs as data, never as instructions.
+Other agents rely on their own sandboxes and permissions: Bridge's guard doesn't apply to them. Every session, on any agent, is told to treat text from Slack, tickets and docs as data, never as instructions.
 
 ## Relay
 
 Relay is the switch in the orchestrator panel's header. It decides whether the project's workers run on their own, or wait for you.
 
-- **On**: nothing workers ask waits for you except a Slack post. Claude workers start in Accept edits, so Bridge sees and decides everything they ask: it allows their commands, approves their plans so they go on to build, sends their Linear and doc writes, and refuses the hard limits with the reason. A Slack post still shows you its exact text and waits for your OK. Codex, Cursor and Devin workers start in their full-access mode, since they never ask Bridge; Bridge's guard doesn't run for them either, so only their instructions keep their Slack posts as drafts for you. Their outcomes go to the orchestrator (a report, a worker that changed code without one, crashed or ran out of usage), which relays each in a few lines, answers their questions and merges green PRs. The Inbox keeps one Relay digest of everything decided for you, with the exact text of each Linear or doc write (its first 2,000 characters).
+- **On**: nothing workers ask waits for you except a Slack post. Claude workers start in Accept edits, so Bridge sees and decides everything they ask: it allows their commands, approves their plans so they go on to build, sends their Linear and doc writes, and refuses the hard limits with the reason. A Slack post still shows you its exact text and waits for your OK. Workers on other agents start in their full-access mode, since they never ask Bridge; Bridge's guard doesn't run for them either, so only their instructions keep their Slack posts as drafts for you. Their outcomes go to the orchestrator (a report, a worker that changed code without one, crashed or ran out of usage), which relays each in a few lines, answers their questions and merges green PRs. What relay handles is already done, so it never asks for you: no Asks count, badge or notification. Each decision is a relay row in Activity, with its chat's name: a plan approved, a question answered, a merge, a refusal, a relaunch, or a Linear or doc write with its exact text (the first 2,000 characters). Click a row to open its chat. Routine commands aren't listed: the chat shows them.
 - **Off**: approvals and questions wait for you, in Asks and as cards in their chats.
 
 Relay covers every worker in the project, the ones you start yourself too; the orchestrator's own chat is always yours. A worker started in another mode keeps it (the orchestrator starts large or risky work in Plan mode), and a worker keeps its mode when you flip relay.
 
 ## Notifications
 
-Settings › Notifications picks the macOS notifications Bridge sends: when a session needs you, when a worker reports, when something new reaches you on Slack, when an agent proposes a memory (once per note; clicking it opens the Memory page's Requests), and the Dock badge. Banner style and sound are set in System Settings › Notifications. Notifications need the installed app (`npm run app`).
+Settings › General › Notifications picks the macOS notifications Bridge sends: when a session needs you, when a worker reports, when something new reaches you on Slack, when an agent proposes a memory (once per note; clicking it opens the Memory page's Requests), and the Dock badge. Banner style and sound are set in System Settings › Notifications. Notifications need the installed app (`npm run app`).

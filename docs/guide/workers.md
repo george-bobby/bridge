@@ -7,7 +7,7 @@ A worker is an agent session doing one task. It runs in the background, normally
 Press `⌘N` (or New task in the sidebar), pick the project and describe what you want. In the text, `@` adds a file, `#` adds another session's context and `/` picks a skill; paste or attach screenshots and files. Then choose:
 
 - **Plan with the orchestrator**: it writes the brief, picks the agent and starts the worker.
-- **Start it now**: a worker starts on your text right away. Choose where it works (a new worktree off a base branch, named if you like; an existing worktree; or the local checkout, which edits your main checkout), and its agent, model, thinking and permissions.
+- **Start it now**: a worker starts on your text right away. Choose where it works (a new worktree off a base branch, fetched fresh from origin when it has it, named if you like; an existing worktree; or the local checkout, which edits your main checkout), and its agent, model, thinking and permissions.
 
 Paste a Slack thread link instead and the page opens the thread's chat and starts a worker on it (see [Connecting Slack](slack.md)). Closing the page keeps your draft.
 
@@ -27,9 +27,10 @@ Other ways to start a worker:
 
 ## The chat
 
-The transcript streams as the agent works: its replies, the tools it runs with their output, and inline diffs. Select any text, across paragraphs, lists and code, and two icons appear by it: Quote in reply adds the selection to that chat's reply as a quote, ready for you to write under it (or press `⌘L`), and Copy copies it. Hover a table for Copy table (its Markdown, with tab-separated cells for spreadsheets) and Copy as image.
+The transcript streams as the agent works, on every agent: its replies and thinking as they are written, the tools it runs with their output, and inline diffs. "Working…" shows only while nothing is streaming; a tool still running has a live mark on its row. Select any text, across paragraphs, lists and code, and two icons appear by it: Quote in reply adds the selection to that chat's reply as a quote, ready for you to write under it (or press `⌘L`), and Copy copies it. Hover a table for Copy table (its Markdown, with tab-separated cells for spreadsheets) and Copy as image.
 
 - **Cards**: an approval (Allow or Deny, with the exact command or text), a question with options, or a plan to approve. They wait in your Inbox too.
+- **Explain and Summary**: two buttons over the message box ask the chat itself, as your message (after the current turn, if one runs). Explain (`⇧⌘U`) has it explain itself in plain words: what it is, whether a PR is open, the fix, what users see change and open questions, through your own `/explain` skill when it runs on Claude Code and has one. Summary (`⇧⌘B`) has it say where its work stands: what's done, what's in flight, what waits on you, and its links.
 - **Task progress**: the agent's to-do list as a pill over the message box (`3/10 tasks`); click it for the list.
 - **Subagents and background commands**: a strip over the message box shows what's still running; open one in its own tab, or stop it.
 - **Moving around**: the stepper at the top right jumps from prompt to prompt and lists them all; `⌥↑` and `⌥↓` do the same (add `⇧` for every message).
@@ -46,13 +47,14 @@ Bridge keeps a checkpoint of a worker's files at the start of every turn (whatev
 ### Sending
 
 - `↩` sends and `⇧↩` adds a line.
+- Pasted and dictated text stays in the message box as text you can read and edit. Only a paste over 200 lines or 20,000 characters, a log or a whole file, becomes a Pasted text chip, which the agent gets as a file to read; click the chip to put it back as text.
 - While a turn runs, `↩` steers it: Claude Code reads your message mid-turn; other agents get it next.
 - `⌘↩` queues the message as its own turn, after the current one.
 - `⌥↩` interrupts the turn and sends.
 - `⌘.`, or the stop square, stops the turn.
 - The arrow beside the send button lists the ways to send for the chat as it is (Send, or Steer, Queue and Interrupt and Send while a turn runs), each with its keys; hover the send button to see the keys too.
 
-The pickers under the message box set the chat's agent, model and thinking, and its permissions (see [Inbox and relay](inbox.md)). The context meter shows how full the chat's context is, and compacts it (see [Tokens and usage](tokens.md)).
+The pickers under the message box set the chat's agent, model, thinking and fast mode, and its permissions (see [Inbox and relay](inbox.md)). In the model picker, `↑` and `↓` move through the models and `←` and `→` switch the agent tabs; Thinking and Fast mode at its foot offer only what the chat's model has, and stay set when you switch models. Typing a level or "fast" with a model's name ("opus max fast") picks all three at once. The context meter shows how full the chat's context is, and compacts it (see [Tokens and usage](tokens.md)).
 
 ## Tabs
 
@@ -61,13 +63,15 @@ The pickers under the message box set the chat's agent, model and thinking, and 
 - **Terminal**: a shell that resumes the agent's own session, for when you want its CLI.
 - **Browser** (`⌘T`): web pages beside the chat; preview deployments open here.
 - **Task tabs**: a subagent's or background command's output.
+- **Artifact tabs**: a chart, diagram, page or document the worker made, rendered and kept current as it edits it (see [Artifacts](artifacts.md)).
 
-`⌃Tab` and `⌃⇧Tab` step through the tabs; `⌘W` closes a browser, terminal or task tab.
+`⌃Tab` and `⌃⇧Tab` step through the tabs; `⌘W` closes a browser, terminal, task or artifact tab. With more tabs than room, the ones you're not on show as icons.
 
 ## Split panes
 
 - `⌘\` splits the page. Drag a session from the sidebar, or a tab, onto a pane; `⌥`-click a session, or choose Open to the Side, to open it in a new pane.
 - Each pane has its own header and tabs. Minimize one to a strip, or close it (`⇧⌘W`).
+- When the window can't give every pane room for a chat (a narrow window, a high zoom), the panes farthest from the one you're in show as strips until there's room; click one to bring it back.
 - A chat's Details sit folded under its pane: the strip shows its status, PR and issue, and a click (or `⌥⌘I`) unfolds them.
 - `⌥⌘←` and `⌥⌘→` move between panes; keys act on the focused one.
 
@@ -77,7 +81,7 @@ The info button beside the chat's title (or `⌥⌘I`) shows a worker's Details 
 
 - **Properties**: status (it follows a linked Linear issue unless you set it), project, branch, worktree, and any uncommitted or unpushed work
 - **Links**: every PR (the worker's own and the ones attached to its Linear issue), the Linear issue, the Slack thread, preview deployments and dev servers
-- **Pull request**: its state, checks, reviewers and conversation; with several PRs, pick which one from its header
+- **Pull request**: its state, checks, reviewers and conversation, read as the project's GitHub account; with several PRs, pick which one from its header. When GitHub won't answer, it says why and what to change, with Retry
 - **Tasks**: the agent's to-do list
 - **Report**: the worker's TL;DR in a few sentences, with its questions and requests called out
 - **Next step**: Start a worker on a Slack chat nothing has run on yet
@@ -92,9 +96,16 @@ Type `exit` (or press `⌃D`) to close a terminal; when the last one closes, the
 
 ## The Sessions page
 
-Every worker as a card on a board (Backlog, In Progress, Needs You, In Review, Done), or as a list. Cards move on their own as their sessions work, until you drag one. Filter by project, search, or show archived chats.
+Every worker as a card on a board, or as a list, in four columns:
 
-Right-click any session (here, in the sidebar or in a pane) for Open, Open to the Side, Open Terminal Tab, Open in (VS Code, Finder, GitHub, Linear, Slack), Pin to Sidebar, Set Status, Move to Project, Copy (branch name, PR link, issue ID, title, session ID), Stop, Fork Chat and Archive.
+- **Pinned**: the chats you pinned, whatever they're doing; each card's icon still shows where it stands. Drag a card in to pin it to the sidebar, or out to unpin it.
+- **Progress**: working now, or its Linear issue is still open.
+- **Needs You**: waiting on your answer, or blocked.
+- **Done**: nothing left for it to do: a PR up or merged, an answer given, stopped, or imported and not run yet.
+
+Cards move on their own as their sessions work, until you drag one; a lock on a card means you placed it, and clicking the lock lets it move on its own again. Filter by project, search, or show archived chats.
+
+Right-click any session (here, in the sidebar or in a pane) for Open, Open to the Side, Open Terminal Tab, Open in (VS Code, Finder, GitHub, Linear, Slack), Pin to Sidebar, Set Status, Move to Project, Schedule (see [Schedules](schedules.md)), Copy (branch name, PR link, issue ID, title, session ID), Stop, Fork Chat and Archive.
 
 ## Archive
 
@@ -106,4 +117,6 @@ Archive puts a finished chat away: it leaves the sidebar, the board and the orch
 
 ## Import a chat
 
-`⇧⌘I`, or Import a chat on the New task page, lists your chats with Claude Code, Codex, Cursor and Devin on this Mac. Pick one and the project to file it under: it becomes a worker that carries on the same agent session, in the folder it ran in.
+`⇧⌘I`, or Import a chat on the New task page, lists your agents' chats on this Mac. Pick one and the project to file it under: it becomes a worker that carries on the same agent session, in the folder it ran in.
+
+Its transcript holds what you and the agent said. What the agent's app added as if you had said it isn't shown as yours: a background task finishing is a quiet line in the agent's reply, a compaction is a line between turns, and context the app injected (reminders, the file open in your editor) is left out.

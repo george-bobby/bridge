@@ -42,7 +42,7 @@ function sh(cmd, args, { cwd, timeout = 10000, extraPath = env.extraPath } = {})
 
 async function github() {
   if (env.demo) return { login: "alex-rivera" };
-  const login = await sh("gh", ["api", "user", "--jq", ".login"]);
+  const login = await sh(env.ghBin(), ["api", "user", "--jq", ".login"]);
   return login ? { login } : {};
 }
 
@@ -123,6 +123,8 @@ function apply(e = env, facts = cached()) {
   set("githubLogin", raw.githubLogin || (facts.github || {}).login);
   set("branchPrefix", raw.branchPrefix || e.githubLogin || "task");
   set("slackUserName", raw.slackUserName || (facts.slack || {}).name || "the user");
+  // Your login shell's PATH as it is, in its order: which gh to run (env.ghBin).
+  e.shellPath = String(facts.path || "");
   // launchd's PATH plus your shell's: where claude, gh, uvx and friends live.
   if (!raw.extraPath) {
     const dirs = [...DEFAULT_EXTRA.split(":"), ...String(facts.path || "").split(":")].filter((d) => d && d !== "." && path.isAbsolute(d));
@@ -131,9 +133,11 @@ function apply(e = env, facts = cached()) {
   return e;
 }
 
-/** For Settings: the facts, and what each overridable key resolves to right now. */
+/** For Settings: the facts, and what each overridable key resolves to right now
+ *  (the demo's paths under a fictional home: its screenshots never show this Mac's). */
 function summary() {
   const f = cached();
+  const home = (p) => (env.demo ? String(p).split(os.homedir()).join("/Users/you") : p);
   return {
     github: f.github || {},
     slack: f.slack || {},
@@ -143,8 +147,8 @@ function summary() {
       GITHUB_LOGIN: env.githubLogin,
       BRANCH_PREFIX: env.branchPrefix,
       SLACK_USER_NAME: env.slackUserName,
-      EXTRA_PATH: env.extraPath,
-      DEFAULT_DIR: require("./projects").rootDir(),
+      EXTRA_PATH: home(env.extraPath),
+      DEFAULT_DIR: home(require("./projects").rootDir()),
     },
   };
 }

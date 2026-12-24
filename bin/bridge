@@ -16,12 +16,14 @@
  *   bridge relaunch <id> [--note "<text>"]
  *   bridge declare waiting|resumed|phase "<text>"   (task from $BRIDGE_TASK_ID, or --task <id>)
  *   bridge plan set "<item>" "<item>" … | plan add "<item>" | plan start|done|skip <n> | plan clear
+ *   bridge artifact <file> [--title "<t>"]   show a file rendered beside your chat (html, svg, mmd, md, image, pdf); it follows your edits
  *   bridge decide <decision-id> "<answer>"    | bridge dismiss <decision-id>
  *   bridge defer <decision-id> YYYY-MM-DD
  *   bridge cleanup <id> [--force]
- *   bridge archive <id> [--delete-worktree] | bridge unarchive <id>   (orchestrator only, like stop and rename)
+ *   bridge archive <id> [--delete-worktree] | bridge unarchive <id>   (orchestrator only, like stop, rename and move)
  *   bridge stop <id>                          stop a chat's running turn
  *   bridge rename <id> "<title>"
+ *   bridge move <id> pinned|progress|needs|done|auto   its Sessions board column; auto: where its session puts it
  *   bridge merge <id>                         merge its PR: relay on only, and only on green CI
  *
  * The dashboard's address comes from $BRIDGE_URL (set in every harness session),
@@ -45,7 +47,7 @@ function baseUrl() {
   return `http://127.0.0.1:${port || 4319}`;
 }
 
-/** Who's calling: what the orchestrator merges or decides is tagged in the user's digest. */
+/** Who's calling: what the orchestrator merges or decides is tagged in the user's Activity. */
 const BY = process.env.BRIDGE_ROLE === "orchestrator" ? "orchestrator" : "";
 /** Who decides an Inbox item: a session, never the user (the app sends no `by`). */
 const DECIDER = BY || "worker";
@@ -113,8 +115,17 @@ function printDecisions(list) {
 }
 
 const AGENTS = ["claude", "codex", "cursor", "devin"];
+/** `move`'s words (the board's labels) to its columns (store.js BOARD_COLUMNS; "" is automatic); pinned is the pin. */
+const COLUMNS = { progress: "doing", needs: "needs", done: "done", auto: "" };
 /** Without --mode a worker starts in its project's working mode: accept-edits with relay on, else the user's default. */
 const MODES = ["plan", "manual", "acceptEdits", "bypassPermissions"];
+
+/** What `bridge artifact` renders and the sandbox it renders in (the app's Sandbox.swift). */
+const ARTIFACT_RULES = [
+  "Formats: .html (one page; charts, diagrams and React through the CDNs below), .svg, .mmd (Mermaid), .md (Mermaid fences render), .png/.jpg/.gif/.webp, .pdf. One file, data inline.",
+  "Sandboxed: scripts, styles and fonts load only from cdn.jsdelivr.net, unpkg.com, cdnjs.cloudflare.com and esm.sh; fetch, XHR and WebSockets are blocked.",
+  "Shown in Bridge, a page follows its light and dark through these: var(--bg) var(--surface) var(--text) var(--text-2) var(--text-3) var(--line) var(--accent) var(--green) var(--yellow) var(--orange) var(--red) var(--purple); fonts var(--font) var(--mono). Use them, not fixed colors; a light-only rule for published artifacts (Common rule 20) applies only when it's published outside Bridge.",
+].join("\n");
 
 function formatUsage(out) {
   return (out.providers || []).map((p) => {
@@ -249,6 +260,15 @@ async function main() {
       out.plan.forEach((x, i) => console.log(`${i + 1}. [${mark[x.status] || " "}] ${x.text}`));
       return;
     }
+    case "artifact": {
+      const task = flags.task || process.env.BRIDGE_TASK_ID;
+      if (!task) die("artifact needs $BRIDGE_TASK_ID (set in harness sessions) or --task <id>");
+      if (!pos[0]) die(`artifact <file> [--title "<t>"]\n${ARTIFACT_RULES}`);
+      const out = await call("POST", `/api/runs/${encodeURIComponent(task)}/artifact`, { path: path.resolve(pos[0]), title: typeof flags.title === "string" ? flags.title : "" });
+      console.log(`showing "${out.title}" (${out.format}) beside the chat; edits to ${out.path} show live`);
+      if (out.format === "html") console.log(ARTIFACT_RULES.split("\n").slice(1).join("\n"));
+      return;
+    }
     case "decide":
     case "dismiss": {
       if (!pos[0]) die(`${cmd} <decision-id>${cmd === "decide" ? ' "<answer>"' : ""}`);
@@ -273,13 +293,20 @@ async function main() {
     case "archive":
     case "unarchive":
     case "stop":
-    case "rename": {
+    case "rename":
+    case "move": {
       // The orchestrator's hands on other chats; the server checks they're in its scope.
       if (process.env.BRIDGE_ROLE !== "orchestrator" || !process.env.BRIDGE_TASK_ID) die(`${cmd} is the orchestrator's: ask the user to do it from the app`);
-      const usage = { archive: "archive <id> [--delete-worktree]", unarchive: "unarchive <id>", stop: "stop <id>", rename: 'rename <id> "<title>"' }[cmd];
-      if (!pos[0] || (cmd === "rename" && !pos[1])) die(usage);
+      const usage = { archive: "archive <id> [--delete-worktree]", unarchive: "unarchive <id>", stop: "stop <id>", rename: 'rename <id> "<title>"', move: "move <id> pinned|progress|needs|done|auto" }[cmd];
+      if (!pos[0] || (cmd === "rename" && !pos[1]) || (cmd === "move" && pos[1] !== "pinned" && !Object.hasOwn(COLUMNS, pos[1] || ""))) die(usage);
       const at = `/api/runs/${encodeURIComponent(pos[0])}`;
       const by = process.env.BRIDGE_TASK_ID;
+      if (cmd === "move") {
+        // Pinned is the pin, whatever its column; any other column takes it out of Pinned in the same write.
+        if (pos[1] === "pinned") await call("POST", `${at}/pin`, { by, pinned: true });
+        else await call("POST", `${at}/board`, { by, column: COLUMNS[pos[1]], pinned: false });
+        return console.log(`moved: ${pos[1]}`);
+      }
       if (cmd === "stop") {
         const out = await call("POST", `${at}/stop`, { by });
         return console.log(out.stopped ? "stopped" : "nothing running");

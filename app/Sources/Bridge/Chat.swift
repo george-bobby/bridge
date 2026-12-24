@@ -9,7 +9,7 @@ struct ChatView: View {
     let id: String
 
     var session: Session? { model.sessions.first { $0.id == id } }
-    var run: JSON { model.openRun }
+    var run: JSON { model.runData(id) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -29,7 +29,7 @@ struct ChatView: View {
                 if model.showsDetails && !model.isSplit {
                     HStack(spacing: 0) {
                         DetailsResizer(maxWidth: nil)
-                        DetailsPanel(id: id).frame(width: model.detailsWidth)
+                        DetailsPanel(id: id).frame(width: model.detailsWidth.z)
                     }
                     // A drag let go over the details still means "beside it".
                     .overlay { if model.paneDragActive { inspectorCatcher } }
@@ -45,6 +45,7 @@ struct ChatView: View {
             let known = tab == "chat" || tab == "changes" || (tab == "term" && model.terminalTabs.contains(id))
                 || (model.browserTabs[id] ?? []).contains(where: { "web-\($0.id)" == tab })
                 || (model.taskTabs[id] ?? []).contains(where: { "task-\($0)" == tab })
+                || (model.artifactTabs[id] ?? []).contains(where: { "art-\($0)" == tab })
             if !known { model.chatTab = "chat" }
             await model.loadCommands(for: id)
         }
@@ -63,37 +64,33 @@ struct ChatView: View {
     var splitHeader: some View {
         let n = model.panes.count
         let even = Set(model.panes.filter { !$0.collapsed }.map(\.weight)).count <= 1
-        return HStack(spacing: 10) {
-            HStack(spacing: 6) {
-                Image(systemName: n >= 3 ? "rectangle.split.3x1" : "rectangle.split.2x1").font(.system(size: 12, weight: .medium))
-                Text(verbatim: "\(n) panes").font(T.ui(13, .medium)).contentTransition(.numericText())
+        return HStack(spacing: 10.z) {
+            HStack(spacing: 6.z) {
+                Image(systemName: n >= 3 ? "rectangle.split.3x1" : "rectangle.split.2x1").font(T.ui(12, .medium))
+                Text(verbatim: "\(n) panes").font(T.ui(13, .medium))
             }
             .foregroundStyle(T.text2)
-            Text("Drag a session or tab onto a pane's edge to add one").font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1)
-            Spacer(minLength: 12)
+            Spacer(minLength: 12.z)
             if !even {
                 Button { model.evenOutPanes() } label: { Label("Even out", systemImage: "equal") }
                     .buttonStyle(LButton())
-                    .transition(.scale.combined(with: .opacity))
             }
             if n < AppModel.maxPanes {
                 IconButton(icon: "rectangle.split.2x1", help: "Split right (\(KeyMap.shared.label("split")))") { model.splitRight() }
             }
             IconButton(icon: "rectangle", help: "Close other panes: back to one chat") { model.closeOtherPanes() }
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 20.z)
         .padding(.leading, model.sidebarHidden ? T.lightsInset : 0)
         .frame(height: T.headerHeight)
         .overlay(alignment: .bottom) { Rectangle().fill(T.line).frame(height: 1) }
-        .animation(M.snappy, value: even)
-        .animation(M.snappy, value: n)
     }
 
     var header: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 10.z) {
             if let s = session, let p = model.project(s.project), model.projects.count > 1 {
                 Button { model.projectFilter = p.id; model.navigate(.sessions) } label: { Text(p.name).font(T.ui(13.5)).foregroundStyle(T.text2) }.buttonStyle(.plain)
-                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(T.text3)
+                Image(systemName: "chevron.right").font(T.ui(9, .semibold)).foregroundStyle(T.text3)
             }
             if let s = session {
                 SessionIcon(session: s, size: 14)
@@ -102,11 +99,10 @@ struct ChatView: View {
                 IconButton(icon: model.inspectorShown ? "info.circle.fill" : "info.circle", help: "\(model.inspectorShown ? "Hide" : "Show") details (\(KeyMap.shared.label("details")))", size: B.small, on: model.inspectorShown) {
                     model.toggleDetails()
                 }
-                if model.isLive(s) && !model.isAwaiting(s) { LiveBadge().transition(.scale.combined(with: .opacity)) }
             } else {
                 Text(run["who"].nonEmpty ?? id).font(T.ui(14, .semibold))
             }
-            Spacer(minLength: 12)
+            Spacer(minLength: 12.z)
             if let s = session {
                 if s.archived {
                     Button { Task { await model.setArchived(s.id, false) } } label: { Label("Unarchive", systemImage: "tray.and.arrow.up") }
@@ -121,10 +117,9 @@ struct ChatView: View {
                 }
             }
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 20.z)
         .padding(.leading, model.sidebarHidden ? T.lightsInset : 0)
         .frame(height: T.headerHeight)
-        .animation(M.snappy, value: session.map(model.isLive) ?? false)
     }
 }
 
@@ -136,41 +131,70 @@ struct SessionTabs: View {
     var pane: Pane? = nil
     /// Too narrow for labels: tabs other than the current one are icons.
     var narrow = false
-    @Namespace private var ns
+    /// The strip's width: past what its labels need, it is `crowded` too.
+    @StateObject private var room = Box<CGFloat>(.infinity)
 
     var current: String { pane?.tab ?? model.chatTab }
 
+    /// More tabs than labels fit (each browser, task or artifact tab adds one):
+    /// tabs other than the current one are icons, rather than the strip widening the page.
+    var crowded: Bool {
+        if narrow { return true }
+        let cap = pane == nil ? 26 : 18
+        let perChar: CGFloat = pane == nil ? 7 : 6.5
+        let pad: CGFloat = pane == nil ? 52 : 44
+        let need = labels.reduce(CGFloat(48)) { sum, label in sum + CGFloat(min(label.count, cap)) * perChar + pad }
+        return need.z > room.v
+    }
+
+    /// Every tab's label, in the strip's order (split up for CI's slower type-checker).
+    var labels: [String] {
+        var out = ["Chat", "Changes"]
+        if model.terminalTabs.contains(runId) { out.append("Terminal") }
+        out += (model.browserTabs[runId] ?? []).map { model.web.existing($0.id)?.label ?? $0.url }
+        out += (model.taskTabs[runId] ?? []).map { model.agentTask(runId, $0)?.title ?? "Task" }
+        out += (model.artifactTabs[runId] ?? []).map { model.artifact(runId, $0)?.title ?? "Artifact" }
+        return out
+    }
+
     var body: some View {
         let webTabs = model.browserTabs[runId] ?? []
-        HStack(spacing: pane == nil ? 4 : 2) {
+        HStack(spacing: pane == nil ? 4.z : 2.z) {
             tab("chat", icon: "bubble.left", label: "Chat")
             tab("changes", icon: "plusminus", label: "Changes")
             if model.terminalTabs.contains(runId) {
                 tab("term", icon: "terminal", label: "Terminal", close: { model.closeTerminalTab(runId) })
-                    .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .leading)))
+                    .transition(.opacity)
             }
             ForEach(webTabs) { t in
-                WebSessionTab(page: model.web.page(for: t), on: current == "web-\(t.id)", ns: ns,
-                              elsewhere: elsewhere("web-\(t.id)"), compact: pane != nil, iconOnly: narrow && current != "web-\(t.id)",
+                WebSessionTab(page: model.web.page(for: t), on: current == "web-\(t.id)",
+                              elsewhere: elsewhere("web-\(t.id)"), compact: pane != nil, iconOnly: crowded && current != "web-\(t.id)",
                               close: { model.closeBrowser(runId, t.id) },
-                              action: { withAnimation(M.snappy) { model.showTab("web-\(t.id)", of: runId, in: pane?.id) } })
+                              action: { model.showTab("web-\(t.id)", of: runId, in: pane?.id) })
                     .onDrag { NSItemProvider(object: PanePayload.tab(runId, "web-\(t.id)") as NSString) }
-                    .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .leading)))
+                    .transition(.opacity)
             }
             ForEach(model.taskTabs[runId] ?? [], id: \.self) { tid in
                 let t = model.agentTask(runId, tid)
                 tab("task-\(tid)", icon: t?.icon ?? "square.stack.3d.down.right", label: t?.title ?? "Task", close: { model.closeTaskTab(runId, tid) })
-                    .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .leading)))
+                    .transition(.opacity)
+            }
+            ForEach(model.artifactTabs[runId] ?? [], id: \.self) { aid in
+                let a = model.artifact(runId, aid)
+                tab("art-\(aid)", icon: a?.icon ?? "doc", label: a?.title ?? "Artifact", close: { model.closeArtifact(runId, aid) })
+                    .transition(.opacity)
             }
             newTabMenu
             Spacer()
         }
-        .padding(.horizontal, pane == nil ? 16 : 8)
+        .background(GeometryReader { g in Color.clear.onAppear { room.v = g.size.width }.onChange(of: g.size.width) { _, w in room.v = w } })
+        .padding(.horizontal, pane == nil ? 16.z : 8.z)
         .padding(.leading, pane == nil && model.sidebarHidden ? T.lightsInset : 0)
-        .frame(height: pane == nil ? 42 : 34)
+        .frame(height: pane == nil ? 42.z : 34.z)
         .overlay(alignment: .bottom) { Rectangle().fill(T.line).frame(height: 1) }
         .animation(M.snappy, value: webTabs.map(\.id))
         .animation(M.snappy, value: model.taskTabs[runId] ?? [])
+        .animation(M.snappy, value: model.artifactTabs[runId] ?? [])
         .animation(M.snappy, value: model.terminalTabs.contains(runId))
     }
 
@@ -182,8 +206,8 @@ struct SessionTabs: View {
 
     func tab(_ key: String, icon: String, label: String, close: (() -> Void)? = nil) -> some View {
         let on = current == key
-        return SessionTab(icon: icon, label: label, on: on, ns: ns, elsewhere: elsewhere(key), compact: pane != nil, iconOnly: narrow && !on, close: close) {
-            withAnimation(M.snappy) { model.showTab(key, of: runId, in: pane?.id) }
+        return SessionTab(icon: icon, label: label, on: on, elsewhere: elsewhere(key), compact: pane != nil, iconOnly: crowded && !on, close: close) {
+            model.showTab(key, of: runId, in: pane?.id)
         }
         .onDrag { NSItemProvider(object: PanePayload.tab(runId, key) as NSString) }
         .help("Drag to the edge of the chat to open it side by side")
@@ -192,7 +216,13 @@ struct SessionTabs: View {
     var newTabMenu: some View {
         let s = session
         let ports = s.map { model.servers(for: $0) } ?? []
-        return MoreMenu(help: "Open a tab: a browser on this session's dev server, its PR or any page", size: pane == nil ? B.regular : B.small, icon: "plus") {
+        let shown = model.artifacts(runId)
+        return MoreMenu(help: "Open a tab", size: pane == nil ? B.regular : B.small, icon: "plus") {
+            if !shown.isEmpty {
+                Section("Artifacts") {
+                    ForEach(shown) { a in Button { model.openArtifact(runId, a.id, in: pane?.id) } label: { Label(a.title, systemImage: a.icon) } }
+                }
+            }
             Section("Browser") {
                 ForEach(ports) { sv in
                     ForEach(sv.ports, id: \.self) { p in
@@ -214,14 +244,13 @@ struct SessionTabs: View {
 struct WebSessionTab: View {
     @ObservedObject var page: WebPage
     let on: Bool
-    let ns: Namespace.ID
     var elsewhere = false
     var compact = false
     var iconOnly = false
     let close: () -> Void
     let action: () -> Void
     var body: some View {
-        SessionTab(icon: page.loading ? "arrow.triangle.2.circlepath" : "globe", label: page.label, on: on, ns: ns, elsewhere: elsewhere, compact: compact, iconOnly: iconOnly, close: close, action: action)
+        SessionTab(icon: page.loading ? "arrow.triangle.2.circlepath" : "globe", label: page.label, on: on, elsewhere: elsewhere, compact: compact, iconOnly: iconOnly, close: close, action: action)
     }
 }
 
@@ -229,7 +258,6 @@ struct SessionTab: View {
     let icon: String
     let label: String
     let on: Bool
-    let ns: Namespace.ID
     var elsewhere = false
     /// A split pane's strip: shorter tabs and labels.
     var compact = false
@@ -240,36 +268,35 @@ struct SessionTab: View {
 
     var body: some View {
         let limit = compact ? 18 : 26
-        HStack(spacing: compact ? 6 : 7) {
-            Image(systemName: icon).font(.system(size: compact ? 10.5 : 11, weight: .medium))
+        HStack(spacing: compact ? 6.z : 7.z) {
+            Image(systemName: icon).font(T.ui(compact ? 10.5 : 11, .medium))
                 .overlay(alignment: .topTrailing) {
-                    if elsewhere { Circle().fill(T.accent).frame(width: 5, height: 5).offset(x: 3, y: -2).transition(.scale) }
+                    if elsewhere { Circle().fill(T.accent).frame(width: 5.z, height: 5.z).offset(x: 3.z, y: -2.z) }
                 }
             if !iconOnly {
-                Text(label.count > limit ? label.prefix(limit - 1) + "…" : label).font(T.ui(compact ? 12 : 12.5, on ? .medium : .regular)).lineLimit(1).fixedSize()
+                Text(label.count > limit ? label.prefix(limit - 1) + "…" : label).font(T.ui(compact ? 12 : 12.5, on ? .medium : .regular)).lineLimit(1)
                     .transition(.opacity)
             }
             if let close, !iconOnly {
                 Button(action: close) {
-                    Image(systemName: "xmark").font(.system(size: 8.5, weight: .bold)).foregroundStyle(T.text2)
-                        .frame(width: 16, height: 16)
+                    Image(systemName: "xmark").font(T.ui(8.5, .bold)).foregroundStyle(T.text2)
+                        .frame(width: 16.z, height: 16.z)
                         .background(Circle().fill(hover.v ? T.hover : .clear))
                 }
-                .buttonStyle(Pressable(scale: 0.85))
+                .buttonStyle(Pressable())
                 .opacity(on || hover.v ? 1 : 0)
                 .help("Close tab")
             }
         }
         .foregroundStyle(on ? T.text : T.text2)
-        .padding(.leading, compact ? (iconOnly ? 9 : 10) : 12).padding(.trailing, close == nil || iconOnly ? (compact ? (iconOnly ? 9 : 10) : 12) : (compact ? 5 : 7))
-        .frame(height: compact ? 26 : 30)
+        .padding(.leading, compact ? (iconOnly ? 9.z : 10.z) : 12.z).padding(.trailing, close == nil || iconOnly ? (compact ? (iconOnly ? 9.z : 10.z) : 12.z) : (compact ? 5.z : 7.z))
+        .frame(height: compact ? 26.z : 30.z)
         .background {
             if on {
-                RoundedRectangle(cornerRadius: 8, style: .continuous).fill(T.selected)
-                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(T.line, lineWidth: 1))
-                    .matchedGeometryEffect(id: "session-tab", in: ns)
+                RoundedRectangle(cornerRadius: 8.z, style: .continuous).fill(T.selected)
+                    .overlay(RoundedRectangle(cornerRadius: 8.z, style: .continuous).stroke(T.line, lineWidth: 1))
             } else if hover.v {
-                RoundedRectangle(cornerRadius: 8, style: .continuous).fill(T.hover.opacity(0.7))
+                RoundedRectangle(cornerRadius: 8.z, style: .continuous).fill(T.hover.opacity(0.7))
             }
         }
         .contentShape(Rectangle())
@@ -278,58 +305,59 @@ struct SessionTab: View {
     }
 }
 
-struct LiveBadge: View {
-    var body: some View {
-        HStack(spacing: 5) {
-            LiveIcon(size: 10)
-            Text("Running").font(T.ui(11, .medium)).foregroundStyle(T.yellow).shimmer()
-        }
-        .padding(.horizontal, 7).frame(height: 20)
-        .background(Capsule().fill(T.yellow.opacity(0.1)))
-        .overlay(Capsule().stroke(T.yellow.opacity(0.25), lineWidth: 1))
-    }
-}
-
 struct Transcript: View {
-    @Environment(AppModel.self) var model
-    let run: JSON
+    let box: RunBox
     let runId: String
     @StateObject private var holder = NavHolder()
 
     var body: some View {
+        TranscriptScroll(box: box, runId: runId, nav: holder.nav, selection: holder.selection, window: holder.nav.window)
+    }
+}
+
+/// The transcript itself, observing only its chat's run and its window
+/// (Messages.swift): a scroll or a flash never re-renders it. Messages are
+/// numbered in the whole chat; the box holds them from `box.from` on.
+private struct TranscriptScroll: View {
+    @Environment(AppModel.self) var model
+    @Environment(\.paneNarrow) var narrow
+    let box: RunBox
+    let runId: String
+    let nav: MessageNav
+    let selection: TranscriptSelection
+    @ObservedObject var window: TranscriptWindow
+
+    var body: some View {
+        let run = box.run, lo = box.from
         let messages = run["messages"].array
-        let nav = holder.nav, selection = holder.selection
+        let total = lo + messages.count
+        let from = window.start(box)
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 26) {
-                    if run.isNull {
-                        ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(40)
+                LazyVStack(alignment: .leading, spacing: 26.z) {
+                    if run.isNull && !box.failed.isEmpty {
+                        LoadError(title: "Couldn't load this chat", message: box.failed) { Task { await model.reloadRun(runId, hard: false) } }
+                            .frame(maxWidth: 460.z).padding(40.z).frame(maxWidth: .infinity)
+                    } else if run.isNull {
+                        ProgressView().controlSize(.small.z).frame(maxWidth: .infinity).padding(40.z)
                     } else if messages.isEmpty {
-                        if let o = model.sessions.first(where: { $0.id == runId }), o.isOrchestrator {
-                            let p = model.projects.count > 1 ? model.project(o.project) : nil
-                            let scope = p.map { $0.root ? " in any project" : " in \($0.name)" } ?? ""
-                            EmptyState(icon: "sparkles", title: p.map { "The \($0.name) orchestrator" } ?? "The orchestrator",
-                                       detail: "Hand it work: it starts sessions\(scope) and keeps track of them.")
-                        } else {
-                            EmptyState(icon: "bubble.left", title: "Nothing here yet", detail: "Send a message below to start the session.")
-                        }
+                        let orchestrator = model.sessions.first { $0.id == runId }?.isOrchestrator ?? false
+                        EmptyState(icon: orchestrator ? "point.3.connected.trianglepath.dotted" : "bubble.left", title: "No messages yet")
                     }
                     let who = run["who"].string, channel = run["channel"].string
-                    let lastTurn = messages.lastIndex { $0["role"].string == "assistant" } ?? -1
-                    ForEach(Array(messages.enumerated()), id: \.offset) { i, m in
+                    let lastTurn = messages.lastIndex { $0["role"].string == "assistant" }.map { lo + $0 } ?? -1
+                    ForEach(from..<total, id: \.self) { i in
                         // Equatable: while a reply streams only its own
                         // message re-renders, not every one above it.
-                        MessageView(m: m, who: who, channel: channel, runId: runId, last: i == lastTurn)
+                        MessageView(m: messages[i - lo], who: who, channel: channel, runId: runId, last: i == lastTurn)
                             .equatable()
                             .background(FlashMark(flash: nav.flash, index: i))
-                            .transition(.opacity.combined(with: .offset(y: 10)))
                     }
-                    Color.clear.frame(height: 8).id("end")
+                    Color.clear.frame(height: 8.z).id("end")
                 }
                 .scrollTargetLayout()
-                .animation(M.snappy, value: messages.count)
-                .padding(.horizontal, 40).padding(.vertical, 28)
-                .frame(maxWidth: 920, alignment: .leading)
+                .padding(.horizontal, narrow ? 16.z : 40.z).padding(.vertical, 28.z)
+                .frame(maxWidth: 920.z, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
             .scrollIndicators(.never)
@@ -342,11 +370,15 @@ struct Transcript: View {
             } action: { _, bottom in
                 nav.bottomChanged(bottom)
             }
+            // Scrolled by hand near the top of what's laid out: lay out more of the chat.
+            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y < 600 } action: { _, near in
+                nav.topChanged(near)
+            }
             // Streaming text, a new step or an ask card: stay at the end if you were there.
             // Shrinking too: rows measured shorter than guessed must not leave the view past the end.
             // The selection chip moves with its text.
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { old, new in
-                if abs(new - old) > 0.5, nav.following, nav.pinned == nil, !nav.userScrolling { nav.toEnd(proxy, count: messages.count) }
+                if abs(new - old) > 0.5, nav.following, nav.pinned == nil, !nav.userScrolling { nav.toEnd(proxy, count: total) }
                 DispatchQueue.main.async { selection.refresh() }
             }
             .onScrollPhaseChange { _, phase in
@@ -357,19 +389,25 @@ struct Transcript: View {
             .onScrollGeometryChange(for: CGRect.self) { $0.visibleRect } action: { _, _ in selection.hide() }
             .overlay { SelectionChip(selection: selection) }
             .overlay(alignment: .topTrailing) {
-                MessageStepper(nav: nav, list: nav.list, messages: messages)
-                    .padding(.top, 14).padding(.trailing, 10).padding(.leading, 16)
+                MessageStepper(nav: nav, list: nav.list)
+                    .padding(.top, 14.z).padding(.trailing, 10.z).padding(.leading, 16.z)
             }
             .onAppear {
                 nav.proxy = proxy
                 selection.runId = runId
                 model.messageNavs[runId] = nav
+                let m = model
+                window.load = { [weak m] target in await m?.loadOlder(runId, to: target) }
+                window.unload = { [weak m] in m?.dropOlder(runId) }
                 // Not `defaultScrollAnchor(.bottom)`: it asks the lazy stack
                 // for its bottom before any row is measured (see `toEnd`).
-                if nav.following { DispatchQueue.main.async { nav.toEnd(proxy, count: messages.count) } }
+                if nav.following { DispatchQueue.main.async { nav.toEnd(proxy, count: total) } }
             }
-            .onDisappear { if model.messageNavs[runId] === nav { model.messageNavs[runId] = nil } }
-            .onChange(of: messages.count, initial: true) { nav.update(messages, jumpOnSend: model.jumpOnSend) }
+            .onDisappear {
+                if model.messageNavs[runId] === nav { model.messageNavs[runId] = nil }
+                model.dropOlder(runId)
+            }
+            .onChange(of: "\(total)|\(lo)|\(box.index.prompts.count)", initial: true) { nav.update(box, jumpOnSend: model.jumpOnSend) }
         }
     }
 }
@@ -398,10 +436,19 @@ struct MessageHead: View {
     var detail: String = ""
     let ts: Double
     var body: some View {
-        HStack(spacing: 7) {
-            Text(name).font(T.ui(13, .semibold)).foregroundStyle(T.text)
-            if !detail.isEmpty { Text(detail).font(T.ui(11.5)).foregroundStyle(T.text3) }
-            Text(Fmt.clock(ts)).font(T.ui(11.5)).foregroundStyle(T.text3)
+        // Narrow, the detail gives way first, then the time; the name truncates last.
+        ViewThatFits(in: .horizontal) {
+            line(detail: true, time: true)
+            line(detail: false, time: true)
+            line(detail: false, time: false)
+        }
+    }
+
+    func line(detail shown: Bool, time: Bool) -> some View {
+        HStack(spacing: 7.z) {
+            Text(name).font(T.ui(13, .semibold)).foregroundStyle(T.text).lineLimit(1)
+            if shown && !detail.isEmpty { Text(detail).font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1) }
+            if time { Text(Fmt.clock(ts)).font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1) }
         }
     }
 }
@@ -418,11 +465,11 @@ struct UserMessage: View {
         let name = fromSlack ? (m["who"].nonEmpty ?? (who.isEmpty ? nil : who) ?? "Slack") : "You"
         let raw = fromSlack ? Session.plain(m["text"].string) : m["text"].string
         let (text, files) = fromSlack ? (raw, []) : Attachment.split(raw)
-        HStack(alignment: .top, spacing: 14) {
+        HStack(alignment: .top, spacing: 14.z) {
             Avatar(name: name, size: 28)
-            VStack(alignment: .leading, spacing: 6) {
-                MessageHead(name: name, detail: fromSlack ? (channel.isEmpty ? "Slack" : "in \(channel)") : "", ts: m["ts"].double)
-                    .frame(maxWidth: .infinity, minHeight: 18, maxHeight: 18, alignment: .leading)
+            VStack(alignment: .leading, spacing: 6.z) {
+                MessageHead(name: name, detail: fromSlack ? (channel.isEmpty ? "Slack" : "in \(channel)") : m["schedule"].isNull ? "" : "Scheduled", ts: m["ts"].double)
+                    .frame(maxWidth: .infinity, minHeight: 18.z, maxHeight: 18.z, alignment: .leading)
                     .overlay(alignment: .trailing) {
                         // A compaction's prompt has nothing to redo.
                         if hover.v && role == "user" && !m["queued"].bool && !runId.isEmpty && !raw.hasPrefix("/compact") { RewindButtons(runId: runId, message: m["id"].string, retry: true).transition(.opacity) }
@@ -447,19 +494,26 @@ struct AssistantMessage: View {
     var body: some View {
         let state = m["state"].string
         let agent = AgentKind.of(m["agent"].string)
-        HStack(alignment: .top, spacing: 14) {
-            AgentMark(agent: agent)
-            VStack(alignment: .leading, spacing: 10) {
+        HStack(alignment: .top, spacing: 14.z) {
+            AgentMark(agent: agent, size: 22).frame(width: 28.z, height: 28.z)
+            VStack(alignment: .leading, spacing: 10.z) {
                 MessageHead(name: agent.label, detail: m["model"].string, ts: m["ts"].double)
-                    .frame(maxWidth: .infinity, minHeight: 18, maxHeight: 18, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: 18.z, maxHeight: 18.z, alignment: .leading)
                     .overlay(alignment: .trailing) {
                         if hover.v && state != "running" && m["kind"].string != "compact" { RewindButtons(runId: runId, message: m["id"].string, fork: true).transition(.opacity) }
                     }
                 let steps = m["steps"].array
                 if steps.isEmpty && !m["text"].string.isEmpty { MarkdownText(text: m["text"].string) }
                 let tasks = m["tasks"].array
-                ForEach(Array(steps.enumerated()), id: \.offset) { _, s in StepView(step: s, runId: runId, tasks: tasks).equatable() }
-                footer(state)
+                if steps.count > 12 {
+                    // A long reply's steps are built as they scroll into view:
+                    // one with a couple of hundred tool calls stalled the
+                    // transcript every time it came on screen.
+                    LazyVStack(alignment: .leading, spacing: 10.z) { stepViews(steps, tasks, live: state == "running") }
+                } else {
+                    stepViews(steps, tasks, live: state == "running")
+                }
+                footer(state, steps: steps)
                 if last && (state == "error" || state == "stopped") { TurnRecovery(runId: runId, message: m["id"].string, retry: m["kind"].string != "compact") }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -468,29 +522,50 @@ struct AssistantMessage: View {
         .hoverBox(hover)
     }
 
-    @ViewBuilder func footer(_ state: String) -> some View {
+    func stepViews(_ steps: [JSON], _ tasks: [JSON], live: Bool) -> some View {
+        ForEach(Array(steps.enumerated()), id: \.offset) { _, s in StepView(step: s, runId: runId, tasks: tasks, live: live).equatable() }
+    }
+
+    @ViewBuilder func footer(_ state: String, steps: [JSON]) -> some View {
         if state == "running" {
-            HStack(spacing: 7) { LiveIcon(size: 11); Text("Working…").font(T.ui(12)).foregroundStyle(T.text3).shimmer() }
+            if !Self.showsWork(steps) { HStack(spacing: 7.z) { LiveIcon(size: 11); Text("Working…").font(T.ui(12)).foregroundStyle(T.text3) } }
         } else if state == "error" {
             Label(m["error"].nonEmpty ?? "The session ended with an error", systemImage: "exclamationmark.triangle.fill")
                 .font(T.ui(12)).foregroundStyle(T.red)
         } else if state == "stopped" && m["durationMs"].double == 0 && m["turns"].int == 0 {
             Label("Stopped", systemImage: "stop.circle").font(T.ui(11.5)).foregroundStyle(T.orange)
         } else if m["durationMs"].double > 0 || m["turns"].int > 0 {
-            HStack(spacing: 10) {
-                if m["durationMs"].double > 0 { Text(duration(m["durationMs"].double)) }
-                if m["usage"]["output"].int > 0 { Text(verbatim: "\(Fmt.tokens(m["usage"]["output"].int)) out") }
-                if m["turns"].int > 0 { Text(verbatim: Fmt.plural(m["turns"].int, "turn")) }
-                if m["acu"].double > 0 { Text(String(format: "%.2f ACUs", m["acu"].double)) }
-                if state == "stopped" { Text("stopped").foregroundStyle(T.orange) }
+            // Narrow, the tokens and ACUs give way rather than a word breaking.
+            ViewThatFits(in: .horizontal) {
+                stats(state, all: true)
+                stats(state, all: false)
             }
             .font(T.ui(11.5)).foregroundStyle(T.text3).monospacedDigit()
         }
     }
 
+    func stats(_ state: String, all: Bool) -> some View {
+        HStack(spacing: 10.z) {
+            if m["durationMs"].double > 0 { Text(duration(m["durationMs"].double)) }
+            if all && m["usage"]["output"].int > 0 { Text(verbatim: "\(Fmt.tokens(m["usage"]["output"].int)) out") }
+            if m["turns"].int > 0 { Text(verbatim: Fmt.plural(m["turns"].int, "turn")) }
+            if all && m["acu"].double > 0 { Text(String(format: "%.2f ACUs", m["acu"].double)) }
+            if state == "stopped" { Text("stopped").foregroundStyle(T.orange) }
+        }
+        .lineLimit(1)
+    }
+
     func duration(_ ms: Double) -> String {
         let s = Int(ms / 1000)
         return s < 60 ? "\(s)s" : "\(s / 60)m \(s % 60)s"
+    }
+
+    /// A running turn's own steps show it working: text or thinking still
+    /// streaming, a tool call without its result, a question waiting for you.
+    /// "Working…" only fills the gaps, before the first event and between them.
+    static func showsWork(_ steps: [JSON]) -> Bool {
+        if let last = steps.last, ["text", "thinking"].contains(last["kind"].string), last["streaming"].bool { return true }
+        return steps.contains { $0["kind"].string == "tool" && $0["ok"].isNull && $0["result"].string.isEmpty }
     }
 }
 
@@ -507,12 +582,12 @@ struct RewindButtons: View {
     var body: some View {
         let s = model.sessions.first { $0.id == runId }
         if let s, !model.isLive(s), retry || s.isTask {
-            HStack(spacing: 2) {
+            HStack(spacing: 2.z) {
                 if retry {
-                    IconButton(icon: "arrow.counterclockwise", help: "Retry: send this again from here", size: B.small) { Task { await model.retry(runId, message: message) } }
+                    IconButton(icon: "arrow.counterclockwise", help: "Retry from here", size: B.small) { Task { await model.retry(runId, message: message) } }
                 }
                 if fork {
-                    IconButton(icon: "arrow.triangle.branch", help: "Fork from here: a new chat that carries on from this reply, in a worktree of its own", size: B.small) { Task { await model.fork(runId, message: message) } }
+                    IconButton(icon: "arrow.triangle.branch", help: "Fork from here", size: B.small) { Task { await model.fork(runId, message: message) } }
                 }
             }
         }
@@ -530,18 +605,30 @@ struct TurnRecovery: View {
 
     var body: some View {
         if let s = model.sessions.first(where: { $0.id == runId }), !model.isLive(s) {
-            HStack(spacing: 8) {
-                if retry {
-                    Button { Task { await model.retry(runId, message: message) } } label: { Label("Retry", systemImage: "arrow.counterclockwise") }
-                        .buttonStyle(LButton(small: true))
-                        .help("Send its prompt again from where it was sent")
-                }
-                Button { Task { await model.resume(runId) } } label: { Label("Resume", systemImage: "play") }
-                    .buttonStyle(LButton(small: true))
-                    .help("Carry on from where it stopped, in the same session")
+            ViewThatFits(in: .horizontal) {
+                buttons(iconOnly: false)
+                buttons(iconOnly: true)
             }
             .transition(.opacity)
         }
+    }
+
+    func buttons(iconOnly: Bool) -> some View {
+        HStack(spacing: 8.z) {
+            if retry {
+                Button { Task { await model.retry(runId, message: message) } } label: { label("Retry", "arrow.counterclockwise", iconOnly) }
+                    .buttonStyle(LButton(small: true, square: iconOnly))
+                    .help("Send its prompt again")
+            }
+            Button { Task { await model.resume(runId) } } label: { label("Resume", "play", iconOnly) }
+                .buttonStyle(LButton(small: true, square: iconOnly))
+                .help("Carry on where it stopped")
+        }
+        .fixedSize()
+    }
+
+    @ViewBuilder func label(_ title: String, _ icon: String, _ iconOnly: Bool) -> some View {
+        if iconOnly { Image(systemName: icon) } else { Label(title, systemImage: icon) }
     }
 }
 
@@ -550,6 +637,8 @@ struct StepView: View, Equatable {
     let runId: String
     /// The message's subagents and background commands, for their cards.
     var tasks: [JSON] = []
+    /// Its turn is still running: a tool call without a result is in flight.
+    var live = false
 
     /// The task this tool call started, if it started one.
     var task: AgentTask? {
@@ -566,9 +655,13 @@ struct StepView: View, Equatable {
             ThinkingView(step: step)
         case "steer":
             SteerStep(step: step)
+        case "note":
+            NoteStep(step: step)
+        case "artifact":
+            ArtifactCard(artifact: Artifact(step), runId: runId)
         case "tool":
-            VStack(alignment: .leading, spacing: 8) {
-                if let t = task { TaskCard(task: t, runId: runId) } else { ToolView(step: step) }
+            VStack(alignment: .leading, spacing: 8.z) {
+                if let t = task { TaskCard(task: t, runId: runId) } else { ToolView(step: step, live: live) }
                 if !step["ask"].isNull { AskCard(ask: step["ask"], runId: runId) }
             }
         default:
@@ -582,16 +675,17 @@ struct ThinkingView: View {
     @StateObject private var open = Box(false)
     var body: some View {
         let text = step["text"].string
-        if step["streaming"].bool && text.isEmpty {
-            HStack(spacing: 6) { Image(systemName: "brain").font(.system(size: 11)).symbolEffect(.pulse); Text("Thinking…").font(T.ui(12)).shimmer() }.foregroundStyle(T.text3)
+        let streaming = step["streaming"].bool
+        if streaming && text.isEmpty {
+            HStack(spacing: 6.z) { Image(systemName: "brain").font(T.ui(11)); Text("Thinking…").font(T.ui(12)) }.foregroundStyle(T.text3)
         } else if !text.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 6.z) {
                 Button { withAnimation(M.snappy) { open.v.toggle() } } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "brain").font(.system(size: 11))
-                        Text("Thought").font(T.ui(12))
+                    HStack(spacing: 6.z) {
+                        Image(systemName: "brain").font(T.ui(11))
+                        Text(streaming ? "Thinking…" : "Thought").font(T.ui(12))
                         if step["tokens"].int > 0 { Text(verbatim: "· \(Fmt.tokens(step["tokens"].int)) tokens").font(T.ui(12)) }
-                        Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold))
+                        Image(systemName: "chevron.right").font(T.ui(8, .bold))
                             .rotationEffect(.degrees(open.v ? 90 : 0))
                     }
                     .foregroundStyle(T.text3)
@@ -600,9 +694,9 @@ struct ThinkingView: View {
                 .buttonStyle(.plain)
                 if open.v {
                     RichText(markdown: text, size: 12.5, color: NT.text2)
-                        .padding(.leading, 12)
-                        .overlay(alignment: .leading) { Rectangle().fill(T.line).frame(width: 2) }
-                        .transition(.opacity.combined(with: .move(edge: .top)))
+                        .padding(.leading, 12.z)
+                        .overlay(alignment: .leading) { Rectangle().fill(T.line).frame(width: 2.z) }
+                        .transition(.opacity)
                 }
             }
         }
@@ -611,6 +705,8 @@ struct ThinkingView: View {
 
 struct ToolView: View {
     let step: JSON
+    /// Its turn is still running.
+    var live = false
     @StateObject private var open = Box(false)
     /// Edits show their diff until you fold it.
     @StateObject private var folded = Box(false)
@@ -632,44 +728,45 @@ struct ToolView: View {
                 guard expandable else { return }
                 withAnimation(M.snappy) { if isEdit { folded.v.toggle() } else { open.v.toggle() } }
             } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: ToolView.icon(name)).font(.system(size: 11)).foregroundStyle(T.text3).frame(width: 14)
-                    Text(ToolView.display(name)).font(T.ui(12, .medium)).foregroundStyle(T.text2)
+                HStack(spacing: 8.z) {
+                    Image(systemName: ToolView.icon(name)).font(T.ui(11)).foregroundStyle(T.text3).frame(width: 14.z)
+                    Text(ToolView.display(name)).font(T.ui(12, .medium)).foregroundStyle(T.text2).lineLimit(1).layoutPriority(1)
                     Text(step["detail"].string).font(T.mono(11.5)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.middle)
-                    Spacer(minLength: 6)
+                    Spacer(minLength: 6.z)
+                    if live && step["ok"].isNull && result.isEmpty && step["ask"]["state"].string != "pending" { LiveIcon(size: 11) }
                     if step["ok"].isNull && result.isEmpty && step["ask"].isNull && !isEdit {
                         EmptyView()
                     } else {
-                        if failed { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(T.red) }
-                        if !isEdit && step["resultLines"].int > 0 { Text(verbatim: step["resultLines"].int == 1 ? "1 line" : "\(step["resultLines"].int) lines").font(T.ui(11)).foregroundStyle(T.text3) }
+                        if failed { Image(systemName: "xmark").font(T.ui(9, .bold)).foregroundStyle(T.red) }
+                        if !isEdit && step["resultLines"].int > 0 { Text(verbatim: step["resultLines"].int == 1 ? "1 line" : "\(step["resultLines"].int) lines").font(T.ui(11)).foregroundStyle(T.text3).lineLimit(1) }
                         if expandable {
-                            Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold)).foregroundStyle(hover.v ? T.text2 : T.text3)
+                            Image(systemName: "chevron.right").font(T.ui(8, .bold)).foregroundStyle(hover.v ? T.text2 : T.text3)
                                 .rotationEffect(.degrees(expanded ? 90 : 0))
                         }
                     }
                 }
-                .padding(.horizontal, 10).frame(height: 28)
+                .padding(.horizontal, 10.z).frame(height: 28.z)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help(expandable ? (expanded ? "Collapse" : "Expand") : "")
             if isEdit && !folded.v {
-                EditPreview(raw: raw).padding(.horizontal, 8).padding(.bottom, 8)
+                EditPreview(raw: raw).padding(.horizontal, 8.z).padding(.bottom, 8.z)
                     .transition(.opacity)
             }
             if (!isEdit && open.v) || (isEdit && failed && !folded.v) {
                 Hairline()
                 ScrollView {
                     RichText(plain: result, color: failed ? NT.red : NT.text2)
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(10.z)
                 }
-                .frame(maxHeight: 320)
+                .frame(maxHeight: 320.z)
                 .transition(.opacity)
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 7))
-        .background(RoundedRectangle(cornerRadius: 7).fill(hover.v ? T.hover.opacity(0.5) : T.raised.opacity(0.45)))
-        .overlay(RoundedRectangle(cornerRadius: 7).stroke(T.lineSoft, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 7.z))
+        .background(RoundedRectangle(cornerRadius: 7.z).fill(hover.v ? T.hover.opacity(0.5) : T.raised.opacity(0.45)))
+        .overlay(RoundedRectangle(cornerRadius: 7.z).stroke(T.lineSoft, lineWidth: 1))
         .hoverBox(hover)
         }
     }
@@ -701,14 +798,22 @@ struct ToolView: View {
 struct EventLine: View {
     let m: JSON
     var body: some View {
-        HStack(spacing: 8) {
-            Rectangle().fill(T.lineSoft).frame(height: 1).frame(maxWidth: 40)
-            Image(systemName: icon).font(.system(size: 10.5)).foregroundStyle(T.text3)
-            Text(inline(m["text"].string)).font(T.ui(12)).foregroundStyle(T.text3).lineLimit(3)
-            Text(Fmt.clock(m["ts"].double)).font(T.ui(11)).foregroundStyle(T.text3.opacity(0.7))
+        // Narrow, the time gives way before the words break.
+        ViewThatFits(in: .horizontal) {
+            line(time: true)
+            line(time: false)
+        }
+        .padding(.leading, 38.z)
+    }
+
+    func line(time: Bool) -> some View {
+        HStack(spacing: 8.z) {
+            Rectangle().fill(T.lineSoft).frame(height: 1).frame(maxWidth: 40.z)
+            Image(systemName: icon).font(T.ui(10.5)).foregroundStyle(T.text3)
+            Text(inline(m["text"].string)).font(T.ui(12)).foregroundStyle(T.text3).lineLimit(3).layoutPriority(1)
+            if time { Text(Fmt.clock(m["ts"].double)).font(T.ui(11)).foregroundStyle(T.text3.opacity(0.7)).fixedSize() }
             Rectangle().fill(T.lineSoft).frame(height: 1)
         }
-        .padding(.leading, 38)
     }
 
     var icon: String {
@@ -717,6 +822,8 @@ struct EventLine: View {
         case "spawned": return "arrow.triangle.branch"
         case "waiting": return "hourglass"
         case "restart": return "arrow.triangle.2.circlepath"
+        case "compacted": return "arrow.down.right.and.arrow.up.left"
+        case "imported": return "square.and.arrow.down"
         default: return "circle.fill"
         }
     }
@@ -725,9 +832,9 @@ struct EventLine: View {
 struct HarnessMessage: View {
     let m: JSON
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Image(systemName: "arrow.triangle.turn.up.right.diamond").font(.system(size: 10.5))
+        VStack(alignment: .leading, spacing: 6.z) {
+            HStack(spacing: 6.z) {
+                Image(systemName: "arrow.triangle.turn.up.right.diamond").font(T.ui(10.5))
                 Text("Bridge").font(T.ui(11.5, .medium))
                 Spacer()
                 Text(Fmt.clock(m["ts"].double)).font(T.ui(11))
@@ -735,10 +842,10 @@ struct HarnessMessage: View {
             .foregroundStyle(T.text3)
             MarkdownText(text: m["text"].string.replacingOccurrences(of: #"^\[harness\]\s*"#, with: "", options: .regularExpression), size: 12.5, color: NT.text2)
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 8).fill(T.raised.opacity(0.4)))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(T.line, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
-        .padding(.leading, 38)
+        .padding(12.z)
+        .background(RoundedRectangle(cornerRadius: 8.z).fill(T.raised.opacity(0.4)))
+        .overlay(RoundedRectangle(cornerRadius: 8.z).stroke(T.line, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+        .padding(.leading, 38.z)
     }
 }
 
@@ -754,8 +861,8 @@ struct AskCard: View {
 
     var body: some View {
         let pending = ask["state"].string == "pending"
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 12.z) {
+            HStack(spacing: 8.z) {
                 Image(systemName: pending ? "hand.raised.fill" : ask["state"].string == "allowed" ? "checkmark.circle.fill" : "xmark.circle.fill")
                     .foregroundStyle(pending ? T.orange : ask["state"].string == "allowed" ? T.green : T.red)
                 Text(title).font(T.ui(13, .semibold)).foregroundStyle(T.text)
@@ -766,16 +873,16 @@ struct AskCard: View {
             } else if ask["tool"].string == "AskUserQuestion" {
                 questions
             } else if ask["tool"].string == "ExitPlanMode" {
-                ScrollView { MarkdownText(text: ask["plan"].string).padding(12) }
-                    .frame(maxHeight: 360)
-                    .background(RoundedRectangle(cornerRadius: 7).fill(T.panel))
-                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(T.line, lineWidth: 1))
+                ScrollView { MarkdownText(text: ask["plan"].string).padding(12.z) }
+                    .frame(maxHeight: 360.z)
+                    .background(RoundedRectangle(cornerRadius: 7.z).fill(T.panel))
+                    .overlay(RoundedRectangle(cornerRadius: 7.z).stroke(T.line, lineWidth: 1))
                 decision(yes: "Approve and build", no: "Send back", why: "What to change about the plan (optional)")
             } else {
                 if !ask["detail"].string.isEmpty {
                     RichText(plain: ask["detail"].string, font: .monospacedSystemFont(ofSize: 11.5, weight: .regular), color: NT.text)
-                        .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(T.panel))
+                        .padding(10.z).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 6.z).fill(T.panel))
                 }
                 if let why = ask["reason"].nonEmpty ?? ask["blockedPath"].nonEmpty.map({ "Outside the working directory: \($0)" }) {
                     Text(why).font(T.ui(12)).foregroundStyle(T.text2)
@@ -783,9 +890,9 @@ struct AskCard: View {
                 decision(yes: "Allow", no: "Deny", why: "What to do instead (optional)")
             }
         }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 10).fill(pending ? T.orange.opacity(0.06) : T.raised.opacity(0.4)))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(pending ? T.orange.opacity(0.4) : T.line, lineWidth: 1))
+        .padding(14.z)
+        .background(RoundedRectangle(cornerRadius: 10.z).fill(pending ? T.orange.opacity(0.06) : T.raised.opacity(0.4)))
+        .overlay(RoundedRectangle(cornerRadius: 10.z).stroke(pending ? T.orange.opacity(0.4) : T.line, lineWidth: 1))
         .disabled(busy.v)
     }
 
@@ -800,7 +907,7 @@ struct AskCard: View {
     }
 
     func decision(yes: String, no: String, why: String) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 8.z) {
             LField(placeholder: why, text: $note.v)
             Button(no) { reply("deny") }.buttonStyle(LButton(.danger))
             Button(yes) { reply("allow") }.buttonStyle(LButton(.primary)).keyboardShortcut(.return, modifiers: [.command, .shift])
@@ -809,15 +916,15 @@ struct AskCard: View {
 
     var questions: some View {
         let qs = ask["questions"].array
-        return VStack(alignment: .leading, spacing: 14) {
+        return VStack(alignment: .leading, spacing: 14.z) {
             ForEach(Array(qs.enumerated()), id: \.offset) { _, q in
                 let question = q["question"].string
                 let multi = q["multiSelect"].bool
                 // With several questions, every pick is held until Send, so one
                 // click can't submit half the answers.
                 let hold = multi || qs.count > 1
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 8.z) {
+                    HStack(spacing: 8.z) {
                         if !q["header"].string.isEmpty { Chip(text: q["header"].string, tint: T.accent) }
                         Text(question).font(T.ui(13, .medium)).foregroundStyle(T.text)
                     }
@@ -835,25 +942,25 @@ struct AskCard: View {
                                 send([question: label])
                             }
                         } label: {
-                            HStack(alignment: .top, spacing: 10) {
+                            HStack(alignment: .top, spacing: 10.z) {
                                 Image(systemName: multi ? (on ? "checkmark.square.fill" : "square") : (on ? "largecircle.fill.circle" : "circle"))
-                                    .font(.system(size: 12)).foregroundStyle(on ? T.accent : T.text3).padding(.top, 1)
-                                VStack(alignment: .leading, spacing: 2) {
+                                    .font(T.ui(12)).foregroundStyle(on ? T.accent : T.text3).padding(.top, 1)
+                                VStack(alignment: .leading, spacing: 2.z) {
                                     Text(label).font(T.ui(12.5, .medium)).foregroundStyle(T.text)
                                     if !o["description"].string.isEmpty { Text(o["description"].string).font(T.ui(12)).foregroundStyle(T.text2) }
                                 }
                                 Spacer()
                             }
-                            .padding(10)
-                            .background(RoundedRectangle(cornerRadius: 7).fill(on ? T.accentSoft : T.panel))
-                            .overlay(RoundedRectangle(cornerRadius: 7).stroke(on ? T.accent.opacity(0.5) : T.line, lineWidth: 1))
+                            .padding(10.z)
+                            .background(RoundedRectangle(cornerRadius: 7.z).fill(on ? T.accentSoft : T.panel))
+                            .overlay(RoundedRectangle(cornerRadius: 7.z).stroke(on ? T.accent.opacity(0.5) : T.line, lineWidth: 1))
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
                 }
             }
-            HStack(spacing: 8) {
+            HStack(spacing: 8.z) {
                 LField(placeholder: "Or answer in your own words…", text: $note.v) { sendTyped(qs) }
                 Button("Send") { sendTyped(qs) }.buttonStyle(LButton(.primary))
             }
@@ -897,6 +1004,9 @@ struct Composer: View {
     @StateObject private var barWidth = Box<CGFloat>(800)
     @FocusState private var focused: Bool
 
+    /// The one gap between the bar's controls, every one `B.regular` tall.
+    static var gap: CGFloat { 6.z }
+
     var items: [Attachment] { model.attachments[runId] ?? [] }
 
     var live: Bool { model.sessions.first { $0.id == runId }.map(model.isLive) ?? false }
@@ -911,7 +1021,6 @@ struct Composer: View {
         }
         .animation(M.snappy, value: items.map(\.id))
         .overlay { dropOverlay }
-        .animation(M.hover, value: dropping.v)
         .dropDestination(for: URL.self) { urls, _ in
             for u in urls {
                 if u.isFileURL { add(.file(u)) } else { text.v += (text.v.isEmpty || text.v.hasSuffix(" ") ? "" : " ") + u.absoluteString }
@@ -921,11 +1030,13 @@ struct Composer: View {
         .modifier(ComposerFrame(focused: focused))
         .onAppear {
             text.v = draft
-            ComposerSnapshots.run(model: model) { t in text.v = t }
+            ComposerSnapshots.run(model: model, run: runId) { t in text.v = t }
         }
         .onChange(of: text.v) { if draft != text.v { model.drafts[runId] = text.v } }
         .onChange(of: draft) { if text.v != draft { text.v = draft } }
         .onChange(of: model.focusComposer, focusIfOpen)
+        .onChange(of: focused) { if focused { model.composerFocus = runId } else if model.composerFocus == runId { model.composerFocus = nil } }
+        .onDisappear { if model.composerFocus == runId { model.composerFocus = nil } }
         .onChange(of: model.focusPanel, initial: true) {
             guard model.focusPanel, runId == model.panelRun else { return }
             model.focusPanel = false
@@ -936,33 +1047,43 @@ struct Composer: View {
     @ViewBuilder var attachmentStrip: some View {
         if !items.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
+                HStack(spacing: 10.z) {
                     ForEach(items) { a in
-                        AttachmentChip(item: a) { remove(a) }
-                            .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                        AttachmentChip(item: a, edit: { inline(a) }) { remove(a) }
+                            .transition(.opacity)
                     }
                 }
-                .padding(.horizontal, 12).padding(.top, 14).padding(.bottom, 2)
+                .padding(.horizontal, 12.z).padding(.top, 14.z).padding(.bottom, 2.z)
             }
-            .transition(.opacity.combined(with: .move(edge: .bottom)))
+            .transition(.opacity)
         }
     }
 
     var editor: some View {
-        PromptEditor(text: $text.v, placeholder: live ? (model.canSteer(runId) ? "Steer this turn (↩), queue for after it (⌘↩), or interrupt and send (⌥↩)…" : "Queue a follow-up for when this turn ends…") : "Reply, paste an image, @ a file, # a session, / a skill…",
+        PromptEditor(text: $text.v, placeholder: placeholder,
                      source: .run(runId), exclude: runId, focused: $focused, onReturn: { send($0) }) { a in
             if !items.contains(where: { $0.id == a.id }) { add(a) }
         }
-        .padding(.horizontal, 12).padding(.top, 12)
+        .padding(.horizontal, 12.z).padding(.top, 12.z)
     }
 
+    /// Narrow, only what the box is for: the keys and triggers are in the tooltips and the hint.
+    var placeholder: String {
+        let short = barWidth.v > 0 && barWidth.v < 420.z
+        if !live { return short ? "Reply…" : "Reply, paste an image, @ a file, # a session, / a skill…" }
+        if !model.canSteer(runId) { return short ? "Queue a follow-up…" : "Queue a follow-up for when this turn ends…" }
+        return short ? "Steer this turn…" : "Steer this turn (↩), queue for after it (⌘↩), or interrupt and send (⌥↩)…"
+    }
+
+    /// Inset 8pt, so the paperclip sits on the editor's text edge.
     var toolbar: some View {
         let agent = model.agentFor(runId)
-        return HStack(spacing: 4) {
+        return HStack(spacing: Self.gap) {
             // A narrow split pane drops the chips' labels first, then scrolls
             // them rather than overflowing.
             ViewThatFits(in: .horizontal) {
                 toolbarChips(agent, compact: false)
+                toolbarChips(agent, compact: false, access: true)
                 toolbarChips(agent, compact: true)
                 ScrollView(.horizontal, showsIndicators: false) { toolbarChips(agent, compact: true) }
                     .scrollBounceBehavior(.basedOnSize)
@@ -970,24 +1091,23 @@ struct Composer: View {
                     .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.9), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
             }
             Spacer(minLength: 0)
-            ContextButton(runId: runId, run: model.runData(runId), agent: agent, live: live)
-            if barWidth.v > 620 && !(live && trimmedEmpty && items.isEmpty) { Text(keyHint).font(T.ui(11)).foregroundStyle(T.text3).transition(.opacity) }
-            if live { stopButton.transition(.scale.combined(with: .opacity)) }
-            if !live || !trimmedEmpty || !items.isEmpty { sendButton.transition(.scale.combined(with: .opacity)) }
+            ContextButton(runId: runId, run: model.runData(runId), agent: agent, live: live, compact: barWidth.v > 0 && barWidth.v < 360.z)
+            if barWidth.v > 620.z && !(live && trimmedEmpty && items.isEmpty) { Text(keyHint).font(T.ui(11)).foregroundStyle(T.text3).fixedSize() }
+            if live { stopButton }
+            if !live || !trimmedEmpty || !items.isEmpty { sendButton }
         }
-        .padding(10)
-        .animation(M.pop, value: live)
-        .animation(M.pop, value: trimmedEmpty)
+        .padding(8.z)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth.v = $0 }
     }
 
-    func toolbarChips(_ agent: AgentKind, compact: Bool) -> some View {
-        HStack(spacing: 4) {
+    /// `access`: the access chip's label goes first, the model's effort and fast mode after.
+    func toolbarChips(_ agent: AgentKind, compact: Bool, access: Bool? = nil) -> some View {
+        HStack(spacing: Self.gap) {
             Button { Attachment.pick().forEach { add($0) } } label: { ComposerChip(icon: "paperclip", text: "") }
                 .buttonStyle(.plain).help("Attach images or files (or paste / drop them here)")
-            AgentModelPicker(agent: agent, modelId: value(agent == .claude ? "model" : "agentModel").string, effort: value("effort").string,
-                             pick: { a, m in pickModel(a, m, was: agent) }, setEffort: { e in Task { await model.setOpts(runId, ["effort": e]) } }, compact: compact)
-            AccessPicker(agent: agent, mode: value("permissionMode").string, compact: compact) { m in Task { await model.setOpts(runId, ["permissionMode": m]) } }
+            AgentModelPicker(agent: agent, modelId: value(agent == .claude ? "model" : "agentModel").string, effort: value("effort").string, fast: value("fast").bool,
+                             pick: { a, m, o in pickModel(a, m, was: agent, with: o) }, tune: { o in Task { await model.setOpts(runId, o) } }, compact: compact)
+            AccessPicker(agent: agent, mode: value("permissionMode").string, compact: access ?? compact) { m in Task { await model.setOpts(runId, ["permissionMode": m]) } }
         }
     }
 
@@ -999,12 +1119,11 @@ struct Composer: View {
     /// While a turn streams: stop it, like every chat app's stop square (⌘.).
     var stopButton: some View {
         Button { Task { await model.stop(runId) } } label: {
-            RoundedRectangle(cornerRadius: 2.5).fill(T.panel).frame(width: 9, height: 9)
+            RoundedRectangle(cornerRadius: 2.5.z).fill(T.panel).frame(width: 10.z, height: 10.z)
                 .frame(width: SendButton.size, height: SendButton.size)
                 .background(SendButton.shape.fill(T.text))
-                .overlay(SendButton.shape.stroke(T.text.opacity(0.25), lineWidth: 3).scaleEffect(1.18).opacity(0.6))
         }
-        .buttonStyle(Pressable(scale: 0.88))
+        .buttonStyle(Pressable())
         .tooltip("Stop the running turn (\(KeyMap.shared.label("stop")))")
     }
 
@@ -1017,8 +1136,8 @@ struct Composer: View {
 
     @ViewBuilder var dropOverlay: some View {
         if dropping.v {
-            RoundedRectangle(cornerRadius: 12, style: .continuous).fill(T.accent.opacity(0.12))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(T.accent, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
+            RoundedRectangle(cornerRadius: 12.z, style: .continuous).fill(T.accent.opacity(0.12))
+                .overlay(RoundedRectangle(cornerRadius: 12.z, style: .continuous).stroke(T.accent, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
                 .overlay(Label("Drop to attach", systemImage: "paperclip").font(T.ui(13, .medium)).foregroundStyle(T.accent))
                 .transition(.opacity)
                 .allowsHitTesting(false)
@@ -1037,8 +1156,8 @@ struct Composer: View {
 
     /// Agent and model change together. Switching agents mid-session hands
     /// the work over: the next agent's first turn opens with a briefing.
-    func pickModel(_ a: AgentKind, _ m: String, was: AgentKind) {
-        var patch: [String: Any] = ["agent": a.rawValue]
+    func pickModel(_ a: AgentKind, _ m: String, was: AgentKind, with opts: [String: Any] = [:]) {
+        var patch: [String: Any] = opts.merging(["agent": a.rawValue]) { $1 }
         patch[a == .claude ? "model" : "agentModel"] = m
         Task { await model.setOpts(runId, patch) }
         if a != was && model.runData(runId)["messages"].array.contains(where: { $0["role"].string == "assistant" }) {
@@ -1076,6 +1195,12 @@ struct Composer: View {
     }
 
     func remove(_ a: Attachment) { model.attachments[runId]?.removeAll { $0.id == a.id } }
+
+    func inline(_ a: Attachment) {
+        remove(a)
+        text.v = Attachment.inline(a, after: text.v)
+        focused = true
+    }
 }
 
 struct ComposerChip: View {
@@ -1084,13 +1209,13 @@ struct ComposerChip: View {
     var warn = false
     @StateObject private var hover = Box(false)
     var body: some View {
-        HStack(spacing: 5) {
-            Image(systemName: icon).font(.system(size: 11))
+        HStack(spacing: 5.z) {
+            Image(systemName: icon).font(T.ui(11))
             if !text.isEmpty { Text(text).font(T.ui(12, .medium)) }
         }
         .foregroundStyle(warn ? T.orange : T.text2)
-        .padding(.horizontal, 8).frame(minWidth: B.regular).frame(height: B.regular)
-        .background(RoundedRectangle(cornerRadius: B.radius(B.regular), style: .continuous).fill(hover.v ? T.hover : .clear))
+        .padding(.horizontal, 8.z).frame(minWidth: B.regular.z).frame(height: B.regular.z)
+        .background(RoundedRectangle(cornerRadius: B.radius(B.regular).z, style: .continuous).fill(hover.v ? T.hover : .clear))
         .hoverBox(hover)
     }
 }
@@ -1212,16 +1337,15 @@ struct MarkdownText: View {
 
 
 private struct ComposerFrame: ViewModifier {
+    @Environment(\.paneNarrow) var narrow
     let focused: Bool
 
     func body(content: Content) -> some View {
         content
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(T.raised))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(focused ? T.accent.opacity(0.6) : T.line, lineWidth: 1))
-            .shadow(color: focused ? T.accent.opacity(0.18) : T.shade.opacity(0.2), radius: focused ? 10 : 6, y: 2)
-            .animation(M.hover, value: focused)
-            .padding(.horizontal, 32).padding(.bottom, 20).padding(.top, 8)
-            .frame(maxWidth: 920)
+            .background(RoundedRectangle(cornerRadius: 12.z, style: .continuous).fill(T.raised))
+            .overlay(RoundedRectangle(cornerRadius: 12.z, style: .continuous).stroke(focused ? T.focus : T.line, lineWidth: 1))
+            .padding(.horizontal, narrow ? 12.z : 32.z).padding(.bottom, narrow ? 12.z : 20.z).padding(.top, 8.z)
+            .frame(maxWidth: 920.z)
             .frame(maxWidth: .infinity)
     }
 }

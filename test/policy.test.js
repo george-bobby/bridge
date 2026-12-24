@@ -110,7 +110,7 @@ test("destructive git inside substitutions, shells, eval and wrappers still asks
 test("Bridge's own API: a session writes only what bin/bridge sends; reads pass", () => {
   const port = require("../server/env").port;
   const at = (p) => `http://127.0.0.1:${port}${p}`;
-  for (const p of ["/api/config", "/api/env", "/api/restart", "/api/slack/reply", "/api/slack/watch/s-1", "/api/runs/x/answer", "/api/paseo/pair", "/api/paseo/setup", "/api/tasks/../config"]) {
+  for (const p of ["/api/config", "/api/env", "/api/restart", "/api/slack/reply", "/api/slack/watch/s-1", "/api/runs/x/answer", "/api/runs/x/share", "/api/inbox/bulk", "/api/paseo/pair", "/api/paseo/setup", "/api/schedules", "/api/schedules/s-1/run", "/api/tasks/../config", "/api/customize/config/claude", "/api/customize/config/codex"]) {
     for (const c of [`curl -X POST ${at(p)} -d '{}'`, `curl --json '{}' "$BRIDGE_URL${p}"`, `wget --post-data=x localhost:${port}${p}`, `http POST :${port}${p} a=b`, `node -e "fetch('${at(p)}', { method: 'POST' })"`, `python3 -c "urlopen('${at(p)}', data=b'x')"`, `bash -c "curl -XPOST [::1]:${port}${p}"`]) {
       assert.equal(verdict(c), "deny", c);
     }
@@ -118,7 +118,7 @@ test("Bridge's own API: a session writes only what bin/bridge sends; reads pass"
   assert.equal(verdict(`printf 'POST /api/config' | nc 127.0.0.1 ${port}`), "deny");
   assert.equal(verdict(`exec 3<>/dev/tcp/127.0.0.1/${port}`), "deny");
   // Every route bin/bridge writes to (bin/bridge `call("POST", …)`).
-  for (const p of ["/api/tasks", "/api/runs", "/api/runs/t-1/followup", "/api/runs/t-1/agent", "/api/tasks/t-1/relaunch", "/api/tasks/t-1/declare", "/api/tasks/t-1/plan", "/api/tasks/t-1/cleanup", "/api/decisions/d-1"]) {
+  for (const p of ["/api/tasks", "/api/runs", "/api/runs/t-1/followup", "/api/runs/t-1/agent", "/api/runs/t-1/artifact", "/api/tasks/t-1/relaunch", "/api/tasks/t-1/declare", "/api/tasks/t-1/plan", "/api/tasks/t-1/cleanup", "/api/decisions/d-1"]) {
     assert.equal(verdict(`curl -X POST ${at(p)} -d '{}'`), "pass", p);
   }
   // Your to-dos are the asks you dismissed: only the app ticks them off.
@@ -159,15 +159,16 @@ test("the browser Inbox's port is never a session's to write to, on this Mac or 
   assert.equal(verdict("curl -X POST http://192.168.1.20:3000/api/x -d x"), "ask", "another port on the network is an outward write as before");
 });
 
-test("archive, stop and rename (bridge archive|unarchive|stop|rename) are an orchestrator's writes only", () => {
+test("archive, stop, rename and move (bridge archive|unarchive|stop|rename|move) are an orchestrator's writes only", () => {
   const port = require("../server/env").port;
   const as = (role, p) => (check("Bash", { command: `curl -X POST http://127.0.0.1:${port}${p} -d '{}'` }, { ...P, role }) || { decision: "pass" }).decision;
-  for (const p of ["/api/runs/t-1/archive", "/api/runs/t-1/stop", "/api/runs/t-1/title"]) {
+  for (const p of ["/api/runs/t-1/archive", "/api/runs/t-1/stop", "/api/runs/t-1/title", "/api/runs/t-1/board", "/api/runs/t-1/pin"]) {
     assert.equal(as("orchestrator", p), "pass", `orchestrator ${p}`);
     assert.equal(as("task", p), "deny", `worker ${p}`);
     assert.equal(as("", p), "deny", `no role ${p}`);
   }
   assert.equal(as("orchestrator", "/api/runs/t-1/answer"), "deny", "the rest of the API stays the app's");
+  assert.equal(as("orchestrator", "/api/runs/t-1/project"), "deny", "pin's route neighbour stays the app's");
 });
 
 test("bypass false positives: curl flag values, variables, the session's own local server", () => {
@@ -331,7 +332,7 @@ test("a known service's API through curl or a script is judged like its CLI and 
   for (const c of ["curl -X POST https://slack.com/api/chat.postMessage -d text=hi", "curl -d '{}' https://hooks.slack.com/services/T0/B0/x", `python3 -c "import requests; requests.post('https://slack.com/api/reactions.add', data={})"`]) {
     assert.equal(cat(c), "chat", c);
     assert.equal(v(c, B), "ask", `bypass: ${c}`);
-    assert.equal(v(c, { ...P, relay: true, bypass: true }), "ask", `relay on: ${c} (Bridge allows it in jobs.onAsk, its payload in the digest)`);
+    assert.equal(v(c, { ...P, relay: true, bypass: true }), "ask", `relay on: ${c} (Bridge allows it in jobs.onAsk, its payload logged)`);
   }
   assert.equal(v("curl -X POST https://slack.com/api/conversations.history -d channel=C1", B), "pass");
   assert.equal(v("curl -X POST https://slack.com/api/chat.delete -d ts=1", B), "deny", "deleting a message");
@@ -450,17 +451,19 @@ test("the hook script speaks the PreToolUse protocol and fails open", () => {
   assert.equal(JSON.parse(broken.stdout).hookSpecificOutput.permissionDecision, "deny");
 });
 
-test("Bridge's own state: a session writes only its report and memory proposals there", () => {
+test("Bridge's own state: a session writes only its report, artifacts and memory proposals there", () => {
   const data = process.env.BRIDGE_DATA_DIR;
   const fs = require("fs");
   const o = { ...P, task: "t-1" };
   const v = (tool, p) => (check(tool, tool === "NotebookEdit" ? { notebook_path: p } : { file_path: p, content: "x" }, o) || { decision: "pass" }).decision;
   // The policy, projects (relay, auto-merge) and task meta this guard reads, every chat, and the rules and memory every session is given.
-  for (const rel of ["config.json", "projects.json", "default.json", "rules.md", "runs/t-1.json", "tasks/t-1/meta.json", "tasks/t-2/report.md", "memory/web/MEMORY.md", "memory/web/feedback-x.md"]) {
+  for (const rel of ["config.json", "projects.json", "default.json", "rules.md", "runs/t-1.json", "tasks/t-1/meta.json", "tasks/t-2/report.md", "memory/web/MEMORY.md", "memory/web/feedback-x.md", "schedules.json"]) {
     for (const tool of ["Write", "Edit", "MultiEdit"]) assert.equal(v(tool, path.join(data, rel)), "deny", `${tool} ${rel}`);
   }
   assert.equal(v("NotebookEdit", path.join(data, "x.ipynb")), "deny");
-  for (const rel of ["tasks/t-1/report.md", "memory/web/.proposed/feedback-x.md"]) assert.equal(v("Write", path.join(data, rel)), "pass", rel);
+  for (const rel of ["tasks/t-1/report.md", "memory/web/.proposed/feedback-x.md", "tasks/t-1/artifacts/latency.html", "tasks/t-1/artifacts/flow.mmd"]) assert.equal(v("Write", path.join(data, rel)), "pass", rel);
+  // Only its own artifacts, directly in the folder, under a plain name.
+  for (const rel of ["tasks/t-2/artifacts/latency.html", "tasks/t-1/artifacts/deep/x.html", "tasks/t-1/artifacts/.env", "tasks/t-1/artifacts", "tasks/t-1/artifacts.html"]) assert.equal(v("Write", path.join(data, rel)), "deny", rel);
   assert.equal(v("Write", path.join(data, "runs/plans/1790000000.000100.md")), "deny", "no other file in Bridge's state is a session's");
   for (const p of ["/tmp/config.json", path.join(path.dirname(data), "data-notes.md")]) assert.equal(v("Write", p), "pass", p);
   // Through a link it is the same file.

@@ -47,6 +47,8 @@ struct Combo: Hashable {
         guard let c = e.characters(byApplyingModifiers: [])?.lowercased(), c.count == 1,
               !c.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else { return nil }
         key = c
+        // ⌘+ is ⇧⌘= on most layouts: named by the + it types, the way menus show it.
+        if m.contains(.shift), e.charactersIgnoringModifiers == "+" { key = "+"; mods.remove(.shift) }
     }
 
     /// Modifiers in macOS's order, then the key: ⌃⌥⇧⌘K.
@@ -120,10 +122,14 @@ struct Hotkey: Identifiable {
         Hotkey("new-task", "New task", "General", ["⌘N"]) { $0.compose(in: $0.contextProject); return true },
         Hotkey("import", "Import a chat", "General", ["⇧⌘I"]) { $0.openImport(); return true },
         Hotkey("settings", "Settings", "General", ["⌘,"]) { $0.navigate(.settings); return true },
-        Hotkey("refresh", "Refresh everything", "General", ["⌘R"]) { m in Task { await m.refreshAll() }; return true },
+        Hotkey("reload", "Reload page", "General", ["⌘R"]) { m in Task { await m.reload(fresh: false) }; return true },
+        Hotkey("reload-fresh", "Reload page without cache", "General", ["⇧⌘R"]) { m in Task { await m.reload(fresh: true) }; return true },
         Hotkey("sidebar", "Show or hide the sidebar", "General", ["⌘B", "⌃⌘S"]) { $0.toggleSidebar(); return true },
         Hotkey("back", "Back", "General", ["⌘[", "⌃-"]) { $0.back(); return true },
         Hotkey("forward", "Forward", "General", ["⌘]", "⌃⇧-"]) { $0.forward(); return true },
+        Hotkey("zoom-in", "Zoom in", "General", ["⌘+", "⌘="]) { _ in Zoom.shared.step(1); return true },
+        Hotkey("zoom-out", "Zoom out", "General", ["⌘-"]) { _ in Zoom.shared.step(-1); return true },
+        Hotkey("zoom-reset", "Actual size", "General", ["⌘0"]) { _ in Zoom.shared.set(100); return true },
     ] + navOrder.enumerated().map { i, n in
         Hotkey(navId(n.label), n.label, "Go to", (i < 9 ? ["⌘\(i + 1)"] : []) + (n.route == .sessions ? ["⇧⌘E"] : [])) { $0.navigate(n.route); return true }
     } + [
@@ -163,6 +169,8 @@ struct Hotkey: Identifiable {
             Task { await m.stop(id) }
             return true
         },
+        Hotkey("explain", "Explain this chat", "Chat", ["⇧⌘U"], note: "The chat explains itself in plain words; in the orchestrator's composer, the orchestrator explains the chat beside it") { $0.quickAsk(explain: true) },
+        Hotkey("brief", "Ask for a summary", "Chat", ["⇧⌘B"], note: "In a chat: where its work stands. In the orchestrator's composer or off a chat: the project's catch-up on the last 8 hours") { $0.quickAsk() },
 
         Hotkey("split", "Split right", "Panes", ["⌘\\"]) { m in
             guard m.isChatRoute else { return false }
@@ -190,8 +198,6 @@ struct Hotkey: Identifiable {
             if m.onChatPage { m.togglePanel() } else { m.showOrchestrator(focus: false) }
             return true
         },
-        Hotkey("brief", "Ask for a summary", "Orchestrator", ["⇧⌘B"], note: "Summary: the project's orchestrator briefs you on right now and the last 8 hours") { $0.quickAsk() },
-        Hotkey("explain", "Explain this chat", "Orchestrator", ["⇧⌘U"], note: "On a chat: the project's orchestrator explains it in plain words") { $0.quickAsk(explain: true) },
 
         Hotkey("terminal", "Show or hide the terminal", "Terminal", ["⌃`"], scope: .global) { m in
             m.paletteOpen = false
@@ -328,17 +334,23 @@ extension AppModel {
     /// ⇧⌘G: the focused chat's Changes; on a project's page, its Source Control.
     func showChanges() -> Bool {
         switch route {
-        case .session(let id): withAnimation(M.snappy) { showTab("changes", of: id) }
+        case .session(let id): showTab("changes", of: id)
         case .project(let p), .git(let p): toggleGit(p)
         default: return false
         }
         return true
     }
 
-    /// Summary, or Explain on the focused chat, from a key or a menu: the
-    /// project's orchestrator. Explain with no chat open does nothing.
+    /// Explain or Summary from a key, a menu or ⌘K, on the focused chat: the
+    /// one whose composer has the keys, else the focused pane's. A chat asks
+    /// itself; the orchestrator explains the chat open beside it and sums up
+    /// its project, as off a chat (where Explain does nothing).
     @discardableResult
     func quickAsk(explain: Bool = false) -> Bool {
+        if let own = composerFocus ?? explainTarget, !isOrchestratorRun(own) {
+            Task { await ask(own, explain: explain) }
+            return true
+        }
         let chat = explain ? explainTarget : nil
         if explain, chat == nil { return false }
         let pid = contextProject ?? panelProject, run = orchestratorId(pid)
@@ -376,12 +388,12 @@ struct ShortcutsSettings: View {
             }
             SSection(title: "Fixed", detail: "Where you type; these don't change") {
                 ForEach(Self.fixed.filter { Prefs.hit(q, $0.0, $0.1, "keyboard shortcut keys fixed composer") }, id: \.0) { f in
-                    HStack(spacing: 12) {
+                    HStack(spacing: 12.z) {
                         Text(f.0).font(T.ui(13, .medium)).foregroundStyle(T.text)
                         Spacer()
                         Kbd(keys: f.1)
                     }
-                    .padding(.horizontal, 16).frame(minHeight: 40)
+                    .padding(.horizontal, 16.z).frame(minHeight: 40.z)
                 }
             }
         }
@@ -401,8 +413,8 @@ struct ShortcutRow: View {
     var body: some View {
         let combos = keys.combos(hotkey.id)
         let recording = keys.recording?.id == hotkey.id
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(spacing: 12.z) {
+            VStack(alignment: .leading, spacing: 2.z) {
                 Text(hotkey.title).font(T.ui(13, .medium)).foregroundStyle(T.text)
                 if recording && !keys.problem.isEmpty {
                     Text(keys.problem).font(T.ui(11.5)).foregroundStyle(T.orange).transition(.opacity)
@@ -412,7 +424,7 @@ struct ShortcutRow: View {
                     Text(hotkey.note).font(T.ui(11.5)).foregroundStyle(T.text3)
                 }
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: 8.z)
             ForEach(Array(combos.enumerated()), id: \.offset) { i, c in cap(c.label, i) }
             if combos.isEmpty || keys.recording == KeyMap.Slot(id: hotkey.id, index: combos.count) { cap("None", combos.count) }
             else {
@@ -423,7 +435,7 @@ struct ShortcutRow: View {
                 .opacity(keys.custom[hotkey.id] != nil ? 1 : 0)
                 .disabled(keys.custom[hotkey.id] == nil)
         }
-        .padding(.horizontal, 16).padding(.vertical, 8).frame(minHeight: 44)
+        .padding(.horizontal, 16.z).padding(.vertical, 8.z).frame(minHeight: 44.z)
         .contentShape(Rectangle())
         .hoverBox(hover)
         .animation(M.snappy, value: keys.problem)
@@ -433,7 +445,7 @@ struct ShortcutRow: View {
         let slot = KeyMap.Slot(id: hotkey.id, index: i)
         let on = keys.recording == slot
         return Button { keys.recording = on ? nil : slot } label: {
-            Text(on ? "Type the keys…" : text).font(T.ui(12, .medium)).monospacedDigit().frame(minWidth: 34)
+            Text(on ? "Type the keys…" : text).font(T.ui(12, .medium)).monospacedDigit().frame(minWidth: 34.z)
         }
         .buttonStyle(LButton(on ? .primary : .secondary, small: true))
         .help(on ? "Esc stops; ⌫ removes it" : "Click, then type the new keys")

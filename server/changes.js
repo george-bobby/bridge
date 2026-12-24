@@ -13,6 +13,7 @@ const fs = require("fs");
 const path = require("path");
 const { execFile } = require("child_process");
 const env = require("./env");
+const accounts = require("./accounts");
 const { previews } = require("./previews");
 
 function git(args, cwd, timeout = 60000) {
@@ -21,9 +22,9 @@ function git(args, cwd, timeout = 60000) {
   );
 }
 
-const gh = (args, cwd) =>
+const gh = (args, cwd, extra = {}) =>
   new Promise((resolve, reject) =>
-    execFile("gh", args, { cwd, timeout: 60000, env: env.childEnv() }, (err, out, errOut) =>
+    execFile(env.ghBin(), args, { cwd, timeout: 60000, env: env.childEnv(extra) }, (err, out, errOut) =>
       err ? reject(new Error(String(errOut || err.message).trim().split("\n").slice(-2).join(" "))) : resolve(String(out).trim()),
     ),
   );
@@ -266,18 +267,77 @@ function shapeActivity(pr, inline, head = null) {
   };
 }
 
-/** A PR's review state, checks and comments, by URL. */
-async function activity(prUrl, { refresh = false } = {}) {
-  const m = String(prUrl || "").match(/^https:\/\/github\.com\/([A-Za-z0-9-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d+)/);
-  if (!m || /^\.+$/.test(m[2])) return { pr: null };
-  if (env.demo) return { pr: require("./demo").prActivity(prUrl) };
+const PR_KEY = /^https:\/\/github\.com\/([A-Za-z0-9-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d+)/;
+
+/** Bridge just changed these PRs (sources.prChanged): their activity is read again. */
+function forget(urls = []) {
+  for (const u of urls) {
+    const m = String(u || "").match(PR_KEY);
+    if (m) activityCache.delete(m[0]);
+  }
+}
+
+const UNSEEN = /Could not resolve to a (Repository|PullRequest)|HTTP 404/i;
+
+function ghProblem(message, [, owner, repo, number], as) {
+  const m = String(message || "");
+  if (/IP allow list/i.test(m)) return `${owner} allows only listed IP addresses, and this Mac's isn't one. Put a gh wrapper that goes through an allowed network first on your login shell's PATH, then restart the server.`;
+  if (UNSEEN.test(m) && Array.isArray(as)) return `None of gh's accounts (${as.join(", ")}) can see #${number} in ${owner}/${repo}, or it doesn't exist. Log in to one that can with gh auth login.`;
+  if (UNSEEN.test(m)) return `${as} can't see #${number} in ${owner}/${repo}, or it doesn't exist. In Settings › Projects, give this chat's project a GitHub account that can.`;
+  if (/ENOENT/.test(m)) return "Bridge can't find gh. Install it, or add its folder to Extra PATH (Settings › Advanced).";
+  if (/gh auth login|HTTP 401/i.test(m)) return `gh isn't logged in as ${as}: run gh auth login.`;
+  const line = m.split("\n")[0].trim();
+  return line.length > 200 ? `${line.slice(0, 199)}…` : line || "gh failed without saying why";
+}
+
+/**
+ * A PR's review state, checks and comments, by URL, read as `account` (the
+ * chat's project's); with none, as gh's accounts in turn, its active one
+ * first, as the GitHub page reads them all: the first that can see it.
+ */
+async function activity(prUrl, { refresh = false, account = null } = {}) {
+  const m = String(prUrl || "").match(PR_KEY);
+  if (!m || /^\.+$/.test(m[2])) throw new Error(prUrl ? "That isn't a GitHub pull request link" : "This chat links no pull request");
+  const login = (account && account.login) || "";
+  const host = (account && account.host) || "github.com";
+  const others = async () => (await accounts.list()).filter((a) => a.host === host).sort((a, b) => b.active - a.active).map((a) => a.login);
+  if (env.demo) {
+    try {
+      return { pr: require("./demo").prActivity(prUrl) };
+    } catch (e) {
+      throw new Error(ghProblem(e.message, m, login || (await others())[0] || "gh's active account"));
+    }
+  }
   const key = m[0];
   const hit = activityCache.get(key);
   if (!refresh && hit && Date.now() - hit.at < ACTIVITY_TTL) return hit.data;
-  const [view, inline, head] = await Promise.all([
-    gh(["pr", "view", key, "--json", PR_JSON]),
-    gh(["api", `repos/${m[1]}/${m[2]}/pulls/${m[3]}/comments?per_page=100`]).then((o) => JSON.parse(o || "[]")).catch(() => []),
-    gh(["api", "graphql", "-f", `query=${HEAD_QUERY}`, "-f", `owner=${m[1]}`, "-f", `name=${m[2]}`, "-F", `number=${m[3]}`])
+  const logins = login ? [login] : await others();
+  const tries = logins.length ? logins : [""];
+  let view = null;
+  let extra = {};
+  let failure = null; // [error, the account it came as]
+  for (const l of tries) {
+    const token = l ? await accounts.tokenFor(l, host) : "";
+    extra = token ? { GH_TOKEN: token, GH_HOST: host } : {};
+    try {
+      view = await gh(["pr", "view", key, "--json", PR_JSON], undefined, extra);
+      break;
+    } catch (e) {
+      // Only "can't see it" is worth asking the next account: an IP allow list or a missing gh refuses them all.
+      if (!UNSEEN.test(e.message)) {
+        failure = [e, l];
+        break;
+      }
+      failure = failure || [e, l];
+    }
+  }
+  if (view == null) {
+    const [e, l] = failure;
+    throw new Error(ghProblem(e.message, m, UNSEEN.test(e.message) && tries.length > 1 ? tries : l || "gh's active account"));
+  }
+  const [inline, head] = await Promise.all([
+    gh(["api", `repos/${m[1]}/${m[2]}/pulls/${m[3]}/comments?per_page=100`], undefined, extra).then((o) => JSON.parse(o || "[]")).catch(() => []),
+    gh(["api", "graphql", "-f", `query=${HEAD_QUERY}`, "-f", `owner=${m[1]}`, "-f", `name=${m[2]}`, "-F", `number=${m[3]}`], undefined, extra)
       .then((o) => {
         const n = JSON.parse(o).data.repository.pullRequest.commits.nodes[0];
         return n ? n.commit : null;
@@ -290,4 +350,4 @@ async function activity(prUrl, { refresh = false } = {}) {
   return data;
 }
 
-module.exports = { status, diff, commit, push, fetchRemote, pull, sync, graph, shapeCommit, show, openPr, activity, shapeActivity };
+module.exports = { status, diff, commit, push, fetchRemote, pull, sync, graph, shapeCommit, show, openPr, activity, forget, shapeActivity };

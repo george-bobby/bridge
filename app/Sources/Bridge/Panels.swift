@@ -17,6 +17,7 @@ struct MemoryView: View {
     @StateObject private var text = Box("")
     @StateObject private var saved = Box("")
     @StateObject private var loading = Box(false)
+    @StateObject private var failed = Box("")
     /// The project whose memories are loaded: `model.memoryProject` once any unsaved edits are settled.
     @StateObject private var shown = Box("")
 
@@ -38,13 +39,15 @@ struct MemoryView: View {
             pick()
         }
         .onChange(of: model.memorySelect) { if loaded { pick() } }
-        .onChange(of: model.memoryProposals) { Task { await reload() } }
+        .onChange(of: model.memoryProposals) { Task { await reload(); reread() } }
+        .onReload { _ in await reload() }
     }
 
     var header: some View {
-        PageHeader(title: "Memory", subtitle: "Shared by Claude Code, Codex, Cursor and Devin, one memory per project", icon: "book.closed") {
+        PageHeader(title: "Memory", icon: "book.closed") {
             LinkButton("Rules for every project") { model.openSettings(.rules) }
-                .help("Settings › Rules: the house rules every agent reads, in every project")
+                .help("Settings › Rules")
+            if model.memoryTab == "requests" && !model.memoryProposals.isEmpty { bulkActions }
             if model.memoryTab == "memories" {
                 projectPicker
                 actions
@@ -55,12 +58,19 @@ struct MemoryView: View {
                 .init(id: "memories", label: "Memories"),
             ], selection: Binding(get: { model.memoryTab }, set: switchTab))
         }
-        .animation(M.snappy, value: model.memoryTab)
+    }
+
+    /// Every request at once, each after a confirmation that counts them.
+    @ViewBuilder var bulkActions: some View {
+        Button("Discard all") { model.bulkMemory(approve: false) }.buttonStyle(LButton(.danger))
+        Button("Approve all") { model.bulkMemory(approve: true) }.buttonStyle(LButton())
+            .disabled(model.approvableMemories.isEmpty)
+            .help(model.approvableMemories.isEmpty ? "Every request needs fixing first" : "")
     }
 
     @ViewBuilder var requests: some View {
         if model.memoryProposals.isEmpty {
-            EmptyState(icon: "book.closed", title: "No memory requests", detail: "When an agent proposes something to remember, it lands here for you to approve.") {
+            EmptyState(icon: "book.closed", title: "No memory requests") {
                 Button { projectOpen.v.toggle() } label: { Label("View project", systemImage: "folder") }
                     .buttonStyle(LButton())
                     .popover(isPresented: $projectOpen.v, arrowEdge: .bottom) { projectPanel }
@@ -68,16 +78,17 @@ struct MemoryView: View {
         } else {
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    ForEach(model.memoryProposals, id: \.self) { MemoryProposalRow(p: $0).transition(.opacity.combined(with: .move(edge: .trailing))) }
+                    // Keyed by file, so a picked type updates its card in place.
+                    ForEach(model.memoryProposals.map { ("\($0["project"].string)/\($0["name"].string)", $0) }, id: \.0) { MemoryProposalRow(p: $0.1).transition(.opacity) }
                 }
-                .padding(.bottom, 14)
+                .padding(.bottom, 14.z)
             }
         }
     }
 
     var memories: some View {
         HStack(spacing: 0) {
-            sidebar.frame(width: 300)
+            sidebar.frame(width: 300.z)
             Rectangle().fill(T.line).frame(width: 1)
             editor
         }
@@ -89,7 +100,7 @@ struct MemoryView: View {
                 if let p = model.project(model.memoryProject) { ProjectBadge(project: p, size: 14) }
             }
         }
-        .buttonStyle(Pressable(scale: 0.97))
+        .buttonStyle(Pressable())
         .popover(isPresented: $projectOpen.v, arrowEdge: .bottom) { projectPanel }
     }
 
@@ -124,7 +135,7 @@ struct MemoryView: View {
                     SectionLabel(text: "Memories")
                 }
                 if !list.v.isNull && list.v["files"].array.isEmpty {
-                    Text("No memories yet. Agents propose them as they learn this project; approve them here.").font(T.ui(12)).foregroundStyle(T.text3).padding(16)
+                    Text("No memories yet").font(T.ui(12)).foregroundStyle(T.text3).padding(16.z)
                 }
                 ForEach(list.v["files"].array, id: \.self) { row($0, key: "m:") }
             }
@@ -134,11 +145,11 @@ struct MemoryView: View {
     func row(_ f: JSON, key: String) -> some View {
         let file = f["name"].string
         return HoverRow(selected: selected.v == key + file, height: 46) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 2.z) {
+                HStack(spacing: 6.z) {
                     Text(f["title"].nonEmpty ?? file).font(T.ui(12.5, .medium)).foregroundStyle(T.text).lineLimit(1)
                     if key == "p:" { Chip(text: f["updates"].bool ? "update" : "new") }
-                    if !f["type"].string.isEmpty { Chip(text: f["type"].string) }
+                    if key == "p:" || !f["type"].string.isEmpty { typeChip(f["type"].string) }
                 }
                 Text(f["desc"].nonEmpty ?? file).font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1)
             }
@@ -147,14 +158,22 @@ struct MemoryView: View {
         .onTapGesture { open(key + file) }
     }
 
+    /// Orange when Approve would refuse it: missing, or not one of the four.
+    func typeChip(_ type: String) -> some View {
+        Chip(text: type.isEmpty ? "no type" : type, tint: MemoryType(rawValue: type) == nil ? T.orange : nil)
+    }
+
     @ViewBuilder var editor: some View {
         if selected.v.isEmpty {
-            EmptyState(icon: "book.closed", title: "Pick a memory", detail: "Every agent reads these. Edit one and press ⌘S; approve a proposal to keep it.")
+            EmptyState(icon: "book.closed", title: "Pick a memory")
+        } else if !failed.v.isEmpty {
+            LoadError(title: "Couldn't open \(name)", message: failed.v) { read(selected.v) }
+                .padding(18.z).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         } else {
             TextEditor(text: $text.v)
                 .font(T.mono(12.5))
                 .scrollContentBackground(.hidden)
-                .padding(18)
+                .padding(18.z)
                 .disabled(loading.v)
                 .opacity(loading.v ? 0.5 : 1)
         }
@@ -191,6 +210,18 @@ struct MemoryView: View {
         open(key)
     }
 
+    /// The open proposal changed on disk (its type picked on Requests): an
+    /// unedited buffer takes the new text.
+    func reread() {
+        let key = selected.v
+        guard isProposal, !dirty, !loading.v else { return }
+        Task {
+            guard let f = try? await API.get("/api/memory/file?name=\(API.q(name))&proposed=1&\(q)"), selected.v == key, !dirty else { return }
+            text.v = f["text"].string
+            saved.v = text.v
+        }
+    }
+
     /// Asks before throwing away unsaved edits; true when it's fine to move on.
     func leave() -> Bool { !dirty || confirmDiscard(name) }
 
@@ -217,13 +248,23 @@ struct MemoryView: View {
     func open(_ key: String) {
         guard key != selected.v, leave() else { return }
         selected.v = key
+        read(key)
+    }
+
+    func read(_ key: String) {
         loading.v = true
+        failed.v = ""
         let proposed = key.hasPrefix("p:") ? "&proposed=1" : ""
         Task {
-            guard let f = try? await API.get("/api/memory/file?name=\(API.q(String(key.dropFirst(2))))\(proposed)&\(q)"), selected.v == key else { return }
-            text.v = f["text"].string
-            saved.v = text.v
-            loading.v = false
+            do {
+                let f = try await API.get("/api/memory/file?name=\(API.q(String(key.dropFirst(2))))\(proposed)&\(q)")
+                guard selected.v == key else { return }
+                text.v = f["text"].string
+                saved.v = text.v
+                loading.v = false
+            } catch {
+                if selected.v == key { failed.v = error.localizedDescription }
+            }
         }
     }
 
@@ -256,34 +297,38 @@ struct MemoryView: View {
 }
 
 /// A memory an agent proposed: what it says, its project, and anything that
-/// makes it not worth approving as is. Approve keeps it as written; Edit opens
+/// makes it not worth approving as is. Approve keeps it as written, once it has
+/// a description and a type (the picker saves one into the file); Edit opens
 /// it in its project's Memories.
 struct MemoryProposalRow: View {
     @Environment(AppModel.self) var model
     let p: JSON
     @StateObject private var busy = Box(false)
 
+    var type: MemoryType? { MemoryType(rawValue: p["type"].string) }
+    var blocked: Bool { p["desc"].nonEmpty == nil || type == nil }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 14.z) {
             summary
             controls
         }
-        .padding(18)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(T.raised.opacity(0.45)))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(T.line, lineWidth: 1))
-        .padding(.horizontal, 20).padding(.top, 14)
+        .padding(18.z)
+        .background(RoundedRectangle(cornerRadius: 12.z, style: .continuous).fill(T.raised.opacity(0.45)))
+        .overlay(RoundedRectangle(cornerRadius: 12.z, style: .continuous).stroke(T.line, lineWidth: 1))
+        .padding(.horizontal, 20.z).padding(.top, 14.z)
         .disabled(busy.v)
     }
 
     var summary: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 8.z) {
             chips
             Text(inline(p["desc"].nonEmpty ?? p["title"].string)).font(T.ui(14, .semibold)).foregroundStyle(T.text)
                 .fixedSize(horizontal: false, vertical: true)
             if let body = p["body"].nonEmpty {
                 Text(body).font(T.mono(11.5)).foregroundStyle(T.text2).lineLimit(6)
-                    .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(T.panel))
+                    .padding(10.z).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 6.z).fill(T.panel))
             }
             if let issue = p["problem"].nonEmpty { Label(issue, systemImage: "exclamationmark.triangle.fill").font(T.ui(12)).foregroundStyle(T.orange) }
         }
@@ -294,9 +339,8 @@ struct MemoryProposalRow: View {
     }
 
     var chips: some View {
-        HStack(spacing: 8) {
-            Chip(text: p["updates"].bool ? "Update" : "New memory", icon: "book.closed.fill", tint: T.accent)
-            if let type = p["type"].nonEmpty { Chip(text: type) }
+        HStack(spacing: 8.z) {
+            Chip(text: p["updates"].bool ? "Update" : "New", icon: "book.closed.fill", tint: T.accent)
             Text(verbatim: "\(p["projectName"].nonEmpty ?? p["project"].string) · \(p["name"].string)").font(T.ui(12.5, .medium)).foregroundStyle(T.text2).lineLimit(1)
             Spacer()
             Text(Fmt.ago(p["mtime"].double)).font(T.ui(11.5)).foregroundStyle(T.text3)
@@ -304,10 +348,12 @@ struct MemoryProposalRow: View {
     }
 
     var controls: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 8.z) {
             Button("Discard") { decide(false) }.buttonStyle(LButton(.danger))
             Button("Approve") { decide(true) }.buttonStyle(LButton(p["problem"].nonEmpty == nil ? .primary : .secondary))
+                .disabled(blocked)
             Spacer()
+            MemoryTypePicker(type: p["type"].string, snapshot: p == model.memoryProposals.first, pick: setType)
             Button { edit() } label: { Label("Edit", systemImage: "pencil") }.buttonStyle(LButton()).help("Edit it first, then approve")
         }
     }
@@ -317,6 +363,170 @@ struct MemoryProposalRow: View {
     func decide(_ approve: Bool) {
         busy.v = true
         Task { await model.decideMemory(p, approve: approve); busy.v = false }
+    }
+
+    func setType(_ t: MemoryType) {
+        busy.v = true
+        Task {
+            await model.act { try await API.post("/api/memory/type", ["project": p["project"].string, "name": p["name"].string, "type": t.rawValue]) }
+            busy.v = false
+        }
+    }
+}
+
+/// The four memory types, as Claude Code's own memory defines them
+/// (`metadata.type`, server/memory.js `TYPES`).
+enum MemoryType: String, CaseIterable {
+    case user, feedback, project, reference
+
+    var label: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+    var icon: String {
+        switch self {
+        case .user: return "person"
+        case .feedback: return "text.bubble"
+        case .project: return "flag"
+        case .reference: return "link"
+        }
+    }
+    var meaning: String {
+        switch self {
+        case .user: return "Your role, expertise and working preferences"
+        case .feedback: return "Corrections you give and approaches you confirm"
+        case .project: return "Ongoing work, deadlines and decisions not in the code"
+        case .reference: return "Where to find things outside the repo, like a tracker"
+        }
+    }
+}
+
+/// A proposal's type, picked from the four with their meanings. A missing or
+/// unknown one shows in orange until it's picked.
+struct MemoryTypePicker: View {
+    let type: String
+    /// The newest request's: the `memory-type` snapshot page opens it.
+    var snapshot = false
+    let pick: (MemoryType) -> Void
+    @StateObject private var open = Box(false)
+    @ObservedObject private var data = ComposerData.shared
+
+    var body: some View {
+        let known = MemoryType(rawValue: type)
+        Button { open.v.toggle() } label: {
+            PickerChip(text: known?.label ?? (type.isEmpty ? "No type" : type), warn: known == nil, open: open.v) {
+                Image(systemName: known?.icon ?? "questionmark.circle").font(T.ui(11, .medium)).foregroundStyle(known == nil ? T.orange : T.text3)
+            }
+        }
+        .buttonStyle(Pressable())
+        .help(known.map { "\($0.label): \($0.meaning)" } ?? "Pick a type before approving")
+        .popover(isPresented: $open.v, arrowEdge: .bottom) {
+            MemoryTypePanel(current: known) { t in open.v = false; if t != known { pick(t) } } close: { open.v = false }
+        }
+        .onChange(of: data.snapshotOpen) { if snapshot { open.v = data.snapshotOpen == "memory-type" } }
+        .task { if snapshot && data.snapshotOpen == "memory-type" { try? await Task.sleep(nanoseconds: 600_000_000); open.v = true } }
+    }
+}
+
+struct MemoryTypePanel: View {
+    let current: MemoryType?
+    let pick: (MemoryType) -> Void
+    let close: () -> Void
+    @StateObject private var hi = Box(0)
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let all = MemoryType.allCases
+        VStack(spacing: 1) {
+            ForEach(Array(all.enumerated()), id: \.element) { i, t in
+                Button { pick(t) } label: {
+                    PickRow(title: t.label, subtitle: t.meaning, checked: t == current, highlighted: hi.v == i) {
+                        Image(systemName: t.icon).font(T.ui(12, .medium)).foregroundStyle(T.text2)
+                    } trail: { EmptyView() }
+                }
+                .buttonStyle(.plain)
+                .onHover { if $0 { hi.v = i } }
+            }
+        }
+        .padding(5.z)
+        .frame(width: 420.z)
+        .background(T.raised)
+        .focusable()
+        .focusEffectDisabled()
+        .focused($focused)
+        .onKeyPress(.upArrow) { hi.v = (hi.v + all.count - 1) % all.count; return .handled }
+        .onKeyPress(.downArrow) { hi.v = (hi.v + 1) % all.count; return .handled }
+        .onKeyPress(.return) { pick(all[hi.v]); return .handled }
+        .onKeyPress(.escape) { close(); return .handled }
+        .onAppear { hi.v = current.flatMap { all.firstIndex(of: $0) } ?? 0; DispatchQueue.main.async { focused = true } }
+    }
+}
+
+/// Approve All and Discard All on the sidebar's Memory row. One with nothing
+/// to act on is disabled, with why under its name.
+struct MemoryMenu: View {
+    @Environment(AppModel.self) var model
+
+    var body: some View {
+        let none = model.memoryProposals.isEmpty ? "No memory requests" : nil
+        item("Approve All…", "checkmark.circle", off: none ?? (model.approvableMemories.isEmpty ? "Every request needs fixing first" : nil)) { model.bulkMemory(approve: true) }
+        item("Discard All…", "xmark.circle", off: none) { model.bulkMemory(approve: false) }
+    }
+
+    func item(_ title: String, _ icon: String, off reason: String?, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label {
+                Text(title)
+                if let reason { Text(reason) }
+            } icon: { Image(systemName: icon) }
+        }
+        .disabled(reason != nil)
+    }
+}
+
+extension AppModel {
+    /// What Approve All approves: every request without a problem.
+    var approvableMemories: [JSON] { memoryProposals.filter { $0["problem"].string.isEmpty } }
+
+    /// Approve All or Discard All, on exactly what the confirmation counted:
+    /// the server acts on those files only, and judges each again.
+    func bulkMemory(approve: Bool) {
+        let items = approve ? approvableMemories : memoryProposals
+        guard !items.isEmpty else { return }
+        let left = approve ? memoryProposals.filter { !$0["problem"].string.isEmpty } : []
+        let names: [String] = items.map { p in "\(AppModel.whose(p)) · \(p["desc"].nonEmpty ?? p["name"].string)" }
+        var detail: String = approve ? "Each goes into its project's memory, which every agent reads." : "No agent will see them. This can't be undone."
+        detail += "\n\n\(AppModel.listed(names))"
+        if !left.isEmpty {
+            let why: [String] = left.map { p in "\(AppModel.whose(p)) · \(p["name"].string): \(p["problem"].string.components(separatedBy: ": ")[0])" }
+            detail += "\n\n\(left.count == 1 ? "1 stays" : "\(left.count) stay") for you to fix first:\n\(AppModel.listed(why))"
+        }
+        let a = NSAlert()
+        a.messageText = "\(approve ? "Approve" : "Discard") \(AppModel.memories(items.count))?"
+        a.informativeText = detail
+        // Wide enough for one line per memory: a short list would get the narrow alert, which wraps them.
+        a.accessoryView = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 0))
+        a.addButton(withTitle: approve ? "Approve all" : "Discard all")
+        a.addButton(withTitle: "Cancel")
+        a.buttons.first?.hasDestructiveAction = !approve
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        Task {
+            await act {
+                let out = try await API.post("/api/memory/bulk", ["action": approve ? "approve" : "discard", "items": items.map { ["project": $0["project"].string, "name": $0["name"].string] }])
+                let done = out["done"].int, skipped = out["skipped"].array.count + left.count, gone = out["gone"].int
+                let verb = approve ? "Approved" : "Discarded"
+                var said: String = done > 0 ? "\(verb) \(AppModel.memories(done))" : "Nothing \(verb.lowercased())"
+                if skipped > 0 { said += "; \(skipped) left to fix" }
+                if gone > 0 { said += "; \(gone) already decided" }
+                self.say(said)
+            }
+        }
+    }
+
+    private static func memories(_ n: Int) -> String { n == 1 ? "1 memory" : "\(n) memories" }
+    private static func whose(_ p: JSON) -> String { p["projectName"].nonEmpty ?? p["project"].string }
+
+    /// Five lines at most, each cut to fit the alert, then how many more.
+    private static func listed(_ lines: [String]) -> String {
+        let cut = lines.map { $0.count > 58 ? "\($0.prefix(57))…" : $0 }
+        return (cut.prefix(5) + (cut.count > 5 ? ["and \(cut.count - 5) more"] : [])).joined(separator: "\n")
     }
 }
 
@@ -346,7 +556,7 @@ struct CommandPalette: View {
     @StateObject private var searching = Box(false)
     @FocusState private var focused: Bool
 
-    static let groups = ["Suggestions", "Actions", "Go to", "Settings", "Sessions", "Pull requests", "Issues", "Transcripts"]
+    static let groups = ["Suggestions", "Actions", "Go to", "Settings", "Sessions", "Schedules", "Pull requests", "Issues", "Transcripts"]
 
     var body: some View {
         let items = results
@@ -358,9 +568,9 @@ struct CommandPalette: View {
                 Hairline()
                 footer(items.count)
             }
-            .frame(width: 680)
+            .frame(width: 680.z)
             .floatingPanel(radius: 16)
-            .padding(.top, 96)
+            .padding(.top, 96.z)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onAppear {
@@ -379,24 +589,22 @@ struct CommandPalette: View {
     }
 
     var field: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "magnifyingglass").font(.system(size: 15, weight: .medium))
-                .foregroundStyle(query.v.isEmpty ? T.text3 : T.accent)
-                .animation(M.hover, value: query.v.isEmpty)
+        HStack(spacing: 12.z) {
+            Image(systemName: "magnifyingglass").font(T.ui(15, .medium))
+                .foregroundStyle(query.v.isEmpty ? T.text3 : T.text2)
             TextField("", text: $query.v, prompt: Text("Search or type a command…").foregroundStyle(T.text3))
                 .textFieldStyle(.plain).font(T.ui(16)).focused($focused)
                 .onSubmit { pick(results) }
-            if searching.v { ProgressView().controlSize(.small).transition(.opacity) }
+            if searching.v { ProgressView().controlSize(.small.z) }
             if !query.v.isEmpty {
                 Button { query.v = "" } label: {
-                    Image(systemName: "xmark.circle.fill").font(.system(size: 13)).foregroundStyle(T.text3)
+                    Image(systemName: "xmark.circle.fill").font(T.ui(13)).foregroundStyle(T.text3)
                 }
-                .buttonStyle(.plain).help("Clear").transition(.opacity)
+                .buttonStyle(.plain).help("Clear")
             }
             Kbd(keys: "esc")
         }
-        .padding(.horizontal, 18).frame(height: 56)
-        .animation(M.hover, value: query.v.isEmpty)
+        .padding(.horizontal, 18.z).frame(height: 56.z)
     }
 
     func list(_ items: [PaletteItem]) -> some View {
@@ -406,7 +614,7 @@ struct CommandPalette: View {
                     ForEach(Array(items.enumerated()), id: \.element.id) { i, it in
                         if i == 0 || items[i - 1].group != it.group {
                             Text(it.group).font(T.ui(11, .semibold)).foregroundStyle(T.text3)
-                                .padding(.horizontal, 12).padding(.top, i == 0 ? 6 : 14).padding(.bottom, 5)
+                                .padding(.horizontal, 12.z).padding(.top, i == 0 ? 6.z : 14.z).padding(.bottom, 5.z)
                         }
                         PaletteRow(item: it, query: query.v, selected: i == sel.v)
                             .onTapGesture { sel.v = i; pick(items) }
@@ -415,38 +623,38 @@ struct CommandPalette: View {
                     }
                     if items.isEmpty { empty }
                 }
-                .padding(.horizontal, 8).padding(.vertical, 6)
+                .padding(.horizontal, 8.z).padding(.vertical, 6.z)
             }
             .scrollIndicators(.never)
-            .frame(maxHeight: 420)
+            .frame(maxHeight: 420.z)
             .fixedSize(horizontal: false, vertical: true)
-            .onChange(of: sel.v) { if items.indices.contains(sel.v) { withAnimation(M.hover) { proxy.scrollTo(items[sel.v].id) } } }
+            .onChange(of: sel.v) { if items.indices.contains(sel.v) { proxy.scrollTo(items[sel.v].id) } }
         }
     }
 
     var empty: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "text.magnifyingglass").font(.system(size: 22, weight: .light)).foregroundStyle(T.text3)
+        VStack(spacing: 8.z) {
+            Image(systemName: "text.magnifyingglass").font(T.ui(22, .light)).foregroundStyle(T.text3)
             Text(query.v.count < 3 ? "Keep typing to search transcripts" : searching.v ? "Searching transcripts…" : "No results for \u{201C}\(query.v)\u{201D}")
                 .font(T.ui(13, .medium)).foregroundStyle(T.text2)
         }
-        .frame(maxWidth: .infinity).padding(.vertical, 34)
+        .frame(maxWidth: .infinity).padding(.vertical, 34.z)
     }
 
     func footer(_ count: Int) -> some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 14.z) {
             hintKey("↑↓", "Navigate")
             hintKey("↩", "Open")
             hintKey("esc", query.v.isEmpty ? "Close" : "Clear")
             Spacer()
             Text(verbatim: count == 1 ? "1 result" : "\(count) results").font(T.ui(11.5)).foregroundStyle(T.text3).monospacedDigit()
         }
-        .padding(.horizontal, 16).frame(height: 36)
+        .padding(.horizontal, 16.z).frame(height: 36.z)
         .background(T.bg.opacity(0.35))
     }
 
     func hintKey(_ k: String, _ label: String) -> some View {
-        HStack(spacing: 6) { Kbd(keys: k); Text(label).font(T.ui(11.5)).foregroundStyle(T.text3) }
+        HStack(spacing: 6.z) { Kbd(keys: k); Text(label).font(T.ui(11.5)).foregroundStyle(T.text3) }
     }
 
     func move(_ d: Int, _ n: Int) {
@@ -480,15 +688,16 @@ struct CommandPalette: View {
 
     var results: [PaletteItem] {
         let q = query.v.lowercased().trimmingCharacters(in: .whitespaces)
-        func sym(_ s: String, _ c: Color = T.text2) -> AnyView { AnyView(Image(systemName: s).font(.system(size: 12, weight: .medium)).foregroundStyle(c)) }
+        func sym(_ s: String, _ c: Color = T.text2) -> AnyView { AnyView(Image(systemName: s).font(T.ui(12, .medium)).foregroundStyle(c)) }
         func k(_ id: String) -> String { KeyMap.shared.label(id) }
         var all: [PaletteItem] = [
             PaletteItem(id: "new", icon: sym("square.and.pencil"), title: "New task", hint: k("new-task"), group: "Suggestions") { model.compose(in: model.contextProject) },
             PaletteItem(id: "import", icon: sym("square.and.arrow.down.on.square"), title: "Import chat", hint: k("import"), group: "Suggestions", words: "claude code codex cursor devin history") { model.openImport() },
             PaletteItem(id: "project", icon: sym("folder.badge.plus"), title: "Add a project…") { model.addProject() },
-            PaletteItem(id: "refresh", icon: sym("arrow.clockwise"), title: "Refresh", hint: k("refresh")) { Task { await model.refreshAll() } },
-            PaletteItem(id: "orchestrator", icon: sym("sparkles", T.purple), title: "Ask the orchestrator", hint: k("orchestrator"), group: "Suggestions", words: "panel composer") { model.showOrchestrator() },
-            PaletteItem(id: "brief", icon: sym("sparkles", T.purple), title: "Ask for a summary", hint: k("brief"), group: "Suggestions", words: "orchestrator summary brief digest status now catch up last 8 hours") { model.quickAsk() },
+            PaletteItem(id: "reload", icon: sym("arrow.clockwise"), title: "Reload page", hint: k("reload"), words: "refresh") { Task { await model.reload(fresh: false) } },
+            PaletteItem(id: "reload-fresh", icon: sym("arrow.triangle.2.circlepath"), title: "Reload page without cache", hint: k("reload-fresh"), words: "refresh hard force cache") { Task { await model.reload(fresh: true) } },
+            PaletteItem(id: "orchestrator", icon: sym("point.3.connected.trianglepath.dotted", T.purple), title: "Ask the orchestrator", hint: k("orchestrator"), group: "Suggestions", words: "panel composer") { model.showOrchestrator() },
+            PaletteItem(id: "brief", icon: sym(ChatAsks.summaryIcon), title: "Ask for a summary", hint: k("brief"), group: "Suggestions", words: "orchestrator summary brief digest status where it stands now catch up last 8 hours") { model.quickAsk() },
         ]
         if model.explainTarget != nil {
             all.append(PaletteItem(id: "explain", icon: sym("text.magnifyingglass"), title: "Explain this chat", hint: k("explain"), words: "orchestrator explain plain words what is it pr fix") { model.quickAsk(explain: true) })
@@ -527,7 +736,7 @@ struct CommandPalette: View {
             all.append(PaletteItem(id: "next", icon: sym("chevron.down"), title: "Next chat", hint: k("next-chat")) { model.stepChat(1) })
             all.append(PaletteItem(id: "next-tab", icon: sym("arrow.right.square"), title: "Next tab", hint: k("next-tab")) { model.stepTab(1) })
             all.append(PaletteItem(id: "prev-tab", icon: sym("arrow.left.square"), title: "Previous tab", hint: k("prev-tab")) { model.stepTab(-1) })
-            all.append(PaletteItem(id: "changes", icon: sym("plusminus"), title: "Show changes", hint: k("changes")) { withAnimation(M.snappy) { model.showTab("changes", of: id) } })
+            all.append(PaletteItem(id: "changes", icon: sym("plusminus"), title: "Show changes", hint: k("changes")) { model.showTab("changes", of: id) })
             all.append(PaletteItem(id: "session-term", icon: sym("terminal"), title: "Show Terminal tab", words: "resume this session") { model.openTerminalTab(id) })
             if let nav = model.messageNavs[id] {
                 all.append(PaletteItem(id: "prev-msg", icon: sym("arrow.up.to.line"), title: "Previous prompt", hint: k("prev-prompt")) { nav.step(-1) })
@@ -538,14 +747,21 @@ struct CommandPalette: View {
         if model.onChatPage, let p = model.project(model.panelProject) {
             all.append(PaletteItem(id: "panel-toggle", icon: sym("sidebar.right"), title: model.panelCollapsed ? "Show the orchestrator" : "Hide the orchestrator", hint: k("panel")) { model.togglePanel() })
             all.append(PaletteItem(id: "git", icon: sym("arrow.triangle.branch"), title: model.route == .git(p.id) ? "Back to the chat" : "Source control · \(p.name)", words: "git branch commit push pull") { model.toggleGit(p.id) })
-            all.append(PaletteItem(id: "relay", icon: sym("arrow.triangle.swap"), title: "Turn relay \(p.relay ? "off" : "on") · \(p.name)", words: "orchestrator approvals digest") { Task { await model.setRelay(p.id, !p.relay) } })
+            all.append(PaletteItem(id: "relay", icon: sym("arrow.triangle.swap"), title: "Turn relay \(p.relay ? "off" : "on") · \(p.name)", words: "orchestrator approvals") { Task { await model.setRelay(p.id, !p.relay) } })
             if let o = model.panelSession, !model.isLive(o) {
                 all.append(PaletteItem(id: "clear", icon: sym("eraser"), title: "Clear the orchestrator's chat · \(p.name)") { Task { await model.clearChat(o.id) } })
             }
         }
         for p in model.projects {
-            all.append(PaletteItem(id: "o-\(p.id)", icon: sym("sparkles", T.purple), title: "Orchestrator · \(p.name)", group: "Go to", words: "project") { model.showOrchestrator(p.id) })
+            all.append(PaletteItem(id: "o-\(p.id)", icon: sym("point.3.connected.trianglepath.dotted", T.purple), title: "Orchestrator · \(p.name)", group: "Go to", words: "project") { model.showOrchestrator(p.id) })
             all.append(PaletteItem(id: "n-\(p.id)", icon: sym("square.and.pencil"), title: "New task in \(p.name)") { model.compose(in: p.id) })
+        }
+        all.append(PaletteItem(id: "schedule-new", icon: sym("clock"), title: "New schedule", words: "repeat cron timer daily weekly every hours recurring") { ScheduleStore.shared.new(project: model.contextProject ?? AppModel.rootId) })
+        if case .session(let id) = model.route, !model.isOrchestratorRun(id) {
+            all.append(PaletteItem(id: "schedule-chat", icon: sym("clock"), title: "Schedule this chat", words: "repeat follow up timer") { ScheduleStore.shared.new(chat: id) })
+        }
+        for s in ScheduleStore.shared.list {
+            all.append(PaletteItem(id: "sched-\(s.id)", icon: sym("clock"), title: s.name, detail: When.text(s.when), group: "Schedules", words: s.prompt) { ScheduleStore.shared.edit(s) })
         }
         for s in model.boardSessions {
             all.append(PaletteItem(id: "s-\(s.id)", icon: AnyView(SessionIcon(session: s, size: 13)), title: s.title, detail: [s.issueKey, s.snippet].filter { !$0.isEmpty }.joined(separator: " · "), group: "Sessions") { model.open(s.id) })
@@ -557,7 +773,7 @@ struct CommandPalette: View {
             all.append(PaletteItem(id: "set-\(e.pane.rawValue)-\(e.title)", icon: sym(e.pane.icon), title: e.title, group: "Settings", words: "\(e.words) \(e.pane.label.lowercased())") { model.openSettings(e.pane, query: e.query) })
         }
         for p in SettingsPane.allCases {
-            all.append(PaletteItem(id: "set-\(p.rawValue)", icon: sym(p.icon), title: "\(p.label) settings", group: "Settings", words: p.blurb) { model.openSettings(p) })
+            all.append(PaletteItem(id: "set-\(p.rawValue)", icon: sym(p.icon), title: "\(p.label) settings", group: "Settings", words: p.words) { model.openSettings(p) })
         }
         for i in model.issues where model.sourceLive(.linear) && i.active {
             all.append(PaletteItem(id: "i-\(i.key)", icon: AnyView(StatusIcon(kind: i.status, color: hexColor(i.stateColor), size: 13)), title: i.title, detail: i.key, group: "Issues") { openURL(i.url) })
@@ -591,25 +807,25 @@ struct PaletteRow: View {
     let selected: Bool
 
     var body: some View {
-        HStack(spacing: 11) {
+        HStack(spacing: 11.z) {
             item.icon
-                .frame(width: 26, height: 26)
-                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(selected ? T.accent.opacity(0.18) : T.raised))
-                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(T.line, lineWidth: selected ? 0 : 1))
+                .frame(width: 26.z, height: 26.z)
+                .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(selected ? T.accent.opacity(0.18) : T.raised))
+                .overlay(RoundedRectangle(cornerRadius: 7.z, style: .continuous).stroke(T.line, lineWidth: selected ? 0 : 1))
             Text(lit(item.title)).font(T.ui(13.5)).foregroundStyle(T.text).lineLimit(1)
             if !item.detail.isEmpty { Text(item.detail).font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.tail) }
-            Spacer(minLength: 8)
+            Spacer(minLength: 8.z)
             if !item.hint.isEmpty { Kbd(keys: item.hint) }
             if selected {
-                Image(systemName: "return").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(T.text2)
+                Image(systemName: "return").font(T.ui(10.5, .semibold)).foregroundStyle(T.text2)
                     .transition(.opacity)
             }
         }
-        .padding(.horizontal, 10).frame(height: 42)
+        .padding(.horizontal, 10.z).frame(height: 42.z)
         .background {
             if selected {
-                RoundedRectangle(cornerRadius: 9, style: .continuous).fill(T.selected)
-                    .overlay(alignment: .leading) { Capsule().fill(T.accent).frame(width: 3, height: 18).padding(.leading, 1) }
+                RoundedRectangle(cornerRadius: 9.z, style: .continuous).fill(T.selected)
+                    .overlay(alignment: .leading) { Capsule().fill(T.accent).frame(width: 3.z, height: 18.z).padding(.leading, 1) }
             }
         }
         .contentShape(Rectangle())

@@ -121,7 +121,8 @@ const NOT_PERMISSION = new Set(["AskUserQuestion", "ExitPlanMode"]);
  * Every allow/deny prompt a live session is blocked on, oldest first: the
  * Inbox's Approval items. `always` is offered only when the agent sent
  * permission suggestions (Claude Code's own prompts); the guard's hard-gate
- * asks come without any, so they are allowed once at a time.
+ * asks come without any, so they are allowed once at a time. `routine`: the
+ * Inbox's Approve All may allow it (relay.routine).
  */
 function pendingPermissions() {
   return liveAsks()
@@ -136,7 +137,7 @@ function liveAsks() {
     for (const [askId, e] of j.asks || []) {
       if (!e.ask || e.auto) continue;
       const a = e.ask;
-      out.push({ runId, askId, tool: a.tool, display: a.display, detail: a.detail, description: a.description, reason: a.reason, blockedPath: a.blockedPath, command: commandOf(e.input), summary: askSummary(a), askedAt: a.askedAt, always: a.suggestions.length > 0, questions: a.questions, plan: a.plan });
+      out.push({ runId, askId, tool: a.tool, display: a.display, detail: a.detail, description: a.description, reason: a.reason, blockedPath: a.blockedPath, command: commandOf(e.input), summary: askSummary(a), askedAt: a.askedAt, always: a.suggestions.length > 0, routine: !!e.routine, questions: a.questions, plan: a.plan });
     }
   }
   return out.sort((x, y) => x.askedAt - y.askedAt);
@@ -317,16 +318,17 @@ function mcpSettings(policy) {
 
 /**
  * A session's inline settings for `--settings`: its role's MCP servers, the
- * orchestrator's auto-compact window (harness `orchestratorCompactK`) and the
- * guard hook. Loaded per session so it never touches ~/.claude/settings.json,
- * and so a session the harness didn't start is never affected by it. See
- * server/policy.js for what the guard decides.
+ * orchestrator's auto-compact window (harness `orchestratorCompactK`), fast
+ * mode and the guard hook. Loaded per session so it never touches
+ * ~/.claude/settings.json, and so a session the harness didn't start is never
+ * affected by it. See server/policy.js for what the guard decides.
  */
-function sessionSettings(role, config, project = "") {
+function sessionSettings(role, config, project = "", { fast = false } = {}) {
   const cmd = `${shellQuote(process.execPath)} ${shellQuote(path.join(ROOT, "hooks", "guard.js"))}`;
   const h = harnessOf(config);
   const compact = role === "orchestrator" && Number(h.orchestratorCompactK) > 0 ? { autoCompactWindow: Number(h.orchestratorCompactK) * 1000 } : {};
-  return JSON.stringify({ ...mcpSettings(mcpPolicy(role, config, project)), ...compact, hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: cmd, timeout: 10 }] }] } });
+  // Fast mode: headless Claude turns it on only when the settings passed in ask for it.
+  return JSON.stringify({ ...mcpSettings(mcpPolicy(role, config, project)), ...compact, ...(fast ? { fastMode: true } : {}), hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: cmd, timeout: 10 }] }] } });
 }
 
 function fill(text, values) {
@@ -406,7 +408,7 @@ function systemPrompt(run, config) {
     memory.block(projects.of(run, meta)),
   ].join("\n");
   const auto = fill(automationBlock(project), { USER });
-  return `${fill(read("worker.md"), { USER, BRIDGE, TASK_ID: run.runId, REPORT: p.report, BRIEF: p.brief, WHERE: where }).trimEnd()}\n\n${auto ? `${auto}\n` : ""}${house}`;
+  return `${fill(read("worker.md"), { USER, BRIDGE, TASK_ID: run.runId, REPORT: p.report, BRIEF: p.brief, ARTIFACTS: path.join(p.dir, "artifacts"), WHERE: where }).trimEnd()}\n\n${auto ? `${auto}\n` : ""}${house}`;
 }
 
 /** The orchestrator's relay line (server/relay.js) and its project's switch. */
@@ -460,6 +462,8 @@ function launch(run, { prompt: ask, kind, config, label }) {
   if (fresh || fork) run.sessionId = crypto.randomUUID();
 
   const agent = opts.agent || "claude";
+  // The model, effort and fast mode as this agent runs them (agents.tune).
+  const tuned = agents.tune(agent, { model: agent === "claude" ? model : opts.agentModel || "", effort: opts.effort, fast: opts.fast });
   // Another agent worked here since this one last did: brief it first.
   // A session compacted without a native /compact restarts its agent with
   // the summary taken at compaction instead.
@@ -505,14 +509,15 @@ function launch(run, { prompt: ask, kind, config, label }) {
     steps: [],
     state: "running",
     agent,
-    model: agent === "claude" ? model : opts.agentModel || "default",
+    model: agent === "claude" ? model : tuned.model || "default",
     // The Claude session this turn runs in: a later retry or fork cuts a copy of it.
     ...(agent === "claude" ? { session: run.sessionId } : {}),
     workdir,
     // Stamped so the turn footer can say what this particular job ran with —
     // the chat's settings may well have moved on by the time you read it back.
     permissionMode: opts.permissionMode,
-    effort: opts.effort || "",
+    effort: tuned.effort,
+    ...(tuned.fast ? { fast: true } : {}),
     cost: 0,
     usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, thinking: 0 },
   });
@@ -549,14 +554,14 @@ function launch(run, { prompt: ask, kind, config, label }) {
     "--replay-user-messages",
     ...(fork ? ["--resume", fork.from, "--fork-session", "--session-id", run.sessionId, "--resume-session-at", fork.at] : [fresh ? "--session-id" : "--resume", run.sessionId]),
   ];
-  if (opts.effort) args.push("--effort", opts.effort);
+  if (tuned.effort) args.push("--effort", tuned.effort);
   // The session needs to reach this folder too — bin/bridge lives here.
   if (workdir !== ROOT) args.push("--add-dir", ROOT);
   // The task folder (report.md) lives under data/, which tests move elsewhere.
   if (!env.dataDir.startsWith(ROOT + path.sep)) args.push("--add-dir", env.dataDir);
   // Every harness session gets the guard hook, its role's MCP servers and instructions.
   const role = roleOf(run);
-  args.push("--settings", sessionSettings(role, config, projectOf(run)));
+  args.push("--settings", sessionSettings(role, config, projectOf(run), { fast: tuned.fast }));
   let sysFile = "";
   try {
     // By file rather than argv: the memory block can run to tens of KB, and on
@@ -575,7 +580,7 @@ function launch(run, { prompt: ask, kind, config, label }) {
   // while the agent boots: its prompt waits for it (a few hundred ms at most).
   const gate = role === "orchestrator" || kind === "compact" ? Promise.resolve(null) : checkpointTurn(run.runId, reply.id, workdir);
 
-  if (agent !== "claude") return launchAgent(run, { agent, opts, workdir, reply, prompt, kind, role, sysFile, gate });
+  if (agent !== "claude") return launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, role, sysFile, gate });
 
   // A .js agent (the test stub) runs under this node directly: going through
   // `#!/usr/bin/env node` can land on a version-manager shim (mise), and the
@@ -672,7 +677,7 @@ function sessionEnv(run, role) {
  * get them at the top of their first prompt instead, followed by a handoff
  * briefing when another agent worked on the session before.
  */
-function launchAgent(run, { agent, opts, workdir, reply, prompt, kind, role, sysFile, gate }) {
+function launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, role, sysFile, gate }) {
   const sessions = run.agentSessions || {};
   const sessionId = sessions[agent] || "";
   let instructions = "";
@@ -684,27 +689,20 @@ function launchAgent(run, { agent, opts, workdir, reply, prompt, kind, role, sys
   const text = [instructions && `<instructions>\n${instructions}\n</instructions>`, prompt].filter(Boolean).join("\n\n");
   const dir = tasks.paths(run.runId).dir;
   fs.mkdirSync(dir, { recursive: true });
-  const promptFile = path.join(dir, `prompt-${agent}.md`);
-  fs.writeFileSync(promptFile, text);
-
-  const exportFile = path.join(dir, `devin-export.json`);
   let memoryDir = "";
   try {
     memoryDir = memory.dirOf(projects.of(run, tasks.readMeta(run.runId) || {}));
     fs.mkdirSync(path.join(memoryDir, ".proposed"), { recursive: true });
   } catch {}
-  const cmd = agents.command(agent, { workdir, sessionId, permissionMode: opts.permissionMode, model: opts.agentModel || "", effort: agent === "codex" && opts.effort && opts.effort !== "max" ? opts.effort : "", promptFile, exportFile, memoryDir, taskDir: dir });
-  // The prompt goes once the turn's checkpoint is taken: on stdin, or for an
-  // agent that reads it from a file, by holding its start behind a shell that
-  // waits for stdin to close.
-  const [bin, args] = cmd.stdin ? [cmd.bin, cmd.args] : ["/bin/sh", ["-c", 'cat >/dev/null; exec "$0" "$@"', cmd.bin, ...cmd.args]];
-  const child = spawn(bin, args, { cwd: workdir, stdio: ["pipe", "pipe", "pipe"], env: sessionEnv(run, role) });
+  const turn = { workdir, sessionId, permissionMode: opts.permissionMode, model: tuned.model, effort: agent === "codex" ? tuned.effort : "", tier: tuned.tier, memoryDir, taskDir: dir };
+  const cmd = agents.command(agent, turn);
+  const child = spawn(cmd.bin, cmd.args, { cwd: workdir, stdio: ["pipe", "pipe", "pipe"], env: sessionEnv(run, role) });
 
   // The translated stream wire() reads, and a `close` that waits for it: the
   // child can exit before the last translated line has been consumed.
   const { PassThrough } = require("stream");
   const out = new PassThrough();
-  const ad = agents.adapter(agent);
+  const ad = agents.adapter(agent, { send: (m) => writeLine(child, m), ...turn });
   const emit = (evs) => evs.forEach((ev) => out.write(JSON.stringify(ev) + "\n"));
   let buf = "";
   child.stdout.setEncoding("utf8");
@@ -720,14 +718,29 @@ function launchAgent(run, { agent, opts, workdir, reply, prompt, kind, role, sys
   const done = new Promise((r) => (drained = r));
   child.stdout.on("end", () => {
     if (buf) emit(ad.line(buf));
-    emit(ad.end(exportFile));
+    // A turn you stopped ends as stopped, not as one that died without an answer.
+    if (!(running.get(run.runId) || {}).stopped) emit(ad.end());
     out.end();
   });
   out.on("end", drained);
   child.on("error", () => out.end());
+  // The protocol servers log every step to stderr (Devin to its log file
+  // too): only their warnings and errors say anything about a turn that failed.
+  let errors = child.stderr;
+  if (cmd.rpc) {
+    errors = new PassThrough();
+    let rest = "";
+    child.stderr.setEncoding("utf8");
+    child.stderr.on("data", (c) => {
+      const lines = (rest + c).split("\n");
+      rest = lines.pop();
+      for (const l of lines) if (!/^\S+\s+(TRACE|DEBUG|INFO)\s/.test(l)) errors.write(`${l}\n`);
+    });
+    child.stderr.on("end", () => errors.end());
+  }
   const proxy = {
     stdout: out,
-    stderr: child.stderr,
+    stderr: errors,
     stdin: child.stdin,
     pid: child.pid,
     kill: (...a) => child.kill(...a),
@@ -744,7 +757,8 @@ function launchAgent(run, { agent, opts, workdir, reply, prompt, kind, role, sys
   bus.broadcast("jobs", { running: runningIds(), awaiting: awaitingIds() });
   wire(proxy, run.runId, reply.id, kind, gate);
   child.stdin.on("error", () => {});
-  gate.then(() => child.stdin.end(cmd.stdin ? text : ""));
+  // The prompt goes once the turn's checkpoint is taken: all of stdin, or over the protocol.
+  gate.then(() => (cmd.rpc ? ad.prompt(text) : child.stdin.end(text)));
   return reply;
 }
 
@@ -765,13 +779,15 @@ function writeLine(child, obj) {
  * outcome relayed to the orchestrator, "harness" for a nudge or an answered
  * decision). `queue: true` waits for a running job to end instead of failing,
  * and behind what is already queued: the queue goes out in order, one turn
- * after another, and a message never jumps it.
+ * after another, and a message never jumps it. `schedule` is the id of the
+ * schedule that sent it (server/schedules.js), kept on the queued item, the
+ * message and the running turn, so its next run can tell this one still goes.
  */
-function startFollowup(runId, text, { config, label = "follow-up", role = "user", queue = false }) {
+function startFollowup(runId, text, { config, label = "follow-up", role = "user", queue = false, schedule = "" }) {
   if (holding || running.has(runId) || reserved.has(runId) || (queue && pending.has(runId))) {
     if (!queue && !holding) throw new Error("a job is already running in this chat");
     const q = pending.get(runId) || [];
-    const item = { id: crypto.randomUUID().slice(0, 8), text, label, role, at: Date.now() };
+    const item = { id: crypto.randomUUID().slice(0, 8), text, label, role, at: Date.now(), ...(schedule ? { schedule } : {}) };
     q.push(item);
     pending.set(runId, q);
     queueChanged(runId);
@@ -785,14 +801,16 @@ function startFollowup(runId, text, { config, label = "follow-up", role = "user"
   if (!run) throw new Error("unknown run");
   const fresh = !store.hasSession(run);
 
-  const userMsg = store.appendMessage(run, { role, text });
+  const userMsg = store.appendMessage(run, { role, text, ...(schedule ? { schedule } : {}) });
   bus.broadcast("message", { runId, message: userMsg });
 
   // The mode can change between turns of the same chat, and a resumed session
   // carries the previous turn's instructions — so restate the rule every time
   // rather than only in the opening preamble.
   const rule = ruleFor(run, store.jobOpts(config, run));
-  return launch(run, { kind: "followup", label, config, prompt: fresh ? text : lead(text, rule) });
+  const reply = launch(run, { kind: "followup", label, config, prompt: fresh ? text : lead(text, rule) });
+  if (schedule && running.has(runId)) running.get(runId).schedule = schedule;
+  return reply;
 }
 
 /**
@@ -870,7 +888,7 @@ function takePending(runId) {
   const all = q.splice(0, mine === 0 ? 1 : mine < 0 ? q.length : mine);
   if (!q.length) pending.delete(runId);
   queueChanged(runId);
-  return { text: all.map((m) => m.text).join("\n\n---\n\n"), label: all[0].label, role: all[0].role };
+  return { text: all.map((m) => m.text).join("\n\n---\n\n"), label: all[0].label, role: all[0].role, schedule: (all.find((m) => m.schedule) || {}).schedule || "" };
 }
 
 /**
@@ -887,7 +905,7 @@ function drain(runId, config = store.readConfig()) {
   const next = takePending(runId);
   if (!next) return false;
   try {
-    startFollowup(runId, next.text, { config, role: next.role, label: next.label });
+    startFollowup(runId, next.text, { config, role: next.role, label: next.label, schedule: next.schedule });
     return true;
   } catch (e) {
     tasks.appendEvent({ taskId: runId, name: "followup-failed", text: e.message });
@@ -895,6 +913,8 @@ function drain(runId, config = store.readConfig()) {
   }
 }
 const pendingCount = (runId) => (pending.get(runId) || []).length;
+/** A schedule's run in this chat still goes: its turn runs, or it waits in the queue. */
+const scheduleBusy = (runId, id) => (running.get(runId) || {}).schedule === id || (pending.get(runId) || []).some((m) => m.schedule === id);
 
 /** What you queued in a chat, for the strip over its composer. The harness's
  *  own relays wait in the same line but aren't yours to edit. */
@@ -1101,6 +1121,13 @@ function blockSize(step) {
  */
 let deltaSeq = 0;
 const liveFlush = new Map(); // runId -> flush() of the turn streaming into it
+const liveSteps = new Map(); // runId -> addStep() of the turn streaming into it
+
+/** Add a step to the reply streaming in `runId` (a `bridge artifact` card); -1 when no turn is. */
+function addLiveStep(runId, step) {
+  const f = liveSteps.get(runId);
+  return f ? f(step) : -1;
+}
 
 /** Write the streaming message to disk now and return the delta number it covers. */
 function flushLive(runId) {
@@ -1121,6 +1148,21 @@ function flushLive(runId) {
  * session emits dozens of events a second and each one would otherwise rewrite
  * the whole run file.
  */
+/** Result subtypes (Claude's, and Devin's stop reasons) in words. */
+const FAILURES = {
+  error_max_turns: "Stopped at the turn limit",
+  error_during_execution: "Failed partway through the turn",
+  error_max_budget_usd: "Stopped at the spending limit",
+  max_tokens: "Stopped at the output limit",
+  max_turn_requests: "Stopped at the turn limit",
+  refusal: "The model refused to go on",
+};
+
+/** The red line under a failed turn: an adapter's failure (`error`) says
+ *  what the agent's server wrote on stderr (its warnings and errors), the
+ *  rest what their subtype means; "" leaves the app's own words. */
+const failure = (subtype, stderr) => (subtype === "error" && String(stderr || "").trim().split("\n").slice(-3).join(" ")) || FAILURES[subtype] || "";
+
 function wire(child, runId, msgId, kind, gate = null) {
   let buf = "";
   let pendingWrite = null;
@@ -1230,6 +1272,7 @@ function wire(child, runId, msgId, kind, gate = null) {
     if (i >= 0) push({ blockStart: { i, step } });
     return i;
   };
+  liveSteps.set(runId, addStep);
 
   /* -- subagents and background tasks ---------------------------------------
    *
@@ -1468,10 +1511,14 @@ function wire(child, runId, msgId, kind, gate = null) {
       spread(thinks, think);
       spread(rest, Math.max(0, out - think));
       call = [];
+      // An adapter that knows the window says so with every call (Devin's
+      // `size`), so the meter fills against it while the turn runs.
+      const window = Number(e.context_window) || 0;
       patch((m) => {
         m.usage = { ...usage };
+        if (window) m.contextWindow = window;
       });
-      push({ usage: { ...usage } });
+      push({ usage: { ...usage }, ...(window ? { contextWindow: window } : {}) });
     }
   }
 
@@ -1542,6 +1589,7 @@ function wire(child, runId, msgId, kind, gate = null) {
     const on = covered(runId, job.project);
     const bypass = job.permissionMode === "bypassPermissions";
     const verdict = NOT_PERMISSION.has(tool) ? null : guardVerdict(runId, job, tool, input, { project, on, bypass });
+    job.asks.get(askId).routine = relay.routine({ tool, input, verdict, requiresUser: ask.requiresUser, reason: ask.reason });
     const own = /\(harness write policy\)/.test(ask.reason) ? "" : ask.reason;
     const auto = relay.live(on, { tool, input, verdict, bypass, requiresUser: ask.requiresUser, reason: own, detail }, { user: USER });
     if (auto) {
@@ -1551,8 +1599,8 @@ function wire(child, runId, msgId, kind, gate = null) {
       setImmediate(() => {
         try {
           answerAsk(runId, askId, auto);
-          // The digest is what relay did for you: every decision.
-          if (on) events.emit("auto", { runId, text: auto.log });
+          // What relay decided for you goes in Activity (harness.log).
+          if (on && auto.log) events.emit("auto", { runId, text: auto.log });
         } catch {}
       });
       return;
@@ -1756,6 +1804,8 @@ function wire(child, runId, msgId, kind, gate = null) {
           } else {
             const i = addStep({ kind: "tool", name: block.name, detail, id: block.id || "", raw });
             if (i >= 0 && block.id) toolStep.set(block.id, i);
+            const j = running.get(runId);
+            if (j) j.openTool = block.name || "tool";
           }
           continue;
         }
@@ -1858,7 +1908,9 @@ function wire(child, runId, msgId, kind, gate = null) {
         cacheRead: Number(u.cache_read_input_tokens) || usage.cacheRead,
         cacheWrite: Number(u.cache_creation_input_tokens) || usage.cacheWrite,
         thinking: usage.thinking,
-        context: usage.context,
+        // The last call's prompt, from the stream; an adapter without one per
+        // call names it on the result (Codex's session log, a one-call Cursor turn).
+        context: usage.context || Number(ev.context) || 0,
       };
       // Every model the run touched reports its own window; the largest is the
       // one worth measuring "how full is the context" against.
@@ -1883,7 +1935,7 @@ function wire(child, runId, msgId, kind, gate = null) {
         m.turns = (Number(ev.num_turns) || 0) + carry.turns;
         m.usage = kind === "compact" && compacted ? { input: compacted.post, output: 0, cacheRead: 0, cacheWrite: 0, thinking: 0, context: compacted.post } : final;
         if (contextWindow) m.contextWindow = contextWindow;
-        if (failed) m.error = ev.subtype;
+        if (failed) m.error = failure(ev.subtype, stderr);
         if (kind === "task") run.action = failed ? "error" : "acted";
       });
       push({
@@ -1954,6 +2006,9 @@ function wire(child, runId, msgId, kind, gate = null) {
         t.status = "stopped";
         t.endedAt = Date.now();
       }
+      // A process that dies says why on stderr, which can land after the
+      // result its adapter made up on stdout's end: by now it's all in.
+      if (m.state === "error" && !m.error && (job.result || {}).subtype === "error") m.error = failure("error", stderr);
       if (m.state === "running") {
         m.state = why === "stopped" ? "stopped" : "error";
         m.usage = { ...usage };
@@ -1966,6 +2021,7 @@ function wire(child, runId, msgId, kind, gate = null) {
       }
     });
     if (liveFlush.get(runId) === flushPending) liveFlush.delete(runId);
+    if (liveSteps.get(runId) === addStep) liveSteps.delete(runId);
     bus.broadcast("jobs", { running: runningIds(), awaiting: awaitingIds() });
     bus.broadcast("run-updated", { runId });
     bus.broadcast("runs", { runs: store.listRunSummaries() });
@@ -2167,9 +2223,10 @@ function sessionWorkdir(run) {
  * Deliberately *not* `--dangerously-skip-permissions`, even though that is how
  * the chat's own jobs run: in a terminal you are sitting there to answer the
  * prompts, and silently inheriting the skip flag would make a button labelled
- * "open in terminal" more dangerous than it reads. Model, effort, context
- * window and the role's MCP servers do carry over — those are what the chat
- * is, rather than what it is allowed to do.
+ * "open in terminal" more dangerous than it reads. Model, effort, fast mode,
+ * context window and the role's MCP servers do carry over — those are what
+ * the chat is, rather than what it is allowed to do. The other agents resume
+ * their own session as it is.
  */
 function terminalCommand(run, config) {
   const opts = store.jobOpts(config, run);
@@ -2180,8 +2237,9 @@ function terminalCommand(run, config) {
     const argv = { codex: ["codex", ...(id ? ["resume", id] : [])], cursor: ["cursor-agent", ...(id ? ["--resume", id] : [])], devin: ["devin", "-c"] }[agent];
     return { workdir, resumed: !!id || agent === "devin", command: `cd ${shellQuote(workdir)} && ${argv.map(shellQuote).join(" ")}` };
   }
-  const argv = ["claude", "--model", modelId(opts), "--settings", sessionSettings(roleOf(run), config, projectOf(run))];
-  if (opts.effort) argv.push("--effort", opts.effort);
+  const tuned = agents.tune("claude", { model: modelId(opts), effort: opts.effort, fast: opts.fast });
+  const argv = ["claude", "--model", modelId(opts), "--settings", sessionSettings(roleOf(run), config, projectOf(run), { fast: tuned.fast })];
+  if (tuned.effort) argv.push("--effort", tuned.effort);
   // No session yet means no job has ever run here — open a fresh one in the
   // right repo rather than failing on a `--resume` of nothing. A retry or
   // fork whose cut copy hasn't run yet has none either.
@@ -2217,6 +2275,7 @@ function terminalInfo(runId, { config }) {
 
 module.exports = {
   flushLive,
+  addLiveStep,
   stopTask,
   clear,
   compact,
@@ -2228,6 +2287,7 @@ module.exports = {
   workingMode,
   agentMode,
   pendingCount,
+  scheduleBusy,
   hold,
   held,
   killAll,

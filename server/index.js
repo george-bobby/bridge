@@ -31,6 +31,8 @@ const dotenv = require("./dotenv");
 const slack = env.demo ? require("./demo").slack : require("./slack");
 const rules = require("./rules");
 const restart = require("./restart");
+const pages = require("./pages");
+const artifacts = require("./artifacts");
 const { json } = require("./text");
 
 const ROOT = path.join(__dirname, "..");
@@ -227,6 +229,7 @@ async function handle(req, res) {
     res.write(`event: state\ndata: ${json(snapshot())}\n\n`);
     res.write(`event: runs\ndata: ${json({ runs: store.listRunSummaries() })}\n\n`);
     res.write(`event: inbox\ndata: ${json(harness.inbox())}\n\n`);
+    res.write(`event: schedules\ndata: ${json({ schedules: require("./schedules").list() })}\n\n`);
     return;
   }
 
@@ -243,7 +246,7 @@ async function handle(req, res) {
 
   // --- the harness ---------------------------------------------------------
   // What bin/bridge and the Inbox talk to. Same origin rules as every other route.
-  if (p === "/api/tasks" || p.startsWith("/api/tasks/") || p === "/api/inbox" || p === "/api/catchup" || p.startsWith("/api/decisions/") || p.startsWith("/api/todos") || p === "/api/brief" || p === "/api/explain") {
+  if (p === "/api/tasks" || p.startsWith("/api/tasks/") || p === "/api/inbox" || p === "/api/inbox/bulk" || p === "/api/catchup" || p.startsWith("/api/decisions/") || p.startsWith("/api/todos") || p === "/api/brief" || p === "/api/explain") {
     try {
       const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
       const ok = (extra) => sendJson(res, 200, { ok: true, ...extra });
@@ -253,9 +256,10 @@ async function handle(req, res) {
         return ok(await harness.spawnTask({ repo: body.repo, title: body.title, brief: body.brief, branch: body.branch, base: body.base, workspace: body.workspace, opts: body.opts, mode: body.mode, start: body.start !== false }));
       }
       if (req.method === "GET" && p === "/api/inbox") return ok(harness.inbox());
+      if (req.method === "POST" && p === "/api/inbox/bulk") return ok(await harness.bulk(String(body.action || ""), Array.isArray(body.ids) ? body.ids.slice(0, 500) : []));
       if (req.method === "GET" && p === "/api/catchup") return ok(harness.catchup(url.searchParams.get("since") || "8h"));
-      if (req.method === "POST" && p === "/api/brief") return ok(harness.brief({ since: String(body.since || "8h"), orchestrator: String(body.orchestrator || "") }));
-      if (req.method === "POST" && p === "/api/explain") return ok(harness.explain({ orchestrator: String(body.orchestrator || ""), runId: String(body.runId || "") }));
+      if (req.method === "POST" && p === "/api/brief") return ok(await harness.brief({ since: String(body.since || "8h"), orchestrator: String(body.orchestrator || ""), runId: String(body.runId || "") }));
+      if (req.method === "POST" && p === "/api/explain") return ok(await harness.explain({ orchestrator: String(body.orchestrator || ""), runId: String(body.runId || "") }));
       if (req.method === "POST" && p === "/api/todos/done") {
         const out = tasks.doneTodo(String(body.key || ""));
         bus.broadcast("inbox", harness.inbox());
@@ -526,7 +530,7 @@ async function handle(req, res) {
     try {
       const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
       const link = (u) => store.parseSlackLink(u);
-      if (req.method === "GET" && p === "/api/slack/status") return sendJson(res, 200, { ok: true, ...(await slack.status()) });
+      if (req.method === "GET" && p === "/api/slack/status") return sendJson(res, 200, { ok: true, ...(await slack.status({ refresh: url.searchParams.get("refresh") === "1" })) });
       if (req.method === "GET" && p === "/api/slack/mentions") return sendJson(res, 200, { ok: true, mentions: await slack.mentions() });
       if (req.method === "GET" && p === "/api/slack/thread") return sendJson(res, 200, { ok: true, ...(await slack.thread(link(url.searchParams.get("url")))) });
       if (req.method === "POST" && p === "/api/slack/reply") return sendJson(res, 200, { ok: true, ...(await slack.reply({ ...link(body.url), text: body.text })) });
@@ -540,6 +544,25 @@ async function handle(req, res) {
   if ((req.method === "GET" && p === "/api/identity") || (req.method === "POST" && p === "/api/identity/refresh")) {
     if (req.method === "POST") await refreshIdentity();
     return sendJson(res, 200, { ok: true, ...identity.summary() });
+  }
+
+  // --- schedules: a chat's follow-up or a new task at a time or on a repeat (server/schedules.js) ---
+  // The app's alone: sessions can't write here (policy.js BRIDGE_WRITES).
+  if (p === "/api/schedules" || p.startsWith("/api/schedules/")) {
+    const schedules = require("./schedules");
+    try {
+      const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
+      if (req.method === "GET" && p === "/api/schedules") return sendJson(res, 200, { ok: true, schedules: schedules.list() });
+      if (req.method === "POST" && p === "/api/schedules") return sendJson(res, 200, { ok: true, schedule: schedules.create(body) });
+      if (req.method === "POST" && p === "/api/schedules/preview") return sendJson(res, 200, { ok: true, next: schedules.preview(body.when) });
+      const m = p.match(/^\/api\/schedules\/(s-[a-f0-9]+)(\/run)?$/);
+      if (m && req.method === "POST" && m[2]) return sendJson(res, 200, { ok: true, ...(await schedules.runNow(m[1])) });
+      if (m && req.method === "POST") return sendJson(res, 200, { ok: true, schedule: schedules.update(m[1], body) });
+      if (m && req.method === "DELETE" && !m[2]) return sendJson(res, 200, { ok: true, deleted: schedules.remove(m[1]) });
+      return sendJson(res, 404, { ok: false, error: `no schedules route for ${req.method} ${p}` });
+    } catch (e) {
+      return sendJson(res, e.missing ? 404 : e.busy ? 409 : 400, { ok: false, error: String(e.message || e) });
+    }
   }
 
   // --- Settings › Connect: Bridge on your phone through Paseo (server/paseo.js) ---
@@ -572,7 +595,7 @@ async function handle(req, res) {
     }
   }
 
-  // --- Settings › Skills and Settings › Plugins (server/customize.js) ---
+  // --- Settings › Skills, Settings › Plugins and Settings › Agents › Config (server/customize.js) ---
   if (p === "/api/customize/skills" || p.startsWith("/api/customize/")) {
     const customize = require("./customize");
     try {
@@ -592,6 +615,10 @@ async function handle(req, res) {
       }
       const agentPlugin = req.method === "POST" && p.match(/^\/api\/customize\/plugins\/(claude|codex|devin)$/);
       if (agentPlugin) return ok(await customize.agentPlugin(agentPlugin[1], String(body.action || ""), String(body.id || "")));
+      // Settings › Agents › Config: the app's alone (not in policy.js BRIDGE_WRITES); never logged.
+      const config = p.match(/^\/api\/customize\/config\/(claude|codex|cursor|devin)$/);
+      if (config && req.method === "GET") return ok(customize.readConfig(config[1]));
+      if (config && req.method === "POST") return ok(customize.writeConfig(config[1], { text: body.text, version: String(body.version || "") }));
       return sendJson(res, 404, { ok: false, error: `no customize route for ${req.method} ${p}` });
     } catch (e) {
       return sendJson(res, 400, { ok: false, error: String(e.message || e) });
@@ -638,7 +665,7 @@ async function handle(req, res) {
   const note = req.method === "GET" && p.match(/^\/api\/sources\/granola\/([^/]+)$/);
   if (note) {
     try {
-      return sendJson(res, 200, { ok: true, note: await sources.granolaNote(decodeURIComponent(note[1])) });
+      return sendJson(res, 200, { ok: true, note: await sources.granolaNote(decodeURIComponent(note[1]), { refresh: url.searchParams.get("refresh") === "1" }) });
     } catch (e) {
       return sendJson(res, 502, { ok: false, error: String(e.message || e) });
     }
@@ -646,7 +673,7 @@ async function handle(req, res) {
   const mapp = req.method === "GET" && p.match(/^\/api\/sources\/modal\/(ap-[A-Za-z0-9]+)$/);
   if (mapp) {
     try {
-      return sendJson(res, 200, { ok: true, app: await sources.modalApp(mapp[1], url.searchParams.get("env") || "") });
+      return sendJson(res, 200, { ok: true, app: await sources.modalApp(mapp[1], url.searchParams.get("env") || "", { refresh: url.searchParams.get("refresh") === "1" }) });
     } catch (e) {
       return sendJson(res, 502, { ok: false, error: String(e.message || e) });
     }
@@ -666,7 +693,7 @@ async function handle(req, res) {
       return sendJson(res, e.status || 502, { ok: false, error: String(e.message || e) });
     }
   }
-  const src = req.method === "GET" && p.match(/^\/api\/sources\/(pulls|linear|ports|vercel|incidents|granola|datadog|modal)$/);
+  const src = req.method === "GET" && p.match(/^\/api\/sources\/(pulls|linear|ports|vercel|incidents|granola|datadog|modal|aws)$/);
   if (src) {
     try {
       // ?account=<login>: the GitHub feed as one of gh's accounts (server/sources.js).
@@ -697,6 +724,14 @@ async function handle(req, res) {
         ok(memory.discard(project, body.name));
         proposalsChanged();
       }
+      else if (req.method === "POST" && verb === "/type") {
+        ok(memory.setType(project, body.name, body.type));
+        bus.broadcast("inbox", harness.inbox()); // same time, so the scan sees no change
+      }
+      else if (req.method === "POST" && verb === "/bulk") {
+        ok(memory.bulk(String(body.action || ""), Array.isArray(body.items) ? body.items.slice(0, 500).map((i) => ({ project: String(i?.project || ""), name: String(i?.name || "") })) : []));
+        proposalsChanged();
+      }
       else if (req.method === "POST" && verb === "/delete") ok(memory.remove(project, body.name));
       else sendJson(res, 404, { ok: false, error: `no memory route for ${req.method} ${p}` });
     } catch (e) {
@@ -708,6 +743,14 @@ async function handle(req, res) {
   // --- transcript search (the ⌘K palette) -----------------------------------
   if (req.method === "GET" && p === "/api/search") {
     sendJson(res, 200, { ok: true, hits: store.searchRuns(url.searchParams.get("q")) });
+    return;
+  }
+
+  // --- where an artifact can be shared, and a chat's shared links ------------
+  if (req.method === "GET" && p === "/api/share/targets") {
+    const share = require("./share");
+    const run = store.safeId(url.searchParams.get("run") || "");
+    sendJson(res, 200, { ok: true, ...(await share.targets({ refresh: url.searchParams.get("refresh") === "1" })), shares: run ? share.shares(run) : {} });
     return;
   }
 
@@ -814,6 +857,22 @@ async function handle(req, res) {
       // Current to the last streamed delta: `seq` tells the app which of the
       // deltas it holds are already in here (see jobs.flushLive).
       const seq = jobs.flushLive(id);
+      // The app reads a chat a page at a time (server/pages.js): its end
+      // (`rows`, `have` the stamp it holds), or the messages before one it has.
+      const rows = Number(url.searchParams.get("rows")) || 0;
+      const older = url.searchParams.get("before");
+      if (rows || older) {
+        const page = older
+          ? pages.before(id, older, { rows: rows || pages.ROWS, count: Number(url.searchParams.get("count")) || 0 })
+          : pages.tail(id, { rows, have: url.searchParams.get("have") || "" });
+        if (!page) {
+          sendJson(res, 404, { ok: false, error: "no such run" });
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+        res.end(`${page},"seq":${seq},"queue":${json(jobs.queueOf(id))}}`);
+        return;
+      }
       const body = store.runBytes(id);
       if (!body) {
         sendJson(res, 404, { ok: false, error: "no such run" });
@@ -864,6 +923,36 @@ async function handle(req, res) {
         sendJson(res, 200, { ok: true, ...(await harness.followup(id, text, { mode: String(body.mode || "") })) });
       } catch (e) {
         sendJson(res, 409, { ok: false, error: String(e.message || e) });
+      }
+      return;
+    }
+
+    // `bridge artifact <file>`: the file rendered beside the chat, a card in the
+    // reply streaming now (server/artifacts.js); an orchestrator's (Explain's)
+    // opens beside the chat in front.
+    if (req.method === "POST" && verb === "artifact") {
+      try {
+        const body = JSON.parse((await readBody(req)) || "{}");
+        jobs.flushLive(id);
+        const run = store.loadRun(id);
+        if (!run) return sendJson(res, 404, { ok: false, error: "no such run" });
+        const step = artifacts.step(run, body);
+        if (jobs.addLiveStep(id, step) < 0) return sendJson(res, 409, { ok: false, error: "no turn is running in that chat: an artifact shows in the reply that made it" });
+        sendJson(res, 200, { ok: true, ...step });
+      } catch (e) {
+        sendJson(res, 400, { ok: false, error: String(e.message || e) });
+      }
+      return;
+    }
+
+    // Share an artifact (server/share.js): the app's alone, so no session
+    // publishes anything (not in policy.js BRIDGE_WRITES).
+    if (req.method === "POST" && verb === "share") {
+      try {
+        const body = JSON.parse((await readBody(req)) || "{}");
+        sendJson(res, 200, { ok: true, ...(await require("./share").publish(id, String(body.artifact || ""), { to: String(body.to || ""), file: String(body.file || "") })) });
+      } catch (e) {
+        sendJson(res, 400, { ok: false, error: String(e.message || e), ...(e.needsSso ? { needsSso: true } : {}) });
       }
       return;
     }
@@ -1028,8 +1117,8 @@ async function handle(req, res) {
       }
     }
 
-    // Stop, archive and rename also come from an orchestrator (`bin/bridge`,
-    // body `by`: its chat id), which may only touch chats in its scope.
+    // Stop, archive, rename, pin and board moves also come from an orchestrator
+    // (`bin/bridge`, body `by`: its chat id), which may only touch chats in its scope.
     const outOfScope = (body) => (body && body.by ? require("./roster").refuse(store.safeId(String(body.by)) || "-", id) : "");
 
     if (req.method === "POST" && verb === "stop") {
@@ -1086,17 +1175,21 @@ async function handle(req, res) {
         const dir = env.demo ? (project ? require("./demo").REPO : meta.worktree) || "" : project && project.path && fs.existsSync(project.path) ? project.path : meta.worktree && fs.existsSync(meta.worktree) ? meta.worktree : jobs.resolveWorkdir(run);
         const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
         if (req.method === "GET" && verb === "pr") {
-          return sendJson(res, 200, { ok: true, ...(await changes.activity(url.searchParams.get("url") || store.prLinks(run, meta)[0], { refresh: url.searchParams.get("refresh") === "1" })) });
+          const account = (projects.get(projects.of(run, meta)) || {}).github;
+          return sendJson(res, 200, { ok: true, ...(await changes.activity(url.searchParams.get("url") || store.prLinks(run, meta)[0], { refresh: url.searchParams.get("refresh") === "1", account })) });
         }
         if (req.method === "GET" && verb === "changes") return sendJson(res, 200, { ok: true, ...(await changes.status(dir)) });
         if (req.method === "GET" && verb === "diff") return sendJson(res, 200, { ok: true, diff: await changes.diff(dir, url.searchParams.get("file")) });
         if (req.method === "GET" && verb === "graph") return sendJson(res, 200, { ok: true, ...(await changes.graph(dir, url.searchParams.get("limit"))) });
         if (req.method === "GET" && verb === "show") return sendJson(res, 200, { ok: true, diff: await changes.show(dir, url.searchParams.get("sha")) });
         if (req.method === "POST" && verb === "commit") return sendJson(res, 200, { ok: true, ...(await changes.commit(dir, body.message)) });
-        if (req.method === "POST" && verb === "push") return sendJson(res, 200, { ok: true, ...(await changes.push(dir)) });
+        if (req.method === "POST" && (verb === "push" || verb === "sync")) {
+          const out = await (verb === "push" ? changes.push(dir) : changes.sync(dir));
+          sources.prChanged(store.prLinks(run, meta));
+          return sendJson(res, 200, { ok: true, ...out });
+        }
         if (req.method === "POST" && verb === "fetch") return sendJson(res, 200, { ok: true, ...(await changes.fetchRemote(dir)) });
         if (req.method === "POST" && verb === "pull") return sendJson(res, 200, { ok: true, ...(await changes.pull(dir)) });
-        if (req.method === "POST" && verb === "sync") return sendJson(res, 200, { ok: true, ...(await changes.sync(dir)) });
         if (req.method === "POST" && verb === "pr") {
           const prUrl = await changes.openPr(dir, body);
           const fresh = store.loadRun(id);
@@ -1104,6 +1197,7 @@ async function handle(req, res) {
           store.saveRun(fresh);
           if (tasks.exists(id)) tasks.writeMeta(id, { prUrl });
           bus.broadcast("runs", { runs: store.listRunSummaries() });
+          sources.prChanged([prUrl]);
           return sendJson(res, 200, { ok: true, prUrl });
         }
       } catch (e) {
@@ -1111,10 +1205,12 @@ async function handle(req, res) {
       }
     }
 
-    // Pinned to the top of its project in the sidebar.
+    // Pinned: the sidebar's Pinned and the board's first column.
     if (req.method === "POST" && (verb === "pin" || verb === "project")) {
       try {
         const body = JSON.parse((await readBody(req)) || "{}");
+        const why = outOfScope(body);
+        if (why) return sendJson(res, 403, { ok: false, error: why });
         const out = verb === "pin" ? { pinned: store.setPinned(id, !!body.pinned) } : { project: store.setProject(id, String(body.project || "")) };
         bus.broadcast("runs", { runs: store.listRunSummaries() });
         sendJson(res, 200, { ok: true, ...out });
@@ -1136,11 +1232,15 @@ async function handle(req, res) {
       return;
     }
 
-    // The board column you dragged this chat to ("" = automatic).
+    // The board column you dragged this chat to ("" = automatic); dragged out
+    // of Pinned, `pinned: false` unpins it in the same move.
     if (req.method === "POST" && verb === "board") {
       try {
         const body = JSON.parse((await readBody(req)) || "{}");
+        const why = outOfScope(body);
+        if (why) return sendJson(res, 403, { ok: false, error: why });
         const board = store.setBoard(id, body.column);
+        if (body.pinned === false) store.setPinned(id, false);
         bus.broadcast("runs", { runs: store.listRunSummaries() });
         sendJson(res, 200, { ok: true, board });
       } catch (e) {
@@ -1151,8 +1251,7 @@ async function handle(req, res) {
 
     // Clears the unread dot (on every chat open and leave).
     if (req.method === "POST" && verb === "seen") {
-      store.markSeen(id);
-      bus.broadcast("runs", { runs: store.listRunSummaries() });
+      if (store.markSeen(id)) bus.broadcast("runs", { runs: store.listRunSummaries() });
       sendJson(res, 200, { ok: true });
       return;
     }
@@ -1267,11 +1366,13 @@ function proposalsChanged() {
 rules.connect();
 
 // Every session died with the last process: settle what it left running
-// before the first render, start what a restart held, then recovery turns
-// lost workers into outcomes.
+// before the first render (and, on the first boot with seen times, seed
+// them from each chat's own), start what a restart held, then recovery
+// turns lost workers into outcomes, and schedules run what came due meanwhile.
 store.settleInterrupted();
 jobs.resumeHeld();
 harness.start();
+require("./schedules").start();
 setInterval(pollFiles, 1500).unref();
 pollFiles();
 

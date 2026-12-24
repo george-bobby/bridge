@@ -10,23 +10,23 @@ import SwiftUI
 // lists and code, ⌘A, ⌘C, Look Up and Services all work like a native app.
 
 struct RichText: NSViewRepresentable {
-    /// Changes whenever the content does; the attributed string is rebuilt only then.
+    /// Changes whenever the content or the zoom does; the attributed string is rebuilt only then.
     let key: String
     let build: () -> NSAttributedString
 
+    /// `build` makes the text at 100%; it's brought to the app's zoom here.
     init(key: String, build: @escaping () -> NSAttributedString) {
-        self.key = key
-        self.build = build
+        let zoom = Zoom.shared.factor
+        self.key = zoom == 1 ? key : "\(key)|z\(zoom)"
+        self.build = { RichZoom.scaled(build(), zoom) }
     }
 
     init(markdown: String, size: CGFloat = 13, color: NSColor = NT.text) {
-        self.key = "md|\(size)|\(color.hash)|\(markdown)"
-        self.build = { RichMarkdown.render(markdown, size: size, color: color) }
+        self.init(key: "md|\(size)|\(color.hash)|\(markdown)") { RichMarkdown.render(markdown, size: size, color: color) }
     }
 
     init(plain: String, font: NSFont = .monospacedSystemFont(ofSize: 11, weight: .regular), color: NSColor = NT.text2) {
-        self.key = "plain|\(font.pointSize)|\(color.hash)|\(plain)"
-        self.build = {
+        self.init(key: "plain|\(font.pointSize)|\(color.hash)|\(plain)") {
             let p = NSMutableParagraphStyle()
             p.lineSpacing = 2
             return NSAttributedString(string: plain, attributes: [.font: font, .foregroundColor: color, .paragraphStyle: p])
@@ -43,6 +43,60 @@ struct RichText: NSViewRepresentable {
     func sizeThatFits(_ proposal: ProposedViewSize, nsView v: RichTextView, context: Context) -> CGSize? {
         let w = proposal.width.flatMap { $0.isFinite && $0 > 0 ? $0 : nil }
         return v.fit(width: w ?? 10_000, natural: w == nil)
+    }
+}
+
+/// Rich text made at 100% brought to the app's zoom: its fonts, paragraph
+/// spacing, indents and tab stops, and its blocks' padding and margins
+/// (hairline borders stay 1pt). Blocks are scaled in place, so the text must
+/// be freshly made: RichText's builds, the Markdown editor's restyling.
+enum RichZoom {
+    static func scaled(_ s: NSAttributedString, _ f: CGFloat) -> NSAttributedString {
+        guard f != 1 else { return s }
+        let out = NSMutableAttributedString(attributedString: s)
+        scale(out, f)
+        return out
+    }
+
+    static func scale(_ s: NSMutableAttributedString, _ f: CGFloat) {
+        guard f != 1, s.length > 0 else { return }
+        var blocks = Set<ObjectIdentifier>()
+        s.beginEditing()
+        s.enumerateAttributes(in: NSRange(location: 0, length: s.length)) { a, r, _ in s.setAttributes(scaled(a, f, blocks: &blocks), range: r) }
+        s.endEditing()
+    }
+
+    static func scaled(_ a: [NSAttributedString.Key: Any], _ f: CGFloat) -> [NSAttributedString.Key: Any] {
+        var blocks = Set<ObjectIdentifier>()
+        return scaled(a, f, blocks: &blocks)
+    }
+
+    private static func scaled(_ a: [NSAttributedString.Key: Any], _ f: CGFloat, blocks: inout Set<ObjectIdentifier>) -> [NSAttributedString.Key: Any] {
+        guard f != 1 else { return a }
+        var out = a
+        if let font = a[.font] as? NSFont { out[.font] = NSFont(descriptor: font.fontDescriptor, size: font.pointSize * f) ?? font }
+        if let p = (a[.paragraphStyle] as? NSParagraphStyle)?.mutableCopy() as? NSMutableParagraphStyle {
+            p.lineSpacing *= f
+            p.paragraphSpacing *= f
+            p.paragraphSpacingBefore *= f
+            p.firstLineHeadIndent *= f
+            p.headIndent *= f
+            p.tailIndent *= f
+            p.minimumLineHeight *= f
+            p.maximumLineHeight *= f
+            p.defaultTabInterval *= f
+            p.tabStops = p.tabStops.map { NSTextTab(textAlignment: $0.alignment, location: $0.location * f, options: $0.options) }
+            for b in p.textBlocks where blocks.insert(ObjectIdentifier(b)).inserted {
+                for layer in [NSTextBlock.Layer.padding, .margin] {
+                    for edge in [NSRectEdge.minX, .minY, .maxX, .maxY] where b.widthValueType(for: layer, edge: edge) == .absoluteValueType {
+                        let w = b.width(for: layer, edge: edge)
+                        if w > 1 { b.setWidth(w * f, type: .absoluteValueType, for: layer, edge: edge) }
+                    }
+                }
+            }
+            out[.paragraphStyle] = p
+        }
+        return out
     }
 }
 
@@ -68,6 +122,8 @@ enum RichCache {
 final class RichTextView: NSTextView {
     private(set) var key = ""
     private var heights: [CGFloat: CGSize] = [:]
+    /// The zoom its buttons were made at.
+    private var zoom: CGFloat = 1
     private var copyButtons: [NSButton] = []
     /// Code blocks, as ranges in the text, for their copy buttons.
     var codeRanges: [NSRange] = []
@@ -108,6 +164,13 @@ final class RichTextView: NSTextView {
     func set(_ s: NSAttributedString, key: String) {
         self.key = key
         heights = [:]
+        if zoom != Zoom.shared.factor {
+            zoom = Zoom.shared.factor
+            copyButtons.forEach { $0.removeFromSuperview() }
+            copyButtons = []
+            tableTools?.removeFromSuperview()
+            tableTools = nil
+        }
         codeRanges = []
         tableRanges = []
         hoveredTable = nil
@@ -150,7 +213,7 @@ final class RichTextView: NSTextView {
         let b = NSButton(image: NSImage(systemSymbolName: symbol, accessibilityDescription: tip)!, target: target, action: action)
         b.isBordered = false
         b.contentTintColor = NT.text3
-        b.symbolConfiguration = .init(pointSize: 10.5, weight: .regular)
+        b.symbolConfiguration = .init(pointSize: 10.5.z, weight: .regular)
         b.toolTip = tip
         return b
     }
@@ -177,7 +240,7 @@ final class RichTextView: NSTextView {
             let g = lm.glyphRange(forCharacterRange: NSRange(location: r.location, length: min(1, r.length)), actualCharacterRange: nil)
             let rect = lm.boundingRect(forGlyphRange: g, in: tc)
             copyButtons[i].tag = i
-            copyButtons[i].frame = NSRect(x: bounds.width - 30, y: rect.minY - 2, width: 22, height: 18)
+            copyButtons[i].frame = NSRect(x: bounds.width - 30.z, y: rect.minY - 2.z, width: 22.z, height: 18.z)
         }
         tableRects = tableRanges.map(tableRect)
         placeTableTools()
@@ -228,13 +291,13 @@ final class RichTextView: NSTextView {
     /// line), else inside its header row's right end.
     private func toolsFrame(_ i: Int) -> NSRect {
         let r = tableRects[i], size = TableTools.size
-        let above = NSRect(x: r.maxX - size.width, y: r.minY - size.height - 3, width: size.width, height: size.height)
+        let above = NSRect(x: r.maxX - size.width, y: r.minY - size.height - 3.z, width: size.width, height: size.height)
         if above.minY >= 0, !hasText(in: above) { return above }
         var header = r.height
         forEachCell(NSRange(location: tableRanges[i].location, length: 1)) { cell, para, _ in
             if let lm = layoutManager { header = lm.boundsRect(for: cell, glyphRange: lm.glyphRange(forCharacterRange: para, actualCharacterRange: nil)).height }
         }
-        return NSRect(x: r.maxX - size.width - 4, y: r.minY + max(0, (header - size.height) / 2), width: size.width, height: size.height)
+        return NSRect(x: r.maxX - size.width - 4.z, y: r.minY + max(0, (header - size.height) / 2), width: size.width, height: size.height)
     }
 
     private func hasText(in rect: NSRect) -> Bool {
@@ -489,7 +552,7 @@ final class RichTextView: NSTextView {
         let bounds: CGSize
 
         func origin(_ size: CGSize) -> CGPoint {
-            let gap: CGFloat = 6, edge: CGFloat = 8
+            let gap = 6.z, edge = 8.z
             let above = top.minY - gap - size.height >= edge
             let line = above ? top : bottom
             let y = above ? top.minY - gap - size.height : bottom.maxY + gap
@@ -582,15 +645,15 @@ struct SelectionChip: View {
                     .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(TranscriptSelection.space)) } action: { f in
                         selection.chip = selection.spot == nil ? .zero : f
                     }
-                    .transition(.opacity.combined(with: .scale(scale: 0.92)))
+                    .transition(.opacity)
             }
         }
         .coordinateSpace(.named(TranscriptSelection.space))
-        .animation(M.pop, value: selection.spot)
+        .animation(M.snappy, value: selection.spot)
     }
 
     func chip(_ s: TranscriptSelection.Spot) -> some View {
-        let shape = RoundedRectangle(cornerRadius: B.radius(B.small) + 2, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: (B.radius(B.small) + 2).z, style: .continuous)
         return HStack(spacing: 0) {
             IconButton(icon: "text.quote", size: B.small) {
                 model.quoteIntoComposer(s.text, into: selection.runId)
@@ -600,13 +663,13 @@ struct SelectionChip: View {
             .tooltip("Quote in reply")
             IconButton(icon: copied.v ? "checkmark" : "doc.on.doc", size: B.small, tint: copied.v ? T.green : nil) {
                 copyToPasteboard(s.text)
-                withAnimation(M.pop) { copied.v = true }
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { withAnimation(M.hover) { copied.v = false } }
+                copied.v = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { copied.v = false }
             }
             .background(HandCursor())
             .tooltip("Copy")
         }
-        .padding(2)
+        .padding(2.z)
         .background(T.raised, in: shape)
         .overlay(shape.stroke(T.rim, lineWidth: 1))
         .shadow(color: T.shade.opacity(0.35), radius: 8, y: 3)
@@ -631,14 +694,14 @@ struct HandCursor: NSViewRepresentable {
 /// A hovered table's icons, Copy table and Copy as image, on a patch of the
 /// header's shade so they read over its text.
 final class TableTools: NSView {
-    static let size = NSSize(width: 48, height: 22)
+    static var size: NSSize { NSSize(width: 48.z, height: 22.z) }
     let buttons: [NSButton]
 
     init(copy: NSButton, image: NSButton) {
         buttons = [copy, image]
         super.init(frame: NSRect(origin: .zero, size: Self.size))
         for (i, b) in buttons.enumerated() {
-            b.frame = NSRect(x: 3 + CGFloat(i) * 21, y: 2, width: 21, height: 18)
+            b.frame = NSRect(x: 3.z + CGFloat(i) * 21.z, y: 2.z, width: 21.z, height: 18.z)
             addSubview(b)
         }
     }
@@ -648,7 +711,7 @@ final class TableTools: NSView {
     override var isFlipped: Bool { true }
 
     override func draw(_ dirtyRect: NSRect) {
-        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 5, yRadius: 5)
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: 5.z, yRadius: 5.z)
         NT.codeBg.setFill(); path.fill()
         NT.line.setStroke(); path.lineWidth = 1; path.stroke()
     }
@@ -712,13 +775,13 @@ final class RichBlock: NSTextBlock {
         (view?.effectiveAppearance ?? NSApp.effectiveAppearance).performAsCurrentDrawingAppearance {
             switch style {
             case .code:
-                let box = NSRect(x: r.minX, y: r.minY + 2, width: r.width, height: r.height - 4)
-                let path = NSBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), xRadius: 7, yRadius: 7)
+                let box = NSRect(x: r.minX, y: r.minY + 2.z, width: r.width, height: r.height - 4.z)
+                let path = NSBezierPath(roundedRect: box.insetBy(dx: 0.5, dy: 0.5), xRadius: 7.z, yRadius: 7.z)
                 NT.codeBg.setFill(); path.fill()
                 NT.line.setStroke(); path.lineWidth = 1; path.stroke()
             case .quote:
                 NT.line.setFill()
-                NSBezierPath(roundedRect: NSRect(x: r.minX, y: r.minY + 1, width: 2.5, height: r.height - 2), xRadius: 1.25, yRadius: 1.25).fill()
+                NSBezierPath(roundedRect: NSRect(x: r.minX, y: r.minY + 1, width: 2.5.z, height: r.height - 2), xRadius: 1.25.z, yRadius: 1.25.z).fill()
             case .band(let c):
                 c.setFill(); NSBezierPath(rect: r).fill()
             }
@@ -931,7 +994,7 @@ struct MarkdownEditor: NSViewRepresentable {
         let tv = MarkdownEditView()
         tv.delegate = context.coordinator
         tv.textStorage?.delegate = context.coordinator
-        tv.typingAttributes = MarkdownStyle.base(size)
+        tv.typingAttributes = RichZoom.scaled(MarkdownStyle.base(size), Zoom.shared.factor)
         scroll.documentView = tv
         scroll.hasVerticalScroller = true
         scroll.drawsBackground = false
@@ -956,7 +1019,26 @@ struct MarkdownEditor: NSViewRepresentable {
         /// come or gone, so their glyphs are made again once it's done.
         private var touched: NSRange?
 
-        init(_ parent: MarkdownEditor) { self.parent = parent }
+        init(_ parent: MarkdownEditor) {
+            self.parent = parent
+            super.init()
+            NotificationCenter.default.addObserver(self, selector: #selector(zoomed), name: Zoom.changed, object: nil)
+        }
+
+        /// The whole text styled again at the new zoom.
+        @objc func zoomed() {
+            guard let tv = view, let ts = tv.textStorage else { return }
+            styling = true
+            style(ts)
+            styling = false
+            tv.typingAttributes = RichZoom.scaled(MarkdownStyle.base(parent.size), Zoom.shared.factor)
+            tv.textContainerInset = MarkdownEditView.inset
+        }
+
+        private func style(_ ts: NSTextStorage) {
+            MarkdownStyle.apply(ts, size: parent.size)
+            RichZoom.scale(ts, Zoom.shared.factor)
+        }
 
         /// Programmatic replace (load, revert, reset) — kept off the undo stack.
         func set(_ s: String) {
@@ -971,7 +1053,7 @@ struct MarkdownEditor: NSViewRepresentable {
         func textStorage(_ ts: NSTextStorage, didProcessEditing editedMask: NSTextStorageEditActions, range: NSRange, changeInLength delta: Int) {
             guard editedMask.contains(.editedCharacters), !styling, view?.hasMarkedText() != true else { return }
             styling = true
-            MarkdownStyle.apply(ts, size: parent.size)
+            style(ts)
             styling = false
             touched = (ts.string as NSString).paragraphRange(for: NSRange(location: min(range.location, ts.length), length: min(range.length, ts.length - min(range.location, ts.length))))
         }
@@ -1006,7 +1088,7 @@ final class MarkdownEditView: NSTextView, NSLayoutManagerDelegate {
         maxSize = NSSize(width: CGFloat.greatestFiniteMagnitude, height: CGFloat.greatestFiniteMagnitude)
         isRichText = true
         drawsBackground = false
-        textContainerInset = NSSize(width: 5, height: 8)
+        textContainerInset = Self.inset
         isAutomaticQuoteSubstitutionEnabled = false
         isAutomaticDashSubstitutionEnabled = false
         isAutomaticTextReplacementEnabled = false
@@ -1025,6 +1107,8 @@ final class MarkdownEditView: NSTextView, NSLayoutManagerDelegate {
     }
 
     required init?(coder: NSCoder) { fatalError() }
+
+    static var inset: NSSize { NSSize(width: 5.z, height: 8.z) }
 
     override var acceptsFirstResponder: Bool { true }
 

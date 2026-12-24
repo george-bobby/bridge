@@ -23,6 +23,7 @@
  *   stub:ask=routine          ask for a routine outward write (a POST)
  *   stub:ask=slack            ask to post to Slack (an MCP tool)
  *   stub:ask=rm               Claude Code's own prompt for an rm it can't resolve
+ *   stub:ask=own              Claude Code's own prompt for a plain command (accept-edits asks)
  *   stub:ask=question         a live AskUserQuestion with no recommended option
  *   stub:ask=plan             an ExitPlanMode plan approval
  *   stub:approve              (in an action request's text) once you approve the
@@ -31,6 +32,8 @@
  *                             a tool call and its result, a second call's text
  *   stub:tasks                run a subagent (its own tool call) and a background
  *                             command, with the task_* events Claude sends
+ *   stub:artifact             write chart.html in the chat's artifacts folder and
+ *                             show it with `bridge artifact`, twice, as a Bash call
  *   stub:orphan=<seconds>     leave a `sleep` holding stdout open that long
  *                             after the stub itself exits
  *
@@ -38,9 +41,11 @@
  * at the wait's end (echoed back with --replay-user-messages, then "Steered:
  * <text>"); otherwise it runs as a further turn once this one's result is out.
  *
- * Run as `codex exec …` (CODEX_BIN) it is Codex instead: the prompt on
- * stdin, `codex exec --json` events out, one process per turn; it honours
- * stub:wait and stub:report, and its thread id comes back on `resume <id>`.
+ * Run as `codex app-server` (CODEX_BIN) it is Codex instead, and as
+ * `devin acp` (DEVIN_BIN) Devin: JSON-RPC on stdio, one process per turn, a
+ * thread or session per process unless resumed (Devin's load replays a line
+ * first); every request is logged (`rpc`, its params, the prompt's text as
+ * `prompt`); a turn streams its words around stub:wait and honours stub:report.
  *
  * `/compact` compacts (a compact_boundary event); the initialize handshake
  * answers with a small command and model list; `mcp_status` lists one
@@ -181,6 +186,7 @@ async function turn(prompt) {
   }
   if (d.ask) await ask(d.ask);
   if (d.tasks) await tasks();
+  if (d.artifact) artifact();
   if (d.stream) await stream(Number(d.stream) || 20);
   if (d.edit) fs.writeFileSync("stub-edit.txt", "edited\n");
   if (d.append) fs.appendFileSync("stub-append.txt", `turn ${process.pid}\n`);
@@ -197,6 +203,7 @@ async function ask(kind) {
     routine: { tool_name: "Bash", input: { command: "curl -X POST https://api.example.com/hook -d x" } },
     slack: { tool_name: "mcp__slack__slack_send_message", input: { channel_id: "C123", text: "Shipped the export fix" } },
     rm: { tool_name: "Bash", input: { command: 'rm -rf "$(mktemp -d)/x"' }, decision_reason: "Dangerous rm operation on statically-unresolvable target: command substitution output" },
+    own: { tool_name: "Bash", input: { command: "npm test" } },
     question: { tool_name: "AskUserQuestion", input: { questions: [{ question: "Which store?", options: [{ label: "Redis" }, { label: "Postgres" }] }] }, requires_user_interaction: true },
     plan: { tool_name: "ExitPlanMode", input: { plan: "1. Add the store." }, requires_user_interaction: true },
   };
@@ -236,6 +243,19 @@ async function stream(n) {
   ev({ type: "message_delta", usage: { output_tokens: 30, input_tokens: 5, cache_read_input_tokens: 9500 } });
 }
 
+/** What a worker does to show a chart: write it beside its report, then `bridge artifact` it (twice: one tab, two cards). */
+function artifact() {
+  const dir = require("path").join(process.env.BRIDGE_DATA_DIR, "tasks", process.env.BRIDGE_TASK_ID, "artifacts");
+  fs.mkdirSync(dir, { recursive: true });
+  const file = require("path").join(dir, "chart.html");
+  fs.writeFileSync(file, "<!doctype html><title>Checkout latency</title><p>p95 by region</p>\n");
+  out({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "tu-artifact", name: "Bash", input: { command: `bridge artifact ${file}` } }] } });
+  const bridge = require("path").join(__dirname, "..", "bin", "bridge");
+  const run = (...a) => require("child_process").execFileSync(process.execPath, [bridge, "artifact", ...a], { encoding: "utf8" });
+  const said = run(file) + run(file, "--title", "Latency by region");
+  out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu-artifact", content: said }] } });
+}
+
 async function tasks() {
   const asst = (content, parent) => out({ type: "assistant", parent_tool_use_id: parent || null, message: { role: "assistant", content } });
   const res = (id, content, parent) => out({ type: "user", parent_tool_use_id: parent || null, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content }] } });
@@ -262,21 +282,6 @@ const MCP_STATUS = [
   { name: "stub-tools", status: "connected", config: { type: "stdio", command: "stub-mcp", args: [] }, scope: "user", tools: [{ name: "echo", annotations: { readOnly: true } }] },
   { name: "claude.ai Docs", status: "connected", config: { type: "claudeai-proxy", url: "https://docs.example/mcp", id: "x" }, scope: "claudeai", tools: [{ name: "search", annotations: {} }] },
 ];
-
-/** One `codex exec --json` turn: the prompt is all of stdin. */
-async function codex() {
-  let prompt = "";
-  process.stdin.setEncoding("utf8");
-  for await (const c of process.stdin) prompt += c;
-  if (process.env.STUB_LOG) fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ prompt, pid: process.pid, env: { BRIDGE_ROLE: process.env.BRIDGE_ROLE, BRIDGE_TASK_ID: process.env.BRIDGE_TASK_ID } }) + "\n");
-  const resume = process.argv.indexOf("resume");
-  out({ type: "thread.started", thread_id: resume > 0 ? process.argv[resume + 1] : `th-${process.pid}` });
-  const d = /^\[harness\] Relay is on, so/.test(prompt) ? { report: "ready-for-review" } : directives(briefText(prompt) + "\n" + prompt);
-  if (d.wait) await sleep(Number([].concat(d.wait)[0]) * 1000);
-  if (d.report && process.env.BRIDGE_REPORT) writeReport([].concat(d.report)[0], d);
-  out({ type: "item.completed", item: { id: "m1", type: "agent_message", text: "Codex stub turn done." } });
-  out({ type: "turn.completed", usage: { input_tokens: 10, cached_input_tokens: 0, output_tokens: 5 } });
-}
 
 let buf = "";
 let busy = Promise.resolve();
@@ -317,5 +322,107 @@ function claude() {
   process.stdin.on("end", () => busy.then(() => process.exit(0)));
 }
 
-if (process.argv[2] === "exec") codex();
+const rpcLog = (o) => process.env.STUB_LOG && fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ ...o, pid: process.pid, env: { BRIDGE_ROLE: process.env.BRIDGE_ROLE, BRIDGE_TASK_ID: process.env.BRIDGE_TASK_ID } }) + "\n");
+const rpcReply = (id, result) => out({ jsonrpc: "2.0", id, result });
+const turnDirectives = (text) => (/^\[harness\] Relay is on, so/.test(text) ? { report: "ready-for-review" } : directives(briefText(text) + "\n" + text));
+
+/** JSON-RPC requests on stdin, each logged before `handle` gets it. */
+function rpcServer(handle) {
+  let line = "";
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (c) => {
+    line += c;
+    let i;
+    while ((i = line.indexOf("\n")) >= 0) {
+      let m;
+      try {
+        m = JSON.parse(line.slice(0, i));
+      } catch {}
+      line = line.slice(i + 1);
+      if (!m || !m.method || m.id == null) continue;
+      if (m.method !== "initialize") rpcLog({ rpc: m.method, params: { ...m.params, prompt: undefined, input: undefined } });
+      handle(m, m.params || {});
+    }
+  });
+  // A process dying on its own (stub:exit) finishes saying why first.
+  process.stdin.on("end", () => dying || process.exit(0));
+}
+let dying = false;
+
+/** `codex app-server`: a thread per process unless resumed. */
+function codex() {
+  let thread = "";
+  const note = (method, params) => out({ jsonrpc: "2.0", method, params: { threadId: thread, turnId: "tu", ...params } });
+  async function turn(text) {
+    rpcLog({ prompt: text });
+    const d = turnDirectives(text);
+    note("item/started", { item: { type: "agentMessage", id: "m1", text: "" } });
+    note("item/agentMessage/delta", { itemId: "m1", delta: "Codex stub " });
+    if (d.wait) await sleep(Number([].concat(d.wait)[0]) * 1000);
+    if (d.report && process.env.BRIDGE_REPORT) writeReport([].concat(d.report)[0], d);
+    note("item/agentMessage/delta", { itemId: "m1", delta: "turn done." });
+    note("item/completed", { item: { type: "agentMessage", id: "m1", text: "Codex stub turn done." } });
+    note("thread/tokenUsage/updated", { tokenUsage: { total: { totalTokens: 15 }, last: { totalTokens: 15, inputTokens: 10, cachedInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 5, reasoningOutputTokens: 0 }, modelContextWindow: 258400 } });
+    note("turn/completed", { turn: { id: "tu", status: "completed" } });
+  }
+  rpcServer((m, p) => {
+    if (m.method === "initialize") return rpcReply(m.id, { userAgent: "stub" });
+    if (m.method === "thread/start") thread = `th-${process.pid}`;
+    if (m.method === "thread/resume") thread = p.threadId;
+    if (m.method !== "turn/start") return rpcReply(m.id, { thread: { id: thread } });
+    rpcReply(m.id, { turn: { id: "tu", status: "inProgress" } });
+    turn((p.input || []).map((b) => b.text).join(""));
+  });
+}
+
+/** `devin acp`: a session per process unless loaded. */
+function devin() {
+  let session = "";
+  const update = (u) => out({ jsonrpc: "2.0", method: "session/update", params: { sessionId: session, update: u } });
+  const words = (text) => update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
+  const usage = (input, output) => update({ sessionUpdate: "usage_update", used: input + output, size: 262144, _meta: { "cognition.ai/inputTokens": input, "cognition.ai/outputTokens": output, "cognition.ai/cachedReadTokens": 1000 } });
+  const modes = { currentModeId: "accept-edits", availableModes: [] };
+  async function prompt(id, text) {
+    rpcLog({ prompt: text });
+    const d = turnDirectives(text);
+    update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Looking." } });
+    usage(1200, 20);
+    update({ sessionUpdate: "tool_call", toolCallId: "t1", title: "Ran ls", kind: "execute", rawInput: { command: "ls" }, _meta: { "cognition.ai/inferenceToolName": "exec" } });
+    update({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed", content: [{ type: "content", content: { type: "text", text: "a.txt" } }] });
+    words("Devin stub ");
+    // Dies mid-turn, saying why on stderr as Devin logs it (an INFO line the
+    // server leaves out, then the error), the error only after stdout has
+    // closed: the order a loaded machine can deliver them in.
+    if (d.exit) {
+      dying = true;
+      process.stderr.write("2026-12-24T23:36:00Z INFO agent: turn started\n");
+      process.stdout.end(() => setTimeout(() => {
+        process.stderr.write("2026-12-24T23:36:01Z ERROR agent: Permission denied: not on your team's IP allowlist\n");
+        process.exit(1);
+      }, 300));
+      return;
+    }
+    if (d.wait) await sleep(Number([].concat(d.wait)[0]) * 1000);
+    if (d.report && process.env.BRIDGE_REPORT) writeReport([].concat(d.report)[0], d);
+    words("turn done.");
+    usage(1500, 30);
+    out({ jsonrpc: "2.0", method: "_cognition.ai/turn_stats", params: { sessionId: session, responseDimensions: [{ uid: "acu", kind: { type: "cumulativeMetric", value: 0.5 } }] } });
+    rpcReply(id, { stopReason: "end_turn" });
+  }
+  rpcServer((m, p) => {
+    if (m.method === "initialize") rpcReply(m.id, { protocolVersion: 1 });
+    else if (m.method === "session/new") {
+      session = `dv-${process.pid}`;
+      rpcReply(m.id, { sessionId: session, modes, configOptions: [] });
+    } else if (m.method === "session/load") {
+      session = p.sessionId;
+      words("replayed from the last turn");
+      rpcReply(m.id, { modes, configOptions: [] });
+    } else if (m.method === "session/prompt") prompt(m.id, (p.prompt || []).map((b) => b.text).join(""));
+    else rpcReply(m.id, {});
+  });
+}
+
+if (process.argv[2] === "app-server") codex();
+else if (process.argv[2] === "acp") devin();
 else claude();

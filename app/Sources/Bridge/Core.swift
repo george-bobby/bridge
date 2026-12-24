@@ -146,6 +146,13 @@ enum API {
     static func url(_ path: String) -> URL { URL(string: base.absoluteString + path)! }
 
     static func request(_ method: String, _ path: String, _ body: [String: Any]? = nil, timeout: TimeInterval = 30) async throws -> JSON {
+        try await send(method, path, body, timeout: timeout).0
+    }
+
+    /// A GET's answer and how many bytes it came as (the run cache's budget).
+    static func fetch(_ path: String) async throws -> (JSON, Int) { try await send("GET", path, nil, timeout: 30) }
+
+    private static func send(_ method: String, _ path: String, _ body: [String: Any]?, timeout: TimeInterval) async throws -> (JSON, Int) {
         var req = URLRequest(url: url(path))
         req.httpMethod = method
         req.timeoutInterval = timeout
@@ -161,7 +168,7 @@ enum API {
         if status >= 400 || json["ok"] == .bool(false) {
             throw APIError(message: json["error"].nonEmpty ?? "HTTP \(status)")
         }
-        return json
+        return (json, data.count)
     }
 
     static func get(_ path: String) async throws -> JSON { try await request("GET", path) }
@@ -386,6 +393,7 @@ enum Delta {
             if !ok { return nil }
         } else if !d["usage"].isNull, d["done"].isNull {
             m["usage"] = d["usage"]
+            if d["contextWindow"].double > 0 { m["contextWindow"] = d["contextWindow"] }
             msgs[k] = .obj(m)
             r["messages"] = .arr(msgs)
             return .obj(r)

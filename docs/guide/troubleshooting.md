@@ -27,13 +27,21 @@ Changes to `.env` (keys and overrides) apply when the server restarts: use **Sav
 
 ## GitHub shows nothing
 
-- Run `gh auth login`, then click Check again in Settings › Sources › GitHub.
-- With several `gh` accounts, check which one the GitHub page reads as (in its header) and the default in Settings › Sources › GitHub. A project's workers use the account set in Settings › Projects.
+- Run `gh auth login`, then press ⇧⌘R (Reload Page Without Cache) in Settings › Sources › GitHub.
+- With several `gh` accounts, check what the GitHub page reads (All accounts, or one account, in its header) and the default in Settings › Sources › GitHub. A project's workers use the account set in Settings › Projects.
+- An organization with an IP allow list drops out of GitHub's search without an error when `gh` reaches GitHub from an address it doesn't allow. Bridge runs the `gh` your login shell runs, in its `PATH`'s order: if your allowed route is a `gh` wrapper, put its folder first on your shell's `PATH` (as you would for a terminal), then restart the server.
 
 ## An agent is missing or not signed in
 
 - Settings › Agents lists what Bridge finds on your login shell's `PATH`. If an agent is installed elsewhere, add its folder with the `EXTRA_PATH` key in Settings › Advanced.
 - Sign in to the agent's own CLI, for example by running `claude` and logging in. Bridge uses each agent's own login.
+
+## A chat's pull request won't load
+
+The Details panel reads a chat's PR as its project's GitHub account (Settings › Projects), or, when the project has none, as each of gh's accounts in turn until one can see it, and says why when GitHub refuses:
+
+- **Can't see it**: that account has no access to the repo. Give the project an account that does, or log in to one with `gh auth login`.
+- **IP allow list**: the organization only accepts requests from addresses it lists. If your allowed route is a `gh` wrapper, put its folder first on your login shell's `PATH`, then restart the server.
 
 ## A worker stopped
 
@@ -45,13 +53,14 @@ Bridge won't delete a worktree with uncommitted or unpushed work unless you tell
 
 ## No notifications
 
-Notifications need the installed app (`npm run app`). Allow them in System Settings › Notifications › Bridge, and check Settings › Notifications.
+Notifications need the installed app (`npm run app`). Allow them in System Settings › Notifications › Bridge, and check Settings › General › Notifications.
 
 ## A source shows an error
 
-- **Vercel**: a team that enforces SAML needs a token scoped to it: add one per team, comma-separated.
+- **Vercel, Modal, AWS say Signed out**: their CLI login expired or was revoked; Log in again runs it in the terminal panel. An AWS profile on SSO logs in with `aws sso login`; a Vercel team that says Needs SSO has its own Log in with SSO.
 - **Datadog**: set your site if it isn't `datadoghq.com`; the application key needs `monitors_read` and `error_tracking_read`.
-- **Modal**: install the `modal` CLI and sign in to it, or paste a token pair; the bill needs a workspace manager.
+- **Modal**: the bill needs a workspace manager.
+- **AWS**: a service your role can't read is named at the top of the page; the rest still loads.
 - **Granola**: Only my notes needs git's `user.email` set.
 - **Slack**: some workspaces need an admin to approve the app before you can install it.
 

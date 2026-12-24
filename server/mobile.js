@@ -467,7 +467,7 @@ async function decide(form, device) {
     record(d.taskId, device, `put off ${q} until tomorrow`);
     return "It comes back tomorrow";
   }
-  const out = { resume: ["resumed the session", "Resumed"], digest: ["read the relay digest", "Got it"], action: [`approved ${q}`, "Approved"] }[d.kind] || [`answered ${q} with ${clip(said, 120, "…")}`, "Answer sent"];
+  const out = { resume: ["resumed the session", "Resumed"], action: [`approved ${q}`, "Approved"] }[d.kind] || [`answered ${q} with ${clip(said, 120, "…")}`, "Answer sent"];
   record(d.taskId, device, out[0]);
   return out[1];
 }
@@ -691,23 +691,20 @@ function decisionCard(d, ctx) {
   const style =
     {
       action: ["Approval", "orange", "Approve sends the session to make this write; you see the exact payload once more before it goes out.", "Anything to add (optional)"],
-      digest: ["Handled for you", "green", "What the orchestrator decided on its own while relay was on. Open the session for more.", ""],
       resume: ["Stopped", "yellow", "The session stopped before it finished. Resume picks it up where it left off.", "Note for the session (optional)"],
     }[d.kind] || ["Question", "blue", options.length ? "Pick an option, or write your own. It goes back to the session as its next message." : "Your answer goes back to the session as its next message.", options.length ? "Or write your own answer" : "Your answer"];
   const [label, tone, hint, placeholder] = style;
   const picks = options.map((o) => `<button type="submit" class="opt${o.recommended ? " primary" : ""}" name="pick" value="${esc(`${o.key}) ${o.label}`)}"><b>${esc(o.key)})</b> ${esc(o.label)}${o.recommended ? "<small>Recommended</small>" : ""}</button>`).join("");
   const main =
-    d.kind === "digest"
-      ? button("Got it", { name: "action", value: "answer", tone: "primary" })
-      : d.kind === "action"
-        ? `${button("Decline", { name: "action", value: "dismiss", tone: "danger" })}${button("Approve", { name: "action", value: "answer", tone: "primary" })}`
-        : d.kind === "resume"
-          ? button("Resume", { name: "action", value: "answer", tone: "primary" })
-          : button("Send", { name: "action", value: "answer", tone: options.length ? "" : "primary" });
+    d.kind === "action"
+      ? `${button("Decline", { name: "action", value: "dismiss", tone: "danger" })}${button("Approve", { name: "action", value: "answer", tone: "primary" })}`
+      : d.kind === "resume"
+        ? button("Resume", { name: "action", value: "answer", tone: "primary" })
+        : button("Send", { name: "action", value: "answer", tone: options.length ? "" : "primary" });
   const later = `${button("Remind me tomorrow", { name: "action", value: "defer", tone: "small" })}${d.kind === "action" ? "" : button("Dismiss to Decisions", { name: "action", value: "dismiss", tone: "small" })}`;
   return `<section class="card">${top(label, tone, d.title, d.taskId, d.createdAt)}
 <h2>${esc(d.question || d.text)}</h2>${d.detail ? `<p class="muted pre">${esc(d.detail)}</p>` : ""}<p class="hint">${esc(hint)}</p>
-${form(ctx, "/m/decide", { id: d.id }, `${picks}${placeholder ? note(placeholder) : ""}<div class="row">${main}</div><div class="row sub">${later}${openChat(ctx.chat ? "" : d.taskId)}</div>`)}</section>`;
+${form(ctx, "/m/decide", { id: d.id }, `${picks}${note(placeholder)}<div class="row">${main}</div><div class="row sub">${later}${openChat(ctx.chat ? "" : d.taskId)}</div>`)}</section>`;
 }
 
 const askCard = (a, ctx) => (a.tool === "AskUserQuestion" ? questionCard(a, ctx) : a.tool === "ExitPlanMode" ? planCard(a, ctx) : permissionCard(a, ctx));

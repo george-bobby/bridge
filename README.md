@@ -21,11 +21,14 @@ starts the workers and tells you what came back. The SwiftUI app is where you
 watch and steer all of it.
 
 - **An orchestrator beside every chat**: a panel on the right that follows the chat's project, with its Source Control a click away, **Explain** for the chat in front of you and **Summary** for where everything stands.
-- **Relay**: one switch per project runs its workers on their own: Bridge decides what they ask (Slack posts still wait for you), the orchestrator handles their outcomes, and you get one digest.
-- **An Inbox for what's yours**: Asks waiting on you, Decisions you set aside to tick off later, and Activity.
-- **A board of sessions** that move on their own: Backlog, In Progress, Needs You, In Review, Done.
+- **Relay**: one switch per project runs its workers on their own: Bridge decides what they ask (Slack posts still wait for you), the orchestrator handles their outcomes, and what relay settles shows in Inbox › Activity without asking for you.
+- **An Inbox for what's yours**: Asks waiting on you, Decisions you set aside to tick off later, and Activity; right-click it to mark all read, approve routine prompts or deny all at once.
+- **A board of sessions** that move on their own, or where you or the orchestrator put them: Pinned, Progress, Needs You, Done.
 - **Chats like a chat app**: streaming, steer or queue a message mid-turn, a stop button, selectable text, inline diffs, tool output, Allow/Deny cards.
+- **Every agent, tuned per chat**: its model, thinking level and fast mode in one picker, each agent streaming live with a context meter on the model's real window.
 - **Retry, fork and resume**: send a prompt again, putting back the files it changed if you like (Bridge checkpoints a worker's files every turn), fork a worker's chat from any reply into a worktree of its own, and pick up a turn that failed partway.
+- **Artifacts from every agent**: a chart, diagram, page or doc an agent makes renders beside the chat, sandboxed, follows its edits, and shares in one click as a secret gist or a Vercel page.
+- **Schedules**: follow up a chat or start a task at a set time or on a repeat (daily, weekdays, chosen days, every few hours or a cron line), on any agent; a run still going is skipped, and one missed while the Mac slept runs once if it's still fresh.
 - **Split panes**: chats, diffs, browser and terminal tabs side by side; drag a session or tab onto a pane.
 - **Terminals built in**: a chat's Terminal tab resumes the agent's session; a VS Code-style panel (⌃`) sits under every page.
 - **Task progress**: the agent's to-do list as a ticking `3/10 tasks` pill, plus live subagents and background commands you can open or stop.
@@ -33,13 +36,13 @@ watch and steer all of it.
 - **Open anywhere**: one click to VS Code, Finder, GitHub, Linear or the Slack thread.
 - **Links you can fix**: a session's PRs (its own and its Linear issue's) and Linear issue sit in its Details; add, edit or remove one by hand.
 - **Archive, don't delete**: done chats leave the sidebar and come back from Sessions › Archived; merged ones can archive themselves.
-- **Sources**: GitHub (any of your `gh` accounts), Linear, Slack, Vercel, incident.io, Granola, Datadog and Modal, cross-linked to the sessions working on them, plus each PR's preview deployment.
-- **Projects**: a memory per project shared by every agent (they propose, you approve on the Memory page), its own GitHub account, Linear team and automation, and **Default** for work outside a repo.
+- **Sources**: GitHub (any of your `gh` accounts), Linear, Slack, Vercel, incident.io, Granola, Datadog, Modal and AWS (those three on their CLI's own login), cross-linked to the sessions working on them, plus each PR's preview deployment.
+- **Projects**: a memory per project shared by every agent (they propose, you approve or discard on the Memory page, one at a time or all at once), its own GitHub account, Linear team and automation, and **Default** for work outside a repo.
 - **Rules**: the house rules every agent follows, in Bridge or not.
 - **MCP servers, skills and plugins** for every agent, edited where each agent keeps them.
 - **Lean on tokens**: plan usage at a glance, spend by agent and model, the MCP servers each role and project loads with their cost per call, and token savers.
 - **You stay in control**: routine writes pass, Slack, Linear and doc writes show you the exact text first, and force-pushes to main, deleting data and admin merges are refused.
-- **Yours to tune**: light or dark, keyboard shortcuts you can change, and the user guide and changelog in the app (Settings › Docs).
+- **Yours to tune**: light or dark, zoom from 75% to 200% (⌘+ ⌘− ⌘0), keyboard shortcuts you can change, and the user guide and changelog in the app (Settings › Docs).
 - **On your phone**: every orchestrator and worker as a chat in the [Paseo](https://paseo.sh) app, paired with a QR code from Settings › Connect, or the Inbox and a message box in any browser on your Wi-Fi.
 - **Local**: a zero-dependency Node server on `127.0.0.1`, plain files for state. No account, no cloud.
 

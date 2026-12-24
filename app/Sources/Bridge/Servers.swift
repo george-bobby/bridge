@@ -234,17 +234,17 @@ struct MCPMark: View {
 
     var body: some View {
         let tone = server.status == "unknown" && checking ? T.yellow : MCPStatus.tone(server.status)
-        RoundedRectangle(cornerRadius: size * 0.27, style: .continuous)
+        RoundedRectangle(cornerRadius: size.z * 0.27, style: .continuous)
             .fill(T.raised)
-            .overlay(RoundedRectangle(cornerRadius: size * 0.27, style: .continuous).stroke(T.line, lineWidth: 1))
-            .overlay(Image(systemName: server.scope == "claudeai" ? "cloud" : server.remote ? "globe" : "terminal").font(.system(size: size * 0.42, weight: .medium)).foregroundStyle(server.enabled ? T.text2 : T.text3))
+            .overlay(RoundedRectangle(cornerRadius: size.z * 0.27, style: .continuous).stroke(T.line, lineWidth: 1))
+            .overlay(Image(systemName: server.scope == "claudeai" ? "cloud" : server.remote ? "globe" : "terminal").font(T.ui(size * 0.42, .medium)).foregroundStyle(server.enabled ? T.text2 : T.text3))
             .overlay(alignment: .bottomTrailing) {
-                Circle().fill(tone).frame(width: size * 0.3, height: size * 0.3)
+                Circle().fill(tone).frame(width: size.z * 0.3, height: size.z * 0.3)
                     .overlay(Circle().stroke(T.panel, lineWidth: 2))
-                    .offset(x: 2, y: 2)
+                    .offset(x: 2.z, y: 2.z)
                     .opacity(server.status == "unknown" && !checking ? 0.6 : 1)
             }
-            .frame(width: size, height: size)
+            .frame(width: size.z, height: size.z)
             .opacity(server.enabled ? 1 : 0.7)
     }
 }
@@ -257,11 +257,10 @@ struct MCPStatusLine: View {
     var body: some View {
         let s = server
         let busy = s.status == "unknown" && checking
-        HStack(spacing: 5) {
-            Circle().fill(busy ? T.yellow : MCPStatus.tone(s.status)).frame(width: 6, height: 6)
+        HStack(spacing: 5.z) {
+            Circle().fill(busy ? T.yellow : MCPStatus.tone(s.status)).frame(width: 6.z, height: 6.z)
             Text(MCPStatus.label(s, checking: checking)).font(T.ui(11.5, .medium))
                 .foregroundStyle(s.status == "failed" ? T.red : s.status == "needs-auth" ? T.orange : T.text3)
-                .shimmer(busy)
             if !s.error.isEmpty && s.enabled && s.status != "oauth" {
                 Text(s.error).font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.tail).help(s.error)
             }
@@ -272,7 +271,7 @@ struct MCPStatusLine: View {
 struct ScopeChips: View {
     let server: MCPServer
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 4.z) {
             if server.scope == "local" { Chip(text: "This project") }
             if server.scope == "project" { Chip(text: "Repo file") }
             if !server.sharedWith.isEmpty {
@@ -296,7 +295,7 @@ struct MCPSettings: View {
         VStack(alignment: .leading, spacing: 0) {
             if q.isEmpty {
                 AgentCards(store: store)
-                    .padding(.bottom, 24)
+                    .padding(.bottom, 24.z)
                 agentHeader
                 AgentServers(agent: agent, q: "")
                     .id(agent)
@@ -307,29 +306,27 @@ struct MCPSettings: View {
         }
         .animation(M.snappy, value: store.selected)
         .task { await store.loadAll() }
+        .onReload { await store.loadAll(refresh: $0) }
     }
 
     var agentHeader: some View {
         let l = store.list(agent)
         let files = l["files"].array.map(\.string)
-        return HStack(alignment: .center, spacing: 10) {
+        return HStack(alignment: .center, spacing: 10.z) {
             AgentMark(agent: agent, size: 22)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 2.z) {
                 Text("\(agent.label)'s servers").font(T.ui(13, .semibold)).foregroundStyle(T.text)
                 if !files.isEmpty {
                     Text(files.joined(separator: "  ·  ")).font(T.mono(10.5)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
                 }
             }
             Spacer()
-            IconButton(icon: "arrow.clockwise", help: "Check every server again", spinning: store.checking(agent), size: B.small) {
-                Task { await store.load(agent, refresh: true) }
-            }
             Button { model.mcpSheet = .add(agent) } label: { Label("Add server", systemImage: "plus") }
                 .buttonStyle(LButton(.primary, small: true))
                 .disabled(!l["installed"].bool && !l.isNull)
         }
-        .padding(.horizontal, 2)
-        .padding(.bottom, 12)
+        .padding(.horizontal, 2.z)
+        .padding(.bottom, 12.z)
     }
 }
 
@@ -341,20 +338,20 @@ struct AgentCards: View {
     var body: some View {
         let all = AgentKind.allCases
         ViewThatFits(in: .horizontal) {
-            HStack(spacing: 10) { cards(all, min: 130) }
-            VStack(spacing: 10) {
-                HStack(spacing: 10) { cards(Array(all.prefix(2))) }
-                HStack(spacing: 10) { cards(Array(all.dropFirst(2))) }
+            HStack(spacing: 10.z) { cards(all, min: 130) }
+            VStack(spacing: 10.z) {
+                HStack(spacing: 10.z) { cards(Array(all.prefix(2))) }
+                HStack(spacing: 10.z) { cards(Array(all.dropFirst(2))) }
             }
         }
     }
 
     func cards(_ agents: [AgentKind], min: CGFloat? = nil) -> some View {
         ForEach(agents) { a in
-            AgentCard(agent: a, list: store.list(a), checking: store.checking(a), on: store.selected == a.rawValue) {
+            AgentCard(agent: a, list: store.list(a), failed: store.error(a) != nil, checking: store.checking(a), on: store.selected == a.rawValue) {
                 store.selected = a.rawValue
             }
-            .frame(minWidth: min)
+            .frame(minWidth: min?.z)
         }
     }
 }
@@ -362,6 +359,7 @@ struct AgentCards: View {
 struct AgentCard: View {
     let agent: AgentKind
     let list: JSON
+    let failed: Bool
     let checking: Bool
     let on: Bool
     let action: () -> Void
@@ -372,39 +370,41 @@ struct AgentCard: View {
         let enabled = servers.filter(\.enabled)
         let bad = enabled.filter { $0.status == "failed" || $0.status == "needs-auth" }.count
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 10) {
-                HStack(spacing: 8) {
+            VStack(alignment: .leading, spacing: 10.z) {
+                HStack(spacing: 8.z) {
                     AgentMark(agent: agent, size: 20)
                     Text(agent.label).font(T.ui(13, .semibold)).foregroundStyle(T.text)
                     Spacer(minLength: 0)
-                    if checking { ProgressView().controlSize(.mini).transition(.opacity) }
+                    if checking { ProgressView().controlSize(.mini.z).transition(.opacity) }
                 }
                 summary(servers: servers, enabled: enabled.count, bad: bad)
                 health(enabled)
             }
-            .padding(12)
+            .padding(12.z)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(on ? T.selected : hover.v ? T.hover : T.raised.opacity(0.6)))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(on ? T.accent.opacity(0.7) : T.line, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: 10.z, style: .continuous).fill(on ? T.selected : hover.v ? T.hover : T.raised.opacity(0.6)))
+            .overlay(RoundedRectangle(cornerRadius: 10.z, style: .continuous).stroke(on ? T.accent.opacity(0.7) : T.line, lineWidth: 1))
             .contentShape(Rectangle())
         }
-        .buttonStyle(Pressable(scale: 0.98))
+        .buttonStyle(Pressable())
         .hoverBox(hover)
         .animation(M.snappy, value: on)
     }
 
     @ViewBuilder func summary(servers: [MCPServer], enabled: Int, bad: Int) -> some View {
-        if list.isNull {
-            Text("Loading…").font(T.ui(11.5)).foregroundStyle(T.text3).shimmer()
+        if list.isNull && failed {
+            Text("Couldn't load").font(T.ui(11.5)).foregroundStyle(T.orange)
+        } else if list.isNull {
+            Text("Loading…").font(T.ui(11.5)).foregroundStyle(T.text3)
         } else if !list["installed"].bool {
             Text("Not installed").font(T.ui(11.5)).foregroundStyle(T.text3)
         } else {
-            HStack(spacing: 4) {
+            HStack(spacing: 4.z) {
                 Text(verbatim: "\(enabled) of \(servers.count) on").foregroundStyle(T.text2)
-                Spacer(minLength: 4)
+                Spacer(minLength: 4.z)
                 if bad > 0 {
-                    HStack(spacing: 3) {
-                        Image(systemName: "exclamationmark.circle.fill").font(.system(size: 9.5))
+                    HStack(spacing: 3.z) {
+                        Image(systemName: "exclamationmark.circle.fill").font(T.ui(9.5))
                         Text(verbatim: "\(bad)")
                     }
                     .foregroundStyle(T.orange)
@@ -417,12 +417,12 @@ struct AgentCard: View {
 
     /// One segment per enabled server, coloured by health.
     func health(_ enabled: [MCPServer]) -> some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 2.z) {
             if enabled.isEmpty {
-                Capsule().fill(T.line).frame(height: 4)
+                Capsule().fill(T.line).frame(height: 4.z)
             } else {
                 ForEach(enabled) { s in
-                    Capsule().fill(s.status == "unknown" && checking ? T.yellow.opacity(0.5) : MCPStatus.tone(s.status).opacity(s.status == "unknown" ? 0.4 : 0.9)).frame(height: 4)
+                    Capsule().fill(s.status == "unknown" && checking ? T.yellow.opacity(0.5) : MCPStatus.tone(s.status).opacity(s.status == "unknown" ? 0.4 : 0.9)).frame(height: 4.z)
                 }
             }
         }
@@ -443,9 +443,9 @@ struct AgentServers: View {
         let groups = ["Yours", "In this project", "From plugins", "claude.ai connectors"]
         VStack(alignment: .leading, spacing: 0) {
             if q.isEmpty, let err = store.error(agent) {
-                MCPLoadError(message: err) { Task { await store.load(agent, refresh: true) } }.padding(.bottom, 28)
+                LoadError(title: "Couldn't load the servers", message: err) { Task { await store.load(agent, refresh: true) } }.padding(.bottom, 28.z)
             } else if q.isEmpty && l.isNull {
-                ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(40)
+                ProgressView().controlSize(.small.z).frame(maxWidth: .infinity).padding(40.z)
             } else if q.isEmpty && !l["installed"].bool {
                 notInstalled
             } else if q.isEmpty && servers.isEmpty {
@@ -470,25 +470,25 @@ struct AgentServers: View {
     }
 
     var notInstalled: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 12.z) {
             AgentMark(agent: agent, size: 28)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 2.z) {
                 Text("\(agent.label) isn't installed").font(T.ui(13, .medium)).foregroundStyle(T.text)
                 Text("Install its CLI and it shows up here with the servers it loads.").font(T.ui(12)).foregroundStyle(T.text3)
             }
             Spacer()
         }
-        .padding(16).card(radius: 10).padding(.bottom, 28)
+        .padding(16.z).card(radius: 10).padding(.bottom, 28.z)
     }
 
     var empty: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "puzzlepiece.extension").font(.system(size: 22, weight: .light)).foregroundStyle(T.text3)
-                .frame(width: 48, height: 48).background(Circle().fill(T.raised))
+        VStack(spacing: 10.z) {
+            Image(systemName: "puzzlepiece.extension").font(T.ui(22, .light)).foregroundStyle(T.text3)
+                .frame(width: 48.z, height: 48.z).background(Circle().fill(T.raised))
             Text("\(agent.label) has no MCP servers").font(T.ui(13, .medium)).foregroundStyle(T.text2)
             Text("Add one to give its sessions more tools: a database, a browser, your issue tracker.").font(T.ui(12)).foregroundStyle(T.text3).multilineTextAlignment(.center)
         }
-        .frame(maxWidth: .infinity).padding(32).card(radius: 10).padding(.bottom, 28)
+        .frame(maxWidth: .infinity).padding(32.z).card(radius: 10).padding(.bottom, 28.z)
     }
 }
 
@@ -502,10 +502,10 @@ struct MCPRow: View {
 
     var body: some View {
         let s = server
-        HStack(alignment: .center, spacing: 12) {
+        HStack(alignment: .center, spacing: 12.z) {
             MCPMark(server: s, checking: checking)
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 4.z) {
+                HStack(spacing: 6.z) {
                     Text(s.name).font(T.ui(13, .medium)).foregroundStyle(s.enabled ? T.text : T.text2).lineLimit(1)
                     ScopeChips(server: s)
                 }
@@ -515,7 +515,7 @@ struct MCPRow: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             trailing
         }
-        .padding(.horizontal, 16).padding(.vertical, 11)
+        .padding(.horizontal, 16.z).padding(.vertical, 11.z)
         .background(hover.v ? T.hover.opacity(0.45) : .clear)
         .contentShape(Rectangle())
         .hoverBox(hover)
@@ -525,14 +525,14 @@ struct MCPRow: View {
 
     @ViewBuilder var trailing: some View {
         let s = server
-        HStack(spacing: 8) {
+        HStack(spacing: 8.z) {
             if s.status == "needs-auth" && s.enabled {
                 Button("Sign in") { Task { await store.login(s, model: model) } }.buttonStyle(LButton())
             }
             if let n = s.toolCount, s.enabled {
                 Button { model.mcpSheet = .tools(s, run: nil) } label: {
-                    HStack(spacing: 4) {
-                        Image(systemName: "wrench.and.screwdriver").font(.system(size: 10, weight: .medium))
+                    HStack(spacing: 4.z) {
+                        Image(systemName: "wrench.and.screwdriver").font(T.ui(10, .medium))
                         Text(verbatim: "\(n)").monospacedDigit()
                     }
                 }
@@ -540,7 +540,7 @@ struct MCPRow: View {
                 .help("Show its tools")
             }
             if store.busy.contains(s.id) {
-                ProgressView().controlSize(.small).frame(width: 38)
+                ProgressView().controlSize(.small.z).frame(width: 38.z)
             } else {
                 SToggle(on: Binding(get: { s.enabled }, set: { v in Task { await store.setEnabled(s, v, run: nil, model: model) } }))
                     .disabled(!s.toggleable)
@@ -563,25 +563,30 @@ struct MCPRow: View {
     }
 }
 
-/// The list couldn't be read: why, and a way to try again.
-struct MCPLoadError: View {
-    var title = "Couldn't load the servers"
+/// A load that failed: what, why, and a way to try again, in place of what
+/// never came. `compact` stacks Retry under the message, for a narrow column
+/// (the Details panel) where a button beside it would squeeze the text.
+struct LoadError: View {
+    let title: String
     let message: String
+    var compact = false
     let retry: () -> Void
 
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 13)).foregroundStyle(T.orange)
-            VStack(alignment: .leading, spacing: 2) {
+        let shape = RoundedRectangle(cornerRadius: compact ? 9.z : 10.z, style: .continuous)
+        HStack(alignment: compact ? .firstTextBaseline : .center, spacing: compact ? 8.z : 12.z) {
+            Image(systemName: "exclamationmark.triangle.fill").font(T.ui(compact ? 11.5 : 13)).foregroundStyle(T.orange)
+            VStack(alignment: .leading, spacing: 2.z) {
                 Text(title).font(T.ui(12.5, .medium)).foregroundStyle(T.text)
-                Text(message).font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                Text(message).font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(compact ? nil : 3).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                if compact { Button("Retry", action: retry).buttonStyle(LButton(small: true)).padding(.top, 8.z) }
             }
-            Spacer(minLength: 8)
-            Button("Retry", action: retry).buttonStyle(LButton())
+            Spacer(minLength: 8.z)
+            if !compact { Button("Retry", action: retry).buttonStyle(LButton()) }
         }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(T.orange.opacity(0.06)))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(T.orange.opacity(0.25), lineWidth: 1))
+        .padding(compact ? 12.z : 14.z)
+        .background(shape.fill(T.orange.opacity(0.06)))
+        .overlay(shape.stroke(T.orange.opacity(0.25), lineWidth: 1))
     }
 }
 
@@ -668,13 +673,13 @@ struct MCPEditor: View {
         VStack(spacing: 0) {
             header
             Hairline()
-            ScrollView { fields.padding(20) }
+            ScrollView { fields.padding(20.z) }
                 .scrollIndicators(.never)
-                .frame(maxHeight: 520)
+                .frame(maxHeight: 520.z)
             Hairline()
             footer
         }
-        .frame(width: 620)
+        .frame(width: 620.z)
         .floatingPanel()
         .onAppear {
             if let s = editing { form.fill(s) } else { form.targets = [firstAgent] }
@@ -683,9 +688,9 @@ struct MCPEditor: View {
     }
 
     var header: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "puzzlepiece.extension").font(.system(size: 13, weight: .medium)).foregroundStyle(T.accent)
-                .frame(width: 28, height: 28).background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(T.accentSoft))
+        HStack(spacing: 10.z) {
+            Image(systemName: "puzzlepiece.extension").font(T.ui(13, .medium)).foregroundStyle(T.accent)
+                .frame(width: 28.z, height: 28.z).background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(T.accentSoft))
             VStack(alignment: .leading, spacing: 1) {
                 Text(editing == nil ? "Add an MCP server" : "Edit \(editing!.name)").font(T.ui(14, .semibold)).foregroundStyle(T.text)
                 Text(editing?.source ?? "Written to each agent's own config").font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1)
@@ -693,11 +698,11 @@ struct MCPEditor: View {
             Spacer()
             IconButton(icon: "xmark", help: "Close (Esc)") { model.mcpSheet = nil }
         }
-        .padding(.horizontal, 16).padding(.vertical, 12)
+        .padding(.horizontal, 16.z).padding(.vertical, 12.z)
     }
 
     var fields: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 18.z) {
             if editing == nil { targetPicker }
             FormField(label: "Name", hint: editing == nil ? "How the agent refers to it: tools show up as mcp__name__tool" : "") {
                 SInput(placeholder: "github", text: $form.name, width: .infinity, mono: true).disabled(editing != nil).opacity(editing == nil ? 1 : 0.6)
@@ -716,30 +721,30 @@ struct MCPEditor: View {
 
     var targetPicker: some View {
         FormField(label: "Add to", hint: "Pick several to set the same server up for each agent") {
-            HStack(spacing: 8) {
+            HStack(spacing: 8.z) {
                 ForEach(AgentKind.allCases) { a in
                     let on = form.targets.contains(a)
                     Button {
                         withAnimation(M.snappy) { if on { if form.targets.count > 1 { form.targets.remove(a) } } else { form.targets.insert(a) } }
                     } label: {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 6.z) {
                             AgentMark(agent: a, size: 16)
                             Text(a.label).font(T.ui(12.5, .medium)).foregroundStyle(on ? T.text : T.text2)
-                            Image(systemName: on ? "checkmark.circle.fill" : "circle").font(.system(size: 11)).foregroundStyle(on ? T.accent : T.text3)
+                            Image(systemName: on ? "checkmark.circle.fill" : "circle").font(T.ui(11)).foregroundStyle(on ? T.accent : T.text3)
                         }
-                        .padding(.horizontal, 10).frame(height: 30)
-                        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(on ? T.accentSoft : T.raised))
-                        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(on ? T.accent.opacity(0.5) : T.line, lineWidth: 1))
+                        .padding(.horizontal, 10.z).frame(height: 30.z)
+                        .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(on ? T.accentSoft : T.raised))
+                        .overlay(RoundedRectangle(cornerRadius: 7.z, style: .continuous).stroke(on ? T.accent.opacity(0.5) : T.line, lineWidth: 1))
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(Pressable(scale: 0.96))
+                    .buttonStyle(Pressable())
                 }
             }
         }
     }
 
     var stdioFields: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 18.z) {
             FormField(label: "Command", hint: "Paste a whole command line and it's split into arguments") {
                 SInput(placeholder: "npx", text: $form.command, width: .infinity, mono: true)
             }
@@ -753,7 +758,7 @@ struct MCPEditor: View {
     }
 
     var remoteFields: some View {
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 18.z) {
             FormField(label: "URL") {
                 SInput(placeholder: "https://mcp.example.com/mcp", text: $form.url, width: .infinity, mono: true)
             }
@@ -769,7 +774,7 @@ struct MCPEditor: View {
     }
 
     var footer: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 10.z) {
             if !form.error.isEmpty {
                 Label(form.error, systemImage: "exclamationmark.triangle.fill").font(T.ui(12)).foregroundStyle(T.red).lineLimit(2)
                     .transition(.opacity)
@@ -779,8 +784,8 @@ struct MCPEditor: View {
             Spacer()
             Button("Cancel") { model.mcpSheet = nil }.buttonStyle(LButton())
             Button { save() } label: {
-                HStack(spacing: 6) {
-                    if form.saving { ProgressView().controlSize(.mini) }
+                HStack(spacing: 6.z) {
+                    if form.saving { ProgressView().controlSize(.mini.z) }
                     Text(editing == nil ? (form.targets.count > 1 ? "Add to \(form.targets.count) agents" : "Add server") : "Save")
                 }
             }
@@ -788,7 +793,7 @@ struct MCPEditor: View {
             .keyboardShortcut(.return, modifiers: .command)
             .disabled(form.saving || form.name.trimmingCharacters(in: .whitespaces).isEmpty || (form.type == "stdio" ? form.command.isEmpty : form.url.isEmpty))
         }
-        .padding(.horizontal, 16).padding(.vertical, 12)
+        .padding(.horizontal, 16.z).padding(.vertical, 12.z)
         .background(T.panel.opacity(0.35))
         .animation(M.snappy, value: form.error)
     }
@@ -829,7 +834,7 @@ struct FormField<Content: View>: View {
     @ViewBuilder var content: () -> Content
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 7.z) {
             Text(label).font(T.ui(12, .semibold)).foregroundStyle(T.text2)
             content()
             if !hint.isEmpty { Text(hint).font(T.ui(11.5)).foregroundStyle(T.text3).fixedSize(horizontal: false, vertical: true) }
@@ -846,11 +851,11 @@ struct ListEditor: View {
     let addLabel: String
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 6.z) {
             ForEach($rows) { $row in
-                HStack(spacing: 6) {
+                HStack(spacing: 6.z) {
                     if single {
-                        Image(systemName: "line.3.horizontal").font(.system(size: 10)).foregroundStyle(T.text3).frame(width: 14)
+                        Image(systemName: "line.3.horizontal").font(T.ui(10)).foregroundStyle(T.text3).frame(width: 14.z)
                     }
                     SInput(placeholder: keyPlaceholder, text: $row.key, width: single ? .infinity : 200, mono: true)
                     if !single {
@@ -860,17 +865,17 @@ struct ListEditor: View {
                         withAnimation(M.snappy) { rows.removeAll { $0.id == row.id } }
                     }
                 }
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .transition(.opacity)
             }
             Button {
                 withAnimation(M.snappy) { rows.append(KV(key: "", value: "")) }
             } label: {
                 Label(addLabel, systemImage: "plus").font(T.ui(12, .medium)).foregroundStyle(T.text2)
-                    .padding(.horizontal, 8).frame(height: 26)
-                    .background(RoundedRectangle(cornerRadius: 6, style: .continuous).stroke(T.line, style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
+                    .padding(.horizontal, 8.z).frame(height: 26.z)
+                    .background(RoundedRectangle(cornerRadius: 6.z, style: .continuous).stroke(T.line, style: StrokeStyle(lineWidth: 1, dash: [3, 3])))
                     .contentShape(Rectangle())
             }
-            .buttonStyle(Pressable(scale: 0.97))
+            .buttonStyle(Pressable())
         }
     }
 }
@@ -896,24 +901,25 @@ struct MCPToolsSheet: View {
         VStack(spacing: 0) {
             header
             Hairline()
-            content.frame(height: height)
+            content.frame(height: height.z)
             if let note = data?["note"].nonEmpty {
                 Hairline()
                 Label(note, systemImage: "info.circle").font(T.ui(11.5)).foregroundStyle(T.text3)
-                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16).padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 16.z).padding(.vertical, 10.z)
             }
         }
-        .frame(width: 640)
+        .frame(width: 640.z)
         .floatingPanel()
         .task { await store.loadTools(server, run: run) }
+        .onReload { await store.loadTools(server, run: run, refresh: $0) }
         .onKeyPress(.escape) { model.mcpSheet = nil; return .handled }
     }
 
     var header: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 10.z) {
             MCPMark(server: server, size: 28)
             VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 6) {
+                HStack(spacing: 6.z) {
                     Text(server.name).font(T.ui(14, .semibold)).foregroundStyle(T.text)
                     AgentMark(agent: server.agent, size: 14)
                     Text(server.agent.label).font(T.ui(12)).foregroundStyle(T.text3)
@@ -921,21 +927,20 @@ struct MCPToolsSheet: View {
                 Text(server.line).font(T.mono(10.5)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.middle)
             }
             Spacer()
-            SearchField(placeholder: "Filter tools", text: $query.v).frame(width: 180)
-            IconButton(icon: "arrow.clockwise", help: "List again", spinning: data == nil) { Task { await store.loadTools(server, run: run, refresh: true) } }
+            SearchField(placeholder: "Filter tools", text: $query.v).frame(width: 180.z)
             IconButton(icon: "xmark", help: "Close (Esc)") { model.mcpSheet = nil }
         }
-        .padding(.horizontal, 16).padding(.vertical, 12)
+        .padding(.horizontal, 16.z).padding(.vertical, 12.z)
     }
 
     @ViewBuilder var content: some View {
         if let d = data {
             let tools = d["tools"].array.filter { Prefs.hit(query.v, $0["name"].string, $0["description"].string, $0["title"].string) }
             if d["tools"].array.isEmpty {
-                VStack(spacing: 12) {
+                VStack(spacing: 12.z) {
                     EmptyState(icon: d["status"].string == "needs-auth" ? "person.badge.key" : "wrench.and.screwdriver", title: d["status"].string == "needs-auth" ? "Sign in to see its tools" : "No tools listed", detail: d["error"].string)
                     if d["status"].string == "needs-auth" || server.remote {
-                        Button("Sign in through \(server.agent.label)") { Task { await store.login(server, model: model) } }.buttonStyle(LButton(.primary)).padding(.bottom, 40)
+                        Button("Sign in through \(server.agent.label)") { Task { await store.login(server, model: model) } }.buttonStyle(LButton(.primary)).padding(.bottom, 40.z)
                     }
                 }
             } else {
@@ -946,23 +951,23 @@ struct MCPToolsSheet: View {
                                 .font(T.ui(11.5, .medium)).foregroundStyle(T.text3).monospacedDigit()
                             Spacer()
                         }
-                        .padding(.horizontal, 16).padding(.vertical, 8)
+                        .padding(.horizontal, 16.z).padding(.vertical, 8.z)
                         ForEach(Array(tools.enumerated()), id: \.offset) { i, t in
-                            if i > 0 { Hairline().padding(.leading, 16) }
+                            if i > 0 { Hairline().padding(.leading, 16.z) }
                             ToolRow(tool: t, open: open.v.contains(t["name"].string)) {
                                 let n = t["name"].string
                                 withAnimation(M.snappy) { if open.v.contains(n) { open.v.remove(n) } else { open.v.insert(n) } }
                             }
                         }
                     }
-                    .padding(.bottom, 8)
+                    .padding(.bottom, 8.z)
                 }
                 .scrollIndicators(.never)
             }
         } else {
-            VStack(spacing: 10) {
-                ProgressView().controlSize(.small)
-                Text("Asking \(server.name) for its tools…").font(T.ui(12)).foregroundStyle(T.text3).shimmer()
+            VStack(spacing: 10.z) {
+                ProgressView().controlSize(.small.z)
+                Text("Asking \(server.name) for its tools…").font(T.ui(12)).foregroundStyle(T.text3)
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -977,14 +982,14 @@ struct ToolRow: View {
 
     var body: some View {
         let params = tool["params"].array
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 6.z) {
+            HStack(spacing: 8.z) {
                 Text(tool["name"].string).font(T.mono(12.5, .medium)).foregroundStyle(T.text).lineLimit(1)
                 if tool["readOnly"].bool { Chip(text: "read-only", tint: T.green) }
                 if tool["destructive"].bool { Chip(text: "destructive", tint: T.red) }
-                Spacer(minLength: 8)
+                Spacer(minLength: 8.z)
                 if !params.isEmpty || tool["description"].string.count > 140 {
-                    Image(systemName: "chevron.right").font(.system(size: 8.5, weight: .bold)).foregroundStyle(T.text3)
+                    Image(systemName: "chevron.right").font(T.ui(8.5, .bold)).foregroundStyle(T.text3)
                         .rotationEffect(.degrees(open ? 90 : 0))
                 }
             }
@@ -992,9 +997,9 @@ struct ToolRow: View {
                 Text(tool["description"].string).font(T.ui(12)).foregroundStyle(T.text2).lineLimit(open ? nil : 2)
                     .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
             }
-            if open && !params.isEmpty { paramTable(params).transition(.opacity.combined(with: .move(edge: .top))) }
+            if open && !params.isEmpty { paramTable(params).transition(.opacity) }
         }
-        .padding(.horizontal, 16).padding(.vertical, 10)
+        .padding(.horizontal, 16.z).padding(.vertical, 10.z)
         .background(hover.v ? T.hover.opacity(0.45) : .clear)
         .contentShape(Rectangle())
         .onTapGesture(perform: toggle)
@@ -1005,17 +1010,17 @@ struct ToolRow: View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(params.enumerated()), id: \.offset) { i, p in
                 if i > 0 { Hairline() }
-                HStack(alignment: .firstTextBaseline, spacing: 10) {
-                    HStack(spacing: 2) {
+                HStack(alignment: .firstTextBaseline, spacing: 10.z) {
+                    HStack(spacing: 2.z) {
                         Text(p["name"].string).font(T.mono(11.5, .medium)).foregroundStyle(T.text)
                         if p["required"].bool { Text("*").font(T.mono(11.5, .bold)).foregroundStyle(T.orange).help("Required") }
                     }
-                    .frame(width: 150, alignment: .leading)
-                    Text(p["type"].string).font(T.mono(11)).foregroundStyle(T.purple).frame(width: 60, alignment: .leading)
+                    .frame(width: 150.z, alignment: .leading)
+                    Text(p["type"].string).font(T.mono(11)).foregroundStyle(T.purple).frame(width: 60.z, alignment: .leading)
                     Text(p["description"].string).font(T.ui(11.5)).foregroundStyle(T.text3).fixedSize(horizontal: false, vertical: true)
                     Spacer(minLength: 0)
                 }
-                .padding(.horizontal, 10).padding(.vertical, 6)
+                .padding(.horizontal, 10.z).padding(.vertical, 6.z)
             }
         }
         .card(radius: 7)
@@ -1034,7 +1039,7 @@ struct MCPSheetHost: View {
             case .tools(let s, let run): MCPToolsSheet(server: s, run: run)
             }
         }
-        .padding(.top, 72)
+        .padding(.top, 72.z)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
     }
 }

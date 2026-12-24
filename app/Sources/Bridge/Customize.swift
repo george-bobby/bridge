@@ -27,10 +27,7 @@ struct SkillAgentMark: View {
     var size: CGFloat = 22
     var body: some View {
         if agent == "shared" {
-            RoundedRectangle(cornerRadius: size * 0.27).fill(T.raised)
-                .overlay(RoundedRectangle(cornerRadius: size * 0.27).stroke(T.line, lineWidth: 1))
-                .overlay(Image(systemName: "person.2.fill").font(.system(size: size * 0.42, weight: .semibold)).foregroundStyle(T.text2))
-                .frame(width: size, height: size)
+            Image(systemName: "person.2.fill").font(T.ui(size * 0.64, .medium)).foregroundStyle(T.text).frame(width: size.z, height: size.z)
         } else {
             AgentMark(agent: AgentKind.of(agent), size: size)
         }
@@ -61,14 +58,14 @@ struct SkillsSettings: View {
     }
 
     var page: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 14.z) {
             if let s = editing.v {
                 SkillEditor(skill: s, project: project.v) { withAnimation(M.snappy) { editing.v = nil }; Task { await load() } }
                     .transition(.opacity)
             } else {
-                HStack(spacing: 8) {
-                    SearchField(placeholder: "Filter skills", text: $query.v).frame(maxWidth: 320)
-                    Spacer(minLength: 8)
+                HStack(spacing: 8.z) {
+                    SearchField(placeholder: "Filter skills", text: $query.v).frame(maxWidth: 320.z)
+                    Spacer(minLength: 8.z)
                     actions
                 }
                 filters
@@ -78,6 +75,7 @@ struct SkillsSettings: View {
         .animation(M.snappy, value: editing.v?.id)
         .onAppear { if project.v.isEmpty { project.v = model.projectFilter ?? AppModel.rootId } }
         .task(id: project.v) { await load(); openAsked() }
+        .onReload { _ in await load() }
         .onChange(of: model.editSkill) { openAsked() }
     }
 
@@ -96,6 +94,7 @@ struct SkillsSettings: View {
             if project.v.isEmpty { project.v = model.projectFilter ?? AppModel.rootId }
             await load()
         }
+        .onReload { _ in await load() }
     }
 
     /// The skill `model.editSkill` asks for ("" is the first), in the editor.
@@ -112,13 +111,12 @@ struct SkillsSettings: View {
                 if let p = model.project(project.v) { ProjectBadge(project: p, size: 14) }
             }
         }
-        .buttonStyle(Pressable(scale: B.press))
+        .buttonStyle(Pressable())
         .help("Your own skills, plus a project's skills when you pick one")
         .popover(isPresented: $projectOpen.v, arrowEdge: .bottom) {
             ProjectPanel(current: project.v) { id in projectOpen.v = false; project.v = id } add: { projectOpen.v = false; model.addProject() }
                 .environment(model)
         }
-        IconButton(icon: "arrow.clockwise", help: "Read the folders again", size: B.small) { Task { await load() } }
         Button { newOpen.v = true } label: { Label("New skill", systemImage: "plus") }
             .buttonStyle(LButton(.primary, small: true))
             .popover(isPresented: $newOpen.v, arrowEdge: .bottom) {
@@ -134,17 +132,17 @@ struct SkillsSettings: View {
     }
 
     var list: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 14.z) {
             if data.v.isNull {
-                ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(30)
+                ProgressView().controlSize(.small.z).frame(maxWidth: .infinity).padding(30.z)
             } else if shown.isEmpty {
                 SRow(title: skills.isEmpty ? "No skills yet" : "No skills match", detail: skills.isEmpty ? "Create one with New skill: it's a folder with a SKILL.md the agent reads." : "Try another agent or filter.") { EmptyView() }
                     .card()
             } else {
                 let groups = Dictionary(grouping: shown) { $0.agent }
                 ForEach(["claude", "codex", "cursor", "devin", "shared"].filter { groups[$0] != nil }, id: \.self) { a in
-                    VStack(alignment: .leading, spacing: 8) {
-                        HStack(spacing: 8) {
+                    VStack(alignment: .leading, spacing: 8.z) {
+                        HStack(spacing: 8.z) {
                             SkillAgentMark(agent: a, size: 16)
                             Text(groups[a]?.first?.agentLabel ?? a).font(T.ui(12.5, .semibold)).foregroundStyle(T.text)
                             Text(verbatim: "\(groups[a]?.count ?? 0)").font(T.ui(12)).foregroundStyle(T.text3)
@@ -172,7 +170,7 @@ struct SkillsSettings: View {
     }
 
     func filterRow(labels: Bool) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 4.z) {
             filter("", "All", skills.count, label: true)
             ForEach(["claude", "codex", "cursor", "devin", "shared"], id: \.self) { a in
                 filter(a, a == "shared" ? "Shared" : AgentKind.of(a).label, skills.filter { $0.agent == a }.count, label: labels)
@@ -183,7 +181,7 @@ struct SkillsSettings: View {
     func filter(_ id: String, _ name: String, _ count: Int, label: Bool) -> some View {
         let on = agent.v == id
         return Button { withAnimation(M.snappy) { agent.v = id } } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: 5.z) {
                 if !id.isEmpty { SkillAgentMark(agent: id, size: 14) }
                 if label { Text(name) }
                 Text(verbatim: "\(count)").foregroundStyle(T.text3).monospacedDigit()
@@ -223,9 +221,9 @@ struct SkillRow: View {
     @StateObject private var hover = Box(false)
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
+        HStack(alignment: .center, spacing: 12.z) {
+            VStack(alignment: .leading, spacing: 3.z) {
+                HStack(spacing: 6.z) {
                     Text(skill.name).font(T.ui(13, .medium)).foregroundStyle(T.text)
                     if skill.scope == "project" { Chip(text: "Project", tint: T.accent) }
                     if !skill.link.isEmpty { Chip(text: "Linked", icon: "link").help("A link to \(skill.link)") }
@@ -238,7 +236,7 @@ struct SkillRow: View {
             IconButton(icon: "folder", help: "Open the skill's folder", size: B.small) { showFolder(skill.dir) }
             MoreMenu(size: B.small) { menuItems }
         }
-        .padding(.horizontal, 16).padding(.vertical, 12)
+        .padding(.horizontal, 16.z).padding(.vertical, 12.z)
         .background(hover.v ? T.hover.opacity(0.6) : .clear)
         .contentShape(Rectangle())
         .onTapGesture(count: 2, perform: edit)
@@ -269,14 +267,14 @@ struct SkillEditor: View {
     var dirty: Bool { text.v != saved.v }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 10) {
+        VStack(alignment: .leading, spacing: 12.z) {
+            HStack(spacing: 10.z) {
                 IconButton(icon: "chevron.left", help: "Back to skills") { leave() }
                 SkillAgentMark(agent: skill.agent, size: 22)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 2.z) {
+                    HStack(spacing: 6.z) {
                         Text(skill.name).font(T.ui(14, .semibold)).foregroundStyle(T.text)
-                        if dirty { Circle().fill(T.accent).frame(width: 6, height: 6).help("Unsaved") }
+                        if dirty { Circle().fill(T.accent).frame(width: 6.z, height: 6.z).help("Unsaved") }
                     }
                     Text(skill.file.replacingOccurrences(of: NSHomeDirectory(), with: "~")).font(T.mono(11)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.middle)
                 }
@@ -288,10 +286,10 @@ struct SkillEditor: View {
             TextEditor(text: $text.v)
                 .font(T.mono(12.5))
                 .scrollContentBackground(.hidden)
-                .padding(14)
-                .frame(minHeight: 240, maxHeight: .infinity)
-                .background(T.codeBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(T.line, lineWidth: 1))
+                .padding(14.z)
+                .frame(minHeight: 240.z, maxHeight: .infinity)
+                .background(T.codeBg, in: RoundedRectangle(cornerRadius: 12.z, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12.z, style: .continuous).stroke(T.line, lineWidth: 1))
                 .disabled(loading.v)
                 .opacity(loading.v ? 0.5 : 1)
             Text("Agents read the front matter's name and description to decide when to use the skill; the rest is its instructions.")
@@ -340,16 +338,16 @@ struct NewSkillForm: View {
     var canProject: Bool { !(model.project(project)?.root ?? true) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 12.z) {
             Text("New skill").font(T.ui(14, .semibold))
             field("Name", "release-notes", $name.v)
             field("When to use it", "Write release notes from the merged PRs", $desc.v)
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 6.z) {
                 Text("For").font(T.ui(11.5, .medium)).foregroundStyle(T.text3)
-                HStack(spacing: 4) {
+                HStack(spacing: 4.z) {
                     ForEach(["claude", "codex", "cursor", "devin", "shared"], id: \.self) { a in
                         Button { agent.v = a } label: {
-                            HStack(spacing: 5) { SkillAgentMark(agent: a, size: 14); Text(a == "shared" ? "Shared" : AgentKind.of(a).label) }
+                            HStack(spacing: 5.z) { SkillAgentMark(agent: a, size: 14); Text(a == "shared" ? "Shared" : AgentKind.of(a).label) }
                         }
                         .buttonStyle(LButton(agent.v == a ? .secondary : .ghost, small: true))
                     }
@@ -380,18 +378,18 @@ struct NewSkillForm: View {
                 .keyboardShortcut(.return, modifiers: .command)
             }
         }
-        .padding(16)
-        .frame(width: 420)
+        .padding(16.z)
+        .frame(width: 420.z)
     }
 
     func field(_ label: String, _ placeholder: String, _ text: Binding<String>) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 5.z) {
             Text(label).font(T.ui(11.5, .medium)).foregroundStyle(T.text3)
             TextField("", text: text, prompt: Text(placeholder).foregroundStyle(T.text3))
                 .textFieldStyle(.plain).font(T.ui(13))
-                .padding(.horizontal, 10).frame(height: B.regular)
-                .background(RoundedRectangle(cornerRadius: B.radius(B.regular), style: .continuous).fill(T.raised))
-                .overlay(RoundedRectangle(cornerRadius: B.radius(B.regular), style: .continuous).stroke(T.line, lineWidth: 1))
+                .padding(.horizontal, 10.z).frame(height: B.regular.z)
+                .background(RoundedRectangle(cornerRadius: B.radius(B.regular).z, style: .continuous).fill(T.raised))
+                .overlay(RoundedRectangle(cornerRadius: B.radius(B.regular).z, style: .continuous).stroke(T.line, lineWidth: 1))
         }
     }
 }
@@ -410,7 +408,6 @@ struct PluginsSettings: View {
     @StateObject private var data = Box(JSON.null)
     @StateObject private var query = Box("")
     @StateObject private var busy = Box(Set<String>())
-    @StateObject private var refreshing = Box(false)
 
     var claude: JSON { data.v["claude"] }
     var available: [JSON] {
@@ -424,7 +421,7 @@ struct PluginsSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             if data.v.isNull {
-                if q.isEmpty { ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(30) }
+                if q.isEmpty { ProgressView().controlSize(.small.z).frame(maxWidth: .infinity).padding(30.z) }
             } else {
                 claudeSection
                 if q.isEmpty || !available.isEmpty { marketplace }
@@ -434,25 +431,24 @@ struct PluginsSettings: View {
             }
         }
         .task { await load() }
+        .onReload { await load(refresh: $0) }
     }
 
     var claudeSection: some View {
-        SSection(title: "Claude Code", detail: "Installed through Claude Code's plugin command; a plugin can add skills, commands, agents, hooks and MCP servers") {
+        SSection(title: "Claude") {
             if q.isEmpty, let e = claude["error"].nonEmpty { SRow(title: "Couldn't list plugins", detail: e) { EmptyView() } }
             if q.isEmpty && claude["installed"].array.isEmpty && claude["error"].string.isEmpty {
                 SRow(title: "No plugins installed", detail: "Browse the marketplace below") { EmptyView() }
             }
             ForEach(hits(claude["installed"].array, "claude code"), id: \.self) { p in installedRow(p) }
-        } trailing: {
-            if q.isEmpty { IconButton(icon: "arrow.clockwise", help: "List again from the marketplaces", spinning: refreshing.v) { Task { await load(refresh: true) } } }
         }
     }
 
     var marketplace: some View {
-        SSection(title: "Claude Code marketplace", detail: "\(claude["available"].array.count) plugins from your marketplaces, most installed first") {
+        SSection(title: "Claude marketplace", detail: "\(claude["available"].array.count) plugins from your marketplaces, most installed first") {
             if q.isEmpty {
                 HStack { SearchField(placeholder: "Search plugins", text: $query.v); Spacer() }
-                    .padding(.horizontal, 16).padding(.vertical, 10)
+                    .padding(.horizontal, 16.z).padding(.vertical, 10.z)
             }
             ForEach(Array(available.prefix(q.isEmpty && query.v.isEmpty ? 25 : q.isEmpty ? 60 : 8)), id: \.self) { p in availableRow(p) }
             if q.isEmpty && available.isEmpty { SRow(title: "No plugins match", detail: "") { EmptyView() } }
@@ -461,7 +457,7 @@ struct PluginsSettings: View {
 
     var codexSection: some View {
         let j = data.v["codex"]
-        return SSection(title: "Codex", detail: "Installed with codex plugin add, from Codex's marketplaces; listed from ~/.codex/config.toml") {
+        return SSection(title: "Codex", detail: "Add them with codex plugin add") {
             if q.isEmpty && j["plugins"].array.isEmpty { SRow(title: "No Codex plugins", detail: j["error"].nonEmpty ?? "Codex lists them in ~/.codex/config.toml") { EmptyView() } }
             ForEach(hits(j["plugins"].array, "codex"), id: \.self) { p in
                 agentRow(p, agent: "codex", chips: p["enabled"].bool ? [] : ["Off"])
@@ -470,7 +466,7 @@ struct PluginsSettings: View {
     }
 
     var cursorSection: some View {
-        SSection(title: "Cursor", detail: "Plugins Cursor has fetched. Install, remove and switch them off in Cursor itself") {
+        SSection(title: "Cursor", detail: "Read-only: Cursor manages its own") {
             if q.isEmpty && data.v["cursor"]["plugins"].array.isEmpty { SRow(title: "No Cursor plugins", detail: "Cursor keeps them in ~/.cursor/plugins") { EmptyView() } }
             ForEach(hits(data.v["cursor"]["plugins"].array, "cursor"), id: \.self) { p in cursorRow(p) }
         }
@@ -478,7 +474,7 @@ struct PluginsSettings: View {
 
     var devinSection: some View {
         let j = data.v["devin"]
-        return SSection(title: "Devin", detail: "Installed with devin plugins install, from a GitHub repo; your org's required plugins come back if removed") {
+        return SSection(title: "Devin", detail: "Add them with devin plugins install; your org's required ones come back if removed") {
             if q.isEmpty && j["plugins"].array.isEmpty { SRow(title: j["error"].nonEmpty == nil ? "No Devin plugins" : "Couldn't list plugins", detail: j["error"].nonEmpty ?? "devin plugins list shows none") { EmptyView() } }
             ForEach(hits(j["plugins"].array, "devin"), id: \.self) { p in
                 agentRow(p, agent: "devin", chips: p["blocked"].bool ? ["Blocked"] : [])
@@ -493,8 +489,8 @@ struct PluginsSettings: View {
     func installedRow(_ p: JSON) -> some View {
         let id = p["id"].string
         return SRow(title: p["name"].string, detail: meta(p), icon: AnyView(PluginIcon(name: p["name"].string))) {
-            HStack(spacing: 6) {
-                if busy.v.contains(id) { ProgressView().controlSize(.small) }
+            HStack(spacing: 6.z) {
+                if busy.v.contains(id) { ProgressView().controlSize(.small.z) }
                 SToggle(on: Binding(get: { p["enabled"].bool }, set: { on in act("claude", on ? "enable" : "disable", id) }))
                     .help(p["enabled"].bool ? "Turn off" : "Turn on")
                 MoreMenu(size: B.small) { pluginMenu(p, agent: "claude", action: "uninstall") }
@@ -515,9 +511,9 @@ struct PluginsSettings: View {
     func agentRow(_ p: JSON, agent: String, chips: [String]) -> some View {
         let id = p["id"].string
         return SRow(title: p["name"].string, detail: meta(p), icon: AnyView(PluginIcon(name: p["name"].string))) {
-            HStack(spacing: 6) {
+            HStack(spacing: 6.z) {
                 ForEach(chips, id: \.self) { Chip(text: $0) }
-                if busy.v.contains(id) { ProgressView().controlSize(.small) }
+                if busy.v.contains(id) { ProgressView().controlSize(.small.z) }
                 MoreMenu(size: B.small) { pluginMenu(p, agent: agent, action: "remove") }
             }
         }
@@ -527,9 +523,9 @@ struct PluginsSettings: View {
     func availableRow(_ p: JSON) -> some View {
         let id = p["id"].string
         return SRow(title: p["name"].string, detail: p["description"].string, icon: AnyView(PluginIcon(name: p["name"].string))) {
-            HStack(spacing: 8) {
+            HStack(spacing: 8.z) {
                 if p["installs"].int > 0 { Text(Fmt.tokens(p["installs"].int) + " installs").font(T.ui(11.5)).foregroundStyle(T.text3).monospacedDigit() }
-                if busy.v.contains(id) { ProgressView().controlSize(.small) }
+                if busy.v.contains(id) { ProgressView().controlSize(.small.z) }
                 Button("Install") { act("claude", "install", id) }.buttonStyle(LButton(small: true)).disabled(busy.v.contains(id))
             }
         }
@@ -537,7 +533,7 @@ struct PluginsSettings: View {
 
     func cursorRow(_ p: JSON) -> some View {
         SRow(title: p["name"].string, detail: meta(p), icon: AnyView(PluginIcon(name: p["name"].string))) {
-            HStack(spacing: 6) {
+            HStack(spacing: 6.z) {
                 if p["mcp"].bool { Chip(text: "MCP") }
                 if p["skills"].int > 0 { Chip(text: "\(p["skills"].int) skills") }
                 if let d = p["dir"].nonEmpty { IconButton(icon: "folder", help: "Open the plugin's folder", size: B.small) { showFolder(d) } }
@@ -547,9 +543,7 @@ struct PluginsSettings: View {
     }
 
     func load(refresh: Bool = false) async {
-        refreshing.v = refresh
         data.v = (try? await API.get("/api/customize/plugins\(refresh ? "?refresh=1" : "")")) ?? .obj(["claude": .obj(["error": .str("Bridge's server didn't answer")])])
-        refreshing.v = false
     }
 
     /// `id` is what the agent's CLI takes; `key` the row's id while it's busy.
@@ -584,8 +578,8 @@ struct PluginsSettings: View {
 struct PluginIcon: View {
     let name: String
     var body: some View {
-        RoundedRectangle(cornerRadius: 7, style: .continuous).fill(Avatar.color(for: name).opacity(0.16))
-            .overlay(Image(systemName: "puzzlepiece.extension.fill").font(.system(size: 12)).foregroundStyle(Avatar.color(for: name)))
-            .frame(width: 28, height: 28)
+        RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(Avatar.color(for: name).opacity(0.16))
+            .overlay(Image(systemName: "puzzlepiece.extension.fill").font(T.ui(12)).foregroundStyle(Avatar.color(for: name)))
+            .frame(width: 28.z, height: 28.z)
     }
 }

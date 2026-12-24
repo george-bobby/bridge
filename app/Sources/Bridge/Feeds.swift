@@ -1,14 +1,15 @@
 import SwiftUI
 
-// MARK: - More sources: Vercel, incident.io, Granola, Datadog, Modal
+// MARK: - More sources: Vercel, incident.io, Granola, Datadog, Modal (AWS in AWS.swift)
 //
-// Read-only feeds from server/sources.js (`/api/sources/vercel|incidents|granola|datadog|modal`),
-// each on its own key in .env (Modal: the modal CLI, on its token pair or profile). Which sources the sidebar shows is a Settings
-// choice (`SourceKind`, UserDefaults `sources.hidden`); a source that isn't
-// connected yet says which key it needs.
+// Read-only feeds from server/sources.js (`/api/sources/vercel|incidents|granola|datadog|modal|aws`):
+// incident.io, Granola and Datadog on their own key in .env, Vercel, Modal and
+// AWS on their CLI's own login (`SourceKind.cli`, Logins.swift). Which sources
+// the sidebar shows is a Settings choice (`SourceKind`, UserDefaults
+// `sources.hidden`); a source that isn't connected yet says what it needs.
 
 enum SourceKind: String, CaseIterable, Identifiable {
-    case slack, github, linear, vercel, incidents, granola, datadog, modal
+    case slack, github, linear, vercel, incidents, granola, datadog, modal, aws
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -20,6 +21,7 @@ enum SourceKind: String, CaseIterable, Identifiable {
         case .granola: return "Granola"
         case .datadog: return "Datadog"
         case .modal: return "Modal"
+        case .aws: return "AWS"
         }
     }
     /// Its mark (Brand.swift), or a symbol where Simple Icons has none.
@@ -33,6 +35,7 @@ enum SourceKind: String, CaseIterable, Identifiable {
         case .granola: return "note.text"
         case .datadog: return Brand.datadog.icon
         case .modal: return Brand.modal.icon
+        case .aws: return "cloud"
         }
     }
     var route: Route {
@@ -45,17 +48,23 @@ enum SourceKind: String, CaseIterable, Identifiable {
         case .granola: return .granola
         case .datadog: return .datadog
         case .modal: return .modal
+        case .aws: return .aws
         }
     }
     /// The .env key that connects it, for the ones that need one.
     var key: String? {
         switch self {
         case .linear: return "LINEAR_API_KEY"
-        case .vercel: return "VERCEL_TOKEN"
         case .incidents: return "INCIDENT_API_KEY"
         case .granola: return "GRANOLA_API_KEY"
         case .datadog: return "DD_API_KEY"
-        case .modal: return "MODAL_TOKEN_ID"
+        default: return nil
+        }
+    }
+    /// The CLI whose own login it reads, for the ones on one (Logins.swift).
+    var cli: String? {
+        switch self {
+        case .vercel, .modal, .aws: return rawValue
         default: return nil
         }
     }
@@ -78,6 +87,7 @@ extension AppModel {
         case .granola: return granola
         case .datadog: return datadog
         case .modal: return modal
+        case .aws: return aws
         }
     }
     /// In the sidebar and connected (or not loaded yet): ⌘K leaves the rest out.
@@ -91,6 +101,10 @@ extension AppModel {
         guard let s = SourceKind.allCases.first(where: { $0.route == r }) else { return true }
         return sourceLive(s)
     }
+    /// A source on a CLI's login whose login ended (or never was): its page and sidebar row say so quietly.
+    func signedOut(_ s: SourceKind) -> Bool {
+        s.cli != nil && feed(s)["configured"].bool && !feed(s)["signedIn"].bool
+    }
     func setSource(_ s: SourceKind, shown: Bool) {
         var h = hiddenSources
         if shown { h.remove(s.rawValue) } else { h.insert(s.rawValue) }
@@ -99,6 +113,7 @@ extension AppModel {
         if shown { Task { if s == .slack { await loadSlack() } else { await load(s == .github ? "pulls" : s.rawValue) } } }
     }
     var vercelDeployments: [JSON] { vercel["deployments"].array }
+    var awsAlarms: [JSON] { aws["alarms"].array }
     var alertingMonitors: [JSON] { datadog["monitors"].array.filter { $0["status"].string == "alert" && !$0["muted"].bool } }
     var liveIncidents: [JSON] { incidents["incidents"].array.filter { ["live", "triage"].contains($0["category"].string) } }
 }
@@ -108,9 +123,9 @@ struct SourceSetup: View {
     let kind: SourceKind
     let how: String
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 12.z) {
             EmptyState(icon: kind.icon, title: "Connect \(kind.label)", detail: how)
-                .frame(maxHeight: 260)
+                .frame(maxHeight: 260.z)
             OpenSettingsButton(pane: .sources, label: "Add \(kind.key ?? "the key") in Settings")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -122,8 +137,15 @@ struct SourceSetup: View {
 struct VercelView: View {
     @Environment(AppModel.self) var model
     @AppStorage("vercel.tab") private var tab = "all"
+    @AppStorage("vercel.team") private var team = ""
 
-    var all: [JSON] { model.vercelDeployments }
+    var feed: JSON { model.vercel }
+    /// The teams Settings watches; the header narrows to one of them.
+    var teams: [JSON] { feed["teams"].array.filter { $0["watched"].bool } }
+    var all: [JSON] {
+        let t = teams.contains { $0["slug"].string == team } ? team : ""
+        return t.isEmpty ? model.vercelDeployments : model.vercelDeployments.filter { $0["team"].string == t }
+    }
     var shown: [JSON] {
         switch tab {
         case "production": return all.filter { $0["target"].string == "production" }
@@ -135,36 +157,48 @@ struct VercelView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader(title: "Vercel", subtitle: model.vercel["user"].nonEmpty.map { "@\($0)" + (model.vercel["teams"].array.isEmpty ? "" : " · " + model.vercel["teams"].array.map(\.string).joined(separator: ", ")) } ?? "", icon: SourceKind.vercel.icon) {
-                if model.vercel["configured"].bool {
-                    SlidingTabs(tabs: [
-                        .init(id: "all", label: "All"),
-                        .init(id: "preview", label: "Preview"),
-                        .init(id: "production", label: "Production"),
-                        .init(id: "failed", label: "Failed", count: all.filter { $0["state"].string == "failed" }.count, hot: true),
-                    ], selection: $tab)
-                }
-            }
+            PageHeader(title: "Vercel", subtitle: feed["signedIn"].bool ? feed["user"].nonEmpty.map { "@\($0)" } ?? "" : "", icon: SourceKind.vercel.icon) { actions }
             if let e = model.errors["vercel"], !e.isEmpty { ErrorBar(text: e) }
-            if !blocked.isEmpty { ErrorBar(text: blockedText) }
-            if model.vercel.isNull {
-                EmptyState(icon: "triangle", title: model.loading.contains("vercel") ? "Loading from Vercel…" : "Nothing loaded")
-            } else if !model.vercel["configured"].bool {
-                SourceSetup(kind: .vercel, how: "Create a token at vercel.com › Account Settings › Tokens (any Vercel account can), then paste it as VERCEL_TOKEN. A team that enforces SAML needs a token scoped to it: add one per team, comma-separated. Bridge only reads deployments.")
-            } else if shown.isEmpty {
-                EmptyState(icon: "checkmark.circle", title: "Nothing here", detail: blocked.isEmpty || !all.isEmpty ? "No deployments in this view." : "No deployments in the teams this token can read.")
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
-                        let projects = Dictionary(grouping: shown) { $0["project"].string }
-                        let order = projects.keys.sorted { (projects[$0]?.first?["createdAt"].double ?? 0) > (projects[$1]?.first?["createdAt"].double ?? 0) }
-                        ForEach(order, id: \.self) { name in
-                            Section {
-                                ForEach(projects[name] ?? [], id: \.self) { DeploymentRow(d: $0) }
-                            } header: {
-                                GroupHeader(title: name, count: projects[name]?.count, icon: AnyView(Image(systemName: "triangle.fill").font(.system(size: 9)).foregroundStyle(T.text2)))
-                            }
-                        }
+            if feed["signedIn"].bool, !blocked.isEmpty { ErrorBar(text: blockedText) }
+            if feed["signedIn"].bool { ForEach(teams.filter { $0["needsSso"].bool }, id: \.self) { VercelSSOBar(team: $0) } }
+            content
+        }
+    }
+
+    @ViewBuilder var actions: some View {
+        if feed["signedIn"].bool {
+            if teams.count > 1 { VercelTeamPicker(teams: teams, team: $team) }
+            SlidingTabs(tabs: [
+                .init(id: "all", label: "All"),
+                .init(id: "preview", label: "Preview"),
+                .init(id: "production", label: "Production"),
+                .init(id: "failed", label: "Failed", count: all.filter { $0["state"].string == "failed" }.count, hot: true),
+            ], selection: $tab)
+        }
+    }
+
+    @ViewBuilder var content: some View {
+        if feed.isNull {
+            EmptyState(icon: SourceKind.vercel.icon, title: model.loading.contains("vercel") ? "Loading from Vercel…" : "Nothing loaded")
+        } else if !feed["signedIn"].bool {
+            LoginState(kind: .vercel)
+        } else if shown.isEmpty {
+            EmptyState(icon: "checkmark.circle", title: teams.isEmpty ? "No teams turned on" : "No deployments")
+        } else {
+            list
+        }
+    }
+
+    var list: some View {
+        ScrollView {
+            LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                let projects = Dictionary(grouping: shown) { $0["project"].string }
+                let order = projects.keys.sorted { (projects[$0]?.first?["createdAt"].double ?? 0) > (projects[$1]?.first?["createdAt"].double ?? 0) }
+                ForEach(order, id: \.self) { name in
+                    Section {
+                        ForEach(projects[name] ?? [], id: \.self) { DeploymentRow(d: $0) }
+                    } header: {
+                        GroupHeader(title: name, count: projects[name]?.count, icon: AnyView(Image(systemName: "triangle.fill").font(T.ui(9)).foregroundStyle(T.text2)))
                     }
                 }
             }
@@ -173,14 +207,55 @@ struct VercelView: View {
 }
 
 extension VercelView {
-    /// Teams no token could read (SAML-enforced ones need a token made for them).
-    var blocked: [JSON] { model.vercel["blocked"].array }
+    /// Teams the login can't read for a reason other than SSO, in the CLI's words.
+    var blocked: [JSON] { feed["blocked"].array }
     var blockedText: String {
-        let names = blocked.map(\.["team"].string).joined(separator: ", ")
-        if blocked.allSatisfy({ $0["saml"].bool }) {
-            return "Can't read \(names): SAML is enforced there. Create a token with that team as its scope (Account Settings › Tokens) and add it to VERCEL_TOKEN, comma-separated."
+        "Can't read " + blocked.map { "\($0["team"].string): \($0["reason"].string)" }.joined(separator: "; ")
+    }
+}
+
+/// A watched team that enforces SAML SSO the CLI's login hasn't signed in to; the other teams keep reading.
+struct VercelSSOBar: View {
+    @Environment(AppModel.self) var model
+    let team: JSON
+
+    var body: some View {
+        HStack(spacing: 10.z) {
+            Image(systemName: "lock").font(T.ui(11.5)).foregroundStyle(T.text3)
+            Text("\(team["name"].string) needs SSO").font(T.ui(12, .medium)).foregroundStyle(T.text2)
+            Text("It enforces SAML, and this login hasn't signed in to it").font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1)
+            Spacer()
+            LoginButton(login: model.ssoLogin(team), label: "Log in with SSO", small: true)
         }
-        return "Can't read \(names): " + blocked.map(\.["reason"].string).joined(separator: "; ")
+        .padding(.horizontal, 20.z).frame(height: 40.z)
+        .background(T.raised.opacity(0.55))
+        .overlay(alignment: .bottom) { Rectangle().fill(T.line).frame(height: 1) }
+    }
+}
+
+/// Which of the watched teams the Vercel page shows, like the GitHub page's account menu; Settings picks the teams.
+struct VercelTeamPicker: View {
+    @Environment(AppModel.self) var model
+    let teams: [JSON]
+    @Binding var team: String
+
+    var body: some View {
+        let current = teams.first { $0["slug"].string == team }
+        Menu {
+            Section("Vercel Team") {
+                Button { team = "" } label: { if current == nil { Label("All Teams", systemImage: "checkmark") } else { Text("All Teams") } }
+                ForEach(teams, id: \.self) { t in
+                    Button { team = t["slug"].string } label: {
+                        if t["slug"].string == team { Label(t["name"].string, systemImage: "checkmark") } else { Text(t["name"].string) }
+                    }
+                }
+            }
+            Button { model.openSettings(.sources, query: "vercel") } label: { Label("Teams in Settings…", systemImage: "gearshape") }
+        } label: {
+            PickerChip(text: current?["name"].string ?? "All teams") { Image(systemName: "person.2").font(T.ui(11, .medium)) }
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        .help("Show one team's deployments")
     }
 }
 
@@ -196,11 +271,11 @@ struct DeploymentState: View {
             default: return ("Queued", T.text3)
             }
         }()
-        HStack(spacing: 5) {
-            if state == "building" { PulseDot(color: tint) } else { Circle().fill(tint).frame(width: 7, height: 7) }
+        HStack(spacing: 5.z) {
+            if state == "building" { PulseDot(color: tint) } else { Circle().fill(tint).frame(width: 7.z, height: 7.z) }
             Text(label).font(T.ui(11.5, .medium)).foregroundStyle(tint)
         }
-        .frame(width: 78, alignment: .leading)
+        .frame(width: 78.z, alignment: .leading)
     }
 }
 
@@ -216,23 +291,23 @@ struct DeploymentRow: View {
 
     var body: some View {
         HoverRow(height: 46) {
-            HStack(spacing: 12) {
+            HStack(spacing: 12.z) {
                 DeploymentState(state: d["state"].string)
                 if d["target"].string == "production" { Chip(text: "Production", tint: T.accent) } else { Chip(text: "Preview") }
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 2.z) {
                     Text(d["message"].nonEmpty ?? d["url"].string).font(T.ui(13, .medium)).foregroundStyle(T.text).lineLimit(1)
-                    HStack(spacing: 6) {
+                    HStack(spacing: 6.z) {
                         if !d["branch"].string.isEmpty {
                             Label(d["branch"].string, systemImage: "arrow.triangle.branch").font(T.mono(11)).foregroundStyle(T.text3).lineLimit(1)
                         }
                         Text(URL(string: d["url"].string)?.host ?? "").font(T.mono(11)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.middle)
                     }
                 }
-                Spacer(minLength: 8)
-                if let s = session { Chip(text: s.title, icon: "bubble.left").frame(maxWidth: 200).help("The session on this branch") }
+                Spacer(minLength: 8.z)
+                if let s = session { Chip(text: s.title, icon: "bubble.left").frame(maxWidth: 200.z).help("The session on this branch") }
                 if d["pr"].int > 0 { Chip(text: "#\(d["pr"].int)", icon: "arrow.triangle.pull", mono: true) }
                 if !d["creator"].string.isEmpty { Avatar(name: d["creator"].string, size: 18).help(d["creator"].string) }
-                Text(Fmt.ago(d["createdAt"].double / 1000)).font(T.ui(11.5)).foregroundStyle(T.text3).frame(width: 34, alignment: .trailing)
+                Text(Fmt.ago(d["createdAt"].double / 1000)).font(T.ui(11.5)).foregroundStyle(T.text3).frame(width: 34.z, alignment: .trailing)
             }
         }
         .onTapGesture { open() }
@@ -258,14 +333,14 @@ struct IncidentsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader(title: "incident.io", subtitle: model.incidents["configured"].bool ? "Live and recent incidents" : "", icon: SourceKind.incidents.icon)
+            PageHeader(title: "incident.io", icon: SourceKind.incidents.icon)
             if let e = model.errors["incidents"], !e.isEmpty { ErrorBar(text: e) }
             if model.incidents.isNull {
                 EmptyState(icon: "flame", title: model.loading.contains("incidents") ? "Loading from incident.io…" : "Nothing loaded")
             } else if !model.incidents["configured"].bool {
                 SourceSetup(kind: .incidents, how: "An incident.io admin creates API keys under Settings › API keys; one with read access to incidents is enough. Paste it as INCIDENT_API_KEY.")
             } else if all.isEmpty {
-                EmptyState(icon: "checkmark.seal", title: "No incidents", detail: "Nothing recent in incident.io.")
+                EmptyState(icon: "checkmark.seal", title: "No incidents")
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
@@ -283,7 +358,7 @@ struct IncidentsView: View {
             Section {
                 ForEach(items, id: \.self) { IncidentRow(i: $0) }
             } header: {
-                GroupHeader(title: title, count: items.count, icon: AnyView(Image(systemName: "flame.fill").font(.system(size: 11)).foregroundStyle(tint)))
+                GroupHeader(title: title, count: items.count, icon: AnyView(Image(systemName: "flame.fill").font(T.ui(11)).foregroundStyle(tint)))
             }
         }
     }
@@ -294,19 +369,19 @@ struct IncidentRow: View {
     var live: Bool { ["live", "triage"].contains(i["category"].string) }
     var body: some View {
         HoverRow(height: i["summary"].string.isEmpty ? 44 : 56) {
-            HStack(spacing: 12) {
-                Text(i["ref"].string).font(T.mono(11.5)).foregroundStyle(T.text3).frame(width: 64, alignment: .leading)
+            HStack(spacing: 12.z) {
+                Text(i["ref"].string).font(T.mono(11.5)).foregroundStyle(T.text3).frame(width: 64.z, alignment: .leading)
                 if !i["severity"].string.isEmpty {
                     Chip(text: i["severity"].string, tint: i["severityRank"].int >= 3 ? T.red : i["severityRank"].int == 2 ? T.orange : T.yellow)
                 }
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 2.z) {
                     Text(i["name"].string).font(T.ui(13, .medium)).foregroundStyle(T.text).lineLimit(1)
                     if !i["summary"].string.isEmpty { Text(i["summary"].string).font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1) }
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: 8.z)
                 Chip(text: i["status"].string, dot: live ? T.red : nil)
                 if !i["lead"].string.isEmpty { Avatar(name: i["lead"].string, size: 18).help("Lead: \(i["lead"].string)") }
-                Text(Fmt.ago(Fmt.iso(i["createdAt"].string))).font(T.ui(11.5)).foregroundStyle(T.text3).frame(width: 34, alignment: .trailing)
+                Text(Fmt.ago(Fmt.iso(i["createdAt"].string))).font(T.ui(11.5)).foregroundStyle(T.text3).frame(width: 34.z, alignment: .trailing)
             }
         }
         .onTapGesture { openURL(i["url"].string) }
@@ -341,14 +416,14 @@ struct GranolaView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader(title: "Granola", subtitle: model.granola["configured"].bool ? "Your meeting notes" : "", icon: SourceKind.granola.icon)
+            PageHeader(title: "Granola", icon: SourceKind.granola.icon)
             if let e = model.errors["granola"], !e.isEmpty { ErrorBar(text: e) }
             if model.granola.isNull {
                 EmptyState(icon: "note.text", title: model.loading.contains("granola") ? "Loading from Granola…" : "Nothing loaded")
             } else if !model.granola["configured"].bool {
                 SourceSetup(kind: .granola, how: "In the Granola app: Settings › Connectors › API keys › Create new key (Business and Enterprise plans; on Enterprise an admin turns API access on first). Paste it as GRANOLA_API_KEY.")
             } else if notes.isEmpty {
-                EmptyState(icon: "note.text", title: "No notes yet", detail: model.granola["notes"].array.isEmpty ? "Notes show up here once Granola has summarised them." : "Only my notes is on (Settings › Sources › Granola): the recent ones are all shared with you.")
+                EmptyState(icon: "note.text", title: "No notes yet", detail: model.granola["notes"].array.isEmpty ? "" : "Only my notes is on (Settings › Sources › Granola): the recent ones are all shared with you.")
             } else {
                 HStack(spacing: 0) {
                     ScrollView {
@@ -359,10 +434,10 @@ struct GranolaView: View {
                                 Section {
                                     ForEach(days[day] ?? [], id: \.self) { n in
                                         HoverRow(selected: current == n["id"].string, height: 44) {
-                                            HStack(spacing: 10) {
-                                                Image(systemName: "note.text").font(.system(size: 12)).foregroundStyle(T.green)
+                                            HStack(spacing: 10.z) {
+                                                Image(systemName: "note.text").font(T.ui(12)).foregroundStyle(T.green)
                                                 Text(n["title"].string).font(T.ui(13, .medium)).foregroundStyle(T.text).lineLimit(1)
-                                                Spacer(minLength: 6)
+                                                Spacer(minLength: 6.z)
                                                 Text(Fmt.time(Fmt.iso(n["createdAt"].string))).font(T.ui(11.5)).foregroundStyle(T.text3)
                                             }
                                         }
@@ -372,11 +447,12 @@ struct GranolaView: View {
                             }
                         }
                     }
-                    .frame(width: 380)
+                    .frame(width: 380.z)
                     Rectangle().fill(T.line).frame(width: 1)
                     detail.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .task(id: current) { await loadNote() }
+                .onReload { await loadNote(refresh: $0) }
             }
         }
     }
@@ -385,15 +461,15 @@ struct GranolaView: View {
 
     @ViewBuilder var detail: some View {
         if note.v.isNull {
-            ProgressView().controlSize(.small)
+            ProgressView().controlSize(.small.z)
         } else if let e = note.v["error"].nonEmpty {
             EmptyState(icon: "exclamationmark.triangle", title: "Couldn't load the note", detail: e)
         } else {
             let n = note.v["note"]
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 14.z) {
                     HStack(alignment: .top) {
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: 4.z) {
                             Text(n["title"].string).font(T.ui(18, .semibold)).foregroundStyle(T.text)
                             Text(Fmt.day(Fmt.iso(n["createdAt"].string)) + " · " + Fmt.time(Fmt.iso(n["createdAt"].string))).font(T.ui(12)).foregroundStyle(T.text3)
                         }
@@ -403,7 +479,7 @@ struct GranolaView: View {
                         }
                     }
                     if !n["attendees"].array.isEmpty {
-                        HStack(spacing: -4) {
+                        HStack(spacing: -4.z) {
                             ForEach(n["attendees"].array.prefix(8), id: \.self) { a in Avatar(name: a.string, size: 22).overlay(Circle().stroke(T.panel, lineWidth: 2)).help(a.string) }
                         }
                         Text(n["attendees"].array.map(\.string).joined(separator: ", ")).font(T.ui(12)).foregroundStyle(T.text3)
@@ -411,18 +487,19 @@ struct GranolaView: View {
                     Hairline()
                     MarkdownText(text: n["summary"].string, size: 13.5)
                 }
-                .padding(24)
-                .frame(maxWidth: 760, alignment: .leading)
+                .padding(24.z)
+                .frame(maxWidth: 760.z, alignment: .leading)
             }
         }
     }
 
-    func loadNote() async {
+    /// `refresh` nil: another note, so the old one goes at once; otherwise ⌘R (false) or ⇧⌘R (true) keeps it up while it's read.
+    func loadNote(refresh: Bool? = nil) async {
         let id = current
         guard !id.isEmpty else { return }
-        note.v = .null
+        if refresh == nil { note.v = .null }
         let out: JSON
-        do { out = try await API.get("/api/sources/granola/\(API.q(id))") } catch { out = .obj(["error": .str(error.localizedDescription)]) }
+        do { out = try await API.get("/api/sources/granola/\(API.q(id))\(refresh == true ? "?refresh=1" : "")") } catch { out = .obj(["error": .str(error.localizedDescription)]) }
         if current == id { note.v = out }
     }
 }
@@ -454,12 +531,12 @@ struct DatadogView: View {
                 SourceSetup(kind: .datadog, how: "Paste an API key (Organization Settings › API Keys) as DD_API_KEY and an application key with monitors_read and error_tracking_read (Personal Settings › Application Keys) as DD_APP_KEY. Set DD_SITE if your org isn't on datadoghq.com (e.g. us5.datadoghq.com).")
             } else if tab == "errors" {
                 if issues.isEmpty {
-                    EmptyState(icon: "checkmark.circle", title: "No open issues", detail: "Nothing new in Error Tracking in the last day.")
+                    EmptyState(icon: "checkmark.circle", title: "No open issues")
                 } else {
                     ScrollView { LazyVStack(spacing: 0) { ForEach(issues, id: \.self) { ErrorIssueRow(i: $0) } } }
                 }
             } else if monitors.isEmpty {
-                EmptyState(icon: "checkmark.seal", title: "All clear", detail: "No monitor is alerting, warning or missing data.")
+                EmptyState(icon: "checkmark.seal", title: "No monitors alerting")
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
@@ -478,7 +555,7 @@ struct DatadogView: View {
             Section {
                 ForEach(items, id: \.self) { MonitorRow(m: $0, tint: tint) }
             } header: {
-                GroupHeader(title: title, count: items.count, icon: AnyView(Circle().fill(tint).frame(width: 7, height: 7)))
+                GroupHeader(title: title, count: items.count, icon: AnyView(Circle().fill(tint).frame(width: 7.z, height: 7.z)))
             }
         }
     }
@@ -489,14 +566,14 @@ struct MonitorRow: View {
     let tint: Color
     var body: some View {
         HoverRow(height: 44) {
-            HStack(spacing: 12) {
-                if m["status"].string == "alert" && !m["muted"].bool { PulseDot(color: tint) } else { Circle().fill(tint).frame(width: 7, height: 7) }
+            HStack(spacing: 12.z) {
+                if m["status"].string == "alert" && !m["muted"].bool { PulseDot(color: tint) } else { Circle().fill(tint).frame(width: 7.z, height: 7.z) }
                 if m["priority"].int > 0 { Chip(text: "P\(m["priority"].int)", tint: m["priority"].int <= 2 ? T.red : nil, mono: true) }
                 Text(m["name"].string).font(T.ui(13, .medium)).foregroundStyle(T.text).lineLimit(1)
-                Spacer(minLength: 8)
+                Spacer(minLength: 8.z)
                 ForEach(m["tags"].array.prefix(2), id: \.self) { Chip(text: $0.string, mono: true) }
-                if m["muted"].bool { Image(systemName: "bell.slash").font(.system(size: 11)).foregroundStyle(T.text3).help("Muted") }
-                Text(m["triggeredAt"].double > 0 ? Fmt.ago(m["triggeredAt"].double / 1000) : "").font(T.ui(11.5)).foregroundStyle(T.text3).frame(width: 34, alignment: .trailing)
+                if m["muted"].bool { Image(systemName: "bell.slash").font(T.ui(11)).foregroundStyle(T.text3).help("Muted") }
+                Text(m["triggeredAt"].double > 0 ? Fmt.ago(m["triggeredAt"].double / 1000) : "").font(T.ui(11.5)).foregroundStyle(T.text3).frame(width: 34.z, alignment: .trailing)
             }
         }
         .onTapGesture { openURL(m["url"].string) }
@@ -512,21 +589,21 @@ struct ErrorIssueRow: View {
     let i: JSON
     var body: some View {
         HoverRow(height: 56) {
-            HStack(spacing: 12) {
+            HStack(spacing: 12.z) {
                 Text(verbatim: i["count"].int >= 1000 ? String(format: "%.1fk", Double(i["count"].int) / 1000) : "\(i["count"].int)")
-                    .font(T.mono(11.5, .medium)).foregroundStyle(T.text2).frame(width: 44, alignment: .trailing)
+                    .font(T.mono(11.5, .medium)).foregroundStyle(T.text2).frame(width: 44.z, alignment: .trailing)
                     .help("Errors in the last day")
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 2.z) {
+                    HStack(spacing: 6.z) {
                         Text(i["type"].nonEmpty ?? "Error").font(T.ui(13, .semibold)).foregroundStyle(T.text).lineLimit(1)
                         Text(i["message"].string).font(T.ui(13)).foregroundStyle(T.text2).lineLimit(1)
                     }
                     Text(i["where"].string).font(T.mono(11)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.middle)
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: 8.z)
                 if i["state"].string == "acknowledged" { Chip(text: "Acknowledged") }
                 if !i["service"].string.isEmpty { Chip(text: i["service"].string, mono: true) }
-                Text(Fmt.ago(i["lastSeen"].double / 1000)).font(T.ui(11.5)).foregroundStyle(T.text3).frame(width: 34, alignment: .trailing).help("Last seen")
+                Text(Fmt.ago(i["lastSeen"].double / 1000)).font(T.ui(11.5)).foregroundStyle(T.text3).frame(width: 34.z, alignment: .trailing).help("Last seen")
             }
         }
         .onTapGesture { openURL(i["url"].string) }
@@ -558,7 +635,7 @@ struct ModalView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader(title: "Modal", subtitle: feed["workspace"].string, icon: SourceKind.modal.icon) { actions }
+            PageHeader(title: "Modal", subtitle: feed["signedIn"].bool ? feed["workspace"].string : "", icon: SourceKind.modal.icon) { actions }
             if let e = model.errors["modal"], !e.isEmpty { ErrorBar(text: e) }
             if let e = feed["errors"]["containers"].nonEmpty, tab == "containers" { ErrorBar(text: e) }
             content
@@ -566,12 +643,12 @@ struct ModalView: View {
     }
 
     @ViewBuilder var actions: some View {
-        if feed["configured"].bool {
+        if feed["signedIn"].bool {
             SlidingTabs(tabs: [
                 .init(id: "apps", label: "Apps", count: feed["apps"].array.count),
                 .init(id: "containers", label: "Containers", count: feed["containers"].array.count, hot: true),
             ], selection: $tab)
-            if tab == "apps" { SearchField(placeholder: "Filter apps", text: $query.v).frame(width: 180) }
+            if tab == "apps" { SearchField(placeholder: "Filter apps", text: $query.v).frame(width: 180.z) }
             IconButton(icon: "arrow.up.right", help: "Open the Modal dashboard") { openURL(feed["dashboard"].string) }
         }
     }
@@ -579,8 +656,8 @@ struct ModalView: View {
     @ViewBuilder var content: some View {
         if feed.isNull {
             EmptyState(icon: SourceKind.modal.icon, title: model.loading.contains("modal") ? "Loading from Modal…" : "Nothing loaded")
-        } else if !feed["configured"].bool {
-            SourceSetup(kind: .modal, how: "Bridge reads Modal through the modal CLI. Sign it in once with `modal setup` (it saves ~/.modal.toml), or paste a token pair from modal.com › Settings › API Tokens as MODAL_TOKEN_ID and MODAL_TOKEN_SECRET.")
+        } else if !feed["signedIn"].bool {
+            LoginState(kind: .modal)
         } else {
             ModalSpend(feed: feed)
             Hairline()
@@ -604,13 +681,13 @@ struct ModalSpend: View {
         return out
     }
     var body: some View {
-        HStack(alignment: .top, spacing: 28) {
+        HStack(alignment: .top, spacing: 28.z) {
             if spend.isNull {
                 Text(feed["errors"]["billing"].nonEmpty.map { "Billing: \($0)" } ?? "No billing data")
                     .font(T.ui(12)).foregroundStyle(T.text3).lineLimit(2)
             }
             ForEach(cells, id: \.0) { c in
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 3.z) {
                     Text(c.0).font(T.ui(11.5)).foregroundStyle(T.text3)
                     Text(verbatim: c.1).font(T.mono(14, .medium)).foregroundStyle(T.text)
                 }
@@ -618,7 +695,7 @@ struct ModalSpend: View {
             Spacer(minLength: 0)
             gpus
         }
-        .padding(.horizontal, 20).padding(.vertical, 14)
+        .padding(.horizontal, 20.z).padding(.vertical, 14.z)
         .contentShape(Rectangle())
         .onTapGesture { openURL(feed["usage"].string) }
         .help("Open usage in Modal")
@@ -626,9 +703,9 @@ struct ModalSpend: View {
     @ViewBuilder var gpus: some View {
         let g = feed["gpus"].array
         if !g.isEmpty {
-            VStack(alignment: .trailing, spacing: 4) {
+            VStack(alignment: .trailing, spacing: 4.z) {
                 Text("GPU spend today").font(T.ui(11.5)).foregroundStyle(T.text3)
-                HStack(spacing: 2) {
+                HStack(spacing: 2.z) {
                     ForEach(g.prefix(4), id: \.self) { Chip(text: "\($0["type"].string) \(Burn.money($0["cost"].double))", icon: "cpu", mono: true) }
                 }
             }
@@ -645,10 +722,10 @@ struct ModalApps: View {
 
     var body: some View {
         if apps.isEmpty {
-            EmptyState(icon: "magnifyingglass", title: filtered ? "No app matches" : "No apps", detail: filtered ? "" : "Nothing deployed or running in any environment.")
+            EmptyState(icon: "magnifyingglass", title: filtered ? "No app matches" : "No apps")
         } else {
             HStack(spacing: 0) {
-                list.frame(width: 420)
+                list.frame(width: 420.z)
                 Rectangle().fill(T.line).frame(width: 1)
                 ModalAppDetail(app: current).id(current["id"].string).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -685,16 +762,16 @@ struct ModalAppRow: View {
     let selected: Bool
     var body: some View {
         HoverRow(selected: selected, height: 48) {
-            HStack(spacing: 10) {
-                if a["tasks"].int > 0 { PulseDot(color: modalStateTint(a)) } else { Circle().fill(modalStateTint(a)).frame(width: 6, height: 6) }
+            HStack(spacing: 10.z) {
+                if a["tasks"].int > 0 { PulseDot(color: modalStateTint(a)) } else { Circle().fill(modalStateTint(a)).frame(width: 6.z, height: 6.z) }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(a["name"].string).font(T.ui(13, .medium)).foregroundStyle(T.text).lineLimit(1)
                     Text(subtitle).font(T.ui(11)).foregroundStyle(T.text3).lineLimit(1)
                 }
-                Spacer(minLength: 6)
+                Spacer(minLength: 6.z)
                 ForEach(a["gpus"].array.prefix(2), id: \.self) { Chip(text: $0.string, icon: "cpu", mono: true) }
                 Text(verbatim: a["costToday"].isNull ? "" : Burn.money(a["costToday"].double))
-                    .font(T.mono(11.5)).foregroundStyle(T.text2).frame(width: 64, alignment: .trailing).help("Cost today")
+                    .font(T.mono(11.5)).foregroundStyle(T.text2).frame(width: 64.z, alignment: .trailing).help("Cost today")
             }
         }
         .contextMenu {
@@ -721,27 +798,28 @@ struct ModalAppDetail: View {
     var body: some View {
         Group {
             if out.v.isNull {
-                ProgressView().controlSize(.small)
+                ProgressView().controlSize(.small.z)
             } else if let e = out.v["error"].nonEmpty {
                 EmptyState(icon: "exclamationmark.triangle", title: "Couldn't load the app", detail: e)
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 16.z) {
                         header
                         functions
                         deploys
                     }
-                    .padding(24)
-                    .frame(maxWidth: 760, alignment: .leading)
+                    .padding(24.z)
+                    .frame(maxWidth: 760.z, alignment: .leading)
                 }
             }
         }
         .task(id: app["id"].string) { await load() }
+        .onReload { await load(refresh: $0) }
     }
 
     var header: some View {
         HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 4.z) {
                 Text(d["name"].string).font(T.ui(18, .semibold)).foregroundStyle(T.text)
                 Text(lifecycle).font(T.ui(12)).foregroundStyle(T.text3)
             }
@@ -772,24 +850,25 @@ struct ModalAppDetail: View {
             VStack(alignment: .leading, spacing: 0) {
                 GroupHeader(title: "Deploys", count: h.count)
                 ForEach(h, id: \.self) { v in
-                    HStack(spacing: 10) {
-                        Text(v["version"].string).font(T.mono(11.5, .medium)).foregroundStyle(T.text).frame(width: 44, alignment: .leading)
+                    HStack(spacing: 10.z) {
+                        Text(v["version"].string).font(T.mono(11.5, .medium)).foregroundStyle(T.text).frame(width: 44.z, alignment: .leading)
                         Text(v["by"].string).font(T.ui(12.5)).foregroundStyle(T.text2)
                         if !v["commit"].string.isEmpty { Chip(text: v["commit"].string, mono: true) }
                         Spacer()
                         Text(Fmt.day(v["at"].double / 1000) + " · " + Fmt.time(v["at"].double / 1000)).font(T.ui(11.5)).foregroundStyle(T.text3)
                     }
-                    .padding(.horizontal, 12).frame(height: 30)
+                    .padding(.horizontal, 12.z).frame(height: 30.z)
                 }
             }
         }
     }
 
-    func load() async {
-        out.v = .null
+    /// `refresh` nil: another app, so the old one goes at once; otherwise ⌘R (false) or ⇧⌘R (true) keeps it up while it's read.
+    func load(refresh: Bool? = nil) async {
+        if refresh == nil { out.v = .null }
         let id = app["id"].string
         guard !id.isEmpty else { return }
-        do { out.v = try await API.get("/api/sources/modal/\(API.q(id))?env=\(API.q(app["env"].string))") } catch { out.v = .obj(["error": .str(error.localizedDescription)]) }
+        do { out.v = try await API.get("/api/sources/modal/\(API.q(id))?env=\(API.q(app["env"].string))\(refresh == true ? "&refresh=1" : "")") } catch { out.v = .obj(["error": .str(error.localizedDescription)]) }
     }
 }
 
@@ -798,13 +877,13 @@ struct ModalFunctionRow: View {
     var s: JSON { f["stats"] }
     var body: some View {
         HoverRow(height: f["webUrl"].string.isEmpty ? 36 : 48) {
-            HStack(spacing: 10) {
-                Image(systemName: f["web"].bool ? "globe" : f["schedule"].string.isEmpty ? "function" : "clock").font(.system(size: 11)).foregroundStyle(T.text3).frame(width: 14)
+            HStack(spacing: 10.z) {
+                Image(systemName: f["web"].bool ? "globe" : f["schedule"].string.isEmpty ? "function" : "clock").font(T.ui(11)).foregroundStyle(T.text3).frame(width: 14.z)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(f["name"].string).font(T.mono(12.5, .medium)).foregroundStyle(T.text).lineLimit(1)
                     if !f["webUrl"].string.isEmpty { Text(f["webUrl"].string).font(T.mono(11)).foregroundStyle(T.accent).lineLimit(1).truncationMode(.middle) }
                 }
-                Spacer(minLength: 6)
+                Spacer(minLength: 6.z)
                 if !f["schedule"].string.isEmpty { Chip(text: f["schedule"].string, mono: true) }
                 ForEach(f["gpus"].array.prefix(2), id: \.self) { Chip(text: $0.string, icon: "cpu", mono: true) }
                 calls
@@ -822,7 +901,7 @@ struct ModalFunctionRow: View {
     @ViewBuilder var calls: some View {
         if !s.isNull {
             let bad = s["failed"].int + s["timedOut"].int + s["containerErrors"].int
-            HStack(spacing: 8) {
+            HStack(spacing: 8.z) {
                 if s["running"].int > 0 { Text(verbatim: "\(s["running"].int) running").foregroundStyle(T.green) }
                 Text(verbatim: "\(Burn.count(s["ok"].int)) ok").foregroundStyle(T.text2)
                 if bad > 0 { Text(verbatim: "\(bad) failed").foregroundStyle(T.red).help("\(s["failed"].int) failed, \(s["timedOut"].int) timed out, \(s["containerErrors"].int) container errors") }
@@ -836,19 +915,19 @@ struct ModalContainers: View {
     let items: [JSON]
     var body: some View {
         if items.isEmpty {
-            EmptyState(icon: "shippingbox", title: "No containers running", detail: "Containers show up here while an app is serving or working.")
+            EmptyState(icon: "shippingbox", title: "No containers running")
         } else {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     ForEach(items, id: \.self) { c in
                         HoverRow(height: 40) {
-                            HStack(spacing: 10) {
+                            HStack(spacing: 10.z) {
                                 PulseDot(color: T.green)
                                 Text(c["app"].string).font(T.ui(13, .medium)).foregroundStyle(T.text).lineLimit(1)
                                 Chip(text: c["env"].string)
-                                Spacer(minLength: 6)
+                                Spacer(minLength: 6.z)
                                 Text(c["id"].string).font(T.mono(11)).foregroundStyle(T.text3).lineLimit(1)
-                                Text(Fmt.ago(c["startedAt"].double / 1000)).font(T.ui(11.5)).foregroundStyle(T.text3).frame(width: 34, alignment: .trailing).help("Started")
+                                Text(Fmt.ago(c["startedAt"].double / 1000)).font(T.ui(11.5)).foregroundStyle(T.text3).frame(width: 34.z, alignment: .trailing).help("Started")
                             }
                         }
                         .onTapGesture { openURL(c["url"].string) }

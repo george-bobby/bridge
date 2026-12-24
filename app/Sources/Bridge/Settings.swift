@@ -6,22 +6,23 @@ import SwiftUI
 // that filters every section at once, and `.env` edits collected into one
 // save bar. Secrets are write-only: the server only says whether one is set.
 
+/// In the sub-nav's order (most used first, related ones together), which is
+/// also a search's: the settings, then the guide's pages that mention it.
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, docs, agents, rules, servers, skills, plugins, tokens, savers, sources, projects, notifications, connect, shortcuts, advanced
+    case general, agents, projects, rules, skills, servers, plugins, tokens, savers, sources, connect, shortcuts, advanced, docs
     var id: String { rawValue }
     var label: String {
         switch self {
         case .general: return "General"
         case .agents: return "Agents"
+        case .projects: return "Projects"
         case .rules: return "Rules"
-        case .servers: return "Servers"
         case .skills: return "Skills"
+        case .servers: return "Servers"
         case .plugins: return "Plugins"
         case .tokens: return "Tokens"
         case .savers: return "Savers"
         case .sources: return "Sources"
-        case .projects: return "Projects"
-        case .notifications: return "Notifications"
         case .connect: return "Connect"
         case .shortcuts: return "Shortcuts"
         case .advanced: return "Advanced"
@@ -30,46 +31,45 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     }
     var icon: String {
         switch self {
-        case .general: return "paintbrush"
+        case .general: return "switch.2"
         case .agents: return "cpu"
+        case .projects: return "folder"
         case .rules: return "text.book.closed"
+        case .skills: return "graduationcap"
         case .servers: return "server.rack"
-        case .skills: return "wand.and.stars"
         case .plugins: return "puzzlepiece.extension"
-        case .tokens: return "flame"
+        case .tokens: return "chart.bar"
         case .savers: return "leaf"
         case .sources: return "square.stack.3d.up"
-        case .projects: return "folder"
-        case .notifications: return "bell"
         case .connect: return "iphone"
         case .shortcuts: return "keyboard"
         case .advanced: return "slider.horizontal.3"
         case .docs: return "book"
         }
     }
-    var blurb: String {
+    /// What finds the pane itself in ⌘K, beyond its name.
+    var words: String {
         switch self {
-        case .general: return "Light or dark, which chats the sidebar keeps, where a chat scrolls when you send, and whether the Mac stays awake."
-        case .agents: return "The agents on this Mac, and what a new session starts with."
-        case .rules: return "The house rules every agent follows, in every repo."
-        case .servers: return "Every agent's MCP servers, their status and tools. Changes go into the agent's own config."
-        case .skills: return "Every agent's skills: yours, plus the ones in the project you pick. Changes go into the agent's own folders."
-        case .plugins: return "Plugins for every agent on this Mac, by agent. Changes go through each agent's own CLI."
-        case .tokens: return "What the agents on this Mac spent, from CodeBurn, and which MCP servers Bridge's sessions load."
-        case .savers: return "Token savers you can switch on for the agents on this Mac, and each one's own options, saved where the saver reads them."
-        case .sources: return "The sidebar's Sources: connect each tool and pick which ones show. Bridge works out who you are and which repo from each connection; keys are stored in .env and never shown again."
-        case .projects: return "Default and your repositories, each with its own orchestrator, and what workers in each may do on their own."
-        case .notifications: return "When Bridge interrupts you, on this Mac."
-        case .connect: return "Bridge on your phone: every orchestrator and worker as a chat in the Paseo app, on a host of its own. Or the Inbox and a message box in any browser on your Wi-Fi."
-        case .shortcuts: return "Every keyboard shortcut. Click one and type the new keys: the menus and the keys follow at once."
-        case .advanced: return "Every key set in your .env. Values stay hidden until you reveal them; secrets can only be replaced."
-        case .docs: return "The user guide: what Bridge does and how to set it up."
+        case .general: return "appearance theme zoom size bigger smaller sidebar chats notifications alerts banner sound dock mac"
+        case .agents: return "installed agents default model permissions thinking new sessions"
+        case .projects: return "repositories orchestrator automation relay"
+        case .rules: return "house rules common rules instructions every repo"
+        case .skills: return "agent skills skill.md folders"
+        case .servers: return "mcp servers tools status config"
+        case .plugins: return "agent plugins marketplace install"
+        case .tokens: return "spend cost codeburn mcp servers bridge sessions"
+        case .savers: return "token savers rtk caveman ponytail options"
+        case .sources: return "connections github linear slack vercel incident.io granola datadog modal keys sidebar"
+        case .connect: return "phone paseo pair qr browser inbox wifi"
+        case .shortcuts: return "keyboard shortcuts keys hotkeys"
+        case .advanced: return ".env environment keys overrides"
+        case .docs: return "user guide help changelog"
         }
     }
+    /// The sub-nav's groups, a gap between each.
+    static let groups: [[SettingsPane]] = [[.general, .agents, .projects], [.rules, .skills, .servers, .plugins], [.tokens, .savers], [.sources, .connect], [.shortcuts, .advanced, .docs]]
     /// Fills the page (its own columns and scrolling) rather than a column of cards.
     var fills: Bool { self == .rules || self == .skills || self == .docs }
-    /// A search's results: the settings, then the guide's pages that mention it.
-    static let searchOrder = allCases.filter { $0 != .docs } + [.docs]
 }
 
 // MARK: - .env state
@@ -131,18 +131,24 @@ struct SettingEntry {
 
     static let all: [SettingEntry] = [
         .init(pane: .general, title: "Theme", words: "appearance theme light dark mode system color", query: "theme"),
-        .init(pane: .general, title: "Hide merged chats", words: "appearance hide merged chats sidebar projects pr done", query: "hide merged"),
-        .init(pane: .general, title: "Jump to the latest message when I send", words: "jump latest message send scroll end follow chat transcript", query: "jump latest"),
+        .init(pane: .general, title: "Zoom", words: "appearance zoom in out actual size bigger smaller larger text font scale percent", query: "zoom"),
+        .init(pane: .general, title: "Hide merged chats", words: "hide merged chats sidebar projects pr done", query: "hide merged"),
+        .init(pane: .general, title: "Auto-archive merged chats", words: "auto archive merged chats days pr", query: "auto archive"),
+        .init(pane: .general, title: "Jump to the latest message when I send", words: "jump latest message send scroll end follow chats transcript", query: "jump latest"),
+        .init(pane: .general, title: "When a session needs you", words: "notifications notify session needs you question ask", query: "notify ask"),
+        .init(pane: .general, title: "When a worker reports", words: "notifications notify worker outcome finished blocked review", query: "notify worker"),
+        .init(pane: .general, title: "When an agent proposes a memory", words: "notifications notify memory proposal approve", query: "notify memory"),
+        .init(pane: .general, title: "Dock badge", words: "notifications dock badge count", query: "dock badge"),
         .init(pane: .general, title: "Keep the Mac awake", words: "keep mac awake sleep idle caffeinate power", query: "awake"),
-        .init(pane: .general, title: "Auto-archive merged chats", words: "auto archive merged days pr", query: "auto archive"),
         .init(pane: .agents, title: "Installed agents", words: "agent installed version claude codex cursor devin", query: "agent installed"),
+        .init(pane: .agents, title: "Agent config files", words: "agent config settings file edit json toml settings.json config.toml claude codex cursor devin", query: "agent config"),
         .init(pane: .agents, title: "Default agent", words: "default agent new sessions", query: "default agent"),
         .init(pane: .agents, title: "Default model", words: "default model new sessions", query: "default model"),
-        .init(pane: .agents, title: "Default permissions", words: "default permissions permission mode access", query: "default permissions"),
         .init(pane: .agents, title: "Default thinking", words: "default thinking effort reasoning", query: "default thinking"),
-
-        .init(pane: .projects, title: "Relay", words: "relay orchestrator outcomes approvals digest workers project", query: "relay"),
-        .init(pane: .projects, title: "Automation", words: "automation auto merge review resolve rebase decide workers project github account linear team", query: "automation"),
+        .init(pane: .agents, title: "Default permissions", words: "default permissions permission mode access", query: "default permissions"),
+        .init(pane: .projects, title: "Project settings", words: "project settings agent orchestrator workers github account linear team mcp servers", query: "project"),
+        .init(pane: .projects, title: "Relay", words: "relay orchestrator outcomes approvals activity workers automation", query: "relay"),
+        .init(pane: .projects, title: "Automation", words: "automation auto merge review resolve rebase decide workers", query: "automation"),
         .init(pane: .rules, title: "Common rules", words: "common rules house rules instructions prompt worktree rebase branch pr ticket linear capture markdown edit", query: "common rules"),
         .init(pane: .tokens, title: "MCP servers in Bridge sessions", words: "mcp servers tools tokens bridge sessions orchestrator workers", query: "mcp servers"),
         .init(pane: .savers, title: "Token savers", words: "token savers reduce rtk caveman ponytail", query: "token savers"),
@@ -153,19 +159,14 @@ struct SettingEntry {
         .init(pane: .sources, title: "GitHub default account", words: "github default account accounts gh login", query: "github account"),
         .init(pane: .sources, title: "Linear", words: "linear issues api key team tickets", query: "linear"),
         .init(pane: .sources, title: "Slack", words: "slack token mentions threads", query: "slack"),
-        .init(pane: .sources, title: "Vercel", words: "vercel deployments token", query: "vercel"),
+        .init(pane: .sources, title: "Vercel", words: "vercel deployments cli login teams", query: "vercel"),
         .init(pane: .sources, title: "incident.io", words: "incident.io incidents api key", query: "incidents"),
         .init(pane: .sources, title: "Granola", words: "granola meeting notes api key", query: "granola"),
         .init(pane: .sources, title: "Datadog", words: "datadog monitors errors error tracking api application key site", query: "datadog"),
-        .init(pane: .sources, title: "Modal", words: "modal apps containers gpu inference billing spend token", query: "modal"),
+        .init(pane: .sources, title: "Modal", words: "modal apps containers gpu inference billing spend cli login", query: "modal"),
+        .init(pane: .sources, title: "AWS", words: "aws amazon ec2 ecs lambda rds eks s3 cloudwatch alarms regions cli login", query: "aws"),
         .init(pane: .sources, title: "Only my Granola notes", words: "granola only my notes private shared public hide", query: "granola"),
-        .init(pane: .notifications, title: "When a session needs you", words: "notify session needs you question ask", query: "notify ask"),
-        .init(pane: .notifications, title: "When a worker reports", words: "notify worker outcome finished blocked review", query: "notify worker"),
-        .init(pane: .notifications, title: "When an agent proposes a memory", words: "notify memory proposal approve", query: "notify memory"),
-        .init(pane: .notifications, title: "Dock badge", words: "dock badge count", query: "dock badge"),
-        .init(pane: .notifications, title: "Banners and sounds", words: "system notification settings sound banner", query: "sound banner"),
-        .init(pane: .connect, title: "Pair a phone", words: "pair phone connect qr code scan paseo mobile iphone ipad android", query: "pair phone"),
-        .init(pane: .connect, title: "Get Paseo on your phone", words: "get download paseo app store google play iphone ipad android", query: "download paseo"),
+        .init(pane: .connect, title: "Pair a phone", words: "pair phone connect qr code scan paseo mobile iphone ipad android download app store google play", query: "pair phone"),
         .init(pane: .connect, title: "Bridge plugin for Paseo", words: "bridge plugin paseo install reload chats mirror", query: "bridge plugin"),
         .init(pane: .connect, title: "Bridge's host", words: "bridge host paseo daemon set up start port", query: "bridge host"),
         .init(pane: .connect, title: "Browser Inbox", words: "browser inbox approvals page web wifi network mobile port message", query: "browser inbox"),
@@ -179,23 +180,28 @@ struct SettingsView: View {
     @Environment(AppModel.self) var model
     @StateObject private var env = EnvStore()
     @StateObject private var query = Box("")
-    @Namespace private var ns
+    @ObservedObject private var configs = AgentConfigStore.shared
 
     var pane: SettingsPane { SettingsPane(rawValue: model.settingsPane) ?? .general }
     var searching: Bool { !query.v.trimmingCharacters(in: .whitespaces).isEmpty }
+    /// A pane that takes the whole page; Agents does while a config is open in it.
+    var fills: Bool { pane.fills || (pane == .agents && configs.open != nil) }
 
     var body: some View {
         VStack(spacing: 0) {
             PageHeader(title: "Settings", icon: "gearshape") {
-                SearchField(placeholder: "Search settings", text: $query.v).frame(width: 240)
+                SearchField(placeholder: "Search settings", text: $query.v).frame(width: 240.z)
             }
             HStack(spacing: 0) {
                 nav
                 Rectangle().fill(T.line).frame(width: 1)
                 ZStack(alignment: .bottom) {
-                    if pane.fills && !searching { filled } else { ScrollView { content }.scrollIndicators(.never) }
+                    if fills && !searching { filled } else { ScrollView { content }.scrollIndicators(.never) }
                     if !env.edits.isEmpty {
-                        SaveBar(env: env).padding(16).transition(.move(edge: .bottom).combined(with: .opacity))
+                        SaveBar(env: env)
+                            .padding(.horizontal, 32.z).padding(.bottom, 16.z)
+                            .frame(maxWidth: 760.z).frame(maxWidth: .infinity, alignment: .leading)
+                            .transition(.opacity)
                     }
                 }
                 .animation(M.snappy, value: env.edits.isEmpty)
@@ -206,6 +212,10 @@ struct SettingsView: View {
             if let q = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_SETTINGS_QUERY"], ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_DIR"] != nil { query.v = q }
             Task { await env.load() }
             Task { await model.loadIdentity() }
+        }
+        .onReload { fresh in
+            await env.load()
+            await model.loadIdentity(refresh: fresh)
         }
         .onChange(of: model.settingsQuery, initial: true) { takeQuery() }
     }
@@ -218,66 +228,68 @@ struct SettingsView: View {
     }
 
     var nav: some View {
-        VStack(alignment: .leading, spacing: 2) {
-            ForEach(SettingsPane.allCases) { p in
-                SettingsNavItem(pane: p, on: !searching && p == pane, ns: ns) {
-                    query.v = ""
-                    withAnimation(M.snappy) { model.settingsPane = p.rawValue }
+        VStack(alignment: .leading, spacing: 0) {
+            ForEach(Array(SettingsPane.groups.enumerated()), id: \.offset) { i, group in
+                VStack(alignment: .leading, spacing: 2.z) {
+                    ForEach(group) { p in
+                        SettingsNavItem(pane: p, on: !searching && p == pane) {
+                            query.v = ""
+                            model.settingsPane = p.rawValue
+                        }
+                    }
                 }
+                .padding(.top, i == 0 ? 0 : 12.z)
             }
-            UpdateButton().padding(.top, 10)
-            Spacer()
-            HStack(spacing: 6) {
-                Circle().fill(model.connected ? T.green : T.red).frame(width: 6, height: 6)
+            Spacer(minLength: 12.z)
+            UpdateButton().padding(.bottom, 10.z)
+            HStack(spacing: 6.z) {
+                Circle().fill(model.connected ? T.green : T.red).frame(width: 6.z, height: 6.z)
                 Text(API.base.host.map { "\($0):\(API.base.port ?? 80)" } ?? API.base.absoluteString).font(T.mono(10.5)).foregroundStyle(T.text3).lineLimit(1)
-                Spacer(minLength: 4)
-                Text(verbatim: "v\(AppModel.version)").font(T.mono(10.5)).foregroundStyle(T.text3).lineLimit(1)
+                Spacer(minLength: 4.z)
+                if !AppModel.version.isEmpty { Text(verbatim: "v\(AppModel.version)").font(T.mono(10.5)).foregroundStyle(T.text3).lineLimit(1) }
             }
-            .padding(.horizontal, 10).padding(.bottom, 4)
+            .padding(.horizontal, 10.z).padding(.bottom, 4.z)
         }
-        .padding(10)
-        .frame(width: 212)
+        .padding(10.z)
+        .frame(width: 212.z)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(T.bg.opacity(0.25))
     }
 
+    /// Card panes and search results: a column as wide as a card, at the
+    /// same inset as a full-page pane, so the title never moves between panes.
     var content: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if model.restartOwed { RestartBanner().padding(.bottom, 24) }
+            if model.restartOwed { RestartBanner().padding(.bottom, 24.z) }
             if searching {
-                Text("Results for “\(query.v.trimmingCharacters(in: .whitespaces))”").font(T.ui(13)).foregroundStyle(T.text3).padding(.bottom, 20)
-                ForEach(SettingsPane.searchOrder) { p in
+                Text("Results for “\(query.v.trimmingCharacters(in: .whitespaces))”").font(T.ui(13)).foregroundStyle(T.text3).padding(.bottom, 20.z)
+                ForEach(SettingsPane.allCases) { p in
                     paneBody(p).environment(\.settingsPrefix, p.label)
                 }
             } else {
-                title.padding(.bottom, 28)
+                title
                 paneBody(pane)
             }
         }
-        .padding(.horizontal, 36).padding(.top, 28).padding(.bottom, env.edits.isEmpty ? 8 : 72)
-        .frame(maxWidth: 760, alignment: .leading)
-        .frame(maxWidth: .infinity)
+        .padding(.horizontal, 32.z).padding(.top, 28.z).padding(.bottom, env.edits.isEmpty ? 8.z : 72.z)
+        .frame(maxWidth: 760.z, alignment: .leading)
+        .frame(maxWidth: .infinity, alignment: .leading)
         .id(searching ? "search" : pane.rawValue)
-        .transition(.page)
     }
 
     var title: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            Text(pane.label).font(T.ui(20, .semibold)).foregroundStyle(T.text)
-            Text(pane.blurb).font(T.ui(12.5)).foregroundStyle(T.text3)
-        }
+        Text(pane.label).font(T.ui(20, .semibold)).foregroundStyle(T.text).padding(.bottom, 24.z)
     }
 
     /// Rules, Skills and Docs: the whole page, below the title.
     var filled: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if model.restartOwed { RestartBanner().padding(.bottom, 20) }
-            title.padding(.bottom, 20)
+            if model.restartOwed { RestartBanner().padding(.bottom, 24.z) }
+            title
             paneBody(pane).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(.horizontal, 28).padding(.top, 28).padding(.bottom, env.edits.isEmpty ? 20 : 72)
+        .padding(.horizontal, 32.z).padding(.top, 28.z).padding(.bottom, env.edits.isEmpty ? 20.z : 72.z)
         .id(pane.rawValue)
-        .transition(.page)
     }
 
     @ViewBuilder func paneBody(_ p: SettingsPane) -> some View {
@@ -285,15 +297,14 @@ struct SettingsView: View {
         switch p {
         case .general: GeneralSettings(q: q)
         case .agents: AgentSettings(q: q)
+        case .projects: ProjectSettings(q: q)
         case .rules: RulesSettings(q: q)
-        case .servers: MCPSettings(q: q)
         case .skills: SkillsSettings(q: q)
+        case .servers: MCPSettings(q: q)
         case .plugins: PluginsSettings(q: q)
         case .tokens: TokensSettings(q: q)
         case .savers: SaversSettings(q: q)
         case .sources: SourceSettings(env: env, q: q)
-        case .projects: ProjectSettings(q: q)
-        case .notifications: NotificationSettings(q: q)
         case .connect: ConnectSettings(q: q)
         case .shortcuts: ShortcutsSettings(q: q)
         case .advanced: AdvancedSettings(env: env, q: q)
@@ -305,28 +316,22 @@ struct SettingsView: View {
 struct SettingsNavItem: View {
     let pane: SettingsPane
     let on: Bool
-    let ns: Namespace.ID
     let action: () -> Void
     @StateObject private var hover = Box(false)
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 9) {
-                Image(systemName: pane.icon).font(.system(size: 12.5, weight: .medium)).frame(width: 18)
+            HStack(spacing: 9.z) {
+                Image(systemName: pane.icon).font(T.ui(12.5, .medium)).frame(width: 18.z)
                     .foregroundStyle(on ? T.text : T.text2)
                 Text(pane.label).font(T.ui(13, on ? .medium : .regular)).foregroundStyle(on ? T.text : T.text2)
                 Spacer()
             }
-            .padding(.horizontal, 10).frame(height: 30)
-            .background {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous).fill(hover.v && !on ? T.sideHover : .clear)
-                    if on { RoundedRectangle(cornerRadius: 7, style: .continuous).fill(T.sideSelected).matchedGeometryEffect(id: "settings-nav", in: ns) }
-                }
-            }
+            .padding(.horizontal, 10.z).frame(height: 30.z)
+            .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(on ? T.sideSelected : hover.v ? T.sideHover : .clear))
             .contentShape(Rectangle())
         }
-        .buttonStyle(Pressable(scale: 0.98))
+        .buttonStyle(Pressable())
         .hoverBox(hover)
     }
 }
@@ -338,8 +343,8 @@ struct UpdateButton: View {
 
     var body: some View {
         Button { model.checkForUpdates() } label: {
-            HStack(spacing: 6) {
-                if model.updating || model.updateChecking { ProgressView().controlSize(.mini) } else { Image(systemName: "arrow.down.circle") }
+            HStack(spacing: 6.z) {
+                if model.updating || model.updateChecking { ProgressView().controlSize(.mini.z) } else { Image(systemName: "arrow.down.circle") }
                 Text(model.updating ? model.updateStep : model.updateChecking ? "Checking…" : "Check for updates")
             }
             .frame(maxWidth: .infinity)
@@ -373,17 +378,17 @@ struct SSection<Content: View, Trailing: View>: View {
     var body: some View {
         Group(subviews: content) { rows in
             if !rows.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 10.z) {
                     if !title.isEmpty || !detail.isEmpty {
-                        HStack(alignment: .lastTextBaseline, spacing: 8) {
-                            VStack(alignment: .leading, spacing: 2) {
+                        HStack(alignment: .lastTextBaseline, spacing: 8.z) {
+                            VStack(alignment: .leading, spacing: 2.z) {
                                 Text(prefix.isEmpty ? title : "\(prefix) · \(title)").font(T.ui(13, .semibold)).foregroundStyle(T.text)
                                 if !detail.isEmpty { Text(detail).font(T.ui(12)).foregroundStyle(T.text3).fixedSize(horizontal: false, vertical: true) }
                             }
                             Spacer()
                             trailing()
                         }
-                        .padding(.horizontal, 2)
+                        .padding(.horizontal, 2.z)
                     }
                     VStack(spacing: 0) {
                         ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in
@@ -393,7 +398,7 @@ struct SSection<Content: View, Trailing: View>: View {
                     }
                     .card(radius: 10)
                 }
-                .padding(.bottom, 28)
+                .padding(.bottom, 28.z)
             }
         }
     }
@@ -415,12 +420,12 @@ struct SRow<Control: View>: View {
     @ViewBuilder var control: () -> Control
 
     var body: some View {
-        HStack(alignment: .center, spacing: 16) {
+        HStack(alignment: .center, spacing: 16.z) {
             if let icon { icon }
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 3.z) {
+                HStack(spacing: 6.z) {
                     Text(title).font(T.ui(13, .medium)).foregroundStyle(T.text)
-                    if modified { Circle().fill(T.accent).frame(width: 6, height: 6).help("Unsaved") }
+                    if modified { Circle().fill(T.accent).frame(width: 6.z, height: 6.z).help("Unsaved") }
                 }
                 if !detail.isEmpty {
                     Text(detail).font(T.ui(12)).foregroundStyle(T.text3).fixedSize(horizontal: false, vertical: true)
@@ -430,15 +435,15 @@ struct SRow<Control: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             control()
         }
-        .padding(.horizontal, 16).padding(.vertical, 12)
-        .frame(minHeight: 56)
+        .padding(.horizontal, 16.z).padding(.vertical, 12.z)
+        .frame(minHeight: 56.z)
     }
 }
 
 struct SToggle: View {
     @Binding var on: Bool
     var body: some View {
-        Toggle("", isOn: $on).toggleStyle(.switch).controlSize(.small).labelsHidden().tint(T.accent)
+        Toggle("", isOn: $on).toggleStyle(.switch).controlSize(.small.z).labelsHidden().tint(T.accent)
     }
 }
 
@@ -458,13 +463,13 @@ struct SSelect: View {
                 }
             }
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: 6.z) {
                 Text(label).font(T.ui(12.5, .medium)).foregroundStyle(T.text).lineLimit(1)
-                Image(systemName: "chevron.up.chevron.down").font(.system(size: 8.5, weight: .bold)).foregroundStyle(T.text3)
+                Image(systemName: "chevron.up.chevron.down").font(T.ui(8.5, .bold)).foregroundStyle(T.text3)
             }
-            .padding(.horizontal, 10).frame(height: 28)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(hover.v ? T.hover : T.raised))
-            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(T.line, lineWidth: 1))
+            .padding(.horizontal, 10.z).frame(height: 28.z)
+            .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(hover.v ? T.hover : T.raised))
+            .overlay(RoundedRectangle(cornerRadius: 7.z, style: .continuous).stroke(T.line, lineWidth: 1))
             .contentShape(Rectangle())
         }
         .menuStyle(.button)
@@ -491,13 +496,11 @@ struct SInput: View {
         .textFieldStyle(.plain)
         .font(mono ? T.mono(12) : T.ui(12.5))
         .focused($focused)
-        .padding(.horizontal, 9)
-        .frame(width: width == .infinity ? nil : width, height: 28)
+        .padding(.horizontal, 9.z)
+        .frame(width: width == .infinity ? nil : width.z, height: 28.z)
         .frame(maxWidth: width == .infinity ? .infinity : nil)
-        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(T.bg.opacity(0.6)))
-        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(focused ? T.accent.opacity(0.7) : T.line, lineWidth: 1))
-        .shadow(color: T.accent.opacity(focused ? 0.25 : 0), radius: 4)
-        .animation(M.hover, value: focused)
+        .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(T.bg.opacity(0.6)))
+        .overlay(RoundedRectangle(cornerRadius: 7.z, style: .continuous).stroke(focused ? T.focus : T.line, lineWidth: 1))
     }
 }
 
@@ -518,9 +521,8 @@ struct EnvField: View {
         "LINEAR_API_KEY": "Personal API key",
         "BRIDGE_PORT": "Server port", "LAUNCHD_LABEL": "launchd label",
         "EXTRA_PATH": "Extra PATH", "MCP_READ_PREFIXES": "Read-only MCP prefixes",
-        "VERCEL_TOKEN": "Access token", "VERCEL_TEAM_ID": "Vercel team", "INCIDENT_API_KEY": "API key", "GRANOLA_API_KEY": "API key",
+        "INCIDENT_API_KEY": "API key", "GRANOLA_API_KEY": "API key",
         "DD_API_KEY": "API key", "DD_APP_KEY": "Application key", "DD_SITE": "Site",
-        "MODAL_TOKEN_ID": "Token ID", "MODAL_TOKEN_SECRET": "Token secret",
         "DEFAULT_DIR": "Default folder",
     ]
     static func title(_ key: String) -> String { titles[key] ?? key }
@@ -546,7 +548,7 @@ struct EnvField: View {
     /// Dots until revealed; an unsaved edit stays visible.
     var revealable: some View {
         let open = shown.v || env.edits[key] != nil
-        return HStack(spacing: 6) {
+        return HStack(spacing: 6.z) {
             if open { input } else { Dots() }
             IconButton(icon: open ? "eye.slash" : "eye", help: open ? "Hide the value" : "Show and edit the value", size: B.small) {
                 withAnimation(M.snappy) { shown.v = !open }
@@ -558,26 +560,26 @@ struct EnvField: View {
     @ViewBuilder var secret: some View {
         let set = e["set"].bool
         if masked && set && env.edits[key] == nil && !env.replacing.contains(key) {
-            HStack(spacing: 8) {
+            HStack(spacing: 8.z) {
                 Dots(width: 160)
                 Button("Replace") { withAnimation(M.snappy) { _ = env.replacing.insert(key) } }.buttonStyle(LButton())
-                Button { env.edits[key] = "" } label: { Image(systemName: "trash").font(.system(size: 11)) }
+                Button { env.edits[key] = "" } label: { Image(systemName: "trash").font(T.ui(11)) }
                     .buttonStyle(LButton(.danger, square: true)).help("Remove from .env")
             }
         } else if set && env.edits[key] == "" {
-            HStack(spacing: 8) {
+            HStack(spacing: 8.z) {
                 Chip(text: "Will be removed", tint: T.red)
                 Button("Undo") { env.edits.removeValue(forKey: key) }.buttonStyle(LButton())
             }
         } else if set && !env.replacing.contains(key) {
-            HStack(spacing: 8) {
+            HStack(spacing: 8.z) {
                 Chip(text: "Set", dot: T.green)
                 Button("Replace") { withAnimation(M.snappy) { _ = env.replacing.insert(key) } }.buttonStyle(LButton())
-                Button { env.edits[key] = "" } label: { Image(systemName: "trash").font(.system(size: 11)) }
+                Button { env.edits[key] = "" } label: { Image(systemName: "trash").font(T.ui(11)) }
                     .buttonStyle(LButton(.danger, square: true)).help("Remove from .env")
             }
         } else {
-            HStack(spacing: 8) {
+            HStack(spacing: 8.z) {
                 SInput(placeholder: set ? "Paste the new value" : "Not set", text: Binding(get: { env.edits[key] ?? "" }, set: { v in
                     if v.isEmpty { env.edits.removeValue(forKey: key) } else { env.edits[key] = v }
                 }), secure: true, width: set ? 200 : 260)
@@ -595,10 +597,10 @@ struct Dots: View {
     var body: some View {
         Text(verbatim: "••••••••••")
             .font(T.mono(12)).foregroundStyle(T.text3)
-            .padding(.horizontal, 9)
-            .frame(width: width, height: 28, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(T.bg.opacity(0.6)))
-            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(T.line, lineWidth: 1))
+            .padding(.horizontal, 9.z)
+            .frame(width: width.z, height: 28.z, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(T.bg.opacity(0.6)))
+            .overlay(RoundedRectangle(cornerRadius: 7.z, style: .continuous).stroke(T.line, lineWidth: 1))
             .accessibilityLabel("Hidden value")
     }
 }
@@ -609,8 +611,8 @@ struct SaveBar: View {
     @ObservedObject var env: EnvStore
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "pencil.circle.fill").font(.system(size: 14)).foregroundStyle(T.accent)
+        HStack(spacing: 10.z) {
+            Image(systemName: "pencil.circle.fill").font(T.ui(14)).foregroundStyle(T.accent)
             VStack(alignment: .leading, spacing: 1) {
                 Text(env.edits.count == 1 ? "1 unsaved change" : "\(env.edits.count) unsaved changes").font(T.ui(12.5, .medium)).foregroundStyle(T.text)
                 Text(".env changes apply when the server restarts").font(T.ui(11)).foregroundStyle(T.text3)
@@ -620,8 +622,7 @@ struct SaveBar: View {
             Button("Save") { save(restart: false) }.buttonStyle(LButton())
             Button("Save & restart") { save(restart: true) }.buttonStyle(LButton(.primary)).keyboardShortcut(.defaultAction)
         }
-        .padding(.horizontal, 14).padding(.vertical, 10)
-        .frame(maxWidth: 688)
+        .padding(.horizontal, 14.z).padding(.vertical, 10.z)
         .floatingPanel(radius: 12)
     }
 
@@ -641,10 +642,10 @@ struct SaveBar: View {
 struct RestartBanner: View {
     @Environment(AppModel.self) var model
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: 13, weight: .semibold)).foregroundStyle(T.orange)
-                .frame(width: 28, height: 28).background(Circle().fill(T.orange.opacity(0.14)))
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(spacing: 12.z) {
+            Image(systemName: "arrow.triangle.2.circlepath").font(T.ui(13, .semibold)).foregroundStyle(T.orange)
+                .frame(width: 28.z, height: 28.z).background(Circle().fill(T.orange.opacity(0.14)))
+            VStack(alignment: .leading, spacing: 2.z) {
                 Text("Restart the server to apply your changes").font(T.ui(13, .medium)).foregroundStyle(T.text)
                 Text("\(model.serverStale.joined(separator: " and ")) changed since the server started. It restarts once no chat is mid-turn, and new turns wait for it.").font(T.ui(12)).foregroundStyle(T.text2)
             }
@@ -652,10 +653,10 @@ struct RestartBanner: View {
             Button("Later") { withAnimation(M.snappy) { model.restartLater = model.serverStale } }.buttonStyle(LButton())
             Button("Restart") { Task { await model.restartServer() } }.buttonStyle(LButton(.primary))
         }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(T.orange.opacity(0.07)))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(T.orange.opacity(0.3), lineWidth: 1))
-        .transition(.opacity.combined(with: .move(edge: .top)))
+        .padding(14.z)
+        .background(RoundedRectangle(cornerRadius: 10.z, style: .continuous).fill(T.orange.opacity(0.07)))
+        .overlay(RoundedRectangle(cornerRadius: 10.z, style: .continuous).stroke(T.orange.opacity(0.3), lineWidth: 1))
+        .transition(.opacity)
     }
 }
 
@@ -672,21 +673,19 @@ struct StatusChip: View {
 struct GeneralSettings: View {
     @Environment(AppModel.self) var model
     let q: String
-    /// The days field as typed; nil shows the saved value.
-    @StateObject private var archiveDays = Box<String?>(nil)
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SSection(title: "Colors") { theme }
-            SSection(title: "Sidebar") { sidebar }
-            SSection(title: "Chat") { chat }
+            SSection(title: "Appearance") { theme }
+            SSection(title: "Chats") { chats }
+            NotificationSettings(q: q)
             SSection(title: "This Mac") { mac }
         }
     }
 
     @ViewBuilder var theme: some View {
         if Prefs.hit(q, "appearance theme light dark mode system color") {
-            SRow(title: "Theme", detail: "Light, dark, or follow macOS") {
+            SRow(title: "Theme") {
                 SlidingTabs(tabs: [
                     .init(id: "system", label: "System", icon: "circle.lefthalf.filled"),
                     .init(id: "light", label: "Light", icon: "sun.max"),
@@ -694,46 +693,106 @@ struct GeneralSettings: View {
                 ], selection: Binding(get: { model.appearance }, set: { v in model.appearance = v }))
             }
         }
+        if Prefs.hit(q, "appearance zoom in out actual size bigger smaller larger text font scale percent") {
+            let k = KeyMap.shared
+            SRow(title: "Zoom", detail: "\(k.label("zoom-in")) and \(k.label("zoom-out")) step it, \(k.label("zoom-reset")) goes back to 100%") {
+                SSelect(value: "\(Zoom.shared.percent)", choices: Zoom.steps.map { ("\($0)", "\($0)%") }) { Zoom.shared.set(Int($0) ?? 100) }
+            }
+        }
     }
 
-    @ViewBuilder var sidebar: some View {
-        if Prefs.hit(q, "appearance hide merged chats sidebar projects pr done") {
-            SRow(title: "Hide merged chats", detail: "Merged chats leave their project in the sidebar; Sessions and ⌘K still list them, and pinned ones stay pinned") {
+    @ViewBuilder var chats: some View {
+        if Prefs.hit(q, "hide merged chats sidebar projects pr done") {
+            SRow(title: "Hide merged chats", detail: "From the sidebar; Sessions and ⌘K still list them, and pinned ones stay") {
                 SToggle(on: Binding(get: { model.hideMerged }, set: { v in withAnimation(M.snappy) { model.hideMerged = v } }))
             }
         }
-        if Prefs.hit(q, "auto archive merged days pr") {
+        if Prefs.hit(q, "auto archive merged chats days pr") {
             let days = model.config["harness"]["autoArchiveDays"].int
-            SRow(title: "Auto-archive merged chats", detail: days == 0 ? "Off: merged chats stay until you archive them" : "Archived once the PR has been merged this long (up to 14 days); the worktree stays") {
-                HStack(spacing: 8) {
-                    SInput(placeholder: "0", text: Binding(get: { archiveDays.v ?? "\(days)" }, set: { v in
-                        archiveDays.v = v
-                        if let n = Int(v.trimmingCharacters(in: .whitespaces)), (0...14).contains(n), n != days { save(n) }
-                    }), width: 52)
-                    Text(days == 1 ? "day" : "days").font(T.ui(12.5)).foregroundStyle(T.text2)
-                    SToggle(on: Binding(get: { days > 0 }, set: { on in archiveDays.v = nil; save(on ? 1 : 0) }))
+            SRow(title: "Auto-archive merged chats", detail: "Once the PR has been merged this long; the worktree stays") {
+                SSelect(value: String(days), choices: Self.archiveChoices(days)) { v in
+                    if let n = Int(v), n != days { Task { await model.saveConfig(["harness": ["autoArchiveDays": n]]) } }
                 }
             }
         }
-    }
-
-    @ViewBuilder var chat: some View {
-        if Prefs.hit(q, "jump latest message send scroll end follow chat transcript") {
-            SRow(title: "Jump to the latest message when I send", detail: "When off, sending keeps your place; the chat follows the reply only if you were already at the end") {
+        if Prefs.hit(q, "share artifact publish vercel team page gist") { ArtifactTeamRow() }
+        if Prefs.hit(q, "jump latest message send scroll end follow chats transcript") {
+            SRow(title: "Jump to the latest message when I send", detail: "Off, sending keeps your place") {
                 SToggle(on: Binding(get: { model.jumpOnSend }, set: { v in model.jumpOnSend = v }))
             }
         }
     }
 
+    /// Off, then days up to the server's cap of 14, with a value set some other way kept in its place.
+    static func archiveChoices(_ days: Int) -> [(String, String)] {
+        let list = Set([0, 1, 2, 3, 7, 14] + [days]).filter { (0...14).contains($0) }.sorted()
+        return list.map { (String($0), $0 == 0 ? "Off" : $0 == 1 ? "1 day" : "\($0) days") }
+    }
+
     @ViewBuilder var mac: some View {
         if Prefs.hit(q, "keep mac awake sleep idle caffeinate power") {
-            SRow(title: "Keep the Mac awake", detail: "While Bridge runs, the Mac doesn't go to sleep when idle, so sessions keep working; the display can still turn off") {
+            SRow(title: "Keep the Mac awake", detail: "So sessions keep working while you're away; the display can still sleep") {
                 SToggle(on: Binding(get: { model.keepAwake }, set: { v in model.keepAwake = v }))
             }
         }
     }
+}
 
-    func save(_ days: Int) { Task { await model.saveConfig(["harness": ["autoArchiveDays": days]]) } }
+/// macOS notifications from the app (UserDefaults); their banner style and sound are System Settings'.
+struct NotificationSettings: View {
+    @Environment(AppModel.self) var model
+    let q: String
+    /// Every row's: a search for banners or sound lands here, by the System Settings button.
+    static let words = "notifications alerts banner sound"
+
+    var body: some View {
+        @Bindable var m = model
+        SSection(title: "Notifications") {
+            if Prefs.hit(q, Self.words, "notify session needs you question ask") {
+                SRow(title: "When a session needs you", detail: "A question, a plan to approve, or a permission card") { SToggle(on: $m.notifyAsks) }
+            }
+            if Prefs.hit(q, Self.words, "notify worker outcome finished blocked review") {
+                SRow(title: "When a worker reports", detail: "Ready for review, blocked, gone or out of usage") { SToggle(on: $m.notifyOutcomes) }
+            }
+            if Prefs.hit(q, Self.words, "notify memory proposal approve") {
+                SRow(title: "When an agent proposes a memory", detail: "Once per proposal; it waits in Memory › Requests") { SToggle(on: $m.notifyMemory) }
+            }
+            if Prefs.hit(q, Self.words, "dock badge count") {
+                SRow(title: "Dock badge", detail: "Counts what's waiting on you") { SToggle(on: $m.showBadge) }
+            }
+        } trailing: {
+            Button { openURL("x-apple.systempreferences:com.apple.Notifications-Settings.extension") } label: { Label("System Settings", systemImage: "arrow.up.right") }
+                .buttonStyle(LButton(small: true))
+                .help("Banner style and sound")
+        }
+    }
+}
+
+/// Where Share publishes artifact pages (harness `artifactTeam`, server/share.js):
+/// a Vercel team the CLI's login sees; Markdown and Mermaid go to a gist.
+struct ArtifactTeamRow: View {
+    @Environment(AppModel.self) var model
+
+    var body: some View {
+        let info = model.shareTargets[""] ?? .null, team = info["vercel"]["team"].string
+        let name = info["vercel"]["teams"].array.first { $0["slug"].string == team }?["name"].string ?? team
+        SRow(title: "Share artifact pages to", detail: "Pages, images and PDFs go to this Vercel team, Markdown and Mermaid to a secret gist; anyone with the link can see them") {
+            Menu {
+                ForEach(info["vercel"]["teams"].array, id: \.self) { t in
+                    Button { pick(t["slug"].string) } label: { if t["slug"].string == team { Label(t["name"].string, systemImage: "checkmark") } else { Text(t["name"].string) } }
+                }
+            } label: { PickerChip(text: name.isEmpty ? (info["vercel"]["error"].string.isEmpty ? "Loading" : "Vercel isn't signed in") : name) { EmptyView() } }
+                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                .task { await model.loadShareTargets("") }
+        }
+    }
+
+    func pick(_ slug: String) {
+        Task {
+            await model.saveConfig(["harness": ["artifactTeam": slug]])
+            await model.loadShareTargets("", refresh: true)
+        }
+    }
 }
 
 /// Keep the Mac awake: a user-initiated activity holds off idle sleep (and
@@ -755,25 +814,42 @@ struct GeneralSettings: View {
 
 struct AgentSettings: View {
     @Environment(AppModel.self) var model
+    @ObservedObject private var configs = AgentConfigStore.shared
     let q: String
 
     var body: some View {
+        if q.isEmpty, let a = configs.open { AgentConfigEditor(agent: a) } else { list }
+    }
+
+    var list: some View {
         VStack(alignment: .leading, spacing: 0) {
             SSection(title: "Installed agents", detail: "Found on this Mac's PATH") {
-                ForEach(AgentKind.allCases.filter { Prefs.hit(q, $0.label, $0.hint, "agent installed version") }) { a in
-                    SRow(title: a.label, detail: a.hint, icon: AnyView(AgentMark(agent: a, size: 24))) { agentStatus(a) }
+                ForEach(AgentKind.allCases.filter { Prefs.hit(q, $0.label, "agent installed version config settings file edit") }) { a in
+                    SRow(title: a.label, icon: AnyView(AgentMark(agent: a, size: 24))) {
+                        HStack(spacing: 12.z) {
+                            if installed(a) {
+                                Button("Config") { Task { await configs.show(a) } }
+                                    .buttonStyle(LButton(small: true))
+                                    .help("Open \(a.label)'s own settings file to edit it")
+                            }
+                            agentStatus(a)
+                        }
+                    }
                 }
             }
             DefaultsSettings(q: q)
         }
     }
 
+    func installed(_ a: AgentKind) -> Bool { model.agentCatalog["agents"].array.first { $0["id"].string == a.rawValue }?["installed"].bool ?? false }
+
     @ViewBuilder func agentStatus(_ a: AgentKind) -> some View {
         let j = model.agentCatalog["agents"].array.first { $0["id"].string == a.rawValue }
         if let j, j["installed"].bool {
-            VStack(alignment: .trailing, spacing: 3) {
+            VStack(alignment: .trailing, spacing: 3.z) {
                 Chip(text: "Installed", dot: T.green)
-                if !j["version"].string.isEmpty { Text(j["version"].string).font(T.mono(10.5)).foregroundStyle(T.text3).lineLimit(1) }
+                // "codex-cli 0.172.0" and "devin 3000.14" as plain numbers, like the others.
+                if let v = j["version"].string.split(separator: " ").last { Text(verbatim: String(v)).font(T.mono(10.5)).foregroundStyle(T.text3).lineLimit(1) }
             }
         } else if j == nil, !model.agentCatalogError.isEmpty {
             Chip(text: "Couldn't check", dot: T.red).help(model.agentCatalogError)
@@ -792,26 +868,26 @@ struct DefaultsSettings: View {
     var agent: AgentKind { AgentKind.of(model.config["followup"]["agent"].nonEmpty ?? "claude") }
 
     var body: some View {
-        SSection(title: "New sessions start with", detail: "A project can pick its own agent in Settings › Projects; a chat tuned in its composer keeps its own choices") {
+        SSection(title: "New sessions start with", detail: "A project can pick its own agent in Projects") {
             if Prefs.hit(q, "default agent new sessions") {
                 SRow(title: "Agent") {
                     SSelect(value: agent.rawValue, choices: AgentKind.allCases.map { ($0.rawValue, $0.label) }) { save(["agent": $0]) }
                 }
             }
             if Prefs.hit(q, "default model new sessions") {
-                SRow(title: "Model", detail: agent == .claude ? "Claude Code model or alias" : "\(agent.label)'s model; Default lets the CLI choose") {
+                SRow(title: "Model") {
                     let key = agent == .claude ? "model" : "agentModel"
                     SSelect(value: model.config["followup"][key].string, choices: modelChoices) { save([key: $0]) }
-                }
-            }
-            if Prefs.hit(q, "default permissions permission mode access") {
-                SRow(title: "Permissions", detail: "How much a session may do unattended") {
-                    SSelect(value: model.config["followup"]["permissionMode"].string, choices: AccessMode.allCases.map { ($0.rawValue, $0.label) }) { save(["permissionMode": $0]) }
                 }
             }
             if Prefs.hit(q, "default thinking effort reasoning") {
                 SRow(title: "Thinking", detail: "Reasoning effort, where the model supports it") {
                     SSelect(value: model.config["followup"]["effort"].string, choices: ([""] + Effort.levels).map { ($0, Effort.label($0)) }) { save(["effort": $0]) }
+                }
+            }
+            if Prefs.hit(q, "default permissions permission mode access") {
+                SRow(title: "Permissions", detail: "How much a session may do unattended") {
+                    SSelect(value: model.config["followup"]["permissionMode"].string, choices: AccessMode.allCases.map { ($0.rawValue, $0.label) }) { save(["permissionMode": $0]) }
                 }
             }
         }
@@ -831,7 +907,8 @@ struct DefaultsSettings: View {
 // One group per service: a header with its status and "In sidebar" switch,
 // then only what that service needs. Identities, teams and repos are worked
 // out by the server (server/identity.js); pickers replace typed .env values,
-// and the raw keys live under Advanced as overrides.
+// and the raw keys live under Advanced as overrides. Vercel, Modal and AWS
+// sign in through their CLI instead of a key (Logins.swift).
 
 /// A service's header: icon, name, what it powers, status, and the sidebar switch.
 struct SourceHeader: View {
@@ -841,28 +918,29 @@ struct SourceHeader: View {
     let detail: String
     let connected: Bool
     var status = ""
+    var offText = "Not connected"
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
+        HStack(alignment: .center, spacing: 12.z) {
             NavIcon(icon: kind.icon, size: 15).foregroundStyle(connected ? T.accent : T.text2)
-                .frame(width: 34, height: 34)
-                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(connected ? T.accentSoft : T.raised))
-                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(T.line, lineWidth: connected ? 0 : 1))
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 8) {
+                .frame(width: 34.z, height: 34.z)
+                .background(RoundedRectangle(cornerRadius: 9.z, style: .continuous).fill(connected ? T.accentSoft : T.raised))
+                .overlay(RoundedRectangle(cornerRadius: 9.z, style: .continuous).stroke(T.line, lineWidth: connected ? 0 : 1))
+            VStack(alignment: .leading, spacing: 2.z) {
+                HStack(spacing: 8.z) {
                     Text(title).font(T.ui(15, .semibold)).foregroundStyle(T.text)
-                    StatusChip(on: connected, onText: status.isEmpty ? "Connected" : status)
+                    StatusChip(on: connected, onText: status.isEmpty ? "Connected" : status, offText: offText)
                 }
                 Text(detail).font(T.ui(12)).foregroundStyle(T.text3).fixedSize(horizontal: false, vertical: true)
             }
-            Spacer(minLength: 12)
-            HStack(spacing: 8) {
+            Spacer(minLength: 12.z)
+            HStack(spacing: 8.z) {
                 Text("In sidebar").font(T.ui(12)).foregroundStyle(T.text2)
                 SToggle(on: Binding(get: { model.sourceShown(kind) }, set: { model.setSource(kind, shown: $0) }))
             }
             .help("Show \(kind.label) in the sidebar's Sources, and in ⌘K once it's connected")
         }
-        .padding(.bottom, 12)
+        .padding(.bottom, 12.z)
     }
 }
 
@@ -878,26 +956,30 @@ struct SourceSettings: View {
         (.github, "github pull requests gh login checks default account accounts"),
         (.linear, "linear issues api key team tickets"),
         (.slack, "slack token mentions threads"),
-        (.vercel, "vercel deployments token"),
+        (.vercel, "vercel deployments cli login teams"),
         (.incidents, "incident.io incidents api key"),
         (.granola, "granola meeting notes api key only my private shared public"),
         (.datadog, "datadog monitors errors error tracking api application key site"),
-        (.modal, "modal apps containers gpu inference billing spend token"),
+        (.modal, "modal apps containers gpu inference billing spend cli login"),
+        (.aws, "aws amazon ec2 ecs lambda rds eks s3 cloudwatch alarms regions cli login"),
     ]
 
     var body: some View {
         let shown = Self.groups.filter { Prefs.hit(q, $0.1) }.map(\.0)
         // Connected first, then the rest; each keeps the page's order.
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 8.z) {
             ForEach(shown.filter(connected) + shown.filter { !connected($0) }) { group($0) }
         }
         .animation(M.snappy, value: shown.map(connected))
         // A source hidden from the sidebar isn't polled: read it once to say whether it's connected.
-        .task { for k in [SourceKind.vercel, .incidents, .granola, .datadog, .modal] where model.feed(k).isNull { await model.load(k.rawValue) } }
+        .task { for k in [SourceKind.vercel, .incidents, .granola, .datadog, .modal, .aws] where model.feed(k).isNull { await model.load(k.rawValue) } }
+        // The ones in the sidebar are the reload's own.
+        .onReload { fresh in for k in [SourceKind.vercel, .incidents, .granola, .datadog, .modal, .aws] where !model.sourceShown(k) { await model.load(k.rawValue, refresh: fresh) } }
     }
 
     func connected(_ k: SourceKind) -> Bool {
-        k == .github ? githubLogin != nil : model.feed(k)["configured"].bool
+        if k == .github { return githubLogin != nil }
+        return model.feed(k)[k.cli == nil ? "configured" : "signedIn"].bool
     }
 
     @ViewBuilder func group(_ k: SourceKind) -> some View {
@@ -910,34 +992,46 @@ struct SourceSettings: View {
         case .granola: granola
         case .datadog: datadog
         case .modal: modal
+        case .aws: aws
         }
     }
 
     var githubLogin: String? { model.pulls["login"].nonEmpty ?? id["github"]["login"].nonEmpty }
 
+    /// Who the feed reads as (one account, or all of gh's) and who chats open PRs as (gh's active account, unless their project picks one).
+    var githubDetail: String {
+        guard let login = githubLogin else { return "Run gh auth login in a terminal" }
+        let active = id["github"]["login"].nonEmpty ?? login
+        let n = model.githubAccounts.count
+        let reads = model.pulls["login"].string.isEmpty && n > 1 ? (n == 2 ? "both gh accounts" : "all \(n) gh accounts") : "@\(login)"
+        return "Bridge reads PRs as \(reads); chats open them as @\(active) unless their project picks an account. Branches start with \(id["derived"]["BRANCH_PREFIX"].nonEmpty ?? active)/"
+    }
+
     var github: some View {
         let login = githubLogin
         return VStack(alignment: .leading, spacing: 0) {
-            SourceHeader(kind: .github, title: "GitHub", detail: "Your pull requests, checks and reviews, through the gh CLI's login. Each project's repo comes from its own git remote.", connected: login != nil, status: login.map { "@\($0)" } ?? "")
+            SourceHeader(kind: .github, title: "GitHub", detail: "Your pull requests, checks and reviews, through gh's login", connected: login != nil, status: login.map { "@\($0)" } ?? "")
             SSection(title: "") {
-                SRow(title: login == nil ? "Not signed in" : "Signed in with gh", detail: login == nil ? "Run gh auth login in a terminal, then refresh" : "Bridge reads and opens PRs as @\(login!); branches start with \(id["derived"]["BRANCH_PREFIX"].nonEmpty ?? login!)/") {
+                SRow(title: login == nil ? "Not signed in" : "Signed in with gh", detail: githubDetail) {
                     if login == nil {
                         Button { ConsoleStore.shared.add(NSHomeDirectory()) } label: { Label("Open terminal", systemImage: "terminal") }.buttonStyle(LButton())
-                    } else {
-                        IconButton(icon: "arrow.clockwise", help: "Check again", size: B.small) { Task { await model.load("pulls", refresh: true); await model.loadIdentity(refresh: true); await model.loadGithubAccounts() } }
                     }
                 }
                 defaultAccount
             }
         }
         .task { await model.loadGithubAccounts() }
+        .onReload { fresh in
+            await model.loadGithubAccounts(refresh: fresh)
+            await model.loadIdentity(refresh: fresh)
+        }
     }
 
-    /// With two or more gh accounts: the one the feed reads as unless the GitHub page picks another.
+    /// With two or more gh accounts: what the feed reads, all of them ("") or one, unless the GitHub page picks otherwise.
     @ViewBuilder var defaultAccount: some View {
         let pick = model.config["harness"]["githubAccount"].string
         if model.githubAccounts.count > 1 || !pick.isEmpty {
-            SRow(title: "Default account", detail: "What the GitHub page and the chats' PRs read as; the GitHub page can switch for a session") {
+            SRow(title: "Default account", detail: "Which of gh's accounts the GitHub page reads; its header can switch for a session") {
                 SSelect(value: pick, choices: accountChoices(pick)) { v in
                     Task { await model.setDefaultGithubAccount(v) }
                 }
@@ -946,7 +1040,7 @@ struct SourceSettings: View {
     }
 
     func accountChoices(_ pick: String) -> [(String, String)] {
-        var out: [(String, String)] = [("", "gh's active account")]
+        var out: [(String, String)] = [("", "All accounts")]
         for a in model.githubAccounts { out.append((a, a)) }
         if !pick.isEmpty && !model.githubAccounts.contains(pick) { out.append((pick, pick)) }
         return out
@@ -955,7 +1049,7 @@ struct SourceSettings: View {
     var linear: some View {
         let on = model.linear["configured"].bool
         return VStack(alignment: .leading, spacing: 0) {
-            SourceHeader(kind: .linear, title: "Linear", detail: "Issues assigned to you, cross-linked to the sessions working on them. Sessions never see the key.", connected: on, status: id["linear"]["org"].nonEmpty ?? model.linear["viewer"].nonEmpty ?? "")
+            SourceHeader(kind: .linear, title: "Linear", detail: "Issues assigned to you, linked to the sessions working on them", connected: on, status: id["linear"]["org"].nonEmpty ?? model.linear["viewer"].nonEmpty ?? "")
             SSection(title: "") {
                 ForEach(env.rows(["LINEAR_API_KEY"], ""), id: \.self) { EnvField(env: env, e: $0) }
             }
@@ -966,7 +1060,7 @@ struct SourceSettings: View {
         let on = model.slack["configured"].bool
         let me = id["slack"]
         return VStack(alignment: .leading, spacing: 0) {
-            SourceHeader(kind: .slack, title: "Slack", detail: "Your mentions and their threads, read as you with a user token: no bot to invite.", connected: on, status: model.slack["team"].nonEmpty ?? "")
+            SourceHeader(kind: .slack, title: "Slack", detail: "Your mentions and their threads, read as you", connected: on, status: model.slack["team"].nonEmpty ?? "")
             SSection(title: "") {
                 ForEach(env.rows(["SLACK_USER_TOKEN"], ""), id: \.self) { EnvField(env: env, e: $0) }
                 if on, let name = me["name"].nonEmpty {
@@ -974,7 +1068,7 @@ struct SourceSettings: View {
                 }
                 if !on {
                     SRow(title: "Set up the Slack app", detail: "Create it from the manifest once, install it to yourself, and paste its xoxp- token above") {
-                        HStack(spacing: 8) {
+                        HStack(spacing: 8.z) {
                             Button { openURL("https://api.slack.com/apps?new_app=1") } label: { Label("Create the app", systemImage: "arrow.up.right") }.buttonStyle(LButton())
                             SlackGuideButton()
                         }
@@ -1004,35 +1098,23 @@ struct SourceSettings: View {
         }
     }
 
-    var vercel: some View {
-        keyGroup(.vercel, "Vercel", "Deployments across your account and teams; a preview opens next to the session on its branch.", ["VERCEL_TOKEN"],
-                 on: model.vercel["configured"].bool, status: model.vercel["user"].nonEmpty.map { "@\($0)" } ?? "",
-                 link: ("Account Settings › Tokens. A team that enforces SAML needs a token scoped to it: add one per team, comma-separated", "https://vercel.com/account/settings/tokens"))
-    }
-
     var incidents: some View {
-        keyGroup(.incidents, "incident.io", "Live and recent incidents. An admin creates the key under Settings › API keys.", ["INCIDENT_API_KEY"],
+        keyGroup(.incidents, "incident.io", "Live and recent incidents", ["INCIDENT_API_KEY"],
                  on: model.incidents["configured"].bool, link: ("Settings › API keys in incident.io (admins), read access to incidents", "https://app.incident.io/settings/api-keys"))
     }
 
     var granola: some View {
         let on = model.granola["configured"].bool
-        return keyGroup(.granola, "Granola", "Your meeting notes with their summaries and attendees.", ["GRANOLA_API_KEY"],
+        return keyGroup(.granola, "Granola", "Your meeting notes, with summaries and attendees", ["GRANOLA_API_KEY"],
                         on: on, link: ("In the Granola app: Settings › Connectors › API keys (Business and Enterprise)", "https://docs.granola.ai")) {
             if on { GranolaMine() }
         }
     }
 
     var datadog: some View {
-        keyGroup(.datadog, "Datadog", "Monitors that are alerting, warning or without data, and the last day's open Error Tracking issues. Read-only.", ["DD_API_KEY", "DD_APP_KEY", "DD_SITE"],
+        keyGroup(.datadog, "Datadog", "Alerting monitors and open Error Tracking issues, read-only", ["DD_API_KEY", "DD_APP_KEY", "DD_SITE"],
                  on: model.datadog["configured"].bool, status: model.datadog["site"].string,
                  link: ("An API key (Organization Settings) and an application key with monitors_read and error_tracking_read (Personal Settings)", "https://app.datadoghq.com/personal-settings/application-keys"))
-    }
-
-    var modal: some View {
-        keyGroup(.modal, "Modal", "Apps per environment with their functions and web endpoints, live containers, GPU spend and this month's bill, through the modal CLI. Leave the token blank to use the CLI's own login (~/.modal.toml). Read-only.", ["MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET"],
-                 on: model.modal["configured"].bool, status: model.modal["workspace"].string,
-                 link: ("A token pair from modal.com › Settings › API Tokens, or run `modal setup` once", "https://modal.com/settings/tokens"))
     }
 
 }
@@ -1067,7 +1149,7 @@ struct ProjectSettings: View {
             SSection(title: "Projects", detail: "Default holds sessions outside any repo") {
                 ForEach(model.projects.filter { Prefs.hit(q, $0.name, $0.path, "project projects repository default orchestrator") }) { p in
                     SRow(title: p.name, detail: p.path, icon: AnyView(ProjectBadge(project: p, size: 24))) {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 6.z) {
                             Button("Open") { model.selectProject(p.id) }.buttonStyle(LButton(small: true))
                                 .help("Its latest chat, or its page, with its orchestrator")
                             MoreMenu(size: B.small) { ProjectMenu(project: p) }
@@ -1080,39 +1162,6 @@ struct ProjectSettings: View {
             }
             // Per-project settings: pick the project in the section's header.
             ProjectAutomation(q: q)
-        }
-    }
-}
-
-// MARK: - Notifications
-
-struct NotificationSettings: View {
-    @Environment(AppModel.self) var model
-    let q: String
-
-    var body: some View {
-        @Bindable var m = model
-        VStack(alignment: .leading, spacing: 0) {
-            SSection(title: "Alerts", detail: "macOS notifications from the Bridge app") {
-                if Prefs.hit(q, "notify session needs you question ask") {
-                    SRow(title: "When a session needs you", detail: "A question, a plan to approve, or a permission card") { SToggle(on: $m.notifyAsks) }
-                }
-                if Prefs.hit(q, "notify worker outcome finished blocked review") {
-                    SRow(title: "When a worker reports", detail: "Ready for review, blocked, gone or out of usage") { SToggle(on: $m.notifyOutcomes) }
-                }
-                if Prefs.hit(q, "notify memory proposal approve") {
-                    SRow(title: "When an agent proposes a memory", detail: "Once per proposal; it waits in Memory › Requests for you to approve") { SToggle(on: $m.notifyMemory) }
-                }
-                if Prefs.hit(q, "dock badge count") {
-                    SRow(title: "Dock badge", detail: "Count what's waiting on you on the Dock icon") { SToggle(on: $m.showBadge) }
-                }
-                if Prefs.hit(q, "system notification settings sound banner") {
-                    SRow(title: "Banners and sounds", detail: Bundle.main.bundlePath.hasSuffix(".app") ? "Style and sound are set in System Settings" : "Notifications need the packaged app (npm run app)") {
-                        Button { openURL("x-apple.systempreferences:com.apple.Notifications-Settings.extension") } label: { Label("System Settings", systemImage: "arrow.up.right") }
-                            .buttonStyle(LButton())
-                    }
-                }
-            }
         }
     }
 }

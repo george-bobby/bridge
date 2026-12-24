@@ -24,20 +24,26 @@
  *   Cursor   fetched under ~/.cursor/plugins/cache, managed in Cursor: read-only
  *   Devin    `devin plugins list`; removed with `devin plugins remove`
  *
+ * Config (Settings › Agents): each agent's own settings file as text,
+ * ~/.claude/settings.json, ~/.codex/config.toml, ~/.cursor/cli-config.json and
+ * ~/.config/devin/config.json, saved only when it parses (the last section).
+ *
  * BRIDGE_MCP_HOME points this at a scratch home in tests; the demo seeds one.
  */
 
+const crypto = require("crypto");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { execFile } = require("child_process");
 const env = require("./env");
 const { writeAtomic } = require("./text");
+const toml = require("./toml");
 
 function home() {
   if (!env.demo) return process.env.BRIDGE_MCP_HOME || os.homedir();
   const h = path.join(env.dataDir, "demo-home");
-  if (!fs.existsSync(h)) require("./demo").seedSkills(h);
+  if (!fs.existsSync(h)) require("./demo").seedHome(h);
   return h;
 }
 
@@ -165,6 +171,7 @@ function writeSkill(p, text, repo) {
   if (typeof text !== "string" || text.length > 400_000) throw new Error("a SKILL.md needs text (under 400 KB)");
   // Through the link, if it is one: the skill's own file is what agents read.
   writeAtomic(fs.existsSync(abs) ? fs.realpathSync(abs) : abs, text);
+  skillsChanged();
   return { path: abs, size: text.length };
 }
 
@@ -186,12 +193,18 @@ function createSkill({ agent = "claude", scope = "user", name, description = "",
   const desc = String(description || "").replace(/\s+/g, " ").trim() || `What ${folder} does, and when to use it.`;
   const text = `---\nname: ${folder}\ndescription: ${desc}\n---\n\n# ${String(name).trim()}\n\nInstructions for the agent go here.\n`;
   fs.writeFileSync(path.join(dir, "SKILL.md"), text);
+  skillsChanged();
   return { dir, file: path.join(dir, "SKILL.md") };
 }
+
+/** Claude's slash-command list (agents.claudeProbe, kept ten minutes) names
+ *  skills with their descriptions: a change here reads it again. */
+const skillsChanged = () => require("./agents").forgetProbes();
 
 /** To the Trash (recoverable), or just the link for a symlinked skill. */
 function deleteSkill(p, repo) {
   const { dir } = checkPath(p, repo);
+  skillsChanged();
   if (fs.lstatSync(dir).isSymbolicLink()) {
     fs.unlinkSync(dir);
     return { removed: dir, trashed: "", link: true };
@@ -215,6 +228,14 @@ const sh = (cmd, args, timeout = 60000) =>
 
 let catalog = null; // { at, data }: the marketplace list is big and slow, and changes rarely
 const CATALOG_TTL = 10 * 60_000;
+
+/** A Claude Code plugin was installed, removed or switched (here or by a token
+ *  saver): its list, the MCP servers it adds and its slash commands are read again. */
+function claudeChanged() {
+  catalog = null;
+  skillsChanged();
+  require("./mcp").invalidate("claude");
+}
 
 function shapeInstalled(p) {
   const id = p.pluginId || p.id || p.name || "";
@@ -260,7 +281,7 @@ async function claudePlugin(action, id) {
   const args = ["plugin", action, id];
   if (action === "install") args.push("--scope", "user");
   const r = await sh(env.claudeBin, args, 180000);
-  catalog = null;
+  claudeChanged();
   if (!r.ok) throw new Error(r.err.split("\n").filter(Boolean).slice(-1)[0] || `claude plugin ${action} failed`);
   return { ok: true, output: r.out.trim().slice(-2000) };
 }
@@ -420,4 +441,202 @@ async function agentPlugin(agent, action, id) {
   return { ok: true, output: r.out.trim().slice(-2000) };
 }
 
-module.exports = { frontmatter, claudeRoots, hasClaudeCommand, listSkills, readSkill, writeSkill, createSkill, deleteSkill, claudePlugins, claudePlugin, cursorPlugins, codexPlugins, devinPlugins, parseDevinPlugins, agentPlugin };
+/* ------------------------------------------------- each agent's own config */
+//
+// Settings › Agents › Config: the one file each agent reads its settings from,
+// edited as text. A save is refused unless it parses the way the agent reads
+// it, is written in one rename (through a link to where it points), keeps the
+// copy it replaces beside it as <name>.bridge.bak with the same permissions,
+// and is refused when the file changed since the app read it (`version`, a
+// hash of what it read): the app shows that change, and keeping its own text
+// saves again on the new version. These files hold tokens: nothing here
+// logs them, the browser Inbox never serves them, and sessions can't post to
+// the route (it isn't in policy.js BRIDGE_WRITES).
+
+const CONFIG_MAX = 1 << 20;
+
+/** The file and how it parses: json, jsonc (comments allowed) or toml. */
+function configFile(agent) {
+  const h = home();
+  const scratch = env.demo || process.env.BRIDGE_MCP_HOME;
+  const codexHome = (!scratch && process.env.CODEX_HOME) || path.join(h, ".codex");
+  const files = {
+    claude: [path.join(claudeDir(), "settings.json"), "json"],
+    codex: [path.join(codexHome, "config.toml"), "toml"],
+    cursor: [path.join(h, ".cursor", "cli-config.json"), "json"],
+    devin: [path.join(h, ".config", "devin", "config.json"), "jsonc"],
+  }[agent];
+  if (!files) throw new Error(`no config file for ${agent}`);
+  return { file: files[0], format: files[1] };
+}
+
+const configVersion = (text) => (text == null ? "" : crypto.createHash("sha256").update(text).digest("hex"));
+
+/** Where a link points (a dotfiles repo keeps its link), or the path itself when nothing is there yet. */
+function realFile(file) {
+  try {
+    return fs.realpathSync(file);
+  } catch {
+    return file;
+  }
+}
+
+function readCurrent(file) {
+  try {
+    const st = fs.statSync(file);
+    if (st.size > CONFIG_MAX) throw new Error(`${tilde(file)} is over 1 MB`);
+    return { text: fs.readFileSync(file, "utf8"), mode: st.mode & 0o777 };
+  } catch (e) {
+    if (e.code === "ENOENT") return { text: null, mode: null };
+    throw e;
+  }
+}
+
+/** `text` with its line and block comments blanked outside strings, so positions stay where they were. */
+function blankComments(text) {
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === '"') {
+      const start = i;
+      for (i++; i < text.length && text[i] !== '"' && text[i] !== "\n"; i++) if (text[i] === "\\") i++;
+      out += text.slice(start, i + 1);
+    } else if (c === "/" && text[i + 1] === "/") {
+      const end = text.indexOf("\n", i);
+      const stop = end < 0 ? text.length : end;
+      out += " ".repeat(stop - i);
+      i = stop - 1;
+    } else if (c === "/" && text[i + 1] === "*") {
+      const end = text.indexOf("*/", i + 2);
+      const stop = end < 0 ? text.length : end + 2;
+      out += text.slice(i, stop).replace(/[^\n]/g, " ");
+      i = stop - 1;
+    } else out += c;
+  }
+  return out;
+}
+
+/** The offset where JSON.parse gives up on `s` (V8 doesn't always say), or -1. */
+function jsonStop(s) {
+  let i = 0;
+  const stop = () => {
+    throw i;
+  };
+  const ws = () => {
+    while (s[i] === " " || s[i] === "\t" || s[i] === "\n" || s[i] === "\r") i++;
+  };
+  const string = () => {
+    for (i++; s[i] !== '"'; i++) {
+      if (i >= s.length || s.charCodeAt(i) < 0x20) stop();
+      if (s[i] === "\\") {
+        i++;
+        if (s[i] === "u" ? !/^[0-9a-fA-F]{4}$/.test(s.slice(i + 1, i + 5)) : !'"\\/bfnrt'.includes(s[i] || "x")) stop();
+        if (s[i] === "u") i += 4;
+      }
+    }
+    i++;
+  };
+  const items = (close, item) => {
+    i++;
+    ws();
+    if (s[i] === close) return i++;
+    for (;;) {
+      item();
+      ws();
+      if (s[i] === close) return i++;
+      if (s[i] !== ",") stop();
+      i++;
+    }
+  };
+  const value = () => {
+    ws();
+    if (s[i] === "{") {
+      return items("}", () => {
+        ws();
+        if (s[i] !== '"') stop();
+        string();
+        ws();
+        if (s[i] !== ":") stop();
+        i++;
+        value();
+      });
+    }
+    if (s[i] === "[") return items("]", value);
+    if (s[i] === '"') return string();
+    // A word stops where it stops matching, as V8 reads it: `tru}` breaks at the brace.
+    const word = ["true", "false", "null"].find((w) => s[i] === w[0]);
+    if (word) {
+      for (const ch of word) if (s[i] === ch) i++; else stop();
+      return;
+    }
+    const num = /-?(0|[1-9]\d*)(\.\d+)?([eE][+-]?\d+)?/y;
+    num.lastIndex = i;
+    const m = num.exec(s);
+    if (!m) stop();
+    i += m[0].length;
+  };
+  try {
+    value();
+    ws();
+    if (i < s.length) stop();
+    return -1;
+  } catch (at) {
+    if (typeof at !== "number") throw at;
+    return at;
+  }
+}
+
+/** Throws why `text` won't load in the agent, by line and column, never quoting it. */
+function checkConfig(text, format) {
+  if (format === "toml") {
+    try {
+      toml.parse(text);
+    } catch (e) {
+      throw new Error(`Not valid TOML, ${e.message}`);
+    }
+    return;
+  }
+  const src = format === "jsonc" ? blankComments(text) : text;
+  let value;
+  try {
+    value = JSON.parse(src);
+  } catch (e) {
+    // V8 quotes the text it choked on: keep only its reason, and say where.
+    let why = e.message.split(/,\s*(?:\.\.\.)?"|\s+in JSON|\s+at position|\s+\(line/)[0];
+    if (why.includes('"')) why = "unexpected text";
+    const at = jsonStop(src);
+    if (at < 0) throw new Error(`Not valid JSON: ${why}`);
+    const before = src.slice(0, at).split("\n");
+    throw new Error(`Not valid JSON, line ${before.length}, column ${before[before.length - 1].length + 1}: ${why}`);
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Not valid: the file must hold one JSON object");
+}
+
+/** The file as the editor shows it: an empty object when it doesn't exist yet. */
+function readConfig(agent) {
+  const { file, format } = configFile(agent);
+  const { text } = readCurrent(realFile(file));
+  return { agent, path: file, shown: tilde(file), format, exists: text != null, text: text ?? (format === "toml" ? "" : "{}\n"), version: configVersion(text) };
+}
+
+/** Saves `text` if it parses and the file is still the one read at `version`; else says what changed. */
+function writeConfig(agent, { text, version = "" } = {}) {
+  const { file, format } = configFile(agent);
+  if (typeof text !== "string") throw new Error("text is required");
+  if (Buffer.byteLength(text) > CONFIG_MAX) throw new Error("over 1 MB");
+  checkConfig(text, format);
+  const real = realFile(file);
+  const cur = readCurrent(real);
+  const now = configVersion(cur.text);
+  if (now !== String(version)) return { saved: false, conflict: true, version: now };
+  if (cur.text === text) return { saved: true, version: now, backup: "" };
+  const backup = `${real}.bridge.bak`;
+  if (cur.text != null) writeAtomic(backup, cur.text, { mode: cur.mode });
+  writeAtomic(real, text, { mode: cur.mode ?? 0o600 });
+  // Plugins, MCP servers and skills live in these files: read them again.
+  if (agent === "claude") claudeChanged();
+  else require("./mcp").invalidate(agent);
+  return { saved: true, version: configVersion(text), backup: cur.text != null ? tilde(backup) : "" };
+}
+
+module.exports = { frontmatter, claudeRoots, hasClaudeCommand, listSkills, readSkill, writeSkill, createSkill, deleteSkill, claudePlugins, claudePlugin, claudeChanged, cursorPlugins, codexPlugins, devinPlugins, parseDevinPlugins, agentPlugin, configFile, checkConfig, readConfig, writeConfig };

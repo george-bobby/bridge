@@ -72,7 +72,7 @@ struct DocsSettings: View {
     var body: some View {
         Group {
             if !q.isEmpty { results }
-            else if !loaded.v { ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity) }
+            else if !loaded.v { ProgressView().controlSize(.small.z).frame(maxWidth: .infinity, maxHeight: .infinity) }
             else if let all = pages.v, !all.isEmpty { reader(all) }
             else { missing }
         }
@@ -80,6 +80,7 @@ struct DocsSettings: View {
             pages.v = Guide.load(model.bridgeRoot)
             loaded.v = true
         }
+        .onReload { _ in pages.v = Guide.load(model.bridgeRoot) }
     }
 
     /// The pages by section on the left, the open one on the right.
@@ -90,29 +91,27 @@ struct DocsSettings: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 1) {
                     ForEach(sections(all), id: \.0) { section, list in
-                        if !section.isEmpty { SectionLabel(text: section).padding(.top, 6) }
+                        if !section.isEmpty { SectionLabel(text: section).padding(.top, 6.z) }
                         ForEach(list) { p in DocsRow(page: p, on: p.id == open.id) { withAnimation(M.snappy) { model.docsPage = p.id } } }
                     }
                 }
-                .padding(8)
+                .padding(8.z)
             }
             .scrollIndicators(.never)
-            .frame(width: 230)
+            .frame(width: 230.z)
             Rectangle().fill(T.line).frame(width: 1)
             ScrollView {
                 Group {
                     if open.id == "changelog" { Changelog() } else { MarkdownText(text: Guide.linked(open.text, guide), size: 13.5) }
                 }
-                .padding(.horizontal, 32).padding(.vertical, 26)
-                .frame(maxWidth: 760, alignment: .leading)
+                .padding(.horizontal, 32.z).padding(.vertical, 26.z)
+                .frame(maxWidth: 760.z, alignment: .leading)
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
             .scrollIndicators(.never)
             .id(open.id)
-            .transition(.opacity)
         }
         .card(radius: 10)
-        .animation(M.page, value: open.id)
     }
 
     /// Consecutive pages of one section, in the index's order.
@@ -157,8 +156,8 @@ struct DocsRow: View {
 
     var body: some View {
         Text(page.title).font(T.ui(13, on ? .medium : .regular)).foregroundStyle(on ? T.text : T.text2).lineLimit(1)
-            .padding(.horizontal, 10).frame(maxWidth: .infinity, minHeight: 30, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(on ? T.selected : hover.v ? T.hover : .clear))
+            .padding(.horizontal, 10.z).frame(maxWidth: .infinity, minHeight: 30.z, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(on ? T.selected : hover.v ? T.hover : .clear))
             .contentShape(Rectangle())
             .onTapGesture(perform: action)
             .hoverBox(hover)
@@ -172,13 +171,13 @@ struct Changelog: View {
     @StateObject private var unfolded = Box(Set<Int>())
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 14.z) {
             Text("Changelog").font(T.ui(22, .semibold)).foregroundStyle(T.text)
             Text("What each pull request merged into Bridge changed, newest first, from \(data.v["repo"].nonEmpty ?? "GitHub").").font(T.ui(13)).foregroundStyle(T.text3)
             if let e = data.v["error"].nonEmpty {
                 ErrorBar(text: e)
             } else if data.v.isNull {
-                ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(30)
+                ProgressView().controlSize(.small.z).frame(maxWidth: .infinity).padding(30.z)
             } else {
                 VStack(spacing: 0) {
                     ForEach(data.v["prs"].array, id: \.self) { pr in entry(pr) }
@@ -186,31 +185,34 @@ struct Changelog: View {
                 .card(radius: 10)
             }
         }
-        .task {
-            do { data.v = try await API.get("/api/changelog") } catch { data.v = .obj(["error": .str(error.localizedDescription)]) }
-        }
+        .task { await load() }
+        .onReload { await load(refresh: $0) }
+    }
+
+    func load(refresh: Bool = false) async {
+        do { data.v = try await API.get("/api/changelog\(refresh ? "?refresh=1" : "")") } catch { data.v = .obj(["error": .str(error.localizedDescription)]) }
     }
 
     func entry(_ pr: JSON) -> some View {
         let n = pr["number"].int, open = unfolded.v.contains(n)
         return VStack(alignment: .leading, spacing: 0) {
             HoverRow(height: 40) {
-                HStack(spacing: 10) {
-                    Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(T.text3)
+                HStack(spacing: 10.z) {
+                    Image(systemName: "chevron.right").font(T.ui(10, .semibold)).foregroundStyle(T.text3)
                         .rotationEffect(.degrees(open ? 90 : 0))
                     Text(verbatim: "#\(n)").font(T.mono(11.5)).foregroundStyle(T.text3)
                     Text(pr["title"].string).font(T.ui(13, .medium)).foregroundStyle(T.text).lineLimit(1)
-                    Spacer(minLength: 8)
+                    Spacer(minLength: 8.z)
                     Text(Fmt.day(pr["mergedAt"].double)).font(T.ui(11.5)).foregroundStyle(T.text3)
                 }
             }
             .onTapGesture { withAnimation(M.snappy) { if open { unfolded.v.remove(n) } else { unfolded.v.insert(n) } } }
             if open {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 10.z) {
                     if !pr["body"].string.isEmpty { MarkdownText(text: pr["body"].string, size: 13) }
                     LinkButton("Open in GitHub") { openURL(pr["url"].string) }
                 }
-                .padding(.horizontal, 40).padding(.top, 4).padding(.bottom, 16)
+                .padding(.horizontal, 40.z).padding(.top, 4.z).padding(.bottom, 16.z)
                 .transition(.opacity)
             }
         }

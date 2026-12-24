@@ -42,12 +42,32 @@ async function call(method, params = {}) {
 
 let me = null;
 let meAt = 0;
-const users = new Map();
+// Names by id, kept a day (a rename shows by then) or until `status({ refresh })`.
+const NAMES_TTL = 24 * 3600_000;
+const users = new Map(); // id -> { at, name: Promise }
 const channels = new Map();
 
-async function status() {
+/** `look()` once per id a day; a failed one is asked again next time. */
+function named(map, id, look, fallback) {
+  const hit = map.get(id);
+  if (hit && Date.now() - hit.at < NAMES_TTL) return hit.name;
+  for (const [k, v] of map) if (Date.now() - v.at >= NAMES_TTL) map.delete(k);
+  const entry = { at: Date.now() };
+  entry.name = look().catch(() => {
+    if (map.get(id) === entry) map.delete(id);
+    return fallback;
+  });
+  map.set(id, entry);
+  return entry.name;
+}
+
+async function status({ refresh = false } = {}) {
   if (!configured()) return { configured: false };
-  if (!me || Date.now() - meAt > 10 * 60_000) {
+  if (refresh) {
+    users.clear();
+    channels.clear();
+  }
+  if (!me || refresh || Date.now() - meAt > 10 * 60_000) {
     const a = await call("auth.test");
     me = { configured: true, team: a.team, teamId: a.team_id, user: a.user, userId: a.user_id, url: a.url };
     meAt = Date.now();
@@ -57,33 +77,11 @@ async function status() {
 
 async function user(id) {
   if (!id) return { name: "someone", avatar: "" };
-  if (!users.has(id)) {
-    users.set(
-      id,
-      call("users.info", { user: id })
-        .then((u) => ({ name: u.user.profile.display_name || u.user.real_name || u.user.name, avatar: u.user.profile.image_72 || "" }))
-        .catch(() => {
-          users.delete(id);
-          return { name: id, avatar: "" };
-        }),
-    );
-  }
-  return users.get(id);
+  return named(users, id, () => call("users.info", { user: id }).then((u) => ({ name: u.user.profile.display_name || u.user.real_name || u.user.name, avatar: u.user.profile.image_72 || "" })), { name: id, avatar: "" });
 }
 
 async function channel(id) {
-  if (!channels.has(id)) {
-    channels.set(
-      id,
-      call("conversations.info", { channel: id })
-        .then((c) => (c.channel.is_im ? "Direct message" : `#${c.channel.name}`))
-        .catch(() => {
-          channels.delete(id);
-          return "";
-        }),
-    );
-  }
-  return channels.get(id);
+  return named(channels, id, () => call("conversations.info", { channel: id }).then((c) => (c.channel.is_im ? "Direct message" : `#${c.channel.name}`)), "");
 }
 
 /** `<@U123>` and `<#C123|name>` to readable names, for display. */

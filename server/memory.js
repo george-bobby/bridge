@@ -2,16 +2,17 @@
  * One memory per project, shared by Claude Code, Codex, Cursor and Devin.
  *
  * It lives in `data/memory/<project id>/`: a `MEMORY.md` index (one line per
- * memory) and one topic file per fact, with frontmatter `name`, `description`
- * and `metadata.type` (user | feedback | project | reference). Every session
- * Bridge starts gets the index (`block()`); agents started anywhere else find
- * it through the pointers `connect()` writes into each agent's own global
- * instructions.
+ * memory) and one topic file per fact, in the format Claude Code's own auto
+ * memory writes: frontmatter `name`, `description` and `metadata.type`, one of
+ * `TYPES`. Every session Bridge starts gets the index (`block()`); agents
+ * started anywhere else find it through the pointers `connect()` writes into
+ * each agent's own global instructions.
  *
  * Agents never edit it. They write a proposal, a whole topic file, into the
  * folder's `.proposed/`, which nothing loads; it shows on the app's Memory
  * page and in the browser Inbox's Memory tab (`pending`, `scan`), where you
- * approve or discard it. Approving writes the file and its index line
+ * approve or discard it, one at a time or all at once (`bulk`), and can fix its
+ * type first (`setType`). Approving writes the file and its index line
  * together, so the index and the folder can't drift.
  */
 
@@ -24,7 +25,11 @@ const { writeAtomic } = require("./text");
 
 const ROOT = path.join(env.dataDir, "memory");
 const PROPOSED = ".proposed";
+// Claude Code's memory types (code.claude.com/docs/en/memory › Auto memory):
+// user (who you are), feedback (corrections and confirmed approaches), project
+// (ongoing work the code doesn't show), reference (where things outside live).
 const TYPES = ["user", "feedback", "project", "reference"];
+const TYPE_LIST = TYPES.join(" | ");
 const INDEX_CAP = 25000;
 
 /** A project's memory folder, or throw for an unknown project. */
@@ -182,7 +187,7 @@ function approve(projectId, name, text) {
   checkText(body);
   const meta = describe(body, name);
   if (!meta.desc) throw new Error("frontmatter needs a description: it is what the index line says");
-  if (!TYPES.includes(meta.type)) throw new Error(`frontmatter needs metadata.type of ${TYPES.join(" | ")}`);
+  if (!TYPES.includes(meta.type)) throw new Error(`frontmatter needs metadata.type of ${TYPE_LIST}`);
   const dir = dirOf(projectId);
   save(resolve(projectId, name), body);
   save(path.join(dir, "MEMORY.md"), addToIndex(readIndex(dir), { name, title: indexTitle(meta), hook: meta.desc }));
@@ -194,6 +199,56 @@ function approve(projectId, name, text) {
 function discard(projectId, name) {
   fs.rmSync(resolve(projectId, name, true), { force: true });
   return { name };
+}
+
+/** Set a proposal's `metadata.type` in its file: the type line rewritten in
+ *  place, else added under `metadata:` (made if missing). It keeps its time,
+ *  so it keeps its place among the requests. */
+function setType(projectId, name, type) {
+  if (!TYPES.includes(type)) throw new Error(`a memory's type is one of ${TYPE_LIST}`);
+  const file = resolve(projectId, name, true);
+  if (!fs.existsSync(file)) throw new Error(`no such proposal: ${name}`);
+  const { atime, mtime } = fs.statSync(file);
+  save(file, withType(fs.readFileSync(file, "utf8"), type));
+  fs.utimesSync(file, atime, mtime);
+  return { name, type };
+}
+
+function withType(text, type) {
+  const end = text.startsWith("---\n") ? text.indexOf("\n---", 4) : -1;
+  if (end < 0) return `---\nmetadata:\n  type: ${type}\n---\n${text}`;
+  let fm = text.slice(4, end + 1);
+  if (/^[ \t]*type:.*$/m.test(fm)) fm = fm.replace(/^([ \t]*)type:.*$/m, `$1type: ${type}`);
+  else if (/^metadata:[ \t]*$/m.test(fm)) fm = fm.replace(/^metadata:[ \t]*$/m, `metadata:\n  type: ${type}`);
+  else fm += `metadata:\n  type: ${type}\n`;
+  return `---\n${fm}${text.slice(end + 1)}`;
+}
+
+/**
+ * Approve All and Discard All, on exactly the proposals the app counted
+ * (`items`: `{project, name}`), each judged again: an approve skips one with a
+ * problem, and one already gone is counted, not an error.
+ */
+function bulk(action, items) {
+  if (action !== "approve" && action !== "discard") throw new Error("bulk is approve or discard");
+  const now = new Map(pending().map((p) => [`${p.project}/${p.name}`, p]));
+  const out = { done: 0, skipped: [], gone: 0 };
+  for (const { project, name } of items) {
+    const p = now.get(`${project}/${name}`);
+    now.delete(`${project}/${name}`);
+    if (!p) out.gone++;
+    else if (action === "approve" && p.problem) out.skipped.push({ project, name, problem: p.problem });
+    else {
+      try {
+        if (action === "approve") approve(project, name);
+        else discard(project, name);
+        out.done++;
+      } catch (e) {
+        out.skipped.push({ project, name, problem: e.message });
+      }
+    }
+  }
+  return out;
 }
 
 /** Delete a memory and its index line. */
@@ -215,8 +270,10 @@ const BODY_PREVIEW = 600;
  *  a proposal is the agent's file, so nothing here deletes one. */
 function problem(meta, body, live) {
   if (!meta.desc) return "No description: add one before approving, it is the index line";
-  if (!TYPES.includes(meta.type)) return `metadata.type should be ${TYPES.join(" | ")}`;
-  if (live !== null && live.trim() === body.trim()) return "Same as the memory it would replace";
+  const pick = `pick ${TYPES.slice(0, -1).join(", ")} or ${TYPES.at(-1)}`;
+  if (!meta.type) return `No type: ${pick}`;
+  if (!TYPES.includes(meta.type)) return `"${meta.type}" isn't a memory type: ${pick}`;
+  if (live !== null && live.trim() === body.trim()) return "Unchanged: same as the memory it would replace";
   return "";
 }
 
@@ -283,12 +340,12 @@ function scan() {
 /* ------------------------------------------------------------- sessions */
 
 const HOW_TO_PROPOSE = (dir) =>
-  `Propose a memory only for a durable fact a future agent here would otherwise get wrong: a user preference or correction, a confirmed non-obvious gotcha, where something outside the repo lives. Not task progress, a guess, or what the repo, its docs or the index already cover. Never edit these files: write the whole topic file (frontmatter \`name\`, a one-sentence \`description\`, \`metadata.type\` user | feedback | project | reference) to \`${path.join(dir, PROPOSED)}/<kebab-name>.md\`; an existing file's name amends it. It's used once approved in Bridge.`;
+  `Propose a memory only for a durable fact a future agent here would otherwise get wrong: a user preference or correction, a confirmed non-obvious gotcha, where something outside the repo lives. Not task progress, a guess, or what the repo, its docs or the index already cover. Never edit these files: write the whole topic file (frontmatter \`name\`, a one-sentence \`description\`, \`metadata.type\` ${TYPE_LIST}) to \`${path.join(dir, PROPOSED)}/<kebab-name>.md\`; an existing file's name amends it. It's used once approved in Bridge.`;
 
 // Once every agent's home carries the pointer (connect), it says when and
 // how to propose; a session's block keeps only where its proposals go.
 let linked = false;
-const WHERE_TO_PROPOSE = (dir) => `Proposals (see your shared-memory instructions) go to \`${path.join(dir, PROPOSED)}/<kebab-name>.md\`: a one-sentence \`description\`, \`metadata.type\` user | feedback | project | reference.`;
+const WHERE_TO_PROPOSE = (dir) => `Proposals (see your shared-memory instructions) go to \`${path.join(dir, PROPOSED)}/<kebab-name>.md\`: a one-sentence \`description\`, \`metadata.type\` ${TYPE_LIST}.`;
 
 /** What a session is told: the index, capped, and how to propose. The index
  *  is the MEMORY.md the home pointer (`connect`) sends agents to read, so the
@@ -321,7 +378,7 @@ function pointer() {
     "",
     ...lines,
     "",
-    "To remember a durable fact a future agent in that project would otherwise get wrong (a user preference or correction, a confirmed non-obvious gotcha, where something outside the repo lives), write a proposal into that folder's `.proposed/` (the whole topic file with frontmatter `name`, `description`, `metadata.type`); an existing file's name amends it. Not task progress, a guess, or what the repo, its docs or the index already cover. It is used once approved in Bridge. Never edit the memory files directly.",
+    `To remember a durable fact a future agent in that project would otherwise get wrong (a user preference or correction, a confirmed non-obvious gotcha, where something outside the repo lives), write a proposal into that folder's \`.proposed/\` (the whole topic file with frontmatter \`name\`, \`description\`, \`metadata.type\` ${TYPE_LIST}); an existing file's name amends it. Not task progress, a guess, or what the repo, its docs or the index already cover. It is used once approved in Bridge. Never edit the memory files directly.`,
   ].join("\n");
 }
 
@@ -362,4 +419,4 @@ function link() {
   if (json.autoMemoryEnabled !== false) save(settings, JSON.stringify({ ...json, autoMemoryEnabled: false }, null, 2));
 }
 
-module.exports = { ROOT, dirOf, list, read, write, approve, discard, remove, block, connect, addToIndex, pending, scan };
+module.exports = { ROOT, dirOf, list, read, write, approve, discard, setType, bulk, remove, block, connect, addToIndex, pending, scan };

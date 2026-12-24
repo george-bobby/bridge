@@ -9,19 +9,23 @@ struct Sidebar: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Clears the traffic lights and the sidebar/back/forward row.
-            Color.clear.frame(height: Chrome.top + 20)
+            Color.clear.frame(height: Chrome.top + 20.z)
 
             ScrollView {
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 2.z) {
                     ActionRow(icon: "square.and.pencil", label: "New task", keys: KeyMap.shared.label("new-task"), on: model.route == .compose) { model.compose(in: model.contextProject) }
                     ActionRow(icon: "magnifyingglass", label: "Search", keys: KeyMap.shared.label("palette")) { model.paletteOpen = true }
 
                     SideLabel("Overview")
                     NavItem(icon: "house", label: "Home", route: .home)
-                    NavItem(icon: "tray", label: "Inbox", route: .inbox, badge: model.asks.count + model.permissions.count, hot: true)
+                    let unread = model.inboxUnread.count
+                    NavItem(icon: "tray", label: "Inbox", route: .inbox, badge: unread, count: model.asks.count + model.permissions.count, hot: unread > 0)
+                        .contextMenu { InboxMenu() }
                     NavItem(icon: "rectangle.stack", label: "Sessions", route: model.sessionsRoute, also: [.board, .sessions],
                             count: model.boardSessions.filter { model.inFilter($0) && model.column(of: $0) != .done }.count)
+                    NavItem(icon: "clock", label: "Schedules", route: .schedules)
                     NavItem(icon: "book.closed", label: "Memory", route: .memory, count: model.memoryProposals.count)
+                        .contextMenu { MemoryMenu() }
 
                     let sources = SourceKind.allCases.filter(model.sourceShown)
                     if !sources.isEmpty {
@@ -32,40 +36,45 @@ struct Sidebar: View {
                     let pinned = model.boardSessions.filter(\.pinned).sorted { $0.updatedAt > $1.updatedAt }
                     if !pinned.isEmpty {
                         SideLabel("Pinned")
-                        ForEach(pinned) { s in
-                            SessionNavItem(session: s)
-                                .transition(.opacity.combined(with: .move(edge: .leading)))
-                        }
+                        ForEach(pinned) { s in SessionNavItem(session: s).transition(.opacity) }
                     }
 
                     HStack(spacing: 0) {
                         SideLabel("Projects")
                         Spacer()
-                        IconButton(icon: "plus", help: "Add a project (a git checkout)") { model.addProject() }.padding(.top, 12)
+                        IconButton(icon: "plus", help: "Add a project") { model.addProject() }.padding(.top, 12.z)
                     }
                     ForEach(model.projects) { p in ProjectSection(project: p) }
                 }
-                .padding(.horizontal, 10)
-                .padding(.bottom, 16)
+                .padding(.horizontal, 10.z)
+                .padding(.bottom, 16.z)
             }
             .scrollIndicators(.never)
 
             Spacer(minLength: 0)
             if let plan = model.restartPlan {
-                RestartCard(plan: plan).padding(.horizontal, 10).transition(.opacity.combined(with: .move(edge: .bottom)))
+                RestartCard(plan: plan).padding(.horizontal, 10.z).transition(.opacity)
             }
             NavItem(icon: "gearshape", label: "Settings", route: .settings)
-                .overlay(alignment: .trailing) { ServerStatus().padding(.trailing, 10).allowsHitTesting(false) }
-                .help(model.connected ? "\(model.liveCount) running · the server at \(API.base.host ?? "localhost"):\(API.base.port ?? 80)" : "Offline: the server isn't answering")
-                .padding(.horizontal, 10).padding(.top, 6)
+                .overlay(alignment: .trailing) { ServerStatus().padding(.trailing, 10.z).allowsHitTesting(false) }
+                .help(model.connected ? "\(model.liveCount) running · the server at \(API.base.host ?? "localhost"):\(String(API.base.port ?? 80))" : "Offline: the server isn't answering")
+                .padding(.horizontal, 10.z).padding(.top, 6.z)
             SidebarFooter()
         }
-        .animation(M.snappy, value: model.route)
         .animation(M.snappy, value: model.restartPlan == nil)
     }
 
-    /// A source's row: what needs you as the badge, what's open as the count.
+    /// A source's row: what needs you as the badge, what's open as the count;
+    /// "Signed out" in place of both when its CLI login ended.
     @ViewBuilder func sourceItem(_ k: SourceKind) -> some View {
+        if model.signedOut(k) {
+            NavItem(icon: k.icon, label: k.label, route: k.route, note: "Signed out")
+        } else {
+            liveItem(k)
+        }
+    }
+
+    @ViewBuilder func liveItem(_ k: SourceKind) -> some View {
         switch k {
         case .slack:
             NavItem(icon: k.icon, label: k.label, route: k.route, badge: model.slackUnread, count: model.mentions.filter { model.session(forPermalink: $0.permalink) == nil }.count, hot: model.slackUnread > 0)
@@ -83,6 +92,9 @@ struct Sidebar: View {
             NavItem(icon: k.icon, label: k.label, route: k.route, badge: model.alertingMonitors.count, count: model.datadog["issues"].array.count, hot: !model.alertingMonitors.isEmpty)
         case .modal:
             NavItem(icon: k.icon, label: k.label, route: k.route, count: model.modal["containers"].array.count)
+        case .aws:
+            let running = model.aws["counts"].object.values.flatMap { $0.object.values }.reduce(0) { $0 + $1["running"].int }
+            NavItem(icon: k.icon, label: k.label, route: k.route, badge: model.awsAlarms.count, count: running, hot: !model.awsAlarms.isEmpty)
         case .granola:
             NavItem(icon: k.icon, label: k.label, route: k.route, count: model.granolaNotes.filter { Calendar.current.isDateInToday(Date(timeIntervalSince1970: Fmt.iso($0["createdAt"].string))) }.count)
         }
@@ -99,18 +111,18 @@ struct ActionRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 10) {
-                Image(systemName: icon).font(.system(size: 13.5, weight: .medium)).foregroundStyle(T.text2).frame(width: 18)
+            HStack(spacing: 10.z) {
+                Image(systemName: icon).font(T.ui(13.5, .medium)).foregroundStyle(T.text2).frame(width: 18.z)
                 Text(label).font(T.ui(13.5)).foregroundStyle(T.text2)
                 Spacer()
                 Text(keys).font(T.ui(11.5)).foregroundStyle(T.text3).opacity(hover.v ? 1 : 0)
             }
-            .padding(.horizontal, 10)
-            .frame(height: 32)
+            .padding(.horizontal, 10.z)
+            .frame(height: 32.z)
             .background(NavHighlight(on: on, hover: hover.v))
             .contentShape(Rectangle())
         }
-        .buttonStyle(Pressable(scale: 0.98))
+        .buttonStyle(Pressable())
         .hoverBox(hover)
     }
 }
@@ -124,14 +136,14 @@ struct RestartCard: View {
 
     var body: some View {
         let ready = plan["ready"].bool
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 7) {
-                Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: 11, weight: .semibold)).foregroundStyle(T.orange)
+        VStack(alignment: .leading, spacing: 6.z) {
+            HStack(spacing: 7.z) {
+                Image(systemName: "arrow.triangle.2.circlepath").font(T.ui(11, .semibold)).foregroundStyle(T.orange)
                 Text(ready ? "Restarting the server…" : "Server restart waiting").font(T.ui(12.5, .medium)).foregroundStyle(T.text).lineLimit(1)
             }
             if !ready {
                 Text(detail).font(T.ui(11.5)).foregroundStyle(T.text2).lineLimit(5).fixedSize(horizontal: false, vertical: true)
-                HStack(spacing: 6) {
+                HStack(spacing: 6.z) {
                     Spacer(minLength: 0)
                     Button("Cancel") { Task { await model.cancelRestart() } }.buttonStyle(LButton(small: true))
                     Button("Restart now") { Task { await model.restartServer(now: true) } }.buttonStyle(LButton(.primary, small: true))
@@ -139,10 +151,10 @@ struct RestartCard: View {
                 }
             }
         }
-        .padding(10)
+        .padding(10.z)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(T.orange.opacity(0.07)))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(T.orange.opacity(0.3), lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 8.z, style: .continuous).fill(T.orange.opacity(0.07)))
+        .overlay(RoundedRectangle(cornerRadius: 8.z, style: .continuous).stroke(T.orange.opacity(0.3), lineWidth: 1))
     }
 
     var detail: String {
@@ -158,14 +170,11 @@ struct ServerStatus: View {
 
     var body: some View {
         let n = model.liveCount, up = model.connected
-        HStack(spacing: 6) {
+        HStack(spacing: 6.z) {
             if !up { Text("Offline").font(T.ui(11.5)).foregroundStyle(T.text3) }
-            else if n > 0 { Text(verbatim: "\(n)").font(T.ui(11.5)).foregroundStyle(T.text3).monospacedDigit().contentTransition(.numericText()) }
-            Circle().fill(up ? T.green : T.red).frame(width: 7, height: 7)
-                .shadow(color: (up ? T.green : T.red).opacity(0.6), radius: 3)
+            else if n > 0 { Text(verbatim: "\(n)").font(T.ui(11.5)).foregroundStyle(T.text3).monospacedDigit() }
+            Circle().fill(up ? T.green : T.red).frame(width: 7.z, height: 7.z)
         }
-        .animation(M.snappy, value: n)
-        .animation(M.snappy, value: up)
     }
 }
 
@@ -178,25 +187,24 @@ struct SidebarFooter: View {
         let providers = model.usageProviders.filter { $0.ok && $0.tightest != nil }
         if !providers.isEmpty {
             usageButton(providers)
-                .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 12)
+                .padding(.horizontal, 12.z).padding(.top, 8.z).padding(.bottom, 12.z)
         } else {
-            Color.clear.frame(height: 8)
+            Color.clear.frame(height: 8.z)
         }
     }
 
     func usageButton(_ providers: [UsageProvider]) -> some View {
         Button { usageOpen.v.toggle() } label: {
-            HStack(spacing: 10) {
+            HStack(spacing: 0) {
                 ForEach(providers) { p in
-                    if let w = p.tightest { UsageGauge(provider: p, window: w) }
+                    if let w = p.tightest { UsageGauge(provider: p, window: w).frame(maxWidth: .infinity, alignment: .leading) }
                 }
-                Spacer(minLength: 0)
             }
-            .padding(.horizontal, 10).frame(height: 34)
-            .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(usageOpen.v || model.route == .usage ? T.sideSelected : T.sideHover))
+            .padding(.horizontal, 10.z).frame(height: 34.z)
+            .background(RoundedRectangle(cornerRadius: 8.z, style: .continuous).fill(usageOpen.v || model.route == .usage ? T.sideSelected : T.sideHover))
             .contentShape(Rectangle())
         }
-        .buttonStyle(Pressable(scale: 0.98))
+        .buttonStyle(Pressable())
         .help("Plan usage")
         .popover(isPresented: $usageOpen.v, arrowEdge: .trailing) {
             UsageCard(providers: model.usageProviders) { usageOpen.v = false; model.route = .usage }
@@ -223,6 +231,8 @@ struct ProjectSection: View {
     @Environment(AppModel.self) var model
     let project: Project
     static let dragPrefix = "bridge-project:"
+    /// The badge and its gap: a chat's icon sits under the project's name.
+    static let indent: CGFloat = 28
     @AppStorage("sidebar.collapsed") private var collapsedRaw = ""
     @StateObject private var targeted = Box(false)
     @StateObject private var hover = Box(false)
@@ -236,13 +246,13 @@ struct ProjectSection: View {
         VStack(alignment: .leading, spacing: 1) {
             // The badge and name sit on the icon and label columns of every
             // other row; the chevron follows the name.
-            HStack(spacing: 10) {
+            HStack(spacing: 10.z) {
                 ProjectBadge(project: project)
-                HStack(spacing: 3) {
+                HStack(spacing: 3.z) {
                     Text(project.name).font(T.ui(13.5, .medium)).foregroundStyle(on || model.projectFilter == project.id ? T.text : T.text2).lineLimit(1)
                     chevron
                 }
-                Spacer(minLength: 4)
+                Spacer(minLength: 4.z)
                 if !sessions.isEmpty {
                     Text(verbatim: "\(sessions.count)").font(T.ui(11.5)).foregroundStyle(T.text3)
                 }
@@ -251,14 +261,12 @@ struct ProjectSection: View {
                     model.compose(in: project.id, direct: true)
                 }
             }
-            .padding(.leading, 10).padding(.trailing, 3)
-            .frame(height: 32)
+            .padding(.leading, 10.z).padding(.trailing, 3.z)
+            .frame(height: 32.z)
             .background {
-                if targeted.v { RoundedRectangle(cornerRadius: 7, style: .continuous).fill(T.accentSoft) } else { NavHighlight(on: on, hover: hover.v) }
+                if targeted.v { RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(T.accentSoft) } else { NavHighlight(on: on, hover: hover.v) }
             }
-            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(targeted.v ? T.accent.opacity(0.6) : .clear, lineWidth: 1))
-            .scaleEffect(targeted.v ? 1.02 : 1)
-            .animation(M.pop, value: targeted.v)
+            .overlay(RoundedRectangle(cornerRadius: 7.z, style: .continuous).stroke(targeted.v ? T.accent.opacity(0.6) : .clear, lineWidth: 1))
             .contentShape(Rectangle())
             .hoverBox(hover)
             .onTapGesture { model.selectProject(project.id) }
@@ -282,23 +290,23 @@ struct ProjectSection: View {
             if !collapsed {
                 VStack(alignment: .leading, spacing: 1) {
                     ForEach(showAll.v ? sessions : Array(sessions.prefix(8))) { s in
-                        SessionNavItem(session: s)
-                            .transition(.opacity.combined(with: .move(edge: .leading)))
+                        SessionNavItem(session: s, indent: Self.indent).transition(.opacity)
                     }
                     if sessions.count > 8 && !showAll.v {
-                        LinkButton("Show \(sessions.count - 8) more") { withAnimation(M.snappy) { showAll.v = true } }.padding(.leading, 38).frame(height: 24)
+                        // On the chats' titles: past the indent, a chat's icon and its gap.
+                        LinkButton("Show \(sessions.count - 8) more") { withAnimation(M.snappy) { showAll.v = true } }.padding(.leading, (10 + Self.indent + 28).z).frame(height: 24.z)
                     }
                 }
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .transition(.opacity)
             }
         }
     }
 
     /// Folds the project's chats; shown on hover, and while folded.
     var chevron: some View {
-        Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold)).foregroundStyle(T.text3)
+        Image(systemName: "chevron.right").font(T.ui(8, .bold)).foregroundStyle(T.text3)
             .rotationEffect(.degrees(collapsed ? 0 : 90))
-            .frame(width: 16, height: 20)
+            .frame(width: 16.z, height: 20.z)
             .contentShape(Rectangle())
             .onTapGesture { withAnimation(M.snappy) { toggle() } }
             .opacity(collapsed || hover.v ? 1 : 0)
@@ -320,17 +328,15 @@ struct ProjectMenu: View {
         Section {
             Button { model.compose(in: project.id, direct: true) } label: { Label("New Task in \(project.name)…", systemImage: "square.and.pencil") }
             Button { model.openImport(into: project.id) } label: { Label("Import Chat…", systemImage: "square.and.arrow.down.on.square") }
-            Button { model.showOrchestrator(project.id) } label: { Label("Ask the Orchestrator", systemImage: "sparkles") }
+            Button { model.showOrchestrator(project.id) } label: { Label("Ask the Orchestrator", systemImage: "point.3.connected.trianglepath.dotted") }
         }
         Section {
             Button { model.openMemory(project.id) } label: { Label("Memory", systemImage: "book.closed") }
             let archived = model.archivedSessions.filter { $0.project == project.id }.count
             Button {
-                withAnimation(M.snappy) {
-                    model.projectFilter = project.id
-                    model.showArchived = true
-                    model.route = .sessions
-                }
+                model.projectFilter = project.id
+                model.showArchived = true
+                model.route = .sessions
             } label: { Label(archived == 0 ? "Archived Sessions" : "Archived Sessions (\(archived))", systemImage: "archivebox") }
             .disabled(archived == 0)
             let only = model.projectFilter == project.id
@@ -368,12 +374,12 @@ struct ProjectBadge: View {
     let project: Project
     var size: CGFloat = 18
     var body: some View {
-        RoundedRectangle(cornerRadius: size * 0.28, style: .continuous).fill(project.root ? T.text3.opacity(0.75) : Avatar.color(for: project.name))
+        RoundedRectangle(cornerRadius: size.z * 0.28, style: .continuous).fill(project.root ? T.text3.opacity(0.75) : Avatar.color(for: project.name))
             .overlay {
-                if project.root { Image(systemName: "house.fill").font(.system(size: size * 0.5, weight: .semibold)).foregroundStyle(.white) }
-                else { Text(project.name.prefix(1).uppercased()).font(.system(size: size * 0.58, weight: .bold)).foregroundStyle(.white) }
+                if project.root { Image(systemName: "house.fill").font(T.ui(size * 0.5, .semibold)).foregroundStyle(.white) }
+                else { Text(project.name.prefix(1).uppercased()).font(T.ui(size * 0.58, .bold)).foregroundStyle(.white) }
             }
-            .frame(width: size, height: size)
+            .frame(width: size.z, height: size.z)
     }
 }
 
@@ -422,11 +428,11 @@ struct SlackView: View {
                 HStack(spacing: 0) {
                     ScrollView {
                         LazyVStack(spacing: 0) {
-                            if model.mentions.isEmpty { EmptyState(icon: "at", title: "No mentions", detail: "Messages that mention you show up here.") }
+                            if model.mentions.isEmpty { EmptyState(icon: "at", title: "No mentions") }
                             ForEach(model.mentions) { m in MentionRow(mention: m, selected: model.slackSelected == m.permalink) }
                         }
                     }
-                    .frame(width: 420)
+                    .frame(width: 420.z)
                     Rectangle().fill(T.line).frame(width: 1)
                     thread
                 }
@@ -437,12 +443,15 @@ struct SlackView: View {
 
     @ViewBuilder var thread: some View {
         if model.slackSelected.isEmpty {
-            EmptyState(icon: "bubble.left.and.bubble.right", title: "Pick a thread", detail: "Read it here, reply as yourself, or start a session on it.")
+            EmptyState(icon: "bubble.left.and.bubble.right", title: "Pick a thread")
+        } else if model.slackThread.isNull && !model.slackThreadError.isEmpty {
+            LoadError(title: "Couldn't load the thread", message: model.slackThreadError) { model.openThread(model.slackSelected) }
+                .frame(maxWidth: 460.z).padding(24.z).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if model.slackThread.isNull {
-            ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+            ProgressView().controlSize(.small.z).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {
             VStack(spacing: 0) {
-                HStack(spacing: 8) {
+                HStack(spacing: 8.z) {
                     Text(model.slackThread["channel"].string).font(T.ui(13, .medium))
                     Text(verbatim: "\(model.slackThread["messages"].array.count) messages").font(T.ui(12)).foregroundStyle(T.text3)
                     Spacer()
@@ -452,21 +461,21 @@ struct SlackView: View {
                     } else {
                         Menu {
                             ForEach(model.projects) { p in Button(p.name) { Task { await model.startSlack(model.slackSelected, project: p.id) } } }
-                        } label: { Label("Start session", systemImage: "sparkles") } primaryAction: {
+                        } label: { Label("Start session", systemImage: "play") } primaryAction: {
                             Task { await model.startSlack(model.slackSelected, project: model.projectFilter) }
                         }
                         .menuStyle(.button).buttonStyle(LButton(.primary)).fixedSize()
                     }
                 }
-                .padding(.horizontal, 16).frame(height: 48)
+                .padding(.horizontal, 16.z).frame(height: 48.z)
                 Hairline()
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 16.z) {
                         ForEach(Array(model.slackThread["messages"].array.enumerated()), id: \.offset) { _, m in
-                            HStack(alignment: .top, spacing: 10) {
+                            HStack(alignment: .top, spacing: 10.z) {
                                 Avatar(name: m["who"].string, url: m["avatar"].string, size: 28)
-                                VStack(alignment: .leading, spacing: 3) {
-                                    HStack(spacing: 7) {
+                                VStack(alignment: .leading, spacing: 3.z) {
+                                    HStack(spacing: 7.z) {
                                         Text(m["who"].string).font(T.ui(13, .semibold))
                                         Text(Fmt.clock(m["ts"].double)).font(T.ui(11.5)).foregroundStyle(T.text3)
                                     }
@@ -476,15 +485,15 @@ struct SlackView: View {
                             }
                         }
                     }
-                    .padding(20)
+                    .padding(20.z)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 }
                 .defaultScrollAnchor(.bottom)
-                HStack(spacing: 8) {
+                HStack(spacing: 8.z) {
                     LField(placeholder: "Reply in the thread as @\(model.slack["user"].string)…", text: $reply.v) { send() }
                     Button("Reply") { send() }.buttonStyle(LButton(.primary)).disabled(reply.v.trimmingCharacters(in: .whitespaces).isEmpty || sending.v)
                 }
-                .padding(12)
+                .padding(12.z)
                 .overlay(alignment: .top) { Hairline() }
             }
         }
@@ -508,10 +517,10 @@ struct MentionRow: View {
 
     var body: some View {
         HoverRow(selected: selected, height: 64) {
-            HStack(alignment: .top, spacing: 10) {
-                Avatar(name: mention.who, url: mention.avatar, size: 24).padding(.top, 2)
-                VStack(alignment: .leading, spacing: 3) {
-                    HStack(spacing: 6) {
+            HStack(alignment: .top, spacing: 10.z) {
+                Avatar(name: mention.who, url: mention.avatar, size: 24).padding(.top, 2.z)
+                VStack(alignment: .leading, spacing: 3.z) {
+                    HStack(spacing: 6.z) {
                         Text(mention.who).font(T.ui(12.5, .semibold)).foregroundStyle(T.text)
                         Text(mention.channel).font(T.ui(11.5)).foregroundStyle(T.text3)
                         Spacer()
@@ -521,7 +530,7 @@ struct MentionRow: View {
                     Text(mention.text).font(T.ui(12.5)).foregroundStyle(T.text2).lineLimit(2)
                 }
             }
-            .padding(.vertical, 8)
+            .padding(.vertical, 8.z)
         }
         .onTapGesture { model.openThread(mention.permalink) }
         .contextMenu {
@@ -549,19 +558,19 @@ struct SlackGuideButton: View {
 
 struct SlackSetup: View {
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
-            Image(systemName: "number").font(.system(size: 26, weight: .light)).foregroundStyle(T.text3)
+        VStack(alignment: .leading, spacing: 14.z) {
+            Image(systemName: "number").font(T.ui(26, .light)).foregroundStyle(T.text3)
             Text("Connect Slack").font(T.ui(16, .semibold))
             Text("Bridge reads Slack as you, with a user token: no bot to invite and nothing to add to any channel. Create a small Slack app from the manifest once, install it to yourself, and paste its User OAuth Token (xoxp-…) into Settings › Sources › Slack.")
                 .font(T.ui(13)).foregroundStyle(T.text2).fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8) {
+            HStack(spacing: 8.z) {
                 Button { openURL("https://api.slack.com/apps?new_app=1") } label: { Label("Create the app", systemImage: "arrow.up.right") }.buttonStyle(LButton(.primary))
                 SlackGuideButton()
                 OpenSettingsButton(pane: .sources)
             }
         }
-        .frame(maxWidth: 520, alignment: .leading)
-        .padding(40)
+        .frame(maxWidth: 520.z, alignment: .leading)
+        .padding(40.z)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }

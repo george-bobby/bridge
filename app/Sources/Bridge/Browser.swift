@@ -99,41 +99,39 @@ struct BrowserView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 6) {
+            HStack(spacing: 6.z) {
                 IconButton(icon: "chevron.left", help: "Back") { page.view.goBack() }.disabled(!page.canGoBack)
                 IconButton(icon: "chevron.right", help: "Forward") { page.view.goForward() }.disabled(!page.canGoForward)
                 IconButton(icon: page.loading ? "xmark" : "arrow.clockwise", help: page.loading ? "Stop" : "Reload") {
                     if page.loading { page.view.stopLoading() } else { page.view.reload() }
                 }
-                HStack(spacing: 7) {
-                    Image(systemName: page.url.hasPrefix("https") ? "lock.fill" : "globe").font(.system(size: 10.5)).foregroundStyle(T.text3)
+                HStack(spacing: 7.z) {
+                    Image(systemName: page.url.hasPrefix("https") ? "lock.fill" : "globe").font(T.ui(10.5)).foregroundStyle(T.text3)
                     TextField("Search or enter an address", text: $address.v)
                         .textFieldStyle(.plain).font(T.ui(12.5)).focused($editing)
                         .onSubmit { page.load(address.v); editing = false }
                 }
-                .padding(.horizontal, 10).frame(height: 30)
-                .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(T.raised))
-                .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(editing ? T.accent.opacity(0.6) : T.line, lineWidth: 1))
+                .padding(.horizontal, 10.z).frame(height: 30.z)
+                .background(RoundedRectangle(cornerRadius: 8.z, style: .continuous).fill(T.raised))
+                .overlay(RoundedRectangle(cornerRadius: 8.z, style: .continuous).stroke(editing ? T.focus : T.line, lineWidth: 1))
                 .overlay(alignment: .bottomLeading) {
                     if page.loading {
                         GeometryReader { g in
-                            Capsule().fill(T.accent).frame(width: g.size.width * max(page.progress, 0.05), height: 2)
+                            Capsule().fill(T.accent).frame(width: g.size.width * max(page.progress, 0.05), height: 2.z)
                                 .animation(M.snappy, value: page.progress)
                         }
-                        .frame(height: 2).padding(.horizontal, 6).transition(.opacity)
+                        .frame(height: 2.z).padding(.horizontal, 6.z).transition(.opacity)
                     }
                 }
-                .animation(M.hover, value: editing)
                 IconButton(icon: "safari", help: "Open in default browser") { openURL(page.url) }
                 IconButton(icon: "doc.on.doc", help: "Copy link") { copyToPasteboard(page.url) }
             }
-            .padding(.horizontal, 14).frame(height: 48)
+            .padding(.horizontal, 14.z).frame(height: 48.z)
             Hairline()
             ZStack {
                 WebViewHost(view: page.view).opacity(page.url.isEmpty ? 0 : 1)
-                if page.url.isEmpty { start.transition(.opacity) }
+                if page.url.isEmpty { start }
             }
-            .animation(M.page, value: page.url.isEmpty)
         }
         .onAppear {
             address.v = page.url
@@ -145,23 +143,23 @@ struct BrowserView: View {
 
 extension BrowserView {
     var start: some View {
-        VStack(spacing: 18) {
-            Image(systemName: "globe").font(.system(size: 30, weight: .light)).foregroundStyle(T.text3)
-                .frame(width: 64, height: 64).background(Circle().fill(T.raised.opacity(0.6)))
+        VStack(spacing: 18.z) {
+            Image(systemName: "globe").font(T.ui(30, .light)).foregroundStyle(T.text3)
+                .frame(width: 64.z, height: 64.z).background(Circle().fill(T.raised.opacity(0.6)))
             Text("Type an address above, or open one of these").font(T.ui(14, .medium)).foregroundStyle(T.text2)
             let ports = model.servers.flatMap { sv in sv.ports.map { (port: $0, sv: sv) } }
-            VStack(spacing: 6) {
+            VStack(spacing: 6.z) {
                 ForEach(ports, id: \.port) { p in
                     Button { page.load("http://localhost:\(p.port)") } label: {
-                        HStack(spacing: 10) {
+                        HStack(spacing: 10.z) {
                             Chip(text: ":\(p.port)", icon: "play.fill", tint: T.green, mono: true)
                             Text(p.sv.folder).font(T.ui(12.5)).foregroundStyle(T.text2).lineLimit(1).truncationMode(.head)
                             Spacer()
                         }
-                        .padding(.horizontal, 12).frame(width: 440, height: 38)
-                        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(T.raised.opacity(0.6)))
+                        .padding(.horizontal, 12.z).frame(width: 440.z, height: 38.z)
+                        .background(RoundedRectangle(cornerRadius: 9.z, style: .continuous).fill(T.raised.opacity(0.6)))
                     }
-                    .buttonStyle(Pressable(scale: 0.98))
+                    .buttonStyle(Pressable())
                 }
             }
         }
@@ -178,6 +176,7 @@ struct Attachment: Identifiable, Hashable {
     let name: String
     var path = ""
     var text = ""
+    var lines = 0
 
     static var dir: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -229,7 +228,7 @@ struct Attachment: Identifiable, Hashable {
     }
 
     /// What ⌘V should attach instead of pasting text: copied files, a copied
-    /// image, text that is only file paths, or a big paste. nil = paste as text.
+    /// image, text that is only file paths, or a huge paste. nil = paste as text.
     @MainActor static func fromPasteboard(_ pb: NSPasteboard = .general) -> [Attachment]? {
         if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
             return urls.map(file)
@@ -241,25 +240,40 @@ struct Attachment: Identifiable, Hashable {
         if hasImage, str == nil || !str!.contains(where: \.isWhitespace) || str!.hasPrefix("/"), let img = NSImage(pasteboard: pb), let a = image(img) {
             return [a]
         }
-        if let str, isLarge(str) { return [pasted(str)] }
+        if let str, isHuge(str), let a = pasted(str) { return [a] }
         return nil
     }
 
-    static func pasted(_ text: String) -> Attachment {
-        Attachment(id: UUID().uuidString, kind: .text, name: "Pasted text", text: text)
+    /// A huge paste, saved beside pasted images and sent as its path: the
+    /// agent reads it with its file tool.
+    static func pasted(_ text: String) -> Attachment? {
+        let id = UUID().uuidString.prefix(8).lowercased()
+        let url = dir.appendingPathComponent("pasted-\(id).txt")
+        guard (try? text.write(to: url, atomically: true, encoding: .utf8)) != nil else { return nil }
+        return Attachment(id: String(id), kind: .text, name: "Pasted text", path: url.path, text: text, lines: lineCount(text))
     }
 
-    var lines: Int { text.split(separator: "\n", omittingEmptySubsequences: false).count }
+    static func lineCount(_ text: String) -> Int {
+        text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).count - (text.last?.isNewline == true ? 1 : 0)
+    }
 
-    static func isLarge(_ text: String) -> Bool { text.count > 1200 || text.split(separator: "\n", omittingEmptySubsequences: false).count > 15 }
+    /// A log's or a file's worth: over 200 lines (a prompt or a dictation runs
+    /// to tens at most) or 20,000 characters (about seven pages, and the most
+    /// the server takes in one message). Anything smaller pastes as text.
+    static func isHuge(_ text: String) -> Bool { text.utf16.count > 20_000 || lineCount(text) > 200 }
+
+    /// A text chip back in a message as text, where it was going: after what's typed.
+    static func inline(_ a: Attachment, after text: String) -> String {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? a.text : t + "\n\n" + a.text
+    }
 
     static func compose(_ text: String, _ items: [Attachment]) -> String {
         var out = text.trimmingCharacters(in: .whitespacesAndNewlines)
         for a in items {
             switch a.kind {
-            case .text: out += "\n\n```\n\(a.text)\n```"
             case .image: out += "\n\n[Attached image, read it with your file tool: \(a.path)]"
-            case .file: out += "\n\n[Attached file: \(a.path)]"
+            case .text, .file: out += "\n\n[Attached file: \(a.path)]"
             case .session: out += "\n\n[Referenced session \"\(a.name)\": read its briefing (with the path to its full transcript) at \(a.path)]"
             }
         }
@@ -269,6 +283,8 @@ struct Attachment: Identifiable, Hashable {
 
 struct AttachmentChip: View {
     let item: Attachment
+    /// A text chip's click: back into the message as text.
+    var edit: () -> Void = {}
     let remove: () -> Void
     @StateObject private var hover = Box(false)
 
@@ -276,47 +292,63 @@ struct AttachmentChip: View {
     var isImage: Bool { item.kind == .image }
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 8.z) {
             Group {
                 if isImage, let img = thumb.v {
                     Image(nsImage: img).resizable().scaledToFill()
                 } else if item.kind == .file {
                     FileGlyph(name: item.name, size: 20).frame(maxWidth: .infinity, maxHeight: .infinity).background(T.hover)
                 } else {
-                    Image(systemName: isImage ? "photo" : item.kind == .text ? "text.alignleft" : item.kind == .session ? "number" : "doc").font(.system(size: 13)).foregroundStyle(T.text2)
+                    Image(systemName: isImage ? "photo" : item.kind == .text ? "text.alignleft" : item.kind == .session ? "number" : "doc").font(T.ui(13)).foregroundStyle(T.text2)
                         .frame(maxWidth: .infinity, maxHeight: .infinity).background(T.hover)
                 }
             }
-            .frame(width: isImage ? 48 : 34, height: isImage ? 48 : 34)
-            .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .frame(width: isImage ? 48.z : 34.z, height: isImage ? 48.z : 34.z)
+            .clipShape(RoundedRectangle(cornerRadius: 6.z, style: .continuous))
             if !isImage {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(item.name).font(T.ui(12, .medium)).foregroundStyle(T.text).lineLimit(1)
-                    Text(item.kind == .text ? "\(item.lines) lines" : item.kind == .session ? "Session" : "File").font(T.ui(11)).foregroundStyle(T.text3)
+                    Text(verbatim: detail).font(T.ui(11)).foregroundStyle(T.text3)
                 }
-                .frame(maxWidth: 150, alignment: .leading)
+                .frame(maxWidth: 150.z, alignment: .leading)
             }
         }
-        .padding(isImage ? 3 : 5).padding(.trailing, isImage ? 0 : 6)
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(T.panel))
-        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(T.line, lineWidth: 1))
+        .padding(isImage ? 3.z : 5.z).padding(.trailing, isImage ? 0 : 6.z)
+        .background(RoundedRectangle(cornerRadius: 9.z, style: .continuous).fill(T.panel))
+        .overlay(RoundedRectangle(cornerRadius: 9.z, style: .continuous).stroke(T.line, lineWidth: 1))
         .overlay(alignment: .topTrailing) {
             Button(action: remove) {
-                Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(T.text)
-                    .frame(width: 16, height: 16).background(Circle().fill(T.selected)).overlay(Circle().stroke(T.line, lineWidth: 1))
+                Image(systemName: "xmark").font(T.ui(8, .bold)).foregroundStyle(T.text)
+                    .frame(width: 16.z, height: 16.z).background(Circle().fill(T.selected)).overlay(Circle().stroke(T.line, lineWidth: 1))
             }
-            .buttonStyle(Pressable(scale: 0.85))
-            .offset(x: 6, y: -6)
+            .buttonStyle(Pressable())
+            .offset(x: 6.z, y: -6.z)
             .opacity(hover.v ? 1 : 0)
         }
         .hoverBox(hover)
-        .help(item.kind == .text ? String(item.text.prefix(400)) : isImage ? "Image: click to preview" : item.path)
-        .onTapGesture { if !item.path.isEmpty { preview.v = URL(fileURLWithPath: item.path) } }
+        .help(tip)
+        .onTapGesture { if item.kind == .text { edit() } else if !item.path.isEmpty { preview.v = URL(fileURLWithPath: item.path) } }
         .quickLookPreview($preview.v)
         .task(id: item.path) { if isImage { thumb.v = await Thumbs.load(item.path, max: 48) } }
     }
     @StateObject private var preview = Box<URL?>(nil)
     @StateObject private var thumb = Box<NSImage?>(nil)
+
+    var detail: String {
+        switch item.kind {
+        case .text: return item.lines == 1 ? "1 line" : "\(item.lines) lines"
+        case .session: return "Session"
+        default: return "File"
+        }
+    }
+
+    var tip: String {
+        switch item.kind {
+        case .text: return "Click to edit as text\n\n\(item.text.prefix(400))"
+        case .image: return "Image: click to preview"
+        default: return item.path
+        }
+    }
 }
 
 // MARK: - Files in sent messages
@@ -380,14 +412,14 @@ struct MessageFiles: View {
     var body: some View {
         let images = files.filter { $0.kind == .image }
         let others = files.filter { $0.kind != .image }
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 8.z) {
             if !images.isEmpty {
-                HStack(alignment: .top, spacing: 8) {
+                HStack(alignment: .top, spacing: 8.z) {
                     ForEach(images) { a in ImageTile(item: a) { preview.v = URL(fileURLWithPath: a.path) } }
                 }
             }
             if !others.isEmpty {
-                HStack(spacing: 8) {
+                HStack(spacing: 8.z) {
                     ForEach(others) { a in FileTile(item: a) { preview.v = URL(fileURLWithPath: a.path) } }
                 }
             }
@@ -404,20 +436,19 @@ struct ImageTile: View {
     @StateObject private var hover = Box(false)
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 8.z, style: .continuous)
         Group {
             if let i = img.v {
-                let h: CGFloat = 120
-                let w = min(260, max(60, h * i.size.width / max(1, i.size.height)))
+                let h = 120.z
+                let w = min(260.z, max(60.z, h * i.size.width / max(1, i.size.height)))
                 Image(nsImage: i).resizable().scaledToFill().frame(width: w, height: h).clipped()
             } else {
-                Image(systemName: missing.v ? "photo.badge.exclamationmark" : "photo").font(.system(size: 18)).foregroundStyle(T.text3)
-                    .frame(width: 120, height: 120).background(T.hover)
+                Image(systemName: missing.v ? "photo.badge.exclamationmark" : "photo").font(T.ui(18)).foregroundStyle(T.text3)
+                    .frame(width: 120.z, height: 120.z).background(T.hover)
             }
         }
         .clipShape(shape)
         .overlay(shape.stroke(hover.v ? T.accent.opacity(0.6) : T.line, lineWidth: 1))
-        .scaleEffect(hover.v ? 1.015 : 1)
         .contentShape(shape)
         .onTapGesture(perform: open)
         .hoverBox(hover)
@@ -437,18 +468,18 @@ struct FileTile: View {
 
     var body: some View {
         let exists = FileManager.default.fileExists(atPath: item.path)
-        HStack(spacing: 8) {
-            Image(nsImage: NSWorkspace.shared.icon(forFile: item.path)).resizable().frame(width: 28, height: 28)
+        HStack(spacing: 8.z) {
+            Image(nsImage: NSWorkspace.shared.icon(forFile: item.path)).resizable().frame(width: 28.z, height: 28.z)
             VStack(alignment: .leading, spacing: 1) {
                 Text(item.name).font(T.ui(12, .medium)).foregroundStyle(T.text).lineLimit(1)
                 Text(exists ? (item.path as NSString).deletingLastPathComponent.replacingOccurrences(of: NSHomeDirectory(), with: "~") : "Missing")
                     .font(T.ui(11)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.head)
             }
-            .frame(maxWidth: 220, alignment: .leading)
+            .frame(maxWidth: 220.z, alignment: .leading)
         }
-        .padding(6).padding(.trailing, 6)
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(hover.v ? T.hover : T.panel))
-        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(T.line, lineWidth: 1))
+        .padding(6.z).padding(.trailing, 6.z)
+        .background(RoundedRectangle(cornerRadius: 9.z, style: .continuous).fill(hover.v ? T.hover : T.panel))
+        .overlay(RoundedRectangle(cornerRadius: 9.z, style: .continuous).stroke(T.line, lineWidth: 1))
         .contentShape(Rectangle())
         .onTapGesture(perform: open)
         .hoverBox(hover)

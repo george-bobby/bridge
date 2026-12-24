@@ -34,19 +34,40 @@ const RUN_ID = "1700000001.000100";
 let server;
 
 test.before(async () => {
-  // A stand-in Codex: reads the prompt from stdin, prints `codex exec --json` events.
+  // A stand-in `codex app-server`: JSON-RPC on stdio, thread th-123 unless
+  // resumed, the turn's prompt appended to codex-prompt.txt, then one command
+  // and one reply.
   fs.writeFileSync(
-    ENV.CODEX_BIN,
-    `#!/bin/sh
-cat >> "${tmp}/codex-prompt.txt"
-printf '%s\\n' '{"type":"thread.started","thread_id":"th-123"}'
-printf '%s\\n' '{"type":"item.started","item":{"id":"i1","type":"command_execution","command":"ls","status":"in_progress"}}'
-printf '%s\\n' '{"type":"item.completed","item":{"id":"i1","type":"command_execution","command":"ls","aggregated_output":"a.txt\\n","exit_code":0,"status":"completed"}}'
-printf '%s\\n' '{"type":"item.completed","item":{"id":"i2","type":"agent_message","text":"Codex says hi"}}'
-printf '%s\\n' '{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":40,"output_tokens":7}}'
+    path.join(tmp, "fake-codex.js"),
+    `const fs = require("fs");
+let thread = "", buf = "";
+const out = (m) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\\n");
+const note = (method, params) => out({ method, params: { threadId: thread, turnId: "tu", ...params } });
+process.stdin.on("data", (c) => {
+  buf += c;
+  let i;
+  while ((i = buf.indexOf("\\n")) >= 0) {
+    const m = JSON.parse(buf.slice(0, i) || "{}");
+    buf = buf.slice(i + 1);
+    if (m.id == null) continue;
+    const p = m.params || {};
+    if (m.method === "thread/start") thread = "th-123";
+    if (m.method === "thread/resume") thread = p.threadId;
+    if (m.method !== "turn/start") { out({ id: m.id, result: m.method === "initialize" ? {} : { thread: { id: thread } } }); continue; }
+    fs.appendFileSync(${JSON.stringify(path.join(tmp, "codex-prompt.txt"))}, (p.input || []).map((b) => b.text).join(""));
+    out({ id: m.id, result: { turn: { id: "tu", status: "inProgress" } } });
+    const cmd = { type: "commandExecution", id: "i1", command: "ls", status: "inProgress", aggregatedOutput: null, exitCode: null };
+    note("item/started", { item: cmd });
+    note("item/completed", { item: { ...cmd, status: "completed", aggregatedOutput: "a.txt\\n", exitCode: 0 } });
+    note("item/completed", { item: { type: "agentMessage", id: "i2", text: "Codex says hi" } });
+    note("thread/tokenUsage/updated", { tokenUsage: { total: { totalTokens: 107 }, last: { totalTokens: 107, inputTokens: 100, cachedInputTokens: 40, cacheWriteInputTokens: 0, outputTokens: 7, reasoningOutputTokens: 0 }, modelContextWindow: 258400 } });
+    note("turn/completed", { turn: { id: "tu", status: "completed" } });
+  }
+});
+process.stdin.on("end", () => process.exit(0));
 `,
-    { mode: 0o755 },
   );
+  fs.writeFileSync(ENV.CODEX_BIN, `#!/bin/sh\nexec "${process.execPath}" "${path.join(tmp, "fake-codex.js")}" "$@"\n`, { mode: 0o755 });
   fs.mkdirSync(path.join(DATA, "runs"), { recursive: true });
   fs.writeFileSync(
     path.join(DATA, "runs", `${RUN_ID}.json`),
@@ -80,16 +101,26 @@ const post = (p, body, headers = {}) =>
 const get = (p, headers = {}) => fetch(URL_ + p, { headers }).then(async (r) => ({ status: r.status, ...(await r.json()) }));
 const summary = async () => (await get("/api/runs")).runs.find((r) => r.runId === RUN_ID);
 
-test("a dragged card keeps its column, doesn't count as activity, and unpins", async () => {
+test("a dragged card keeps its column, doesn't count as activity, and goes back to automatic", async () => {
   const before = await summary();
   assert.strictEqual(before.board, "");
-  assert.strictEqual((await post(`/api/runs/${RUN_ID}/board`, { column: "review" })).ok, true);
+  assert.strictEqual((await post(`/api/runs/${RUN_ID}/board`, { column: "done" })).ok, true);
   const after = await summary();
-  assert.strictEqual(after.board, "review");
+  assert.strictEqual(after.board, "done");
   assert.strictEqual(after.updatedAt, before.updatedAt, "moving a card must not bump updatedAt");
-  assert.strictEqual((await post(`/api/runs/${RUN_ID}/board`, { column: "nowhere" })).status, 400);
+  for (const column of ["nowhere", "backlog", "review", "pinned"]) assert.strictEqual((await post(`/api/runs/${RUN_ID}/board`, { column })).status, 400, column);
   await post(`/api/runs/${RUN_ID}/board`, { column: "" });
   assert.strictEqual((await summary()).board, "");
+});
+
+test("a card dragged out of Pinned moves and unpins in one write", async () => {
+  await post(`/api/runs/${RUN_ID}/pin`, { pinned: true });
+  assert.strictEqual((await post(`/api/runs/${RUN_ID}/board`, { column: "nowhere", pinned: false })).status, 400);
+  assert.strictEqual((await summary()).pinned, true, "a refused move leaves the pin");
+  await post(`/api/runs/${RUN_ID}/board`, { column: "doing", pinned: false });
+  const s = await summary();
+  assert.deepStrictEqual([s.board, s.pinned], ["doing", false]);
+  await post(`/api/runs/${RUN_ID}/board`, { column: "" });
 });
 
 test("search finds text inside a transcript, not just the thread", async () => {

@@ -31,7 +31,9 @@ function writeFixtures(home) {
   fs.mkdirSync(repo, { recursive: true });
 
   // Claude Code: a session with a slash command, a reminder, a sidechain
-  // (a subagent's line) and a custom title; plus a file with no prompt at all.
+  // (a subagent's line), a background command whose end Claude Code sent as
+  // a prompt, a compaction, an editor's note on a prompt and a custom title;
+  // plus a file with no prompt at all.
   const cdir = path.join(home, ".claude", "projects", repo.replace(/[/.]/g, "-"));
   fs.mkdirSync(cdir, { recursive: true });
   const ts = (min) => new Date(Date.UTC(2026, 10, 20, 10, min)).toISOString();
@@ -46,8 +48,20 @@ function writeFixtures(home) {
       { type: "user", cwd: repo, timestamp: ts(2), message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu1", content: "41 export.csv" }] } },
       { type: "assistant", isSidechain: true, cwd: repo, timestamp: ts(2), message: { role: "assistant", content: [{ type: "text", text: "subagent says hi" }] } },
       { type: "assistant", cwd: repo, timestamp: ts(3), message: { model: "claude-opus-5-5", role: "assistant", content: [{ type: "text", text: "The last page is dropped by an off-by-one." }] } },
+      { type: "assistant", cwd: repo, timestamp: ts(3), message: { model: "claude-opus-5-5", role: "assistant", content: [{ type: "tool_use", id: "tu2", name: "Bash", input: { command: "for i in $(seq 1 40); do gh pr checks 42 --watch && break; sleep 60; done", run_in_background: true } }] } },
+      { type: "user", cwd: repo, timestamp: ts(3), message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu2", content: "Command running in background with ID: b1" }] } },
+      {
+        type: "user",
+        cwd: repo,
+        timestamp: ts(4),
+        origin: { kind: "task-notification" },
+        promptSource: "system",
+        message: { role: "user", content: '<task-notification>\n<task-id>b1</task-id>\n<tool-use-id>tu2</tool-use-id>\n<status>completed</status>\n<summary>Background command "for i in $(seq 1 40); do gh pr checks 42 --watch &amp;&amp; break; sleep 60; done" completed (exit code 0)</summary>\n</task-notification>' },
+      },
+      { type: "assistant", cwd: repo, timestamp: ts(4), message: { model: "claude-opus-5-5", role: "assistant", content: [{ type: "text", text: "CI is green." }] } },
       { type: "user", cwd: repo, timestamp: ts(4), message: { role: "user", content: [{ type: "text", text: "<system-reminder>ignore me</system-reminder>" }] } },
-      { type: "user", cwd: repo, timestamp: ts(5), message: { role: "user", content: "Fix it" } },
+      { type: "user", isCompactSummary: true, cwd: repo, timestamp: ts(5), message: { role: "user", content: "This session is being continued from a previous conversation that ran out of context. The summary below covers the earlier portion of the conversation.\n\nSummary:\n1. Primary Request and Intent: fix the CSV export." } },
+      { type: "user", cwd: repo, timestamp: ts(5), message: { role: "user", content: [{ type: "text", text: "<ide_opened_file>The user opened the file /x/paginate.js in the IDE. This may or may not be related to the current task.</ide_opened_file>" }, { type: "text", text: "Fix it" }] } },
       { type: "assistant", cwd: repo, timestamp: ts(6), message: { model: "claude-opus-5-5", role: "assistant", content: [{ type: "text", text: "Fixed in paginate.js." }] } },
       { type: "custom-title", customTitle: "Fix the CSV export", sessionId: CLAUDE_ID },
     ]),

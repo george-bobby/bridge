@@ -25,7 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// Dev aid: render every page of the window to PNGs, for checking the UI
     /// without screen-recording permission. `BRIDGE_SNAPSHOT_DIR=/tmp/x Bridge`.
     private func snapshots(to dir: String) {
-        let routes: [(String, Route)] = [("home", .home), ("board", .board), ("sessions", .sessions), ("archived", .sessions), ("pulls", .pulls), ("linear", .linear), ("vercel", .vercel), ("incidents", .incidents), ("granola", .granola), ("datadog", .datadog), ("modal", .modal), ("inbox", .inbox), ("inbox-decisions", .inbox), ("inbox-activity", .inbox), ("memory", .memory), ("memory-project", .memory), ("slack", .slack), ("usage", .usage), ("settings", .settings), ("compose", .compose), ("settings-general", .settings), ("settings-agents", .settings), ("settings-rules", .settings), ("settings-servers", .settings), ("settings-skills", .settings), ("skill-edit", .settings), ("settings-plugins", .settings), ("settings-tokens", .settings), ("settings-savers", .settings), ("tokens-mcp", .settings), ("mcp-tools", .settings), ("mcp-add", .settings), ("settings-sources", .settings), ("settings-projects", .settings), ("settings-notifications", .settings), ("settings-connect", .settings), ("connect-qr", .settings), ("settings-shortcuts", .settings), ("settings-advanced", .settings), ("settings-docs", .settings), ("restart", .settings), ("restart-owed", .settings)]
+        let routes: [(String, Route)] = [("home", .home), ("board", .board), ("sessions", .sessions), ("archived", .sessions), ("pulls", .pulls), ("linear", .linear), ("vercel", .vercel), ("incidents", .incidents), ("granola", .granola), ("datadog", .datadog), ("modal", .modal), ("aws", .aws), ("inbox", .inbox), ("inbox-decisions", .inbox), ("inbox-activity", .inbox), ("memory", .memory), ("memory-project", .memory), ("schedules", .schedules), ("schedule-edit", .schedules), ("schedule-new", .schedules), ("slack", .slack), ("usage", .usage), ("settings", .settings), ("compose", .compose), ("settings-general", .settings), ("settings-agents", .settings), ("agent-config", .settings), ("agent-config-error", .settings), ("agent-config-changed", .settings), ("settings-rules", .settings), ("settings-servers", .settings), ("settings-skills", .settings), ("skill-edit", .settings), ("settings-plugins", .settings), ("settings-tokens", .settings), ("settings-savers", .settings), ("tokens-mcp", .settings), ("mcp-tools", .settings), ("mcp-add", .settings), ("settings-sources", .settings), ("settings-projects", .settings), ("settings-connect", .settings), ("connect-qr", .settings), ("settings-shortcuts", .settings), ("settings-advanced", .settings), ("settings-docs", .settings), ("restart", .settings), ("restart-owed", .settings)]
         let browser = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_URL"]
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 8_000_000_000)
@@ -33,7 +33,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             let chat = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_CHAT"]
             if let s = model.boardSessions.first(where: { $0.id == chat }) ?? model.boardSessions.first(where: { $0.worked }) { pages.append(("chat", .session(s.id))) }
             pages.append(("palette", .board))
+            pages += [("vercel-out", .vercel), ("modal-out", .modal), ("aws-out", .aws), ("sources-out", .settings), ("vercel-sso", .vercel), ("aws-partial", .aws), ("sources-sso", .settings)]
             pages.append(("import", .home))
+            pages.append(("memory-type", .memory))
             pages += [("archive-dialog", .sessions), ("archive-dirty", .sessions)]
             if let last = pages.first(where: { $0.0 == "chat" }) {
                 pages.append(("collapsed", last.1))
@@ -45,11 +47,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             if let last = pages.first(where: { $0.0 == "chat" }) { pages.append(("changes", last.1)) }
             // The CSV chat's table, hovered: Copy table and Copy as image.
             if let csv = model.sessions.first(where: { $0.id.contains("1732530001") }) { pages.append(("table", .session(csv.id))) }
+            // The demo search chat's artifacts (or BRIDGE_SNAPSHOT_CHAT's): its cards, each format in its tab, one beside the chat,
+            // one edited while open; `artifact-<format>` (svg, image, pdf) and `artifact-explain` (the panel orchestrator's latest,
+            // opened from its card into this chat) when BRIDGE_SNAPSHOT_PAGES asks.
+            if let s = model.sessions.first(where: { $0.id == chat }) ?? model.sessions.first(where: { $0.id.contains("1732530004") }) {
+                let asked = (ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_PAGES"] ?? "").split(separator: ",").map(String.init).filter { ["artifact-svg", "artifact-image", "artifact-pdf", "artifact-explain"].contains($0) }
+                pages += (["artifact-card", "artifact", "artifact-mermaid", "artifact-markdown", "artifact-split", "artifact-edit"] + asked).map { ($0, .session(s.id)) }
+            }
             if let o = model.sessions.filter(\.isOrchestrator).max(by: { $0.j["messages"].int < $1.j["messages"].int }) { pages += [("project", .project(o.project)), ("git", .git(o.project))] }
             let hidden = model.sidebarHidden
             let folded = model.panelCollapsed
             let share = model.panelShare
             let restart = model.restart
+            let feeds = (model.vercel, model.modal, model.aws)
             if let only = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_PAGES"]?.split(separator: ",").map(String.init) {
                 pages = pages.filter { only.contains($0.0) }
             }
@@ -68,13 +78,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 if name == "preview", case .session(let id) = route, let s = model.sessions.first(where: { $0.id == id }), let p = model.previews(for: s).first {
                     model.openPreview(p.url, run: id); model.openPreview(p.url, run: id)   // twice: the second reuses the tab
                 }
-                if name.hasPrefix("split") || name.hasPrefix("messages") || name.hasPrefix("panel") || name == "tasks", case .session(let id) = route { model.panes = [Pane(run: id)]; model.focusedPane = 0 }
+                if name.hasPrefix("split") || name.hasPrefix("messages") || name.hasPrefix("panel") || name.hasPrefix("artifact") || name == "tasks", case .session(let id) = route { model.panes = [Pane(run: id)]; model.focusedPane = 0 }
                 // The details drawer unfolded in the second of two panes.
                 if name == "split-props", case .session(let id) = route { model.open(id); model.splitRight(); model.toggleDetails(model.panes.last?.id) }
                 if case .session(let id) = route { model.open(id) } else { model.route = route }
-                // Memory's Requests; memory-project: Edit on the newest request, its project's Memories with it open (Default's without one).
-                if name == "memory" { model.memoryTab = "requests" }
+                // Memory's Requests (memory-type: the newest request's type picker open, memory-type-pop.png); memory-project: Edit on the newest request, its project's Memories with it open (Default's without one).
+                if name == "memory" || name == "memory-type" { model.memoryTab = "requests" }
+                if name == "memory-type" || ComposerData.shared.snapshotOpen == "memory-type" { ComposerData.shared.snapshotOpen = name == "memory-type" ? name : "" }
                 if name == "memory-project" { let p = model.memoryProposals.first; model.openMemory(p?["project"].string ?? AppModel.rootId, proposal: p?["name"].string ?? "") }
+                // The schedule sheet: the first schedule open, and a new task schedule.
+                ScheduleStore.shared.draft = name == "schedule-edit" ? ScheduleStore.shared.list.first.map { ScheduleDraft($0) } : name == "schedule-new" ? ScheduleDraft(project: model.projects.last?.id ?? AppModel.rootId) : nil
                 if name == "split" { model.splitRight(); model.splitRight() }
                 if name == "split4" { for _ in 0..<3 { model.splitRight() } }
                 // Two sessions side by side, the first with its details drawer.
@@ -116,10 +129,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 } else if name == "restart-owed" {
                     model.restart = JSON(any: ["stale": [".env", "server/"]])
                 } else { model.restart = restart }
+                // The sources on a CLI's login signed out, or a Vercel team needing SSO and an AWS profile signed out (Logins.swift).
+                model.snapshotLogins(name, feeds)
+                if name == "sources-out" || name == "sources-sso" { model.settingsPane = "sources" }
                 if name == "mcp-tools" || name == "mcp-add" { model.settingsPane = "servers" }
                 // Settings › Tokens with the Workers' MCP picker open.
                 if name == "tokens-mcp" { model.settingsPane = "tokens" }
                 if name == "tokens-mcp" || ComposerData.shared.snapshotOpen == "mcp-worker" { ComposerData.shared.snapshotOpen = name == "tokens-mcp" ? "mcp-worker" : "" }
+                // Settings › Agents with Claude's config open in its editor (Config.swift `snapshot`).
+                if name.hasPrefix("agent-config") { model.settingsPane = "agents"; Task { await AgentConfigStore.shared.snapshot(name, model) } } else if AgentConfigStore.shared.open != nil { AgentConfigStore.shared.close() }
                 // Settings › Skills with a skill open in its editor.
                 if name == "skill-edit" { model.settingsPane = "skills"; model.editSkill = "" }
                 model.mcpSheet = name == "mcp-add" ? .add(.claude) : nil
@@ -157,6 +175,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     selectInTranscript()
                     wait = 800_000_000
                 }
+                if name.hasPrefix("artifact"), case .session(let id) = route {
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                    if name == "artifact-card" { model.messageNavs[id]?.toEnd(); wait = 1_200_000_000 }
+                    if name == "artifact-explain", let a = model.artifacts(model.panelRun).last { model.openArtifact(model.panelRun, a.id); try? await Task.sleep(nanoseconds: 5_000_000_000) }
+                    let format = ["artifact", "artifact-split", "artifact-edit"].contains(name) ? "html" : String(name.dropFirst(9))
+                    if name != "artifact-card", name != "artifact-explain", let a = model.artifacts(id).first(where: { $0.format == format }) {
+                        if name == "artifact-split" { model.openArtifactBeside(id, a.id) } else { model.openArtifact(id, a.id) }
+                        try? await Task.sleep(nanoseconds: 5_000_000_000)   // CDN libraries load
+                        if name == "artifact-edit" { editDemoArtifact(a); try? await Task.sleep(nanoseconds: 2_000_000_000) }
+                        // What Share and Open in Browser hand out, beside the PNG.
+                        if let url = ArtifactDocument.standalone(a), url.pathExtension == "html" { try? FileManager.default.removeItem(atPath: "\(dir)/\(name).html"); try? FileManager.default.copyItem(at: url, to: URL(fileURLWithPath: "\(dir)/\(name).html")) }
+                    }
+                }
                 try? await Task.sleep(nanoseconds: wait)
                 // A chat's transcript draws a beat after the rest of the page
                 // (the run is fetched, then its lazy stack lays out): catching
@@ -166,20 +197,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 // Written only once it does, so the check never sees an early
                 // blank file.
                 var rep: NSBitmapImageRep?
-                for _ in 0..<(name == "chat" ? 20 : 1) {
+                let transcript = name == "chat" || name == "artifact-card"
+                for _ in 0..<(transcript ? 20 : 1) {
                     guard let content = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil && $0.frame.width > 800 })?.contentView,
                           let view = content.superview ?? Optional(content),
                           let capture = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width * 2), pixelsHigh: Int(view.bounds.height * 2), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { break }
                     rep = capture
                     capture.size = view.bounds.size
                     view.cacheDisplay(in: view.bounds, to: capture)
-                    if name != "chat" || transcriptFilled(view) { break }
+                    await WebShot.paint(view, onto: capture)
+                    if !transcript || transcriptFilled(view) { break }
                     if case .session(let id) = route { model.messageNavs[id]?.toEnd() }
                     try? await Task.sleep(nanoseconds: 500_000_000)
                 }
                 if let rep { try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(name).png")) }
                 // A popover is a window of its own.
-                if name == "tokens-mcp" || name == "tasks" {
+                if name == "tokens-mcp" || name == "tasks" || name == "memory-type" {
                     for w in NSApp.windows where w.isVisible && w.frame.width <= 800 {
                         guard let v = w.contentView?.superview ?? w.contentView, v.bounds.width > 200, let r = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { continue }
                         v.cacheDisplay(in: v.bounds, to: r)
@@ -222,6 +255,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         guard let root = NSApp.windows.first(where: { $0.isVisible && $0.frame.width > 800 })?.contentView, let t = find(root) else { return }
         t.window?.makeFirstResponder(t)
         t.setSelectedRange(t.selectionRange(forProposedRange: NSRange(location: 12, length: 60), granularity: .selectByWord))
+    }
+
+    /// Snapshot page `artifact-edit`: the open demo chart changed on disk the
+    /// way an agent's edit lands (a whole new file); only in the demo's folder.
+    private func editDemoArtifact(_ a: Artifact) {
+        var data = a.path as NSString
+        for _ in 0..<4 { data = data.deletingLastPathComponent as NSString }
+        guard FileManager.default.fileExists(atPath: data.appendingPathComponent(".bridge-demo")), let text = try? String(contentsOfFile: a.path, encoding: .utf8) else { return }
+        let (from, to) = text.contains("all regions") ? ("all regions", "EU only") : ("EU only", "all regions")
+        try? text.replacingOccurrences(of: from, with: to).write(toFile: a.path, atomically: true, encoding: .utf8)
     }
 
     /// The smoke check's own test, in-process: the window's center quarter
@@ -284,6 +327,8 @@ let navOrder: [(label: String, icon: String, route: Route)] = [
     ("Sessions", "rectangle.stack", .sessions),
     ("Memory", "book.closed", .memory),
 ] + SourceKind.allCases.map { ($0.label, $0.icon, $0.route) } + [
+    // After the sources: ⌘1…⌘9 keep the pages they had.
+    ("Schedules", "clock", .schedules),
     ("Usage", "gauge.with.dots.needle.50percent", .usage),
 ]
 
@@ -309,9 +354,19 @@ struct BridgeCommands: Commands {
             Divider()
             HotkeyItem(model: model, id: "quote", title: "Quote in Reply", icon: "text.quote")
         }
+        CommandGroup(before: .toolbar) {
+            HotkeyItem(model: model, id: "reload", title: "Reload Page", icon: "arrow.clockwise")
+            HotkeyItem(model: model, id: "reload-fresh", title: "Reload Page Without Cache", icon: "arrow.triangle.2.circlepath")
+            Divider()
+        }
         CommandGroup(before: .sidebar) {
             HotkeyItem(model: model, id: "sidebar", title: "Toggle Sidebar", icon: "sidebar.left")
             HotkeyItem(model: model, id: "details", title: "Toggle Details", icon: "sidebar.right")
+            Divider()
+            let zoom = Zoom.shared.percent
+            HotkeyItem(model: model, id: "zoom-reset", title: "Actual Size", icon: "1.magnifyingglass").disabled(zoom == 100)
+            HotkeyItem(model: model, id: "zoom-in", title: "Zoom In", icon: "plus.magnifyingglass").disabled(zoom == Zoom.steps.last)
+            HotkeyItem(model: model, id: "zoom-out", title: "Zoom Out", icon: "minus.magnifyingglass").disabled(zoom == Zoom.steps.first)
             Divider()
         }
         CommandMenu("Go") {
@@ -331,12 +386,11 @@ struct BridgeCommands: Commands {
             HotkeyItem(model: model, id: "prev-chat", title: "Previous Chat", icon: "chevron.up")
             HotkeyItem(model: model, id: "next-chat", title: "Next Chat", icon: "chevron.down")
             Divider()
-            HotkeyItem(model: model, id: "orchestrator", title: "Ask the Orchestrator", icon: "sparkles")
-            HotkeyItem(model: model, id: "brief", title: "Ask for a Summary", icon: "sparkles.rectangle.stack")
+            HotkeyItem(model: model, id: "orchestrator", title: "Ask the Orchestrator", icon: "point.3.connected.trianglepath.dotted")
+            HotkeyItem(model: model, id: "brief", title: "Ask for a Summary", icon: ChatAsks.summaryIcon)
             HotkeyItem(model: model, id: "explain", title: "Explain This Chat", icon: "text.magnifyingglass")
             Divider()
             Button { model.addProject() } label: { Label("Add Project…", systemImage: "folder.badge.plus") }
-            HotkeyItem(model: model, id: "refresh", title: "Refresh", icon: "arrow.clockwise")
         }
     }
 }
@@ -345,24 +399,19 @@ struct BridgeCommands: Commands {
 
 struct RootView: View {
     @Environment(AppModel.self) var model
-    @Namespace private var nav
 
     var body: some View {
         HStack(spacing: 0) {
             if !model.sidebarHidden {
                 Sidebar()
                     .frame(width: T.sidebarWidth)
-                    .environment(\.navNS, nav)
                     .transition(.move(edge: .leading).combined(with: .opacity))
             }
             Workbench {
                 ZStack {
                     T.panel
-                    detail
-                        .id(model.pageId)
-                        .transition(.page)
+                    detail.id(model.pageId)
                 }
-                .animation(M.page, value: model.pageId)
             }
             .background(T.panel)
             // A page's own minimum width must never grow the window.
@@ -376,22 +425,21 @@ struct RootView: View {
         }
         .onAppear { Keys.install(model); ConsoleStore.shared.model = model }
         .onReceive(NotificationCenter.default.publisher(for: .richDocLink)) { model.openDocs($0.object as? String ?? "") }
-        .background(VisualEffect(material: .sidebar))
-        .background(T.bg.opacity(0.55))
+        .background(T.bg)
         .background(WindowChrome(center: Chrome.center(sidebarHidden: model.sidebarHidden)))
         .contentShape(Rectangle())
         .gesture(SpatialTapGesture(count: 2).onEnded { if $0.location.y <= T.headerHeight + T.panelInset { titleBarDoubleClick() } })
         .ignoresSafeArea()
         .overlay(alignment: .topLeading) {
-            HStack(spacing: 2) {
+            HStack(spacing: 2.z) {
                 IconButton(icon: "sidebar.left", help: "\(model.sidebarHidden ? "Show" : "Hide") sidebar (\(KeyMap.shared.label("sidebar")))") { model.toggleSidebar() }
                 IconButton(icon: "chevron.left", help: "Back (\(KeyMap.shared.label("back")))") { model.back() }
                     .disabled(model.backStack.isEmpty)
                 IconButton(icon: "chevron.right", help: "Forward (\(KeyMap.shared.label("forward")))") { model.forward() }
                     .disabled(model.forwardStack.isEmpty)
             }
-            .frame(height: 28)
-            .padding(.leading, Chrome.buttonsLeft).padding(.top, Chrome.center(sidebarHidden: model.sidebarHidden) - 14)
+            .frame(height: 28.z)
+            .padding(.leading, Chrome.buttonsLeft).padding(.top, Chrome.center(sidebarHidden: model.sidebarHidden) - 14.z)
             .ignoresSafeArea()
         }
         .overlay {
@@ -401,19 +449,20 @@ struct RootView: View {
                     .transition(.opacity)
             }
         }
-        .overlay { if model.paletteOpen { CommandPalette().transition(.panel) } }
-        .overlay { if model.importOpen { ImportSheet().transition(.panel) } }
-        .overlay { if let s = model.mcpSheet { MCPSheetHost(sheet: s).transition(.panel) } }
-        .overlay { if let a = model.archiveAsk { ArchiveSheet(ask: a).padding(.top, 120).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).transition(.panel) } }
-        .overlay { if let a = model.pairAsk { PairSheet(ask: a).padding(.top, 120).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).transition(.panel) } }
+        .overlay { if model.paletteOpen { CommandPalette().transition(.opacity) } }
+        .overlay { if model.importOpen { ImportSheet().transition(.opacity) } }
+        .overlay { if let s = model.mcpSheet { MCPSheetHost(sheet: s).transition(.opacity) } }
+        .overlay { if let a = model.archiveAsk { ArchiveSheet(ask: a).padding(.top, 120.z).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).transition(.opacity) } }
+        .overlay { if let a = model.pairAsk { PairSheet(ask: a).padding(.top, 120.z).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).transition(.opacity) } }
+        .overlay { ScheduleSheetHost() }
         .overlay(alignment: .bottom) { ToastView() }
         .overlay { if !model.connected && !model.everConnected { ConnectingView().transition(.opacity) } }
-        .animation(M.pop, value: model.paletteOpen)
-        .animation(M.pop, value: model.importOpen)
-        .animation(M.pop, value: model.mcpSheet)
-        .animation(M.pop, value: model.archiveAsk?.id)
-        .animation(M.pop, value: model.pairAsk == nil)
-        .animation(M.page, value: model.everConnected)
+        .animation(M.snappy, value: model.paletteOpen)
+        .animation(M.snappy, value: model.importOpen)
+        .animation(M.snappy, value: model.mcpSheet)
+        .animation(M.snappy, value: model.archiveAsk?.id)
+        .animation(M.snappy, value: model.pairAsk == nil)
+        .animation(M.snappy, value: model.everConnected)
     }
 
     @ViewBuilder var detail: some View {
@@ -431,7 +480,9 @@ struct RootView: View {
         case .granola: GranolaView()
         case .datadog: DatadogView()
         case .modal: ModalView()
+        case .aws: AWSView()
         case .memory: MemoryView()
+        case .schedules: SchedulesView()
         case .settings: SettingsView()
         case .compose: ComposePage()
         case .session, .project, .git: ChatPage()
@@ -450,29 +501,12 @@ struct RootView: View {
     }
 }
 
-private struct NavNamespaceKey: EnvironmentKey { static let defaultValue: Namespace.ID? = nil }
-extension EnvironmentValues {
-    var navNS: Namespace.ID? {
-        get { self[NavNamespaceKey.self] }
-        set { self[NavNamespaceKey.self] = newValue }
-    }
-}
-
+/// A sidebar row's fill: selected, hovered or none, changing at once.
 struct NavHighlight: View {
-    @Environment(\.navNS) private var ns
     let on: Bool
     let hover: Bool
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: 7, style: .continuous).fill(hover && !on ? T.sideHover : .clear)
-            if on {
-                if let ns {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous).fill(T.sideSelected).matchedGeometryEffect(id: "nav-selection", in: ns)
-                } else {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous).fill(T.sideSelected)
-                }
-            }
-        }
+        RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(on ? T.sideSelected : hover ? T.sideHover : .clear)
     }
 }
 
@@ -481,11 +515,11 @@ struct ConnectingView: View {
     var body: some View {
         ZStack {
             T.bg
-            VStack(spacing: 14) {
-                Logo(size: 56).modifier(Breathe()).padding(.bottom, 4)
+            VStack(spacing: 14.z) {
+                Logo(size: 56).padding(.bottom, 4.z)
                 if model.needsRoot { locate } else { starting }
                 if !model.serverError.isEmpty {
-                    Text(model.serverError).font(T.ui(12)).foregroundStyle(T.orange).multilineTextAlignment(.center).frame(maxWidth: 420).textSelection(.enabled)
+                    Text(model.serverError).font(T.ui(12)).foregroundStyle(T.orange).multilineTextAlignment(.center).frame(maxWidth: 420.z).textSelection(.enabled)
                 }
             }
         }
@@ -493,28 +527,18 @@ struct ConnectingView: View {
     }
 
     private var starting: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 14.z) {
             Text("Starting Bridge…").font(T.ui(13, .medium)).foregroundStyle(T.text2)
-            ProgressView().controlSize(.small)
+            ProgressView().controlSize(.small.z)
         }
     }
 
     private var locate: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 12.z) {
             Text("Bridge's server runs from a clone of its repo").font(T.ui(13, .medium)).foregroundStyle(T.text2)
             Text(verbatim: "git clone https://github.com/george-bobby/bridge.git").font(T.mono(12)).foregroundStyle(T.text3).textSelection(.enabled)
             Button("Choose folder…") { model.chooseRoot() }.buttonStyle(LButton(.primary))
         }
-    }
-}
-
-struct Breathe: ViewModifier {
-    @StateObject private var on = Box(false)
-    func body(content: Content) -> some View {
-        content
-            .scaleEffect(on.v ? 1.03 : 0.97)
-            .shadow(color: T.accent.opacity(on.v ? 0.5 : 0.18), radius: on.v ? 20 : 8, y: 4)
-            .onAppear { if !on.v { withAnimation(.easeInOut(duration: 1.4).repeatForever(autoreverses: true)) { on.v = true } } }
     }
 }
 
@@ -523,7 +547,7 @@ struct Breathe: ViewModifier {
 struct Logo: View {
     var size: CGFloat = 20
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: size.z * 0.225, style: .continuous)
         // Heavier strokes and no hangers at sidebar sizes, as the icon does at 16/32px.
         let small = size < 24
         ZStack {
@@ -534,7 +558,7 @@ struct Logo: View {
                 .fill(LinearGradient(colors: [Color(red: 0.48, green: 0.51, blue: 0.94), T.accent, Color(red: 0.23, green: 0.17, blue: 0.61)], startPoint: .top, endPoint: .bottom))
         }
         .overlay(shape.strokeBorder(Color.black.opacity(0.08), lineWidth: max(0.5, size * 0.012)))
-        .frame(width: size, height: size)
+        .frame(width: size.z, height: size.z)
     }
 }
 
@@ -571,7 +595,7 @@ struct SideLabel: View {
     init(_ text: String) { self.text = text }
     var body: some View {
         Text(text).font(T.ui(11.5, .semibold)).foregroundStyle(T.text3)
-            .padding(.horizontal, 10).padding(.top, 20).padding(.bottom, 6)
+            .padding(.horizontal, 10.z).padding(.top, 20.z).padding(.bottom, 6.z)
     }
 }
 
@@ -584,37 +608,37 @@ struct NavItem: View {
     var badge: Int = 0
     var count: Int = 0
     var hot = false
+    /// Quiet words in place of the counts ("Signed out").
+    var note = ""
     @StateObject private var hover = Box(false)
 
     var body: some View {
         let on = model.route == route || also.contains(model.route)
         Button { model.route = route } label: {
-            HStack(spacing: 10) {
-                NavIcon(icon: icon).frame(width: 18)
+            HStack(spacing: 10.z) {
+                NavIcon(icon: icon).frame(width: 18.z)
                     .foregroundStyle(on ? T.accent : T.text2)
-                    .symbolEffect(.bounce, value: on)
                 Text(label).font(T.ui(13.5, on ? .medium : .regular)).foregroundStyle(on ? T.text : T.text2)
                 Spacer()
                 if badge > 0 {
                     Text(verbatim: "\(badge)").font(T.ui(10.5, .semibold)).foregroundStyle(.white).monospacedDigit()
-                        .contentTransition(.numericText())
-                        .padding(.horizontal, 5).frame(minWidth: 17, minHeight: 16)
+                        .padding(.horizontal, 5.z).frame(minWidth: 17.z, minHeight: 16.z)
                         .background(Capsule().fill(hot ? T.orange : T.text3))
-                        .transition(.scale.combined(with: .opacity))
                 } else if count > 0 {
-                    HStack(spacing: 4) {
-                        if hot { Circle().fill(T.red).frame(width: 5, height: 5).transition(.scale) }
+                    HStack(spacing: 4.z) {
+                        if hot { Circle().fill(T.red).frame(width: 5.z, height: 5.z) }
                         Text(verbatim: "\(count)").font(T.ui(11.5)).foregroundStyle(T.text3).monospacedDigit()
-                            .contentTransition(.numericText())
                     }
+                } else if !note.isEmpty {
+                    Text(note).font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1)
                 }
             }
-            .padding(.horizontal, 10)
-            .frame(height: 32)
+            .padding(.horizontal, 10.z)
+            .frame(height: 32.z)
             .background(NavHighlight(on: on, hover: hover.v))
             .contentShape(Rectangle())
         }
-        .buttonStyle(Pressable(scale: 0.98))
+        .buttonStyle(Pressable())
         .hoverBox(hover)
     }
 }
@@ -622,6 +646,9 @@ struct NavItem: View {
 struct SessionNavItem: View {
     @Environment(AppModel.self) var model
     let session: Session
+    /// How far its icon and title sit in, under a project's name; the fill
+    /// and the trailing markers keep the sidebar's full width.
+    var indent: CGFloat = 0
     @StateObject private var hover = Box(false)
     @StateObject private var card = HoverIntent(delay: 0.6)
 
@@ -629,18 +656,18 @@ struct SessionNavItem: View {
         let on = model.route == .session(session.id)
         let pr = model.pr(for: session.prUrl)
         let twoLine = subtitle != nil || pr != nil || !session.prUrl.isEmpty
-        HStack(alignment: twoLine ? .top : .center, spacing: 10) {
-            SessionIcon(session: session).frame(width: 18, height: 18)
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(alignment: twoLine ? .top : .center, spacing: 10.z) {
+            SessionIcon(session: session).frame(width: 18.z, height: 18.z)
+            VStack(alignment: .leading, spacing: 2.z) {
                 Text(session.title).font(T.ui(13, on ? .medium : .regular)).foregroundStyle(on ? T.text : T.text2).lineLimit(1)
                 metaLine(pr)
             }
-            Spacer(minLength: 4)
+            Spacer(minLength: 4.z)
             marker(twoLine)
         }
-        .padding(.horizontal, 10)
-        .padding(.vertical, twoLine ? 6 : 0)
-        .frame(minHeight: 30)
+        .padding(.leading, (10 + indent).z).padding(.trailing, 10.z)
+        .padding(.vertical, twoLine ? 6.z : 0)
+        .frame(minHeight: 30.z)
         .background(NavHighlight(on: on, hover: hover.v))
         .contentShape(Rectangle())
         // A tap, not a Button: a Button tracks the mouse itself and a drag
@@ -668,20 +695,21 @@ struct SessionNavItem: View {
 
 
     @ViewBuilder func marker(_ twoLine: Bool) -> some View {
-        if model.isAwaiting(session) { PulseDot(color: T.orange).padding(.top, twoLine ? 6 : 0).transition(.scale.combined(with: .opacity)) }
-        else if session.unread && !model.isLive(session) && model.route != .session(session.id) { Circle().fill(T.accent).frame(width: 6, height: 6).padding(.top, twoLine ? 6 : 0).transition(.scale.combined(with: .opacity)) }
+        if model.isAwaiting(session) { PulseDot(color: T.orange).padding(.top, twoLine ? 6.z : 0) }
+        else if session.unread && !model.isLive(session) && model.route != .session(session.id) { Circle().fill(T.accent).frame(width: 6.z, height: 6.z).padding(.top, twoLine ? 6.z : 0) }
     }
 
-    /// Under the title: what the session wants or is doing, else its PR
-    /// (state, number, CI) the way GitHub shows it.
+    /// Under the title, only what the icon can't say: the question a waiting
+    /// chat asks or a running one's declared phase, else its PR (state,
+    /// number, CI) the way GitHub shows it.
     @ViewBuilder func metaLine(_ pr: PullRequest?) -> some View {
         if let meta = subtitle {
-            Text(meta.0).font(T.ui(11.5)).foregroundStyle(meta.1).lineLimit(1).transition(.opacity)
+            Text(meta.0).font(T.ui(11.5)).foregroundStyle(meta.1).lineLimit(1)
         } else if let pr {
-            PRMetaLine(pr: pr, run: session.id).transition(.opacity)
+            PRMetaLine(pr: pr, run: session.id)
         } else if !session.prUrl.isEmpty {
-            HStack(spacing: 3) {
-                Image(systemName: "arrow.triangle.pull").font(.system(size: 10, weight: .semibold))
+            HStack(spacing: 3.z) {
+                Image(systemName: "arrow.triangle.pull").font(T.ui(10, .semibold))
                 Text(verbatim: session.prNumber).font(T.ui(11.5)).monospacedDigit()
             }
             .foregroundStyle(T.text3)
@@ -689,8 +717,8 @@ struct SessionNavItem: View {
     }
 
     var subtitle: (String, Color)? {
-        if model.isAwaiting(session) { return (session.askedFor.isEmpty ? "Waiting on you" : session.askedFor, T.orange) }
-        if model.isLive(session) { return (session.statusLine.isEmpty ? "Working…" : session.statusLine, T.yellow.opacity(0.85)) }
+        if model.isAwaiting(session) { return session.askedFor.isEmpty ? nil : (session.askedFor, T.orange) }
+        if model.isLive(session) { return session.statusLine.isEmpty ? nil : (session.statusLine, T.text3) }
         return nil
     }
 }
@@ -701,32 +729,35 @@ struct PRMetaLine: View {
     let pr: PullRequest
     var run: String? = nil
     var body: some View {
-        // The diff size goes first when the row is tight: a row wider than
-        // the sidebar would push the whole sidebar sideways.
+        // A tight row drops the diff size, then approval and preview, then
+        // the checks: a row wider than the sidebar would push the whole
+        // sidebar sideways, and a chat under a project has 28pt less room.
         ViewThatFits(in: .horizontal) {
-            line(diff: true)
-            line(diff: false)
+            line(keep: 3)
+            line(keep: 2)
+            line(keep: 1)
+            line(keep: 0)
         }
     }
 
-    func line(diff: Bool) -> some View {
-        HStack(spacing: 5) {
+    func line(keep: Int) -> some View {
+        HStack(spacing: 5.z) {
             PRBadge(pr: pr)
-            if ChecksBadge(pr: pr).look != nil {
+            if keep >= 1, ChecksBadge(pr: pr).look != nil {
                 Text("·").font(T.ui(11.5)).foregroundStyle(T.text3)
                 ChecksBadge(pr: pr)
             }
-            if pr.open && pr.review == "APPROVED" {
+            if keep >= 2, pr.open && pr.review == "APPROVED" {
                 Text("·").font(T.ui(11.5)).foregroundStyle(T.text3)
                 Text("approved").font(T.ui(11.5)).foregroundStyle(T.green)
             }
-            if pr.open, let p = pr.preview {
+            if keep >= 2, pr.open, let p = pr.preview {
                 Text("·").font(T.ui(11.5)).foregroundStyle(T.text3)
                 PreviewChip(preview: p, run: run, compact: true)
             }
-            Spacer(minLength: 4)
-            if diff && pr.open && pr.additions + pr.deletions > 0 {
-                HStack(spacing: 4) {
+            Spacer(minLength: 4.z)
+            if keep >= 3 && pr.open && pr.additions + pr.deletions > 0 {
+                HStack(spacing: 4.z) {
                     Text(verbatim: "+\(pr.additions)").foregroundStyle(T.green)
                     Text(verbatim: "−\(pr.deletions)").foregroundStyle(T.red)
                 }
@@ -756,14 +787,14 @@ struct SessionIcon: View {
 /// A faint ring with a third of it turning clockwise once a second, round a dot.
 struct LiveIcon: View {
     var size: CGFloat = 14
-    var body: some View { LayerIcon(kind: .live).frame(width: size, height: size).allowsHitTesting(false) }
+    var body: some View { LayerIcon(kind: .live).frame(width: size.z, height: size.z).allowsHitTesting(false) }
 }
 
 /// A dot with a ring swelling out of it and fading, every 1.4 s.
 struct PulseDot: View {
     let color: Color
     var size: CGFloat = 6
-    var body: some View { LayerIcon(kind: .pulse(NSColor(color))).frame(width: size, height: size).allowsHitTesting(false) }
+    var body: some View { LayerIcon(kind: .pulse(NSColor(color))).frame(width: size.z, height: size.z).allowsHitTesting(false) }
 }
 
 /// LiveIcon and PulseDot, turned by Core Animation in the render server: a
@@ -913,20 +944,20 @@ struct ToastView: View {
     var body: some View {
         Group {
             if let t = model.toast {
-                HStack(spacing: 8) {
+                HStack(spacing: 8.z) {
                     Image(systemName: model.toastBad ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                         .foregroundStyle(model.toastBad ? T.red : T.green)
                     Text(t).font(T.ui(12.5)).foregroundStyle(T.text).lineLimit(2)
                 }
-                .padding(.horizontal, 14).padding(.vertical, 9)
+                .padding(.horizontal, 14.z).padding(.vertical, 9.z)
                 .background(.regularMaterial, in: Capsule())
                 .overlay(Capsule().stroke(T.line, lineWidth: 1))
                 .shadow(color: T.shade.opacity(0.35), radius: 18, y: 6)
-                .padding(.bottom, 22)
-                .transition(.move(edge: .bottom).combined(with: .opacity).combined(with: .scale(scale: 0.9)))
+                .padding(.bottom, 22.z)
+                .transition(.opacity)
             }
         }
-        .animation(M.pop, value: model.toast)
+        .animation(M.snappy, value: model.toast)
     }
 }
 
@@ -944,33 +975,33 @@ struct MenuBarPanel: View {
                 Spacer()
                 Text(verbatim: "\(model.liveCount) running").font(T.ui(11.5)).foregroundStyle(T.text3)
             }
-            .padding(12)
+            .padding(12.z)
             Hairline()
             let needs = model.boardSessions.filter { model.column(of: $0) == .needs }
             let live = model.runningSessions
             if needs.isEmpty && live.isEmpty {
-                Text("Nothing running, nothing waiting.").font(T.ui(12)).foregroundStyle(T.text3).padding(12)
+                Text("Nothing running, nothing waiting.").font(T.ui(12)).foregroundStyle(T.text3).padding(12.z)
             }
             ForEach(needs + live) { s in
                 Button { show(s.id) } label: {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 8.z) {
                         SessionIcon(session: s)
                         Text(s.title).font(T.ui(12.5)).lineLimit(1)
                         Spacer()
                         Text(Fmt.ago(s.updatedAt)).font(T.ui(11)).foregroundStyle(T.text3)
                     }
-                    .padding(.horizontal, 12).frame(height: 30).contentShape(Rectangle())
+                    .padding(.horizontal, 12.z).frame(height: 30.z).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
             Hairline()
             Button { show(nil) } label: {
                 HStack { Text("Open Bridge").font(T.ui(12.5)); Spacer() }
-                    .padding(.horizontal, 12).frame(height: 32).contentShape(Rectangle())
+                    .padding(.horizontal, 12.z).frame(height: 32.z).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         }
-        .frame(width: 320)
+        .frame(width: 320.z)
         .background(T.panel)
     }
 

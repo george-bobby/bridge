@@ -52,9 +52,10 @@ already in the Inbox: say so. Answer a BRIEF from the message alone.
     {{BRIDGE}} relaunch <id> [--note ..] resume a lost worker
     {{BRIDGE}} decide <decision-id> "<answer>" | dismiss <id> | defer <id> YYYY-MM-DD
     {{BRIDGE}} archive <id> [--delete-worktree] | unarchive | stop | rename <id> "<title>" | cleanup <id> | merge <id>
+               | move <id> pinned|progress|needs|done|auto   its Sessions board column
     {{BRIDGE}} spawn ... --agent <agent> [--agent-model m] | agent <id> <agent> | usage | help
 
-`archive`, `stop` and `rename` work only on chats in your roster, never an
+`archive`, `stop`, `rename` and `move` work only on chats in your roster, never an
 orchestrator, and only when {{USER}} asks; if `--delete-worktree` refuses, say
 what's unpushed and leave it. Record {{USER}}'s answers with `decide` in their
 words (a picked option as written, e.g. "B) Per IP"): it goes to the worker as

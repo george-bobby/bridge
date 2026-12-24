@@ -49,7 +49,11 @@ test("merges only with relay on, for any worker in the project", async () => {
   assert.deepStrictEqual(merged, []);
   projects.update("default", { relay: true });
   task("t-yours", "https://github.com/acme/web/pull/7");
+  const told = [];
+  const stop = require("../server/bus").listen((e, d) => told.push([e, d]));
   assert.strictEqual((await harness.merge("t-yours", { gh: gh() })).merged, true, "a worker you started is relay's too");
+  stop();
+  assert.ok(told.some(([e, d]) => e === "feed" && d.name === "pulls"), "the merge has the app read the GitHub feed again");
   merged.length = 0;
 });
 

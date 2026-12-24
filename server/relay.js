@@ -7,9 +7,9 @@
  * ones you start yourself too: they start in their working mode (working())
  * unless asked for another, their outcomes go to the project's orchestrator,
  * which answers and merges, and Bridge decides every prompt they raise (live)
- * but a Slack write, and logs each decision in one Inbox digest: plans are
+ * but a Slack write, and logs each decision in Inbox › Activity: plans are
  * approved and built, Linear and doc writes go out with their exact payload
- * in the digest, hard limits are refused with a reason the worker acts on.
+ * logged, hard limits are refused with a reason the worker acts on.
  * Off, nothing goes to the orchestrator and every prompt waits for you. The
  * orchestrator chat itself is yours either way.
  *
@@ -52,8 +52,8 @@ const MAIN = /^(main|master|trunk|develop|production|release)$/;
  *   relay on     deny        ask                deny         pass on bypass, else ask
  *
  * With relay on, the remaining asks are Bridge's (live(), from jobs.onAsk),
- * which allows them (Linear and doc writes with their exact payload in your
- * digest), except Slack and the other chat writes, which wait for you.
+ * which allows them (Linear and doc writes with their exact payload logged),
+ * except Slack and the other chat writes, which wait for you.
  */
 function gate(on, { category, hard = "", bypass = false } = {}) {
   if (hard) return on || bypass ? "deny" : "ask";
@@ -79,12 +79,14 @@ function recommended(ask) {
   return rec.length === 1 ? rec[0] : null;
 }
 
-/** Whether Bridge answers a report's question itself, and with what ("B) label"). */
-function autoAnswer(on, kind, ask) {
-  if (!on || kind !== "question") return null;
-  const r = recommended(ask);
+/** A report question's recommended option as its answer ("B) label"), or null: what relay and the Inbox's Answer All with Recommended send. */
+function pick(kind, ask) {
+  const r = kind === "question" && recommended(ask);
   return r ? `${r.key}) ${r.label}` : null;
 }
+
+/** Whether Bridge answers a report's question itself, and with what ("B) label"). */
+const autoAnswer = (on, kind, ask) => (on ? pick(kind, ask) : null);
 
 /**
  * A live AskUserQuestion: answers for every question when each has exactly one
@@ -115,9 +117,23 @@ function deletesData({ tool, input = {}, reason = "" } = {}) {
 }
 
 /**
+ * Whether the Inbox's Approve All may allow a live prompt left to you: only
+ * Claude Code's own prompt for a call the guard lets through. Never a call
+ * the guard puts to you on its exact payload (Slack, Linear and doc writes,
+ * merges, destructive git, other outward writes), a deletion, a question or
+ * plan, or a prompt only a person can answer.
+ */
+function routine({ tool, input = {}, verdict = null, requiresUser = false, reason = "" } = {}) {
+  if (tool === "AskUserQuestion" || tool === "ExitPlanMode" || verdict || requiresUser || /\(harness write policy\)/.test(String(reason))) return false;
+  return !deletesData({ tool, input, reason });
+}
+
+/**
  * What Bridge answers a live prompt with on its own, or null to leave it to
- * you: { behavior: "allow", answers?, log } or { behavior: "deny", message, log }.
- * `log` is one line for the digest, kept as it is: a write's exact payload.
+ * you: { behavior: "allow", answers?, log? } or { behavior: "deny", message, log }.
+ * `log` is one line for Activity, kept as it is: a write's exact payload. A
+ * prompt of Claude Code's own that relay allows has none: full access runs the
+ * same call without asking, and the chat shows it.
  *
  *   on            relay covers the chat
  *   verdict       the guard's verdict on the call, checked again by the server
@@ -126,7 +142,7 @@ function deletesData({ tool, input = {}, reason = "" } = {}) {
  *   bypass        the turn runs on "Bypass permissions"
  *   requiresUser  Claude Code says only a person can answer it
  *   reason        Claude Code's reason for asking (its own prompts)
- *   detail        the call in one line, for the digest
+ *   detail        the call in one line, for the log
  *
  * Relay off waits for you unless the turn has full access, which answers
  * Claude Code's own prompts (they still come for an rm it can't check). Relay
@@ -149,7 +165,7 @@ function live(on, { tool, input = {}, verdict = null, bypass = false, requiresUs
   if (tool === "ExitPlanMode") return on ? { behavior: "allow", log: `approved the plan${planTitle(input.plan)}` } : null;
   if (verdict && verdict.decision === "deny") return on || bypass ? { behavior: "deny", message: verdict.reason, log: `refused ${call} (${verdict.category || "hard limit"})` } : null;
   // Writes as you: a Slack (chat) write always waits for you on its card;
-  // relay sends Linear and doc writes, and your digest keeps the exact payload.
+  // relay sends Linear and doc writes, their exact payload logged.
   if (verdict && HARD.has(verdict.category)) return on && verdict.category !== "chat" ? { behavior: "allow", log: `allowed ${tool} (${verdict.category}): ${payload(tool, input)}` } : null;
   // Only a person can answer it: never allowed for you.
   if (requiresUser) {
@@ -162,13 +178,13 @@ function live(on, { tool, input = {}, verdict = null, bypass = false, requiresUs
     const limit = on ? "deleting data is a hard limit while relay is on" : "deleting data is a hard limit even with full access";
     return { behavior: "deny", message: `${reason ? `${String(reason).replace(/\.?$/, ".")} ` : ""}Bridge: ${limit}. Keep the data, remove only literal paths you created, or list it under Action requests for ${user}.`, log: `refused ${call} (deletes data)` };
   }
-  return on || bypass ? { behavior: "allow", log: `allowed ${call}` } : null;
+  return on || bypass ? { behavior: "allow" } : null;
 }
 
-/** Text as one line, for the digest. */
+/** Text as one line, for the log. */
 const flat = (s) => String(s).replace(/\s+/g, " ").trim();
 
-/** A plan's first line, for the digest: ` "Add the store"`, or "". */
+/** A plan's first line, for the log: ` "Add the store"`, or "". */
 function planTitle(plan) {
   const first = String(plan || "").split("\n").map((l) => l.replace(/^[\s#>*\d.)-]+/, "").trim()).find(Boolean);
   return first ? ` "${clip(flat(first), 100)}"` : "";
@@ -205,8 +221,8 @@ function mergeRefusal(on, { pr } = {}) {
 /** The orchestrator's relay line: one, the same until relay flips (cache-friendly). */
 function line(on, { user = "the user" } = {}) {
   return on
-    ? `Relay is on: every worker in this project reports to you, not ${user}, the ones ${user} starts too. Run them: settle their questions (\`decide\`, the option you'd recommend), merge green PRs (\`merge <id>\`, which archives the chat); Bridge relaunches lost ones, decides their prompts but Slack posts (${user} approves those) and logs it in ${user}'s digest. Tell ${user} only what needs them.`
+    ? `Relay is on: every worker in this project reports to you, not ${user}, the ones ${user} starts too. Run them: settle their questions (\`decide\`, the option you'd recommend), merge green PRs (\`merge <id>\`, which archives the chat); Bridge relaunches lost ones, decides their prompts but Slack posts (${user} approves those) and logs it in ${user}'s Activity. Tell ${user} only what needs them.`
     : `Relay is off: workers' outcomes go to ${user}'s Inbox, not to you.`;
 }
 
-module.exports = { covers, working, gate, denyReason, autoAnswer, autoQuestions, live, deletesData, ciGreen, mergeRefusal, line };
+module.exports = { covers, working, gate, denyReason, pick, autoAnswer, autoQuestions, live, routine, deletesData, ciGreen, mergeRefusal, line };

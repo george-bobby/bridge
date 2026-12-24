@@ -19,6 +19,7 @@ Each project's orchestrator is a chat that runs the project's work. Tell it what
 - It answers quick questions itself (where something is, what a task did, what's waiting), reading the code when it needs to.
 - It doesn't edit code or run long jobs: those go to a worker, so you never wait on the orchestrator.
 - It never posts to Slack or edits a ticket on its own initiative.
+- Asked to, it renames, stops or archives its chats, or moves them between the Sessions board's columns (Pinned, Progress, Needs You, Done, or back to where they'd land on their own).
 - A project's orchestrator sees that project's chats; Default's sees every chat.
 
 ### The panel
@@ -31,7 +32,7 @@ Its header has:
 - **Git**: Source Control for the project's own checkout: uncommitted changes, commit, sync with its upstream (fast-forward, then push; never a force-push) and the commit graph.
 - **Relay**: whether the project's workers run on their own (Bridge decides what they ask except Slack posts, the orchestrator handles their outcomes) or wait for you. See [Inbox and relay](inbox.md).
 
-A project with no chats yet shows a page that says "Start a worker with the orchestrator": the panel beside it is where you start.
+A project with no chats yet opens on an empty page with Ask the orchestrator: the panel beside it is where you start.
 
 ### Explain and Summary
 
@@ -40,29 +41,35 @@ Two buttons above the orchestrator's message box ask it for one of two things:
 - **Explain** (`⇧⌘U`): the chat you have open, in plain words: what it is, whether a PR is open and ready, the fix and where it lives in the code, what users see change, and open questions. It runs your own `/explain` skill or command when the orchestrator is on Claude Code and has one, else Bridge's built-in version. It's off on a project's page, where no chat is open.
 - **Summary** (`⇧⌘B`): where things stand right now and a catch-up on a stretch of time, 8 hours by default. Bridge gathers what needs you, your to-dos, what each worker is doing and what moved, and the orchestrator sums it up. The arrow beside it picks how far back: Summary of the Last 3 Hours, 8 Hours, 24 Hours or 3 Days. Typing `/brief 24h` does the same.
 
-Hover either one to see exactly what it sends.
+Hover either one to see exactly what it sends. The keys ask the orchestrator while you type in its message box, or when no chat is open; in a chat they ask the chat. A worker's message box has the same two buttons, which ask the worker itself (see [Workers and sessions](workers.md)).
 
 `/clear` in the orchestrator's message box (or Clear Chat… in its menu) starts it over with an empty chat, once you confirm. `/compact` shrinks its context instead (see [Tokens and usage](tokens.md)).
 
 ## Memory
 
-Each project has one memory, shared by Claude Code, Codex, Cursor and Devin: short notes on how the project works, one file each, with an index.
+Each project has one memory, shared by every agent: short notes on how the project works, one file each, with an index.
 
 - Agents don't edit the memory. They propose notes, and you approve, edit or discard each one on the Memory page (in the sidebar, `⌘4`), which has two tabs. A new proposal also sends a notification.
-- **Requests**: every project's proposals, from agents run inside or outside Bridge, newest first. Approve keeps one as written, Discard drops it, and Edit (or a click on the card) opens it in Memories to change before approving. A card warns when a note can't be approved as is (no description) or would change nothing.
+- **Requests**: every project's proposals, from agents run inside or outside Bridge, newest first. Approve keeps one as written, Discard drops it, and Edit (or a click on the card) opens it in Memories to change before approving. A card warns when a note can't be approved as is (no description, or no type Bridge knows) or would change nothing. Its type picker changes the note's type, and Approve waits until the note has a description and a type.
+- **Approve all** and **Discard all**, in the header while there are requests (or right-click Memory in the sidebar), decide every request at once, after a confirmation that counts them. Approve all leaves out the notes a card warns about and names them; Discard all drops every request.
+- Each note has one of the four types Claude Code's own memory uses: User (your role, expertise and working preferences), Feedback (corrections you give and approaches you confirm), Project (ongoing work, deadlines and decisions not in the code) and Reference (where to find things outside the repo, like a tracker).
 - **Memories**: one project's notes and the proposals waiting for it, picked in the header. A project's right-click menu in the sidebar (Memory) opens it there too. Edit a note and press `⌘S` to save it.
-- Agents are told to propose only durable facts a future agent would otherwise get wrong: your preferences and corrections, confirmed gotchas, where things live outside the repo. Not task progress, guesses, or what the repo, its docs or the memory already say.
+- Agents are told to propose only durable facts a future agent would otherwise get wrong: your preferences and corrections, confirmed gotchas, where things live outside the repo. Not task progress, guesses, or what the repo, its docs or the memory already say. They're told the four types too, in Bridge or not.
 - Bridge sessions read the memory's index with their instructions. Bridge also points each agent's own config at it (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` and Cursor's rules), so sessions you run outside Bridge read the same memory, and it turns Claude Code's own auto-memory off so there's only one.
 - What holds in every project goes in Settings › Rules instead (Rules for every project, in the Memory page's header): the house rules every agent reads, in Bridge or not.
 
 ## Per-project settings
 
-Settings › Projects lists every project. Pick one in its Automation section to set:
+Settings › Projects lists every project. Pick one in the Project settings header to set:
 
 - **Agent** (Default: the one in Settings › Agents): the agent the project's orchestrator and its new workers run on, so they always match. A worker started with another agent (New task's picker, `--agent`) keeps that one, and changing this never moves a worker mid-task. Picking an agent in the orchestrator's own composer changes this setting too; the orchestrator switches on its next turn with a handoff briefing.
 - **GitHub account**: workers in the project commit, push and use `gh` as this account. Your active `gh` account doesn't change.
 - **Linear team**: the team for the project's issues and branch names. None takes the project off Linear entirely: no tickets, and every Linear step drops out of its workers' and orchestrator's prompts.
 - **Orchestrator's MCP servers** and **Workers' MCP servers** (Default: Settings › Tokens): which MCP servers the project's Claude sessions load. Each one's tool names ride on every call, so load only what the project uses; the row shows what the choice costs a call.
+
+Below them, its Automation:
+
+- **Relay**: the orchestrator handles workers' routine approvals, logged in Inbox › Activity; off, they wait for you. It's also the orchestrator panel's switch.
 - **Merge PRs when green** (off): workers merge their own PR once CI passes and it's mergeable; never an admin merge.
 - **Review PRs** (off): run the review flow after opening a PR.
 - **Resolve review comments** (off): fix the real ones and reply to every thread.

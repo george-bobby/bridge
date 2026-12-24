@@ -87,17 +87,11 @@ const env = {
   // Personal API key for the Linear view. Read by the server only, never sent
   // to the app or a session; empty hides the view's data.
   linearApiKey: str("LINEAR_API_KEY"),
-  vercelToken: str("VERCEL_TOKEN"),
-  vercelTeamId: str("VERCEL_TEAM_ID"),
   incidentApiKey: str("INCIDENT_API_KEY"),
   granolaApiKey: str("GRANOLA_API_KEY"),
   datadogApiKey: str("DD_API_KEY"),
   datadogAppKey: str("DD_APP_KEY"),
   datadogSite: str("DD_SITE", "datadoghq.com"),
-  // Modal's token pair (modal.com › Settings › API Tokens) for the Modal feed;
-  // without it the feed uses the modal CLI's own ~/.modal.toml profile.
-  modalTokenId: str("MODAL_TOKEN_ID"),
-  modalTokenSecret: str("MODAL_TOKEN_SECRET"),
   // Slack user token (xoxp-) for the native Slack connector (server/slack.js).
   // Acts as you: no bot, nothing to add to a channel. Server-only, like the
   // Linear key.
@@ -149,6 +143,28 @@ const env = {
 
 /** PATH for a child process: EXTRA_PATH ahead of the server's own. */
 env.childPath = () => `${env.extraPath}:${process.env.PATH || "/usr/bin:/bin"}`;
+
+/** `gh` as your login shell finds it: the shell's PATH
+ *  (`shellPath`, from server/identity.js) in its own order first, so a
+ *  wrapper you put ahead of Homebrew's runs here too (mercor-proxy's shim,
+ *  through an org's IP allow list), then the children's PATH; EXTRA_PATH
+ *  needs no reordering for it. */
+const ghFound = new Map();
+env.ghBin = () => {
+  const dirs = `${env.shellPath || ""}:${env.childPath()}`;
+  if (!ghFound.has(dirs)) {
+    const runs = (f) => {
+      try {
+        fs.accessSync(f, fs.constants.X_OK);
+        return fs.statSync(f).isFile();
+      } catch {
+        return false;
+      }
+    };
+    ghFound.set(dirs, dirs.split(":").filter((d) => path.isAbsolute(d)).map((d) => path.join(d, "gh")).find(runs) || "gh");
+  }
+  return ghFound.get(dirs);
+};
 /** The environment a child process (a CLI, an agent) runs in: the server's,
  *  that PATH, `extra` on top. Without ACP_BACKEND, which Bridge inherits when
  *  it runs inside an IDE agent's session: Devin then says "Not logged in". */
@@ -160,14 +176,16 @@ env.childEnv = (extra = {}) => {
 
 // Server-only secret: keep it out of the environment every session inherits.
 delete process.env.LINEAR_API_KEY;
-delete process.env.VERCEL_TOKEN;
 delete process.env.INCIDENT_API_KEY;
 delete process.env.GRANOLA_API_KEY;
 delete process.env.DD_API_KEY;
 delete process.env.DD_APP_KEY;
+delete process.env.SLACK_USER_TOKEN;
+// The Vercel and Modal CLIs' own token variables, which an older .env holds:
+// set, they'd stand in for the CLI login in every session (logins.js reads the CLIs' logins).
+delete process.env.VERCEL_TOKEN;
 delete process.env.MODAL_TOKEN_ID;
 delete process.env.MODAL_TOKEN_SECRET;
-delete process.env.SLACK_USER_TOKEN;
 
 module.exports = env;
 

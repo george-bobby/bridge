@@ -12,7 +12,7 @@ Bridge itself runs on your Mac: a small Node server on `127.0.0.1` and the app t
 - Claude Code, signed in
 - The GitHub CLI, `gh`, signed in
 
-Codex, Cursor's agent CLI (`cursor-agent`) and the Devin CLI are optional: install and sign in to the ones you want workers on. Keys for Linear, Slack and the other sources are optional too (see [Sources](sources.md)).
+The other agents are optional (for Cursor, its agent CLI, `cursor-agent`): install and sign in to the ones you want workers on. Keys for Linear, Slack and the other sources are optional too (see [Sources](sources.md)).
 
 ## Install
 
@@ -42,7 +42,7 @@ Settings › Agents lists the agents Bridge finds on your `PATH`, with their ver
 ## Your first project
 
 1. Click **+** next to Projects in the sidebar and choose a git checkout.
-2. A project with no chats yet shows "Start a worker with the orchestrator": the orchestrator is the panel on the right.
+2. A project with no chats yet opens on an empty page, with its orchestrator in the panel on the right.
 3. Tell it what you want built. Or press `⌘N` for a new task and start a worker yourself.
 
 **Default**, first in the sidebar, is for work outside a repository: its sessions run in your home folder. See [Projects and orchestrators](projects.md).

@@ -144,52 +144,39 @@ struct ConnectSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Color.clear.frame(height: 0).task { await store.load() }
+            Color.clear.frame(height: 0).task { await store.load() }.onReload { _ in await store.load() }
             phone
-            mac
             browser
         }
     }
 
+    /// Pairing first, then what it runs on here: Paseo, Bridge's host in it, the plugin and the relay.
     var phone: some View {
-        SSection(title: "Your phone", detail: "Read, reply, steer, stop and answer questions from anywhere") {
-            if Prefs.hit(q, "pair phone connect qr code scan paseo mobile iphone ipad android host") {
-                SRow(title: "Pair a phone", detail: store.ready || !store.loaded ? "Scan a code with Paseo on your phone: Bridge joins it as a host of its own" : "Set up Bridge's host first") {
+        SSection(title: "Your phone", detail: "Every chat in the Paseo app, from anywhere") {
+            if Prefs.hit(q, "pair phone connect qr code scan paseo mobile iphone ipad android host download app store google play") {
+                SRow(title: "Pair a phone", detail: store.ready || !store.loaded ? "Scan a code with Paseo on your phone" : "Set up Bridge's host first") {
                     Button { model.openPairing() } label: { Label("Show QR code", systemImage: "qrcode") }
                         .buttonStyle(LButton(.primary))
                         .disabled(!store.ready)
                 }
             }
-            if Prefs.hit(q, "get download paseo app store google play iphone ipad android") {
-                SRow(title: "Get Paseo on your phone", detail: "Free, for iPhone, iPad and Android") {
-                    HStack(spacing: 8) {
-                        Button { openURL(PaseoLinks.appStore) } label: { Label("App Store", systemImage: "arrow.up.right") }.buttonStyle(LButton())
-                        Button { openURL(PaseoLinks.googlePlay) } label: { Label("Google Play", systemImage: "arrow.up.right") }.buttonStyle(LButton())
-                    }
-                }
-            }
-        }
-    }
-
-    var mac: some View {
-        SSection(title: "On this Mac", detail: "What your phone connects through") {
             if Prefs.hit(q, "paseo app install download") {
-                SRow(title: "Paseo", detail: "Bridge's host runs on Paseo's daemon, from the Paseo app") { paseoStatus }
+                SRow(title: "Paseo", detail: "The app on this Mac that Bridge's host runs in") { paseoStatus }
             }
             if Prefs.hit(q, "bridge host paseo daemon set up start port") {
-                SRow(title: "Bridge's host", detail: "A Paseo daemon of Bridge's own, on port \(String(store.port == 0 ? 6768 : store.port)): the app lists it beside your own Paseo") { hostStatus }
+                SRow(title: "Bridge's host", detail: "Bridge's own Paseo daemon, on port \(String(store.port == 0 ? 6768 : store.port))") { hostStatus }
             }
             if Prefs.hit(q, "bridge plugin paseo install reload chats mirror") {
                 SRow(title: "Bridge plugin", detail: pluginDetail) { pluginStatus }
             }
             if Prefs.hit(q, "relay end-to-end encrypted connection remote network") {
-                SRow(title: "Relay", detail: "End-to-end encrypted, with no port forwarding: Paseo can't read your code or chats") { relayStatus }
+                SRow(title: "Relay", detail: "End-to-end encrypted: Paseo can't read your code or chats") { relayStatus }
             }
         }
     }
 
     var browser: some View {
-        SSection(title: "The Inbox in a browser", detail: "Asks, Decisions, Activity, Memory and a message box, in any browser on your Wi-Fi") {
+        SSection(title: "The Inbox in a browser", detail: "Asks, Decisions, Activity, Memory and a message box, on your Wi-Fi") {
             if Prefs.hit(q, "browser inbox approvals page web wifi network mobile port message") {
                 SRow(title: "Browser Inbox", detail: pageDetail) { pageSwitch }
             }
@@ -212,12 +199,12 @@ struct ConnectSettings: View {
     var pageDetail: String {
         if let e = store.mobile["error"].nonEmpty { return e }
         let port = store.mobile["port"].int == 0 ? 4321 : store.mobile["port"].int
-        return store.mobileOn ? "On, on port \(String(port)): plain HTTP, so anyone on your Wi-Fi can read it as it goes by" : "Off: the page isn't served to your network"
+        return store.mobileOn ? "On port \(String(port)), over plain HTTP: anyone on your Wi-Fi can read it as it goes by" : ""
     }
 
     @ViewBuilder var pageSwitch: some View {
         if store.switching {
-            ProgressView().controlSize(.small)
+            ProgressView().controlSize(.small.z)
         } else {
             SToggle(on: Binding(get: { store.mobileOn }, set: { v in Task { await store.setMobile(v, model) } }))
         }
@@ -228,7 +215,7 @@ struct ConnectSettings: View {
     }
 
     var codeControl: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 10.z) {
             if !store.code.isEmpty { Text(verbatim: store.code).font(T.mono(20, .semibold)).foregroundStyle(T.text).textSelection(.enabled) }
             Button(store.code.isEmpty ? "Show code" : "New code") { Task { await store.newCode(model) } }
                 .buttonStyle(LButton(store.code.isEmpty ? .primary : .secondary))
@@ -258,17 +245,17 @@ struct ConnectSettings: View {
         if !store.loaded {
             Chip(text: "Checking…")
         } else if store.settingUp {
-            HStack(spacing: 8) {
-                ProgressView().controlSize(.small)
+            HStack(spacing: 8.z) {
+                ProgressView().controlSize(.small.z)
                 Text("Setting up…").font(T.ui(12)).foregroundStyle(T.text2)
             }
         } else if store.running {
-            VStack(alignment: .trailing, spacing: 3) {
+            VStack(alignment: .trailing, spacing: 3.z) {
                 Chip(text: "Running", dot: T.green)
                 if !store.version.isEmpty { Text(verbatim: store.version).font(T.mono(10.5)).foregroundStyle(T.text3).lineLimit(1) }
             }
         } else {
-            HStack(spacing: 8) {
+            HStack(spacing: 8.z) {
                 if store.setUp { Chip(text: "Stopped", dot: T.orange) }
                 Button(store.setUp ? "Start" : "Set up") { Task { await store.setup(model) } }
                     .buttonStyle(LButton(store.setUp ? .secondary : .primary))
@@ -295,7 +282,7 @@ struct ConnectSettings: View {
         } else if !store.running {
             Chip(text: "Not running", dot: T.text3)
         } else {
-            HStack(spacing: 8) {
+            HStack(spacing: 8.z) {
                 Chip(text: store.plugin == "missing" ? "Not installed" : store.plugin == "running" ? "Elsewhere" : "Not running", dot: store.plugin == "running" ? T.orange : T.red)
                 Button(store.plugin == "running" ? "Use this checkout" : "Repair") { Task { await store.setup(model) } }
                     .buttonStyle(LButton())
@@ -326,23 +313,23 @@ struct PairSheet: View {
         VStack(alignment: .leading, spacing: 0) {
             header
             Hairline()
-            HStack(alignment: .top, spacing: 22) {
-                code.frame(width: 208, height: 208)
+            HStack(alignment: .top, spacing: 22.z) {
+                code.frame(width: 208.z, height: 208.z)
                 steps
             }
-            .padding(20)
+            .padding(20.z)
             Hairline()
             footer
         }
-        .frame(width: 560)
+        .frame(width: 560.z)
         .floatingPanel()
         .onKeyPress(.escape) { model.pairAsk = nil; return .handled }
     }
 
     var header: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "iphone").font(.system(size: 13, weight: .medium)).foregroundStyle(T.accent)
-                .frame(width: 28, height: 28).background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(T.accentSoft))
+        HStack(spacing: 10.z) {
+            Image(systemName: "iphone").font(T.ui(13, .medium)).foregroundStyle(T.accent)
+                .frame(width: 28.z, height: 28.z).background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(T.accentSoft))
             VStack(alignment: .leading, spacing: 1) {
                 Text("Connect your phone").font(T.ui(14, .semibold)).foregroundStyle(T.text)
                 Text("Bridge's chats in the Paseo app, end-to-end encrypted").font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1)
@@ -350,13 +337,13 @@ struct PairSheet: View {
             Spacer()
             IconButton(icon: "xmark", help: "Close (Esc)") { model.pairAsk = nil }
         }
-        .padding(.horizontal, 16).padding(.vertical, 12)
+        .padding(.horizontal, 16.z).padding(.vertical, 12.z)
     }
 
     @ViewBuilder var code: some View {
-        let shape = RoundedRectangle(cornerRadius: 12, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 12.z, style: .continuous)
         if ask.loading {
-            ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity).background(T.panel, in: shape).overlay(shape.stroke(T.line, lineWidth: 1))
+            ProgressView().controlSize(.small.z).frame(maxWidth: .infinity, maxHeight: .infinity).background(T.panel, in: shape).overlay(shape.stroke(T.line, lineWidth: 1))
         } else if !ask.error.isEmpty || (ask.relay && ask.url.isEmpty) {
             placeholder(icon: "exclamationmark.triangle", text: ask.error.isEmpty ? "Paseo didn't make a code" : ask.error, action: "Try again") { model.openPairing() }
         } else if !ask.relay {
@@ -369,21 +356,21 @@ struct PairSheet: View {
     }
 
     func placeholder(icon: String, text: String, action: String, run: @escaping () -> Void) -> some View {
-        VStack(spacing: 10) {
-            Image(systemName: icon).font(.system(size: 18, weight: .medium)).foregroundStyle(T.text3)
+        VStack(spacing: 10.z) {
+            Image(systemName: icon).font(T.ui(18, .medium)).foregroundStyle(T.text3)
             Text(text).font(T.ui(12)).foregroundStyle(T.text2).multilineTextAlignment(.center).fixedSize(horizontal: false, vertical: true)
             Button(action, action: run).buttonStyle(LButton(.primary, small: true))
         }
-        .padding(16)
+        .padding(16.z)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(T.panel, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(T.line, lineWidth: 1))
+        .background(T.panel, in: RoundedRectangle(cornerRadius: 12.z, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 12.z, style: .continuous).stroke(T.line, lineWidth: 1))
     }
 
     var steps: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 16.z) {
             PairStep(n: 1, title: "Get Paseo on your phone") {
-                HStack(spacing: 12) {
+                HStack(spacing: 12.z) {
                     LinkButton("App Store") { openURL(PaseoLinks.appStore) }
                     LinkButton("Google Play") { openURL(PaseoLinks.googlePlay) }
                 }
@@ -397,11 +384,11 @@ struct PairSheet: View {
                 .font(T.ui(11.5)).foregroundStyle(T.text3).fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
-        .frame(height: 208)
+        .frame(height: 208.z)
     }
 
     var footer: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 8.z) {
             Button { copyToPasteboard(ask.url); model.say("Pairing link copied: paste it into Paseo on your phone") } label: { Label("Copy link", systemImage: "link") }
                 .buttonStyle(LButton())
                 .disabled(ask.url.isEmpty)
@@ -414,7 +401,7 @@ struct PairSheet: View {
                 .buttonStyle(LButton(.primary))
                 .keyboardShortcut(.defaultAction)
         }
-        .padding(.horizontal, 14).padding(.vertical, 12)
+        .padding(.horizontal, 14.z).padding(.vertical, 12.z)
     }
 }
 
@@ -424,11 +411,11 @@ struct PairStep<Extra: View>: View {
     @ViewBuilder var extra: () -> Extra
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 10) {
+        HStack(alignment: .firstTextBaseline, spacing: 10.z) {
             Text(verbatim: "\(n)").font(T.ui(11, .semibold)).foregroundStyle(T.accent)
-                .frame(width: 20, height: 20).background(Circle().fill(T.accentSoft))
+                .frame(width: 20.z, height: 20.z).background(Circle().fill(T.accentSoft))
                 .alignmentGuide(.firstTextBaseline) { $0[.bottom] - 6 }
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 4.z) {
                 Text(title).font(T.ui(13, .medium)).foregroundStyle(T.text).fixedSize(horizontal: false, vertical: true)
                 extra()
             }

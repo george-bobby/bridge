@@ -9,6 +9,8 @@ import SwiftUI
 // panel, ⌃⇧` adds a shell). A new shell starts in the folder of what's on
 // screen: the open session's worktree, else the filtered project, else the
 // Default project's folder. Unlike a chat's Terminal tab it never resumes an agent.
+// A shell can also run one command (`run`: a source's CLI login, Logins.swift):
+// its tab closes when the command succeeds and stays, with a shell, when it fails.
 
 @MainActor
 final class Shell: ObservableObject, Identifiable, @preconcurrency LocalProcessTerminalViewDelegate {
@@ -16,19 +18,26 @@ final class Shell: ObservableObject, Identifiable, @preconcurrency LocalProcessT
     let view = BridgeTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 260))
     @Published var title = ""
     @Published var dir: String
+    /// The command it runs, if any, shown as its tab's name until the shell names it.
+    let command: String
+    let name: String
     weak var store: ConsoleStore?
 
-    init(dir: String, store: ConsoleStore) {
+    init(dir: String, store: ConsoleStore, command: String = "", name: String = "") {
         self.dir = dir
         self.store = store
+        self.command = command
+        self.name = name
         view.processDelegate = self
-        view.run(TermSession.shell, ["-l", "-i"], environment: TermSession.environment(), in: dir)
+        let shell = TermSession.shell
+        view.run(shell, command.isEmpty ? ["-l", "-i"] : ["-l", "-i", "-c", "\(command) || exec \(shell) -l"], environment: TermSession.environment(), in: dir)
     }
 
     var label: String {
         if !title.isEmpty { return title }
-        let name = URL(fileURLWithPath: TermSession.shell).lastPathComponent
-        return dir == NSHomeDirectory() ? name : "\(name) · \(URL(fileURLWithPath: dir).lastPathComponent)"
+        if !name.isEmpty { return name }
+        let shell = URL(fileURLWithPath: TermSession.shell).lastPathComponent
+        return dir == NSHomeDirectory() ? shell : "\(shell) · \(URL(fileURLWithPath: dir).lastPathComponent)"
     }
 
     func kill() { view.stop() }
@@ -120,7 +129,20 @@ final class ConsoleStore: ObservableObject {
         show()
     }
 
-    func select(_ id: String) {
+    /// `command` in a new shell in your home folder, shown and focused; the
+    /// same command already running is brought back instead of started twice.
+    func run(_ command: String, name: String) {
+        if let s = shells.first(where: { $0.command == command }) { return select(s.id, showing: true) }
+        let s = Shell(dir: NSHomeDirectory(), store: self, command: command, name: name)
+        withAnimation(M.snappy) {
+            shells.append(s)
+            current = s.id
+        }
+        show()
+    }
+
+    func select(_ id: String, showing: Bool = false) {
+        if showing { withAnimation(M.snappy) { open = true } }
         current = id
         focus()
     }
@@ -213,7 +235,7 @@ struct ConsolePanel: View {
                 T.panel
                 if let s = console.active {
                     TerminalHost(view: s.view)
-                        .padding(.leading, 12).padding(.top, 6).padding(.bottom, 4)
+                        .padding(.leading, 12.z).padding(.top, 6.z).padding(.bottom, 4.z)
                 }
             }
         }
@@ -225,7 +247,7 @@ struct ConsolePanel: View {
     /// The top edge: drag to resize, double-click to maximize.
     var grip: some View {
         Color.clear
-            .frame(height: 6)
+            .frame(height: 6.z)
             .contentShape(Rectangle())
             .onHover { inside in if inside { NSCursor.resizeUpDown.push() } else { NSCursor.pop() } }
             .gesture(
@@ -241,20 +263,20 @@ struct ConsolePanel: View {
     }
 
     var header: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 6.z) {
             Text("TERMINAL").font(T.ui(10.5, .semibold)).tracking(0.6).foregroundStyle(T.text2)
-                .padding(.trailing, 6)
+                .padding(.trailing, 6.z)
             ScrollView(.horizontal) {
-                HStack(spacing: 2) {
+                HStack(spacing: 2.z) {
                     ForEach(console.shells) { s in
                         ConsoleTab(shell: s, on: s.id == console.active?.id,
                                    select: { console.select(s.id) }, close: { console.kill(s.id) })
-                            .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .leading)))
+                            .transition(.opacity)
                     }
                 }
             }
             .scrollIndicators(.never)
-            Spacer(minLength: 8)
+            Spacer(minLength: 8.z)
             IconButton(icon: "plus", help: "New terminal (\(KeyMap.shared.label("new-terminal")))", size: B.small) { console.add(console.folder) }
             IconButton(icon: "trash", help: "Kill terminal", size: B.small) { console.kill() }
             IconButton(icon: console.maximized ? "chevron.down" : "chevron.up", help: console.maximized ? "Restore panel size" : "Maximize panel size", size: B.small) {
@@ -262,8 +284,8 @@ struct ConsolePanel: View {
             }
             IconButton(icon: "xmark", help: "Hide panel (\(KeyMap.shared.label("terminal-panel")))", size: B.small) { console.hide() }
         }
-        .padding(.leading, 14).padding(.trailing, 8)
-        .frame(height: 34)
+        .padding(.leading, 14.z).padding(.trailing, 8.z)
+        .frame(height: 34.z)
     }
 }
 
@@ -275,20 +297,20 @@ struct ConsoleTab: View {
     @StateObject private var hover = Box(false)
 
     var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "terminal").font(.system(size: 10.5, weight: .medium)).foregroundStyle(on ? T.text : T.text3)
+        HStack(spacing: 6.z) {
+            Image(systemName: "terminal").font(T.ui(10.5, .medium)).foregroundStyle(on ? T.text : T.text3)
             Text(shell.label).font(T.ui(11.5, on ? .medium : .regular)).foregroundStyle(on ? T.text : T.text2).lineLimit(1)
             Button(action: close) {
-                Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(T.text3)
-                    .frame(width: 14, height: 14).contentShape(Rectangle())
+                Image(systemName: "xmark").font(T.ui(8, .bold)).foregroundStyle(T.text3)
+                    .frame(width: 14.z, height: 14.z).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .opacity(hover.v || on ? 1 : 0)
             .help("Kill terminal")
         }
-        .padding(.leading, 9).padding(.trailing, 5)
-        .frame(height: 24)
-        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(on ? T.selected : hover.v ? T.hover : .clear))
+        .padding(.leading, 9.z).padding(.trailing, 5.z)
+        .frame(height: 24.z)
+        .background(RoundedRectangle(cornerRadius: 6.z, style: .continuous).fill(on ? T.selected : hover.v ? T.hover : .clear))
         .contentShape(Rectangle())
         .onTapGesture(perform: select)
         .hoverBox(hover)

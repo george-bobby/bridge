@@ -21,8 +21,8 @@ const LINEAR = "https://linear.app/acme/issue";
 const pr = (n, title, o = {}) => ({
   number: n,
   title,
-  url: `${GH}/${n}`,
-  repo: "acme/storefront",
+  url: o.repo ? `https://github.com/${o.repo}/pull/${n}` : `${GH}/${n}`,
+  repo: o.repo || "acme/storefront",
   author: o.author || "alex-rivera",
   avatar: "",
   draft: !!o.draft,
@@ -44,9 +44,24 @@ const pr = (n, title, o = {}) => ({
 const vercelPreview = (branch, state) => ["vercel", `https://storefront-git-${branch.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}-acme.vercel.app`, state];
 const netlify = (n, state) => ["netlify", `https://deploy-preview-${n}--acme-storefront.netlify.app`, state];
 
-function pulls() {
+const promoCodes = () => pr(485, "feat(checkout): promo codes with stacking rules (WEB-123)", { author: "maya-chen", branch: "maya/web-123-promo-codes", preview: vercelPreview("maya/web-123-promo-codes"), review: "REVIEW_REQUIRED", add: 540, del: 87, comments: 4, ago: 2600 });
+
+/** One demo account's searches: Alex's own, or the work account's (`alex-acme`). */
+function pulls(login = "alex-rivera") {
+  if (login === "alex-acme") {
+    return {
+      login,
+      mine: [pr(312, "feat(payments): retry failed webhooks with backoff", { repo: "acme/payments", author: login, branch: "alex/webhook-retries", review: "REVIEW_REQUIRED", add: 204, del: 37, comments: 3, ago: 4000 })],
+      // Maya asked both of Alex's accounts: the page lists it once.
+      review: [promoCodes()],
+      merged: [pr(309, "fix(payments): idempotency keys on refunds", { repo: "acme/payments", author: login, state: "MERGED", review: "APPROVED", add: 58, del: 14, comments: 2, ago: 2 * DAY })],
+      closed: [],
+      totals: { mine: 1, review: 1, merged: 1 },
+      at: Date.now(),
+    };
+  }
   return {
-    login: "alex-rivera",
+    login,
     mine: [
       pr(482, "feat(checkout): Apple Pay in the payment step (WEB-124)", { branch: "alex/web-124-apple-pay", preview: vercelPreview("alex/web-124-apple-pay"), review: "REVIEW_REQUIRED", add: 612, del: 48, comments: 9, ago: 1500 }),
       pr(479, "feat(api): rate-limit the search endpoint per API key (WEB-131)", { branch: "alex/web-131-rate-limit-search", preview: vercelPreview("alex/web-131-rate-limit-search"), checks: "FAILURE", review: "CHANGES_REQUESTED", add: 288, del: 31, comments: 14, ago: 5400 }),
@@ -54,7 +69,7 @@ function pulls() {
       pr(473, "fix(cart): show VAT-inclusive prices for EU shoppers", { branch: "alex/eu-vat-cart", preview: netlify(473), mergeable: "CONFLICTING", checks: "SUCCESS", review: "APPROVED", add: 131, del: 22, comments: 6, ago: 20000 }),
     ],
     review: [
-      pr(485, "feat(checkout): promo codes with stacking rules (WEB-123)", { author: "maya-chen", branch: "maya/web-123-promo-codes", preview: vercelPreview("maya/web-123-promo-codes"), review: "REVIEW_REQUIRED", add: 540, del: 87, comments: 4, ago: 2600 }),
+      promoCodes(),
       pr(488, "chore(deps): bump Next.js to 15.2", { author: "sam-ortiz", branch: "sam/next-15-2", checks: "PENDING", review: "REVIEW_REQUIRED", add: 41, del: 39, comments: 1, ago: 7200 }),
     ],
     merged: [
@@ -71,11 +86,13 @@ function pulls() {
 }
 
 /** A PR's activity in `gh pr view --json` shape, run through the same
- *  shaping as the real one (server/changes.js). */
+ *  shaping as the real one (server/changes.js). One it doesn't know fails
+ *  the way gh does: another org's refuses this Mac's IP address. */
 function prActivity(url) {
-  const n = Number((String(url).match(/\/pull\/(\d+)/) || [])[1]);
-  const p = pulls().mine.concat(pulls().review, pulls().merged).find((x) => x.number === n);
-  if (!p) return null;
+  const [, owner, n] = String(url).match(/github\.com\/([^/]+)\/[^/]+\/pull\/(\d+)/) || [];
+  const p = owner === "acme" && pulls().mine.concat(pulls().review, pulls().merged).find((x) => x.number === Number(n));
+  if (!p && owner !== "acme") throw new Error(`GraphQL: Although you appear to have the correct authorization credentials, the \`${owner}\` organization has an IP allow list enabled, and your IP address is not permitted to access this resource. (repository)`);
+  if (!p) throw new Error(`GraphQL: Could not resolve to a PullRequest with the number of ${n}. (repository.pullRequest)`);
   const run = (name, conclusion, workflowName = "CI") => ({ __typename: "CheckRun", name, workflowName, status: conclusion ? "COMPLETED" : "IN_PROGRESS", conclusion: conclusion || "", detailsUrl: `${url}/checks` });
   const fixtures = {
     479: {
@@ -225,6 +242,7 @@ const claude = (ago, steps, o = {}) => ({
   durationMs: o.ms || 0,
   turns: o.turns || 0,
   usage: { input: 0, output: o.out || 0, cacheRead: o.ctx || 0, cacheWrite: 0, thinking: 0, ...(o.ctx ? { context: o.ctx } : {}) },
+  ...(o.ctx ? { contextWindow: 200000 } : {}),
   workdir: o.workdir || REPO,
   ...(o.tasks ? { tasks: o.tasks } : {}),
 });
@@ -273,7 +291,86 @@ const csvTasks = () => [
   },
 ];
 
+/** The chats the demo shows as already read (data/seen.json). */
+let seenIds = new Set();
+
+/* -------------------------------------------------------------- artifacts */
+
+/** The search-latency chat's artifacts (`bridge artifact`), written into its folder by seed(). */
+const SEARCH = "1732530004.000400";
+const artifactPath = (name) => path.join(demoDir, "tasks", SEARCH, "artifacts", name);
+const art = (id, name, format, title, ago) => ({ kind: "artifact", id, path: artifactPath(name), format, title, ts: now() - ago });
+const showArt = (name, title, format) => tool("Bash", `bridge artifact artifacts/${name}`, `showing "${title}" (${format}) beside the chat; edits to ${artifactPath(name)} show live`);
+const BARS = [["1–10", 92], ["11–20", 118], ["21–40", 151], ["41–60", 176], ["61+", 183]];
+const ARTIFACT_FILES = {
+  "latency.html": [
+    "<!doctype html>",
+    "<title>Search p95 by query length</title>",
+    "<style>",
+    "  body { margin: 0; padding: 32px 40px; }",
+    "  h1 { font-size: 16px; font-weight: 600; margin: 0 0 4px; }",
+    "  .sub { color: var(--text-2); font-size: 13px; margin: 0 0 24px; }",
+    "  svg { width: 100%; max-width: 760px; display: block; }",
+    "  .grid { stroke: var(--line); }",
+    "  .tick, .label { fill: var(--text-3); font: 12px var(--font); }",
+    "  .value { fill: var(--text); font: 500 12px var(--font); font-variant-numeric: tabular-nums; }",
+    "  .bar { fill: var(--accent); }",
+    "  .bar.under { fill: var(--text-3); opacity: 0.45; }",
+    "  .note { color: var(--text-3); font-size: 12px; margin: 16px 0 0; }",
+    "</style>",
+    "<h1>Search p95 by query length</h1>",
+    '<p class="sub">Production, all regions, last 7 days</p>',
+    '<svg viewBox="0 0 720 330" role="img" aria-label="Search p95 latency rises from 92 ms for 1 to 10 characters to 183 ms for 61 or more">',
+    ...[0, 50, 100, 150, 200].map((v) => `  <line class="grid" x1="56" x2="704" y1="${264 - v * 1.2}" y2="${264 - v * 1.2}"/><text class="tick" x="44" y="${268 - v * 1.2}" text-anchor="end">${v}</text>`),
+    ...BARS.map(([label, ms], i) => {
+      const c = 56 + 129.6 * (i + 0.5);
+      const h = ms * 1.2;
+      return `  <rect class="bar${i < 3 ? " under" : ""}" x="${(c - 32).toFixed(1)}" y="${(264 - h).toFixed(1)}" width="64" height="${h.toFixed(1)}" rx="3"/><text class="value" x="${c.toFixed(1)}" y="${(256 - h).toFixed(1)}" text-anchor="middle">${ms} ms</text><text class="tick" x="${c.toFixed(1)}" y="286" text-anchor="middle">${label}</text>`;
+    }),
+    '  <text class="label" x="380" y="318" text-anchor="middle">Query length (characters)</text>',
+    '  <text class="label" transform="translate(12 144) rotate(-90)" text-anchor="middle">p95 latency (ms)</text>',
+    "</svg>",
+    '<p class="note">Source: production APM, 48,210 searches. Over 40 characters in accent. The reported 2 s was a cold local dev server.</p>',
+  ].join("\n"),
+  "flow.mmd": [
+    "---",
+    "title: One search, end to end",
+    "---",
+    "flowchart LR",
+    "  box[Search box] -->|debounce 150 ms| api[GET /api/search]",
+    "  api --> hit{Cached?}",
+    "  hit -->|71%| out[Results in 12 ms]",
+    "  hit -->|29%| pg[Postgres full-text, 140 ms]",
+    "  pg --> rank[Rank and page, 18 ms]",
+    "  rank --> out",
+  ].join("\n"),
+  "writeup.md": [
+    "# Search latency for long queries",
+    "",
+    "Sam saw about 2 s on long queries. Production disagrees: p95 stays under 200 ms at every length.",
+    "",
+    "| Query length | p95 | Searches |",
+    "| --- | ---: | ---: |",
+    ...BARS.map(([label, ms], i) => `| ${label} | ${ms} ms | ${["21,400", "14,950", "8,120", "2,890", "850"][i]} |`),
+    "",
+    "The 2 s came from a cold local dev server: its first query builds the search index.",
+    "",
+    "```mermaid",
+    "flowchart LR",
+    "  q[Query] --> c{Cached?}",
+    "  c -->|71%| r[12 ms]",
+    "  c -->|29%| p[Postgres, 140 ms] --> r",
+    "```",
+    "",
+    "## Next",
+    "",
+    "- Nothing to fix in production.",
+    "- Build the index when `npm run dev` starts, so local searches match.",
+  ].join("\n"),
+};
+
 function run(runId, o) {
+  if (o.seen) seenIds.add(runId);
   return {
     runId,
     createdAt: now() - o.age,
@@ -289,7 +386,6 @@ function run(runId, o) {
     kind: o.kind || "slack",
     sessionId: o.messages && o.messages.length ? `demo-${runId}` : null,
     opts: o.opts || {},
-    seenAt: o.seen ? now() : 0,
     messages: o.messages || [],
     ...(o.board ? { board: { column: o.board, at: Date.now() } } : {}),
     ...(o.project ? { project: o.project } : {}),
@@ -473,7 +569,34 @@ function sessions() {
       text: "Search feels slow for long queries, maybe 2s?",
       action: "acted",
       seen: true,
-      messages: [claude(5 * DAY - 300, [say("Couldn't reproduce: production p95 for queries over 40 characters is 180ms. The 2s was a cold local dev server.")], { cost: 0.42, ms: 95000, turns: 6, kind: "task", label: "worker" })],
+      // A chart, a diagram and a write-up it showed with `bridge artifact`.
+      messages: [
+        claude(
+          5 * DAY - 300,
+          [
+            tool("Bash", "node scripts/apm.js search --p95 --by query_length --since 7d", BARS.map(([l, ms]) => `${l.padEnd(6)} ${ms}ms`).join("\n")),
+            tool("Write", "artifacts/latency.html"),
+            showArt("latency.html", "Search p95 by query length", "html"),
+            art("5e2a91c4", "latency.html", "html", "Search p95 by query length", 5 * DAY - 290),
+            say("Couldn't reproduce: production p95 for queries over 40 characters is 180ms. The 2s was a cold local dev server."),
+          ],
+          { cost: 0.42, ms: 95000, turns: 6, kind: "task", label: "worker" },
+        ),
+        user("Where does the time go in one search? And write it up so I can paste it in #eng-bugs.", 5 * DAY - 240),
+        claude(
+          5 * DAY - 200,
+          [
+            tool("Write", "artifacts/flow.mmd"),
+            showArt("flow.mmd", "One search, end to end", "mermaid"),
+            art("b81f07d3", "flow.mmd", "mermaid", "One search, end to end", 5 * DAY - 190),
+            tool("Write", "artifacts/writeup.md"),
+            showArt("writeup.md", "Search latency for long queries", "markdown"),
+            art("c4d9e612", "writeup.md", "markdown", "Search latency for long queries", 5 * DAY - 180),
+            say("71% of searches hit the cache and return in about 12 ms; a miss spends 140 ms in Postgres full-text. The write-up has the numbers to paste."),
+          ],
+          { cost: 0.31, ms: 61000, turns: 5, label: "worker" },
+        ),
+      ],
     }),
     run("1732530007.000700", {
       kind: "task",
@@ -524,6 +647,8 @@ function seed(dataDir) {
   fs.writeFileSync(path.join(tdir, "bq4t7w1z.output"), "\n> eslint src/export\n\n✔ No problems found (6 files)\n");
   fs.writeFileSync(path.join(tdir, "br8m2k6d.output"), "\n> tsc --noEmit\n\nFound 0 errors.\n");
   fs.writeFileSync(path.join(tdir, "bk9x2m4q.output"), [" RUN  v3.2.4 /Users/you/Development/storefront", "", " ✓ src/export/csv.test.ts (6 tests) 41ms", " ✓ src/export/xlsx.test.ts (4 tests) 58ms", " ✗ src/export/paginate.test.ts > paginateRows > emits the final partial page", "   → expected [ [0, 20], [20, 40] ] to deeply equal [ [0, 20], [20, 40], [40, 41] ]", "", " Test Files  1 failed | 2 passed (3)", "      Tests  1 failed | 10 passed (11)", "", " Watching for file changes..."].join("\n") + "\n");
+  fs.mkdirSync(path.join(tdir, SEARCH, "artifacts"), { recursive: true });
+  for (const [name, text] of Object.entries(ARTIFACT_FILES)) fs.writeFileSync(artifactPath(name), `${text}\n`);
   for (const t of tasks) {
     fs.mkdirSync(path.join(tdir, t.id), { recursive: true });
     fs.writeFileSync(path.join(tdir, t.id, "meta.json"), JSON.stringify({ kind: "task", repo: REPO, base: "main", createdAt: now() - DAY, ...t }, null, 1));
@@ -571,6 +696,43 @@ function seed(dataDir) {
     JSON.stringify({ followup: { model: "opus", permissionMode: "bypassPermissions", effort: "medium" }, harness: { autoArchiveDays: 0 } }), // auto-archive off: merged chats leave the sidebar by default, and the demo's merged ones are there to be seen
   );
   seedMemory(path.join(dataDir, "memory", "storefront"));
+  seedSchedules(dataDir);
+}
+
+/**
+ * One schedule of each kind, none due while the demo runs: the orchestrator's
+ * weekday catch-up, a weekly and a one-off task, a paused follow-up whose last
+ * run was skipped, and a cron line. `nextAt` is left to the server's boot.
+ */
+function seedSchedules(dataDir) {
+  const { next } = require("./schedules");
+  const ms = Date.now();
+  // The latest run of a repeat before now.
+  const before = (when) => {
+    let t = ms - 8 * DAY * 1000;
+    for (let n = next(when, t); n != null && n <= ms; n = next(when, t)) t = n;
+    return t;
+  };
+  const ran = (when, result, extra = {}) => {
+    const at = before(when);
+    const e = { at, ranAt: at + 2000, result, ...extra };
+    return { last: e, history: [e] };
+  };
+  const friday = new Date(ms);
+  friday.setDate(friday.getDate() + ((5 - friday.getDay() + 7) % 7 || 7));
+  friday.setHours(16, 0, 0, 0);
+  const catchup = { kind: "weekdays", time: "09:00" };
+  const load = { kind: "hours", every: 4, time: "08:00", from: new Date(new Date(ms).setHours(8, 0, 0, 0)).getTime() };
+  const crash = { kind: "cron", cron: "0 8,13,18 * * 1-5" };
+  const s = (id, o) => ({ id, createdAt: ms - 9 * DAY * 1000, updatedAt: ms - DAY * 1000, last: null, history: [], ...o });
+  const schedules = [
+    s("s-de0001", { name: "Morning catch-up", prompt: "/brief 24h", target: { kind: "chat", runId: "orchestrator-storefront" }, when: catchup, ...ran(catchup, "started", { runId: "orchestrator-storefront" }) }),
+    s("s-de0002", { name: "Dependency audit", prompt: "Check package.json for outdated or vulnerable dependencies. Open one PR with the safe minor and patch bumps, and list the rest in your report with what each would break.", target: { kind: "task", project: "storefront", workspace: "worktree", agent: "codex" }, when: { kind: "weekly", days: [1], time: "10:00" } }),
+    s("s-de0003", { name: "Search load check", prompt: "Run the search load test against staging and say whether p95 moved since the last run.", target: { kind: "chat", runId: "t-241125-web-131-rate-limit" }, when: load, paused: true, ...ran(load, "skipped", { note: "its last run was still going" }) }),
+    s("s-de0004", { name: "Release notes", prompt: "Draft this week's release notes from every PR merged to main: user-facing changes first, one line each, then fixes.", target: { kind: "task", project: "storefront", workspace: "local", agent: "claude", model: "sonnet" }, when: { kind: "once", at: friday.getTime() } }),
+    s("s-de0005", { name: "iOS crash watch", prompt: "Check the crash dashboard for launch crashes on iOS 17 since 4.12.1 and tell me if the guard held.", target: { kind: "chat", runId: "1732530007.000700" }, when: crash, ...ran(crash, "started", { runId: "1732530007.000700" }) }),
+  ];
+  fs.writeFileSync(path.join(dataDir, "schedules.json"), JSON.stringify({ schedules }, null, 1));
 }
 
 /** storefront's memory: one topic, and for the Memory page's Requests a proposal
@@ -591,7 +753,9 @@ function seedMemory(dir) {
 function writeSessions(dataDir) {
   seq = 0;
   demoDir = dataDir;
+  seenIds = new Set();
   for (const r of sessions()) fs.writeFileSync(path.join(dataDir, "runs", `${r.runId}.json`), JSON.stringify(r, null, 1));
+  fs.writeFileSync(path.join(dataDir, "seen.json"), JSON.stringify(Object.fromEntries([...seenIds].map((id) => [id, now()]))));
 }
 
 /* -------------------------------------------------------------- Slack */
@@ -648,27 +812,53 @@ function usage() {
         { id: "secondary", label: "Weekly", short: "wk", usedPct: 84, resetsAt: h(5 * 24 + 12), duration: 604800 },
       ], details: [], local: local(6, 820_000, 0) },
       { id: "cursor", label: "Cursor", status: "ok", plan: "Enterprise", account: "alex@acme.dev", fetchedAt: Date.now(), windows: [
-        { id: "spend", label: "Monthly spend", short: "mo", usedPct: 31, resetsAt: h(17 * 24), duration: 2592000 },
-      ], details: [{ label: "Spend", value: "$310.40 of $1,000.00" }, { label: "Team", value: "Acme" }], local: local(3, 240_000, 0) },
-      { id: "devin", label: "Devin", status: "ok", plan: "", account: "", fetchedAt: Date.now(), windows: [], details: [{ label: "Plan usage", value: "Devin doesn't publish plan limits; ACUs below are from turns Bridge ran", info: true }], local: local(4, 510_000, 0, 1.8) },
+        { id: "spend", label: "Monthly spend", short: "mo", usedPct: 31, resetsAt: h(17 * 24), duration: 2592000, amount: "$310.40 of $1,000.00" },
+      ], details: [{ label: "Team", value: "Acme" }], local: local(3, 240_000, 0) },
+      { id: "devin", label: "Devin", status: "ok", plan: "Enterprise", account: "alex@acme.dev", fetchedAt: Date.now(), windows: [
+        { id: "acu", label: "Monthly ACUs", short: "mo", usedPct: 25.93, resetsAt: h(7 * 24 + 5), duration: 2678400, amount: "388.97 of 1,500.00 ACUs" },
+      ], details: [], local: local(4, 510_000, 0, 1.8) },
     ],
   };
 }
 
+// Cursor and Devin run each effort and speed as a model id of its own (agents.js `collapse`).
+const variants = (id, efforts, speed, base = id) => efforts.flatMap((e) => [{ id: `${base}-${e}`, effort: e, fast: false }, ...(speed ? [{ id: `${base}-${e}-${speed}`, effort: e, fast: true }] : [])]);
 const agents = () => [
   {
     id: "claude", label: "Claude", installed: true, version: "2.3.1",
     models: [
-      { id: "opus", label: "Opus 5.5", hint: "For complex work and everyday tasks · → claude-opus-5-5 · 1M context", efforts: ["low", "medium", "high", "xhigh"], alias: true, group: "Latest" },
-      { id: "sonnet", label: "Sonnet 5.5", hint: "Most efficient for simpler tasks · → claude-sonnet-5-5 · 1M context", efforts: ["low", "medium", "high", "xhigh", "max"], alias: true, group: "Latest" },
-      { id: "haiku", label: "Haiku 5.5", hint: "Fastest for quick answers · → claude-haiku-5-5", efforts: ["low", "medium", "high"], alias: true, group: "Latest" },
-      { id: "claude-opus-5", label: "Opus 5", hint: "For complex tasks · 1M context", efforts: ["low", "medium", "high", "xhigh", "max"], group: "Versions" },
-      { id: "claude-sonnet-4-6", label: "Sonnet 4.6", hint: "claude-sonnet-4-6 · 1M context", efforts: ["low", "medium", "high"], group: "Versions" },
+      { id: "opus", label: "Opus 5.5", hint: "For complex work and everyday tasks · → claude-opus-5-5 · 1M context", efforts: ["low", "medium", "high", "xhigh"], fast: true, alias: true, group: "Latest" },
+      { id: "sonnet", label: "Sonnet 5.5", hint: "Most efficient for simpler tasks · → claude-sonnet-5-5 · 1M context", efforts: ["low", "medium", "high", "xhigh", "max"], fast: false, alias: true, group: "Latest" },
+      { id: "haiku", label: "Haiku 5.5", hint: "Fastest for quick answers · → claude-haiku-5-5", efforts: ["low", "medium", "high"], fast: false, alias: true, group: "Latest" },
+      { id: "claude-opus-5", label: "Opus 5", hint: "For complex tasks · 1M context", efforts: ["low", "medium", "high", "xhigh", "max"], fast: true, group: "Versions" },
+      { id: "claude-haiku-4-5", label: "Haiku 4.5", hint: "claude-haiku-4-5 · 200k context", efforts: [], fast: false, group: "Versions" },
     ],
   },
-  { id: "codex", label: "Codex", installed: true, version: "codex-cli 0.172.0", models: [{ id: "gpt-5.3-codex", label: "GPT-5.3 Codex", hint: "Optimised for agentic coding", efforts: ["low", "medium", "high", "xhigh"] }, { id: "gpt-5.6-sol", label: "GPT-5.6 Sol", hint: "Previous generation model for coding and everyday work", efforts: ["low", "medium", "high"] }] },
-  { id: "cursor", label: "Cursor", installed: true, version: "2026.11.22", models: [{ id: "auto", label: "Auto", hint: "auto · current, default" }, { id: "composer-2.5", label: "Composer 2.5", hint: "composer-2.5" }, { id: "claude-sonnet-5-thinking-high", label: "Claude Sonnet 5 Thinking", hint: "claude-sonnet-5-thinking-high" }] },
-  { id: "devin", label: "Devin", installed: true, version: "devin 3000.14", models: [{ id: "swe-2-medium", label: "SWE-2 Medium", group: "SWE-2", hint: "High cost · 262k context" }, { id: "claude-opus-5-5-medium", label: "Claude Opus 5.5 Medium", group: "Claude Opus 5.5", hint: "High cost · 1M context" }] },
+  {
+    id: "codex", label: "Codex", installed: true, version: "codex-cli 0.172.0",
+    models: [
+      { id: "gpt-5.3-codex", label: "GPT-5.3 Codex", hint: "Optimised for agentic coding", efforts: ["low", "medium", "high", "xhigh", "max", "ultra"], effort: "medium", fast: true, tier: "priority" },
+      { id: "gpt-5.6-sol", label: "GPT-5.6 Sol", hint: "Previous generation model for coding and everyday work", efforts: ["low", "medium", "high"], effort: "medium", fast: false },
+    ],
+  },
+  {
+    id: "cursor", label: "Cursor", installed: true, version: "2026.11.22",
+    models: [
+      { id: "auto", label: "Auto", hint: "auto · default", isDefault: true, efforts: [], fast: false, variants: [{ id: "auto", effort: "", fast: false }] },
+      { id: "composer-2.5", label: "Composer 2.5", hint: "composer-2.5", efforts: [], fast: true, variants: [{ id: "composer-2.5", effort: "", fast: false }, { id: "composer-2.5-fast", effort: "", fast: true }] },
+      { id: "claude-opus-5-5-medium", label: "Claude Opus 5.5 1M", hint: "claude-opus-5-5", effort: "medium", efforts: ["low", "medium", "high", "xhigh", "max"], fast: true, variants: variants("claude-opus-5-5", ["low", "medium", "high", "xhigh", "max"], "fast") },
+      { id: "claude-sonnet-5-thinking-high", label: "Claude Sonnet 5 1M Thinking", hint: "claude-sonnet-5-thinking", effort: "high", efforts: ["low", "medium", "high", "xhigh", "max"], fast: false, variants: variants("claude-sonnet-5-thinking", ["low", "medium", "high", "xhigh", "max"], "") },
+    ],
+  },
+  {
+    id: "devin", label: "Devin", installed: true, version: "devin 3000.14",
+    models: [
+      { id: "swe-2.1", label: "SWE-2.1", hint: "Med cost · 262k context", effort: "medium", efforts: ["low", "medium", "high", "xhigh", "max"], fast: true, variants: variants("swe-2-1", ["low", "medium", "high", "xhigh", "max"], "lightning") },
+      { id: "claude-opus-5.5", label: "Claude Opus 5.5", hint: "High cost · 1M context", effort: "medium", efforts: ["low", "medium", "high", "xhigh", "max"], fast: true, variants: variants("claude-opus-5-5", ["low", "medium", "high", "xhigh", "max"], "fast") },
+      { id: "gpt-6-sol", label: "GPT-6 Sol", hint: "Med cost · 1M context", effort: "medium", efforts: ["none", "low", "medium", "high", "xhigh", "max"], fast: true, variants: variants("gpt-6-sol", ["none", "low", "medium", "high", "xhigh", "max"], "priority") },
+      { id: "kimi-k2.7", label: "Kimi K2.7", hint: "Low cost · 262k context", efforts: [], fast: false, variants: [{ id: "kimi-k2-7", effort: "", fast: false }] },
+    ],
+  },
 ];
 
 /* ---------------------------------------------------------------- MCP */
@@ -835,24 +1025,38 @@ const history = {
 
 /* ---------------------------------- Vercel, incident.io, Granola, Datadog */
 
+const demoHarness = () => require("./store").readConfig().harness || {};
+
+// Vercel on the CLI's login: two teams and your own, the ones Settings turned off left out.
+const VERCEL_TEAMS = [
+  { id: "team_Acme0001", slug: "acme", name: "Acme" },
+  { id: "team_AcmeLabs2", slug: "acme-labs", name: "Acme Labs" },
+  { id: "team_Alex00003", slug: "alex-riveras-projects", name: "alex-rivera's projects" },
+];
+
 function vercel() {
   const d = (n, project, branch, state, ago, o = {}) => ({
-    id: `dpl_${n}`, project, url: `https://${project}-${n}-acme.vercel.app`, inspect: `https://vercel.com/acme/${project}/${n}`,
+    id: `dpl_${n}`, project, url: `https://${project}-${n}-${o.team || "acme"}.vercel.app`, inspect: `https://vercel.com/${o.team || "acme"}/${project}/${n}`,
     state, target: o.target || "preview", branch, message: o.message || "", pr: o.pr || null, repo: `acme/${project}`,
-    creator: o.creator || "alex-rivera", team: "acme", createdAt: (now() - ago) * 1000,
+    creator: o.creator || "alex-rivera", team: o.team || "acme", createdAt: (now() - ago) * 1000,
   });
+  const off = new Set(demoHarness().vercelHidden || []);
+  const watched = new Set(VERCEL_TEAMS.filter((t) => !off.has(t.id)).map((t) => t.slug));
   return {
-    configured: true, user: "alex-rivera", teams: ["acme"],
+    configured: true, signedIn: true, user: "alex-rivera", login: "vercel login", loginCommand: "vercel login",
+    teams: VERCEL_TEAMS.map((t) => ({ ...t, watched: watched.has(t.slug), blocked: false })),
+    blocked: [],
     deployments: [
       d("9fk2a", "storefront", "alex/web-133-flaky-e2e", "building", 240, { message: "test(e2e): retry the payment iframe once", pr: 476 }),
       d("7hq1c", "storefront", "alex/web-124-apple-pay", "ready", 1500, { message: "feat(checkout): Apple Pay in the payment step", pr: 482 }),
       d("6bb0d", "storefront", "main", "ready", 3600, { target: "production", message: "Merge #470: keep the dark-mode choice", creator: "sam-ortiz" }),
       d("5xx8e", "storefront", "alex/web-131-rate-limit-search", "failed", 5400, { message: "feat(api): per-key limiter", pr: 479 }),
-      d("4mm2f", "docs", "maya/checkout-guide", "ready", 9000, { message: "docs: the new checkout guide", creator: "maya-chen" }),
+      d("4mm2f", "docs", "maya/checkout-guide", "ready", 9000, { message: "docs: the new checkout guide", creator: "maya-chen", team: "acme-labs" }),
       d("3pp7g", "storefront", "maya/web-123-promo-codes", "ready", 2600, { message: "feat(checkout): promo codes", pr: 485, creator: "maya-chen" }),
       d("2zz5h", "admin", "main", "ready", DAY, { target: "production", message: "chore: bump deps", creator: "priya-raman" }),
       d("1aa3k", "storefront", "sam/next-15-2", "canceled", 7300, { message: "chore(deps): Next.js 15.2", pr: 488, creator: "sam-ortiz" }),
-    ].sort((a, b) => b.createdAt - a.createdAt),
+      d("0lb9x", "labs-playground", "main", "ready", 4 * 3600, { target: "production", message: "feat: streaming demo", team: "acme-labs", creator: "kai-nakamura" }),
+    ].filter((x) => watched.has(x.team)).sort((a, b) => b.createdAt - a.createdAt),
     at: Date.now(),
   };
 }
@@ -947,7 +1151,8 @@ function modal() {
     })),
   ).sort((x, y) => y.startedAt - x.startedAt);
   return {
-    configured: true, workspace: "storefront", user: "alex", environments: ["main", "dev"],
+    configured: true, signedIn: true, login: "modal token new", loginCommand: "modal token new", expiresAt: (now() + 42 * 60) * 1000,
+    workspace: "storefront", user: "alex", environments: ["main", "dev"],
     apps, containers,
     spend: { metered: 4182.37, billed: 4052.37, credits: 30, plan: 100, breakdown: { deployed_apps: 3611.2, ephemeral_apps: 402.15, network_egress: 169.02, llm_tokens: 0 }, today: 265.09 },
     gpus: [{ type: "H100", cost: 198.3 }, { type: "L4", cost: 34.2 }, { type: "A10G", cost: 6.1 }, { type: "A100-80GB", cost: 2.9 }],
@@ -988,10 +1193,67 @@ function modalApp(id) {
   };
 }
 
+// AWS on the CLI's logins: a production account on `aws login` and a staging
+// one on SSO, each in its own region (or the regions Settings watches).
+function aws() {
+  const ago = (s) => (now() - s) * 1000;
+  const host = (r) => `https://${r}.console.aws.amazon.com`;
+  const h = demoHarness();
+  const off = new Set(h.awsHidden || []);
+  const picked = (h.awsRegions || []).filter((r) => ["us-east-1", "eu-west-1"].includes(r));
+  const PROFILES = [
+    { name: "default", kind: "login", sso: "", region: "us-east-1", login: "aws login", account: "123456789012", alias: "acme-prod", role: "AdministratorAccess" },
+    { name: "staging", kind: "sso", sso: "acme", region: "eu-west-1", login: "aws sso login --sso-session acme", account: "210987654321", alias: "acme-staging", role: "Developer" },
+  ];
+  const profiles = PROFILES.map((p) => ({
+    ...p, loginCommand: p.login, watched: !off.has(p.name), signedIn: true, session: "alex",
+    arn: `arn:aws:sts::${p.account}:assumed-role/AWSReservedSSO_${p.role}_0123456789abcdef/alex`,
+  }));
+  const live = profiles.filter((p) => p.watched);
+  const regionsOf = (p) => (picked.length ? picked : [p.region]);
+  const i = (id, name, type, state, profile, r, launched) => ({ id, name, type, state, zone: `${r}a`, launchedAt: ago(launched), profile, region: r, url: `${host(r)}/ec2/home?region=${r}#InstanceDetails:instanceId=${id}` });
+  const c = (name, tasks, services, profile, r) => ({ name, status: "active", tasks, pending: 0, services, profile, region: r, url: `${host(r)}/ecs/v2/clusters/${name}/services?region=${r}` });
+  const db = (id, engine, size, status, profile, r) => ({ id, engine, size, status, profile, region: r, url: `${host(r)}/rds/home?region=${r}#database:id=${id};is-cluster=false` });
+  const a = (name, metric, reason, since, profile, r) => ({ name, metric, reason, since: ago(since), profile, region: r, url: `${host(r)}/cloudwatch/home?region=${r}#alarmsV2:alarm/${name}` });
+  const all = {
+    instances: [
+      i("i-0a1b2c3d4e5f60001", "storefront-web-1", "m7g.large", "running", "default", "us-east-1", 9 * DAY),
+      i("i-0a1b2c3d4e5f60002", "storefront-web-2", "m7g.large", "running", "default", "us-east-1", 9 * DAY),
+      i("i-0a1b2c3d4e5f60003", "search-indexer", "c7g.xlarge", "running", "default", "us-east-1", 2 * DAY),
+      i("i-0a1b2c3d4e5f60004", "bastion", "t4g.micro", "running", "default", "us-east-1", 40 * DAY),
+      i("i-0a1b2c3d4e5f60005", "ci-runner-3", "c7g.2xlarge", "stopped", "default", "us-east-1", 3 * DAY),
+      i("i-0e1f2a3b4c5d60006", "storefront-web-staging", "m7g.large", "running", "staging", "eu-west-1", 9 * DAY),
+    ],
+    clusters: [c("storefront-prod", 12, 4, "default", "us-east-1"), c("workers", 6, 3, "default", "us-east-1"), c("staging", 0, 2, "default", "us-east-1"), c("storefront-staging", 4, 2, "staging", "eu-west-1")],
+    databases: [db("storefront-prod", "aurora-postgresql", "db.r7g.large", "available", "default", "us-east-1"), db("orders-replica", "postgres", "db.r7g.large", "available", "default", "us-east-1"), db("storefront-staging", "aurora-postgresql", "db.r7g.large", "available", "staging", "eu-west-1")],
+    kubernetes: [{ name: "ml-inference", profile: "default", region: "us-east-1", url: `${host("us-east-1")}/eks/home?region=us-east-1#/clusters/ml-inference` }],
+    alarms: [
+      a("checkout-5xx-rate-staging", "AWS/ApplicationELB · HTTPCode_Target_5XX_Count", "Threshold Crossed: 1 datapoint [41.0] was greater than the threshold (25.0).", 1900, "staging", "eu-west-1"),
+      a("orders-db-cpu-high", "AWS/RDS · CPUUtilization", "Threshold Crossed: 3 datapoints were greater than the threshold (80.0).", 2 * 3600, "default", "us-east-1"),
+    ],
+  };
+  const keep = (list) => list.filter((x) => live.some((p) => p.name === x.profile && regionsOf(p).includes(x.region)));
+  const out = Object.fromEntries(Object.entries(all).map(([k, v]) => [k, keep(v)]));
+  const counts = Object.fromEntries(live.map((p) => [p.name, Object.fromEntries(regionsOf(p).map((r) => {
+    const mine = (k) => out[k].filter((x) => x.profile === p.name && x.region === r);
+    const cl = mine("clusters");
+    return [r, { instances: mine("instances").length, running: mine("instances").filter((x) => x.state === "running").length, tasks: cl.reduce((s, x) => s + x.tasks, 0), services: cl.reduce((s, x) => s + x.services, 0), functions: p.name === "default" ? 48 : 9, databases: mine("databases").length, kubernetes: mine("kubernetes").length }];
+  }))]));
+  return {
+    configured: true, signedIn: live.length > 0, partial: false, login: "", loginCommand: "", logins: [],
+    profiles,
+    regions: [...new Set(live.flatMap(regionsOf))],
+    available: ["ap-northeast-1", "ap-south-1", "ap-southeast-2", "ca-central-1", "eu-central-1", "eu-west-1", "eu-west-2", "sa-east-1", "us-east-1", "us-east-2", "us-west-1", "us-west-2"],
+    ...out, counts, buckets: Object.fromEntries(live.map((p) => [p.name, p.name === "default" ? 37 : 6])), errors: {},
+    at: Date.now(),
+  };
+}
+
 /* ------------------------------------------------- skills and plugins */
 
 /** A fake home with a few skills, for Settings › Skills (server/customize.js). */
-function seedSkills(h) {
+/** The demo's scratch home (customize.js): skills in every agent's folders, and each agent's config file. */
+function seedHome(h) {
   const skill = (rel, name, desc, body) => {
     const dir = path.join(h, rel, name);
     fs.mkdirSync(dir, { recursive: true });
@@ -1003,6 +1265,21 @@ function seedSkills(h) {
   skill(".agents/skills", "storefront-conventions", "House rules for the storefront repo: naming, tests, analytics events.", "# Storefront conventions\n\n- Events are `noun_verb` in snake case\n- Every checkout change gets an e2e test");
   skill(".codex/skills", "triage", "Sort a bug report into needs-repro, known, or ready to fix.", "# Triage");
   skill(".cursor/skills", "figma-to-code", "Turn a Figma frame into a React component with the design tokens.", "# Figma to code");
+  const file = (rel, text) => {
+    fs.mkdirSync(path.dirname(path.join(h, rel)), { recursive: true });
+    fs.writeFileSync(path.join(h, rel), text, { mode: 0o600 });
+  };
+  const json = (v) => JSON.stringify(v, null, 2) + "\n";
+  file(".claude/settings.json", json({
+    model: "opus",
+    permissions: { allow: ["Bash(npm test:*)", "Bash(git status)", "WebFetch(domain:docs.storefront.dev)"], deny: ["Read(./.env)", "Read(./secrets/**)"] },
+    env: { STOREFRONT_API: "https://api.storefront.dev" },
+    statusLine: { type: "command", command: "~/.claude/statusline.sh" },
+    includeCoAuthoredBy: false,
+  }));
+  file(".codex/config.toml", 'model = "gpt-6.1"\nmodel_reasoning_effort = "high"\napproval_policy = "on-request"\n\n[mcp_servers.github]\ncommand = "npx"\nargs = ["-y", "@modelcontextprotocol/server-github"]\n');
+  file(".cursor/cli-config.json", json({ version: 1, permissions: { allow: ["Shell(npm)", "Shell(git)"], deny: [] }, editor: { vimMode: false } }));
+  file(".config/devin/config.json", '// Devin CLI: model and look\n' + json({ agent: { model: "sonnet" }, theme_mode: "dark", show_path: true }));
 }
 
 function plugins() {
@@ -1094,7 +1371,7 @@ function tokens() {
     options: demoSaverOptions(id),
   });
   const savers = () => [
-    saver("rtk", "RTK", "Compresses shell output (tests, git, builds, logs) before the agent reads it, through a hook that rewrites commands to `rtk …`.", "rtk-ai/rtk", ["Claude", "Codex", "Cursor"], "1,284 commands, 2,913,402 tokens saved (78%)"),
+    saver("rtk", "RTK", "Compresses shell output (tests, git, builds, logs) before the agent reads it, with a hook that runs commands through rtk.", "rtk-ai/rtk", ["Claude", "Codex", "Cursor"], "1,284 commands, 2,913,402 tokens saved (78%)"),
     saver("caveman", "Caveman", "Makes the agent's replies terse: drops filler, keeps code, commands and exact errors. Starts with every session.", "JuliusBrussee/caveman", ["Claude", "Codex", "Cursor"]),
     saver("ponytail", "Ponytail", "Pushes the agent to the smallest change that works: reuse what exists, standard library first, no unrequested abstractions.", "DietrichGebert/ponytail", ["Claude", "Codex", "Devin"]),
   ];
@@ -1253,8 +1530,8 @@ const changes = {
 
 /**
  * Two live allow/deny prompts for the Inbox, in jobs.pendingPermissions'
- * shape: one of the agent's own (Always allow is offered) and one of the
- * guard's hard gates (Allow once only). Demo has no running jobs, so
+ * shape: one of the agent's own (Always allow is offered; Approve All takes
+ * it) and one of the guard's hard gates (Allow once only, never in bulk). Demo has no running jobs, so
  * harness.inbox reads these instead.
  */
 function permissions() {
@@ -1270,6 +1547,7 @@ function permissions() {
       summary: "Bash: npm test -- --watch src/api/limit.test.ts",
       askedAt: now() - 180,
       always: true,
+      routine: true,
     },
     {
       runId: "t-241125-web-124-apple-pay",
@@ -1282,6 +1560,7 @@ function permissions() {
       summary: "Bash: git push --force origin alex/web-124-apple-pay",
       askedAt: now() - 720,
       always: false,
+      routine: false,
     },
   ];
 }
@@ -1313,4 +1592,4 @@ function changelog() {
   };
 }
 
-module.exports = { REPO, terminal, changes, archive, seed, writeSessions, seedSkills, plugins, pulls, linear, ports, stopServer, slack, usage, changelog, agents, prActivity, mcp, git, history, vercel, incidents, granola, granolaNote, datadog, tokens, modal, modalApp, permissions };
+module.exports = { REPO, terminal, changes, archive, seed, writeSessions, seedHome, plugins, pulls, linear, ports, stopServer, slack, usage, changelog, agents, prActivity, mcp, git, history, vercel, incidents, granola, granolaNote, datadog, tokens, modal, modalApp, aws, permissions };

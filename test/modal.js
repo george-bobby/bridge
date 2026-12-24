@@ -1,9 +1,16 @@
 #!/usr/bin/env node
 /**
  * A fake `modal` CLI for the Modal feed tests (BRIDGE_MODAL): one workspace,
- * two environments, answering only to the token pair the feed passes in env.
- * FAKE_MODAL_BILLING=deny makes billing fail the way a non-manager's does.
+ * two environments, on the profile in ~/.modal.toml under HOME, with the real
+ * CLI's words for no profile ("Token missing") and a token the server refuses
+ * (token_id "ak-revoked"). FAKE_MODAL_EXPIRES (epoch ms) adds `token info`'s
+ * expiry; FAKE_MODAL_BILLING=deny makes billing fail the way a non-manager's
+ * does.
  */
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+
 const a = process.argv.slice(2);
 const has = (...w) => w.every((x, i) => a[i] === x);
 const envName = a.includes("-e") ? a[a.indexOf("-e") + 1] : "main";
@@ -13,11 +20,20 @@ const fail = (msg) => {
   process.exit(1);
 };
 
-if (process.env.MODAL_TOKEN_ID !== "ak-test" || process.env.MODAL_TOKEN_SECRET !== "as-test") fail("Token missing");
+if (process.env.MODAL_TOKEN_ID) fail("MODAL_TOKEN_ID reached the CLI");
+let profile = "";
+try {
+  profile = fs.readFileSync(process.env.MODAL_CONFIG_PATH || path.join(os.homedir(), ".modal.toml"), "utf8");
+} catch {
+  fail("Token missing. Could not authenticate client. If you have token credentials, see modal.com/docs/sdk/py/latest/config for setup help.");
+}
+if (profile.includes("ak-revoked")) fail("Token not found");
 if (!a.includes("--json") && !has("token", "info")) fail("expected --json");
 
 if (has("token", "info")) {
-  process.stdout.write("Token: ak-test\nWorkspace: acme (ac-1)\nUser: alex (us-1)\n");
+  const exp = Number(process.env.FAKE_MODAL_EXPIRES);
+  const at = exp ? `Expires at: ${new Date(exp).toISOString().replace("T", " ").slice(0, 19)} ${process.env.TZ}\n` : "";
+  process.stdout.write(`Token: ak-test\nWorkspace: acme (ac-1)\nUser: alex (us-1)\n${at}`);
 } else if (has("environment", "list")) {
   out([{ name: "main", active: "True" }, { name: "dev", active: "False" }]);
 } else if (has("app", "list")) {

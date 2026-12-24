@@ -120,31 +120,14 @@ struct OpenPlaces {
         model.say("Opened in \(t.label)")
     }
 
-    /// The branch on the remote's web page, from the folder's `origin`.
-    static var remotes: [String: String] = [:]
-    static func branchURL(folder: String, branch: String) -> String {
-        guard !folder.isEmpty else { return "" }
-        let base: String
-        if let cached = remotes[folder] { base = cached } else {
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-            p.arguments = ["-C", folder, "remote", "get-url", "origin"]
-            let out = Pipe()
-            p.standardOutput = out
-            p.standardError = FileHandle.nullDevice
-            var raw = ""
-            if (try? p.run()) != nil {
-                p.waitUntilExit()
-                raw = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            }
-            base = webURL(remote: raw)
-            remotes[folder] = base
-        }
-        guard !base.isEmpty else { return "" }
+    /// The branch on the remote's web page, from the folder's `origin`; ""
+    /// until `Remotes` has read it.
+    @MainActor static func branchURL(folder: String, branch: String) -> String {
+        guard !folder.isEmpty, let base = Remotes.shared.web(folder), !base.isEmpty else { return "" }
         return branch.isEmpty ? base : "\(base)/tree/\(branch.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? branch)"
     }
 
-    static func webURL(remote: String) -> String {
+    nonisolated static func webURL(remote: String) -> String {
         var r = remote
         if r.hasPrefix("git@") { r = "https://" + r.dropFirst(4).replacingOccurrences(of: ":", with: "/") }
         if r.hasPrefix("ssh://git@") { r = "https://" + r.dropFirst(10) }
@@ -154,10 +137,44 @@ struct OpenPlaces {
     }
 }
 
+/// Each folder's `origin` as a web URL, read with git off the main thread
+/// once per folder: a view's body waiting on git stalled every chat switch.
+@MainActor final class Remotes: ObservableObject {
+    static let shared = Remotes()
+    @Published private var urls: [String: String] = [:]
+    private var asked: Set<String> = []
+
+    /// nil until read (the read starts here).
+    func web(_ folder: String) -> String? {
+        if let hit = urls[folder] { return hit }
+        if asked.insert(folder).inserted {
+            Task.detached(priority: .utility) {
+                let base = OpenPlaces.webURL(remote: Remotes.origin(folder))
+                await MainActor.run { Remotes.shared.urls[folder] = base }
+            }
+        }
+        return nil
+    }
+
+    nonisolated static func origin(_ folder: String) -> String {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        p.arguments = ["-C", folder, "remote", "get-url", "origin"]
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return "" }
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+}
+
 struct OpenInButton: View {
     @Environment(AppModel.self) var model
     let session: Session
     @StateObject private var hover = Box(false)
+    @ObservedObject private var remotes = Remotes.shared
 
     var body: some View {
         let places = OpenPlaces(session: session, model: model)
@@ -170,13 +187,13 @@ struct OpenInButton: View {
                     Image(nsImage: main.icon).resizable().interpolation(.high)
                         .renderingMode(main.appURL == nil ? .template : .original)
                         .foregroundStyle(T.text2)
-                        .frame(width: 16, height: 16)
-                        .frame(width: 30, height: 28)
+                        .frame(width: 16.z, height: 16.z)
+                        .frame(width: 30.z, height: 28.z)
                         .contentShape(Rectangle())
                 }
-                .buttonStyle(Pressable(scale: 0.9))
+                .buttonStyle(Pressable())
                 .help("Open in \(main.label)")
-                Rectangle().fill(T.line).frame(width: 1, height: 16)
+                Rectangle().fill(T.line).frame(width: 1, height: 16.z)
                 Menu {
                     Section("Open in") {
                         ForEach(targets) { t in
@@ -192,14 +209,14 @@ struct OpenInButton: View {
                         }
                     }
                 } label: {
-                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(T.text3)
-                        .frame(width: 22, height: 28)
+                    Image(systemName: "chevron.down").font(T.ui(9, .bold)).foregroundStyle(T.text3)
+                        .frame(width: 22.z, height: 28.z)
                 }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 22)
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 22.z)
                 .help("Open in…")
             }
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(hover.v ? T.hover : T.raised.opacity(0.55)))
-            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(T.line, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(hover.v ? T.hover : T.raised.opacity(0.55)))
+            .overlay(RoundedRectangle(cornerRadius: 7.z, style: .continuous).stroke(T.line, lineWidth: 1))
             .hoverBox(hover)
             .fixedSize()
         }

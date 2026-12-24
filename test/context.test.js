@@ -141,10 +141,19 @@ test("a later turn carries only the chats that changed", () => {
 
 test("what Bridge adds to every call stays small", () => {
   const config = store.readConfig();
-  const worker = jobs.systemPrompt({ runId: "t-size-worker", kind: "task" }, config);
-  const orch = jobs.systemPrompt({ runId: "orchestrator", kind: "orchestrator" }, config);
-  // Paths here are a scratch data dir's; a real home's are about as long.
-  assert.ok(worker.length < 6700, `worker system prompt: ${worker.length} chars`);
+  // Measured with a real install's paths, whatever this machine's are: the
+  // scratch data dir sits in TMPDIR (macOS's is 50 characters longer than
+  // /tmp), the checkout wherever it was cloned, HOME wherever the test set it.
+  const real = (s) =>
+    [
+      [process.env.BRIDGE_DATA_DIR, "/Users/someone/Development/bridge/data"],
+      [path.resolve(__dirname, ".."), "/Users/someone/Development/bridge"],
+      [os.homedir(), "/Users/someone"],
+    ].reduce((t, [from, to]) => t.split(from).join(to), s);
+  const worker = real(jobs.systemPrompt({ runId: "t-size-worker", kind: "task" }, config));
+  const orch = real(jobs.systemPrompt({ runId: "orchestrator", kind: "orchestrator" }, config));
+  assert.ok(!/bridge-context-/.test(worker + orch), "no scratch path left in what's measured");
+  assert.ok(worker.length < 6950, `worker system prompt: ${worker.length} chars`);
   assert.ok(orch.length < 8900, `orchestrator system prompt (no sessions yet): ${orch.length} chars`);
   // The memory index is delivered once: Bridge's prompt says it's already here.
   assert.match(worker, /## This project's memory\nIts MEMORY\.md, shared by every agent, is below: no need to read it\./);

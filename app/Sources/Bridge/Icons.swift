@@ -3,11 +3,11 @@ import SwiftUI
 // MARK: - File icons
 
 /// A file-type icon in the spirit of VS Code's icon themes (vscode-icons,
-/// Material Icon Theme): a coloured language badge ("TS", "JS", "PY") or a
-/// tinted symbol, keyed by file name, then extension. Drawn, not bundled:
-/// no asset catalog or SVG resources (the app builds with the Command Line
-/// Tools), and it stays sharp at any size. Brand colours are fixed across
-/// light and dark, the way icon themes are.
+/// Material Icon Theme): a coloured language badge ("TS", "JS", "PY"), a
+/// tinted symbol or an agent's mark, keyed by file name, then extension.
+/// Drawn, not bundled: no asset catalog or SVG resources (the app builds
+/// with the Command Line Tools), and it stays sharp at any size. Brand
+/// colours are fixed across light and dark, the way icon themes are.
 struct FileGlyph: View {
     let name: String
     var folder = false
@@ -19,23 +19,25 @@ struct FileGlyph: View {
             switch g {
             case .badge(let text, let fill, let ink):
                 Text(verbatim: text)
-                    .font(.system(size: size * (text.count > 2 ? 0.40 : 0.48), weight: .heavy, design: .rounded))
+                    .font(.system(size: size.z * (text.count > 2 ? 0.40 : 0.48), weight: .heavy, design: .rounded))
                     .tracking(-0.3)
                     .foregroundStyle(ink)
                     .lineLimit(1).minimumScaleFactor(0.5)
-                    .frame(width: size * 0.86, height: size * 0.86)
-                    .background(RoundedRectangle(cornerRadius: size * 0.2, style: .continuous).fill(fill))
+                    .frame(width: size.z * 0.86, height: size.z * 0.86)
+                    .background(RoundedRectangle(cornerRadius: size.z * 0.2, style: .continuous).fill(fill))
             case .symbol(let symbol, let tint):
                 Image(systemName: symbol)
-                    .font(.system(size: size * (folder ? 0.78 : 0.74), weight: .semibold))
+                    .font(T.ui(size * (folder ? 0.78 : 0.74), .semibold))
                     .foregroundStyle(tint)
+            case .agent(let agent):
+                AgentMark(agent: agent, size: size * 0.8)
             }
         }
-        .frame(width: size, height: size)
+        .frame(width: size.z, height: size.z)
         .accessibilityHidden(true)
     }
 
-    enum Glyph { case badge(String, Color, Color), symbol(String, Color) }
+    enum Glyph { case badge(String, Color, Color), symbol(String, Color), agent(AgentKind) }
 
     // The palette: VS Code icon themes' language colours.
     static let blue = Color(red: 0.19, green: 0.47, blue: 0.78)
@@ -77,7 +79,7 @@ struct FileGlyph: View {
         ".gitignore": .symbol("arrow.triangle.branch", orange),
         ".gitattributes": .symbol("arrow.triangle.branch", orange),
         ".gitmodules": .symbol("arrow.triangle.branch", orange),
-        "claude.md": .symbol("sparkle", orange),
+        "claude.md": .agent(.claude),
         "agents.md": .symbol("sparkle", purple),
         "memory.md": .symbol("brain", pink),
         "tsconfig.json": .badge("TS", blue, paper),
@@ -105,7 +107,7 @@ struct FileGlyph: View {
         "ini": .symbol("gearshape.fill", slate), "conf": .symbol("gearshape.fill", slate), "cfg": .symbol("gearshape.fill", slate),
         "html": .symbol("chevron.left.forwardslash.chevron.right", orange), "htm": .symbol("chevron.left.forwardslash.chevron.right", orange),
         "css": .badge("#", blue, paper), "scss": .badge("#", pink, paper), "sass": .badge("#", pink, paper), "less": .badge("#", blue, paper),
-        "vue": .symbol("v.square.fill", green), "svelte": .symbol("s.square.fill", orange), "astro": .symbol("sparkles", orange),
+        "vue": .symbol("v.square.fill", green), "svelte": .symbol("s.square.fill", orange), "astro": .symbol("a.square.fill", orange),
         "md": .symbol("arrow.down.square.fill", sky), "mdx": .symbol("arrow.down.square.fill", orange), "txt": .symbol("doc.plaintext", slate),
         "rst": .symbol("doc.richtext", slate), "pdf": .symbol("doc.richtext.fill", red), "csv": .symbol("tablecells", green), "tsv": .symbol("tablecells", green),
         "xlsx": .symbol("tablecells.fill", green), "docx": .symbol("doc.fill", blue),
