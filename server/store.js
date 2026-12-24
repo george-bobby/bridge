@@ -19,6 +19,7 @@ const path = require("path");
 
 const env = require("./env");
 const { wellFormed, readJson, writeJson } = require("./text");
+const { EFFORTS } = require("./agents");
 
 // Everything mutable lives under data/, which is gitignored wholesale (bar the
 // committed config.example.json). Keeping it in one directory is what makes
@@ -42,15 +43,19 @@ const PATHS = {
  * config.json, a chat's overrides and the argv server/jobs.js builds.
  */
 const PERMISSION_MODES = ["plan", "manual", "acceptEdits", "bypassPermissions"];
-const EFFORT_LEVELS = ["", "low", "medium", "high", "xhigh", "max"];
+const EFFORT_LEVELS = ["", ...EFFORTS];
 
 const DEFAULT_JOB_OPTS = {
   model: "opus",
   // How much the session may do unattended: plan, manual and acceptEdits hand
   // it less rope, and their prompts reach you (the ask lifecycle in jobs.js).
   permissionMode: "bypassPermissions",
-  // "" leaves --effort off the command line: the agent's own default.
+  // "" is the model's own default; anything else, the level the model offers
+  // nearest to it (agents.tune).
   effort: "",
+  // Fast mode, where the model has it: Claude's fastMode, Codex's fast
+  // service tier, Cursor's and Devin's fast variants.
+  fast: false,
   // The 1M-context variant, requested by suffixing the model id: `opus[1m]`.
   // Off by default — it prices differently, so it should be a choice.
   context1m: false,
@@ -89,6 +94,7 @@ function sanitizeJobOpts(patch) {
     out.effort = String(patch.effort);
   }
   if (patch.context1m != null) out.context1m = Boolean(patch.context1m);
+  if (typeof patch.fast === "boolean") out.fast = patch.fast;
   if (patch.agent != null && ["claude", "codex", "cursor", "devin"].includes(String(patch.agent))) out.agent = String(patch.agent);
   if (patch.agentModel != null) {
     const v = String(patch.agentModel).trim();

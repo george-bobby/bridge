@@ -87,7 +87,8 @@ enum Fuzzy {
 
 // MARK: - Search field with list keys
 
-/// A borderless text field that hands ↑ ↓ ↩ ⇥ and esc to its list.
+/// A borderless text field that hands ↑ ↓ ↩ ⇥ and esc to its list, and
+/// ← → (`onSide`) once the caret can't move further that way.
 struct PickerField: NSViewRepresentable {
     var placeholder: String
     @Binding var text: String
@@ -95,6 +96,7 @@ struct PickerField: NSViewRepresentable {
     var onSubmit: () -> Void = {}
     var onCancel: () -> Void = {}
     var onTab: (Bool) -> Void = { _ in }
+    var onSide: ((Bool) -> Void)? = nil
 
     func makeNSView(context: Context) -> NSTextField {
         let f = NSTextField()
@@ -125,7 +127,10 @@ struct PickerField: NSViewRepresentable {
             if let f = n.object as? NSTextField { parent.text = f.stringValue }
         }
         func control(_ control: NSControl, textView: NSTextView, doCommandBy sel: Selector) -> Bool {
+            let caret = textView.selectedRange()
             switch sel {
+            case #selector(NSResponder.moveLeft(_:)) where parent.onSide != nil && caret == NSRange(location: 0, length: 0): parent.onSide?(false)
+            case #selector(NSResponder.moveRight(_:)) where parent.onSide != nil && caret == NSRange(location: (textView.string as NSString).length, length: 0): parent.onSide?(true)
             case #selector(NSResponder.moveUp(_:)): parent.onMove(-1)
             case #selector(NSResponder.moveDown(_:)): parent.onMove(1)
             case #selector(NSResponder.insertNewline(_:)): parent.onSubmit()
@@ -243,28 +248,94 @@ struct PickerChip<Lead: View>: View {
 // MARK: - Agent + model picker
 
 struct ModelItem: Identifiable, Hashable {
+    /// How Cursor or Devin runs one effort and speed of a model: an id of its own.
+    struct Variant: Hashable {
+        let id: String
+        let effort: String
+        let fast: Bool
+    }
     let agent: AgentKind
     let modelId: String
     let label: String
     let hint: String
-    let efforts: [String]
-    let group: String
+    /// The thinking levels it offers; nil when the catalog doesn't say.
+    let efforts: [String]?
+    /// The level it runs at by default, when known.
+    var effort = ""
+    var fast = false
+    var variants: [Variant] = []
+    var group = ""
     var id: String { agent.rawValue + "/" + modelId }
+
+    init(agent: AgentKind, modelId: String, label: String, hint: String, efforts: [String]?, fast: Bool = false) {
+        self.agent = agent
+        self.modelId = modelId
+        self.label = label
+        self.hint = hint
+        self.efforts = efforts
+        self.fast = fast
+    }
+
+    init(agent: AgentKind, json m: JSON) {
+        self.init(agent: agent, modelId: m["id"].string, label: m["label"].nonEmpty ?? m["id"].string, hint: m["hint"].nonEmpty ?? m["id"].string,
+                  efforts: m["efforts"].isNull ? nil : m["efforts"].array.map(\.string), fast: m["fast"].bool)
+        effort = m["effort"].string
+        variants = m["variants"].array.map { Variant(id: $0["id"].string, effort: $0["effort"].string, fast: $0["fast"].bool) }
+        group = m["group"].string
+    }
+
+    /// What a chat's effort and fast mode come to on this model, as the server
+    /// runs them (agents.js `tune`): the nearest level it offers, fast only where
+    /// it has it, on Cursor and Devin the variant that runs them. A chat on one
+    /// of its variants by that variant's own id (`chosen`) runs it as it is.
+    func tuned(_ effort: String, _ fast: Bool, chosen: String) -> Variant {
+        guard !variants.isEmpty else {
+            guard let efforts else { return Variant(id: modelId, effort: effort, fast: fast) }
+            return Variant(id: modelId, effort: Effort.clamp(effort, efforts), fast: fast && self.fast)
+        }
+        if chosen != modelId, let own = variants.first(where: { $0.id == chosen }) { return own }
+        let e = Effort.clamp(effort, efforts ?? [])
+        let want = e.isEmpty ? self.effort : e
+        func at(_ f: Bool) -> Variant? {
+            variants.first { $0.fast == f && $0.effort == want } ?? (e.isEmpty ? variants.first { $0.fast == f && $0.effort.isEmpty } : nil)
+        }
+        if fast && self.fast, let v = at(true) { return v }
+        return (e.isEmpty ? nil : at(false)) ?? Variant(id: modelId, effort: self.effort, fast: false)
+    }
+
+    /// What its row's tooltip says it offers.
+    var offers: String {
+        let levels = efforts.map { $0.isEmpty ? "No thinking levels" : "Thinking: " + $0.map(Effort.label).joined(separator: ", ") } ?? "Thinking levels unknown"
+        return fast ? "\(levels) · Fast mode" : levels
+    }
 }
 
 extension AppModel {
     func modelItems(_ agent: AgentKind) -> [ModelItem] {
-        var out: [ModelItem] = []
-        if agent != .claude { out.append(ModelItem(agent: agent, modelId: "", label: "Default", hint: "Whatever \(agent.label) is set to", efforts: agent == .codex ? Effort.levels : [], group: "")) }
-        out += models(for: agent).map { m in
-            ModelItem(agent: agent, modelId: m["id"].string, label: m["label"].nonEmpty ?? m["id"].string, hint: m["hint"].nonEmpty ?? m["id"].string, efforts: m["efforts"].array.map(\.string), group: m["group"].string)
-        }
-        return out
+        let rows = models(for: agent).map { ModelItem(agent: agent, json: $0) }
+        return agent == .claude ? rows : [defaultModel(agent, rows)] + rows
+    }
+
+    /// Whatever the CLI is set to, which could be any of its models: only what
+    /// they all offer. Cursor and Devin run those as model ids, so it has none.
+    func defaultModel(_ agent: AgentKind, _ rows: [ModelItem]) -> ModelItem {
+        let codex = agent == .codex
+        let common = codex ? Effort.order.filter { e in rows.allSatisfy { $0.efforts?.contains(e) ?? false } } : []
+        return ModelItem(agent: agent, modelId: "", label: "Default", hint: "Whatever \(agent.label) is set to", efforts: common, fast: codex && !rows.isEmpty && rows.allSatisfy(\.fast))
+    }
+
+    /// The row a chat's model is: by its own id, or one of its variants'. Read
+    /// on every composer render, so it builds only that row.
+    func modelItem(_ agent: AgentKind, _ id: String) -> ModelItem? {
+        if id.isEmpty && agent != .claude { return defaultModel(agent, agent == .codex ? models(for: agent).map { ModelItem(agent: agent, json: $0) } : []) }
+        let rows = models(for: agent)
+        let row = rows.first { $0["id"].string == id } ?? rows.first { $0["variants"].array.contains { $0["id"].string == id } }
+        return row.map { ModelItem(agent: agent, json: $0) }
     }
 
     func modelLabel(_ agent: AgentKind, _ id: String) -> String {
         if id.isEmpty { return agent == .claude ? "Default" : agent.label }
-        return models(for: agent).first { $0["id"].string == id }?["label"].nonEmpty ?? id
+        return modelItem(agent, id)?.label ?? id
     }
 
     func refreshAgents() async {
@@ -275,34 +346,68 @@ extension AppModel {
 }
 
 enum Effort {
-    /// What the server accepts (server/store.js EFFORT_LEVELS).
+    /// Every level, lightest first (server/agents.js EFFORTS).
+    static let order = ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"]
+    /// What Settings offers as the default: `claude --effort`'s levels.
     static let levels = ["low", "medium", "high", "xhigh", "max"]
     static func label(_ e: String) -> String {
         switch e {
         case "": return "Auto"
+        case "none": return "Off"
         case "xhigh": return "X-High"
         default: return e.prefix(1).uppercased() + e.dropFirst()
         }
     }
+
+    /// The level in `offered` nearest to `e`: itself, else the closest lighter one, else the lightest.
+    static func clamp(_ e: String, _ offered: [String]) -> String {
+        guard !e.isEmpty, !offered.isEmpty else { return "" }
+        if offered.contains(e) { return e }
+        let rank = { (x: String) in order.firstIndex(of: x) ?? -1 }
+        let sorted = offered.sorted { rank($0) < rank($1) }
+        return sorted.last { rank($0) < rank(e) } ?? sorted[0]
+    }
+
+    /// A search word that names a level ("max", "x-high", "off").
+    static func named(_ w: String) -> String? {
+        switch w {
+        case "off", "none": return "none"
+        case "med": return "medium"
+        case "x-high", "xhigh", "extra-high": return "xhigh"
+        default: return order.contains(w) ? w : nil
+        }
+    }
+
+    /// The chip's detail: "Max · Fast".
+    static func detail(_ e: String, _ fast: Bool) -> String {
+        [e.isEmpty ? nil : label(e), fast ? "Fast" : nil].compactMap { $0 }.joined(separator: " · ")
+    }
 }
 
 /// Agent and model in one chip, picked together from one panel: provider
-/// tabs, search across every model each CLI lists, and the thinking level.
+/// tabs, search across every model each CLI lists, the thinking level and fast mode.
 struct AgentModelPicker: View {
     @Environment(AppModel.self) var model
     let agent: AgentKind
     let modelId: String
     let effort: String
-    let pick: (AgentKind, String) -> Void
-    let setEffort: (String) -> Void
+    let fast: Bool
+    /// An agent and model, with the opts a search named along with it ("opus max fast").
+    let pick: (AgentKind, String, [String: Any]) -> Void
+    /// Effort or fast mode changed: the opts to set.
+    let tune: ([String: Any]) -> Void
     /// A narrow composer: the model without its effort.
     var compact = false
     @StateObject private var open = Box(false)
     @ObservedObject private var data = ComposerData.shared
 
     var body: some View {
+        let item = model.modelItem(agent, modelId)
+        let ran = item?.tuned(effort, fast, chosen: modelId) ?? .init(id: modelId, effort: effort, fast: fast)
+        // Auto shows nothing, even where the model's default level is known.
+        let detail = Effort.detail(effort.isEmpty && item?.modelId == modelId ? "" : ran.effort, ran.fast)
         Button { open.v.toggle() } label: {
-            PickerChip(text: model.modelLabel(agent, modelId), detail: compact || effort.isEmpty || !(agent == .claude || agent == .codex) ? "" : Effort.label(effort), open: open.v) {
+            PickerChip(text: model.modelLabel(agent, modelId), detail: compact ? "" : detail, open: open.v) {
                 HStack(spacing: 4) {
                     AgentMark(agent: agent, size: 15)
                     if agent != .claude { Image(systemName: "shield.slash").font(.system(size: 9.5)).foregroundStyle(T.orange) }
@@ -310,12 +415,12 @@ struct AgentModelPicker: View {
             }
         }
         .buttonStyle(Pressable(scale: 0.97))
-        .help("\(agent.label) · \(model.modelLabel(agent, modelId)). \(agent.hint)")
+        .help("\(agent.label) · \(model.modelLabel(agent, modelId))\(detail.isEmpty ? "" : " · \(detail)"). \(agent.hint)")
         .popover(isPresented: $open.v, arrowEdge: .top) {
-            ModelPanel(agent: agent, modelId: modelId, effort: effort, pick: { a, m in open.v = false; pick(a, m) }, setEffort: setEffort, close: { open.v = false })
+            ModelPanel(agent: agent, modelId: modelId, effort: effort, fast: fast, pick: { a, m, o in open.v = false; pick(a, m, o) }, tune: tune, close: { open.v = false })
                 .environment(model)
         }
-        .onChange(of: data.snapshotOpen) { if data.snapshotOpen == "model" { open.v = true } else if open.v && !data.snapshotOpen.isEmpty { open.v = false } }
+        .onChange(of: data.snapshotOpen) { if data.snapshotOpen.hasPrefix("model") { open.v = true } else if open.v && !data.snapshotOpen.isEmpty { open.v = false } }
     }
 }
 
@@ -324,8 +429,9 @@ struct ModelPanel: View {
     let agent: AgentKind
     let modelId: String
     let effort: String
-    let pick: (AgentKind, String) -> Void
-    let setEffort: (String) -> Void
+    let fast: Bool
+    let pick: (AgentKind, String, [String: Any]) -> Void
+    let tune: ([String: Any]) -> Void
     let close: () -> Void
     @StateObject private var query = Box("")
     @StateObject private var tab = Box("")
@@ -345,11 +451,24 @@ struct ModelPanel: View {
         }
     }
 
+    static let tabOrder = ["all"] + AgentKind.allCases.map(\.rawValue)
     var providers: [AgentKind] { tab.v == "all" ? AgentKind.allCases : [AgentKind.of(tab.v)] }
+
+    /// The search, less the words that name a level or fast mode ("opus max
+    /// fast"): those are set along with the model picked.
+    var intent: (query: String, opts: [String: Any]) {
+        var rest: [String] = []
+        var opts: [String: Any] = [:]
+        let words = query.v.lowercased().replacingOccurrences(of: "extra high", with: "xhigh").split(separator: " ").map(String.init)
+        for w in words {
+            if w == "fast" { opts["fast"] = true } else if let e = Effort.named(w) { opts["effort"] = e } else { rest.append(w) }
+        }
+        return (rest.joined(separator: " "), opts)
+    }
 
     /// Rows to show and the selectable items among them, in order.
     func build() -> ([Entry], [ModelItem]) {
-        let q = Array(query.v.lowercased().utf8)
+        let q = Array(intent.query.utf8)
         var entries: [Entry] = []
         var items: [ModelItem] = []
         for a in providers {
@@ -391,7 +510,8 @@ struct ModelPanel: View {
                             onMove: { d in move(d, items.count) },
                             onSubmit: { if items.indices.contains(hi.v) { choose(items[hi.v]) } },
                             onCancel: close,
-                            onTab: { fwd in cycle(fwd) })
+                            onTab: { fwd in cycle(fwd) },
+                            onSide: { fwd in cycle(fwd) })
                     .frame(height: 20)
                 IconButton(icon: "arrow.clockwise", help: "Fetch every agent's model list again", spinning: data.refreshingModels) {
                     Task { await model.refreshAgents() }
@@ -401,16 +521,27 @@ struct ModelPanel: View {
             tabs.padding(.horizontal, 10).padding(.bottom, 8)
             Hairline()
             list(entries, items)
-            if agent == .claude || agent == .codex { Hairline(); effortStrip }
             Hairline()
-            KeyHints(hints: [("↑↓", "navigate"), ("↩", "select"), ("⇥", "agent"), ("esc", "close")])
+            ModelTuning(item: model.modelItem(agent, modelId), agent: agent, modelId: modelId, effort: effort, fast: fast, tune: tune)
+            Hairline()
+            KeyHints(hints: [("↑↓", "model"), ("←→", "agent"), ("↩", "select"), ("esc", "close")])
                 .padding(.horizontal, 12).frame(height: 32)
         }
-        .frame(width: 440)
+        .frame(width: 460)
         .background(T.raised)
-        .onAppear { tab.v = agent.rawValue; hi.v = 0; if let i = build().1.firstIndex(where: { $0.agent == agent && $0.modelId == modelId }) { hi.v = i } }
+        .onAppear {
+            let shot = data.snapshotOpen.split(separator: "-").dropFirst().first.map(String.init)
+            tab.v = shot.flatMap { Self.tabOrder.contains($0) ? $0 : nil } ?? agent.rawValue
+            hi.v = current
+        }
         .onChange(of: query.v) { hi.v = 0 }
-        .onChange(of: tab.v) { hi.v = 0 }
+        .onChange(of: tab.v) { hi.v = current }
+    }
+
+    /// Where the chat's model is in the list, so ↑ ↓ start from it; else the top.
+    var current: Int {
+        let id = model.modelItem(agent, modelId)?.id
+        return build().1.firstIndex { $0.id == id } ?? 0
     }
 
     var tabs: some View {
@@ -444,7 +575,7 @@ struct ModelPanel: View {
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1) {
                     if items.isEmpty && !entries.contains(where: { if case .empty = $0 { return true }; return false }) {
-                        Text(model.agentCatalog.isNull ? "Loading models…" : "No models match \"\(query.v)\"").font(T.ui(12.5)).foregroundStyle(T.text3)
+                        Text(model.agentCatalog.isNull ? "Loading models…" : "No models match \"\(intent.query)\"").font(T.ui(12.5)).foregroundStyle(T.text3)
                             .frame(maxWidth: .infinity).padding(.vertical, 30)
                     }
                     ForEach(entries) { e in entryView(e).id(e.id) }
@@ -474,50 +605,16 @@ struct ModelPanel: View {
             .frame(maxWidth: .infinity).padding(.vertical, 40)
         case .item(let i, let m):
             Button { choose(m) } label: {
-                PickRow(title: m.label, subtitle: m.hint, checked: m.agent == agent && m.modelId == modelId, highlighted: hi.v == i) {
+                PickRow(title: m.label, subtitle: m.hint, checked: m.agent == agent && (m.modelId == modelId || m.variants.contains { $0.id == modelId }), highlighted: hi.v == i) {
                     AgentMark(agent: m.agent, size: 18)
                 } trail: {
-                    if !m.efforts.isEmpty {
-                        HStack(spacing: 3) {
-                            Image(systemName: "brain").font(.system(size: 9.5))
-                            Text(m.efforts.count > 1 ? "\(Effort.label(m.efforts.first!))–\(Effort.label(m.efforts.last!))" : Effort.label(m.efforts[0])).font(T.ui(10.5))
-                        }
-                        .foregroundStyle(T.text3)
-                        .help("Thinking levels: \(m.efforts.map(Effort.label).joined(separator: ", "))")
-                    }
+                    if m.fast { Image(systemName: "bolt").font(.system(size: 10, weight: .medium)).foregroundStyle(T.text3) }
                 }
             }
             .buttonStyle(.plain)
+            .help(m.offers)
             .onHover { if $0 { hi.v = i } }
         }
-    }
-
-    /// Thinking level for the model in use.
-    var effortStrip: some View {
-        let current = model.modelItems(agent).first { $0.modelId == modelId }
-        let allowed = (current?.efforts.isEmpty == false ? current!.efforts : Effort.levels).filter { Effort.levels.contains($0) }
-        return HStack(spacing: 8) {
-            Image(systemName: "brain").font(.system(size: 11)).foregroundStyle(T.text3)
-            Text("Thinking").font(T.ui(12, .medium)).foregroundStyle(T.text2)
-            Spacer()
-            HStack(spacing: 2) {
-                ForEach([""] + allowed, id: \.self) { e in
-                    let on = effort == e
-                    Button { setEffort(e) } label: {
-                        Text(Effort.label(e)).font(T.ui(11.5, .medium))
-                            .foregroundStyle(on ? T.text : T.text3)
-                            .padding(.horizontal, 8).frame(height: 22)
-                            .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(on ? T.selected : .clear))
-                            .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                }
-            }
-            .padding(2)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(T.panel))
-            .animation(M.snappy, value: effort)
-        }
-        .padding(.horizontal, 12).frame(height: 40)
     }
 
     func move(_ d: Int, _ n: Int) {
@@ -526,12 +623,140 @@ struct ModelPanel: View {
     }
 
     func cycle(_ fwd: Bool) {
-        let order = ["all"] + AgentKind.allCases.map(\.rawValue)
+        let order = Self.tabOrder
         let i = order.firstIndex(of: tab.v) ?? 0
         withAnimation(M.snappy) { tab.v = order[(i + (fwd ? 1 : order.count - 1)) % order.count] }
     }
 
-    func choose(_ m: ModelItem) { pick(m.agent, m.modelId) }
+    func choose(_ m: ModelItem) { pick(m.agent, m.modelId, intent.opts) }
+}
+
+/// The panel's foot: how hard the model in use thinks and whether it runs in
+/// fast mode, offering only what that model has.
+struct ModelTuning: View {
+    let item: ModelItem?
+    let agent: AgentKind
+    let modelId: String
+    let effort: String
+    let fast: Bool
+    let tune: ([String: Any]) -> Void
+
+    /// On one of its variants by that variant's own id: a change moves the chat to the model's row.
+    var pinned: Bool { item.map { $0.modelId != modelId } ?? false }
+    var ran: ModelItem.Variant { item?.tuned(effort, fast, chosen: modelId) ?? .init(id: modelId, effort: effort, fast: fast) }
+    var name: String { item?.label ?? modelId }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // Which model these are for: the tab you browse may be another agent's.
+            HStack(spacing: 8) {
+                AgentMark(agent: agent, size: 12).frame(width: 14)
+                Text((item?.modelId.isEmpty ?? false ? "\(agent.label) default" : name).uppercased())
+                    .font(T.ui(10.5, .semibold)).tracking(0.4).foregroundStyle(T.text3).lineLimit(1)
+            }
+            .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 2)
+            effortRow
+            fastRow
+        }
+        .padding(.bottom, 4)
+    }
+
+    var effortRow: some View {
+        let levels = item?.efforts ?? Effort.levels
+        let shown = pinned || !effort.isEmpty ? ran.effort : ""
+        return TuningRow(icon: "brain", title: "Thinking", tip: levels.isEmpty ? noEffort : effortTip, enabled: !levels.isEmpty) {
+            EffortSegments(levels: [""] + levels, selected: levels.isEmpty ? "" : shown, auto: autoTip) { set(["effort": $0]) }
+        }
+    }
+
+    var fastRow: some View {
+        let has = item?.fast ?? false
+        return TuningRow(icon: "bolt", title: "Fast mode", tip: has ? fastTip : noFast, enabled: has) {
+            Toggle(isOn: Binding(get: { ran.fast }, set: { set(["fast": $0]) })) { EmptyView() }
+                .toggleStyle(LSwitch())
+        }
+    }
+
+    /// A change, with the rest of what the chat runs at when it leaves a variant's own id.
+    func set(_ patch: [String: Any]) {
+        guard pinned, let item else { return tune(patch) }
+        tune(["effort": ran.effort, "fast": ran.fast, agent == .claude ? "model" : "agentModel": item.modelId].merging(patch) { $1 })
+    }
+
+    var autoTip: String {
+        guard let item, !item.effort.isEmpty else { return "The model's own default" }
+        return "\(name)'s default, \(Effort.label(item.effort))"
+    }
+    var effortTip: String {
+        switch agent {
+        case .claude: return "How hard \(name) thinks: --effort"
+        case .codex: return "How hard \(name) thinks: model_reasoning_effort"
+        case .cursor, .devin: return "How hard \(name) thinks: \(agent.label) runs \(ran.id.isEmpty ? name : ran.id)"
+        }
+    }
+    var fastTip: String {
+        switch agent {
+        case .claude: return "Claude Code's fast mode (fastMode in --settings): quicker output, billed higher"
+        case .codex: return "Codex's fast service tier: quicker output, more usage"
+        case .cursor, .devin: return "\(agent.label) runs the fast variant, \(item?.tuned(effort, true, chosen: modelId).id ?? name)"
+        }
+    }
+    var noEffort: String { item?.modelId.isEmpty ?? false ? "Pick a model to set how hard it thinks" : "\(name) has no thinking levels" }
+    var noFast: String {
+        if item == nil { return "Loading models…" }
+        if item?.modelId.isEmpty ?? false { return "Pick a model to use fast mode" }
+        return agent == .codex ? "Codex lists no fast tier for \(name) on this account" : "\(name) has no fast mode"
+    }
+}
+
+/// One line of the tuning foot: icon, title, its control on the right.
+struct TuningRow<Control: View>: View {
+    let icon: String
+    let title: String
+    let tip: String
+    let enabled: Bool
+    @ViewBuilder var control: () -> Control
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Image(systemName: icon).font(.system(size: 11, weight: .medium)).foregroundStyle(T.text3).frame(width: 14)
+            Text(title).font(T.ui(12, .medium)).foregroundStyle(T.text2)
+            Spacer(minLength: 12)
+            control().disabled(!enabled)
+        }
+        .opacity(enabled ? 1 : 0.45)
+        .padding(.horizontal, 12).frame(height: 34)
+        .contentShape(Rectangle())
+        .tooltip(tip)
+    }
+}
+
+/// The thinking levels as one segmented control.
+struct EffortSegments: View {
+    let levels: [String]
+    let selected: String
+    let auto: String
+    let pick: (String) -> Void
+
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(levels, id: \.self) { e in
+                let on = selected == e
+                Button { pick(e) } label: {
+                    Text(Effort.label(e)).font(T.ui(11.5, .medium))
+                        .foregroundStyle(on ? T.text : T.text3)
+                        .padding(.horizontal, 8).frame(height: 22)
+                        .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(on ? T.selected : .clear))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help(e.isEmpty ? auto : "")
+            }
+        }
+        .padding(2)
+        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(T.panel))
+        .animation(M.snappy, value: selected)
+    }
 }
 
 // MARK: - Access mode
@@ -1317,6 +1542,7 @@ struct ComposePage: View {
     @StateObject private var agentPicked = Box(false)
     @StateObject private var modelId = Box("")
     @StateObject private var effort = Box("")
+    @StateObject private var fast = Box(false)
     @StateObject private var mode = Box("bypassPermissions")
     @StateObject private var projectOpen = Box(false)
     @StateObject private var git = Box<JSON>(.null)
@@ -1371,6 +1597,7 @@ struct ComposePage: View {
             agentPicked.v = false
             projectAgent()
             effort.v = d["effort"].string
+            fast.v = d["fast"].bool
             mode.v = d["permissionMode"].nonEmpty ?? "bypassPermissions"
         }
         .onChange(of: project.v) { if !agentPicked.v { projectAgent() } }
@@ -1479,7 +1706,8 @@ struct ComposePage: View {
                 .buttonStyle(.plain).help("Attach images or files")
             if direct.v && !isSlack {
                 let a = AgentKind.of(agent.v)
-                AgentModelPicker(agent: a, modelId: modelId.v, effort: effort.v, pick: { na, m in agent.v = na.rawValue; modelId.v = m; agentPicked.v = true }, setEffort: { effort.v = $0 })
+                AgentModelPicker(agent: a, modelId: modelId.v, effort: effort.v, fast: fast.v,
+                                 pick: { na, m, o in agent.v = na.rawValue; modelId.v = m; agentPicked.v = true; tune(o) }, tune: tune)
                 AccessPicker(agent: a, mode: mode.v) { mode.v = $0 }
                     .transition(.opacity)
             } else if !isSlack {
@@ -1507,12 +1735,19 @@ struct ComposePage: View {
         .background(T.panel.opacity(0.35))
     }
 
+    /// The picker's effort and fast mode (and the model, when it left a variant's own id).
+    func tune(_ o: [String: Any]) {
+        if let e = o["effort"] as? String { effort.v = e }
+        if let f = o["fast"] as? Bool { fast.v = f }
+        if let m = (o["model"] ?? o["agentModel"]) as? String { modelId.v = m }
+    }
+
     func submit() {
         let full = Attachment.compose(text.v, items.v)
         guard !full.isEmpty else { return }
         busy.v = true
         let isClaude = agent.v == "claude"
-        var opts: [String: Any] = ["agent": agent.v, "permissionMode": mode.v, "effort": effort.v]
+        var opts: [String: Any] = ["agent": agent.v, "permissionMode": mode.v, "effort": effort.v, "fast": fast.v]
         opts[isClaude ? "model" : "agentModel"] = modelId.v
         if isClaude && modelId.v.isEmpty { opts.removeValue(forKey: "model") }
         var ws: [String: Any] = ["workspace": workspace.v]
@@ -1650,10 +1885,18 @@ enum ComposerSnapshots {
             data.snapshotOpen = "none"
             try? await Task.sleep(nanoseconds: 600_000_000)
             setText("")
-            for name in ["model", "access", "context", "tasks"] {
+            for name in ["model", "model-all", "model-claude", "model-codex", "model-cursor", "model-devin", "access", "context", "tasks"] {
                 data.snapshotOpen = name
                 try? await Task.sleep(nanoseconds: 1_800_000_000)
                 shoot(dir, name)
+                if name == "model" {
+                    // The picker's keys, as typed into its search field: → ↓ ←.
+                    for (key, code, char) in [("right", UInt16(124), 0xF703), ("down", 125, 0xF701), ("left", 123, 0xF702)] {
+                        press(code, char)
+                        try? await Task.sleep(nanoseconds: 1_000_000_000)
+                        shoot(dir, "model-\(key)")
+                    }
+                }
                 data.snapshotOpen = "none"
                 try? await Task.sleep(nanoseconds: 600_000_000)
             }
@@ -1673,6 +1916,16 @@ enum ComposerSnapshots {
     }
 
     @MainActor static var started = false
+
+    /// An arrow key into the open popover, the way the keyboard sends it.
+    @MainActor static func press(_ code: UInt16, _ char: Int) {
+        guard let w = NSApp.windows.first(where: { $0.isVisible && String(describing: type(of: $0)).contains("Popover") }),
+              let s = UnicodeScalar(char).map({ String(Character($0)) }),
+              let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: w.windowNumber, context: nil,
+                                       characters: s, charactersIgnoringModifiers: s, isARepeat: false, keyCode: code) else { return }
+        w.makeKey()
+        w.sendEvent(e)
+    }
 
     /// Every visible window: the main one and any popover on top of it.
     @MainActor static func shoot(_ dir: String, _ name: String) {

@@ -963,6 +963,7 @@ struct Composer: View {
             // them rather than overflowing.
             ViewThatFits(in: .horizontal) {
                 toolbarChips(agent, compact: false)
+                toolbarChips(agent, compact: false, access: true)
                 toolbarChips(agent, compact: true)
                 ScrollView(.horizontal, showsIndicators: false) { toolbarChips(agent, compact: true) }
                     .scrollBounceBehavior(.basedOnSize)
@@ -981,13 +982,14 @@ struct Composer: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth.v = $0 }
     }
 
-    func toolbarChips(_ agent: AgentKind, compact: Bool) -> some View {
+    /// `access`: the access chip's label goes first, the model's effort and fast mode after.
+    func toolbarChips(_ agent: AgentKind, compact: Bool, access: Bool? = nil) -> some View {
         HStack(spacing: 4) {
             Button { Attachment.pick().forEach { add($0) } } label: { ComposerChip(icon: "paperclip", text: "") }
                 .buttonStyle(.plain).help("Attach images or files (or paste / drop them here)")
-            AgentModelPicker(agent: agent, modelId: value(agent == .claude ? "model" : "agentModel").string, effort: value("effort").string,
-                             pick: { a, m in pickModel(a, m, was: agent) }, setEffort: { e in Task { await model.setOpts(runId, ["effort": e]) } }, compact: compact)
-            AccessPicker(agent: agent, mode: value("permissionMode").string, compact: compact) { m in Task { await model.setOpts(runId, ["permissionMode": m]) } }
+            AgentModelPicker(agent: agent, modelId: value(agent == .claude ? "model" : "agentModel").string, effort: value("effort").string, fast: value("fast").bool,
+                             pick: { a, m, o in pickModel(a, m, was: agent, with: o) }, tune: { o in Task { await model.setOpts(runId, o) } }, compact: compact)
+            AccessPicker(agent: agent, mode: value("permissionMode").string, compact: access ?? compact) { m in Task { await model.setOpts(runId, ["permissionMode": m]) } }
         }
     }
 
@@ -1037,8 +1039,8 @@ struct Composer: View {
 
     /// Agent and model change together. Switching agents mid-session hands
     /// the work over: the next agent's first turn opens with a briefing.
-    func pickModel(_ a: AgentKind, _ m: String, was: AgentKind) {
-        var patch: [String: Any] = ["agent": a.rawValue]
+    func pickModel(_ a: AgentKind, _ m: String, was: AgentKind, with opts: [String: Any] = [:]) {
+        var patch: [String: Any] = opts.merging(["agent": a.rawValue]) { $1 }
         patch[a == .claude ? "model" : "agentModel"] = m
         Task { await model.setOpts(runId, patch) }
         if a != was && model.runData(runId)["messages"].array.contains(where: { $0["role"].string == "assistant" }) {
