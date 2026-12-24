@@ -32,7 +32,8 @@ The transcript streams as the agent works, on every agent: its replies and think
 - **Cards**: an approval (Allow or Deny, with the exact command or text), a question with options, or a plan to approve. They wait in your Inbox too.
 - **Explain and Summary**: two buttons over the message box ask the chat itself, as your message (after the current turn, if one runs). Explain (`⇧⌘U`) has it explain itself in plain words: what it is, whether a PR is open, the fix, what users see change and open questions, through your own `/explain` skill when it runs on Claude Code and has one. Summary (`⇧⌘B`) has it say where its work stands: what's done, what's in flight, what waits on you, and its links.
 - **Task progress**: the agent's to-do list as a pill over the message box (`3/10 tasks`); click it for the list.
-- **Subagents and background commands**: a strip over the message box shows what's still running; open one in its own tab, or stop it. One that finishes after the agent's reply wakes the agent in that same reply, and an approval it needs then is a card like any other. While one still runs, the chat counts as running and `↩` goes straight in: the agent answers at once instead of after the command.
+- **Subagents and background commands**: a strip over the message box shows what's still running; open one in its own tab, or stop it. When one finishes after the agent's reply, Claude Code carries on by itself in a reply of its own, and an approval it needs then is a card like any other. A Codex command left running in a background terminal keeps its session too, for Codex to check in a later turn.
+- **Loops**: `/loop` (or asking Claude Code to check back later) schedules prompts in its session; Bridge keeps the session for them, and each run is a reply of its own until you stop the chat.
 - **Moving around**: the stepper at the top right jumps from prompt to prompt and lists them all; `⌥↑` and `⌥↓` do the same (add `⇧` for every message).
 
 ### Retry, fork and resume
@@ -48,9 +49,10 @@ Bridge keeps a checkpoint of a worker's files at the start of every turn (whatev
 
 - `↩` sends and `⇧↩` adds a line.
 - Pasted and dictated text stays in the message box as text you can read and edit. Only a paste over 200 lines or 20,000 characters, a log or a whole file, becomes a Pasted text chip, which the agent gets as a file to read; click the chip to put it back as text.
-- While a turn runs, `↩` steers it: Claude Code reads your message mid-turn; other agents get it next.
+- While a turn runs, `↩` steers it: Claude Code and Codex read your message mid-turn; other agents get it next.
 - `⌘↩` queues the message as its own turn, after the current one.
-- `⌥↩` interrupts the turn and sends.
+- `⌥↩` interrupts the turn and sends. On Claude Code and Codex it ends only the turn: background commands and subagents keep running.
+- While the agent is only waiting on background work or a loop, every way of sending starts a turn at once.
 - `⌘.`, or the stop square, stops the turn.
 - The arrow beside the send button lists the ways to send for the chat as it is (Send, or Steer, Queue and Interrupt and Send while a turn runs), each with its keys; hover the send button to see the keys too.
 
