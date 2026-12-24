@@ -759,9 +759,11 @@ test("Claude's API errors fail the turn in its words: one that passes is retried
 test("an orchestrator's turn its agent fails goes again once the agent answers, ahead of what's queued", async (t0) => {
   t0.after(up);
   await waitFor(idle("orchestrator"), 15000, "orchestrator idle");
+  // What earlier tests left in the Default orchestrator's chat isn't this test's.
+  const from = (await api("GET", "/api/runs/orchestrator")).run.messages.length;
+  const orch = async () => (await api("GET", "/api/runs/orchestrator")).run.messages.slice(from);
   down();
   assert.equal((await api("POST", "/api/runs/orchestrator/followup", { text: "where are we" })).ok, true);
-  const orch = async () => (await api("GET", "/api/runs/orchestrator")).run.messages;
   await waitFor(async () => (await orch()).some((m) => m.phase === "outcome" && m.text === "**agent-error** · Claude failed: API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED). Bridge runs the turn again once Claude answers"), 15000, "the failure said");
   assert.deepEqual((await replies("orchestrator")).at(-1).steps, [], "Claude's API error message isn't a step: the turn did nothing");
   assert.equal((await api("POST", "/api/runs/orchestrator/followup", { text: "and then this" })).queued, true, "a message sent meanwhile waits for the retry");
