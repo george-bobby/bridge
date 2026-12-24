@@ -127,7 +127,7 @@ enum When {
         return Fmt.time(d.timeIntervalSince1970)
     }
 
-    /// "Weekdays at 9:00", "Mondays and Thursdays at 10:30", "Every 4 hours from 8:00", the cron line as it is.
+    /// "Weekdays at 9:00", "Mondays and Thursdays at 10:30", "Every 4 hours from 8:00", a cron line in words when it can be, else as it is.
     static func text(_ w: JSON) -> String {
         let at = clock(w["time"].string)
         switch w["kind"].string {
@@ -136,8 +136,36 @@ enum When {
         case "weekdays": return "Weekdays at \(at)"
         case "weekly": return "\(days(w["days"].array.map(\.int))) at \(at)"
         case "hours": return w["every"].int == 1 ? "Every hour from \(at)" : "Every \(w["every"].int) hours from \(at)"
-        default: return w["cron"].string
+        default: return cronText(w["cron"].string) ?? w["cron"].string
         }
+    }
+
+    /// A plain cron line in words: a minute, hours as numbers (or every hour),
+    /// any day of the month and month, days of the week as numbers or ranges;
+    /// nil for anything else (steps, names, a day of the month), which reads as code.
+    static func cronText(_ line: String) -> String? {
+        let named = ["@hourly": "0 * * * *", "@daily": "0 0 * * *", "@midnight": "0 0 * * *", "@weekly": "0 0 * * 0"]
+        let f = (named[line] ?? line).split(separator: " ").map(String.init)
+        guard f.count == 5, f[2] == "*", f[3] == "*", let m = Int(f[0]), (0..<60).contains(m), let ds = cronDays(f[4]) else { return nil }
+        let day = ds.count == 7 ? "Every day" : days(ds)
+        if f[1] == "*" { return ds.count == 7 ? "Every hour at :\(String(format: "%02d", m))" : "\(day), every hour at :\(String(format: "%02d", m))" }
+        let hs = f[1].split(separator: ",").compactMap { Int($0) }
+        guard hs.count == f[1].split(separator: ",").count, hs.allSatisfy({ (0..<24).contains($0) }) else { return nil }
+        let times = hs.sorted().map { clock(String(format: "%02d:%02d", $0, m)) }
+        return "\(day) at \(times.count > 1 ? times.dropLast().joined(separator: ", ") + " and " + times.last! : times[0])"
+    }
+
+    /// Cron's day-of-week field as days (0 is Sunday, 7 too); nil for names or steps.
+    static func cronDays(_ field: String) -> [Int]? {
+        if field == "*" { return Array(0..<7) }
+        var out = Set<Int>()
+        for part in field.split(separator: ",") {
+            let ends = part.split(separator: "-").map(String.init)
+            let r = ends.compactMap { Int($0) }
+            guard r.count == ends.count, r.allSatisfy({ (0...7).contains($0) }) else { return nil }
+            if r.count == 1 { out.insert(r[0] % 7) } else if r.count == 2, r[0] <= r[1] { for d in r[0]...r[1] { out.insert(d % 7) } } else { return nil }
+        }
+        return out.sorted()
     }
 
     static func days(_ ds: [Int]) -> String {
@@ -242,11 +270,11 @@ struct ScheduleRow: View {
         .contextMenu { ScheduleItems(s: s) }
     }
 
-    /// The repeat in words; a one-off's time is the status under it, a cron line reads as code.
+    /// The repeat in words; a one-off's time is the status under it, a cron line words can't say reads as code.
     @ViewBuilder var repeatLine: some View {
         switch s.when["kind"].string {
         case "once": Text("Once").font(T.ui(12.5)).foregroundStyle(T.text2)
-        case "cron": Text(verbatim: s.when["cron"].string).font(T.mono(12)).foregroundStyle(T.text2).lineLimit(1)
+        case "cron" where When.cronText(s.when["cron"].string) == nil: Text(verbatim: s.when["cron"].string).font(T.mono(12)).foregroundStyle(T.text2).lineLimit(1)
         default: Text(When.text(s.when)).font(T.ui(12.5)).foregroundStyle(T.text2).lineLimit(1)
         }
     }

@@ -121,7 +121,7 @@ const PR_QUERY = `query($mine: String!, $review: String!, $merged: String!) {
 function gh(args, input, token = "") {
   return new Promise((resolve, reject) => {
     const child = execFile(
-      process.env.BRIDGE_GH || "gh",
+      env.ghBin(),
       args,
       { maxBuffer: 20e6, timeout: 30_000, env: env.childEnv(token ? { GH_TOKEN: token, GH_HOST: "github.com" } : {}) },
       (err, stdout, stderr) => (err ? reject(new Error(String(stderr || err.message).trim().split("\n")[0])) : resolve(stdout)),

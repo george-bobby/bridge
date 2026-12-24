@@ -12,7 +12,7 @@ const os = require("os");
 
 const env = require("./env");
 
-const gh = () => process.env.BRIDGE_GH || "gh";
+const gh = () => env.ghBin();
 
 function run(args, extra) {
   return new Promise((resolve) =>
@@ -116,7 +116,7 @@ function sessionEnv(account) {
       GIT_CONFIG_KEY_0: `credential.https://${host}.helper`,
       GIT_CONFIG_VALUE_0: "",
       GIT_CONFIG_KEY_1: `credential.https://${host}.helper`,
-      GIT_CONFIG_VALUE_1: `!${gh()} auth git-credential`,
+      GIT_CONFIG_VALUE_1: `!"${gh()}" auth git-credential`,
     });
   }
   return out;

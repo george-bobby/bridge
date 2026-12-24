@@ -20,7 +20,9 @@ Object.assign(process.env, {
   BRIDGE_PORT: process.env.BRIDGE_PORT || "4420",
   BRIDGE_ENV_FILE: path.join(dataDir, "none.env"),
   CLAUDE_BIN: path.join(__dirname, "..", "test", "stub.js"),
+  // The fictional team's, never yours from the environment it starts in.
   GITHUB_LOGIN: "alex-rivera",
+  BRANCH_PREFIX: "alex-rivera",
   SLACK_USER_NAME: "Alex Rivera",
 });
 

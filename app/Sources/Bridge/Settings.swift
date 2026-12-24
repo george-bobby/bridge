@@ -1003,7 +1003,7 @@ struct SourceSettings: View {
         guard let login = githubLogin else { return "Run gh auth login in a terminal" }
         let active = id["github"]["login"].nonEmpty ?? login
         let n = model.githubAccounts.count
-        let reads = model.pulls["login"].string.isEmpty && n > 1 ? "all \(n) of gh's accounts" : "@\(login)"
+        let reads = model.pulls["login"].string.isEmpty && n > 1 ? (n == 2 ? "both gh accounts" : "all \(n) gh accounts") : "@\(login)"
         return "Bridge reads PRs as \(reads); chats open them as @\(active) unless their project picks an account. Branches start with \(id["derived"]["BRANCH_PREFIX"].nonEmpty ?? active)/"
     }
 

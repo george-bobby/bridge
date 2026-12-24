@@ -211,7 +211,8 @@ struct SessionRow: View {
         HoverRow(height: 46) {
             HStack(spacing: 12.z) {
                 SessionIcon(session: session)
-                Text(session.isTask ? "TASK" : "SLACK").font(T.mono(10, .semibold)).foregroundStyle(session.isTask ? T.accent : T.slack).frame(width: 38.z, alignment: .leading)
+                // As on the board: only a Slack thread says what it is; a task is what a session is by default.
+                if !session.isTask { Text("SLACK").font(T.mono(10, .semibold)).foregroundStyle(T.slack) }
                 if !session.issueKey.isEmpty && !model.noLinear(session) && !session.title.hasPrefix(session.issueKey) { Text(session.issueKey).font(T.mono(11.5)).foregroundStyle(T.text3) }
                 Text(session.title).font(T.ui(13, .medium)).foregroundStyle(T.text).lineLimit(1)
                 Text(model.isAwaiting(session) ? session.askedFor : session.statusLine.isEmpty ? session.snippet : session.statusLine)
@@ -764,16 +765,11 @@ struct BoardCard: View {
             }
             let ports = model.servers(for: session)
             if !session.prUrl.isEmpty || !ports.isEmpty {
-                HStack(spacing: 5.z) {
-                    if let pr {
-                        Button { openURL(session.prUrl) } label: { PRBadge(pr: pr, size: 11.5) }.buttonStyle(.plain)
-                        ChecksBadge(pr: pr, size: 11.5)
-                        if pr.open, let p = pr.preview { PreviewChip(preview: p, run: session.id) }
-                    } else if !session.prUrl.isEmpty {
-                        Button { openURL(session.prUrl) } label: { Chip(text: "#\(session.prNumber)", icon: "arrow.triangle.pull", mono: true) }.buttonStyle(.plain)
-                    }
-                    PortChips(servers: ports)
-                    Spacer()
+                // A narrow column (a high zoom) drops the dev servers, then the preview, never overflowing the card.
+                ViewThatFits(in: .horizontal) {
+                    chips(pr, ports: ports, preview: true)
+                    chips(pr, ports: [], preview: true)
+                    chips(pr, ports: [], preview: false)
                 }
             }
         }
@@ -789,6 +785,20 @@ struct BoardCard: View {
                 .background(RoundedRectangle(cornerRadius: 7.z).fill(T.raised))
         }
         .contextMenu { SessionMenu(session: session) }
+    }
+
+    func chips(_ pr: PullRequest?, ports: [DevServer], preview: Bool) -> some View {
+        HStack(spacing: 5.z) {
+            if let pr {
+                Button { openURL(session.prUrl) } label: { PRBadge(pr: pr, size: 11.5) }.buttonStyle(.plain)
+                ChecksBadge(pr: pr, size: 11.5)
+                if preview, pr.open, let p = pr.preview { PreviewChip(preview: p, run: session.id) }
+            } else if !session.prUrl.isEmpty {
+                Button { openURL(session.prUrl) } label: { Chip(text: "#\(session.prNumber)", icon: "arrow.triangle.pull", mono: true) }.buttonStyle(.plain)
+            }
+            PortChips(servers: ports)
+            Spacer(minLength: 0)
+        }
     }
 }
 

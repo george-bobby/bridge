@@ -24,7 +24,7 @@ function git(args, cwd, timeout = 60000) {
 
 const gh = (args, cwd, extra = {}) =>
   new Promise((resolve, reject) =>
-    execFile("gh", args, { cwd, timeout: 60000, env: env.childEnv(extra) }, (err, out, errOut) =>
+    execFile(env.ghBin(), args, { cwd, timeout: 60000, env: env.childEnv(extra) }, (err, out, errOut) =>
       err ? reject(new Error(String(errOut || err.message).trim().split("\n").slice(-2).join(" "))) : resolve(String(out).trim()),
     ),
   );

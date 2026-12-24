@@ -204,12 +204,12 @@ enum ArtifactDocument {
       try { into.innerHTML = (await mermaid.render(id, code)).svg; fit(into); }
       catch (e) { document.getElementById("d" + id)?.remove(); into.replaceChildren(failure(e)); }
     }
-    // As drawn, or smaller to fit the pane, but never under 60%: past that it scrolls (and pinch zooms).
+    // As drawn, or smaller to fit the pane, but never under 85% (its 13px text stays readable): past that it scrolls (and pinch zooms).
     function fit(box) {
       const svg = box.querySelector("svg"), vb = svg && svg.viewBox.baseVal;
       if (!vb || !vb.width) return;
       const pad = parseFloat(getComputedStyle(box).paddingLeft) + parseFloat(getComputedStyle(box).paddingRight);
-      const k = Math.max(0.6, Math.min(1, (box.clientWidth - pad) / vb.width));
+      const k = Math.max(0.85, Math.min(1, (box.clientWidth - pad) / vb.width));
       svg.setAttribute("width", vb.width * k);
       svg.setAttribute("height", vb.height * k);
       svg.style.maxWidth = "none";

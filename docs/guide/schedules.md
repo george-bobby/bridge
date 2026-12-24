@@ -25,7 +25,7 @@ Times are your Mac's local time. The sheet shows the next three runs as you edit
 
 ## The Schedules page
 
-Schedules in the sidebar lists every schedule: its agent, name, what it runs in, when it repeats and when it runs next. Click one to edit it, or use its ⋯ menu for Run Now, Pause or Resume, Open Chat (or Open Last Run for a task) and Delete. The editor lists its last runs and what each did.
+Schedules in the sidebar lists every schedule: its agent, name, what it runs in, when it repeats (a plain cron line in words too, like "Weekdays at 08:00, 13:00 and 18:00") and when it runs next. Click one to edit it, or use its ⋯ menu for Run Now, Pause or Resume, Open Chat (or Open Last Run for a task) and Delete. The editor lists its last runs and what each did.
 
 - Run now runs it once straight away; a one-off runs now instead of at its time.
 - A resume counts from now: runs that came due while it was paused don't run.

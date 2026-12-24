@@ -68,7 +68,7 @@ function run(bin, args, { cwd = os.homedir(), strip = [], timeout = 60_000 } = {
 /* --------------------------------------------------------------- gh */
 
 /** gh as its active account: no token from the environment stands in for it. */
-const gh = (args) => run(process.env.BRIDGE_GH || "gh", args, { strip: ["GH_TOKEN", "GITHUB_TOKEN"] });
+const gh = (args) => run(env.ghBin(), args, { strip: ["GH_TOKEN", "GITHUB_TOKEN"] });
 
 /** The account the gist goes up as: asked of gh the way the gist is made (a GH_TOKEN in the server's environment would name another). */
 const ghLogin = () => gh(["api", "user", "--jq", ".login"]).then((s) => s.trim(), () => "");

@@ -143,6 +143,29 @@ const env = {
 
 /** PATH for a child process: EXTRA_PATH ahead of the server's own. */
 env.childPath = () => `${env.extraPath}:${process.env.PATH || "/usr/bin:/bin"}`;
+
+/** `gh` as your login shell finds it (BRIDGE_GH in tests): the shell's PATH
+ *  (`shellPath`, from server/identity.js) in its own order first, so a
+ *  wrapper you put ahead of Homebrew's runs here too (mercor-proxy's shim,
+ *  through an org's IP allow list), then the children's PATH; EXTRA_PATH
+ *  needs no reordering for it. */
+const ghFound = new Map();
+env.ghBin = () => {
+  if (process.env.BRIDGE_GH) return process.env.BRIDGE_GH;
+  const dirs = `${env.shellPath || ""}:${env.childPath()}`;
+  if (!ghFound.has(dirs)) {
+    const runs = (f) => {
+      try {
+        fs.accessSync(f, fs.constants.X_OK);
+        return fs.statSync(f).isFile();
+      } catch {
+        return false;
+      }
+    };
+    ghFound.set(dirs, dirs.split(":").filter((d) => path.isAbsolute(d)).map((d) => path.join(d, "gh")).find(runs) || "gh");
+  }
+  return ghFound.get(dirs);
+};
 /** The environment a child process (a CLI, an agent) runs in: the server's,
  *  that PATH, `extra` on top. Without ACP_BACKEND, which Bridge inherits when
  *  it runs inside an IDE agent's session: Devin then says "Not logged in". */

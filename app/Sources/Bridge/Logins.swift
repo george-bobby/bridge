@@ -163,7 +163,12 @@ struct LoginState: View {
             EmptyState(icon: kind.icon, title: "Signed out", detail: "Each login runs in a terminal.") { logins(f) }
         } else {
             let l = kind == .aws && !f["logins"].array.isEmpty ? model.awsLogin(f["profiles"].array.first { $0["loginCommand"] == f["logins"].array[0]["loginCommand"] } ?? .null) : model.cliLogin(kind)
-            EmptyState(icon: kind.icon, title: "Signed out", detail: l.login.isEmpty ? f["reason"].string : "\(l.again ? "Log in again" : "Log in") runs \(l.login) in a terminal.") {
+            EmptyState(icon: kind.icon, title: "Signed out", detail: l.login.isEmpty ? f["reason"].string : "") {
+                // The command reads as one, in the detail's place.
+                if !l.login.isEmpty {
+                    (Text("\(l.again ? "Log in again" : "Log in") runs ") + Text(verbatim: l.login).font(T.mono(11.5)).foregroundStyle(T.text2) + Text(" in a terminal."))
+                        .font(T.ui(12)).foregroundStyle(T.text3).multilineTextAlignment(.center).frame(maxWidth: 340.z)
+                }
                 LoginButton(login: l, primary: true).padding(.top, 6.z)
             }
         }

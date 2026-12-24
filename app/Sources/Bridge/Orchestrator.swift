@@ -20,6 +20,7 @@ struct ChatPage: View {
             let w = min(max(g.size.width * model.panelShare, Self.minWidth), g.size.width - Self.mainMin)
             HStack(spacing: 0) {
                 main.frame(maxWidth: .infinity)
+                    .environment(\.panelShown, !model.panelCollapsed && room)
                 if model.panelCollapsed || !room {
                     Rectangle().fill(T.line).frame(width: 1)
                     PanelStrip().frame(width: PaneArea.stripWidth)
@@ -261,7 +262,9 @@ struct ProjectPage: View {
                 Button { model.compose(in: projectId) } label: { Label("New task", systemImage: "square.and.pencil") }.buttonStyle(LButton())
                     .help("New task (\(KeyMap.shared.label("new-task")))")
             }
-            EmptyState(icon: "bubble.left.and.text.bubble.right", title: "No chats yet") {
+            // Its chats can all be hidden (merged, with Hide merged chats on): then it has some, just none open.
+            let none = model.sessions(in: projectId).isEmpty
+            EmptyState(icon: "bubble.left.and.text.bubble.right", title: none ? "No chats yet" : "No chat open", detail: none ? "" : "Open one from the sidebar or Sessions, or ask the orchestrator for a new one") {
                 Button { model.showOrchestrator(projectId) } label: { Label("Ask the orchestrator", systemImage: "point.3.connected.trianglepath.dotted") }
                     .buttonStyle(LButton())
                     .help("Ask the orchestrator (\(KeyMap.shared.label("orchestrator")))")
@@ -300,9 +303,19 @@ struct GitPage: View {
 /// orchestrator's Explain is about the chat open beside it (`/api/explain`),
 /// and its Summary is the server's catch-up (`/api/brief`) of the last 8
 /// hours, or of the window its chevron picks.
+private struct PanelShownKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    /// The orchestrator panel is open beside the chat page's middle.
+    var panelShown: Bool {
+        get { self[PanelShownKey.self] }
+        set { self[PanelShownKey.self] = newValue }
+    }
+}
+
 struct ChatAsks: View {
     @Environment(AppModel.self) var model
     @Environment(\.paneNarrow) var narrow
+    @Environment(\.panelShown) var panelShown
     let runId: String
 
     static let windows = [("3h", "Summary of the Last 3 Hours"), ("8h", "Summary of the Last 8 Hours"), ("24h", "Summary of the Last 24 Hours"), ("3d", "Summary of the Last 3 Days")]
@@ -318,21 +331,27 @@ struct ChatAsks: View {
 
     var orchestrator: Bool { model.isOrchestratorRun(runId) }
 
-    var body: some View {
-        HStack(spacing: 6.z) {
-            Spacer(minLength: 0)
-            if orchestrator {
-                aboutChat
-                catchUp
-            } else {
-                ownExplain
-                ownSummary
+    /// One pair on screen: with the panel open beside a chat, its Explain
+    /// (about the focused chat) and Summary stand for the chat's own, which
+    /// show only while the panel is folded (⇧⌘U and ⇧⌘B still ask the chat
+    /// whose composer has the keys).
+    @ViewBuilder var body: some View {
+        if orchestrator || !panelShown {
+            HStack(spacing: 6.z) {
+                Spacer(minLength: 0)
+                if orchestrator {
+                    aboutChat
+                    catchUp
+                } else {
+                    ownExplain
+                    ownSummary
+                }
             }
+            // In line with the composer's frame (inset 32, 12 in a narrow pane; 8 above it).
+            .padding(.horizontal, narrow ? 12.z : 32.z).padding(.top, 6.z).padding(.bottom, -2.z)
+            .frame(maxWidth: 920.z)
+            .frame(maxWidth: .infinity)
         }
-        // In line with the composer's frame (inset 32, 12 in a narrow pane; 8 above it).
-        .padding(.horizontal, narrow ? 12.z : 32.z).padding(.top, 6.z).padding(.bottom, -2.z)
-        .frame(maxWidth: 920.z)
-        .frame(maxWidth: .infinity)
     }
 
     /// A narrow pane shows the icon alone; the tooltip says the rest.
