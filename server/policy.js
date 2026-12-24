@@ -608,7 +608,7 @@ const BRIDGE_WRITES = [
   /^\/api\/tasks$/,
   /^\/api\/tasks\/[^/]+\/(relaunch|declare|plan|cleanup|merge)$/,
   /^\/api\/runs$/,
-  /^\/api\/runs\/[^/]+\/(followup|agent)$/,
+  /^\/api\/runs\/[^/]+\/(followup|agent|artifact)$/,
   /^\/api\/decisions\/[^/]+$/,
 ];
 /** Writes only an orchestrator session makes: `bridge archive|unarchive|stop|rename`. */
@@ -871,7 +871,7 @@ function real(p, hops = 0) {
  * Bridge's data folder holds the policy, projects (relay, auto-merge) and task
  * meta this guard reads, every chat, and the rules and memory every session is
  * given: one Write there would relax every gate. A session writes only its own
- * report and memory proposals; the rest is the app's (and bin/bridge's).
+ * report, artifacts and memory proposals; the rest is the app's (and bin/bridge's).
  */
 function checkStateWrite(p, task) {
   if (!p) return null;
@@ -880,7 +880,9 @@ function checkStateWrite(p, task) {
   // Outside the folder, or the folder itself; links that never end count as inside.
   if (to && (!rel || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel))) return null;
   if (rel && ((task && rel === path.join("tasks", task, "report.md")) || /^memory\/[^/]+\/\.proposed\/[^/]+$/.test(rel))) return null;
-  return deny(`${p} is Bridge's own state (settings, projects, chats, rules, memory). A session writes only its report and memory proposals there; anything else goes through bin/bridge or ${USER}.`);
+  // Its artifacts (`bridge artifact`): files directly in its own folder, never a dotfile.
+  if (rel && task && path.dirname(rel) === path.join("tasks", task, "artifacts") && !path.basename(rel).startsWith(".")) return null;
+  return deny(`${p} is Bridge's own state (settings, projects, chats, rules, memory). A session writes only its report, artifacts and memory proposals there; anything else goes through bin/bridge or ${USER}.`);
 }
 
 /**

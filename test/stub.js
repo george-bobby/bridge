@@ -31,6 +31,8 @@
  *                             a tool call and its result, a second call's text
  *   stub:tasks                run a subagent (its own tool call) and a background
  *                             command, with the task_* events Claude sends
+ *   stub:artifact             write chart.html in the chat's artifacts folder and
+ *                             show it with `bridge artifact`, twice, as a Bash call
  *   stub:orphan=<seconds>     leave a `sleep` holding stdout open that long
  *                             after the stub itself exits
  *
@@ -181,6 +183,7 @@ async function turn(prompt) {
   }
   if (d.ask) await ask(d.ask);
   if (d.tasks) await tasks();
+  if (d.artifact) artifact();
   if (d.stream) await stream(Number(d.stream) || 20);
   if (d.edit) fs.writeFileSync("stub-edit.txt", "edited\n");
   if (d.append) fs.appendFileSync("stub-append.txt", `turn ${process.pid}\n`);
@@ -234,6 +237,19 @@ async function stream(n) {
   ev({ type: "message_start", message: { usage: { input_tokens: 5, cache_read_input_tokens: 9500, cache_creation_input_tokens: 200 } } });
   await text(0);
   ev({ type: "message_delta", usage: { output_tokens: 30, input_tokens: 5, cache_read_input_tokens: 9500 } });
+}
+
+/** What a worker does to show a chart: write it beside its report, then `bridge artifact` it (twice: one tab, two cards). */
+function artifact() {
+  const dir = require("path").join(process.env.BRIDGE_DATA_DIR, "tasks", process.env.BRIDGE_TASK_ID, "artifacts");
+  fs.mkdirSync(dir, { recursive: true });
+  const file = require("path").join(dir, "chart.html");
+  fs.writeFileSync(file, "<!doctype html><title>Checkout latency</title><p>p95 by region</p>\n");
+  out({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "tu-artifact", name: "Bash", input: { command: `bridge artifact ${file}` } }] } });
+  const bridge = require("path").join(__dirname, "..", "bin", "bridge");
+  const run = (...a) => require("child_process").execFileSync(process.execPath, [bridge, "artifact", ...a], { encoding: "utf8" });
+  const said = run(file) + run(file, "--title", "Latency by region");
+  out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu-artifact", content: said }] } });
 }
 
 async function tasks() {

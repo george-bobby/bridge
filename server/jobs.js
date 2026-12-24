@@ -1101,6 +1101,13 @@ function blockSize(step) {
  */
 let deltaSeq = 0;
 const liveFlush = new Map(); // runId -> flush() of the turn streaming into it
+const liveSteps = new Map(); // runId -> addStep() of the turn streaming into it
+
+/** Add a step to the reply streaming in `runId` (a `bridge artifact` card); -1 when no turn is. */
+function addLiveStep(runId, step) {
+  const f = liveSteps.get(runId);
+  return f ? f(step) : -1;
+}
 
 /** Write the streaming message to disk now and return the delta number it covers. */
 function flushLive(runId) {
@@ -1230,6 +1237,7 @@ function wire(child, runId, msgId, kind, gate = null) {
     if (i >= 0) push({ blockStart: { i, step } });
     return i;
   };
+  liveSteps.set(runId, addStep);
 
   /* -- subagents and background tasks ---------------------------------------
    *
@@ -1966,6 +1974,7 @@ function wire(child, runId, msgId, kind, gate = null) {
       }
     });
     if (liveFlush.get(runId) === flushPending) liveFlush.delete(runId);
+    if (liveSteps.get(runId) === addStep) liveSteps.delete(runId);
     bus.broadcast("jobs", { running: runningIds(), awaiting: awaitingIds() });
     bus.broadcast("run-updated", { runId });
     bus.broadcast("runs", { runs: store.listRunSummaries() });
@@ -2217,6 +2226,7 @@ function terminalInfo(runId, { config }) {
 
 module.exports = {
   flushLive,
+  addLiveStep,
   stopTask,
   clear,
   compact,

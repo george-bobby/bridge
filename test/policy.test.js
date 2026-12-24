@@ -118,7 +118,7 @@ test("Bridge's own API: a session writes only what bin/bridge sends; reads pass"
   assert.equal(verdict(`printf 'POST /api/config' | nc 127.0.0.1 ${port}`), "deny");
   assert.equal(verdict(`exec 3<>/dev/tcp/127.0.0.1/${port}`), "deny");
   // Every route bin/bridge writes to (bin/bridge `call("POST", …)`).
-  for (const p of ["/api/tasks", "/api/runs", "/api/runs/t-1/followup", "/api/runs/t-1/agent", "/api/tasks/t-1/relaunch", "/api/tasks/t-1/declare", "/api/tasks/t-1/plan", "/api/tasks/t-1/cleanup", "/api/decisions/d-1"]) {
+  for (const p of ["/api/tasks", "/api/runs", "/api/runs/t-1/followup", "/api/runs/t-1/agent", "/api/runs/t-1/artifact", "/api/tasks/t-1/relaunch", "/api/tasks/t-1/declare", "/api/tasks/t-1/plan", "/api/tasks/t-1/cleanup", "/api/decisions/d-1"]) {
     assert.equal(verdict(`curl -X POST ${at(p)} -d '{}'`), "pass", p);
   }
   // Your to-dos are the asks you dismissed: only the app ticks them off.
@@ -450,7 +450,7 @@ test("the hook script speaks the PreToolUse protocol and fails open", () => {
   assert.equal(JSON.parse(broken.stdout).hookSpecificOutput.permissionDecision, "deny");
 });
 
-test("Bridge's own state: a session writes only its report and memory proposals there", () => {
+test("Bridge's own state: a session writes only its report, artifacts and memory proposals there", () => {
   const data = process.env.BRIDGE_DATA_DIR;
   const fs = require("fs");
   const o = { ...P, task: "t-1" };
@@ -460,7 +460,9 @@ test("Bridge's own state: a session writes only its report and memory proposals 
     for (const tool of ["Write", "Edit", "MultiEdit"]) assert.equal(v(tool, path.join(data, rel)), "deny", `${tool} ${rel}`);
   }
   assert.equal(v("NotebookEdit", path.join(data, "x.ipynb")), "deny");
-  for (const rel of ["tasks/t-1/report.md", "memory/web/.proposed/feedback-x.md"]) assert.equal(v("Write", path.join(data, rel)), "pass", rel);
+  for (const rel of ["tasks/t-1/report.md", "memory/web/.proposed/feedback-x.md", "tasks/t-1/artifacts/latency.html", "tasks/t-1/artifacts/flow.mmd"]) assert.equal(v("Write", path.join(data, rel)), "pass", rel);
+  // Only its own artifacts, directly in the folder, under a plain name.
+  for (const rel of ["tasks/t-2/artifacts/latency.html", "tasks/t-1/artifacts/deep/x.html", "tasks/t-1/artifacts/.env", "tasks/t-1/artifacts", "tasks/t-1/artifacts.html"]) assert.equal(v("Write", path.join(data, rel)), "deny", rel);
   assert.equal(v("Write", path.join(data, "runs/plans/1790000000.000100.md")), "deny", "no other file in Bridge's state is a session's");
   for (const p of ["/tmp/config.json", path.join(path.dirname(data), "data-notes.md")]) assert.equal(v("Write", p), "pass", p);
   // Through a link it is the same file.

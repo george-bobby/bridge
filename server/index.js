@@ -31,6 +31,7 @@ const dotenv = require("./dotenv");
 const slack = env.demo ? require("./demo").slack : require("./slack");
 const rules = require("./rules");
 const restart = require("./restart");
+const artifacts = require("./artifacts");
 const { json } = require("./text");
 
 const ROOT = path.join(__dirname, "..");
@@ -864,6 +865,25 @@ async function handle(req, res) {
         sendJson(res, 200, { ok: true, ...(await harness.followup(id, text, { mode: String(body.mode || "") })) });
       } catch (e) {
         sendJson(res, 409, { ok: false, error: String(e.message || e) });
+      }
+      return;
+    }
+
+    // `bridge artifact <file>`: the file rendered beside the chat, a card in the
+    // reply that showed it (server/artifacts.js). A worker's turn only: the card
+    // lands in the reply streaming now, and an orchestrator's panel has no tabs.
+    if (req.method === "POST" && verb === "artifact") {
+      try {
+        const body = JSON.parse((await readBody(req)) || "{}");
+        jobs.flushLive(id);
+        const run = store.loadRun(id);
+        if (!run) return sendJson(res, 404, { ok: false, error: "no such run" });
+        if (run.kind === "orchestrator") throw new Error("artifacts are a worker's: the orchestrator panel has no tabs");
+        const step = artifacts.step(run, body);
+        if (jobs.addLiveStep(id, step) < 0) return sendJson(res, 409, { ok: false, error: "no turn is running in that chat: an artifact shows in the reply that made it" });
+        sendJson(res, 200, { ok: true, ...step });
+      } catch (e) {
+        sendJson(res, 400, { ok: false, error: String(e.message || e) });
       }
       return;
     }
