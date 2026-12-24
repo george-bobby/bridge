@@ -32,13 +32,21 @@
  *                             a tool call and its result, a second call's text
  *   stub:tasks                run a subagent (its own tool call) and a background
  *                             command, with the task_* events Claude sends
- *   stub:background=<seconds> start a background command and end the turn; when
- *                             it finishes, a turn of its own asks for a ticket
- *                             write, which fails as Claude's does ("Stream
- *                             closed") if stdin has ended by then. A message
- *                             sent while it runs starts a turn at once, during
- *                             which the command finishes too late for it: the
- *                             asking turn follows that turn's result
+ *   stub:background=<seconds> (a worker's first turn) start a background command
+ *                             before anything else; when it finishes, a turn of
+ *                             its own asks for a ticket write, which fails as
+ *                             Claude's does ("Stream closed") if stdin has ended
+ *                             by then. A message sent while it runs starts a
+ *                             turn at once, during which the command finishes
+ *                             too late for it: the asking turn follows that
+ *                             turn's result
+ *   stub:loop=<seconds>       schedule a one-shot prompt (CronCreate) that fires a
+ *                             turn of its own that many seconds later, unless the
+ *                             process has gone by then (Claude's die with it)
+ *   stub:resume-notice=<id>   before reading the prompt, settle background task
+ *                             <id> as a process left by the last one, in a
+ *                             result of its own (num_turns 0), as resumed
+ *                             Claude does
  *   stub:artifact             write chart.html in the chat's artifacts folder and
  *                             show it with `bridge artifact`, twice, as a Bash call
  *   stub:orphan=<seconds>     leave a `sleep` holding stdout open that long
@@ -47,6 +55,9 @@
  * A message written mid-turn steers it, like Claude: during a wait it is read
  * at the wait's end (echoed back with --replay-user-messages, then "Steered:
  * <text>"); otherwise it runs as a further turn once this one's result is out.
+ * An `interrupt` control request ends a wait at once, as an aborted turn
+ * (error_during_execution); background work runs on. A prompt asked once
+ * stdin has ended fails as Claude's does ("Stream closed").
  *
  * Run as `codex app-server` (CODEX_BIN) it is Codex instead, and as
  * `devin acp` (DEVIN_BIN) Devin: JSON-RPC on stdio, one process per turn, a
@@ -82,6 +93,8 @@ const out = (o) => process.stdout.write(JSON.stringify(o) + "\n");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let waitingAnswer = null;
 let inputClosed = false;
+let abortWait = null; // ends the wait in progress: an interrupt
+let interrupted = false;
 let background = null; // stub:background's command: `over` once it ends, `read` once a turn has read it
 const replay = process.argv.includes("--replay-user-messages");
 let steerBox = null; // messages steered into the wait in progress
@@ -154,6 +167,13 @@ const say = (text) => out({ type: "assistant", uuid: require("crypto").randomUUI
 const done = (text, extra = {}) => out({ type: "result", subtype: "success", result: text, total_cost_usd: 0, duration_ms: 5, num_turns: 1, usage: {}, ...extra });
 
 async function turn(prompt) {
+  const notice = /stub:resume-notice=(\S+)/.exec(prompt);
+  if (notice) {
+    out({ type: "system", subtype: "task_notification", task_id: notice[1], tool_use_id: "", status: "stopped", output_file: "", summary: "Background shell command didn't finish before the previous session ended" });
+    out({ type: "system", subtype: "init", session_id: "stub" });
+    done("", { num_turns: 0 });
+    await sleep(300);
+  }
   out({ type: "system", subtype: "init", session_id: "stub" });
   echo(prompt);
   if (/^\/compact\b/.test(prompt)) {
@@ -176,13 +196,20 @@ async function turn(prompt) {
   }
   if (d.exit) process.exit(1);
   if (d.orphan) require("child_process").spawn("sleep", [String([].concat(d.orphan)[0])], { stdio: ["ignore", "inherit", "ignore"], detached: true }).unref();
+  if (d.background && /Read \S+brief\.md/.test(prompt)) backgroundTask(Number([].concat(d.background)[0]) || 1);
   if (d.wait) {
     out({ type: "stream_event", event: { type: "message_start" } });
     out({ type: "stream_event", event: { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "tu1", name: "Bash" } } });
     steerBox = [];
-    await sleep(Number([].concat(d.wait)[0]) * 1000);
+    await Promise.race([sleep(Number([].concat(d.wait)[0]) * 1000), new Promise((r) => (abortWait = r))]);
+    abortWait = null;
     const steered = steerBox;
     steerBox = null;
+    if (interrupted) {
+      interrupted = false;
+      out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu1", is_error: true, content: "The user doesn't want to proceed with this tool use." }] } });
+      return done("", { subtype: "error_during_execution", is_error: true });
+    }
     out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu1", content: "ok" }] } });
     for (const t of steered) {
       echo(t);
@@ -195,7 +222,7 @@ async function turn(prompt) {
   }
   if (d.ask) await ask(d.ask);
   if (d.tasks) await tasks();
-  if (d.background) backgroundTask(Number([].concat(d.background)[0]) || 1);
+  if (d.loop) scheduleOnce(Number([].concat(d.loop)[0]) || 1);
   if (d.artifact) artifact();
   if (d.stream) await stream(Number(d.stream) || 20);
   if (d.edit) fs.writeFileSync("stub-edit.txt", "edited\n");
@@ -218,6 +245,11 @@ async function ask(kind) {
     plan: { tool_name: "ExitPlanMode", input: { plan: "1. Add the store." }, requires_user_interaction: true },
   };
   const req = asks[kind] || { tool_name: "Bash", input: { command: "gh issue create --title stub" } };
+  if (inputClosed) {
+    out({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "tu-ask", name: req.tool_name, input: req.input }] } });
+    out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu-ask", is_error: true, content: "Tool permission request failed: AbortError: Stream closed" }] } });
+    return say("The prompt failed: Stream closed.");
+  }
   out({ type: "control_request", request_id: "rq1", request: { subtype: "can_use_tool", tool_use_id: "tu-ask", permission_suggestions: suggestions, ...req } });
   const answer = await new Promise((r) => (waitingAnswer = r));
   // A plan's approval may switch the session's mode (setMode); "always allow" sends rules.
@@ -323,13 +355,24 @@ async function steeredTurn(text) {
 async function afterBackground() {
   out({ type: "system", subtype: "init", session_id: "stub" });
   await sleep(300); // the model's call before its tool call
-  // Claude Code's sendRequest: `if (this.inputClosed) throw new AbortError("Stream closed")`, before anything is written.
-  if (inputClosed) {
-    out({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "tu-late", name: "Bash", input: { command: "gh issue create --title stub" } }] } });
-    out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu-late", is_error: true, content: "Tool permission request failed: AbortError: Stream closed" }] } });
-    say("The ticket write failed: Stream closed.");
-  } else await ask(true);
+  await ask(true);
   return done("after the background command");
+}
+
+/** A /loop's one-shot prompt (CronCreate): a turn of its own when it fires, if the process is still there. */
+function scheduleOnce(seconds) {
+  const at = Date.now() + seconds * 1000;
+  out({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "tu-cron", name: "CronCreate", input: { cron: "* * * * *", prompt: "check again", recurring: false } }] } });
+  out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu-cron", content: "Scheduled one-shot task c1 (every minute). Session-only (not written to disk, dies when Claude exits). It will fire once then auto-delete." }] }, tool_use_result: { id: "c1", humanSchedule: "every minute", recurring: false, durable: false, nextFireAt: at } });
+  setTimeout(() => {
+    busy = busy.then(async () => {
+      out({ type: "command_lifecycle", command_uuid: "cl1", state: "started", wakeup_source: "schedule_wakeup" });
+      out({ type: "system", subtype: "init", session_id: "stub" });
+      say("Scheduled check ran.");
+      done("scheduled");
+      out({ type: "command_lifecycle", command_uuid: "cl1", state: "completed" });
+    });
+  }, seconds * 1000).unref();
 }
 
 const MCP_STATUS = [
@@ -358,6 +401,13 @@ function claude() {
         out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response: { commands: [{ name: "stub-skill", description: "A skill the stub reports (user)", argumentHint: "" }, { name: "compact", description: "Clear conversation history but keep a summary in context", argumentHint: "" }], models: [{ value: "default", displayName: "Default" }, { value: "opus", resolvedModel: "claude-opus-stub", displayName: "Opus", description: "Stub opus", supportedEffortLevels: ["low", "high"] }] } } });
       } else if (m.type === "control_request" && m.request && m.request.subtype === "mcp_status") {
         out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response: { mcpServers: MCP_STATUS } } });
+      } else if (m.type === "control_request" && m.request && m.request.subtype === "interrupt") {
+        if (process.env.STUB_LOG) fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ control: m.request, env: { BRIDGE_TASK_ID: process.env.BRIDGE_TASK_ID } }) + "\n");
+        out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response: { still_queued: [] } } });
+        if (abortWait) {
+          interrupted = true;
+          abortWait();
+        }
       } else if (m.type === "control_request" && m.request && (m.request.subtype === "mcp_toggle" || m.request.subtype === "stop_task")) {
         if (process.env.STUB_LOG) fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ control: m.request, env: { BRIDGE_TASK_ID: process.env.BRIDGE_TASK_ID } }) + "\n");
         out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response: {} } });
@@ -412,26 +462,61 @@ let dying = false;
 /** `codex app-server`: a thread per process unless resumed. */
 function codex() {
   let thread = "";
-  const note = (method, params) => out({ jsonrpc: "2.0", method, params: { threadId: thread, turnId: "tu", ...params } });
-  async function turn(text) {
+  let turns = 0;
+  let steers = null; // turn/steer input for the turn in flight
+  let abort = null;
+  let stopped = false;
+  let terminal = false;
+  const note = (method, params) => out({ jsonrpc: "2.0", method, params: { threadId: thread, turnId: `tu${turns}`, ...params } });
+  async function turn(text, id) {
     rpcLog({ prompt: text });
     const d = turnDirectives(text);
     note("item/started", { item: { type: "agentMessage", id: "m1", text: "" } });
     note("item/agentMessage/delta", { itemId: "m1", delta: "Codex stub " });
-    if (d.wait) await sleep(Number([].concat(d.wait)[0]) * 1000);
+    // stub:bgterm=<seconds>: a command left running in a background terminal, its end reported after the turn.
+    if (d.bgterm && !terminal) {
+      terminal = true;
+      const cmd = { type: "commandExecution", id: "ex1", command: "sleep 4", status: "inProgress" };
+      note("item/started", { item: cmd });
+      setTimeout(() => note("item/completed", { item: { ...cmd, status: "completed", exitCode: 0, aggregatedOutput: "bg-finished" } }), Number([].concat(d.bgterm)[0]) * 1000);
+    }
+    if (d.wait) await Promise.race([sleep(Number([].concat(d.wait)[0]) * 1000), new Promise((r) => (abort = r))]);
+    abort = null;
+    const steered = steers || [];
+    steers = null;
+    if (stopped) {
+      stopped = false;
+      return note("turn/completed", { turn: { id, status: "interrupted" } });
+    }
+    steered.forEach((t, i) => note("item/completed", { item: { type: "agentMessage", id: `s${i}`, text: `Steered: ${t}` } }));
     if (d.report && process.env.BRIDGE_REPORT) writeReport([].concat(d.report)[0], d);
     note("item/agentMessage/delta", { itemId: "m1", delta: "turn done." });
     note("item/completed", { item: { type: "agentMessage", id: "m1", text: "Codex stub turn done." } });
     note("thread/tokenUsage/updated", { tokenUsage: { total: { totalTokens: 15 }, last: { totalTokens: 15, inputTokens: 10, cachedInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 5, reasoningOutputTokens: 0 }, modelContextWindow: 258400 } });
-    note("turn/completed", { turn: { id: "tu", status: "completed" } });
+    note("turn/completed", { turn: { id, status: "completed" } });
   }
   rpcServer((m, p) => {
     if (m.method === "initialize") return rpcReply(m.id, { userAgent: "stub" });
     if (m.method === "thread/start") thread = `th-${process.pid}`;
     if (m.method === "thread/resume") thread = p.threadId;
+    if (m.method === "turn/steer") {
+      if (!steers) return out({ jsonrpc: "2.0", id: m.id, error: { code: -32600, message: "no active turn" } });
+      steers.push((p.input || []).map((b) => b.text).join(""));
+      return rpcReply(m.id, { turnId: p.expectedTurnId });
+    }
+    if (m.method === "turn/interrupt") {
+      rpcReply(m.id, {});
+      if (abort) {
+        stopped = true;
+        abort();
+      }
+      return;
+    }
     if (m.method !== "turn/start") return rpcReply(m.id, { thread: { id: thread } });
-    rpcReply(m.id, { turn: { id: "tu", status: "inProgress" } });
-    turn((p.input || []).map((b) => b.text).join(""));
+    const id = `tu${++turns}`;
+    steers = [];
+    rpcReply(m.id, { turn: { id, status: "inProgress" } });
+    turn((p.input || []).map((b) => b.text).join(""), id);
   });
 }
 

@@ -899,7 +899,7 @@ test("relay off: a plan you approve builds in your default mode, this turn and t
   assert.equal(await modeOf(back.taskId), "plan", "nothing approved, nothing switched");
 });
 
-test("Codex under relay: full access to build in; plan is its read-only sandbox, approved at the turn's end and resumed in full access; a steer queues; an agent switch moves the mode", async (t0) => {
+test("Codex under relay: full access to build in; plan is its read-only sandbox, approved at the turn's end and resumed in full access; a steer goes in through turn/steer; an agent switch moves the mode", async (t0) => {
   await relay(true);
   t0.after(() => relay(false));
   // Bridge can't decide Codex's prompts, and its accept-edits sandbox can't commit, push or write the report.
@@ -933,15 +933,17 @@ test("Codex under relay: full access to build in; plan is its read-only sandbox,
   assert.equal(steps.find((s) => s.name === "ExitPlanMode").ask.state, "allowed");
   assert.equal(await modeOf(mid.taskId), "bypassPermissions");
 
-  // Codex's turn is one process with its prompt closed: a steer waits for the next turn.
+  // Codex takes a steer into the running turn (turn/steer), in the same process.
   const s = await spawnTask("codex steer", "stub:wait=2", { opts: { agent: "codex" } });
   await waitFor(async () => (await api("GET", "/api/state")).jobs.running.includes(s.taskId), 5000, "running");
   const r = await api("POST", `/api/runs/${s.taskId}/followup`, { text: "and the empty case", mode: "steer" });
-  assert.equal(r.steered, false);
-  assert.equal(r.queued, true);
-  await waitFor(() => stubLines(s.taskId).some((l) => l.prompt === "and the empty case"), 15000, "sent as the next turn");
-  assert.equal(argvOf(s.taskId).length, 2);
+  assert.equal(r.steered, true);
   await waitFor(idle(s.taskId), 10000, "idle");
+  assert.ok(stubLines(s.taskId).some((l) => l.rpc === "turn/steer"));
+  assert.equal(argvOf(s.taskId).length, 1);
+  const steered = (await messagesOf(s.taskId)).filter((m) => m.role === "assistant").pop();
+  assert.equal(steered.steps.find((x) => x.kind === "steer").state, "read");
+  assert.ok(steered.steps.some((x) => x.kind === "text" && x.text.includes("Steered: and the empty case")));
 });
 
 test("the GitHub feed as every gh account or one: ?account, Settings' default, unknown logins refused", async () => {
@@ -1007,26 +1009,116 @@ test("a background command that outlives the turn keeps the session's stdin: it 
   assert.ok(!steps.includes("Stream closed"), steps);
 });
 
-test("a message sent while the session only waits on its background command starts a turn at once; the command ending in it is read by a turn after, which can still ask", async () => {
+/** A chat's messages, and the one stub process (argv line) its turns ran in. */
+const messagesOf = async (id) => (await api("GET", `/api/runs/${id}`)).run.messages;
+const resultOut = (id) => async () => {
+  const m = (await messagesOf(id)).filter((x) => x.role === "assistant")[0];
+  return m.state === "done" && (m.tasks || []).some((x) => x.id === "bg2" && x.status === "running");
+};
+
+test("a message sent while the session only waits on its background command is a turn of its own at once; the command ending in it is read by Claude's next turn, which can still ask", async () => {
   const t = await spawnTask("steer-wait", "stub:background=60\nstub:report=ready-for-review");
-  const reply = async () => (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((x) => x.role === "assistant").pop();
-  await waitFor(async () => {
-    const m = await reply();
-    return m.state === "done" && (m.tasks || []).some((x) => x.id === "bg2" && x.status === "running");
-  }, 10000, "the turn's result, its command still running");
+  await waitFor(resultOut(t.taskId), 10000, "the turn's result, its command still running");
   const r = await api("POST", `/api/runs/${t.taskId}/followup`, { text: "is it merged yet?", mode: "steer" });
-  assert.equal(r.steered, true, "the waiting session takes the message, not the queue");
-  await waitFor(async () => (await reply()).steps.some((s) => s.kind === "text" && s.text === "Steered: is it merged yet?"), 5000, "the steered turn");
+  assert.equal(r.started, true, "the waiting session takes the message now, not the queue");
   const ask = await waitFor(async () => (await api("GET", `/api/runs/${t.taskId}`)).run.pendingAsk, 10000, "the ask of the turn that reads the command");
-  assert.equal((await reply()).state, "running", "a turn after the result shows as working");
   assert.equal((await api("POST", `/api/runs/${t.taskId}/answer`, { askId: ask.id, behavior: "allow" })).ok, true);
   await waitFor(idle(t.taskId), 10000, "the session ending after that turn");
-  const m = await reply();
-  assert.equal(m.state, "done");
-  assert.equal(m.steps.find((s) => s.kind === "steer").state, "read");
-  const steps = JSON.stringify(m.steps);
-  assert.ok(steps.includes("answer: allow"), steps);
-  assert.ok(!steps.includes("Stream closed"), steps);
+  const msgs = await messagesOf(t.taskId);
+  const u = msgs.findIndex((m) => m.role === "user" && m.text === "is it merged yet?");
+  assert.ok(u > 0, "the message is its own, in the transcript");
+  const [mine, own] = [msgs[u + 1], msgs[u + 2]];
+  assert.equal(mine.role, "assistant");
+  assert.equal(mine.state, "done");
+  assert.ok(mine.steps.some((s) => s.kind === "text" && /^Steered: [\s\S]*is it merged yet\?$/.test(s.text)), JSON.stringify(mine.steps));
+  assert.equal(own.role, "assistant");
+  assert.equal(own.label, "background", "the turn Claude started by itself has a reply of its own");
+  assert.equal(own.state, "done");
+  assert.ok(JSON.stringify(own.steps).includes("answer: allow"));
+  assert.ok(!JSON.stringify(msgs).includes("Stream closed"));
+  const holders = msgs.filter((m) => (m.tasks || []).some((x) => x.id === "bg2"));
+  assert.equal(holders.length, 1, "one record, on the reply that started the command");
+  assert.equal(holders[0].tasks.find((x) => x.id === "bg2").status, "completed");
+  assert.equal(argvOf(t.taskId).length, 1, "every turn ran in the one process");
+});
+
+test("queue and interrupt-and-send while background work runs: the message goes in at the turn's end, or now, in the same process, and the work runs on", async () => {
+  const q = await spawnTask("queue-wait", "stub:background=60\nstub:wait=3\nstub:report=ready-for-review");
+  await waitFor(async () => (await messagesOf(q.taskId)).some((m) => (m.tasks || []).some((x) => x.id === "bg2")), 10000, "the command started");
+  const r = await api("POST", `/api/runs/${q.taskId}/followup`, { text: "after this turn", mode: "queue" });
+  assert.equal(r.queued, true, "mid-turn, a queued message waits for the turn");
+  const ask = await waitFor(async () => (await api("GET", `/api/runs/${q.taskId}`)).run.pendingAsk, 15000, "the ask after the queued message's turn");
+  await api("POST", `/api/runs/${q.taskId}/answer`, { askId: ask.id, behavior: "allow" });
+  await waitFor(idle(q.taskId), 10000, "the session ending");
+  let msgs = await messagesOf(q.taskId);
+  assert.equal(msgs.filter((m) => m.role === "assistant")[0].state, "done", "the turn it waited for ended first");
+  const u = msgs.findIndex((m) => m.role === "user" && m.text === "after this turn");
+  assert.ok(u > 0 && msgs[u + 1].role === "assistant" && JSON.stringify(msgs[u + 1].steps).includes("Steered:"), "its own turn, before the command's");
+  assert.equal(argvOf(q.taskId).length, 1, "taken by the same process, not after it");
+
+  const i = await spawnTask("interrupt-wait", "stub:background=60\nstub:wait=30\nstub:report=ready-for-review");
+  await waitFor(async () => (await messagesOf(i.taskId)).some((m) => (m.tasks || []).some((x) => x.id === "bg2")), 10000, "the command started");
+  assert.equal((await api("POST", `/api/runs/${i.taskId}/followup`, { text: "do this instead", mode: "interrupt" })).interrupted, true);
+  const ask2 = await waitFor(async () => (await api("GET", `/api/runs/${i.taskId}`)).run.pendingAsk, 15000, "the ask after the interrupt's message");
+  assert.ok(stubLines(i.taskId).some((l) => l.control && l.control.subtype === "interrupt" && l.control.spare_background_tasks === true), "an interrupt, not a kill");
+  await api("POST", `/api/runs/${i.taskId}/answer`, { askId: ask2.id, behavior: "allow" });
+  await waitFor(idle(i.taskId), 10000, "the session ending");
+  msgs = await messagesOf(i.taskId);
+  const first = msgs.filter((m) => m.role === "assistant")[0];
+  assert.equal(first.state, "stopped", "the interrupted turn ends as stopped");
+  assert.equal(first.error, undefined);
+  assert.equal(first.tasks.find((x) => x.id === "bg2").status, "completed", "its background command ran on");
+  assert.ok(msgs.some((m) => m.role === "user" && m.text === "do this instead"));
+  assert.equal(argvOf(i.taskId).length, 1);
+});
+
+test("a Codex background terminal keeps its app server: a message goes into it as the next turn, and the terminal's end is reported", async () => {
+  const t = await spawnTask("codex terminal", "stub:bgterm=4", { opts: { agent: "codex" } });
+  await waitFor(async () => {
+    const m = (await messagesOf(t.taskId)).find((x) => x.role === "assistant");
+    return m && m.state === "done" && (m.tasks || []).some((x) => x.id === "ex1" && x.status === "running" && x.type === "bash" && x.background);
+  }, 10000, "the turn done, its terminal running");
+  assert.ok((await api("GET", "/api/state")).jobs.running.includes(t.taskId), "the app server stays for its terminal");
+  const r = await api("POST", `/api/runs/${t.taskId}/followup`, { text: "and then?" });
+  assert.ok(r.message && !r.queued, "a message goes into it, not the queue");
+  await waitFor(idle(t.taskId), 15000, "the app server gone once the terminal ended");
+  const msgs = await messagesOf(t.taskId);
+  const u = msgs.findIndex((m) => m.role === "user" && m.text === "and then?");
+  assert.ok(u > 0 && msgs[u + 1].role === "assistant" && msgs[u + 1].state === "done");
+  const holders = msgs.filter((m) => (m.tasks || []).some((x) => x.id === "ex1"));
+  assert.equal(holders.length, 1);
+  assert.equal(holders[0].tasks.find((x) => x.id === "ex1").status, "completed");
+  assert.equal(argvOf(t.taskId).length, 1, "both turns in one app server");
+  assert.equal(stubLines(t.taskId).filter((l) => l.rpc === "turn/start").length, 2);
+});
+
+test("resumed, Claude settles what the last process left before reading the prompt: no stray task, and the turn can still ask", async () => {
+  const t = await spawnTask("resume-left", "stub:background=60");
+  await waitFor(resultOut(t.taskId), 10000, "the command running");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/stop`)).ok, true);
+  await waitFor(idle(t.taskId), 10000, "stopped");
+  assert.equal((await messagesOf(t.taskId)).find((m) => (m.tasks || []).length).tasks.find((x) => x.id === "bg2").status, "stopped");
+  await api("POST", `/api/runs/${t.taskId}/followup`, { text: "stub:resume-notice=bg2\nstub:ask" });
+  const ask = await waitFor(async () => (await api("GET", `/api/runs/${t.taskId}`)).run.pendingAsk, 10000, "the turn's ask, stdin still open");
+  await api("POST", `/api/runs/${t.taskId}/answer`, { askId: ask.id, behavior: "allow" });
+  await waitFor(idle(t.taskId), 10000, "done");
+  const msgs = await messagesOf(t.taskId);
+  const holders = msgs.filter((m) => (m.tasks || []).some((x) => x.id === "bg2"));
+  assert.equal(holders.length, 1, "no second record (an unnamed Subagent) on the new reply");
+  assert.match(holders[0].tasks.find((x) => x.id === "bg2").summary || "", /previous session ended/);
+  const last = msgs.filter((m) => m.role === "assistant").pop();
+  assert.equal(last.state, "done");
+  assert.ok(JSON.stringify(last.steps).includes("answer: allow"));
+});
+
+test("a /loop's scheduled prompt fires in the same process: stdin stays open for it, and it gets a reply of its own", async () => {
+  const t = await spawnTask("looped", "stub:loop=3\nstub:report=ready-for-review");
+  await waitFor(async () => (await messagesOf(t.taskId)).filter((m) => m.role === "assistant").length >= 2, 15000, "the scheduled turn");
+  await waitFor(idle(t.taskId), 10000, "the session ending once nothing is scheduled");
+  const replies = (await messagesOf(t.taskId)).filter((m) => m.role === "assistant");
+  assert.equal(replies[1].label, "scheduled");
+  assert.ok(replies[1].steps.some((s) => s.text === "Scheduled check ran."));
+  assert.equal(argvOf(t.taskId).length, 1);
 });
 
 /** The app's Delta.apply (app/Sources/Bridge/Core.swift), for the test below. */
