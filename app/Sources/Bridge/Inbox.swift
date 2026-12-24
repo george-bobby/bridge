@@ -32,7 +32,6 @@ struct InboxView: View {
             if model.inboxTab == "activity" {
                 SlidingTabs(tabs: ["3h", "8h", "24h", "3d"].map { .init(id: $0, label: $0) }, selection: $since.v)
                     .onChange(of: since.v) { load() }
-                    .transition(.opacity.combined(with: .move(edge: .trailing)))
             }
             SlidingTabs(tabs: [
                 .init(id: "asks", label: "Asks", count: model.asks.count + model.permissions.count, hot: true),
@@ -40,7 +39,6 @@ struct InboxView: View {
                 .init(id: "activity", label: "Activity"),
             ], selection: $m.inboxTab)
         }
-        .animation(M.snappy, value: model.inboxTab)
     }
 
     /// What the open tab is for, in one line.
@@ -56,11 +54,11 @@ struct InboxView: View {
         switch model.inboxTab {
         case "asks":
             if model.asks.isEmpty && model.permissions.isEmpty { EmptyState(icon: "checkmark.circle", title: "You're all caught up", detail: "When a session needs an answer or your OK, it lands here.") }
-            ForEach(model.permissions, id: \.self) { PermissionRow(p: $0).transition(.opacity.combined(with: .move(edge: .trailing))) }
-            ForEach(model.asks, id: \.self) { InboxAskRow(d: $0).transition(.opacity.combined(with: .move(edge: .trailing))) }
+            ForEach(model.permissions, id: \.self) { PermissionRow(p: $0).transition(.opacity) }
+            ForEach(model.asks, id: \.self) { InboxAskRow(d: $0).transition(.opacity) }
         case "decisions":
             if model.decisions.isEmpty { EmptyState(icon: "checklist", title: "No decisions left", detail: "Dismiss an ask to decide it later: it waits here until you tick it off.") }
-            ForEach(model.decisions, id: \.self) { DecisionRow(t: $0).transition(.opacity.combined(with: .move(edge: .trailing))) }
+            ForEach(model.decisions, id: \.self) { DecisionRow(t: $0).transition(.opacity) }
         default:
             let ev = Array(activity.v["events"].array.reversed())
             if ev.isEmpty { EmptyState(icon: "clock", title: "Quiet", detail: "Nothing happened in the last \(since.v).") }

@@ -86,8 +86,6 @@ struct SendButton: View {
         }
         .background(Self.shape.fill(empty ? T.text3.opacity(0.6) : T.accent))
         .clipShape(Self.shape)
-        .shadow(color: T.accent.opacity(empty ? 0 : 0.45), radius: 6)
-        .animation(M.pop, value: empty)
         .onChange(of: data.snapshotOpen) { if data.snapshotOpen == "send" { open.v = true } else if open.v && !data.snapshotOpen.isEmpty { open.v = false } }
     }
 
@@ -98,7 +96,7 @@ struct SendButton: View {
         } label: {
             SendSegment(width: Self.size) { Image(systemName: "arrow.up").font(.system(size: 12, weight: .bold)) }
         }
-        .buttonStyle(Pressable(scale: 0.88))
+        .buttonStyle(Pressable())
         // ⌘↩ with no editor focused: the focused pane's composer's (side by
         // side and beside the panel); the New task page and ⌘K keep theirs.
         .keyboardShortcut(runId == model.openId ? KeyboardShortcut(.return, modifiers: .command) : nil)
@@ -112,7 +110,7 @@ struct SendButton: View {
                 Image(systemName: "chevron.down").font(.system(size: 8.5, weight: .bold)).rotationEffect(.degrees(open.v ? 180 : 0))
             }
         }
-        .buttonStyle(Pressable(scale: 0.88))
+        .buttonStyle(Pressable())
         .disabled(busy)
         .tooltip(live ? "Steer, queue, or interrupt and send" : "Ways to send")
         .popover(isPresented: $open.v, arrowEdge: .top) {
@@ -242,7 +240,7 @@ struct QueueStrip: View {
             .padding(.horizontal, 44)
             .frame(maxWidth: 920)
             .frame(maxWidth: .infinity)
-            .transition(.opacity.combined(with: .move(edge: .bottom)))
+            .transition(.opacity)
         }
     }
 }
@@ -306,7 +304,7 @@ struct SteerStep: View {
                 HStack(spacing: 6) {
                     Text("You, mid-turn").font(T.ui(11.5, .medium)).foregroundStyle(T.text2)
                     switch state {
-                    case "sent": Text("waiting for its next step").font(T.ui(11.5)).foregroundStyle(T.text3).shimmer()
+                    case "sent": Text("waiting for its next step").font(T.ui(11.5)).foregroundStyle(T.text3)
                     case "unread": Text("not read: the turn ended first").font(T.ui(11.5)).foregroundStyle(T.orange)
                     default: EmptyView()
                     }

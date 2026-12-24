@@ -46,7 +46,7 @@ import SwiftUI
         if jumpOnSend, old > 0, messages.count > old, messages[old...].contains(where: { $0["role"].string == "user" }) {
             pinned = nil
             following = true
-            DispatchQueue.main.async { [weak self] in self?.toEnd(animation: M.page) }
+            DispatchQueue.main.async { [weak self] in self?.toEnd(animation: M.snappy) }
         }
         // A cleared chat: nothing stepped to survives it.
         if let t = pinned, t >= count { pinned = nil }
@@ -118,16 +118,16 @@ import SwiftUI
     func go(_ t: Int?) {
         guard let proxy else { return }
         // A little air above the target, so its highlight isn't clipped.
-        if let i = t { withAnimation(M.page) { proxy.scrollTo(i, anchor: UnitPoint(x: 0.5, y: 0.035)) } } else { toEnd(proxy, animation: M.page) }
+        if let i = t { withAnimation(M.snappy) { proxy.scrollTo(i, anchor: UnitPoint(x: 0.5, y: 0.035)) } } else { toEnd(proxy, animation: M.snappy) }
         pinned = t
         following = t == nil
         guard let i = t else { return }
         flashGen += 1
         let gen = flashGen
-        withAnimation(M.hover) { flash.v = i }
+        flash.v = i
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.3) { [weak self] in
             guard let self, self.flashGen == gen else { return }
-            withAnimation(.easeOut(duration: 0.6)) { self.flash.v = nil }
+            withAnimation(M.snappy) { self.flash.v = nil }
         }
     }
 
@@ -188,12 +188,12 @@ struct MessageStepper: View {
                 if list.open {
                     PromptList(nav: nav, messages: messages)
                         .padding(.trailing, 8)
-                        .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topTrailing)))
+                        .transition(.opacity)
                 }
                 stepper
             }
             .onHover { list.hover($0) }
-            .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .topTrailing)))
+            .transition(.opacity)
         }
     }
 
@@ -206,7 +206,7 @@ struct MessageStepper: View {
                 .disabled(prev == nil)
             Text(verbatim: cur.map { "\($0 + 1)" } ?? "–")
                 .font(T.ui(11, .semibold)).foregroundStyle(T.text)
-                .monospacedDigit().contentTransition(.numericText())
+                .monospacedDigit()
                 .padding(.top, 1)
             Text(verbatim: "\(nav.prompts.count)")
                 .font(T.ui(9.5)).foregroundStyle(T.text3).monospacedDigit()
@@ -222,7 +222,6 @@ struct MessageStepper: View {
         .shadow(color: T.shade.opacity(0.35), radius: 10, y: 4)
         .opacity(hover.v || list.open ? 1 : 0.82)
         .hoverBox(hover)
-        .animation(M.snappy, value: cur)
     }
 }
 
@@ -240,7 +239,7 @@ struct MessageStepper: View {
     /// Now, and nothing pending: a click on what opened it.
     func close() {
         gen += 1
-        if open { withAnimation(M.exit) { open = false } }
+        if open { withAnimation(M.snappy) { open = false } }
     }
 
     func hover(_ inside: Bool) {
@@ -248,7 +247,7 @@ struct MessageStepper: View {
         let g = gen
         DispatchQueue.main.asyncAfter(deadline: .now() + (inside ? delay : 0.3)) { [weak self] in
             guard let self, self.gen == g, self.open != inside else { return }
-            withAnimation(inside ? M.pop : M.exit) { self.open = inside }
+            withAnimation(M.snappy) { self.open = inside }
         }
     }
 }

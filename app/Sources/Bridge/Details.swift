@@ -190,7 +190,7 @@ struct PropertyRows: View {
                 let w = task["worktree"]
                 if !w.isNull && (w["dirty"].bool || w["unpushed"].int > 0) {
                     PropRow(label: "Changes") {
-                        Button { withAnimation(M.snappy) { model.showTab("changes", of: s.id) } } label: {
+                        Button { model.showTab("changes", of: s.id) } label: {
                             Text([w["dirty"].bool ? "\(w["dirtyFiles"].int) uncommitted" : "", w["unpushed"].int > 0 ? "\(w["unpushed"].int) unpushed" : ""].filter { !$0.isEmpty }.joined(separator: " · "))
                                 .font(T.ui(12.5)).foregroundStyle(T.orange)
                         }
@@ -252,7 +252,6 @@ struct CopyValue: View {
                     Image(systemName: copied.v ? "checkmark" : "doc.on.doc").font(.system(size: 10, weight: .medium))
                         .foregroundStyle(copied.v ? T.green : T.text3)
                         .opacity(hover.v || copied.v ? 1 : 0)
-                        .contentTransition(.symbolEffect(.replace))
                 }
             }
             .buttonStyle(.plain)
@@ -270,8 +269,8 @@ struct CopyValue: View {
 
     func copy() {
         copyToPasteboard(text)
-        withAnimation(M.pop) { copied.v = true }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { withAnimation(M.hover) { copied.v = false } }
+        copied.v = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { copied.v = false }
     }
 }
 
@@ -372,9 +371,8 @@ struct LinkRow<Trailing: View>: View {
                     .foregroundStyle(copied.v ? T.green : T.text2)
                     .frame(width: 22, height: 22)
                     .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(T.selected.opacity(hover.v ? 1 : 0)))
-                    .contentTransition(.symbolEffect(.replace))
             }
-            .buttonStyle(Pressable(scale: 0.88))
+            .buttonStyle(Pressable())
             .opacity(hover.v || copied.v ? 1 : 0)
             .help("Copy link")
         }
@@ -393,8 +391,8 @@ struct LinkRow<Trailing: View>: View {
 
     func copy() {
         copyToPasteboard(url)
-        withAnimation(M.pop) { copied.v = true }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { withAnimation(M.hover) { copied.v = false } }
+        copied.v = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.4) { copied.v = false }
     }
 }
 
@@ -435,7 +433,6 @@ struct PRActivitySection: View {
                     RoundedRectangle(cornerRadius: 4).fill(T.raised).frame(height: 12)
                     RoundedRectangle(cornerRadius: 4).fill(T.raised).frame(width: 160, height: 12)
                 }
-                .shimmer(loading.v)
             }
         }
         .task(id: url) { await reload(false) }
@@ -525,7 +522,7 @@ struct ChecksSummary: View {
                     }
                 }
                 .padding(.vertical, 4)
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .transition(.opacity)
             }
         }
         .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(T.raised.opacity(hover.v ? 0.9 : 0.6)))

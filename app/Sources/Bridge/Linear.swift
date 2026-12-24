@@ -47,7 +47,7 @@ struct LinearView: View {
                 filterButton
                 displayButton
             }
-            if filterCount > 0 { filterBar.transition(.move(edge: .top).combined(with: .opacity)) }
+            if filterCount > 0 { filterBar.transition(.opacity) }
             if let e = model.errors["linear"], !e.isEmpty { ErrorBar(text: e) }
             if model.linear.isNull {
                 EmptyState(icon: "circle.lefthalf.filled", title: model.loading.contains("linear") ? "Loading from Linear…" : "Nothing loaded")
@@ -278,7 +278,6 @@ extension LinearView {
 struct LinearBoard: View {
     let groups: [IssueGroup]
     let showSubs: Bool
-    @Namespace private var cards
 
     var body: some View {
         GeometryReader { g in
@@ -287,14 +286,13 @@ struct LinearBoard: View {
             ScrollView(.horizontal) {
                 HStack(alignment: .top, spacing: 12) {
                     ForEach(groups) { group in
-                        LinearColumn(group: group, showSubs: showSubs, ns: cards).frame(width: width)
-                            .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                        LinearColumn(group: group, showSubs: showSubs).frame(width: width)
+                            .transition(.opacity)
                     }
                     if groups.isEmpty {
                         EmptyState(icon: "rectangle.split.3x1", title: "No issues", detail: "Nothing matches this view.").frame(width: g.size.width - 40)
                     }
                 }
-                .animation(M.snappy, value: groups.map { "\($0.id):\($0.issues.map(\.key))" })
                 .padding(20)
                 .frame(height: g.size.height, alignment: .top)
             }
@@ -307,7 +305,6 @@ struct LinearColumn: View {
     @Environment(AppModel.self) var model
     let group: IssueGroup
     let showSubs: Bool
-    let ns: Namespace.ID
     @StateObject private var showAll = Box(false)
 
     var body: some View {
@@ -316,7 +313,6 @@ struct LinearColumn: View {
                 group.icon
                 Text(group.title).font(T.ui(12.5, .medium)).foregroundStyle(T.text).lineLimit(1)
                 Text(verbatim: "\(group.issues.count)").font(T.ui(12)).foregroundStyle(T.text3).monospacedDigit()
-                    .contentTransition(.numericText())
                 Spacer()
             }
             .padding(.horizontal, 12).frame(height: 42)
@@ -324,9 +320,7 @@ struct LinearColumn: View {
                 LazyVStack(spacing: 8) {
                     let shown = showAll.v ? group.issues : Array(group.issues.prefix(40))
                     ForEach(shown) { i in
-                        IssueCard(issue: i, showSubs: showSubs)
-                            .matchedGeometryEffect(id: i.key, in: ns)
-                            .transition(.opacity.combined(with: .scale(scale: 0.96)))
+                        IssueCard(issue: i, showSubs: showSubs).transition(.opacity)
                     }
                     if shown.count < group.issues.count {
                         LinkButton("Show \(group.issues.count - shown.count) more") { withAnimation(M.snappy) { showAll.v = true } }.padding(6)
@@ -416,7 +410,7 @@ struct IssueCard: View {
                     }
                 }
                 .padding(.leading, 2)
-                .transition(.opacity.combined(with: .move(edge: .top)))
+                .transition(.opacity)
             }
             if props.contains("session") || props.contains("updated") {
                 HStack(spacing: 6) {
@@ -429,8 +423,7 @@ struct IssueCard: View {
         .padding(12)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(hover.v ? T.hover : T.raised))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(hover.v ? T.text3.opacity(0.5) : T.line, lineWidth: 1))
-        .shadow(color: T.shade.opacity(hover.v ? 0.35 : 0.18), radius: hover.v ? 10 : 2, y: hover.v ? 4 : 1)
-        .offset(y: hover.v ? -1 : 0)
+        .shadow(color: T.shade.opacity(0.18), radius: 2, y: 1)
         .contentShape(Rectangle())
         .hoverBox(hover)
         .onTapGesture(count: 2) { openURL(issue.url) }

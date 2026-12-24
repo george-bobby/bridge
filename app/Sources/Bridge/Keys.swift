@@ -57,7 +57,7 @@ extension AppModel {
         let keys = tabKeys(of: p.run)
         guard let i = keys.firstIndex(of: p.tab) else { return false }
         let next = keys[(i + delta + keys.count) % keys.count]
-        withAnimation(M.snappy) { showTab(next, of: p.run, in: isSplit ? p.id : nil) }
+        showTab(next, of: p.run, in: isSplit ? p.id : nil)
         return true
     }
 

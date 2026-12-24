@@ -179,7 +179,6 @@ struct SettingsView: View {
     @Environment(AppModel.self) var model
     @StateObject private var env = EnvStore()
     @StateObject private var query = Box("")
-    @Namespace private var ns
 
     var pane: SettingsPane { SettingsPane(rawValue: model.settingsPane) ?? .general }
     var searching: Bool { !query.v.trimmingCharacters(in: .whitespaces).isEmpty }
@@ -195,7 +194,7 @@ struct SettingsView: View {
                 ZStack(alignment: .bottom) {
                     if pane.fills && !searching { filled } else { ScrollView { content }.scrollIndicators(.never) }
                     if !env.edits.isEmpty {
-                        SaveBar(env: env).padding(16).transition(.move(edge: .bottom).combined(with: .opacity))
+                        SaveBar(env: env).padding(16).transition(.opacity)
                     }
                 }
                 .animation(M.snappy, value: env.edits.isEmpty)
@@ -220,9 +219,9 @@ struct SettingsView: View {
     var nav: some View {
         VStack(alignment: .leading, spacing: 2) {
             ForEach(SettingsPane.allCases) { p in
-                SettingsNavItem(pane: p, on: !searching && p == pane, ns: ns) {
+                SettingsNavItem(pane: p, on: !searching && p == pane) {
                     query.v = ""
-                    withAnimation(M.snappy) { model.settingsPane = p.rawValue }
+                    model.settingsPane = p.rawValue
                 }
             }
             UpdateButton().padding(.top, 10)
@@ -258,7 +257,6 @@ struct SettingsView: View {
         .frame(maxWidth: 760, alignment: .leading)
         .frame(maxWidth: .infinity)
         .id(searching ? "search" : pane.rawValue)
-        .transition(.page)
     }
 
     var title: some View {
@@ -277,7 +275,6 @@ struct SettingsView: View {
         }
         .padding(.horizontal, 28).padding(.top, 28).padding(.bottom, env.edits.isEmpty ? 20 : 72)
         .id(pane.rawValue)
-        .transition(.page)
     }
 
     @ViewBuilder func paneBody(_ p: SettingsPane) -> some View {
@@ -305,7 +302,6 @@ struct SettingsView: View {
 struct SettingsNavItem: View {
     let pane: SettingsPane
     let on: Bool
-    let ns: Namespace.ID
     let action: () -> Void
     @StateObject private var hover = Box(false)
 
@@ -318,15 +314,10 @@ struct SettingsNavItem: View {
                 Spacer()
             }
             .padding(.horizontal, 10).frame(height: 30)
-            .background {
-                ZStack {
-                    RoundedRectangle(cornerRadius: 7, style: .continuous).fill(hover.v && !on ? T.sideHover : .clear)
-                    if on { RoundedRectangle(cornerRadius: 7, style: .continuous).fill(T.sideSelected).matchedGeometryEffect(id: "settings-nav", in: ns) }
-                }
-            }
+            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(on ? T.sideSelected : hover.v ? T.sideHover : .clear))
             .contentShape(Rectangle())
         }
-        .buttonStyle(Pressable(scale: 0.98))
+        .buttonStyle(Pressable())
         .hoverBox(hover)
     }
 }
@@ -495,9 +486,7 @@ struct SInput: View {
         .frame(width: width == .infinity ? nil : width, height: 28)
         .frame(maxWidth: width == .infinity ? .infinity : nil)
         .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(T.bg.opacity(0.6)))
-        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(focused ? T.accent.opacity(0.7) : T.line, lineWidth: 1))
-        .shadow(color: T.accent.opacity(focused ? 0.25 : 0), radius: 4)
-        .animation(M.hover, value: focused)
+        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(focused ? T.focus : T.line, lineWidth: 1))
     }
 }
 
@@ -655,7 +644,7 @@ struct RestartBanner: View {
         .padding(14)
         .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(T.orange.opacity(0.07)))
         .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(T.orange.opacity(0.3), lineWidth: 1))
-        .transition(.opacity.combined(with: .move(edge: .top)))
+        .transition(.opacity)
     }
 }
 

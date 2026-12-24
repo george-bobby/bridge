@@ -80,7 +80,7 @@ extension AppModel {
     func focusPane(_ j: Int) {
         guard panes.indices.contains(j) else { return }
         if panes[j].collapsed { withAnimation(M.snappy) { panes[j].collapsed = false } }
-        if focusedPane != j { withAnimation(M.hover) { focusedPane = j } }
+        if focusedPane != j { focusedPane = j }
         let run = panes[j].run
         if !run.isEmpty, route != .session(run) || openId != run { open(run) }
     }
@@ -126,7 +126,7 @@ extension AppModel {
                 focusPane(k)
                 p = panes[k]
             } else {
-                withAnimation(M.snappy) { showTab("chat", of: p.run, in: isSplit ? p.id : nil) }
+                showTab("chat", of: p.run, in: isSplit ? p.id : nil)
                 guard let k = pane(p.id) else { return }
                 p = panes[k]
             }
@@ -414,14 +414,14 @@ extension AppModel {
                 if NSEvent.pressedMouseButtons & 1 == 0 {
                     timer.invalidate()
                     // Let a drop land before the catchers go away.
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { if model.paneDragActive { withAnimation(M.hover) { model.paneDragActive = false; model.dropZone = nil } } }
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { if model.paneDragActive { model.paneDragActive = false; model.dropZone = nil } }
                     return
                 }
                 let pb = NSPasteboard(name: .drag)
                 guard !model.paneDragActive, pb.changeCount != self.dragCount else { return }
                 self.dragCount = pb.changeCount
                 if case .session = model.route, let raw = pb.string(forType: .string), PanePayload.parse(raw, in: model) != nil {
-                    withAnimation(M.hover) { model.paneDragActive = true }
+                    model.paneDragActive = true
                 }
             }
         }
@@ -453,7 +453,7 @@ struct PaneArea: View {
                     PaneView(pane: p, index: i, width: w)
                         .frame(width: w)
                         .clipped()
-                        .transition(.opacity.combined(with: .scale(scale: 0.98)))
+                        .transition(.opacity)
                 }
             }
         }
@@ -486,7 +486,7 @@ struct PaneDivider: View {
             .overlay {
                 Color.clear.frame(width: 9).contentShape(Rectangle())
                     .onHover { inside in
-                        withAnimation(M.hover) { hover.v = inside }
+                        hover.v = inside
                         if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
                     }
                     .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
@@ -529,7 +529,7 @@ struct DetailsResizer: View {
             .overlay {
                 Color.clear.frame(width: 9).contentShape(Rectangle())
                     .onHover { inside in
-                        withAnimation(M.hover) { hover.v = inside }
+                        hover.v = inside
                         if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
                     }
                     .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
@@ -589,8 +589,7 @@ struct PaneView: View {
     var full: some View {
         VStack(spacing: 0) {
             if model.isSplit { PaneHeader(pane: pane, focused: focused, width: width).transition(.opacity) }
-            ZStack { PaneContent(run: pane.run, tab: pane.tab).id(pane.run + "|" + pane.tab).transition(.opacity) }
-                .animation(M.page, value: pane.run + "|" + pane.tab)
+            ZStack { PaneContent(run: pane.run, tab: pane.tab).id(pane.run + "|" + pane.tab) }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
             if drawer {
@@ -621,7 +620,6 @@ struct PaneHeader: View {
         .overlay(alignment: .top) {
             Rectangle().fill(T.accent).frame(height: 2).opacity(focused ? 1 : 0)
         }
-        .animation(M.hover, value: focused)
     }
 
     var titleRow: some View {
@@ -641,7 +639,6 @@ struct PaneHeader: View {
                 if live {
                     Group { if narrow { LiveIcon(size: 10) } else { LiveBadge() } }
                         .fixedSize()
-                        .transition(.scale.combined(with: .opacity))
                 }
                 Spacer(minLength: 6)
             }
@@ -654,7 +651,6 @@ struct PaneHeader: View {
         }
         .padding(.leading, 14).padding(.trailing, 8)
         .frame(height: 40)
-        .animation(M.snappy, value: live)
     }
 
     @ViewBuilder func controls(_ s: Session?, live: Bool) -> some View {
@@ -781,10 +777,8 @@ struct DropZones: View {
                         }
                         .frame(width: zone == .center ? w - 16 : w / 2 - 12)
                         .padding(8)
-                        .transition(.opacity)
                 }
             }
-            .animation(M.snappy, value: zone)
         }
     }
 }
@@ -878,18 +872,18 @@ struct PaneCommands: Commands {
 extension AppModel {
     func hintDrop(_ pane: String, _ edge: PaneEdge?) {
         guard let edge else {
-            if dropZone?.pane == pane { withAnimation(M.hover) { dropZone = nil } }
+            if dropZone?.pane == pane { dropZone = nil }
             return
         }
         let z = DropZone(pane: pane, edge: edge)
-        if dropZone != z { withAnimation(M.hover) { dropZone = z } }
+        if dropZone != z { dropZone = z }
     }
 
     @discardableResult func landDrop(_ raw: String, at pane: String, edge: PaneEdge) -> Bool {
         dropZone = nil
         guard let (run, tab) = PanePayload.parse(raw, in: self) else { return false }
         dropInPane(run: run, tab: tab, at: pane, edge: edge)
-        withAnimation(M.hover) { paneDragActive = false }
+        paneDragActive = false
         return true
     }
 

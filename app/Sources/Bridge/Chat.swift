@@ -66,7 +66,7 @@ struct ChatView: View {
         return HStack(spacing: 10) {
             HStack(spacing: 6) {
                 Image(systemName: n >= 3 ? "rectangle.split.3x1" : "rectangle.split.2x1").font(.system(size: 12, weight: .medium))
-                Text(verbatim: "\(n) panes").font(T.ui(13, .medium)).contentTransition(.numericText())
+                Text(verbatim: "\(n) panes").font(T.ui(13, .medium))
             }
             .foregroundStyle(T.text2)
             Text("Drag a session or tab onto a pane's edge to add one").font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1)
@@ -74,7 +74,6 @@ struct ChatView: View {
             if !even {
                 Button { model.evenOutPanes() } label: { Label("Even out", systemImage: "equal") }
                     .buttonStyle(LButton())
-                    .transition(.scale.combined(with: .opacity))
             }
             if n < AppModel.maxPanes {
                 IconButton(icon: "rectangle.split.2x1", help: "Split right (\(KeyMap.shared.label("split")))") { model.splitRight() }
@@ -85,8 +84,6 @@ struct ChatView: View {
         .padding(.leading, model.sidebarHidden ? T.lightsInset : 0)
         .frame(height: T.headerHeight)
         .overlay(alignment: .bottom) { Rectangle().fill(T.line).frame(height: 1) }
-        .animation(M.snappy, value: even)
-        .animation(M.snappy, value: n)
     }
 
     var header: some View {
@@ -102,7 +99,7 @@ struct ChatView: View {
                 IconButton(icon: model.inspectorShown ? "info.circle.fill" : "info.circle", help: "\(model.inspectorShown ? "Hide" : "Show") details (\(KeyMap.shared.label("details")))", size: B.small, on: model.inspectorShown) {
                     model.toggleDetails()
                 }
-                if model.isLive(s) && !model.isAwaiting(s) { LiveBadge().transition(.scale.combined(with: .opacity)) }
+                if model.isLive(s) && !model.isAwaiting(s) { LiveBadge() }
             } else {
                 Text(run["who"].nonEmpty ?? id).font(T.ui(14, .semibold))
             }
@@ -124,7 +121,6 @@ struct ChatView: View {
         .padding(.horizontal, 20)
         .padding(.leading, model.sidebarHidden ? T.lightsInset : 0)
         .frame(height: T.headerHeight)
-        .animation(M.snappy, value: session.map(model.isLive) ?? false)
     }
 }
 
@@ -136,7 +132,6 @@ struct SessionTabs: View {
     var pane: Pane? = nil
     /// Too narrow for labels: tabs other than the current one are icons.
     var narrow = false
-    @Namespace private var ns
 
     var current: String { pane?.tab ?? model.chatTab }
 
@@ -147,20 +142,20 @@ struct SessionTabs: View {
             tab("changes", icon: "plusminus", label: "Changes")
             if model.terminalTabs.contains(runId) {
                 tab("term", icon: "terminal", label: "Terminal", close: { model.closeTerminalTab(runId) })
-                    .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .leading)))
+                    .transition(.opacity)
             }
             ForEach(webTabs) { t in
-                WebSessionTab(page: model.web.page(for: t), on: current == "web-\(t.id)", ns: ns,
+                WebSessionTab(page: model.web.page(for: t), on: current == "web-\(t.id)",
                               elsewhere: elsewhere("web-\(t.id)"), compact: pane != nil, iconOnly: narrow && current != "web-\(t.id)",
                               close: { model.closeBrowser(runId, t.id) },
-                              action: { withAnimation(M.snappy) { model.showTab("web-\(t.id)", of: runId, in: pane?.id) } })
+                              action: { model.showTab("web-\(t.id)", of: runId, in: pane?.id) })
                     .onDrag { NSItemProvider(object: PanePayload.tab(runId, "web-\(t.id)") as NSString) }
-                    .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .leading)))
+                    .transition(.opacity)
             }
             ForEach(model.taskTabs[runId] ?? [], id: \.self) { tid in
                 let t = model.agentTask(runId, tid)
                 tab("task-\(tid)", icon: t?.icon ?? "square.stack.3d.down.right", label: t?.title ?? "Task", close: { model.closeTaskTab(runId, tid) })
-                    .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .leading)))
+                    .transition(.opacity)
             }
             newTabMenu
             Spacer()
@@ -182,8 +177,8 @@ struct SessionTabs: View {
 
     func tab(_ key: String, icon: String, label: String, close: (() -> Void)? = nil) -> some View {
         let on = current == key
-        return SessionTab(icon: icon, label: label, on: on, ns: ns, elsewhere: elsewhere(key), compact: pane != nil, iconOnly: narrow && !on, close: close) {
-            withAnimation(M.snappy) { model.showTab(key, of: runId, in: pane?.id) }
+        return SessionTab(icon: icon, label: label, on: on, elsewhere: elsewhere(key), compact: pane != nil, iconOnly: narrow && !on, close: close) {
+            model.showTab(key, of: runId, in: pane?.id)
         }
         .onDrag { NSItemProvider(object: PanePayload.tab(runId, key) as NSString) }
         .help("Drag to the edge of the chat to open it side by side")
@@ -214,14 +209,13 @@ struct SessionTabs: View {
 struct WebSessionTab: View {
     @ObservedObject var page: WebPage
     let on: Bool
-    let ns: Namespace.ID
     var elsewhere = false
     var compact = false
     var iconOnly = false
     let close: () -> Void
     let action: () -> Void
     var body: some View {
-        SessionTab(icon: page.loading ? "arrow.triangle.2.circlepath" : "globe", label: page.label, on: on, ns: ns, elsewhere: elsewhere, compact: compact, iconOnly: iconOnly, close: close, action: action)
+        SessionTab(icon: page.loading ? "arrow.triangle.2.circlepath" : "globe", label: page.label, on: on, elsewhere: elsewhere, compact: compact, iconOnly: iconOnly, close: close, action: action)
     }
 }
 
@@ -229,7 +223,6 @@ struct SessionTab: View {
     let icon: String
     let label: String
     let on: Bool
-    let ns: Namespace.ID
     var elsewhere = false
     /// A split pane's strip: shorter tabs and labels.
     var compact = false
@@ -243,11 +236,10 @@ struct SessionTab: View {
         HStack(spacing: compact ? 6 : 7) {
             Image(systemName: icon).font(.system(size: compact ? 10.5 : 11, weight: .medium))
                 .overlay(alignment: .topTrailing) {
-                    if elsewhere { Circle().fill(T.accent).frame(width: 5, height: 5).offset(x: 3, y: -2).transition(.scale) }
+                    if elsewhere { Circle().fill(T.accent).frame(width: 5, height: 5).offset(x: 3, y: -2) }
                 }
             if !iconOnly {
                 Text(label.count > limit ? label.prefix(limit - 1) + "…" : label).font(T.ui(compact ? 12 : 12.5, on ? .medium : .regular)).lineLimit(1).fixedSize()
-                    .transition(.opacity)
             }
             if let close, !iconOnly {
                 Button(action: close) {
@@ -255,7 +247,7 @@ struct SessionTab: View {
                         .frame(width: 16, height: 16)
                         .background(Circle().fill(hover.v ? T.hover : .clear))
                 }
-                .buttonStyle(Pressable(scale: 0.85))
+                .buttonStyle(Pressable())
                 .opacity(on || hover.v ? 1 : 0)
                 .help("Close tab")
             }
@@ -267,7 +259,6 @@ struct SessionTab: View {
             if on {
                 RoundedRectangle(cornerRadius: 8, style: .continuous).fill(T.selected)
                     .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(T.line, lineWidth: 1))
-                    .matchedGeometryEffect(id: "session-tab", in: ns)
             } else if hover.v {
                 RoundedRectangle(cornerRadius: 8, style: .continuous).fill(T.hover.opacity(0.7))
             }
@@ -282,7 +273,7 @@ struct LiveBadge: View {
     var body: some View {
         HStack(spacing: 5) {
             LiveIcon(size: 10)
-            Text("Running").font(T.ui(11, .medium)).foregroundStyle(T.yellow).shimmer()
+            Text("Running").font(T.ui(11, .medium)).foregroundStyle(T.yellow)
         }
         .padding(.horizontal, 7).frame(height: 20)
         .background(Capsule().fill(T.yellow.opacity(0.1)))
@@ -322,12 +313,10 @@ struct Transcript: View {
                         MessageView(m: m, who: who, channel: channel, runId: runId, last: i == lastTurn)
                             .equatable()
                             .background(FlashMark(flash: nav.flash, index: i))
-                            .transition(.opacity.combined(with: .offset(y: 10)))
                     }
                     Color.clear.frame(height: 8).id("end")
                 }
                 .scrollTargetLayout()
-                .animation(M.snappy, value: messages.count)
                 .padding(.horizontal, 40).padding(.vertical, 28)
                 .frame(maxWidth: 920, alignment: .leading)
                 .frame(maxWidth: .infinity)
@@ -470,7 +459,7 @@ struct AssistantMessage: View {
 
     @ViewBuilder func footer(_ state: String) -> some View {
         if state == "running" {
-            HStack(spacing: 7) { LiveIcon(size: 11); Text("Working…").font(T.ui(12)).foregroundStyle(T.text3).shimmer() }
+            HStack(spacing: 7) { LiveIcon(size: 11); Text("Working…").font(T.ui(12)).foregroundStyle(T.text3) }
         } else if state == "error" {
             Label(m["error"].nonEmpty ?? "The session ended with an error", systemImage: "exclamationmark.triangle.fill")
                 .font(T.ui(12)).foregroundStyle(T.red)
@@ -583,7 +572,7 @@ struct ThinkingView: View {
     var body: some View {
         let text = step["text"].string
         if step["streaming"].bool && text.isEmpty {
-            HStack(spacing: 6) { Image(systemName: "brain").font(.system(size: 11)).symbolEffect(.pulse); Text("Thinking…").font(T.ui(12)).shimmer() }.foregroundStyle(T.text3)
+            HStack(spacing: 6) { Image(systemName: "brain").font(.system(size: 11)); Text("Thinking…").font(T.ui(12)) }.foregroundStyle(T.text3)
         } else if !text.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 Button { withAnimation(M.snappy) { open.v.toggle() } } label: {
@@ -602,7 +591,7 @@ struct ThinkingView: View {
                     RichText(markdown: text, size: 12.5, color: NT.text2)
                         .padding(.leading, 12)
                         .overlay(alignment: .leading) { Rectangle().fill(T.line).frame(width: 2) }
-                        .transition(.opacity.combined(with: .move(edge: .top)))
+                        .transition(.opacity)
                 }
             }
         }
@@ -911,7 +900,6 @@ struct Composer: View {
         }
         .animation(M.snappy, value: items.map(\.id))
         .overlay { dropOverlay }
-        .animation(M.hover, value: dropping.v)
         .dropDestination(for: URL.self) { urls, _ in
             for u in urls {
                 if u.isFileURL { add(.file(u)) } else { text.v += (text.v.isEmpty || text.v.hasSuffix(" ") ? "" : " ") + u.absoluteString }
@@ -939,12 +927,12 @@ struct Composer: View {
                 HStack(spacing: 10) {
                     ForEach(items) { a in
                         AttachmentChip(item: a) { remove(a) }
-                            .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                            .transition(.opacity)
                     }
                 }
                 .padding(.horizontal, 12).padding(.top, 14).padding(.bottom, 2)
             }
-            .transition(.opacity.combined(with: .move(edge: .bottom)))
+            .transition(.opacity)
         }
     }
 
@@ -971,13 +959,11 @@ struct Composer: View {
             }
             Spacer(minLength: 0)
             ContextButton(runId: runId, run: model.runData(runId), agent: agent, live: live)
-            if barWidth.v > 620 && !(live && trimmedEmpty && items.isEmpty) { Text(keyHint).font(T.ui(11)).foregroundStyle(T.text3).transition(.opacity) }
-            if live { stopButton.transition(.scale.combined(with: .opacity)) }
-            if !live || !trimmedEmpty || !items.isEmpty { sendButton.transition(.scale.combined(with: .opacity)) }
+            if barWidth.v > 620 && !(live && trimmedEmpty && items.isEmpty) { Text(keyHint).font(T.ui(11)).foregroundStyle(T.text3) }
+            if live { stopButton }
+            if !live || !trimmedEmpty || !items.isEmpty { sendButton }
         }
         .padding(10)
-        .animation(M.pop, value: live)
-        .animation(M.pop, value: trimmedEmpty)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth.v = $0 }
     }
 
@@ -1002,9 +988,8 @@ struct Composer: View {
             RoundedRectangle(cornerRadius: 2.5).fill(T.panel).frame(width: 9, height: 9)
                 .frame(width: SendButton.size, height: SendButton.size)
                 .background(SendButton.shape.fill(T.text))
-                .overlay(SendButton.shape.stroke(T.text.opacity(0.25), lineWidth: 3).scaleEffect(1.18).opacity(0.6))
         }
-        .buttonStyle(Pressable(scale: 0.88))
+        .buttonStyle(Pressable())
         .tooltip("Stop the running turn (\(KeyMap.shared.label("stop")))")
     }
 
@@ -1217,9 +1202,7 @@ private struct ComposerFrame: ViewModifier {
     func body(content: Content) -> some View {
         content
             .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(T.raised))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(focused ? T.accent.opacity(0.6) : T.line, lineWidth: 1))
-            .shadow(color: focused ? T.accent.opacity(0.18) : T.shade.opacity(0.2), radius: focused ? 10 : 6, y: 2)
-            .animation(M.hover, value: focused)
+            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(focused ? T.focus : T.line, lineWidth: 1))
             .padding(.horizontal, 32).padding(.bottom, 20).padding(.top, 8)
             .frame(maxWidth: 920)
             .frame(maxWidth: .infinity)

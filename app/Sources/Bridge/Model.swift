@@ -975,7 +975,7 @@ final class AppModel {
     func compose(in projectId: String?, direct: Bool? = nil) {
         composeProject = projectId
         composeAsk = (composeAsk.n + 1, direct)
-        withAnimation(M.page) { composeOpen = true }
+        composeOpen = true
     }
 
     /// The project you're looking at: the chat page's, else the filter.
@@ -1517,18 +1517,18 @@ final class AppModel {
     private func handle(_ name: String, _ d: JSON) {
         switch name {
         case "state": applyState(d)
-        case "restart": withAnimation(M.snappy) { restart = d }
+        case "restart": restart = d
         case "runs":
-            // Animate only when rows come, go or change place; animating every
-            // in-place update cross-fades the whole window while sessions stream.
+            // Animate only when a row arrives, so the list makes room for it;
+            // updates, moves and removals land at once, never sliding rows around.
             let next = d["runs"].array.map(Session.init)
             guard next != sessions else { break }
-            let place = { (l: [Session]) in l.map { "\($0.id)|\(self.column(of: $0).rawValue)|\($0.pinned)|\($0.project)" } }
-            if place(next) == place(sessions) { sessions = next } else { withAnimation(M.snappy) { sessions = next } }
+            let known = Set(sessions.map(\.id))
+            if next.allSatisfy({ known.contains($0.id) }) { sessions = next } else { withAnimation(M.snappy) { sessions = next } }
             followRoute()
         case "jobs":
             let r = Set(d["running"].array.map(\.string)), a = Set(d["awaiting"].array.map(\.string))
-            if r != running || a != awaiting { withAnimation(M.snappy) { running = r; awaiting = a } }
+            if r != running || a != awaiting { running = r; awaiting = a }
         case "inbox": withAnimation(M.snappy) { inbox = d }
         case "projects": projects = d["projects"].array.map(Project.init)
         case "mcp": MCPStore.shared.changed(d["agent"].string, live: paneRuns.union([openId]))

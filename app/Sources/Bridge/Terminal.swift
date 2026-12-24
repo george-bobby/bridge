@@ -251,9 +251,8 @@ struct TerminalPane: View {
                 TerminalHost(view: session.view)
                     .padding(.leading, 12).padding(.top, 8).padding(.bottom, 4)
                     .opacity(session.state == .running || isExited ? 1 : 0)
-                overlay.transition(.opacity)
+                overlay
             }
-            .animation(M.page, value: session.state)
         }
         .task {
             if session.state == .loading { await session.start() }

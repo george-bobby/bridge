@@ -182,13 +182,13 @@ struct TaskStrip: View {
         let lastTurn = model.runData(runId)["messages"].array.last { $0["role"].string == "assistant" }?["tasks"].array.map(AgentTask.init) ?? []
         if !shown.commands.isEmpty || shown.agents.contains(where: \.running) || lastTurn.contains(where: \.isAgent) {
             Button { open.v.toggle() } label: { bar(agents: shown.agents, commands: shown.commands) }
-                .buttonStyle(Pressable(scale: 0.99))
+                .buttonStyle(Pressable())
                 .hoverBox(hover)
                 .popover(isPresented: $open.v, arrowEdge: .top) { TaskListPanel(runId: runId) { open.v = false }.environment(model) }
                 .padding(.horizontal, 44)
                 .frame(maxWidth: 920)
                 .frame(maxWidth: .infinity)
-                .transition(.opacity.combined(with: .move(edge: .bottom)))
+                .transition(.opacity)
                 .onChange(of: data.snapshotOpen) { if data.snapshotOpen == "tasks" { open.v = true } else if open.v && !data.snapshotOpen.isEmpty { open.v = false } }
         }
     }
@@ -218,7 +218,7 @@ struct TaskStrip: View {
             }
             Text(TaskStrip.summary(agents: agents, commands: commands)).font(T.ui(12, .medium)).foregroundStyle(live.isEmpty ? T.text2 : T.text).lineLimit(1).layoutPriority(1)
             if let t = live.first {
-                Text(t.activity.isEmpty ? t.title : t.activity).font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.tail).shimmer()
+                Text(t.activity.isEmpty ? t.title : t.activity).font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.tail)
             }
             Spacer(minLength: 8)
             Text(open.v ? "Hide" : "View").font(T.ui(11.5, .medium)).foregroundStyle(T.text3)
@@ -324,7 +324,6 @@ struct TaskListRow: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: open)
         .hoverBox(hover)
-        .animation(M.hover, value: hover.v)
     }
 }
 
@@ -378,7 +377,7 @@ struct TaskCard: View {
                     Image(systemName: ToolView.icon(t.lastTool)).font(.system(size: 10)).foregroundStyle(T.text3)
                     Text(ToolView.display(t.lastTool)).font(T.ui(11.5, .medium)).foregroundStyle(T.text2)
                 }
-                Text(t.activity).font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1).shimmer()
+                Text(t.activity).font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1)
             }
             .padding(.horizontal, 10).padding(.vertical, 6)
         } else if !t.running, !t.summary.isEmpty, t.isAgent {
@@ -502,12 +501,12 @@ struct AgentTaskBody: View {
             VStack(alignment: .leading, spacing: 10) {
                 SectionTitle(text: "Activity", count: t.steps.count)
                 if t.steps.isEmpty {
-                    Text(t.running ? "Waiting for its first step…" : "It reported without using any tools.").font(T.ui(12)).foregroundStyle(T.text3).shimmer(t.running)
+                    Text(t.running ? "Waiting for its first step…" : "It reported without using any tools.").font(T.ui(12)).foregroundStyle(T.text3)
                 }
                 ForEach(Array(t.steps.enumerated()), id: \.offset) { _, s in StepView(step: s, runId: runId) }
                 if t.j["stepsTruncated"].bool { Text("Later steps weren't kept").font(T.ui(11.5)).foregroundStyle(T.text3) }
                 if t.running {
-                    HStack(spacing: 7) { LiveIcon(size: 11); Text(t.activity.isEmpty ? "Working…" : t.activity).font(T.ui(12)).foregroundStyle(T.text3).shimmer() }
+                    HStack(spacing: 7) { LiveIcon(size: 11); Text(t.activity.isEmpty ? "Working…" : t.activity).font(T.ui(12)).foregroundStyle(T.text3) }
                 }
             }
             if !t.summary.isEmpty {
@@ -542,7 +541,7 @@ struct AgentTaskBody: View {
                 RichText(markdown: task.prompt, size: 12.5, color: NT.text2)
                     .padding(12).frame(maxWidth: .infinity, alignment: .leading)
                     .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(T.raised.opacity(0.6)))
-                    .transition(.opacity.combined(with: .move(edge: .top)))
+                    .transition(.opacity)
             }
         }
     }
@@ -628,13 +627,13 @@ struct OutputPane: View {
                 VStack(alignment: .leading, spacing: 0) {
                     if text.isEmpty {
                         Text(!loaded ? "Reading…" : running ? "No output yet" : exists ? "It printed nothing" : "The output file is gone")
-                            .font(T.mono(11.5)).foregroundStyle(T.text3).shimmer(running || !loaded)
+                            .font(T.mono(11.5)).foregroundStyle(T.text3)
                     } else {
                         RichText(plain: text, font: .monospacedSystemFont(ofSize: 11.5, weight: .regular))
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     if running && !text.isEmpty {
-                        Rectangle().fill(T.text2).frame(width: 7, height: 13).opacity(0.7).padding(.top, 2).shimmer()
+                        Rectangle().fill(T.text2).frame(width: 7, height: 13).opacity(0.7).padding(.top, 2)
                     }
                     Color.clear.frame(height: 1).id("bottom")
                 }

@@ -29,6 +29,8 @@ enum NT {
     static let text2 = ndyn(0x9A9AA3, 0x55555F)
     static let text3 = ndyn(0x5F5F68, 0x8A8A95)
     static let codeBg = ndyn(0x0E0E10, 0xF6F6F9)
+    /// A focused field's 1pt border: a step stronger than `line`, never the accent.
+    static let focus = ndyn(0x3A3A42, 0xC6C6D0)
     static let accent = ndyn(0x5E6AD2, 0x5560D0)
     static let link = ndyn(0x8594FA, 0x4C57C9)
     static let green = ndyn(0x4CB878, 0x1F9254)
@@ -91,6 +93,7 @@ enum T {
     static let shade = Color(nsColor: NT.shade)
     static let rim = Color(nsColor: NT.rim)
     static let codeBg = Color(nsColor: NT.codeBg)
+    static let focus = Color(nsColor: NT.focus)
 
     static let lightsInset: CGFloat = 158
     static let panelInset: CGFloat = 8
@@ -391,8 +394,6 @@ enum B {
     static func radius(_ height: CGFloat) -> CGFloat { (height / 4).rounded() }
     /// SF Symbol point size for an icon button of `size`.
     static func glyph(_ size: CGFloat) -> CGFloat { (size * 13 / 28).rounded() }
-    /// How far a button sinks while pressed.
-    static let press: CGFloat = 0.94
 }
 
 /// An icon-only button: ghost, fills on hover, `on` for a selected state.
@@ -409,7 +410,7 @@ struct IconButton: View {
         Button(action: action) {
             IconFace(icon: icon, size: size, on: on, tint: tint, spinning: spinning)
         }
-        .buttonStyle(Pressable(scale: B.press))
+        .buttonStyle(Pressable())
         .help(help)
     }
 }
@@ -461,7 +462,7 @@ struct LinkButton: View {
         Button(action: action) {
             Text(title).font(T.ui(12, .medium)).foregroundStyle(hover.v ? T.text : T.text3).contentShape(Rectangle())
         }
-        .buttonStyle(Pressable(scale: 0.97))
+        .buttonStyle(Pressable())
         .hoverBox(hover)
     }
 }
@@ -507,11 +508,9 @@ private struct LButtonBody<Label: View>: View {
             .background(shape.fill(fill))
             .overlay(shape.fill(.white.opacity(kind == .primary && hover.v ? 0.08 : 0)))
             .overlay(shape.stroke(kind == .primary || kind == .ghost ? Color.clear : T.line, lineWidth: 1))
-            .scaleEffect(pressed ? 0.97 : 1)
             .opacity(enabled ? (pressed ? 0.85 : 1) : 0.45)
             .contentShape(Rectangle())
             .hoverBox(hover)
-            .animation(pressed ? .easeOut(duration: 0.08) : M.pop, value: pressed)
     }
 }
 
@@ -564,9 +563,7 @@ struct LField: View {
             .padding(.horizontal, 10)
             .frame(height: 32)
             .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(T.raised))
-            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(focused ? T.accent.opacity(0.7) : T.line, lineWidth: 1))
-            .shadow(color: T.accent.opacity(focused ? 0.25 : 0), radius: 4)
-            .animation(M.hover, value: focused)
+            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(focused ? T.focus : T.line, lineWidth: 1))
             .onSubmit(onSubmit)
     }
 }
@@ -576,48 +573,23 @@ struct Hairline: View {
 }
 
 // MARK: - Motion
-
 //
-// Springs throughout, so an animation interrupted mid-flight (hover out before
-// hover in finished, a second click on a tab) carries its velocity instead of
-// restarting along a fixed curve.
+// Still by default: a hover, a press, a refresh or a page switch changes
+// things at once. Motion is kept only where it explains a change (a panel or
+// sheet opening, a disclosure folding, a list making room for a row), as one
+// short ease-out: no springs, bounces, scaling or sliding rows. A running
+// state shows as a LayerIcon (App.swift).
 
 enum M {
-    /// Hover tints: quick and critically damped, no overshoot.
-    static let hover = Animation.spring(response: 0.18, dampingFraction: 1)
-    /// Layout changes (rows, tabs, panels, sidebar): settles in ~0.35s, a hint of give.
-    static let snappy = Animation.spring(response: 0.34, dampingFraction: 0.86)
-    /// Page and tab cross-fades: no bounce, slightly slower than layout.
-    static let page = Animation.spring(response: 0.3, dampingFraction: 1)
-    /// Small pops (press, badges, toasts, popovers): lively with a touch of overshoot.
-    static let pop = Animation.spring(response: 0.28, dampingFraction: 0.78)
-    /// Leaving content gets out of the way faster than new content arrives.
-    static let exit = Animation.easeOut(duration: 0.12)
-}
-
-extension AnyTransition {
-    /// Route changes: the new page eases up a few points as it fades in; the
-    /// old one fades out quickly so two heavy pages overlap only briefly.
-    static var page: AnyTransition {
-        .asymmetric(insertion: .opacity.combined(with: .offset(y: 4)),
-                    removal: .opacity.animation(M.exit))
-    }
-    /// Popovers and sheets: grow from just under full size at the top edge.
-    static var panel: AnyTransition {
-        .asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.97, anchor: .top)).combined(with: .offset(y: -6)),
-                    removal: .opacity.combined(with: .scale(scale: 0.98, anchor: .top)).animation(M.exit))
-    }
+    /// Panels, sheets, disclosures and rows coming or going.
+    static let snappy = Animation.easeOut(duration: 0.15)
 }
 
 extension View {
+    /// Tracks the pointer for a hover fill, which changes at once.
     func hoverBox(_ box: Box<Bool>) -> some View {
-        onHover { h in if box.v != h { withAnimation(M.hover) { box.v = h } } }
+        onHover { h in if box.v != h { box.v = h } }
     }
-
-    /// Staggered entrance; the stagger caps out so long lists don't trickle in for seconds.
-    func rise(_ index: Int) -> some View { modifier(Rise(delay: Double(min(max(index, 0), 10)) * 0.035)) }
-
-    func shimmer(_ on: Bool = true) -> some View { modifier(Shimmer(on: on)) }
 
     /// The grouped-card surface shared by Settings and Usage.
     func card(radius: CGFloat = 12) -> some View {
@@ -639,94 +611,7 @@ extension View {
     }
 }
 
-struct Rise: ViewModifier {
-    let delay: Double
-    @StateObject private var shown = Box(false)
-    func body(content: Content) -> some View {
-        content
-            .opacity(shown.v ? 1 : 0)
-            .offset(y: shown.v ? 0 : 8)
-            .onAppear { if !shown.v { withAnimation(M.snappy.delay(delay)) { shown.v = true } } }
-    }
-}
-
-struct Shimmer: ViewModifier {
-    let on: Bool
-    func body(content: Content) -> some View {
-        content
-            .overlay {
-                if on { ShimmerBand().mask(content).allowsHitTesting(false) }
-            }
-    }
-}
-
-/// The shimmer's highlight, half the width (at least 30pt), swept left to
-/// right every 1.5 s by Core Animation (as LayerIcon, App.swift): a SwiftUI
-/// repeatForever offset re-rendered the whole window every frame.
-struct ShimmerBand: NSViewRepresentable {
-    func makeNSView(context: Context) -> ShimmerBandView { ShimmerBandView() }
-    func updateNSView(_ v: ShimmerBandView, context: Context) {}
-}
-
-final class ShimmerBandView: NSView {
-    private let band = CAGradientLayer()
-
-    override init(frame: NSRect) {
-        super.init(frame: frame)
-        wantsLayer = true
-        band.startPoint = CGPoint(x: 0, y: 0.5)
-        band.endPoint = CGPoint(x: 1, y: 0.5)
-        band.anchorPoint = CGPoint(x: 0, y: 0.5)
-        band.colors = [NSColor.white.withAlphaComponent(0), NSColor.white.withAlphaComponent(0.7), NSColor.white.withAlphaComponent(0)].map(\.cgColor)
-        layer?.addSublayer(band)
-    }
-
-    required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
-
-    override func hitTest(_ point: NSPoint) -> NSView? { nil }
-
-    override func setFrameSize(_ newSize: NSSize) {
-        super.setFrameSize(newSize)
-        needsLayout = true
-    }
-
-    override func layout() {
-        super.layout()
-        let b = bounds, w = max(b.width * 0.5, 30)
-        CATransaction.begin()
-        CATransaction.setDisableActions(true)
-        band.bounds = CGRect(x: 0, y: 0, width: w, height: b.height)
-        band.position = CGPoint(x: b.width, y: b.midY)
-        CATransaction.commit()
-        let sweep = CABasicAnimation(keyPath: "position.x")
-        sweep.fromValue = -w
-        sweep.toValue = b.width
-        sweep.duration = 1.5
-        sweep.repeatCount = .infinity
-        sweep.isRemovedOnCompletion = false
-        band.add(sweep, forKey: "sweep")
-    }
-}
-
 // MARK: - Native pieces
-
-struct VisualEffect: NSViewRepresentable {
-    var material: NSVisualEffectView.Material = .sidebar
-    var blending: NSVisualEffectView.BlendingMode = .behindWindow
-    var active = false
-
-    func makeNSView(context: Context) -> NSVisualEffectView {
-        let v = NSVisualEffectView()
-        updateNSView(v, context: context)
-        return v
-    }
-
-    func updateNSView(_ v: NSVisualEffectView, context: Context) {
-        v.material = material
-        v.blendingMode = blending
-        v.state = active ? .active : .followsWindowActiveState
-    }
-}
 
 /// AppKit's own tooltip (`NSView.toolTip`) on a view behind the control, so
 /// clicks never reach it. SwiftUI's `.help` never showed on the composer's
@@ -750,8 +635,8 @@ extension View {
     func tooltip(_ text: String) -> some View { background(Tooltip(text: text)).accessibilityHint(text) }
 }
 
-/// The page filter: a quiet pill that lights up while you type. ⌘F focuses
-/// it, Esc clears it, the × empties it.
+/// The page filter: a quiet pill whose border firms up while you type. ⌘F
+/// focuses it, Esc clears it, the × empties it.
 struct SearchField: View {
     var placeholder = "Filter"
     @Binding var text: String
@@ -762,7 +647,7 @@ struct SearchField: View {
         let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
         HStack(spacing: 6) {
             Image(systemName: "magnifyingglass").font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(focused || !text.isEmpty ? T.accent : T.text3)
+                .foregroundStyle(focused || !text.isEmpty ? T.text2 : T.text3)
             TextField("", text: $text, prompt: Text(placeholder).foregroundStyle(T.text3))
                 .textFieldStyle(.plain).font(T.ui(12.5)).foregroundStyle(T.text)
                 .focused($focused)
@@ -772,20 +657,16 @@ struct SearchField: View {
                     Image(systemName: "xmark.circle.fill").font(.system(size: 11.5)).foregroundStyle(T.text3)
                 }
                 .buttonStyle(.plain).help("Clear (Esc)")
-                .transition(.scale.combined(with: .opacity))
             } else if !focused {
-                Text("⌘F").font(T.ui(10.5, .medium)).foregroundStyle(T.text3.opacity(0.8)).transition(.opacity)
+                Text("⌘F").font(T.ui(10.5, .medium)).foregroundStyle(T.text3.opacity(0.8))
             }
         }
         .padding(.horizontal, 9).frame(height: 28)
         .background(shape.fill(focused ? T.panel : hover.v ? T.hover : T.raised.opacity(0.55)))
-        .overlay(shape.stroke(focused ? T.accent.opacity(0.65) : T.line, lineWidth: 1))
-        .shadow(color: focused ? T.accent.opacity(0.25) : .clear, radius: 6)
+        .overlay(shape.stroke(focused ? T.focus : T.line, lineWidth: 1))
         .contentShape(shape)
         .onTapGesture { focused = true }
         .hoverBox(hover)
-        .animation(M.hover, value: focused)
-        .animation(M.hover, value: text.isEmpty)
         .background(Button("") { focused = true }.keyboardShortcut("f").opacity(0).allowsHitTesting(false))
     }
 }
@@ -801,13 +682,12 @@ struct SlidingTabs: View {
 
     let tabs: [Tab]
     @Binding var selection: String
-    @Namespace private var ns
 
     var body: some View {
         HStack(spacing: 2) {
             ForEach(tabs) { t in
                 let on = selection == t.id
-                Button { withAnimation(M.snappy) { selection = t.id } } label: {
+                Button { selection = t.id } label: {
                     HStack(spacing: 6) {
                         if let icon = t.icon { Image(systemName: icon).font(.system(size: 10.5, weight: .medium)) }
                         Text(t.label).font(T.ui(12, .medium))
@@ -816,7 +696,6 @@ struct SlidingTabs: View {
                                 .foregroundStyle(t.hot ? .white : T.text2)
                                 .padding(.horizontal, 5).frame(minHeight: 15)
                                 .background(Capsule().fill(t.hot ? T.orange : T.line))
-                                .contentTransition(.numericText())
                         }
                     }
                     .foregroundStyle(on ? T.text : T.text2)
@@ -825,7 +704,6 @@ struct SlidingTabs: View {
                         if on {
                             RoundedRectangle(cornerRadius: 6).fill(T.selected)
                                 .shadow(color: T.shade.opacity(0.25), radius: 1.5, y: 0.5)
-                                .matchedGeometryEffect(id: "pill", in: ns)
                         }
                     }
                     .contentShape(Rectangle())
@@ -840,13 +718,9 @@ struct SlidingTabs: View {
     }
 }
 
+/// A plain button that dims while it's held: no scale, no spring.
 struct Pressable: ButtonStyle {
-    var scale: CGFloat = 0.96
     func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? scale : 1)
-            .opacity(configuration.isPressed ? 0.85 : 1)
-            // Press down immediately, spring back on release.
-            .animation(configuration.isPressed ? .easeOut(duration: 0.08) : M.pop, value: configuration.isPressed)
+        configuration.label.opacity(configuration.isPressed ? 0.85 : 1)
     }
 }

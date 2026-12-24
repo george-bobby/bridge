@@ -112,7 +112,7 @@ struct SkillsSettings: View {
                 if let p = model.project(project.v) { ProjectBadge(project: p, size: 14) }
             }
         }
-        .buttonStyle(Pressable(scale: B.press))
+        .buttonStyle(Pressable())
         .help("Your own skills, plus a project's skills when you pick one")
         .popover(isPresented: $projectOpen.v, arrowEdge: .bottom) {
             ProjectPanel(current: project.v) { id in projectOpen.v = false; project.v = id } add: { projectOpen.v = false; model.addProject() }

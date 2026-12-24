@@ -136,25 +136,21 @@ extension AppModel {
 struct UsageGauge: View {
     let provider: UsageProvider
     let window: UsageWindow
-    @StateObject private var drawn = Box(false)
 
     var body: some View {
         let used = min(max((window.used ?? 0) / 100, 0), 1)
         HStack(spacing: 5) {
             ZStack {
                 Circle().stroke(T.line, lineWidth: 2.2)
-                Circle().trim(from: 0, to: drawn.v ? used : 0)
+                Circle().trim(from: 0, to: used)
                     .stroke(window.tone, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
                     .rotationEffect(.degrees(-90))
                 Image(systemName: provider.agent.symbol).font(.system(size: 6.5, weight: .bold)).foregroundStyle(provider.agent.color)
             }
             .frame(width: 16, height: 16)
             Text(verbatim: "\(Int((window.used ?? 0).rounded()))%").font(T.ui(11, .semibold)).foregroundStyle(window.tone).monospacedDigit()
-                .contentTransition(.numericText())
         }
         .help("\(provider.agent.label) · \(window.label) · resets in \(Countdown.until(window.resetsAt))")
-        .onAppear { withAnimation(M.snappy.delay(0.15)) { drawn.v = true } }
-        .animation(M.snappy, value: used)
     }
 }
 
@@ -269,7 +265,7 @@ struct UsageView: View {
         VStack(alignment: .leading, spacing: 18) {
             if model.usageProviders.isEmpty { ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(40) }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 360), spacing: 16, alignment: .top)], alignment: .leading, spacing: 16) {
-                ForEach(Array(model.usageProviders.enumerated()), id: \.element.id) { i, p in ProviderCard(provider: p).rise(i) }
+                ForEach(Array(model.usageProviders.enumerated()), id: \.element.id) { i, p in ProviderCard(provider: p) }
             }
             HStack(spacing: 6) {
                 Image(systemName: "lock").font(.system(size: 10, weight: .medium))

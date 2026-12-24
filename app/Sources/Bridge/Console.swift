@@ -249,7 +249,7 @@ struct ConsolePanel: View {
                     ForEach(console.shells) { s in
                         ConsoleTab(shell: s, on: s.id == console.active?.id,
                                    select: { console.select(s.id) }, close: { console.kill(s.id) })
-                            .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .leading)))
+                            .transition(.opacity)
                     }
                 }
             }

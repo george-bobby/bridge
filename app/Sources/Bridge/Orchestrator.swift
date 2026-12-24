@@ -38,22 +38,18 @@ struct ChatPage: View {
         }
     }
 
-    /// A chat, a project page and Source Control cross-fade; moving between
-    /// chats is the panes' business.
+    /// A chat, a project page and Source Control swap at once; moving
+    /// between chats is the panes' business.
     var main: some View {
-        ZStack {
-            Group {
-                switch model.route {
-                case .session(let id): ChatView(id: id)
-                case .git(let p): GitPage(projectId: p)
-                case .project(let p): ProjectPage(projectId: p)
-                default: Color.clear
-                }
+        Group {
+            switch model.route {
+            case .session(let id): ChatView(id: id)
+            case .git(let p): GitPage(projectId: p)
+            case .project(let p): ProjectPage(projectId: p)
+            default: Color.clear
             }
-            .id(mainKey)
-            .transition(.page)
         }
-        .animation(M.page, value: mainKey)
+        .id(mainKey)
     }
 
     var mainKey: String {
@@ -138,7 +134,7 @@ struct OrchestratorProjectPicker: View {
             Button { open.v.toggle() } label: {
                 PickerChip(text: p.name, open: open.v) { ProjectBadge(project: p, size: 14) }
             }
-            .buttonStyle(Pressable(scale: 0.97))
+            .buttonStyle(Pressable())
             .help(p.root ? "Default's orchestrator: it sees every session. Pick a project for its own orchestrator and latest chat" : "\(p.name)'s orchestrator. Pick another project for its orchestrator and latest chat")
             .popover(isPresented: $open.v, arrowEdge: .bottom) {
                 ProjectPanel(current: p.id) { id in open.v = false; model.selectProject(id) } add: { open.v = false; model.addProject() }
@@ -234,7 +230,7 @@ struct PanelDivider: View {
             .overlay {
                 Color.clear.frame(width: 9).contentShape(Rectangle())
                     .onHover { inside in
-                        withAnimation(M.hover) { hover.v = inside }
+                        hover.v = inside
                         if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
                     }
                     .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
