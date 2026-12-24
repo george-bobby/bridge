@@ -177,7 +177,7 @@ test("a config saves only when it parses, in one rename, keeping the copy it rep
   assert.equal(fs.readFileSync(file, "utf8"), '{ "model": "sonnet" }\n');
 });
 
-test("a config changed outside since it was read isn't overwritten unless asked", () => {
+test("a config changed outside since it was read isn't overwritten; saving on what's there now is", () => {
   const file = c.configFile("cursor").file;
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, '{ "version": 1 }\n');
@@ -187,7 +187,7 @@ test("a config changed outside since it was read isn't overwritten unless asked"
   assert.deepEqual([out.saved, out.conflict], [false, true]);
   assert.equal(fs.readFileSync(file, "utf8"), '{ "version": 2 }\n', "theirs kept");
   assert.equal(out.version, c.readConfig("cursor").version, "says what's there now");
-  assert.equal(c.writeConfig("cursor", { text: '{ "version": 3 }\n', version: read.version, force: true }).saved, true);
+  assert.equal(c.writeConfig("cursor", { text: '{ "version": 3 }\n', version: out.version }).saved, true, "Keep mine: yours, over theirs");
   assert.equal(fs.readFileSync(file, "utf8"), '{ "version": 3 }\n');
 });
 

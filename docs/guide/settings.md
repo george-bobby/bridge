@@ -13,7 +13,7 @@ Settings opens in the window (`⌘,`, or Settings at the bottom of the sidebar),
 
 ## Agents
 
-- **Installed agents**: the agents found on your `PATH`, with their versions.
+- **Installed agents**: the agents found on your `PATH`, with their versions. **Config** opens an agent's own settings file to edit in Bridge: `~/.claude/settings.json` (Claude Code), `~/.codex/config.toml` (Codex), `~/.cursor/cli-config.json` (Cursor's agent CLI) or `~/.config/devin/config.json` (Devin). **Save** writes it only when it's valid JSON or TOML (Devin's file may have comments), keeps the copy it replaces beside it as `<name>.bridge.bak`, and won't overwrite a change made on disk while it was open: **Reload** shows that change, **Keep mine** saves yours over it. **Reveal in Finder** shows the file.
 - **New sessions start with**: the agent, model, thinking and permissions a new session gets. A project can run on another agent (Settings › Projects). A chat you change in its own pickers keeps its choices.
 
 ## Projects

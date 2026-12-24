@@ -121,7 +121,7 @@ test("Settings › Agents › Config: read, save what parses, refuse the rest, k
   const stale = body(await post({ text: '{ "model": "haiku" }\n', version: saved.version }));
   assert.deepStrictEqual([stale.saved, stale.conflict], [false, true]);
   assert.strictEqual(fs.readFileSync(file, "utf8"), '{ "model": "sonnet" }\n');
-  assert.strictEqual(body(await post({ text: '{ "model": "haiku" }\n', version: saved.version, force: true })).saved, true);
+  assert.strictEqual(body(await post({ text: '{ "model": "haiku" }\n', version: stale.version })).saved, true, "saved over what's there now, once the app keeps its own");
 
   assert.strictEqual(body(await request("/api/customize/config/codex")).format, "toml");
   assert.strictEqual((await request("/api/customize/config/shared")).status, 404);

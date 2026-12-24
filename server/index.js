@@ -595,7 +595,7 @@ async function handle(req, res) {
       // Settings › Agents › Config: the app's alone (not in policy.js BRIDGE_WRITES); never logged.
       const config = p.match(/^\/api\/customize\/config\/(claude|codex|cursor|devin)$/);
       if (config && req.method === "GET") return ok(customize.readConfig(config[1]));
-      if (config && req.method === "POST") return ok(customize.writeConfig(config[1], { text: body.text, version: String(body.version || ""), force: body.force === true }));
+      if (config && req.method === "POST") return ok(customize.writeConfig(config[1], { text: body.text, version: String(body.version || "") }));
       return sendJson(res, 404, { ok: false, error: `no customize route for ${req.method} ${p}` });
     } catch (e) {
       return sendJson(res, 400, { ok: false, error: String(e.message || e) });

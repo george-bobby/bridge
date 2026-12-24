@@ -140,6 +140,7 @@ struct SettingEntry {
         .init(pane: .general, title: "Dock badge", words: "notifications dock badge count", query: "dock badge"),
         .init(pane: .general, title: "Keep the Mac awake", words: "keep mac awake sleep idle caffeinate power", query: "awake"),
         .init(pane: .agents, title: "Installed agents", words: "agent installed version claude codex cursor devin", query: "agent installed"),
+        .init(pane: .agents, title: "Agent config files", words: "agent config settings file edit json toml settings.json config.toml claude codex cursor devin", query: "agent config"),
         .init(pane: .agents, title: "Default agent", words: "default agent new sessions", query: "default agent"),
         .init(pane: .agents, title: "Default model", words: "default model new sessions", query: "default model"),
         .init(pane: .agents, title: "Default thinking", words: "default thinking effort reasoning", query: "default thinking"),
@@ -177,10 +178,13 @@ struct SettingsView: View {
     @Environment(AppModel.self) var model
     @StateObject private var env = EnvStore()
     @StateObject private var query = Box("")
+    @ObservedObject private var configs = AgentConfigStore.shared
     @Namespace private var ns
 
     var pane: SettingsPane { SettingsPane(rawValue: model.settingsPane) ?? .general }
     var searching: Bool { !query.v.trimmingCharacters(in: .whitespaces).isEmpty }
+    /// A pane that takes the whole page; Agents does while a config is open in it.
+    var fills: Bool { pane.fills || (pane == .agents && configs.open != nil) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -191,7 +195,7 @@ struct SettingsView: View {
                 nav
                 Rectangle().fill(T.line).frame(width: 1)
                 ZStack(alignment: .bottom) {
-                    if pane.fills && !searching { filled } else { ScrollView { content }.scrollIndicators(.never) }
+                    if fills && !searching { filled } else { ScrollView { content }.scrollIndicators(.never) }
                     if !env.edits.isEmpty {
                         SaveBar(env: env)
                             .padding(.horizontal, 32).padding(.bottom, 16)
@@ -782,18 +786,34 @@ struct NotificationSettings: View {
 
 struct AgentSettings: View {
     @Environment(AppModel.self) var model
+    @ObservedObject private var configs = AgentConfigStore.shared
     let q: String
 
     var body: some View {
+        if q.isEmpty, let a = configs.open { AgentConfigEditor(agent: a) } else { list }
+    }
+
+    var list: some View {
         VStack(alignment: .leading, spacing: 0) {
             SSection(title: "Installed agents", detail: "Found on this Mac's PATH") {
-                ForEach(AgentKind.allCases.filter { Prefs.hit(q, $0.label, "agent installed version") }) { a in
-                    SRow(title: a.label, icon: AnyView(AgentMark(agent: a, size: 24))) { agentStatus(a) }
+                ForEach(AgentKind.allCases.filter { Prefs.hit(q, $0.label, "agent installed version config settings file edit") }) { a in
+                    SRow(title: a.label, icon: AnyView(AgentMark(agent: a, size: 24))) {
+                        HStack(spacing: 12) {
+                            if installed(a) {
+                                Button("Config") { Task { await configs.show(a) } }
+                                    .buttonStyle(LButton(small: true))
+                                    .help("Open \(a.label)'s own settings file to edit it")
+                            }
+                            agentStatus(a)
+                        }
+                    }
                 }
             }
             DefaultsSettings(q: q)
         }
     }
+
+    func installed(_ a: AgentKind) -> Bool { model.agentCatalog["agents"].array.first { $0["id"].string == a.rawValue }?["installed"].bool ?? false }
 
     @ViewBuilder func agentStatus(_ a: AgentKind) -> some View {
         let j = model.agentCatalog["agents"].array.first { $0["id"].string == a.rawValue }

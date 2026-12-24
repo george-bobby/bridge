@@ -49,6 +49,6 @@ Read the one your task touches before you start:
 - `docs/dev/server.md`: `server/` internals: projects and Default, stop/restart/archive/clear/compact, streaming, JSON, changes and Source Control, files, worktrees, the Paseo plugin (`paseo/`) and Settings › Connect
 - `docs/dev/harness.md`: what a session is told and what comes back: `prompts/`, context budget, Common rules, worker openings, memory, roster, `bin/bridge`, Inbox, relay
 - `docs/dev/sources.md`: feeds and connections: Vercel, incident.io, Granola, Datadog, Modal, previews, the Slack connector, the changelog, dev servers, identity
-- `docs/dev/agents.md`: per-agent pieces: adapters, Claude's models and subagents, plan usage, MCP servers, skills, plugins, token savers, import, task list, Open in
+- `docs/dev/agents.md`: per-agent pieces: adapters, Claude's models and subagents, plan usage, MCP servers, skills, plugins, token savers, config files, import, task list, Open in
 - `docs/guide/`: the user guide, which the app shows as Settings › Docs (`index.json` orders the pages; plain Markdown with each paragraph or list item on one line, no tables or HTML, pages linked by file name); a change users can see updates the page it touches. `docs/manifest.json` is the Slack app manifest its Slack page links to
 - `NOTES.md`: why the harness works the way it does

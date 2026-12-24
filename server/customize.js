@@ -433,7 +433,8 @@ async function agentPlugin(agent, action, id) {
 // it, is written in one rename (through a link to where it points), keeps the
 // copy it replaces beside it as <name>.bridge.bak with the same permissions,
 // and is refused when the file changed since the app read it (`version`, a
-// hash of what it read) unless `force`. These files hold tokens: nothing here
+// hash of what it read): the app shows that change, and keeping its own text
+// saves again on the new version. These files hold tokens: nothing here
 // logs them, the browser Inbox never serves them, and sessions can't post to
 // the route (it isn't in policy.js BRIDGE_WRITES).
 
@@ -604,7 +605,7 @@ function readConfig(agent) {
 }
 
 /** Saves `text` if it parses and the file is still the one read at `version`; else says what changed. */
-function writeConfig(agent, { text, version = "", force = false } = {}) {
+function writeConfig(agent, { text, version = "" } = {}) {
   const { file, format } = configFile(agent);
   if (typeof text !== "string") throw new Error("text is required");
   if (Buffer.byteLength(text) > CONFIG_MAX) throw new Error("over 1 MB");
@@ -612,7 +613,7 @@ function writeConfig(agent, { text, version = "", force = false } = {}) {
   const real = realFile(file);
   const cur = readCurrent(real);
   const now = configVersion(cur.text);
-  if (!force && now !== String(version)) return { saved: false, conflict: true, version: now };
+  if (now !== String(version)) return { saved: false, conflict: true, version: now };
   if (cur.text === text) return { saved: true, version: now, backup: "" };
   const backup = `${real}.bridge.bak`;
   if (cur.text != null) writeAtomic(backup, cur.text, { mode: cur.mode });
