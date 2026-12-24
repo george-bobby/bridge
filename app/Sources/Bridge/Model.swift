@@ -466,6 +466,7 @@ final class AppModel {
             openPulls = pulls["mine"].array.map(PullRequest.init)
             reviewPulls = pulls["review"].array.map(PullRequest.init)
             mergedPulls = pulls["merged"].array.map(PullRequest.init)
+            pullsAccounts = pulls["accounts"].array.map(\.string)
             var byURL: [String: PullRequest] = [:]
             for p in openPulls + reviewPulls + mergedPulls + pulls["closed"].array.map(PullRequest.init) where byURL[norm(p.url)] == nil { byURL[norm(p.url)] = p }
             pullsByURL = byURL
@@ -482,6 +483,8 @@ final class AppModel {
     private(set) var openPulls: [PullRequest] = []
     private(set) var reviewPulls: [PullRequest] = []
     private(set) var mergedPulls: [PullRequest] = []
+    /// The gh accounts the feed was read as (`accounts`): a PR by any of them is yours.
+    private(set) var pullsAccounts: [String] = []
     private(set) var issues: [Issue] = []
     @ObservationIgnored private var pullsByURL: [String: PullRequest] = [:]
     @ObservationIgnored private(set) var issuesByKey: [String: Issue] = [:]
@@ -489,7 +492,8 @@ final class AppModel {
     /// account picker and Settings › Sources' default.
     var githubAccounts: [String] = []
     /// The account the pulls feed reads as for this app session, picked on the
-    /// GitHub page; "" is the default (harness `githubAccount`, else gh's active one).
+    /// GitHub page: a login, `*` for every account, or "" for the default
+    /// (harness `githubAccount`, else every account).
     var pullsAccount = ""
     /// Bumped when the feed's account changes: an answer asked for before it is dropped.
     @ObservationIgnored private var pullsGen = 0
@@ -1501,7 +1505,7 @@ final class AppModel {
         if logins != githubAccounts { githubAccounts = logins }
     }
 
-    /// The GitHub page (and the PRs every chat links to) as another of gh's accounts, for this app session.
+    /// The GitHub page (and the PRs every chat links to) as one of gh's accounts, or `*` all of them, for this app session.
     func readPulls(as login: String) {
         guard login != pullsAccount else { return }
         pullsAccount = login
@@ -1509,7 +1513,7 @@ final class AppModel {
         Task { await load("pulls") }
     }
 
-    /// Settings › Sources › GitHub's default account ("" is gh's active one); once
+    /// Settings › Sources › GitHub's default account ("" is every account); once
     /// saved, the GitHub page goes back to it (a refused pick leaves the page as it was).
     func setDefaultGithubAccount(_ login: String) async {
         guard await saveConfig(["harness": ["githubAccount": login]]) else { return }

@@ -39,8 +39,15 @@ test("demo serves fixture PRs, Linear sub-issues, dev servers and the changelog"
   const pulls = await get("/api/sources/pulls");
   assert.ok(pulls.mine.length >= 3 && pulls.review.length >= 1 && pulls.merged.length >= 1);
   assert.deepEqual(pulls.closed, []);
-  // Either demo account: by ?account, or Settings' pick.
-  assert.equal((await get("/api/sources/pulls?account=alex-acme")).login, "alex-acme");
+  // Both demo accounts by default: Maya's PR asked of both is listed once.
+  assert.deepEqual([pulls.login, pulls.accounts], ["", ["alex-rivera", "alex-acme"]]);
+  assert.ok(pulls.mine.some((p) => p.repo === "acme/payments") && pulls.mine.some((p) => p.repo === "acme/storefront"));
+  assert.equal(pulls.review.filter((p) => p.number === 485).length, 1);
+  assert.equal(pulls.totals.review, pulls.review.length);
+  // Either one: by ?account, or Settings' pick; the PRs the demo's chats link to stay found.
+  const work = await get("/api/sources/pulls?account=alex-acme");
+  assert.equal(work.login, "alex-acme");
+  assert.ok(work.mine.some((p) => p.number === 312) && work.mine.some((p) => p.number === 482));
   assert.equal((await fetch(URL_ + "/api/sources/pulls?account=nobody")).status, 400);
   const save = (githubAccount) => fetch(URL_ + "/api/config", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ harness: { githubAccount } }) });
   assert.equal((await save("alex-acme")).status, 200);

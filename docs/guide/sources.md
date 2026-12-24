@@ -14,7 +14,7 @@ Bridge uses the GitHub CLI's login: run `gh auth login`, then click Check again 
 
 The GitHub page lists your open pull requests, the reviews requested from you and what merged in the last 14 days, with their checks and preview deployments.
 
-- **Several accounts**: when `gh` is signed in to more than one account, the page's header switches which one it reads as, for as long as the app is open. The default is set in Settings › Sources › GitHub.
+- **Several accounts**: when `gh` is signed in to more than one account, the page lists the pull requests of all of them, each once, and your own show the avatar of the account that wrote them. The account menu in its header narrows it to one account for as long as the app is open; Settings › Sources › GitHub sets the default (All accounts, or one). An account that can't be read is a note above the list, and the others' pull requests still show.
 - **Per project**: Settings › Projects sets the account a project's workers commit, push and use `gh` as, without switching your active account.
 - **Right-click a PR**: Open in GitHub, Open Session, open its preview or local dev server, or copy its link, branch or reference. On your own open PR, Ask the Orchestrator to Fix CI, Resolve Comments or Fix Conflicts; on someone else's, to Review it.
 

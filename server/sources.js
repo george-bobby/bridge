@@ -1,9 +1,9 @@
 /**
  * Read-only feeds for the workspace views: your pull requests (through `gh`,
- * already signed in on this machine, as any of its accounts), Linear issues,
- * Vercel deployments, incident.io, Granola notes, Datadog and Modal (each on
- * its own key from .env), the dev servers listening on this Mac, and Bridge's
- * own changelog. Nothing here writes anywhere but `stopServer`, which stops a
+ * already signed in on this machine, as all of its accounts or one), Linear
+ * issues, Vercel deployments, incident.io, Granola notes, Datadog and Modal
+ * (each on its own key from .env), the dev servers listening on this Mac, and
+ * Bridge's own changelog. Nothing here writes anywhere but `stopServer`, which stops a
  * listed dev server for the app.
  *
  * Each feed is cached (a minute by default) and fetched at most once at a
@@ -127,14 +127,11 @@ function shapePr(n) {
 }
 
 /**
- * The pulls feed as one account (`token`; "" is gh's active account): its
- * open PRs, reviews asked of it and PRs merged in the last 14 days, plus the
- * PRs Bridge's chats link to that those searches miss (another account's, or
- * past a search's page), each in the list its state puts it in: open in
- * `mine`, merged in `merged`, closed in `closed`. The sidebar's column and
- * auto-archive read a chat's PR from here.
+ * One account's searches (`token`; "" is gh's active account): its open PRs,
+ * reviews asked of it and PRs merged in the last 14 days, each in search
+ * order (updated, newest first), and how many each search found.
  */
-async function loadPulls(token) {
+async function searchPulls(token) {
   const since = new Date(Date.now() - 14 * 86400_000).toISOString().slice(0, 10);
   const body = JSON.stringify({
     query: PR_QUERY,
@@ -148,9 +145,7 @@ async function loadPulls(token) {
   if (out.errors && !out.data) throw new Error(out.errors[0].message);
   const list = (k) => ((out.data[k] && out.data[k].nodes) || []).filter((n) => n && n.url).map(shapePr);
   const total = (k) => (out.data[k] && out.data[k].issueCount) || 0;
-  const feed = { login: out.data.viewer.login, mine: list("mine"), review: list("review"), merged: list("merged"), closed: [], totals: { mine: total("mine"), review: total("review"), merged: total("merged") }, at: Date.now() };
-  await addLinked(feed, token);
-  return feed;
+  return { login: out.data.viewer.login, mine: list("mine"), review: list("review"), merged: list("merged"), totals: { mine: total("mine"), review: total("review"), merged: total("merged") } };
 }
 
 /* A chat's PR, looked up by URL when the searches don't list it. */
@@ -205,18 +200,24 @@ async function resolvePrs(urls, token) {
   return { got, failed };
 }
 
-/** Tokens of gh's other github.com accounts, for PRs the feed's account can't see. */
-async function otherTokens(login) {
+/** gh's github.com logins, each once (gh can list one twice). */
+async function githubLogins() {
+  return [...new Set((await accounts.list()).filter((a) => a.host === "github.com").map((a) => a.login))];
+}
+
+/** Tokens of gh's github.com accounts other than `skip`, for PRs the feed's accounts can't see. */
+async function otherTokens(skip) {
   const out = [];
-  for (const a of await accounts.list()) {
-    if (a.host !== "github.com" || a.login === login) continue;
-    const t = await accounts.tokenFor(a.login);
+  for (const login of await githubLogins()) {
+    if (skip.includes(login)) continue;
+    const t = await accounts.tokenFor(login);
     if (t) out.push(t);
   }
   return out;
 }
 
-async function addLinked(feed, token) {
+/** The PRs Bridge's chats link to that `feed`'s searches miss, asked as `tokens` (the feed's accounts), then gh's other accounts. */
+async function addLinked(feed, tokens) {
   const listed = new Set([...feed.mine, ...feed.review, ...feed.merged].map((p) => normPr(p.url)));
   const now = Date.now();
   const found = [];
@@ -230,43 +231,109 @@ async function addLinked(feed, token) {
     if (hit && (hit.pr.state === "MERGED" || now - hit.at < RECHECK)) found.push(hit.pr);
     else if (!(now - (unseen.get(k) || 0) < RECHECK)) ask.push(url);
   }
-  // The feed's own account first; what it can't see, gh's other accounts.
-  let tokens = [token];
   const failed = new Set();
-  for (let i = 0; ask.length && i < tokens.length; i++) {
-    const r = await resolvePrs(ask, tokens[i]);
-    for (const [k, pr] of r.got) {
-      found.push(pr);
-      if (pr.state !== "OPEN") settled.set(k, { at: now, pr });
+  const askAs = async (list) => {
+    for (const token of list) {
+      if (!ask.length) return;
+      const r = await resolvePrs(ask, token);
+      for (const [k, pr] of r.got) {
+        found.push(pr);
+        if (pr.state !== "OPEN") settled.set(k, { at: now, pr });
+      }
+      for (const k of r.failed) failed.add(k);
+      ask = ask.filter((u) => !r.got.has(normPr(u)));
     }
-    for (const k of r.failed) failed.add(k);
-    ask = ask.filter((u) => !r.got.has(normPr(u)));
-    if (i === 0 && ask.length) tokens = tokens.concat(await otherTokens(feed.login));
-  }
+  };
+  await askAs(tokens);
+  if (ask.length) await askAs(await otherTokens(feed.accounts));
   // Left alone a while only when every account answered and none could see it.
   for (const u of ask) if (!failed.has(normPr(u))) unseen.set(normPr(u), now);
   for (const pr of found) (pr.state === "OPEN" ? feed.mine : pr.state === "MERGED" ? feed.merged : feed.closed).push(pr);
 }
 
+// `?account=*`: every account gh is logged in to, which is also the default.
+const ALL = "*";
+
 /**
- * The pulls feed for one of gh's accounts: `account`, else Settings' pick
- * (harness `githubAccount`), else gh's active account. Cached per account;
- * `login` in the answer is the account it was read as. An account gh isn't
- * logged in to is a 400; Settings' pick gone from gh falls back to the active one.
+ * The pulls feed, as every github.com account gh is logged in to (`account`
+ * "*", and the default) or one of them (`account`, else Settings' pick,
+ * harness `githubAccount`; an account gh isn't logged in to is a 400, a pick
+ * gone from gh reads them all). Never switches gh's active account.
  */
 async function pullsFor({ refresh = false, account = "" } = {}) {
-  const github = (await accounts.list()).filter((a) => a.host === "github.com");
+  const github = await githubLogins();
   let login = String(account || "").trim();
-  if (login && !github.some((a) => a.login === login)) throw Object.assign(new Error(`gh isn't logged in to ${login} on github.com (gh auth login)`), { status: 400 });
+  if (login && login !== ALL && !github.includes(login)) throw Object.assign(new Error(`gh isn't logged in to ${login} on github.com (gh auth login)`), { status: 400 });
   if (!login) {
     const pick = String((require("./store").readConfig().harness || {}).githubAccount || "");
-    if (github.some((a) => a.login === pick)) login = pick;
+    login = github.includes(pick) ? pick : ALL;
   }
-  return cached(`pulls:${login}`, async () => {
-    const token = login ? await accounts.tokenFor(login) : "";
-    if (login && !token) throw new Error(`gh has no token for ${login} (gh auth login)`);
-    return loadPulls(token);
-  }, { refresh });
+  // gh lists no account (signed out, or too old for `auth status --json`): whatever its active one is.
+  const reads = login !== ALL ? [login] : github.length ? github : [""];
+  return cached(`pulls:${login}`, () => loadPulls(reads, { all: login === ALL, refresh }), { refresh });
+}
+
+/**
+ * Accounts' searches as one feed: a PR is listed once however many accounts
+ * list it (Mine before Review), each list sorted as a search sorts it,
+ * `totals` summed less the duplicates seen.
+ */
+function mergeFeeds(feeds) {
+  const out = { mine: [], review: [], merged: [], closed: [], totals: { mine: 0, review: 0, merged: 0 } };
+  const seen = new Set();
+  for (const k of ["mine", "review", "merged"]) {
+    for (const f of feeds) {
+      out.totals[k] += f.totals[k];
+      for (const p of f[k]) {
+        const u = normPr(p.url);
+        if (seen.has(u)) {
+          out.totals[k]--;
+          continue;
+        }
+        seen.add(u);
+        out[k].push(p);
+      }
+    }
+    out[k].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+  }
+  return out;
+}
+
+/**
+ * `reads`' searches in parallel, each cached per account, merged, then the
+ * PRs Bridge's chats link to that the searches miss (another account's, or
+ * past a search's page), each in the list its state puts it in: open in
+ * `mine`, merged in `merged`, closed in `closed`. The sidebar's column and
+ * auto-archive read a chat's PR from here.
+ *
+ * `login` is the account read ("" for all of them), `accounts` the logins
+ * whose PRs are in it, `failed` [{login, error}] the accounts that couldn't
+ * be read just now (their last answer stays in, when there is one); when
+ * none could, the feed is `stale` with the first error, or fails.
+ */
+async function loadPulls(reads, { all, refresh }) {
+  const got = await Promise.allSettled(
+    reads.map((l) =>
+      cached(`search:${l}`, async () => {
+        const token = l ? await accounts.tokenFor(l) : "";
+        if (l && !token) throw new Error(`gh has no token for ${l} (gh auth login)`);
+        return searchPulls(token);
+      }, { refresh }),
+    ),
+  );
+  const feeds = [];
+  const failed = [];
+  got.forEach((r, i) => {
+    if (r.status === "fulfilled") feeds.push(r.value);
+    const error = r.status === "rejected" ? String(r.reason.message || r.reason) : r.value.stale;
+    if (error) failed.push({ login: reads[i] || (r.value && r.value.login) || "", error });
+  });
+  if (!feeds.length) throw got[0].reason;
+  const feed = { login: all ? "" : feeds[0].login, accounts: feeds.map((f) => f.login), ...mergeFeeds(feeds), failed, at: Date.now() };
+  if (failed.length === reads.length) feed.stale = failed[0].error;
+  const tokens = await Promise.all(reads.filter((l, i) => got[i].status === "fulfilled").map((l) => (l ? accounts.tokenFor(l) : "")));
+  await addLinked(feed, tokens);
+  return feed;
 }
 
 /* ----------------------------------------------------------------- Linear */
@@ -918,12 +985,18 @@ const changelog = ({ refresh = false, root = ROOT } = {}) => cached(`changelog:$
 
 const demo = env.demo ? require("./demo") : null;
 
-/** The demo's feed, for either of its accounts. */
+/** The demo's feed, as the real one reads it: both its accounts, or one, plus the other's PRs the demo's chats link to. */
 async function demoPulls({ account = "" } = {}) {
   const listed = (await accounts.list()).map((a) => a.login);
-  if (account && !listed.includes(account)) throw Object.assign(new Error(`gh isn't logged in to ${account} on github.com (gh auth login)`), { status: 400 });
+  if (account && account !== ALL && !listed.includes(account)) throw Object.assign(new Error(`gh isn't logged in to ${account} on github.com (gh auth login)`), { status: 400 });
   const pick = account || String((require("./store").readConfig().harness || {}).githubAccount || "");
-  return { ...demo.pulls(), ...(listed.includes(pick) ? { login: pick } : {}) };
+  const reads = listed.includes(pick) ? [pick] : listed;
+  const feed = { login: listed.includes(pick) ? pick : "", accounts: reads, ...mergeFeeds(reads.map(demo.pulls)), failed: [], at: Date.now() };
+  const chats = chatPrUrls();
+  for (const l of listed.filter((x) => !reads.includes(x))) {
+    for (const p of [...demo.pulls(l).mine, ...demo.pulls(l).merged]) if (chats.has(normPr(p.url))) (p.state === "OPEN" ? feed.mine : feed.merged).push(p);
+  }
+  return feed;
 }
 
 module.exports = demo

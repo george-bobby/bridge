@@ -28,7 +28,8 @@ Changes to `.env` (keys and overrides) apply when the server restarts: use **Sav
 ## GitHub shows nothing
 
 - Run `gh auth login`, then click Check again in Settings › Sources › GitHub.
-- With several `gh` accounts, check which one the GitHub page reads as (in its header) and the default in Settings › Sources › GitHub. A project's workers use the account set in Settings › Projects.
+- With several `gh` accounts, check what the GitHub page reads (All accounts, or one account, in its header) and the default in Settings › Sources › GitHub. A project's workers use the account set in Settings › Projects.
+- An organization with an IP allow list drops out of GitHub's search without an error when `gh` reaches GitHub from an address it doesn't allow. Bridge runs the `gh` it finds on your login shell's `PATH`: if your allowed route is a `gh` wrapper, put its folder first with the `EXTRA_PATH` key in Settings › Advanced.
 
 ## An agent is missing or not signed in
 

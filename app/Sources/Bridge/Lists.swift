@@ -359,7 +359,8 @@ struct PRRow: View {
                 }
                 .foregroundStyle(T.text3).frame(width: 38, alignment: .trailing)
                 ChecksIcon(pr: pr).font(.system(size: 12.5)).frame(width: 16)
-                if !mine { Avatar(name: pr.author, url: pr.avatar, size: 18) }
+                // Read as several accounts: your own PRs show which one wrote them.
+                if !mine || model.pullsAccounts.count > 1 { Avatar(name: pr.author, url: pr.avatar, size: 18).help(pr.author) }
                 Text(Fmt.ago(pr.updatedAt)).font(T.ui(11.5)).foregroundStyle(T.text3).frame(width: 34, alignment: .trailing)
             }
         }
@@ -571,12 +572,12 @@ struct CompactPR: View {
                 Text(pr.title).font(T.ui(12.5)).foregroundStyle(T.text).lineLimit(1)
                 Spacer(minLength: 6)
                 if pr.review == "CHANGES_REQUESTED" { Image(systemName: "arrow.uturn.backward.circle.fill").foregroundStyle(T.red) }
-                if pr.author != model.pulls["login"].string { Avatar(name: pr.author, url: pr.avatar, size: 16) }
+                if !model.pullsAccounts.contains(pr.author) { Avatar(name: pr.author, url: pr.avatar, size: 16) }
                 ChecksIcon(pr: pr).font(.system(size: 12))
             }
         }
         .onTapGesture { openURL(pr.url) }
-        .contextMenu { PRMenu(pr: pr, mine: pr.author == model.pulls["login"].string) }
+        .contextMenu { PRMenu(pr: pr, mine: model.pullsAccounts.contains(pr.author)) }
     }
 }
 
@@ -853,7 +854,7 @@ struct PullsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader(title: "GitHub", subtitle: model.pulls["login"].nonEmpty.map { "@\($0)" } ?? "", icon: SourceKind.github.icon) {
+            PageHeader(title: "GitHub", subtitle: subtitle, icon: SourceKind.github.icon) {
                 if model.githubAccounts.count > 1 { GithubAccountPicker() }
                 SlidingTabs(tabs: [
                     .init(id: "all", label: "All"),
@@ -863,7 +864,7 @@ struct PullsView: View {
                     .init(id: "merged", label: "Merged"),
                 ], selection: $tab)
             }
-            if let e = model.errors["pulls"], !e.isEmpty { ErrorBar(text: e) }
+            if let e = model.errors["pulls"], !e.isEmpty { ErrorBar(text: e) } else if !failed.isEmpty { failedNote }
             if model.pulls.isNull {
                 EmptyState(icon: "arrow.triangle.pull", title: model.loading.contains("pulls") ? "Loading from GitHub…" : "Nothing loaded")
             } else {
@@ -883,6 +884,23 @@ struct PullsView: View {
     }
 
     var attention: [PullRequest] { model.openPulls.filter(\.needsAttention) }
+
+    /// The account read, or "All accounts" when every one of several is.
+    var subtitle: String {
+        if let login = model.pulls["login"].nonEmpty { return "@\(login)" }
+        if model.githubAccounts.count > 1 { return "All accounts" }
+        return model.pullsAccounts.first.map { "@\($0)" } ?? ""
+    }
+
+    /// The accounts that couldn't be read just now: a note, since the others' PRs still list.
+    var failed: [JSON] { model.pulls["failed"].array }
+
+    var failedNote: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            ForEach(failed.map { "Couldn't read @\($0["login"].string) · \($0["error"].string)" }, id: \.self) { UsageNote(text: $0) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20).padding(.vertical, 8)
+    }
 
     var empty: Bool {
         switch tab {
@@ -906,27 +924,31 @@ struct PullsView: View {
     }
 }
 
-/// Which of gh's accounts the GitHub page reads as, for this app session;
-/// the default is Settings › Sources › GitHub. Shown with two or more.
+/// Which of gh's accounts the GitHub page reads as, All Accounts or one, for
+/// this app session; the default is Settings › Sources › GitHub. Shown with two or more.
 struct GithubAccountPicker: View {
     @Environment(AppModel.self) var model
 
     var body: some View {
         let current = model.pulls["login"].string
         Menu {
-            Section("GitHub Account") {
-                ForEach(model.githubAccounts, id: \.self) { a in
-                    Button { model.readPulls(as: a) } label: {
-                        if a == current { Label(a, systemImage: "checkmark") } else { Text(a) }
-                    }
-                }
+            Section("GitHub Accounts") {
+                item("All Accounts", as: "*", checked: current.isEmpty)
+                Divider()
+                ForEach(model.githubAccounts, id: \.self) { item($0, as: $0, checked: $0 == current) }
             }
             Button { model.openSettings(.sources) } label: { Label("Default Account in Settings…", systemImage: "gearshape") }
         } label: {
             PickerChip(text: "") { Image(systemName: "person.crop.circle").font(.system(size: 12, weight: .medium)) }
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-        .help("Read GitHub as another account")
+        .help("Read GitHub as all accounts or one")
+    }
+
+    func item(_ title: String, as login: String, checked: Bool) -> some View {
+        Button { model.readPulls(as: login) } label: {
+            if checked { Label(title, systemImage: "checkmark") } else { Text(title) }
+        }
     }
 }
 

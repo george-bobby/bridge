@@ -4,8 +4,9 @@
  * each, `api user` answering for whichever token GH_TOKEN holds, and
  * `auth git-credential get` handing git that token. `api graphql --input -`
  * answers the pulls feed's searches as that account (no GH_TOKEN: the active
- * one) and `resource(url:)` lookups for the PRs in PRS, each visible only to
- * the accounts it lists. `pr list --repo` answers a repo in REPOS for the
+ * one; FAKE_GH_FAIL=feed fails them, feed:<login> only that account's) and
+ * `resource(url:)` lookups for the PRs in PRS, each visible only to the
+ * accounts it lists. `pr list --repo` answers a repo in REPOS for the
  * accounts it lists, and `api repos/<slug>` says whether that account can
  * see it (a 404 when not). No GH_TOKEN is the active account, alex. Every graphql and `pr list` call is appended to $FAKE_GH_LOG.
  */
@@ -13,10 +14,11 @@ const ACCOUNTS = { alex: { id: 7, name: "Alex Rivera", email: "alex@example.com"
 const DAY = 86400_000;
 const at = (ago) => new Date(Date.now() - ago).toISOString();
 const GH = "https://github.com/acme";
-// What each account's searches list, and the PRs a chat can link to that they don't.
+// What each account's searches list ([url, state, minutes since its update, author if not the account]),
+// and the PRs a chat can link to that they don't. Sam asked both accounts to review web/12, and alex-work to review alex's web/1.
 const FEEDS = {
-  alex: { mine: [[`${GH}/web/pull/1`, "OPEN"]], merged: [[`${GH}/web/pull/2`, "MERGED"]], more: 70 },
-  "alex-work": { mine: [[`${GH}/tools/pull/3`, "OPEN"]], merged: [] },
+  alex: { mine: [[`${GH}/web/pull/1`, "OPEN", 30]], review: [[`${GH}/web/pull/12`, "OPEN", 20, "sam"]], merged: [[`${GH}/web/pull/2`, "MERGED", 40]], more: 70 },
+  "alex-work": { mine: [[`${GH}/tools/pull/3`, "OPEN", 10]], review: [[`${GH}/web/pull/12`, "OPEN", 20, "sam"], [`${GH}/web/pull/1`, "OPEN", 30, "alex"]], merged: [] },
 };
 const PRS = {
   [`${GH}/web/pull/7`]: { state: "MERGED", visible: ["alex", "alex-work"], author: "alex" },
@@ -38,14 +40,14 @@ const REPOS = {
     ],
   },
 };
-const node = (url, state, author) => ({
+const node = (url, state, author, ago = 2 * DAY) => ({
   number: Number(url.split("/").pop()),
   title: `PR ${url.split("/").pop()}`,
   url,
   state,
   isDraft: false,
   createdAt: at(5 * DAY),
-  updatedAt: at(2 * DAY),
+  updatedAt: at(ago),
   mergedAt: state === "MERGED" ? at(2 * DAY) : null,
   repository: { nameWithOwner: url.split("/").slice(3, 5).join("/") },
   author: { login: author, avatarUrl: "" },
@@ -103,9 +105,14 @@ if (has("auth", "status")) {
     });
     process.stdout.write(JSON.stringify({ data }));
   } else {
+    const [fail, who] = String(process.env.FAKE_GH_FAIL || "").split(":");
+    if (fail === "feed" && (!who || who === me)) {
+      process.stderr.write("HTTP 401: Bad credentials (https://api.github.com/graphql)\n");
+      process.exit(1);
+    }
     const feed = FEEDS[me];
-    const search = (list, more = 0) => ({ issueCount: list.length + more, nodes: list.map(([u, state]) => node(u, state, me)) });
-    process.stdout.write(JSON.stringify({ data: { viewer: { login: me }, mine: search(feed.mine), review: search([]), merged: search(feed.merged, feed.more || 0) } }));
+    const search = (list, more = 0) => ({ issueCount: list.length + more, nodes: list.map(([u, state, mins, author]) => node(u, state, author || me, mins * 60_000)) });
+    process.stdout.write(JSON.stringify({ data: { viewer: { login: me }, mine: search(feed.mine), review: search(feed.review), merged: search(feed.merged, feed.more || 0) } }));
   }
 } else {
   process.exit(1);
