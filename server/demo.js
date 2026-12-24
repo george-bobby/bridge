@@ -21,8 +21,8 @@ const LINEAR = "https://linear.app/acme/issue";
 const pr = (n, title, o = {}) => ({
   number: n,
   title,
-  url: `${GH}/${n}`,
-  repo: "acme/storefront",
+  url: o.repo ? `https://github.com/${o.repo}/pull/${n}` : `${GH}/${n}`,
+  repo: o.repo || "acme/storefront",
   author: o.author || "alex-rivera",
   avatar: "",
   draft: !!o.draft,
@@ -44,9 +44,24 @@ const pr = (n, title, o = {}) => ({
 const vercelPreview = (branch, state) => ["vercel", `https://storefront-git-${branch.replace(/[^a-z0-9]+/gi, "-").toLowerCase()}-acme.vercel.app`, state];
 const netlify = (n, state) => ["netlify", `https://deploy-preview-${n}--acme-storefront.netlify.app`, state];
 
-function pulls() {
+const promoCodes = () => pr(485, "feat(checkout): promo codes with stacking rules (WEB-123)", { author: "maya-chen", branch: "maya/web-123-promo-codes", preview: vercelPreview("maya/web-123-promo-codes"), review: "REVIEW_REQUIRED", add: 540, del: 87, comments: 4, ago: 2600 });
+
+/** One demo account's searches: Alex's own, or the work account's (`alex-acme`). */
+function pulls(login = "alex-rivera") {
+  if (login === "alex-acme") {
+    return {
+      login,
+      mine: [pr(312, "feat(payments): retry failed webhooks with backoff", { repo: "acme/payments", author: login, branch: "alex/webhook-retries", review: "REVIEW_REQUIRED", add: 204, del: 37, comments: 3, ago: 4000 })],
+      // Maya asked both of Alex's accounts: the page lists it once.
+      review: [promoCodes()],
+      merged: [pr(309, "fix(payments): idempotency keys on refunds", { repo: "acme/payments", author: login, state: "MERGED", review: "APPROVED", add: 58, del: 14, comments: 2, ago: 2 * DAY })],
+      closed: [],
+      totals: { mine: 1, review: 1, merged: 1 },
+      at: Date.now(),
+    };
+  }
   return {
-    login: "alex-rivera",
+    login,
     mine: [
       pr(482, "feat(checkout): Apple Pay in the payment step (WEB-124)", { branch: "alex/web-124-apple-pay", preview: vercelPreview("alex/web-124-apple-pay"), review: "REVIEW_REQUIRED", add: 612, del: 48, comments: 9, ago: 1500 }),
       pr(479, "feat(api): rate-limit the search endpoint per API key (WEB-131)", { branch: "alex/web-131-rate-limit-search", preview: vercelPreview("alex/web-131-rate-limit-search"), checks: "FAILURE", review: "CHANGES_REQUESTED", add: 288, del: 31, comments: 14, ago: 5400 }),
@@ -54,7 +69,7 @@ function pulls() {
       pr(473, "fix(cart): show VAT-inclusive prices for EU shoppers", { branch: "alex/eu-vat-cart", preview: netlify(473), mergeable: "CONFLICTING", checks: "SUCCESS", review: "APPROVED", add: 131, del: 22, comments: 6, ago: 20000 }),
     ],
     review: [
-      pr(485, "feat(checkout): promo codes with stacking rules (WEB-123)", { author: "maya-chen", branch: "maya/web-123-promo-codes", preview: vercelPreview("maya/web-123-promo-codes"), review: "REVIEW_REQUIRED", add: 540, del: 87, comments: 4, ago: 2600 }),
+      promoCodes(),
       pr(488, "chore(deps): bump Next.js to 15.2", { author: "sam-ortiz", branch: "sam/next-15-2", checks: "PENDING", review: "REVIEW_REQUIRED", add: 41, del: 39, comments: 1, ago: 7200 }),
     ],
     merged: [

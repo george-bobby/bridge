@@ -933,11 +933,11 @@ struct SourceSettings: View {
         .task { await model.loadGithubAccounts() }
     }
 
-    /// With two or more gh accounts: the one the feed reads as unless the GitHub page picks another.
+    /// With two or more gh accounts: what the feed reads, all of them ("") or one, unless the GitHub page picks otherwise.
     @ViewBuilder var defaultAccount: some View {
         let pick = model.config["harness"]["githubAccount"].string
         if model.githubAccounts.count > 1 || !pick.isEmpty {
-            SRow(title: "Default account", detail: "What the GitHub page and the chats' PRs read as; the GitHub page can switch for a session") {
+            SRow(title: "Default account", detail: "Which of gh's accounts the GitHub page reads; the page can switch for a session") {
                 SSelect(value: pick, choices: accountChoices(pick)) { v in
                     Task { await model.setDefaultGithubAccount(v) }
                 }
@@ -946,7 +946,7 @@ struct SourceSettings: View {
     }
 
     func accountChoices(_ pick: String) -> [(String, String)] {
-        var out: [(String, String)] = [("", "gh's active account")]
+        var out: [(String, String)] = [("", "All accounts")]
         for a in model.githubAccounts { out.append((a, a)) }
         if !pick.isEmpty && !model.githubAccounts.contains(pick) { out.append((pick, pick)) }
         return out
