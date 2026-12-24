@@ -442,9 +442,10 @@ function launch(run, { prompt: ask, kind, config, label }) {
   const claudeBefore = (run.messages || []).some((m) => m.role === "assistant" && m.agent === "claude" && (m.state === "done" || m.state === "stopped" || m.turns > 0));
   // A retry or a fork carries on from a reply partway through: a copy of the
   // session that produced it, cut there (harness.rewindSession).
-  const fork = agentHere === "claude" && run.resumeAt && run.sessionId ? run.resumeAt : null;
+  // Each try gets its own copy: one that failed before answering may exist.
+  const fork = agentHere === "claude" && run.resumeAt ? run.resumeAt : null;
   const fresh = !fork && agentHere === "claude" && (!run.sessionId || !claudeBefore);
-  if (fresh) run.sessionId = crypto.randomUUID();
+  if (fresh || fork) run.sessionId = crypto.randomUUID();
 
   const agent = opts.agent || "claude";
   // Another agent worked here since this one last did: brief it first.
