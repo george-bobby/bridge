@@ -1261,7 +1261,7 @@ struct PromptEditor: View {
                     Text(placeholder).font(T.ui(fontSize)).foregroundStyle(T.text3).padding(.horizontal, 5).padding(.top, 1)
                         .allowsHitTesting(false)
                 }
-                TextEditor(text: $text)
+                TextEditor(text: native)
                     .font(T.ui(fontSize))
                     .scrollContentBackground(.hidden)
                     .scrollIndicators(.never)
@@ -1297,10 +1297,20 @@ struct PromptEditor: View {
         .onDisappear { if let m = ctl.monitor { NSEvent.removeMonitor(m); ctl.monitor = nil } }
     }
 
+    /// The text view hands back an NSString-backed string, which SwiftUI
+    /// compares character by character on every key: a big paste stalled
+    /// typing. A native copy compares as fast as memory.
+    var native: Binding<String> {
+        Binding(get: { text }, set: { var s = $0; s.makeContiguousUTF8(); text = s })
+    }
+
     /// The editor's height: the text laid out at the same width, then clamped.
     /// The NSTextView's own size only ever grew, so deleting text left a gap.
+    /// Its first 4,000 characters are enough (more always fill `maxHeight`):
+    /// laying out a whole big paste on every key stalled typing.
     var sizer: some View {
-        Text(text.isEmpty || text.hasSuffix("\n") ? text + " " : text)
+        let head = String(text.prefix(4000))
+        return Text(head.isEmpty || head.hasSuffix("\n") ? head + " " : head)
             .font(T.ui(fontSize))
             .padding(.horizontal, 5)
             .frame(maxWidth: .infinity, alignment: .topLeading)
@@ -1690,7 +1700,7 @@ struct ComposePage: View {
                 ScrollView(.horizontal, showsIndicators: false) {
                     HStack(spacing: 10) {
                         ForEach(items.v) { a in
-                            AttachmentChip(item: a) { withAnimation(M.snappy) { items.v.removeAll { $0.id == a.id } } }
+                            AttachmentChip(item: a, edit: { inline(a) }) { withAnimation(M.snappy) { items.v.removeAll { $0.id == a.id } } }
                                 .transition(.opacity)
                         }
                     }
@@ -1787,6 +1797,12 @@ struct ComposePage: View {
         if let e = o["effort"] as? String { effort.v = e }
         if let f = o["fast"] as? Bool { fast.v = f }
         if let m = (o["model"] ?? o["agentModel"]) as? String { modelId.v = m }
+    }
+
+    func inline(_ a: Attachment) {
+        withAnimation(M.snappy) { items.v.removeAll { $0.id == a.id } }
+        text.v = Attachment.inline(a, after: text.v)
+        focused = true
     }
 
     func submit() {
@@ -1904,7 +1920,7 @@ struct ProjectPanel: View {
 /// composer's menus and pickers (popovers are their own windows, so the
 /// page snapshots can't see them) and the New task page to PNGs.
 enum ComposerSnapshots {
-    @MainActor static func run(model: AppModel, setText: @escaping (String) -> Void) {
+    @MainActor static func run(model: AppModel, run: String, setText: @escaping (String) -> Void) {
         guard let dir = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_COMPOSER"], !started else { return }
         started = true
         Task { @MainActor in
@@ -1925,6 +1941,23 @@ enum ComposerSnapshots {
             setText("Short again")
             try? await Task.sleep(nanoseconds: 1_200_000_000)
             shoot(dir, "shrink")
+            // ⌘V: a long dictated paragraph stays text; a 300-line log and a
+            // one-line wall of 23,800 characters become chips.
+            setText("⌘V")
+            try? await Task.sleep(nanoseconds: 600_000_000)
+            let editor = editor(showing: "⌘V")
+            setText("")
+            try? await Task.sleep(nanoseconds: 300_000_000)
+            paste(String(repeating: "So when I dictate a long prompt it should stay as text I can read and edit. ", count: 27), into: editor, run: run, model)
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            shoot(dir, "paste-text")
+            setText("")
+            paste((1...300).map { "2026-12-24T19:04:\(String(format: "%02d", $0 % 60))Z INFO GET /api/runs/\($0) 200 12ms" }.joined(separator: "\n"), into: editor, run: run, model)
+            paste(String(repeating: "A dictated sentence that runs on. ", count: 700), into: editor, run: run, model)
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            shoot(dir, "paste-chips")
+            model.attachments[run]?.forEach { try? FileManager.default.removeItem(atPath: $0.path) }
+            model.attachments[run] = nil
             data.snapshotOpen = "send"
             try? await Task.sleep(nanoseconds: 1_800_000_000)
             shoot(dir, "send")
@@ -1971,6 +2004,23 @@ enum ComposerSnapshots {
                                        characters: s, charactersIgnoringModifiers: s, isARepeat: false, keyCode: code) else { return }
         w.makeKey()
         w.sendEvent(e)
+    }
+
+    /// What ⌘V does, from a pasteboard of its own so yours stays as it is.
+    @MainActor static func paste(_ text: String, into editor: NSTextView?, run: String, _ model: AppModel) {
+        let pb = NSPasteboard(name: .init("Bridge.snapshot"))
+        pb.clearContents()
+        pb.setString(text, forType: .string)
+        if let items = Attachment.fromPasteboard(pb) { model.attachments[run, default: []] += items } else { editor?.readSelection(from: pb) }
+    }
+
+    /// The composer's text view: the editable one showing this text.
+    @MainActor static func editor(showing text: String) -> NSTextView? {
+        func find(_ v: NSView) -> NSTextView? {
+            if let tv = v as? NSTextView, tv.isEditable, tv.string == text { return tv }
+            return v.subviews.lazy.compactMap(find).first
+        }
+        return NSApp.windows.lazy.compactMap { $0.contentView.flatMap(find) }.first
     }
 
     /// Every visible window: the main one and any popover on top of it.

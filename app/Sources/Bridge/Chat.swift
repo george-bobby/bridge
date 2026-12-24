@@ -977,7 +977,7 @@ struct Composer: View {
         .modifier(ComposerFrame(focused: focused))
         .onAppear {
             text.v = draft
-            ComposerSnapshots.run(model: model) { t in text.v = t }
+            ComposerSnapshots.run(model: model, run: runId) { t in text.v = t }
         }
         .onChange(of: text.v) { if draft != text.v { model.drafts[runId] = text.v } }
         .onChange(of: draft) { if text.v != draft { text.v = draft } }
@@ -996,7 +996,7 @@ struct Composer: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
                     ForEach(items) { a in
-                        AttachmentChip(item: a) { remove(a) }
+                        AttachmentChip(item: a, edit: { inline(a) }) { remove(a) }
                             .transition(.opacity)
                     }
                 }
@@ -1134,6 +1134,12 @@ struct Composer: View {
     }
 
     func remove(_ a: Attachment) { model.attachments[runId]?.removeAll { $0.id == a.id } }
+
+    func inline(_ a: Attachment) {
+        remove(a)
+        text.v = Attachment.inline(a, after: text.v)
+        focused = true
+    }
 }
 
 struct ComposerChip: View {

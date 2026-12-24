@@ -176,6 +176,7 @@ struct Attachment: Identifiable, Hashable {
     let name: String
     var path = ""
     var text = ""
+    var lines = 0
 
     static var dir: URL {
         let base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
@@ -227,7 +228,7 @@ struct Attachment: Identifiable, Hashable {
     }
 
     /// What ⌘V should attach instead of pasting text: copied files, a copied
-    /// image, text that is only file paths, or a big paste. nil = paste as text.
+    /// image, text that is only file paths, or a huge paste. nil = paste as text.
     @MainActor static func fromPasteboard(_ pb: NSPasteboard = .general) -> [Attachment]? {
         if let urls = pb.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL], !urls.isEmpty {
             return urls.map(file)
@@ -239,25 +240,40 @@ struct Attachment: Identifiable, Hashable {
         if hasImage, str == nil || !str!.contains(where: \.isWhitespace) || str!.hasPrefix("/"), let img = NSImage(pasteboard: pb), let a = image(img) {
             return [a]
         }
-        if let str, isLarge(str) { return [pasted(str)] }
+        if let str, isHuge(str), let a = pasted(str) { return [a] }
         return nil
     }
 
-    static func pasted(_ text: String) -> Attachment {
-        Attachment(id: UUID().uuidString, kind: .text, name: "Pasted text", text: text)
+    /// A huge paste, saved beside pasted images and sent as its path: the
+    /// agent reads it with its file tool.
+    static func pasted(_ text: String) -> Attachment? {
+        let id = UUID().uuidString.prefix(8).lowercased()
+        let url = dir.appendingPathComponent("pasted-\(id).txt")
+        guard (try? text.write(to: url, atomically: true, encoding: .utf8)) != nil else { return nil }
+        return Attachment(id: String(id), kind: .text, name: "Pasted text", path: url.path, text: text, lines: lineCount(text))
     }
 
-    var lines: Int { text.split(separator: "\n", omittingEmptySubsequences: false).count }
+    static func lineCount(_ text: String) -> Int {
+        text.split(omittingEmptySubsequences: false, whereSeparator: \.isNewline).count - (text.last?.isNewline == true ? 1 : 0)
+    }
 
-    static func isLarge(_ text: String) -> Bool { text.count > 1200 || text.split(separator: "\n", omittingEmptySubsequences: false).count > 15 }
+    /// A log's or a file's worth: over 200 lines (a prompt or a dictation runs
+    /// to tens at most) or 20,000 characters (about seven pages, and the most
+    /// the server takes in one message). Anything smaller pastes as text.
+    static func isHuge(_ text: String) -> Bool { text.utf16.count > 20_000 || lineCount(text) > 200 }
+
+    /// A text chip back in a message as text, where it was going: after what's typed.
+    static func inline(_ a: Attachment, after text: String) -> String {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return t.isEmpty ? a.text : t + "\n\n" + a.text
+    }
 
     static func compose(_ text: String, _ items: [Attachment]) -> String {
         var out = text.trimmingCharacters(in: .whitespacesAndNewlines)
         for a in items {
             switch a.kind {
-            case .text: out += "\n\n```\n\(a.text)\n```"
             case .image: out += "\n\n[Attached image, read it with your file tool: \(a.path)]"
-            case .file: out += "\n\n[Attached file: \(a.path)]"
+            case .text, .file: out += "\n\n[Attached file: \(a.path)]"
             case .session: out += "\n\n[Referenced session \"\(a.name)\": read its briefing (with the path to its full transcript) at \(a.path)]"
             }
         }
@@ -267,6 +283,8 @@ struct Attachment: Identifiable, Hashable {
 
 struct AttachmentChip: View {
     let item: Attachment
+    /// A text chip's click: back into the message as text.
+    var edit: () -> Void = {}
     let remove: () -> Void
     @StateObject private var hover = Box(false)
 
@@ -290,7 +308,7 @@ struct AttachmentChip: View {
             if !isImage {
                 VStack(alignment: .leading, spacing: 1) {
                     Text(item.name).font(T.ui(12, .medium)).foregroundStyle(T.text).lineLimit(1)
-                    Text(item.kind == .text ? "\(item.lines) lines" : item.kind == .session ? "Session" : "File").font(T.ui(11)).foregroundStyle(T.text3)
+                    Text(verbatim: detail).font(T.ui(11)).foregroundStyle(T.text3)
                 }
                 .frame(maxWidth: 150, alignment: .leading)
             }
@@ -308,13 +326,29 @@ struct AttachmentChip: View {
             .opacity(hover.v ? 1 : 0)
         }
         .hoverBox(hover)
-        .help(item.kind == .text ? String(item.text.prefix(400)) : isImage ? "Image: click to preview" : item.path)
-        .onTapGesture { if !item.path.isEmpty { preview.v = URL(fileURLWithPath: item.path) } }
+        .help(tip)
+        .onTapGesture { if item.kind == .text { edit() } else if !item.path.isEmpty { preview.v = URL(fileURLWithPath: item.path) } }
         .quickLookPreview($preview.v)
         .task(id: item.path) { if isImage { thumb.v = await Thumbs.load(item.path, max: 48) } }
     }
     @StateObject private var preview = Box<URL?>(nil)
     @StateObject private var thumb = Box<NSImage?>(nil)
+
+    var detail: String {
+        switch item.kind {
+        case .text: return item.lines == 1 ? "1 line" : "\(item.lines) lines"
+        case .session: return "Session"
+        default: return "File"
+        }
+    }
+
+    var tip: String {
+        switch item.kind {
+        case .text: return "Click to edit as text\n\n\(item.text.prefix(400))"
+        case .image: return "Image: click to preview"
+        default: return item.path
+        }
+    }
 }
 
 // MARK: - Files in sent messages
