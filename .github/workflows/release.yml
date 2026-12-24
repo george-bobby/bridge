@@ -83,11 +83,12 @@ jobs:
       - id: swift
         name: Swift build cache key
         run: ./scripts/swiftcache.sh
-      # Saved here, on main, so PRs that leave app/ alone restore it.
+      # Saved here, on main, for PRs to restore (and the next release to start from).
       - uses: actions/cache@v6
         with:
           path: app/.build
           key: ${{ steps.swift.outputs.key }}
+          restore-keys: ${{ steps.swift.outputs.prefix }}
       - name: Build Bridge.dmg
         env:
           BRIDGE_VERSION: ${{ needs.version.outputs.version }}

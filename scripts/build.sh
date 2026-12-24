@@ -45,16 +45,25 @@ cp "$BINS/Bridge" "$APP/Contents/MacOS/$NAME"
 cp "$BINS/BridgeServer" "$APP/Contents/MacOS/BridgeServer"
 
 # App icon: scripts/icon.swift draws every size at its own resolution
-# (heavier strokes at 16/32px); fall back to downscaling app/icon.png.
-ICONSET="$(mktemp -d)/$NAME.iconset"
-if ! swift "$PROJ/scripts/icon.swift" --iconset "$ICONSET" >/dev/null 2>&1; then
-  mkdir -p "$ICONSET"
-  for s in 16 32 128 256 512; do
-    sips -z $s $s "$PROJ/app/icon.png" --out "$ICONSET/icon_${s}x${s}.png" >/dev/null
-    sips -z $((s * 2)) $((s * 2)) "$PROJ/app/icon.png" --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
-  done
+# (heavier strokes at 16/32px); fall back to downscaling app/icon.png. Drawn
+# once per version of the script (seconds of compiling on a fresh machine) and
+# kept in app/.build, which CI caches.
+ICNS="$PROJ/app/.build/icon-$(shasum "$PROJ/scripts/icon.swift" | cut -c1-16).icns"
+if [[ ! -s "$ICNS" ]]; then
+  ICONSET="$(mktemp -d)/$NAME.iconset"
+  if swift "$PROJ/scripts/icon.swift" --iconset "$ICONSET" >/dev/null 2>&1; then
+    iconutil -c icns "$ICONSET" -o "$ICNS"
+  else
+    ICNS="$ICONSET.icns"
+    mkdir -p "$ICONSET"
+    for s in 16 32 128 256 512; do
+      sips -z $s $s "$PROJ/app/icon.png" --out "$ICONSET/icon_${s}x${s}.png" >/dev/null
+      sips -z $((s * 2)) $((s * 2)) "$PROJ/app/icon.png" --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
+    done
+    iconutil -c icns "$ICONSET" -o "$ICNS"
+  fi
 fi
-iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/$NAME.icns"
+cp "$ICNS" "$APP/Contents/Resources/$NAME.icns"
 
 # What this build was made from: the app/, scripts/ and package.json trees at
 # HEAD. update.sh compares it with the checkout it's about to run and skips
