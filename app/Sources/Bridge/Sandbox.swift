@@ -158,6 +158,8 @@ enum ArtifactDocument {
     img.media { max-width: 100%; max-height: calc(100vh - 64px); }
     .diagram { padding: 32px; overflow-x: auto; text-align: center; }
     .diagram svg { display: inline-block; max-width: none; }
+    .diagram::-webkit-scrollbar { height: 8px; }
+    .diagram::-webkit-scrollbar-thumb { background: var(--line); border-radius: 4px; }
     .md { max-width: 760px; margin: 0 auto; padding: 32px 40px 48px; }
     .md h1 { font-size: 20px; font-weight: 600; margin: 0 0 16px; }
     .md h2 { font-size: 16px; font-weight: 600; margin: 28px 0 10px; }
