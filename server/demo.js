@@ -571,6 +571,43 @@ function seed(dataDir) {
     JSON.stringify({ followup: { model: "opus", permissionMode: "bypassPermissions", effort: "medium" }, harness: { autoArchiveDays: 0 } }), // auto-archive off: merged chats leave the sidebar by default, and the demo's merged ones are there to be seen
   );
   seedMemory(path.join(dataDir, "memory", "storefront"));
+  seedSchedules(dataDir);
+}
+
+/**
+ * One schedule of each kind, none due while the demo runs: the orchestrator's
+ * weekday catch-up, a weekly and a one-off task, a paused follow-up whose last
+ * run was skipped, and a cron line. `nextAt` is left to the server's boot.
+ */
+function seedSchedules(dataDir) {
+  const { next } = require("./schedules");
+  const ms = Date.now();
+  // The latest run of a repeat before now.
+  const before = (when) => {
+    let t = ms - 8 * DAY * 1000;
+    for (let n = next(when, t); n != null && n <= ms; n = next(when, t)) t = n;
+    return t;
+  };
+  const ran = (when, result, extra = {}) => {
+    const at = before(when);
+    const e = { at, ranAt: at + 2000, result, ...extra };
+    return { last: e, history: [e] };
+  };
+  const friday = new Date(ms);
+  friday.setDate(friday.getDate() + ((5 - friday.getDay() + 7) % 7 || 7));
+  friday.setHours(16, 0, 0, 0);
+  const catchup = { kind: "weekdays", time: "09:00" };
+  const load = { kind: "hours", every: 4, time: "08:00", from: new Date(new Date(ms).setHours(8, 0, 0, 0)).getTime() };
+  const crash = { kind: "cron", cron: "0 8,13,18 * * 1-5" };
+  const s = (id, o) => ({ id, createdAt: ms - 9 * DAY * 1000, updatedAt: ms - DAY * 1000, last: null, history: [], ...o });
+  const schedules = [
+    s("s-de0001", { name: "Morning catch-up", prompt: "/brief 24h", target: { kind: "chat", runId: "orchestrator-storefront" }, when: catchup, ...ran(catchup, "started", { runId: "orchestrator-storefront" }) }),
+    s("s-de0002", { name: "Dependency audit", prompt: "Check package.json for outdated or vulnerable dependencies. Open one PR with the safe minor and patch bumps, and list the rest in your report with what each would break.", target: { kind: "task", project: "storefront", workspace: "worktree", agent: "codex" }, when: { kind: "weekly", days: [1], time: "10:00" } }),
+    s("s-de0003", { name: "Search load check", prompt: "Run the search load test against staging and say whether p95 moved since the last run.", target: { kind: "chat", runId: "t-241125-web-131-rate-limit" }, when: load, paused: true, ...ran(load, "skipped", { note: "its last run was still going" }) }),
+    s("s-de0004", { name: "Release notes", prompt: "Draft this week's release notes from every PR merged to main: user-facing changes first, one line each, then fixes.", target: { kind: "task", project: "storefront", workspace: "local", agent: "claude", model: "sonnet" }, when: { kind: "once", at: friday.getTime() } }),
+    s("s-de0005", { name: "iOS crash watch", prompt: "Check the crash dashboard for launch crashes on iOS 17 since 4.12.1 and tell me if the guard held.", target: { kind: "chat", runId: "1732530007.000700" }, when: crash, ...ran(crash, "started", { runId: "1732530007.000700" }) }),
+  ];
+  fs.writeFileSync(path.join(dataDir, "schedules.json"), JSON.stringify({ schedules }, null, 1));
 }
 
 /** storefront's memory: one topic, and for the Memory page's Requests a proposal

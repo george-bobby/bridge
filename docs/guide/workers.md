@@ -94,7 +94,7 @@ Type `exit` (or press `⌃D`) to close a terminal; when the last one closes, the
 
 Every worker as a card on a board (Backlog, In Progress, Needs You, In Review, Done), or as a list. Cards move on their own as their sessions work, until you drag one. Filter by project, search, or show archived chats.
 
-Right-click any session (here, in the sidebar or in a pane) for Open, Open to the Side, Open Terminal Tab, Open in (VS Code, Finder, GitHub, Linear, Slack), Pin to Sidebar, Set Status, Move to Project, Copy (branch name, PR link, issue ID, title, session ID), Stop, Fork Chat and Archive.
+Right-click any session (here, in the sidebar or in a pane) for Open, Open to the Side, Open Terminal Tab, Open in (VS Code, Finder, GitHub, Linear, Slack), Pin to Sidebar, Set Status, Move to Project, Schedule (see [Schedules](schedules.md)), Copy (branch name, PR link, issue ID, title, session ID), Stop, Fork Chat and Archive.
 
 ## Archive
 

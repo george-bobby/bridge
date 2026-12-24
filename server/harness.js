@@ -506,7 +506,7 @@ const workingCount = () => jobs.runningIds().filter((id) => !projects.isOrchestr
  * A worker from a brief: validate, worktree, chat, task folder, then start.
  * Returns the task id.
  */
-async function spawnTask({ repo, title, brief, branch, base = "", workspace = "", opts = {}, mode = "", start = true }) {
+async function spawnTask({ repo, title, brief, branch, base = "", workspace = "", opts = {}, mode = "", start = true, schedule = "" }) {
   const text = String(brief || "").trim();
   if (!text) throw new Error("a task needs a brief");
   if (text.length > 60000) throw new Error("brief too long");
@@ -534,7 +534,7 @@ async function spawnTask({ repo, title, brief, branch, base = "", workspace = ""
 
   const p = tasks.paths(id);
   tasks.writeBrief(id, `# ${t}\n\n${text}\n`);
-  tasks.writeMeta(id, { kind: "task", title: t, repo: repoPath, worktree: wt.worktree, branch: wt.branch, base: wt.base, from: wt.from, status: "new", ...(wt.adopted ? { adopted: wt.adopted } : {}) });
+  tasks.writeMeta(id, { kind: "task", title: t, repo: repoPath, worktree: wt.worktree, branch: wt.branch, base: wt.base, from: wt.from, status: "new", ...(wt.adopted ? { adopted: wt.adopted } : {}), ...(schedule ? { schedule } : {}) });
 
   const run = store.blankRun(id, { who: t, text: text.slice(0, 400), action: "pending" });
   run.kind = "task";
@@ -547,7 +547,7 @@ async function spawnTask({ repo, title, brief, branch, base = "", workspace = ""
   if (!run.opts.agent) run.opts.agent = store.jobOpts(store.readConfig(), run).agent || "claude";
   const chosen = named || jobs.startMode(run, store.readConfig());
   if (chosen) run.opts.permissionMode = chosen;
-  store.appendMessage(run, { role: "user", text });
+  store.appendMessage(run, { role: "user", text, ...(schedule ? { schedule } : {}) });
   store.saveRun(run);
   tasks.appendEvent({ taskId: id, name: "spawned", text: `${t} · ${wt.branch} in ${wt.worktree}${wt.copied ? ` · ${wt.copied} file(s) from .worktreeinclude` : ""}` });
 
@@ -665,9 +665,10 @@ async function prepareSlack(runId) {
  * A message into a chat: the composer's, bin/bridge's and the approvals
  * page's (server/mobile.js). While a turn runs, `steer` hands it to that
  * turn, `interrupt` stops it and sends this next; any other send waits its
- * turn, behind the running one and whatever is already queued.
+ * turn, behind the running one and whatever is already queued. A schedule's
+ * run (server/schedules.js) comes here too, with its id.
  */
-async function followup(id, raw, { mode = "" } = {}) {
+async function followup(id, raw, { mode = "", schedule = "" } = {}) {
   const text = String(raw || "").trim();
   if (!text) throw new Error("empty follow-up");
   if (text.length > 20000) throw new Error("follow-up too long");
@@ -687,7 +688,7 @@ async function followup(id, raw, { mode = "" } = {}) {
   // brief first: whatever you type into it lands on an ordinary worker.
   const pre = store.loadRun(id);
   if (pre && !store.hasSession(pre) && pre.channelId && pre.threadTs && !tasks.exists(id)) await prepareSlack(id);
-  const msg = jobs.startFollowup(id, text, { config, queue: true });
+  const msg = jobs.startFollowup(id, text, { config, queue: true, ...(schedule ? { schedule, label: "schedule" } : {}) });
   return { message: msg, queued: !!(msg && msg.queued), ...(msg && msg.queued ? { id: msg.id, held: msg.held } : {}) };
 }
 
@@ -1232,7 +1233,7 @@ const ago = (t) => {
  * querying the harness first. Returns its id, and whether the turn queued
  * behind one already running.
  */
-function brief({ since = "8h", orchestrator = "" } = {}) {
+function brief({ since = "8h", orchestrator = "", schedule = "" } = {}) {
   if (!SINCE.test(since)) throw new Error("since is like 3h, 45m or 2d");
   const orch = orchestrator && projects.isOrchestrator(orchestrator) && store.loadRun(orchestrator) ? orchestrator : ensureOrchestrator().runId;
   const c = catchup(since);
@@ -1246,7 +1247,7 @@ function brief({ since = "8h", orchestrator = "" } = {}) {
     ...section(`What happened (last ${since})`, c.events.slice(-40).map((e) => `- ${ago(e.at)} ago ${e.name} ${e.taskId}: ${one(e.text, 160)}`)),
     `Brief ${USER} in a few lines: what needs them first (name the Inbox item or chat), where each live worker stands, then what moved. Skip what they can't act on.`,
   ].join("\n");
-  const out = jobs.startFollowup(orch, text, { config: store.readConfig(), role: "relay", label: "brief", queue: true });
+  const out = jobs.startFollowup(orch, text, { config: store.readConfig(), role: "relay", label: "brief", queue: true, schedule });
   return { runId: orch, queued: !!(out && out.queued) };
 }
 

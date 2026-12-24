@@ -110,7 +110,7 @@ test("destructive git inside substitutions, shells, eval and wrappers still asks
 test("Bridge's own API: a session writes only what bin/bridge sends; reads pass", () => {
   const port = require("../server/env").port;
   const at = (p) => `http://127.0.0.1:${port}${p}`;
-  for (const p of ["/api/config", "/api/env", "/api/restart", "/api/slack/reply", "/api/slack/watch/s-1", "/api/runs/x/answer", "/api/paseo/pair", "/api/paseo/setup", "/api/tasks/../config"]) {
+  for (const p of ["/api/config", "/api/env", "/api/restart", "/api/slack/reply", "/api/slack/watch/s-1", "/api/runs/x/answer", "/api/paseo/pair", "/api/paseo/setup", "/api/schedules", "/api/schedules/s-1/run", "/api/tasks/../config"]) {
     for (const c of [`curl -X POST ${at(p)} -d '{}'`, `curl --json '{}' "$BRIDGE_URL${p}"`, `wget --post-data=x localhost:${port}${p}`, `http POST :${port}${p} a=b`, `node -e "fetch('${at(p)}', { method: 'POST' })"`, `python3 -c "urlopen('${at(p)}', data=b'x')"`, `bash -c "curl -XPOST [::1]:${port}${p}"`]) {
       assert.equal(verdict(c), "deny", c);
     }
@@ -456,7 +456,7 @@ test("Bridge's own state: a session writes only its report and memory proposals 
   const o = { ...P, task: "t-1" };
   const v = (tool, p) => (check(tool, tool === "NotebookEdit" ? { notebook_path: p } : { file_path: p, content: "x" }, o) || { decision: "pass" }).decision;
   // The policy, projects (relay, auto-merge) and task meta this guard reads, every chat, and the rules and memory every session is given.
-  for (const rel of ["config.json", "projects.json", "default.json", "rules.md", "runs/t-1.json", "tasks/t-1/meta.json", "tasks/t-2/report.md", "memory/web/MEMORY.md", "memory/web/feedback-x.md"]) {
+  for (const rel of ["config.json", "projects.json", "default.json", "rules.md", "runs/t-1.json", "tasks/t-1/meta.json", "tasks/t-2/report.md", "memory/web/MEMORY.md", "memory/web/feedback-x.md", "schedules.json"]) {
     for (const tool of ["Write", "Edit", "MultiEdit"]) assert.equal(v(tool, path.join(data, rel)), "deny", `${tool} ${rel}`);
   }
   assert.equal(v("NotebookEdit", path.join(data, "x.ipynb")), "deny");

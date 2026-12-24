@@ -346,7 +346,7 @@ struct CommandPalette: View {
     @StateObject private var searching = Box(false)
     @FocusState private var focused: Bool
 
-    static let groups = ["Suggestions", "Actions", "Go to", "Settings", "Sessions", "Pull requests", "Issues", "Transcripts"]
+    static let groups = ["Suggestions", "Actions", "Go to", "Settings", "Sessions", "Schedules", "Pull requests", "Issues", "Transcripts"]
 
     var body: some View {
         let items = results
@@ -546,6 +546,13 @@ struct CommandPalette: View {
         for p in model.projects {
             all.append(PaletteItem(id: "o-\(p.id)", icon: sym("sparkles", T.purple), title: "Orchestrator · \(p.name)", group: "Go to", words: "project") { model.showOrchestrator(p.id) })
             all.append(PaletteItem(id: "n-\(p.id)", icon: sym("square.and.pencil"), title: "New task in \(p.name)") { model.compose(in: p.id) })
+        }
+        all.append(PaletteItem(id: "schedule-new", icon: sym("clock"), title: "New schedule", words: "repeat cron timer daily weekly every hours recurring") { ScheduleStore.shared.new(project: model.contextProject ?? AppModel.rootId) })
+        if case .session(let id) = model.route, !model.isOrchestratorRun(id) {
+            all.append(PaletteItem(id: "schedule-chat", icon: sym("clock"), title: "Schedule this chat", words: "repeat follow up timer") { ScheduleStore.shared.new(chat: id) })
+        }
+        for s in ScheduleStore.shared.list {
+            all.append(PaletteItem(id: "sched-\(s.id)", icon: sym("clock"), title: s.name, detail: When.text(s.when), group: "Schedules", words: s.prompt) { ScheduleStore.shared.edit(s) })
         }
         for s in model.boardSessions {
             all.append(PaletteItem(id: "s-\(s.id)", icon: AnyView(SessionIcon(session: s, size: 13)), title: s.title, detail: [s.issueKey, s.snippet].filter { !$0.isEmpty }.joined(separator: " · "), group: "Sessions") { model.open(s.id) })

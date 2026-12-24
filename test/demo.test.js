@@ -85,6 +85,13 @@ test("demo sessions cover the board, and the pending question survives boot", as
   assert.deepEqual(inbox.decisions.find((d) => d.id === "d-demo1").options.map((o) => o.key), ["A", "B", "C"]);
 });
 
+test("demo seeds a schedule of each kind, none due while it runs", async () => {
+  const { schedules } = await get("/api/schedules");
+  assert.deepEqual([...new Set(schedules.map((s) => s.when.kind))].sort(), ["cron", "hours", "once", "weekdays", "weekly"]);
+  assert.ok(schedules.every((s) => (s.paused ? s.nextAt === null : s.nextAt > Date.now())));
+  assert.deepEqual(schedules.filter((s) => s.target.kind === "task").map((s) => s.target.project), ["storefront", "storefront"]);
+});
+
 const post = (p, body) => fetch(URL_ + p, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body || {}) }).then(async (r) => ({ status: r.status, ...(await r.json()) }));
 
 test("pin and move a session between projects; each project gets its own orchestrator", async () => {

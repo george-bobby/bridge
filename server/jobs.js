@@ -765,13 +765,15 @@ function writeLine(child, obj) {
  * outcome relayed to the orchestrator, "harness" for a nudge or an answered
  * decision). `queue: true` waits for a running job to end instead of failing,
  * and behind what is already queued: the queue goes out in order, one turn
- * after another, and a message never jumps it.
+ * after another, and a message never jumps it. `schedule` is the id of the
+ * schedule that sent it (server/schedules.js), kept on the queued item, the
+ * message and the running turn, so its next run can tell this one still goes.
  */
-function startFollowup(runId, text, { config, label = "follow-up", role = "user", queue = false }) {
+function startFollowup(runId, text, { config, label = "follow-up", role = "user", queue = false, schedule = "" }) {
   if (holding || running.has(runId) || reserved.has(runId) || (queue && pending.has(runId))) {
     if (!queue && !holding) throw new Error("a job is already running in this chat");
     const q = pending.get(runId) || [];
-    const item = { id: crypto.randomUUID().slice(0, 8), text, label, role, at: Date.now() };
+    const item = { id: crypto.randomUUID().slice(0, 8), text, label, role, at: Date.now(), ...(schedule ? { schedule } : {}) };
     q.push(item);
     pending.set(runId, q);
     queueChanged(runId);
@@ -785,14 +787,16 @@ function startFollowup(runId, text, { config, label = "follow-up", role = "user"
   if (!run) throw new Error("unknown run");
   const fresh = !store.hasSession(run);
 
-  const userMsg = store.appendMessage(run, { role, text });
+  const userMsg = store.appendMessage(run, { role, text, ...(schedule ? { schedule } : {}) });
   bus.broadcast("message", { runId, message: userMsg });
 
   // The mode can change between turns of the same chat, and a resumed session
   // carries the previous turn's instructions — so restate the rule every time
   // rather than only in the opening preamble.
   const rule = ruleFor(run, store.jobOpts(config, run));
-  return launch(run, { kind: "followup", label, config, prompt: fresh ? text : lead(text, rule) });
+  const reply = launch(run, { kind: "followup", label, config, prompt: fresh ? text : lead(text, rule) });
+  if (schedule && running.has(runId)) running.get(runId).schedule = schedule;
+  return reply;
 }
 
 /**
@@ -870,7 +874,7 @@ function takePending(runId) {
   const all = q.splice(0, mine === 0 ? 1 : mine < 0 ? q.length : mine);
   if (!q.length) pending.delete(runId);
   queueChanged(runId);
-  return { text: all.map((m) => m.text).join("\n\n---\n\n"), label: all[0].label, role: all[0].role };
+  return { text: all.map((m) => m.text).join("\n\n---\n\n"), label: all[0].label, role: all[0].role, schedule: (all.find((m) => m.schedule) || {}).schedule || "" };
 }
 
 /**
@@ -887,7 +891,7 @@ function drain(runId, config = store.readConfig()) {
   const next = takePending(runId);
   if (!next) return false;
   try {
-    startFollowup(runId, next.text, { config, role: next.role, label: next.label });
+    startFollowup(runId, next.text, { config, role: next.role, label: next.label, schedule: next.schedule });
     return true;
   } catch (e) {
     tasks.appendEvent({ taskId: runId, name: "followup-failed", text: e.message });
@@ -895,6 +899,8 @@ function drain(runId, config = store.readConfig()) {
   }
 }
 const pendingCount = (runId) => (pending.get(runId) || []).length;
+/** A schedule's run in this chat still goes: its turn runs, or it waits in the queue. */
+const scheduleBusy = (runId, id) => (running.get(runId) || {}).schedule === id || (pending.get(runId) || []).some((m) => m.schedule === id);
 
 /** What you queued in a chat, for the strip over its composer. The harness's
  *  own relays wait in the same line but aren't yours to edit. */
@@ -2228,6 +2234,7 @@ module.exports = {
   workingMode,
   agentMode,
   pendingCount,
+  scheduleBusy,
   hold,
   held,
   killAll,

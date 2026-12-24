@@ -421,7 +421,7 @@ struct UserMessage: View {
         HStack(alignment: .top, spacing: 14) {
             Avatar(name: name, size: 28)
             VStack(alignment: .leading, spacing: 6) {
-                MessageHead(name: name, detail: fromSlack ? (channel.isEmpty ? "Slack" : "in \(channel)") : "", ts: m["ts"].double)
+                MessageHead(name: name, detail: fromSlack ? (channel.isEmpty ? "Slack" : "in \(channel)") : m["schedule"].isNull ? "" : "Scheduled", ts: m["ts"].double)
                     .frame(maxWidth: .infinity, minHeight: 18, maxHeight: 18, alignment: .leading)
                     .overlay(alignment: .trailing) {
                         // A compaction's prompt has nothing to redo.
