@@ -81,7 +81,7 @@ struct SendButton: View {
         let steers = model.canSteer(runId)
         HStack(spacing: 0) {
             main(steers)
-            Rectangle().fill(.white.opacity(0.3)).frame(width: 1, height: 14)
+            Rectangle().fill(.white.opacity(0.3)).frame(width: 1, height: 14.z)
             chevron(steers)
         }
         .background(Self.shape.fill(empty ? T.text3.opacity(0.6) : T.accent))
@@ -96,7 +96,7 @@ struct SendButton: View {
             // ⌘↩ with the editor unfocused lands here: it queues, a click steers.
             send(NSApp.currentEvent?.type == .keyDown ? .queue : .steer)
         } label: {
-            SendSegment(width: Self.size) { Image(systemName: "arrow.up").font(.system(size: 12, weight: .bold)) }
+            SendSegment(width: Self.size) { Image(systemName: "arrow.up").font(T.ui(12, .bold)) }
         }
         .buttonStyle(Pressable(scale: 0.88))
         // ⌘↩ with no editor focused: the focused pane's composer's (side by
@@ -109,7 +109,7 @@ struct SendButton: View {
     func chevron(_ steers: Bool) -> some View {
         Button { open.v.toggle() } label: {
             SendSegment(width: 17) {
-                Image(systemName: "chevron.down").font(.system(size: 8.5, weight: .bold)).rotationEffect(.degrees(open.v ? 180 : 0))
+                Image(systemName: "chevron.down").font(T.ui(8.5, .bold)).rotationEffect(.degrees(open.v ? 180 : 0))
             }
         }
         .buttonStyle(Pressable(scale: 0.88))
@@ -153,7 +153,7 @@ struct SendPanel: View {
     var pickable: [SendChoice] { canSend ? choices.filter(\.enabled) : [] }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 2.z) {
             ForEach(Array(choices.enumerated()), id: \.element.id) { i, c in
                 if i > 0 && !c.enabled && choices[i - 1].enabled { SectionLabel(text: "While a turn runs") }
                 if canSend && c.enabled {
@@ -165,8 +165,8 @@ struct SendPanel: View {
                 }
             }
         }
-        .padding(6)
-        .frame(width: 350)
+        .padding(6.z)
+        .frame(width: 350.z)
         .background(T.raised)
         .focusable()
         .focusEffectDisabled()
@@ -196,19 +196,19 @@ struct SendRow: View {
 
     var body: some View {
         let c = choice
-        HStack(alignment: .top, spacing: 10) {
-            Image(systemName: c.icon).font(.system(size: 11.5, weight: .semibold)).foregroundStyle(dim ? T.text3 : c.tint)
-                .frame(width: 26, height: 26)
-                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill((dim ? T.text3 : c.tint).opacity(0.12)))
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(alignment: .top, spacing: 10.z) {
+            Image(systemName: c.icon).font(T.ui(11.5, .semibold)).foregroundStyle(dim ? T.text3 : c.tint)
+                .frame(width: 26.z, height: 26.z)
+                .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill((dim ? T.text3 : c.tint).opacity(0.12)))
+            VStack(alignment: .leading, spacing: 2.z) {
                 Text(c.title).font(T.ui(13, .medium)).foregroundStyle(dim ? T.text3 : T.text)
                 Text(c.detail).font(T.ui(11.5)).foregroundStyle(dim ? T.text3 : T.text2).fixedSize(horizontal: false, vertical: true)
             }
-            Spacer(minLength: 6)
-            HStack(spacing: 4) { ForEach(c.keys, id: \.self) { KeyCap(key: $0) } }.padding(.top, 4).opacity(dim ? 0.6 : 1)
+            Spacer(minLength: 6.z)
+            HStack(spacing: 4.z) { ForEach(c.keys, id: \.self) { KeyCap(key: $0) } }.padding(.top, 4.z).opacity(dim ? 0.6 : 1)
         }
-        .padding(.horizontal, 8).padding(.vertical, 7)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(highlighted ? T.selected : .clear))
+        .padding(.horizontal, 8.z).padding(.vertical, 7.z)
+        .background(RoundedRectangle(cornerRadius: 8.z, style: .continuous).fill(highlighted ? T.selected : .clear))
         .contentShape(Rectangle())
     }
 }
@@ -223,24 +223,24 @@ struct QueueStrip: View {
         let items = model.queues[runId] ?? []
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 0) {
-                HStack(spacing: 6) {
-                    Image(systemName: "clock").font(.system(size: 10.5, weight: .medium))
+                HStack(spacing: 6.z) {
+                    Image(systemName: "clock").font(T.ui(10.5, .medium))
                     Text(verbatim: items.count == 1 ? "1 queued" : "\(items.count) queued").font(T.ui(11.5, .medium))
                     Text("· each runs after the current turn").font(T.ui(11.5))
                     Spacer(minLength: 0)
                 }
                 .foregroundStyle(T.text3)
-                .padding(.horizontal, 12).padding(.top, 8).padding(.bottom, 4)
+                .padding(.horizontal, 12.z).padding(.top, 8.z).padding(.bottom, 4.z)
                 ForEach(Array(items.enumerated()), id: \.element["id"].string) { i, q in
-                    if i > 0 { Rectangle().fill(T.line).frame(height: 1).padding(.leading, 12) }
+                    if i > 0 { Rectangle().fill(T.line).frame(height: 1).padding(.leading, 12.z) }
                     QueueRow(runId: runId, item: q)
                 }
             }
-            .padding(.bottom, 4)
-            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(T.raised.opacity(0.85)))
-            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(T.line, lineWidth: 1))
-            .padding(.horizontal, 44)
-            .frame(maxWidth: 920)
+            .padding(.bottom, 4.z)
+            .background(RoundedRectangle(cornerRadius: 9.z, style: .continuous).fill(T.raised.opacity(0.85)))
+            .overlay(RoundedRectangle(cornerRadius: 9.z, style: .continuous).stroke(T.line, lineWidth: 1))
+            .padding(.horizontal, 44.z)
+            .frame(maxWidth: 920.z)
             .frame(maxWidth: .infinity)
             .transition(.opacity.combined(with: .move(edge: .bottom)))
         }
@@ -258,8 +258,8 @@ struct QueueRow: View {
     var id: String { item["id"].string }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "arrow.turn.down.right").font(.system(size: 10.5)).foregroundStyle(T.text3).padding(.top, 3)
+        HStack(alignment: .top, spacing: 8.z) {
+            Image(systemName: "arrow.turn.down.right").font(T.ui(10.5)).foregroundStyle(T.text3).padding(.top, 3.z)
             if let draft = editing.v {
                 TextField("", text: Binding(get: { draft }, set: { editing.v = $0 }), axis: .vertical)
                     .textFieldStyle(.plain).font(T.ui(12.5)).lineLimit(1...6)
@@ -274,7 +274,7 @@ struct QueueRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                     .onTapGesture(count: 2) { editing.v = item["text"].string }
-                HStack(spacing: 2) {
+                HStack(spacing: 2.z) {
                     IconButton(icon: "pencil", help: "Edit", size: B.small) { editing.v = item["text"].string }
                     IconButton(icon: "trash", help: "Remove from the queue", size: B.small) { Task { await model.removeQueued(runId, id) } }
                     IconButton(icon: "arrow.up", help: "Send now: stop the running turn and send this (⌥↩)", size: B.small) { Task { await model.sendQueuedNow(runId, id) } }
@@ -282,7 +282,7 @@ struct QueueRow: View {
                 .opacity(hover.v ? 1 : 0.55)
             }
         }
-        .padding(.horizontal, 12).padding(.vertical, 5)
+        .padding(.horizontal, 12.z).padding(.vertical, 5.z)
         .hoverBox(hover)
     }
 
@@ -300,10 +300,10 @@ struct SteerStep: View {
 
     var body: some View {
         let state = step["state"].string
-        HStack(alignment: .top, spacing: 8) {
-            Image(systemName: "arrow.turn.down.right").font(.system(size: 11, weight: .medium)).foregroundStyle(T.accent).padding(.top, 2)
-            VStack(alignment: .leading, spacing: 4) {
-                HStack(spacing: 6) {
+        HStack(alignment: .top, spacing: 8.z) {
+            Image(systemName: "arrow.turn.down.right").font(T.ui(11, .medium)).foregroundStyle(T.accent).padding(.top, 2.z)
+            VStack(alignment: .leading, spacing: 4.z) {
+                HStack(spacing: 6.z) {
                     Text("You, mid-turn").font(T.ui(11.5, .medium)).foregroundStyle(T.text2)
                     switch state {
                     case "sent": Text("waiting for its next step").font(T.ui(11.5)).foregroundStyle(T.text3).shimmer()
@@ -315,8 +315,8 @@ struct SteerStep: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 10).padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(T.raised.opacity(0.6)))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(T.line, lineWidth: 1))
+        .padding(.horizontal, 10.z).padding(.vertical, 8.z)
+        .background(RoundedRectangle(cornerRadius: 8.z, style: .continuous).fill(T.raised.opacity(0.6)))
+        .overlay(RoundedRectangle(cornerRadius: 8.z, style: .continuous).stroke(T.line, lineWidth: 1))
     }
 }

@@ -55,7 +55,7 @@ struct PreviewGlyph: View {
     let preview: PreviewDeploy
     var size: CGFloat = 10
     var body: some View {
-        Image(systemName: preview.symbol).font(.system(size: preview.provider == "vercel" ? size * 0.85 : size, weight: .semibold))
+        Image(systemName: preview.symbol).font(T.ui(preview.provider == "vercel" ? size * 0.85 : size, .semibold))
     }
 }
 
@@ -73,15 +73,15 @@ struct PreviewChip: View {
 
     var body: some View {
         Button { model.openPreview(preview.url, run: run) } label: {
-            HStack(spacing: 3) {
+            HStack(spacing: 3.z) {
                 PreviewGlyph(preview: preview, size: size - 2)
                 if !compact { Text(preview.building ? "Building" : preview.failed ? "Failed" : "Preview").font(T.ui(size)) }
             }
             .foregroundStyle(preview.ready ? (hover.v ? T.text : T.text2) : preview.stateTint)
-            .padding(.horizontal, boxed ? 7 : 0)
-            .frame(height: boxed ? 22 : nil)
-            .background(RoundedRectangle(cornerRadius: 5).fill(boxed && hover.v ? T.hover : .clear))
-            .overlay(RoundedRectangle(cornerRadius: 5).stroke(boxed ? T.line : .clear, lineWidth: 1))
+            .padding(.horizontal, boxed ? 7.z : 0)
+            .frame(height: boxed ? 22.z : nil)
+            .background(RoundedRectangle(cornerRadius: 5.z).fill(boxed && hover.v ? T.hover : .clear))
+            .overlay(RoundedRectangle(cornerRadius: 5.z).stroke(boxed ? T.line : .clear, lineWidth: 1))
             .contentShape(Rectangle())
         }
         .buttonStyle(Pressable(scale: 0.92))

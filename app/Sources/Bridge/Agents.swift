@@ -49,7 +49,7 @@ struct AgentMark: View {
         RoundedRectangle(cornerRadius: size * 0.27)
             .fill(agent == .claude ? agent.color : T.raised)
             .overlay(RoundedRectangle(cornerRadius: size * 0.27).stroke(agent == .claude ? .clear : T.line, lineWidth: 1))
-            .overlay(Image(systemName: agent.symbol).font(.system(size: size * 0.5, weight: .bold)).foregroundStyle(agent == .claude ? .white : agent.color))
+            .overlay(Image(systemName: agent.symbol).font(T.ui(size * 0.5, .bold)).foregroundStyle(agent == .claude ? .white : agent.color))
             .frame(width: size, height: size)
     }
 }
@@ -140,15 +140,15 @@ struct UsageGauge: View {
 
     var body: some View {
         let used = min(max((window.used ?? 0) / 100, 0), 1)
-        HStack(spacing: 5) {
+        HStack(spacing: 5.z) {
             ZStack {
                 Circle().stroke(T.line, lineWidth: 2.2)
                 Circle().trim(from: 0, to: drawn.v ? used : 0)
                     .stroke(window.tone, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
                     .rotationEffect(.degrees(-90))
-                Image(systemName: provider.agent.symbol).font(.system(size: 6.5, weight: .bold)).foregroundStyle(provider.agent.color)
+                Image(systemName: provider.agent.symbol).font(T.ui(6.5, .bold)).foregroundStyle(provider.agent.color)
             }
-            .frame(width: 16, height: 16)
+            .frame(width: 16.z, height: 16.z)
             Text(verbatim: "\(Int((window.used ?? 0).rounded()))%").font(T.ui(11, .semibold)).foregroundStyle(window.tone).monospacedDigit()
                 .contentTransition(.numericText())
         }
@@ -172,7 +172,7 @@ struct UsageCard: View {
                     Text("Updated \(Fmt.since(t / 1000))").font(T.ui(11)).foregroundStyle(T.text3)
                 }
             }
-            .padding(.horizontal, 16).padding(.top, 14).padding(.bottom, 10)
+            .padding(.horizontal, 16.z).padding(.top, 14.z).padding(.bottom, 10.z)
             ForEach(providers) { p in
                 Hairline()
                 UsageCardRow(provider: p)
@@ -180,17 +180,17 @@ struct UsageCard: View {
             if let open {
                 Hairline()
                 Button(action: open) {
-                    HStack(spacing: 6) {
+                    HStack(spacing: 6.z) {
                         Text("Open Usage")
-                        Image(systemName: "arrow.right").font(.system(size: 10, weight: .semibold))
+                        Image(systemName: "arrow.right").font(T.ui(10, .semibold))
                     }
                     .frame(maxWidth: .infinity)
                 }
                 .buttonStyle(LButton())
-                .padding(12)
+                .padding(12.z)
             }
         }
-        .frame(width: 340, alignment: .leading)
+        .frame(width: 340.z, alignment: .leading)
     }
 }
 
@@ -199,8 +199,8 @@ struct UsageCardRow: View {
 
     var body: some View {
         let p = provider
-        VStack(alignment: .leading, spacing: 7) {
-            HStack(spacing: 7) {
+        VStack(alignment: .leading, spacing: 7.z) {
+            HStack(spacing: 7.z) {
                 AgentMark(agent: p.agent, size: 16)
                 Text(p.agent.label).font(T.ui(12.5, .semibold)).foregroundStyle(T.text)
                 if !p.plan.isEmpty { Text(p.plan).font(T.ui(11)).foregroundStyle(T.text3) }
@@ -215,14 +215,14 @@ struct UsageCardRow: View {
                 UsageNote(text: p.j["local"]["week"]["acu"].double > 0 ? String(format: "%.2f ACUs this week through Bridge", p.j["local"]["week"]["acu"].double) : (p.notes.first ?? "No plan limits published"), tone: T.text3)
             }
             ForEach(p.windows) { w in
-                HStack(spacing: 10) {
-                    Text(w.label).font(T.ui(11.5)).foregroundStyle(T.text2).frame(width: 96, alignment: .leading).lineLimit(1)
+                HStack(spacing: 10.z) {
+                    Text(w.label).font(T.ui(11.5)).foregroundStyle(T.text2).frame(width: 96.z, alignment: .leading).lineLimit(1)
                     UsageBar(window: w, height: 4)
-                    Text(Countdown.until(w.resetsAt)).font(T.ui(11)).foregroundStyle(T.text3).monospacedDigit().frame(width: 48, alignment: .trailing)
+                    Text(Countdown.until(w.resetsAt)).font(T.ui(11)).foregroundStyle(T.text3).monospacedDigit().frame(width: 48.z, alignment: .trailing)
                 }
             }
         }
-        .padding(.horizontal, 16).padding(.vertical, 12)
+        .padding(.horizontal, 16.z).padding(.vertical, 12.z)
     }
 }
 
@@ -231,8 +231,8 @@ struct UsageNote: View {
     let text: String
     var tone: Color = T.text3
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 6) {
-            Image(systemName: tone == T.text3 ? "info.circle" : "exclamationmark.triangle").font(.system(size: 10.5, weight: .medium))
+        HStack(alignment: .firstTextBaseline, spacing: 6.z) {
+            Image(systemName: tone == T.text3 ? "info.circle" : "exclamationmark.triangle").font(T.ui(10.5, .medium))
             Text(text).font(T.ui(11.5)).fixedSize(horizontal: false, vertical: true)
         }
         .foregroundStyle(tone == T.text3 ? T.text2 : tone)
@@ -266,19 +266,19 @@ struct UsageView: View {
     }
 
     var content: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            if model.usageProviders.isEmpty { ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(40) }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 360), spacing: 16, alignment: .top)], alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: 18.z) {
+            if model.usageProviders.isEmpty { ProgressView().controlSize(.small.z).frame(maxWidth: .infinity).padding(40.z) }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 360), spacing: 16.z, alignment: .top)], alignment: .leading, spacing: 16.z) {
                 ForEach(Array(model.usageProviders.enumerated()), id: \.element.id) { i, p in ProviderCard(provider: p).rise(i) }
             }
-            HStack(spacing: 6) {
-                Image(systemName: "lock").font(.system(size: 10, weight: .medium))
+            HStack(spacing: 6.z) {
+                Image(systemName: "lock").font(T.ui(10, .medium))
                 Text("Read with each agent's own login on this Mac (Claude Code, Codex, cursor-agent). Bridge never refreshes or stores those tokens.")
             }
             .font(T.ui(11.5)).foregroundStyle(T.text3)
         }
-        .padding(28)
-        .frame(maxWidth: 1000)
+        .padding(28.z)
+        .frame(maxWidth: 1000.z)
         .frame(maxWidth: .infinity)
     }
 }
@@ -288,22 +288,22 @@ struct ProviderCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            header.padding(16)
+            header.padding(16.z)
             Hairline()
-            VStack(alignment: .leading, spacing: 14) {
+            VStack(alignment: .leading, spacing: 14.z) {
                 status
                 ForEach(provider.windows) { WindowMeter(window: $0) }
                 if !provider.facts.isEmpty { facts }
             }
-            .padding(16)
-            .frame(maxWidth: .infinity, minHeight: 92, alignment: .topLeading)
+            .padding(16.z)
+            .frame(maxWidth: .infinity, minHeight: 92.z, alignment: .topLeading)
             if !provider.j["local"].isNull {
                 Hairline()
                 HStack(alignment: .top, spacing: 0) {
                     LocalStat(title: "7 days", b: provider.j["local"]["week"], acu: provider.agent == .devin)
                     LocalStat(title: "30 days", b: provider.j["local"]["month"], acu: provider.agent == .devin)
                 }
-                .padding(.horizontal, 16).padding(.vertical, 12)
+                .padding(.horizontal, 16.z).padding(.vertical, 12.z)
                 .background(T.bg.opacity(0.35))
             }
         }
@@ -311,10 +311,10 @@ struct ProviderCard: View {
     }
 
     var header: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 10.z) {
             AgentMark(agent: provider.agent, size: 24)
             VStack(alignment: .leading, spacing: 1) {
-                HStack(spacing: 6) {
+                HStack(spacing: 6.z) {
                     Text(provider.agent.label).font(T.ui(14, .semibold)).foregroundStyle(T.text)
                     if !provider.plan.isEmpty { Chip(text: provider.plan) }
                 }
@@ -346,10 +346,10 @@ struct ProviderCard: View {
                 if i > 0 { Hairline() }
                 HStack(alignment: .firstTextBaseline) {
                     Text(d["label"].string).font(T.ui(12)).foregroundStyle(T.text2)
-                    Spacer(minLength: 12)
+                    Spacer(minLength: 12.z)
                     Text(d["value"].string).font(T.ui(12, .medium)).foregroundStyle(T.text).monospacedDigit().multilineTextAlignment(.trailing)
                 }
-                .padding(.vertical, 7)
+                .padding(.vertical, 7.z)
             }
         }
     }
@@ -359,14 +359,14 @@ struct WindowMeter: View {
     let window: UsageWindow
     var body: some View {
         let w = window
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 6.z) {
             HStack(alignment: .firstTextBaseline) {
                 Text(w.label).font(T.ui(12.5, .medium)).foregroundStyle(T.text)
                 Spacer()
                 Text(w.used.map { "\(Int($0.rounded()))%" } ?? "—").font(T.ui(12.5, .semibold)).foregroundStyle(w.used == nil ? T.text3 : w.tone).monospacedDigit()
             }
             UsageBar(window: w, height: 6)
-            HStack(spacing: 4) {
+            HStack(spacing: 4.z) {
                 if let r = w.resetsAt { Text("Resets in \(Countdown.until(r)) · \(Countdown.clock(r))") }
                 if let out = w.runsOut {
                     Spacer()
@@ -383,9 +383,9 @@ struct LocalStat: View {
     let b: JSON
     let acu: Bool
     var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 3.z) {
             Text("Through Bridge · \(title)").font(T.ui(11)).foregroundStyle(T.text3)
-            HStack(spacing: 4) {
+            HStack(spacing: 4.z) {
                 Text(verbatim: Fmt.plural(b["turns"].int, "turn"))
                 Text("·").foregroundStyle(T.text3)
                 Text(verbatim: "\(Fmt.tokens(b["tokens"].int)) tokens")

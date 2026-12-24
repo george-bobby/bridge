@@ -484,7 +484,7 @@ struct PaneDivider: View {
         Rectangle().fill(hover.v || start.v != nil ? T.accent.opacity(0.7) : T.line)
             .frame(width: 1)
             .overlay {
-                Color.clear.frame(width: 9).contentShape(Rectangle())
+                Color.clear.frame(width: 9.z).contentShape(Rectangle())
                     .onHover { inside in
                         withAnimation(M.hover) { hover.v = inside }
                         if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
@@ -527,7 +527,7 @@ struct DetailsResizer: View {
         Rectangle().fill(hover.v || start.v != nil ? T.accent.opacity(0.7) : T.line)
             .frame(width: 1)
             .overlay {
-                Color.clear.frame(width: 9).contentShape(Rectangle())
+                Color.clear.frame(width: 9.z).contentShape(Rectangle())
                     .onHover { inside in
                         withAnimation(M.hover) { hover.v = inside }
                         if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
@@ -619,7 +619,7 @@ struct PaneHeader: View {
             SessionTabs(runId: pane.run, session: model.sessions.first { $0.id == pane.run }, pane: pane, narrow: narrow)
         }
         .overlay(alignment: .top) {
-            Rectangle().fill(T.accent).frame(height: 2).opacity(focused ? 1 : 0)
+            Rectangle().fill(T.accent).frame(height: 2.z).opacity(focused ? 1 : 0)
         }
         .animation(M.hover, value: focused)
     }
@@ -627,8 +627,8 @@ struct PaneHeader: View {
     var titleRow: some View {
         let s = model.sessions.first { $0.id == pane.run }
         let live = s.map { model.isLive($0) && !model.isAwaiting($0) } ?? false
-        return HStack(spacing: 8) {
-            HStack(spacing: 8) {
+        return HStack(spacing: 8.z) {
+            HStack(spacing: 8.z) {
                 if let s {
                     SessionIcon(session: s, size: 13)
                     if !narrow && !s.issueKey.isEmpty && !model.noLinear(s) && !s.title.hasPrefix(s.issueKey) {
@@ -643,7 +643,7 @@ struct PaneHeader: View {
                         .fixedSize()
                         .transition(.scale.combined(with: .opacity))
                 }
-                Spacer(minLength: 6)
+                Spacer(minLength: 6.z)
             }
             .frame(maxHeight: .infinity)
             .contentShape(Rectangle())
@@ -652,8 +652,8 @@ struct PaneHeader: View {
             .help("Drag onto another pane's edge to move it")
             controls(s, live: live)
         }
-        .padding(.leading, 14).padding(.trailing, 8)
-        .frame(height: 40)
+        .padding(.leading, 14.z).padding(.trailing, 8.z)
+        .frame(height: 40.z)
         .animation(M.snappy, value: live)
     }
 
@@ -691,24 +691,24 @@ struct CollapsedPane: View {
     var body: some View {
         let s = model.sessions.first { $0.id == pane.run }
         let t = model.tabLabel(pane.tab, of: pane.run)
-        VStack(spacing: 10) {
+        VStack(spacing: 10.z) {
             IconButton(icon: "arrow.left.and.right", help: "Expand pane", size: B.small) { expand() }
-                .padding(.top, 8)
+                .padding(.top, 8.z)
             if let s {
                 SessionIcon(session: s, size: 13)
                 if model.isLive(s) && !model.isAwaiting(s) { LiveIcon(size: 10) }
             }
-            Image(systemName: t.icon).font(.system(size: 10.5, weight: .medium)).foregroundStyle(T.text3)
+            Image(systemName: t.icon).font(T.ui(10.5, .medium)).foregroundStyle(T.text3)
             GeometryReader { g in
                 Text(model.sessionTitle(pane.run))
                     .font(T.ui(12.5, .medium)).foregroundStyle(hover.v ? T.text : T.text2)
                     .lineLimit(1).truncationMode(.tail)
-                    .frame(width: g.size.height, height: 20, alignment: .leading)
+                    .frame(width: g.size.height, height: 20.z, alignment: .leading)
                     .rotationEffect(.degrees(90))
                     .frame(width: g.size.width, height: g.size.height)
             }
             IconButton(icon: "xmark", help: "Close pane", size: B.small) { model.closePane(pane.id) }
-                .padding(.bottom, 8)
+                .padding(.bottom, 8.z)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(hover.v ? T.hover.opacity(0.5) : T.bg.opacity(0.35))
@@ -769,18 +769,18 @@ struct DropZones: View {
             ZStack(alignment: zone == .trailing ? .trailing : .leading) {
                 Color.clear
                 if let zone {
-                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                    RoundedRectangle(cornerRadius: 10.z, style: .continuous)
                         .fill(T.accent.opacity(0.14))
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(T.accent.opacity(0.7), lineWidth: 1.5))
+                        .overlay(RoundedRectangle(cornerRadius: 10.z, style: .continuous).stroke(T.accent.opacity(0.7), lineWidth: 1.5))
                         .overlay {
                             Label(zone == .center ? "Open here" : zone == .leading ? "Split left" : "Split right", systemImage: zone == .center ? "rectangle" : "rectangle.split.2x1")
                                 .font(T.ui(12.5, .medium)).foregroundStyle(T.text)
-                                .padding(.horizontal, 12).frame(height: 30)
+                                .padding(.horizontal, 12.z).frame(height: 30.z)
                                 .background(Capsule().fill(T.raised))
                                 .overlay(Capsule().stroke(T.line, lineWidth: 1))
                         }
                         .frame(width: zone == .center ? w - 16 : w / 2 - 12)
-                        .padding(8)
+                        .padding(8.z)
                         .transition(.opacity)
                 }
             }

@@ -70,14 +70,14 @@ struct MemoryView: View {
                 LazyVStack(spacing: 0) {
                     ForEach(model.memoryProposals, id: \.self) { MemoryProposalRow(p: $0).transition(.opacity.combined(with: .move(edge: .trailing))) }
                 }
-                .padding(.bottom, 14)
+                .padding(.bottom, 14.z)
             }
         }
     }
 
     var memories: some View {
         HStack(spacing: 0) {
-            sidebar.frame(width: 300)
+            sidebar.frame(width: 300.z)
             Rectangle().fill(T.line).frame(width: 1)
             editor
         }
@@ -124,7 +124,7 @@ struct MemoryView: View {
                     SectionLabel(text: "Memories")
                 }
                 if !list.v.isNull && list.v["files"].array.isEmpty {
-                    Text("No memories yet. Agents propose them as they learn this project; approve them here.").font(T.ui(12)).foregroundStyle(T.text3).padding(16)
+                    Text("No memories yet. Agents propose them as they learn this project; approve them here.").font(T.ui(12)).foregroundStyle(T.text3).padding(16.z)
                 }
                 ForEach(list.v["files"].array, id: \.self) { row($0, key: "m:") }
             }
@@ -134,8 +134,8 @@ struct MemoryView: View {
     func row(_ f: JSON, key: String) -> some View {
         let file = f["name"].string
         return HoverRow(selected: selected.v == key + file, height: 46) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 2.z) {
+                HStack(spacing: 6.z) {
                     Text(f["title"].nonEmpty ?? file).font(T.ui(12.5, .medium)).foregroundStyle(T.text).lineLimit(1)
                     if key == "p:" { Chip(text: f["updates"].bool ? "update" : "new") }
                     if !f["type"].string.isEmpty { Chip(text: f["type"].string) }
@@ -154,7 +154,7 @@ struct MemoryView: View {
             TextEditor(text: $text.v)
                 .font(T.mono(12.5))
                 .scrollContentBackground(.hidden)
-                .padding(18)
+                .padding(18.z)
                 .disabled(loading.v)
                 .opacity(loading.v ? 0.5 : 1)
         }
@@ -264,26 +264,26 @@ struct MemoryProposalRow: View {
     @StateObject private var busy = Box(false)
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 14.z) {
             summary
             controls
         }
-        .padding(18)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(T.raised.opacity(0.45)))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(T.line, lineWidth: 1))
-        .padding(.horizontal, 20).padding(.top, 14)
+        .padding(18.z)
+        .background(RoundedRectangle(cornerRadius: 12.z, style: .continuous).fill(T.raised.opacity(0.45)))
+        .overlay(RoundedRectangle(cornerRadius: 12.z, style: .continuous).stroke(T.line, lineWidth: 1))
+        .padding(.horizontal, 20.z).padding(.top, 14.z)
         .disabled(busy.v)
     }
 
     var summary: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 8.z) {
             chips
             Text(inline(p["desc"].nonEmpty ?? p["title"].string)).font(T.ui(14, .semibold)).foregroundStyle(T.text)
                 .fixedSize(horizontal: false, vertical: true)
             if let body = p["body"].nonEmpty {
                 Text(body).font(T.mono(11.5)).foregroundStyle(T.text2).lineLimit(6)
-                    .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 6).fill(T.panel))
+                    .padding(10.z).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 6.z).fill(T.panel))
             }
             if let issue = p["problem"].nonEmpty { Label(issue, systemImage: "exclamationmark.triangle.fill").font(T.ui(12)).foregroundStyle(T.orange) }
         }
@@ -294,7 +294,7 @@ struct MemoryProposalRow: View {
     }
 
     var chips: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 8.z) {
             Chip(text: p["updates"].bool ? "Update" : "New memory", icon: "book.closed.fill", tint: T.accent)
             if let type = p["type"].nonEmpty { Chip(text: type) }
             Text(verbatim: "\(p["projectName"].nonEmpty ?? p["project"].string) · \(p["name"].string)").font(T.ui(12.5, .medium)).foregroundStyle(T.text2).lineLimit(1)
@@ -304,7 +304,7 @@ struct MemoryProposalRow: View {
     }
 
     var controls: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 8.z) {
             Button("Discard") { decide(false) }.buttonStyle(LButton(.danger))
             Button("Approve") { decide(true) }.buttonStyle(LButton(p["problem"].nonEmpty == nil ? .primary : .secondary))
             Spacer()
@@ -358,9 +358,9 @@ struct CommandPalette: View {
                 Hairline()
                 footer(items.count)
             }
-            .frame(width: 680)
+            .frame(width: 680.z)
             .floatingPanel(radius: 16)
-            .padding(.top, 96)
+            .padding(.top, 96.z)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onAppear {
@@ -379,23 +379,23 @@ struct CommandPalette: View {
     }
 
     var field: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "magnifyingglass").font(.system(size: 15, weight: .medium))
+        HStack(spacing: 12.z) {
+            Image(systemName: "magnifyingglass").font(T.ui(15, .medium))
                 .foregroundStyle(query.v.isEmpty ? T.text3 : T.accent)
                 .animation(M.hover, value: query.v.isEmpty)
             TextField("", text: $query.v, prompt: Text("Search or type a command…").foregroundStyle(T.text3))
                 .textFieldStyle(.plain).font(T.ui(16)).focused($focused)
                 .onSubmit { pick(results) }
-            if searching.v { ProgressView().controlSize(.small).transition(.opacity) }
+            if searching.v { ProgressView().controlSize(.small.z).transition(.opacity) }
             if !query.v.isEmpty {
                 Button { query.v = "" } label: {
-                    Image(systemName: "xmark.circle.fill").font(.system(size: 13)).foregroundStyle(T.text3)
+                    Image(systemName: "xmark.circle.fill").font(T.ui(13)).foregroundStyle(T.text3)
                 }
                 .buttonStyle(.plain).help("Clear").transition(.opacity)
             }
             Kbd(keys: "esc")
         }
-        .padding(.horizontal, 18).frame(height: 56)
+        .padding(.horizontal, 18.z).frame(height: 56.z)
         .animation(M.hover, value: query.v.isEmpty)
     }
 
@@ -406,7 +406,7 @@ struct CommandPalette: View {
                     ForEach(Array(items.enumerated()), id: \.element.id) { i, it in
                         if i == 0 || items[i - 1].group != it.group {
                             Text(it.group).font(T.ui(11, .semibold)).foregroundStyle(T.text3)
-                                .padding(.horizontal, 12).padding(.top, i == 0 ? 6 : 14).padding(.bottom, 5)
+                                .padding(.horizontal, 12.z).padding(.top, i == 0 ? 6.z : 14.z).padding(.bottom, 5.z)
                         }
                         PaletteRow(item: it, query: query.v, selected: i == sel.v)
                             .onTapGesture { sel.v = i; pick(items) }
@@ -415,38 +415,38 @@ struct CommandPalette: View {
                     }
                     if items.isEmpty { empty }
                 }
-                .padding(.horizontal, 8).padding(.vertical, 6)
+                .padding(.horizontal, 8.z).padding(.vertical, 6.z)
             }
             .scrollIndicators(.never)
-            .frame(maxHeight: 420)
+            .frame(maxHeight: 420.z)
             .fixedSize(horizontal: false, vertical: true)
             .onChange(of: sel.v) { if items.indices.contains(sel.v) { withAnimation(M.hover) { proxy.scrollTo(items[sel.v].id) } } }
         }
     }
 
     var empty: some View {
-        VStack(spacing: 8) {
-            Image(systemName: "text.magnifyingglass").font(.system(size: 22, weight: .light)).foregroundStyle(T.text3)
+        VStack(spacing: 8.z) {
+            Image(systemName: "text.magnifyingglass").font(T.ui(22, .light)).foregroundStyle(T.text3)
             Text(query.v.count < 3 ? "Keep typing to search transcripts" : searching.v ? "Searching transcripts…" : "No results for \u{201C}\(query.v)\u{201D}")
                 .font(T.ui(13, .medium)).foregroundStyle(T.text2)
         }
-        .frame(maxWidth: .infinity).padding(.vertical, 34)
+        .frame(maxWidth: .infinity).padding(.vertical, 34.z)
     }
 
     func footer(_ count: Int) -> some View {
-        HStack(spacing: 14) {
+        HStack(spacing: 14.z) {
             hintKey("↑↓", "Navigate")
             hintKey("↩", "Open")
             hintKey("esc", query.v.isEmpty ? "Close" : "Clear")
             Spacer()
             Text(verbatim: count == 1 ? "1 result" : "\(count) results").font(T.ui(11.5)).foregroundStyle(T.text3).monospacedDigit()
         }
-        .padding(.horizontal, 16).frame(height: 36)
+        .padding(.horizontal, 16.z).frame(height: 36.z)
         .background(T.bg.opacity(0.35))
     }
 
     func hintKey(_ k: String, _ label: String) -> some View {
-        HStack(spacing: 6) { Kbd(keys: k); Text(label).font(T.ui(11.5)).foregroundStyle(T.text3) }
+        HStack(spacing: 6.z) { Kbd(keys: k); Text(label).font(T.ui(11.5)).foregroundStyle(T.text3) }
     }
 
     func move(_ d: Int, _ n: Int) {
@@ -480,7 +480,7 @@ struct CommandPalette: View {
 
     var results: [PaletteItem] {
         let q = query.v.lowercased().trimmingCharacters(in: .whitespaces)
-        func sym(_ s: String, _ c: Color = T.text2) -> AnyView { AnyView(Image(systemName: s).font(.system(size: 12, weight: .medium)).foregroundStyle(c)) }
+        func sym(_ s: String, _ c: Color = T.text2) -> AnyView { AnyView(Image(systemName: s).font(T.ui(12, .medium)).foregroundStyle(c)) }
         func k(_ id: String) -> String { KeyMap.shared.label(id) }
         var all: [PaletteItem] = [
             PaletteItem(id: "new", icon: sym("square.and.pencil"), title: "New task", hint: k("new-task"), group: "Suggestions") { model.compose(in: model.contextProject) },
@@ -591,25 +591,25 @@ struct PaletteRow: View {
     let selected: Bool
 
     var body: some View {
-        HStack(spacing: 11) {
+        HStack(spacing: 11.z) {
             item.icon
-                .frame(width: 26, height: 26)
-                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(selected ? T.accent.opacity(0.18) : T.raised))
-                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(T.line, lineWidth: selected ? 0 : 1))
+                .frame(width: 26.z, height: 26.z)
+                .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(selected ? T.accent.opacity(0.18) : T.raised))
+                .overlay(RoundedRectangle(cornerRadius: 7.z, style: .continuous).stroke(T.line, lineWidth: selected ? 0 : 1))
             Text(lit(item.title)).font(T.ui(13.5)).foregroundStyle(T.text).lineLimit(1)
             if !item.detail.isEmpty { Text(item.detail).font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.tail) }
-            Spacer(minLength: 8)
+            Spacer(minLength: 8.z)
             if !item.hint.isEmpty { Kbd(keys: item.hint) }
             if selected {
-                Image(systemName: "return").font(.system(size: 10.5, weight: .semibold)).foregroundStyle(T.text2)
+                Image(systemName: "return").font(T.ui(10.5, .semibold)).foregroundStyle(T.text2)
                     .transition(.opacity)
             }
         }
-        .padding(.horizontal, 10).frame(height: 42)
+        .padding(.horizontal, 10.z).frame(height: 42.z)
         .background {
             if selected {
-                RoundedRectangle(cornerRadius: 9, style: .continuous).fill(T.selected)
-                    .overlay(alignment: .leading) { Capsule().fill(T.accent).frame(width: 3, height: 18).padding(.leading, 1) }
+                RoundedRectangle(cornerRadius: 9.z, style: .continuous).fill(T.selected)
+                    .overlay(alignment: .leading) { Capsule().fill(T.accent).frame(width: 3.z, height: 18.z).padding(.leading, 1) }
             }
         }
         .contentShape(Rectangle())

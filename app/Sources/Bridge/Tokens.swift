@@ -111,7 +111,7 @@ struct MCPPickButton: View {
 
     var body: some View {
         Button { open.v.toggle() } label: {
-            PickerChip(text: follows ? "Default (\(inherited?.label ?? "All"))" : pick.label, open: open.v) { Image(systemName: "puzzlepiece.extension").font(.system(size: 11, weight: .medium)).foregroundStyle(T.text3) }
+            PickerChip(text: follows ? "Default (\(inherited?.label ?? "All"))" : pick.label, open: open.v) { Image(systemName: "puzzlepiece.extension").font(T.ui(11, .medium)).foregroundStyle(T.text3) }
         }
         .buttonStyle(Pressable(scale: 0.97))
         .popover(isPresented: $open.v, arrowEdge: .bottom) { panel }
@@ -128,27 +128,27 @@ struct MCPPickButton: View {
             choice("All servers", "Whatever Claude loads for you", !follows && pick == .all) { save(.all) }
             choice("None", "No MCP tools in these sessions", !follows && pick == .none) { save(.none) }
             Hairline()
-            Text("Only these").font(T.ui(11, .semibold)).foregroundStyle(T.text3).padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 4)
+            Text("Only these").font(T.ui(11, .semibold)).foregroundStyle(T.text3).padding(.horizontal, 14.z).padding(.top, 10.z).padding(.bottom, 4.z)
             if servers.isEmpty {
-                Text(checking ? "Reading Claude's servers…" : "No MCP servers on for Claude").font(T.ui(12)).foregroundStyle(T.text3).padding(.horizontal, 14).padding(.bottom, 10)
+                Text(checking ? "Reading Claude's servers…" : "No MCP servers on for Claude").font(T.ui(12)).foregroundStyle(T.text3).padding(.horizontal, 14.z).padding(.bottom, 10.z)
             }
             ForEach(servers) { s in server(s) }
         }
-        .padding(.vertical, 6)
-        .frame(width: 340)
+        .padding(.vertical, 6.z)
+        .frame(width: 340.z)
     }
 
     func choice(_ title: String, _ detail: String, _ on: Bool, _ act: @escaping () -> Void) -> some View {
         Button { act(); open.v = false } label: {
-            HStack(spacing: 10) {
-                Image(systemName: "checkmark").font(.system(size: 11, weight: .semibold)).foregroundStyle(T.accent).opacity(on ? 1 : 0)
+            HStack(spacing: 10.z) {
+                Image(systemName: "checkmark").font(T.ui(11, .semibold)).foregroundStyle(T.accent).opacity(on ? 1 : 0)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(title).font(T.ui(12.5, .medium)).foregroundStyle(T.text)
                     Text(detail).font(T.ui(11)).foregroundStyle(T.text3)
                 }
                 Spacer()
             }
-            .padding(.horizontal, 14).padding(.vertical, 6).contentShape(Rectangle())
+            .padding(.horizontal, 14.z).padding(.vertical, 6.z).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -156,13 +156,13 @@ struct MCPPickButton: View {
     func server(_ s: MCPServer) -> some View {
         let on: Bool = { if !follows, case .only(let l) = pick { return l.contains(s.name) }; return false }()
         return Button { toggle(s.name) } label: {
-            HStack(spacing: 10) {
-                Image(systemName: on ? "checkmark.square.fill" : "square").font(.system(size: 13)).foregroundStyle(on ? T.accent : T.text3)
+            HStack(spacing: 10.z) {
+                Image(systemName: on ? "checkmark.square.fill" : "square").font(T.ui(13)).foregroundStyle(on ? T.accent : T.text3)
                 Text(s.name).font(T.ui(12.5)).foregroundStyle(T.text).lineLimit(1)
-                Spacer(minLength: 8)
+                Spacer(minLength: 8.z)
                 Text(verbatim: facts(s)).font(T.ui(11)).foregroundStyle(T.text3).monospacedDigit().lineLimit(1)
             }
-            .padding(.horizontal, 14).padding(.vertical, 5).contentShape(Rectangle())
+            .padding(.horizontal, 14.z).padding(.vertical, 5.z).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
     }
@@ -198,7 +198,7 @@ struct SpendSection: View {
         SSection(title: "Spend", detail: detail) {
             if Prefs.hit(q, "spend cost usage codeburn tokens calls sessions agent model project") {
                 if data.v == nil || (loading.v && d["cost"].isNull) {
-                    SRow(title: "Reading session logs…", detail: "CodeBurn's first run on a long history can take a minute") { ProgressView().controlSize(.small) }
+                    SRow(title: "Reading session logs…", detail: "CodeBurn's first run on a long history can take a minute") { ProgressView().controlSize(.small.z) }
                 } else if !d["installed"].bool && d["ok"].bool {
                     SRow(title: "CodeBurn isn't installed", detail: "It reads each agent's local session logs and prices them", key: d["install"].string) { EmptyView() }
                 } else if !d["ok"].bool {
@@ -213,7 +213,7 @@ struct SpendSection: View {
                 }
             }
         } trailing: {
-            HStack(spacing: 6) {
+            HStack(spacing: 6.z) {
                 SSelect(value: period.v, choices: Self.periods) { p in period.v = p; load() }
                 IconButton(icon: "arrow.clockwise", help: "Read the logs again", spinning: loading.v, size: B.small) { load(refresh: true) }
                     .disabled(loading.v)
@@ -271,23 +271,23 @@ private extension String {
 struct SpendHeadline: View {
     let d: JSON
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 16) {
-            VStack(alignment: .leading, spacing: 3) {
+        HStack(alignment: .firstTextBaseline, spacing: 16.z) {
+            VStack(alignment: .leading, spacing: 3.z) {
                 Text(verbatim: Burn.money(d["cost"].double, d["currency"].string)).font(T.ui(26, .semibold)).foregroundStyle(T.text).monospacedDigit()
                 Text(verbatim: "\(d["label"].string) · \(Burn.count(d["calls"].int)) calls · \(Burn.count(d["sessions"].int)) sessions")
                     .font(T.ui(12)).foregroundStyle(T.text3)
             }
             Spacer()
-            HStack(spacing: 18) {
+            HStack(spacing: 18.z) {
                 ForEach(SpendSection.periods, id: \.0) { p in
-                    VStack(alignment: .trailing, spacing: 2) {
+                    VStack(alignment: .trailing, spacing: 2.z) {
                         Text(p.1).font(T.ui(11)).foregroundStyle(T.text3)
                         Text(verbatim: Burn.money(d["totals"][p.0]["cost"].double, d["currency"].string)).font(T.ui(13, .medium)).foregroundStyle(T.text2).monospacedDigit()
                     }
                 }
             }
         }
-        .padding(.horizontal, 16).padding(.vertical, 14)
+        .padding(.horizontal, 16.z).padding(.vertical, 14.z)
     }
 }
 
@@ -303,11 +303,11 @@ struct SpendTokens: View {
             stat("Cache hit", "\(d["cacheHit"].int)%")
             stat("One-shot edits", "\(d["oneShot"].int)%")
         }
-        .padding(.horizontal, 16).padding(.vertical, 12)
+        .padding(.horizontal, 16.z).padding(.vertical, 12.z)
     }
 
     func stat(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 2.z) {
             Text(label).font(T.ui(11)).foregroundStyle(T.text3)
             Text(verbatim: value).font(T.ui(13, .medium)).foregroundStyle(T.text).monospacedDigit()
         }
@@ -325,24 +325,24 @@ struct Breakdown: View {
 
     var body: some View {
         let peak = max(rows.map { $0["cost"].double }.max() ?? 0, 0.01)
-        HStack(alignment: .top, spacing: 16) {
-            Text(title).font(T.ui(13, .medium)).foregroundStyle(T.text).frame(width: 96, alignment: .leading)
-            VStack(spacing: 7) {
+        HStack(alignment: .top, spacing: 16.z) {
+            Text(title).font(T.ui(13, .medium)).foregroundStyle(T.text).frame(width: 96.z, alignment: .leading)
+            VStack(spacing: 7.z) {
                 if rows.isEmpty { Text("Nothing in this period").font(T.ui(12)).foregroundStyle(T.text3).frame(maxWidth: .infinity, alignment: .leading) }
                 ForEach(Array(rows.enumerated()), id: \.offset) { _, r in
-                    HStack(spacing: 10) {
-                        Text(r["name"].string).font(T.ui(12)).foregroundStyle(T.text2).lineLimit(1).frame(width: 130, alignment: .leading)
+                    HStack(spacing: 10.z) {
+                        Text(r["name"].string).font(T.ui(12)).foregroundStyle(T.text2).lineLimit(1).frame(width: 130.z, alignment: .leading)
                         GeometryReader { g in
-                            Capsule().fill(T.accent.opacity(0.55)).frame(width: max(3, g.size.width * r["cost"].double / peak), height: 6)
+                            Capsule().fill(T.accent.opacity(0.55)).frame(width: max(3, g.size.width * r["cost"].double / peak), height: 6.z)
                                 .frame(maxHeight: .infinity, alignment: .center)
                         }
-                        .frame(height: 14)
-                        Text(verbatim: "\(Burn.count(r[count].int)) \(unit)").font(T.ui(11)).foregroundStyle(T.text3).monospacedDigit().frame(width: 92, alignment: .trailing)
-                        Text(verbatim: Burn.money(r["cost"].double, currency)).font(T.ui(12, .medium)).foregroundStyle(T.text).monospacedDigit().frame(width: 70, alignment: .trailing)
+                        .frame(height: 14.z)
+                        Text(verbatim: "\(Burn.count(r[count].int)) \(unit)").font(T.ui(11)).foregroundStyle(T.text3).monospacedDigit().frame(width: 92.z, alignment: .trailing)
+                        Text(verbatim: Burn.money(r["cost"].double, currency)).font(T.ui(12, .medium)).foregroundStyle(T.text).monospacedDigit().frame(width: 70.z, alignment: .trailing)
                     }
                 }
             }
         }
-        .padding(.horizontal, 16).padding(.vertical, 12)
+        .padding(.horizontal, 16.z).padding(.vertical, 12.z)
     }
 }

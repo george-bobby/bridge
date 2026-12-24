@@ -63,14 +63,14 @@ struct ChatView: View {
     var splitHeader: some View {
         let n = model.panes.count
         let even = Set(model.panes.filter { !$0.collapsed }.map(\.weight)).count <= 1
-        return HStack(spacing: 10) {
-            HStack(spacing: 6) {
-                Image(systemName: n >= 3 ? "rectangle.split.3x1" : "rectangle.split.2x1").font(.system(size: 12, weight: .medium))
+        return HStack(spacing: 10.z) {
+            HStack(spacing: 6.z) {
+                Image(systemName: n >= 3 ? "rectangle.split.3x1" : "rectangle.split.2x1").font(T.ui(12, .medium))
                 Text(verbatim: "\(n) panes").font(T.ui(13, .medium)).contentTransition(.numericText())
             }
             .foregroundStyle(T.text2)
             Text("Drag a session or tab onto a pane's edge to add one").font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1)
-            Spacer(minLength: 12)
+            Spacer(minLength: 12.z)
             if !even {
                 Button { model.evenOutPanes() } label: { Label("Even out", systemImage: "equal") }
                     .buttonStyle(LButton())
@@ -81,7 +81,7 @@ struct ChatView: View {
             }
             IconButton(icon: "rectangle", help: "Close other panes: back to one chat") { model.closeOtherPanes() }
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 20.z)
         .padding(.leading, model.sidebarHidden ? T.lightsInset : 0)
         .frame(height: T.headerHeight)
         .overlay(alignment: .bottom) { Rectangle().fill(T.line).frame(height: 1) }
@@ -90,10 +90,10 @@ struct ChatView: View {
     }
 
     var header: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 10.z) {
             if let s = session, let p = model.project(s.project), model.projects.count > 1 {
                 Button { model.projectFilter = p.id; model.navigate(.sessions) } label: { Text(p.name).font(T.ui(13.5)).foregroundStyle(T.text2) }.buttonStyle(.plain)
-                Image(systemName: "chevron.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(T.text3)
+                Image(systemName: "chevron.right").font(T.ui(9, .semibold)).foregroundStyle(T.text3)
             }
             if let s = session {
                 SessionIcon(session: s, size: 14)
@@ -106,7 +106,7 @@ struct ChatView: View {
             } else {
                 Text(run["who"].nonEmpty ?? id).font(T.ui(14, .semibold))
             }
-            Spacer(minLength: 12)
+            Spacer(minLength: 12.z)
             if let s = session {
                 if s.archived {
                     Button { Task { await model.setArchived(s.id, false) } } label: { Label("Unarchive", systemImage: "tray.and.arrow.up") }
@@ -121,7 +121,7 @@ struct ChatView: View {
                 }
             }
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 20.z)
         .padding(.leading, model.sidebarHidden ? T.lightsInset : 0)
         .frame(height: T.headerHeight)
         .animation(M.snappy, value: session.map(model.isLive) ?? false)
@@ -142,7 +142,7 @@ struct SessionTabs: View {
 
     var body: some View {
         let webTabs = model.browserTabs[runId] ?? []
-        HStack(spacing: pane == nil ? 4 : 2) {
+        HStack(spacing: pane == nil ? 4.z : 2.z) {
             tab("chat", icon: "bubble.left", label: "Chat")
             tab("changes", icon: "plusminus", label: "Changes")
             if model.terminalTabs.contains(runId) {
@@ -165,9 +165,9 @@ struct SessionTabs: View {
             newTabMenu
             Spacer()
         }
-        .padding(.horizontal, pane == nil ? 16 : 8)
+        .padding(.horizontal, pane == nil ? 16.z : 8.z)
         .padding(.leading, pane == nil && model.sidebarHidden ? T.lightsInset : 0)
-        .frame(height: pane == nil ? 42 : 34)
+        .frame(height: pane == nil ? 42.z : 34.z)
         .overlay(alignment: .bottom) { Rectangle().fill(T.line).frame(height: 1) }
         .animation(M.snappy, value: webTabs.map(\.id))
         .animation(M.snappy, value: model.taskTabs[runId] ?? [])
@@ -240,10 +240,10 @@ struct SessionTab: View {
 
     var body: some View {
         let limit = compact ? 18 : 26
-        HStack(spacing: compact ? 6 : 7) {
-            Image(systemName: icon).font(.system(size: compact ? 10.5 : 11, weight: .medium))
+        HStack(spacing: compact ? 6.z : 7.z) {
+            Image(systemName: icon).font(T.ui(compact ? 10.5 : 11, .medium))
                 .overlay(alignment: .topTrailing) {
-                    if elsewhere { Circle().fill(T.accent).frame(width: 5, height: 5).offset(x: 3, y: -2).transition(.scale) }
+                    if elsewhere { Circle().fill(T.accent).frame(width: 5.z, height: 5.z).offset(x: 3.z, y: -2.z).transition(.scale) }
                 }
             if !iconOnly {
                 Text(label.count > limit ? label.prefix(limit - 1) + "…" : label).font(T.ui(compact ? 12 : 12.5, on ? .medium : .regular)).lineLimit(1).fixedSize()
@@ -251,8 +251,8 @@ struct SessionTab: View {
             }
             if let close, !iconOnly {
                 Button(action: close) {
-                    Image(systemName: "xmark").font(.system(size: 8.5, weight: .bold)).foregroundStyle(T.text2)
-                        .frame(width: 16, height: 16)
+                    Image(systemName: "xmark").font(T.ui(8.5, .bold)).foregroundStyle(T.text2)
+                        .frame(width: 16.z, height: 16.z)
                         .background(Circle().fill(hover.v ? T.hover : .clear))
                 }
                 .buttonStyle(Pressable(scale: 0.85))
@@ -261,15 +261,15 @@ struct SessionTab: View {
             }
         }
         .foregroundStyle(on ? T.text : T.text2)
-        .padding(.leading, compact ? (iconOnly ? 9 : 10) : 12).padding(.trailing, close == nil || iconOnly ? (compact ? (iconOnly ? 9 : 10) : 12) : (compact ? 5 : 7))
-        .frame(height: compact ? 26 : 30)
+        .padding(.leading, compact ? (iconOnly ? 9.z : 10.z) : 12.z).padding(.trailing, close == nil || iconOnly ? (compact ? (iconOnly ? 9.z : 10.z) : 12.z) : (compact ? 5.z : 7.z))
+        .frame(height: compact ? 26.z : 30.z)
         .background {
             if on {
-                RoundedRectangle(cornerRadius: 8, style: .continuous).fill(T.selected)
-                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(T.line, lineWidth: 1))
+                RoundedRectangle(cornerRadius: 8.z, style: .continuous).fill(T.selected)
+                    .overlay(RoundedRectangle(cornerRadius: 8.z, style: .continuous).stroke(T.line, lineWidth: 1))
                     .matchedGeometryEffect(id: "session-tab", in: ns)
             } else if hover.v {
-                RoundedRectangle(cornerRadius: 8, style: .continuous).fill(T.hover.opacity(0.7))
+                RoundedRectangle(cornerRadius: 8.z, style: .continuous).fill(T.hover.opacity(0.7))
             }
         }
         .contentShape(Rectangle())
@@ -280,11 +280,11 @@ struct SessionTab: View {
 
 struct LiveBadge: View {
     var body: some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 5.z) {
             LiveIcon(size: 10)
             Text("Running").font(T.ui(11, .medium)).foregroundStyle(T.yellow).shimmer()
         }
-        .padding(.horizontal, 7).frame(height: 20)
+        .padding(.horizontal, 7.z).frame(height: 20.z)
         .background(Capsule().fill(T.yellow.opacity(0.1)))
         .overlay(Capsule().stroke(T.yellow.opacity(0.25), lineWidth: 1))
     }
@@ -301,9 +301,9 @@ struct Transcript: View {
         let nav = holder.nav, selection = holder.selection
         ScrollViewReader { proxy in
             ScrollView {
-                LazyVStack(alignment: .leading, spacing: 26) {
+                LazyVStack(alignment: .leading, spacing: 26.z) {
                     if run.isNull {
-                        ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(40)
+                        ProgressView().controlSize(.small.z).frame(maxWidth: .infinity).padding(40.z)
                     } else if messages.isEmpty {
                         if let o = model.sessions.first(where: { $0.id == runId }), o.isOrchestrator {
                             let p = model.projects.count > 1 ? model.project(o.project) : nil
@@ -322,14 +322,14 @@ struct Transcript: View {
                         MessageView(m: m, who: who, channel: channel, runId: runId, last: i == lastTurn)
                             .equatable()
                             .background(FlashMark(flash: nav.flash, index: i))
-                            .transition(.opacity.combined(with: .offset(y: 10)))
+                            .transition(.opacity.combined(with: .offset(y: 10.z)))
                     }
-                    Color.clear.frame(height: 8).id("end")
+                    Color.clear.frame(height: 8.z).id("end")
                 }
                 .scrollTargetLayout()
                 .animation(M.snappy, value: messages.count)
-                .padding(.horizontal, 40).padding(.vertical, 28)
-                .frame(maxWidth: 920, alignment: .leading)
+                .padding(.horizontal, 40.z).padding(.vertical, 28.z)
+                .frame(maxWidth: 920.z, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
             .scrollIndicators(.never)
@@ -358,7 +358,7 @@ struct Transcript: View {
             .overlay { SelectionChip(selection: selection) }
             .overlay(alignment: .topTrailing) {
                 MessageStepper(nav: nav, list: nav.list, messages: messages)
-                    .padding(.top, 14).padding(.trailing, 10).padding(.leading, 16)
+                    .padding(.top, 14.z).padding(.trailing, 10.z).padding(.leading, 16.z)
             }
             .onAppear {
                 nav.proxy = proxy
@@ -398,7 +398,7 @@ struct MessageHead: View {
     var detail: String = ""
     let ts: Double
     var body: some View {
-        HStack(spacing: 7) {
+        HStack(spacing: 7.z) {
             Text(name).font(T.ui(13, .semibold)).foregroundStyle(T.text)
             if !detail.isEmpty { Text(detail).font(T.ui(11.5)).foregroundStyle(T.text3) }
             Text(Fmt.clock(ts)).font(T.ui(11.5)).foregroundStyle(T.text3)
@@ -418,11 +418,11 @@ struct UserMessage: View {
         let name = fromSlack ? (m["who"].nonEmpty ?? (who.isEmpty ? nil : who) ?? "Slack") : "You"
         let raw = fromSlack ? Session.plain(m["text"].string) : m["text"].string
         let (text, files) = fromSlack ? (raw, []) : Attachment.split(raw)
-        HStack(alignment: .top, spacing: 14) {
+        HStack(alignment: .top, spacing: 14.z) {
             Avatar(name: name, size: 28)
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 6.z) {
                 MessageHead(name: name, detail: fromSlack ? (channel.isEmpty ? "Slack" : "in \(channel)") : "", ts: m["ts"].double)
-                    .frame(maxWidth: .infinity, minHeight: 18, maxHeight: 18, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: 18.z, maxHeight: 18.z, alignment: .leading)
                     .overlay(alignment: .trailing) {
                         // A compaction's prompt has nothing to redo.
                         if hover.v && role == "user" && !m["queued"].bool && !runId.isEmpty && !raw.hasPrefix("/compact") { RewindButtons(runId: runId, message: m["id"].string, retry: true).transition(.opacity) }
@@ -447,11 +447,11 @@ struct AssistantMessage: View {
     var body: some View {
         let state = m["state"].string
         let agent = AgentKind.of(m["agent"].string)
-        HStack(alignment: .top, spacing: 14) {
+        HStack(alignment: .top, spacing: 14.z) {
             AgentMark(agent: agent)
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 10.z) {
                 MessageHead(name: agent.label, detail: m["model"].string, ts: m["ts"].double)
-                    .frame(maxWidth: .infinity, minHeight: 18, maxHeight: 18, alignment: .leading)
+                    .frame(maxWidth: .infinity, minHeight: 18.z, maxHeight: 18.z, alignment: .leading)
                     .overlay(alignment: .trailing) {
                         if hover.v && state != "running" && m["kind"].string != "compact" { RewindButtons(runId: runId, message: m["id"].string, fork: true).transition(.opacity) }
                     }
@@ -470,14 +470,14 @@ struct AssistantMessage: View {
 
     @ViewBuilder func footer(_ state: String) -> some View {
         if state == "running" {
-            HStack(spacing: 7) { LiveIcon(size: 11); Text("Working…").font(T.ui(12)).foregroundStyle(T.text3).shimmer() }
+            HStack(spacing: 7.z) { LiveIcon(size: 11); Text("Working…").font(T.ui(12)).foregroundStyle(T.text3).shimmer() }
         } else if state == "error" {
             Label(m["error"].nonEmpty ?? "The session ended with an error", systemImage: "exclamationmark.triangle.fill")
                 .font(T.ui(12)).foregroundStyle(T.red)
         } else if state == "stopped" && m["durationMs"].double == 0 && m["turns"].int == 0 {
             Label("Stopped", systemImage: "stop.circle").font(T.ui(11.5)).foregroundStyle(T.orange)
         } else if m["durationMs"].double > 0 || m["turns"].int > 0 {
-            HStack(spacing: 10) {
+            HStack(spacing: 10.z) {
                 if m["durationMs"].double > 0 { Text(duration(m["durationMs"].double)) }
                 if m["usage"]["output"].int > 0 { Text(verbatim: "\(Fmt.tokens(m["usage"]["output"].int)) out") }
                 if m["turns"].int > 0 { Text(verbatim: Fmt.plural(m["turns"].int, "turn")) }
@@ -507,7 +507,7 @@ struct RewindButtons: View {
     var body: some View {
         let s = model.sessions.first { $0.id == runId }
         if let s, !model.isLive(s), retry || s.isTask {
-            HStack(spacing: 2) {
+            HStack(spacing: 2.z) {
                 if retry {
                     IconButton(icon: "arrow.counterclockwise", help: "Retry: send this again from here", size: B.small) { Task { await model.retry(runId, message: message) } }
                 }
@@ -530,7 +530,7 @@ struct TurnRecovery: View {
 
     var body: some View {
         if let s = model.sessions.first(where: { $0.id == runId }), !model.isLive(s) {
-            HStack(spacing: 8) {
+            HStack(spacing: 8.z) {
                 if retry {
                     Button { Task { await model.retry(runId, message: message) } } label: { Label("Retry", systemImage: "arrow.counterclockwise") }
                         .buttonStyle(LButton(small: true))
@@ -567,7 +567,7 @@ struct StepView: View, Equatable {
         case "steer":
             SteerStep(step: step)
         case "tool":
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 8.z) {
                 if let t = task { TaskCard(task: t, runId: runId) } else { ToolView(step: step) }
                 if !step["ask"].isNull { AskCard(ask: step["ask"], runId: runId) }
             }
@@ -583,15 +583,15 @@ struct ThinkingView: View {
     var body: some View {
         let text = step["text"].string
         if step["streaming"].bool && text.isEmpty {
-            HStack(spacing: 6) { Image(systemName: "brain").font(.system(size: 11)).symbolEffect(.pulse); Text("Thinking…").font(T.ui(12)).shimmer() }.foregroundStyle(T.text3)
+            HStack(spacing: 6.z) { Image(systemName: "brain").font(T.ui(11)).symbolEffect(.pulse); Text("Thinking…").font(T.ui(12)).shimmer() }.foregroundStyle(T.text3)
         } else if !text.isEmpty {
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 6.z) {
                 Button { withAnimation(M.snappy) { open.v.toggle() } } label: {
-                    HStack(spacing: 6) {
-                        Image(systemName: "brain").font(.system(size: 11))
+                    HStack(spacing: 6.z) {
+                        Image(systemName: "brain").font(T.ui(11))
                         Text("Thought").font(T.ui(12))
                         if step["tokens"].int > 0 { Text(verbatim: "· \(Fmt.tokens(step["tokens"].int)) tokens").font(T.ui(12)) }
-                        Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold))
+                        Image(systemName: "chevron.right").font(T.ui(8, .bold))
                             .rotationEffect(.degrees(open.v ? 90 : 0))
                     }
                     .foregroundStyle(T.text3)
@@ -600,8 +600,8 @@ struct ThinkingView: View {
                 .buttonStyle(.plain)
                 if open.v {
                     RichText(markdown: text, size: 12.5, color: NT.text2)
-                        .padding(.leading, 12)
-                        .overlay(alignment: .leading) { Rectangle().fill(T.line).frame(width: 2) }
+                        .padding(.leading, 12.z)
+                        .overlay(alignment: .leading) { Rectangle().fill(T.line).frame(width: 2.z) }
                         .transition(.opacity.combined(with: .move(edge: .top)))
                 }
             }
@@ -632,44 +632,44 @@ struct ToolView: View {
                 guard expandable else { return }
                 withAnimation(M.snappy) { if isEdit { folded.v.toggle() } else { open.v.toggle() } }
             } label: {
-                HStack(spacing: 8) {
-                    Image(systemName: ToolView.icon(name)).font(.system(size: 11)).foregroundStyle(T.text3).frame(width: 14)
+                HStack(spacing: 8.z) {
+                    Image(systemName: ToolView.icon(name)).font(T.ui(11)).foregroundStyle(T.text3).frame(width: 14.z)
                     Text(ToolView.display(name)).font(T.ui(12, .medium)).foregroundStyle(T.text2)
                     Text(step["detail"].string).font(T.mono(11.5)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.middle)
-                    Spacer(minLength: 6)
+                    Spacer(minLength: 6.z)
                     if step["ok"].isNull && result.isEmpty && step["ask"].isNull && !isEdit {
                         EmptyView()
                     } else {
-                        if failed { Image(systemName: "xmark").font(.system(size: 9, weight: .bold)).foregroundStyle(T.red) }
+                        if failed { Image(systemName: "xmark").font(T.ui(9, .bold)).foregroundStyle(T.red) }
                         if !isEdit && step["resultLines"].int > 0 { Text(verbatim: step["resultLines"].int == 1 ? "1 line" : "\(step["resultLines"].int) lines").font(T.ui(11)).foregroundStyle(T.text3) }
                         if expandable {
-                            Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold)).foregroundStyle(hover.v ? T.text2 : T.text3)
+                            Image(systemName: "chevron.right").font(T.ui(8, .bold)).foregroundStyle(hover.v ? T.text2 : T.text3)
                                 .rotationEffect(.degrees(expanded ? 90 : 0))
                         }
                     }
                 }
-                .padding(.horizontal, 10).frame(height: 28)
+                .padding(.horizontal, 10.z).frame(height: 28.z)
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .help(expandable ? (expanded ? "Collapse" : "Expand") : "")
             if isEdit && !folded.v {
-                EditPreview(raw: raw).padding(.horizontal, 8).padding(.bottom, 8)
+                EditPreview(raw: raw).padding(.horizontal, 8.z).padding(.bottom, 8.z)
                     .transition(.opacity)
             }
             if (!isEdit && open.v) || (isEdit && failed && !folded.v) {
                 Hairline()
                 ScrollView {
                     RichText(plain: result, color: failed ? NT.red : NT.text2)
-                        .frame(maxWidth: .infinity, alignment: .leading).padding(10)
+                        .frame(maxWidth: .infinity, alignment: .leading).padding(10.z)
                 }
-                .frame(maxHeight: 320)
+                .frame(maxHeight: 320.z)
                 .transition(.opacity)
             }
         }
-        .clipShape(RoundedRectangle(cornerRadius: 7))
-        .background(RoundedRectangle(cornerRadius: 7).fill(hover.v ? T.hover.opacity(0.5) : T.raised.opacity(0.45)))
-        .overlay(RoundedRectangle(cornerRadius: 7).stroke(T.lineSoft, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 7.z))
+        .background(RoundedRectangle(cornerRadius: 7.z).fill(hover.v ? T.hover.opacity(0.5) : T.raised.opacity(0.45)))
+        .overlay(RoundedRectangle(cornerRadius: 7.z).stroke(T.lineSoft, lineWidth: 1))
         .hoverBox(hover)
         }
     }
@@ -701,14 +701,14 @@ struct ToolView: View {
 struct EventLine: View {
     let m: JSON
     var body: some View {
-        HStack(spacing: 8) {
-            Rectangle().fill(T.lineSoft).frame(height: 1).frame(maxWidth: 40)
-            Image(systemName: icon).font(.system(size: 10.5)).foregroundStyle(T.text3)
+        HStack(spacing: 8.z) {
+            Rectangle().fill(T.lineSoft).frame(height: 1).frame(maxWidth: 40.z)
+            Image(systemName: icon).font(T.ui(10.5)).foregroundStyle(T.text3)
             Text(inline(m["text"].string)).font(T.ui(12)).foregroundStyle(T.text3).lineLimit(3)
             Text(Fmt.clock(m["ts"].double)).font(T.ui(11)).foregroundStyle(T.text3.opacity(0.7))
             Rectangle().fill(T.lineSoft).frame(height: 1)
         }
-        .padding(.leading, 38)
+        .padding(.leading, 38.z)
     }
 
     var icon: String {
@@ -725,9 +725,9 @@ struct EventLine: View {
 struct HarnessMessage: View {
     let m: JSON
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
-            HStack(spacing: 6) {
-                Image(systemName: "arrow.triangle.turn.up.right.diamond").font(.system(size: 10.5))
+        VStack(alignment: .leading, spacing: 6.z) {
+            HStack(spacing: 6.z) {
+                Image(systemName: "arrow.triangle.turn.up.right.diamond").font(T.ui(10.5))
                 Text("Bridge").font(T.ui(11.5, .medium))
                 Spacer()
                 Text(Fmt.clock(m["ts"].double)).font(T.ui(11))
@@ -735,10 +735,10 @@ struct HarnessMessage: View {
             .foregroundStyle(T.text3)
             MarkdownText(text: m["text"].string.replacingOccurrences(of: #"^\[harness\]\s*"#, with: "", options: .regularExpression), size: 12.5, color: NT.text2)
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 8).fill(T.raised.opacity(0.4)))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(T.line, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
-        .padding(.leading, 38)
+        .padding(12.z)
+        .background(RoundedRectangle(cornerRadius: 8.z).fill(T.raised.opacity(0.4)))
+        .overlay(RoundedRectangle(cornerRadius: 8.z).stroke(T.line, style: StrokeStyle(lineWidth: 1, dash: [4, 3])))
+        .padding(.leading, 38.z)
     }
 }
 
@@ -754,8 +754,8 @@ struct AskCard: View {
 
     var body: some View {
         let pending = ask["state"].string == "pending"
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 12.z) {
+            HStack(spacing: 8.z) {
                 Image(systemName: pending ? "hand.raised.fill" : ask["state"].string == "allowed" ? "checkmark.circle.fill" : "xmark.circle.fill")
                     .foregroundStyle(pending ? T.orange : ask["state"].string == "allowed" ? T.green : T.red)
                 Text(title).font(T.ui(13, .semibold)).foregroundStyle(T.text)
@@ -766,16 +766,16 @@ struct AskCard: View {
             } else if ask["tool"].string == "AskUserQuestion" {
                 questions
             } else if ask["tool"].string == "ExitPlanMode" {
-                ScrollView { MarkdownText(text: ask["plan"].string).padding(12) }
-                    .frame(maxHeight: 360)
-                    .background(RoundedRectangle(cornerRadius: 7).fill(T.panel))
-                    .overlay(RoundedRectangle(cornerRadius: 7).stroke(T.line, lineWidth: 1))
+                ScrollView { MarkdownText(text: ask["plan"].string).padding(12.z) }
+                    .frame(maxHeight: 360.z)
+                    .background(RoundedRectangle(cornerRadius: 7.z).fill(T.panel))
+                    .overlay(RoundedRectangle(cornerRadius: 7.z).stroke(T.line, lineWidth: 1))
                 decision(yes: "Approve and build", no: "Send back", why: "What to change about the plan (optional)")
             } else {
                 if !ask["detail"].string.isEmpty {
                     RichText(plain: ask["detail"].string, font: .monospacedSystemFont(ofSize: 11.5, weight: .regular), color: NT.text)
-                        .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 6).fill(T.panel))
+                        .padding(10.z).frame(maxWidth: .infinity, alignment: .leading)
+                        .background(RoundedRectangle(cornerRadius: 6.z).fill(T.panel))
                 }
                 if let why = ask["reason"].nonEmpty ?? ask["blockedPath"].nonEmpty.map({ "Outside the working directory: \($0)" }) {
                     Text(why).font(T.ui(12)).foregroundStyle(T.text2)
@@ -783,9 +783,9 @@ struct AskCard: View {
                 decision(yes: "Allow", no: "Deny", why: "What to do instead (optional)")
             }
         }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 10).fill(pending ? T.orange.opacity(0.06) : T.raised.opacity(0.4)))
-        .overlay(RoundedRectangle(cornerRadius: 10).stroke(pending ? T.orange.opacity(0.4) : T.line, lineWidth: 1))
+        .padding(14.z)
+        .background(RoundedRectangle(cornerRadius: 10.z).fill(pending ? T.orange.opacity(0.06) : T.raised.opacity(0.4)))
+        .overlay(RoundedRectangle(cornerRadius: 10.z).stroke(pending ? T.orange.opacity(0.4) : T.line, lineWidth: 1))
         .disabled(busy.v)
     }
 
@@ -800,7 +800,7 @@ struct AskCard: View {
     }
 
     func decision(yes: String, no: String, why: String) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 8.z) {
             LField(placeholder: why, text: $note.v)
             Button(no) { reply("deny") }.buttonStyle(LButton(.danger))
             Button(yes) { reply("allow") }.buttonStyle(LButton(.primary)).keyboardShortcut(.return, modifiers: [.command, .shift])
@@ -809,15 +809,15 @@ struct AskCard: View {
 
     var questions: some View {
         let qs = ask["questions"].array
-        return VStack(alignment: .leading, spacing: 14) {
+        return VStack(alignment: .leading, spacing: 14.z) {
             ForEach(Array(qs.enumerated()), id: \.offset) { _, q in
                 let question = q["question"].string
                 let multi = q["multiSelect"].bool
                 // With several questions, every pick is held until Send, so one
                 // click can't submit half the answers.
                 let hold = multi || qs.count > 1
-                VStack(alignment: .leading, spacing: 8) {
-                    HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 8.z) {
+                    HStack(spacing: 8.z) {
                         if !q["header"].string.isEmpty { Chip(text: q["header"].string, tint: T.accent) }
                         Text(question).font(T.ui(13, .medium)).foregroundStyle(T.text)
                     }
@@ -835,25 +835,25 @@ struct AskCard: View {
                                 send([question: label])
                             }
                         } label: {
-                            HStack(alignment: .top, spacing: 10) {
+                            HStack(alignment: .top, spacing: 10.z) {
                                 Image(systemName: multi ? (on ? "checkmark.square.fill" : "square") : (on ? "largecircle.fill.circle" : "circle"))
-                                    .font(.system(size: 12)).foregroundStyle(on ? T.accent : T.text3).padding(.top, 1)
-                                VStack(alignment: .leading, spacing: 2) {
+                                    .font(T.ui(12)).foregroundStyle(on ? T.accent : T.text3).padding(.top, 1)
+                                VStack(alignment: .leading, spacing: 2.z) {
                                     Text(label).font(T.ui(12.5, .medium)).foregroundStyle(T.text)
                                     if !o["description"].string.isEmpty { Text(o["description"].string).font(T.ui(12)).foregroundStyle(T.text2) }
                                 }
                                 Spacer()
                             }
-                            .padding(10)
-                            .background(RoundedRectangle(cornerRadius: 7).fill(on ? T.accentSoft : T.panel))
-                            .overlay(RoundedRectangle(cornerRadius: 7).stroke(on ? T.accent.opacity(0.5) : T.line, lineWidth: 1))
+                            .padding(10.z)
+                            .background(RoundedRectangle(cornerRadius: 7.z).fill(on ? T.accentSoft : T.panel))
+                            .overlay(RoundedRectangle(cornerRadius: 7.z).stroke(on ? T.accent.opacity(0.5) : T.line, lineWidth: 1))
                             .contentShape(Rectangle())
                         }
                         .buttonStyle(.plain)
                     }
                 }
             }
-            HStack(spacing: 8) {
+            HStack(spacing: 8.z) {
                 LField(placeholder: "Or answer in your own words…", text: $note.v) { sendTyped(qs) }
                 Button("Send") { sendTyped(qs) }.buttonStyle(LButton(.primary))
             }
@@ -936,13 +936,13 @@ struct Composer: View {
     @ViewBuilder var attachmentStrip: some View {
         if !items.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
+                HStack(spacing: 10.z) {
                     ForEach(items) { a in
                         AttachmentChip(item: a) { remove(a) }
                             .transition(.opacity.combined(with: .scale(scale: 0.85)))
                     }
                 }
-                .padding(.horizontal, 12).padding(.top, 14).padding(.bottom, 2)
+                .padding(.horizontal, 12.z).padding(.top, 14.z).padding(.bottom, 2.z)
             }
             .transition(.opacity.combined(with: .move(edge: .bottom)))
         }
@@ -953,12 +953,12 @@ struct Composer: View {
                      source: .run(runId), exclude: runId, focused: $focused, onReturn: { send($0) }) { a in
             if !items.contains(where: { $0.id == a.id }) { add(a) }
         }
-        .padding(.horizontal, 12).padding(.top, 12)
+        .padding(.horizontal, 12.z).padding(.top, 12.z)
     }
 
     var toolbar: some View {
         let agent = model.agentFor(runId)
-        return HStack(spacing: 4) {
+        return HStack(spacing: 4.z) {
             // A narrow split pane drops the chips' labels first, then scrolls
             // them rather than overflowing.
             ViewThatFits(in: .horizontal) {
@@ -975,14 +975,14 @@ struct Composer: View {
             if live { stopButton.transition(.scale.combined(with: .opacity)) }
             if !live || !trimmedEmpty || !items.isEmpty { sendButton.transition(.scale.combined(with: .opacity)) }
         }
-        .padding(10)
+        .padding(10.z)
         .animation(M.pop, value: live)
         .animation(M.pop, value: trimmedEmpty)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth.v = $0 }
     }
 
     func toolbarChips(_ agent: AgentKind, compact: Bool) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 4.z) {
             Button { Attachment.pick().forEach { add($0) } } label: { ComposerChip(icon: "paperclip", text: "") }
                 .buttonStyle(.plain).help("Attach images or files (or paste / drop them here)")
             AgentModelPicker(agent: agent, modelId: value(agent == .claude ? "model" : "agentModel").string, effort: value("effort").string,
@@ -999,7 +999,7 @@ struct Composer: View {
     /// While a turn streams: stop it, like every chat app's stop square (⌘.).
     var stopButton: some View {
         Button { Task { await model.stop(runId) } } label: {
-            RoundedRectangle(cornerRadius: 2.5).fill(T.panel).frame(width: 9, height: 9)
+            RoundedRectangle(cornerRadius: 2.5.z).fill(T.panel).frame(width: 9.z, height: 9.z)
                 .frame(width: SendButton.size, height: SendButton.size)
                 .background(SendButton.shape.fill(T.text))
                 .overlay(SendButton.shape.stroke(T.text.opacity(0.25), lineWidth: 3).scaleEffect(1.18).opacity(0.6))
@@ -1017,8 +1017,8 @@ struct Composer: View {
 
     @ViewBuilder var dropOverlay: some View {
         if dropping.v {
-            RoundedRectangle(cornerRadius: 12, style: .continuous).fill(T.accent.opacity(0.12))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(T.accent, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
+            RoundedRectangle(cornerRadius: 12.z, style: .continuous).fill(T.accent.opacity(0.12))
+                .overlay(RoundedRectangle(cornerRadius: 12.z, style: .continuous).stroke(T.accent, style: StrokeStyle(lineWidth: 1.5, dash: [5, 4])))
                 .overlay(Label("Drop to attach", systemImage: "paperclip").font(T.ui(13, .medium)).foregroundStyle(T.accent))
                 .transition(.opacity)
                 .allowsHitTesting(false)
@@ -1084,12 +1084,12 @@ struct ComposerChip: View {
     var warn = false
     @StateObject private var hover = Box(false)
     var body: some View {
-        HStack(spacing: 5) {
-            Image(systemName: icon).font(.system(size: 11))
+        HStack(spacing: 5.z) {
+            Image(systemName: icon).font(T.ui(11))
             if !text.isEmpty { Text(text).font(T.ui(12, .medium)) }
         }
         .foregroundStyle(warn ? T.orange : T.text2)
-        .padding(.horizontal, 8).frame(minWidth: B.regular).frame(height: B.regular)
+        .padding(.horizontal, 8.z).frame(minWidth: B.regular).frame(height: B.regular)
         .background(RoundedRectangle(cornerRadius: B.radius(B.regular), style: .continuous).fill(hover.v ? T.hover : .clear))
         .hoverBox(hover)
     }
@@ -1216,12 +1216,12 @@ private struct ComposerFrame: ViewModifier {
 
     func body(content: Content) -> some View {
         content
-            .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(T.raised))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(focused ? T.accent.opacity(0.6) : T.line, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: 12.z, style: .continuous).fill(T.raised))
+            .overlay(RoundedRectangle(cornerRadius: 12.z, style: .continuous).stroke(focused ? T.accent.opacity(0.6) : T.line, lineWidth: 1))
             .shadow(color: focused ? T.accent.opacity(0.18) : T.shade.opacity(0.2), radius: focused ? 10 : 6, y: 2)
             .animation(M.hover, value: focused)
-            .padding(.horizontal, 32).padding(.bottom, 20).padding(.top, 8)
-            .frame(maxWidth: 920)
+            .padding(.horizontal, 32.z).padding(.bottom, 20.z).padding(.top, 8.z)
+            .frame(maxWidth: 920.z)
             .frame(maxWidth: .infinity)
     }
 }

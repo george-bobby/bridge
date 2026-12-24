@@ -669,7 +669,7 @@ struct SelectionChip: View {
             .background(HandCursor())
             .tooltip("Copy")
         }
-        .padding(2)
+        .padding(2.z)
         .background(T.raised, in: shape)
         .overlay(shape.stroke(T.rim, lineWidth: 1))
         .shadow(color: T.shade.opacity(0.35), radius: 8, y: 3)

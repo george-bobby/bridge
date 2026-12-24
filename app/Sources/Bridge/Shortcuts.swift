@@ -381,12 +381,12 @@ struct ShortcutsSettings: View {
             }
             SSection(title: "Fixed", detail: "Where you type; these don't change") {
                 ForEach(Self.fixed.filter { Prefs.hit(q, $0.0, $0.1, "keyboard shortcut keys fixed composer") }, id: \.0) { f in
-                    HStack(spacing: 12) {
+                    HStack(spacing: 12.z) {
                         Text(f.0).font(T.ui(13, .medium)).foregroundStyle(T.text)
                         Spacer()
                         Kbd(keys: f.1)
                     }
-                    .padding(.horizontal, 16).frame(minHeight: 40)
+                    .padding(.horizontal, 16.z).frame(minHeight: 40.z)
                 }
             }
         }
@@ -406,8 +406,8 @@ struct ShortcutRow: View {
     var body: some View {
         let combos = keys.combos(hotkey.id)
         let recording = keys.recording?.id == hotkey.id
-        HStack(spacing: 12) {
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(spacing: 12.z) {
+            VStack(alignment: .leading, spacing: 2.z) {
                 Text(hotkey.title).font(T.ui(13, .medium)).foregroundStyle(T.text)
                 if recording && !keys.problem.isEmpty {
                     Text(keys.problem).font(T.ui(11.5)).foregroundStyle(T.orange).transition(.opacity)
@@ -417,7 +417,7 @@ struct ShortcutRow: View {
                     Text(hotkey.note).font(T.ui(11.5)).foregroundStyle(T.text3)
                 }
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: 8.z)
             ForEach(Array(combos.enumerated()), id: \.offset) { i, c in cap(c.label, i) }
             if combos.isEmpty || keys.recording == KeyMap.Slot(id: hotkey.id, index: combos.count) { cap("None", combos.count) }
             else {
@@ -428,7 +428,7 @@ struct ShortcutRow: View {
                 .opacity(keys.custom[hotkey.id] != nil ? 1 : 0)
                 .disabled(keys.custom[hotkey.id] == nil)
         }
-        .padding(.horizontal, 16).padding(.vertical, 8).frame(minHeight: 44)
+        .padding(.horizontal, 16.z).padding(.vertical, 8.z).frame(minHeight: 44.z)
         .contentShape(Rectangle())
         .hoverBox(hover)
         .animation(M.snappy, value: keys.problem)
@@ -438,7 +438,7 @@ struct ShortcutRow: View {
         let slot = KeyMap.Slot(id: hotkey.id, index: i)
         let on = keys.recording == slot
         return Button { keys.recording = on ? nil : slot } label: {
-            Text(on ? "Type the keys…" : text).font(T.ui(12, .medium)).monospacedDigit().frame(minWidth: 34)
+            Text(on ? "Type the keys…" : text).font(T.ui(12, .medium)).monospacedDigit().frame(minWidth: 34.z)
         }
         .buttonStyle(LButton(on ? .primary : .secondary, small: true))
         .help(on ? "Esc stops; ⌫ removes it" : "Click, then type the new keys")

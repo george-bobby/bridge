@@ -53,7 +53,7 @@ struct SaversSection: View {
         var detail = s["blurb"].string
         if let stats = s["stats"].nonEmpty { detail += "\n\(stats)" }
         return SRow(title: s["name"].string, detail: detail) {
-            HStack(spacing: 10) {
+            HStack(spacing: 10.z) {
                 ForEach(s["agents"].array, id: \.self["agent"].string) { a in
                     Chip(text: a["agent"].string, dot: a["on"].bool ? T.green : T.text3.opacity(0.4))
                 }
@@ -61,7 +61,7 @@ struct SaversSection: View {
                 if let u = URL(string: s["url"].string) {
                     IconButton(icon: "arrow.up.right.square", help: s["url"].string, size: B.small) { NSWorkspace.shared.open(u) }
                 }
-                if store.busy == id { ProgressView().controlSize(.small) }
+                if store.busy == id { ProgressView().controlSize(.small.z) }
                 SToggle(on: Binding(get: { s["enabled"].bool }, set: { on in flip(s, on) }))
                     .disabled(!store.busy.isEmpty)
             }
@@ -154,7 +154,7 @@ struct SaverOptionRow: View {
     }
 
     var secret: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 10.z) {
             Chip(text: o["value"].bool ? "Set" : "Not set")
             SInput(placeholder: o["value"].bool ? "Replace" : "Set", text: $draft.v, secure: true, width: 180)
                 .onSubmit { if !draft.v.isEmpty { save(draft.v, "a new value") } }

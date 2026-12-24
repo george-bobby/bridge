@@ -27,7 +27,7 @@ struct FileGlyph: View {
                     .background(RoundedRectangle(cornerRadius: size * 0.2, style: .continuous).fill(fill))
             case .symbol(let symbol, let tint):
                 Image(systemName: symbol)
-                    .font(.system(size: size * (folder ? 0.78 : 0.74), weight: .semibold))
+                    .font(T.ui(size * (folder ? 0.78 : 0.74), .semibold))
                     .foregroundStyle(tint)
             }
         }

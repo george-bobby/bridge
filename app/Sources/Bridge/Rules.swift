@@ -58,17 +58,17 @@ struct RulesSettings: View {
     var body: some View {
         Group {
             if Prefs.hit(q, RulesFile.words) {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 10.z) {
                     header
                     MarkdownEditor(text: $rules.text, enabled: rules.loaded)
-                        .padding(8)
+                        .padding(8.z)
                         .opacity(rules.loaded ? 1 : 0.5)
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                         .card(radius: 10)
                 }
                 // In a search's results the page scrolls: the editor gets a height of its own.
-                .frame(height: q.isEmpty ? nil : 460)
-                .padding(.bottom, q.isEmpty ? 0 : 28)
+                .frame(height: q.isEmpty ? nil : 460.z)
+                .padding(.bottom, q.isEmpty ? 0 : 28.z)
             }
         }
         .background(Button("") { save() }.keyboardShortcut("s").opacity(0).allowsHitTesting(false))
@@ -76,12 +76,12 @@ struct RulesSettings: View {
     }
 
     var header: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 3.z) {
+            HStack(spacing: 8.z) {
                 Text(prefix.isEmpty ? "Common rules" : "\(prefix) · Common rules").font(T.ui(13, .semibold)).foregroundStyle(T.text)
-                Image(systemName: "info.circle").font(.system(size: 11)).foregroundStyle(T.text3)
+                Image(systemName: "info.circle").font(T.ui(11)).foregroundStyle(T.text3)
                     .help("House rules for every repo, on top of its own CLAUDE.md or AGENTS.md. {{USER}} becomes your name. Clear it to turn the rules off")
-                Spacer(minLength: 8)
+                Spacer(minLength: 8.z)
                 if rules.dirty { Button("Revert") { rules.text = rules.saved }.buttonStyle(LButton(small: true)) }
                 else if rules.custom { Button("Reset to default") { rules.post(["reset": true], done: "Common rules reset", model) }.buttonStyle(LButton(small: true)) }
                 Button("Save") { save() }
@@ -91,7 +91,7 @@ struct RulesSettings: View {
             Text(rules.reach)
                 .font(T.ui(12)).foregroundStyle(T.text3).fixedSize(horizontal: false, vertical: true).opacity(rules.loaded ? 1 : 0)
         }
-        .padding(.horizontal, 2)
+        .padding(.horizontal, 2.z)
     }
 
     func save() { if rules.dirty { rules.post(["text": rules.text], done: "Common rules saved", model) } }

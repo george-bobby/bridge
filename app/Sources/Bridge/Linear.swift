@@ -79,7 +79,7 @@ struct LinearView: View {
                     } header: {
                         if grouping != "none" {
                             GroupHeader(title: group.title, count: group.issues.count, icon: group.icon) {
-                                Image(systemName: "chevron.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(T.text3)
+                                Image(systemName: "chevron.right").font(T.ui(10, .semibold)).foregroundStyle(T.text3)
                                     .rotationEffect(.degrees(collapsed.v.contains(group.id) ? 0 : 90))
                             }
                             .contentShape(Rectangle())
@@ -108,7 +108,7 @@ struct LinearView: View {
                 ], selection: $layout)
                 Spacer()
             }
-            .padding(.horizontal, 14).padding(.top, 4).padding(.bottom, 6)
+            .padding(.horizontal, 14.z).padding(.top, 4.z).padding(.bottom, 6.z)
             PopRow(icon: "rectangle.3.group", label: "Grouping") {
                 // "No grouping" only means something in the list: a board always
                 // groups into columns, so it's left out there.
@@ -145,7 +145,7 @@ struct LinearView: View {
                     }
                 }
             }
-            .padding(.horizontal, 14).padding(.bottom, 2)
+            .padding(.horizontal, 14.z).padding(.bottom, 2.z)
         }
     }
 
@@ -161,7 +161,7 @@ struct LinearView: View {
                 PopDivider()
                 PopLabel("Labels")
                 ForEach(allLabels, id: \.0) { l in
-                    PopCheckRow(label: l.0, on: labels.contains(l.0)) { Circle().fill(hexColor(l.1)).frame(width: 8, height: 8) } action: { fLabels = csvString(toggled(labels, l.0)) }
+                    PopCheckRow(label: l.0, on: labels.contains(l.0)) { Circle().fill(hexColor(l.1)).frame(width: 8.z, height: 8.z) } action: { fLabels = csvString(toggled(labels, l.0)) }
                 }
             }
             let allProjects = Array(Set(model.issues.map(\.project).filter { !$0.isEmpty })).sorted()
@@ -169,28 +169,28 @@ struct LinearView: View {
                 PopDivider()
                 PopLabel("Project")
                 ForEach(allProjects, id: \.self) { p in
-                    PopCheckRow(label: p, on: projects.contains(p)) { Image(systemName: "cube").font(.system(size: 11)).foregroundStyle(T.text2) } action: { fProjects = csvString(toggled(projects, p)) }
+                    PopCheckRow(label: p, on: projects.contains(p)) { Image(systemName: "cube").font(T.ui(11)).foregroundStyle(T.text2) } action: { fProjects = csvString(toggled(projects, p)) }
                 }
             }
             if filterCount > 0 {
                 PopDivider()
-                PopCheckRow(label: "Clear all filters", on: false) { Image(systemName: "xmark.circle").font(.system(size: 11.5)).foregroundStyle(T.text2) } action: { clearFilters() }
+                PopCheckRow(label: "Clear all filters", on: false) { Image(systemName: "xmark.circle").font(T.ui(11.5)).foregroundStyle(T.text2) } action: { clearFilters() }
             }
         }
     }
 
     var filterBar: some View {
         let prios = csvSet(fPriority), labels = csvSet(fLabels), projects = csvSet(fProjects)
-        return HStack(spacing: 6) {
+        return HStack(spacing: 6.z) {
             if !prios.isEmpty {
                 FilterChip(label: "Priority is", value: priorityOrder.filter { prios.contains("\($0)") }.compactMap { priorityNames[$0] }.joined(separator: ", ")) { fPriority = "" }
             }
             if !labels.isEmpty { FilterChip(label: "Label is", value: labels.sorted().joined(separator: ", ")) { fLabels = "" } }
             if !projects.isEmpty { FilterChip(label: "Project is", value: projects.sorted().joined(separator: ", ")) { fProjects = "" } }
-            LinkButton("Clear") { clearFilters() }.padding(.leading, 4)
+            LinkButton("Clear") { clearFilters() }.padding(.leading, 4.z)
             Spacer()
         }
-        .padding(.horizontal, 20).frame(height: 38)
+        .padding(.horizontal, 20.z).frame(height: 38.z)
         .overlay(alignment: .bottom) { Hairline() }
     }
 
@@ -242,7 +242,7 @@ struct LinearView: View {
             let names = Array(Set(visible.map(\.project))).sorted { ($0.isEmpty ? 1 : 0, $0) < ($1.isEmpty ? 1 : 0, $1) }
             return names.map { n in
                 IssueGroup(id: "proj:\(n)", title: n.isEmpty ? "No project" : n,
-                           icon: AnyView(Image(systemName: n.isEmpty ? "cube.transparent" : "cube").font(.system(size: 11)).foregroundStyle(T.text2)),
+                           icon: AnyView(Image(systemName: n.isEmpty ? "cube.transparent" : "cube").font(T.ui(11)).foregroundStyle(T.text2)),
                            issues: sorted(visible.filter { $0.project == n }))
             }
         case "none":
@@ -285,7 +285,7 @@ struct LinearBoard: View {
             let n = CGFloat(max(groups.count, 1))
             let width = min(360, max(270, (g.size.width - 40 - 12 * (n - 1)) / n))
             ScrollView(.horizontal) {
-                HStack(alignment: .top, spacing: 12) {
+                HStack(alignment: .top, spacing: 12.z) {
                     ForEach(groups) { group in
                         LinearColumn(group: group, showSubs: showSubs, ns: cards).frame(width: width)
                             .transition(.opacity.combined(with: .scale(scale: 0.98)))
@@ -295,7 +295,7 @@ struct LinearBoard: View {
                     }
                 }
                 .animation(M.snappy, value: groups.map { "\($0.id):\($0.issues.map(\.key))" })
-                .padding(20)
+                .padding(20.z)
                 .frame(height: g.size.height, alignment: .top)
             }
             .scrollIndicators(.automatic)
@@ -312,16 +312,16 @@ struct LinearColumn: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: 8.z) {
                 group.icon
                 Text(group.title).font(T.ui(12.5, .medium)).foregroundStyle(T.text).lineLimit(1)
                 Text(verbatim: "\(group.issues.count)").font(T.ui(12)).foregroundStyle(T.text3).monospacedDigit()
                     .contentTransition(.numericText())
                 Spacer()
             }
-            .padding(.horizontal, 12).frame(height: 42)
+            .padding(.horizontal, 12.z).frame(height: 42.z)
             ScrollView {
-                LazyVStack(spacing: 8) {
+                LazyVStack(spacing: 8.z) {
                     let shown = showAll.v ? group.issues : Array(group.issues.prefix(40))
                     ForEach(shown) { i in
                         IssueCard(issue: i, showSubs: showSubs)
@@ -329,15 +329,15 @@ struct LinearColumn: View {
                             .transition(.opacity.combined(with: .scale(scale: 0.96)))
                     }
                     if shown.count < group.issues.count {
-                        LinkButton("Show \(group.issues.count - shown.count) more") { withAnimation(M.snappy) { showAll.v = true } }.padding(6)
+                        LinkButton("Show \(group.issues.count - shown.count) more") { withAnimation(M.snappy) { showAll.v = true } }.padding(6.z)
                     }
                 }
-                .padding(.horizontal, 6).padding(.bottom, 14)
+                .padding(.horizontal, 6.z).padding(.bottom, 14.z)
             }
             .scrollIndicators(.never)
         }
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(T.raised.opacity(0.28)))
+        .background(RoundedRectangle(cornerRadius: 10.z, style: .continuous).fill(T.raised.opacity(0.28)))
     }
 }
 
@@ -352,46 +352,46 @@ struct IssueCard: View {
     var body: some View {
         let props = csvSet(propsRaw)
         let prs = props.contains("prs") ? Array(model.pulls(forIssue: issue.key).prefix(2)) : []
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 9.z) {
+            HStack(spacing: 6.z) {
                 if props.contains("id") { Text(issue.key).font(T.mono(11)).foregroundStyle(T.text3).fixedSize() }
                 if !issue.parentKey.isEmpty && model.issue(issue.parentKey) == nil {
-                    HStack(spacing: 3) {
-                        Image(systemName: "arrow.turn.down.right").font(.system(size: 8.5, weight: .semibold))
+                    HStack(spacing: 3.z) {
+                        Image(systemName: "arrow.turn.down.right").font(T.ui(8.5, .semibold))
                         Text(issue.parentTitle).lineLimit(1)
                     }
                     .font(T.ui(11)).foregroundStyle(T.text3)
                     .help("Sub-issue of \(issue.parentKey) \(issue.parentTitle)")
                 }
-                Spacer(minLength: 4)
+                Spacer(minLength: 4.z)
                 if props.contains("assignee") {
                     Avatar(name: issue.assignee.isEmpty ? "?" : issue.assignee, url: issue.assigneeAvatar, size: 18)
                         .opacity(issue.assignee.isEmpty ? 0.35 : 1)
                         .help(issue.assignee.isEmpty ? "Unassigned" : issue.assignee)
                 }
             }
-            HStack(alignment: .top, spacing: 8) {
+            HStack(alignment: .top, spacing: 8.z) {
                 if props.contains("status") {
-                    StatusIcon(kind: issue.status, color: hexColor(issue.stateColor, fallback: issue.status.color), size: 13).padding(.top, 1.5).help(issue.state)
+                    StatusIcon(kind: issue.status, color: hexColor(issue.stateColor, fallback: issue.status.color), size: 13).padding(.top, 1.5.z).help(issue.state)
                 }
                 Text(issue.title).font(T.ui(13, .medium)).foregroundStyle(T.text).lineLimit(3).multilineTextAlignment(.leading)
             }
-            FlowRows(spacing: 5) {
+            FlowRows(spacing: 5.z) {
                 if props.contains("priority") {
                     PriorityIcon(priority: issue.priority)
-                        .frame(width: 22, height: 22)
-                        .overlay(RoundedRectangle(cornerRadius: 5).stroke(T.line, lineWidth: 1))
+                        .frame(width: 22.z, height: 22.z)
+                        .overlay(RoundedRectangle(cornerRadius: 5.z).stroke(T.line, lineWidth: 1))
                         .help(issue.priorityLabel.isEmpty ? (priorityNames[issue.priority] ?? "") : issue.priorityLabel)
                 }
                 if !issue.children.isEmpty {
                     Button { withAnimation(M.snappy) { subsOpen.v.toggle() } } label: {
-                        HStack(spacing: 4) {
+                        HStack(spacing: 4.z) {
                             Ring(done: issue.childrenDone, total: issue.children.count, size: 11)
                             Text(verbatim: "\(issue.childrenDone)/\(issue.children.count)").font(T.ui(11, .medium)).foregroundStyle(T.text2).monospacedDigit()
                         }
-                        .padding(.horizontal, 6).frame(height: 22)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(subsOpen.v ? T.selected : .clear))
-                        .overlay(RoundedRectangle(cornerRadius: 5).stroke(T.line, lineWidth: 1))
+                        .padding(.horizontal, 6.z).frame(height: 22.z)
+                        .background(RoundedRectangle(cornerRadius: 5.z).fill(subsOpen.v ? T.selected : .clear))
+                        .overlay(RoundedRectangle(cornerRadius: 5.z).stroke(T.line, lineWidth: 1))
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
@@ -403,9 +403,9 @@ struct IssueCard: View {
                 ForEach(prs) { PRChip(pr: $0) }
             }
             if subsOpen.v && !issue.children.isEmpty {
-                VStack(alignment: .leading, spacing: 5) {
+                VStack(alignment: .leading, spacing: 5.z) {
                     ForEach(issue.children) { c in
-                        HStack(spacing: 7) {
+                        HStack(spacing: 7.z) {
                             StatusIcon(kind: c.status, color: hexColor(c.stateColor, fallback: c.status.color), size: 11)
                             Text(c.key).font(T.mono(10.5)).foregroundStyle(T.text3)
                             Text(c.title).font(T.ui(11.5)).foregroundStyle(c.status == .done || c.status == .canceled ? T.text3 : T.text2).lineLimit(1)
@@ -415,20 +415,20 @@ struct IssueCard: View {
                         .onTapGesture(count: 2) { openURL(c.url) }
                     }
                 }
-                .padding(.leading, 2)
+                .padding(.leading, 2.z)
                 .transition(.opacity.combined(with: .move(edge: .top)))
             }
             if props.contains("session") || props.contains("updated") {
-                HStack(spacing: 6) {
+                HStack(spacing: 6.z) {
                     if props.contains("session") { IssueSessionButton(issue: issue) }
                     Spacer(minLength: 0)
                     if props.contains("updated") { Text(Fmt.ago(issue.updatedAt)).font(T.ui(11)).foregroundStyle(T.text3).fixedSize() }
                 }
             }
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(hover.v ? T.hover : T.raised))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(hover.v ? T.text3.opacity(0.5) : T.line, lineWidth: 1))
+        .padding(12.z)
+        .background(RoundedRectangle(cornerRadius: 10.z, style: .continuous).fill(hover.v ? T.hover : T.raised))
+        .overlay(RoundedRectangle(cornerRadius: 10.z, style: .continuous).stroke(hover.v ? T.text3.opacity(0.5) : T.line, lineWidth: 1))
         .shadow(color: T.shade.opacity(hover.v ? 0.35 : 0.18), radius: hover.v ? 10 : 2, y: hover.v ? 4 : 1)
         .offset(y: hover.v ? -1 : 0)
         .contentShape(Rectangle())

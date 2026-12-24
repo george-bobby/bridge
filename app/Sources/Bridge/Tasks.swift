@@ -116,18 +116,18 @@ struct TaskMark: View {
         ZStack {
             RoundedRectangle(cornerRadius: size * 0.28, style: .continuous).fill(tone.opacity(0.12))
             RoundedRectangle(cornerRadius: size * 0.28, style: .continuous).stroke(tone.opacity(0.35), lineWidth: 1)
-            Image(systemName: task.icon).font(.system(size: size * 0.44, weight: .medium)).foregroundStyle(tone)
+            Image(systemName: task.icon).font(T.ui(size * 0.44, .medium)).foregroundStyle(tone)
         }
         .frame(width: size, height: size)
         .overlay(alignment: .bottomTrailing) {
             Group {
                 if task.running { LiveIcon(size: size * 0.42) } else {
                     Image(systemName: task.status == "completed" ? "checkmark.circle.fill" : task.status == "failed" ? "xmark.circle.fill" : "stop.circle.fill")
-                        .font(.system(size: size * 0.4, weight: .bold)).foregroundStyle(tone)
+                        .font(T.ui(size * 0.4, .bold)).foregroundStyle(tone)
                 }
             }
-            .background(Circle().fill(T.panel).padding(-1.5))
-            .offset(x: 3, y: 3)
+            .background(Circle().fill(T.panel).padding(-1.5.z))
+            .offset(x: 3.z, y: 3.z)
         }
     }
 }
@@ -136,11 +136,11 @@ struct TaskStatusPill: View {
     let status: String
     var body: some View {
         let tone = TaskTone.color(status)
-        HStack(spacing: 5) {
-            if status == "running" { LiveIcon(size: 9) } else { Circle().fill(tone).frame(width: 6, height: 6) }
+        HStack(spacing: 5.z) {
+            if status == "running" { LiveIcon(size: 9) } else { Circle().fill(tone).frame(width: 6.z, height: 6.z) }
             Text(TaskTone.label(status)).font(T.ui(11, .medium)).foregroundStyle(tone)
         }
-        .padding(.horizontal, 7).frame(height: 20)
+        .padding(.horizontal, 7.z).frame(height: 20.z)
         .background(Capsule().fill(tone.opacity(0.1)))
         .overlay(Capsule().stroke(tone.opacity(0.25), lineWidth: 1))
         .fixedSize()
@@ -185,8 +185,8 @@ struct TaskStrip: View {
                 .buttonStyle(Pressable(scale: 0.99))
                 .hoverBox(hover)
                 .popover(isPresented: $open.v, arrowEdge: .top) { TaskListPanel(runId: runId) { open.v = false }.environment(model) }
-                .padding(.horizontal, 44)
-                .frame(maxWidth: 920)
+                .padding(.horizontal, 44.z)
+                .frame(maxWidth: 920.z)
                 .frame(maxWidth: .infinity)
                 .transition(.opacity.combined(with: .move(edge: .bottom)))
                 .onChange(of: data.snapshotOpen) { if data.snapshotOpen == "tasks" { open.v = true } else if open.v && !data.snapshotOpen.isEmpty { open.v = false } }
@@ -212,22 +212,22 @@ struct TaskStrip: View {
     func bar(agents: [AgentTask], commands: [AgentTask]) -> some View {
         let shown = agents + commands
         let live = shown.filter(\.running)
-        return HStack(spacing: 10) {
-            HStack(spacing: -6) {
+        return HStack(spacing: 10.z) {
+            HStack(spacing: -6.z) {
                 ForEach(Array(shown.prefix(3))) { t in TaskMark(task: t, size: 20) }
             }
             Text(TaskStrip.summary(agents: agents, commands: commands)).font(T.ui(12, .medium)).foregroundStyle(live.isEmpty ? T.text2 : T.text).lineLimit(1).layoutPriority(1)
             if let t = live.first {
                 Text(t.activity.isEmpty ? t.title : t.activity).font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.tail).shimmer()
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: 8.z)
             Text(open.v ? "Hide" : "View").font(T.ui(11.5, .medium)).foregroundStyle(T.text3)
-            Image(systemName: "chevron.up").font(.system(size: 9, weight: .bold)).foregroundStyle(T.text3)
+            Image(systemName: "chevron.up").font(T.ui(9, .bold)).foregroundStyle(T.text3)
                 .rotationEffect(.degrees(open.v ? 180 : 0))
         }
-        .padding(.horizontal, 12).frame(height: 34)
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(hover.v || open.v ? T.hover : T.raised.opacity(0.85)))
-        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(live.isEmpty ? T.line : T.yellow.opacity(0.25), lineWidth: 1))
+        .padding(.horizontal, 12.z).frame(height: 34.z)
+        .background(RoundedRectangle(cornerRadius: 9.z, style: .continuous).fill(hover.v || open.v ? T.hover : T.raised.opacity(0.85)))
+        .overlay(RoundedRectangle(cornerRadius: 9.z, style: .continuous).stroke(live.isEmpty ? T.line : T.yellow.opacity(0.25), lineWidth: 1))
         .contentShape(Rectangle())
         .animation(M.snappy, value: live.count)
     }
@@ -251,21 +251,21 @@ struct TaskListPanel: View {
             Hairline()
             ScrollView { list(running: running, done: done, folded: showCommands.v ? 0 : folded.count) }
                 .scrollIndicators(.never)
-                .frame(maxHeight: 420)
+                .frame(maxHeight: 420.z)
         }
-        .frame(width: 440)
+        .frame(width: 440.z)
         .background(T.raised)
     }
 
     func header(count: Int) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: "square.stack.3d.down.right").font(.system(size: 12, weight: .medium)).foregroundStyle(T.text2)
+        HStack(spacing: 8.z) {
+            Image(systemName: "square.stack.3d.down.right").font(T.ui(12, .medium)).foregroundStyle(T.text2)
             Text("Tasks").font(T.ui(13, .semibold))
             Text(verbatim: "\(count)").font(T.ui(12)).foregroundStyle(T.text3).monospacedDigit()
             Spacer()
             Text("Subagents and background commands").font(T.ui(11)).foregroundStyle(T.text3)
         }
-        .padding(.horizontal, 14).frame(height: 40)
+        .padding(.horizontal, 14.z).frame(height: 40.z)
     }
 
     /// `folded`: the finished commands still behind "Show N finished commands".
@@ -278,10 +278,10 @@ struct TaskListPanel: View {
             if folded > 0 {
                 LinkButton(folded == 1 ? "Show 1 finished command" : "Show \(folded) finished commands") { withAnimation(M.snappy) { showCommands.v = true } }
                     .frame(maxWidth: .infinity, alignment: .leading)
-                    .padding(.horizontal, 10).frame(height: 30)
+                    .padding(.horizontal, 10.z).frame(height: 30.z)
             }
         }
-        .padding(5)
+        .padding(5.z)
     }
 
     func row(_ t: AgentTask) -> some View {
@@ -301,26 +301,26 @@ struct TaskListRow: View {
 
     var body: some View {
         let t = task
-        HStack(spacing: 10) {
+        HStack(spacing: 10.z) {
             TaskMark(task: t, size: 26)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 2.z) {
                 Text(t.title).font(T.ui(12.5, .medium)).foregroundStyle(T.text).lineLimit(1)
-                HStack(spacing: 4) {
+                HStack(spacing: 4.z) {
                     Text(t.isAgent ? t.kindLabel : t.command).font(t.isAgent ? T.ui(11.5) : T.mono(11)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.middle)
                     Text("·").foregroundStyle(T.text3)
                     TaskMetrics(task: t)
                 }
             }
-            Spacer(minLength: 6)
+            Spacer(minLength: 6.z)
             if t.running && hover.v {
-                Button { Task { await model.stopAgentTask(runId, t) } } label: { Image(systemName: "stop.fill").font(.system(size: 9)) }
+                Button { Task { await model.stopAgentTask(runId, t) } } label: { Image(systemName: "stop.fill").font(T.ui(9)) }
                     .buttonStyle(LButton(.danger, square: true)).help("Stop this task")
                     .transition(.opacity)
             }
-            Image(systemName: "arrow.up.right").font(.system(size: 10, weight: .semibold)).foregroundStyle(hover.v ? T.text2 : T.text3)
+            Image(systemName: "arrow.up.right").font(T.ui(10, .semibold)).foregroundStyle(hover.v ? T.text2 : T.text3)
         }
-        .padding(.horizontal, 9).frame(height: 50)
-        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(hover.v ? T.selected : .clear))
+        .padding(.horizontal, 9.z).frame(height: 50.z)
+        .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(hover.v ? T.selected : .clear))
         .contentShape(Rectangle())
         .onTapGesture(perform: open)
         .hoverBox(hover)
@@ -341,28 +341,28 @@ struct TaskCard: View {
     var body: some View {
         let t = task
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 10) {
+            HStack(spacing: 10.z) {
                 TaskMark(task: t, size: 24)
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 2.z) {
+                    HStack(spacing: 6.z) {
                         Text(t.kindLabel).font(T.ui(11.5, .medium)).foregroundStyle(T.text3).lineLimit(1).fixedSize()
                         TaskMetrics(task: t)
                     }
                     Text(t.title).font(T.ui(12.5, .medium)).foregroundStyle(T.text).lineLimit(1)
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: 8.z)
                 if t.running { TaskStatusPill(status: t.status) }
-                HStack(spacing: 4) {
+                HStack(spacing: 4.z) {
                     Text("Open").font(T.ui(11.5, .medium))
-                    Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .bold))
+                    Image(systemName: "arrow.up.right").font(T.ui(9, .bold))
                 }
                 .foregroundStyle(hover.v ? T.text : T.text3)
             }
-            .padding(.horizontal, 10).padding(.vertical, 8)
+            .padding(.horizontal, 10.z).padding(.vertical, 8.z)
             detail
         }
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(hover.v ? T.hover.opacity(0.6) : T.raised.opacity(0.5)))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(t.running ? T.yellow.opacity(0.22) : T.lineSoft, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 8.z, style: .continuous).fill(hover.v ? T.hover.opacity(0.6) : T.raised.opacity(0.5)))
+        .overlay(RoundedRectangle(cornerRadius: 8.z, style: .continuous).stroke(t.running ? T.yellow.opacity(0.22) : T.lineSoft, lineWidth: 1))
         .contentShape(Rectangle())
         .onTapGesture { model.openTaskTab(runId, t.id) }
         .hoverBox(hover)
@@ -373,18 +373,18 @@ struct TaskCard: View {
         let t = task
         if t.running, !(t.activity.isEmpty && t.lastTool.isEmpty) {
             Hairline()
-            HStack(spacing: 6) {
+            HStack(spacing: 6.z) {
                 if !t.lastTool.isEmpty {
-                    Image(systemName: ToolView.icon(t.lastTool)).font(.system(size: 10)).foregroundStyle(T.text3)
+                    Image(systemName: ToolView.icon(t.lastTool)).font(T.ui(10)).foregroundStyle(T.text3)
                     Text(ToolView.display(t.lastTool)).font(T.ui(11.5, .medium)).foregroundStyle(T.text2)
                 }
                 Text(t.activity).font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1).shimmer()
             }
-            .padding(.horizontal, 10).padding(.vertical, 6)
+            .padding(.horizontal, 10.z).padding(.vertical, 6.z)
         } else if !t.running, !t.summary.isEmpty, t.isAgent {
             Hairline()
             Text(Session.plain(t.summary)).font(T.ui(11.5)).foregroundStyle(T.text2).lineLimit(2)
-                .padding(.horizontal, 10).padding(.vertical, 7)
+                .padding(.horizontal, 10.z).padding(.vertical, 7.z)
         }
     }
 }
@@ -400,13 +400,13 @@ struct TaskView: View {
         if let t = model.agentTask(runId, taskId) {
             ScrollViewReader { proxy in
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 18) {
+                    VStack(alignment: .leading, spacing: 18.z) {
                         TaskHeader(task: t, runId: runId)
                         if t.isAgent { AgentTaskBody(task: t, runId: runId) } else { CommandTaskBody(task: t, runId: runId) }
-                        Color.clear.frame(height: 4).id("end")
+                        Color.clear.frame(height: 4.z).id("end")
                     }
-                    .padding(.horizontal, 40).padding(.vertical, 28)
-                    .frame(maxWidth: 920, alignment: .leading)
+                    .padding(.horizontal, 40.z).padding(.vertical, 28.z)
+                    .frame(maxWidth: 920.z, alignment: .leading)
                     .frame(maxWidth: .infinity)
                 }
                 .scrollIndicators(.never)
@@ -429,22 +429,22 @@ struct TaskHeader: View {
 
     var body: some View {
         let t = task
-        VStack(alignment: .leading, spacing: 14) {
-            HStack(alignment: .top, spacing: 14) {
+        VStack(alignment: .leading, spacing: 14.z) {
+            HStack(alignment: .top, spacing: 14.z) {
                 TaskMark(task: t, size: compact ? 32 : 40)
-                VStack(alignment: .leading, spacing: 5) {
-                    HStack(spacing: 8) {
+                VStack(alignment: .leading, spacing: 5.z) {
+                    HStack(spacing: 8.z) {
                         Text(t.kindLabel).font(T.ui(12, .medium)).foregroundStyle(T.text3).lineLimit(1)
                         TaskStatusPill(status: t.status)
                     }
                     Text(t.title).font(T.ui(compact ? 15 : 18, .semibold)).foregroundStyle(T.text).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: 8.z)
                 actions
             }
             stats
         }
-        .padding(compact ? 14 : 18)
+        .padding(compact ? 14.z : 18.z)
         .card(radius: 12)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width.v = $0 }
     }
@@ -481,7 +481,7 @@ struct TaskHeader: View {
     }
 
     func stat(_ label: String, _ value: String) -> some View {
-        VStack(alignment: .leading, spacing: 3) {
+        VStack(alignment: .leading, spacing: 3.z) {
             Text(label.uppercased()).font(T.ui(10, .semibold)).tracking(0.4).foregroundStyle(T.text3)
             Text(value).font(T.ui(13, .medium)).foregroundStyle(T.text).monospacedDigit().lineLimit(1).minimumScaleFactor(0.85)
         }
@@ -497,9 +497,9 @@ struct AgentTaskBody: View {
 
     var body: some View {
         let t = task
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 18.z) {
             if !t.prompt.isEmpty { prompt }
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 10.z) {
                 SectionTitle(text: "Activity", count: t.steps.count)
                 if t.steps.isEmpty {
                     Text(t.running ? "Waiting for its first step…" : "It reported without using any tools.").font(T.ui(12)).foregroundStyle(T.text3).shimmer(t.running)
@@ -507,31 +507,31 @@ struct AgentTaskBody: View {
                 ForEach(Array(t.steps.enumerated()), id: \.offset) { _, s in StepView(step: s, runId: runId) }
                 if t.j["stepsTruncated"].bool { Text("Later steps weren't kept").font(T.ui(11.5)).foregroundStyle(T.text3) }
                 if t.running {
-                    HStack(spacing: 7) { LiveIcon(size: 11); Text(t.activity.isEmpty ? "Working…" : t.activity).font(T.ui(12)).foregroundStyle(T.text3).shimmer() }
+                    HStack(spacing: 7.z) { LiveIcon(size: 11); Text(t.activity.isEmpty ? "Working…" : t.activity).font(T.ui(12)).foregroundStyle(T.text3).shimmer() }
                 }
             }
             if !t.summary.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 10.z) {
                     SectionTitle(text: "Result")
                     MarkdownText(text: t.summary)
-                        .padding(14)
+                        .padding(14.z)
                         .frame(maxWidth: .infinity, alignment: .leading)
-                        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(T.green.opacity(0.06)))
-                        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(T.green.opacity(0.22), lineWidth: 1))
+                        .background(RoundedRectangle(cornerRadius: 10.z, style: .continuous).fill(T.green.opacity(0.06)))
+                        .overlay(RoundedRectangle(cornerRadius: 10.z, style: .continuous).stroke(T.green.opacity(0.22), lineWidth: 1))
                 }
             }
         }
     }
 
     var prompt: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 8.z) {
             Button { withAnimation(M.snappy) { promptOpen.v.toggle() } } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: 6.z) {
                     SectionTitle(text: "Prompt")
-                    Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold)).foregroundStyle(T.text3).rotationEffect(.degrees(promptOpen.v ? 90 : 0))
+                    Image(systemName: "chevron.right").font(T.ui(8, .bold)).foregroundStyle(T.text3).rotationEffect(.degrees(promptOpen.v ? 90 : 0))
                     if !promptOpen.v {
                         Text(task.prompt.replacingOccurrences(of: "\n", with: " ")).font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.tail)
-                            .padding(.leading, 6)
+                            .padding(.leading, 6.z)
                     }
                     Spacer(minLength: 0)
                 }
@@ -540,8 +540,8 @@ struct AgentTaskBody: View {
             .buttonStyle(.plain)
             if promptOpen.v {
                 RichText(markdown: task.prompt, size: 12.5, color: NT.text2)
-                    .padding(12).frame(maxWidth: .infinity, alignment: .leading)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(T.raised.opacity(0.6)))
+                    .padding(12.z).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 8.z, style: .continuous).fill(T.raised.opacity(0.6)))
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
@@ -558,22 +558,22 @@ struct CommandTaskBody: View {
 
     var body: some View {
         let t = task
-        VStack(alignment: .leading, spacing: 18) {
+        VStack(alignment: .leading, spacing: 18.z) {
             if !t.command.isEmpty {
-                VStack(alignment: .leading, spacing: 8) {
+                VStack(alignment: .leading, spacing: 8.z) {
                     SectionTitle(text: "Command")
-                    HStack(spacing: 8) {
+                    HStack(spacing: 8.z) {
                         Text("$").font(T.mono(12, .bold)).foregroundStyle(T.green)
                         Text(t.command).font(T.mono(12)).foregroundStyle(T.text).textSelection(.enabled)
-                        Spacer(minLength: 6)
+                        Spacer(minLength: 6.z)
                         IconButton(icon: "doc.on.doc", help: "Copy", size: B.small) { copyToPasteboard(t.command) }
                     }
-                    .padding(.horizontal, 12).padding(.vertical, 8)
-                    .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(T.bg.opacity(0.7)))
-                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(T.line, lineWidth: 1))
+                    .padding(.horizontal, 12.z).padding(.vertical, 8.z)
+                    .background(RoundedRectangle(cornerRadius: 8.z, style: .continuous).fill(T.bg.opacity(0.7)))
+                    .overlay(RoundedRectangle(cornerRadius: 8.z, style: .continuous).stroke(T.line, lineWidth: 1))
                 }
             }
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 8.z) {
                 HStack {
                     SectionTitle(text: "Output")
                     if output.v["truncated"].bool { Text("· last 256 KB").font(T.ui(11.5)).foregroundStyle(T.text3) }
@@ -634,16 +634,16 @@ struct OutputPane: View {
                             .frame(maxWidth: .infinity, alignment: .leading)
                     }
                     if running && !text.isEmpty {
-                        Rectangle().fill(T.text2).frame(width: 7, height: 13).opacity(0.7).padding(.top, 2).shimmer()
+                        Rectangle().fill(T.text2).frame(width: 7.z, height: 13.z).opacity(0.7).padding(.top, 2.z).shimmer()
                     }
                     Color.clear.frame(height: 1).id("bottom")
                 }
-                .padding(14)
+                .padding(14.z)
             }
             .scrollIndicators(.never)
-            .frame(minHeight: 160, maxHeight: 520)
-            .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(T.codeBg))
-            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(T.line, lineWidth: 1))
+            .frame(minHeight: 160.z, maxHeight: 520.z)
+            .background(RoundedRectangle(cornerRadius: 10.z, style: .continuous).fill(T.codeBg))
+            .overlay(RoundedRectangle(cornerRadius: 10.z, style: .continuous).stroke(T.line, lineWidth: 1))
             .onChange(of: text) { if running { proxy.scrollTo("bottom", anchor: .bottom) } }
             .onAppear { proxy.scrollTo("bottom", anchor: .bottom) }
         }
@@ -654,7 +654,7 @@ struct SectionTitle: View {
     let text: String
     var count: Int? = nil
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 6.z) {
             Text(text.uppercased()).font(T.ui(10.5, .semibold)).tracking(0.5).foregroundStyle(T.text3)
             if let count, count > 0 { Text(verbatim: "\(count)").font(T.ui(10.5)).foregroundStyle(T.text3.opacity(0.8)).monospacedDigit() }
         }

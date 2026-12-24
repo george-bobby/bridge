@@ -187,7 +187,7 @@ struct MessageStepper: View {
             HStack(alignment: .top, spacing: 0) {
                 if list.open {
                     PromptList(nav: nav, messages: messages)
-                        .padding(.trailing, 8)
+                        .padding(.trailing, 8.z)
                         .transition(.opacity.combined(with: .scale(scale: 0.96, anchor: .topTrailing)))
                 }
                 stepper
@@ -210,15 +210,15 @@ struct MessageStepper: View {
                 .padding(.top, 1)
             Text(verbatim: "\(nav.prompts.count)")
                 .font(T.ui(9.5)).foregroundStyle(T.text3).monospacedDigit()
-                .overlay(alignment: .top) { Rectangle().fill(T.line).frame(width: 12, height: 1).offset(y: -1) }
-                .padding(.top, 2).padding(.bottom, 1)
+                .overlay(alignment: .top) { Rectangle().fill(T.line).frame(width: 12.z, height: 1).offset(y: -1) }
+                .padding(.top, 2.z).padding(.bottom, 1)
             IconButton(icon: "chevron.down", help: next == .some(nil) ? "Jump to the latest" : "Next prompt (⌥↓, ⌥⇧↓ for any message)" + (next.flatMap { $0 }.map { ": " + nav.excerpt(messages, $0) } ?? ""), size: B.small) { nav.step(1) }
                 .disabled(next == nil)
         }
-        .padding(3)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(T.raised.opacity(0.92)))
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(T.line, lineWidth: 1))
+        .padding(3.z)
+        .background(RoundedRectangle(cornerRadius: 10.z, style: .continuous).fill(T.raised.opacity(0.92)))
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10.z, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 10.z, style: .continuous).stroke(T.line, lineWidth: 1))
         .shadow(color: T.shade.opacity(0.35), radius: 10, y: 4)
         .opacity(hover.v || list.open ? 1 : 0.82)
         .hoverBox(hover)
@@ -267,7 +267,7 @@ struct PromptList: View {
                 Spacer()
                 Text(verbatim: "\(nav.prompts.count)").font(T.ui(11)).foregroundStyle(T.text3).monospacedDigit()
             }
-            .padding(.horizontal, 12).padding(.top, 10).padding(.bottom, 6)
+            .padding(.horizontal, 12.z).padding(.top, 10.z).padding(.bottom, 6.z)
             ScrollViewReader { proxy in
                 ScrollView {
                     LazyVStack(spacing: 1) {
@@ -276,14 +276,14 @@ struct PromptList: View {
                                 .id(k)
                         }
                     }
-                    .padding(.horizontal, 5).padding(.bottom, 5)
+                    .padding(.horizontal, 5.z).padding(.bottom, 5.z)
                 }
                 .scrollIndicators(.never)
                 .onAppear { if let cur { proxy.scrollTo(cur, anchor: .center) } }
             }
         }
-        .frame(minWidth: 160, maxWidth: 300)
-        .frame(maxHeight: 380)
+        .frame(minWidth: 160.z, maxWidth: 300.z)
+        .frame(maxHeight: 380.z)
         .fixedSize(horizontal: false, vertical: true)
         .floatingPanel(radius: 12)
     }
@@ -298,15 +298,15 @@ struct PromptRow: View {
     @StateObject private var hover = Box(false)
 
     var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        HStack(alignment: .firstTextBaseline, spacing: 8.z) {
             Text(verbatim: "\(number)").font(T.ui(11, .semibold)).monospacedDigit()
-                .foregroundStyle(on ? T.accent : T.text3).frame(width: 20, alignment: .trailing)
+                .foregroundStyle(on ? T.accent : T.text3).frame(width: 20.z, alignment: .trailing)
             Text(text.isEmpty ? "(attachment)" : text).font(T.ui(12.5)).foregroundStyle(on ? T.text : T.text2)
                 .lineLimit(2).frame(maxWidth: .infinity, alignment: .leading)
             if ts > 0 { Text(Fmt.clock(ts)).font(T.ui(10.5)).foregroundStyle(T.text3).monospacedDigit() }
         }
-        .padding(.horizontal, 8).padding(.vertical, 6)
-        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(on ? T.accentSoft : hover.v ? T.hover : .clear))
+        .padding(.horizontal, 8.z).padding(.vertical, 6.z)
+        .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(on ? T.accentSoft : hover.v ? T.hover : .clear))
         .contentShape(Rectangle())
         .onTapGesture(perform: action)
         .hoverBox(hover)
@@ -320,10 +320,10 @@ struct FlashMark: View {
 
     var body: some View {
         let on = flash.v == index
-        RoundedRectangle(cornerRadius: 12, style: .continuous)
+        RoundedRectangle(cornerRadius: 12.z, style: .continuous)
             .fill(T.accent.opacity(on ? 0.1 : 0))
-            .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(T.accent.opacity(on ? 0.45 : 0), lineWidth: 1))
-            .padding(.horizontal, -14).padding(.vertical, -10)
+            .overlay(RoundedRectangle(cornerRadius: 12.z, style: .continuous).stroke(T.accent.opacity(on ? 0.45 : 0), lineWidth: 1))
+            .padding(.horizontal, -14.z).padding(.vertical, -10.z)
             .allowsHitTesting(false)
     }
 }

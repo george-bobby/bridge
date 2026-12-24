@@ -97,23 +97,23 @@ struct HeaderPill: View {
     @StateObject private var hover = Box(false)
 
     var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: icon).font(.system(size: 11.5, weight: .medium))
+        HStack(spacing: 6.z) {
+            Image(systemName: icon).font(T.ui(11.5, .medium))
                 .foregroundStyle(active ? T.accent : hover.v ? T.text : T.text2)
             if !text.isEmpty { Text(text).font(T.ui(12, .medium)).lineLimit(1) }
             if count > 0 {
                 Text(verbatim: "\(count)").font(T.ui(10.5, .semibold)).monospacedDigit().foregroundStyle(.white)
-                    .padding(.horizontal, 5).frame(minWidth: 16, minHeight: 15)
+                    .padding(.horizontal, 5.z).frame(minWidth: 16.z, minHeight: 15.z)
                     .background(Capsule().fill(T.accent))
                     .contentTransition(.numericText())
             }
-            if chevron { Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(T.text3) }
+            if chevron { Image(systemName: "chevron.down").font(T.ui(8, .bold)).foregroundStyle(T.text3) }
         }
         .foregroundStyle(active || hover.v ? T.text : T.text2)
-        .padding(.horizontal, 9)
-        .frame(height: 28)
-        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(active ? T.accentSoft : hover.v ? T.hover : T.raised.opacity(0.55)))
-        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(active ? T.accent.opacity(0.45) : T.line, lineWidth: 1))
+        .padding(.horizontal, 9.z)
+        .frame(height: 28.z)
+        .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(active ? T.accentSoft : hover.v ? T.hover : T.raised.opacity(0.55)))
+        .overlay(RoundedRectangle(cornerRadius: 7.z, style: .continuous).stroke(active ? T.accent.opacity(0.45) : T.line, lineWidth: 1))
         .contentShape(Rectangle())
         .hoverBox(hover)
         .animation(M.hover, value: active)
@@ -137,7 +137,7 @@ struct PopoverButton<Content: View>: View {
             .help(help)
             .popover(isPresented: $open.v, arrowEdge: .bottom) {
                 VStack(alignment: .leading, spacing: 0) { content() }
-                    .padding(.vertical, 8)
+                    .padding(.vertical, 8.z)
                     .frame(width: width)
             }
     }
@@ -156,16 +156,16 @@ struct IconTabs: View {
     @Namespace private var ns
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 2.z) {
             ForEach(items) { i in
                 let on = selection == i.id
                 Button { withAnimation(M.snappy) { selection = i.id } } label: {
-                    Image(systemName: i.icon).font(.system(size: 12, weight: .medium))
+                    Image(systemName: i.icon).font(T.ui(12, .medium))
                         .foregroundStyle(on ? T.text : T.text3)
-                        .frame(width: 30, height: 22)
+                        .frame(width: 30.z, height: 22.z)
                         .background {
                             if on {
-                                RoundedRectangle(cornerRadius: 6).fill(T.selected)
+                                RoundedRectangle(cornerRadius: 6.z).fill(T.selected)
                                     .shadow(color: T.shade.opacity(0.25), radius: 1.5, y: 0.5)
                                     .matchedGeometryEffect(id: "pill", in: ns)
                             }
@@ -176,9 +176,9 @@ struct IconTabs: View {
                 .help(i.help)
             }
         }
-        .padding(2)
-        .background(RoundedRectangle(cornerRadius: 8).fill(T.raised.opacity(0.7)))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(T.line, lineWidth: 1))
+        .padding(2.z)
+        .background(RoundedRectangle(cornerRadius: 8.z).fill(T.raised.opacity(0.7)))
+        .overlay(RoundedRectangle(cornerRadius: 8.z).stroke(T.line, lineWidth: 1))
         .fixedSize()
     }
 }
@@ -215,12 +215,12 @@ struct PopLabel: View {
     init(_ text: String) { self.text = text }
     var body: some View {
         Text(text).font(T.ui(11, .semibold)).foregroundStyle(T.text3)
-            .padding(.horizontal, 14).padding(.top, 8).padding(.bottom, 4)
+            .padding(.horizontal, 14.z).padding(.top, 8.z).padding(.bottom, 4.z)
     }
 }
 
 struct PopDivider: View {
-    var body: some View { Rectangle().fill(T.line).frame(height: 1).padding(.vertical, 6) }
+    var body: some View { Rectangle().fill(T.line).frame(height: 1).padding(.vertical, 6.z) }
 }
 
 /// A row in a popover: icon, label, and a control on the right.
@@ -230,14 +230,14 @@ struct PopRow<Trailing: View>: View {
     @ViewBuilder var trailing: () -> Trailing
 
     var body: some View {
-        HStack(spacing: 9) {
-            Image(systemName: icon).font(.system(size: 12, weight: .medium)).foregroundStyle(T.text2).frame(width: 16)
+        HStack(spacing: 9.z) {
+            Image(systemName: icon).font(T.ui(12, .medium)).foregroundStyle(T.text2).frame(width: 16.z)
             Text(label).font(T.ui(12.5)).foregroundStyle(T.text)
-            Spacer(minLength: 8)
+            Spacer(minLength: 8.z)
             trailing()
         }
-        .padding(.horizontal, 14)
-        .frame(height: 32)
+        .padding(.horizontal, 14.z)
+        .frame(height: 32.z)
     }
 }
 
@@ -251,17 +251,17 @@ struct PopCheckRow<Icon: View>: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 9) {
-                icon().frame(width: 16)
+            HStack(spacing: 9.z) {
+                icon().frame(width: 16.z)
                 Text(label).font(T.ui(12.5)).foregroundStyle(T.text).lineLimit(1)
-                Spacer(minLength: 8)
-                Image(systemName: "checkmark").font(.system(size: 10.5, weight: .bold)).foregroundStyle(T.accent)
+                Spacer(minLength: 8.z)
+                Image(systemName: "checkmark").font(T.ui(10.5, .bold)).foregroundStyle(T.accent)
                     .opacity(on ? 1 : 0).scaleEffect(on ? 1 : 0.6)
             }
-            .padding(.horizontal, 10)
-            .frame(height: 30)
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(hover.v ? T.hover : .clear))
-            .padding(.horizontal, 4)
+            .padding(.horizontal, 10.z)
+            .frame(height: 30.z)
+            .background(RoundedRectangle(cornerRadius: 6.z, style: .continuous).fill(hover.v ? T.hover : .clear))
+            .padding(.horizontal, 4.z)
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -274,14 +274,14 @@ struct PopCheckRow<Icon: View>: View {
 struct LSwitch: ToggleStyle {
     func makeBody(configuration: Configuration) -> some View {
         Button { withAnimation(M.snappy) { configuration.isOn.toggle() } } label: {
-            HStack(spacing: 8) {
+            HStack(spacing: 8.z) {
                 configuration.label
                 ZStack(alignment: configuration.isOn ? .trailing : .leading) {
                     Capsule().fill(configuration.isOn ? T.accent : T.line)
-                    Circle().fill(.white).frame(width: 12, height: 12).padding(2)
+                    Circle().fill(.white).frame(width: 12.z, height: 12.z).padding(2.z)
                         .shadow(color: T.shade.opacity(0.3), radius: 1, y: 0.5)
                 }
-                .frame(width: 28, height: 16)
+                .frame(width: 28.z, height: 16.z)
             }
             .contentShape(Rectangle())
         }
@@ -309,14 +309,14 @@ struct ValueMenu: View {
                 }
             }
         } label: {
-            HStack(spacing: 5) {
-                Image(systemName: current.icon).font(.system(size: 10.5, weight: .medium)).foregroundStyle(T.text2)
+            HStack(spacing: 5.z) {
+                Image(systemName: current.icon).font(T.ui(10.5, .medium)).foregroundStyle(T.text2)
                 Text(current.label).font(T.ui(12, .medium)).foregroundStyle(T.text)
-                Image(systemName: "chevron.up.chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(T.text3)
+                Image(systemName: "chevron.up.chevron.down").font(T.ui(8, .bold)).foregroundStyle(T.text3)
             }
-            .padding(.horizontal, 8).frame(height: 24)
-            .background(RoundedRectangle(cornerRadius: 6).fill(T.raised))
-            .overlay(RoundedRectangle(cornerRadius: 6).stroke(T.line, lineWidth: 1))
+            .padding(.horizontal, 8.z).frame(height: 24.z)
+            .background(RoundedRectangle(cornerRadius: 6.z).fill(T.raised))
+            .overlay(RoundedRectangle(cornerRadius: 6.z).stroke(T.line, lineWidth: 1))
             .contentShape(Rectangle())
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
@@ -329,7 +329,7 @@ struct PropChips: View {
     @Binding var selected: Set<String>
 
     var body: some View {
-        FlowRows(spacing: 6) {
+        FlowRows(spacing: 6.z) {
             ForEach(options, id: \.id) { o in
                 let on = selected.contains(o.id)
                 Button {
@@ -337,15 +337,15 @@ struct PropChips: View {
                 } label: {
                     Text(o.label).font(T.ui(11.5, .medium))
                         .foregroundStyle(on ? T.text : T.text3)
-                        .padding(.horizontal, 8).frame(height: 22)
-                        .background(RoundedRectangle(cornerRadius: 5).fill(on ? T.selected : .clear))
-                        .overlay(RoundedRectangle(cornerRadius: 5).stroke(on ? T.text3.opacity(0.6) : T.line, lineWidth: 1))
+                        .padding(.horizontal, 8.z).frame(height: 22.z)
+                        .background(RoundedRectangle(cornerRadius: 5.z).fill(on ? T.selected : .clear))
+                        .overlay(RoundedRectangle(cornerRadius: 5.z).stroke(on ? T.text3.opacity(0.6) : T.line, lineWidth: 1))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
         }
-        .padding(.horizontal, 14).padding(.bottom, 4)
+        .padding(.horizontal, 14.z).padding(.bottom, 4.z)
     }
 }
 
@@ -386,11 +386,11 @@ struct FilterChip: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            Text(label).font(T.ui(11.5)).foregroundStyle(T.text3).padding(.leading, 8).padding(.trailing, 5)
-            Text(value).font(T.ui(11.5, .medium)).foregroundStyle(T.text).lineLimit(1).padding(.trailing, 6)
+            Text(label).font(T.ui(11.5)).foregroundStyle(T.text3).padding(.leading, 8.z).padding(.trailing, 5.z)
+            Text(value).font(T.ui(11.5, .medium)).foregroundStyle(T.text).lineLimit(1).padding(.trailing, 6.z)
             Button(action: clear) {
-                Image(systemName: "xmark").font(.system(size: 8.5, weight: .bold)).foregroundStyle(hover.v ? T.text : T.text3)
-                    .frame(width: 20, height: 22)
+                Image(systemName: "xmark").font(T.ui(8.5, .bold)).foregroundStyle(hover.v ? T.text : T.text3)
+                    .frame(width: 20.z, height: 22.z)
                     .background(hover.v ? T.hover : .clear)
                     .contentShape(Rectangle())
             }
@@ -398,10 +398,10 @@ struct FilterChip: View {
             .hoverBox(hover)
             .overlay(alignment: .leading) { Rectangle().fill(T.line).frame(width: 1) }
         }
-        .frame(height: 22)
-        .background(RoundedRectangle(cornerRadius: 6).fill(T.raised))
-        .overlay(RoundedRectangle(cornerRadius: 6).stroke(T.line, lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: 6))
+        .frame(height: 22.z)
+        .background(RoundedRectangle(cornerRadius: 6.z).fill(T.raised))
+        .overlay(RoundedRectangle(cornerRadius: 6.z).stroke(T.line, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 6.z))
         .transition(.scale(scale: 0.9).combined(with: .opacity))
     }
 }

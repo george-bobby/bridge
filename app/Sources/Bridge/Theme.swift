@@ -204,16 +204,16 @@ struct StatusIcon: View {
                 Pie(fraction: kind == .review ? 0.75 : 0.5).fill(c).padding(size * 0.2)
             case .done:
                 Circle().fill(c)
-                Image(systemName: "checkmark").font(.system(size: size * 0.5, weight: .heavy)).foregroundStyle(T.panel)
+                Image(systemName: "checkmark").font(T.ui(size * 0.5, .heavy)).foregroundStyle(T.panel)
             case .canceled:
                 Circle().fill(c)
-                Image(systemName: "xmark").font(.system(size: size * 0.45, weight: .heavy)).foregroundStyle(T.panel)
+                Image(systemName: "xmark").font(T.ui(size * 0.45, .heavy)).foregroundStyle(T.panel)
             case .triage:
                 Circle().stroke(c, lineWidth: 1.5)
                 Circle().fill(c).padding(size * 0.3)
             case .attention:
                 Circle().fill(c)
-                Text("!").font(.system(size: size * 0.7, weight: .heavy)).foregroundStyle(T.panel)
+                Text("!").font(T.ui(size * 0.7, .heavy)).foregroundStyle(T.panel)
             }
         }
         .frame(width: size, height: size)
@@ -256,22 +256,22 @@ struct PriorityIcon: View {
     var body: some View {
         Group {
             if priority == 1 {
-                RoundedRectangle(cornerRadius: 3).fill(T.orange)
-                    .overlay(Text("!").font(.system(size: 10, weight: .heavy)).foregroundStyle(.white))
+                RoundedRectangle(cornerRadius: 3.z).fill(T.orange)
+                    .overlay(Text("!").font(T.ui(10, .heavy)).foregroundStyle(.white))
             } else if priority == 0 {
-                HStack(spacing: 1.5) { ForEach(0..<3, id: \.self) { _ in Capsule().fill(T.text3).frame(width: 2.5, height: 1.6) } }
+                HStack(spacing: 1.5.z) { ForEach(0..<3, id: \.self) { _ in Capsule().fill(T.text3).frame(width: 2.5.z, height: 1.6.z) } }
             } else {
                 let lit = priority == 2 ? 3 : priority == 3 ? 2 : 1
-                HStack(alignment: .bottom, spacing: 1.5) {
+                HStack(alignment: .bottom, spacing: 1.5.z) {
                     ForEach(0..<3, id: \.self) { i in
                         RoundedRectangle(cornerRadius: 0.8)
                             .fill(i < lit ? T.text2 : T.text3.opacity(0.45))
-                            .frame(width: 3, height: CGFloat(5 + i * 3))
+                            .frame(width: 3.z, height: CGFloat(5 + i * 3))
                     }
                 }
             }
         }
-        .frame(width: 14, height: 14)
+        .frame(width: 14.z, height: 14.z)
     }
 }
 
@@ -285,16 +285,16 @@ struct Chip: View {
     var mono = false
 
     var body: some View {
-        HStack(spacing: 4) {
-            if let dot { Circle().fill(dot).frame(width: 6, height: 6) }
-            if let icon { Image(systemName: icon).font(.system(size: 9.5, weight: .semibold)) }
+        HStack(spacing: 4.z) {
+            if let dot { Circle().fill(dot).frame(width: 6.z, height: 6.z) }
+            if let icon { Image(systemName: icon).font(T.ui(9.5, .semibold)) }
             Text(text).font(mono ? T.mono(10.5, .medium) : T.ui(11, .medium)).lineLimit(1)
         }
         .foregroundStyle(tint ?? T.text2)
-        .padding(.horizontal, 7)
-        .frame(height: 22)
-        .background(RoundedRectangle(cornerRadius: 5).fill((tint ?? T.text3).opacity(tint == nil ? 0.0 : 0.10)))
-        .overlay(RoundedRectangle(cornerRadius: 5).stroke(tint == nil ? T.line : (tint ?? T.line).opacity(0.25), lineWidth: 1))
+        .padding(.horizontal, 7.z)
+        .frame(height: 22.z)
+        .background(RoundedRectangle(cornerRadius: 5.z).fill((tint ?? T.text3).opacity(tint == nil ? 0.0 : 0.10)))
+        .overlay(RoundedRectangle(cornerRadius: 5.z).stroke(tint == nil ? T.line : (tint ?? T.line).opacity(0.25), lineWidth: 1))
         .fixedSize()
     }
 }
@@ -307,7 +307,7 @@ struct Avatar: View {
     var body: some View {
         ZStack {
             Circle().fill(Avatar.color(for: name))
-            Text(Avatar.initials(name)).font(.system(size: size * 0.42, weight: .semibold)).foregroundStyle(.white)
+            Text(Avatar.initials(name)).font(T.ui(size * 0.42, .semibold)).foregroundStyle(.white)
             if let u = URL(string: url), isWebLink(u) {
                 AsyncImage(url: u) { img in img.resizable().scaledToFill() } placeholder: { Color.clear }
                     .clipShape(Circle())
@@ -332,9 +332,9 @@ struct Kbd: View {
     let keys: String
     var body: some View {
         Text(keys).font(T.ui(10.5, .medium)).foregroundStyle(T.text3)
-            .padding(.horizontal, 5).frame(minWidth: 18, minHeight: 18)
-            .background(RoundedRectangle(cornerRadius: 4).fill(T.raised))
-            .overlay(RoundedRectangle(cornerRadius: 4).stroke(T.line, lineWidth: 1))
+            .padding(.horizontal, 5.z).frame(minWidth: 18.z, minHeight: 18.z)
+            .background(RoundedRectangle(cornerRadius: 4.z).fill(T.raised))
+            .overlay(RoundedRectangle(cornerRadius: 4.z).stroke(T.line, lineWidth: 1))
     }
 }
 
@@ -351,7 +351,7 @@ struct HoverRow<Content: View>: View {
     var body: some View {
         content()
             .frame(minHeight: height)
-            .padding(.horizontal, 20)
+            .padding(.horizontal, 20.z)
             .background(selected ? T.selected : hover.v ? T.hover : Color.clear)
             .overlay(alignment: .bottom) { if divider { RowDivider() } }
             .contentShape(Rectangle())
@@ -373,15 +373,15 @@ struct GroupHeader<Trailing: View>: View {
     @ViewBuilder var trailing: () -> Trailing
 
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 8.z) {
             if let icon { icon }
             Text(title).font(T.ui(12.5, .medium)).foregroundStyle(T.text)
             if let count { Text(verbatim: "\(count)").font(T.ui(12)).foregroundStyle(T.text3) }
             Spacer()
             trailing()
         }
-        .padding(.horizontal, 20)
-        .frame(height: 38)
+        .padding(.horizontal, 20.z)
+        .frame(height: 38.z)
         .background(T.raised.opacity(0.55))
     }
 }
@@ -401,14 +401,14 @@ struct PageHeader<Actions: View>: View {
     @ViewBuilder var actions: () -> Actions
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 10.z) {
             if let icon { NavIcon(icon: icon, size: 13).foregroundStyle(T.text2) }
             Text(title).font(T.ui(14, .semibold)).foregroundStyle(T.text)
             if !subtitle.isEmpty { Text(subtitle).font(T.ui(12.5)).foregroundStyle(T.text3).lineLimit(1) }
             Spacer()
             actions()
         }
-        .padding(.horizontal, 20)
+        .padding(.horizontal, 20.z)
         .padding(.leading, model.sidebarHidden ? T.lightsInset : 0)
         .frame(height: T.headerHeight)
         .overlay(alignment: .bottom) { Rectangle().fill(T.line).frame(height: 1) }
@@ -480,7 +480,7 @@ struct IconFace: View {
 
     var body: some View {
         Image(systemName: icon)
-            .font(.system(size: B.glyph(size), weight: .medium))
+            .font(T.ui(B.glyph(size), .medium))
             .foregroundStyle(!enabled ? T.text3.opacity(0.5) : tint ?? (hover.v || on ? T.text : T.text2))
             // A symbol effect stops as soon as `spinning` goes false; a
             // repeatForever rotation could keep turning after the load ended.
@@ -556,7 +556,7 @@ private struct LButtonBody<Label: View>: View {
             .font(T.ui(height < B.regular ? 11.5 : 12.5, .medium))
             .labelStyle(ButtonLabel())
             .foregroundStyle(kind == .primary ? .white : kind == .danger ? T.red : T.text)
-            .padding(.horizontal, square ? 0 : height < B.regular ? 9 : 12)
+            .padding(.horizontal, square ? 0 : height < B.regular ? 9.z : 12.z)
             .frame(width: square ? height : nil, height: height)
             .background(shape.fill(fill))
             .overlay(shape.fill(.white.opacity(kind == .primary && hover.v ? 0.08 : 0)))
@@ -572,8 +572,8 @@ private struct LButtonBody<Label: View>: View {
 /// Icon and title in a button, spaced and sized the same everywhere.
 struct ButtonLabel: LabelStyle {
     func makeBody(configuration: Configuration) -> some View {
-        HStack(spacing: 6) {
-            configuration.icon.font(.system(size: 11, weight: .semibold))
+        HStack(spacing: 6.z) {
+            configuration.icon.font(T.ui(11, .semibold))
             configuration.title
         }
     }
@@ -585,16 +585,16 @@ struct EmptyState<Action: View>: View {
     var detail: String = ""
     @ViewBuilder var action: () -> Action
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 10.z) {
             NavIcon(icon: icon, size: Brand.of(icon) == nil ? 30 : 26, weight: .light).foregroundStyle(T.text3)
-                .frame(width: 64, height: 64)
+                .frame(width: 64.z, height: 64.z)
                 .background(Circle().fill(T.raised.opacity(0.6)))
             Text(title).font(T.ui(14, .medium)).foregroundStyle(T.text2)
-            if !detail.isEmpty { Text(detail).font(T.ui(12)).foregroundStyle(T.text3).multilineTextAlignment(.center).frame(maxWidth: 340) }
+            if !detail.isEmpty { Text(detail).font(T.ui(12)).foregroundStyle(T.text3).multilineTextAlignment(.center).frame(maxWidth: 340.z) }
             action()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .padding(40)
+        .padding(40.z)
     }
 }
 
@@ -615,10 +615,10 @@ struct LField: View {
             .textFieldStyle(.plain)
             .font(T.ui(13))
             .focused($focused)
-            .padding(.horizontal, 10)
-            .frame(height: 32)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(T.raised))
-            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(focused ? T.accent.opacity(0.7) : T.line, lineWidth: 1))
+            .padding(.horizontal, 10.z)
+            .frame(height: 32.z)
+            .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(T.raised))
+            .overlay(RoundedRectangle(cornerRadius: 7.z, style: .continuous).stroke(focused ? T.accent.opacity(0.7) : T.line, lineWidth: 1))
             .shadow(color: T.accent.opacity(focused ? 0.25 : 0), radius: 4)
             .animation(M.hover, value: focused)
             .onSubmit(onSubmit)
@@ -653,12 +653,12 @@ extension AnyTransition {
     /// Route changes: the new page eases up a few points as it fades in; the
     /// old one fades out quickly so two heavy pages overlap only briefly.
     static var page: AnyTransition {
-        .asymmetric(insertion: .opacity.combined(with: .offset(y: 4)),
+        .asymmetric(insertion: .opacity.combined(with: .offset(y: 4.z)),
                     removal: .opacity.animation(M.exit))
     }
     /// Popovers and sheets: grow from just under full size at the top edge.
     static var panel: AnyTransition {
-        .asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.97, anchor: .top)).combined(with: .offset(y: -6)),
+        .asymmetric(insertion: .opacity.combined(with: .scale(scale: 0.97, anchor: .top)).combined(with: .offset(y: -6.z)),
                     removal: .opacity.combined(with: .scale(scale: 0.98, anchor: .top)).animation(M.exit))
     }
 }
@@ -699,7 +699,7 @@ struct Rise: ViewModifier {
     func body(content: Content) -> some View {
         content
             .opacity(shown.v ? 1 : 0)
-            .offset(y: shown.v ? 0 : 8)
+            .offset(y: shown.v ? 0 : 8.z)
             .onAppear { if !shown.v { withAnimation(M.snappy.delay(delay)) { shown.v = true } } }
     }
 }
@@ -813,9 +813,9 @@ struct SearchField: View {
     @StateObject private var hover = Box(false)
 
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
-        HStack(spacing: 6) {
-            Image(systemName: "magnifyingglass").font(.system(size: 11, weight: .semibold))
+        let shape = RoundedRectangle(cornerRadius: 7.z, style: .continuous)
+        HStack(spacing: 6.z) {
+            Image(systemName: "magnifyingglass").font(T.ui(11, .semibold))
                 .foregroundStyle(focused || !text.isEmpty ? T.accent : T.text3)
             TextField("", text: $text, prompt: Text(placeholder).foregroundStyle(T.text3))
                 .textFieldStyle(.plain).font(T.ui(12.5)).foregroundStyle(T.text)
@@ -823,7 +823,7 @@ struct SearchField: View {
                 .onExitCommand { if text.isEmpty { focused = false } else { text = "" } }
             if !text.isEmpty {
                 Button { text = "" } label: {
-                    Image(systemName: "xmark.circle.fill").font(.system(size: 11.5)).foregroundStyle(T.text3)
+                    Image(systemName: "xmark.circle.fill").font(T.ui(11.5)).foregroundStyle(T.text3)
                 }
                 .buttonStyle(.plain).help("Clear (Esc)")
                 .transition(.scale.combined(with: .opacity))
@@ -831,7 +831,7 @@ struct SearchField: View {
                 Text("⌘F").font(T.ui(10.5, .medium)).foregroundStyle(T.text3.opacity(0.8)).transition(.opacity)
             }
         }
-        .padding(.horizontal, 9).frame(height: 28)
+        .padding(.horizontal, 9.z).frame(height: 28.z)
         .background(shape.fill(focused ? T.panel : hover.v ? T.hover : T.raised.opacity(0.55)))
         .overlay(shape.stroke(focused ? T.accent.opacity(0.65) : T.line, lineWidth: 1))
         .shadow(color: focused ? T.accent.opacity(0.25) : .clear, radius: 6)
@@ -858,26 +858,26 @@ struct SlidingTabs: View {
     @Namespace private var ns
 
     var body: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 2.z) {
             ForEach(tabs) { t in
                 let on = selection == t.id
                 Button { withAnimation(M.snappy) { selection = t.id } } label: {
-                    HStack(spacing: 6) {
-                        if let icon = t.icon { Image(systemName: icon).font(.system(size: 10.5, weight: .medium)) }
+                    HStack(spacing: 6.z) {
+                        if let icon = t.icon { Image(systemName: icon).font(T.ui(10.5, .medium)) }
                         Text(t.label).font(T.ui(12, .medium))
                         if t.count > 0 {
                             Text(verbatim: "\(t.count)").font(T.ui(10.5, .semibold)).monospacedDigit()
                                 .foregroundStyle(t.hot ? .white : T.text2)
-                                .padding(.horizontal, 5).frame(minHeight: 15)
+                                .padding(.horizontal, 5.z).frame(minHeight: 15.z)
                                 .background(Capsule().fill(t.hot ? T.orange : T.line))
                                 .contentTransition(.numericText())
                         }
                     }
                     .foregroundStyle(on ? T.text : T.text2)
-                    .padding(.horizontal, 11).frame(height: 26)
+                    .padding(.horizontal, 11.z).frame(height: 26.z)
                     .background {
                         if on {
-                            RoundedRectangle(cornerRadius: 6).fill(T.selected)
+                            RoundedRectangle(cornerRadius: 6.z).fill(T.selected)
                                 .shadow(color: T.shade.opacity(0.25), radius: 1.5, y: 0.5)
                                 .matchedGeometryEffect(id: "pill", in: ns)
                         }
@@ -887,9 +887,9 @@ struct SlidingTabs: View {
                 .buttonStyle(.plain)
             }
         }
-        .padding(2)
-        .background(RoundedRectangle(cornerRadius: 8).fill(T.raised.opacity(0.7)))
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(T.lineSoft, lineWidth: 1))
+        .padding(2.z)
+        .background(RoundedRectangle(cornerRadius: 8.z).fill(T.raised.opacity(0.7)))
+        .overlay(RoundedRectangle(cornerRadius: 8.z).stroke(T.lineSoft, lineWidth: 1))
         .fixedSize()
     }
 }

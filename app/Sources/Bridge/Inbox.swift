@@ -16,10 +16,10 @@ struct InboxView: View {
             header
             Text(hint).font(T.ui(12)).foregroundStyle(T.text3)
                 .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 20).padding(.vertical, 12)
+                .padding(.horizontal, 20.z).padding(.vertical, 12.z)
             Hairline()
             ScrollView {
-                LazyVStack(spacing: 0) { content }.padding(.bottom, 14)
+                LazyVStack(spacing: 0) { content }.padding(.bottom, 14.z)
             }
         }
         .onAppear(perform: load)
@@ -114,20 +114,20 @@ struct InboxAskRow: View {
     var typed: String { answer.v.trimmingCharacters(in: .whitespacesAndNewlines) }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 14.z) {
             summary
             if !options.isEmpty { choices }
             controls
         }
-        .padding(18)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(T.raised.opacity(0.45)))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(T.line, lineWidth: 1))
-        .padding(.horizontal, 20).padding(.top, 14)
+        .padding(18.z)
+        .background(RoundedRectangle(cornerRadius: 12.z, style: .continuous).fill(T.raised.opacity(0.45)))
+        .overlay(RoundedRectangle(cornerRadius: 12.z, style: .continuous).stroke(T.line, lineWidth: 1))
+        .padding(.horizontal, 20.z).padding(.top, 14.z)
     }
 
     var summary: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 8.z) {
+            HStack(spacing: 8.z) {
                 Chip(text: style.label, icon: style.icon, tint: style.tint)
                 Text(d["title"].nonEmpty ?? d["taskId"].string).font(T.ui(12.5, .medium)).foregroundStyle(T.text2).lineLimit(1)
                 Spacer()
@@ -147,10 +147,10 @@ struct InboxAskRow: View {
     }
 
     var choices: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 6.z) {
             ForEach(options, id: \.self) { o in
                 Button { pick(o) } label: {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 8.z) {
                         Text(o["key"].string).font(T.mono(11.5, .semibold))
                         Text(inline(o["label"].string)).lineLimit(1)
                         if o["recommended"].bool { Text("Recommended").font(T.ui(11, .medium)).opacity(0.75) }
@@ -163,7 +163,7 @@ struct InboxAskRow: View {
     }
 
     var controls: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 8.z) {
             if kind != "digest" { LField(placeholder: style.placeholder, text: $answer.v) { send() } } else { Spacer() }
             if kind == "question" {
                 Button(style.verb) { send() }.buttonStyle(LButton(options.isEmpty ? .primary : .secondary)).disabled(typed.isEmpty)
@@ -210,20 +210,20 @@ struct PermissionRow: View {
     @StateObject private var busy = Box(false)
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 14) {
+        VStack(alignment: .leading, spacing: 14.z) {
             summary
             controls
         }
-        .padding(18)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(T.raised.opacity(0.45)))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(T.orange.opacity(0.4), lineWidth: 1))
-        .padding(.horizontal, 20).padding(.top, 14)
+        .padding(18.z)
+        .background(RoundedRectangle(cornerRadius: 12.z, style: .continuous).fill(T.raised.opacity(0.45)))
+        .overlay(RoundedRectangle(cornerRadius: 12.z, style: .continuous).stroke(T.orange.opacity(0.4), lineWidth: 1))
+        .padding(.horizontal, 20.z).padding(.top, 14.z)
         .disabled(busy.v)
     }
 
     var summary: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 8) {
+        VStack(alignment: .leading, spacing: 8.z) {
+            HStack(spacing: 8.z) {
                 Chip(text: "Permission", icon: "lock.open.fill", tint: T.orange)
                 Text(p["title"].nonEmpty ?? p["runId"].string).font(T.ui(12.5, .medium)).foregroundStyle(T.text2).lineLimit(1)
                 Spacer()
@@ -231,8 +231,8 @@ struct PermissionRow: View {
             }
             Text("Allow \(p["display"].nonEmpty ?? p["tool"].string)?").font(T.ui(14, .semibold)).foregroundStyle(T.text)
             RichText(plain: p["command"].nonEmpty ?? p["summary"].string, font: .monospacedSystemFont(ofSize: 11.5, weight: .regular), color: NT.text)
-                .padding(10).frame(maxWidth: .infinity, alignment: .leading)
-                .background(RoundedRectangle(cornerRadius: 6).fill(T.panel))
+                .padding(10.z).frame(maxWidth: .infinity, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 6.z).fill(T.panel))
             if let d = p["description"].nonEmpty { Text(inline(d)).font(T.ui(12.5)).foregroundStyle(T.text2) }
             if let r = p["reason"].nonEmpty { Text(inline(r)).font(T.ui(12)).foregroundStyle(T.orange) }
             Text(p["always"].bool ? "Allow runs it once; Always allow also trusts the rules the agent proposed for calls like it." : "This call is gated by the harness policy; Allow runs it once.")
@@ -245,7 +245,7 @@ struct PermissionRow: View {
     }
 
     var controls: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 8.z) {
             Button("Deny") { reply("deny") }.buttonStyle(LButton(.danger))
             Button("Allow") { reply("allow") }.buttonStyle(LButton(.primary))
             if p["always"].bool { Button("Always allow") { reply("allow", always: true) }.buttonStyle(LButton()).help("Trust the rules the agent proposed for calls like this one") }
@@ -267,18 +267,18 @@ struct DecisionRow: View {
     let t: JSON
     var body: some View {
         HoverRow(height: 50) {
-            HStack(spacing: 12) {
+            HStack(spacing: 12.z) {
                 Button { Task { await model.tickOff(t["key"].string) } } label: {
-                    Image(systemName: "circle").font(.system(size: 14)).foregroundStyle(T.text3)
+                    Image(systemName: "circle").font(T.ui(14)).foregroundStyle(T.text3)
                 }
                 .buttonStyle(.plain).help("Tick it off: it's decided")
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 2.z) {
                     Text(inline(t["text"].string)).font(T.ui(13)).foregroundStyle(T.text).lineLimit(2)
                     if let title = t["title"].nonEmpty { Text("From \(title)").font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1) }
                 }
                 Spacer()
             }
-            .padding(.vertical, 8)
+            .padding(.vertical, 8.z)
         }
         .onTapGesture { if let id = t["taskId"].nonEmpty { model.open(id) } }
         .help(t["taskId"].nonEmpty == nil ? "" : "Open the session")
@@ -295,8 +295,8 @@ struct ActivityRow: View {
     let e: JSON
     var body: some View {
         HoverRow(height: 34) {
-            HStack(spacing: 10) {
-                Text(Fmt.clock(e["at"].double)).font(T.ui(11.5)).foregroundStyle(T.text3).frame(width: 90, alignment: .leading)
+            HStack(spacing: 10.z) {
+                Text(Fmt.clock(e["at"].double)).font(T.ui(11.5)).foregroundStyle(T.text3).frame(width: 90.z, alignment: .leading)
                 Chip(text: e["name"].string)
                 Text(e["text"].string).font(T.ui(12.5)).foregroundStyle(T.text2).lineLimit(1)
                 Spacer()

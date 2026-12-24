@@ -80,7 +80,7 @@ struct OrchestratorPanel: View {
                 PaneContent(run: s.id, tab: "chat").id(s.id)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+                ProgressView().controlSize(.small.z).frame(maxWidth: .infinity, maxHeight: .infinity)
                     .task(id: "\(pid)|\(model.connected)") { if model.connected { await model.ensureOrchestrator(pid) } }
             }
         }
@@ -96,11 +96,11 @@ struct PanelHeader: View {
     var body: some View {
         let s = model.panelSession
         let live = s.map { model.isLive($0) && !model.isAwaiting($0) } ?? false
-        HStack(spacing: 8) {
+        HStack(spacing: 8.z) {
             ZStack {
-                if live { LiveIcon(size: 11) } else { Image(systemName: "sparkles").font(.system(size: 12)).foregroundStyle(T.purple) }
+                if live { LiveIcon(size: 11) } else { Image(systemName: "sparkles").font(T.ui(12)).foregroundStyle(T.purple) }
             }
-            .frame(width: 14)
+            .frame(width: 14.z)
             .help(live ? "The orchestrator is working" : "The orchestrator: hand it work, it starts workers and follows them")
             // Narrow, the Git button and the relay switch drop their labels.
             ViewThatFits(in: .horizontal) {
@@ -111,14 +111,14 @@ struct PanelHeader: View {
             if let s { MoreMenu(size: B.small) { SessionMenu(session: s) } }
             IconButton(icon: "arrow.right.to.line", help: "Collapse (\(KeyMap.shared.label("panel")))", size: B.small) { model.togglePanel() }
         }
-        .padding(.leading, 14).padding(.trailing, 8)
+        .padding(.leading, 14.z).padding(.trailing, 8.z)
         .frame(height: T.headerHeight)
         .overlay(alignment: .bottom) { Rectangle().fill(T.line).frame(height: 1) }
         .animation(M.snappy, value: live)
     }
 
     func controls(compact: Bool) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 8.z) {
             OrchestratorProjectPicker(projectId: projectId)
             GitButton(projectId: projectId, compact: compact)
             RelaySwitch(projectId: projectId, compact: compact)
@@ -177,7 +177,7 @@ struct RelaySwitch: View {
 
     var body: some View {
         let on = model.project(projectId)?.relay ?? false
-        HStack(spacing: 6) {
+        HStack(spacing: 6.z) {
             if !compact { Text("Relay").font(T.ui(12, .medium)).foregroundStyle(on ? T.text : T.text2) }
             SToggle(on: Binding(get: { on }, set: { v in Task { await model.setRelay(projectId, v) } }))
         }
@@ -193,21 +193,21 @@ struct PanelStrip: View {
 
     var body: some View {
         let s = model.panelSession
-        VStack(spacing: 10) {
+        VStack(spacing: 10.z) {
             IconButton(icon: "arrow.left.to.line", help: "Expand the orchestrator (\(KeyMap.shared.label("panel")))", size: B.small) { model.togglePanel() }
-                .padding(.top, 10)
+                .padding(.top, 10.z)
             ZStack {
                 if let s, model.isLive(s) && !model.isAwaiting(s) { LiveIcon(size: 11) }
-                else { Image(systemName: "sparkles").font(.system(size: 12)).foregroundStyle(T.purple) }
+                else { Image(systemName: "sparkles").font(T.ui(12)).foregroundStyle(T.purple) }
             }
             .overlay(alignment: .topTrailing) {
-                if let s, s.unread && !model.isLive(s) { Circle().fill(T.accent).frame(width: 6, height: 6).offset(x: 4, y: -3) }
+                if let s, s.unread && !model.isLive(s) { Circle().fill(T.accent).frame(width: 6.z, height: 6.z).offset(x: 4.z, y: -3.z) }
             }
             GeometryReader { g in
                 Text(s.map(model.orchestratorTitle) ?? "Orchestrator")
                     .font(T.ui(12.5, .medium)).foregroundStyle(hover.v ? T.text : T.text2)
                     .lineLimit(1)
-                    .frame(width: g.size.height, height: 20, alignment: .leading)
+                    .frame(width: g.size.height, height: 20.z, alignment: .leading)
                     .rotationEffect(.degrees(90))
                     .frame(width: g.size.width, height: g.size.height)
             }
@@ -232,7 +232,7 @@ struct PanelDivider: View {
         Rectangle().fill(hover.v || start.v != nil ? T.accent.opacity(0.7) : T.line)
             .frame(width: 1)
             .overlay {
-                Color.clear.frame(width: 9).contentShape(Rectangle())
+                Color.clear.frame(width: 9.z).contentShape(Rectangle())
                     .onHover { inside in
                         withAnimation(M.hover) { hover.v = inside }
                         if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
@@ -265,19 +265,19 @@ struct ProjectPage: View {
                 Button { model.compose(in: projectId) } label: { Label("New task", systemImage: "square.and.pencil") }.buttonStyle(LButton())
                     .help("Write up a task yourself (\(KeyMap.shared.label("new-task")))")
             }
-            VStack(spacing: 14) {
-                Image(systemName: "sparkles").font(.system(size: 26, weight: .light)).foregroundStyle(T.purple)
-                    .frame(width: 64, height: 64)
+            VStack(spacing: 14.z) {
+                Image(systemName: "sparkles").font(T.ui(26, .light)).foregroundStyle(T.purple)
+                    .frame(width: 64.z, height: 64.z)
                     .background(Circle().fill(T.purple.opacity(0.1)))
                 Text("Start a worker with the orchestrator").font(T.ui(17, .semibold)).foregroundStyle(T.text)
                 Text("Tell it what you need in the panel on the right: it writes up the task, starts a worker\(p.map { $0.root ? "" : " in \($0.name)" } ?? "") and follows it through review and CI.")
-                    .font(T.ui(13)).foregroundStyle(T.text2).multilineTextAlignment(.center).frame(maxWidth: 400)
+                    .font(T.ui(13)).foregroundStyle(T.text2).multilineTextAlignment(.center).frame(maxWidth: 400.z)
                 Button { model.showOrchestrator(projectId) } label: { Label(model.panelCollapsed ? "Show the orchestrator" : "Ask the orchestrator", systemImage: "arrow.right") }
                     .buttonStyle(LButton(.primary))
                     .help("Put the cursor in its composer (\(KeyMap.shared.label("orchestrator")))")
-                    .padding(.top, 4)
+                    .padding(.top, 4.z)
             }
-            .padding(40)
+            .padding(40.z)
             .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }
@@ -299,7 +299,7 @@ struct GitPage: View {
             if model.sessions.contains(where: { $0.id == run }) {
                 SourceControlView(runId: run)
             } else {
-                ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+                ProgressView().controlSize(.small.z).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
     }
@@ -326,14 +326,14 @@ struct OrchestratorAsks: View {
 
     var body: some View {
         if model.isOrchestratorRun(runId) {
-            HStack(spacing: 6) {
+            HStack(spacing: 6.z) {
                 Spacer(minLength: 0)
                 explain
                 summary
             }
             // In line with the composer's frame (inset 32, 8 above it).
-            .padding(.horizontal, 32).padding(.top, 6).padding(.bottom, -2)
-            .frame(maxWidth: 920)
+            .padding(.horizontal, 32.z).padding(.top, 6.z).padding(.bottom, -2.z)
+            .frame(maxWidth: 920.z)
             .frame(maxWidth: .infinity)
         }
     }
@@ -355,7 +355,7 @@ struct OrchestratorAsks: View {
             Button { Task { await model.brief(runId) } } label: { Label("Summary", systemImage: "sparkles.rectangle.stack") }
                 .buttonStyle(LButton(.ghost, small: true))
                 .tooltip(Self.summaryHelp)
-            Rectangle().fill(T.line).frame(width: 1, height: 14)
+            Rectangle().fill(T.line).frame(width: 1, height: 14.z)
             MoreMenu(help: "", size: B.small, icon: "chevron.down") {
                 ForEach(Self.windows, id: \.0) { w in
                     Button(w.1) { Task { await model.brief(runId, since: w.0) } }

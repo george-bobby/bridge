@@ -52,7 +52,7 @@ extension PullRequest {
 struct PRStateIcon: View {
     let pr: PullRequest
     var body: some View {
-        Image(systemName: pr.stateSymbol).font(.system(size: 12, weight: .semibold)).foregroundStyle(pr.stateTint).frame(width: 16)
+        Image(systemName: pr.stateSymbol).font(T.ui(12, .semibold)).foregroundStyle(pr.stateTint).frame(width: 16.z)
     }
 }
 
@@ -72,8 +72,8 @@ struct PRBadge: View {
     var size: CGFloat = 11.5
 
     var body: some View {
-        HStack(spacing: 3) {
-            Image(systemName: pr.stateSymbol).font(.system(size: size - 1.5, weight: .semibold)).foregroundStyle(pr.stateTint)
+        HStack(spacing: 3.z) {
+            Image(systemName: pr.stateSymbol).font(T.ui(size - 1.5, .semibold)).foregroundStyle(pr.stateTint)
             Text(verbatim: "\(pr.number)").font(T.ui(size)).foregroundStyle(T.text3).monospacedDigit()
             if !pr.open || pr.draft { Text(pr.stateLabel).font(T.ui(size)).foregroundStyle(pr.stateTint) }
         }
@@ -90,8 +90,8 @@ struct ChecksBadge: View {
 
     var body: some View {
         if let (icon, label, tint) = look {
-            HStack(spacing: 3) {
-                Image(systemName: icon).font(.system(size: size - 1.5, weight: .semibold))
+            HStack(spacing: 3.z) {
+                Image(systemName: icon).font(T.ui(size - 1.5, .semibold))
                 Text(label).font(T.ui(size))
             }
             .foregroundStyle(tint)
@@ -118,7 +118,7 @@ struct ChecksBadge: View {
 struct CheckCounts: View {
     let pr: PullRequest
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 8.z) {
             if pr.passCount + pr.failCount + pr.pendingCount + pr.skippedCount == 0 {
                 ChecksBadge(pr: pr, size: 11.5)
             } else {
@@ -133,8 +133,8 @@ struct CheckCounts: View {
 
     @ViewBuilder func count(_ n: Int, _ icon: String, _ tint: Color) -> some View {
         if n > 0 {
-            HStack(spacing: 3) {
-                Image(systemName: icon).font(.system(size: 10.5, weight: .semibold))
+            HStack(spacing: 3.z) {
+                Image(systemName: icon).font(T.ui(10.5, .semibold))
                 Text(verbatim: "\(n)").font(T.ui(11.5)).monospacedDigit()
             }
             .foregroundStyle(tint)
@@ -149,10 +149,10 @@ struct SessionHoverCard: View {
     let pr: PullRequest
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 9) {
+        VStack(alignment: .leading, spacing: 9.z) {
             Text(session.title).font(T.ui(13, .semibold)).foregroundStyle(T.text).lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8) {
+            HStack(spacing: 8.z) {
                 PRBadge(pr: pr, size: 12)
                 if pr.review == "APPROVED" { Text("Approved").font(T.ui(12)).foregroundStyle(T.green) }
                 if pr.review == "CHANGES_REQUESTED" { Text("Changes requested").font(T.ui(12)).foregroundStyle(T.red) }
@@ -166,21 +166,21 @@ struct SessionHoverCard: View {
             if !pr.branch.isEmpty { row("arrow.triangle.branch") { Text(pr.branch).foregroundStyle(T.text2).lineLimit(1) } }
             if !session.worktree.isEmpty { row("folder") { Text(URL(fileURLWithPath: session.worktree).lastPathComponent).foregroundStyle(T.text2).lineLimit(1) } }
             Divider().overlay(T.line)
-            HStack(spacing: 8) {
-                Image(systemName: "checklist").font(.system(size: 11)).foregroundStyle(T.text3).frame(width: 14)
+            HStack(spacing: 8.z) {
+                Image(systemName: "checklist").font(T.ui(11)).foregroundStyle(T.text3).frame(width: 14.z)
                 Text("Checks").font(T.ui(12)).foregroundStyle(T.text2)
-                Spacer(minLength: 12)
+                Spacer(minLength: 12.z)
                 CheckCounts(pr: pr)
             }
         }
-        .padding(14)
-        .frame(width: 270, alignment: .leading)
+        .padding(14.z)
+        .frame(width: 270.z, alignment: .leading)
     }
 
     func row<C: View>(_ icon: String, @ViewBuilder _ content: () -> C) -> some View {
-        HStack(spacing: 8) {
-            Image(systemName: icon).font(.system(size: 11)).foregroundStyle(T.text3).frame(width: 14)
-            HStack(spacing: 5) { content() }.font(T.ui(12))
+        HStack(spacing: 8.z) {
+            Image(systemName: icon).font(T.ui(11)).foregroundStyle(T.text3).frame(width: 14.z)
+            HStack(spacing: 5.z) { content() }.font(T.ui(12))
         }
     }
 }
@@ -204,15 +204,15 @@ struct SessionRow: View {
 
     var body: some View {
         HoverRow(height: 46) {
-            HStack(spacing: 12) {
+            HStack(spacing: 12.z) {
                 SessionIcon(session: session)
-                Text(session.isTask ? "TASK" : "SLACK").font(T.mono(10, .semibold)).foregroundStyle(session.isTask ? T.accent : T.slack).frame(width: 38, alignment: .leading)
+                Text(session.isTask ? "TASK" : "SLACK").font(T.mono(10, .semibold)).foregroundStyle(session.isTask ? T.accent : T.slack).frame(width: 38.z, alignment: .leading)
                 if !session.issueKey.isEmpty && !model.noLinear(session) && !session.title.hasPrefix(session.issueKey) { Text(session.issueKey).font(T.mono(11.5)).foregroundStyle(T.text3) }
                 Text(session.title).font(T.ui(13, .medium)).foregroundStyle(T.text).lineLimit(1)
-                if session.pinned { Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(T.yellow) }
+                if session.pinned { Image(systemName: "star.fill").font(T.ui(9)).foregroundStyle(T.yellow) }
                 Text(model.isAwaiting(session) ? session.askedFor : session.statusLine.isEmpty ? session.snippet : session.statusLine)
                     .font(T.ui(12.5)).foregroundStyle(model.isAwaiting(session) ? T.orange : T.text3).lineLimit(1)
-                Spacer(minLength: 8)
+                Spacer(minLength: 8.z)
                 PortChips(servers: model.servers(for: session))
                 ProjectChip(session: session)
                 if let pr = model.pr(for: session.prUrl) {
@@ -225,7 +225,7 @@ struct SessionRow: View {
                     Button { Task { await model.setArchived(session.id, false) } } label: { Label("Unarchive", systemImage: "tray.and.arrow.up") }
                         .buttonStyle(LButton())
                 }
-                Text(Fmt.ago(session.updatedAt)).font(T.ui(11.5)).foregroundStyle(T.text3).frame(width: 34, alignment: .trailing)
+                Text(Fmt.ago(session.updatedAt)).font(T.ui(11.5)).foregroundStyle(T.text3).frame(width: 34.z, alignment: .trailing)
             }
         }
         .onTapGesture { model.open(session.id) }
@@ -338,30 +338,30 @@ struct PRRow: View {
 
     var body: some View {
         HoverRow(height: 46) {
-            HStack(spacing: 12) {
+            HStack(spacing: 12.z) {
                 PRStateIcon(pr: pr)
-                Text(verbatim: "\(pr.repoName)#\(pr.number)").font(T.mono(11.5)).foregroundStyle(T.text3).frame(width: 108, alignment: .leading)
+                Text(verbatim: "\(pr.repoName)#\(pr.number)").font(T.mono(11.5)).foregroundStyle(T.text3).frame(width: 108.z, alignment: .leading)
                 Text(pr.title).font(T.ui(13, .medium)).foregroundStyle(T.text).lineLimit(1)
-                Spacer(minLength: 8)
+                Spacer(minLength: 8.z)
                 PortChips(servers: pr.open ? model.servers(forBranch: pr.branch) : [])
                 if pr.open, let p = pr.preview { PreviewChip(preview: p, run: model.session(forPR: pr)?.id, size: 11, boxed: true) }
                 if !pr.issueKey.isEmpty { Chip(text: pr.issueKey, mono: true) }
                 ReviewChip(pr: pr)
                 if pr.mergeable == "CONFLICTING" && pr.open { Chip(text: "Conflicts", icon: "exclamationmark.triangle", tint: T.orange) }
                 if pr.draft { Chip(text: "Draft") }
-                HStack(spacing: 3) {
+                HStack(spacing: 3.z) {
                     Text(verbatim: "+\(pr.additions)").foregroundStyle(T.green)
                     Text(verbatim: "−\(pr.deletions)").foregroundStyle(T.red)
                 }
-                .font(T.mono(11)).frame(width: 84, alignment: .trailing)
-                HStack(spacing: 3) {
-                    Image(systemName: "bubble.left").font(.system(size: 10))
+                .font(T.mono(11)).frame(width: 84.z, alignment: .trailing)
+                HStack(spacing: 3.z) {
+                    Image(systemName: "bubble.left").font(T.ui(10))
                     Text(verbatim: "\(pr.comments)").font(T.ui(11.5)).monospacedDigit()
                 }
-                .foregroundStyle(T.text3).frame(width: 38, alignment: .trailing)
-                ChecksIcon(pr: pr).font(.system(size: 12.5)).frame(width: 16)
+                .foregroundStyle(T.text3).frame(width: 38.z, alignment: .trailing)
+                ChecksIcon(pr: pr).font(T.ui(12.5)).frame(width: 16.z)
                 if !mine { Avatar(name: pr.author, url: pr.avatar, size: 18) }
-                Text(Fmt.ago(pr.updatedAt)).font(T.ui(11.5)).foregroundStyle(T.text3).frame(width: 34, alignment: .trailing)
+                Text(Fmt.ago(pr.updatedAt)).font(T.ui(11.5)).foregroundStyle(T.text3).frame(width: 34.z, alignment: .trailing)
             }
         }
         .onTapGesture(count: 2) { openURL(pr.url) }
@@ -415,8 +415,8 @@ struct HomeView: View {
         VStack(spacing: 0) {
             PageHeader(title: "Home", icon: "house")
             ScrollView {
-                VStack(alignment: .leading, spacing: 28) {
-                    Text(greeting).font(T.ui(22, .semibold)).foregroundStyle(T.text).padding(.top, 6).rise(0)
+                VStack(alignment: .leading, spacing: 28.z) {
+                    Text(greeting).font(T.ui(22, .semibold)).foregroundStyle(T.text).padding(.top, 6.z).rise(0)
                     stats.rise(1)
                     let live = model.runningSessions
                     Card(title: "Needs you", count: model.needsCount, icon: AnyView(StatusIcon(kind: .attention, size: 13))) {
@@ -435,9 +435,9 @@ struct HomeView: View {
                         Card(title: "Running", count: live.count, icon: AnyView(LiveIcon(size: 13))) { ForEach(live) { SessionRow(session: $0) } }
                             .rise(3)
                     }
-                    HStack(alignment: .top, spacing: 18) {
+                    HStack(alignment: .top, spacing: 18.z) {
                         let prs = model.openPulls.filter(\.needsAttention) + model.reviewPulls
-                        Card(title: "Pull requests", count: prs.count, icon: AnyView(Image(systemName: "arrow.triangle.pull").font(.system(size: 11)).foregroundStyle(T.text2)), more: ("All", { model.route = .pulls })) {
+                        Card(title: "Pull requests", count: prs.count, icon: AnyView(Image(systemName: "arrow.triangle.pull").font(T.ui(11)).foregroundStyle(T.text2)), more: ("All", { model.route = .pulls })) {
                             if prs.isEmpty { CardEmpty(text: model.loading.contains("pulls") ? "Loading…" : "Nothing failing or waiting on your review.") }
                             ForEach(prs.prefix(7)) { CompactPR(pr: $0) }
                         }
@@ -448,11 +448,11 @@ struct HomeView: View {
                         }
                     }
                     .rise(4)
-                    Card(title: "Dev servers", count: model.servers.count, icon: AnyView(Image(systemName: "server.rack").font(.system(size: 11)).foregroundStyle(T.text2))) {
+                    Card(title: "Dev servers", count: model.servers.count, icon: AnyView(Image(systemName: "server.rack").font(T.ui(11)).foregroundStyle(T.text2))) {
                         if model.servers.isEmpty { CardEmpty(text: "No dev server is listening in your folders.") }
                         ForEach(model.servers) { sv in
                             HoverRow {
-                                HStack(spacing: 10) {
+                                HStack(spacing: 10.z) {
                                     PortChips(servers: [sv])
                                     Text(sv.folder).font(T.ui(12.5)).foregroundStyle(T.text2).lineLimit(1).truncationMode(.head)
                                     Spacer()
@@ -464,10 +464,10 @@ struct HomeView: View {
                     }
                     .rise(5)
                 }
-                .padding(.horizontal, 36)
-                .padding(.top, 10)
-                .padding(.bottom, 40)
-                .frame(maxWidth: 1240, alignment: .leading)
+                .padding(.horizontal, 36.z)
+                .padding(.top, 10.z)
+                .padding(.bottom, 40.z)
+                .frame(maxWidth: 1240.z, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
         }
@@ -500,8 +500,8 @@ private struct AskRow: View {
 
     var body: some View {
         HoverRow {
-            HStack(spacing: 10) {
-                Image(systemName: icon).foregroundStyle(T.orange).frame(width: 14)
+            HStack(spacing: 10.z) {
+                Image(systemName: icon).foregroundStyle(T.orange).frame(width: 14.z)
                 Text(title).font(T.ui(13, .medium)).lineLimit(1)
                 Text(inline(text.replacingOccurrences(of: "\n", with: " "))).font(T.ui(12.5)).foregroundStyle(T.text3).lineLimit(1)
                 Spacer()
@@ -522,13 +522,13 @@ struct Stat: View {
 
     var body: some View {
         Button(action: action) {
-            VStack(alignment: .leading, spacing: 3) {
-                Text(value).font(.system(size: 22, weight: .semibold)).monospacedDigit().foregroundStyle(tint ?? T.text)
+            VStack(alignment: .leading, spacing: 3.z) {
+                Text(value).font(T.ui(22, .semibold)).monospacedDigit().foregroundStyle(tint ?? T.text)
                     .contentTransition(.numericText())
                 Text(label).font(T.ui(12)).foregroundStyle(T.text2)
                 if !sub.isEmpty { Text(sub).font(T.ui(11)).foregroundStyle(T.text3) }
             }
-            .padding(.horizontal, 20).padding(.vertical, 18)
+            .padding(.horizontal, 20.z).padding(.vertical, 18.z)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(hover.v ? T.hover.opacity(0.6) : .clear)
             .overlay(alignment: .trailing) { if !last { Rectangle().fill(T.line).frame(width: 1) } }
@@ -548,28 +548,28 @@ struct Card<Content: View>: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: 8.z) {
                 if let icon { icon }
                 Text(title).font(T.ui(12.5, .medium)).foregroundStyle(T.text)
                 if let count { Text(verbatim: "\(count)").font(T.ui(12)).foregroundStyle(T.text3) }
                 Spacer()
                 if let more { LinkButton(more.0, action: more.1) }
             }
-            .padding(.horizontal, 20).frame(height: 46)
+            .padding(.horizontal, 20.z).frame(height: 46.z)
             Hairline()
             // No bottom padding: the last row's divider lands under the card's border.
-            VStack(spacing: 0) { content() }.padding(.top, 4)
+            VStack(spacing: 0) { content() }.padding(.top, 4.z)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(T.raised.opacity(0.35)))
-        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(T.line, lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        .background(RoundedRectangle(cornerRadius: 12.z, style: .continuous).fill(T.raised.opacity(0.35)))
+        .overlay(RoundedRectangle(cornerRadius: 12.z, style: .continuous).stroke(T.line, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 12.z, style: .continuous))
     }
 }
 
 struct CardEmpty: View {
     let text: String
-    var body: some View { Text(text).font(T.ui(12.5)).foregroundStyle(T.text3).padding(.horizontal, 20).padding(.vertical, 14) }
+    var body: some View { Text(text).font(T.ui(12.5)).foregroundStyle(T.text3).padding(.horizontal, 20.z).padding(.vertical, 14.z) }
 }
 
 struct CompactPR: View {
@@ -577,14 +577,14 @@ struct CompactPR: View {
     let pr: PullRequest
     var body: some View {
         HoverRow(height: 40) {
-            HStack(spacing: 10) {
+            HStack(spacing: 10.z) {
                 PRStateIcon(pr: pr)
                 Text(verbatim: "#\(pr.number)").font(T.mono(11.5)).foregroundStyle(T.text3)
                 Text(pr.title).font(T.ui(12.5)).foregroundStyle(T.text).lineLimit(1)
-                Spacer(minLength: 6)
+                Spacer(minLength: 6.z)
                 if pr.review == "CHANGES_REQUESTED" { Image(systemName: "arrow.uturn.backward.circle.fill").foregroundStyle(T.red) }
                 if pr.author != model.pulls["login"].string { Avatar(name: pr.author, url: pr.avatar, size: 16) }
-                ChecksIcon(pr: pr).font(.system(size: 12))
+                ChecksIcon(pr: pr).font(T.ui(12))
             }
         }
         .onTapGesture { openURL(pr.url) }
@@ -597,14 +597,14 @@ struct CompactIssue: View {
     let issue: Issue
     var body: some View {
         HoverRow(height: 40) {
-            HStack(spacing: 10) {
+            HStack(spacing: 10.z) {
                 PriorityIcon(priority: issue.priority)
                 StatusIcon(kind: issue.status, color: hexColor(issue.stateColor, fallback: issue.status.color), size: 13)
                 Text(issue.key).font(T.mono(11.5)).foregroundStyle(T.text3)
                 Text(issue.title).font(T.ui(12.5)).foregroundStyle(T.text).lineLimit(1)
-                Spacer(minLength: 6)
+                Spacer(minLength: 6.z)
                 if !issue.children.isEmpty {
-                    HStack(spacing: 4) { Ring(done: issue.childrenDone, total: issue.children.count, size: 11); Text(verbatim: "\(issue.childrenDone)/\(issue.children.count)").font(T.ui(11)).foregroundStyle(T.text3) }
+                    HStack(spacing: 4.z) { Ring(done: issue.childrenDone, total: issue.children.count, size: 11); Text(verbatim: "\(issue.childrenDone)/\(issue.children.count)").font(T.ui(11)).foregroundStyle(T.text3) }
                 }
             }
         }
@@ -626,7 +626,7 @@ struct BoardView: View {
                 LayoutPicker()
                 ArchivedToggle()
                 ProjectFilterMenu()
-                SearchField(text: $query.v).frame(width: 200)
+                SearchField(text: $query.v).frame(width: 200.z)
                 IconButton(icon: "plus", help: "New task (\(KeyMap.shared.label("new-task")))") { model.compose(in: model.contextProject) }
             }
             GeometryReader { g in
@@ -634,11 +634,11 @@ struct BoardView: View {
                 let width = max(220, (g.size.width - 40 - 48) / 5)
                 let cols = columns
                 ScrollView(.horizontal) {
-                    HStack(alignment: .top, spacing: 12) {
+                    HStack(alignment: .top, spacing: 12.z) {
                         ForEach(Column.allCases) { c in BoardColumn(column: c, sessions: cols[c] ?? [], ns: cards).frame(width: width) }
                     }
                     .animation(M.snappy, value: layout(cols))
-                    .padding(20)
+                    .padding(20.z)
                     .frame(height: g.size.height, alignment: .top)
                 }
             }
@@ -666,16 +666,16 @@ struct BoardColumn: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: 8.z) {
                 StatusIcon(kind: column.status, size: 13)
                 Text(column.label).font(T.ui(12.5, .medium)).foregroundStyle(T.text)
                 Text(verbatim: "\(sessions.count)").font(T.ui(12)).foregroundStyle(T.text3).monospacedDigit()
                     .contentTransition(.numericText())
                 Spacer()
             }
-            .padding(.horizontal, 12).frame(height: 42)
+            .padding(.horizontal, 12.z).frame(height: 42.z)
             ScrollView {
-                LazyVStack(spacing: 8) {
+                LazyVStack(spacing: 8.z) {
                     let shown = column == .done && !showAll.v ? Array(sessions.prefix(30)) : sessions
                     ForEach(shown) { s in
                         BoardCard(session: s)
@@ -683,21 +683,21 @@ struct BoardColumn: View {
                             .transition(.opacity.combined(with: .scale(scale: 0.96)))
                     }
                     if shown.count < sessions.count {
-                        LinkButton("Show \(sessions.count - shown.count) more") { showAll.v = true }.padding(6)
+                        LinkButton("Show \(sessions.count - shown.count) more") { showAll.v = true }.padding(6.z)
                     }
                     if sessions.isEmpty {
-                        RoundedRectangle(cornerRadius: 8).stroke(targeted.v ? T.accent.opacity(0.7) : T.line, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
-                            .frame(height: 64)
+                        RoundedRectangle(cornerRadius: 8.z).stroke(targeted.v ? T.accent.opacity(0.7) : T.line, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+                            .frame(height: 64.z)
                             .overlay(Text("Drop here").font(T.ui(12)).foregroundStyle(targeted.v ? T.accent : T.text3))
                             .transition(.opacity)
                     }
                 }
-                .padding(.horizontal, 6).padding(.bottom, 14)
+                .padding(.horizontal, 6.z).padding(.bottom, 14.z)
             }
         }
         .frame(maxHeight: .infinity, alignment: .top)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(targeted.v ? T.accentSoft : T.raised.opacity(0.28)))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(targeted.v ? T.accent.opacity(0.6) : Color.clear, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 10.z, style: .continuous).fill(targeted.v ? T.accentSoft : T.raised.opacity(0.28)))
+        .overlay(RoundedRectangle(cornerRadius: 10.z, style: .continuous).stroke(targeted.v ? T.accent.opacity(0.6) : Color.clear, lineWidth: 1))
         .animation(M.hover, value: targeted.v)
         .dropDestination(for: String.self) { ids, _ in
             guard let id = ids.first, let s = model.sessions.first(where: { $0.id == id }) else { return false }
@@ -715,23 +715,23 @@ struct BoardCard: View {
 
     var body: some View {
         let pr = model.pr(for: session.prUrl)
-        VStack(alignment: .leading, spacing: 9) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 9.z) {
+            HStack(spacing: 6.z) {
                 Text(session.isTask ? "TASK" : "SLACK").font(T.mono(10, .semibold)).foregroundStyle(session.isTask ? T.accent : T.slack)
                 if !session.issueKey.isEmpty && !model.noLinear(session) && !session.title.hasPrefix(session.issueKey) { Text(session.issueKey).font(T.mono(11)).foregroundStyle(T.text3).fixedSize() }
                 ProjectChip(session: session).lineLimit(1)
-                Spacer(minLength: 4)
-                if session.pinned { Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(T.yellow) }
+                Spacer(minLength: 4.z)
+                if session.pinned { Image(systemName: "star.fill").font(T.ui(9)).foregroundStyle(T.yellow) }
                 if !session.boardPin.isEmpty {
                     Button { Task { await model.move(session.id, to: nil) } } label: {
-                        Image(systemName: "pin.fill").font(.system(size: 9)).foregroundStyle(T.text3)
+                        Image(systemName: "pin.fill").font(T.ui(9)).foregroundStyle(T.text3)
                     }
                     .buttonStyle(.plain).help("You placed this card. Click to let it follow its session again.")
                 }
                 Text(Fmt.ago(session.updatedAt)).font(T.ui(11)).foregroundStyle(T.text3).fixedSize()
             }
-            HStack(alignment: .top, spacing: 8) {
-                SessionIcon(session: session, size: 13).padding(.top, 1.5)
+            HStack(alignment: .top, spacing: 8.z) {
+                SessionIcon(session: session, size: 13).padding(.top, 1.5.z)
                 Text(session.title).font(T.ui(13, .medium)).foregroundStyle(T.text).lineLimit(2)
             }
             if !session.snippet.isEmpty {
@@ -745,7 +745,7 @@ struct BoardCard: View {
             }
             let ports = model.servers(for: session)
             if !session.prUrl.isEmpty || !ports.isEmpty {
-                HStack(spacing: 5) {
+                HStack(spacing: 5.z) {
                     if let pr {
                         Button { openURL(session.prUrl) } label: { PRBadge(pr: pr, size: 11.5) }.buttonStyle(.plain)
                         ChecksBadge(pr: pr, size: 11.5)
@@ -758,17 +758,17 @@ struct BoardCard: View {
                 }
             }
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(hover.v ? T.hover : T.raised))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(model.isAwaiting(session) ? T.orange.opacity(0.45) : hover.v ? T.text3.opacity(0.5) : T.line, lineWidth: 1))
+        .padding(12.z)
+        .background(RoundedRectangle(cornerRadius: 10.z, style: .continuous).fill(hover.v ? T.hover : T.raised))
+        .overlay(RoundedRectangle(cornerRadius: 10.z, style: .continuous).stroke(model.isAwaiting(session) ? T.orange.opacity(0.45) : hover.v ? T.text3.opacity(0.5) : T.line, lineWidth: 1))
         .shadow(color: T.shade.opacity(hover.v ? 0.35 : 0.18), radius: hover.v ? 10 : 2, y: hover.v ? 4 : 1)
         .offset(y: hover.v ? -1 : 0)
         .contentShape(Rectangle())
         .hoverBox(hover)
         .onTapGesture { model.open(session.id) }
         .draggable(session.id) {
-            Text(session.title).font(T.ui(12.5, .medium)).padding(8)
-                .background(RoundedRectangle(cornerRadius: 7).fill(T.raised))
+            Text(session.title).font(T.ui(12.5, .medium)).padding(8.z)
+                .background(RoundedRectangle(cornerRadius: 7.z).fill(T.raised))
         }
         .contextMenu { SessionMenu(session: session) }
     }
@@ -786,7 +786,7 @@ struct SessionsView: View {
                 LayoutPicker()
                 ArchivedToggle()
                 ProjectFilterMenu()
-                SearchField(text: $query.v).frame(width: 200)
+                SearchField(text: $query.v).frame(width: 200.z)
                 IconButton(icon: "plus", help: "New task (\(KeyMap.shared.label("new-task")))") { model.compose(in: model.contextProject) }
             }
             if model.showArchived { archivedList } else { liveList }
@@ -868,7 +868,7 @@ struct PullsView: View {
                 ScrollView {
                     LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
                         if tab == "all" || tab == "attention" { group("Needs attention", attention, icon: AnyView(StatusIcon(kind: .attention, size: 13)), mine: true) }
-                        if tab == "all" || tab == "review" { group("Review requested", model.reviewPulls, icon: AnyView(Image(systemName: "eye").font(.system(size: 11)).foregroundStyle(T.yellow)), mine: false) }
+                        if tab == "all" || tab == "review" { group("Review requested", model.reviewPulls, icon: AnyView(Image(systemName: "eye").font(T.ui(11)).foregroundStyle(T.yellow)), mine: false) }
                         if tab == "all" { group("Open", model.openPulls.filter { !$0.needsAttention }, icon: AnyView(StatusIcon(kind: .review, size: 13)), mine: true) }
                         if tab == "open" { group("Open", model.openPulls, icon: AnyView(StatusIcon(kind: .review, size: 13)), mine: true) }
                         if tab == "all" || tab == "merged" { group("Merged · last 14 days", model.mergedPulls, icon: AnyView(StatusIcon(kind: .done, size: 13)), mine: true) }
@@ -922,7 +922,7 @@ struct GithubAccountPicker: View {
             }
             Button { model.openSettings(.sources) } label: { Label("Default Account in Settings…", systemImage: "gearshape") }
         } label: {
-            PickerChip(text: "") { Image(systemName: "person.crop.circle").font(.system(size: 12, weight: .medium)) }
+            PickerChip(text: "") { Image(systemName: "person.crop.circle").font(T.ui(12, .medium)) }
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
         .help("Read GitHub as another of gh's accounts, for this app session")
@@ -932,12 +932,12 @@ struct GithubAccountPicker: View {
 struct ErrorBar: View {
     let text: String
     var body: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 8.z) {
             Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(T.orange)
             Text(text).font(T.ui(12)).foregroundStyle(T.text2).lineLimit(2)
             Spacer()
         }
-        .padding(.horizontal, 16).padding(.vertical, 8)
+        .padding(.horizontal, 16.z).padding(.vertical, 8.z)
         .background(T.orange.opacity(0.08))
     }
 }
@@ -974,45 +974,45 @@ struct IssueRow: View {
     var body: some View {
         let props = csvSet(propsRaw)
         HoverRow(height: 40) {
-            HStack(spacing: 10) {
+            HStack(spacing: 10.z) {
                 ZStack {
                     if expandable {
                         Button(action: toggle) {
-                            Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(T.text3).frame(width: 12, height: 20)
+                            Image(systemName: "chevron.right").font(T.ui(9, .bold)).foregroundStyle(T.text3).frame(width: 12.z, height: 20.z)
                                 .rotationEffect(.degrees(expanded ? 90 : 0))
                         }
                         .buttonStyle(.plain)
                     }
                 }
-                .frame(width: 12)
+                .frame(width: 12.z)
                 if props.contains("priority") { PriorityIcon(priority: issue.priority).help(issue.priorityLabel) }
-                if props.contains("id") { Text(issue.key).font(T.mono(11.5)).foregroundStyle(T.text3).frame(width: 74, alignment: .leading) }
+                if props.contains("id") { Text(issue.key).font(T.mono(11.5)).foregroundStyle(T.text3).frame(width: 74.z, alignment: .leading) }
                 if props.contains("status") { StatusIcon(kind: issue.status, color: hexColor(issue.stateColor, fallback: issue.status.color)).help(issue.state) }
                 if !issue.parentKey.isEmpty && model.issue(issue.parentKey) == nil {
-                    Text(issue.parentTitle).font(T.ui(12.5)).foregroundStyle(T.text3).lineLimit(1).frame(maxWidth: 180, alignment: .leading)
-                    Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold)).foregroundStyle(T.text3)
+                    Text(issue.parentTitle).font(T.ui(12.5)).foregroundStyle(T.text3).lineLimit(1).frame(maxWidth: 180.z, alignment: .leading)
+                    Image(systemName: "chevron.right").font(T.ui(8, .bold)).foregroundStyle(T.text3)
                 }
                 Text(issue.title).font(T.ui(13, .medium)).foregroundStyle(T.text).lineLimit(1)
                 if !issue.children.isEmpty {
-                    HStack(spacing: 4) {
+                    HStack(spacing: 4.z) {
                         Ring(done: issue.childrenDone, total: issue.children.count, size: 12)
                         Text(verbatim: "\(issue.childrenDone)/\(issue.children.count)").font(T.ui(11.5)).foregroundStyle(T.text3).monospacedDigit()
                     }
-                    .padding(.horizontal, 6).frame(height: 20)
-                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(T.line, lineWidth: 1))
+                    .padding(.horizontal, 6.z).frame(height: 20.z)
+                    .overlay(RoundedRectangle(cornerRadius: 5.z).stroke(T.line, lineWidth: 1))
                     .help("\(issue.childrenDone) of \(issue.children.count) sub-issues done")
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: 8.z)
                 if props.contains("labels") { ForEach(issue.labels.prefix(2), id: \.0) { l in Chip(text: l.0, dot: hexColor(l.1)) } }
                 ForEach(props.contains("prs") ? Array(model.pulls(forIssue: issue.key).prefix(2)) : []) { pr in
                     PRChip(pr: pr)
-                    if pr.open { ChecksIcon(pr: pr).font(.system(size: 11.5)) }
+                    if pr.open { ChecksIcon(pr: pr).font(T.ui(11.5)) }
                 }
                 if props.contains("project") && !issue.project.isEmpty { Chip(text: issue.project, icon: "cube") }
                 if props.contains("cycle"), let c = issue.cycle { Chip(text: "Cycle \(c)", icon: "arrow.triangle.2.circlepath") }
                 if props.contains("session") { IssueSessionButton(issue: issue) }
                 if props.contains("assignee") { Avatar(name: issue.assignee.isEmpty ? "?" : issue.assignee, url: issue.assigneeAvatar, size: 18) }
-                if props.contains("updated") { Text(Fmt.ago(issue.updatedAt)).font(T.ui(11.5)).foregroundStyle(T.text3).frame(width: 30, alignment: .trailing) }
+                if props.contains("updated") { Text(Fmt.ago(issue.updatedAt)).font(T.ui(11.5)).foregroundStyle(T.text3).frame(width: 30.z, alignment: .trailing) }
             }
         }
         .onTapGesture(count: 2) { openURL(issue.url) }
@@ -1027,30 +1027,30 @@ struct SubIssueRow: View {
 
     var body: some View {
         HoverRow(height: 34) {
-            HStack(spacing: 10) {
-                Color.clear.frame(width: 12)
+            HStack(spacing: 10.z) {
+                Color.clear.frame(width: 12.z)
                 // The tree line from the parent.
                 ZStack(alignment: .leading) {
-                    Rectangle().fill(T.line).frame(width: 1).frame(maxHeight: .infinity).offset(x: 6)
-                    Rectangle().fill(T.line).frame(width: 8, height: 1).offset(x: 6)
+                    Rectangle().fill(T.line).frame(width: 1).frame(maxHeight: .infinity).offset(x: 6.z)
+                    Rectangle().fill(T.line).frame(width: 8.z, height: 1).offset(x: 6.z)
                 }
-                .frame(width: 14, height: 34)
+                .frame(width: 14.z, height: 34.z)
                 PriorityIcon(priority: child.priority)
-                Text(child.key).font(T.mono(11.5)).foregroundStyle(T.text3).frame(width: 74, alignment: .leading)
+                Text(child.key).font(T.mono(11.5)).foregroundStyle(T.text3).frame(width: 74.z, alignment: .leading)
                 StatusIcon(kind: child.status, color: hexColor(child.stateColor, fallback: child.status.color), size: 13).help(child.state)
                 Text(child.title).font(T.ui(12.5)).foregroundStyle(child.status == .done || child.status == .canceled ? T.text3 : T.text2).lineLimit(1)
                     .strikethrough(child.status == .canceled, color: T.text3)
-                Spacer(minLength: 8)
+                Spacer(minLength: 8.z)
                 ForEach(model.pulls(forIssue: child.key).prefix(1)) { pr in
                     PRChip(pr: pr)
-                    if pr.open { ChecksIcon(pr: pr).font(.system(size: 11.5)) }
+                    if pr.open { ChecksIcon(pr: pr).font(T.ui(11.5)) }
                 }
                 if let mine { IssueSessionButton(issue: mine) }
-                Text(child.state).font(T.ui(11.5)).foregroundStyle(T.text3).frame(width: 82, alignment: .trailing)
+                Text(child.state).font(T.ui(11.5)).foregroundStyle(T.text3).frame(width: 82.z, alignment: .trailing)
                 Avatar(name: child.assignee.isEmpty ? "?" : child.assignee, url: child.assigneeAvatar, size: 18)
                     .opacity(child.assignee.isEmpty ? 0.35 : 1)
                     .help(child.assignee.isEmpty ? "Unassigned" : child.assignee)
-                Color.clear.frame(width: 30)
+                Color.clear.frame(width: 30.z)
             }
         }
         .background(T.raised.opacity(0.18))
@@ -1082,9 +1082,9 @@ struct IssueSessionButton: View {
     var body: some View {
         if let s = model.session(forIssue: issue.key) {
             Button { model.open(s.id) } label: {
-                HStack(spacing: 4) { SessionIcon(session: s, size: 11); Text("Session").font(T.ui(11, .medium)) }
-                    .foregroundStyle(T.text2).padding(.horizontal, 6).frame(height: 20)
-                    .overlay(RoundedRectangle(cornerRadius: 5).stroke(T.line, lineWidth: 1))
+                HStack(spacing: 4.z) { SessionIcon(session: s, size: 11); Text("Session").font(T.ui(11, .medium)) }
+                    .foregroundStyle(T.text2).padding(.horizontal, 6.z).frame(height: 20.z)
+                    .overlay(RoundedRectangle(cornerRadius: 5.z).stroke(T.line, lineWidth: 1))
             }
             .buttonStyle(.plain).help("Open the session working on \(issue.key)")
         } else if issue.active {
@@ -1092,12 +1092,12 @@ struct IssueSessionButton: View {
                 busy.v = true
                 Task { await model.startIssue(issue); busy.v = false }
             } label: {
-                HStack(spacing: 4) {
-                    if busy.v { ProgressView().controlSize(.mini) } else { Image(systemName: "sparkles").font(.system(size: 9.5, weight: .semibold)) }
+                HStack(spacing: 4.z) {
+                    if busy.v { ProgressView().controlSize(.mini.z) } else { Image(systemName: "sparkles").font(T.ui(9.5, .semibold)) }
                     Text("Start").font(T.ui(11, .medium))
                 }
-                .foregroundStyle(T.accent).padding(.horizontal, 6).frame(height: 20)
-                .background(RoundedRectangle(cornerRadius: 5).fill(T.accentSoft))
+                .foregroundStyle(T.accent).padding(.horizontal, 6.z).frame(height: 20.z)
+                .background(RoundedRectangle(cornerRadius: 5.z).fill(T.accentSoft))
             }
             .buttonStyle(.plain).disabled(busy.v).help("Start a session on \(issue.key) in its own worktree")
         }

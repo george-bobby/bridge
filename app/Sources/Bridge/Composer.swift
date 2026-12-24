@@ -156,20 +156,20 @@ struct PickRow<Lead: View, Trail: View>: View {
     @ViewBuilder var trail: () -> Trail
 
     var body: some View {
-        HStack(spacing: 10) {
-            lead().frame(width: 20)
+        HStack(spacing: 10.z) {
+            lead().frame(width: 20.z)
             VStack(alignment: .leading, spacing: 1) {
                 Text(title).font(mono ? T.mono(12.5, .medium) : T.ui(13, .medium)).foregroundStyle(dim ? T.text3 : T.text).lineLimit(1)
                 if !subtitle.isEmpty { Text(subtitle).font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.tail) }
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: 8.z)
             trail()
-            Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(T.accent)
-                .opacity(checked ? 1 : 0).frame(width: 14)
+            Image(systemName: "checkmark").font(T.ui(11, .bold)).foregroundStyle(T.accent)
+                .opacity(checked ? 1 : 0).frame(width: 14.z)
         }
-        .padding(.horizontal, 10)
+        .padding(.horizontal, 10.z)
         .frame(height: height)
-        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(highlighted ? T.selected : .clear))
+        .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(highlighted ? T.selected : .clear))
         .contentShape(Rectangle())
     }
 }
@@ -179,13 +179,13 @@ struct SectionLabel: View {
     var agent: AgentKind? = nil
     var count: Int? = nil
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 6.z) {
             if let agent { AgentMark(agent: agent, size: 12) }
             Text(text.uppercased()).font(T.ui(10.5, .semibold)).tracking(0.4).foregroundStyle(T.text3)
             if let count { Text(verbatim: "\(count)").font(T.ui(10.5)).foregroundStyle(T.text3.opacity(0.8)).monospacedDigit() }
             Spacer()
         }
-        .padding(.horizontal, 10).padding(.top, 10).padding(.bottom, 4)
+        .padding(.horizontal, 10.z).padding(.top, 10.z).padding(.bottom, 4.z)
     }
 }
 
@@ -194,17 +194,17 @@ struct KeyCap: View {
     let key: String
     var body: some View {
         Text(key).font(T.ui(10.5, .semibold)).foregroundStyle(T.text2)
-            .padding(.horizontal, 4).frame(minWidth: 16, minHeight: 16)
-            .background(RoundedRectangle(cornerRadius: 4).fill(T.hover))
+            .padding(.horizontal, 4.z).frame(minWidth: 16.z, minHeight: 16.z)
+            .background(RoundedRectangle(cornerRadius: 4.z).fill(T.hover))
     }
 }
 
 struct KeyHints: View {
     let hints: [(String, String)]
     var body: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 12.z) {
             ForEach(hints, id: \.0) { k, v in
-                HStack(spacing: 4) {
+                HStack(spacing: 4.z) {
                     KeyCap(key: k)
                     Text(v).font(T.ui(11)).foregroundStyle(T.text3)
                 }
@@ -224,15 +224,15 @@ struct PickerChip<Lead: View>: View {
     @StateObject private var hover = Box(false)
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 6.z) {
             lead()
             if !text.isEmpty { Text(text).font(T.ui(12, .medium)).lineLimit(1) }
             if !detail.isEmpty { Text(detail).font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1) }
-            Image(systemName: "chevron.down").font(.system(size: 8, weight: .bold)).foregroundStyle(T.text3)
+            Image(systemName: "chevron.down").font(T.ui(8, .bold)).foregroundStyle(T.text3)
                 .rotationEffect(.degrees(open ? 180 : 0))
         }
         .foregroundStyle(warn ? T.orange : T.text2)
-        .padding(.horizontal, 8).frame(height: B.regular)
+        .padding(.horizontal, 8.z).frame(height: B.regular)
         .background(RoundedRectangle(cornerRadius: B.radius(B.regular), style: .continuous).fill(open ? T.selected : hover.v ? T.hover : .clear))
         .overlay(RoundedRectangle(cornerRadius: B.radius(B.regular), style: .continuous).stroke(warn ? T.orange.opacity(0.35) : .clear, lineWidth: 1))
         .contentShape(Rectangle())
@@ -304,9 +304,9 @@ struct AgentModelPicker: View {
     var body: some View {
         Button { open.v.toggle() } label: {
             PickerChip(text: model.modelLabel(agent, modelId), detail: compact || effort.isEmpty || !(agent == .claude || agent == .codex) ? "" : Effort.label(effort), open: open.v) {
-                HStack(spacing: 4) {
+                HStack(spacing: 4.z) {
                     AgentMark(agent: agent, size: 15)
-                    if agent != .claude { Image(systemName: "shield.slash").font(.system(size: 9.5)).foregroundStyle(T.orange) }
+                    if agent != .claude { Image(systemName: "shield.slash").font(T.ui(9.5)).foregroundStyle(T.orange) }
                 }
             }
         }
@@ -386,28 +386,28 @@ struct ModelPanel: View {
     var body: some View {
         let (entries, items) = build()
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .medium)).foregroundStyle(T.text3)
+            HStack(spacing: 8.z) {
+                Image(systemName: "magnifyingglass").font(T.ui(12, .medium)).foregroundStyle(T.text3)
                 PickerField(placeholder: tab.v == "all" ? "Search every agent's models…" : "Search \(AgentKind.of(tab.v).label) models…", text: $query.v,
                             onMove: { d in move(d, items.count) },
                             onSubmit: { if items.indices.contains(hi.v) { choose(items[hi.v]) } },
                             onCancel: close,
                             onTab: { fwd in cycle(fwd) })
-                    .frame(height: 20)
+                    .frame(height: 20.z)
                 IconButton(icon: "arrow.clockwise", help: "Fetch every agent's model list again", spinning: data.refreshingModels) {
                     Task { await model.refreshAgents() }
                 }
             }
-            .padding(.horizontal, 12).frame(height: 44)
-            tabs.padding(.horizontal, 10).padding(.bottom, 8)
+            .padding(.horizontal, 12.z).frame(height: 44.z)
+            tabs.padding(.horizontal, 10.z).padding(.bottom, 8.z)
             Hairline()
             list(entries, items)
             if agent == .claude || agent == .codex { Hairline(); effortStrip }
             Hairline()
             KeyHints(hints: [("↑↓", "navigate"), ("↩", "select"), ("⇥", "agent"), ("esc", "close")])
-                .padding(.horizontal, 12).frame(height: 32)
+                .padding(.horizontal, 12.z).frame(height: 32.z)
         }
-        .frame(width: 440)
+        .frame(width: 440.z)
         .background(T.raised)
         .onAppear { tab.v = agent.rawValue; hi.v = 0; if let i = build().1.firstIndex(where: { $0.agent == agent && $0.modelId == modelId }) { hi.v = i } }
         .onChange(of: query.v) { hi.v = 0 }
@@ -415,7 +415,7 @@ struct ModelPanel: View {
     }
 
     var tabs: some View {
-        HStack(spacing: 2) {
+        HStack(spacing: 2.z) {
             tabButton("all", label: "All", mark: nil)
             ForEach(AgentKind.allCases) { a in tabButton(a.rawValue, label: a.label, mark: a) }
             Spacer()
@@ -426,14 +426,14 @@ struct ModelPanel: View {
         let on = tab.v == id
         let installed = mark.map { model.installed($0) } ?? true
         return Button { withAnimation(M.snappy) { tab.v = id } } label: {
-            HStack(spacing: 5) {
+            HStack(spacing: 5.z) {
                 if let mark { AgentMark(agent: mark, size: 13).saturation(installed ? 1 : 0).opacity(installed ? 1 : 0.5) }
                 Text(label).font(T.ui(12, .medium))
-                if let mark, mark == agent { Circle().fill(T.accent).frame(width: 4, height: 4) }
+                if let mark, mark == agent { Circle().fill(T.accent).frame(width: 4.z, height: 4.z) }
             }
             .foregroundStyle(on ? T.text : T.text2)
-            .padding(.horizontal, 9).frame(height: 26)
-            .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(on ? T.selected : .clear))
+            .padding(.horizontal, 9.z).frame(height: 26.z)
+            .background(RoundedRectangle(cornerRadius: 6.z, style: .continuous).fill(on ? T.selected : .clear))
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
@@ -446,11 +446,11 @@ struct ModelPanel: View {
                 LazyVStack(alignment: .leading, spacing: 1) {
                     if items.isEmpty && !entries.contains(where: { if case .empty = $0 { return true }; return false }) {
                         Text(model.agentCatalog.isNull ? "Loading models…" : "No models match \"\(query.v)\"").font(T.ui(12.5)).foregroundStyle(T.text3)
-                            .frame(maxWidth: .infinity).padding(.vertical, 30)
+                            .frame(maxWidth: .infinity).padding(.vertical, 30.z)
                     }
                     ForEach(entries) { e in entryView(e).id(e.id) }
                 }
-                .padding(6)
+                .padding(6.z)
             }
             .scrollIndicators(.never)
             .frame(height: min(340, max(120, entries.reduce(CGFloat(12)) { h, e in
@@ -467,20 +467,20 @@ struct ModelPanel: View {
         case .header(let t, let a, let n):
             SectionLabel(text: t, agent: a, count: n)
         case .empty(let a):
-            VStack(spacing: 8) {
+            VStack(spacing: 8.z) {
                 AgentMark(agent: a, size: 28).saturation(0).opacity(0.6)
                 Text("\(a.label) isn't installed").font(T.ui(13, .medium)).foregroundStyle(T.text2)
-                Text(a.hint).font(T.ui(11.5)).foregroundStyle(T.text3).multilineTextAlignment(.center).frame(maxWidth: 300)
+                Text(a.hint).font(T.ui(11.5)).foregroundStyle(T.text3).multilineTextAlignment(.center).frame(maxWidth: 300.z)
             }
-            .frame(maxWidth: .infinity).padding(.vertical, 40)
+            .frame(maxWidth: .infinity).padding(.vertical, 40.z)
         case .item(let i, let m):
             Button { choose(m) } label: {
                 PickRow(title: m.label, subtitle: m.hint, checked: m.agent == agent && m.modelId == modelId, highlighted: hi.v == i) {
                     AgentMark(agent: m.agent, size: 18)
                 } trail: {
                     if !m.efforts.isEmpty {
-                        HStack(spacing: 3) {
-                            Image(systemName: "brain").font(.system(size: 9.5))
+                        HStack(spacing: 3.z) {
+                            Image(systemName: "brain").font(T.ui(9.5))
                             Text(m.efforts.count > 1 ? "\(Effort.label(m.efforts.first!))–\(Effort.label(m.efforts.last!))" : Effort.label(m.efforts[0])).font(T.ui(10.5))
                         }
                         .foregroundStyle(T.text3)
@@ -497,28 +497,28 @@ struct ModelPanel: View {
     var effortStrip: some View {
         let current = model.modelItems(agent).first { $0.modelId == modelId }
         let allowed = (current?.efforts.isEmpty == false ? current!.efforts : Effort.levels).filter { Effort.levels.contains($0) }
-        return HStack(spacing: 8) {
-            Image(systemName: "brain").font(.system(size: 11)).foregroundStyle(T.text3)
+        return HStack(spacing: 8.z) {
+            Image(systemName: "brain").font(T.ui(11)).foregroundStyle(T.text3)
             Text("Thinking").font(T.ui(12, .medium)).foregroundStyle(T.text2)
             Spacer()
-            HStack(spacing: 2) {
+            HStack(spacing: 2.z) {
                 ForEach([""] + allowed, id: \.self) { e in
                     let on = effort == e
                     Button { setEffort(e) } label: {
                         Text(Effort.label(e)).font(T.ui(11.5, .medium))
                             .foregroundStyle(on ? T.text : T.text3)
-                            .padding(.horizontal, 8).frame(height: 22)
-                            .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(on ? T.selected : .clear))
+                            .padding(.horizontal, 8.z).frame(height: 22.z)
+                            .background(RoundedRectangle(cornerRadius: 5.z, style: .continuous).fill(on ? T.selected : .clear))
                             .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain)
                 }
             }
-            .padding(2)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(T.panel))
+            .padding(2.z)
+            .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(T.panel))
             .animation(M.snappy, value: effort)
         }
-        .padding(.horizontal, 12).frame(height: 40)
+        .padding(.horizontal, 12.z).frame(height: 40.z)
     }
 
     func move(_ d: Int, _ n: Int) {
@@ -627,7 +627,7 @@ struct AccessPicker: View {
         let m = AccessMode.of(mode)
         Button { open.v.toggle() } label: {
             PickerChip(text: compact ? "" : m.short, warn: m == .bypassPermissions, open: open.v) {
-                Image(systemName: m.icon).font(.system(size: 11, weight: .medium)).foregroundStyle(m == .bypassPermissions ? T.orange : m.tint)
+                Image(systemName: m.icon).font(T.ui(11, .medium)).foregroundStyle(m == .bypassPermissions ? T.orange : m.tint)
             }
         }
         .buttonStyle(Pressable(scale: 0.97))
@@ -650,26 +650,26 @@ struct AccessPanel: View {
     var body: some View {
         let all = AccessMode.allCases
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) {
+            HStack(spacing: 6.z) {
                 AgentMark(agent: agent, size: 14)
                 Text("Access for \(agent.label)").font(T.ui(12, .semibold)).foregroundStyle(T.text2)
                 Spacer()
                 if agent != .claude { Chip(text: "own sandbox", icon: "shield.slash", tint: T.orange) }
             }
-            .padding(.horizontal, 14).frame(height: 38)
+            .padding(.horizontal, 14.z).frame(height: 38.z)
             Hairline()
-            VStack(spacing: 2) {
+            VStack(spacing: 2.z) {
                 ForEach(Array(all.enumerated()), id: \.offset) { i, m in
                     Button { pick(m) } label: { row(m, highlighted: hi.v == i) }
                         .buttonStyle(.plain)
                         .onHover { if $0 { hi.v = i } }
                 }
             }
-            .padding(6)
+            .padding(6.z)
             Hairline()
-            KeyHints(hints: [("↑↓", "navigate"), ("↩", "select"), ("esc", "close")]).padding(.horizontal, 14).frame(height: 32)
+            KeyHints(hints: [("↑↓", "navigate"), ("↩", "select"), ("esc", "close")]).padding(.horizontal, 14.z).frame(height: 32.z)
         }
-        .frame(width: 400)
+        .frame(width: 400.z)
         .background(T.raised)
         .focusable()
         .focusEffectDisabled()
@@ -682,20 +682,20 @@ struct AccessPanel: View {
     }
 
     func row(_ m: AccessMode, highlighted: Bool) -> some View {
-        HStack(alignment: .top, spacing: 11) {
-            Image(systemName: m.icon).font(.system(size: 13, weight: .medium)).foregroundStyle(m.tint)
-                .frame(width: 28, height: 28)
-                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(m.tint.opacity(0.12)))
-            VStack(alignment: .leading, spacing: 3) {
+        HStack(alignment: .top, spacing: 11.z) {
+            Image(systemName: m.icon).font(T.ui(13, .medium)).foregroundStyle(m.tint)
+                .frame(width: 28.z, height: 28.z)
+                .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(m.tint.opacity(0.12)))
+            VStack(alignment: .leading, spacing: 3.z) {
                 Text(m.label).font(T.ui(13, .medium)).foregroundStyle(m == .bypassPermissions ? T.orange : T.text)
                 Text(m.detail(agent)).font(T.ui(11.5)).foregroundStyle(T.text2).fixedSize(horizontal: false, vertical: true)
                 Text(m.flag(agent)).font(T.mono(10)).foregroundStyle(T.text3).lineLimit(1)
             }
-            Spacer(minLength: 4)
-            Image(systemName: "checkmark").font(.system(size: 11, weight: .bold)).foregroundStyle(T.accent).opacity(m == mode ? 1 : 0).padding(.top, 7)
+            Spacer(minLength: 4.z)
+            Image(systemName: "checkmark").font(T.ui(11, .bold)).foregroundStyle(T.accent).opacity(m == mode ? 1 : 0).padding(.top, 7.z)
         }
-        .padding(.horizontal, 8).padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(highlighted ? T.selected : .clear))
+        .padding(.horizontal, 8.z).padding(.vertical, 8.z)
+        .background(RoundedRectangle(cornerRadius: 8.z, style: .continuous).fill(highlighted ? T.selected : .clear))
         .contentShape(Rectangle())
     }
 }
@@ -735,16 +735,16 @@ struct ContextButton: View {
             let f = min(1, used / max(window, 1))
             let tone = f > 0.85 ? T.red : f > 0.65 ? T.orange : T.text2
             Button { open.v.toggle() } label: {
-                HStack(spacing: 5) {
+                HStack(spacing: 5.z) {
                     ZStack {
                         Circle().stroke(T.line, lineWidth: 2)
                         Circle().trim(from: 0, to: f).stroke(tone, style: StrokeStyle(lineWidth: 2, lineCap: .round)).rotationEffect(.degrees(-90))
                     }
-                    .frame(width: 13, height: 13)
+                    .frame(width: 13.z, height: 13.z)
                     Text(verbatim: used == 0 ? "Context" : "\(Int(f * 100))%").font(T.ui(11, .medium)).foregroundStyle(f > 0.65 ? tone : T.text3).monospacedDigit()
                 }
-                .padding(.horizontal, 7).frame(height: 26)
-                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(open.v ? T.selected : hover.v ? T.hover : .clear))
+                .padding(.horizontal, 7.z).frame(height: 26.z)
+                .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(open.v ? T.selected : hover.v ? T.hover : .clear))
                 .contentShape(Rectangle())
                 .animation(M.snappy, value: f)
             }
@@ -766,7 +766,7 @@ struct ContextButton: View {
     }
 
     func panel(used: Double, window: Double, f: Double, tone: Color, compacted: JSON) -> some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 12.z) {
             HStack {
                 Text("Context window").font(T.ui(13, .semibold))
                 Spacer()
@@ -778,11 +778,11 @@ struct ContextButton: View {
                     Capsule().fill(tone).frame(width: max(6, g.size.width * f))
                 }
             }
-            .frame(height: 6)
+            .frame(height: 6.z)
             Text(verbatim: used == 0 ? "\(agent.label) didn't report context usage for the last turn" : "\(Fmt.tokens(Int(used))) of \(Fmt.tokens(Int(window))) tokens on the last turn" + (compacted.isNull ? "" : " · compacted from \(Fmt.tokens(compacted["pre"].int))"))
                 .font(T.ui(11.5)).foregroundStyle(T.text3)
             Hairline()
-            VStack(alignment: .leading, spacing: 6) {
+            VStack(alignment: .leading, spacing: 6.z) {
                 Text("Compact the conversation").font(T.ui(12.5, .medium))
                 Text(agent == .claude
                      ? "Claude replaces the conversation with its own summary (/compact). The session keeps going with far less context."
@@ -798,8 +798,8 @@ struct ContextButton: View {
                     .disabled(live)
             }
         }
-        .padding(16)
-        .frame(width: 340)
+        .padding(16.z)
+        .frame(width: 340.z)
         .background(T.raised)
     }
 
@@ -829,8 +829,8 @@ struct ContextHint: View {
     var body: some View {
         let used = size
         if used >= Self.threshold && !live && !hints.closed.contains(runId) {
-            HStack(spacing: 8) {
-                Image(systemName: "gauge.with.dots.needle.67percent").font(.system(size: 11, weight: .medium)).foregroundStyle(T.orange)
+            HStack(spacing: 8.z) {
+                Image(systemName: "gauge.with.dots.needle.67percent").font(T.ui(11, .medium)).foregroundStyle(T.orange)
                 Text(verbatim: "Each call in this chat re-reads \(Fmt.tokens(Int(used))) tokens. For unrelated work, start a new task.")
                     .font(T.ui(11.5)).foregroundStyle(T.text2).lineLimit(2)
                 Spacer(minLength: 0)
@@ -838,11 +838,11 @@ struct ContextHint: View {
                 if !model.isOrchestratorRun(runId) { LinkButton("New task") { model.compose(in: model.contextProject) } }
                 IconButton(icon: "xmark", help: "Hide for this chat", size: B.small) { hints.closed.insert(runId) }
             }
-            .padding(.horizontal, 12).padding(.vertical, 6)
-            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(T.raised.opacity(0.85)))
-            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(T.line, lineWidth: 1))
-            .padding(.horizontal, 44).padding(.top, 4)
-            .frame(maxWidth: 920)
+            .padding(.horizontal, 12.z).padding(.vertical, 6.z)
+            .background(RoundedRectangle(cornerRadius: 9.z, style: .continuous).fill(T.raised.opacity(0.85)))
+            .overlay(RoundedRectangle(cornerRadius: 9.z, style: .continuous).stroke(T.line, lineWidth: 1))
+            .padding(.horizontal, 44.z).padding(.top, 4.z)
+            .frame(maxWidth: 920.z)
             .frame(maxWidth: .infinity)
             .transition(.opacity.combined(with: .move(edge: .bottom)))
         }
@@ -987,7 +987,7 @@ struct PromptEditor: View {
         VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .topLeading) {
                 if text.isEmpty {
-                    Text(placeholder).font(T.ui(fontSize)).foregroundStyle(T.text3).padding(.horizontal, 5).padding(.top, 1)
+                    Text(placeholder).font(T.ui(fontSize)).foregroundStyle(T.text3).padding(.horizontal, 5.z).padding(.top, 1)
                         .allowsHitTesting(false)
                 }
                 TextEditor(text: $text)
@@ -1001,13 +1001,13 @@ struct PromptEditor: View {
             .overlay(alignment: .topLeading) {
                 if menuAbove, let t = ctl.active {
                     menu(t, items)
-                        .transition(.opacity.combined(with: .offset(y: 6)))
+                        .transition(.opacity.combined(with: .offset(y: 6.z)))
                         .frame(height: 0, alignment: .bottom)
-                        .offset(x: -6, y: -16)
+                        .offset(x: -6.z, y: -16.z)
                 }
             }
             if !menuAbove, let t = ctl.active {
-                menu(t, items).padding(.top, 8).transition(.opacity.combined(with: .move(edge: .top)))
+                menu(t, items).padding(.top, 8.z).transition(.opacity.combined(with: .move(edge: .top)))
             }
         }
         .animation(M.snappy, value: ctl.active?.kind)
@@ -1031,7 +1031,7 @@ struct PromptEditor: View {
     var sizer: some View {
         Text(text.isEmpty || text.hasSuffix("\n") ? text + " " : text)
             .font(T.ui(fontSize))
-            .padding(.horizontal, 5)
+            .padding(.horizontal, 5.z)
             .frame(maxWidth: .infinity, alignment: .topLeading)
             .fixedSize(horizontal: false, vertical: true)
             .hidden()
@@ -1219,19 +1219,19 @@ struct TriggerMenu: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 6) {
-                Image(systemName: trigger.kind.icon).font(.system(size: 11, weight: .semibold)).foregroundStyle(T.accent)
+            HStack(spacing: 6.z) {
+                Image(systemName: trigger.kind.icon).font(T.ui(11, .semibold)).foregroundStyle(T.accent)
                 Text(title).font(T.ui(11.5, .semibold)).foregroundStyle(T.text2)
                 if !trigger.query.isEmpty { Text(trigger.query).font(T.mono(11)).foregroundStyle(T.text3).lineLimit(1) }
                 Spacer()
-                if loading { ProgressView().controlSize(.mini) }
+                if loading { ProgressView().controlSize(.mini.z) }
                 Text(verbatim: "\(items.count)\(items.count >= 60 ? "+" : "")").font(T.ui(10.5)).foregroundStyle(T.text3).monospacedDigit()
             }
-            .padding(.horizontal, 12).frame(height: 32)
+            .padding(.horizontal, 12.z).frame(height: 32.z)
             Hairline()
             if items.isEmpty {
                 Text(loading ? "Indexing files…" : !error.isEmpty ? "Can't list this folder: \(error)" : trigger.kind == .session ? "No other sessions match" : "No matches").font(T.ui(12)).foregroundStyle(T.text3)
-                    .frame(maxWidth: .infinity).padding(.vertical, 18)
+                    .frame(maxWidth: .infinity).padding(.vertical, 18.z)
             } else {
                 ScrollViewReader { proxy in
                     ScrollView {
@@ -1242,7 +1242,7 @@ struct TriggerMenu: View {
                                     .onHover { if $0 { hover(i) } }
                             }
                         }
-                        .padding(4)
+                        .padding(4.z)
                     }
                     .scrollIndicators(.never)
                     .frame(height: min(CGFloat(items.count) * 39 + 8, 290))
@@ -1251,19 +1251,19 @@ struct TriggerMenu: View {
             }
             Hairline()
             KeyHints(hints: [("↑↓", "navigate"), ("↩", trigger.kind == .session ? "reference" : "insert"), ("esc", "dismiss")])
-                .padding(.horizontal, 12).frame(height: 28)
+                .padding(.horizontal, 12.z).frame(height: 28.z)
         }
-        .frame(width: 500)
-        .background(T.raised, in: RoundedRectangle(cornerRadius: 11, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 11, style: .continuous).stroke(T.rim, lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: 11, style: .continuous))
+        .frame(width: 500.z)
+        .background(T.raised, in: RoundedRectangle(cornerRadius: 11.z, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 11.z, style: .continuous).stroke(T.rim, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 11.z, style: .continuous))
         .shadow(color: T.shade.opacity(0.45), radius: 22, y: 8)
     }
 
     func row(_ it: TriggerItem, on: Bool) -> some View {
         PickRow(title: it.title, subtitle: it.subtitle, mono: it.mono, highlighted: on, height: 38) {
             switch it.lead {
-            case .symbol(let s, let c): Image(systemName: s).font(.system(size: 12, weight: .medium)).foregroundStyle(c)
+            case .symbol(let s, let c): Image(systemName: s).font(T.ui(12, .medium)).foregroundStyle(c)
             case .file(let path, let folder): FileGlyph(name: path, folder: folder, size: 16)
             case .session(let s): SessionIcon(session: s, size: 13)
             }
@@ -1346,17 +1346,17 @@ struct ComposePage: View {
                 IconButton(icon: "xmark", help: "Close (Esc)") { model.composeOpen = false }
             }
             ScrollView {
-                VStack(spacing: 18) {
-                    VStack(spacing: 8) {
+                VStack(spacing: 18.z) {
+                    VStack(spacing: 8.z) {
                         Logo(size: 40)
                         Text("What should we build?").font(T.ui(22, .semibold)).foregroundStyle(T.text)
                     }
                     card
                 }
-                .frame(maxWidth: 760)
-                .padding(.horizontal, 28)
+                .frame(maxWidth: 760.z)
+                .padding(.horizontal, 28.z)
                 .frame(maxWidth: .infinity)
-                .padding(.top, 72).padding(.bottom, 40)
+                .padding(.top, 72.z).padding(.bottom, 40.z)
             }
             .scrollIndicators(.never)
         }
@@ -1404,38 +1404,38 @@ struct ComposePage: View {
             header
             if direct.v && !isSlack && !git.v.isNull {
                 WorkspaceBar(git: git.v, workspace: $workspace.v, base: $base.v, branchName: $branchName.v)
-                    .padding(.horizontal, 8).padding(.top, 2).padding(.bottom, 2)
+                    .padding(.horizontal, 8.z).padding(.top, 2.z).padding(.bottom, 2.z)
                     .transition(.opacity.combined(with: .move(edge: .top)))
             }
             PromptEditor(text: $text.v, placeholder: "Describe what you want built, or paste a Slack thread link…  @ files · # sessions · / skills",
                          source: .project(project.v), fontSize: 15, minHeight: 96, maxHeight: 280, menuAbove: false,
                          focused: $focused) { a in withAnimation(M.snappy) { items.v.append(a) } }
-                .padding(.horizontal, 14).padding(.top, 4)
+                .padding(.horizontal, 14.z).padding(.top, 4.z)
             if !items.v.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
-                    HStack(spacing: 10) {
+                    HStack(spacing: 10.z) {
                         ForEach(items.v) { a in
                             AttachmentChip(item: a) { withAnimation(M.snappy) { items.v.removeAll { $0.id == a.id } } }
                                 .transition(.opacity.combined(with: .scale(scale: 0.85)))
                         }
                     }
-                    .padding(.horizontal, 18).padding(.vertical, 8)
+                    .padding(.horizontal, 18.z).padding(.vertical, 8.z)
                 }
             }
-            modes.padding(.horizontal, 18).padding(.top, 10).padding(.bottom, 14)
+            modes.padding(.horizontal, 18.z).padding(.top, 10.z).padding(.bottom, 14.z)
             Hairline()
             footer
         }
-        .background(T.raised.opacity(0.6), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(T.line, lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .background(T.raised.opacity(0.6), in: RoundedRectangle(cornerRadius: 14.z, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: 14.z, style: .continuous).stroke(T.line, lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 14.z, style: .continuous))
     }
 
     var header: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 8.z) {
             Button { projectOpen.v.toggle() } label: {
                 PickerChip(text: model.project(project.v)?.name ?? "Project", open: projectOpen.v) {
-                    Image(systemName: "square.stack.3d.up").font(.system(size: 11)).foregroundStyle(T.accent)
+                    Image(systemName: "square.stack.3d.up").font(T.ui(11)).foregroundStyle(T.accent)
                 }
             }
             .buttonStyle(Pressable(scale: 0.97))
@@ -1448,13 +1448,13 @@ struct ComposePage: View {
             // Carry on a chat from Claude Code, Codex, Cursor or Devin in this project.
             Button { model.openImport(into: project.v) } label: {
                 PickerChip(text: "Import a chat", open: model.importOpen) {
-                    Image(systemName: "square.and.arrow.down.on.square").font(.system(size: 11)).foregroundStyle(T.text2)
+                    Image(systemName: "square.and.arrow.down.on.square").font(T.ui(11)).foregroundStyle(T.text2)
                 }
             }
             .buttonStyle(Pressable(scale: 0.97))
             .help("Import a chat from Claude Code, Codex, Cursor or Devin into \(model.project(project.v)?.name ?? "this project") (⇧⌘I)")
         }
-        .padding(.horizontal, 16).padding(.top, 12).padding(.bottom, 4)
+        .padding(.horizontal, 16.z).padding(.top, 12.z).padding(.bottom, 4.z)
     }
 
     @ViewBuilder var modes: some View {
@@ -1462,7 +1462,7 @@ struct ComposePage: View {
             ModeCard(icon: "number", tint: T.slack, title: "Slack thread", detail: "Starts a worker on the thread: it reads it, does the work, and reports back.", on: true) {}
                 .transition(.opacity)
         } else {
-            HStack(spacing: 10) {
+            HStack(spacing: 10.z) {
                 let root = model.project(project.v)?.root ?? false
                 let place = root ? "in \(model.project(project.v)?.shortPath ?? "~")" : "in a fresh worktree"
                 ModeCard(icon: "point.3.connected.trianglepath.dotted", tint: T.accent, title: "Plan with the orchestrator",
@@ -1475,7 +1475,7 @@ struct ComposePage: View {
     }
 
     var footer: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 4.z) {
             Button { withAnimation(M.snappy) { items.v += Attachment.pick() } } label: { ComposerChip(icon: "paperclip", text: "") }
                 .buttonStyle(.plain).help("Attach images or files")
             if direct.v && !isSlack {
@@ -1484,27 +1484,27 @@ struct ComposePage: View {
                 AccessPicker(agent: a, mode: mode.v) { mode.v = $0 }
                     .transition(.opacity)
             } else if !isSlack {
-                HStack(spacing: 6) {
+                HStack(spacing: 6.z) {
                     AgentMark(agent: model.defaultAgent(project: project.v), size: 14)
                     Text("The orchestrator chooses the agent").font(T.ui(11.5)).foregroundStyle(T.text3)
                 }
-                .padding(.horizontal, 6)
+                .padding(.horizontal, 6.z)
                 .transition(.opacity)
             }
             Spacer()
-            Text("⌘↩").font(T.ui(11)).foregroundStyle(T.text3).padding(.trailing, 4)
+            Text("⌘↩").font(T.ui(11)).foregroundStyle(T.text3).padding(.trailing, 4.z)
             Button { submit() } label: {
-                HStack(spacing: 6) {
-                    if busy.v { ProgressView().controlSize(.mini) }
+                HStack(spacing: 6.z) {
+                    if busy.v { ProgressView().controlSize(.mini.z) }
                     Text(isSlack || direct.v ? "Start" : "Send to orchestrator")
-                    Image(systemName: "arrow.up").font(.system(size: 10, weight: .bold))
+                    Image(systemName: "arrow.up").font(T.ui(10, .bold))
                 }
             }
             .buttonStyle(LButton(.primary))
             .keyboardShortcut(.return, modifiers: .command)
             .disabled(busy.v || empty)
         }
-        .padding(.horizontal, 12).padding(.vertical, 10)
+        .padding(.horizontal, 12.z).padding(.vertical, 10.z)
         .background(T.panel.opacity(0.35))
     }
 
@@ -1544,25 +1544,25 @@ struct ModeCard: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(alignment: .top, spacing: 10) {
-                Image(systemName: icon).font(.system(size: 12, weight: .semibold)).foregroundStyle(on ? tint : T.text3)
-                    .frame(width: 26, height: 26)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill((on ? tint : T.text3).opacity(0.13)))
-                VStack(alignment: .leading, spacing: 2) {
+            HStack(alignment: .top, spacing: 10.z) {
+                Image(systemName: icon).font(T.ui(12, .semibold)).foregroundStyle(on ? tint : T.text3)
+                    .frame(width: 26.z, height: 26.z)
+                    .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill((on ? tint : T.text3).opacity(0.13)))
+                VStack(alignment: .leading, spacing: 2.z) {
                     Text(title).font(T.ui(12.5, .medium)).foregroundStyle(on ? T.text : T.text2)
                     Text(detail).font(T.ui(11.5)).foregroundStyle(T.text3).fixedSize(horizontal: false, vertical: true).multilineTextAlignment(.leading)
                 }
                 Spacer(minLength: 0)
                 ZStack {
                     Circle().stroke(on ? T.accent : T.line, lineWidth: 1.5)
-                    Circle().fill(T.accent).padding(3.5).scaleEffect(on ? 1 : 0.2).opacity(on ? 1 : 0)
+                    Circle().fill(T.accent).padding(3.5.z).scaleEffect(on ? 1 : 0.2).opacity(on ? 1 : 0)
                 }
-                .frame(width: 14, height: 14).padding(.top, 2)
+                .frame(width: 14.z, height: 14.z).padding(.top, 2.z)
             }
-            .padding(10)
+            .padding(10.z)
             .frame(maxWidth: .infinity, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(on ? T.accentSoft.opacity(0.55) : hover.v ? T.hover : T.panel.opacity(0.4)))
-            .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(on ? T.accent.opacity(0.55) : T.line, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: 9.z, style: .continuous).fill(on ? T.accentSoft.opacity(0.55) : hover.v ? T.hover : T.panel.opacity(0.4)))
+            .overlay(RoundedRectangle(cornerRadius: 9.z, style: .continuous).stroke(on ? T.accent.opacity(0.55) : T.line, lineWidth: 1))
             .contentShape(Rectangle())
             .animation(M.snappy, value: on)
         }
@@ -1582,14 +1582,14 @@ struct ProjectPanel: View {
     var body: some View {
         let hits = model.projects.filter { query.v.isEmpty || Fuzzy.score(query.v, $0.name) != nil || $0.path.lowercased().contains(query.v.lowercased()) }
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .medium)).foregroundStyle(T.text3)
+            HStack(spacing: 8.z) {
+                Image(systemName: "magnifyingglass").font(T.ui(12, .medium)).foregroundStyle(T.text3)
                 PickerField(placeholder: "Search projects…", text: $query.v,
                             onMove: { d in if !hits.isEmpty { hi.v = (hi.v + d + hits.count) % hits.count } },
                             onSubmit: { if hits.indices.contains(hi.v) { pick(hits[hi.v].id) } })
-                    .frame(height: 20)
+                    .frame(height: 20.z)
             }
-            .padding(.horizontal, 12).frame(height: 40)
+            .padding(.horizontal, 12.z).frame(height: 40.z)
             Hairline()
             ScrollView {
                 VStack(spacing: 1) {
@@ -1603,16 +1603,16 @@ struct ProjectPanel: View {
                         .onHover { if $0 { hi.v = i } }
                     }
                 }
-                .padding(5)
+                .padding(5.z)
             }
             .frame(height: min(CGFloat(hits.count) * 41 + 10, 280))
             Hairline()
             Button(action: add) {
-                PickRow(title: "Add project…", dim: true, height: 34) { Image(systemName: "plus").font(.system(size: 11, weight: .semibold)).foregroundStyle(T.text3) } trail: { EmptyView() }
+                PickRow(title: "Add project…", dim: true, height: 34) { Image(systemName: "plus").font(T.ui(11, .semibold)).foregroundStyle(T.text3) } trail: { EmptyView() }
             }
-            .buttonStyle(.plain).padding(5)
+            .buttonStyle(.plain).padding(5.z)
         }
-        .frame(width: 340)
+        .frame(width: 340.z)
         .background(T.raised)
         .onAppear { hi.v = hits.firstIndex { $0.id == current } ?? 0 }
     }
