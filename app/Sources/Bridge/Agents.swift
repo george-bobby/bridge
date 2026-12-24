@@ -14,22 +14,8 @@ enum AgentKind: String, CaseIterable, Identifiable {
         case .devin: return "Devin"
         }
     }
-    var color: Color {
-        switch self {
-        case .claude: return Color(red: 0.85, green: 0.47, blue: 0.34)
-        case .codex: return T.text.opacity(0.88)
-        case .cursor: return T.text2
-        case .devin: return Color(red: 0.24, green: 0.72, blue: 0.62)
-        }
-    }
-    var symbol: String {
-        switch self {
-        case .claude: return "asterisk"
-        case .codex: return "hexagon"
-        case .cursor: return "cursorarrow"
-        case .devin: return "sparkle"
-        }
-    }
+    /// The mark's colour: Anthropic's Clay for Claude's spark; the others' kits ship them in one colour.
+    var color: Color { self == .claude ? Color(red: 0xD9 / 255, green: 0x77 / 255, blue: 0x57 / 255) : T.text }
     var hint: String {
         switch self {
         case .claude: return "Claude Code. Runs inside Bridge's guard: risky writes come to you as Allow/Deny cards."
@@ -41,16 +27,12 @@ enum AgentKind: String, CaseIterable, Identifiable {
     static func of(_ s: String) -> AgentKind { AgentKind(rawValue: s) ?? .claude }
 }
 
-/// Each agent's mark, at chat-avatar size or inline.
+/// Each agent's own mark (`AgentShape`, Brand.swift), bare, at chat-avatar size or inline.
 struct AgentMark: View {
     let agent: AgentKind
-    var size: CGFloat = 26
+    let size: CGFloat
     var body: some View {
-        RoundedRectangle(cornerRadius: size * 0.27)
-            .fill(agent == .claude ? agent.color : T.raised)
-            .overlay(RoundedRectangle(cornerRadius: size * 0.27).stroke(agent == .claude ? .clear : T.line, lineWidth: 1))
-            .overlay(Image(systemName: agent.symbol).font(.system(size: size * 0.5, weight: .bold)).foregroundStyle(agent == .claude ? .white : agent.color))
-            .frame(width: size, height: size)
+        AgentShape(agent: agent).fill(agent.color, style: agent.markFill).frame(width: size, height: size)
     }
 }
 
@@ -146,7 +128,7 @@ struct UsageGauge: View {
                 Circle().trim(from: 0, to: drawn.v ? used : 0)
                     .stroke(window.tone, style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
                     .rotationEffect(.degrees(-90))
-                Image(systemName: provider.agent.symbol).font(.system(size: 6.5, weight: .bold)).foregroundStyle(provider.agent.color)
+                AgentMark(agent: provider.agent, size: 7)
             }
             .frame(width: 16, height: 16)
             Text(verbatim: "\(Int((window.used ?? 0).rounded()))%").font(T.ui(11, .semibold)).foregroundStyle(window.tone).monospacedDigit()

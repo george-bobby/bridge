@@ -448,7 +448,7 @@ struct AssistantMessage: View {
         let state = m["state"].string
         let agent = AgentKind.of(m["agent"].string)
         HStack(alignment: .top, spacing: 14) {
-            AgentMark(agent: agent)
+            AgentMark(agent: agent, size: 22).frame(width: 28, height: 28)
             VStack(alignment: .leading, spacing: 10) {
                 MessageHead(name: agent.label, detail: m["model"].string, ts: m["ts"].double)
                     .frame(maxWidth: .infinity, minHeight: 18, maxHeight: 18, alignment: .leading)
