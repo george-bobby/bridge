@@ -99,7 +99,6 @@ struct ChatView: View {
                 IconButton(icon: model.inspectorShown ? "info.circle.fill" : "info.circle", help: "\(model.inspectorShown ? "Hide" : "Show") details (\(KeyMap.shared.label("details")))", size: B.small, on: model.inspectorShown) {
                     model.toggleDetails()
                 }
-                if model.isLive(s) && !model.isAwaiting(s) { LiveBadge() }
             } else {
                 Text(run["who"].nonEmpty ?? id).font(T.ui(14, .semibold))
             }
@@ -266,18 +265,6 @@ struct SessionTab: View {
         .contentShape(Rectangle())
         .onTapGesture(perform: action)
         .hoverBox(hover)
-    }
-}
-
-struct LiveBadge: View {
-    var body: some View {
-        HStack(spacing: 5) {
-            LiveIcon(size: 10)
-            Text("Running").font(T.ui(11, .medium)).foregroundStyle(T.yellow)
-        }
-        .padding(.horizontal, 7).frame(height: 20)
-        .background(Capsule().fill(T.yellow.opacity(0.1)))
-        .overlay(Capsule().stroke(T.yellow.opacity(0.25), lineWidth: 1))
     }
 }
 

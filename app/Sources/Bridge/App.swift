@@ -638,8 +638,9 @@ struct SessionNavItem: View {
         else if session.unread && !model.isLive(session) && model.route != .session(session.id) { Circle().fill(T.accent).frame(width: 6, height: 6).padding(.top, twoLine ? 6 : 0) }
     }
 
-    /// Under the title: what the session wants or is doing, else its PR
-    /// (state, number, CI) the way GitHub shows it.
+    /// Under the title, only what the icon can't say: the question a waiting
+    /// chat asks or a running one's declared phase, else its PR (state,
+    /// number, CI) the way GitHub shows it.
     @ViewBuilder func metaLine(_ pr: PullRequest?) -> some View {
         if let meta = subtitle {
             Text(meta.0).font(T.ui(11.5)).foregroundStyle(meta.1).lineLimit(1)
@@ -655,8 +656,8 @@ struct SessionNavItem: View {
     }
 
     var subtitle: (String, Color)? {
-        if model.isAwaiting(session) { return (session.askedFor.isEmpty ? "Waiting on you" : session.askedFor, T.orange) }
-        if model.isLive(session) { return (session.statusLine.isEmpty ? "Working…" : session.statusLine, T.yellow.opacity(0.85)) }
+        if model.isAwaiting(session) { return session.askedFor.isEmpty ? nil : (session.askedFor, T.orange) }
+        if model.isLive(session) { return session.statusLine.isEmpty ? nil : (session.statusLine, T.text3) }
         return nil
     }
 }

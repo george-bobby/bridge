@@ -724,8 +724,9 @@ struct BoardCard: View {
                 Text(session.snippet).font(T.ui(12)).foregroundStyle(T.text2).lineLimit(2)
             }
             if model.isAwaiting(session) {
-                Label(session.askedFor.isEmpty ? "Waiting on you" : session.askedFor, systemImage: "hand.raised.fill")
-                    .font(T.ui(11.5, .medium)).foregroundStyle(T.orange).lineLimit(1)
+                if !session.askedFor.isEmpty {
+                    Label(session.askedFor, systemImage: "hand.raised.fill").font(T.ui(11.5, .medium)).foregroundStyle(T.orange).lineLimit(1)
+                }
             } else if !session.statusLine.isEmpty {
                 Text(session.statusLine).font(T.ui(11.5)).foregroundStyle(T.accent).lineLimit(1)
             }
