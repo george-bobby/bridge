@@ -37,7 +37,7 @@ watch and steer all of it.
 - **Projects**: a memory per project shared by every agent (they propose, you approve on the Memory page), its own GitHub account, Linear team and automation, and **Default** for work outside a repo.
 - **Rules**: the house rules every agent follows, in Bridge or not.
 - **MCP servers, skills and plugins** for every agent, edited where each agent keeps them.
-- **Lean on tokens**: plan usage at a glance, spend by agent and model, the MCP servers each role loads with their cost per call, and token savers.
+- **Lean on tokens**: plan usage at a glance, spend by agent and model, the MCP servers each role and project loads with their cost per call, and token savers.
 - **You stay in control**: routine writes pass, Slack, Linear and doc writes show you the exact text first, and force-pushes to main, deleting data and admin merges are refused.
 - **Yours to tune**: light or dark, keyboard shortcuts you can change, and the user guide and changelog in the app (Settings › Docs).
 - **On your phone**: every orchestrator and worker as a chat in the [Paseo](https://paseo.sh) app, paired with a QR code from Settings › Connect, or the Inbox and a message box in any browser on your Wi-Fi.

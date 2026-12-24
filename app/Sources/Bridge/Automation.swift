@@ -11,6 +11,7 @@ struct ProjectAutomation: View {
     @StateObject private var pending = Box([String: Bool]())
     /// The accounts `gh` is logged in to (`/api/github/accounts`).
     @StateObject private var accounts = Box([JSON]())
+    @ObservedObject private var mcp = MCPStore.shared
 
     static let toggles: [(key: String, title: String, detail: String, on: Bool)] = [
         ("merge", "Merge PRs when green", "Workers merge their own PR once CI passes and it's mergeable; never an admin merge", false),
@@ -38,6 +39,7 @@ struct ProjectAutomation: View {
                 }
                 agentRow(p)
                 identityRows(p)
+                mcpRows(p)
                 ForEach(Self.toggles.filter { Prefs.hit(q, $0.title, $0.detail, "automation auto merge review resolve rebase decide") }, id: \.key) { t in
                     SRow(title: t.title, detail: t.detail) {
                         SToggle(on: Binding(get: { value(p, t) }, set: { v in
@@ -51,6 +53,7 @@ struct ProjectAutomation: View {
             }
             .onChange(of: model.projects) { pending.v = [:] }
             .task {
+                if mcp.list(.claude).isNull { await mcp.load(.claude) }
                 if let out = try? await API.get("/api/github/accounts") { accounts.v = out["accounts"].array }
                 if model.identity.isNull { await model.loadIdentity() }
             }
@@ -65,6 +68,25 @@ struct ProjectAutomation: View {
                 SSelect(value: p.agent, choices: [("", "Default (\(global.label))")] + AgentKind.allCases.map { ($0.rawValue, $0.label) }) { v in
                     Task { await model.updateProject(p.id, ["agent": v]) }
                 }
+            }
+        }
+    }
+
+    /// The MCP servers its orchestrator and workers load (Claude sessions), over Settings › Tokens'.
+    @ViewBuilder func mcpRows(_ p: Project) -> some View {
+        if Prefs.hit(q, "mcp servers tools tokens orchestrator workers") {
+            ForEach(MCPRolesSection.roles, id: \.id) { r in mcpRow(p, r.id, title: r.id == "orchestrator" ? "Orchestrator's MCP servers" : "Workers' MCP servers") }
+        }
+    }
+
+    func mcpRow(_ p: Project, _ role: String, title: String) -> some View {
+        let servers = mcp.servers(.claude).filter { $0.enabled }
+        let own = p.j["mcp"][role], global = MCPPick(model.config["harness"]["mcp"][role])
+        let pick = own.isNull ? global : MCPPick(own)
+        return SRow(title: title, detail: "Their tool names ride on every call: load only what \(p.name) needs" + MCPRolesSection.cost(pick, servers)) {
+            MCPPickButton(role: "\(p.id)-\(role)", pick: pick, servers: servers, checking: mcp.checking(.claude), inherited: global, follows: own.isNull,
+                          follow: { Task { await model.updateProject(p.id, ["mcp": [role: NSNull()]]) } }) { v in
+                Task { await model.updateProject(p.id, ["mcp": [role: v.value]]) }
             }
         }
     }

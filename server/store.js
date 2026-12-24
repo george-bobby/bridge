@@ -783,6 +783,7 @@ function createFromLink(link) {
 
 module.exports = {
   PATHS,
+  mcpPick,
   sanitizeJobOpts,
   jobOpts,
   readConfig,

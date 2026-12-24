@@ -76,7 +76,7 @@ struct MCPRolesSection: View {
 
     func row(_ r: (id: String, title: String, detail: String)) -> some View {
         let pick = MCPPick(model.config["harness"]["mcp"][r.id])
-        return SRow(title: r.title, detail: r.detail + cost(pick)) {
+        return SRow(title: r.title, detail: r.detail + Self.cost(pick, servers)) {
             MCPPickButton(role: r.id, pick: pick, servers: servers, checking: store.checking(.claude)) { p in
                 Task { await model.saveConfig(["harness": ["mcp": [r.id: p.value]]]) }
             }
@@ -84,7 +84,7 @@ struct MCPRolesSection: View {
     }
 
     /// " · ~54k tokens a call" for the servers a pick loads, once their tools are known.
-    func cost(_ pick: MCPPick) -> String {
+    static func cost(_ pick: MCPPick, _ servers: [MCPServer]) -> String {
         let loaded = servers.filter { pick.loads($0.name) }
         let known = loaded.compactMap(\.tokens)
         if loaded.isEmpty { return " · no MCP tools" }
@@ -93,12 +93,16 @@ struct MCPRolesSection: View {
     }
 }
 
-/// The chip and its panel: All, None, or only the servers you tick.
+/// The chip and its panel: All, None, or only the servers you tick; for a
+/// project, also Same as Settings › Tokens (`inherited`, followed while `follow` is set and `follows`).
 struct MCPPickButton: View {
     let role: String
     let pick: MCPPick
     let servers: [MCPServer]
     let checking: Bool
+    var inherited: MCPPick? = nil
+    var follows = false
+    var follow: (() -> Void)? = nil
     let save: (MCPPick) -> Void
     @StateObject private var open = Box(false)
     @ObservedObject private var data = ComposerData.shared
@@ -107,7 +111,7 @@ struct MCPPickButton: View {
 
     var body: some View {
         Button { open.v.toggle() } label: {
-            PickerChip(text: pick.label, open: open.v) { Image(systemName: "puzzlepiece.extension").font(.system(size: 11, weight: .medium)).foregroundStyle(T.text3) }
+            PickerChip(text: follows ? "Default (\(inherited?.label ?? "All"))" : pick.label, open: open.v) { Image(systemName: "puzzlepiece.extension").font(.system(size: 11, weight: .medium)).foregroundStyle(T.text3) }
         }
         .buttonStyle(Pressable(scale: 0.97))
         .popover(isPresented: $open.v, arrowEdge: .bottom) { panel }
@@ -117,8 +121,12 @@ struct MCPPickButton: View {
 
     var panel: some View {
         VStack(alignment: .leading, spacing: 0) {
-            choice("All servers", "Whatever Claude loads for you", pick == .all) { save(.all) }
-            choice("None", "No MCP tools in these sessions", pick == .none) { save(.none) }
+            if let follow {
+                choice("Same as Settings › Tokens", inherited?.label ?? "All", follows) { follow() }
+                Hairline()
+            }
+            choice("All servers", "Whatever Claude loads for you", !follows && pick == .all) { save(.all) }
+            choice("None", "No MCP tools in these sessions", !follows && pick == .none) { save(.none) }
             Hairline()
             Text("Only these").font(T.ui(11, .semibold)).foregroundStyle(T.text3).padding(.horizontal, 14).padding(.top, 10).padding(.bottom, 4)
             if servers.isEmpty {
@@ -146,7 +154,7 @@ struct MCPPickButton: View {
     }
 
     func server(_ s: MCPServer) -> some View {
-        let on: Bool = { if case .only(let l) = pick { return l.contains(s.name) }; return false }()
+        let on: Bool = { if !follows, case .only(let l) = pick { return l.contains(s.name) }; return false }()
         return Button { toggle(s.name) } label: {
             HStack(spacing: 10) {
                 Image(systemName: on ? "checkmark.square.fill" : "square").font(.system(size: 13)).foregroundStyle(on ? T.accent : T.text3)
@@ -168,7 +176,7 @@ struct MCPPickButton: View {
 
     /// Ticking a server switches to a list; none left is None.
     func toggle(_ name: String) {
-        var l: [String] = { if case .only(let l) = pick { return l }; return [] }()
+        var l: [String] = { if !follows, case .only(let l) = pick { return l }; return [] }()
         if let i = l.firstIndex(of: name) { l.remove(at: i) } else { l.append(name) }
         save(l.isEmpty ? .none : .only(l))
     }

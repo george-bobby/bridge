@@ -43,7 +43,7 @@ function rootDir() {
 const rootProject = () => {
   const r = rootPrefs();
   // The demo's fictional team shows a fictional folder until one is picked, never this Mac's home.
-  return { id: DEFAULT, name: r.name || "Default", path: env.demo && !r.path ? "/Users/you/Development" : rootDir(), root: true, auto: automation(r.auto), relay: r.relay === true, agent: r.agent || "", ...(r.github ? { github: r.github } : {}), ...(r.linear ? { linear: r.linear } : {}) };
+  return { id: DEFAULT, name: r.name || "Default", path: env.demo && !r.path ? "/Users/you/Development" : rootDir(), root: true, auto: automation(r.auto), relay: r.relay === true, agent: r.agent || "", mcp: r.mcp || {}, ...(r.github ? { github: r.github } : {}), ...(r.linear ? { linear: r.linear } : {}) };
 };
 
 const AGENTS = ["claude", "codex", "cursor", "devin"];
@@ -55,6 +55,30 @@ function applyAgent(target, patch) {
   if (a && !AGENTS.includes(a)) throw new Error("agent is claude, codex, cursor, devin or \"\" for the default");
   if (a) target.agent = a;
   else delete target.agent;
+}
+
+/**
+ * The project's own MCP servers per role, over Settings › Tokens' (`mcp`:
+ * {orchestrator, worker}, each "all", "none" or server names), applied in
+ * place: null or "" for a role goes back to Settings › Tokens.
+ */
+function applyMcp(target, patch) {
+  if (!patch.mcp || typeof patch.mcp !== "object") return;
+  const { mcpPick } = require("./store");
+  const next = { ...(target.mcp || {}) };
+  for (const role of ["orchestrator", "worker"]) {
+    if (!(role in patch.mcp)) continue;
+    const raw = patch.mcp[role];
+    if (raw == null || raw === "") {
+      delete next[role];
+      continue;
+    }
+    const v = mcpPick(raw);
+    if (!v) throw new Error("mcp is all, none or a list of server names, per role");
+    next[role] = v;
+  }
+  if (Object.keys(next).length) target.mcp = next;
+  else delete target.mcp;
 }
 
 /** Relay on or off, applied in place to the stored object: kept only when on. */
@@ -112,6 +136,7 @@ function updateRoot(patch) {
   if (patch.auto !== undefined) next.auto = packAuto(next.auto, patch.auto);
   applyRelay(next, patch);
   applyAgent(next, patch);
+  applyMcp(next, patch);
   applyIdentity(next, patch);
   if (patch.path !== undefined) {
     const dir = expand(patch.path);
@@ -137,7 +162,7 @@ function read() {
 
 const write = (all) => writeJson(FILE, all);
 
-const withAuto = (p) => ({ ...p, auto: automation(p.auto), relay: p.relay === true, agent: p.agent || "" });
+const withAuto = (p) => ({ ...p, auto: automation(p.auto), relay: p.relay === true, agent: p.agent || "", mcp: p.mcp || {} });
 
 /** Default first, then every project: what the sidebar and pickers show. */
 const withRoot = () => [rootProject(), ...read().map(withAuto)];
@@ -169,6 +194,7 @@ function update(id, patch) {
   if (patch.name) p.name = String(patch.name).slice(0, 60);
   applyRelay(p, patch);
   applyAgent(p, patch);
+  applyMcp(p, patch);
   applyIdentity(p, patch);
   if (patch.auto !== undefined) {
     const packed = packAuto(p.auto, patch.auto);

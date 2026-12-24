@@ -23,6 +23,8 @@ A session sends the tool names of every MCP server it loads with every call, so 
 
 Pick All, None or only the servers you tick. This applies to Claude Code sessions, from their next turn. The servers themselves (add, edit, turn off per project) are in Settings › Servers.
 
+A project can load its own set instead (Settings › Projects): a huge server only the projects that use it need, say a company gateway with a thousand tools, stays out of the rest. The count is of tool names only; servers that send instructions cost more.
+
 ## Token savers
 
 Settings › Savers has three token savers. They're off until you turn them on; each switch shows you the commands it will run first, and new sessions pick up the change.
