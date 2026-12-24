@@ -42,9 +42,19 @@ report.md, system.md}` and `data/tasks/{decisions.json, todos.json, events.log}`
 `report` · `idle-without-report` (after one automatic nudge) ·
 `worker-gone` (crashed, or the server restarted mid-turn) ·
 `usage-limit`. Each goes to `events.log`, the task's chat, the Inbox (questions
-and action requests become decisions; an ask you dismiss becomes a to-do), a
-notification when it needs you, or a relay turn instead when relay covers the
-work.
+and action requests become decisions, For-you bullets to-dos; an ask you
+dismiss becomes a to-do), a notification when it needs you, or a relay turn
+instead when relay covers the work.
+
+Nothing waits on you only in a chat's prose: a For-you line in a report, an
+orchestrator's "I left point 3 for you" and an imported chat ending on
+"Decisions for you" were all missed that way. So For-you bullets are to-dos
+(relay can't do them, so they notify you whatever relay says), the
+orchestrator files its own asks and to-dos (`bridge ask|todo`, which no session
+or relay answers), and a chat without the report contract that ends a turn
+asking you gets one Inbox question, read off its last reply by a heuristic
+(`tasks.asking`). Workers aren't read that way: their report is the contract,
+and guessing at their prose would file their questions twice.
 
 ## Recovery
 

@@ -18,6 +18,8 @@
  *   bridge plan set "<item>" "<item>" … | plan add "<item>" | plan start|done|skip <n> | plan clear
  *   bridge artifact <file> [--title "<t>"]   show a file rendered beside your chat (html, svg, mmd, md, image, pdf); it follows your edits
  *   bridge decide <decision-id> "<answer>"    | bridge dismiss <decision-id>
+ *   bridge ask "<question>" ["<option>" …] [--why "<context>"]   (orchestrator only) a question in the user's Inbox; the answer comes back to your chat
+ *   bridge todo "<text>"                      (orchestrator only) something only the user can do, as an Inbox to-do
  *   bridge defer <decision-id> YYYY-MM-DD
  *   bridge cleanup <id> [--force]
  *   bridge archive <id> [--delete-worktree] | bridge unarchive <id>   (orchestrator only, like stop, rename and move)
@@ -289,6 +291,19 @@ async function main() {
       const out = await call("POST", `/api/tasks/${encodeURIComponent(pos[0])}/cleanup`, { force: !!flags.force });
       console.log(`${out.removed ? "worktree removed" : out.note || "nothing to remove"}${out.branch ? `; branch ${out.branch} kept` : ""}${out.killed && out.killed.length ? `; stopped pids ${out.killed.join(", ")}` : ""}`);
       return;
+    }
+    case "ask":
+    case "todo": {
+      // What the orchestrator leaves the user goes in the Inbox, never only in its reply; a worker's goes in its report.
+      if (process.env.BRIDGE_ROLE !== "orchestrator" || !process.env.BRIDGE_TASK_ID) die(`${cmd} is the orchestrator's: put it in your report (Open questions, For you)`);
+      if (!pos[0]) die(cmd === "ask" ? 'ask "<question>" ["<option>" …] [--why "<context>"]' : 'todo "<text>"');
+      const by = process.env.BRIDGE_TASK_ID;
+      if (cmd === "todo") {
+        const out = await call("POST", "/api/inbox/todo", { by, text: pos.join(" ") });
+        return console.log(`${out.duplicate ? "already a to-do" : "to-do filed"}: ${out.todo.key}`);
+      }
+      const out = await call("POST", "/api/inbox/ask", { by, question: pos[0], options: pos.slice(1), why: typeof flags.why === "string" ? flags.why : "" });
+      return console.log(`${out.decision.id} ${out.duplicate ? "already asked" : "asked"}: the answer comes back to this chat`);
     }
     case "archive":
     case "unarchive":

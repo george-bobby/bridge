@@ -348,7 +348,7 @@ test("needs-input → decision → answer goes back to the worker → ready", as
   assert.ok(!(await api("GET", "/api/inbox")).decisions.some((x) => x.id === d.id), "decision closed");
 });
 
-test("a report's options reach the Inbox; For you stays in the report", async () => {
+test("a report's options reach the Inbox; its For-you bullet is a to-do", async () => {
   const t = await spawnTask("needs a token", "stub:report=needs-input\nstub:you=Add FOO_TOKEN to .env\nstub:question=Which region?\\nA) EU (recommended)\\nB) US");
   await waitFor(statusIs(t.taskId, "needs-input"), 15000, "needs-input");
   const inbox = await api("GET", "/api/inbox");
@@ -356,12 +356,13 @@ test("a report's options reach the Inbox; For you stays in the report", async ()
   assert.deepEqual(mine.map((x) => x.kind), ["question"], "no fallback question on top of the real one");
   assert.equal(mine[0].question, "Which region?");
   assert.deepEqual(mine[0].options.map((o) => [o.key, o.recommended]), [["A", true], ["B", false]]);
-  assert.ok(!inbox.todos.some((x) => x.taskId === t.taskId), "no automatic to-dos: For you stays in the report");
-  // A report that needs you and asks nothing still files one item.
+  assert.deepEqual(inbox.todos.filter((x) => x.taskId === t.taskId).map((x) => [x.kind, x.text, x.title]), [["todo", "Add FOO_TOKEN to .env", "needs a token"]]);
+  // A report that needs you and asks nothing still files one item, besides its to-do: an answer reaches the worker, a tick doesn't.
   const only = await spawnTask("only you", "stub:report=blocked\nstub:you=Add BAR_TOKEN to .env");
   await waitFor(statusIs(only.taskId, "blocked"), 15000, "blocked");
-  const items = (await api("GET", "/api/inbox")).decisions.filter((x) => x.taskId === only.taskId);
-  assert.deepEqual(items.map((x) => x.text), ["blocked: Stub worker finished with blocked."]);
+  const after = await api("GET", "/api/inbox");
+  assert.deepEqual(after.decisions.filter((x) => x.taskId === only.taskId).map((x) => x.text), ["blocked: Stub worker finished with blocked."]);
+  assert.deepEqual(after.todos.filter((x) => x.taskId === only.taskId).map((x) => x.text), ["Add BAR_TOKEN to .env"]);
 });
 
 test("an ask you dismiss becomes a to-do; a rewritten report files nothing twice; what you closed stays closed", async () => {
@@ -410,13 +411,171 @@ test("defer hides a decision until its day; a session's dismissal is no to-do", 
   const d = (await api("GET", "/api/inbox")).decisions.find((x) => x.taskId === u.taskId);
   assert.equal(cliAs({ BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: "orchestrator" }, "dismiss", d.id).code, 0);
   assert.ok(!(await api("GET", "/api/inbox")).todos.some((x) => x.taskId === u.taskId), "only what you dismiss becomes a to-do");
-  assert.equal(cli("todo", "add", "merge-42", "Merge PR 42").code, 2, "sessions add no to-dos");
+  const worker = cliAs({ BRIDGE_TASK_ID: u.taskId }, "todo", "Merge PR 42");
+  assert.deepEqual([worker.code, /orchestrator's: put it in your report/.test(worker.err)], [1, true], "a worker's to-dos go in its report");
 
   const c = cli("status", "--since", "1h");
   assert.equal(c.code, 0, c.err);
   assert.match(c.out, /Waiting on you/);
   assert.match(c.out, /First\?/);
   assert.doesNotMatch(c.out, /Second\?/);
+});
+
+/** The dashboard's broadcasts from now on (what the app hears and notifies from), as { name, data }. */
+async function listen() {
+  const seen = [];
+  const ctl = new AbortController();
+  const res = await fetch(`${URL_}/api/events`, { signal: ctl.signal });
+  (async () => {
+    const dec = new TextDecoder();
+    let buf = "";
+    for await (const chunk of res.body) {
+      buf += dec.decode(chunk, { stream: true });
+      for (let i; (i = buf.indexOf("\n\n")) >= 0; buf = buf.slice(i + 2)) {
+        const frame = buf.slice(0, i);
+        const name = /^event: (.+)$/m.exec(frame);
+        const data = /^data: (.+)$/m.exec(frame);
+        if (name && data) seen.push({ name: name[1], data: JSON.parse(data[1]) });
+      }
+    }
+  })().catch(() => {});
+  return { seen, stop: () => ctl.abort() };
+}
+
+test("a report whose sections only say there's nothing files no ask and no to-do", async () => {
+  const t = await spawnTask("nothing left", "stub:report=ready-for-review\nstub:question=None left.\nstub:action=N/A\nstub:you=Nothing yet.");
+  await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "reported");
+  await waitFor(idle(t.taskId), 5000, "idle");
+  assert.match(fs.readFileSync(path.join(DATA, "tasks", t.taskId, "report.md"), "utf8"), /## Open questions\n- None left\.\n[\s\S]*## For you\n- Nothing yet\./, "the report says so");
+  const inbox = await api("GET", "/api/inbox");
+  assert.deepEqual([...inbox.decisions, ...inbox.todos].filter((x) => x.taskId === t.taskId), []);
+});
+
+test("a report's For-you bullets are to-dos in step with its rewrites, each announced once", async () => {
+  const bus = await listen();
+  try {
+    const t = await spawnTask("for you", "stub:noreport");
+    await waitFor(idle(t.taskId), 15000, "idle");
+    const report = async (...yours) => {
+      const hash = meta(t.taskId).reportHash;
+      assert.equal(cli("followup", t.taskId, ["stub:report=ready-for-review", ...yours.map((y) => `stub:you=${y}`)].join("\n")).code, 0);
+      await waitFor(() => meta(t.taskId).reportHash !== hash, 15000, "report rewritten");
+      await waitFor(idle(t.taskId), 5000, "idle");
+      return (await api("GET", "/api/inbox")).todos.filter((x) => x.taskId === t.taskId);
+    };
+    const first = await report("Rotate the token", "Close the sign-in tabs", "Restart the app");
+    assert.deepEqual(first.map((x) => [x.kind, x.text]), [["todo", "Rotate the token"], ["todo", "Close the sign-in tabs"], ["todo", "Restart the app"]]);
+    assert.equal((await api("POST", "/api/todos/done", { key: first[2].key })).ok, true);
+    const second = await report("rotate  the TOKEN", "Restart the app", "Add the key");
+    assert.deepEqual(second.map((x) => [x.key, x.text]), [[first[0].key, "Rotate the token"], [second[1].key, "Add the key"]], "kept as it was, however spaced; dropped and ticked ones gone; one new");
+    const third = await report("Close the sign-in tabs");
+    assert.deepEqual(third.map((x) => x.text), ["Close the sign-in tabs"], "a bullet the report had dropped comes back");
+    const file = JSON.parse(fs.readFileSync(path.join(DATA, "tasks", "todos.json"), "utf8")).filter((x) => x.taskId === t.taskId);
+    assert.deepEqual(file.filter((x) => x.dropped).map((x) => x.text), ["Rotate the token", "Close the sign-in tabs", "Add the key"]);
+    assert.equal(file.find((x) => x.text === "Restart the app").dropped, undefined, "ticked off, not dropped");
+    const told = bus.seen.filter((e) => e.name === "outcome" && e.data.taskId === t.taskId).map((e) => e.data.todos);
+    assert.deepEqual(told, [["Rotate the token", "Close the sign-in tabs", "Restart the app"], ["Add the key"], ["Close the sign-in tabs"]], "each new to-do in one outcome's notification, once");
+  } finally {
+    bus.stop();
+  }
+});
+
+test("the orchestrator's asks and to-dos reach the Inbox; only you answer them, back into its chat", async () => {
+  const bus = await listen();
+  const orch = { BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: "orchestrator" };
+  try {
+    const a = cliAs(orch, "ask", "Ship the export fix on Friday?", "Friday (recommended)", "Monday, after QA", "--why", "QA is out on Thursday");
+    assert.equal(a.code, 0, a.err);
+    const id = /^(d-\S+) asked/.exec(a.out)[1];
+    let d = (await api("GET", "/api/inbox")).decisions.find((x) => x.id === id);
+    assert.deepEqual([d.taskId, d.from, d.title, d.question, d.detail], ["orchestrator", "orchestrator", "Orchestrator", "Ship the export fix on Friday?", "QA is out on Thursday"]);
+    assert.deepEqual(d.options.map((o) => [o.key, o.label, o.recommended]), [["A", "Friday", true], ["B", "Monday, after QA", false]]);
+    assert.match(cliAs(orch, "ask", "Ship the export fix on Friday?", "Friday (recommended)", "Monday, after QA", "--why", "QA is out on Thursday").out, /already asked/);
+    const todo = cliAs(orch, "todo", "Renew the staging certificate");
+    assert.equal(todo.code, 0, todo.err);
+    assert.match(cliAs(orch, "todo", "Renew  the staging certificate").out, /already a to-do/);
+    const td = (await api("GET", "/api/inbox")).todos.find((x) => x.taskId === "orchestrator");
+    assert.deepEqual([td.kind, td.text, td.title], ["todo", "Renew the staging certificate", "Orchestrator"]);
+    const items = () => bus.seen.filter((e) => e.name === "item" && e.data.taskId === "orchestrator").map((e) => [e.data.kind, e.data.texts]);
+    await waitFor(() => items().length >= 2, 3000, "announced");
+    assert.deepEqual(items(), [["question", ["Ship the export fix on Friday?"]], ["todo", ["Renew the staging certificate"]]], "each announced once");
+
+    // A worker files neither: bin/bridge, the server and (policy.test.js) the guard refuse it.
+    const w = await spawnTask("not an orchestrator", "stub:noreport");
+    assert.equal(cliAs({ BRIDGE_TASK_ID: w.taskId }, "ask", "Ship it?").code, 1);
+    for (const [route, body] of [["/api/inbox/ask", { question: "Ship it?" }], ["/api/inbox/todo", { text: "Do it" }]]) {
+      assert.equal((await api("POST", route, { ...body, by: w.taskId })).status, 403, `${route} as a worker`);
+      assert.equal((await api("POST", route, body)).status, 403, `${route} as nobody`);
+    }
+    // No session answers it, relay on or not; the orchestrator may only withdraw its own.
+    await relay(true);
+    try {
+      for (const [session, args] of [[orch, ["decide", id, "A) Friday"]], [orch, ["defer", id, "2099-01-01"]], [{ BRIDGE_TASK_ID: w.taskId }, ["decide", id, "A) Friday"]], [{ BRIDGE_TASK_ID: w.taskId }, ["dismiss", id]]]) {
+        const r = cliAs(session, ...args);
+        assert.deepEqual([r.code, /Alex's to answer, in the Inbox/.test(r.err)], [1, true], args.join(" "));
+      }
+      await new Promise((res) => setTimeout(res, 500));
+      d = (await api("GET", "/api/inbox")).decisions.find((x) => x.id === id);
+      assert.equal(d.state, "open", "relay leaves it for you");
+    } finally {
+      await relay(false);
+    }
+    // Your pick goes back to the orchestrator's chat.
+    assert.equal((await api("POST", `/api/decisions/${id}`, { action: "answer", answer: "A) Friday" })).ok, true);
+    const said = await waitFor(async () => ((await api("GET", "/api/runs/orchestrator")).run.messages || []).find((m) => m.role === "harness" && m.text.includes("A) Friday")), 10000, "the answer in its chat");
+    assert.match(said.text, /^\[harness\] Alex answered in the Inbox:\n"""\nShip the export fix on Friday\?/);
+    assert.doesNotMatch(said.text, /update your report/);
+    await waitFor(idle("orchestrator"), 10000, "its turn ends");
+    const withdraw = cliAs(orch, "ask", "Keep the old route?");
+    const wid = /^(d-\S+) asked/.exec(withdraw.out)[1];
+    assert.equal(cliAs(orch, "dismiss", wid).code, 0, "withdrawn: you answered in its chat");
+    assert.ok(!(await api("GET", "/api/inbox")).todos.some((x) => x.decisionId === wid), "a session's dismissal is no to-do");
+    assert.equal((await api("POST", "/api/todos/done", { key: td.key })).ok, true);
+  } finally {
+    bus.stop();
+  }
+});
+
+test("a chat without a report that ends its turn asking you shows as needing you, until it moves on", async () => {
+  const bus = await listen();
+  try {
+    // A worker has a report for that: its question in chat files nothing.
+    const w = await spawnTask("worker asks", "stub:noreport\nstub:say=Should I keep going?");
+    await waitFor(statusIs(w.taskId, "idle"), 15000, "idle");
+    await waitFor(idle(w.taskId), 5000);
+    assert.ok(!(await api("GET", "/api/inbox")).decisions.some((x) => x.taskId === w.taskId));
+
+    // An imported chat does.
+    const t = await spawnTask("imported", "stub:noreport");
+    await waitFor(idle(t.taskId), 15000, "idle");
+    const file = path.join(DATA, "tasks", t.taskId, "meta.json");
+    fs.writeFileSync(file, JSON.stringify({ ...meta(t.taskId), imported: { agent: "claude", id: "x" } }));
+    const turn = async (text, status) => {
+      assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text })).ok, true);
+      await waitFor(statusIs(t.taskId, status), 15000, status);
+      await waitFor(idle(t.taskId), 5000);
+      return (await api("GET", "/api/inbox")).decisions.filter((x) => x.taskId === t.taskId);
+    };
+    const asks = await turn("stub:say=Done: the export keeps its last page.\\n\\nDecisions for you:\\n1. Merge it now?\\n2. Backport it to v2?\\n\\nThe branch is pushed.", "needs-input");
+    assert.deepEqual(asks.map((x) => [x.from, x.question, x.detail]), [["chat", "Decisions for you", "1. Merge it now?\n2. Backport it to v2?"]]);
+    assert.ok((await api("GET", "/api/runs")).runs.find((r) => r.runId === t.taskId).task.status === "needs-input", "on the board as needing you");
+    const r = cliAs({ BRIDGE_TASK_ID: t.taskId }, "decide", asks[0].id, "yes");
+    assert.equal(r.code, 1, "a session doesn't answer it");
+    const items = bus.seen.filter((e) => e.name === "item" && e.data.taskId === t.taskId);
+    assert.deepEqual(items.map((e) => [e.data.kind, e.data.title, e.data.texts]), [["question", "imported", ["Decisions for you"]]], "announced once");
+
+    // Your answer goes back as its next message; that turn supersedes nothing else.
+    assert.equal((await api("POST", `/api/decisions/${asks[0].id}`, { action: "answer", answer: "Merge it, no backport" })).ok, true);
+    await waitFor(async () => (await api("GET", `/api/runs/${t.taskId}`)).run.messages.some((m) => m.role === "harness" && /answered in the Inbox:[\s\S]*Merge it, no backport$/.test(m.text)), 10000, "the answer in the chat");
+    await waitFor(idle(t.taskId), 10000);
+    // A last paragraph that asks; then a turn you start some other way moves it on.
+    const next = await turn("stub:say=Merged.\\n\\nWant me to tag a release?", "needs-input");
+    assert.deepEqual(next.map((x) => x.question), ["Want me to tag a release?"]);
+    const done = await turn("stub:say=Here is the changelog.", "ready-for-review");
+    assert.deepEqual(done, [], "its next turn superseded the ask; this one asks nothing");
+  } finally {
+    bus.stop();
+  }
 });
 
 test("Summary hands the orchestrator the catch-up in one turn", async () => {

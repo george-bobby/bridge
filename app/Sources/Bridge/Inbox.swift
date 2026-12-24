@@ -5,8 +5,8 @@ import UserNotifications
 // MARK: - Inbox
 
 /// What waits on you, in three tabs in the header: Asks (questions and
-/// approvals your sessions wait on), Decisions (asks you dismissed, to tick
-/// off later) and Activity.
+/// approvals your sessions wait on), To-dos (what only you can do, and asks
+/// you dismissed, to tick off later) and Activity.
 struct InboxView: View {
     @Environment(AppModel.self) var model
     @StateObject private var activity = Box(JSON.null)
@@ -38,7 +38,7 @@ struct InboxView: View {
             }
             SlidingTabs(tabs: [
                 .init(id: "asks", label: "Asks", count: model.asks.count + model.permissions.count, hot: true),
-                .init(id: "decisions", label: "Decisions", count: model.decisions.count),
+                .init(id: "todos", label: "To-dos", count: model.todos.count),
                 .init(id: "activity", label: "Activity"),
             ], selection: $m.inboxTab)
             MoreMenu(help: "Mark all as read, or act on every ask at once") { InboxMenu() }
@@ -51,9 +51,9 @@ struct InboxView: View {
             if model.asks.isEmpty && model.permissions.isEmpty { EmptyState(icon: "checkmark.circle", title: "You're all caught up") }
             ForEach(model.permissions, id: \.self) { PermissionRow(p: $0).transition(.opacity) }
             ForEach(model.asks, id: \.self) { InboxAskRow(d: $0).transition(.opacity) }
-        case "decisions":
-            if model.decisions.isEmpty { EmptyState(icon: "checklist", title: "No decisions left") }
-            ForEach(model.decisions, id: \.self) { DecisionRow(t: $0).transition(.opacity) }
+        case "todos":
+            if model.todos.isEmpty { EmptyState(icon: "checklist", title: "Nothing to do") }
+            ForEach(model.todos, id: \.self) { TodoRow(t: $0).transition(.opacity) }
         default:
             let ev = Array(activity.v["events"].array.reversed())
             if ev.isEmpty { EmptyState(icon: "clock", title: "Nothing in the last \(since.v)") }
@@ -160,9 +160,9 @@ struct InboxAskRow: View {
                 Button(style.verb) { submit("answer", typed) }.buttonStyle(LButton(.primary)).help(style.help)
             }
             Button { model.open(d["taskId"].string) } label: { Label("Open session", systemImage: "arrow.up.right") }.buttonStyle(LButton())
-            MoreMenu(help: "Later, or dismiss it to Decisions") {
+            MoreMenu(help: "Later, or move it to To-dos") {
                 Button("Remind Me Tomorrow") { submit("defer", tomorrow()) }
-                Button("Dismiss to Decisions") { submit("dismiss") }
+                Button("Move to To-dos") { submit("dismiss") }
             }
         }
     }
@@ -246,9 +246,10 @@ struct PermissionRow: View {
     }
 }
 
-/// An ask you dismissed, to decide later. The circle ticks it off once it's
-/// decided; the row opens its chat.
-struct DecisionRow: View {
+/// A to-do: something only you can do (a report's For you, the orchestrator's
+/// `bridge todo`), or an ask you dismissed to decide later. The circle ticks
+/// it off once it's done; the row opens its chat.
+struct TodoRow: View {
     @Environment(AppModel.self) var model
     let t: JSON
     var body: some View {
@@ -257,7 +258,7 @@ struct DecisionRow: View {
                 Button { Task { await model.tickOff(t["key"].string) } } label: {
                     Image(systemName: "circle").font(T.ui(14)).foregroundStyle(T.text3)
                 }
-                .buttonStyle(.plain).help("Tick it off: it's decided")
+                .buttonStyle(.plain).help("Tick it off: it's done")
                 VStack(alignment: .leading, spacing: 2.z) {
                     Text(inline(t["text"].string)).font(T.ui(13)).foregroundStyle(T.text).lineLimit(2)
                     if let title = t["title"].nonEmpty { Text("From \(title)").font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1) }
@@ -271,7 +272,7 @@ struct DecisionRow: View {
         .contextMenu {
             if let id = t["taskId"].nonEmpty { Button { model.open(id) } label: { Label("Open Session", systemImage: "bubble.left.and.text.bubble.right") } }
             Divider()
-            Button { Task { await model.tickOff(t["key"].string) } } label: { Label("Mark Decided", systemImage: "checkmark.circle") }
+            Button { Task { await model.tickOff(t["key"].string) } } label: { Label("Mark Done", systemImage: "checkmark.circle") }
         }
     }
 }
@@ -437,7 +438,7 @@ extension AppModel {
             return "\(n == 1 ? "It runs" : "Each runs") once, as Allow does.\n\n\(list)" + (held == 0 ? "" : "\n\n\(held == 1 ? "1 approval stays" : "\(held) approvals stay") for you to review one by one: Slack, Linear and doc writes, merges and deletions.")
         case .deny:
             let declines = items.contains { $0["askId"].string.isEmpty }
-            return "\(n == 1 ? "Its session hears no and carries on without it." : "Their sessions hear no and carry on without them.")\(declines ? " A declined action request moves to Decisions." : "")\n\n\(list)"
+            return "\(n == 1 ? "Its session hears no and carries on without it." : "Their sessions hear no and carry on without them.")\(declines ? " A declined action request moves to To-dos." : "")\n\n\(list)"
         case .recommended:
             let open = asks.filter { $0["kind"].string == "question" }.count - n
             return "\(n == 1 ? "It goes" : "Each goes") back as if you picked it.\n\n\(list)" + (open == 0 ? "" : "\n\n\(open == 1 ? "1 question has" : "\(open) questions have") no recommended option and stays.")

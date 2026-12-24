@@ -5,7 +5,7 @@
  *   data/tasks/<id>/meta.json    repo, worktree, branch, status, timestamps
  *   data/tasks/<id>/report.md    written by the worker; frontmatter `status:`
  *   data/tasks/decisions.json    questions and action requests waiting on you
- *   data/tasks/todos.json        the asks you dismissed, to tick off later
+ *   data/tasks/todos.json        what's left for you to do: For-you bullets, the orchestrator's to-dos, asks you dismissed
  *   data/tasks/events.log        append-only JSON lines: every outcome, ever
  *
  * A task's id is its chat's runId, so a Slack thread's task folder is
@@ -152,6 +152,19 @@ function firstUrl(v) {
 }
 
 /**
+ * A bullet that only says there's nothing to list: "None", "None left.",
+ * "Nothing yet", "N/A", "No open questions", "None. (an aside)". A real item
+ * that starts with one of those words ("None of the tests cover it: add
+ * one?") is kept.
+ */
+const NOTHING = new RegExp(
+  String.raw`^(?:(?:none|nothing|n\/a)(?:\s+(?:left|yet|remaining|open|pending|outstanding|needed|required|else|here|now|for now|so far|at the moment|for you|from me|to do|to decide|to report))?` +
+    String.raw`|no (?:open |more |further |new )?(?:questions?|asks?|action requests?|actions?|requests?|to-?dos?|decisions?|blockers?)(?:\s+(?:left|yet|remaining|for now|open|pending))?|-|\(none\))(?:$|[.!]$|[.:,;!]\s|\s+\()`,
+  "i"
+);
+const nothing = (b) => NOTHING.test(String(b || "").replace(/[*_`]/g, "").replace(/\s+/g, " ").trim());
+
+/**
  * Parse the report contract.
  *
  *   ---
@@ -214,8 +227,7 @@ function parseReport(text) {
       }
     }
     if (cur) out.push(cur.trim());
-    // "None." or "None. (an aside about what isn't needed)" both mean none.
-    return out.filter((b) => !/^(none|n\/a|nothing|-|\(none\))(\.|$|[.:,;]\s)/i.test(b.trim()));
+    return out.filter((b) => !nothing(b));
   };
   const status = REPORT_STATUSES.includes(fields.status) ? fields.status : "unknown";
   return {
@@ -249,6 +261,49 @@ function parseAsk(text) {
   return { question, detail: detail.join("\n"), options };
 }
 
+/**
+ * What a chat's last reply asks you, or "": from a line that hands you
+ * questions or decisions ("Decisions for you:", "## Open questions",
+ * "Waiting on you:") to the end of its section, else its last paragraph when
+ * a line there ends in a question mark. Code blocks and quotes don't count.
+ * A chat with no report to put its questions in (imported, plain) asks this way.
+ */
+const FOR_YOU = /^(?:open questions?|questions? for you|decisions? for you|choices? for you|for you to decide|waiting on you|still waiting on you|needs? your (?:input|answer|call|decision|ok|approval))\b/i;
+function asking(text) {
+  const lines = String(text || "")
+    .replace(/^ {0,3}(```|~~~)[\s\S]*?^ {0,3}\1[^\n]*$/gm, "")
+    .split("\n")
+    .filter((l) => !/^\s*>/.test(l))
+    .map((l) => l.trimEnd());
+  const bare = (l) => l.replace(/^\s*#{1,6}\s*/, "").replace(/^[*_]+|[*_]+$/g, "").trim();
+  const at = lines.findLastIndex((l) => FOR_YOU.test(bare(l)) && /^(\s*#|[^:]*:|\s*[*_])/.test(l) && bare(l).length <= 200);
+  if (at >= 0) {
+    // A heading's section runs to the next heading as big; a label's, to the paragraph after its list.
+    const level = (/^\s*(#+)/.exec(lines[at]) || [])[1];
+    const item = (l) => /^\s*(?:[-*]|\d+[.)]|[A-H][).])\s|^\s{2,}\S/.test(l || "");
+    const inline = /:\s*\S/.test(bare(lines[at]).replace(/\*\*|__/g, ""));
+    let end = lines.length;
+    for (let i = at + 1; i < lines.length; i++) {
+      const h = /^\s*(#+)\s/.exec(lines[i]);
+      const next = lines.slice(i + 1).find((l) => l.trim());
+      if ((h && (!level || h[1].length <= level.length)) || (!level && !lines[i].trim() && (inline || (i > at + 1 && !item(next))))) {
+        end = i;
+        break;
+      }
+    }
+    const head = bare(lines[at]).replace(/\*\*|__/g, "").replace(/:\s*$/, "");
+    // A section that only says there's nothing ("Open questions: none", "- None left.") asks nothing.
+    const said = lines.slice(at + 1, end).map((l) => l.replace(/^\s*(?:[-*]|\d+[.)])\s+/, "").trim()).filter(Boolean);
+    if (said.some((l) => !nothing(l)) || (inline && !nothing(head.replace(/^[^:]*:\s*/, "")))) return [head, ...lines.slice(at + 1, end)].join("\n").trim().slice(0, 3000);
+  }
+  const blocks = lines.join("\n").trim().split(/\n\s*\n/);
+  const last = (blocks[blocks.length - 1] || "").trim();
+  if (!last.split("\n").some((l) => /\?[*_`)"'\]]*\s*$/.test(l))) return "";
+  // A paragraph is one line; a list keeps its lines (parseAsk: the first is the question).
+  const list = /^\s*(?:[-*]|\d+[.)])\s/m.test(last);
+  return (list ? last : last.replace(/\s*\n\s*/g, " ")).slice(0, 3000);
+}
+
 /* -------------------------------------------------------------- decisions */
 
 /**
@@ -258,6 +313,9 @@ function parseAsk(text) {
  *   kind: question   a worker's open question; answering sends it back
  *         action     an outward write a worker wants; "do it" sends it back
  *         resume     a worker that died, hit a limit or ended without a report
+ *   from: (none)       a worker's report, or Bridge (resume)
+ *         orchestrator `bridge ask`: yours alone to answer, never relay's
+ *         chat         a chat without a report (imported, plain) ended its turn asking you
  */
 function decisions() {
   return readJson(FILES.decisions, []);
@@ -272,7 +330,7 @@ const sameAsk = (d, taskId, kind, text) => d.taskId === taskId && d.kind === kin
  * file it again, and one you already answered or dismissed stays that way;
  * only an ask the report had dropped (superseded) comes back as new.
  */
-function addDecision({ taskId, kind, text, key, fromReport = false }) {
+function addDecision({ taskId, kind, text, key, fromReport = false, from = "" }) {
   const all = decisions();
   const k = key || `${taskId}:${kind}:${hash(askText(text))}`;
   const dup = fromReport
@@ -285,6 +343,7 @@ function addDecision({ taskId, kind, text, key, fromReport = false }) {
     taskId,
     kind,
     text: String(text).slice(0, 4000),
+    ...(from ? { from } : {}),
     state: "open",
     createdAt: now(),
   };
@@ -330,9 +389,11 @@ function todos() {
 }
 
 /**
- * A to-do: an ask you dismissed in the Inbox (`kind` question or action, its
- * `decisionId`), kept with its text and task so it can be ticked off later.
- * Refuses a second open one with the same key rather than stacking it.
+ * A to-do, kept with its text and task so it can be ticked off later: an ask
+ * you dismissed in the Inbox (`kind` question or action, its `decisionId`),
+ * or something only you can do (`kind` todo: a report's For-you bullet, or
+ * the orchestrator's `bridge todo`). Refuses a second open one with the same
+ * key rather than stacking it.
  */
 function addTodo({ key, text, taskId = "", kind = "", decisionId = "" }) {
   const all = todos();
@@ -352,6 +413,36 @@ function doneTodo(key) {
   t.doneAt = now();
   writeJson(FILES.todos, all);
   return t;
+}
+
+/** A `kind: todo` to-do's key: one per chat and text, however it's spaced. */
+const todoKey = (taskId, text) => `todo:${taskId}:${hash(askText(text))}`;
+
+/**
+ * A report's For-you bullets as its chat's to-dos, kept in step as the report
+ * is rewritten: a bullet it still lists stays one to-do (ticked off stays
+ * ticked off), one it dropped closes (`dropped`), and only a bullet it had
+ * dropped comes back as new. Returns the to-dos it filed.
+ */
+function reportTodos(taskId, texts) {
+  const all = todos();
+  const want = new Map(texts.map((t) => [askText(t), t]));
+  const mine = all.filter((t) => t.taskId === taskId && t.kind === "todo" && !t.dropped);
+  let changed = false;
+  for (const t of mine) {
+    if (t.done || want.has(askText(t.text))) continue;
+    Object.assign(t, { done: true, dropped: true, doneAt: now() });
+    changed = true;
+  }
+  const created = [];
+  for (const [k, text] of want) {
+    if (mine.some((t) => askText(t.text) === k)) continue;
+    const t = { key: todoKey(taskId, text), text: String(text).slice(0, 4000), taskId, kind: "todo", done: false, createdAt: now() };
+    all.push(t);
+    created.push(t);
+  }
+  if (changed || created.length) writeJson(FILES.todos, cap(all, (x) => !x.done));
+  return created;
 }
 
 /** Close every open to-do of a task, once its chat is archived, cleaned up or deleted. */
@@ -710,6 +801,8 @@ module.exports = {
   parseReport,
   parseAsk,
   askText,
+  asking,
+  nothing,
   decisions,
   addDecision,
   updateDecision,
@@ -717,6 +810,8 @@ module.exports = {
   closeTaskDecisions,
   todos,
   addTodo,
+  todoKey,
+  reportTodos,
   doneTodo,
   closeTaskTodos,
   appendEvent,
