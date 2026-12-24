@@ -21,7 +21,9 @@ This guide, and below Troubleshooting the Changelog: every pull request merged i
 
 ## Rules
 
-The house rules, in plain Markdown, added to every worker's and orchestrator's instructions in every repository: work in a worktree off a fresh `main`, rebase before each push, verify on the running app, keep posts as drafts, and how to work a Linear issue or Slack thread through to a reviewed PR. A repository's own `CLAUDE.md` or `AGENTS.md` wins where it's stricter. Leave it blank to turn it off, or reset it to Bridge's default.
+The house rules, in plain Markdown, that every agent follows in every repository: work in a worktree off a fresh `main`, rebase before each push, verify on the running app, keep posts as drafts, and how to work a Linear issue or Slack thread through to a reviewed PR. A repository's own `CLAUDE.md` or `AGENTS.md` wins where it's stricter. Leave it blank to turn it off, or reset it to Bridge's default.
+
+Bridge writes them into each agent's own instructions, so Claude Code, Codex, Cursor and Devin follow them when you start them yourself too: `~/.claude/CLAUDE.md` (Claude Code, Devin), `~/.codex/AGENTS.md` (Codex) and `~/.cursor/rules/bridge-rules.mdc` (Cursor). The line under the title says where they are. Everything else in those files stays yours. When Bridge can't write there (the demo, say), it adds them to every session it starts instead.
 
 A project's own way of working a ticket (its team, its PR title format, a skill to follow) goes in that project's memory, which its workers read too.
 

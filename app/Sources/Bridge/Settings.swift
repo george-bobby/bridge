@@ -51,7 +51,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         switch self {
         case .general: return "Light or dark, which chats the sidebar keeps, where a chat scrolls when you send, and whether the Mac stays awake."
         case .agents: return "The agents on this Mac, and what a new session starts with."
-        case .rules: return "The house rules every worker and orchestrator follows, in every repo."
+        case .rules: return "The house rules every agent follows, in every repo."
         case .servers: return "Every agent's MCP servers, their status and tools. Changes go into the agent's own config."
         case .skills: return "Every agent's skills: yours, plus the ones in the project you pick. Changes go into the agent's own folders."
         case .plugins: return "Plugins for every agent on this Mac, by agent. Changes go through each agent's own CLI."

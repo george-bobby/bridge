@@ -16,14 +16,13 @@
  */
 
 const fs = require("fs");
-const os = require("os");
 const path = require("path");
 const env = require("./env");
 const projects = require("./projects");
+const { home, claudeDir, codexDir, ownsHome, putFile, upsertBlock } = require("./home");
 const { writeAtomic } = require("./text");
 
 const ROOT = path.join(env.dataDir, "memory");
-const REPO = path.join(__dirname, "..");
 const PROPOSED = ".proposed";
 const TYPES = ["user", "feedback", "project", "reference"];
 const INDEX_CAP = 25000;
@@ -295,29 +294,7 @@ function block(projectId) {
 
 /* -------------------------------------------- agents started elsewhere */
 
-// The agents' own homes. BRIDGE_MCP_HOME is the scratch home tests use, and
-// wins over the agents' own overrides so a test can never reach the real ones.
-const scratch = () => process.env.BRIDGE_MCP_HOME;
-const home = () => scratch() || os.homedir();
-const claudeDir = () => (!scratch() && process.env.CLAUDE_CONFIG_DIR) || path.join(home(), ".claude");
-const codexDir = () => (!scratch() && process.env.CODEX_HOME) || path.join(home(), ".codex");
 const BEGIN = "<!-- bridge:memory -->";
-
-// Your home is written only by a server launched to own it: launchd and
-// `npm run dev` set BRIDGE_WRITE_HOME=1; tests, the demo and a bare
-// `node server` never do. Even then only from the main checkout's own data/,
-// so a worktree's or a /tmp server can't point every agent at its memory.
-// A scratch home (BRIDGE_MCP_HOME) is always fair game.
-function ownsHome() {
-  if (scratch()) return true;
-  if (process.env.BRIDGE_WRITE_HOME !== "1" || env.demo) return false;
-  if (env.dataDir !== path.join(REPO, "data")) return false;
-  try {
-    return fs.statSync(path.join(REPO, ".git")).isDirectory(); // a worktree's .git is a file
-  } catch {
-    return false;
-  }
-}
 const END = "<!-- /bridge:memory -->";
 
 function pointer() {
@@ -332,19 +309,6 @@ function pointer() {
     "",
     "To remember a durable fact a future agent in that project would otherwise get wrong (a user preference or correction, a confirmed non-obvious gotcha, where something outside the repo lives), write a proposal into that folder's `.proposed/` (the whole topic file with frontmatter `name`, `description`, `metadata.type`); an existing file's name amends it. Not task progress, a guess, or what the repo, its docs or the index already cover. It is used once approved in Bridge. Never edit the memory files directly.",
   ].join("\n");
-}
-
-/** Replace Bridge's marked block in a Markdown file, keeping the rest. */
-function upsertBlock(file, body) {
-  let text = "";
-  try {
-    text = fs.readFileSync(file, "utf8");
-  } catch {}
-  const block = `${BEGIN}\n${body}\n${END}`;
-  const at = text.indexOf(BEGIN);
-  const end = text.indexOf(END);
-  const next = at >= 0 && end > at ? text.slice(0, at) + block + text.slice(end + END.length) : `${text.replace(/\s*$/, "")}${text.trim() ? "\n\n" : ""}${block}\n`;
-  if (next !== text) save(file, next);
 }
 
 /**
@@ -368,15 +332,9 @@ function connect() {
 
 function link() {
   const body = pointer();
-  upsertBlock(path.join(claudeDir(), "CLAUDE.md"), body);
-  upsertBlock(path.join(codexDir(), "AGENTS.md"), body);
-  const rule = `---\ndescription: Shared memory for every project Bridge knows\nalwaysApply: true\n---\n\n${body}\n`;
-  const ruleFile = path.join(home(), ".cursor", "rules", "bridge-memory.mdc");
-  let old = "";
-  try {
-    old = fs.readFileSync(ruleFile, "utf8");
-  } catch {}
-  if (old !== rule) save(ruleFile, rule);
+  upsertBlock(path.join(claudeDir(), "CLAUDE.md"), BEGIN, END, body);
+  upsertBlock(path.join(codexDir(), "AGENTS.md"), BEGIN, END, body);
+  putFile(path.join(home(), ".cursor", "rules", "bridge-memory.mdc"), `---\ndescription: Shared memory for every project Bridge knows\nalwaysApply: true\n---\n\n${body}\n`);
 
   const settings = path.join(claudeDir(), "settings.json");
   let json = {};

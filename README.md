@@ -34,7 +34,7 @@ watch and steer all of it.
 - **Archive, don't delete**: done chats leave the sidebar and come back from Sessions › Archived; merged ones can archive themselves.
 - **Sources**: GitHub (any of your `gh` accounts), Linear, Slack, Vercel, incident.io, Granola, Datadog and Modal, cross-linked to the sessions working on them, plus each PR's preview deployment.
 - **Projects**: a memory per project shared by every agent (they propose, you approve), its own GitHub account, Linear team and automation, and **Default** for work outside a repo.
-- **Rules**: the house rules every worker and orchestrator follows.
+- **Rules**: the house rules every agent follows, in Bridge or not.
 - **MCP servers, skills and plugins** for every agent, edited where each agent keeps them.
 - **Lean on tokens**: plan usage at a glance, spend by agent and model, the MCP servers each role loads with their cost per call, and token savers.
 - **You stay in control**: routine writes pass, Slack, Linear and doc writes show you the exact text first, and force-pushes to main, deleting data and admin merges are refused.

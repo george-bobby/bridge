@@ -367,7 +367,7 @@ function identityLine(project) {
 function systemPrompt(run, config) {
   const role = roleOf(run);
   const read = (f) => fs.readFileSync(path.join(ROOT, "prompts", f), "utf8");
-  const house = fill(commonRules.block(), { USER, BRIDGE });
+  const house = commonRules.inHome() ? "" : fill(commonRules.block(), { USER, BRIDGE });
   if (role === "orchestrator") {
     const project = run.project && projects.get(run.project);
     const base = fill(read("orchestrator.md"), {
@@ -2188,6 +2188,9 @@ module.exports = {
   steer,
   interrupt,
   systemPrompt,
+  fill,
+  USER,
+  BRIDGE,
   sessionSettings,
   mcpWaitMs,
   startFollowup,
