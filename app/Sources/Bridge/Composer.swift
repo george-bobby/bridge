@@ -742,8 +742,8 @@ struct ContextButton: View {
                     .frame(width: 13, height: 13)
                     Text(verbatim: used == 0 ? "Context" : "\(Int(f * 100))%").font(T.ui(11, .medium)).foregroundStyle(f > 0.65 ? tone : T.text3).monospacedDigit()
                 }
-                .padding(.horizontal, 7).frame(height: 26)
-                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(open.v ? T.selected : hover.v ? T.hover : .clear))
+                .padding(.horizontal, 8).frame(height: B.regular)
+                .background(RoundedRectangle(cornerRadius: B.radius(B.regular), style: .continuous).fill(open.v ? T.selected : hover.v ? T.hover : .clear))
                 .contentShape(Rectangle())
                 .animation(M.snappy, value: f)
             }

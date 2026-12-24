@@ -873,6 +873,9 @@ struct Composer: View {
     @StateObject private var barWidth = Box<CGFloat>(800)
     @FocusState private var focused: Bool
 
+    /// The one gap between the bar's controls, every one `B.regular` tall.
+    static let gap: CGFloat = 6
+
     var items: [Attachment] { model.attachments[runId] ?? [] }
 
     var live: Bool { model.sessions.first { $0.id == runId }.map(model.isLive) ?? false }
@@ -931,9 +934,10 @@ struct Composer: View {
         .padding(.horizontal, 12).padding(.top, 12)
     }
 
+    /// Inset 8pt, so the paperclip sits on the editor's text edge.
     var toolbar: some View {
         let agent = model.agentFor(runId)
-        return HStack(spacing: 4) {
+        return HStack(spacing: Self.gap) {
             // A narrow split pane drops the chips' labels first, then scrolls
             // them rather than overflowing.
             ViewThatFits(in: .horizontal) {
@@ -946,16 +950,16 @@ struct Composer: View {
             }
             Spacer(minLength: 0)
             ContextButton(runId: runId, run: model.runData(runId), agent: agent, live: live)
-            if barWidth.v > 620 && !(live && trimmedEmpty && items.isEmpty) { Text(keyHint).font(T.ui(11)).foregroundStyle(T.text3) }
+            if barWidth.v > 620 && !(live && trimmedEmpty && items.isEmpty) { Text(keyHint).font(T.ui(11)).foregroundStyle(T.text3).fixedSize() }
             if live { stopButton }
             if !live || !trimmedEmpty || !items.isEmpty { sendButton }
         }
-        .padding(10)
+        .padding(8)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth.v = $0 }
     }
 
     func toolbarChips(_ agent: AgentKind, compact: Bool) -> some View {
-        HStack(spacing: 4) {
+        HStack(spacing: Self.gap) {
             Button { Attachment.pick().forEach { add($0) } } label: { ComposerChip(icon: "paperclip", text: "") }
                 .buttonStyle(.plain).help("Attach images or files (or paste / drop them here)")
             AgentModelPicker(agent: agent, modelId: value(agent == .claude ? "model" : "agentModel").string, effort: value("effort").string,
@@ -972,7 +976,7 @@ struct Composer: View {
     /// While a turn streams: stop it, like every chat app's stop square (⌘.).
     var stopButton: some View {
         Button { Task { await model.stop(runId) } } label: {
-            RoundedRectangle(cornerRadius: 2.5).fill(T.panel).frame(width: 9, height: 9)
+            RoundedRectangle(cornerRadius: 2.5).fill(T.panel).frame(width: 10, height: 10)
                 .frame(width: SendButton.size, height: SendButton.size)
                 .background(SendButton.shape.fill(T.text))
         }
