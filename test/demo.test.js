@@ -58,9 +58,10 @@ test("demo serves fixture PRs, Linear sub-issues, dev servers and the changelog"
   assert.ok(log.prs[0].mergedAt > log.prs[1].mergedAt, "newest first");
 });
 
-test("demo serves Vercel, incident.io, Granola, Datadog and Modal fixtures", async () => {
+test("demo serves Vercel, incident.io, Granola, Datadog, Modal and AWS fixtures", async () => {
   const v = await get("/api/sources/vercel");
-  assert.ok(v.configured && v.deployments.some((d) => d.state === "building") && v.deployments.some((d) => d.target === "production"));
+  assert.ok(v.signedIn && v.deployments.some((d) => d.state === "building") && v.deployments.some((d) => d.target === "production"));
+  assert.ok(v.teams.length > 1 && new Set(v.deployments.map((d) => d.team)).size > 1, "more than one team, for the page's team menu");
   const inc = await get("/api/sources/incidents");
   assert.ok(inc.incidents.some((i) => i.category === "live"));
   const g = await get("/api/sources/granola");
@@ -73,6 +74,8 @@ test("demo serves Vercel, incident.io, Granola, Datadog and Modal fixtures", asy
   assert.ok(md.configured && md.apps.some((a) => a.tasks > 0 && a.gpus.length) && md.containers.length > 0 && md.spend.billed > 0);
   const app = await get(`/api/sources/modal/${md.apps[0].id}?env=${md.apps[0].env}`);
   assert.ok(app.app.functions.some((f) => f.webUrl) && app.app.history.length > 0);
+  const aws = await get("/api/sources/aws");
+  assert.ok(aws.signedIn && aws.regions.length > 1 && aws.instances.some((i) => i.state === "running") && aws.alarms.length > 0);
 });
 
 test("demo sessions cover the board, and the pending question survives boot", async () => {

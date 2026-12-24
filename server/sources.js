@@ -1,10 +1,10 @@
 /**
  * Read-only feeds for the workspace views: your pull requests (through `gh`,
  * already signed in on this machine, as any of its accounts), Linear issues,
- * Vercel deployments, incident.io, Granola notes, Datadog and Modal (each on
- * its own key from .env), the dev servers listening on this Mac, and Bridge's
- * own changelog. Nothing here writes anywhere but `stopServer`, which stops a
- * listed dev server for the app.
+ * incident.io, Granola notes and Datadog (each on its own key from .env),
+ * Vercel, Modal and AWS (each on its CLI's own login, logins.js), the dev
+ * servers listening on this Mac, and Bridge's own changelog. Nothing here
+ * writes anywhere but `stopServer`, which stops a listed dev server for the app.
  *
  * Each feed is cached (a minute by default) and fetched at most once at a
  * time, so a page that polls, plus a second window, still costs one request
@@ -15,6 +15,8 @@ const { execFile } = require("child_process");
 const path = require("path");
 const env = require("./env");
 const accounts = require("./accounts");
+const logins = require("./logins");
+const aws = require("./aws");
 const { previews } = require("./previews");
 
 const ROOT = path.join(__dirname, "..");
@@ -40,6 +42,33 @@ function cached(key, load, { refresh = false, ttl = TTL } = {}) {
   cache.set(key, { ...c, inflight });
   return inflight;
 }
+
+/**
+ * A feed on a CLI's login (logins.js). A login that ended answers
+ * { signedIn: false } and, until the CLI's login files change, ⌘R or ten
+ * minutes pass, answers that again without running the CLI: so does a login
+ * whose known expiry (Modal's) has passed.
+ */
+const signedOut = new Map();
+function onLogin(cli, key, load, { refresh = false, ttl = TTL } = {}) {
+  const stamp = logins.stamp(cli);
+  const out = signedOut.get(cli);
+  if (out && !refresh && out.stamp === stamp && Date.now() - out.at < 600_000) return Promise.resolve(out.data);
+  const last = (cache.get(key) || {}).data;
+  if (!out && !refresh && last && last.expiresAt && last.expiresAt < Date.now()) {
+    const data = logins.answer(cli, { signedOut: true, message: "The login expired" });
+    signedOut.set(cli, { stamp, at: Date.now(), data });
+    return Promise.resolve(data);
+  }
+  const fresh = () => load().catch((e) => logins.answer(cli, e) || Promise.reject(e));
+  return cached(key, fresh, { refresh: refresh || !!out, ttl }).then((data) => {
+    if (data.configured && data.signedIn === false) signedOut.set(cli, { stamp, at: Date.now(), data });
+    else signedOut.delete(cli);
+    return data;
+  });
+}
+
+const harness = () => require("./store").readConfig().harness || {};
 
 /* ----------------------------------------------------------------- GitHub */
 
@@ -434,8 +463,10 @@ async function stopServer(pid) {
 
 /* ---------------------------------- Vercel, incident.io, Granola, Datadog */
 
-// Each is read-only, on its own key from .env (never passed to sessions), and
-// answers { configured: false } without one so the app can say what's missing.
+// Each is read-only. incident.io, Granola and Datadog are on their own key
+// from .env (never passed to sessions) and answer { configured: false }
+// without one so the app can say what's missing; Vercel is on the vercel
+// CLI's own login (logins.js).
 
 async function getJson(url, headers, what, body) {
   const init = body === undefined ? {} : { method: "POST", body: JSON.stringify(body), headers: { "Content-Type": "application/json" } };
@@ -468,51 +499,46 @@ function shapeDeployment(d, team) {
   };
 }
 
-/** Recent deployments across your personal account and every team the token
- *  can see (VERCEL_TEAM_ID pins it to one). VERCEL_TOKEN may list several
- *  tokens, comma-separated: a team that enforces SAML only answers a token
- *  created for that team, so each such team needs its own. A team no token
- *  could read is reported in `blocked` instead of looking empty. */
-async function loadVercel() {
-  const tokens = String(env.vercelToken || "").split(",").map((t) => t.trim()).filter(Boolean);
-  if (!tokens.length) return { configured: false, deployments: [], at: Date.now() };
-  const per = await Promise.all(tokens.map(vercelToken));
-  const user = per.map((p) => p.user).find(Boolean) || "";
-  const teams = [...new Set(per.flatMap((p) => p.teams))];
-  const read = new Set(per.flatMap((p) => p.read));
-  const blocked = [];
-  for (const p of per) for (const b of p.blocked) if (!read.has(b.team) && !blocked.some((x) => x.team === b.team)) blocked.push(b);
-  if (!read.size && blocked.length) throw new Error(blocked.map((b) => `${b.team}: ${b.reason}`).join("; "));
-  const seen = new Set();
-  const deployments = per.flatMap((p) => p.deployments).filter((d) => d.id && !seen.has(d.id) && seen.add(d.id)).sort((a, b) => b.createdAt - a.createdAt).slice(0, 60);
-  return { configured: true, user, teams, blocked, deployments, at: Date.now() };
-}
+const VERCEL_TEAMS = 8;
+const vercelHidden = () => (Array.isArray(harness().vercelHidden) ? harness().vercelHidden : []);
 
-async function vercelToken(token) {
-  const auth = { Authorization: `Bearer ${token}` };
-  const api = (p, q = "") => getJson(`https://api.vercel.com${p}${q}`, auth, "Vercel");
-  const user = await api("/v2/user").then((o) => o.user || {}).catch(() => ({}));
-  let teams;
-  if (env.vercelTeamId) teams = [{ id: env.vercelTeamId, slug: env.vercelTeamId }];
-  else teams = ((await api("/v2/teams", "?limit=20").catch(() => ({}))).teams || []).map((t) => ({ id: t.id, slug: t.slug, name: t.name }));
-  const scopes = env.vercelTeamId ? teams : [null, ...teams.slice(0, 6)];
-  const read = [], blocked = [];
+/**
+ * Recent deployments of the teams you watch (Settings turns teams off,
+ * harness `vercelHidden`; all by default, up to 8), through the vercel CLI's
+ * own login (`vercel api`). A team the login can't read (one that enforces
+ * SAML, say) is reported in `blocked` instead of looking empty.
+ */
+async function loadVercel(hidden) {
+  // With no login file the CLI starts a device login of its own: in the background, that's a browser tab out of nowhere.
+  if (!logins.hasLogin("vercel")) throw Object.assign(new Error("No existing credentials found"), { signedOut: true, never: true });
+  const vc = (p, q = {}) => logins.json("vercel", ["api", p, "--raw", "--non-interactive", ...Object.entries(q).flatMap(([k, v]) => ["-q", `${k}=${v}`])], { timeout: 30_000 });
+  const user = (await vc("/v2/user")).user || {};
+  const teams = ((await vc("/v2/teams", { limit: 50 })).teams || []).map((t) => ({ id: t.id, slug: t.slug, name: t.name || t.slug }));
+  // An account on Vercel's team model keeps its own projects in a team of its own; an older one has an account scope.
+  const scopes = [...(user.version === "northstar" ? [] : [{ id: "personal", slug: user.username || "personal", name: user.username || "Personal", account: true }]), ...teams];
+  const off = new Set(hidden);
+  const watched = scopes.filter((s) => !off.has(s.id)).slice(0, VERCEL_TEAMS);
+  const blocked = [];
   const lists = await Promise.all(
-    scopes.map((t) =>
-      api("/v6/deployments", `?limit=40${t ? `&teamId=${encodeURIComponent(t.id)}` : ""}`)
-        .then((o) => {
-          read.push(t ? t.slug : "");
-          return (o.deployments || []).map((d) => shapeDeployment(d, t));
-        })
+    watched.map((s) =>
+      vc("/v6/deployments", { limit: 40, ...(s.account ? {} : { teamId: s.id }) })
+        .then((o) => (o.deployments || []).map((d) => shapeDeployment(d, s)))
         .catch((e) => {
           const msg = String(e.message || e);
-          const saml = /scope|re-authenticate|saml/i.test(msg);
-          blocked.push({ team: t ? t.slug : user.username || "personal", saml, reason: saml ? "this team enforces SAML; add a token created for it" : msg });
+          blocked.push({ team: s.slug, saml: /saml|scope|re-?authenticate/i.test(msg), reason: msg });
           return [];
         }),
     ),
   );
-  return { user: user.username || user.email || "", teams: teams.map((t) => t.slug), read, blocked, deployments: lists.flat() };
+  const seen = new Set();
+  const deployments = lists.flat().filter((d) => d.id && !seen.has(d.id) && seen.add(d.id)).sort((a, b) => b.createdAt - a.createdAt).slice(0, 80);
+  return logins.signedIn("vercel", {
+    user: user.username || user.email || "",
+    teams: scopes.map((s) => ({ id: s.id, slug: s.slug, name: s.name, watched: watched.includes(s), blocked: blocked.some((b) => b.team === s.slug) })),
+    blocked,
+    deployments,
+    at: Date.now(),
+  });
 }
 
 /** Recent incidents in your incident.io workspace, live ones first. */
@@ -660,43 +686,14 @@ async function loadDatadog() {
 /* ------------------------------------------------------------------ Modal */
 
 // Modal has no public REST API (its clients speak gRPC), so the feed runs the
-// official `modal` CLI with --json. Auth: MODAL_TOKEN_ID + MODAL_TOKEN_SECRET
-// from .env when set, else the CLI's own ~/.modal.toml profile.
+// official `modal` CLI with --json, on its own login (its active profile in
+// ~/.modal.toml; logins.js).
 
-const modalBin = () => process.env.BRIDGE_MODAL || "modal"; // the tests' fake
-const modalAuth = () => (env.modalTokenId && env.modalTokenSecret ? { MODAL_TOKEN_ID: env.modalTokenId, MODAL_TOKEN_SECRET: env.modalTokenSecret } : {});
-const modalProfile = () => {
-  try {
-    return require("fs").statSync(path.join(require("os").homedir(), ".modal.toml")).isFile();
-  } catch {
-    return false;
-  }
-};
-const modalConfigured = () => !!(env.modalTokenId && env.modalTokenSecret) || modalProfile();
 const modalUrl = (id) => `https://modal.com/id/${id}`; // Modal's own redirect for any object id
 
-function modal(args, { json = true, timeout = 60_000 } = {}) {
-  return new Promise((resolve, reject) => {
-    execFile(
-      modalBin(),
-      json ? [...args, "--json"] : args,
-      { maxBuffer: 40e6, timeout, env: env.childEnv({ ...modalAuth(), NO_COLOR: "1", TERM: "dumb" }) },
-      (err, stdout, stderr) => {
-        if (err && err.code === "ENOENT") return reject(new Error("The modal CLI isn't installed: `uv tool install modal` (or pip install modal)"));
-        if (err) {
-          // Its errors come in a box: keep the words.
-          const line = String(stderr || err.message).split("\n").map((l) => l.replace(/[│╭╮╰╯─]/g, "").replace(/^\s*Error\s*$/, "").trim()).filter(Boolean)[0];
-          return reject(new Error(line || "modal failed"));
-        }
-        if (!json) return resolve(String(stdout));
-        try {
-          resolve(JSON.parse(stdout));
-        } catch {
-          reject(new Error(`modal ${args.slice(0, 2).join(" ")}: not JSON`));
-        }
-      },
-    );
-  });
+async function modal(args, { json = true, timeout = 60_000 } = {}) {
+  if (!json) return logins.run("modal", args, { timeout });
+  return logins.json("modal", [...args, "--json"], { timeout });
 }
 
 const modalTime = (s) => (s ? Date.parse(String(s).replace(" ", "T")) || 0 : 0);
@@ -712,13 +709,12 @@ const BASE_RESOURCES = new Set(["CPU", "Memory", "Network Egress"]);
  * billing needs a workspace manager, so it reports its own error.
  */
 async function loadModal() {
-  if (!modalConfigured()) return { configured: false, apps: [], containers: [], at: Date.now() };
   const errors = {};
-  const [who, envs] = await Promise.all([
-    modal(["token", "info"], { json: false }).catch(() => ""),
-    modal(["environment", "list"]),
-  ]);
+  // Modal's tokens don't renew, so these two can run together. `token info`
+  // says who and, when the workspace sets one, the expiry (in UTC: logins.js sets TZ).
+  const [who, envs] = await Promise.all([modal(["token", "info"], { json: false }), modal(["environment", "list"])]);
   const field = (k) => ((who.match(new RegExp(`^${k}:\\s*(\\S+)`, "m")) || [])[1] || "");
+  const expires = (who.match(/^Expires at:\s*(\d{4}-\d\d-\d\d) (\d\d:\d\d:\d\d)/m) || []).slice(1);
   const environments = (Array.isArray(envs) ? envs : []).map((e) => e.name).filter(Boolean).slice(0, 10);
   const billing = (args, what) => modal(["billing", ...args]).catch((e) => ((errors[what] = String(e.message || e)), null));
   const [perEnv, month, today] = await Promise.all([
@@ -775,10 +771,10 @@ async function loadModal() {
   containers.sort((a, b) => b.startedAt - a.startedAt);
   const workspace = field("Workspace");
   const adj = (month && month.adjustments) || {};
-  return {
-    configured: true,
+  return logins.signedIn("modal", {
     workspace,
     user: field("User"),
+    expiresAt: expires.length ? Date.parse(`${expires[0]}T${expires[1]}Z`) || 0 : 0,
     environments,
     apps,
     containers,
@@ -797,14 +793,13 @@ async function loadModal() {
     dashboard: workspace ? `https://modal.com/apps/${workspace}` : "https://modal.com/apps",
     usage: workspace ? `https://modal.com/settings/${workspace}/usage` : "https://modal.com/settings",
     at: Date.now(),
-  };
+  });
 }
 
 /** One app: who deployed it and when, its functions (web URL, schedule, GPU)
  *  with the last hour's calls and failures, and its recent deploys. */
 async function modalApp(id, envName) {
   if (env.demo) return require("./demo").modalApp(id);
-  if (!modalConfigured()) throw new Error("Modal isn't connected");
   if (!/^ap-[A-Za-z0-9]+$/.test(String(id))) throw new Error("bad app id");
   const e = /^[A-Za-z0-9_.-]{1,64}$/.test(String(envName || "")) ? ["-e", envName] : [];
   for (const [k, v] of cache) if (k.startsWith("modal:") && !v.inflight && !(v.data && Date.now() - v.at < TTL)) cache.delete(k);
@@ -927,7 +922,7 @@ async function demoPulls({ account = "" } = {}) {
 }
 
 module.exports = demo
-  ? { pulls: demoPulls, changelog: async () => demo.changelog(), linear: async () => demo.linear(), ports: async () => demo.ports(), vercel: async () => demo.vercel(), incidents: async () => demo.incidents(), granola: async () => demo.granola(), datadog: async () => demo.datadog(), modal: async () => demo.modal(), granolaNote, modalApp, stopServer: async (pid) => demo.stopServer(pid), stopListed }
+  ? { pulls: demoPulls, changelog: async () => demo.changelog(), linear: async () => demo.linear(), ports: async () => demo.ports(), vercel: async () => demo.vercel(), incidents: async () => demo.incidents(), granola: async () => demo.granola(), datadog: async () => demo.datadog(), modal: async () => demo.modal(), aws: async () => demo.aws(), granolaNote, modalApp, stopServer: async (pid) => demo.stopServer(pid), stopListed }
   : {
   // Two lsof runs a load: a few seconds' reuse covers a page and the Details panel asking together.
   ports: (o) => cached("ports", loadPorts, { ttl: 5000, ...o }),
@@ -936,12 +931,20 @@ module.exports = demo
   pulls: (o) => pullsFor(o),
   changelog,
   linear: (o) => cached("linear", loadLinear, o),
-  vercel: (o) => cached("vercel", loadVercel, o),
+  vercel: (o) => {
+    const hidden = vercelHidden();
+    return onLogin("vercel", `vercel:${hidden.join(",")}`, () => loadVercel(hidden), o);
+  },
   incidents: (o) => cached("incidents", loadIncidents, o),
   granola: (o) => cached("granola", loadGranola, o),
   datadog: (o) => cached("datadog", loadDatadog, o),
   // Each load is ~8 CLI processes and a billing report: every 3 minutes is plenty.
-  modal: (o) => cached("modal", loadModal, { ttl: 180_000, ...o }),
+  modal: (o) => onLogin("modal", "modal", loadModal, { ttl: 180_000, ...o }),
+  // About ten aws processes a load (Python starts): every 5 minutes.
+  aws: (o) => {
+    const regions = Array.isArray(harness().awsRegions) ? harness().awsRegions : [];
+    return onLogin("aws", `aws:${regions.join(",")}`, () => aws.load(regions).then((d) => logins.signedIn("aws", d)), { ttl: 300_000, ...o });
+  },
   granolaNote,
   modalApp,
     };

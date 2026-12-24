@@ -274,7 +274,7 @@ let statusLabels: [String: String] = [
 // MARK: - Routes
 
 enum Route: Hashable {
-    case home, inbox, slack, board, sessions, pulls, linear, vercel, incidents, granola, datadog, modal, memory, usage, settings
+    case home, inbox, slack, board, sessions, pulls, linear, vercel, incidents, granola, datadog, modal, aws, memory, usage, settings
     /// New task: the composer as its own page, like a fresh chat.
     case compose
     case session(String)
@@ -298,6 +298,7 @@ enum Route: Hashable {
         case .granola: return "Granola"
         case .datadog: return "Datadog"
         case .modal: return "Modal"
+        case .aws: return "AWS"
         case .memory: return "Memory"
         case .settings: return "Settings"
         case .compose: return "New task"
@@ -480,6 +481,11 @@ final class AppModel {
     var datadog: JSON = .null
     /// Modal apps, containers and spend, through the modal CLI (Feeds.swift `ModalView`).
     var modal: JSON = .null
+    /// AWS resources and alarms, through the aws CLI (AWS.swift).
+    var aws: JSON = .null
+    /// Sources whose CLI login runs in the terminal panel right now (Logins.swift).
+    var loggingIn: Set<String> = []
+    @ObservationIgnored var loginWatch: [String: Task<Void, Never>] = [:]
     /// Sources hidden from the sidebar (each Settings › Sources group's "In sidebar").
     var hiddenSources = Sources.hidden
     var loading: Set<String> = []
@@ -1323,7 +1329,7 @@ final class AppModel {
 
     /// Seconds between reads of each feed while Bridge is on screen: about each
     /// one's server cache, longer for what changes slowly or costs CLI runs.
-    static let pollEvery: [String: Double] = ["ports": 15, "pulls": 60, "linear": 120, "vercel": 60, "incidents": 60, "datadog": 120, "granola": 300, "modal": 180, "slack": 120, "usage": 240]
+    static let pollEvery: [String: Double] = ["ports": 15, "pulls": 60, "linear": 120, "vercel": 60, "incidents": 60, "datadog": 120, "granola": 300, "modal": 180, "aws": 300, "slack": 120, "usage": 240]
     @ObservationIgnored private var readAt: [String: Date] = [:]
     @ObservationIgnored private var failures: [String: Int] = [:]
 
@@ -1456,7 +1462,8 @@ final class AppModel {
         // The account changed while this feed was on its way: read the new one instead.
         let switched = { name == "pulls" && gen != self.pullsGen }
         do {
-            let out = try await API.get("/api/sources/\(name)\(query.isEmpty ? "" : "?" + query)")
+            // A CLI-login source runs its CLI a dozen times a load: a big Modal workspace takes over 30 seconds.
+            let out = try await API.request("GET", "/api/sources/\(name)\(query.isEmpty ? "" : "?" + query)", timeout: SourceKind(rawValue: name)?.cli == nil ? 30 : 120)
             if switched() { Task { await self.load(name) }; return }
             switch name {
             case "pulls": pulls = out
@@ -1466,6 +1473,7 @@ final class AppModel {
             case "granola": granola = out
             case "datadog": datadog = out
             case "modal": modal = out
+            case "aws": aws = out
             default: ports = out
             }
             errors[name] = out["stale"].nonEmpty

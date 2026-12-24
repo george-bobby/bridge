@@ -132,11 +132,13 @@ function jobOpts(config, run) {
  *              tokens (0 = Claude's own): a long-lived chat re-reads its whole
  *              context on every call, so it is summarized well before 1M
  * githubAccount  the gh account the GitHub feed is read as ("" = gh's active one)
+ * vercelHidden   Vercel teams the Vercel feed leaves out (team ids; all read by default)
+ * awsRegions     regions the AWS feed reads ([] = the profile's own)
  */
 const DEFAULT_HARNESS = {
   autoArchiveDays: 1, policy: {},
   mcp: { orchestrator: "none", worker: "all" }, mcpWaitSec: 30, orchestratorCompactK: 200,
-  githubAccount: "",
+  githubAccount: "", vercelHidden: [], awsRegions: [],
 };
 const MCP_ROLES = ["orchestrator", "worker"];
 
@@ -164,6 +166,10 @@ function sanitizeHarness(patch, base) {
   if (patch.granolaMine != null) out.granolaMine = Boolean(patch.granolaMine);
   // The GitHub feed's default account (Settings › Sources): a login gh holds, checked by the route; "" is gh's active one.
   if (patch.githubAccount != null && /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))?$/.test(String(patch.githubAccount))) out.githubAccount = String(patch.githubAccount);
+  // Settings › Sources: the Vercel teams left out, the AWS regions read.
+  const ids = (v, re, max) => [...new Set(v.map(String).filter((x) => re.test(x)))].slice(0, max);
+  if (Array.isArray(patch.vercelHidden)) out.vercelHidden = ids(patch.vercelHidden, /^[\w-]{1,64}$/, 50);
+  if (Array.isArray(patch.awsRegions)) out.awsRegions = ids(patch.awsRegions, /^[a-z]{2}(-gov)?-[a-z]+-\d$/, 6);
   if (Number.isFinite(Number(patch.mcpWaitSec)) && patch.mcpWaitSec !== "") out.mcpWaitSec = int(patch.mcpWaitSec, 0, 120);
   // Claude takes a window of at least 100k tokens.
   if (Number.isFinite(Number(patch.orchestratorCompactK)) && patch.orchestratorCompactK !== "") out.orchestratorCompactK = Number(patch.orchestratorCompactK) <= 0 ? 0 : int(patch.orchestratorCompactK, 100, 1000);
