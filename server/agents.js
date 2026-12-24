@@ -543,14 +543,16 @@ function tune(agent, { model = "", effort = "", fast = false } = {}) {
   }
   if (!row) {
     // Codex's own default model could be any it lists: what they all offer.
-    if (agent === "codex" && rows.length) {
+    if (agent === "codex" && !bare && rows.length) {
       const quick = !!fast && rows.every((m) => m.fast);
       return { model, effort: clampEffort(effort, EFFORTS.filter((e) => rows.every((m) => (m.efforts || []).includes(e)))), fast: quick, tier: quick ? rows[0].tier : "" };
     }
     return { model, effort: agent === "claude" ? clampEffort(effort, CLAUDE_EFFORTS) : effort, fast: !!fast, tier: fast && agent === "codex" ? "priority" : "" };
   }
   const quick = !!fast && !!row.fast;
-  return { model, effort: row.efforts ? clampEffort(effort, row.efforts) : effort, fast: quick, tier: quick ? row.tier || "" : "" };
+  // A Claude alias listed without levels (the probe failed): what `--effort` takes.
+  const offered = row.efforts || (agent === "claude" ? CLAUDE_EFFORTS : null);
+  return { model, effort: offered ? clampEffort(effort, offered) : effort, fast: quick, tier: quick ? row.tier || "" : "" };
 }
 
 async function claudeModels() {

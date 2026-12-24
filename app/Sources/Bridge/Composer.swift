@@ -290,8 +290,9 @@ struct ModelItem: Identifiable, Hashable {
     /// of its variants by that variant's own id (`chosen`) runs it as it is.
     func tuned(_ effort: String, _ fast: Bool, chosen: String) -> Variant {
         guard !variants.isEmpty else {
-            guard let efforts else { return Variant(id: modelId, effort: effort, fast: fast) }
-            return Variant(id: modelId, effort: Effort.clamp(effort, efforts), fast: fast && self.fast)
+            // A Claude alias listed without levels: what `--effort` takes.
+            guard let offered = efforts ?? (agent == .claude ? Effort.levels : nil) else { return Variant(id: modelId, effort: effort, fast: fast && self.fast) }
+            return Variant(id: modelId, effort: Effort.clamp(effort, offered), fast: fast && self.fast)
         }
         if chosen != modelId, let own = variants.first(where: { $0.id == chosen }) { return own }
         let e = Effort.clamp(effort, efforts ?? [])

@@ -125,6 +125,7 @@ test("a chat's effort and fast mode reach each agent its own way", async () => {
   assert.deepEqual(t("codex", "gpt-a", "none"), { model: "gpt-a", effort: "low", fast: false, tier: "" }, "below its lightest: its lightest");
   assert.deepEqual(t("codex", "gpt-b", "ultra", true), { model: "gpt-b", effort: "medium", fast: false, tier: "" });
   assert.deepEqual(t("codex", "", "max", true), { model: "", effort: "medium", fast: false, tier: "" }, "Codex's own default: what every model offers");
+  assert.equal(t("codex", "gpt-hidden", "high").effort, "high", "a model it doesn't list keeps the level asked");
   // Cursor and Devin: the variant's own id.
   assert.deepEqual(t("cursor", "claude-opus-5-5-medium", "max", true), { model: "claude-opus-5-5-max-fast", effort: "max", fast: true, tier: "" });
   assert.equal(t("cursor", "claude-opus-5-5-medium", "high", true).model, "claude-opus-5-5-medium", "no fast variant at that level: standard speed");
