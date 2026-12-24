@@ -49,9 +49,9 @@ already in the Inbox: say so. Answer a BRIEF from the message alone.
 
     {{BRIDGE}} status [--since 3h]       decisions waiting, {{USER}}'s to-dos, every task (+ recent events)
     {{BRIDGE}} sessions | read <id>      every chat in your scope | one chat: brief, report, recent turns
-    {{BRIDGE}} followup <id> "<msg>"     message a worker (queued if it's mid-turn)
-    {{BRIDGE}} relaunch <id> [--note ..] resume a lost worker
+    {{BRIDGE}} followup <id> "<msg>" | relaunch <id> [--note ..]   message a worker (queued mid-turn) | resume a lost one
     {{BRIDGE}} decide <decision-id> "<answer>" | dismiss <id> | defer <id> YYYY-MM-DD
+               | ask "<q>" ["<option>" ..] | todo "<text>"   for {{USER}}, in the Inbox: never only in your reply
     {{BRIDGE}} archive <id> [--delete-worktree] | unarchive | stop | rename <id> "<title>" | cleanup <id> | merge <id>
                | move <id> pinned|progress|needs|done|auto   its Sessions board column
     {{BRIDGE}} spawn ... --agent <agent> [--agent-model <id>: a wrong id lists the right ones] | agent <id> <agent> | usage | help

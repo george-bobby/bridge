@@ -10,6 +10,7 @@
  *   stub:action=<text>        (with report) add an action request
  *   stub:note=<text>          (with report) add a line to the summary (same status and asks)
  *   stub:noreport             end the turn without a report
+ *   stub:say=<text>           end the turn saying that ("\n" for a line break; a follow-up's wins)
  *   stub:report-on-nudge      write a ready-for-review report when nudged
  *   stub:edit                 leave an uncommitted file in the worktree (real work to report)
  *   stub:append               add a line to stub-append.txt in the worktree, every turn
@@ -217,7 +218,8 @@ async function turn(said) {
   }
   if (/^\[harness\] (\S+ answered|\S+ approved|Relay is on, so|You were interrupted)/.test(prompt)) {
     if (/^\[harness\] \S+ approved/.test(prompt) && /stub:approve\b/.test(prompt)) await ask(true);
-    writeReport("ready-for-review");
+    // An orchestrator has no report.
+    if (process.env.BRIDGE_REPORT) writeReport("ready-for-review");
     say("Applied the answer.");
     return done("ok");
   }
@@ -264,8 +266,9 @@ async function turn(said) {
   if (d.edit) fs.writeFileSync("stub-edit.txt", "edited\n");
   if (d.append) fs.appendFileSync("stub-append.txt", `turn ${process.pid}\n`);
   if (d.report) writeReport(d.report, d);
-  say("Stub turn done.");
-  return done("stub done");
+  const said = d.say && [].concat(d.say).filter((x) => x !== true).pop();
+  say(said ? said.replace(/\\n/g, "\n") : "Stub turn done.");
+  return done(said ? said.replace(/\\n/g, "\n") : "stub done");
 }
 
 /** One prompt to the dashboard (the kinds stub:ask names; anything else a ticket write), and its answer said back. */

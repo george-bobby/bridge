@@ -271,7 +271,7 @@ async function handle(req, res) {
 
   // --- the harness ---------------------------------------------------------
   // What bin/bridge and the Inbox talk to. Same origin rules as every other route.
-  if (p === "/api/tasks" || p.startsWith("/api/tasks/") || p === "/api/inbox" || p === "/api/inbox/bulk" || p === "/api/catchup" || p.startsWith("/api/decisions/") || p.startsWith("/api/todos") || p === "/api/brief" || p === "/api/explain") {
+  if (p === "/api/tasks" || p.startsWith("/api/tasks/") || p === "/api/inbox" || p.startsWith("/api/inbox/") || p === "/api/catchup" || p.startsWith("/api/decisions/") || p.startsWith("/api/todos") || p === "/api/brief" || p === "/api/explain") {
     try {
       const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
       const ok = (extra) => sendJson(res, 200, { ok: true, ...extra });
@@ -287,6 +287,12 @@ async function handle(req, res) {
       }
       if (req.method === "GET" && p === "/api/inbox") return ok(harness.inbox());
       if (req.method === "POST" && p === "/api/inbox/bulk") return ok(await harness.bulk(String(body.action || ""), Array.isArray(body.ids) ? body.ids.slice(0, 500) : []));
+      // The orchestrator's own asks and to-dos for you (`bridge ask|todo`), filed under its own chat (`by`).
+      if (req.method === "POST" && p === "/api/inbox/ask") {
+        const options = Array.isArray(body.options) ? body.options.map(String) : [];
+        return ok(harness.ask({ by, question: String(body.question || ""), why: String(body.why || ""), options }));
+      }
+      if (req.method === "POST" && p === "/api/inbox/todo") return ok(harness.todo({ by, text: String(body.text || "") }));
       if (req.method === "GET" && p === "/api/catchup") return ok(harness.catchup(url.searchParams.get("since") || "8h"));
       if (req.method === "POST" && p === "/api/brief") return ok(await harness.brief({ since: String(body.since || "8h"), orchestrator: String(body.orchestrator || ""), runId: String(body.runId || "") }));
       if (req.method === "POST" && p === "/api/explain") return ok(await harness.explain({ orchestrator: String(body.orchestrator || ""), runId: String(body.runId || "") }));
@@ -345,7 +351,7 @@ async function handle(req, res) {
       }
       return sendJson(res, 404, { ok: false, error: `no harness route for ${req.method} ${p}` });
     } catch (e) {
-      return sendJson(res, e.refused ? 409 : 400, { ok: false, error: String(e.message || e) });
+      return sendJson(res, e.refused ? 409 : e.forbidden ? 403 : 400, { ok: false, error: String(e.message || e) });
     }
   }
 

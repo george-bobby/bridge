@@ -91,8 +91,11 @@ test("demo sessions cover the board, and the pending question survives boot", as
   assert.strictEqual(csv.awaiting, true);
   assert.ok(runs.some((r) => r.kind === "task" && r.task && r.task.status === "ready-for-review"));
   const inbox = await get("/api/inbox");
-  assert.strictEqual(inbox.counts.decisions, 3);
+  assert.strictEqual(inbox.counts.decisions, 4);
   assert.deepEqual(inbox.decisions.find((d) => d.id === "d-demo1").options.map((o) => o.key), ["A", "B", "C"]);
+  assert.deepEqual([inbox.decisions.find((d) => d.id === "d-demo6").title, inbox.todos.find((t) => t.kind === "todo" && t.taskId === "orchestrator-storefront").title], ["Orchestrator · storefront", "Orchestrator · storefront"]);
+  // The Apple Pay report's For-you bullet, caught up at boot through the real path.
+  assert.match(inbox.todos.find((t) => t.taskId === "t-241125-web-124-apple-pay" && t.kind === "todo").text, /Turn on Apple Pay/);
 });
 
 test("demo seeds a schedule of each kind, none due while it runs", async () => {

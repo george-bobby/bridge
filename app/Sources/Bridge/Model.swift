@@ -847,10 +847,14 @@ final class AppModel {
 
     var servers: [DevServer] { ports["servers"].array.map(DevServer.init) }
     /// The Inbox: questions and approvals waiting on you, live permission
-    /// prompts, and the asks you dismissed to decide later (`inbox.todos`).
+    /// prompts, and your to-dos (`inbox.todos`): what only you can do, and
+    /// the asks you dismissed to decide later.
     var asks: [JSON] { inbox["decisions"].array }
     var permissions: [JSON] { inbox["permissions"].array }
-    var decisions: [JSON] { inbox["todos"].array }
+    var todos: [JSON] { inbox["todos"].array }
+    /// The to-dos a session left you (a report's For you, the orchestrator's
+    /// `bridge todo`), not the asks you put off yourself: they count as needing you.
+    var leftForYou: [JSON] { todos.filter { $0["kind"].string == "todo" } }
     /// Memory proposals waiting on approval, in every project, newest first.
     var memoryProposals: [JSON] { inbox["memory"].array }
     /// Sessions waiting on you that no Inbox ask already stands for, so one
@@ -859,7 +863,7 @@ final class AppModel {
         let asked = Set(asks.map { $0["taskId"].string } + permissions.map { $0["runId"].string })
         return boardSessions.filter { column(of: $0) == .needs && !asked.contains($0.id) }
     }
-    var needsCount: Int { needsSessions.count + asks.count + permissions.count }
+    var needsCount: Int { needsSessions.count + asks.count + permissions.count + leftForYou.count }
 
     /// Working right now: live and not waiting on you.
     var runningSessions: [Session] { boardSessions.filter { isLive($0) && column(of: $0) != .needs } }
@@ -1703,11 +1707,18 @@ final class AppModel {
         case "ask" where notifyAsks && (d["notify"].isNull || d["notify"].bool):
             notify(title: "\(d["who"].nonEmpty ?? "A session") needs you", body: d["summary"].nonEmpty ?? "Waiting on your answer", runId: d["runId"].string)
         case "outcome":
-            let st = d["status"].string
+            let st = d["status"].string, todos = d["todos"].array.map(\.string)
+            // A report's new to-dos ride on its notification, or go alone when it sends none (relay on): relay can't do them.
             if notifyOutcomes, d["notify"].isNull || d["notify"].bool, ["needs-input", "blocked", "ready-for-review", "worker-gone", "usage-limit"].contains(st) || d["name"].string != "report" {
-                notify(title: d["title"].nonEmpty ?? d["taskId"].string, body: statusLabels[st] ?? d["name"].string.replacingOccurrences(of: "-", with: " "), runId: d["taskId"].string)
+                let label = statusLabels[st] ?? d["name"].string.replacingOccurrences(of: "-", with: " ")
+                notify(title: d["title"].nonEmpty ?? d["taskId"].string, body: todos.isEmpty ? label : "\(label) · \(Fmt.plural(todos.count, "to-do")) for you: \(todos.joined(separator: "; "))", runId: d["taskId"].string)
+            } else if notifyAsks, !todos.isEmpty {
+                notifyItem(kind: "todo", taskId: d["taskId"].string, title: d["title"].string, texts: todos)
             }
             if d["taskId"].string == openId { Task { await refreshOpen() } }
+        // A new Inbox item no outcome announced: the orchestrator's ask or to-do, a chat's question.
+        case "item" where notifyAsks:
+            notifyItem(kind: d["kind"].string, taskId: d["taskId"].string, title: d["title"].string, texts: d["texts"].array.map(\.string))
         case "memory" where notifyMemory:
             notify(title: "Memory to review in \(d["projectName"].nonEmpty ?? d["project"].string)", body: d["desc"].nonEmpty ?? d["title"].string, runId: "", page: "memory", id: "memory-\(d["project"].string)/\(d["name"].string)")
         default: break
@@ -2307,6 +2318,15 @@ final class AppModel {
         c.sound = .default
         c.userInfo = ["runId": runId, "page": page]
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id.isEmpty ? "ask-\(runId)" : id, content: c, trigger: nil))
+    }
+
+    /// One notification for new Inbox items: a question under `ask-<chat>`, which
+    /// Mark All as Read takes back with the rest, or a chat's to-dos.
+    private func notifyItem(kind: String, taskId: String, title: String, texts: [String]) {
+        guard let first = texts.first else { return }
+        let from = title.isEmpty ? "A session" : title
+        let head = kind == "todo" ? (texts.count == 1 ? "To-do from \(from)" : "\(texts.count) to-dos from \(from)") : "\(from) asks you"
+        notify(title: head, body: texts.count == 1 ? first : texts.joined(separator: "\n"), runId: taskId, id: kind == "todo" ? "todo-\(taskId)" : "ask-\(taskId)")
     }
 
     @ObservationIgnored private var badgeShown: Int? = nil

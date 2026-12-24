@@ -749,7 +749,7 @@ struct NotificationSettings: View {
         @Bindable var m = model
         SSection(title: "Notifications") {
             if Prefs.hit(q, Self.words, "notify session needs you question ask") {
-                SRow(title: "When a session needs you", detail: "A question, a plan to approve, or a permission card") { SToggle(on: $m.notifyAsks) }
+                SRow(title: "When a session needs you", detail: "A question, a plan to approve, a permission card or a to-do it left you") { SToggle(on: $m.notifyAsks) }
             }
             if Prefs.hit(q, Self.words, "notify worker outcome finished blocked review") {
                 SRow(title: "When a worker reports", detail: "Ready for review, blocked, gone or out of usage") { SToggle(on: $m.notifyOutcomes) }

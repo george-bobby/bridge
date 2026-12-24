@@ -19,7 +19,7 @@ struct Sidebar: View {
                     SideLabel("Overview")
                     NavItem(icon: "house", label: "Home", route: .home)
                     let unread = model.inboxUnread.count
-                    NavItem(icon: "tray", label: "Inbox", route: .inbox, badge: unread, count: model.asks.count + model.permissions.count, hot: unread > 0)
+                    NavItem(icon: "tray", label: "Inbox", route: .inbox, badge: unread, count: model.asks.count + model.permissions.count + model.leftForYou.count, hot: unread > 0)
                         .contextMenu { InboxMenu() }
                     NavItem(icon: "rectangle.stack", label: "Sessions", route: model.sessionsRoute, also: [.board, .sessions],
                             count: model.boardSessions.filter { model.inFilter($0) && model.column(of: $0) != .done }.count)

@@ -21,6 +21,10 @@
  * to-dos), a notification when it needs you, and, for a worker relay covers
  * (server/relay.js: any worker in a project with relay on), a relay turn in
  * its project's orchestrator chat instead of the notification.
+ *
+ * What else is left for you reaches the Inbox too: the orchestrator's own
+ * questions and to-dos (`bridge ask`, `bridge todo`), and a chat without a
+ * report (imported, plain) that ends its turn asking you something.
  */
 
 const crypto = require("crypto");
@@ -120,6 +124,10 @@ const covered = (taskId, meta = tasks.readMeta(taskId)) => relay.covers(meta, pr
 /* ---------------------------------------------------------------- titles */
 
 function titleOf(taskId) {
+  if (projects.isOrchestrator(taskId)) {
+    const p = projects.withRoot().find((x) => projects.orchestratorId(x.id) === taskId);
+    return p && !p.root ? `Orchestrator · ${p.name}` : "Orchestrator";
+  }
   const meta = tasks.readMeta(taskId) || {};
   // The cached summary carries who/text/permalink: no need to parse a
   // transcript that can run to megabytes for its title (the Inbox asks per row).
@@ -149,10 +157,13 @@ function outcome(taskId, name, info = {}) {
   // The Inbox. One ask is one item: a rewritten report keeps what it still
   // asks (answered or dismissed ones stay closed) and drops what it no longer does.
   const created = [];
+  let todos = [];
   if (name === "report" && parsed) {
     const asks = [...parsed.questions.map((t) => ["question", t]), ...parsed.actions.map((t) => ["action", t])];
-    // Its "For you" stays in the report: a report that needs you and asks nothing still files one item.
+    // A report that needs you and asks nothing still files one item: its answer reaches the worker, a ticked to-do doesn't.
     if ((status === "needs-input" || status === "blocked") && !asks.length) asks.push(["question", `${status}: ${parsed.tldr || "see the report"}`]);
+    // Its For-you bullets are your to-dos, in step with the report: relay can't do them, so they never go to the orchestrator alone.
+    todos = tasks.reportTodos(taskId, parsed.yours);
     const still = new Set(asks.map(([k, t]) => `${k}:${tasks.askText(t)}`));
     tasks.closeTaskDecisions(taskId, ["question", "action", "resume"], "superseded", (d) => still.has(`${d.kind}:${tasks.askText(d.text)}`));
     for (const [kind, t] of asks) {
@@ -187,7 +198,8 @@ function outcome(taskId, name, info = {}) {
   const left = tasks.openDecisions().filter((d) => d.taskId === taskId && !auto.has(d.id));
   const needsYou =
     !info.retry && (NEEDS_YOU.has(name) || (parsed && (parsed.actions.length > 0 || parsed.yours.length > 0)) || (NEEDS_YOU.has(status) && (left.length > 0 || !auto.size)));
-  bus.broadcast("outcome", { taskId, name, status, text, title, needsYou, notify: !on && !info.retry });
+  // `todos`: the new to-dos' text, which the app says in this outcome's notification, or on their own when it sends none (relay on).
+  bus.broadcast("outcome", { taskId, name, status, text, title, needsYou, notify: !on && !info.retry, todos: todos.map((t) => one(t.text, 300)) });
   bus.broadcast("inbox", inbox());
   bus.broadcast("runs", { runs: store.listRunSummaries() });
 
@@ -233,7 +245,7 @@ function relayText(taskId, name, { status, text, title, parsed, decisions, auto 
     if (/^https?:\/\//.test(parsed.fields.pr || "")) lines.push(`PR: ${parsed.fields.pr}`);
     if (parsed.questions.length) lines.push(`open questions: ${parsed.questions.length}`);
     if (parsed.actions.length) lines.push(`action requests: ${parsed.actions.length}`);
-    if (parsed.yours.length) lines.push(`for ${USER} to do: ${parsed.yours.length} (under For you in the report)`);
+    if (parsed.yours.length) lines.push(`for ${USER} to do: ${parsed.yours.length} (to-dos in the Inbox)`);
   }
   if (decisions && decisions.length) lines.push(`Inbox: ${decisions.map((d) => `${d.id} (${d.kind}${auto && auto.has(d.id) ? `, Bridge answered ${auto.get(d.id)}` : ""})`).join(", ")}`);
   // How to relay, and where the report is, are in the orchestrator's prompt.
@@ -435,8 +447,11 @@ async function onJobEnd(e) {
       // A turn that answered a question, or a follow-up on a chat that already
       // has a report, ends like any chat's: no nudge (a nudge is a whole extra
       // turn), no outcome. An imported chat never took on the report contract.
-      // The status goes back to what the report says (a turn sets "working").
-      tasks.writeMeta(runId, { status: r ? r.parsed.status : "idle" });
+      // The status goes back to what the report says (a turn sets "working"),
+      // unless a chat without one ended asking you something.
+      const ask = !worker(meta) && result && !result.failed && tasks.asking(lastReply(runId));
+      tasks.writeMeta(runId, { status: ask ? "needs-input" : r ? r.parsed.status : "idle" });
+      if (ask) chatAsked(runId, ask);
     } else if (!meta.nudged) {
       // Work in the worktree and no report: one automatic nudge, then it's yours.
       tasks.writeMeta(runId, { nudged: true });
@@ -564,6 +579,44 @@ async function again(runId, r) {
   }
   if (asWas) await retry(runId, { message: reply.id, note });
   else await resume(runId, { note });
+}
+
+/** A chat Bridge briefed with the report contract: not one imported from an agent's own history, nor a plain chat. */
+const worker = (meta) => !!meta && meta.kind === "task" && !meta.imported;
+
+/** A chat's last reply, as the transcript keeps it. */
+function lastReply(runId) {
+  const msgs = (store.loadRun(runId) || {}).messages || [];
+  for (let i = msgs.length - 1; i >= 0; i--) if (msgs[i].role === "assistant") return String(msgs[i].text || "");
+  return "";
+}
+
+/**
+ * A chat without a report ended its turn asking you something (tasks.asking):
+ * one Inbox question, whose answer goes back as its next message. Its next
+ * turn, however it starts, supersedes it (`settleChatAsks`).
+ */
+function chatAsked(taskId, text) {
+  const r = tasks.addDecision({ taskId, kind: "question", text, from: "chat" });
+  if (r.duplicate) return;
+  tasks.appendEvent({ taskId, name: "asked", text: one(tasks.parseAsk(text).question, 300) });
+  announce(taskId, "question", [tasks.parseAsk(text).question]);
+  bus.broadcast("inbox", inbox());
+  bus.broadcast("runs", { runs: store.listRunSummaries() });
+}
+
+/** A new turn in a chat: what it asked at the end of its last one is moot. */
+function settleChatAsks(runId) {
+  if (tasks.closeTaskDecisions(runId, ["question"], "superseded", (d) => d.from !== "chat")) bus.broadcast("inbox", inbox());
+}
+
+/**
+ * One notification for new Inbox items no outcome announces (the app's
+ * `item`): the orchestrator's asks and to-dos, a chat's question. Each item
+ * is announced once, when it's filed.
+ */
+function announce(taskId, kind, texts) {
+  bus.broadcast("item", { taskId, kind, title: titleOf(taskId), texts: texts.map((t) => one(t, 300)) });
 }
 
 /** Whether a task's checkout holds work worth a report: uncommitted changes or commits on its branch. */
@@ -1096,6 +1149,9 @@ function plan(taskId, op, args = []) {
 async function decide(id, { answer = "", action = "answer", by = "" } = {}) {
   const d = tasks.decisions().find((x) => x.id === id);
   if (!d) throw new Error(`no such decision: ${id}`);
+  // The orchestrator's asks and a chat's own are yours: no session answers
+  // them, and the orchestrator only withdraws its own (you answered in its chat).
+  if (by && d.from && !(action === "dismiss" && by === "orchestrator" && d.from === "orchestrator")) throw Object.assign(new Error(`${id} is ${USER}'s to answer, in the Inbox`), { forbidden: true });
   const rec = await settle(d, { answer, action, by });
   // An ask you dismiss moves to your to-dos, to tick off later.
   if (!by && action === "dismiss" && ["question", "action"].includes(d.kind) && (d.state === "open" || d.state === "deferred")) {
@@ -1107,6 +1163,48 @@ async function decide(id, { answer = "", action = "answer", by = "" } = {}) {
     log(action === "dismiss" ? `dismissed ${q}` : action === "defer" ? `deferred ${q} to ${answer}` : `answered ${q}${answer ? ` with ${one(answer, 120)}` : ""}`, { taskId: d.taskId, by });
   }
   return rec;
+}
+
+/** The orchestrator chat `by` names, or a 403: only an orchestrator files asks and to-dos for you. */
+function orchestratorOf(by) {
+  const run = store.loadRun(store.safeId(String(by || "")) || "-");
+  if (!run || run.kind !== "orchestrator") throw Object.assign(new Error(`only an orchestrator puts asks and to-dos in ${USER}'s Inbox`), { forbidden: true });
+  return run.runId;
+}
+
+/**
+ * The orchestrator's question for you (`bridge ask`), so it never lives only
+ * in its reply: an Inbox question filed under its chat, options lettered A),
+ * B)… as a report's are. Your answer goes back to its chat; relay and
+ * sessions never answer it (decide). The same question still open is one item.
+ */
+function ask({ by, question, why = "", options = [] }) {
+  const taskId = orchestratorOf(by);
+  const q = one(question, 500);
+  if (!q) throw new Error("an ask needs a question");
+  const opts = options.map((o) => one(o, 300)).filter(Boolean).slice(0, 8);
+  const text = [q, why && `Why: ${one(why, 1000)}`, ...opts.map((o, i) => `${"ABCDEFGH"[i]}) ${o}`)].filter(Boolean).join("\n");
+  const r = tasks.addDecision({ taskId, kind: "question", text, from: "orchestrator" });
+  if (!r.duplicate) {
+    tasks.appendEvent({ taskId, name: "asked", text: q });
+    announce(taskId, "question", [q]);
+    bus.broadcast("inbox", inbox());
+  }
+  return r;
+}
+
+/** Something only you can do, from the orchestrator (`bridge todo`): a to-do under its chat, until you tick it off. */
+function todo({ by, text }) {
+  const taskId = orchestratorOf(by);
+  const t = String(text || "").trim().slice(0, 4000);
+  if (!t) throw new Error("a to-do needs text");
+  const r = tasks.addTodo({ key: tasks.todoKey(taskId, t), text: t, taskId, kind: "todo" });
+  if (!r.duplicate) {
+    tasks.appendEvent({ taskId, name: "todo", text: one(t, 300) });
+    announce(taskId, "todo", [t]);
+    bus.broadcast("inbox", inbox());
+  }
+  return r;
 }
 
 async function settle(d, { answer, action, by }) {
@@ -1121,8 +1219,9 @@ async function settle(d, { answer, action, by }) {
     return tasks.updateDecision(id, { state: "answered", answer: answer || "resumed" });
   }
   const relayed = by === "auto" || (by === "orchestrator" && covered(d.taskId));
-  const msg =
-    d.kind === "action"
+  const msg = d.from
+    ? `[harness] ${USER} answered in the Inbox:\n"""\n${d.text}\n"""\nAnswer, in ${USER}'s words: ${answer}`
+    : d.kind === "action"
       ? `[harness] ${USER} approved your action request:\n"""\n${d.text}\n"""\n${answer ? `${USER} adds: ${answer}\n` : ""}Make exactly this write now (the harness will show ${USER} the exact payload once more), then update your report.`
       : relayed
         ? `[harness] Relay is on, so ${by === "auto" ? "Bridge took the recommended option for" : "the orchestrator answered"} your open question:\n"""\n${d.text}\n"""\nAnswer: ${answer}\n\nContinue, then update your report.`
@@ -1499,6 +1598,7 @@ function start() {
   started = true;
   fs.mkdirSync(tasks.DIR, { recursive: true });
   jobs.events.on("end", (e) => onJobEnd(e).catch((err) => console.error("harness: job end handling failed:", err)));
+  jobs.events.on("start", (e) => e.role !== "orchestrator" && e.kind !== "compact" && settleChatAsks(e.runId));
   // A live prompt relay took on its own (jobs.onAsk) goes in Activity.
   jobs.events.on("auto", (e) => {
     try {
@@ -1537,6 +1637,8 @@ module.exports = {
   resume,
   declare,
   decide,
+  ask,
+  todo,
   bulk,
   cleanup,
   archive,

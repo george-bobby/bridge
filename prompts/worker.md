@@ -35,11 +35,11 @@ What you ran and saw; mark anything unverified.
 - Outside Bypass: outward writes you want made, with the exact text (omit if none).
 
 ## For you
-- Things only {{USER}} can do (add a token, restart the app), one per bullet (omit if none).
+- Actions only {{USER}} can take (add a token, restart the app), one per bullet (omit if none).
 ```
 
-Each question and action request becomes its own Inbox item; "For you" stays
-in the report. A follow-up that changes nothing leaves the report alone.
+Each question, action request and For-you bullet becomes its own Inbox item.
+A follow-up that changes nothing leaves the report alone.
 
 A fork only {{USER}} can settle: ask with your question tool where you have
 one (it reaches them live), else end the turn with it under Open questions.
