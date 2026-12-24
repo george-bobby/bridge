@@ -21,7 +21,7 @@ starts the workers and tells you what came back. The SwiftUI app is where you
 watch and steer all of it.
 
 - **An orchestrator beside every chat**: a panel on the right that follows the chat's project, with its Source Control a click away, **Explain** for the chat in front of you and **Summary** for where everything stands.
-- **Relay**: one switch per project runs its workers on their own: Bridge decides what they ask (Slack posts still wait for you), the orchestrator handles their outcomes, and you get one digest.
+- **Relay**: one switch per project runs its workers on their own: Bridge decides what they ask (Slack posts still wait for you), the orchestrator handles their outcomes, and what relay settles shows in Inbox › Activity without asking for you.
 - **An Inbox for what's yours**: Asks waiting on you, Decisions you set aside to tick off later, and Activity.
 - **A board of sessions** that move on their own: Backlog, In Progress, Needs You, In Review, Done.
 - **Chats like a chat app**: streaming, steer or queue a message mid-turn, a stop button, selectable text, inline diffs, tool output, Allow/Deny cards.

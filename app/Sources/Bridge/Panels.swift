@@ -538,7 +538,7 @@ struct CommandPalette: View {
         if model.onChatPage, let p = model.project(model.panelProject) {
             all.append(PaletteItem(id: "panel-toggle", icon: sym("sidebar.right"), title: model.panelCollapsed ? "Show the orchestrator" : "Hide the orchestrator", hint: k("panel")) { model.togglePanel() })
             all.append(PaletteItem(id: "git", icon: sym("arrow.triangle.branch"), title: model.route == .git(p.id) ? "Back to the chat" : "Source control · \(p.name)", words: "git branch commit push pull") { model.toggleGit(p.id) })
-            all.append(PaletteItem(id: "relay", icon: sym("arrow.triangle.swap"), title: "Turn relay \(p.relay ? "off" : "on") · \(p.name)", words: "orchestrator approvals digest") { Task { await model.setRelay(p.id, !p.relay) } })
+            all.append(PaletteItem(id: "relay", icon: sym("arrow.triangle.swap"), title: "Turn relay \(p.relay ? "off" : "on") · \(p.name)", words: "orchestrator approvals") { Task { await model.setRelay(p.id, !p.relay) } })
             if let o = model.panelSession, !model.isLive(o) {
                 all.append(PaletteItem(id: "clear", icon: sym("eraser"), title: "Clear the orchestrator's chat · \(p.name)") { Task { await model.clearChat(o.id) } })
             }

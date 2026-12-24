@@ -4,9 +4,9 @@ Bridge's Inbox is a simple web page for any browser on your home Wi-Fi, with a m
 
 ## What it does
 
-- **Asks**: every permission card (Allow, Always allow, Deny), a session's live question with its options, a plan waiting for review (Approve and build, Send back), and the Inbox's asks: a worker's open questions with their options, approvals, the relay digest, and stopped workers you can Resume. Remind me tomorrow and Dismiss to Decisions work as in the Inbox.
+- **Asks**: every permission card (Allow, Always allow, Deny), a session's live question with its options, a plan waiting for review (Approve and build, Send back), and the Inbox's asks: a worker's open questions with their options, approvals and stopped workers you can Resume. Remind me tomorrow and Dismiss to Decisions work as in the Inbox.
 - **Decisions**: the asks you dismissed. Mark one decided once it is.
-- **Activity**: what happened across your sessions in the last 3 hours, 8 hours, day or 3 days, newest first.
+- **Activity**: what happened across your sessions in the last 3 hours, 8 hours, day or 3 days, newest first, including what relay handled for you.
 - **Memory**: memories agents proposed. Approve one as written, edit it first, or discard it.
 - **Chats**: a message box to any project's orchestrator or any chat, then the orchestrators and each worker with its status, TL;DR and PR. Tap one to read its last turns, answer what it's waiting on and message it.
 - A message goes in as your next message in that chat, as if you typed it on the Mac. A chat that's mid-turn gets it once that turn ends.

@@ -119,7 +119,7 @@ test("live prompts: relay decides every one, bypass answers Claude Code's own, r
   assert.deepEqual(live(true, { tool: "Bash", verdict: refuse }), { behavior: "deny", message: refuse.reason, log: "refused Bash (destructiveGit)" });
   assert.deepEqual(live(true, { tool: "Bash", verdict: refuse, bypass: true }).behavior, "deny", "a hard limit is refused on any mode");
   assert.equal(live(false, { tool: "Bash", verdict: ask() }), null, "relay off: the guard's card waits for you");
-  // Linear and doc writes: relay sends them, and the digest keeps the exact payload; relay off they wait for you, bypass or not.
+  // Linear and doc writes: relay sends them, their exact payload logged; relay off they wait for you, bypass or not.
   const input = { title: "Export drops a row", description: "Steps:\n- export" };
   assert.deepEqual(live(true, { tool: "mcp__acme__linear_save_issue", input, verdict: ask("tickets"), detail: "Export" }), { behavior: "allow", log: `allowed mcp__acme__linear_save_issue (tickets): ${JSON.stringify(input)}` });
   assert.deepEqual(live(true, { tool: "Bash", input: { command: 'gh issue create --title "x"' }, verdict: ask("tickets"), bypass: true }), { behavior: "allow", log: 'allowed Bash (tickets): "gh issue create --title \\"x\\""' });
@@ -132,7 +132,8 @@ test("live prompts: relay decides every one, bypass answers Claude Code's own, r
     assert.equal(live(on, { tool: "mcp__acme__slack_send_message", input: { text: "hi" }, verdict: ask("chat"), bypass }), null, `relay ${on}, bypass ${bypass}`);
     assert.equal(live(on, { tool: "Bash", input: { command: "curl -X POST https://slack.com/api/chat.postMessage -d text=hi" }, verdict: ask("chat"), bypass }), null);
   }
-  // Claude Code's own prompts: relay and bypass take them unless they delete data.
+  // Claude Code's own prompts: relay and bypass take them unless they delete data; a plain one isn't logged (full access runs it unasked).
+  assert.deepEqual(live(true, { tool: "Bash", input: { command: "npm test" }, detail: "npm test" }), { behavior: "allow" });
   const rm = { tool: "Bash", input: { command: 'rm -rf "$(mktemp -d)/x"' }, reason: "Dangerous rm operation on statically-unresolvable target: command substitution output" };
   for (const [on, bypass] of [[true, false], [false, true]]) {
     assert.equal(live(on, { tool: "Bash", input: { command: "npm test" }, bypass }).behavior, "allow", `${on} ${bypass}`);
@@ -193,6 +194,6 @@ test("the orchestrator's relay line: one, on or off, short and stable", () => {
     assert.equal(text.split("\n").length, 1, "one line");
     assert.ok(text.length / 4 < 100, `~${Math.round(text.length / 4)} tokens`);
   }
-  for (const what of ["every worker in this project", "the ones Alex starts too", "`decide`", "`merge <id>`", "relaunches lost", "but Slack posts", "digest"]) assert.ok(on.includes(what), what);
+  for (const what of ["every worker in this project", "the ones Alex starts too", "`decide`", "`merge <id>`", "relaunches lost", "but Slack posts", "Activity"]) assert.ok(on.includes(what), what);
   assert.equal(relay.line(true, { user: "Alex" }), on, "same text every turn");
 });

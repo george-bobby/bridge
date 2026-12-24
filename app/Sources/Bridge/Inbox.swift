@@ -85,10 +85,6 @@ private struct AskStyle {
             (label, icon, tint, verb) = ("Approval", "hand.raised.fill", T.orange, "Approve")
             hint = "Approve sends the session to make this write; you see the exact payload once more before it goes out."
             placeholder = "Anything to add (optional)"
-        case "digest":
-            (label, icon, tint, verb) = ("Handled for you", "checklist", T.green, "Got it")
-            hint = "What the orchestrator decided on its own while relay was on. Open the session for more."
-            placeholder = ""
         case "resume":
             (label, icon, tint, verb) = ("Stopped", "arrow.clockwise.circle.fill", T.yellow, "Resume")
             hint = "The session stopped before it finished. Resume picks it up where it left off."
@@ -164,7 +160,7 @@ struct InboxAskRow: View {
 
     var controls: some View {
         HStack(spacing: 8) {
-            if kind != "digest" { LField(placeholder: style.placeholder, text: $answer.v) { send() } } else { Spacer() }
+            LField(placeholder: style.placeholder, text: $answer.v) { send() }
             if kind == "question" {
                 Button(style.verb) { send() }.buttonStyle(LButton(options.isEmpty ? .primary : .secondary)).disabled(typed.isEmpty)
             } else {
@@ -293,12 +289,28 @@ struct DecisionRow: View {
 struct ActivityRow: View {
     @Environment(AppModel.self) var model
     let e: JSON
+
+    var line: AttributedString {
+        let text = e["text"].string
+        guard let id = e["taskId"].nonEmpty, model.sessions.contains(where: { $0.id == id }) else { return run(text, T.text2) }
+        let name = model.sessionTitle(id)
+        let rest = text.hasPrefix("\(name) · ") ? String(text.dropFirst(name.count + 3)) : text
+        return run(name, T.text, .medium) + run(" · ", T.text3) + run(rest, T.text2)
+    }
+
+    func run(_ s: String, _ color: Color, _ weight: Font.Weight = .regular) -> AttributedString {
+        var a = AttributedString(s)
+        a.font = T.ui(12.5, weight)
+        a.foregroundColor = color
+        return a
+    }
+
     var body: some View {
         HoverRow(height: 34) {
             HStack(spacing: 10) {
                 Text(Fmt.clock(e["at"].double)).font(T.ui(11.5)).foregroundStyle(T.text3).frame(width: 90, alignment: .leading)
-                Chip(text: e["name"].string)
-                Text(e["text"].string).font(T.ui(12.5)).foregroundStyle(T.text2).lineLimit(1)
+                Chip(text: e["name"].string).frame(minWidth: 96, alignment: .leading)
+                Text(line).lineLimit(1).help(e["text"].string)
                 Spacer()
             }
         }

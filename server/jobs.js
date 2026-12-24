@@ -1551,8 +1551,8 @@ function wire(child, runId, msgId, kind, gate = null) {
       setImmediate(() => {
         try {
           answerAsk(runId, askId, auto);
-          // The digest is what relay did for you: every decision.
-          if (on) events.emit("auto", { runId, text: auto.log });
+          // What relay decided for you goes in Activity (harness.log).
+          if (on && auto.log) events.emit("auto", { runId, text: auto.log });
         } catch {}
       });
       return;

@@ -132,9 +132,10 @@ const stubLines = (id) => fs.readFileSync(ENV.STUB_LOG, "utf8").trim().split("\n
 const argvOf = (id) => stubLines(id).filter((l) => l.argv).map((l) => l.argv);
 const modeFlag = (argv) => argv[argv.indexOf("--permission-mode") + 1];
 const modeOf = async (id) => (await api("GET", `/api/runs/${id}`)).run.opts.permissionMode;
-const digest = () => {
+/** What relay logged for you: its `relay` events, oldest first. */
+const relayLines = () => {
   try {
-    return JSON.parse(fs.readFileSync(path.join(DATA, "tasks", "digest.json"), "utf8"));
+    return fs.readFileSync(path.join(DATA, "tasks", "events.log"), "utf8").trim().split("\n").map(JSON.parse).filter((e) => e.name === "relay");
   } catch {
     return [];
   }
@@ -596,12 +597,14 @@ test("a permission prompt is an Inbox item until answered; always allow sends th
 test("relay decides every prompt its workers raise, the ones you start too; off, full access answers Claude Code's own and the rest waits", async (t0) => {
   const transcript = async (id) => JSON.stringify((await api("GET", `/api/runs/${id}`)).run.messages);
   const answered = (id, re) => waitFor(async () => re.test(await transcript(id)), 15000, `${id} answered ${re}`);
-  const logged = digest;
+  const logged = relayLines;
   // Relay on in the scratch repo's project: every worker there is relay's, whoever started it.
   await relay(true);
   t0.after(() => relay(false));
+  const asks = (await api("GET", "/api/inbox")).counts.decisions;
   const cases = [
     ["routine", /answer: allow"/],
+    ["own", /answer: allow"/],
     ["", /answer: allow"/],
     ["question", /answer: deny \(Relay is on, so nobody answers questions live in this chat\. Decide it yourself/],
     ["plan", /answer: allow"/],
@@ -616,14 +619,15 @@ test("relay decides every prompt its workers raise, the ones you start too; off,
     assert.equal(modeFlag(argvOf(t.taskId)[0]), "acceptEdits", "relay's workers build in accept-edits");
   }
   const entries = logged().slice(before);
-  assert.equal(entries.length, cases.length, "each decision is in the digest");
+  assert.equal(entries.length, cases.length - 1, "each decision is logged, but Claude Code's own plain command");
   assert.match(entries[0].text, /^allowed Bash: curl -X POST https:\/\/api\.example\.com\/hook/);
-  assert.equal(entries[1].text, 'allowed Bash (tickets): "gh issue create --title stub"', "a write as you goes out, its exact payload in the digest");
+  assert.equal(entries[1].text, 'allowed Bash (tickets): "gh issue create --title stub"', "a write as you goes out, its exact payload logged");
   assert.match(entries[2].text, /^left "Which store\?" to the agent/);
   assert.equal(entries[3].text, 'approved the plan "Add the store."');
   assert.match(entries[4].text, /^refused Bash: rm -rf .* \(deletes data\)$/);
-  const shown = (await api("GET", "/api/inbox")).decisions.find((d) => d.kind === "digest");
-  assert.ok(shown.text.includes('allowed Bash (tickets): "gh issue create --title stub"'), "the Inbox digest shows the payload");
+  const activity = (await api("GET", "/api/catchup?since=1h")).events.filter((e) => e.name === "relay");
+  assert.ok(activity.some((e) => e.text === 'allowed Bash (tickets): "gh issue create --title stub"'), "Activity shows the payload");
+  assert.equal((await api("GET", "/api/inbox")).counts.decisions, asks, "what relay handled asks nothing of you");
   // A Slack post waits for you, relay or not, its exact payload on the card; relay logs nothing of it.
   const slack = await spawnTask("relay slack", "stub:ask=slack\nstub:report=ready-for-review");
   const post = await waitFor(async () => (await api("GET", "/api/inbox")).permissions.find((p) => p.runId === slack.taskId), 10000, "the Slack post waits for you");
@@ -632,7 +636,7 @@ test("relay decides every prompt its workers raise, the ones you start too; off,
   assert.equal((await api("POST", `/api/runs/${slack.taskId}/answer`, { askId: post.askId, behavior: "allow" })).ok, true);
   await answered(slack.taskId, /answer: allow"/);
   await waitFor(statusIs(slack.taskId, "ready-for-review"), 15000, "slack report");
-  assert.equal(logged().length, before + cases.length, "your OK on a Slack post isn't relay's to log");
+  assert.equal(logged().length, before + entries.length, "your OK on a Slack post isn't relay's to log");
 
   // Relay off, on full access (the default): Claude Code's own prompts are answered, quietly; a ticket write and a question wait.
   await relay(false);
@@ -658,7 +662,7 @@ test("relay decides every prompt its workers raise, the ones you start too; off,
   await waitFor(async () => (await api("GET", `/api/runs/${question.taskId}`)).run.pendingAsk, 10000, "a question waits for you");
   await api("POST", `/api/runs/${question.taskId}/stop`);
   await waitFor(idle(question.taskId), 10000, "stopped");
-  assert.equal(logged().length, quiet, "relay off adds nothing to the digest");
+  assert.equal(logged().length, quiet, "relay off logs nothing");
 });
 
 test("relay on: workers start in accept-edits unless asked otherwise; a plan is approved, live or at the turn's end, and built in accept-edits", async (t0) => {
@@ -675,7 +679,7 @@ test("relay on: workers start in accept-edits unless asked otherwise; a plan is 
   }
 
   // `bridge spawn --mode plan`: Bridge approves the plan live; the turn builds on in accept-edits, and so does the next.
-  const before = digest().length;
+  const before = relayLines().length;
   const r = cliAs({ BRIDGE_ROLE: "orchestrator" }, "spawn", "--repo", REPO, "--title", "relay plan", "--brief", "stub:ask=plan\nstub:report=ready-for-review", "--mode", "plan");
   assert.equal(r.code, 0, r.err);
   const id = r.out.split(/\s/)[0];
@@ -685,7 +689,7 @@ test("relay on: workers start in accept-edits unless asked otherwise; a plan is 
   assert.ok(!first.includes("--allow-dangerously-skip-permissions"), "it builds in accept-edits: full access isn't on offer");
   assert.match(JSON.stringify((await api("GET", `/api/runs/${id}`)).run.messages), /answer: allow mode: acceptEdits"/);
   assert.equal(await modeOf(id), "acceptEdits");
-  assert.deepEqual(digest().slice(before).map((e) => e.text), ['approved the plan "Add the store."']);
+  assert.deepEqual(relayLines().slice(before).map((e) => e.text), ['approved the plan "Add the store."']);
   assert.equal(cliAs({ BRIDGE_ROLE: "orchestrator" }, "spawn", "--repo", REPO, "--title", "x", "--brief", "x", "--mode", "yolo").code, 1, "an unknown mode is refused");
   // A mode `bridge spawn` names is kept even when it is your default; plan is kept when it is only your default.
   const full = cliAs({ BRIDGE_ROLE: "orchestrator" }, "spawn", "--repo", REPO, "--title", "relay full", "--brief", "stub:report=ready-for-review", "--mode", "bypassPermissions", "--no-start");
@@ -708,7 +712,7 @@ test("relay on: workers start in accept-edits unless asked otherwise; a plan is 
   await waitFor(statusIs(q.taskId, "ready-for-review"), 15000, "built after the plan");
   assert.deepEqual(argvOf(q.taskId).map(modeFlag), ["plan", "acceptEdits"]);
   assert.match(stubLines(q.taskId).filter((l) => l.prompt != null).pop().prompt, /^\[harness\] Relay is on, so Bridge approved your plan\. Build it now/);
-  assert.ok(digest().some((e) => e.taskId === q.taskId && e.text === "approved the plan; building in acceptEdits"));
+  assert.ok(relayLines().some((e) => e.taskId === q.taskId && e.text === "approved the plan; building in acceptEdits"));
 });
 
 test("relay off: a plan you approve builds in your default mode, this turn and the next; one you send back keeps planning", async () => {
@@ -747,7 +751,7 @@ test("Codex under relay: full access to build in; plan is its read-only sandbox,
   assert.ok(build.includes("--dangerously-bypass-approvals-and-sandbox") && !build.includes("--sandbox"), "built in full access");
   assert.equal(build[build.indexOf("resume") + 1], `th-${stubLines(t.taskId)[0].pid}`, "the same Codex session");
   assert.equal(await modeOf(t.taskId), "bypassPermissions");
-  assert.ok(digest().some((e) => e.taskId === t.taskId && e.text === "approved the plan; building in bypassPermissions"));
+  assert.ok(relayLines().some((e) => e.taskId === t.taskId && e.text === "approved the plan; building in bypassPermissions"));
 
   // Handed to another agent while on its agent's working mode, a worker takes the new agent's; a mode you set stays.
   const claude = await spawnTask("relay handoff", "stub:report=ready-for-review", { opts: { agent: "claude" }, start: false });
@@ -1237,7 +1241,7 @@ test("a worktree another task holds isn't cleaned up through a chat whose meta n
   await waitFor(idle(w.taskId), 10000, "worker idle");
 });
 
-test("relay: one switch per project; Bridge takes the recommended option, the orchestrator runs the rest, both in one digest", async () => {
+test("relay: one switch per project; Bridge takes the recommended option, the orchestrator runs the rest, both logged in Activity, never asked", async () => {
   // Outcomes go to the orchestrator of the task's project (the scratch repo's).
   const project = await relay(true);
   const orch = `orchestrator-${project.id}`;
@@ -1262,21 +1266,19 @@ test("relay: one switch per project; Bridge takes the recommended option, the or
   assert.equal(answered.answer, "B) Per IP");
   assert.equal(answered.by, "auto");
   assert.equal((await api("GET", "/api/inbox")).decisions.filter((d) => d.taskId === r.taskId).length, 0, "nothing of it waits on you");
-  const digest = await waitFor(async () => (await api("GET", "/api/inbox")).decisions.find((d) => d.kind === "digest" && /B\) Per IP/.test(d.text)), 5000, "digest");
-  assert.match(digest.question, /^Handled for you while relay was on: \d+ things?$/);
-  assert.equal(digest.title, "Relay");
+  await waitFor(() => relayLines().some((e) => e.taskId === r.taskId && e.text === 'answered "Rate limit per user or per IP?" with B) Per IP'), 5000, "Bridge's answer logged");
   await waitFor(async () => (await api("GET", `/api/runs/${orch}`)).run.messages.some((m) => m.role === "relay" && m.text.includes(r.taskId) && /Bridge answered B\) Per IP/.test(m.text)), 10000, "the relay says Bridge answered it");
 
-  // A question without one: the orchestrator settles it, and that's in the digest too.
+  // A question without one: the orchestrator settles it, and that's logged too.
   const o = await spawnTask("relay ask", "stub:report=needs-input\nstub:question=Keep the old route?");
   const q = await waitFor(async () => (await api("GET", "/api/inbox")).decisions.find((d) => d.taskId === o.taskId && d.kind === "question"), 15000, "open question");
   await waitFor(idle(o.taskId), 5000, "idle");
   assert.equal(cliAs({ BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: orch }, "decide", q.id, "Yes, one more release").code, 0);
-  await waitFor(async () => (await api("GET", "/api/inbox")).decisions.some((d) => d.kind === "digest" && /\(orchestrator\): answered "Keep the old route\?" with Yes, one more release/.test(d.text)), 5000, "the orchestrator's answer in the digest");
+  await waitFor(() => relayLines().some((e) => e.taskId === o.taskId && e.text === 'the orchestrator answered "Keep the old route?" with Yes, one more release'), 5000, "the orchestrator's answer logged");
   await waitFor(async () => (await api("GET", `/api/runs/${o.taskId}`)).run.messages.some((m) => m.role === "harness" && m.text.startsWith("[harness] Relay is on, so the orchestrator answered your open question")), 10000, "the worker hears who answered");
   await waitFor(statusIs(o.taskId, "ready-for-review"), 15000, "answered → ready");
-  const digests = (await api("GET", "/api/inbox")).decisions.filter((d) => d.kind === "digest");
-  assert.equal(digests.length, 1, "one digest, not one item per action");
+  assert.deepEqual((await api("GET", "/api/inbox")).decisions.filter((d) => [r.taskId, o.taskId, "orchestrator"].includes(d.taskId)), [], "never an ask");
+  assert.deepEqual((await api("GET", "/api/catchup?since=1h")).events.filter((e) => [r.taskId, o.taskId].includes(e.taskId) && e.name === "decided"), [], "logged once: no decided line besides");
 
   // merge: a worker you started is relay's too (so only its missing PR stops it); green CI only.
   assert.match(cli("merge", r.taskId).err, /refusing to merge: the task has no PR/);
@@ -1303,9 +1305,6 @@ test("relay: one switch per project; Bridge takes the recommended option, the or
   } finally {
     await relay(false);
   }
-  // Dismissing the digest closes it; the next entry opens a fresh one.
-  await api("POST", `/api/decisions/${digests[0].id}`, { action: "dismiss" });
-  assert.equal((await api("GET", "/api/inbox")).decisions.filter((d) => d.kind === "digest").length, 0);
 });
 
 test("a report rewritten with nothing new isn't relayed again; a new status is", async (t0) => {

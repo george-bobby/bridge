@@ -33,13 +33,11 @@ const bus = require("./bus");
 const projects = require("./projects");
 const relay = require("./relay");
 const checkpoint = require("./checkpoint");
-const { readJson, writeJson } = require("./text");
 
 const ROOT = path.join(__dirname, "..");
 const ORCH = "orchestrator";
 const USER = env.slackUserName;
 const now = () => Math.floor(Date.now() / 1000);
-const DIGEST = path.join(tasks.DIR, "digest.json");
 
 const cfg = () => store.readConfig().harness;
 
@@ -216,7 +214,7 @@ async function autoRecover(taskId, { restart = false } = {}) {
     store.saveRun(run);
     bus.broadcast("message", { runId: taskId, message: msg });
   }
-  await relaunch(taskId, "Picked up automatically (relay is on). Continue toward the definition of done.");
+  await relaunch(taskId, "Picked up automatically (relay is on). Continue toward the definition of done.", { event: false });
   log(restart ? "resumed a worker a restart stopped" : "relaunched a lost worker", { taskId });
 }
 
@@ -262,47 +260,20 @@ function send(orch, text) {
   }
 }
 
-/* ---------------------------------------------------------------- digest */
+/* ------------------------------------------------------------- relay log */
 
 /**
  * What Bridge or the orchestrator did on your behalf for work relay covers
- * (prompts taken, questions answered, merges, relaunches): a line in
- * data/tasks/digest.json, and one open Inbox item, the digest, rewritten in
- * place until you dismiss it. Never a notification.
+ * (prompts decided, questions answered, plans approved, merges, relaunches):
+ * a `relay` event, shown in Inbox › Activity. Already handled, so it never
+ * asks: no Inbox item, count, badge or notification.
  */
 function log(text, { taskId = "", by = "bridge", exact = false } = {}) {
   // Long enough for a write's exact payload (relay.live: up to 2000 characters),
   // whose spacing relay.live keeps on one line: `exact` leaves it as it is.
   const t = exact ? String(text || "").trim().slice(0, 2400) : one(text, 2400);
   if (!t) throw new Error("a log line needs text");
-  const entries = readJson(DIGEST, []);
-  const entry = { at: now(), taskId, by, text: t };
-  entries.push(entry);
-  writeJson(DIGEST, entries.slice(-1000));
-  const open = tasks.decisions().find((d) => d.kind === "digest" && d.state === "open");
-  const since = open ? open.createdAt : entry.at;
-  const body = digestText(entries.filter((e) => e.at >= since));
-  if (open) tasks.updateDecision(open.id, { text: body });
-  else tasks.addDecision({ taskId: ORCH, kind: "digest", text: body, key: `digest:${entry.at}` });
-  bus.broadcast("inbox", inbox());
-  return entry;
-}
-
-function digestText(entries) {
-  const clock = (at) => new Date(at * 1000).toTimeString().slice(0, 5);
-  const line = (e) => `· ${clock(e.at)}${e.taskId ? ` ${one(titleOf(e.taskId), 40)}` : ""}${e.by === "orchestrator" ? " (orchestrator)" : ""}: ${e.text}`;
-  // The newest 25 that fit the Inbox item (4,000 characters), oldest first.
-  const shown = [];
-  let size = 0;
-  for (const e of entries.slice(-25).reverse()) {
-    const l = line(e);
-    if (shown.length && size + l.length > 3700) break;
-    shown.unshift(l);
-    size += l.length + 1;
-  }
-  const head = `Handled for you while relay was on: ${entries.length} thing${entries.length === 1 ? "" : "s"}`;
-  const more = entries.length > shown.length ? [`· ${entries.length - shown.length} earlier ones in ${DIGEST}`] : [];
-  return [head, ...more, ...shown].join("\n").slice(0, 4000);
+  return tasks.appendEvent({ taskId, name: "relay", text: by === "orchestrator" ? `the orchestrator ${t}` : t });
 }
 
 /* ----------------------------------------------------------------- merge */
@@ -327,7 +298,6 @@ async function merge(taskId, { by = "", gh = ghJson } = {}) {
   const allows = base ? await gh(["repo", "view", base, "--json", "mergeCommitAllowed,squashMergeAllowed"]).catch(() => ({})) : {};
   await gh(["pr", "merge", url, allows.mergeCommitAllowed === false ? (allows.squashMergeAllowed === false ? "--rebase" : "--squash") : "--merge"], { raw: true });
   tasks.writeMeta(taskId, { status: "merged", mergedAt: now() });
-  tasks.appendEvent({ taskId, name: "merged", text: `${url} merged (relay on, CI green)` });
   log(`merged ${url}`, { taskId, by: by || "bridge" });
   let archived = false;
   if (!jobs.isRunning(taskId)) {
@@ -693,7 +663,7 @@ async function followup(id, raw, { mode = "" } = {}) {
 
 /* -------------------------------------------------------------- relaunch */
 
-async function relaunch(taskId, note = "") {
+async function relaunch(taskId, note = "", { event = true } = {}) {
   if (jobs.isRunning(taskId)) throw new Error("that worker is running; send a follow-up instead");
   const run = store.loadRun(taskId);
   if (!run) throw new Error("unknown task");
@@ -702,7 +672,7 @@ async function relaunch(taskId, note = "") {
   if (!store.hasSession(run) && !tasks.exists(taskId) && run.channelId) return spawnSlack(taskId);
   tasks.closeTaskDecisions(taskId, ["resume"], "answered");
   tasks.writeMeta(taskId, { nudged: false });
-  tasks.appendEvent({ taskId, name: "relaunched", text: note || "" });
+  if (event) tasks.appendEvent({ taskId, name: "relaunched", text: note || "" });
   // Any agent's session carries on with a note (another agent's gets a handoff);
   // with none at all the task starts over.
   if (!store.hasSession(run)) {
@@ -978,8 +948,8 @@ async function decide(id, { answer = "", action = "answer", by = "" } = {}) {
   if (!by && action === "dismiss" && ["question", "action"].includes(d.kind) && (d.state === "open" || d.state === "deferred")) {
     tasks.addTodo({ key: `dismissed:${d.id}`, text: d.text, taskId: d.taskId, kind: d.kind, decisionId: d.id });
   }
-  // What the orchestrator settles for a worker relay covers goes in your digest.
-  if (by === "orchestrator" && d.kind !== "digest" && covered(d.taskId)) {
+  // What the orchestrator settles for a worker relay covers goes in Activity.
+  if (by === "orchestrator" && covered(d.taskId)) {
     const q = `"${one(tasks.parseAsk(d.text).question, 100)}"`;
     log(action === "dismiss" ? `dismissed ${q}` : action === "defer" ? `deferred ${q} to ${answer}` : `answered ${q}${answer ? ` with ${one(answer, 120)}` : ""}`, { taskId: d.taskId, by });
   }
@@ -989,7 +959,6 @@ async function decide(id, { answer = "", action = "answer", by = "" } = {}) {
 async function settle(d, { answer, action, by }) {
   const id = d.id;
   if (action === "dismiss") return tasks.updateDecision(id, { state: "dismissed" });
-  if (d.kind === "digest") return tasks.updateDecision(id, { state: action === "defer" ? "deferred" : "answered", ...(action === "defer" ? { deferUntil: answer } : {}) });
   if (action === "defer") {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(answer)) throw new Error("defer takes a date: YYYY-MM-DD");
     return tasks.updateDecision(id, { state: "deferred", deferUntil: answer });
@@ -998,16 +967,17 @@ async function settle(d, { answer, action, by }) {
     await relaunch(d.taskId, answer);
     return tasks.updateDecision(id, { state: "answered", answer: answer || "resumed" });
   }
+  const relayed = by === "auto" || (by === "orchestrator" && covered(d.taskId));
   const msg =
     d.kind === "action"
       ? `[harness] ${USER} approved your action request:\n"""\n${d.text}\n"""\n${answer ? `${USER} adds: ${answer}\n` : ""}Make exactly this write now (the harness will show ${USER} the exact payload once more), then update your report.`
-      : by === "auto" || (by === "orchestrator" && covered(d.taskId))
+      : relayed
         ? `[harness] Relay is on, so ${by === "auto" ? "Bridge took the recommended option for" : "the orchestrator answered"} your open question:\n"""\n${d.text}\n"""\nAnswer: ${answer}\n\nContinue, then update your report.`
         : `[harness] ${USER} answered your open question:\n"""\n${d.text}\n"""\nAnswer, in ${USER}'s words: ${answer}\n\nContinue, then update your report.`;
   if (d.kind === "question" && !String(answer).trim()) throw new Error("an answer needs words");
   const out = jobs.startFollowup(d.taskId, msg, { config: store.readConfig(), role: "harness", label: d.kind === "action" ? "approved" : "answer", queue: true });
   const rec = tasks.updateDecision(id, { state: "answered", answer: answer || "approved", deliveredAs: out && out.queued ? "queued" : "started", ...(by ? { by } : {}) });
-  tasks.appendEvent({ taskId: d.taskId, name: "decided", text: `${d.kind}: ${answer || "approved"}`.slice(0, 300) });
+  if (!relayed) tasks.appendEvent({ taskId: d.taskId, name: "decided", text: `${d.kind}: ${answer || "approved"}`.slice(0, 300) });
   bus.broadcast("inbox", inbox());
   return rec;
 }
@@ -1196,7 +1166,7 @@ function inbox() {
     if (!titles.has(id)) titles.set(id, titleOf(id));
     return titles.get(id);
   };
-  const decisions = tasks.openDecisions().map((d) => ({ ...d, ...tasks.parseAsk(d.text), title: d.kind === "digest" ? "Relay" : t(d.taskId) }));
+  const decisions = tasks.openDecisions().map((d) => ({ ...d, ...tasks.parseAsk(d.text), title: t(d.taskId) }));
   const todos = tasks.todos().filter((x) => !x.done).map((x) => ({ ...x, ...tasks.parseAsk(x.text), title: x.taskId ? t(x.taskId) : "" }));
   // Allow/deny prompts live sessions are blocked on, answered with POST /api/runs/:id/answer.
   const permissions = (env.demo ? require("./demo").permissions() : jobs.pendingPermissions()).map((p) => ({ ...p, title: p.title || t(p.runId) }));
@@ -1308,7 +1278,7 @@ function start() {
   started = true;
   fs.mkdirSync(tasks.DIR, { recursive: true });
   jobs.events.on("end", (e) => onJobEnd(e).catch((err) => console.error("harness: job end handling failed:", err)));
-  // A live prompt relay took on its own (jobs.onAsk) goes in the digest.
+  // A live prompt relay took on its own (jobs.onAsk) goes in Activity.
   jobs.events.on("auto", (e) => {
     try {
       log(e.text, { taskId: e.runId, exact: true });

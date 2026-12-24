@@ -861,7 +861,7 @@ final class AppModel {
     }
 
     /// Relay on a project: its workers' outcomes go to its orchestrator, which
-    /// takes their routine approvals and leaves you a digest; off, they wait for you.
+    /// takes their routine approvals, logged in Inbox › Activity; off, they wait for you.
     func setRelay(_ pid: String, _ on: Bool) async {
         func mark(_ v: Bool) {
             guard let i = projects.firstIndex(where: { $0.id == pid }) else { return }
