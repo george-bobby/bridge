@@ -309,6 +309,7 @@ struct Transcript: View {
 /// numbered in the whole chat; the box holds them from `box.from` on.
 private struct TranscriptScroll: View {
     @Environment(AppModel.self) var model
+    @Environment(\.paneNarrow) var narrow
     let box: RunBox
     let runId: String
     let nav: MessageNav
@@ -344,7 +345,7 @@ private struct TranscriptScroll: View {
                     Color.clear.frame(height: 8.z).id("end")
                 }
                 .scrollTargetLayout()
-                .padding(.horizontal, 40.z).padding(.vertical, 28.z)
+                .padding(.horizontal, narrow ? 16.z : 40.z).padding(.vertical, 28.z)
                 .frame(maxWidth: 920.z, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
@@ -424,10 +425,19 @@ struct MessageHead: View {
     var detail: String = ""
     let ts: Double
     var body: some View {
+        // Narrow, the detail gives way first, then the time; the name truncates last.
+        ViewThatFits(in: .horizontal) {
+            line(detail: true, time: true)
+            line(detail: false, time: true)
+            line(detail: false, time: false)
+        }
+    }
+
+    func line(detail shown: Bool, time: Bool) -> some View {
         HStack(spacing: 7.z) {
-            Text(name).font(T.ui(13, .semibold)).foregroundStyle(T.text)
-            if !detail.isEmpty { Text(detail).font(T.ui(11.5)).foregroundStyle(T.text3) }
-            Text(Fmt.clock(ts)).font(T.ui(11.5)).foregroundStyle(T.text3)
+            Text(name).font(T.ui(13, .semibold)).foregroundStyle(T.text).lineLimit(1)
+            if shown && !detail.isEmpty { Text(detail).font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1) }
+            if time { Text(Fmt.clock(ts)).font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1) }
         }
     }
 }
@@ -514,15 +524,24 @@ struct AssistantMessage: View {
         } else if state == "stopped" && m["durationMs"].double == 0 && m["turns"].int == 0 {
             Label("Stopped", systemImage: "stop.circle").font(T.ui(11.5)).foregroundStyle(T.orange)
         } else if m["durationMs"].double > 0 || m["turns"].int > 0 {
-            HStack(spacing: 10.z) {
-                if m["durationMs"].double > 0 { Text(duration(m["durationMs"].double)) }
-                if m["usage"]["output"].int > 0 { Text(verbatim: "\(Fmt.tokens(m["usage"]["output"].int)) out") }
-                if m["turns"].int > 0 { Text(verbatim: Fmt.plural(m["turns"].int, "turn")) }
-                if m["acu"].double > 0 { Text(String(format: "%.2f ACUs", m["acu"].double)) }
-                if state == "stopped" { Text("stopped").foregroundStyle(T.orange) }
+            // Narrow, the tokens and ACUs give way rather than a word breaking.
+            ViewThatFits(in: .horizontal) {
+                stats(state, all: true)
+                stats(state, all: false)
             }
             .font(T.ui(11.5)).foregroundStyle(T.text3).monospacedDigit()
         }
+    }
+
+    func stats(_ state: String, all: Bool) -> some View {
+        HStack(spacing: 10.z) {
+            if m["durationMs"].double > 0 { Text(duration(m["durationMs"].double)) }
+            if all && m["usage"]["output"].int > 0 { Text(verbatim: "\(Fmt.tokens(m["usage"]["output"].int)) out") }
+            if m["turns"].int > 0 { Text(verbatim: Fmt.plural(m["turns"].int, "turn")) }
+            if all && m["acu"].double > 0 { Text(String(format: "%.2f ACUs", m["acu"].double)) }
+            if state == "stopped" { Text("stopped").foregroundStyle(T.orange) }
+        }
+        .lineLimit(1)
     }
 
     func duration(_ ms: Double) -> String {
@@ -575,18 +594,30 @@ struct TurnRecovery: View {
 
     var body: some View {
         if let s = model.sessions.first(where: { $0.id == runId }), !model.isLive(s) {
-            HStack(spacing: 8.z) {
-                if retry {
-                    Button { Task { await model.retry(runId, message: message) } } label: { Label("Retry", systemImage: "arrow.counterclockwise") }
-                        .buttonStyle(LButton(small: true))
-                        .help("Send its prompt again")
-                }
-                Button { Task { await model.resume(runId) } } label: { Label("Resume", systemImage: "play") }
-                    .buttonStyle(LButton(small: true))
-                    .help("Carry on where it stopped")
+            ViewThatFits(in: .horizontal) {
+                buttons(iconOnly: false)
+                buttons(iconOnly: true)
             }
             .transition(.opacity)
         }
+    }
+
+    func buttons(iconOnly: Bool) -> some View {
+        HStack(spacing: 8.z) {
+            if retry {
+                Button { Task { await model.retry(runId, message: message) } } label: { label("Retry", "arrow.counterclockwise", iconOnly) }
+                    .buttonStyle(LButton(small: true, square: iconOnly))
+                    .help("Send its prompt again")
+            }
+            Button { Task { await model.resume(runId) } } label: { label("Resume", "play", iconOnly) }
+                .buttonStyle(LButton(small: true, square: iconOnly))
+                .help("Carry on where it stopped")
+        }
+        .fixedSize()
+    }
+
+    @ViewBuilder func label(_ title: String, _ icon: String, _ iconOnly: Bool) -> some View {
+        if iconOnly { Image(systemName: icon) } else { Label(title, systemImage: icon) }
     }
 }
 
@@ -688,7 +719,7 @@ struct ToolView: View {
             } label: {
                 HStack(spacing: 8.z) {
                     Image(systemName: ToolView.icon(name)).font(T.ui(11)).foregroundStyle(T.text3).frame(width: 14.z)
-                    Text(ToolView.display(name)).font(T.ui(12, .medium)).foregroundStyle(T.text2)
+                    Text(ToolView.display(name)).font(T.ui(12, .medium)).foregroundStyle(T.text2).lineLimit(1).layoutPriority(1)
                     Text(step["detail"].string).font(T.mono(11.5)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 6.z)
                     if live && step["ok"].isNull && result.isEmpty && step["ask"]["state"].string != "pending" { LiveIcon(size: 11) }
@@ -696,7 +727,7 @@ struct ToolView: View {
                         EmptyView()
                     } else {
                         if failed { Image(systemName: "xmark").font(T.ui(9, .bold)).foregroundStyle(T.red) }
-                        if !isEdit && step["resultLines"].int > 0 { Text(verbatim: step["resultLines"].int == 1 ? "1 line" : "\(step["resultLines"].int) lines").font(T.ui(11)).foregroundStyle(T.text3) }
+                        if !isEdit && step["resultLines"].int > 0 { Text(verbatim: step["resultLines"].int == 1 ? "1 line" : "\(step["resultLines"].int) lines").font(T.ui(11)).foregroundStyle(T.text3).lineLimit(1) }
                         if expandable {
                             Image(systemName: "chevron.right").font(T.ui(8, .bold)).foregroundStyle(hover.v ? T.text2 : T.text3)
                                 .rotationEffect(.degrees(expanded ? 90 : 0))
@@ -756,14 +787,22 @@ struct ToolView: View {
 struct EventLine: View {
     let m: JSON
     var body: some View {
+        // Narrow, the time gives way before the words break.
+        ViewThatFits(in: .horizontal) {
+            line(time: true)
+            line(time: false)
+        }
+        .padding(.leading, 38.z)
+    }
+
+    func line(time: Bool) -> some View {
         HStack(spacing: 8.z) {
             Rectangle().fill(T.lineSoft).frame(height: 1).frame(maxWidth: 40.z)
             Image(systemName: icon).font(T.ui(10.5)).foregroundStyle(T.text3)
-            Text(inline(m["text"].string)).font(T.ui(12)).foregroundStyle(T.text3).lineLimit(3)
-            Text(Fmt.clock(m["ts"].double)).font(T.ui(11)).foregroundStyle(T.text3.opacity(0.7))
+            Text(inline(m["text"].string)).font(T.ui(12)).foregroundStyle(T.text3).lineLimit(3).layoutPriority(1)
+            if time { Text(Fmt.clock(m["ts"].double)).font(T.ui(11)).foregroundStyle(T.text3.opacity(0.7)).fixedSize() }
             Rectangle().fill(T.lineSoft).frame(height: 1)
         }
-        .padding(.leading, 38.z)
     }
 
     var icon: String {
@@ -1010,11 +1049,19 @@ struct Composer: View {
     }
 
     var editor: some View {
-        PromptEditor(text: $text.v, placeholder: live ? (model.canSteer(runId) ? "Steer this turn (↩), queue for after it (⌘↩), or interrupt and send (⌥↩)…" : "Queue a follow-up for when this turn ends…") : "Reply, paste an image, @ a file, # a session, / a skill…",
+        PromptEditor(text: $text.v, placeholder: placeholder,
                      source: .run(runId), exclude: runId, focused: $focused, onReturn: { send($0) }) { a in
             if !items.contains(where: { $0.id == a.id }) { add(a) }
         }
         .padding(.horizontal, 12.z).padding(.top, 12.z)
+    }
+
+    /// Narrow, only what the box is for: the keys and triggers are in the tooltips and the hint.
+    var placeholder: String {
+        let short = barWidth.v > 0 && barWidth.v < 420.z
+        if !live { return short ? "Reply…" : "Reply, paste an image, @ a file, # a session, / a skill…" }
+        if !model.canSteer(runId) { return short ? "Queue a follow-up…" : "Queue a follow-up for when this turn ends…" }
+        return short ? "Steer this turn…" : "Steer this turn (↩), queue for after it (⌘↩), or interrupt and send (⌥↩)…"
     }
 
     /// Inset 8pt, so the paperclip sits on the editor's text edge.
@@ -1033,7 +1080,7 @@ struct Composer: View {
                     .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.9), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
             }
             Spacer(minLength: 0)
-            ContextButton(runId: runId, run: model.runData(runId), agent: agent, live: live)
+            ContextButton(runId: runId, run: model.runData(runId), agent: agent, live: live, compact: barWidth.v > 0 && barWidth.v < 360.z)
             if barWidth.v > 620.z && !(live && trimmedEmpty && items.isEmpty) { Text(keyHint).font(T.ui(11)).foregroundStyle(T.text3).fixedSize() }
             if live { stopButton }
             if !live || !trimmedEmpty || !items.isEmpty { sendButton }
@@ -1279,13 +1326,14 @@ struct MarkdownText: View {
 
 
 private struct ComposerFrame: ViewModifier {
+    @Environment(\.paneNarrow) var narrow
     let focused: Bool
 
     func body(content: Content) -> some View {
         content
             .background(RoundedRectangle(cornerRadius: 12.z, style: .continuous).fill(T.raised))
             .overlay(RoundedRectangle(cornerRadius: 12.z, style: .continuous).stroke(focused ? T.focus : T.line, lineWidth: 1))
-            .padding(.horizontal, 32.z).padding(.bottom, 20.z).padding(.top, 8.z)
+            .padding(.horizontal, narrow ? 12.z : 32.z).padding(.bottom, narrow ? 12.z : 20.z).padding(.top, 8.z)
             .frame(maxWidth: 920.z)
             .frame(maxWidth: .infinity)
     }

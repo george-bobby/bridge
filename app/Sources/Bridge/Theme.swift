@@ -291,7 +291,7 @@ struct Chip: View {
         HStack(spacing: 4.z) {
             if let dot { Circle().fill(dot).frame(width: 6.z, height: 6.z) }
             if let icon { Image(systemName: icon).font(T.ui(9.5, .semibold)) }
-            Text(text).font(mono ? T.mono(10.5, .medium) : T.ui(11, .medium)).lineLimit(1)
+            if !text.isEmpty { Text(text).font(mono ? T.mono(10.5, .medium) : T.ui(11, .medium)).lineLimit(1) }
         }
         .foregroundStyle(tint ?? T.text2)
         .padding(.horizontal, 7.z)

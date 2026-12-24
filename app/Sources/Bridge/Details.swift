@@ -838,21 +838,14 @@ struct DrawerStrip: View {
     var body: some View {
         let s = model.sessions.first { $0.id == id }
         HStack(spacing: 10.z) {
-            Text("Details").font(T.ui(12, .semibold)).foregroundStyle(T.text2)
+            Text("Details").font(T.ui(12, .semibold)).foregroundStyle(T.text2).fixedSize()
             if let s {
-                let d = model.statusDisplay(s)
-                HStack(spacing: 5.z) {
-                    StatusIcon(kind: d.kind, color: d.color, size: 11)
-                    Text(d.label).font(T.ui(11.5)).foregroundStyle(T.text2)
+                // Narrow, the issue key goes first, then the status's word.
+                ViewThatFits(in: .horizontal) {
+                    facts(s, label: true, key: true)
+                    facts(s, label: true, key: false)
+                    facts(s, label: false, key: false)
                 }
-                if let pr = model.prLinks(s).lazy.compactMap(model.pr(for:)).first {
-                    HStack(spacing: 4.z) {
-                        Image(systemName: "arrow.triangle.pull").font(T.ui(9.5, .semibold)).foregroundStyle(T.text3)
-                        Text(verbatim: "#\(pr.number)").font(T.mono(11)).foregroundStyle(T.text2)
-                        ChecksIcon(pr: pr).font(T.ui(10.5))
-                    }
-                }
-                if !s.issueKey.isEmpty && !model.noLinear(s) { Text(s.issueKey).font(T.mono(11)).foregroundStyle(T.text3) }
             }
             Spacer(minLength: 4.z)
             Image(systemName: "chevron.up").font(T.ui(9.5, .bold)).foregroundStyle(hover.v ? T.text : T.text3)
@@ -864,5 +857,24 @@ struct DrawerStrip: View {
         .onTapGesture(perform: toggle)
         .hoverBox(hover)
         .help(open ? "Fold the details" : "Unfold the details")
+    }
+
+    func facts(_ s: Session, label: Bool, key: Bool) -> some View {
+        let d = model.statusDisplay(s)
+        return HStack(spacing: 10.z) {
+            HStack(spacing: 5.z) {
+                StatusIcon(kind: d.kind, color: d.color, size: 11)
+                if label { Text(d.label).font(T.ui(11.5)).foregroundStyle(T.text2) }
+            }
+            if let pr = model.prLinks(s).lazy.compactMap(model.pr(for:)).first {
+                HStack(spacing: 4.z) {
+                    Image(systemName: "arrow.triangle.pull").font(T.ui(9.5, .semibold)).foregroundStyle(T.text3)
+                    Text(verbatim: "#\(pr.number)").font(T.mono(11)).foregroundStyle(T.text2)
+                    ChecksIcon(pr: pr).font(T.ui(10.5))
+                }
+            }
+            if key && !s.issueKey.isEmpty && !model.noLinear(s) { Text(s.issueKey).font(T.mono(11)).foregroundStyle(T.text3) }
+        }
+        .fixedSize()
     }
 }

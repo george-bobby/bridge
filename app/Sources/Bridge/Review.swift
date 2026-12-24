@@ -79,27 +79,44 @@ struct ChangesView: View {
         let session = model.sessions.first { $0.id == runId }
         return VStack(alignment: .leading, spacing: 8.z) {
             LField(placeholder: "Commit message", text: $message.v) { commit() }
-            HStack(spacing: 6.z) {
-                Button(busy.v == "commit" ? "Committing…" : "Commit all") { commit() }
-                    .buttonStyle(LButton(.primary)).disabled(!busy.v.isEmpty || s["files"].array.isEmpty || message.v.trimmingCharacters(in: .whitespaces).isEmpty)
-                Button(busy.v == "push" ? "Pushing…" : "Push") { act("push") }
-                    .buttonStyle(LButton()).disabled(!busy.v.isEmpty || s["unpushed"].int == 0 && !s["upstream"].string.isEmpty)
-                if let pr = session?.prUrl, !pr.isEmpty {
-                    Button { openURL(pr) } label: { Label("PR #\(session?.prNumber ?? "")", systemImage: "arrow.up.right") }.buttonStyle(LButton())
-                } else {
-                    Button(busy.v == "pr" ? "Opening…" : "Create PR") { act("pr") }.buttonStyle(LButton()).disabled(!busy.v.isEmpty)
+            // A narrow column puts the PR's button under the other two.
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 6.z) { commitButton(s); pushButton(s); prButton(session) }
+                VStack(alignment: .leading, spacing: 6.z) {
+                    HStack(spacing: 6.z) { commitButton(s); pushButton(s) }
+                    prButton(session)
                 }
             }
             ForEach(Array(s["commits"].array.prefix(3).enumerated()), id: \.offset) { _, c in
                 HStack(spacing: 6.z) {
-                    Text(c["sha"].string).font(T.mono(10.5)).foregroundStyle(T.text3)
+                    Text(c["sha"].string).font(T.mono(10.5)).foregroundStyle(T.text3).fixedSize()
                     Text(c["subject"].string).font(T.ui(11.5)).foregroundStyle(T.text2).lineLimit(1)
-                    Spacer()
-                    Text(c["when"].string).font(T.ui(10.5)).foregroundStyle(T.text3)
+                    Spacer(minLength: 4.z)
+                    Text(c["when"].string).font(T.ui(10.5)).foregroundStyle(T.text3).fixedSize()
                 }
             }
         }
         .padding(12.z)
+    }
+
+    func commitButton(_ s: JSON) -> some View {
+        Button(busy.v == "commit" ? "Committing…" : "Commit all") { commit() }
+            .buttonStyle(LButton(.primary)).fixedSize()
+            .disabled(!busy.v.isEmpty || s["files"].array.isEmpty || message.v.trimmingCharacters(in: .whitespaces).isEmpty)
+    }
+
+    func pushButton(_ s: JSON) -> some View {
+        Button(busy.v == "push" ? "Pushing…" : "Push") { act("push") }
+            .buttonStyle(LButton()).fixedSize()
+            .disabled(!busy.v.isEmpty || s["unpushed"].int == 0 && !s["upstream"].string.isEmpty)
+    }
+
+    @ViewBuilder func prButton(_ session: Session?) -> some View {
+        if let pr = session?.prUrl, !pr.isEmpty {
+            Button { openURL(pr) } label: { Label("PR #\(session?.prNumber ?? "")", systemImage: "arrow.up.right") }.buttonStyle(LButton()).fixedSize()
+        } else {
+            Button(busy.v == "pr" ? "Opening…" : "Create PR") { act("pr") }.buttonStyle(LButton()).fixedSize().disabled(!busy.v.isEmpty)
+        }
     }
 
     func load() {

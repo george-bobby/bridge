@@ -438,23 +438,39 @@ struct PaneArea: View {
     @Environment(AppModel.self) var model
 
     static var stripWidth: CGFloat { 40.z }
+    /// Narrower than this a pane can't hold a chat (at a high zoom, say).
+    static var minWidth: CGFloat { 220.z }
+
+    /// The panes shown as strips: the minimized ones, plus, while the rest
+    /// would be narrower than `minWidth`, the ones farthest from the focused
+    /// pane, until there's room (a click on one focuses it, and it gets the room).
+    static func strips(_ panes: [Pane], focused: Int, width: CGFloat) -> Set<String> {
+        var out = Set(panes.filter(\.collapsed).map(\.id))
+        let gaps = CGFloat(max(panes.count - 1, 0))
+        var open = panes.indices.filter { !panes[$0].collapsed }.sorted { (abs($0 - focused), $0) < (abs($1 - focused), $1) }
+        while open.count > 1, (width - gaps - CGFloat(out.count) * stripWidth) / CGFloat(open.count) < minWidth {
+            out.insert(panes[open.removeLast()].id)
+        }
+        return out
+    }
 
     var body: some View {
         GeometryReader { g in
             let panes = model.panes
-            let open = panes.filter { !$0.collapsed }
+            let strip = Self.strips(panes, focused: model.focusedPane, width: g.size.width)
+            let open = panes.filter { !strip.contains($0.id) }
             let total = max(open.reduce(0) { $0 + $1.weight }, 0.001)
             let gaps = CGFloat(max(panes.count - 1, 0))
-            let strips = CGFloat(panes.count - open.count) * Self.stripWidth
+            let strips = CGFloat(strip.count) * Self.stripWidth
             let usable = max(g.size.width - gaps - strips, 1)
             HStack(spacing: 0) {
                 ForEach(Array(panes.enumerated()), id: \.element.id) { i, p in
                     if i > 0 {
                         PaneDivider(left: panes[i - 1].id, right: p.id, usable: usable, total: total,
-                                    fixed: p.collapsed || panes[i - 1].collapsed)
+                                    fixed: strip.contains(p.id) || strip.contains(panes[i - 1].id))
                     }
-                    let w = p.collapsed ? Self.stripWidth : usable * p.weight / total
-                    PaneView(pane: p, index: i, width: w)
+                    let w = strip.contains(p.id) ? Self.stripWidth : usable * p.weight / total
+                    PaneView(pane: p, index: i, width: w, strip: strip.contains(p.id))
                         .frame(width: w)
                         .clipped()
                         .transition(.opacity)
@@ -553,11 +569,24 @@ struct DetailsResizer: View {
     }
 }
 
+private struct PaneNarrowKey: EnvironmentKey { static let defaultValue = false }
+extension EnvironmentValues {
+    /// The chat pane is narrow (`PaneView.narrow`): its insets shrink and labels give way to icons.
+    var paneNarrow: Bool {
+        get { self[PaneNarrowKey.self] }
+        set { self[PaneNarrowKey.self] = newValue }
+    }
+}
+
 struct PaneView: View {
     @Environment(AppModel.self) var model
     let pane: Pane
     let index: Int
     let width: CGFloat
+    /// Shown as a strip: minimized, or squeezed out (`PaneArea.strips`).
+    var strip = false
+
+    static func narrow(_ width: CGFloat) -> Bool { width < 430.z }
 
     var focused: Bool { model.focusedPane == index }
     var details: Bool { model.isSplit && model.paneShowsDetails(pane) }
@@ -566,14 +595,14 @@ struct PaneView: View {
 
     var body: some View {
         ZStack {
-            if pane.collapsed {
+            if strip {
                 CollapsedPane(pane: pane, focused: focused)
                     .transition(.opacity)
             } else {
                 full.transition(.opacity)
             }
         }
-        .animation(M.snappy, value: pane.collapsed)
+        .animation(M.snappy, value: strip)
         .background(T.panel)
         .clipped()
         .contentShape(Rectangle())
@@ -598,8 +627,10 @@ struct PaneView: View {
             ZStack { PaneContent(run: pane.run, tab: pane.tab).id(pane.run + "|" + pane.tab) }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
+                .environment(\.paneNarrow, Self.narrow(width))
             if drawer {
                 DetailsDrawer(id: pane.run, open: details) { model.toggleDetails(pane.id) }
+                    .environment(\.paneNarrow, Self.narrow(width))
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -616,7 +647,7 @@ struct PaneHeader: View {
     let focused: Bool
     let width: CGFloat
 
-    var narrow: Bool { width < 430.z }
+    var narrow: Bool { PaneView.narrow(width) }
 
     var body: some View {
         VStack(spacing: 0) {

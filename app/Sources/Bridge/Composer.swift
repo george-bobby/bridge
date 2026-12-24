@@ -987,6 +987,8 @@ struct ContextButton: View {
     let run: JSON
     let agent: AgentKind
     let live: Bool
+    /// The ring alone, in a narrow composer.
+    var compact = false
     @StateObject private var open = Box(false)
     @StateObject private var focus = Box("")
     @StateObject private var hover = Box(false)
@@ -1008,7 +1010,7 @@ struct ContextButton: View {
                     Circle().trim(from: 0, to: c.fraction).stroke(c.tone, style: StrokeStyle(lineWidth: 2, lineCap: .round)).rotationEffect(.degrees(-90))
                 }
                 .frame(width: 13.z, height: 13.z)
-                Text(verbatim: c.label).font(T.ui(11, .medium)).foregroundStyle(c.fraction > 0.65 ? c.tone : T.text3).monospacedDigit()
+                if !compact { Text(verbatim: c.label).font(T.ui(11, .medium)).foregroundStyle(c.fraction > 0.65 ? c.tone : T.text3).monospacedDigit().fixedSize() }
             }
             .padding(.horizontal, 8.z).frame(height: B.regular.z)
             .background(RoundedRectangle(cornerRadius: B.radius(B.regular).z, style: .continuous).fill(open.v ? T.selected : hover.v ? T.hover : .clear))
@@ -1257,7 +1259,7 @@ struct PromptEditor: View {
         VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .topLeading) {
                 if text.isEmpty {
-                    Text(placeholder).font(T.ui(fontSize)).foregroundStyle(T.text3).padding(.horizontal, 5.z).padding(.top, 1)
+                    Text(placeholder).font(T.ui(fontSize)).foregroundStyle(T.text3).lineLimit(2).padding(.horizontal, 5.z).padding(.top, 1)
                         .allowsHitTesting(false)
                 }
                 TextEditor(text: native)

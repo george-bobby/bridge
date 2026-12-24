@@ -187,13 +187,18 @@ struct SessionHoverCard: View {
 
 struct ReviewChip: View {
     let pr: PullRequest
+    /// The icon alone, its word in the tooltip.
+    var compact = false
     var body: some View {
         switch pr.review {
-        case "APPROVED": Chip(text: "Approved", icon: "checkmark", tint: T.green)
-        case "CHANGES_REQUESTED": Chip(text: "Changes requested", icon: "arrow.uturn.backward", tint: T.red)
-        case "REVIEW_REQUIRED": Chip(text: "Review required", icon: "eye")
+        case "APPROVED": chip("Approved", "checkmark", T.green)
+        case "CHANGES_REQUESTED": chip("Changes requested", "arrow.uturn.backward", T.red)
+        case "REVIEW_REQUIRED": chip("Review required", "eye", nil)
         default: EmptyView()
         }
+    }
+    func chip(_ text: String, _ icon: String, _ tint: Color?) -> some View {
+        Chip(text: compact ? "" : text, icon: icon, tint: tint).help(compact ? text : "")
     }
 }
 
@@ -338,6 +343,13 @@ struct PRRow: View {
     let pr: PullRequest
     var mine = true
 
+    /// How many chips the row's width leaves beside a readable title: 3 all
+    /// of them; 2 without the dev server and preview (both in its menu); 1
+    /// without the issue key; 0 the review and conflicts as their icons.
+    @StateObject private var room = Box(3)
+
+    static func room(_ width: CGFloat) -> Int { width >= 1150.z ? 3 : width >= 1000.z ? 2 : width >= 930.z ? 1 : 0 }
+
     var body: some View {
         HoverRow(height: 46) {
             HStack(spacing: 12.z) {
@@ -345,11 +357,13 @@ struct PRRow: View {
                 Text(verbatim: "\(pr.repoName)#\(pr.number)").font(T.mono(11.5)).foregroundStyle(T.text3).frame(width: 108.z, alignment: .leading)
                 Text(pr.title).font(T.ui(13, .medium)).foregroundStyle(T.text).lineLimit(1)
                 Spacer(minLength: 8.z)
-                PortChips(servers: pr.open ? model.servers(forBranch: pr.branch) : [])
-                if pr.open, let p = pr.preview { PreviewChip(preview: p, run: model.session(forPR: pr)?.id, size: 11, boxed: true) }
-                if !pr.issueKey.isEmpty { Chip(text: pr.issueKey, mono: true) }
-                ReviewChip(pr: pr)
-                if pr.mergeable == "CONFLICTING" && pr.open { Chip(text: "Conflicts", icon: "exclamationmark.triangle", tint: T.orange) }
+                if room.v >= 3 {
+                    PortChips(servers: pr.open ? model.servers(forBranch: pr.branch) : [])
+                    if pr.open, let p = pr.preview { PreviewChip(preview: p, run: model.session(forPR: pr)?.id, size: 11, boxed: true) }
+                }
+                if room.v >= 2 && !pr.issueKey.isEmpty { Chip(text: pr.issueKey, mono: true) }
+                ReviewChip(pr: pr, compact: room.v == 0)
+                if pr.mergeable == "CONFLICTING" && pr.open { Chip(text: room.v == 0 ? "" : "Conflicts", icon: "exclamationmark.triangle", tint: T.orange).help("Conflicts") }
                 if pr.draft { Chip(text: "Draft") }
                 HStack(spacing: 3.z) {
                     Text(verbatim: "+\(pr.additions)").foregroundStyle(T.green)
@@ -367,6 +381,7 @@ struct PRRow: View {
                 Text(Fmt.ago(pr.updatedAt)).font(T.ui(11.5)).foregroundStyle(T.text3).frame(width: 34.z, alignment: .trailing)
             }
         }
+        .onGeometryChange(for: Int.self) { Self.room($0.size.width) } action: { room.v = $0 }
         .onTapGesture(count: 2) { openURL(pr.url) }
         .onTapGesture { if let s = model.session(forPR: pr) { model.open(s.id) } else { openURL(pr.url) } }
         .contextMenu { PRMenu(pr: pr, mine: mine) }

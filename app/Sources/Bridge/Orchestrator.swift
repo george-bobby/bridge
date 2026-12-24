@@ -302,6 +302,7 @@ struct GitPage: View {
 /// hours, or of the window its chevron picks.
 struct ChatAsks: View {
     @Environment(AppModel.self) var model
+    @Environment(\.paneNarrow) var narrow
     let runId: String
 
     static let windows = [("3h", "Summary of the Last 3 Hours"), ("8h", "Summary of the Last 8 Hours"), ("24h", "Summary of the Last 24 Hours"), ("3d", "Summary of the Last 3 Days")]
@@ -328,24 +329,29 @@ struct ChatAsks: View {
                 ownSummary
             }
         }
-        // In line with the composer's frame (inset 32, 8 above it).
-        .padding(.horizontal, 32.z).padding(.top, 6.z).padding(.bottom, -2.z)
+        // In line with the composer's frame (inset 32, 12 in a narrow pane; 8 above it).
+        .padding(.horizontal, narrow ? 12.z : 32.z).padding(.top, 6.z).padding(.bottom, -2.z)
         .frame(maxWidth: 920.z)
         .frame(maxWidth: .infinity)
     }
 
+    /// A narrow pane shows the icon alone; the tooltip says the rest.
+    @ViewBuilder func label(_ title: String, _ icon: String) -> some View {
+        if narrow { Image(systemName: icon) } else { Label(title, systemImage: icon) }
+    }
+
     /// The chat explains itself.
     var ownExplain: some View {
-        Button { Task { await model.ask(runId, explain: true) } } label: { Label("Explain", systemImage: "text.magnifyingglass") }
-            .buttonStyle(LButton(small: true))
+        Button { Task { await model.ask(runId, explain: true) } } label: { label("Explain", "text.magnifyingglass") }
+            .buttonStyle(LButton(small: true, square: narrow))
             .tooltip("Explain this chat: \(Self.parts) (\(KeyMap.shared.label("explain")))")
     }
 
     /// Where the chat's work stands; nothing to say before its first turn.
     var ownSummary: some View {
         let worked = model.sessions.first { $0.id == runId }?.worked ?? false
-        return Button { Task { await model.ask(runId, explain: false) } } label: { Label("Summary", systemImage: Self.summaryIcon) }
-            .buttonStyle(LButton(small: true))
+        return Button { Task { await model.ask(runId, explain: false) } } label: { label("Summary", Self.summaryIcon) }
+            .buttonStyle(LButton(small: true, square: narrow))
             .disabled(!worked)
             .tooltip(worked ? "Summary: where this chat's work stands: what's done, what's in flight, what's waiting on you and its links (\(KeyMap.shared.label("brief")))" : "Nothing to sum up before its first turn")
     }
@@ -353,8 +359,8 @@ struct ChatAsks: View {
     /// The orchestrator explains the chat open beside the panel; off on a project's page.
     var aboutChat: some View {
         let chat = model.explainTarget
-        return Button { if let chat { Task { await model.explain(orchestrator: runId, chat: chat) } } } label: { Label("Explain", systemImage: "text.magnifyingglass") }
-            .buttonStyle(LButton(small: true))
+        return Button { if let chat { Task { await model.explain(orchestrator: runId, chat: chat) } } } label: { label("Explain", "text.magnifyingglass") }
+            .buttonStyle(LButton(small: true, square: narrow))
             .disabled(chat == nil)
             .tooltip(chat.map { Self.explainHelp(model.sessionTitle($0)) } ?? "Open a chat to explain it")
     }
@@ -364,8 +370,8 @@ struct ChatAsks: View {
     var catchUp: some View {
         let shape = RoundedRectangle(cornerRadius: B.radius(B.small).z, style: .continuous)
         return HStack(spacing: 0) {
-            Button { Task { await model.brief(runId) } } label: { Label("Summary", systemImage: Self.summaryIcon) }
-                .buttonStyle(LButton(.ghost, small: true))
+            Button { Task { await model.brief(runId) } } label: { label("Summary", Self.summaryIcon) }
+                .buttonStyle(LButton(.ghost, small: true, square: narrow))
                 .tooltip(Self.summaryHelp)
             Rectangle().fill(T.line).frame(width: 1, height: 14.z)
             MoreMenu(help: "", size: B.small, icon: "chevron.down") {
