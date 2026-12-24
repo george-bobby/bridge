@@ -316,8 +316,9 @@ async function handle(req, res) {
       const dm = p.match(/^\/api\/decisions\/([A-Za-z0-9-]+)$/);
       if (req.method === "POST" && dm) {
         // bin/bridge says which session decided (an orchestrator's chat id, or "worker"); the app sends no `by`.
+        // Its own chat's are its own asks, which harness.decide lets it only withdraw.
         const d = projects.isOrchestrator(by) && tasks.decisions().find((x) => x.id === dm[1]);
-        const why = d && roster.refuse(by, d.taskId);
+        const why = d && roster.refuse(by, d.taskId, { self: true });
         if (why) return forbid(why);
         const out = await harness.decide(dm[1], { answer: String(body.answer || "").slice(0, 8000), action: body.action || "answer", by: projects.isOrchestrator(by) ? "orchestrator" : req.session || body.by === "worker" ? "worker" : "" });
         bus.broadcast("inbox", harness.inbox());

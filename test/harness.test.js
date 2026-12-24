@@ -2392,7 +2392,7 @@ test("a session can't pass as the app: a Codex worker's writes to app-only route
 
   // A Codex worker (no guard hook) writes to the app's routes from a tool call, as it could under relay's full access.
   const appOnly = [
-    ["/api/config", { harness: { orchestratorCompactK: 50 } }],
+    ["/api/config", { harness: { mcpWaitSec: 50 } }],
     [`/api/projects/${proj.id}`, { relay: true }],
     ["/api/inbox/bulk", { action: "approve", ids: [] }],
     ["/api/schedules", { name: "x", prompt: "x", when: { every: "day", at: "09:00" } }],
@@ -2409,10 +2409,10 @@ test("a session can't pass as the app: a Codex worker's writes to app-only route
   assert.match(got[`/api/tasks/${mine.taskId}/plan`], /^200 /, "bin/bridge's routes still work");
   // Nothing it asked for happened; the app still can.
   const state = await api("GET", "/api/state");
-  assert.equal(state.config.harness.orchestratorCompactK, 200);
+  assert.equal(state.config.harness.mcpWaitSec, 30);
   assert.equal(state.meta.projects.find((x) => x.id === proj.id).relay, false);
   assert.equal(await title(mine.taskId), "caller target");
-  assert.equal((await api("POST", "/api/config", { harness: { orchestratorCompactK: 200 } })).ok, true, "the app's own request passes");
+  assert.equal((await api("POST", "/api/config", { harness: { mcpWaitSec: 30 } })).ok, true, "the app's own request passes");
 
   // An orchestrator's tool call is its own whatever `by` it sends, or none: kept to its project.
   await api("POST", `/api/runs/${orch}/followup`, {
