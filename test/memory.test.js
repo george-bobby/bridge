@@ -36,6 +36,7 @@ test("an index entry stays one line, whatever the title or hook hold", () => {
     "# Code\n- [Tabs](a.md) — new\n\n# Other\n",
     "an amended file keeps its place and title and takes the new hook",
   );
+  assert.equal(memory.addToIndex("# Code\n\n- [A](a.md) — x\n\n", { name: "b.md", title: "B", hook: "y" }), "# Code\n\n- [A](a.md) — x\n- [B](b.md) — y\n", "a new entry goes right under the last one");
 });
 
 test("a proposal is used only once approved, and approving lists it in the index", () => {
@@ -50,8 +51,12 @@ test("a proposal is used only once approved, and approving lists it in the index
   assert.deepEqual(l.files.map((f) => f.name), ["MEMORY.md", "feedback-tabs.md"]);
   assert.equal(l.proposals.length, 0);
   assert.match(memory.read(id, "feedback-tabs.md").text, /Tabs, edited/);
-  assert.match(memory.block(id), /\[feedback-tabs\]\(feedback-tabs\.md\) — Indent with tabs/);
+  assert.match(memory.block(id), /\[Tabs\]\(feedback-tabs\.md\) — Indent with tabs/, "titled by its name in words, without the type");
   assert.match(memory.block(id), /\.proposed/);
+  propose("ci-cache.md", topic("ci-cache", "The cache restores main's build", "# Swift build cache\n\nRestores main's."));
+  memory.approve(id, "ci-cache.md");
+  assert.match(memory.read(id, "MEMORY.md").text, /— Indent with tabs\n- \[Swift build cache\]\(ci-cache\.md\) — The cache restores main's build\n$/, "a heading wins, and the line goes under the last");
+  memory.remove(id, "ci-cache.md");
 });
 
 test("a proposal with an existing name amends that memory without a second index line", () => {
