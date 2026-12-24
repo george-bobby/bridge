@@ -156,16 +156,14 @@ test("Codex: the last call's prompt and window come from its session log, cached
   fs.writeFileSync(path.join(day, `rollout-2026-12-24T16-51-28-${thread}.jsonl`), [count(17721, 0), JSON.stringify({ type: "event_msg", payload: { type: "agent_message" } }), count(17799, 17664), ""].join("\n"));
   const ad = agents.adapter("codex");
   ad.line(JSON.stringify({ type: "thread.started", thread_id: thread }));
-  assert.deepEqual(ad.line(JSON.stringify({ type: "turn.completed", usage: { input_tokens: 35520, cached_input_tokens: 17664, output_tokens: 48 } })), [], "the result waits for the log");
-  const result = ad.end().at(-1);
+  const result = ad.line(JSON.stringify({ type: "turn.completed", usage: { input_tokens: 35520, cached_input_tokens: 17664, output_tokens: 48 } })).at(-1);
   assert.deepEqual(result.usage, { input_tokens: 17856, output_tokens: 48, cache_read_input_tokens: 17664 });
   assert.equal(result.context, 17799);
   assert.deepEqual(Object.values(result.modelUsage), [{ contextWindow: 258400 }]);
 
   const gone = agents.adapter("codex");
   gone.line(JSON.stringify({ type: "thread.started", thread_id: "no-log" }));
-  gone.line(JSON.stringify({ type: "turn.completed", usage: { input_tokens: 10 } }));
-  const r = gone.end().at(-1);
+  const r = gone.line(JSON.stringify({ type: "turn.completed", usage: { input_tokens: 10 } })).at(-1);
   assert.equal(r.subtype, "success");
   assert.equal(r.context, undefined, "no log, no guess");
 });

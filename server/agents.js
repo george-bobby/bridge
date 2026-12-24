@@ -104,7 +104,6 @@ function adapter(agent, opts = {}) {
   let model = "";
   let tools = 0;
   let thread = "";
-  let completed = false;
   const result = (extra = {}) => {
     resulted = true;
     return {
@@ -144,9 +143,9 @@ function adapter(agent, opts = {}) {
       // Codex counts cached input inside input_tokens; Claude's leaves it out.
       usage = { input_tokens: Math.max(0, (u.input_tokens || 0) - (u.cached_input_tokens || 0)), output_tokens: (u.output_tokens || 0) + (u.reasoning_output_tokens || 0), cache_read_input_tokens: u.cached_input_tokens || 0 };
       // Those are the turn's totals. The last call's prompt and the window are
-      // in Codex's own session log, read once the process has written it (end).
-      completed = true;
-      return [];
+      // in Codex's own session log, written before it reports the turn done.
+      ({ context = 0, window = 0 } = codexContext(thread));
+      return [result()];
     }
     if (ev.type === "turn.failed" || ev.type === "error") return [result({ subtype: "error", result: (ev.error && ev.error.message) || ev.message || "Codex failed" })];
     return [];
@@ -212,10 +211,6 @@ function adapter(agent, opts = {}) {
     },
     /** The child closed its stdout. */
     end() {
-      if (completed && !resulted) {
-        ({ context = 0, window = 0 } = codexContext(thread));
-        return [result()];
-      }
       return resulted ? [] : [result({ subtype: "error", result: last || `${AGENTS[agent].label} ended without finishing the turn` })];
     },
   };
