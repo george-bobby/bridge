@@ -19,6 +19,7 @@ Each project's orchestrator is a chat that runs the project's work. Tell it what
 - It answers quick questions itself (where something is, what a task did, what's waiting), reading the code when it needs to.
 - It doesn't edit code or run long jobs: those go to a worker, so you never wait on the orchestrator.
 - It never posts to Slack or edits a ticket on its own initiative.
+- Asked to, it renames, stops or archives its chats, or moves them between the Sessions board's columns (Pinned, Progress, Needs You, Done, or back to where they'd land on their own).
 - A project's orchestrator sees that project's chats; Default's sees every chat.
 
 ### The panel
