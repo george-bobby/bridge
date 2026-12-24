@@ -1,13 +1,15 @@
 import SwiftUI
 
 /// The common rules (server/rules.js: prompts/rules.md until edited, then
-/// data/rules.md), through `GET`/`POST /api/rules` with `{text}` or `{reset}`.
+/// data/rules.md), through `GET`/`POST /api/rules` with `{text}` or `{reset}`;
+/// `home` lists the agents' own files that carry them, if any.
 @MainActor
 final class RulesFile: ObservableObject {
     static let words = "common rules house rules instructions prompt worktree rebase branch pr ticket linear capture markdown edit"
     @Published var text = ""
     @Published var saved = ""
     @Published var custom = false
+    @Published var home: [String] = []
     @Published var loaded = false
 
     var dirty: Bool { text != saved }
@@ -17,6 +19,7 @@ final class RulesFile: ObservableObject {
         text = j["text"].string
         saved = text
         custom = j["custom"].bool
+        home = j["home"].array.map { "\($0["path"].string) (\($0["agents"].string))" }
         loaded = true
     }
 
@@ -69,7 +72,7 @@ struct RulesSettings: View {
             HStack(spacing: 8) {
                 Text(prefix.isEmpty ? "Common rules" : "\(prefix) · Common rules").font(T.ui(13, .semibold)).foregroundStyle(T.text)
                 Image(systemName: "info.circle").font(.system(size: 11)).foregroundStyle(T.text3)
-                    .help("Added to every worker's and orchestrator's instructions, in every repo. {{USER}} becomes your name. Clear it to turn the rules off")
+                    .help("House rules for every repo, on top of its own CLAUDE.md or AGENTS.md. {{USER}} becomes your name. Clear it to turn the rules off")
                 Spacer(minLength: 8)
                 if rules.dirty { Button("Revert") { rules.text = rules.saved }.buttonStyle(LButton(small: true)) }
                 else if rules.custom { Button("Reset to default") { rules.post(["reset": true], done: "Common rules reset", model) }.buttonStyle(LButton(small: true)) }
@@ -77,7 +80,8 @@ struct RulesSettings: View {
                     .buttonStyle(LButton(.primary, small: true)).disabled(!rules.dirty).help("Save (⌘S)")
             }
             .frame(height: B.small)
-            Text("Every session's house rules, on top of each repo's CLAUDE.md or AGENTS.md").font(T.ui(12)).foregroundStyle(T.text3).fixedSize(horizontal: false, vertical: true)
+            Text(rules.home.isEmpty ? "Bridge adds these to every session it starts." : "Every agent reads these, in Bridge or not: \(rules.home.joined(separator: ", ")).")
+                .font(T.ui(12)).foregroundStyle(T.text3).fixedSize(horizontal: false, vertical: true).opacity(rules.loaded ? 1 : 0)
         }
         .padding(.horizontal, 2)
     }

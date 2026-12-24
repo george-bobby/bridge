@@ -1190,7 +1190,7 @@ async function handle(req, res) {
   }
 
   // --- toggles + settings --------------------------------------------------
-  // Common rules: { text, default, custom }.
+  // Common rules: { text, default, custom, home }.
   if (p === "/api/rules" && (req.method === "GET" || req.method === "POST")) {
     try {
       if (req.method === "GET") return sendJson(res, 200, { ok: true, ...rules.get() });
@@ -1259,6 +1259,9 @@ function proposalsChanged() {
 }
 
 /* -------------------------------------------------------------------- go */
+
+// The rules go into your home before any turn starts, so none carries them twice.
+rules.connect();
 
 // Every session died with the last process: settle what it left running
 // before the first render, start what a restart held, then recovery turns
