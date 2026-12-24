@@ -457,8 +457,10 @@ function splitVariant(id, prefix = "") {
   if (fast) t.pop();
   let effort = "";
   for (let i = t.length - 1; i >= 0 && !effort; i--) {
-    if (t[i] === "high" && t[i - 1] === "extra") effort = t.splice(i - 1, 2) && "xhigh";
-    else if (EFFORTS.includes(t[i])) effort = t.splice(i, 1)[0];
+    if (t[i] === "high" && t[i - 1] === "extra") {
+      t.splice(i - 1, 2);
+      effort = "xhigh";
+    } else if (EFFORTS.includes(t[i])) [effort] = t.splice(i, 1);
   }
   const sidekick = side.map((s) => `sidekick-${s.split("-").filter((w, i, all) => i < all.length - 1 || !SPEEDS.has(w)).join("-")}`);
   return { base: [prefix, t.join("-"), ...sidekick].filter(Boolean).join("-"), effort, fast };
