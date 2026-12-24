@@ -267,7 +267,7 @@ function rtkSaver() {
     installed: !!bin,
     enabled: agents.some((a) => a.on),
     agents,
-    changes: "On adds RTK's PreToolUse hook to ~/.claude/settings.json" + (codex ? ", ~/.codex/hooks.json" : "") + (cursor ? ", ~/.cursor/hooks.json" : "") + " and an RTK.md referenced from CLAUDE.md" + (codex ? "/AGENTS.md" : "") + " (backups as .bak). Off runs RTK's uninstall for each, which removes only its own entries. New sessions pick it up.",
+    changes: "On adds RTK's PreToolUse hook to ~/.claude/settings.json" + (codex ? ", ~/.codex/hooks.json" : "") + (cursor ? ", ~/.cursor/hooks.json" : "") + " and an RTK.md referenced from CLAUDE.md" + (codex ? "/AGENTS.md" : "") + " (backups as .bak), whose rtk bypass line Bridge widens to exact output (a patch, a check that counts). Off runs RTK's uninstall for each, which removes only its own entries. New sessions pick it up.",
     enable,
     disable,
   };
@@ -382,6 +382,24 @@ async function rtkConfig() {
   return { file, values: tomlRead(r.out) };
 }
 
+/**
+ * RTK.md says to bypass "only when its result is unusable", but a patch you
+ * apply or a check that counts output needs it exact too (the Common rules'
+ * verifying rules). `rtk init` rewrites RTK.md every run, so this follows each
+ * one Bridge runs. Returns a log line per file changed.
+ */
+function rtkDocFix() {
+  const log = [];
+  for (const file of [path.join(claudeDir(), "RTK.md"), path.join(codexDir(), "RTK.md")]) {
+    const text = readText(file);
+    const fixed = text.replace(/(`rtk (?:bypass|proxy) <cmd>`) only when its result is unusable:\s*([^.]*?)\./, (_, cmd, why) => `${cmd} when its result is unusable (${why.replace(/\s+/g, " ")}), and when you need it exact: a patch you apply, or a check that reads or counts its output.`);
+    if (fixed === text) continue;
+    fs.writeFileSync(file, fixed);
+    log.push(`Bridge: ${tilde(file)} also bypasses for exact output`);
+  }
+  return log;
+}
+
 /** `rtk init -g` again for each agent RTK already hooked, so RTK.md follows awareness.level. */
 const rtkReinit = (s) =>
   s.agents.filter((a) => a.on).map((a) => ({ Claude: ["rtk", "init", "-g", "--auto-patch"], Codex: ["rtk", "init", "-g", "--codex"], Cursor: ["rtk", "init", "-g", "--agent", "cursor", "--auto-patch"] })[a.agent]);
@@ -399,7 +417,7 @@ async function rtkOptions(s) {
     how:
       o.key === "retriever.mode"
         ? "runs rtk config recall with it"
-        : `writes ${o.key} in ${tilde(file)}${o.key === "awareness.level" && reinit.length ? `, then runs ${reinit.join(", ")} to rewrite RTK.md` : ""}`,
+        : `writes ${o.key} in ${tilde(file)}${o.key === "awareness.level" && reinit.length ? `, then runs ${reinit.join(", ")} to rewrite RTK.md, whose rtk bypass line Bridge then widens` : ""}`,
   }));
   return s;
 }
@@ -508,7 +526,10 @@ async function setOption(id, key, raw) {
       if (!fs.existsSync(file)) log.push(await run(["rtk", "config", "--create"]));
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, tomlSet(readText(file), section, k, tomlValue(value)));
-      if (key === "awareness.level") for (const c of rtkReinit(s)) log.push(await run(c));
+      if (key === "awareness.level") {
+        for (const c of rtkReinit(s)) log.push(await run(c));
+        log.push(...rtkDocFix());
+      }
     }
   } else if (key.startsWith("plugin.")) {
     // The value goes on stdin and is never logged: the token is a secret.
@@ -533,6 +554,7 @@ async function toggle(id, on) {
   if (!s) throw new Error(`unknown saver: ${id}`);
   const log = [];
   for (const c of on ? s.enable : s.disable) log.push(await run(c));
+  if (id === "rtk" && on) log.push(...rtkDocFix());
   // Caveman and Ponytail are Claude Code plugins: Settings › Plugins and the slash commands read them again.
   if (id !== "rtk") require("./customize").claudeChanged();
   return { saver: (await savers()).find((x) => x.id === id), log: log.join("\n\n").slice(-4000) };

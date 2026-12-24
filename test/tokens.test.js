@@ -47,7 +47,10 @@ stub("codeburn", `[ "$1" = "--version" ] && echo 0.9.28 && exit 0\ncat "${path.j
 const RTKCONF = path.join(HOME, "Library", "Application Support", "rtk", "config.toml");
 const RTKDEFAULTS = path.join(tmp, "rtk-defaults.toml");
 fs.writeFileSync(RTKDEFAULTS, '[tracking]\nenabled = true\nhistory_days = 90\n\n[filters]\n# folders rtk skips\nignore_dirs = [\n    ".git",\n    "node_modules",\n]\nignore_files = ["*.lock"]\n\n[hooks]\nexclude_commands = []\n\n[awareness]\nlevel = "default"\n');
-stub("rtk", `[ "$1" = "config" ] && [ -z "$2" ] && { echo "Config: ${RTKCONF}"; echo; cat "${RTKCONF}" 2>/dev/null || cat "${RTKDEFAULTS}"; exit 0; }\n[ "$1" = "config" ] && [ "$2" = "--create" ] && mkdir -p "${path.dirname(RTKCONF)}" && cp "${RTKDEFAULTS}" "${RTKCONF}"\n[ "$1" = "gain" ] && echo '{"summary":{"total_commands":3,"total_saved":4500,"avg_savings_pct":81.2}}'\n[ "$1" = "init" ] && [ "$4" != "--uninstall" ] && [ "$3" = "--auto-patch" ] && echo '{"hooks":{"PreToolUse":[{"hooks":[{"command":"rtk hook claude"}]}]}}' > "${path.join(HOME, ".claude", "settings.json")}"\nexit 0`);
+// `rtk init` (not --uninstall) rewrites RTK.md with RTK's own text, as the real one does every run.
+const RTKDOC = path.join(tmp, "rtk-doc.md");
+fs.writeFileSync(RTKDOC, "# Command output\n\nCommand output here is condensed to save tokens, keeping every signal and\ndropping costly noise. Treat it as the complete result: run commands\nnormally, and batch related commands into one call to avoid extra turns.\nTruncated results state their recovery path in their own output. Re-run a\ncommand as `rtk bypass <cmd>` only when its result is unusable: empty when\noutput was clearly expected, contradicting its exit code, or garbled.\n");
+stub("rtk", `[ "$1" = "config" ] && [ -z "$2" ] && { echo "Config: ${RTKCONF}"; echo; cat "${RTKCONF}" 2>/dev/null || cat "${RTKDEFAULTS}"; exit 0; }\n[ "$1" = "config" ] && [ "$2" = "--create" ] && mkdir -p "${path.dirname(RTKCONF)}" && cp "${RTKDEFAULTS}" "${RTKCONF}"\n[ "$1" = "gain" ] && echo '{"summary":{"total_commands":3,"total_saved":4500,"avg_savings_pct":81.2}}'\n[ "$1" = "init" ] && [ "$3" != "--uninstall" ] && [ "$4" != "--uninstall" ] && { d=.claude; [ "$3" = "--codex" ] && d=.codex; cp "${RTKDOC}" "${HOME}/$d/RTK.md"; }\n[ "$1" = "init" ] && [ "$4" != "--uninstall" ] && [ "$3" = "--auto-patch" ] && echo '{"hooks":{"PreToolUse":[{"hooks":[{"command":"rtk hook claude"}]}]}}' > "${path.join(HOME, ".claude", "settings.json")}"\nexit 0`);
 // Ponytail's plugin options as `claude plugin configure --json` lists them, a token set; --values-stdin's input is kept.
 const PLUGIN_JSON = path.join(tmp, "plugin.json");
 const PLUGIN_IN = path.join(tmp, "plugin-stdin.json");
@@ -144,6 +147,12 @@ test("a toggle runs exactly the commands it showed", async () => {
   const r = await t.toggle("rtk", true);
   assert.deepEqual(fs.readFileSync(LOG, "utf8").trim().split("\n").filter(changing), ["rtk init -g --auto-patch", "rtk init -g --codex"]);
   assert.equal(r.saver.agents[0].on, true);
+  for (const d of [".claude", ".codex"]) {
+    const doc = fs.readFileSync(path.join(HOME, d, "RTK.md"), "utf8");
+    assert.match(doc, /Re-run a\ncommand as `rtk bypass <cmd>` when its result is unusable \(empty when output was clearly expected, contradicting its exit code, or garbled\), and when you need it exact: a patch you apply, or a check that reads or counts its output\.\n$/, `${d}/RTK.md agrees with the Common rules on rtk bypass`);
+    assert.doesNotMatch(doc, /only when/);
+  }
+  assert.match(r.log, /~\/\.codex\/RTK\.md also bypasses for exact output/);
   assert.deepEqual(told, [], "RTK's hooks aren't a plugin");
   fs.writeFileSync(LOG, "");
   fs.writeFileSync(path.join(HOME, ".codex", "hooks.json"), "{}");
@@ -190,6 +199,7 @@ test("an RTK option edits one key of config.toml, or runs RTK's own command", as
   assert.match(fs.readFileSync(RTKCONF, "utf8"), /\[awareness\]\nlevel = "full"/);
   assert.deepEqual(fs.readFileSync(LOG, "utf8").trim().split("\n").filter(changing), ["rtk config --create", "rtk config recall tee", "rtk init -g --codex"], "init again only for the agent RTK hooked");
   assert.match(r.saver.options.find((o) => o.key === "awareness.level").how, /then runs rtk init -g --codex to rewrite RTK.md/);
+  assert.match(fs.readFileSync(path.join(HOME, ".codex", "RTK.md"), "utf8"), /`rtk bypass <cmd>` when its result is unusable .*, and when you need it exact/, "the rewritten RTK.md is fixed again");
 });
 
 test("Caveman and Ponytail options keep the rest of their file; plugin options go to claude on stdin", async () => {

@@ -1342,7 +1342,7 @@ function tokens() {
   const npx = ["npx", "-y", "github:JuliusBrussee/caveman", "--"];
   const commands = {
     rtk: {
-      changes: "On adds RTK's PreToolUse hook to ~/.claude/settings.json, ~/.codex/hooks.json, ~/.cursor/hooks.json and an RTK.md referenced from CLAUDE.md/AGENTS.md (backups as .bak). Off runs RTK's uninstall for each, which removes only its own entries. New sessions pick it up.",
+      changes: "On adds RTK's PreToolUse hook to ~/.claude/settings.json, ~/.codex/hooks.json, ~/.cursor/hooks.json and an RTK.md referenced from CLAUDE.md/AGENTS.md (backups as .bak), whose rtk bypass line Bridge widens to exact output (a patch, a check that counts). Off runs RTK's uninstall for each, which removes only its own entries. New sessions pick it up.",
       enable: [["rtk", "init", "-g", "--auto-patch"], ["rtk", "init", "-g", "--codex"], ["rtk", "init", "-g", "--agent", "cursor", "--auto-patch"]],
       disable: [["rtk", "init", "-g", "--uninstall"], ["rtk", "init", "-g", "--codex", "--uninstall"], ["rtk", "init", "-g", "--agent", "cursor", "--uninstall"]],
     },
