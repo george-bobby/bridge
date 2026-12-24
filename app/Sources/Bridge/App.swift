@@ -667,31 +667,34 @@ struct PRMetaLine: View {
     let pr: PullRequest
     var run: String? = nil
     var body: some View {
-        // The diff size goes first when the row is tight: a row wider than
-        // the sidebar would push the whole sidebar sideways.
+        // A tight row drops the diff size, then approval and preview, then
+        // the checks: a row wider than the sidebar would push the whole
+        // sidebar sideways, and a chat under a project has 28pt less room.
         ViewThatFits(in: .horizontal) {
-            line(diff: true)
-            line(diff: false)
+            line(keep: 3)
+            line(keep: 2)
+            line(keep: 1)
+            line(keep: 0)
         }
     }
 
-    func line(diff: Bool) -> some View {
+    func line(keep: Int) -> some View {
         HStack(spacing: 5) {
             PRBadge(pr: pr)
-            if ChecksBadge(pr: pr).look != nil {
+            if keep >= 1, ChecksBadge(pr: pr).look != nil {
                 Text("·").font(T.ui(11.5)).foregroundStyle(T.text3)
                 ChecksBadge(pr: pr)
             }
-            if pr.open && pr.review == "APPROVED" {
+            if keep >= 2, pr.open && pr.review == "APPROVED" {
                 Text("·").font(T.ui(11.5)).foregroundStyle(T.text3)
                 Text("approved").font(T.ui(11.5)).foregroundStyle(T.green)
             }
-            if pr.open, let p = pr.preview {
+            if keep >= 2, pr.open, let p = pr.preview {
                 Text("·").font(T.ui(11.5)).foregroundStyle(T.text3)
                 PreviewChip(preview: p, run: run, compact: true)
             }
             Spacer(minLength: 4)
-            if diff && pr.open && pr.additions + pr.deletions > 0 {
+            if keep >= 3 && pr.open && pr.additions + pr.deletions > 0 {
                 HStack(spacing: 4) {
                     Text(verbatim: "+\(pr.additions)").foregroundStyle(T.green)
                     Text(verbatim: "−\(pr.deletions)").foregroundStyle(T.red)

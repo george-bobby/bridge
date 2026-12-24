@@ -265,7 +265,7 @@ struct UsageView: View {
         VStack(alignment: .leading, spacing: 18) {
             if model.usageProviders.isEmpty { ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(40) }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 360), spacing: 16, alignment: .top)], alignment: .leading, spacing: 16) {
-                ForEach(Array(model.usageProviders.enumerated()), id: \.element.id) { i, p in ProviderCard(provider: p) }
+                ForEach(model.usageProviders) { p in ProviderCard(provider: p) }
             }
             HStack(spacing: 6) {
                 Image(systemName: "lock").font(.system(size: 10, weight: .medium))
