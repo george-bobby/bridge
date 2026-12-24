@@ -49,7 +49,7 @@ Notifications need the installed app (`npm run app`). Allow them in System Setti
 
 ## A source shows an error
 
-- **Vercel, Modal, AWS say Signed out**: their CLI login expired or was revoked; Log in again runs it in the terminal panel. A Vercel team that enforces SAML needs the login to have signed in to it.
+- **Vercel, Modal, AWS say Signed out**: their CLI login expired or was revoked; Log in again runs it in the terminal panel. An AWS profile on SSO logs in with `aws sso login`; a Vercel team that says Needs SSO has its own Log in with SSO.
 - **Datadog**: set your site if it isn't `datadoghq.com`; the application key needs `monitors_read` and `error_tracking_read`.
 - **Modal**: the bill needs a workspace manager.
 - **AWS**: a service your role can't read is named at the top of the page; the rest still loads.

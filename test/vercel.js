@@ -2,9 +2,12 @@
 /**
  * A fake `vercel` CLI for the Vercel feed tests (BRIDGE_VERCEL): `vercel api`
  * on the login in the CLI's own auth.json under HOME, with the real CLI's
- * words for a refused token ("bad"), one whose renewal fails ("stale": the
- * CLI then deletes its login) and a team that enforces SAML (corp). Each run
- * is logged to FAKE_LOG.
+ * words for a refused token ("bad") and one whose renewal fails ("stale": the
+ * CLI then deletes its login). Team corp enforces SAML SSO, and the login
+ * hasn't signed in to it until auth.json says `"sso": ["corp"]`: with CI set
+ * and no terminal the real CLI fails at once with its words; without, it would
+ * open the browser, which a background read must never do. Team lab refuses
+ * the login for another reason. Each run is logged to FAKE_LOG.
  */
 const fs = require("fs");
 const os = require("os");
@@ -40,7 +43,11 @@ for (let i = 0; i < a.length; i++) if (a[i] === "-q") {
 const out = (o) => process.stdout.write(JSON.stringify(o));
 const d = (id) => ({ uid: id, name: "web", url: `${id}.vercel.app`, state: "READY", target: "production", created: 1_700_000_000_000 });
 if (a[1] === "/v2/user") out({ user: { username: "alex", version: "northstar" } });
-else if (a[1] === "/v2/teams") out({ teams: [{ id: "team_acme", slug: "acme", name: "Acme" }, { id: "team_corp", slug: "corp", name: "Corp" }] });
-else if (a[1] === "/v6/deployments" && q.teamId === "team_corp") fail('Not authorized: Trying to access resource under scope "corp". You must re-authenticate to this scope or use a token with access to this scope. (403)');
+else if (a[1] === "/v2/teams") out({ teams: [{ id: "team_acme", slug: "acme", name: "Acme" }, { id: "team_corp", slug: "corp", name: "Corp" }, { id: "team_lab", slug: "lab", name: "Lab" }] });
+else if (a[1] === "/v6/deployments" && q.teamId === "team_corp" && !(login.sso || []).includes("corp")) {
+  if (!process.env.CI || process.stdin.isTTY) fail("opened a browser from a background read");
+  fail("SAML re-authentication is required for corp scope, but the current environment is non-interactive so interactive authentication cannot be completed. Run `vercel login` in an interactive shell, or set VERCEL_TOKEN / pass `--token` with a token that is authorized for that scope.");
+} else if (a[1] === "/v6/deployments" && q.teamId === "team_corp") out({ deployments: [d("dpl_corp")] });
+else if (a[1] === "/v6/deployments" && q.teamId === "team_lab") fail("Not authorized: this team's plan doesn't allow API access (403)");
 else if (a[1] === "/v6/deployments" && q.teamId === "team_acme") out({ deployments: [d("dpl_acme")] });
 else fail(`unknown ${a.join(" ")}`);

@@ -49,7 +49,7 @@ The token savers (RTK, Caveman, Ponytail): switch each on for your agents, and s
 
 ## Sources
 
-GitHub, Linear, Slack, Vercel, incident.io, Granola, Datadog, Modal and AWS, connected ones first: connect each one and choose which show in the sidebar. Vercel, Modal and AWS log in through their command-line tool (Log in, Log in again); Vercel picks its teams and AWS its regions. See [Sources](sources.md) and [Connecting Slack](slack.md).
+GitHub, Linear, Slack, Vercel, incident.io, Granola, Datadog, Modal and AWS, connected ones first: connect each one and choose which show in the sidebar. Vercel, Modal and AWS log in through their command-line tool (Log in, Log in again); Vercel picks its teams, AWS its profiles and regions; a Vercel team that needs SSO and each AWS profile have their own Log in. See [Sources](sources.md) and [Connecting Slack](slack.md).
 
 ## Projects
 

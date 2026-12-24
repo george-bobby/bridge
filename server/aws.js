@@ -1,20 +1,27 @@
 /**
- * AWS through the aws CLI's own login (`aws login`, or `aws sso login` for an
- * SSO profile; logins.js): who you are, what's running and what's alarming in
- * the regions you watch (Settings › Sources › AWS, harness `awsRegions`; the
- * profile's region by default). Read-only. Each service answers on its own, so
- * a permission you lack empties one part and says why in `errors`.
+ * AWS through the aws CLI's own logins (logins.js): every profile in
+ * ~/.aws/config (the ones Settings leaves on, harness `awsHidden`; all by
+ * default), each signed in its own way: an SSO profile by `aws sso login`
+ * (one login per SSO session), a console login by `aws login`. A profile whose
+ * login ended is signed out on its own; the others keep reading. For each
+ * signed-in profile: who it is, what's running and what's alarming in its
+ * region (or the regions Settings picks, harness `awsRegions`). Read-only.
+ * Each service answers on its own, so a permission a role lacks empties one
+ * part and says why in `errors`.
  *
- * The identity call runs alone first (it renews the login when due), then the
- * rest four at a time: every aws process is a Python start, about ten a load.
+ * The identity calls run one at a time (each renews its login when due, and
+ * profiles on one SSO session share its token), then the rest four at a
+ * time: every aws process is a Python start, about ten per profile and region.
  */
 
 const logins = require("./logins");
 
 const REGION = /^[a-z]{2}(-gov)?-[a-z]+-\d$/;
+const PROFILE = /^[\w.+@-]{1,64}$/;
 const DAY = 86_400_000;
 
-const aws = (args, region) => logins.json("aws", [...args, "--output", "json", "--no-cli-pager", ...(region ? ["--region", region] : [])]);
+const aws = (args, { profile, region } = {}) =>
+  logins.json("aws", [...args, "--output", "json", "--no-cli-pager", ...(profile ? ["--profile", profile] : []), ...(region ? ["--region", region] : [])]);
 
 /** `jobs` (functions returning promises) run `n` at a time, results in order. */
 async function limit(jobs, n = 4) {
@@ -30,9 +37,9 @@ async function limit(jobs, n = 4) {
   return out;
 }
 
-/** The profile's region: AWS_REGION, else its `region`, else us-east-1. */
-function profileRegion() {
-  const r = process.env.AWS_REGION || process.env.AWS_DEFAULT_REGION || (logins.awsConfig()[logins.awsProfile()] || {}).region || "";
+/** A profile's region: AWS_REGION, else its `region`, else us-east-1. */
+function regionOf(c = {}) {
+  const r = process.env.AWS_REGION || process.env.AWS_DEFAULT_REGION || c.region || "";
   return REGION.test(r) ? r : "us-east-1";
 }
 
@@ -54,7 +61,7 @@ function who(arn) {
   return { role: "", session: /:root$/.test(arn) ? "root" : "" };
 }
 
-// The account alias and the region list change rarely: once a day.
+// Account aliases and the region list change rarely: once a day.
 const daily = new Map();
 async function once(key, load) {
   const c = daily.get(key);
@@ -64,18 +71,22 @@ async function once(key, load) {
   return value;
 }
 
+// Profiles signed in at least once since the server started: a later sign-out is "Log in again".
+const seen = new Set();
+
 const time = (s) => (s ? Date.parse(s) || 0 : 0);
 
-/** One region's services: each job returns its own part, or its error. */
-function regionJobs(r) {
+/** One profile's services in one region: each job returns its own part, or its error. */
+function regionJobs(profile, r) {
+  const at = { profile, region: r };
   const job = (service, run) => () =>
     run().then(
-      (value) => ({ r, service, value }),
-      (error) => ({ r, service, error }),
+      (value) => ({ profile, r, service, value }),
+      (error) => ({ profile, r, service, error }),
     );
   return [
     job("ec2", async () =>
-      ((await aws(["ec2", "describe-instances", "--filters", "Name=instance-state-name,Values=pending,running,stopping,stopped"], r)).Reservations || [])
+      ((await aws(["ec2", "describe-instances", "--filters", "Name=instance-state-name,Values=pending,running,stopping,stopped"], at)).Reservations || [])
         .flatMap((x) => x.Instances || [])
         .map((i) => ({
           id: i.InstanceId,
@@ -84,42 +95,46 @@ function regionJobs(r) {
           state: (i.State && i.State.Name) || "",
           zone: (i.Placement && i.Placement.AvailabilityZone) || r,
           launchedAt: time(i.LaunchTime),
+          profile,
           region: r,
           url: link.instance(r, i.InstanceId),
         })),
     ),
     job("ecs", async () => {
-      const arns = (await aws(["ecs", "list-clusters"], r)).clusterArns || [];
+      const arns = (await aws(["ecs", "list-clusters"], at)).clusterArns || [];
       if (!arns.length) return [];
-      return ((await aws(["ecs", "describe-clusters", "--clusters", ...arns.slice(0, 100)], r)).clusters || []).map((c) => ({
+      return ((await aws(["ecs", "describe-clusters", "--clusters", ...arns.slice(0, 100)], at)).clusters || []).map((c) => ({
         name: c.clusterName,
         status: String(c.status || "").toLowerCase(),
         tasks: c.runningTasksCount || 0,
         pending: c.pendingTasksCount || 0,
         services: c.activeServicesCount || 0,
+        profile,
         region: r,
         url: link.cluster(r, c.clusterName),
       }));
     }),
     job("rds", async () =>
-      ((await aws(["rds", "describe-db-instances"], r)).DBInstances || []).map((d) => ({
+      ((await aws(["rds", "describe-db-instances"], at)).DBInstances || []).map((d) => ({
         id: d.DBInstanceIdentifier,
         engine: d.Engine || "",
         size: d.DBInstanceClass || "",
         status: d.DBInstanceStatus || "",
+        profile,
         region: r,
         url: link.database(r, d.DBInstanceIdentifier),
       })),
     ),
-    job("eks", async () => ((await aws(["eks", "list-clusters"], r)).clusters || []).map((name) => ({ name, region: r, url: link.kubernetes(r, name) }))),
-    job("lambda", async () => ((await aws(["lambda", "list-functions"], r)).Functions || []).length),
+    job("eks", async () => ((await aws(["eks", "list-clusters"], at)).clusters || []).map((name) => ({ name, profile, region: r, url: link.kubernetes(r, name) }))),
+    job("lambda", async () => ((await aws(["lambda", "list-functions"], at)).Functions || []).length),
     job("alarms", async () => {
-      const o = await aws(["cloudwatch", "describe-alarms", "--state-value", "ALARM"], r);
+      const o = await aws(["cloudwatch", "describe-alarms", "--state-value", "ALARM"], at);
       return [...(o.MetricAlarms || []), ...(o.CompositeAlarms || [])].map((a) => ({
         name: a.AlarmName,
         metric: [a.Namespace, a.MetricName].filter(Boolean).join(" · "),
         reason: String(a.StateReason || "").split("\n")[0].slice(0, 300),
         since: time(a.StateUpdatedTimestamp),
+        profile,
         region: r,
         url: link.alarm(r, a.AlarmName),
       }));
@@ -127,50 +142,97 @@ function regionJobs(r) {
   ];
 }
 
-/** Everything the AWS page shows, for the regions in `watch` (or the profile's). */
-async function load(watch = []) {
-  const id = await aws(["sts", "get-caller-identity"]);
-  const region = profileRegion();
-  const regions = [...new Set(watch.filter((r) => REGION.test(r)))].slice(0, 6);
-  if (!regions.length) regions.push(region);
+/** One profile: who it is, or that its login ended and what logs it in again. */
+async function identify(name, config) {
+  const c = config[name] || {};
+  const base = { name, kind: logins.awsKind(c), sso: c.sso_session || "", region: regionOf(c), ...logins.login("aws", logins.awsLogin(name)) };
+  try {
+    const id = await aws(["sts", "get-caller-identity"], { profile: name });
+    seen.add(name);
+    const alias = await once(`alias:${id.Account}`, async () => ((await aws(["iam", "list-account-aliases"], { profile: name })).AccountAliases || [])[0] || "").catch(() => "");
+    return { ...base, signedIn: true, account: id.Account || "", arn: id.Arn || "", ...who(id.Arn || ""), alias };
+  } catch (e) {
+    if (e.missing) throw e;
+    return { ...base, signedIn: false, expired: seen.has(name) || !e.never, reason: String(e.message || e) };
+  }
+}
+
+/**
+ * Everything the AWS page shows: every profile (its own sign-in), and for the
+ * signed-in ones you watch, their resources in `regions` (or each one's own).
+ */
+async function load({ hidden = [], regions: pick = [] } = {}) {
+  const config = logins.awsConfig();
+  const listed = (await logins.run("aws", ["configure", "list-profiles"])).split("\n").map((l) => l.trim()).filter((p) => PROFILE.test(p));
+  const names = [...new Set([...listed, ...Object.keys(config).filter((p) => PROFILE.test(p))])];
+  if (!names.length) names.push("default");
+  const off = new Set(hidden);
+  const profiles = [];
+  for (const name of names.slice(0, 12)) profiles.push(off.has(name) ? { name, kind: logins.awsKind(config[name]), watched: false } : { ...(await identify(name, config)), watched: true });
+  const live = profiles.filter((p) => p.watched && p.signedIn);
+  const watch = [...new Set(pick.filter((r) => REGION.test(r)))].slice(0, 6);
+  const regionsOf = (p) => (watch.length ? watch : [p.region]);
   const errors = {};
-  const [alias, available, buckets, ...parts] = await limit([
-    () => once(`alias:${id.Account}`, async () => ((await aws(["iam", "list-account-aliases"])).AccountAliases || [])[0] || "").catch(() => ""),
-    () => once("regions", async () => ((await aws(["ec2", "describe-regions"], region)).Regions || []).map((x) => x.RegionName).filter(Boolean).sort()).catch(() => []),
-    () => aws(["s3api", "list-buckets"]).then((o) => (o.Buckets || []).length, (e) => ((errors.s3 = String(e.message || e)), null)),
-    ...regions.flatMap(regionJobs),
+  const first = live[0];
+  const [available, ...rest] = await limit([
+    () => (first ? once("regions", async () => ((await aws(["ec2", "describe-regions"], { profile: first.name, region: first.region })).Regions || []).map((x) => x.RegionName).filter(Boolean).sort()).catch(() => []) : Promise.resolve([])),
+    ...live.map((p) => () => aws(["s3api", "list-buckets"], { profile: p.name }).then((o) => ({ profile: p.name, buckets: (o.Buckets || []).length }), (error) => ({ profile: p.name, service: "s3", error }))),
+    ...live.flatMap((p) => regionsOf(p).flatMap((r) => regionJobs(p.name, r))),
   ]);
   const out = { instances: [], clusters: [], databases: [], kubernetes: [], alarms: [] };
   const into = { ec2: "instances", ecs: "clusters", rds: "databases", eks: "kubernetes", alarms: "alarms" };
-  const counts = Object.fromEntries(regions.map((r) => [r, { instances: 0, running: 0, tasks: 0, services: 0, functions: null, databases: 0, kubernetes: 0 }]));
-  for (const p of parts) {
-    if (p.error) {
-      // The login ended mid-load: the whole page is signed out, not one service.
-      if (p.error.signedOut) throw p.error;
-      const msg = String(p.error.message || p.error);
-      errors[p.service] = errors[p.service] || (regions.length > 1 ? `${p.r}: ${msg}` : msg);
+  const counts = Object.fromEntries(live.map((p) => [p.name, Object.fromEntries(regionsOf(p).map((r) => [r, { instances: 0, running: 0, tasks: 0, services: 0, functions: null, databases: 0, kubernetes: 0 }]))]));
+  const buckets = {};
+  const many = live.length > 1;
+  for (const part of rest) {
+    const where = [many ? part.profile : "", part.r && (watch.length > 1 || many) ? part.r : ""].filter(Boolean).join(" · ");
+    if (part.error) {
+      // The login ended mid-load: that profile is signed out, not one service.
+      if (part.error.signedOut) {
+        Object.assign(profiles.find((p) => p.name === part.profile), { signedIn: false, expired: true, reason: String(part.error.message) });
+        continue;
+      }
+      const msg = String(part.error.message || part.error);
+      errors[part.service] = errors[part.service] || (where ? `${where}: ${msg}` : msg);
       continue;
     }
-    const c = counts[p.r];
-    if (p.service === "lambda") c.functions = p.value;
-    else out[into[p.service]].push(...p.value);
-    if (p.service === "ec2") Object.assign(c, { instances: p.value.length, running: p.value.filter((i) => i.state === "running").length });
-    if (p.service === "ecs") Object.assign(c, { tasks: p.value.reduce((s, x) => s + x.tasks, 0), services: p.value.reduce((s, x) => s + x.services, 0) });
-    if (p.service === "rds") c.databases = p.value.length;
-    if (p.service === "eks") c.kubernetes = p.value.length;
+    if (part.buckets !== undefined) {
+      buckets[part.profile] = part.buckets;
+      continue;
+    }
+    const c = counts[part.profile][part.r];
+    if (part.service === "lambda") c.functions = part.value;
+    else out[into[part.service]].push(...part.value);
+    if (part.service === "ec2") Object.assign(c, { instances: part.value.length, running: part.value.filter((i) => i.state === "running").length });
+    if (part.service === "ecs") Object.assign(c, { tasks: part.value.reduce((s, x) => s + x.tasks, 0), services: part.value.reduce((s, x) => s + x.services, 0) });
+    if (part.service === "rds") c.databases = part.value.length;
+    if (part.service === "eks") c.kubernetes = part.value.length;
   }
+  const signedIn = profiles.some((p) => p.watched && p.signedIn);
+  for (const k of Object.keys(out)) out[k] = out[k].filter((x) => profiles.find((p) => p.name === x.profile).signedIn);
   out.instances.sort((a, b) => (a.state === "running" ? 0 : 1) - (b.state === "running" ? 0 : 1) || b.launchedAt - a.launchedAt);
   out.clusters.sort((a, b) => b.tasks - a.tasks || a.name.localeCompare(b.name));
   out.alarms.sort((a, b) => b.since - a.since);
+  // What logs the signed-out profiles in, once per command (profiles on one SSO session share theirs).
+  const outs = profiles.filter((p) => p.watched && !p.signedIn && p.loginCommand);
+  const needs = [...new Set(outs.map((p) => p.loginCommand))].map((cmd) => {
+    const ps = outs.filter((p) => p.loginCommand === cmd);
+    return { login: ps[0].login, loginCommand: cmd, profiles: ps.map((p) => p.name), expired: ps.some((p) => p.expired) };
+  });
+  const single = !signedIn && needs.length === 1 ? needs[0] : null;
   return {
-    profile: logins.awsProfile(),
-    account: id.Account || "",
-    arn: id.Arn || "",
-    ...who(id.Arn || ""),
-    alias,
-    region,
-    regions,
-    available: available.length ? available : regions,
+    configured: true,
+    signedIn,
+    // Some profiles signed out while others read: sources.js reads again as soon as a login lands.
+    partial: signedIn && outs.length > 0,
+    expired: !signedIn && profiles.some((p) => p.watched && p.expired),
+    reason: signedIn ? "" : (profiles.find((p) => p.watched && p.reason) || {}).reason || "",
+    login: single ? single.login : "",
+    loginCommand: single ? single.loginCommand : "",
+    logins: needs,
+    profiles,
+    regions: [...new Set(live.flatMap(regionsOf))],
+    available: available.length ? available : [...new Set(live.flatMap(regionsOf))],
     ...out,
     counts,
     buckets,

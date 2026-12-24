@@ -59,14 +59,31 @@ function awsConfig() {
   return out;
 }
 
-/** `aws login` for a console-login profile (or a fresh one), `aws sso login` for SSO. */
-function awsLogin() {
-  const p = awsProfile();
+/** How a profile signs in: "sso" (IAM Identity Center), "login" (`aws login`), "keys" (no login: keys, a role, a process) or "none" yet. */
+function awsKind(c = {}) {
+  if (c.sso_session || c.sso_start_url) return "sso";
+  if (c.login_session) return "login";
+  if (c.aws_access_key_id || c.credential_process || c.role_arn || c.web_identity_token_file) return "keys";
+  return "none";
+}
+
+/**
+ * What logs a profile in: `aws sso login --sso-session <s>` for an SSO
+ * session (one login for every profile on it), `--profile` for an older SSO
+ * profile, `aws login` for a console login or a profile with nothing yet.
+ */
+function awsLogin(p = awsProfile()) {
   if (!/^[\w.+@-]{1,64}$/.test(p)) return null;
   const c = awsConfig()[p] || {};
-  if (c.aws_access_key_id || c.credential_process || c.role_arn) return null; // keys, not a login
   const prof = p === "default" ? [] : ["--profile", p];
-  return c.sso_session || c.sso_start_url ? ["sso", "login", ...prof] : ["login", ...prof];
+  switch (awsKind(c)) {
+    case "keys":
+      return null;
+    case "sso":
+      return c.sso_session && /^[\w.+@-]{1,64}$/.test(c.sso_session) ? ["sso", "login", "--sso-session", c.sso_session] : ["sso", "login", ...prof];
+    default:
+      return ["login", ...prof];
+  }
 }
 
 const CLIS = {
@@ -75,7 +92,9 @@ const CLIS = {
     install: "npm i -g vercel",
     // The CLI's own token variables: one set would stand in for its login.
     strip: ["VERCEL_TOKEN", "VERCEL_ORG_ID", "VERCEL_PROJECT_ID"],
-    extra: { VERCEL_TELEMETRY_DISABLED: "1", NO_COLOR: "1" },
+    // CI with no terminal: a team that needs SAML SSO fails at once instead of
+    // the CLI opening a browser for it from the background (it does without).
+    extra: { VERCEL_TELEMETRY_DISABLED: "1", NO_COLOR: "1", CI: "1" },
     files: vercelFiles,
     never: /No existing credentials/i,
     out: /authentication token|not authorized|not authenticated|token is not valid|invalid token|no existing credentials|vercel login/i,
@@ -102,8 +121,8 @@ const CLIS = {
       ...files(process.env.AWS_LOGIN_CACHE_DIRECTORY || path.join(home(), ".aws", "login", "cache")),
       ...files(path.join(home(), ".aws", "sso", "cache")),
     ],
-    never: /Unable to locate credentials/i,
-    out: /aws (sso )?login|unable to locate credentials|session has expired|token has expired|expiredtoken|invalidclienttokenid|sso session associated with this profile/i,
+    never: /Unable to locate credentials|Token for .+ does not exist/i,
+    out: /aws (sso )?login|unable to locate credentials|session has expired|token has expired|error loading sso token|error when retrieving token from sso|expiredtoken|invalidclienttokenid|sso session associated with this profile/i,
     login: awsLogin,
   },
 };
@@ -225,8 +244,7 @@ const quote = (s) => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${String(s).replace(/'/
  * What logs in: `login` to show ("aws login --profile dev"), `loginCommand`
  * for the terminal, the CLI found the way the feed finds it.
  */
-function login(name) {
-  const args = CLIS[name].login();
+function login(name, args = CLIS[name].login()) {
   if (!args) return { login: "", loginCommand: "" };
   const line = [name, ...args].map(quote).join(" ");
   const b = bin(name);
@@ -249,4 +267,4 @@ function signedIn(name, data) {
   return { configured: true, signedIn: true, ...login(name), ...data };
 }
 
-module.exports = { CLIS, run, json, stamp, hasLogin, answer, signedIn, login, words, awsConfig, awsProfile, bin };
+module.exports = { CLIS, run, json, stamp, hasLogin, answer, signedIn, login, words, awsConfig, awsProfile, awsKind, awsLogin, bin };

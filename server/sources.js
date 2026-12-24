@@ -47,13 +47,15 @@ function cached(key, load, { refresh = false, ttl = TTL } = {}) {
  * A feed on a CLI's login (logins.js). A login that ended answers
  * { signedIn: false } and, until the CLI's login files change, ⌘R or ten
  * minutes pass, answers that again without running the CLI: so does a login
- * whose known expiry (Modal's) has passed.
+ * whose known expiry (Modal's) has passed. A feed only partly signed out (an
+ * AWS profile, a Vercel team that needs SSO: `partial`) keeps its cache's
+ * time, but is read again as soon as the login files change.
  */
 const signedOut = new Map();
 function onLogin(cli, key, load, { refresh = false, ttl = TTL } = {}) {
   const stamp = logins.stamp(cli);
   const out = signedOut.get(cli);
-  if (out && !refresh && out.stamp === stamp && Date.now() - out.at < 600_000) return Promise.resolve(out.data);
+  if (out && !out.partial && !refresh && out.stamp === stamp && Date.now() - out.at < 600_000) return Promise.resolve(out.data);
   const last = (cache.get(key) || {}).data;
   if (!out && !refresh && last && last.expiresAt && last.expiresAt < Date.now()) {
     const data = logins.answer(cli, { signedOut: true, message: "The login expired" });
@@ -61,8 +63,9 @@ function onLogin(cli, key, load, { refresh = false, ttl = TTL } = {}) {
     return Promise.resolve(data);
   }
   const fresh = () => load().catch((e) => logins.answer(cli, e) || Promise.reject(e));
-  return cached(key, fresh, { refresh: refresh || !!out, ttl }).then((data) => {
-    if (data.configured && data.signedIn === false) signedOut.set(cli, { stamp, at: Date.now(), data });
+  const again = out && (!out.partial || out.stamp !== stamp);
+  return cached(key, fresh, { refresh: refresh || !!again, ttl }).then((data) => {
+    if (data.configured && (data.signedIn === false || data.partial)) signedOut.set(cli, { stamp, at: Date.now(), data, partial: data.signedIn !== false });
     else signedOut.delete(cli);
     return data;
   });
@@ -500,13 +503,20 @@ function shapeDeployment(d, team) {
 }
 
 const VERCEL_TEAMS = 8;
+const ssoLogin = (team) => {
+  const l = logins.login("vercel", ["project", "ls", "--scope", team.slug]);
+  return { ssoLogin: l.login, ssoCommand: l.loginCommand };
+};
 const vercelHidden = () => (Array.isArray(harness().vercelHidden) ? harness().vercelHidden : []);
 
 /**
  * Recent deployments of the teams you watch (Settings turns teams off,
  * harness `vercelHidden`; all by default, up to 8), through the vercel CLI's
- * own login (`vercel api`). A team the login can't read (one that enforces
- * SAML, say) is reported in `blocked` instead of looking empty.
+ * own login (`vercel api`). A team that enforces SAML SSO the login hasn't
+ * signed in to is `needsSso`, with the command that runs the CLI's own SSO
+ * sign-in for it (it asks for the team, the CLI opens the SSO page); the
+ * other teams keep reading. Any other team it can't read is in `blocked`
+ * with the CLI's words, instead of looking empty.
  */
 async function loadVercel(hidden) {
   // With no login file the CLI starts a device login of its own: in the background, that's a browser tab out of nowhere.
@@ -525,17 +535,29 @@ async function loadVercel(hidden) {
         .then((o) => (o.deployments || []).map((d) => shapeDeployment(d, s)))
         .catch((e) => {
           const msg = String(e.message || e);
-          blocked.push({ team: s.slug, saml: /saml|scope|re-?authenticate/i.test(msg), reason: msg });
+          // CI keeps the CLI from opening the browser itself: "SAML re-authentication is required for <team> scope, but … non-interactive".
+          blocked.push({ team: s.slug, sso: !s.account && /saml|re-?authenticat/i.test(msg), reason: msg });
           return [];
         }),
     ),
   );
   const seen = new Set();
   const deployments = lists.flat().filter((d) => d.id && !seen.has(d.id) && seen.add(d.id)).sort((a, b) => b.createdAt - a.createdAt).slice(0, 80);
+  const sso = (s) => blocked.some((b) => b.team === s.slug && b.sso);
   return logins.signedIn("vercel", {
     user: user.username || user.email || "",
-    teams: scopes.map((s) => ({ id: s.id, slug: s.slug, name: s.name, watched: watched.includes(s), blocked: blocked.some((b) => b.team === s.slug) })),
-    blocked,
+    teams: scopes.map((s) => ({
+      id: s.id,
+      slug: s.slug,
+      name: s.name,
+      watched: watched.includes(s),
+      blocked: blocked.some((b) => b.team === s.slug && !b.sso),
+      needsSso: sso(s),
+      // A read of the team in a terminal: the CLI sees it needs SAML and runs its own SSO sign-in for it.
+      ...(sso(s) ? ssoLogin(s) : {}),
+    })),
+    blocked: blocked.filter((b) => !b.sso),
+    partial: watched.some(sso),
     deployments,
     at: Date.now(),
   });
@@ -940,10 +962,11 @@ module.exports = demo
   datadog: (o) => cached("datadog", loadDatadog, o),
   // Each load is ~8 CLI processes and a billing report: every 3 minutes is plenty.
   modal: (o) => onLogin("modal", "modal", loadModal, { ttl: 180_000, ...o }),
-  // About ten aws processes a load (Python starts): every 5 minutes.
+  // About ten aws processes per profile and region (Python starts): every 5 minutes.
   aws: (o) => {
-    const regions = Array.isArray(harness().awsRegions) ? harness().awsRegions : [];
-    return onLogin("aws", `aws:${regions.join(",")}`, () => aws.load(regions).then((d) => logins.signedIn("aws", d)), { ttl: 300_000, ...o });
+    const list = (k) => (Array.isArray(harness()[k]) ? harness()[k] : []);
+    const pick = { hidden: list("awsHidden"), regions: list("awsRegions") };
+    return onLogin("aws", `aws:${pick.hidden.join(",")}:${pick.regions.join(",")}`, () => aws.load(pick), { ttl: 300_000, ...o });
   },
   granolaNote,
   modalApp,

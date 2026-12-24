@@ -72,18 +72,31 @@ test("Vercel: no login is signed out without running the CLI, and a login is pic
   delete process.env.VERCEL_TOKEN;
   assert.deepStrictEqual([v.signedIn, v.user], [true, "alex"]);
   assert.deepStrictEqual(v.deployments.map((d) => [d.id, d.team]), [["dpl_acme", "acme"]]);
-  assert.deepStrictEqual(v.teams.map((t) => [t.id, t.slug, t.watched, t.blocked]), [["team_acme", "acme", true, false], ["team_corp", "corp", true, true]]);
-  assert.deepStrictEqual(v.blocked.map((b) => [b.team, b.saml]), [["corp", true]], "the SAML team the login can't read is reported, not empty");
   assert.match(calls("vercel")[0], /\/v2\/user/, "the identity call runs first, alone: it renews the login");
 });
 
+test("Vercel: a team that needs SAML SSO says so with its own sign-in; the others keep reading; the sign-in is picked up", async () => {
+  const v = await sources.vercel();
+  assert.deepStrictEqual(v.teams.map((t) => [t.slug, t.watched, t.needsSso, t.blocked]), [["acme", true, false, false], ["corp", true, true, false], ["lab", true, false, true]]);
+  const corp = v.teams.find((t) => t.slug === "corp");
+  assert.strictEqual(corp.ssoLogin, "vercel project ls --scope corp", "a read of the team in a terminal runs the CLI's own SSO sign-in");
+  assert.match(corp.ssoCommand, /vercel project ls --scope corp$/);
+  assert.deepStrictEqual(v.blocked.map((b) => [b.team, b.reason]), [["lab", "Not authorized: this team's plan doesn't allow API access (403)"]], "a team refused for another reason is blocked with the CLI's words");
+  assert.strictEqual(v.partial, true);
+
+  write(logins.CLIS.vercel.files()[0], JSON.stringify({ token: "ok", sso: ["corp"] })); // what the CLI's SSO sign-in leaves behind
+  const after = await sources.vercel();
+  assert.deepStrictEqual([after.partial, after.teams.find((t) => t.slug === "corp").needsSso], [false, false], "partly signed out: a changed login is read at once, not after the cache's minute");
+  assert.deepStrictEqual(after.deployments.map((d) => d.team).sort(), ["acme", "corp"]);
+});
+
 test("Vercel: a team turned off in Settings isn't read", async () => {
-  harness({ vercelHidden: ["team_corp"] });
+  harness({ vercelHidden: ["team_corp", "team_lab"] });
   const before = calls("vercel").length;
   const v = await sources.vercel();
-  assert.deepStrictEqual(v.teams.map((t) => [t.slug, t.watched]), [["acme", true], ["corp", false]]);
+  assert.deepStrictEqual(v.teams.map((t) => [t.slug, t.watched]), [["acme", true], ["corp", false], ["lab", false]]);
   assert.deepStrictEqual(v.blocked, []);
-  assert.ok(!calls("vercel").slice(before).some((c) => c.includes("team_corp")));
+  assert.ok(!calls("vercel").slice(before).some((c) => /team_(corp|lab)/.test(c)));
   harness({ vercelHidden: [] });
 });
 
@@ -191,53 +204,82 @@ test("Modal: a token past its expiry is signed out at once; a revoked one says s
   assert.deepStrictEqual([revoked.signedIn, revoked.expired, revoked.reason], [false, true, "Token not found"], "a changed profile is read again");
 });
 
-test("AWS: no login, a logged-out one, then the account's running resources and alarms", async () => {
+const awsConfig = (more = "") => write(path.join(home, ".aws", "config"), `[default]\nlogin_session = arn:aws:iam::123456789012:user/alex\nregion = us-east-1\n[profile dev]\nsso_session = acme\nsso_account_id = 210987654321\nsso_role_name = Developer\nregion = us-west-2\n[sso-session acme]\nsso_start_url = https://acme.awsapps.com/start\nsso_region = us-east-1\n${more}`);
+const awsSession = (profile, body = "{}") => write(path.join(home, ".aws", "login", "cache", `${profile}.json`), body);
+const ssoToken = (session, body = "{}") => write(path.join(home, ".aws", "sso", "cache", `${session}.json`), body);
+const profile = (a, name) => a.profiles.find((p) => p.name === name);
+
+test("AWS: every profile signs in its own way: aws login, aws sso login per SSO session; a signed-out one stands apart", async () => {
   const none = await sources.aws();
   assert.deepStrictEqual([none.signedIn, none.expired, none.login], [false, false, "aws login"]);
   assert.match(none.reason, /Unable to locate credentials/);
 
-  write(path.join(home, ".aws", "config"), "[default]\nlogin_session = arn:aws:iam::123456789012:user/alex\nregion = us-east-1\n");
+  awsConfig();
   const out = await sources.aws();
-  assert.deepStrictEqual([out.signedIn, out.expired], [false, true], "after aws logout: Log in again");
-  assert.match(out.reason, /Unable to load a existing login session/);
+  assert.deepStrictEqual(out.profiles.map((p) => [p.name, p.kind, p.signedIn, p.expired, p.login]), [
+    ["default", "login", false, true, "aws login"],
+    ["dev", "sso", false, false, "aws sso login --sso-session acme"],
+  ], "after aws logout: Log in again; an SSO session never signed in: Log in");
+  assert.match(profile(out, "default").reason, /Unable to load a existing login session/);
+  assert.strictEqual(profile(out, "dev").reason, "Error loading SSO Token: Token for acme does not exist");
+  assert.deepStrictEqual([out.signedIn, out.login, out.logins.map((l) => [l.login, l.profiles])], [false, "", [["aws login", ["default"]], ["aws sso login --sso-session acme", ["dev"]]]], "two logins to run: one per command");
 
-  write(path.join(home, ".aws", "login", "cache", "session.json"), "{}");
+  awsSession("default");
   fs.rmSync(process.env.FAKE_LOG, { force: true });
   process.env.AWS_ACCESS_KEY_ID = "AKIA-stray"; // the fake refuses to run with it set
   const a = await sources.aws();
   delete process.env.AWS_ACCESS_KEY_ID;
-  assert.deepStrictEqual([a.signedIn, a.account, a.alias, a.role, a.session, a.region, a.regions], [true, "123456789012", "acme-prod", "AdministratorAccess", "alex", "us-east-1", ["us-east-1"]]);
-  assert.deepStrictEqual(a.instances.map((i) => [i.id, i.name, i.state]), [["i-1", "web-1", "running"], ["i-2", "ci", "stopped"]], "running first");
+  assert.deepStrictEqual([a.signedIn, a.partial, profile(a, "dev").signedIn], [true, true, false], "default reads while dev is signed out");
+  const d = profile(a, "default");
+  assert.deepStrictEqual([d.account, d.alias, d.role, d.session, d.region], ["123456789012", "acme-prod", "AdministratorAccess", "alex", "us-east-1"]);
+  assert.deepStrictEqual(a.instances.map((i) => [i.id, i.name, i.state, i.profile]), [["i-1", "web-1", "running", "default"], ["i-2", "ci", "stopped", "default"]], "running first");
   assert.strictEqual(a.instances[0].url, "https://us-east-1.console.aws.amazon.com/ec2/home?region=us-east-1#InstanceDetails:instanceId=i-1");
   assert.deepStrictEqual(a.clusters.map((c) => [c.name, c.tasks, c.services]), [["prod", 7, 3]]);
-  assert.deepStrictEqual([a.databases.map((d) => d.id), a.kubernetes.map((k) => k.name), a.buckets, a.available], [["orders-us-east-1"], ["ml"], 3, ["eu-west-1", "us-east-1", "us-west-2"]]);
-  assert.deepStrictEqual(a.counts["us-east-1"], { instances: 2, running: 1, tasks: 7, services: 3, functions: 3, databases: 1, kubernetes: 1 });
+  assert.deepStrictEqual([a.databases.map((x) => x.id), a.kubernetes.map((k) => k.name), a.buckets, a.available], [["orders-us-east-1"], ["ml"], { default: 3 }, ["eu-west-1", "us-east-1", "us-west-2"]]);
+  assert.deepStrictEqual(a.counts.default["us-east-1"], { instances: 2, running: 1, tasks: 7, services: 3, functions: 3, databases: 1, kubernetes: 1 });
   const log = calls("aws");
-  const stsEnd = log.findIndex((l) => l.startsWith("aws end sts"));
-  assert.ok(log[0].startsWith("aws start sts") && log.slice(1, stsEnd).every((l) => !l.startsWith("aws start")), "the identity call runs alone before the rest");
+  const starts = log.filter((l) => l.startsWith("aws start sts"));
+  const ends = log.filter((l) => l.startsWith("aws end sts"));
+  assert.ok(log.indexOf(ends[0]) < log.indexOf(starts[1]), "the identity calls run one at a time: each may renew a login");
+  assert.ok(log.slice(0, log.indexOf(ends[0])).every((l) => !/^aws start (?!sts|configure)/.test(l)), "and before the rest");
+
+  ssoToken("acme");
+  const both = await sources.aws();
+  assert.deepStrictEqual([both.partial, profile(both, "dev").signedIn, profile(both, "dev").alias, profile(both, "dev").role], [false, true, "acme-dev", "Developer"], "aws sso login is picked up at once, not after the cache's five minutes");
+  assert.deepStrictEqual(both.instances.filter((i) => i.profile === "dev").map((i) => [i.id, i.region]), [["i-9", "us-west-2"]], "each profile in its own region");
+  assert.deepStrictEqual(both.regions.sort(), ["us-east-1", "us-west-2"]);
+
+  ssoToken("acme", '{"expired": true}');
+  const lapsed = await sources.aws({ refresh: true }); // all signed in, the feed keeps its cache's time: the next read finds the expiry
+  assert.deepStrictEqual([lapsed.signedIn, lapsed.partial, profile(lapsed, "dev").signedIn, profile(lapsed, "dev").expired], [true, true, false, true]);
+  assert.strictEqual(profile(lapsed, "dev").reason, "Error when retrieving token from sso: Token has expired and refresh failed", "the SSO expiry, for that profile only");
+  assert.ok(!lapsed.instances.some((i) => i.profile === "dev"));
 });
 
-test("AWS: the regions Settings watches, a service you can't read, an SSO profile, an expired session", async () => {
-  harness({ awsRegions: ["us-east-1", "eu-west-1"] });
+test("AWS: profiles and regions Settings picks, a service a role can't read, older SSO and key profiles, everything expired", async () => {
+  harness({ awsHidden: ["dev"], awsRegions: ["us-east-1", "eu-west-1"] });
   process.env.FAKE_AWS_RDS = "deny";
+  fs.rmSync(process.env.FAKE_LOG, { force: true });
   try {
     const a = await sources.aws();
-    assert.deepStrictEqual(a.regions, ["us-east-1", "eu-west-1"]);
+    assert.deepStrictEqual([profile(a, "dev").watched, a.partial, a.regions], [false, false, ["us-east-1", "eu-west-1"]], "a profile turned off isn't read, and isn't a sign-out");
+    assert.ok(!calls("aws").some((l) => / dev \d+$/.test(l)), "not one call as dev");
     assert.deepStrictEqual(a.alarms.map((x) => [x.name, x.region]), [["5xx high", "eu-west-1"]]);
     assert.deepStrictEqual(a.instances.map((i) => i.id).sort(), ["i-1", "i-2", "i-3"]);
     assert.deepStrictEqual(a.databases, []);
     assert.match(a.errors.rds, /^us-east-1: An error occurred \(AccessDenied\)/, "RDS says why; the rest loads");
   } finally {
     delete process.env.FAKE_AWS_RDS;
-    harness({ awsRegions: [] });
+    harness({ awsHidden: [], awsRegions: [] });
   }
 
-  write(path.join(home, ".aws", "config"), "[default]\nlogin_session = arn:aws:iam::123456789012:user/alex\nregion = us-east-1\n[profile dev]\nsso_session = acme\n");
-  process.env.AWS_PROFILE = "dev";
-  assert.strictEqual(logins.login("aws").login, "aws sso login --profile dev");
-  delete process.env.AWS_PROFILE;
+  awsConfig("[profile legacy]\nsso_start_url = https://old.awsapps.com/start\nsso_region = us-east-1\n[profile ci]\ncredential_process = /usr/local/bin/creds\n");
+  assert.deepStrictEqual(["legacy", "ci"].map((p) => logins.login("aws", logins.awsLogin(p)).login), ["aws sso login --profile legacy", ""], "an SSO profile without a session logs in by profile; keys have no login");
 
-  write(path.join(home, ".aws", "login", "cache", "session.json"), '{"expired": true}');
-  const out = await sources.aws({ refresh: true }); // signed in, a feed keeps its cache's time; ⌘R reads it now
-  assert.deepStrictEqual([out.signedIn, out.expired, out.reason], [false, true, "Your session has expired. Please reauthenticate using 'aws login'."]);
+  awsConfig();
+  awsSession("default", '{"expired": true}');
+  ssoToken("acme", '{"expired": true}');
+  const out = await sources.aws({ refresh: true });
+  assert.deepStrictEqual([out.signedIn, out.expired], [false, true], "every profile signed out: the page is Signed out");
+  assert.strictEqual(profile(out, "default").reason, "Your session has expired. Please reauthenticate using 'aws login'.");
 });

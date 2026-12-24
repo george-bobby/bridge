@@ -33,7 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             let chat = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_CHAT"]
             if let s = model.boardSessions.first(where: { $0.id == chat }) ?? model.boardSessions.first(where: { $0.worked }) { pages.append(("chat", .session(s.id))) }
             pages.append(("palette", .board))
-            pages += [("vercel-out", .vercel), ("modal-out", .modal), ("aws-out", .aws), ("sources-out", .settings)]
+            pages += [("vercel-out", .vercel), ("modal-out", .modal), ("aws-out", .aws), ("sources-out", .settings), ("vercel-sso", .vercel), ("aws-partial", .aws), ("sources-sso", .settings)]
             pages.append(("import", .home))
             pages += [("archive-dialog", .sessions), ("archive-dirty", .sessions)]
             if let last = pages.first(where: { $0.0 == "chat" }) {
@@ -118,12 +118,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 } else if name == "restart-owed" {
                     model.restart = JSON(any: ["stale": [".env", "server/"]])
                 } else { model.restart = restart }
-                // The sources on a CLI's login, signed out: their pages, sidebar rows and Settings › Sources (the demo is signed in).
-                if name.hasSuffix("-out") {
-                    let out = { (cmd: String) in JSON(any: ["configured": true, "signedIn": false, "expired": true, "login": cmd, "loginCommand": cmd] as [String: Any]) }
-                    (model.vercel, model.modal, model.aws) = (out("vercel login"), out("modal token new"), out("aws login"))
-                } else if model.signedOut(.vercel) { (model.vercel, model.modal, model.aws) = feeds }
-                if name == "sources-out" { model.settingsPane = "sources" }
+                // The sources on a CLI's login signed out, or a Vercel team needing SSO and an AWS profile signed out (Logins.swift).
+                model.snapshotLogins(name, feeds)
+                if name == "sources-out" || name == "sources-sso" { model.settingsPane = "sources" }
                 if name == "mcp-tools" || name == "mcp-add" { model.settingsPane = "servers" }
                 // Settings › Tokens with the Workers' MCP picker open.
                 if name == "tokens-mcp" { model.settingsPane = "tokens" }

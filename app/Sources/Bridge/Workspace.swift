@@ -93,7 +93,7 @@ struct Sidebar: View {
         case .modal:
             NavItem(icon: k.icon, label: k.label, route: k.route, count: model.modal["containers"].array.count)
         case .aws:
-            let running = model.aws["counts"].object.values.reduce(0) { $0 + $1["running"].int }
+            let running = model.aws["counts"].object.values.flatMap { $0.object.values }.reduce(0) { $0 + $1["running"].int }
             NavItem(icon: k.icon, label: k.label, route: k.route, badge: model.awsAlarms.count, count: running, hot: !model.awsAlarms.isEmpty)
         case .granola:
             NavItem(icon: k.icon, label: k.label, route: k.route, count: model.granolaNotes.filter { Calendar.current.isDateInToday(Date(timeIntervalSince1970: Fmt.iso($0["createdAt"].string))) }.count)

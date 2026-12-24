@@ -1003,44 +1003,58 @@ function modalApp(id) {
   };
 }
 
-// AWS on the CLI's login: a fictional account in two regions (the regions Settings watches).
+// AWS on the CLI's logins: a production account on `aws login` and a staging
+// one on SSO, each in its own region (or the regions Settings watches).
 function aws() {
   const ago = (s) => (now() - s) * 1000;
   const host = (r) => `https://${r}.console.aws.amazon.com`;
-  const picked = (demoHarness().awsRegions || []).filter((r) => ["us-east-1", "eu-west-1"].includes(r));
-  const regions = picked.length ? picked : ["us-east-1", "eu-west-1"];
-  const i = (id, name, type, state, r, launched) => ({ id, name, type, state, zone: `${r}a`, launchedAt: ago(launched), region: r, url: `${host(r)}/ec2/home?region=${r}#InstanceDetails:instanceId=${id}` });
-  const c = (name, tasks, services, r) => ({ name, status: "active", tasks, pending: 0, services, region: r, url: `${host(r)}/ecs/v2/clusters/${name}/services?region=${r}` });
-  const db = (id, engine, size, status, r) => ({ id, engine, size, status, region: r, url: `${host(r)}/rds/home?region=${r}#database:id=${id};is-cluster=false` });
-  const a = (name, metric, reason, since, r) => ({ name, metric, reason, since: ago(since), region: r, url: `${host(r)}/cloudwatch/home?region=${r}#alarmsV2:alarm/${name}` });
+  const h = demoHarness();
+  const off = new Set(h.awsHidden || []);
+  const picked = (h.awsRegions || []).filter((r) => ["us-east-1", "eu-west-1"].includes(r));
+  const PROFILES = [
+    { name: "default", kind: "login", sso: "", region: "us-east-1", login: "aws login", account: "123456789012", alias: "acme-prod", role: "AdministratorAccess" },
+    { name: "staging", kind: "sso", sso: "acme", region: "eu-west-1", login: "aws sso login --sso-session acme", account: "210987654321", alias: "acme-staging", role: "Developer" },
+  ];
+  const profiles = PROFILES.map((p) => ({
+    ...p, loginCommand: p.login, watched: !off.has(p.name), signedIn: true, session: "alex",
+    arn: `arn:aws:sts::${p.account}:assumed-role/AWSReservedSSO_${p.role}_0123456789abcdef/alex`,
+  }));
+  const live = profiles.filter((p) => p.watched);
+  const regionsOf = (p) => (picked.length ? picked : [p.region]);
+  const i = (id, name, type, state, profile, r, launched) => ({ id, name, type, state, zone: `${r}a`, launchedAt: ago(launched), profile, region: r, url: `${host(r)}/ec2/home?region=${r}#InstanceDetails:instanceId=${id}` });
+  const c = (name, tasks, services, profile, r) => ({ name, status: "active", tasks, pending: 0, services, profile, region: r, url: `${host(r)}/ecs/v2/clusters/${name}/services?region=${r}` });
+  const db = (id, engine, size, status, profile, r) => ({ id, engine, size, status, profile, region: r, url: `${host(r)}/rds/home?region=${r}#database:id=${id};is-cluster=false` });
+  const a = (name, metric, reason, since, profile, r) => ({ name, metric, reason, since: ago(since), profile, region: r, url: `${host(r)}/cloudwatch/home?region=${r}#alarmsV2:alarm/${name}` });
   const all = {
     instances: [
-      i("i-0a1b2c3d4e5f60001", "storefront-web-1", "m7g.large", "running", "us-east-1", 9 * DAY),
-      i("i-0a1b2c3d4e5f60002", "storefront-web-2", "m7g.large", "running", "us-east-1", 9 * DAY),
-      i("i-0a1b2c3d4e5f60003", "search-indexer", "c7g.xlarge", "running", "us-east-1", 2 * DAY),
-      i("i-0a1b2c3d4e5f60004", "bastion", "t4g.micro", "running", "us-east-1", 40 * DAY),
-      i("i-0a1b2c3d4e5f60005", "ci-runner-3", "c7g.2xlarge", "stopped", "us-east-1", 3 * DAY),
-      i("i-0e1f2a3b4c5d60006", "storefront-web-eu-1", "m7g.large", "running", "eu-west-1", 9 * DAY),
+      i("i-0a1b2c3d4e5f60001", "storefront-web-1", "m7g.large", "running", "default", "us-east-1", 9 * DAY),
+      i("i-0a1b2c3d4e5f60002", "storefront-web-2", "m7g.large", "running", "default", "us-east-1", 9 * DAY),
+      i("i-0a1b2c3d4e5f60003", "search-indexer", "c7g.xlarge", "running", "default", "us-east-1", 2 * DAY),
+      i("i-0a1b2c3d4e5f60004", "bastion", "t4g.micro", "running", "default", "us-east-1", 40 * DAY),
+      i("i-0a1b2c3d4e5f60005", "ci-runner-3", "c7g.2xlarge", "stopped", "default", "us-east-1", 3 * DAY),
+      i("i-0e1f2a3b4c5d60006", "storefront-web-staging", "m7g.large", "running", "staging", "eu-west-1", 9 * DAY),
     ],
-    clusters: [c("storefront-prod", 12, 4, "us-east-1"), c("workers", 6, 3, "us-east-1"), c("staging", 0, 2, "us-east-1"), c("storefront-eu", 4, 2, "eu-west-1")],
-    databases: [db("storefront-prod", "aurora-postgresql", "db.r7g.large", "available", "us-east-1"), db("orders-replica", "postgres", "db.r7g.large", "available", "us-east-1"), db("storefront-eu", "aurora-postgresql", "db.r7g.large", "available", "eu-west-1")],
-    kubernetes: [{ name: "ml-inference", region: "us-east-1", url: `${host("us-east-1")}/eks/home?region=us-east-1#/clusters/ml-inference` }],
+    clusters: [c("storefront-prod", 12, 4, "default", "us-east-1"), c("workers", 6, 3, "default", "us-east-1"), c("staging", 0, 2, "default", "us-east-1"), c("storefront-staging", 4, 2, "staging", "eu-west-1")],
+    databases: [db("storefront-prod", "aurora-postgresql", "db.r7g.large", "available", "default", "us-east-1"), db("orders-replica", "postgres", "db.r7g.large", "available", "default", "us-east-1"), db("storefront-staging", "aurora-postgresql", "db.r7g.large", "available", "staging", "eu-west-1")],
+    kubernetes: [{ name: "ml-inference", profile: "default", region: "us-east-1", url: `${host("us-east-1")}/eks/home?region=us-east-1#/clusters/ml-inference` }],
     alarms: [
-      a("checkout-5xx-rate-eu", "AWS/ApplicationELB · HTTPCode_Target_5XX_Count", "Threshold Crossed: 1 datapoint [41.0] was greater than the threshold (25.0).", 1900, "eu-west-1"),
-      a("orders-db-cpu-high", "AWS/RDS · CPUUtilization", "Threshold Crossed: 3 datapoints were greater than the threshold (80.0).", 2 * 3600, "us-east-1"),
+      a("checkout-5xx-rate-staging", "AWS/ApplicationELB · HTTPCode_Target_5XX_Count", "Threshold Crossed: 1 datapoint [41.0] was greater than the threshold (25.0).", 1900, "staging", "eu-west-1"),
+      a("orders-db-cpu-high", "AWS/RDS · CPUUtilization", "Threshold Crossed: 3 datapoints were greater than the threshold (80.0).", 2 * 3600, "default", "us-east-1"),
     ],
   };
-  const keep = (list) => list.filter((x) => regions.includes(x.region));
+  const keep = (list) => list.filter((x) => live.some((p) => p.name === x.profile && regionsOf(p).includes(x.region)));
   const out = Object.fromEntries(Object.entries(all).map(([k, v]) => [k, keep(v)]));
-  const counts = Object.fromEntries(regions.map((r) => {
-    const ins = out.instances.filter((x) => x.region === r), cl = out.clusters.filter((x) => x.region === r);
-    return [r, { instances: ins.length, running: ins.filter((x) => x.state === "running").length, tasks: cl.reduce((s, x) => s + x.tasks, 0), services: cl.reduce((s, x) => s + x.services, 0), functions: r === "us-east-1" ? 48 : 9, databases: out.databases.filter((x) => x.region === r).length, kubernetes: out.kubernetes.filter((x) => x.region === r).length }];
-  }));
+  const counts = Object.fromEntries(live.map((p) => [p.name, Object.fromEntries(regionsOf(p).map((r) => {
+    const mine = (k) => out[k].filter((x) => x.profile === p.name && x.region === r);
+    const cl = mine("clusters");
+    return [r, { instances: mine("instances").length, running: mine("instances").filter((x) => x.state === "running").length, tasks: cl.reduce((s, x) => s + x.tasks, 0), services: cl.reduce((s, x) => s + x.services, 0), functions: p.name === "default" ? 48 : 9, databases: mine("databases").length, kubernetes: mine("kubernetes").length }];
+  }))]));
   return {
-    configured: true, signedIn: true, login: "aws login", loginCommand: "aws login",
-    profile: "default", account: "123456789012", arn: "arn:aws:sts::123456789012:assumed-role/AWSReservedSSO_AdministratorAccess_0123456789abcdef/alex", role: "AdministratorAccess", session: "alex", alias: "acme-prod",
-    region: "us-east-1", regions, available: ["ap-northeast-1", "ap-south-1", "ap-southeast-2", "ca-central-1", "eu-central-1", "eu-west-1", "eu-west-2", "sa-east-1", "us-east-1", "us-east-2", "us-west-1", "us-west-2"],
-    ...out, counts, buckets: 37, errors: {},
+    configured: true, signedIn: live.length > 0, partial: false, login: "", loginCommand: "", logins: [],
+    profiles,
+    regions: [...new Set(live.flatMap(regionsOf))],
+    available: ["ap-northeast-1", "ap-south-1", "ap-southeast-2", "ca-central-1", "eu-central-1", "eu-west-1", "eu-west-2", "sa-east-1", "us-east-1", "us-east-2", "us-west-1", "us-west-2"],
+    ...out, counts, buckets: Object.fromEntries(live.map((p) => [p.name, p.name === "default" ? 37 : 6])), errors: {},
     at: Date.now(),
   };
 }

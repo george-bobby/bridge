@@ -33,15 +33,15 @@ Bridge reads Slack as you, with a user token from a small Slack app you install 
 
 ## CLI logins
 
-Vercel, Modal and AWS use their command-line tool's own login: `vercel login`, `modal token new`, and `aws login` (or `aws sso login` for an SSO profile). Bridge never sees a token.
+Vercel, Modal and AWS use their command-line tool's own login: `vercel login`, `modal token new`, and `aws login` or `aws sso login` (IAM Identity Center) for AWS profiles. Bridge never sees a token. SSO works the way each tool does it: the sign-in page in your browser is your company's.
 
 - **Log in**: the button in Settings › Sources or on the source's page runs that login in the terminal panel. The tool opens your browser, and anything it asks is answered right there. The page fills in once you're signed in; no restart.
-- **Signed out**: when a login expires or is revoked, the page and its sidebar row say **Signed out** instead of showing errors, and Bridge stops calling the tool until you log in again, here or in any terminal.
+- **Signed out**: when a login expires or is revoked, the page and its sidebar row say **Signed out** instead of showing errors, and Bridge stops calling the tool until you log in again, here or in any terminal. When only part is signed out (one AWS profile, one Vercel team that needs SSO), that part says so with its own button and the rest keeps working.
 - **Not installed**: the page offers to install the tool (`npm i -g vercel`, `uv tool install modal`, `brew install awscli`).
 
 ## Vercel
 
-Bridge reads Vercel as the `vercel` CLI's login. Settings › Sources › Vercel lists your teams, each with a switch: all are read until you turn one off. A team the login can't read (one that enforces SAML it hasn't signed in to) is listed as blocked.
+Bridge reads Vercel as the `vercel` CLI's login. Settings › Sources › Vercel lists your teams, each with a switch: all are read until you turn one off. A team that enforces SAML SSO your login hasn't signed in to says **Needs SSO** on the page and in Settings; **Log in with SSO** runs the CLI's own SSO sign-in for that team, and the other teams keep working meanwhile. A team the login can't read for another reason says why.
 
 The Vercel page shows deployments across the teams you picked; its header narrows to one team. Open one in Bridge (a browser tab beside the session on that branch), in your browser or in Vercel.
 
@@ -65,15 +65,15 @@ The Datadog page shows monitors that are alerting, warning or missing data, and 
 
 ## Modal
 
-Bridge reads Modal as the `modal` CLI's active profile. When your workspace caps how long a token lasts, Settings shows when yours expires, and the page turns to Signed out when it does.
+Bridge reads Modal as the `modal` CLI's active profile. A Modal login is a token: `modal token new` gets a new one through your browser, signing in with your workspace's SSO if it uses one. When your workspace caps how long a token lasts, Settings shows when yours expires, and the page turns to Signed out when it does.
 
 The Modal page shows apps per environment with their functions and web endpoints, live containers, GPU spend and this month's bill (the bill needs a workspace manager). It's read-only.
 
 ## AWS
 
-Bridge reads AWS as the `aws` CLI's default profile (or `AWS_PROFILE`), signed in with `aws login`. Settings › Sources › AWS picks the regions it reads; the profile's own region by default.
+Bridge reads every AWS profile the `aws` CLI knows, each signed in its own way: an SSO profile with `aws sso login` (one login signs in every profile on that SSO session), a console login with `aws login`. Settings › Sources › AWS lists the profiles with how each signs in, who it is, a **Log in** button and a switch (all are read until you turn one off), and picks the regions: each profile's own region by default. A profile whose login ended says so at the top of the page with its own **Log in again**, while the others keep showing.
 
-The AWS page shows the account and your role, counts for EC2, ECS, Lambda, RDS, EKS and S3, what's running (instances, ECS clusters with tasks, databases, Kubernetes clusters) and the CloudWatch alarms that are firing, which badge the sidebar. Its header narrows to one region, and everything opens in the AWS console. It's read-only; a service your role can't read says so and the rest still loads.
+The AWS page shows the accounts and your roles, counts for EC2, ECS, Lambda, RDS, EKS and S3, what's running (instances, ECS clusters with tasks, databases, Kubernetes clusters) and the CloudWatch alarms that are firing, which badge the sidebar. Its header narrows to one profile and one region, and everything opens in the AWS console. It's read-only; a service your role can't read says so and the rest still loads.
 
 ## Dev servers
 

@@ -160,6 +160,7 @@ struct VercelView: View {
             PageHeader(title: "Vercel", subtitle: feed["signedIn"].bool ? feed["user"].nonEmpty.map { "@\($0)" } ?? "" : "", icon: SourceKind.vercel.icon) { actions }
             if let e = model.errors["vercel"], !e.isEmpty { ErrorBar(text: e) }
             if feed["signedIn"].bool, !blocked.isEmpty { ErrorBar(text: blockedText) }
+            if feed["signedIn"].bool { ForEach(teams.filter { $0["needsSso"].bool }, id: \.self) { VercelSSOBar(team: $0) } }
             content
         }
     }
@@ -206,12 +207,29 @@ struct VercelView: View {
 }
 
 extension VercelView {
-    /// Teams the login couldn't read (one that enforces SAML, say).
+    /// Teams the login can't read for a reason other than SSO, in the CLI's words.
     var blocked: [JSON] { feed["blocked"].array }
     var blockedText: String {
-        let names = blocked.map(\.["team"].string).joined(separator: ", ")
-        if blocked.allSatisfy({ $0["saml"].bool }) { return "Can't read \(names): it enforces SAML, and this login hasn't signed in to it" }
-        return "Can't read \(names): " + blocked.map(\.["reason"].string).joined(separator: "; ")
+        "Can't read " + blocked.map { "\($0["team"].string): \($0["reason"].string)" }.joined(separator: "; ")
+    }
+}
+
+/// A watched team that enforces SAML SSO the CLI's login hasn't signed in to; the other teams keep reading.
+struct VercelSSOBar: View {
+    @Environment(AppModel.self) var model
+    let team: JSON
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "lock").font(.system(size: 11.5)).foregroundStyle(T.text3)
+            Text("\(team["name"].string) needs SSO").font(T.ui(12, .medium)).foregroundStyle(T.text2)
+            Text("It enforces SAML, and this login hasn't signed in to it").font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1)
+            Spacer()
+            LoginButton(login: model.ssoLogin(team), label: "Log in with SSO", small: true)
+        }
+        .padding(.horizontal, 20).frame(height: 40)
+        .background(T.raised.opacity(0.55))
+        .overlay(alignment: .bottom) { Rectangle().fill(T.line).frame(height: 1) }
     }
 }
 
