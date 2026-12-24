@@ -277,40 +277,65 @@ function forget(urls = []) {
   }
 }
 
+const UNSEEN = /Could not resolve to a (Repository|PullRequest)|HTTP 404/i;
+
 function ghProblem(message, [, owner, repo, number], as) {
   const m = String(message || "");
   if (/IP allow list/i.test(m)) return `${owner} allows only listed IP addresses, and this Mac's isn't one. Put a gh wrapper that goes through an allowed network first in Extra PATH (Settings › Advanced), then restart the server.`;
-  if (/Could not resolve to a (Repository|PullRequest)|HTTP 404/i.test(m)) return `${as} can't see #${number} in ${owner}/${repo}, or it doesn't exist. In Settings › Projects, give this chat's project a GitHub account that can.`;
+  if (UNSEEN.test(m) && Array.isArray(as)) return `None of gh's accounts (${as.join(", ")}) can see #${number} in ${owner}/${repo}, or it doesn't exist. Log in to one that can with gh auth login.`;
+  if (UNSEEN.test(m)) return `${as} can't see #${number} in ${owner}/${repo}, or it doesn't exist. In Settings › Projects, give this chat's project a GitHub account that can.`;
   if (/ENOENT/.test(m)) return "Bridge can't find gh. Install it, or add its folder to Extra PATH (Settings › Advanced).";
   if (/gh auth login|HTTP 401/i.test(m)) return `gh isn't logged in as ${as}: run gh auth login.`;
   const line = m.split("\n")[0].trim();
   return line.length > 200 ? `${line.slice(0, 199)}…` : line || "gh failed without saying why";
 }
 
-/** A PR's review state, checks and comments, by URL, read as `account` (else gh's active one). */
+/**
+ * A PR's review state, checks and comments, by URL, read as `account` (the
+ * chat's project's); with none, as gh's accounts in turn, its active one
+ * first, as the GitHub page reads them all: the first that can see it.
+ */
 async function activity(prUrl, { refresh = false, account = null } = {}) {
   const m = String(prUrl || "").match(PR_KEY);
   if (!m || /^\.+$/.test(m[2])) throw new Error(prUrl ? "That isn't a GitHub pull request link" : "This chat links no pull request");
   const login = (account && account.login) || "";
   const host = (account && account.host) || "github.com";
-  const fail = async (e) => {
-    const active = login || ((await accounts.list()).find((a) => a.active && a.host === host) || {}).login;
-    throw new Error(ghProblem(e.message, m, active || "gh's active account"));
-  };
+  const others = async () => (await accounts.list()).filter((a) => a.host === host).sort((a, b) => b.active - a.active).map((a) => a.login);
   if (env.demo) {
     try {
       return { pr: require("./demo").prActivity(prUrl) };
     } catch (e) {
-      return fail(e);
+      throw new Error(ghProblem(e.message, m, login || (await others())[0] || "gh's active account"));
     }
   }
   const key = m[0];
   const hit = activityCache.get(key);
   if (!refresh && hit && Date.now() - hit.at < ACTIVITY_TTL) return hit.data;
-  const token = login ? await accounts.tokenFor(login, host) : "";
-  const extra = token ? { GH_TOKEN: token, GH_HOST: host } : {};
-  const [view, inline, head] = await Promise.all([
-    gh(["pr", "view", key, "--json", PR_JSON], undefined, extra).catch(fail),
+  const logins = login ? [login] : await others();
+  const tries = logins.length ? logins : [""];
+  let view = null;
+  let extra = {};
+  let failure = null; // [error, the account it came as]
+  for (const l of tries) {
+    const token = l ? await accounts.tokenFor(l, host) : "";
+    extra = token ? { GH_TOKEN: token, GH_HOST: host } : {};
+    try {
+      view = await gh(["pr", "view", key, "--json", PR_JSON], undefined, extra);
+      break;
+    } catch (e) {
+      // Only "can't see it" is worth asking the next account: an IP allow list or a missing gh refuses them all.
+      if (!UNSEEN.test(e.message)) {
+        failure = [e, l];
+        break;
+      }
+      failure = failure || [e, l];
+    }
+  }
+  if (view == null) {
+    const [e, l] = failure;
+    throw new Error(ghProblem(e.message, m, UNSEEN.test(e.message) && tries.length > 1 ? tries : l || "gh's active account"));
+  }
+  const [inline, head] = await Promise.all([
     gh(["api", `repos/${m[1]}/${m[2]}/pulls/${m[3]}/comments?per_page=100`], undefined, extra).then((o) => JSON.parse(o || "[]")).catch(() => []),
     gh(["api", "graphql", "-f", `query=${HEAD_QUERY}`, "-f", `owner=${m[1]}`, "-f", `name=${m[2]}`, "-F", `number=${m[3]}`], undefined, extra)
       .then((o) => {

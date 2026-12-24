@@ -119,6 +119,8 @@ test("PR activity reads as the project's account, and a refusal comes back as on
     'case "$*" in',
     `  "auth status --json hosts") echo '{"hosts":{"github.com":[{"login":"alex","active":true,"state":"success"},{"login":"alex-work","active":false,"state":"success"}]}}' ;;`,
     '  "auth token --user alex-work --hostname github.com") echo tok-work ;;',
+    '  "auth token --user alex --hostname github.com") echo tok-alex ;;',
+    `  "pr view https://github.com/acme/web/pull/9 --json "*) echo "GraphQL: Could not resolve to a PullRequest with the number of 9. (repository.pullRequest)" >&2; exit 1 ;;`,
     `  *globex*) echo '${walled}' >&2; exit 1 ;;`,
     '  "pr view https://github.com/acme/web/pull/7 --json "*)',
     `    if [ "$GH_TOKEN" = tok-work ]; then echo '${view}'; else echo "GraphQL: Could not resolve to a Repository with the name 'acme/web'. (repository)" >&2; exit 1; fi ;;`,
@@ -134,11 +136,17 @@ test("PR activity reads as the project's account, and a refusal comes back as on
     assert.match(e.message, /^globex allows only listed IP addresses, and this Mac's isn't one\. Put a gh wrapper .* first in Extra PATH \(Settings › Advanced\), then restart the server\.$/);
     return true;
   });
-  await assert.rejects(changes.activity("https://github.com/acme/web/pull/7"), /^Error: alex can't see #7 in acme\/web, or it doesn't exist\. In Settings › Projects/);
+  await assert.rejects(changes.activity("https://github.com/acme/web/pull/7", { account: { login: "alex", host: "github.com" } }), /^Error: alex can't see #7 in acme\/web, or it doesn't exist\. In Settings › Projects/);
   const { pr } = await changes.activity("https://github.com/acme/web/pull/7", { account: { login: "alex-work", host: "github.com" } });
   assert.deepStrictEqual([pr.number, pr.title], [7, "Seven"]);
   const calls = fs.readFileSync(log, "utf8");
   assert.ok(calls.includes("tok-work|pr view"), "read with the project's token");
+  // No account on the project: gh's accounts in turn, as the GitHub page reads them all.
+  fs.writeFileSync(log, "");
+  const any = await changes.activity("https://github.com/acme/web/pull/7", { refresh: true });
+  assert.strictEqual(any.pr.number, 7);
+  assert.deepStrictEqual(fs.readFileSync(log, "utf8").split("\n").filter((l) => l.includes("pr view")).map((l) => l.split("|")[0]), ["tok-alex", "tok-work"], "the active account first, then the one that can see it");
+  await assert.rejects(changes.activity("https://github.com/acme/web/pull/9"), /^Error: None of gh's accounts \(alex, alex-work\) can see #9 in acme\/web/);
   assert.ok(!calls.includes("auth switch"));
 
   env.extraPath = path.join(tmp, "nothing-here");
