@@ -377,6 +377,7 @@ struct GranolaView: View {
                     detail.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
                 .task(id: current) { await loadNote() }
+                .onReload { await loadNote(refresh: $0) }
             }
         }
     }
@@ -417,12 +418,13 @@ struct GranolaView: View {
         }
     }
 
-    func loadNote() async {
+    /// `refresh` nil: another note, so the old one goes at once; otherwise ⌘R (false) or ⇧⌘R (true) keeps it up while it's read.
+    func loadNote(refresh: Bool? = nil) async {
         let id = current
         guard !id.isEmpty else { return }
-        note.v = .null
+        if refresh == nil { note.v = .null }
         let out: JSON
-        do { out = try await API.get("/api/sources/granola/\(API.q(id))") } catch { out = .obj(["error": .str(error.localizedDescription)]) }
+        do { out = try await API.get("/api/sources/granola/\(API.q(id))\(refresh == true ? "?refresh=1" : "")") } catch { out = .obj(["error": .str(error.localizedDescription)]) }
         if current == id { note.v = out }
     }
 }
@@ -737,6 +739,7 @@ struct ModalAppDetail: View {
             }
         }
         .task(id: app["id"].string) { await load() }
+        .onReload { await load(refresh: $0) }
     }
 
     var header: some View {
@@ -785,11 +788,12 @@ struct ModalAppDetail: View {
         }
     }
 
-    func load() async {
-        out.v = .null
+    /// `refresh` nil: another app, so the old one goes at once; otherwise ⌘R (false) or ⇧⌘R (true) keeps it up while it's read.
+    func load(refresh: Bool? = nil) async {
+        if refresh == nil { out.v = .null }
         let id = app["id"].string
         guard !id.isEmpty else { return }
-        do { out.v = try await API.get("/api/sources/modal/\(API.q(id))?env=\(API.q(app["env"].string))") } catch { out.v = .obj(["error": .str(error.localizedDescription)]) }
+        do { out.v = try await API.get("/api/sources/modal/\(API.q(id))?env=\(API.q(app["env"].string))\(refresh == true ? "&refresh=1" : "")") } catch { out.v = .obj(["error": .str(error.localizedDescription)]) }
     }
 }
 

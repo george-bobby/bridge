@@ -57,6 +57,10 @@ struct ProjectAutomation: View {
                 if let out = try? await API.get("/api/github/accounts") { accounts.v = out["accounts"].array }
                 if model.identity.isNull { await model.loadIdentity() }
             }
+            .onReload { fresh in
+                _ = await mcp.load(.claude, project: p.id, refresh: fresh)
+                if let out = try? await API.get("/api/github/accounts\(fresh ? "?refresh=1" : "")") { accounts.v = out["accounts"].array }
+            }
         }
     }
 

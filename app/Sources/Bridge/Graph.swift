@@ -42,6 +42,7 @@ struct SourceControlView: View {
             }
         }
         .onAppear { load() }
+        .onReload { _ in load() }
     }
 
     var sidebar: some View {

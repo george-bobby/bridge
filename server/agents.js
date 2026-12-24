@@ -326,13 +326,16 @@ const CLAUDE_MODELS = [
  * skills, plugins, with descriptions) and its model menu (aliases, versions,
  * effort levels). Both come back in the answer to the stream-json
  * `initialize` handshake, which costs no tokens: nothing is sent to a model.
- * Cached per folder for ten minutes.
+ * Cached per folder for ten minutes; a skill or plugin changed through
+ * Bridge drops them all (`forgetProbes`).
  */
+const PROBE_TTL = 10 * 60_000;
 const probes = new Map();
+const forgetProbes = () => probes.clear();
 function claudeProbe(dir, { refresh = false } = {}) {
   const key = dir || "";
   const hit = probes.get(key);
-  if (hit && !refresh && Date.now() - hit.at < 10 * 60_000) return hit.promise;
+  if (hit && !refresh && Date.now() - hit.at < PROBE_TTL) return hit.promise;
   const promise = new Promise((resolve) => {
     const { spawn } = require("child_process");
     const bin = env.claudeBin;
@@ -377,9 +380,12 @@ function claudeProbe(dir, { refresh = false } = {}) {
     });
     child.stdin.write(JSON.stringify({ type: "control_request", request_id: "probe", request: { subtype: "initialize", hooks: {} } }) + "\n");
   });
-  probes.set(key, { at: Date.now(), promise });
+  // One entry per folder asked about (each worktree is one): the expired ones go.
+  for (const [k, v] of probes) if (Date.now() - v.at >= PROBE_TTL) probes.delete(k);
+  const entry = { at: Date.now(), promise };
+  probes.set(key, entry);
   promise.then((v) => {
-    if (!v) probes.delete(key);
+    if (!v && probes.get(key) === entry) probes.delete(key);
   });
   return promise;
 }
@@ -493,4 +499,4 @@ async function catalog({ refresh = false } = {}) {
   return catalogCache.data;
 }
 
-module.exports = { AGENTS, command, adapter, handoff, briefing, catalog, claudeProbe };
+module.exports = { AGENTS, command, adapter, handoff, briefing, catalog, claudeProbe, forgetProbes };

@@ -24,6 +24,7 @@ struct InboxView: View {
         }
         .onAppear(perform: load)
         .onChange(of: model.inboxTab) { if model.inboxTab == "activity" { load() } }
+        .onReload { _ in if model.inboxTab == "activity" { load() } }
     }
 
     var header: some View {

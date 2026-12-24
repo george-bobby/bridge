@@ -439,6 +439,7 @@ struct PRActivitySection: View {
             }
         }
         .task(id: url) { await reload(false) }
+        .onReload { await reload($0) }
     }
 
     var picker: some View {

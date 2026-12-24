@@ -309,6 +309,11 @@ struct BridgeCommands: Commands {
             Divider()
             HotkeyItem(model: model, id: "quote", title: "Quote in Reply", icon: "text.quote")
         }
+        CommandGroup(before: .toolbar) {
+            HotkeyItem(model: model, id: "reload", title: "Reload Page", icon: "arrow.clockwise")
+            HotkeyItem(model: model, id: "reload-fresh", title: "Reload Page Without Cache", icon: "arrow.triangle.2.circlepath")
+            Divider()
+        }
         CommandGroup(before: .sidebar) {
             HotkeyItem(model: model, id: "sidebar", title: "Toggle Sidebar", icon: "sidebar.left")
             HotkeyItem(model: model, id: "details", title: "Toggle Details", icon: "sidebar.right")
@@ -336,7 +341,6 @@ struct BridgeCommands: Commands {
             HotkeyItem(model: model, id: "explain", title: "Explain This Chat", icon: "text.magnifyingglass")
             Divider()
             Button { model.addProject() } label: { Label("Add Project…", systemImage: "folder.badge.plus") }
-            HotkeyItem(model: model, id: "refresh", title: "Refresh", icon: "arrow.clockwise")
         }
     }
 }

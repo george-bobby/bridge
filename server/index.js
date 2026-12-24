@@ -526,7 +526,7 @@ async function handle(req, res) {
     try {
       const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
       const link = (u) => store.parseSlackLink(u);
-      if (req.method === "GET" && p === "/api/slack/status") return sendJson(res, 200, { ok: true, ...(await slack.status()) });
+      if (req.method === "GET" && p === "/api/slack/status") return sendJson(res, 200, { ok: true, ...(await slack.status({ refresh: url.searchParams.get("refresh") === "1" })) });
       if (req.method === "GET" && p === "/api/slack/mentions") return sendJson(res, 200, { ok: true, mentions: await slack.mentions() });
       if (req.method === "GET" && p === "/api/slack/thread") return sendJson(res, 200, { ok: true, ...(await slack.thread(link(url.searchParams.get("url")))) });
       if (req.method === "POST" && p === "/api/slack/reply") return sendJson(res, 200, { ok: true, ...(await slack.reply({ ...link(body.url), text: body.text })) });
@@ -638,7 +638,7 @@ async function handle(req, res) {
   const note = req.method === "GET" && p.match(/^\/api\/sources\/granola\/([^/]+)$/);
   if (note) {
     try {
-      return sendJson(res, 200, { ok: true, note: await sources.granolaNote(decodeURIComponent(note[1])) });
+      return sendJson(res, 200, { ok: true, note: await sources.granolaNote(decodeURIComponent(note[1]), { refresh: url.searchParams.get("refresh") === "1" }) });
     } catch (e) {
       return sendJson(res, 502, { ok: false, error: String(e.message || e) });
     }
@@ -646,7 +646,7 @@ async function handle(req, res) {
   const mapp = req.method === "GET" && p.match(/^\/api\/sources\/modal\/(ap-[A-Za-z0-9]+)$/);
   if (mapp) {
     try {
-      return sendJson(res, 200, { ok: true, app: await sources.modalApp(mapp[1], url.searchParams.get("env") || "") });
+      return sendJson(res, 200, { ok: true, app: await sources.modalApp(mapp[1], url.searchParams.get("env") || "", { refresh: url.searchParams.get("refresh") === "1" }) });
     } catch (e) {
       return sendJson(res, 502, { ok: false, error: String(e.message || e) });
     }
@@ -1093,10 +1093,13 @@ async function handle(req, res) {
         if (req.method === "GET" && verb === "graph") return sendJson(res, 200, { ok: true, ...(await changes.graph(dir, url.searchParams.get("limit"))) });
         if (req.method === "GET" && verb === "show") return sendJson(res, 200, { ok: true, diff: await changes.show(dir, url.searchParams.get("sha")) });
         if (req.method === "POST" && verb === "commit") return sendJson(res, 200, { ok: true, ...(await changes.commit(dir, body.message)) });
-        if (req.method === "POST" && verb === "push") return sendJson(res, 200, { ok: true, ...(await changes.push(dir)) });
+        if (req.method === "POST" && (verb === "push" || verb === "sync")) {
+          const out = await (verb === "push" ? changes.push(dir) : changes.sync(dir));
+          sources.prChanged(store.prLinks(run, meta));
+          return sendJson(res, 200, { ok: true, ...out });
+        }
         if (req.method === "POST" && verb === "fetch") return sendJson(res, 200, { ok: true, ...(await changes.fetchRemote(dir)) });
         if (req.method === "POST" && verb === "pull") return sendJson(res, 200, { ok: true, ...(await changes.pull(dir)) });
-        if (req.method === "POST" && verb === "sync") return sendJson(res, 200, { ok: true, ...(await changes.sync(dir)) });
         if (req.method === "POST" && verb === "pr") {
           const prUrl = await changes.openPr(dir, body);
           const fresh = store.loadRun(id);
@@ -1104,6 +1107,7 @@ async function handle(req, res) {
           store.saveRun(fresh);
           if (tasks.exists(id)) tasks.writeMeta(id, { prUrl });
           bus.broadcast("runs", { runs: store.listRunSummaries() });
+          sources.prChanged([prUrl]);
           return sendJson(res, 200, { ok: true, prUrl });
         }
       } catch (e) {

@@ -138,14 +138,19 @@ test("each saver offers the other agents what its own project documents for them
 });
 
 test("a toggle runs exactly the commands it showed", async () => {
+  const told = [];
+  const stop = require("../server/bus").listen((e, d) => told.push([e, d]));
   fs.writeFileSync(LOG, "");
   const r = await t.toggle("rtk", true);
   assert.deepEqual(fs.readFileSync(LOG, "utf8").trim().split("\n").filter(changing), ["rtk init -g --auto-patch", "rtk init -g --codex"]);
   assert.equal(r.saver.agents[0].on, true);
+  assert.deepEqual(told, [], "RTK's hooks aren't a plugin");
   fs.writeFileSync(LOG, "");
   fs.writeFileSync(path.join(HOME, ".codex", "hooks.json"), "{}");
   await t.toggle("caveman", false);
   assert.deepEqual(fs.readFileSync(LOG, "utf8").trim().split("\n").filter(changing), ["claude plugin disable caveman@caveman"]);
+  assert.deepEqual(told, [["mcp", { agent: "claude" }]], "a Claude Code plugin switched: its list, commands and MCP servers are read again");
+  stop();
   await assert.rejects(t.toggle("nope", true), /unknown saver/);
 });
 

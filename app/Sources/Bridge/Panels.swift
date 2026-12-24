@@ -39,6 +39,7 @@ struct MemoryView: View {
         }
         .onChange(of: model.memorySelect) { if loaded { pick() } }
         .onChange(of: model.memoryProposals) { Task { await reload() } }
+        .onReload { _ in await reload() }
     }
 
     var header: some View {
@@ -486,7 +487,8 @@ struct CommandPalette: View {
             PaletteItem(id: "new", icon: sym("square.and.pencil"), title: "New task", hint: k("new-task"), group: "Suggestions") { model.compose(in: model.contextProject) },
             PaletteItem(id: "import", icon: sym("square.and.arrow.down.on.square"), title: "Import chat", hint: k("import"), group: "Suggestions", words: "claude code codex cursor devin history") { model.openImport() },
             PaletteItem(id: "project", icon: sym("folder.badge.plus"), title: "Add a project…") { model.addProject() },
-            PaletteItem(id: "refresh", icon: sym("arrow.clockwise"), title: "Refresh", hint: k("refresh")) { Task { await model.refreshAll() } },
+            PaletteItem(id: "reload", icon: sym("arrow.clockwise"), title: "Reload page", hint: k("reload"), words: "refresh") { Task { await model.reload(fresh: false) } },
+            PaletteItem(id: "reload-fresh", icon: sym("arrow.triangle.2.circlepath"), title: "Reload page without cache", hint: k("reload-fresh"), words: "refresh hard force cache") { Task { await model.reload(fresh: true) } },
             PaletteItem(id: "orchestrator", icon: sym("sparkles", T.purple), title: "Ask the orchestrator", hint: k("orchestrator"), group: "Suggestions", words: "panel composer") { model.showOrchestrator() },
             PaletteItem(id: "brief", icon: sym("sparkles", T.purple), title: "Ask for a summary", hint: k("brief"), group: "Suggestions", words: "orchestrator summary brief digest status now catch up last 8 hours") { model.quickAsk() },
         ]

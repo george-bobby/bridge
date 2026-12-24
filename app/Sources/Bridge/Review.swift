@@ -49,6 +49,7 @@ struct ChangesView: View {
             }
         }
         .onAppear(perform: load)
+        .onReload { _ in load() }
     }
 
     var files: some View {
@@ -378,7 +379,7 @@ struct TodoList: View {
 // MARK: - Slash commands
 
 extension AppModel {
-    func loadCommands(for runId: String) async {
-        commands = (try? await API.get("/api/commands?runId=\(API.q(runId))"))?["commands"].array ?? []
+    func loadCommands(for runId: String, refresh: Bool = false) async {
+        commands = (try? await API.get("/api/commands?runId=\(API.q(runId))\(refresh ? "&refresh=1" : "")"))?["commands"].array ?? []
     }
 }

@@ -266,9 +266,19 @@ function shapeActivity(pr, inline, head = null) {
   };
 }
 
+const PR_KEY = /^https:\/\/github\.com\/([A-Za-z0-9-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d+)/;
+
+/** Bridge just changed these PRs (sources.prChanged): their activity is read again. */
+function forget(urls = []) {
+  for (const u of urls) {
+    const m = String(u || "").match(PR_KEY);
+    if (m) activityCache.delete(m[0]);
+  }
+}
+
 /** A PR's review state, checks and comments, by URL. */
 async function activity(prUrl, { refresh = false } = {}) {
-  const m = String(prUrl || "").match(/^https:\/\/github\.com\/([A-Za-z0-9-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d+)/);
+  const m = String(prUrl || "").match(PR_KEY);
   if (!m || /^\.+$/.test(m[2])) return { pr: null };
   if (env.demo) return { pr: require("./demo").prActivity(prUrl) };
   const key = m[0];
@@ -290,4 +300,4 @@ async function activity(prUrl, { refresh = false } = {}) {
   return data;
 }
 
-module.exports = { status, diff, commit, push, fetchRemote, pull, sync, graph, shapeCommit, show, openPr, activity, shapeActivity };
+module.exports = { status, diff, commit, push, fetchRemote, pull, sync, graph, shapeCommit, show, openPr, activity, forget, shapeActivity };

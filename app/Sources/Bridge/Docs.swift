@@ -80,6 +80,7 @@ struct DocsSettings: View {
             pages.v = Guide.load(model.bridgeRoot)
             loaded.v = true
         }
+        .onReload { _ in pages.v = Guide.load(model.bridgeRoot) }
     }
 
     /// The pages by section on the left, the open one on the right.
@@ -186,9 +187,12 @@ struct Changelog: View {
                 .card(radius: 10)
             }
         }
-        .task {
-            do { data.v = try await API.get("/api/changelog") } catch { data.v = .obj(["error": .str(error.localizedDescription)]) }
-        }
+        .task { await load() }
+        .onReload { await load(refresh: $0) }
+    }
+
+    func load(refresh: Bool = false) async {
+        do { data.v = try await API.get("/api/changelog\(refresh ? "?refresh=1" : "")") } catch { data.v = .obj(["error": .str(error.localizedDescription)]) }
     }
 
     func entry(_ pr: JSON) -> some View {

@@ -78,6 +78,7 @@ struct SkillsSettings: View {
         .animation(M.snappy, value: editing.v?.id)
         .onAppear { if project.v.isEmpty { project.v = model.projectFilter ?? AppModel.rootId } }
         .task(id: project.v) { await load(); openAsked() }
+        .onReload { _ in await load() }
         .onChange(of: model.editSkill) { openAsked() }
     }
 
@@ -96,6 +97,7 @@ struct SkillsSettings: View {
             if project.v.isEmpty { project.v = model.projectFilter ?? AppModel.rootId }
             await load()
         }
+        .onReload { _ in await load() }
     }
 
     /// The skill `model.editSkill` asks for ("" is the first), in the editor.
@@ -434,6 +436,7 @@ struct PluginsSettings: View {
             }
         }
         .task { await load() }
+        .onReload { await load(refresh: $0) }
     }
 
     var claudeSection: some View {

@@ -126,8 +126,8 @@ struct UsageProvider: Identifiable {
 extension AppModel {
     var usageProviders: [UsageProvider] { usage["providers"].array.map(UsageProvider.init) }
 
-    func loadUsage() async {
-        let u = try? await API.get("/api/usage")
+    func loadUsage(refresh: Bool = false) async {
+        let u = try? await API.get("/api/usage\(refresh ? "?refresh=1" : "")")
         if let u { usage = u }
         feedRead("usage", ok: u != nil)
     }

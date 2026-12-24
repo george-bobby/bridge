@@ -70,6 +70,7 @@ struct MCPRolesSection: View {
             }
         }
         .task { if store.list(.claude).isNull { await store.load(.claude) } }
+        .onReload { _ = await store.load(.claude, refresh: $0) }
     }
 
     var servers: [MCPServer] { store.servers(.claude).filter { $0.enabled } }
@@ -220,6 +221,7 @@ struct SpendSection: View {
             }
         }
         .task { load() }
+        .onReload { load(refresh: $0) }
     }
 
     var detail: String {
