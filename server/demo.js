@@ -673,20 +673,44 @@ function usage() {
   };
 }
 
+// Cursor and Devin run each effort and speed as a model id of its own (agents.js `collapse`).
+const variants = (id, efforts, speed, base = id) => efforts.flatMap((e) => [{ id: `${base}-${e}`, effort: e, fast: false }, ...(speed ? [{ id: `${base}-${e}-${speed}`, effort: e, fast: true }] : [])]);
 const agents = () => [
   {
     id: "claude", label: "Claude", installed: true, version: "2.3.1",
     models: [
-      { id: "opus", label: "Opus 5.5", hint: "For complex work and everyday tasks · → claude-opus-5-5 · 1M context", efforts: ["low", "medium", "high", "xhigh"], alias: true, group: "Latest" },
-      { id: "sonnet", label: "Sonnet 5.5", hint: "Most efficient for simpler tasks · → claude-sonnet-5-5 · 1M context", efforts: ["low", "medium", "high", "xhigh", "max"], alias: true, group: "Latest" },
-      { id: "haiku", label: "Haiku 5.5", hint: "Fastest for quick answers · → claude-haiku-5-5", efforts: ["low", "medium", "high"], alias: true, group: "Latest" },
-      { id: "claude-opus-5", label: "Opus 5", hint: "For complex tasks · 1M context", efforts: ["low", "medium", "high", "xhigh", "max"], group: "Versions" },
-      { id: "claude-sonnet-4-6", label: "Sonnet 4.6", hint: "claude-sonnet-4-6 · 1M context", efforts: ["low", "medium", "high"], group: "Versions" },
+      { id: "opus", label: "Opus 5.5", hint: "For complex work and everyday tasks · → claude-opus-5-5 · 1M context", efforts: ["low", "medium", "high", "xhigh"], fast: true, alias: true, group: "Latest" },
+      { id: "sonnet", label: "Sonnet 5.5", hint: "Most efficient for simpler tasks · → claude-sonnet-5-5 · 1M context", efforts: ["low", "medium", "high", "xhigh", "max"], fast: false, alias: true, group: "Latest" },
+      { id: "haiku", label: "Haiku 5.5", hint: "Fastest for quick answers · → claude-haiku-5-5", efforts: ["low", "medium", "high"], fast: false, alias: true, group: "Latest" },
+      { id: "claude-opus-5", label: "Opus 5", hint: "For complex tasks · 1M context", efforts: ["low", "medium", "high", "xhigh", "max"], fast: true, group: "Versions" },
+      { id: "claude-haiku-4-5", label: "Haiku 4.5", hint: "claude-haiku-4-5 · 200k context", efforts: [], fast: false, group: "Versions" },
     ],
   },
-  { id: "codex", label: "Codex", installed: true, version: "codex-cli 0.172.0", models: [{ id: "gpt-5.3-codex", label: "GPT-5.3 Codex", hint: "Optimised for agentic coding", efforts: ["low", "medium", "high", "xhigh"] }, { id: "gpt-5.6-sol", label: "GPT-5.6 Sol", hint: "Previous generation model for coding and everyday work", efforts: ["low", "medium", "high"] }] },
-  { id: "cursor", label: "Cursor", installed: true, version: "2026.11.22", models: [{ id: "auto", label: "Auto", hint: "auto · current, default" }, { id: "composer-2.5", label: "Composer 2.5", hint: "composer-2.5" }, { id: "claude-sonnet-5-thinking-high", label: "Claude Sonnet 5 Thinking", hint: "claude-sonnet-5-thinking-high" }] },
-  { id: "devin", label: "Devin", installed: true, version: "devin 3000.14", models: [{ id: "swe-2-medium", label: "SWE-2 Medium", group: "SWE-2", hint: "High cost · 262k context" }, { id: "claude-opus-5-5-medium", label: "Claude Opus 5.5 Medium", group: "Claude Opus 5.5", hint: "High cost · 1M context" }] },
+  {
+    id: "codex", label: "Codex", installed: true, version: "codex-cli 0.172.0",
+    models: [
+      { id: "gpt-5.3-codex", label: "GPT-5.3 Codex", hint: "Optimised for agentic coding", efforts: ["low", "medium", "high", "xhigh", "max", "ultra"], effort: "medium", fast: true, tier: "priority" },
+      { id: "gpt-5.6-sol", label: "GPT-5.6 Sol", hint: "Previous generation model for coding and everyday work", efforts: ["low", "medium", "high"], effort: "medium", fast: false },
+    ],
+  },
+  {
+    id: "cursor", label: "Cursor", installed: true, version: "2026.11.22",
+    models: [
+      { id: "auto", label: "Auto", hint: "auto · default", isDefault: true, efforts: [], fast: false, variants: [{ id: "auto", effort: "", fast: false }] },
+      { id: "composer-2.5", label: "Composer 2.5", hint: "composer-2.5", efforts: [], fast: true, variants: [{ id: "composer-2.5", effort: "", fast: false }, { id: "composer-2.5-fast", effort: "", fast: true }] },
+      { id: "claude-opus-5-5-medium", label: "Claude Opus 5.5 1M", hint: "claude-opus-5-5", effort: "medium", efforts: ["low", "medium", "high", "xhigh", "max"], fast: true, variants: variants("claude-opus-5-5", ["low", "medium", "high", "xhigh", "max"], "fast") },
+      { id: "claude-sonnet-5-thinking-high", label: "Claude Sonnet 5 1M Thinking", hint: "claude-sonnet-5-thinking", effort: "high", efforts: ["low", "medium", "high", "xhigh", "max"], fast: false, variants: variants("claude-sonnet-5-thinking", ["low", "medium", "high", "xhigh", "max"], "") },
+    ],
+  },
+  {
+    id: "devin", label: "Devin", installed: true, version: "devin 3000.14",
+    models: [
+      { id: "swe-2.1", label: "SWE-2.1", hint: "Med cost · 262k context", effort: "medium", efforts: ["low", "medium", "high", "xhigh", "max"], fast: true, variants: variants("swe-2-1", ["low", "medium", "high", "xhigh", "max"], "lightning") },
+      { id: "claude-opus-5.5", label: "Claude Opus 5.5", hint: "High cost · 1M context", effort: "medium", efforts: ["low", "medium", "high", "xhigh", "max"], fast: true, variants: variants("claude-opus-5-5", ["low", "medium", "high", "xhigh", "max"], "fast") },
+      { id: "gpt-6-sol", label: "GPT-6 Sol", hint: "Med cost · 1M context", effort: "medium", efforts: ["none", "low", "medium", "high", "xhigh", "max"], fast: true, variants: variants("gpt-6-sol", ["none", "low", "medium", "high", "xhigh", "max"], "priority") },
+      { id: "kimi-k2.7", label: "Kimi K2.7", hint: "Low cost · 262k context", efforts: [], fast: false, variants: [{ id: "kimi-k2-7", effort: "", fast: false }] },
+    ],
+  },
 ];
 
 /* ---------------------------------------------------------------- MCP */

@@ -53,7 +53,7 @@ Bridge keeps a checkpoint of a worker's files at the start of every turn (whatev
 - `⌘.`, or the stop square, stops the turn.
 - The arrow beside the send button lists the ways to send for the chat as it is (Send, or Steer, Queue and Interrupt and Send while a turn runs), each with its keys; hover the send button to see the keys too.
 
-The pickers under the message box set the chat's agent, model and thinking, and its permissions (see [Inbox and relay](inbox.md)). The context meter shows how full the chat's context is, and compacts it (see [Tokens and usage](tokens.md)).
+The pickers under the message box set the chat's agent, model, thinking and fast mode, and its permissions (see [Inbox and relay](inbox.md)). In the model picker, `↑` and `↓` move through the models and `←` and `→` switch the agent tabs; Thinking and Fast mode at its foot offer only what the chat's model has, and stay set when you switch models. Typing a level or "fast" with a model's name ("opus max fast") picks all three at once. The context meter shows how full the chat's context is, and compacts it (see [Tokens and usage](tokens.md)).
 
 ## Tabs
 

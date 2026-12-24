@@ -613,6 +613,28 @@ test("an interrupted first Devin turn keeps its session: the message sent with t
   assert.deepEqual(stubLines(t.taskId).filter((l) => l.rpc === "session/new" || l.rpc === "session/load").map((l) => [l.rpc, l.params.sessionId || ""]), [["session/new", ""], ["session/load", session]]);
 });
 
+test("a chat's thinking level and fast mode reach the command line: Claude's --effort and fastMode, Codex's config", async () => {
+  // No catalog fetched here: Claude gets the nearest level its --effort takes, Codex the one asked.
+  const c = await spawnTask("tuned claude", "stub:report=ready-for-review", { opts: { effort: "ultra", fast: true } });
+  await waitFor(statusIs(c.taskId, "ready-for-review"), 15000, "report");
+  const [claude] = argvOf(c.taskId);
+  assert.equal(claude[claude.indexOf("--effort") + 1], "max");
+  assert.equal(JSON.parse(claude[claude.indexOf("--settings") + 1]).fastMode, true);
+  const reply = (await api("GET", `/api/runs/${c.taskId}`)).run.messages.find((m) => m.role === "assistant");
+  assert.deepEqual([reply.effort, reply.fast], ["max", true], "the turn says what it ran with");
+
+  const x = await spawnTask("tuned codex", "stub:report=ready-for-review", { opts: { agent: "codex", effort: "ultra", fast: true } });
+  await waitFor(statusIs(x.taskId, "ready-for-review"), 15000, "report");
+  const [codex] = argvOf(x.taskId);
+  assert.ok(codex.includes("model_reasoning_effort=ultra") && codex.includes("service_tier=priority"), codex.join(" "));
+
+  const plain = await spawnTask("untuned", "stub:report=ready-for-review", { opts: { effort: "", fast: false } });
+  await waitFor(statusIs(plain.taskId, "ready-for-review"), 15000, "report");
+  const [p] = argvOf(plain.taskId);
+  assert.ok(!p.includes("--effort"));
+  assert.equal(JSON.parse(p[p.indexOf("--settings") + 1]).fastMode, undefined);
+});
+
 test("a usage limit and a dead worker each become an outcome", async () => {
   const l = await spawnTask("limited", "stub:limit");
   await waitFor(statusIs(l.taskId, "usage-limit"), 15000, "usage-limit");

@@ -318,16 +318,17 @@ function mcpSettings(policy) {
 
 /**
  * A session's inline settings for `--settings`: its role's MCP servers, the
- * orchestrator's auto-compact window (harness `orchestratorCompactK`) and the
- * guard hook. Loaded per session so it never touches ~/.claude/settings.json,
- * and so a session the harness didn't start is never affected by it. See
- * server/policy.js for what the guard decides.
+ * orchestrator's auto-compact window (harness `orchestratorCompactK`), fast
+ * mode and the guard hook. Loaded per session so it never touches
+ * ~/.claude/settings.json, and so a session the harness didn't start is never
+ * affected by it. See server/policy.js for what the guard decides.
  */
-function sessionSettings(role, config, project = "") {
+function sessionSettings(role, config, project = "", { fast = false } = {}) {
   const cmd = `${shellQuote(process.execPath)} ${shellQuote(path.join(ROOT, "hooks", "guard.js"))}`;
   const h = harnessOf(config);
   const compact = role === "orchestrator" && Number(h.orchestratorCompactK) > 0 ? { autoCompactWindow: Number(h.orchestratorCompactK) * 1000 } : {};
-  return JSON.stringify({ ...mcpSettings(mcpPolicy(role, config, project)), ...compact, hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: cmd, timeout: 10 }] }] } });
+  // Fast mode: headless Claude turns it on only when the settings passed in ask for it.
+  return JSON.stringify({ ...mcpSettings(mcpPolicy(role, config, project)), ...compact, ...(fast ? { fastMode: true } : {}), hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: cmd, timeout: 10 }] }] } });
 }
 
 function fill(text, values) {
@@ -461,6 +462,8 @@ function launch(run, { prompt: ask, kind, config, label }) {
   if (fresh || fork) run.sessionId = crypto.randomUUID();
 
   const agent = opts.agent || "claude";
+  // The model, effort and fast mode as this agent runs them (agents.tune).
+  const tuned = agents.tune(agent, { model: agent === "claude" ? model : opts.agentModel || "", effort: opts.effort, fast: opts.fast });
   // Another agent worked here since this one last did: brief it first.
   // A session compacted without a native /compact restarts its agent with
   // the summary taken at compaction instead.
@@ -506,14 +509,15 @@ function launch(run, { prompt: ask, kind, config, label }) {
     steps: [],
     state: "running",
     agent,
-    model: agent === "claude" ? model : opts.agentModel || "default",
+    model: agent === "claude" ? model : tuned.model || "default",
     // The Claude session this turn runs in: a later retry or fork cuts a copy of it.
     ...(agent === "claude" ? { session: run.sessionId } : {}),
     workdir,
     // Stamped so the turn footer can say what this particular job ran with —
     // the chat's settings may well have moved on by the time you read it back.
     permissionMode: opts.permissionMode,
-    effort: opts.effort || "",
+    effort: tuned.effort,
+    ...(tuned.fast ? { fast: true } : {}),
     cost: 0,
     usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, thinking: 0 },
   });
@@ -550,14 +554,14 @@ function launch(run, { prompt: ask, kind, config, label }) {
     "--replay-user-messages",
     ...(fork ? ["--resume", fork.from, "--fork-session", "--session-id", run.sessionId, "--resume-session-at", fork.at] : [fresh ? "--session-id" : "--resume", run.sessionId]),
   ];
-  if (opts.effort) args.push("--effort", opts.effort);
+  if (tuned.effort) args.push("--effort", tuned.effort);
   // The session needs to reach this folder too — bin/bridge lives here.
   if (workdir !== ROOT) args.push("--add-dir", ROOT);
   // The task folder (report.md) lives under data/, which tests move elsewhere.
   if (!env.dataDir.startsWith(ROOT + path.sep)) args.push("--add-dir", env.dataDir);
   // Every harness session gets the guard hook, its role's MCP servers and instructions.
   const role = roleOf(run);
-  args.push("--settings", sessionSettings(role, config, projectOf(run)));
+  args.push("--settings", sessionSettings(role, config, projectOf(run), { fast: tuned.fast }));
   let sysFile = "";
   try {
     // By file rather than argv: the memory block can run to tens of KB, and on
@@ -576,7 +580,7 @@ function launch(run, { prompt: ask, kind, config, label }) {
   // while the agent boots: its prompt waits for it (a few hundred ms at most).
   const gate = role === "orchestrator" || kind === "compact" ? Promise.resolve(null) : checkpointTurn(run.runId, reply.id, workdir);
 
-  if (agent !== "claude") return launchAgent(run, { agent, opts, workdir, reply, prompt, kind, role, sysFile, gate });
+  if (agent !== "claude") return launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, role, sysFile, gate });
 
   // A .js agent (the test stub) runs under this node directly: going through
   // `#!/usr/bin/env node` can land on a version-manager shim (mise), and the
@@ -673,7 +677,7 @@ function sessionEnv(run, role) {
  * get them at the top of their first prompt instead, followed by a handoff
  * briefing when another agent worked on the session before.
  */
-function launchAgent(run, { agent, opts, workdir, reply, prompt, kind, role, sysFile, gate }) {
+function launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, role, sysFile, gate }) {
   const sessions = run.agentSessions || {};
   const sessionId = sessions[agent] || "";
   let instructions = "";
@@ -690,7 +694,7 @@ function launchAgent(run, { agent, opts, workdir, reply, prompt, kind, role, sys
     memoryDir = memory.dirOf(projects.of(run, tasks.readMeta(run.runId) || {}));
     fs.mkdirSync(path.join(memoryDir, ".proposed"), { recursive: true });
   } catch {}
-  const turn = { workdir, sessionId, permissionMode: opts.permissionMode, model: opts.agentModel || "", effort: agent === "codex" && opts.effort && opts.effort !== "max" ? opts.effort : "", memoryDir, taskDir: dir };
+  const turn = { workdir, sessionId, permissionMode: opts.permissionMode, model: tuned.model, effort: agent === "codex" ? tuned.effort : "", tier: tuned.tier, memoryDir, taskDir: dir };
   const cmd = agents.command(agent, turn);
   const child = spawn(cmd.bin, cmd.args, { cwd: workdir, stdio: ["pipe", "pipe", "pipe"], env: sessionEnv(run, role) });
 
@@ -2186,9 +2190,10 @@ function sessionWorkdir(run) {
  * Deliberately *not* `--dangerously-skip-permissions`, even though that is how
  * the chat's own jobs run: in a terminal you are sitting there to answer the
  * prompts, and silently inheriting the skip flag would make a button labelled
- * "open in terminal" more dangerous than it reads. Model, effort, context
- * window and the role's MCP servers do carry over — those are what the chat
- * is, rather than what it is allowed to do.
+ * "open in terminal" more dangerous than it reads. Model, effort, fast mode,
+ * context window and the role's MCP servers do carry over — those are what
+ * the chat is, rather than what it is allowed to do. The other agents resume
+ * their own session as it is.
  */
 function terminalCommand(run, config) {
   const opts = store.jobOpts(config, run);
@@ -2199,8 +2204,9 @@ function terminalCommand(run, config) {
     const argv = { codex: ["codex", ...(id ? ["resume", id] : [])], cursor: ["cursor-agent", ...(id ? ["--resume", id] : [])], devin: ["devin", "-c"] }[agent];
     return { workdir, resumed: !!id || agent === "devin", command: `cd ${shellQuote(workdir)} && ${argv.map(shellQuote).join(" ")}` };
   }
-  const argv = ["claude", "--model", modelId(opts), "--settings", sessionSettings(roleOf(run), config, projectOf(run))];
-  if (opts.effort) argv.push("--effort", opts.effort);
+  const tuned = agents.tune("claude", { model: modelId(opts), effort: opts.effort, fast: opts.fast });
+  const argv = ["claude", "--model", modelId(opts), "--settings", sessionSettings(roleOf(run), config, projectOf(run), { fast: tuned.fast })];
+  if (tuned.effort) argv.push("--effort", tuned.effort);
   // No session yet means no job has ever run here — open a fresh one in the
   // right repo rather than failing on a `--resume` of nothing. A retry or
   // fork whose cut copy hasn't run yet has none either.
