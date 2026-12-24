@@ -32,7 +32,7 @@ The transcript streams as the agent works, on every agent: its replies and think
 - **Cards**: an approval (Allow or Deny, with the exact command or text), a question with options, or a plan to approve. They wait in your Inbox too.
 - **Explain and Summary**: two buttons over the message box ask the chat itself, as your message (after the current turn, if one runs). Explain (`⇧⌘U`) has it explain itself in plain words: what it is, whether a PR is open, the fix, what users see change and open questions, through your own `/explain` skill when it runs on Claude Code and has one. Summary (`⇧⌘B`) has it say where its work stands: what's done, what's in flight, what waits on you, and its links.
 - **Task progress**: the agent's to-do list as a pill over the message box (`3/10 tasks`); click it for the list.
-- **Subagents and background commands**: a strip over the message box shows what's still running; open one in its own tab, or stop it.
+- **Subagents and background commands**: a strip over the message box shows what's still running; open one in its own tab, or stop it. One that finishes after the agent's reply wakes the agent in that same reply, and an approval it needs then is a card like any other.
 - **Moving around**: the stepper at the top right jumps from prompt to prompt and lists them all; `⌥↑` and `⌥↓` do the same (add `⇧` for every message).
 
 ### Retry, fork and resume

@@ -1724,10 +1724,11 @@ function wire(child, runId, msgId, kind, gate = null) {
   /* -- ending stdin ---------------------------------------------------------
    * Claude outlives its `result` while a background command or subagent runs
    * (`background_tasks_changed` lists them on every change), then starts a
-   * turn of its own to read them. Its permission prompts and a stop_task need
-   * stdin: once it has ended Claude fails them at once ("Tool permission
-   * request failed: AbortError: Stream closed"). So stdin is kept open until
-   * none runs and a turn's result ends it, or 30s after the last with no turn. */
+   * turn of its own to read them. Its permission prompts travel on stdin, as
+   * the app's stop_task does: once stdin has ended Claude fails a prompt at
+   * once ("Tool permission request failed: AbortError: Stream closed") and a
+   * stop never arrives. So stdin is kept open until none runs and a turn's
+   * result ends it, or 15s after the last one ends with no turn begun. */
   let background = 0;
   let keptOpen = false;
   let inTurn = false;
@@ -1768,7 +1769,7 @@ function wire(child, runId, msgId, kind, gate = null) {
       background = Array.isArray(ev.tasks) ? ev.tasks.length : 0;
       if (!background && keptOpen && !inTurn && owner) {
         clearTimeout(owner.linger);
-        owner.linger = setTimeout(endInput, 30000);
+        owner.linger = setTimeout(endInput, 15000);
         owner.linger.unref();
       }
       return;
