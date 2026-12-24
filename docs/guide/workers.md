@@ -46,6 +46,7 @@ Bridge keeps a checkpoint of a worker's files at the start of every turn (whatev
 ### Sending
 
 - `↩` sends and `⇧↩` adds a line.
+- Pasted and dictated text stays in the message box as text you can read and edit. Only a paste over 200 lines or 20,000 characters, a log or a whole file, becomes a Pasted text chip, which the agent gets as a file to read; click the chip to put it back as text.
 - While a turn runs, `↩` steers it: Claude Code reads your message mid-turn; other agents get it next.
 - `⌘↩` queues the message as its own turn, after the current one.
 - `⌥↩` interrupts the turn and sends.
