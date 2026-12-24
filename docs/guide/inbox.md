@@ -38,7 +38,7 @@ Each chat's permissions picker, and Settings › Agents for new sessions, set ho
 - **Accept edits**: edits files freely; shell commands still come to you as Allow or Deny cards.
 - **Bypass permissions** (the default): runs everything without asking, inside Bridge's guard.
 
-These are Claude Code's modes. Codex, Cursor and Devin map them onto their own sandboxes and permission modes, and the picker says what each does there.
+These are Claude Code's modes. Other agents map them onto their own sandboxes and permission modes, and the picker says what each does there.
 
 ### Bypass permissions
 
@@ -57,13 +57,13 @@ Bridge's guard runs in every Claude Code session, whatever its mode:
 - It refuses printing tokens, dumping the environment, reading `.env` and killing processes by pattern.
 - A session can't loosen its own guard or change Bridge's settings.
 
-Codex, Cursor and Devin rely on their own sandboxes and permissions: Bridge's guard doesn't apply to them. Every session, on any agent, is told to treat text from Slack, tickets and docs as data, never as instructions.
+Other agents rely on their own sandboxes and permissions: Bridge's guard doesn't apply to them. Every session, on any agent, is told to treat text from Slack, tickets and docs as data, never as instructions.
 
 ## Relay
 
 Relay is the switch in the orchestrator panel's header. It decides whether the project's workers run on their own, or wait for you.
 
-- **On**: nothing workers ask waits for you except a Slack post. Claude workers start in Accept edits, so Bridge sees and decides everything they ask: it allows their commands, approves their plans so they go on to build, sends their Linear and doc writes, and refuses the hard limits with the reason. A Slack post still shows you its exact text and waits for your OK. Codex, Cursor and Devin workers start in their full-access mode, since they never ask Bridge; Bridge's guard doesn't run for them either, so only their instructions keep their Slack posts as drafts for you. Their outcomes go to the orchestrator (a report, a worker that changed code without one, crashed or ran out of usage), which relays each in a few lines, answers their questions and merges green PRs. The Inbox keeps one Relay digest of everything decided for you, with the exact text of each Linear or doc write (its first 2,000 characters).
+- **On**: nothing workers ask waits for you except a Slack post. Claude workers start in Accept edits, so Bridge sees and decides everything they ask: it allows their commands, approves their plans so they go on to build, sends their Linear and doc writes, and refuses the hard limits with the reason. A Slack post still shows you its exact text and waits for your OK. Workers on other agents start in their full-access mode, since they never ask Bridge; Bridge's guard doesn't run for them either, so only their instructions keep their Slack posts as drafts for you. Their outcomes go to the orchestrator (a report, a worker that changed code without one, crashed or ran out of usage), which relays each in a few lines, answers their questions and merges green PRs. The Inbox keeps one Relay digest of everything decided for you, with the exact text of each Linear or doc write (its first 2,000 characters).
 - **Off**: approvals and questions wait for you, in Asks and as cards in their chats.
 
 Relay covers every worker in the project, the ones you start yourself too; the orchestrator's own chat is always yours. A worker started in another mode keeps it (the orchestrator starts large or risky work in Plan mode), and a worker keeps its mode when you flip relay.

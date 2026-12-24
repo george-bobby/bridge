@@ -293,7 +293,7 @@ struct SessionMenu: View {
                     Button { Task { await model.stop(s.id) } } label: { Label("Stop", systemImage: "stop.circle") }
                 }
                 if s.isOrchestrator {
-                    Button { Task { await model.brief(s.id) } } label: { Label("Ask for a Summary", systemImage: "sparkles") }
+                    Button { Task { await model.brief(s.id) } } label: { Label("Ask for a Summary", systemImage: "text.alignleft") }
                     Button(role: .destructive) { Task { await model.clearChat(s.id) } } label: { Label("Clear Chat…", systemImage: "eraser") }
                         .disabled(model.isLive(s))
                 } else if s.archived {
@@ -416,7 +416,6 @@ struct HomeView: View {
             PageHeader(title: "Home", icon: "house")
             ScrollView {
                 VStack(alignment: .leading, spacing: 28) {
-                    Text(greeting).font(T.ui(22, .semibold)).foregroundStyle(T.text).padding(.top, 6).rise(0)
                     stats.rise(1)
                     let live = model.runningSessions
                     Card(title: "Needs you", count: model.needsCount, icon: AnyView(StatusIcon(kind: .attention, size: 13))) {
@@ -465,17 +464,12 @@ struct HomeView: View {
                     .rise(5)
                 }
                 .padding(.horizontal, 36)
-                .padding(.top, 10)
+                .padding(.top, 28)
                 .padding(.bottom, 40)
                 .frame(maxWidth: 1240, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
         }
-    }
-
-    var greeting: String {
-        let h = Calendar.current.component(.hour, from: Date())
-        return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening"
     }
 
     var stats: some View {
@@ -800,7 +794,7 @@ struct SessionsView: View {
                     SessionRow(session: s, unarchive: true).transition(.opacity.combined(with: .move(edge: .top)))
                 }
                 if archived.isEmpty {
-                    EmptyState(icon: "archivebox", title: "Nothing archived", detail: "Archive a session from its menu to put it away. It comes back from here.")
+                    EmptyState(icon: "archivebox", title: "Nothing archived")
                 }
             }
             .animation(M.snappy, value: archived.map(\.id))
@@ -828,7 +822,11 @@ struct SessionsView: View {
                         }
                     }
                     if model.boardSessions.isEmpty {
-                        EmptyState(icon: "bubble.left.and.text.bubble.right", title: "No sessions yet", detail: "Press ⌘N to start a task, or paste a Slack thread link.")
+                        EmptyState(icon: "bubble.left.and.text.bubble.right", title: "No sessions yet") {
+                            Button { model.compose(in: model.contextProject) } label: { Label("New task", systemImage: "square.and.pencil") }
+                                .buttonStyle(LButton())
+                                .help("New task (\(KeyMap.shared.label("new-task")))")
+                        }
                     }
                 }
                 .animation(M.snappy, value: all.map(\.id))
@@ -872,7 +870,7 @@ struct PullsView: View {
                         if tab == "all" { group("Open", model.openPulls.filter { !$0.needsAttention }, icon: AnyView(StatusIcon(kind: .review, size: 13)), mine: true) }
                         if tab == "open" { group("Open", model.openPulls, icon: AnyView(StatusIcon(kind: .review, size: 13)), mine: true) }
                         if tab == "all" || tab == "merged" { group("Merged · last 14 days", model.mergedPulls, icon: AnyView(StatusIcon(kind: .done, size: 13)), mine: true) }
-                        if empty { EmptyState(icon: "checkmark.circle", title: "Nothing here", detail: "No pull requests in this view.") }
+                        if empty { EmptyState(icon: "checkmark.circle", title: "No pull requests") }
                     }
                     .animation(M.snappy, value: tab)
                 }
@@ -925,7 +923,7 @@ struct GithubAccountPicker: View {
             PickerChip(text: "") { Image(systemName: "person.crop.circle").font(.system(size: 12, weight: .medium)) }
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-        .help("Read GitHub as another of gh's accounts, for this app session")
+        .help("Read GitHub as another account")
     }
 }
 
@@ -1093,7 +1091,7 @@ struct IssueSessionButton: View {
                 Task { await model.startIssue(issue); busy.v = false }
             } label: {
                 HStack(spacing: 4) {
-                    if busy.v { ProgressView().controlSize(.mini) } else { Image(systemName: "sparkles").font(.system(size: 9.5, weight: .semibold)) }
+                    if busy.v { ProgressView().controlSize(.mini) } else { Image(systemName: "play").font(.system(size: 9.5, weight: .semibold)) }
                     Text("Start").font(T.ui(11, .medium))
                 }
                 .foregroundStyle(T.accent).padding(.horizontal, 6).frame(height: 20)

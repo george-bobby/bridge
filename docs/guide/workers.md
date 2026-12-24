@@ -7,7 +7,7 @@ A worker is an agent session doing one task. It runs in the background, normally
 Press `⌘N` (or New task in the sidebar), pick the project and describe what you want. In the text, `@` adds a file, `#` adds another session's context and `/` picks a skill; paste or attach screenshots and files. Then choose:
 
 - **Plan with the orchestrator**: it writes the brief, picks the agent and starts the worker.
-- **Start it now**: a worker starts on your text right away. Choose where it works (a new worktree off a base branch, named if you like; an existing worktree; or the local checkout, which edits your main checkout), and its agent, model, thinking and permissions.
+- **Start it now**: a worker starts on your text right away. Choose where it works (a new worktree off a base branch, fetched fresh from origin when it has it, named if you like; an existing worktree; or the local checkout, which edits your main checkout), and its agent, model, thinking and permissions.
 
 Paste a Slack thread link instead and the page opens the thread's chat and starts a worker on it (see [Connecting Slack](slack.md)). Closing the page keeps your draft.
 
@@ -106,4 +106,4 @@ Archive puts a finished chat away: it leaves the sidebar, the board and the orch
 
 ## Import a chat
 
-`⇧⌘I`, or Import a chat on the New task page, lists your chats with Claude Code, Codex, Cursor and Devin on this Mac. Pick one and the project to file it under: it becomes a worker that carries on the same agent session, in the folder it ran in.
+`⇧⌘I`, or Import a chat on the New task page, lists your agents' chats on this Mac. Pick one and the project to file it under: it becomes a worker that carries on the same agent session, in the folder it ran in.

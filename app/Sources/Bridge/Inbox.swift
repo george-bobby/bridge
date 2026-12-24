@@ -14,10 +14,6 @@ struct InboxView: View {
     var body: some View {
         VStack(spacing: 0) {
             header
-            Text(hint).font(T.ui(12)).foregroundStyle(T.text3)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(.horizontal, 20).padding(.vertical, 12)
-            Hairline()
             ScrollView {
                 LazyVStack(spacing: 0) { content }.padding(.bottom, 14)
             }
@@ -43,27 +39,18 @@ struct InboxView: View {
         .animation(M.snappy, value: model.inboxTab)
     }
 
-    /// What the open tab is for, in one line.
-    var hint: String {
-        switch model.inboxTab {
-        case "asks": return "Questions and approvals your sessions are waiting on. Answer here, or click a card to open its chat."
-        case "decisions": return "Asks you dismissed, to come back to. Tick one off once it's decided; click it to open its chat."
-        default: return "What happened across your sessions, newest first. Click a row to open its chat."
-        }
-    }
-
     @ViewBuilder var content: some View {
         switch model.inboxTab {
         case "asks":
-            if model.asks.isEmpty && model.permissions.isEmpty { EmptyState(icon: "checkmark.circle", title: "You're all caught up", detail: "When a session needs an answer or your OK, it lands here.") }
+            if model.asks.isEmpty && model.permissions.isEmpty { EmptyState(icon: "checkmark.circle", title: "You're all caught up") }
             ForEach(model.permissions, id: \.self) { PermissionRow(p: $0).transition(.opacity.combined(with: .move(edge: .trailing))) }
             ForEach(model.asks, id: \.self) { InboxAskRow(d: $0).transition(.opacity.combined(with: .move(edge: .trailing))) }
         case "decisions":
-            if model.decisions.isEmpty { EmptyState(icon: "checklist", title: "No decisions left", detail: "Dismiss an ask to decide it later: it waits here until you tick it off.") }
+            if model.decisions.isEmpty { EmptyState(icon: "checklist", title: "No decisions left") }
             ForEach(model.decisions, id: \.self) { DecisionRow(t: $0).transition(.opacity.combined(with: .move(edge: .trailing))) }
         default:
             let ev = Array(activity.v["events"].array.reversed())
-            if ev.isEmpty { EmptyState(icon: "clock", title: "Quiet", detail: "Nothing happened in the last \(since.v).") }
+            if ev.isEmpty { EmptyState(icon: "clock", title: "Nothing in the last \(since.v)") }
             ForEach(Array(ev.enumerated()), id: \.offset) { _, e in ActivityRow(e: e) }
         }
     }
@@ -75,27 +62,27 @@ struct InboxView: View {
     }
 }
 
-/// How each kind of ask reads: its name, what acting on it does, its button.
+/// How each kind of ask reads: its name, its button and what that does.
 private struct AskStyle {
-    let label: String, icon: String, tint: Color, hint: String, verb: String, placeholder: String
+    let label: String, icon: String, tint: Color, verb: String, help: String, placeholder: String
 
     init(_ kind: String, options: Bool) {
         switch kind {
         case "action":
             (label, icon, tint, verb) = ("Approval", "hand.raised.fill", T.orange, "Approve")
-            hint = "Approve sends the session to make this write; you see the exact payload once more before it goes out."
+            help = "The session makes this write; you see its exact payload once more first"
             placeholder = "Anything to add (optional)"
         case "digest":
             (label, icon, tint, verb) = ("Handled for you", "checklist", T.green, "Got it")
-            hint = "What the orchestrator decided on its own while relay was on. Open the session for more."
+            help = ""
             placeholder = ""
         case "resume":
             (label, icon, tint, verb) = ("Stopped", "arrow.clockwise.circle.fill", T.yellow, "Resume")
-            hint = "The session stopped before it finished. Resume picks it up where it left off."
+            help = "Carry on where it stopped"
             placeholder = "Note for the session (optional)"
         default:
             (label, icon, tint, verb) = ("Question", "questionmark.circle.fill", T.accent, options ? "Send" : "Answer")
-            hint = options ? "Pick an option, or write your own. It goes back to the session as its next message." : "Your answer goes back to the session as its next message."
+            help = ""
             placeholder = options ? "Or write your own answer" : "Your answer"
         }
     }
@@ -138,7 +125,6 @@ struct InboxAskRow: View {
             if let detail = d["detail"].nonEmpty {
                 Text(inline(detail)).font(T.ui(12.5)).foregroundStyle(T.text2).fixedSize(horizontal: false, vertical: true)
             }
-            Text(style.hint).font(T.ui(11.5)).foregroundStyle(T.text3)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
@@ -169,7 +155,7 @@ struct InboxAskRow: View {
                 Button(style.verb) { send() }.buttonStyle(LButton(options.isEmpty ? .primary : .secondary)).disabled(typed.isEmpty)
             } else {
                 if kind == "action" { Button("Decline") { submit("dismiss") }.buttonStyle(LButton()).help("Don't make this write") }
-                Button(style.verb) { submit("answer", typed) }.buttonStyle(LButton(.primary))
+                Button(style.verb) { submit("answer", typed) }.buttonStyle(LButton(.primary)).help(style.help)
             }
             Button { model.open(d["taskId"].string) } label: { Label("Open session", systemImage: "arrow.up.right") }.buttonStyle(LButton())
             MoreMenu(help: "Later, or dismiss it to Decisions") {
@@ -235,8 +221,6 @@ struct PermissionRow: View {
                 .background(RoundedRectangle(cornerRadius: 6).fill(T.panel))
             if let d = p["description"].nonEmpty { Text(inline(d)).font(T.ui(12.5)).foregroundStyle(T.text2) }
             if let r = p["reason"].nonEmpty { Text(inline(r)).font(T.ui(12)).foregroundStyle(T.orange) }
-            Text(p["always"].bool ? "Allow runs it once; Always allow also trusts the rules the agent proposed for calls like it." : "This call is gated by the harness policy; Allow runs it once.")
-                .font(T.ui(11.5)).foregroundStyle(T.text3)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
@@ -247,7 +231,7 @@ struct PermissionRow: View {
     var controls: some View {
         HStack(spacing: 8) {
             Button("Deny") { reply("deny") }.buttonStyle(LButton(.danger))
-            Button("Allow") { reply("allow") }.buttonStyle(LButton(.primary))
+            Button("Allow") { reply("allow") }.buttonStyle(LButton(.primary)).help("Run it once")
             if p["always"].bool { Button("Always allow") { reply("allow", always: true) }.buttonStyle(LButton()).help("Trust the rules the agent proposed for calls like this one") }
             Spacer()
             Button { model.open(p["runId"].string) } label: { Label("Open session", systemImage: "arrow.up.right") }.buttonStyle(LButton())

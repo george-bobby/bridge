@@ -675,7 +675,7 @@ struct PaneHeader: View {
                 IconButton(icon: "minus", help: "Minimize pane", size: B.small) { model.collapsePane(pane.id) }
                     .disabled(model.panes.filter { !$0.collapsed }.count < 2)
             }
-            IconButton(icon: "xmark", help: "Close pane (\(KeyMap.shared.label("close-pane"))): the session stays in the sidebar", size: B.small) { model.closePane(pane.id) }
+            IconButton(icon: "xmark", help: "Close pane (\(KeyMap.shared.label("close-pane")))", size: B.small) { model.closePane(pane.id) }
         }
     }
 }

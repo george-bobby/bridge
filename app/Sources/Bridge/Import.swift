@@ -95,18 +95,14 @@ struct ImportSheet: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 10) {
                 Image(systemName: "square.and.arrow.down.on.square").font(.system(size: 14, weight: .medium)).foregroundStyle(T.accent)
-                VStack(alignment: .leading, spacing: 2) {
-                    Text("Import a chat").font(T.ui(15, .semibold))
-                    Text("Your chats with Claude Code, Codex, Cursor and Devin on this Mac. Importing one carries it on here, in the same session.")
-                        .font(T.ui(12)).foregroundStyle(T.text3).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-                }
+                Text("Import a chat").font(T.ui(15, .semibold))
                 Spacer()
                 Text("Into").font(T.ui(12)).foregroundStyle(T.text3)
                 Button { projectOpen.v.toggle() } label: {
                     PickerChip(text: target?.name ?? "Default", open: projectOpen.v) { if let t = target { ProjectBadge(project: t, size: 14) } }
                 }
                 .buttonStyle(Pressable(scale: 0.97))
-                .help("The project the imported chat is filed under. It keeps running in its own folder.")
+                .help("The project to file it under")
                 .popover(isPresented: $projectOpen.v, arrowEdge: .bottom) {
                     ProjectPanel(current: model.importProject) { id in projectOpen.v = false; model.importProject = id } add: { projectOpen.v = false; model.addProject() }
                         .environment(model)
@@ -137,7 +133,7 @@ struct ImportSheet: View {
                         .contentShape(Rectangle())
                     }
                     .buttonStyle(.plain).fixedSize()
-                    .help(scoped.v ? "Only chats that ran in \(t.name) or its worktrees. Click for every folder." : "Every chat on this Mac. Click for only \(t.name)'s.")
+                    .help("Only chats from \(t.name) and its worktrees")
                 }
                 filters.fixedSize()
             }
@@ -238,7 +234,7 @@ struct ImportSheet: View {
                 .defaultScrollAnchor(.bottom)
             }
         } else {
-            EmptyState(icon: "bubble.left.and.bubble.right", title: "Pick a chat", detail: "Its conversation shows here before you import it.")
+            EmptyState(icon: "bubble.left.and.bubble.right", title: "Pick a chat")
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
     }

@@ -31,7 +31,7 @@ Its header has:
 - **Git**: Source Control for the project's own checkout: uncommitted changes, commit, sync with its upstream (fast-forward, then push; never a force-push) and the commit graph.
 - **Relay**: whether the project's workers run on their own (Bridge decides what they ask except Slack posts, the orchestrator handles their outcomes) or wait for you. See [Inbox and relay](inbox.md).
 
-A project with no chats yet shows a page that says "Start a worker with the orchestrator": the panel beside it is where you start.
+A project with no chats yet opens on an empty page with Ask the orchestrator: the panel beside it is where you start.
 
 ### Explain and Summary
 
@@ -46,7 +46,7 @@ Hover either one to see exactly what it sends.
 
 ## Memory
 
-Each project has one memory, shared by Claude Code, Codex, Cursor and Devin: short notes on how the project works, one file each, with an index.
+Each project has one memory, shared by every agent: short notes on how the project works, one file each, with an index.
 
 - Agents don't edit the memory. They propose notes, and you approve, edit or discard each one on the Memory page (in the sidebar, `⌘4`), which has two tabs. A new proposal also sends a notification.
 - **Requests**: every project's proposals, from agents run inside or outside Bridge, newest first. Approve keeps one as written, Discard drops it, and Edit (or a click on the card) opens it in Memories to change before approving. A card warns when a note can't be approved as is (no description) or would change nothing.

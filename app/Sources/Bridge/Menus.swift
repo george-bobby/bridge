@@ -425,7 +425,7 @@ struct StartWithMenu: View {
     @Environment(AppModel.self) var model
     let issue: Issue
     var body: some View {
-        Button { Task { await model.startIssue(issue) } } label: { Label("Start Session", systemImage: "sparkles") }
+        Button { Task { await model.startIssue(issue) } } label: { Label("Start Session", systemImage: "play") }
         Menu {
             ForEach(AgentKind.allCases.filter { model.installed($0) }) { a in
                 Button { Task { await model.startIssue(issue, agent: a) } } label: { Label(a.label, systemImage: a.symbol) }

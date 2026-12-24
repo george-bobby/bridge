@@ -152,7 +152,7 @@ struct VercelView: View {
             } else if !model.vercel["configured"].bool {
                 SourceSetup(kind: .vercel, how: "Create a token at vercel.com › Account Settings › Tokens (any Vercel account can), then paste it as VERCEL_TOKEN. A team that enforces SAML needs a token scoped to it: add one per team, comma-separated. Bridge only reads deployments.")
             } else if shown.isEmpty {
-                EmptyState(icon: "checkmark.circle", title: "Nothing here", detail: blocked.isEmpty || !all.isEmpty ? "No deployments in this view." : "No deployments in the teams this token can read.")
+                EmptyState(icon: "checkmark.circle", title: "No deployments")
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
@@ -258,14 +258,14 @@ struct IncidentsView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader(title: "incident.io", subtitle: model.incidents["configured"].bool ? "Live and recent incidents" : "", icon: SourceKind.incidents.icon)
+            PageHeader(title: "incident.io", icon: SourceKind.incidents.icon)
             if let e = model.errors["incidents"], !e.isEmpty { ErrorBar(text: e) }
             if model.incidents.isNull {
                 EmptyState(icon: "flame", title: model.loading.contains("incidents") ? "Loading from incident.io…" : "Nothing loaded")
             } else if !model.incidents["configured"].bool {
                 SourceSetup(kind: .incidents, how: "An incident.io admin creates API keys under Settings › API keys; one with read access to incidents is enough. Paste it as INCIDENT_API_KEY.")
             } else if all.isEmpty {
-                EmptyState(icon: "checkmark.seal", title: "No incidents", detail: "Nothing recent in incident.io.")
+                EmptyState(icon: "checkmark.seal", title: "No incidents")
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
@@ -341,14 +341,14 @@ struct GranolaView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader(title: "Granola", subtitle: model.granola["configured"].bool ? "Your meeting notes" : "", icon: SourceKind.granola.icon)
+            PageHeader(title: "Granola", icon: SourceKind.granola.icon)
             if let e = model.errors["granola"], !e.isEmpty { ErrorBar(text: e) }
             if model.granola.isNull {
                 EmptyState(icon: "note.text", title: model.loading.contains("granola") ? "Loading from Granola…" : "Nothing loaded")
             } else if !model.granola["configured"].bool {
                 SourceSetup(kind: .granola, how: "In the Granola app: Settings › Connectors › API keys › Create new key (Business and Enterprise plans; on Enterprise an admin turns API access on first). Paste it as GRANOLA_API_KEY.")
             } else if notes.isEmpty {
-                EmptyState(icon: "note.text", title: "No notes yet", detail: model.granola["notes"].array.isEmpty ? "Notes show up here once Granola has summarised them." : "Only my notes is on (Settings › Sources › Granola): the recent ones are all shared with you.")
+                EmptyState(icon: "note.text", title: "No notes yet", detail: model.granola["notes"].array.isEmpty ? "" : "Only my notes is on (Settings › Sources › Granola): the recent ones are all shared with you.")
             } else {
                 HStack(spacing: 0) {
                     ScrollView {
@@ -454,12 +454,12 @@ struct DatadogView: View {
                 SourceSetup(kind: .datadog, how: "Paste an API key (Organization Settings › API Keys) as DD_API_KEY and an application key with monitors_read and error_tracking_read (Personal Settings › Application Keys) as DD_APP_KEY. Set DD_SITE if your org isn't on datadoghq.com (e.g. us5.datadoghq.com).")
             } else if tab == "errors" {
                 if issues.isEmpty {
-                    EmptyState(icon: "checkmark.circle", title: "No open issues", detail: "Nothing new in Error Tracking in the last day.")
+                    EmptyState(icon: "checkmark.circle", title: "No open issues")
                 } else {
                     ScrollView { LazyVStack(spacing: 0) { ForEach(issues, id: \.self) { ErrorIssueRow(i: $0) } } }
                 }
             } else if monitors.isEmpty {
-                EmptyState(icon: "checkmark.seal", title: "All clear", detail: "No monitor is alerting, warning or missing data.")
+                EmptyState(icon: "checkmark.seal", title: "No monitors alerting")
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
@@ -645,7 +645,7 @@ struct ModalApps: View {
 
     var body: some View {
         if apps.isEmpty {
-            EmptyState(icon: "magnifyingglass", title: filtered ? "No app matches" : "No apps", detail: filtered ? "" : "Nothing deployed or running in any environment.")
+            EmptyState(icon: "magnifyingglass", title: filtered ? "No app matches" : "No apps")
         } else {
             HStack(spacing: 0) {
                 list.frame(width: 420)
@@ -836,7 +836,7 @@ struct ModalContainers: View {
     let items: [JSON]
     var body: some View {
         if items.isEmpty {
-            EmptyState(icon: "shippingbox", title: "No containers running", detail: "Containers show up here while an app is serving or working.")
+            EmptyState(icon: "shippingbox", title: "No containers running")
         } else {
             ScrollView {
                 LazyVStack(spacing: 0) {
