@@ -885,6 +885,11 @@ struct DefaultsSettings: View {
                     SSelect(value: model.config["followup"]["effort"].string, choices: ([""] + Effort.levels).map { ($0, Effort.label($0)) }) { save(["effort": $0]) }
                 }
             }
+            if Prefs.hit(q, "default context window 1m long context") {
+                SRow(title: "Context window", detail: "The largest each model offers, or its standard one") {
+                    SSelect(value: model.config["followup"]["window"].string, choices: [("", "Largest"), ("standard", "Standard")]) { save(["window": $0]) }
+                }
+            }
             if Prefs.hit(q, "default permissions permission mode access") {
                 SRow(title: "Permissions", detail: "How much a session may do unattended") {
                     SSelect(value: model.config["followup"]["permissionMode"].string, choices: AccessMode.allCases.map { ($0.rawValue, $0.label) }) { save(["permissionMode": $0]) }

@@ -260,15 +260,11 @@ function permissionArgs(mode, after = "") {
   return ["--dangerously-skip-permissions"];
 }
 
-/** The `--model` value for a set of job options. The 1M-context window is
- *  requested as a suffix on the model id rather than a flag of its own, so it
- *  rides along with whichever model was picked: `opus` -> `opus[1m]`. Both the
- *  spawned job and the "open in terminal" command go through here, or the
+/** Claude's model, effort, fast mode and window for a chat's options
+ *  (agents.tune): its 1M window is a suffix on the model id, `opus[1m]`. Both
+ *  the spawned job and the "open in terminal" command go through here, or the
  *  terminal you hand the session to is a different session. */
-function modelId(opts) {
-  const base = opts.model || "opus";
-  return opts.context1m ? `${base}[1m]` : base;
-}
+const claudeTune = (opts) => agents.tune("claude", { model: opts.model || "opus", effort: opts.effort, fast: opts.fast, window: opts.window });
 
 /** What the session is allowed to do, in the second person, so the prompt and
  *  the argv can never drift apart. With relay on (`on`) Bridge decides every
@@ -322,18 +318,16 @@ function mcpSettings(policy) {
 }
 
 /**
- * A session's inline settings for `--settings`: its role's MCP servers, the
- * orchestrator's auto-compact window (harness `orchestratorCompactK`), fast
- * mode and the guard hook. Loaded per session so it never touches
+ * A session's inline settings for `--settings`: its role's MCP servers, where
+ * a chat on its standard window compacts (`compact`, agents.tune), fast mode
+ * and the guard hook. Loaded per session so it never touches
  * ~/.claude/settings.json, and so a session the harness didn't start is never
  * affected by it. See server/policy.js for what the guard decides.
  */
-function sessionSettings(role, config, project = "", { fast = false } = {}) {
+function sessionSettings(role, config, project = "", { fast = false, compact = 0 } = {}) {
   const cmd = `${shellQuote(process.execPath)} ${shellQuote(path.join(ROOT, "hooks", "guard.js"))}`;
-  const h = harnessOf(config);
-  const compact = role === "orchestrator" && Number(h.orchestratorCompactK) > 0 ? { autoCompactWindow: Number(h.orchestratorCompactK) * 1000 } : {};
   // Fast mode: headless Claude turns it on only when the settings passed in ask for it.
-  return JSON.stringify({ ...mcpSettings(mcpPolicy(role, config, project)), ...compact, ...(fast ? { fastMode: true } : {}), hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: cmd, timeout: 10 }] }] } });
+  return JSON.stringify({ ...mcpSettings(mcpPolicy(role, config, project)), ...(compact ? { autoCompactWindow: compact } : {}), ...(fast ? { fastMode: true } : {}), hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: cmd, timeout: 10 }] }] } });
 }
 
 function fill(text, values) {
@@ -453,7 +447,7 @@ const mcpLabel = (p) => (p === "none" ? "none" : p === "all" || !Array.isArray(p
 function launch(run, { prompt: ask, kind, config, label }) {
   const opts = store.jobOpts(config, run);
   const workdir = resolveWorkdir(run);
-  const model = modelId(opts);
+  const model = opts.model || "opus";
 
   // Mint the chat's Claude session id on Claude's first turn here; reuse it
   // after. Turns other agents ran never made a Claude session to resume.
@@ -467,8 +461,8 @@ function launch(run, { prompt: ask, kind, config, label }) {
   if (fresh || fork) run.sessionId = crypto.randomUUID();
 
   const agent = opts.agent || "claude";
-  // The model, effort and fast mode as this agent runs them (agents.tune).
-  const tuned = agents.tune(agent, { model: agent === "claude" ? model : opts.agentModel || "", effort: opts.effort, fast: opts.fast });
+  // The model, effort, fast mode and window as this agent runs them (agents.tune).
+  const tuned = agent === "claude" ? claudeTune(opts) : agents.tune(agent, { model: opts.agentModel || "", effort: opts.effort, fast: opts.fast, window: opts.window });
   // Another agent worked here since this one last did: brief it first.
   // A session compacted without a native /compact restarts its agent with
   // the summary taken at compaction instead.
@@ -532,7 +526,7 @@ function launch(run, { prompt: ask, kind, config, label }) {
   const args = [
     "-p",
     "--model",
-    model,
+    tuned.model,
     ...permissionArgs(opts.permissionMode, opts.permissionMode === "plan" ? workingMode(run.runId, projectOf(run), "claude", config) : ""),
     // The prompt travels on stdin as a stream-json message rather than in argv,
     // because stdin has to stay open anyway: it is the channel a permission
@@ -566,7 +560,7 @@ function launch(run, { prompt: ask, kind, config, label }) {
   if (!env.dataDir.startsWith(ROOT + path.sep)) args.push("--add-dir", env.dataDir);
   // Every harness session gets the guard hook, its role's MCP servers and instructions.
   const role = roleOf(run);
-  args.push("--settings", sessionSettings(role, config, projectOf(run), { fast: tuned.fast }));
+  args.push("--settings", sessionSettings(role, config, projectOf(run), { fast: tuned.fast, compact: tuned.compact }));
   let sysFile = "";
   try {
     // By file rather than argv: the memory block can run to tens of KB, and on
@@ -614,6 +608,8 @@ function launch(run, { prompt: ask, kind, config, label }) {
     project: projectOf(run),
     permissionMode: opts.permissionMode,
     gate,
+    // Where its standard window compacts: the window the meter reads.
+    compact: tuned.compact || 0,
   });
   events.emit("start", { runId: run.runId, kind, role });
   bus.broadcast("jobs", { running: runningIds(), awaiting: awaitingIds() });
@@ -699,7 +695,7 @@ function launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, ro
     memoryDir = memory.dirOf(projects.of(run, tasks.readMeta(run.runId) || {}));
     fs.mkdirSync(path.join(memoryDir, ".proposed"), { recursive: true });
   } catch {}
-  const turn = { workdir, sessionId, permissionMode: opts.permissionMode, model: tuned.model, effort: agent === "codex" ? tuned.effort : "", tier: tuned.tier, memoryDir, taskDir: dir };
+  const turn = { workdir, sessionId, permissionMode: opts.permissionMode, model: tuned.model, effort: agent === "codex" ? tuned.effort : "", tier: tuned.tier, window: agent === "codex" ? tuned.window : 0, memoryDir, taskDir: dir };
   const cmd = agents.command(agent, turn);
   const child = spawn(cmd.bin, cmd.args, { cwd: workdir, stdio: ["pipe", "pipe", "pipe"], env: sessionEnv(run, role) });
 
@@ -1959,7 +1955,8 @@ function wire(child, runId, msgId, kind, gate = null) {
       // Every model the run touched reports its own window; the largest is the
       // one worth measuring "how full is the context" against.
       const windows = Object.values(ev.modelUsage || {}).map((m) => Number(m.contextWindow) || 0);
-      const contextWindow = windows.length ? Math.max(...windows) : 0;
+      // A chat on Claude's standard window compacts before it: that's how far it can fill.
+      const contextWindow = Math.min(windows.length ? Math.max(...windows) : 0, (jr && jr.compact) || Infinity) || (jr && jr.compact) || 0;
 
       commit((m, run) => {
         // `result` is the final text. Prefer it over the accumulated stream:
@@ -2284,8 +2281,8 @@ function terminalCommand(run, config) {
     const argv = { codex: ["codex", ...(id ? ["resume", id] : [])], cursor: ["cursor-agent", ...(id ? ["--resume", id] : [])], devin: ["devin", "-c"] }[agent];
     return { workdir, resumed: !!id || agent === "devin", command: `cd ${shellQuote(workdir)} && ${argv.map(shellQuote).join(" ")}` };
   }
-  const tuned = agents.tune("claude", { model: modelId(opts), effort: opts.effort, fast: opts.fast });
-  const argv = ["claude", "--model", modelId(opts), "--settings", sessionSettings(roleOf(run), config, projectOf(run), { fast: tuned.fast })];
+  const tuned = claudeTune(opts);
+  const argv = ["claude", "--model", tuned.model, "--settings", sessionSettings(roleOf(run), config, projectOf(run), { fast: tuned.fast, compact: tuned.compact })];
   if (tuned.effort) argv.push("--effort", tuned.effort);
   // No session yet means no job has ever run here — open a fresh one in the
   // right repo rather than failing on a `--resume` of nothing. A retry or

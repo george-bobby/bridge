@@ -30,13 +30,13 @@ const NAMES = Object.keys(AGENTS);
 /** Command line for one turn. Cursor takes the prompt on stdin (briefings
  *  run long, and a long argv is fragile); Codex and Devin (`rpc`) run a
  *  protocol server on stdio, and the session, its permissions, model and the
- *  prompt go over it (`appServer`, `acp`). `model` comes from `tune`. */
-function command(agent, { workdir, sessionId, permissionMode, model }) {
+ *  prompt go over it (`appServer`, `acp`). `model` and `window` come from `tune`. */
+function command(agent, { workdir, sessionId, permissionMode, model, window = 0 }) {
   const full = permissionMode === "bypassPermissions";
   const bin = AGENTS[agent].bin();
   // Codex's app server streams each message as it is written; `exec --json`
-  // only hands one over whole.
-  if (agent === "codex") return { bin, args: ["app-server"], rpc: true };
+  // only hands one over whole. Its window is a config value of the process.
+  if (agent === "codex") return { bin, args: ["app-server", ...(window ? ["-c", `model_context_window=${window}`] : [])], rpc: true };
   if (agent === "cursor") {
     // --approve-mcps: headless, an unapproved server is silently skipped, so
     // the servers enabled in Settings › Servers would never load. Not when
@@ -879,7 +879,8 @@ function claudeProbe(dir, { refresh = false } = {}) {
 }
 
 /** Every model the Anthropic API lists for Claude Code's login (or an API
- *  key): the versions the CLI's own menu leaves out. */
+ *  key), at Claude Code's base URL: the versions the CLI's own menu leaves
+ *  out, and each one's window (`max_input_tokens`). */
 async function anthropicModels() {
   const headers = { "anthropic-version": "2023-06-01" };
   if (process.env.ANTHROPIC_API_KEY) headers["x-api-key"] = process.env.ANTHROPIC_API_KEY;
@@ -890,7 +891,8 @@ async function anthropicModels() {
     headers["anthropic-beta"] = "oauth-2025-04-20";
   }
   try {
-    const res = await fetch("https://api.anthropic.com/v1/models?limit=1000", { headers, signal: AbortSignal.timeout(10_000) });
+    const base = String(process.env.ANTHROPIC_BASE_URL || "https://api.anthropic.com").replace(/\/+$/, "");
+    const res = await fetch(`${base}/v1/models?limit=1000`, { headers, signal: AbortSignal.timeout(10_000) });
     if (!res.ok) return [];
     const j = await res.json();
     return Array.isArray(j.data) ? j.data : [];
@@ -937,7 +939,8 @@ const LABEL_EFFORTS = [
 ];
 
 /** A variant id's effort and speed, and `base`, the rest of it: the model.
- *  A fusion keeps its sidekick in `base`, whose speed follows the lead's. */
+ *  A fusion keeps its sidekick in `base`, whose speed follows the lead's.
+ *  A `1m` (Devin's `glm-5-2-1m`) is the model's long window, not another model. */
 function splitVariant(id, prefix = "") {
   let own = id;
   if (prefix && id === prefix) own = "";
@@ -945,6 +948,7 @@ function splitVariant(id, prefix = "") {
   else prefix = "";
   const [head, ...side] = own.split("-sidekick-");
   const t = head ? head.split("-") : [];
+  if (t[t.length - 1] === "1m") t.pop();
   const fast = SPEEDS.has(t[t.length - 1]);
   if (fast) t.pop();
   let effort = "";
@@ -975,10 +979,11 @@ function labelParts(label) {
 }
 
 /**
- * Variants (`{ id, label, prefix }`) grouped into one entry per model: `def`,
- * the variant it runs as by default (Devin's is the first it lists; Cursor's
- * the one whose label names no effort), the levels it offers, whether any
- * variant is fast, and every variant's effort and speed for `tune`.
+ * Variants (`{ id, label, prefix, window }`) grouped into one entry per model:
+ * `def`, the variant it runs as by default (Devin's is the first it lists;
+ * Cursor's the one whose label names no effort), the levels it offers,
+ * whether any variant is fast, its `windows` when its variants run in more
+ * than one (smallest first), and every variant's effort, speed and window for `tune`.
  */
 function collapse(list, { firstIsDefault = false } = {}) {
   const groups = new Map();
@@ -994,58 +999,84 @@ function collapse(list, { firstIsDefault = false } = {}) {
     if (vs.some((v) => v.effort) && !vs.some((v) => v.effort === "medium")) for (const v of vs) v.effort = v.effort || "medium";
     const slow = vs.filter((v) => !v.fast);
     const def = (!firstIsDefault && (slow.find((v) => v.stock) || slow.find((v) => v.effort === "medium"))) || slow[0] || vs[0];
+    // A long window is one well past the standard (Devin lists 262,000 and 262,144 for one model).
+    const sizes = vs.map((v) => v.window || 0).filter(Boolean);
+    const windows = sizes.length && Math.max(...sizes) >= 1.5 * Math.min(...sizes) ? [Math.min(...sizes), Math.max(...sizes)] : null;
     return {
       def,
       efforts: [...new Set(vs.map((v) => v.effort).filter(Boolean))].sort(byLevel),
       fast: vs.some((v) => v.fast),
-      variants: vs.map((v) => ({ id: v.id, effort: v.effort, fast: v.fast })),
+      ...(windows ? { windows } : {}),
+      variants: vs.map((v) => ({ id: v.id, effort: v.effort, fast: v.fast, ...(windows ? { window: v.window || 0 } : {}) })),
     };
   });
 }
 
-/** The variant of a collapsed row for an effort and speed: the asked level
- *  (or the nearest it has) at the asked speed, else at standard speed. */
-function pickVariant(row, effort, fast) {
+/** A row's window for a chat's choice: its largest unless "standard", 0 when it has one. */
+const windowOf = (row, window) => {
+  const sizes = (row && row.windows) || [];
+  return sizes.length > 1 ? (window === "standard" ? sizes[0] : sizes[sizes.length - 1]) : 0;
+};
+
+/** The variant of a collapsed row for an effort, speed and window: the asked
+ *  level (or the nearest it has) at the asked speed, else at standard speed. */
+function pickVariant(row, effort, fast, window = "") {
   const e = clampEffort(effort, row.efforts);
   const want = e || row.effort || "";
-  const at = (f) => row.variants.find((v) => v.fast === f && v.effort === want) || (!e && row.variants.find((v) => v.fast === f && !v.effort));
+  const size = windowOf(row, window);
+  const fits = (v) => !size || v.window === size;
+  const at = (f) => row.variants.find((v) => v.fast === f && v.effort === want && fits(v)) || (!e && row.variants.find((v) => v.fast === f && !v.effort && fits(v)));
   const quick = fast && row.fast && at(true);
   if (quick) return quick;
-  return (e && at(false)) || { id: row.id, effort: row.effort || "", fast: false };
+  return ((e || size) && at(false)) || { id: row.id, effort: row.effort || "", fast: false };
 }
 
 /**
- * What a chat's model, effort and fast mode come to on its agent's command
- * line, from the catalog as last fetched (the app fetches it as it connects;
- * a turn never waits for one). The effort is the level the model offers
- * nearest to the one asked; fast holds only where the model has it; on
- * Cursor and Devin both pick the model id of that variant, and a variant
- * named by its own id runs as it is. A model the catalog doesn't list keeps
- * what was asked (Claude and Codex skip a fast mode their model lacks).
- * Returns `{ model, effort, fast, tier }`, `tier` being Codex's service tier.
+ * What a chat's model, effort, fast mode and context window come to on its
+ * agent's command line, from the catalog as last fetched (the app fetches it
+ * as it connects; a turn never waits for one). The effort is the level the
+ * model offers nearest to the one asked; fast holds only where the model has
+ * it; the window is the largest the model offers unless the chat picks its
+ * standard one (`window: "standard"`); on Cursor and Devin all three pick the
+ * model id of that variant, and a variant named by its own id runs as it is.
+ * A model the catalog doesn't list keeps what was asked (Claude and Codex
+ * skip a fast mode their model lacks) and runs in its agent's own window.
+ * Returns `{ model, effort, fast, tier, window }`, `tier` being Codex's
+ * service tier, `window` the tokens chosen (0: the agent's own), and for
+ * Claude's standard window `compact`, where it compacts (`autoCompactWindow`).
  */
-function tune(agent, { model = "", effort = "", fast = false } = {}) {
+function tune(agent, { model = "", effort = "", fast = false, window = "" } = {}) {
   const rows = ((catalogCache && catalogCache.data.agents.find((a) => a.id === agent)) || {}).models || [];
   const bare = String(model || "").replace(/\[[^\]]*\]$/, "");
   const row = bare ? rows.find((m) => m.id === bare) || rows.find((m) => (m.variants || []).some((v) => v.id === bare)) : null;
   if (agent === "cursor" || agent === "devin") {
-    if (!row || !row.variants) return { model, effort: "", fast: false, tier: "" };
-    const v = row.id === bare ? pickVariant(row, effort, fast) : row.variants.find((x) => x.id === bare);
-    return { model: v.id, effort: v.effort, fast: v.fast, tier: "" };
+    if (!row || !row.variants) return { model, effort: "", fast: false, tier: "", window: 0 };
+    const v = row.id === bare ? pickVariant(row, effort, fast, window) : row.variants.find((x) => x.id === bare);
+    return { model: v.id, effort: v.effort, fast: v.fast, tier: "", window: v.window || 0 };
   }
   if (!row) {
     // Codex's own default model could be any it lists: what they all offer.
     if (agent === "codex" && !bare && rows.length) {
       const quick = !!fast && rows.every((m) => m.fast);
-      return { model, effort: clampEffort(effort, EFFORTS.filter((e) => rows.every((m) => (m.efforts || []).includes(e)))), fast: quick, tier: quick ? rows[0].tier : "" };
+      const big = window === "standard" || !rows.every((m) => m.windows) ? 0 : Math.min(...rows.map((m) => m.windows[m.windows.length - 1]));
+      return { model, effort: clampEffort(effort, EFFORTS.filter((e) => rows.every((m) => (m.efforts || []).includes(e)))), fast: quick, tier: quick ? rows[0].tier : "", window: big };
     }
-    return { model, effort: agent === "claude" ? clampEffort(effort, CLAUDE_EFFORTS) : effort, fast: !!fast, tier: fast && agent === "codex" ? "priority" : "" };
+    return { model, effort: agent === "claude" ? clampEffort(effort, CLAUDE_EFFORTS) : effort, fast: !!fast, tier: fast && agent === "codex" ? "priority" : "", window: 0 };
   }
   const quick = !!fast && !!row.fast;
   // A Claude alias listed without levels (the probe failed): what `--effort` takes.
   const offered = row.efforts || (agent === "claude" ? CLAUDE_EFFORTS : null);
-  return { model, effort: offered ? clampEffort(effort, offered) : effort, fast: quick, tier: quick ? row.tier || "" : "" };
+  const size = windowOf(row, window);
+  const out = { model, effort: offered ? clampEffort(effort, offered) : effort, fast: quick, tier: quick ? row.tier || "" : "", window: size };
+  // Claude's 1M window is a suffix on the model id (a no-op where it's already
+  // Claude Code's own); its standard window compacts the session before 200k.
+  if (agent === "claude" && size) return { ...out, model: window === "standard" || model !== bare ? model : `${bare}[1m]`, ...(window === "standard" ? { compact: size } : {}) };
+  return out;
 }
+
+/** A Claude model's windows from the models API: its 1M one (Claude Code's
+ *  `[1m]`) beside the standard 200k, when it has one; else none to choose. */
+const claudeWindows = (a) => (a && a.max_input_tokens >= 1_000_000 ? [200_000, a.max_input_tokens] : null);
 
 async function claudeModels() {
   const [probe, api] = await Promise.all([claudeProbe(require("./projects").rootDir()), anthropicModels()]);
@@ -1059,6 +1090,7 @@ async function claudeModels() {
     const alias = !/^claude-/.test(m.value);
     const a = apiById.get(m.resolvedModel || m.value);
     const ctx = a ? tokensLabel(a.max_input_tokens) : "";
+    const windows = claudeWindows(a);
     out.push({
       id: m.value,
       label: m.displayName || m.value,
@@ -1068,13 +1100,15 @@ async function claudeModels() {
       alias,
       resolves: m.resolvedModel || "",
       group: alias ? "Latest" : "Versions",
+      ...(windows ? { windows } : {}),
     });
   }
   for (const a of api) {
     if (seen.has(a.id)) continue;
     seen.add(a.id);
     const efforts = Object.keys((a.capabilities && a.capabilities.effort) || {}).filter((k) => k !== "supported" && a.capabilities.effort[k] && a.capabilities.effort[k].supported);
-    out.push({ id: a.id, label: a.display_name || a.id, hint: [a.id, tokensLabel(a.max_input_tokens), a.lifecycle && a.lifecycle !== "active" ? a.lifecycle : ""].filter(Boolean).join(" · "), efforts, fast: false, group: "Versions", deprecated: a.lifecycle === "deprecated" });
+    const windows = claudeWindows(a);
+    out.push({ id: a.id, label: a.display_name || a.id, hint: [a.id, tokensLabel(a.max_input_tokens), a.lifecycle && a.lifecycle !== "active" ? a.lifecycle : ""].filter(Boolean).join(" · "), efforts, fast: false, group: "Versions", deprecated: a.lifecycle === "deprecated", ...(windows ? { windows } : {}) });
   }
   if (!out.some((m) => m.alias)) out.unshift(...CLAUDE_MODELS.map((m) => ({ ...m, fast: false, group: "Latest" })));
   return out;
@@ -1090,6 +1124,8 @@ async function models(agent) {
         .map((m) => {
           const tiers = m.service_tiers || [];
           const tier = tiers.find((t) => /fast/i.test(`${t.name} ${t.id}`)) || tiers[0];
+          // Its standard window, and the long one `model_context_window` raises it to.
+          const long = Number(m.max_context_window) > Number(m.context_window) && Number(m.context_window) > 0;
           return {
             id: m.slug,
             label: m.display_name || m.slug,
@@ -1098,6 +1134,7 @@ async function models(agent) {
             effort: m.default_reasoning_level || "",
             fast: !!tier,
             tier: tier ? tier.id : "",
+            ...(long ? { windows: [Number(m.context_window), Number(m.max_context_window)] } : {}),
           };
         });
     } catch {
@@ -1119,14 +1156,14 @@ async function models(agent) {
     try {
       const rows = JSON.parse(out).families.flatMap((f) => {
         const prefix = String(f.family_uid || f.slug).replace(/\./g, "-");
-        const own = collapse((f.variants || []).map((v) => ({ id: v.model_uid, label: v.label || v.model_uid, prefix, v })), { firstIsDefault: true });
+        const own = collapse((f.variants || []).map((v) => ({ id: v.model_uid, label: v.label || v.model_uid, prefix, v, window: Number(v.max_context_tokens) || 0 })), { firstIsDefault: true });
         return own.map(({ def, ...row }) => {
           // The family's own name runs its default variant (`--model swe-2.1`).
           const main = def.base === prefix;
           return {
             id: main ? f.slug : def.id,
             label: main ? f.family_label || f.slug : def.plain,
-            hint: [def.v.cost_tier, tokensLabel(def.v.max_context_tokens), def.v.is_new ? "new" : "", def.v.is_beta ? "beta" : ""].filter(Boolean).join(" · ") || def.id,
+            hint: [def.v.cost_tier, tokensLabel((row.windows || []).slice(-1)[0] || def.v.max_context_tokens), def.v.is_new ? "new" : "", def.v.is_beta ? "beta" : ""].filter(Boolean).join(" · ") || def.id,
             // A family that is many models (Fusion's pairs) gets a heading, at the end.
             group: own.length > 8 ? f.family_label || f.slug : "",
             effort: def.effort,

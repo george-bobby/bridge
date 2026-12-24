@@ -478,8 +478,13 @@ function cursor() {
 
 /** Each agent's model list, small. */
 const MODELS = {
-  devin: { families: [{ slug: "swe-2.1", family_uid: "swe-2-1", family_label: "SWE-2.1", variants: [{ model_uid: "swe-2-1", label: "SWE-2.1" }, { model_uid: "swe-2-1-max", label: "SWE-2.1 Max" }] }] },
-  codex: { models: ["gpt-5", "gpt-6-luna"].map((slug) => ({ slug, display_name: slug, supported_reasoning_levels: ["low", "medium", "high", "max", "ultra"].map((effort) => ({ effort })), service_tiers: [{ id: "priority", name: "Fast" }] })) },
+  devin: {
+    families: [
+      { slug: "swe-2.1", family_uid: "swe-2-1", family_label: "SWE-2.1", variants: [{ model_uid: "swe-2-1", label: "SWE-2.1" }, { model_uid: "swe-2-1-max", label: "SWE-2.1 Max" }] },
+      { slug: "glm-5.2", family_uid: "glm-5.2", family_label: "GLM-5.2", variants: [{ model_uid: "glm-5-2", label: "GLM-5.2 High", max_context_tokens: 200000 }, { model_uid: "glm-5-2-1m", label: "GLM-5.2 High 1M", max_context_tokens: 1000000 }] },
+    ],
+  },
+  codex: { models: ["gpt-5", "gpt-6-luna"].map((slug) => ({ slug, display_name: slug, supported_reasoning_levels: ["low", "medium", "high", "max", "ultra"].map((effort) => ({ effort })), service_tiers: [{ id: "priority", name: "Fast" }], context_window: 272000, max_context_window: 872000 })) },
   cursor: "auto - Auto\nclaude-opus-5-5-medium - Claude Opus 5.5 (default)\nclaude-opus-5-5-max - Claude Opus 5.5 Max\n",
 };
 

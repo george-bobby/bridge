@@ -56,9 +56,10 @@ const DEFAULT_JOB_OPTS = {
   // Fast mode, where the model has it: Claude's fastMode, Codex's fast
   // service tier, Cursor's and Devin's fast variants.
   fast: false,
-  // The 1M-context variant, requested by suffixing the model id: `opus[1m]`.
-  // Off by default — it prices differently, so it should be a choice.
-  context1m: false,
+  // The context window: "" the largest the model offers (Claude's 1M,
+  // Codex's long context, Devin's 1M variant), "standard" its standard one
+  // (agents.tune).
+  window: "",
 };
 
 function isDir(p) {
@@ -93,7 +94,7 @@ function sanitizeJobOpts(patch) {
   if (patch.effort != null && EFFORT_LEVELS.includes(String(patch.effort))) {
     out.effort = String(patch.effort);
   }
-  if (patch.context1m != null) out.context1m = Boolean(patch.context1m);
+  if (patch.window != null && ["", "standard"].includes(String(patch.window))) out.window = String(patch.window);
   if (typeof patch.fast === "boolean") out.fast = patch.fast;
   if (patch.agent != null && ["claude", "codex", "cursor", "devin"].includes(String(patch.agent))) out.agent = String(patch.agent);
   if (patch.agentModel != null) {
@@ -134,9 +135,6 @@ function jobOpts(config, run) {
  * mcpWaitSec   how long a resumed Claude turn that loads MCP servers waits for
  *              them before its first request (0 = don't): connecting after it
  *              drops and re-adds their tools, which stays in the context
- * orchestratorCompactK  the orchestrator's auto-compact window in thousands of
- *              tokens (0 = Claude's own): a long-lived chat re-reads its whole
- *              context on every call, so it is summarized well before 1M
  * githubAccount  the gh account the GitHub feed is read as ("" = gh's active one)
  * vercelHidden   Vercel teams the Vercel feed leaves out (team ids; all read by default)
  * awsHidden      AWS profiles the AWS feed leaves out (all read by default)
@@ -145,7 +143,7 @@ function jobOpts(config, run) {
  */
 const DEFAULT_HARNESS = {
   autoArchiveDays: 1, policy: {},
-  mcp: { orchestrator: "none", worker: "all" }, mcpWaitSec: 30, orchestratorCompactK: 200,
+  mcp: { orchestrator: "none", worker: "all" }, mcpWaitSec: 30,
   githubAccount: "", vercelHidden: [], awsHidden: [], awsRegions: [],
   artifactTeam: "",
 };
@@ -183,8 +181,6 @@ function sanitizeHarness(patch, base) {
   // Where shared artifact pages go (Settings › General): a Vercel team's slug, "" for your own.
   if (patch.artifactTeam != null && /^([a-z0-9][a-z0-9-]{0,63})?$/.test(String(patch.artifactTeam))) out.artifactTeam = String(patch.artifactTeam);
   if (Number.isFinite(Number(patch.mcpWaitSec)) && patch.mcpWaitSec !== "") out.mcpWaitSec = int(patch.mcpWaitSec, 0, 120);
-  // Claude takes a window of at least 100k tokens.
-  if (Number.isFinite(Number(patch.orchestratorCompactK)) && patch.orchestratorCompactK !== "") out.orchestratorCompactK = Number(patch.orchestratorCompactK) <= 0 ? 0 : int(patch.orchestratorCompactK, 100, 1000);
   if (patch.policy && typeof patch.policy === "object") {
     for (const k of POLICY_KEYS) if (patch.policy[k] === "ask" || patch.policy[k] === "allow") out.policy[k] = patch.policy[k];
   }

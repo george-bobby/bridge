@@ -260,11 +260,12 @@ struct PickerChip<Lead: View>: View {
 // MARK: - Agent + model picker
 
 struct ModelItem: Identifiable, Hashable {
-    /// How Cursor or Devin runs one effort and speed of a model: an id of its own.
+    /// How Cursor or Devin runs one effort, speed and window of a model: an id of its own.
     struct Variant: Hashable {
         let id: String
         let effort: String
         let fast: Bool
+        var window = 0.0
     }
     let agent: AgentKind
     let modelId: String
@@ -277,6 +278,8 @@ struct ModelItem: Identifiable, Hashable {
     var fast = false
     var variants: [Variant] = []
     var group = ""
+    /// Its context windows, standard then largest, when it runs in more than one.
+    var windows: [Double] = []
     var id: String { agent.rawValue + "/" + modelId }
 
     init(agent: AgentKind, modelId: String, label: String, hint: String, efforts: [String]?, fast: Bool = false) {
@@ -292,15 +295,19 @@ struct ModelItem: Identifiable, Hashable {
         self.init(agent: agent, modelId: m["id"].string, label: m["label"].nonEmpty ?? m["id"].string, hint: m["hint"].nonEmpty ?? m["id"].string,
                   efforts: m["efforts"].isNull ? nil : m["efforts"].array.map(\.string), fast: m["fast"].bool)
         effort = m["effort"].string
-        variants = m["variants"].array.map { Variant(id: $0["id"].string, effort: $0["effort"].string, fast: $0["fast"].bool) }
+        variants = m["variants"].array.map { Variant(id: $0["id"].string, effort: $0["effort"].string, fast: $0["fast"].bool, window: $0["window"].double) }
         group = m["group"].string
+        windows = m["windows"].array.map(\.double)
     }
 
-    /// What a chat's effort and fast mode come to on this model, as the server
-    /// runs them (agents.js `tune`): the nearest level it offers, fast only where
-    /// it has it, on Cursor and Devin the variant that runs them. A chat on one
-    /// of its variants by that variant's own id (`chosen`) runs it as it is.
-    func tuned(_ effort: String, _ fast: Bool, chosen: String) -> Variant {
+    /// The window a chat's choice comes to: its largest unless "standard", 0 when it has one.
+    func window(_ choice: String) -> Double { windows.count > 1 ? (choice == "standard" ? windows[0] : windows[windows.count - 1]) : 0 }
+
+    /// What a chat's effort, fast mode and window come to on this model, as the
+    /// server runs them (agents.js `tune`): the nearest level it offers, fast
+    /// only where it has it, on Cursor and Devin the variant that runs them. A
+    /// chat on one of its variants by that variant's own id (`chosen`) runs it as it is.
+    func tuned(_ effort: String, _ fast: Bool, window choice: String = "", chosen: String) -> Variant {
         guard !variants.isEmpty else {
             // A Claude alias listed without levels: what `--effort` takes.
             guard let offered = efforts ?? (agent == .claude ? Effort.levels : nil) else { return Variant(id: modelId, effort: effort, fast: fast && self.fast) }
@@ -309,11 +316,12 @@ struct ModelItem: Identifiable, Hashable {
         if chosen != modelId, let own = variants.first(where: { $0.id == chosen }) { return own }
         let e = Effort.clamp(effort, efforts ?? [])
         let want = e.isEmpty ? self.effort : e
+        let size = window(choice)
         func at(_ f: Bool) -> Variant? {
-            variants.first { $0.fast == f && $0.effort == want } ?? (e.isEmpty ? variants.first { $0.fast == f && $0.effort.isEmpty } : nil)
+            variants.first { $0.fast == f && $0.effort == want && (size == 0 || $0.window == size) } ?? (e.isEmpty ? variants.first { $0.fast == f && $0.effort.isEmpty && (size == 0 || $0.window == size) } : nil)
         }
         if fast && self.fast, let v = at(true) { return v }
-        return (e.isEmpty ? nil : at(false)) ?? Variant(id: modelId, effort: self.effort, fast: false)
+        return (e.isEmpty && size == 0 ? nil : at(false)) ?? Variant(id: modelId, effort: self.effort, fast: false)
     }
 
     /// What its row's tooltip says it offers.
@@ -399,6 +407,8 @@ struct AgentModelPicker: View {
     let modelId: String
     let effort: String
     let fast: Bool
+    /// "" its largest context window, "standard" its standard one.
+    let window: String
     /// An agent and model, with the opts a search named along with it ("opus max fast").
     let pick: (AgentKind, String, [String: Any]) -> Void
     /// Effort or fast mode changed: the opts to set.
@@ -410,9 +420,11 @@ struct AgentModelPicker: View {
 
     var body: some View {
         let item = model.modelItem(agent, modelId)
-        let ran = item?.tuned(effort, fast, chosen: modelId) ?? .init(id: modelId, effort: effort, fast: fast)
-        // Auto shows nothing, even where the model's default level is known.
-        let detail = Effort.detail(effort.isEmpty && item?.modelId == modelId ? "" : ran.effort, ran.fast)
+        let ran = item?.tuned(effort, fast, window: window, chosen: modelId) ?? .init(id: modelId, effort: effort, fast: fast)
+        // Auto shows nothing, even where the model's default level is known; a
+        // window shows only when it's the standard one of a model with a larger.
+        let size = window == "standard" ? item?.window(window) ?? 0 : 0
+        let detail = [Effort.detail(effort.isEmpty && item?.modelId == modelId ? "" : ran.effort, ran.fast), size > 0 ? Fmt.tokens(Int(size)) : ""].filter { !$0.isEmpty }.joined(separator: " · ")
         Button { open.v.toggle() } label: {
             PickerChip(text: model.modelLabel(agent, modelId), detail: compact ? "" : detail, open: open.v) {
                 HStack(spacing: 4.z) {
@@ -424,7 +436,7 @@ struct AgentModelPicker: View {
         .buttonStyle(Pressable())
         .help("\(agent.label) · \(model.modelLabel(agent, modelId))\(detail.isEmpty ? "" : " · \(detail)"). \(agent.hint)")
         .popover(isPresented: $open.v, arrowEdge: .top) {
-            ModelPanel(agent: agent, modelId: modelId, effort: effort, fast: fast, pick: { a, m, o in open.v = false; pick(a, m, o) }, tune: tune, close: { open.v = false })
+            ModelPanel(agent: agent, modelId: modelId, effort: effort, fast: fast, window: window, pick: { a, m, o in open.v = false; pick(a, m, o) }, tune: tune, close: { open.v = false })
                 .environment(model)
         }
         .onChange(of: data.snapshotOpen) { if data.snapshotOpen.hasPrefix("model") { open.v = true } else if open.v && !data.snapshotOpen.isEmpty { open.v = false } }
@@ -437,6 +449,7 @@ struct ModelPanel: View {
     let modelId: String
     let effort: String
     let fast: Bool
+    let window: String
     let pick: (AgentKind, String, [String: Any]) -> Void
     let tune: ([String: Any]) -> Void
     let close: () -> Void
@@ -526,7 +539,7 @@ struct ModelPanel: View {
             Hairline()
             list(entries, items)
             Hairline()
-            ModelTuning(item: model.modelItem(agent, modelId), agent: agent, modelId: modelId, effort: effort, fast: fast, tune: tune)
+            ModelTuning(item: model.modelItem(agent, modelId), agent: agent, modelId: modelId, effort: effort, fast: fast, window: window, tune: tune)
             Hairline()
             KeyHints(hints: [("↑↓", "model"), ("←→", "agent"), ("↩", "select"), ("esc", "close")])
                 .padding(.horizontal, 12.z).frame(height: 32.z)
@@ -643,19 +656,20 @@ struct ModelPanel: View {
     func choose(_ m: ModelItem) { pick(m.agent, m.modelId, intent.opts) }
 }
 
-/// The panel's foot: how hard the model in use thinks and whether it runs in
-/// fast mode, offering only what that model has.
+/// The panel's foot: how hard the model in use thinks, whether it runs in
+/// fast mode and in which context window, offering only what that model has.
 struct ModelTuning: View {
     let item: ModelItem?
     let agent: AgentKind
     let modelId: String
     let effort: String
     let fast: Bool
+    let window: String
     let tune: ([String: Any]) -> Void
 
     /// On one of its variants by that variant's own id: a change moves the chat to the model's row.
     var pinned: Bool { item.map { $0.modelId != modelId } ?? false }
-    var ran: ModelItem.Variant { item?.tuned(effort, fast, chosen: modelId) ?? .init(id: modelId, effort: effort, fast: fast) }
+    var ran: ModelItem.Variant { item?.tuned(effort, fast, window: window, chosen: modelId) ?? .init(id: modelId, effort: effort, fast: fast) }
     var name: String { item?.label ?? modelId }
 
     var body: some View {
@@ -669,8 +683,19 @@ struct ModelTuning: View {
             .padding(.horizontal, 12.z).padding(.top, 10.z).padding(.bottom, 2.z)
             effortRow
             fastRow
+            windowRow
         }
         .padding(.bottom, 4.z)
+    }
+
+    /// Its context windows, largest first (the default): only where it has more than one.
+    var windowRow: some View {
+        let sizes = item?.windows ?? []
+        let has = sizes.count > 1
+        let labels = has ? ["": Fmt.tokens(Int(sizes[sizes.count - 1])), "standard": Fmt.tokens(Int(sizes[0]))] : [:]
+        return TuningRow(icon: "text.alignleft", title: "Context", tip: has ? windowTip : noWindow, enabled: has) {
+            WindowSegments(labels: labels, selected: has && window == "standard" ? "standard" : "") { set(["window": $0]) }
+        }
     }
 
     var effortRow: some View {
@@ -714,6 +739,18 @@ struct ModelTuning: View {
         }
     }
     var noEffort: String { item?.modelId.isEmpty ?? false ? "Pick a model to set how hard it thinks" : "\(name) has no thinking levels" }
+    var windowTip: String {
+        switch agent {
+        case .claude: return "The largest is Claude Code's 1M window (the model id's [1m]); the standard one compacts the session before 200k"
+        case .codex: return "Codex's long context (model_context_window) or its standard window"
+        case .cursor, .devin: return "\(agent.label) runs \(ran.id.isEmpty ? name : ran.id)"
+        }
+    }
+    var noWindow: String {
+        if item == nil { return "Loading models…" }
+        if item?.modelId.isEmpty ?? false { return "Pick a model to choose its context window" }
+        return "\(name) runs in one context window"
+    }
     var noFast: String {
         if item == nil { return "Loading models…" }
         if item?.modelId.isEmpty ?? false { return "Pick a model to use fast mode" }
@@ -740,6 +777,31 @@ struct TuningRow<Control: View>: View {
         .padding(.horizontal, 12.z).frame(height: 34.z)
         .contentShape(Rectangle())
         .tooltip(tip)
+    }
+}
+
+/// A model's two context windows as one segmented control, largest ("") first.
+struct WindowSegments: View {
+    let labels: [String: String]
+    let selected: String
+    let pick: (String) -> Void
+
+    var body: some View {
+        HStack(spacing: 2.z) {
+            ForEach(["", "standard"], id: \.self) { w in
+                let on = selected == w
+                Button { pick(w) } label: {
+                    Text(labels[w] ?? (w.isEmpty ? "Largest" : "Standard")).font(T.ui(11.5, .medium))
+                        .foregroundStyle(on ? T.text : T.text3)
+                        .padding(.horizontal, 8.z).frame(height: 22.z)
+                        .background(RoundedRectangle(cornerRadius: 5.z, style: .continuous).fill(on ? T.selected : .clear))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(2.z)
+        .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(T.panel))
     }
 }
 
@@ -1602,6 +1664,7 @@ struct ComposePage: View {
     @StateObject private var modelId = Box("")
     @StateObject private var effort = Box("")
     @StateObject private var fast = Box(false)
+    @StateObject private var window = Box("")
     @StateObject private var mode = Box("bypassPermissions")
     @StateObject private var projectOpen = Box(false)
     @StateObject private var git = Box<JSON>(.null)
@@ -1658,6 +1721,7 @@ struct ComposePage: View {
             projectAgent()
             effort.v = d["effort"].string
             fast.v = d["fast"].bool
+            window.v = d["window"].string
             mode.v = d["permissionMode"].nonEmpty ?? "bypassPermissions"
         }
         .onChange(of: project.v) { if !agentPicked.v { projectAgent() } }
@@ -1765,7 +1829,7 @@ struct ComposePage: View {
                 .buttonStyle(.plain).help("Attach images or files")
             if direct.v && !isSlack {
                 let a = AgentKind.of(agent.v)
-                AgentModelPicker(agent: a, modelId: modelId.v, effort: effort.v, fast: fast.v,
+                AgentModelPicker(agent: a, modelId: modelId.v, effort: effort.v, fast: fast.v, window: window.v,
                                  pick: { na, m, o in agent.v = na.rawValue; modelId.v = m; agentPicked.v = true; tune(o) }, tune: tune)
                 AccessPicker(agent: a, mode: mode.v) { mode.v = $0 }
                     .transition(.opacity)
@@ -1798,6 +1862,7 @@ struct ComposePage: View {
     func tune(_ o: [String: Any]) {
         if let e = o["effort"] as? String { effort.v = e }
         if let f = o["fast"] as? Bool { fast.v = f }
+        if let w = o["window"] as? String { window.v = w }
         if let m = (o["model"] ?? o["agentModel"]) as? String { modelId.v = m }
     }
 
@@ -1812,7 +1877,7 @@ struct ComposePage: View {
         guard !full.isEmpty else { return }
         busy.v = true
         let isClaude = agent.v == "claude"
-        var opts: [String: Any] = ["agent": agent.v, "permissionMode": mode.v, "effort": effort.v, "fast": fast.v]
+        var opts: [String: Any] = ["agent": agent.v, "permissionMode": mode.v, "effort": effort.v, "fast": fast.v, "window": window.v]
         opts[isClaude ? "model" : "agentModel"] = modelId.v
         if isClaude && modelId.v.isEmpty { opts.removeValue(forKey: "model") }
         var ws: [String: Any] = ["workspace": workspace.v]

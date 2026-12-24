@@ -61,8 +61,10 @@ const ENV = {
   CURSOR_AGENT_BIN: path.join(tmp, "cursor-agent"),
   // While this file exists the stub agents' service is down (test/stub.js).
   STUB_DOWN: path.join(tmp, "down"),
-  // Claude's check that its API answers again (agents.answers): this server, which does.
-  ANTHROPIC_BASE_URL: URL_,
+  // Anthropic's API at Claude Code's base URL: a fake one (test.before) that lists
+  // the stub's opus in a 1M window and answers the check that it's back (agents.answers).
+  ANTHROPIC_BASE_URL: `http://127.0.0.1:${PORT + 1}`,
+  ANTHROPIC_API_KEY: "test-key",
   // A token in the developer's environment isn't one of the fake gh's accounts.
   GH_TOKEN: "",
 };
@@ -147,7 +149,13 @@ const relayLines = () => {
   }
 };
 
+let anthropic = null;
 test.before(async () => {
+  anthropic = require("http").createServer((req, res) => {
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(req.method === "HEAD" ? undefined : JSON.stringify({ data: [{ id: "claude-opus-stub", display_name: "Opus (stub)", max_input_tokens: 1000000 }] }));
+  });
+  await new Promise((r) => anthropic.listen(PORT + 1, "127.0.0.1", r));
   makeRepo();
   fs.writeFileSync(ENV.BRIDGE_GH, `#!/bin/sh\nexec "${process.execPath}" "${path.join(__dirname, "gh.js")}" "$@"\n`, { mode: 0o755 });
   for (const bin of [ENV.CODEX_BIN, ENV.DEVIN_BIN, ENV.CURSOR_AGENT_BIN]) fs.writeFileSync(bin, `#!/bin/sh\nexec "${process.execPath}" "${STUB}" "$@"\n`, { mode: 0o755 });
@@ -158,6 +166,7 @@ test.before(async () => {
 });
 test.after(async () => {
   await stopServer();
+  anthropic.close();
   if (!process.env.BRIDGE_TEST_KEEP) fs.rmSync(tmp, { recursive: true, force: true });
 });
 
@@ -837,13 +846,33 @@ test("spawn pins a worker to the model named for its agent, every turn on, and r
   const before = fs.readdirSync(path.join(DATA, "tasks")).length;
   const wrong = cliAs({ BRIDGE_ROLE: "orchestrator" }, "spawn", "--repo", REPO, "--title", "on a typo", "--brief", "x", "--agent", "devin", "--agent-model", "swe-9");
   assert.equal(wrong.code, 1);
-  assert.equal(wrong.err.trim(), 'bridge: Devin has no model "swe-9". Its models: swe-2.1');
+  assert.equal(wrong.err.trim(), 'bridge: Devin has no model "swe-9". Its models: swe-2.1, glm-5.2');
   assert.equal(fs.readdirSync(path.join(DATA, "tasks")).length, before, "nothing made for it");
   const switched = cliAs({ BRIDGE_ROLE: "orchestrator" }, "agent", dv, "codex", "--model", "gpt-9");
   assert.equal(switched.code, 1);
   assert.match(switched.err, /Codex has no model "gpt-9". Its models: gpt-5, gpt-6-luna/);
   assert.equal((await api("GET", `/api/runs/${dv}`)).run.opts.agent, "devin", "a refused switch changes nothing");
   for (const id of [dv, cx, cu, cl]) await api("POST", `/api/runs/${id}/archive`, {});
+});
+
+test("every chat runs in its model's largest window (Claude's [1m], Codex's long context, Devin's 1M variant) unless it picks the standard one", async () => {
+  await api("GET", "/api/agents"); // the catalog, as the app fetches it when it connects
+  const big = await spawnTask("claude in 1M", "stub:report=ready-for-review");
+  const small = await spawnTask("claude in 200k", "stub:report=ready-for-review", { opts: { window: "standard" } });
+  const codex = await spawnTask("codex long", "stub:report=ready-for-review", { opts: { agent: "codex", agentModel: "gpt-5" } });
+  const devin = await spawnTask("devin 1M", "stub:report=ready-for-review", { opts: { agent: "devin", agentModel: "glm-5.2", permissionMode: "bypassPermissions" } });
+  for (const t of [big, small, codex, devin]) await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, t.taskId);
+  const flag = (argv, f) => argv[argv.indexOf(f) + 1];
+  const [b] = argvOf(big.taskId);
+  assert.equal(flag(b, "--model"), "opus[1m]", "Claude Code's 1M window: the model API lists the stub's opus at 1M");
+  assert.equal(JSON.parse(flag(b, "--settings")).autoCompactWindow, undefined);
+  const [s] = argvOf(small.taskId);
+  assert.equal(flag(s, "--model"), "opus");
+  assert.equal(JSON.parse(flag(s, "--settings")).autoCompactWindow, 200000, "the standard window compacts before 200k");
+  assert.equal((await replies(small.taskId)).at(-1).contextWindow, 200000, "and the meter reads 200k");
+  assert.deepEqual(argvOf(codex.taskId)[0], ["app-server", "-c", "model_context_window=872000"]);
+  assert.equal(flag(argvOf(devin.taskId)[0], "--model"), "glm-5-2-1m");
+  for (const t of [big, small, codex, devin]) await api("POST", `/api/runs/${t.taskId}/archive`, {});
 });
 
 test("a stop you ask for ends the turn as stopped, not as an error", async () => {
