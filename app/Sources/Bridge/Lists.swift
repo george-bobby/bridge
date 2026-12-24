@@ -881,6 +881,7 @@ struct PullsView: View {
             }
         }
         .task { await model.loadGithubAccounts() }
+        .onReload { await model.loadGithubAccounts(refresh: $0) }
     }
 
     var attention: [PullRequest] { model.openPulls.filter(\.needsAttention) }

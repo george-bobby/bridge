@@ -533,6 +533,8 @@ async function toggle(id, on) {
   if (!s) throw new Error(`unknown saver: ${id}`);
   const log = [];
   for (const c of on ? s.enable : s.disable) log.push(await run(c));
+  // Caveman and Ponytail are Claude Code plugins: Settings › Plugins and the slash commands read them again.
+  if (id !== "rtk") require("./customize").claudeChanged();
   return { saver: (await savers()).find((x) => x.id === id), log: log.join("\n\n").slice(-4000) };
 }
 

@@ -297,6 +297,7 @@ async function merge(taskId, { by = "", gh = ghJson } = {}) {
   const base = (url.match(/github\.com\/([^/]+\/[^/]+)\/pull\//) || [])[1];
   const allows = base ? await gh(["repo", "view", base, "--json", "mergeCommitAllowed,squashMergeAllowed"]).catch(() => ({})) : {};
   await gh(["pr", "merge", url, allows.mergeCommitAllowed === false ? (allows.squashMergeAllowed === false ? "--rebase" : "--squash") : "--merge"], { raw: true });
+  require("./sources").prChanged([url]);
   tasks.writeMeta(taskId, { status: "merged", mergedAt: now() });
   log(`merged ${url}`, { taskId, by: by || "bridge" });
   let archived = false;

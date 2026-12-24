@@ -4,7 +4,7 @@ Sources are the tools Bridge reads beside your sessions: GitHub, Linear, Slack, 
 
 Connect them in Settings › Sources, connected ones first. Each has its status and an **In sidebar** switch, then only what it needs: a key, and a picker where there's a choice. Bridge works out the rest itself: your GitHub login, your Slack and Linear identity, and each project's repository from its git remote.
 
-Sources keep themselves current while a Bridge window is on screen, each on its own clock: dev servers every 15 seconds, GitHub, Vercel and incident.io every minute, Linear, Slack and Datadog every two, Modal every three and Granola every five. Nothing is read while Bridge is hidden or minimized, and coming back catches up at once. A source that fails waits longer before each next try, up to 16 times its clock. `⌘R` reads everything again now.
+Sources keep themselves current while a Bridge window is on screen, each on its own clock: dev servers every 15 seconds, GitHub, Vercel and incident.io every minute, Linear, Slack and Datadog every two, Modal every three and Granola every five. Nothing is read while Bridge is hidden or minimized, and coming back catches up at once. A source that fails waits longer before each next try, up to 16 times its clock. `⌘R` reloads the page you're on, and `⇧⌘R` reads every source again now, past its clock.
 
 Keys are saved in `.env` in Bridge's folder and apply when the server restarts (**Save & restart**). Settings never shows a saved key again, only that it's set. Keys are kept out of the environment sessions inherit, and Bridge's guard refuses a Claude Code session reading `.env`.
 

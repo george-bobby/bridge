@@ -171,6 +171,7 @@ function writeSkill(p, text, repo) {
   if (typeof text !== "string" || text.length > 400_000) throw new Error("a SKILL.md needs text (under 400 KB)");
   // Through the link, if it is one: the skill's own file is what agents read.
   writeAtomic(fs.existsSync(abs) ? fs.realpathSync(abs) : abs, text);
+  skillsChanged();
   return { path: abs, size: text.length };
 }
 
@@ -192,12 +193,18 @@ function createSkill({ agent = "claude", scope = "user", name, description = "",
   const desc = String(description || "").replace(/\s+/g, " ").trim() || `What ${folder} does, and when to use it.`;
   const text = `---\nname: ${folder}\ndescription: ${desc}\n---\n\n# ${String(name).trim()}\n\nInstructions for the agent go here.\n`;
   fs.writeFileSync(path.join(dir, "SKILL.md"), text);
+  skillsChanged();
   return { dir, file: path.join(dir, "SKILL.md") };
 }
+
+/** Claude's slash-command list (agents.claudeProbe, kept ten minutes) names
+ *  skills with their descriptions: a change here reads it again. */
+const skillsChanged = () => require("./agents").forgetProbes();
 
 /** To the Trash (recoverable), or just the link for a symlinked skill. */
 function deleteSkill(p, repo) {
   const { dir } = checkPath(p, repo);
+  skillsChanged();
   if (fs.lstatSync(dir).isSymbolicLink()) {
     fs.unlinkSync(dir);
     return { removed: dir, trashed: "", link: true };
@@ -221,6 +228,14 @@ const sh = (cmd, args, timeout = 60000) =>
 
 let catalog = null; // { at, data }: the marketplace list is big and slow, and changes rarely
 const CATALOG_TTL = 10 * 60_000;
+
+/** A Claude Code plugin was installed, removed or switched (here or by a token
+ *  saver): its list, the MCP servers it adds and its slash commands are read again. */
+function claudeChanged() {
+  catalog = null;
+  skillsChanged();
+  require("./mcp").invalidate("claude");
+}
 
 function shapeInstalled(p) {
   const id = p.pluginId || p.id || p.name || "";
@@ -266,7 +281,7 @@ async function claudePlugin(action, id) {
   const args = ["plugin", action, id];
   if (action === "install") args.push("--scope", "user");
   const r = await sh(env.claudeBin, args, 180000);
-  catalog = null;
+  claudeChanged();
   if (!r.ok) throw new Error(r.err.split("\n").filter(Boolean).slice(-1)[0] || `claude plugin ${action} failed`);
   return { ok: true, output: r.out.trim().slice(-2000) };
 }
@@ -618,7 +633,10 @@ function writeConfig(agent, { text, version = "" } = {}) {
   const backup = `${real}.bridge.bak`;
   if (cur.text != null) writeAtomic(backup, cur.text, { mode: cur.mode });
   writeAtomic(real, text, { mode: cur.mode ?? 0o600 });
+  // Plugins, MCP servers and skills live in these files: read them again.
+  if (agent === "claude") claudeChanged();
+  else require("./mcp").invalidate(agent);
   return { saved: true, version: configVersion(text), backup: cur.text != null ? tilde(backup) : "" };
 }
 
-module.exports = { frontmatter, claudeRoots, hasClaudeCommand, listSkills, readSkill, writeSkill, createSkill, deleteSkill, claudePlugins, claudePlugin, cursorPlugins, codexPlugins, devinPlugins, parseDevinPlugins, agentPlugin, configFile, checkConfig, readConfig, writeConfig };
+module.exports = { frontmatter, claudeRoots, hasClaudeCommand, listSkills, readSkill, writeSkill, createSkill, deleteSkill, claudePlugins, claudePlugin, claudeChanged, cursorPlugins, codexPlugins, devinPlugins, parseDevinPlugins, agentPlugin, configFile, checkConfig, readConfig, writeConfig };

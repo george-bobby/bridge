@@ -653,6 +653,8 @@ final class AppModel {
     /// GET /api/runs/:id/pr, by PR URL: review state, checks, comments.
     var prActivity: [String: JSON] = [:]
     var prErrors: [String: String] = [:]
+    /// ⌘R and ⇧⌘R (Reload.swift): the views on screen with data of their own read it again.
+    var reloadTick = ReloadTick()
 
     func toggleSidebar() { withAnimation(M.snappy) { sidebarHidden.toggle() } }
 
@@ -1106,8 +1108,9 @@ final class AppModel {
     // MARK: Slack
 
     /// `quiet` is the background poll: a failure there waits for the next one.
-    func loadSlack(quiet: Bool = false) async {
-        guard let status = try? await API.get("/api/slack/status") else { return feedRead("slack", ok: false) }
+    /// `fresh` (⇧⌘R) reads who you are and every name again.
+    func loadSlack(quiet: Bool = false, fresh: Bool = false) async {
+        guard let status = try? await API.get("/api/slack/status\(fresh ? "?refresh=1" : "")") else { return feedRead("slack", ok: false) }
         slack = status
         guard slack["configured"].bool else { return feedRead("slack", ok: true) }
         do { mentions = try await API.get("/api/slack/mentions")["mentions"].array.map(Mention.init) } catch {
@@ -1543,16 +1546,13 @@ final class AppModel {
         }
     }
 
-    /// ⌘R: every source read fresh, then the rest.
-    func refreshAll() async { await loadAll(refresh: true) }
-
-    /// On connecting and on ⌘R: what the live stream doesn't carry (it opens
-    /// with the state, the sessions and the Inbox).
-    func loadAll(refresh: Bool = false) async {
+    /// On connecting: what the live stream doesn't carry (it opens with the
+    /// state, the sessions and the Inbox). ⌘R and ⇧⌘R are `reload` (Reload.swift).
+    func loadAll() async {
         Task { await loadSlack() }
         Task { await loadUsage() }
         Task { await loadAgents() }
-        await loadSources(refresh: refresh)
+        await loadSources(refresh: false)
         if !openId.isEmpty { await refreshOpen() }
         await refreshPanes(all: true)
         updateBadge()
@@ -1605,8 +1605,8 @@ final class AppModel {
         }
     }
 
-    func loadGithubAccounts() async {
-        guard let out = try? await API.get("/api/github/accounts") else { return }
+    func loadGithubAccounts(refresh: Bool = false) async {
+        guard let out = try? await API.get("/api/github/accounts\(refresh ? "?refresh=1" : "")") else { return }
         let logins = out["accounts"].array.filter { $0["host"].string == "github.com" }.map { $0["login"].string }
         if logins != githubAccounts { githubAccounts = logins }
     }
@@ -1642,7 +1642,7 @@ final class AppModel {
         restart = s["restart"]
     }
 
-    private func handle(_ name: String, _ d: JSON) {
+    func handle(_ name: String, _ d: JSON) {
         switch name {
         case "state": applyState(d)
         case "restart": restart = d
@@ -1659,6 +1659,10 @@ final class AppModel {
             if r != running || a != awaiting { running = r; awaiting = a }
         case "inbox": withAnimation(M.snappy) { inbox = d }
         case "projects": projects = d["projects"].array.map(Project.init)
+        // A feed the server read again after its own write (a PR it opened, pushed to or merged).
+        case "feed":
+            let f = d["name"].string
+            if Self.pollEvery[f] != nil, f != "slack", f != "usage" { Task { await load(f) } }
         case "mcp": MCPStore.shared.changed(d["agent"].string, live: paneRuns.union([openId]))
         case "identity": identity = d
         case "mobile": ConnectStore.shared.changed(d)

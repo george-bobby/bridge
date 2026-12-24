@@ -267,6 +267,16 @@ function shapeActivity(pr, inline, head = null) {
   };
 }
 
+const PR_KEY = /^https:\/\/github\.com\/([A-Za-z0-9-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d+)/;
+
+/** Bridge just changed these PRs (sources.prChanged): their activity is read again. */
+function forget(urls = []) {
+  for (const u of urls) {
+    const m = String(u || "").match(PR_KEY);
+    if (m) activityCache.delete(m[0]);
+  }
+}
+
 function ghProblem(message, [, owner, repo, number], as) {
   const m = String(message || "");
   if (/IP allow list/i.test(m)) return `${owner} allows only listed IP addresses, and this Mac's isn't one. Put a gh wrapper that goes through an allowed network first in Extra PATH (Settings › Advanced), then restart the server.`;
@@ -279,7 +289,7 @@ function ghProblem(message, [, owner, repo, number], as) {
 
 /** A PR's review state, checks and comments, by URL, read as `account` (else gh's active one). */
 async function activity(prUrl, { refresh = false, account = null } = {}) {
-  const m = String(prUrl || "").match(/^https:\/\/github\.com\/([A-Za-z0-9-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d+)/);
+  const m = String(prUrl || "").match(PR_KEY);
   if (!m || /^\.+$/.test(m[2])) throw new Error(prUrl ? "That isn't a GitHub pull request link" : "This chat links no pull request");
   const login = (account && account.login) || "";
   const host = (account && account.host) || "github.com";
@@ -315,4 +325,4 @@ async function activity(prUrl, { refresh = false, account = null } = {}) {
   return data;
 }
 
-module.exports = { status, diff, commit, push, fetchRemote, pull, sync, graph, shapeCommit, show, openPr, activity, shapeActivity };
+module.exports = { status, diff, commit, push, fetchRemote, pull, sync, graph, shapeCommit, show, openPr, activity, forget, shapeActivity };

@@ -211,6 +211,10 @@ struct SettingsView: View {
             Task { await env.load() }
             Task { await model.loadIdentity() }
         }
+        .onReload { fresh in
+            await env.load()
+            await model.loadIdentity(refresh: fresh)
+        }
         .onChange(of: model.settingsQuery, initial: true) { takeQuery() }
     }
 
@@ -931,6 +935,8 @@ struct SourceSettings: View {
         .animation(M.snappy, value: shown.map(connected))
         // A source hidden from the sidebar isn't polled: read it once to say whether it's connected.
         .task { for k in [SourceKind.vercel, .incidents, .granola, .datadog, .modal] where model.feed(k).isNull { await model.load(k.rawValue) } }
+        // The ones in the sidebar are the reload's own.
+        .onReload { fresh in for k in [SourceKind.vercel, .incidents, .granola, .datadog, .modal] where !model.sourceShown(k) { await model.load(k.rawValue, refresh: fresh) } }
     }
 
     func connected(_ k: SourceKind) -> Bool {
@@ -968,6 +974,7 @@ struct SourceSettings: View {
             }
         }
         .task { await model.loadGithubAccounts() }
+        .onReload { await model.loadGithubAccounts(refresh: $0) }
     }
 
     /// With two or more gh accounts: what the feed reads, all of them ("") or one, unless the GitHub page picks otherwise.

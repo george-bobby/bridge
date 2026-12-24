@@ -320,6 +320,8 @@ const toolsSeen = new Map();
 const inflight = new Map();
 
 function remember(key, r) {
+  // A config edited or removed leaves its last check behind: an hour on, it goes.
+  for (const [k, v] of checks) if (Date.now() - v.at >= 12 * TTL) checks.delete(k);
   checks.set(key, { ...r, at: Date.now() });
   // A server that answered with no tools has none now, whatever it had before.
   if (r.status === "connected" && r.tools && !r.tools.length) toolsSeen.delete(key);
@@ -448,6 +450,8 @@ function claudeProbe(dir, { refresh = false } = {}) {
     }
     bus.broadcast("mcp", { agent: "claude" });
   });
+  // One entry per folder asked about (each worktree is one): the expired ones go.
+  for (const [k, v] of claudeProbes) if (!v.pending && Date.now() - v.at >= 3 * 60_000) claudeProbes.delete(k);
   claudeProbes.set(key, entry);
   return entry.promise;
 }
@@ -701,6 +705,7 @@ function listed(cache, key, files, refresh, load) {
   const hit = cache.get(key);
   if (hit && !refresh && hit.stamp === stamp && Date.now() - hit.at < LIST_TTL) return hit.promise;
   const promise = load();
+  for (const [k, v] of cache) if (Date.now() - v.at >= LIST_TTL) cache.delete(k);
   cache.set(key, { at: Date.now(), stamp, promise });
   promise.catch(() => cache.get(key) && cache.get(key).promise === promise && cache.delete(key));
   return promise;
@@ -783,6 +788,7 @@ async function cursorStatus(dir, { refresh = false } = {}) {
     const m = /^(\S[^:]*):\s*(.+)$/.exec(line.replace(/\x1b\[[0-9;]*m/g, "").trim());
     if (m) data[m[1]] = m[2].trim();
   }
+  for (const [k, v] of cursorStatuses) if (Date.now() - v.at >= TTL) cursorStatuses.delete(k);
   cursorStatuses.set(dir, { at: Date.now(), data });
   return data;
 }
@@ -1287,4 +1293,4 @@ async function login(agent, name, { dir } = {}) {
   return { started: true };
 }
 
-module.exports = { list, all, tools, save, remove, setEnabled, login, handshake, normalize, codexEdit, tomlPath, fromForm, keyOf, toolTokens };
+module.exports = { list, all, tools, save, remove, setEnabled, login, invalidate, handshake, normalize, codexEdit, tomlPath, fromForm, keyOf, toolTokens };

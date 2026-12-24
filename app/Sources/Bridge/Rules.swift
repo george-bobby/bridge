@@ -82,6 +82,7 @@ struct RulesSettings: View {
         }
         .background(Button("") { save() }.keyboardShortcut("s").opacity(0).allowsHitTesting(false))
         .task { await rules.load() }
+        .onReload { _ in if !rules.dirty { await rules.load() } }
     }
 
     var header: some View {

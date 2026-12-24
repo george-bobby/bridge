@@ -144,7 +144,7 @@ struct ConnectSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            Color.clear.frame(height: 0).task { await store.load() }
+            Color.clear.frame(height: 0).task { await store.load() }.onReload { _ in await store.load() }
             phone
             browser
         }

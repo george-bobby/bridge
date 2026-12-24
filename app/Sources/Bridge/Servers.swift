@@ -306,6 +306,7 @@ struct MCPSettings: View {
         }
         .animation(M.snappy, value: store.selected)
         .task { await store.loadAll() }
+        .onReload { await store.loadAll(refresh: $0) }
     }
 
     var agentHeader: some View {
@@ -913,6 +914,7 @@ struct MCPToolsSheet: View {
         .frame(width: 640)
         .floatingPanel()
         .task { await store.loadTools(server, run: run) }
+        .onReload { await store.loadTools(server, run: run, refresh: $0) }
         .onKeyPress(.escape) { model.mcpSheet = nil; return .handled }
     }
 

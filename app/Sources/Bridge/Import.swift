@@ -85,6 +85,7 @@ struct ImportSheet: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         .onAppear { focused = true }
         .task { await load() }
+        .onReload { _ in await load() }
         .onKeyPress(.escape) { model.importOpen = false; return .handled }
         .onKeyPress(.downArrow) { move(1); return .handled }
         .onKeyPress(.upArrow) { move(-1); return .handled }

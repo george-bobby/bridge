@@ -25,20 +25,28 @@ const cache = new Map();
 function cached(key, load, { refresh = false, ttl = TTL } = {}) {
   const c = cache.get(key) || {};
   if (!refresh && c.data && Date.now() - c.at < ttl) return Promise.resolve(c.data);
-  if (c.inflight) return c.inflight;
+  // A refresh never takes the answer to a read that started before it asked.
+  if (c.inflight && (!refresh || c.fresh)) return c.inflight;
+  // Only the newest read is kept: one that a refresh or `drop` overtook answers its callers and is forgotten.
+  const current = () => (cache.get(key) || {}).inflight === inflight;
   const inflight = load()
     .then((data) => {
-      cache.set(key, { at: Date.now(), data });
+      if (current()) cache.set(key, { at: Date.now(), data });
       return data;
     })
     .catch((e) => {
-      cache.set(key, { ...c, inflight: null });
+      if (current()) cache.set(key, { at: c.at, data: c.data });
       // A stale answer beats an error page; say it's stale.
       if (c.data) return { ...c.data, stale: String(e.message || e) };
       throw e;
     });
-  cache.set(key, { ...c, inflight });
+  cache.set(key, { at: c.at, data: c.data, inflight, fresh: refresh });
   return inflight;
+}
+
+/** Forgets the feeds whose keys start with any of `prefixes`: the next read asks the source. */
+function drop(...prefixes) {
+  for (const k of cache.keys()) if (prefixes.some((p) => k.startsWith(p))) cache.delete(k);
 }
 
 /* ----------------------------------------------------------------- GitHub */
@@ -159,6 +167,22 @@ const RECHECK = 600_000;
 const settled = new Map();
 // URLs no account could read, left alone for RECHECK.
 const unseen = new Map();
+
+/**
+ * Bridge just changed these PRs on GitHub (opened one, pushed to it, merged
+ * it): the pulls feeds and the PRs' activity are read again, and the app is
+ * told to read the feed now rather than at its next poll.
+ */
+function prChanged(urls = []) {
+  if (!urls.length) return;
+  drop("pulls:");
+  for (const u of urls) {
+    settled.delete(normPr(u));
+    unseen.delete(normPr(u));
+  }
+  require("./changes").forget(urls);
+  require("./bus").broadcast("feed", { name: "pulls" });
+}
 
 /** The PR URLs of the chats in the sidebar (not archived). */
 function chatPrUrls() {
@@ -641,7 +665,7 @@ async function loadGranola() {
 }
 
 /** One note's summary, attendees and link to open it in Granola. */
-async function granolaNote(id) {
+async function granolaNote(id, { refresh = false } = {}) {
   if (env.demo) return require("./demo").granolaNote(id);
   if (!env.granolaApiKey) throw new Error("GRANOLA_API_KEY isn't set");
   if (!/^[A-Za-z0-9_-]+$/.test(String(id))) throw new Error("bad note id");
@@ -657,7 +681,7 @@ async function granolaNote(id) {
       summary: String(n.summary_markdown || n.summary_text || "").slice(0, 20000),
       createdAt: n.created_at || "",
     };
-  });
+  }, { refresh });
 }
 
 /** "us5.datadoghq.com" (or "app.datadoghq.eu", a URL…) → its API and web hosts. */
@@ -869,7 +893,7 @@ async function loadModal() {
 
 /** One app: who deployed it and when, its functions (web URL, schedule, GPU)
  *  with the last hour's calls and failures, and its recent deploys. */
-async function modalApp(id, envName) {
+async function modalApp(id, envName, { refresh = false } = {}) {
   if (env.demo) return require("./demo").modalApp(id);
   if (!modalConfigured()) throw new Error("Modal isn't connected");
   if (!/^ap-[A-Za-z0-9]+$/.test(String(id))) throw new Error("bad app id");
@@ -920,7 +944,7 @@ async function modalApp(id, envName) {
       history: (Array.isArray(history) ? history : []).slice(0, 8).map((h) => ({ version: h.version || "", at: modalTime(h.time_deployed), by: h.deployed_by || "", commit: h.commit || "" })),
       url: modalUrl(id),
     };
-  });
+  }, { refresh });
 }
 
 /* -------------------------------------------------------------- changelog */
@@ -1000,8 +1024,9 @@ async function demoPulls({ account = "" } = {}) {
 }
 
 module.exports = demo
-  ? { pulls: demoPulls, changelog: async () => demo.changelog(), linear: async () => demo.linear(), ports: async () => demo.ports(), vercel: async () => demo.vercel(), incidents: async () => demo.incidents(), granola: async () => demo.granola(), datadog: async () => demo.datadog(), modal: async () => demo.modal(), granolaNote, modalApp, stopServer: async (pid) => demo.stopServer(pid), stopListed }
+  ? { pulls: demoPulls, changelog: async () => demo.changelog(), linear: async () => demo.linear(), ports: async () => demo.ports(), vercel: async () => demo.vercel(), incidents: async () => demo.incidents(), granola: async () => demo.granola(), datadog: async () => demo.datadog(), modal: async () => demo.modal(), granolaNote, modalApp, stopServer: async (pid) => demo.stopServer(pid), stopListed, prChanged }
   : {
+  prChanged,
   // Two lsof runs a load: a few seconds' reuse covers a page and the Details panel asking together.
   ports: (o) => cached("ports", loadPorts, { ttl: 5000, ...o }),
   stopServer,

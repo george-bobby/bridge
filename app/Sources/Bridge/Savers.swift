@@ -40,6 +40,7 @@ struct SaversSettings: View {
             }
         }
         .task { await store.load() }
+        .onReload { _ in await store.load() }
     }
 }
 

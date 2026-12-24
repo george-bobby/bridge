@@ -23,6 +23,7 @@ struct InboxView: View {
         .onChange(of: model.inboxTab) { if model.inboxTab == "activity" { load() }; read() }
         .onChange(of: model.inbox) { read() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in read() }
+        .onReload { _ in if model.inboxTab == "activity" { load() } }
     }
 
     /// Asks on screen are read: the sidebar's badge goes quiet.

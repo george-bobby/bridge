@@ -589,6 +589,7 @@ struct CommandTaskBody: View {
                     .font(T.ui(12)).foregroundStyle(t.status == "completed" ? T.text2 : T.orange)
             }
         }
+        .onReload { _ in attempt.v += 1 }
         .task(id: "\(t.id)|\(t.status)|\(attempt.v)") {
             // Tail while it runs; one last read once it's finished.
             repeat {

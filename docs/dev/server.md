@@ -49,6 +49,43 @@
 - Files Bridge keeps (config, run files, task meta, decisions, memory, rules, `.env`, the agents' MCP configs) are replaced in one rename (`text.writeAtomic`/`writeJson`, read with `readJson`), so no reader sees half of one. Child processes run on `env.childEnv()`: EXTRA_PATH ahead of launchd's bare PATH, and no `ACP_BACKEND` (Devin says "Not logged in" under it)
 - `server/dotenv.js`: `.env` read/write for Settings, schema from `.env.example`; secrets are write-only. `server/env.js` reads `.env` (a real environment variable wins) and strips the secrets (AGENTS.md › Security); what Bridge works out fills the keys `.env` leaves empty (docs/dev/sources.md › Identity)
 
+## Caches
+
+Every cache has a lifetime and the events that drop it. A lifetime that spares a rate limit or a slow CLI stays: what Bridge itself writes drops what it touched instead. `?refresh=1` (⇧⌘R in the app, `reload(fresh:)` in Reload.swift) skips the lifetime, and a refresh never answers with a read that started before it. ⌘R asks again and takes what's still in date. Keyed by what's on disk (a stamp, a config hash) means the next read after a change sees it, whoever made the change. `test/stale.test.js` and `test/cache.test.js` hold the invalidations.
+
+| Server (`server/`) | Holds | Lifetime | Dropped by |
+| --- | --- | --- | --- |
+| `sources.cached` (sources.js) | each feed: pulls per gh account, Linear, Vercel, incident.io, Granola, Datadog; a Granola note, a Modal app, by id | 1 min; Modal 3 min, ports 5 s, changelog 10 min | `?refresh=1`; pulls: `prChanged` (Create PR, Push and Sync from Changes or Source Control, `bridge merge`), which also sends the app a `feed` event; ports: Stop on a dev server. A read a refresh or a drop overtook isn't kept. Expired note and app entries are pruned |
+| `settled`, `unseen` (sources.js) | chats' PRs the searches miss: merged, closed, unreadable | merged for good; closed and unreadable 10 min | `prChanged` for its URL; pruned to what unarchived chats link to |
+| `activityCache` (changes.js) | a PR's review state, checks and conversation | 45 s | `?refresh=1`, `prChanged`; expired ones pruned |
+| `memo`, `tokens` (accounts.js) | gh's accounts; each one's token | 1 min; 5 min | `?refresh=1`, a project or Settings save checking an account |
+| `catalogCache` (agents.js) | installed agents, versions, models | 30 min | `?refresh=1` (⇧⌘R on the chat page, New task or Settings) |
+| `probes` (agents.js) | Claude's slash commands and model menu, per folder | 10 min | `?refresh=1`, a skill created, edited or deleted, a Claude Code plugin installed, removed or switched (Settings › Plugins, a token saver); expired ones pruned |
+| `codexLists`, `devinLists` (mcp.js) | `codex` / `devin mcp list` | 1 min while their config files' stamps hold | every MCP write, `?refresh=1`; expired ones pruned |
+| `claudeProbes`, `cursorStatuses` (mcp.js) | Claude's live MCP servers, Cursor's statuses, per folder | 3 min; 5 min | MCP writes, a Claude Code plugin change, `?refresh=1`; expired ones pruned |
+| `checks`, `toolsSeen` (mcp.js) | a server's handshake and tools, by config hash | re-checked after 5 min, gone after an hour; tools until a restart | `?refresh=1`, a finished login; an edit is a new hash |
+| `catalog`, `devinListed` (customize.js) | Claude Code's plugin catalog; `devin plugins list` | 10 min; 1 min while installed.json's stamp holds | `?refresh=1`, an install, remove or switch, a saver's toggle |
+| `cbCache` (tokens.js) | CodeBurn's summary per period | 5 min | `?refresh=1` |
+| `cache` (usage.js) | plan usage per agent | 4 min (Claude's endpoint 429s) | `?refresh=1`, except during a 429's back-off |
+| `me`, `users`, `channels` (slack.js) | who the token is; user and channel names | 10 min; a day | `/api/slack/status?refresh=1`; expired names pruned |
+| `cache` (files.js) | the `@` picker's files per folder | 20 s | expired ones pruned |
+| `indexCache`, `summaryCache` (store.js) | each run's index and summary | keyed by inode, size and mtime (and projects.json's) | any write; deleted runs pruned |
+| data/identity.json (identity.js) | GitHub, Slack and Linear identity, PATH | until resolved again | boot, Settings saves, `POST /api/identity/refresh` (⇧⌘R on Settings) |
+| `outputFiles` (index.js) | a task's output file | for good (it never moves) | cleared past 1000 |
+
+| App (`app/`) | Holds | Lifetime | Dropped by |
+| --- | --- | --- | --- |
+| `runs`, `openRun`, `deltaLog`, `taskCache` (Model.swift) | chats opened, deltas since their last read, task records | the 30 to 40 most recent; never one on screen | re-read on open, `message` and `run-updated`, ⌘R; ⇧⌘R `forgetRun` |
+| `sessions`, `inbox`, the state | what the live stream carries | while the stream runs | every event; ⌘R and ⇧⌘R read `/api/state`, `/api/runs` and `/api/inbox` again |
+| feeds (`pulls`, `linear`, …, `usage`, Slack) | each source | `pollEvery` (Model.swift) | ⌘R, ⇧⌘R, the `feed` event |
+| `prActivity` | a PR's activity by URL | the app session | re-read whenever a Details panel shows it, ⌘R, ⇧⌘R |
+| `ComposerData` (Composer.swift) | the `@` file index (8 folders), New task's `/` commands | 30 s | ⇧⌘R |
+| `agentCatalog`, `commands` | the composers' agents and models; a chat's `/` commands | read on connect; on a chat switch | ⌘R, ⇧⌘R |
+| `MCPStore` (Servers.swift) | servers and tools per agent | until an `mcp` event | the `mcp` event, ⌘R and ⇧⌘R on Settings › Servers |
+| pages' own state | Settings panes, Docs, Inbox Activity, Memory, Source Control, Changes, Import, a Granola note, a Modal app, task output | while on screen | `.onReload` on ⌘R and ⇧⌘R |
+| `RichCache`, `JSON.parseMemo`, `Memo`, `Fmt.isoMemo`, `Attachment.splitCache`, `Thumbs` | rendered Markdown, parsed JSON, derived strings, dates, a message's files, image thumbnails | keyed by their input: 12M characters, 4000, 5000, 20,000, 400 entries, NSCache | never stale while their input holds |
+| `OpenPlaces.remotes` (Open.swift) | a folder's `origin` web URL | the app session | a relaunch |
+
 ## Paseo (Bridge on your phone)
 
 - `paseo/` is a Paseo plugin (TypeScript; Paseo compiles and runs it, so Bridge itself stays zero-dependency; `npm install` there only for `npm run typecheck` and `npm test`, which CI's `plugin` job runs). It registers the `bridge` provider: a Paseo agent on it is a window onto one Bridge chat (`runId` in its provider options and persistence). `server/timeline.ts` turns a run file into timeline rows, turns (an assistant message is one, Bridge-started ones included) and permission requests (pending `step.ask`s); `server/provider.ts` re-reads `GET /api/runs/:id` on the chat's `delta`/`message`/`run-updated`/`jobs` events (coalesced, one read at a time) and sends only what changed; messages go to `followup` (`mode: "steer"` mid-turn), answers to `answer`, stop to `stop`; a Paseo agent opened with no chat starts a Bridge task in its own checkout (`workspace: "local"` or the worktree's path) on its first message

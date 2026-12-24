@@ -54,8 +54,20 @@ final class ComposerData: ObservableObject {
         files[key] = FileIndex(root: j["root"].string, entries: fs + dirs, at: Date())
     }
 
+    /// Like the file index: read again once it's 30 seconds old, so a skill
+    /// added or removed meanwhile shows on the next `/`.
     func loadCommands(project: String) async {
+        if let at = commandsAt[project], Date().timeIntervalSince(at) < 30 { return }
+        commandsAt[project] = Date()
         commands[project] = (try? await API.get("/api/commands?project=\(API.q(project))"))?["commands"].array ?? []
+    }
+    private var commandsAt: [String: Date] = [:]
+
+    /// ⇧⌘R: the next `@` or `/` reads its folder's files and commands again.
+    func forget() {
+        files = [:]
+        commands = [:]
+        commandsAt = [:]
     }
 }
 
@@ -1343,7 +1355,7 @@ struct PromptEditor: View {
         if ctl.active?.kind != t.kind || ctl.active?.query != t.query { ctl.highlight = 0 }
         if ctl.active == nil { withAnimation(M.snappy) { ctl.active = t } } else { ctl.active = t }
         if kind == .file { Task { await data.loadFiles(source.filesKey, path: source.filesPath) } }
-        if kind == .command, case .project(let p) = source, data.commands[p] == nil { Task { await data.loadCommands(project: p) } }
+        if kind == .command, case .project(let p) = source { Task { await data.loadCommands(project: p) } }
     }
 
     func choose(_ item: TriggerItem) {
@@ -1588,6 +1600,7 @@ struct ComposePage: View {
     @FocusState private var focused: Bool
 
     var popoverShown: Bool { NSApp.windows.contains { $0.isVisible && String(describing: type(of: $0)).contains("Popover") } }
+    var gitQuery: String { project.v.isEmpty ? "" : "?project=\(API.q(project.v))" }
 
     var isSlack: Bool { AppModel.isSlackThread(text.v) }
 
@@ -1653,11 +1666,12 @@ struct ComposePage: View {
                 base.v = ""
                 branchName.v = ""
             }
-            let q = project.v.isEmpty ? "" : "?project=\(API.q(project.v))"
-            let out = (try? await API.get("/api/git\(q)")) ?? .null
+            let out = (try? await API.get("/api/git\(gitQuery)")) ?? .null
             guard !Task.isCancelled else { return }
             withAnimation(M.snappy) { git.v = out }
         }
+        // The branches again, keeping what you picked.
+        .onReload { _ in if let out = try? await API.get("/api/git\(gitQuery)") { git.v = out } }
     }
 
     var card: some View {
