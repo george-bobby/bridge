@@ -272,9 +272,17 @@ function codexSandbox(permissionMode, writable) {
  *   thread/tokenUsage/updated                        one model call: its prompt and
  *                                                    Codex's window for the model
  *   turn/completed                                   the result
+ *
+ * A command still running when its turn completes is a background terminal:
+ * Codex keeps it in the thread for later turns to poll, and reports its end
+ * as a late item/completed. It goes to jobs.js as Claude's background command
+ * (task_started, background_tasks_changed, task_notification), so the process
+ * is kept for it and a message goes into it as the next turn (`prompt` again).
+ * `steer` is turn/steer into the running turn, echoed back once taken;
+ * `interrupt` is turn/interrupt, which ends the turn as an aborted result.
  */
 function appServer({ send, workdir = "", sessionId = "", permissionMode = "", model = "", effort = "", tier = "", memoryDir = "", taskDir = "" }) {
-  const started = Date.now();
+  let started = Date.now();
   const full = permissionMode === "bypassPermissions";
   const rpc = client(send);
   const p = partial();
@@ -286,9 +294,15 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
   let window = 0;
   let counted = "";
   let trouble = ""; // what Codex last said went wrong (its `error` notices while it retries)
+  let turnId = "";
+  let stopping = false; // Bridge's turn/interrupt: the turn ends as an aborted result
+  let early = []; // steers sent before turn/start answered with the turn's id
   const usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0 };
   const deltas = new Set(); // items whose text streamed
   const opened = new Set(); // tool items already shown
+  const running = new Map(); // command items in flight: id -> command
+  const terminals = new Map(); // background terminals: id -> command
+  const bgList = () => ({ type: "system", subtype: "background_tasks_changed", tasks: [...terminals].map(([id, c]) => ({ task_id: id, task_type: "local_bash", description: c })) });
 
   const result = (extra = {}) => {
     resulted = true;
@@ -302,7 +316,29 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
     live = true;
     const sandboxPolicy = codexSandbox(permissionMode, [memoryDir, taskDir].filter(Boolean));
     const params = { threadId: thread, input: [{ type: "text", text, text_elements: [] }], cwd: workdir, approvalPolicy: "never", sandboxPolicy, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(tier ? { serviceTier: tier } : {}) };
-    return [{ type: "system", subtype: "init", session_id: thread, bridgeAgent: "codex" }, ...rpc.request("turn/start", params, (_, e) => (e ? fail(e) : []))];
+    return [
+      { type: "system", subtype: "init", session_id: thread, bridgeAgent: "codex" },
+      ...rpc.request("turn/start", params, (r, e) => {
+        if (e) return fail(e);
+        turnId = (r.turn || {}).id || turnId;
+        const waiting = early;
+        early = [];
+        return waiting.flatMap(steer);
+      }),
+    ];
+  };
+  const steer = (t) => rpc.request("turn/steer", { threadId: thread, expectedTurnId: turnId, input: [{ type: "text", text: t, text_elements: [] }] }, (_, e) => (e ? [] : [{ type: "user", message: { role: "user", content: t } }]));
+  /** A further turn in this process: its own counters, the same thread. */
+  const next = () => {
+    turnId = "";
+    started = Date.now();
+    resulted = false;
+    last = "";
+    counted = "";
+    trouble = "";
+    stopping = false;
+    Object.assign(usage, { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0 });
+    deltas.clear();
   };
 
   /** A tool item as Claude's tool_use, or null for one that isn't a tool. */
@@ -321,6 +357,13 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
   };
 
   const item = (it, done) => {
+    if (it.type === "commandExecution") done ? running.delete(it.id) : running.set(it.id, unwrapShell(it.command));
+    // A background terminal's end, after its turn: Claude's task notification.
+    if (done && terminals.has(it.id)) {
+      terminals.delete(it.id);
+      const [body, failed] = output(it);
+      return [toolResult(it.id, body, failed), { type: "system", subtype: "task_notification", task_id: it.id, tool_use_id: it.id, status: failed ? "failed" : "completed", summary: `Background command finished${it.exitCode != null ? ` (exit code ${it.exitCode})` : ""}` }, bgList()];
+    }
     if (it.type === "agentMessage") {
       if (!done) return [];
       if (it.text) last = it.text;
@@ -372,11 +415,19 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
       trouble = words(q.error || {}) || trouble;
       return [];
     }
+    if (method === "turn/started") {
+      turnId = (q.turn || {}).id || turnId;
+      return [];
+    }
     if (method === "turn/completed") {
       const turn = q.turn || {};
-      // Bridge stopped it: the stop says how it ended.
-      if (turn.status === "interrupted") return p.close();
-      return turn.status === "failed" ? result({ subtype: "error", result: words(turn.error || {}) || trouble || last || "Codex failed" }) : result();
+      // What still runs is a background terminal, listed before the result so the process is kept for it.
+      const kept = [...running].filter(([id]) => !terminals.has(id));
+      for (const [id, c] of kept) terminals.set(id, c);
+      const bg = kept.length ? [...kept.map(([id, c]) => ({ type: "system", subtype: "task_started", task_id: id, tool_use_id: id, description: c, is_backgrounded: true, task_type: "local_bash" })), bgList()] : [];
+      // Bridge stopped it: the stop says how it ended. Its interrupt: an aborted turn.
+      if (turn.status === "interrupted") return stopping ? [...bg, ...result({ subtype: "error_during_execution", result: last })] : p.close();
+      return [...bg, ...(turn.status === "failed" ? result({ subtype: "error", result: words(turn.error || {}) || trouble || last || "Codex failed" }) : result())];
     }
     return [];
   };
@@ -397,11 +448,17 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
         else send({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "Method not found" } });
         return [];
       }
-      if (!live || resulted) return [];
+      if (!live) return [];
+      // After its result, only a background terminal's end still counts.
+      if (resulted) return m.method === "item/completed" && terminals.has(((m.params || {}).item || {}).id) ? item(m.params.item, true) : [];
       return notified(m.method, m.params || {});
     },
     prompt(t) {
       text = t;
+      if (live) {
+        next();
+        return go();
+      }
       rpc.request("initialize", { clientInfo: { name: "bridge", title: "Bridge", version: "1" }, capabilities: { experimentalApi: false, requestAttestation: false } }, (r, e) => {
         if (e) return fail(e);
         send({ jsonrpc: "2.0", method: "initialized" });
@@ -412,6 +469,20 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
           return go();
         });
       });
+    },
+    steer(t) {
+      if (resulted) return [];
+      if (!turnId) {
+        early.push(t);
+        return [];
+      }
+      return steer(t);
+    },
+    interrupt() {
+      if (!turnId || resulted) return false;
+      stopping = true;
+      rpc.request("turn/interrupt", { threadId: thread, turnId }, () => []);
+      return true;
     },
     end(stderr = "") {
       if (resulted) return [];

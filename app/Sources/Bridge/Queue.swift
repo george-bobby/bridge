@@ -8,13 +8,13 @@ enum SendMode: String {
 }
 
 extension AppModel {
-    /// Only Claude reads a message mid-turn; the other agents' turns are one
-    /// closed-off process, so a steer to them waits in the queue.
+    /// Claude reads a message mid-turn, Codex through turn/steer; Cursor's and
+    /// Devin's turns are one closed-off process, so a steer to them waits in the queue.
     func canSteer(_ runId: String) -> Bool {
         let run = runData(runId)
         let turn = run["messages"].array.last { $0["role"].string == "assistant" && $0["state"].string == "running" }
         let agent = turn?["agent"].nonEmpty ?? agentFor(runId).rawValue
-        return agent == "claude"
+        return agent == "claude" || agent == "codex"
     }
 
     func editQueued(_ runId: String, _ id: String, text: String) async {
@@ -42,7 +42,7 @@ enum SendKeys {
     /// onReturn). Idle, only Send works; the rest show dimmed under it.
     static func choices(live: Bool, steers: Bool) -> [SendChoice] {
         var during: [SendChoice] = []
-        if steers { during.append(SendChoice(title: "Steer", mode: .steer, keys: ["↩"], icon: "arrow.turn.down.right", tint: T.accent, detail: "Claude reads it mid-turn, at its next step")) }
+        if steers { during.append(SendChoice(title: "Steer", mode: .steer, keys: ["↩"], icon: "arrow.turn.down.right", tint: T.accent, detail: "The agent reads it mid-turn, at its next step")) }
         during.append(SendChoice(title: "Queue", mode: .queue, keys: steers ? ["⌘↩"] : ["↩", "⌘↩"], icon: "clock", tint: T.yellow, detail: "Runs as its own turn after this one"))
         during.append(SendChoice(title: "Interrupt and Send", mode: .interrupt, keys: ["⌥↩"], icon: "bolt.fill", tint: T.orange, detail: "Stops this turn and sends it now"))
         guard !live else { return during }

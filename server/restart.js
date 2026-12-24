@@ -45,11 +45,14 @@ function title(runId) {
 
 const scripted = () => !!plan && plan.leaseUntil > Date.now();
 
-/** The pending restart, or null: what it waits on, and whether it goes now. */
+/** The pending restart, or null: what it waits on, and whether it goes now. A
+ *  session only waiting on its background work or a /loop runs no turn: it
+ *  isn't waited for, and goes down with the server. */
 function status() {
   if (!plan) return null;
   const awaiting = new Set(jobs.awaitingIds());
-  const waiting = jobs.runningIds().filter((id) => !plan.except.has(id)).map((runId) => ({ runId, title: title(runId), awaiting: awaiting.has(runId) }));
+  const idle = new Set(jobs.waitingIds());
+  const waiting = jobs.runningIds().filter((id) => !plan.except.has(id) && !idle.has(id)).map((runId) => ({ runId, title: title(runId), awaiting: awaiting.has(runId) }));
   const ready = plan.forced || !waiting.length || Date.now() >= plan.deadline;
   return { since: plan.since, deadline: plan.deadline, forced: plan.forced, scripted: scripted(), ready, waiting, held: jobs.heldCount() };
 }
