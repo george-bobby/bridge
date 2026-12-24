@@ -47,7 +47,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             if let csv = model.sessions.first(where: { $0.id.contains("1732530001") }) { pages.append(("table", .session(csv.id))) }
             // The demo search chat's artifacts (or BRIDGE_SNAPSHOT_CHAT's): its cards, each format in its tab, one beside the chat, one edited while open.
             if let s = model.sessions.first(where: { $0.id == chat }) ?? model.sessions.first(where: { $0.id.contains("1732530004") }) {
-                pages += ["artifact-card", "artifact", "artifact-mermaid", "artifact-markdown", "artifact-react", "artifact-split", "artifact-edit"].map { ($0, .session(s.id)) }
+                pages += ["artifact-card", "artifact", "artifact-mermaid", "artifact-markdown", "artifact-react", "artifact-split", "artifact-edit", "artifact-mermaid-edit"].map { ($0, .session(s.id)) }
             }
             if let o = model.sessions.filter(\.isOrchestrator).max(by: { $0.j["messages"].int < $1.j["messages"].int }) { pages += [("project", .project(o.project)), ("git", .git(o.project))] }
             let hidden = model.sidebarHidden
@@ -164,11 +164,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 if name.hasPrefix("artifact"), case .session(let id) = route {
                     try? await Task.sleep(nanoseconds: 1_500_000_000)
                     if name == "artifact-card" { model.messageNavs[id]?.toEnd(); wait = 1_200_000_000 }
-                    let format = ["artifact-mermaid": "mermaid", "artifact-markdown": "markdown", "artifact-react": "react"][name] ?? "html"
+                    let format = ["artifact-mermaid": "mermaid", "artifact-mermaid-edit": "mermaid", "artifact-markdown": "markdown", "artifact-react": "react"][name] ?? "html"
                     if name != "artifact-card", let a = model.artifacts(id).first(where: { $0.format == format }) {
                         if name == "artifact-split" { model.openArtifactBeside(id, a.id) } else { model.openArtifact(id, a.id) }
                         try? await Task.sleep(nanoseconds: 5_000_000_000)   // CDN libraries load
-                        if name == "artifact-edit" { editDemoArtifact(a); try? await Task.sleep(nanoseconds: 2_000_000_000) }
+                        if name.hasSuffix("-edit") { editDemoArtifact(a); try? await Task.sleep(nanoseconds: 2_000_000_000) }
                     }
                 }
                 try? await Task.sleep(nanoseconds: wait)
@@ -240,13 +240,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         t.setSelectedRange(t.selectionRange(forProposedRange: NSRange(location: 12, length: 60), granularity: .selectByWord))
     }
 
-    /// Snapshot page `artifact-edit`: the open demo chart changed on disk the
-    /// way an agent's edit lands (a whole new file); only in the demo's folder.
+    /// Snapshot pages `artifact-edit`, `artifact-mermaid-edit`: the open demo chart
+    /// or diagram changed on disk the way an agent's edit lands (a whole new
+    /// file), to reload or redraw in place; only in the demo's folder.
     private func editDemoArtifact(_ a: Artifact) {
         var data = a.path as NSString
         for _ in 0..<4 { data = data.deletingLastPathComponent as NSString }
         guard FileManager.default.fileExists(atPath: data.appendingPathComponent(".bridge-demo")), let text = try? String(contentsOfFile: a.path, encoding: .utf8) else { return }
-        let (from, to) = text.contains("all regions") ? ("all regions", "EU only") : ("EU only", "all regions")
+        let (a1, a2) = a.format == "mermaid" ? ("debounce 150 ms", "debounce 300 ms") : ("all regions", "EU only")
+        let (from, to) = text.contains(a1) ? (a1, a2) : (a2, a1)
         try? text.replacingOccurrences(of: from, with: to).write(toFile: a.path, atomically: true, encoding: .utf8)
     }
 

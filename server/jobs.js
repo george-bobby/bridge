@@ -406,7 +406,7 @@ function systemPrompt(run, config) {
     memory.block(projects.of(run, meta)),
   ].join("\n");
   const auto = fill(automationBlock(project), { USER });
-  return `${fill(read("worker.md"), { USER, BRIDGE, TASK_ID: run.runId, REPORT: p.report, BRIEF: p.brief, WHERE: where }).trimEnd()}\n\n${auto ? `${auto}\n` : ""}${house}`;
+  return `${fill(read("worker.md"), { USER, BRIDGE, TASK_ID: run.runId, REPORT: p.report, BRIEF: p.brief, ARTIFACTS: path.join(p.dir, "artifacts"), WHERE: where }).trimEnd()}\n\n${auto ? `${auto}\n` : ""}${house}`;
 }
 
 /** The orchestrator's relay line (server/relay.js) and its project's switch. */
