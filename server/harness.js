@@ -1245,7 +1245,6 @@ function brief({ since = "8h", orchestrator = "" } = {}) {
 
 /* --------------------------------------------------------------- explain */
 
-const BRIDGE = path.join(ROOT, "bin", "bridge");
 const EXPLAIN = `In this order: 1. What it is: 2-4 sentences a non-engineer follows (what's wrong or wanted, who hits it, why it matters). 2. Is there a PR: link, state, ready or not. 3. The fix: what changes in simple terms, then where in the code and any risk. 4. What users see change: each screen or state, before → after (or "nothing visible"). 5. Open questions, if any.`;
 
 /**
@@ -1264,8 +1263,8 @@ function explain({ orchestrator = "", runId = "" } = {}) {
   const config = store.readConfig();
   const skill = (store.jobOpts(config, orch).agent || "claude") === "claude" && require("./customize").hasClaudeCommand("explain", jobs.resolveWorkdir(orch));
   const text = skill
-    ? `/explain ${[link, `(Bridge: chat ${id}, "${title}"; \`${BRIDGE} read ${id}\` has its transcript.)`].filter(Boolean).join("\n")}`
-    : `Explain chat ${id} ("${title}") to me in plain language; read it with \`${BRIDGE} read ${id}\`${link ? ` (${link})` : ""}. ${EXPLAIN}`;
+    ? `/explain ${[link, `(Bridge: chat ${id}, "${title}"; \`${jobs.BRIDGE} read ${id}\` has its transcript.)`].filter(Boolean).join("\n")}`
+    : `Explain chat ${id} ("${title}") to me in plain language; read it with \`${jobs.BRIDGE} read ${id}\`${link ? ` (${link})` : ""}. ${EXPLAIN}`;
   const out = jobs.startFollowup(orchestrator, text, { config, role: "user", label: "explain", queue: true });
   return { runId: orchestrator, queued: !!(out && out.queued) };
 }

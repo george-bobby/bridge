@@ -79,7 +79,7 @@ const inHome = () => written !== null && written === current();
 
 /** Where the rules live when your home carries them, home shown as `~`. */
 function where() {
-  if (!inHome()) return [];
+  if (!inHome() || !written) return [];
   const h = home();
   return homes().map((f) => ({ ...f, path: f.path.startsWith(h + path.sep) ? `~${f.path.slice(h.length)}` : f.path }));
 }
