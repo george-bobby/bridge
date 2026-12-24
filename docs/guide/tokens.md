@@ -27,7 +27,7 @@ A project can load its own set instead (Settings › Projects). To keep a huge s
 
 ## Token savers
 
-Settings › Savers has three token savers. They're off until you turn them on; each switch shows you the commands it will run first, and new sessions pick up the change.
+Settings › Savers has three token savers. They're off until you turn them on; each switch shows you the commands it will run first, and new sessions pick up the change. Turning Caveman or Ponytail off uninstalls its plugin from each agent rather than only disabling it.
 
 - **RTK**: compresses shell output (tests, git, builds, logs) before the agent reads it. Works with every agent but Devin.
 - **Caveman**: makes the agent's replies terse, keeping code, commands and exact errors. A Claude Code plugin.

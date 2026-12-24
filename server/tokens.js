@@ -161,7 +161,7 @@ function pluginState(key) {
   return { installed, marketplace, enabled };
 }
 
-/** A plugin saver's Claude Code half: its state, and install-or-enable / disable. */
+/** A plugin saver's Claude Code half: its state, install-or-enable, and uninstall (Off leaves nothing installed). */
 function claudePlugin(key) {
   const { id, repo } = PLUGINS[key];
   const s = pluginState(key);
@@ -169,7 +169,7 @@ function claudePlugin(key) {
   const enable = [];
   if (!s.marketplace) enable.push([claude, "plugin", "marketplace", "add", repo]);
   enable.push(s.installed ? [claude, "plugin", "enable", id] : [claude, "plugin", "install", id, "--scope", "user"]);
-  return { s, enable, disable: [[claude, "plugin", "disable", id]] };
+  return { s, enable, disable: s.installed ? [[claude, "plugin", "uninstall", id, "--scope", "user"]] : [] };
 }
 
 /** `npx -y <pkg>`, with npm 12's opt-in for a git package (EALLOWGIT) where npm needs it. */
@@ -200,7 +200,7 @@ async function caveman() {
     installed: s.installed || hooked,
     enabled: agents.some((a) => a.on),
     agents,
-    changes: `On installs the plugin for Claude Code (user scope) and sets it in enabledPlugins in ~/.claude/settings.json${others.length ? `, and runs Caveman's installer for ${others.join(" and ")}` : ""}. ${hooked ? "Off runs Caveman's uninstall, which removes it from every agent, the Claude Code plugin included; skills it added through npx skills stay (npx skills remove JuliusBrussee/caveman -g)." : "Off disables the Claude Code plugin and leaves it installed."} New sessions pick it up.`,
+    changes: `On installs the plugin for Claude Code (user scope) and sets it in enabledPlugins in ~/.claude/settings.json${others.length ? `, and runs Caveman's installer for ${others.join(" and ")}` : ""}. ${hooked ? "Off runs Caveman's uninstall, which removes it from every agent, the Claude Code plugin included; skills it added through npx skills stay (npx skills remove JuliusBrussee/caveman -g)." : "Off uninstalls the Claude Code plugin."} New sessions pick it up.`,
     enable,
     disable: hooked ? [[...installer, "--", "--uninstall"]] : disable,
   };
@@ -236,7 +236,7 @@ async function ponytail() {
     installed: s.installed || agents.slice(1).some((a) => a.on),
     enabled: agents.some((a) => a.on),
     agents,
-    changes: `On installs the plugin for Claude Code (user scope) and sets it in enabledPlugins in ~/.claude/settings.json${changes.length ? `, and ${changes.map((c) => c[0]).join(" and ")}` : ""}. Off disables the Claude Code plugin and leaves it installed${offs.length ? `, and ${offs.join(" and ")}` : ""}. New sessions pick it up.`,
+    changes: `On installs the plugin for Claude Code (user scope) and sets it in enabledPlugins in ~/.claude/settings.json${changes.length ? `, and ${changes.map((c) => c[0]).join(" and ")}` : ""}. Off uninstalls the Claude Code plugin${offs.length ? `, and ${offs.join(" and ")}` : ""}. New sessions pick it up.`,
     enable,
     disable,
   };

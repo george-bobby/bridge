@@ -98,11 +98,11 @@ test("savers read their state from the agents' config", async () => {
   assert.equal(s.ponytail.enabled, true);
   assert.deepEqual(s.ponytail.agents, [{ agent: "Claude", on: true }, { agent: "Codex", on: false }]); // no ~/.config/devin: no Devin row
   assert.deepEqual(s.ponytail.enable, [["claude", "plugin", "enable", "ponytail@ponytail"], ["codex", "plugin", "marketplace", "add", "DietrichGebert/ponytail"], ["codex", "plugin", "add", "ponytail@ponytail"]]);
-  assert.deepEqual(s.ponytail.disable, [["claude", "plugin", "disable", "ponytail@ponytail"]], "nothing of Codex's to remove");
+  assert.deepEqual(s.ponytail.disable, [["claude", "plugin", "uninstall", "ponytail@ponytail", "--scope", "user"]], "Off leaves it uninstalled; nothing of Codex's to remove");
   assert.equal(s.caveman.installed, false);
   assert.deepEqual(s.caveman.agents, [{ agent: "Claude", on: false }, { agent: "Codex", on: false }]);
   assert.deepEqual(s.caveman.enable, [["claude", "plugin", "marketplace", "add", "JuliusBrussee/caveman"], ["claude", "plugin", "install", "caveman@caveman", "--scope", "user"], ["npx", "--allow-git=root", "-y", "github:JuliusBrussee/caveman", "--", "--only", "codex"]]);
-  assert.deepEqual(s.caveman.disable, [["claude", "plugin", "disable", "caveman@caveman"]]);
+  assert.deepEqual(s.caveman.disable, [], "not installed: nothing to remove");
 });
 
 test("each saver offers the other agents what its own project documents for them", async () => {
@@ -125,11 +125,11 @@ test("each saver offers the other agents what its own project documents for them
   assert.match(s.caveman.changes, /the Claude Code plugin included/);
   assert.deepEqual(s.ponytail.agents, [{ agent: "Claude", on: true }, { agent: "Codex", on: true }, { agent: "Devin", on: true }]);
   assert.deepEqual(s.ponytail.enable, [["claude", "plugin", "enable", "ponytail@ponytail"]], "nothing left to add");
-  assert.deepEqual(s.ponytail.disable, [["claude", "plugin", "disable", "ponytail@ponytail"], ["codex", "plugin", "remove", "ponytail@ponytail"], ["devin", "plugins", "remove", "ponytail", "--yes", "--process-model", "in-process"]]);
+  assert.deepEqual(s.ponytail.disable, [["claude", "plugin", "uninstall", "ponytail@ponytail", "--scope", "user"], ["codex", "plugin", "remove", "ponytail@ponytail"], ["devin", "plugins", "remove", "ponytail", "--yes", "--process-model", "in-process"]]);
 
   fs.writeFileSync(LOG, "");
   await t.toggle("ponytail", false);
-  assert.deepEqual(fs.readFileSync(LOG, "utf8").trim().split("\n").filter(changing), ["claude plugin disable ponytail@ponytail", "codex plugin remove ponytail@ponytail", "devin plugins remove ponytail --yes --process-model in-process"]);
+  assert.deepEqual(fs.readFileSync(LOG, "utf8").trim().split("\n").filter(changing), ["claude plugin uninstall ponytail@ponytail --scope user", "codex plugin remove ponytail@ponytail", "devin plugins remove ponytail --yes --process-model in-process"]);
   fs.writeFileSync(path.join(HOME, ".local", "share", "devin", "cli", "plugins_cache", "installed.json"), JSON.stringify({ requirements: [] }));
   const off = (await t.savers()).find((x) => x.id === "ponytail");
   assert.deepEqual(off.enable.slice(-1), [["devin", "plugins", "install", "DietrichGebert/ponytail", "--yes", "--process-model", "in-process"]]);
@@ -147,8 +147,10 @@ test("a toggle runs exactly the commands it showed", async () => {
   assert.deepEqual(told, [], "RTK's hooks aren't a plugin");
   fs.writeFileSync(LOG, "");
   fs.writeFileSync(path.join(HOME, ".codex", "hooks.json"), "{}");
+  // Installed but disabled (Claude Code's own off): Off still uninstalls it, so nothing reads as installed.
+  fs.writeFileSync(path.join(HOME, ".claude", "plugins", "installed_plugins.json"), JSON.stringify({ version: 2, plugins: { "ponytail@ponytail": [{}], "caveman@caveman": [{ scope: "user" }] } }));
   await t.toggle("caveman", false);
-  assert.deepEqual(fs.readFileSync(LOG, "utf8").trim().split("\n").filter(changing), ["claude plugin disable caveman@caveman"]);
+  assert.deepEqual(fs.readFileSync(LOG, "utf8").trim().split("\n").filter(changing), ["claude plugin uninstall caveman@caveman --scope user"]);
   assert.deepEqual(told, [["mcp", { agent: "claude" }]], "a Claude Code plugin switched: its list, commands and MCP servers are read again");
   stop();
   await assert.rejects(t.toggle("nope", true), /unknown saver/);
