@@ -1241,7 +1241,7 @@ function pollFiles() {
 }
 
 // Memory proposals can come from any agent, Bridge's or not: a new one is
-// announced once (the app notifies) and the Inbox's Memory tab follows the folder.
+// announced once (the app notifies) and the Memory page's Requests follow the folder.
 // Never throws: it runs on a timer and after a route has already answered.
 function proposalsChanged() {
   try {

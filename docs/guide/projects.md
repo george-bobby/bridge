@@ -48,10 +48,10 @@ Hover either one to see exactly what it sends.
 
 Each project has one memory, shared by Claude Code, Codex, Cursor and Devin: short notes on how the project works, one file each, with an index.
 
-- Agents don't edit the memory. They propose notes, and you approve, edit or discard each one, here or in Inbox › Memory, where each new proposal also lands with a notification.
+- Agents don't edit the memory. They propose notes, and you approve, edit or discard each one on the Memory page (in the sidebar, `⌘4`), which has two tabs. A new proposal also sends a notification.
+- **Requests**: every project's proposals, from agents run inside or outside Bridge, newest first. Approve keeps one as written, Discard drops it, and Edit (or a click on the card) opens it in Memories to change before approving. A card warns when a note can't be approved as is (no description) or would change nothing.
+- **Memories**: one project's notes and the proposals waiting for it, picked in the header. A project's right-click menu in the sidebar (Memory) opens it there too. Edit a note and press `⌘S` to save it.
 - Agents are told to propose only durable facts a future agent would otherwise get wrong: your preferences and corrections, confirmed gotchas, where things live outside the repo. Not task progress, guesses, or what the repo, its docs or the memory already say.
-- Open it from the project's right-click menu in the sidebar (Memory).
-- Edit a note and press `⌘S` to save it.
 - Bridge sessions read the memory's index with their instructions. Bridge also points each agent's own config at it (`~/.claude/CLAUDE.md`, `~/.codex/AGENTS.md` and Cursor's rules), so sessions you run outside Bridge read the same memory, and it turns Claude Code's own auto-memory off so there's only one.
 
 ## Per-project settings

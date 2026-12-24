@@ -49,10 +49,11 @@ Settings › Agents lists the agents Bridge finds on your `PATH`, with their ver
 
 ## Find your way around
 
-- **Sidebar**: New task, Search, Home, Inbox, Sessions, the sources you connected, pinned chats, your projects with their chats, and Settings. The gauge at the bottom is your plan usage.
+- **Sidebar**: New task, Search, Home, Inbox, Sessions, Memory, the sources you connected, pinned chats, your projects with their chats, and Settings. The gauge at the bottom is your plan usage.
 - **Home**: what needs you, what's running, pull requests that are failing or waiting on your review, your Linear issues and the dev servers running on your Mac.
 - **Inbox**: questions and approvals waiting on you. See [Inbox and relay](inbox.md).
 - **Sessions**: every worker as a card on a board, or as a list.
+- **Memory**: notes agents propose for a project's memory, to approve, and each project's memory to read or edit. See [Projects and orchestrators](projects.md).
 - **Orchestrator panel**: on the right, for the project you're in.
 - **Search** (`⌘K`): commands, chats, pull requests, issues and settings, and full-text search over every transcript.
 

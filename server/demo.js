@@ -573,7 +573,7 @@ function seed(dataDir) {
   seedMemory(path.join(dataDir, "memory", "storefront"));
 }
 
-/** storefront's memory: one topic, and for the Inbox's Memory tab a proposal
+/** storefront's memory: one topic, and for the Memory page's Requests a proposal
  *  worth keeping and one to discard (task progress, no frontmatter). */
 function seedMemory(dir) {
   const topic = (name, desc, type, body) => `---\nname: ${name}\ndescription: ${desc}\nmetadata:\n  type: ${type}\n---\n\n${body}\n`;

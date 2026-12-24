@@ -9,10 +9,10 @@
  * instructions.
  *
  * Agents never edit it. They write a proposal, a whole topic file, into the
- * folder's `.proposed/`, which nothing loads; it shows in the Inbox's Memory
- * tab (`pending`, `scan`) and you approve or discard it there or on the Memory
- * page. Approving writes the file and its index line together, so the
- * index and the folder can't drift.
+ * folder's `.proposed/`, which nothing loads; it shows on the app's Memory
+ * page and in the browser Inbox's Memory tab (`pending`, `scan`), where you
+ * approve or discard it. Approving writes the file and its index line
+ * together, so the index and the folder can't drift.
  */
 
 const fs = require("fs");
@@ -212,7 +212,7 @@ function problem(meta, body, live) {
   return "";
 }
 
-/** Every project's pending proposals, newest first: the Inbox's Memory tab. */
+/** Every project's pending proposals, newest first: the Memory page's Requests. */
 function pending() {
   const out = [];
   for (const p of projects.withRoot()) {

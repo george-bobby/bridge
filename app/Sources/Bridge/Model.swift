@@ -324,6 +324,7 @@ final class AppModel {
                 if backStack.count > 60 { backStack.removeFirst() }
                 forwardStack.removeAll()
             }
+            if route == .memory && !travelling { memoryTab = "requests" }
             if route == .board || route == .sessions {
                 sessionsRoute = route
                 UserDefaults.standard.set(route == .board ? "board" : "list", forKey: "sessions.layout")
@@ -648,19 +649,23 @@ final class AppModel {
     /// The Import a chat sheet (Import.swift), and the project it imports into.
     var importOpen = false
     var importProject = AppModel.rootId
-    /// Whose memory the Memory page shows ("" until first opened: then the
-    /// filtered project, the chat page's, else Default's).
+    /// The Memory page's tab: requests (every project's proposals) or
+    /// memories (one project's). Arriving on the page shows requests.
+    var memoryTab = "requests"
+    /// Whose memories the Memory page shows ("" until first opened: then the
+    /// filtered project, else Default's).
     var memoryProject = ""
-    /// A proposal the Memory page opens once it loads (Edit in the Inbox).
+    /// A proposal the Memories tab opens once it loads (Edit on a request).
     var memorySelect = ""
-    func openMemory(_ project: String? = nil, proposal: String = "") {
-        memoryProject = project ?? projectFilter ?? (onChatPage ? panelProject : AppModel.rootId)
+    func openMemory(_ project: String, proposal: String = "") {
+        memoryProject = project
         memorySelect = proposal.isEmpty ? "" : "p:\(proposal)"
         navigate(.memory)
+        memoryTab = "memories"
     }
 
-    /// Approve or discard a proposal from the Inbox; the inbox event that
-    /// follows drops its card.
+    /// Approve or discard a request; the inbox event that follows drops its
+    /// card.
     func decideMemory(_ p: JSON, approve: Bool) async {
         await act {
             try await API.post("/api/memory/\(approve ? "approve" : "discard")", ["project": p["project"].string, "name": p["name"].string])
@@ -1554,7 +1559,7 @@ final class AppModel {
             }
             if d["taskId"].string == openId { Task { await refreshOpen() } }
         case "memory" where notifyMemory:
-            notify(title: "Memory to review in \(d["projectName"].nonEmpty ?? d["project"].string)", body: d["desc"].nonEmpty ?? d["title"].string, runId: "", inboxTab: "memory", id: "memory-\(d["project"].string)/\(d["name"].string)")
+            notify(title: "Memory to review in \(d["projectName"].nonEmpty ?? d["project"].string)", body: d["desc"].nonEmpty ?? d["title"].string, runId: "", page: "memory", id: "memory-\(d["project"].string)/\(d["name"].string)")
         default: break
         }
         // Only these change what the badge counts.
@@ -2002,14 +2007,14 @@ final class AppModel {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
     }
 
-    private func notify(title: String, body: String, runId: String, inboxTab: String = "", id: String = "") {
+    private func notify(title: String, body: String, runId: String, page: String = "", id: String = "") {
         guard canNotify else { return }
         if NSApp.isActive, !runId.isEmpty, openId == runId { return }
         let c = UNMutableNotificationContent()
         c.title = title
         c.body = body
         c.sound = .default
-        c.userInfo = ["runId": runId, "inboxTab": inboxTab]
+        c.userInfo = ["runId": runId, "page": page]
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id.isEmpty ? "ask-\(runId)" : id, content: c, trigger: nil))
     }
 
