@@ -16,6 +16,7 @@
  *   bridge relaunch <id> [--note "<text>"]
  *   bridge declare waiting|resumed|phase "<text>"   (task from $BRIDGE_TASK_ID, or --task <id>)
  *   bridge plan set "<item>" "<item>" … | plan add "<item>" | plan start|done|skip <n> | plan clear
+ *   bridge artifact <file> [--title "<t>"]   show a file rendered beside your chat (html, svg, mmd, md, image, pdf); it follows your edits
  *   bridge decide <decision-id> "<answer>"    | bridge dismiss <decision-id>
  *   bridge defer <decision-id> YYYY-MM-DD
  *   bridge cleanup <id> [--force]
@@ -115,6 +116,13 @@ function printDecisions(list) {
 const AGENTS = ["claude", "codex", "cursor", "devin"];
 /** Without --mode a worker starts in its project's working mode: accept-edits with relay on, else the user's default. */
 const MODES = ["plan", "manual", "acceptEdits", "bypassPermissions"];
+
+/** What `bridge artifact` renders and the sandbox it renders in (the app's Sandbox.swift). */
+const ARTIFACT_RULES = [
+  "Formats: .html (one page; charts, diagrams and React through the CDNs below), .svg, .mmd (Mermaid), .md (Mermaid fences render), .png/.jpg/.gif/.webp, .pdf. One file, data inline.",
+  "Sandboxed: scripts, styles and fonts load only from cdn.jsdelivr.net, unpkg.com, cdnjs.cloudflare.com and esm.sh; fetch, XHR and WebSockets are blocked.",
+  "Shown in Bridge, a page follows its light and dark through these: var(--bg) var(--surface) var(--text) var(--text-2) var(--text-3) var(--line) var(--accent) var(--green) var(--yellow) var(--orange) var(--red) var(--purple); fonts var(--font) var(--mono). Use them, not fixed colors; a light-only rule for published artifacts (Common rule 20) applies only when it's published outside Bridge.",
+].join("\n");
 
 function formatUsage(out) {
   return (out.providers || []).map((p) => {
@@ -247,6 +255,15 @@ async function main() {
       const out = await call("POST", `/api/tasks/${encodeURIComponent(task)}/plan`, { op: pos[0], args: pos.slice(1) });
       const mark = { completed: "x", in_progress: ">", cancelled: "-" };
       out.plan.forEach((x, i) => console.log(`${i + 1}. [${mark[x.status] || " "}] ${x.text}`));
+      return;
+    }
+    case "artifact": {
+      const task = flags.task || process.env.BRIDGE_TASK_ID;
+      if (!task) die("artifact needs $BRIDGE_TASK_ID (set in harness sessions) or --task <id>");
+      if (!pos[0]) die(`artifact <file> [--title "<t>"]\n${ARTIFACT_RULES}`);
+      const out = await call("POST", `/api/runs/${encodeURIComponent(task)}/artifact`, { path: path.resolve(pos[0]), title: typeof flags.title === "string" ? flags.title : "" });
+      console.log(`showing "${out.title}" (${out.format}) beside the chat; edits to ${out.path} show live`);
+      if (out.format === "html") console.log(ARTIFACT_RULES.split("\n").slice(1).join("\n"));
       return;
     }
     case "decide":

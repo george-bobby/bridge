@@ -47,6 +47,7 @@ extension AppModel {
         if terminalTabs.contains(run) { keys.append("term") }
         keys += (browserTabs[run] ?? []).map { "web-\($0.id)" }
         keys += (taskTabs[run] ?? []).map { "task-\($0)" }
+        keys += (artifactTabs[run] ?? []).map { "art-\($0)" }
         return keys
     }
 
@@ -61,7 +62,7 @@ extension AppModel {
         return true
     }
 
-    /// ⌘W: close the focused pane's browser, terminal or task tab; on the
+    /// ⌘W: close the focused pane's browser, terminal, task or artifact tab; on the
     /// chat or Changes side by side, the pane. Anything else is the window's.
     func closeFocusedTab() -> Bool {
         guard isChatRoute, panes.indices.contains(focusedPane) else { return false }
@@ -69,6 +70,7 @@ extension AppModel {
         if p.tab == "term" { closeTerminalTab(p.run); return true }
         if p.tab.hasPrefix("web-") { closeBrowser(p.run, String(p.tab.dropFirst(4))); return true }
         if p.tab.hasPrefix("task-") { closeTaskTab(p.run, String(p.tab.dropFirst(5))); return true }
+        if p.tab.hasPrefix("art-") { closeArtifact(p.run, String(p.tab.dropFirst(4))); return true }
         if isSplit { closePane(p.id); return true }
         return false
     }

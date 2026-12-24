@@ -46,6 +46,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             if let last = pages.first(where: { $0.0 == "chat" }) { pages.append(("changes", last.1)) }
             // The CSV chat's table, hovered: Copy table and Copy as image.
             if let csv = model.sessions.first(where: { $0.id.contains("1732530001") }) { pages.append(("table", .session(csv.id))) }
+            // The demo search chat's artifacts (or BRIDGE_SNAPSHOT_CHAT's): its cards, each format in its tab, one beside the chat,
+            // one edited while open; `artifact-<format>` (svg, image, pdf) and `artifact-explain` (the panel orchestrator's latest,
+            // opened from its card into this chat) when BRIDGE_SNAPSHOT_PAGES asks.
+            if let s = model.sessions.first(where: { $0.id == chat }) ?? model.sessions.first(where: { $0.id.contains("1732530004") }) {
+                let asked = (ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_PAGES"] ?? "").split(separator: ",").map(String.init).filter { ["artifact-svg", "artifact-image", "artifact-pdf", "artifact-explain"].contains($0) }
+                pages += (["artifact-card", "artifact", "artifact-mermaid", "artifact-markdown", "artifact-split", "artifact-edit"] + asked).map { ($0, .session(s.id)) }
+            }
             if let o = model.sessions.filter(\.isOrchestrator).max(by: { $0.j["messages"].int < $1.j["messages"].int }) { pages += [("project", .project(o.project)), ("git", .git(o.project))] }
             let hidden = model.sidebarHidden
             let folded = model.panelCollapsed
@@ -70,7 +77,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 if name == "preview", case .session(let id) = route, let s = model.sessions.first(where: { $0.id == id }), let p = model.previews(for: s).first {
                     model.openPreview(p.url, run: id); model.openPreview(p.url, run: id)   // twice: the second reuses the tab
                 }
-                if name.hasPrefix("split") || name.hasPrefix("messages") || name.hasPrefix("panel") || name == "tasks", case .session(let id) = route { model.panes = [Pane(run: id)]; model.focusedPane = 0 }
+                if name.hasPrefix("split") || name.hasPrefix("messages") || name.hasPrefix("panel") || name.hasPrefix("artifact") || name == "tasks", case .session(let id) = route { model.panes = [Pane(run: id)]; model.focusedPane = 0 }
                 // The details drawer unfolded in the second of two panes.
                 if name == "split-props", case .session(let id) = route { model.open(id); model.splitRight(); model.toggleDetails(model.panes.last?.id) }
                 if case .session(let id) = route { model.open(id) } else { model.route = route }
@@ -164,6 +171,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     selectInTranscript()
                     wait = 800_000_000
                 }
+                if name.hasPrefix("artifact"), case .session(let id) = route {
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                    if name == "artifact-card" { model.messageNavs[id]?.toEnd(); wait = 1_200_000_000 }
+                    if name == "artifact-explain", let a = model.artifacts(model.panelRun).last { model.openArtifact(model.panelRun, a.id); try? await Task.sleep(nanoseconds: 5_000_000_000) }
+                    let format = ["artifact", "artifact-split", "artifact-edit"].contains(name) ? "html" : String(name.dropFirst(9))
+                    if name != "artifact-card", name != "artifact-explain", let a = model.artifacts(id).first(where: { $0.format == format }) {
+                        if name == "artifact-split" { model.openArtifactBeside(id, a.id) } else { model.openArtifact(id, a.id) }
+                        try? await Task.sleep(nanoseconds: 5_000_000_000)   // CDN libraries load
+                        if name == "artifact-edit" { editDemoArtifact(a); try? await Task.sleep(nanoseconds: 2_000_000_000) }
+                        // What Share and Open in Browser hand out, beside the PNG.
+                        if let url = ArtifactDocument.standalone(a), url.pathExtension == "html" { try? FileManager.default.removeItem(atPath: "\(dir)/\(name).html"); try? FileManager.default.copyItem(at: url, to: URL(fileURLWithPath: "\(dir)/\(name).html")) }
+                    }
+                }
                 try? await Task.sleep(nanoseconds: wait)
                 // A chat's transcript draws a beat after the rest of the page
                 // (the run is fetched, then its lazy stack lays out): catching
@@ -173,14 +193,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 // Written only once it does, so the check never sees an early
                 // blank file.
                 var rep: NSBitmapImageRep?
-                for _ in 0..<(name == "chat" ? 20 : 1) {
+                let transcript = name == "chat" || name == "artifact-card"
+                for _ in 0..<(transcript ? 20 : 1) {
                     guard let content = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil && $0.frame.width > 800 })?.contentView,
                           let view = content.superview ?? Optional(content),
                           let capture = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width * 2), pixelsHigh: Int(view.bounds.height * 2), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { break }
                     rep = capture
                     capture.size = view.bounds.size
                     view.cacheDisplay(in: view.bounds, to: capture)
-                    if name != "chat" || transcriptFilled(view) { break }
+                    await WebShot.paint(view, onto: capture)
+                    if !transcript || transcriptFilled(view) { break }
                     if case .session(let id) = route { model.messageNavs[id]?.toEnd() }
                     try? await Task.sleep(nanoseconds: 500_000_000)
                 }
@@ -229,6 +251,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         guard let root = NSApp.windows.first(where: { $0.isVisible && $0.frame.width > 800 })?.contentView, let t = find(root) else { return }
         t.window?.makeFirstResponder(t)
         t.setSelectedRange(t.selectionRange(forProposedRange: NSRange(location: 12, length: 60), granularity: .selectByWord))
+    }
+
+    /// Snapshot page `artifact-edit`: the open demo chart changed on disk the
+    /// way an agent's edit lands (a whole new file); only in the demo's folder.
+    private func editDemoArtifact(_ a: Artifact) {
+        var data = a.path as NSString
+        for _ in 0..<4 { data = data.deletingLastPathComponent as NSString }
+        guard FileManager.default.fileExists(atPath: data.appendingPathComponent(".bridge-demo")), let text = try? String(contentsOfFile: a.path, encoding: .utf8) else { return }
+        let (from, to) = text.contains("all regions") ? ("all regions", "EU only") : ("EU only", "all regions")
+        try? text.replacingOccurrences(of: from, with: to).write(toFile: a.path, atomically: true, encoding: .utf8)
     }
 
     /// The smoke check's own test, in-process: the window's center quarter

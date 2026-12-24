@@ -294,6 +294,81 @@ const csvTasks = () => [
 /** The chats the demo shows as already read (data/seen.json). */
 let seenIds = new Set();
 
+/* -------------------------------------------------------------- artifacts */
+
+/** The search-latency chat's artifacts (`bridge artifact`), written into its folder by seed(). */
+const SEARCH = "1732530004.000400";
+const artifactPath = (name) => path.join(demoDir, "tasks", SEARCH, "artifacts", name);
+const art = (id, name, format, title, ago) => ({ kind: "artifact", id, path: artifactPath(name), format, title, ts: now() - ago });
+const showArt = (name, title, format) => tool("Bash", `bridge artifact artifacts/${name}`, `showing "${title}" (${format}) beside the chat; edits to ${artifactPath(name)} show live`);
+const BARS = [["1–10", 92], ["11–20", 118], ["21–40", 151], ["41–60", 176], ["61+", 183]];
+const ARTIFACT_FILES = {
+  "latency.html": [
+    "<!doctype html>",
+    "<title>Search p95 by query length</title>",
+    "<style>",
+    "  body { margin: 0; padding: 32px 40px; }",
+    "  h1 { font-size: 16px; font-weight: 600; margin: 0 0 4px; }",
+    "  .sub { color: var(--text-2); font-size: 13px; margin: 0 0 24px; }",
+    "  svg { width: 100%; max-width: 760px; display: block; }",
+    "  .grid { stroke: var(--line); }",
+    "  .tick, .label { fill: var(--text-3); font: 12px var(--font); }",
+    "  .value { fill: var(--text); font: 500 12px var(--font); font-variant-numeric: tabular-nums; }",
+    "  .bar { fill: var(--accent); }",
+    "  .bar.under { fill: var(--text-3); opacity: 0.45; }",
+    "  .note { color: var(--text-3); font-size: 12px; margin: 16px 0 0; }",
+    "</style>",
+    "<h1>Search p95 by query length</h1>",
+    '<p class="sub">Production, all regions, last 7 days</p>',
+    '<svg viewBox="0 0 720 330" role="img" aria-label="Search p95 latency rises from 92 ms for 1 to 10 characters to 183 ms for 61 or more">',
+    ...[0, 50, 100, 150, 200].map((v) => `  <line class="grid" x1="56" x2="704" y1="${264 - v * 1.2}" y2="${264 - v * 1.2}"/><text class="tick" x="44" y="${268 - v * 1.2}" text-anchor="end">${v}</text>`),
+    ...BARS.map(([label, ms], i) => {
+      const c = 56 + 129.6 * (i + 0.5);
+      const h = ms * 1.2;
+      return `  <rect class="bar${i < 3 ? " under" : ""}" x="${(c - 32).toFixed(1)}" y="${(264 - h).toFixed(1)}" width="64" height="${h.toFixed(1)}" rx="3"/><text class="value" x="${c.toFixed(1)}" y="${(256 - h).toFixed(1)}" text-anchor="middle">${ms} ms</text><text class="tick" x="${c.toFixed(1)}" y="286" text-anchor="middle">${label}</text>`;
+    }),
+    '  <text class="label" x="380" y="318" text-anchor="middle">Query length (characters)</text>',
+    '  <text class="label" transform="translate(12 144) rotate(-90)" text-anchor="middle">p95 latency (ms)</text>',
+    "</svg>",
+    '<p class="note">Source: production APM, 48,210 searches. Over 40 characters in accent. The reported 2 s was a cold local dev server.</p>',
+  ].join("\n"),
+  "flow.mmd": [
+    "---",
+    "title: One search, end to end",
+    "---",
+    "flowchart LR",
+    "  box[Search box] -->|debounce 150 ms| api[GET /api/search]",
+    "  api --> hit{Cached?}",
+    "  hit -->|71%| out[Results in 12 ms]",
+    "  hit -->|29%| pg[Postgres full-text, 140 ms]",
+    "  pg --> rank[Rank and page, 18 ms]",
+    "  rank --> out",
+  ].join("\n"),
+  "writeup.md": [
+    "# Search latency for long queries",
+    "",
+    "Sam saw about 2 s on long queries. Production disagrees: p95 stays under 200 ms at every length.",
+    "",
+    "| Query length | p95 | Searches |",
+    "| --- | ---: | ---: |",
+    ...BARS.map(([label, ms], i) => `| ${label} | ${ms} ms | ${["21,400", "14,950", "8,120", "2,890", "850"][i]} |`),
+    "",
+    "The 2 s came from a cold local dev server: its first query builds the search index.",
+    "",
+    "```mermaid",
+    "flowchart LR",
+    "  q[Query] --> c{Cached?}",
+    "  c -->|71%| r[12 ms]",
+    "  c -->|29%| p[Postgres, 140 ms] --> r",
+    "```",
+    "",
+    "## Next",
+    "",
+    "- Nothing to fix in production.",
+    "- Build the index when `npm run dev` starts, so local searches match.",
+  ].join("\n"),
+};
+
 function run(runId, o) {
   if (o.seen) seenIds.add(runId);
   return {
@@ -494,7 +569,34 @@ function sessions() {
       text: "Search feels slow for long queries, maybe 2s?",
       action: "acted",
       seen: true,
-      messages: [claude(5 * DAY - 300, [say("Couldn't reproduce: production p95 for queries over 40 characters is 180ms. The 2s was a cold local dev server.")], { cost: 0.42, ms: 95000, turns: 6, kind: "task", label: "worker" })],
+      // A chart, a diagram and a write-up it showed with `bridge artifact`.
+      messages: [
+        claude(
+          5 * DAY - 300,
+          [
+            tool("Bash", "node scripts/apm.js search --p95 --by query_length --since 7d", BARS.map(([l, ms]) => `${l.padEnd(6)} ${ms}ms`).join("\n")),
+            tool("Write", "artifacts/latency.html"),
+            showArt("latency.html", "Search p95 by query length", "html"),
+            art("5e2a91c4", "latency.html", "html", "Search p95 by query length", 5 * DAY - 290),
+            say("Couldn't reproduce: production p95 for queries over 40 characters is 180ms. The 2s was a cold local dev server."),
+          ],
+          { cost: 0.42, ms: 95000, turns: 6, kind: "task", label: "worker" },
+        ),
+        user("Where does the time go in one search? And write it up so I can paste it in #eng-bugs.", 5 * DAY - 240),
+        claude(
+          5 * DAY - 200,
+          [
+            tool("Write", "artifacts/flow.mmd"),
+            showArt("flow.mmd", "One search, end to end", "mermaid"),
+            art("b81f07d3", "flow.mmd", "mermaid", "One search, end to end", 5 * DAY - 190),
+            tool("Write", "artifacts/writeup.md"),
+            showArt("writeup.md", "Search latency for long queries", "markdown"),
+            art("c4d9e612", "writeup.md", "markdown", "Search latency for long queries", 5 * DAY - 180),
+            say("71% of searches hit the cache and return in about 12 ms; a miss spends 140 ms in Postgres full-text. The write-up has the numbers to paste."),
+          ],
+          { cost: 0.31, ms: 61000, turns: 5, label: "worker" },
+        ),
+      ],
     }),
     run("1732530007.000700", {
       kind: "task",
@@ -545,6 +647,8 @@ function seed(dataDir) {
   fs.writeFileSync(path.join(tdir, "bq4t7w1z.output"), "\n> eslint src/export\n\n✔ No problems found (6 files)\n");
   fs.writeFileSync(path.join(tdir, "br8m2k6d.output"), "\n> tsc --noEmit\n\nFound 0 errors.\n");
   fs.writeFileSync(path.join(tdir, "bk9x2m4q.output"), [" RUN  v3.2.4 /Users/you/Development/storefront", "", " ✓ src/export/csv.test.ts (6 tests) 41ms", " ✓ src/export/xlsx.test.ts (4 tests) 58ms", " ✗ src/export/paginate.test.ts > paginateRows > emits the final partial page", "   → expected [ [0, 20], [20, 40] ] to deeply equal [ [0, 20], [20, 40], [40, 41] ]", "", " Test Files  1 failed | 2 passed (3)", "      Tests  1 failed | 10 passed (11)", "", " Watching for file changes..."].join("\n") + "\n");
+  fs.mkdirSync(path.join(tdir, SEARCH, "artifacts"), { recursive: true });
+  for (const [name, text] of Object.entries(ARTIFACT_FILES)) fs.writeFileSync(artifactPath(name), `${text}\n`);
   for (const t of tasks) {
     fs.mkdirSync(path.join(tdir, t.id), { recursive: true });
     fs.writeFileSync(path.join(tdir, t.id, "meta.json"), JSON.stringify({ kind: "task", repo: REPO, base: "main", createdAt: now() - DAY, ...t }, null, 1));

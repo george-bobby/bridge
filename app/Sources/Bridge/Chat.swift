@@ -45,6 +45,7 @@ struct ChatView: View {
             let known = tab == "chat" || tab == "changes" || (tab == "term" && model.terminalTabs.contains(id))
                 || (model.browserTabs[id] ?? []).contains(where: { "web-\($0.id)" == tab })
                 || (model.taskTabs[id] ?? []).contains(where: { "task-\($0)" == tab })
+                || (model.artifactTabs[id] ?? []).contains(where: { "art-\($0)" == tab })
             if !known { model.chatTab = "chat" }
             await model.loadCommands(for: id)
         }
@@ -130,8 +131,20 @@ struct SessionTabs: View {
     var pane: Pane? = nil
     /// Too narrow for labels: tabs other than the current one are icons.
     var narrow = false
+    /// The strip's width: past what its labels need, it is `crowded` too.
+    @StateObject private var room = Box<CGFloat>(.infinity)
 
     var current: String { pane?.tab ?? model.chatTab }
+
+    /// More tabs than labels fit (each browser, task or artifact tab adds one):
+    /// tabs other than the current one are icons, rather than the strip widening the page.
+    var crowded: Bool {
+        if narrow { return true }
+        let labels = ["Chat", "Changes"] + (model.terminalTabs.contains(runId) ? ["Terminal"] : []) + (model.browserTabs[runId] ?? []).map { model.web.existing($0.id)?.label ?? $0.url }
+            + (model.taskTabs[runId] ?? []).map { model.agentTask(runId, $0)?.title ?? "Task" } + (model.artifactTabs[runId] ?? []).map { model.artifact(runId, $0)?.title ?? "Artifact" }
+        let need = labels.reduce(CGFloat(48)) { $0 + CGFloat(min($1.count, pane == nil ? 26 : 18)) * (pane == nil ? 7 : 6.5) + (pane == nil ? 52 : 44) }
+        return need > room.v
+    }
 
     var body: some View {
         let webTabs = model.browserTabs[runId] ?? []
@@ -144,7 +157,7 @@ struct SessionTabs: View {
             }
             ForEach(webTabs) { t in
                 WebSessionTab(page: model.web.page(for: t), on: current == "web-\(t.id)",
-                              elsewhere: elsewhere("web-\(t.id)"), compact: pane != nil, iconOnly: narrow && current != "web-\(t.id)",
+                              elsewhere: elsewhere("web-\(t.id)"), compact: pane != nil, iconOnly: crowded && current != "web-\(t.id)",
                               close: { model.closeBrowser(runId, t.id) },
                               action: { model.showTab("web-\(t.id)", of: runId, in: pane?.id) })
                     .onDrag { NSItemProvider(object: PanePayload.tab(runId, "web-\(t.id)") as NSString) }
@@ -155,15 +168,22 @@ struct SessionTabs: View {
                 tab("task-\(tid)", icon: t?.icon ?? "square.stack.3d.down.right", label: t?.title ?? "Task", close: { model.closeTaskTab(runId, tid) })
                     .transition(.opacity)
             }
+            ForEach(model.artifactTabs[runId] ?? [], id: \.self) { aid in
+                let a = model.artifact(runId, aid)
+                tab("art-\(aid)", icon: a?.icon ?? "doc", label: a?.title ?? "Artifact", close: { model.closeArtifact(runId, aid) })
+                    .transition(.opacity)
+            }
             newTabMenu
             Spacer()
         }
+        .background(GeometryReader { g in Color.clear.onAppear { room.v = g.size.width }.onChange(of: g.size.width) { _, w in room.v = w } })
         .padding(.horizontal, pane == nil ? 16 : 8)
         .padding(.leading, pane == nil && model.sidebarHidden ? T.lightsInset : 0)
         .frame(height: pane == nil ? 42 : 34)
         .overlay(alignment: .bottom) { Rectangle().fill(T.line).frame(height: 1) }
         .animation(M.snappy, value: webTabs.map(\.id))
         .animation(M.snappy, value: model.taskTabs[runId] ?? [])
+        .animation(M.snappy, value: model.artifactTabs[runId] ?? [])
         .animation(M.snappy, value: model.terminalTabs.contains(runId))
     }
 
@@ -175,7 +195,7 @@ struct SessionTabs: View {
 
     func tab(_ key: String, icon: String, label: String, close: (() -> Void)? = nil) -> some View {
         let on = current == key
-        return SessionTab(icon: icon, label: label, on: on, elsewhere: elsewhere(key), compact: pane != nil, iconOnly: narrow && !on, close: close) {
+        return SessionTab(icon: icon, label: label, on: on, elsewhere: elsewhere(key), compact: pane != nil, iconOnly: crowded && !on, close: close) {
             model.showTab(key, of: runId, in: pane?.id)
         }
         .onDrag { NSItemProvider(object: PanePayload.tab(runId, key) as NSString) }
@@ -185,7 +205,13 @@ struct SessionTabs: View {
     var newTabMenu: some View {
         let s = session
         let ports = s.map { model.servers(for: $0) } ?? []
+        let shown = model.artifacts(runId)
         return MoreMenu(help: "Open a tab", size: pane == nil ? B.regular : B.small, icon: "plus") {
+            if !shown.isEmpty {
+                Section("Artifacts") {
+                    ForEach(shown) { a in Button { model.openArtifact(runId, a.id, in: pane?.id) } label: { Label(a.title, systemImage: a.icon) } }
+                }
+            }
             Section("Browser") {
                 ForEach(ports) { sv in
                     ForEach(sv.ports, id: \.self) { p in
@@ -237,7 +263,8 @@ struct SessionTab: View {
                     if elsewhere { Circle().fill(T.accent).frame(width: 5, height: 5).offset(x: 3, y: -2) }
                 }
             if !iconOnly {
-                Text(label.count > limit ? label.prefix(limit - 1) + "…" : label).font(T.ui(compact ? 12 : 12.5, on ? .medium : .regular)).lineLimit(1).fixedSize()
+                Text(label.count > limit ? label.prefix(limit - 1) + "…" : label).font(T.ui(compact ? 12 : 12.5, on ? .medium : .regular)).lineLimit(1)
+                    .transition(.opacity)
             }
             if let close, !iconOnly {
                 Button(action: close) {
@@ -585,6 +612,8 @@ struct StepView: View, Equatable {
             SteerStep(step: step)
         case "note":
             NoteStep(step: step)
+        case "artifact":
+            ArtifactCard(artifact: Artifact(step), runId: runId)
         case "tool":
             VStack(alignment: .leading, spacing: 8) {
                 if let t = task { TaskCard(task: t, runId: runId) } else { ToolView(step: step, live: live) }

@@ -227,6 +227,7 @@ extension AppModel {
         guard var t = pane(target) else { return }
         if tab.hasPrefix("web-") && !(browserTabs[run] ?? []).contains(where: { "web-\($0.id)" == tab }) { return }
         if tab.hasPrefix("task-") && !(taskTabs[run] ?? []).contains(String(tab.dropFirst(5))) { taskTabs[run, default: []].append(String(tab.dropFirst(5))) }
+        if tab.hasPrefix("art-") && !(artifactTabs[run] ?? []).contains(String(tab.dropFirst(4))) { artifactTabs[run, default: []].append(String(tab.dropFirst(4))) }
         if tab == "term" { terminalTabs.insert(run) }
         withAnimation(M.snappy) {
             let existing = panes.firstIndex { $0.run == run && $0.tab == tab }
@@ -356,6 +357,9 @@ extension AppModel {
         case _ where tab.hasPrefix("task-"):
             let t = agentTask(run, String(tab.dropFirst(5)))
             return (t?.icon ?? "square.stack.3d.down.right", t?.title ?? "Task")
+        case _ where tab.hasPrefix("art-"):
+            let a = artifact(run, String(tab.dropFirst(4)))
+            return (a?.icon ?? "doc", a?.title ?? "Artifact")
         default:
             let id = String(tab.dropFirst(4))
             let page = web.existing(id)
@@ -733,6 +737,8 @@ struct PaneContent: View {
             BrowserView(page: model.web.page(for: t))
         } else if tab.hasPrefix("task-") {
             TaskView(runId: run, taskId: String(tab.dropFirst(5)))
+        } else if tab.hasPrefix("art-") {
+            ArtifactView(runId: run, artifactId: String(tab.dropFirst(4)))
         } else {
             // Not a VStack: it asks the transcript's scroll view for its
             // ideal height first, which makes the lazy stack size its rows.

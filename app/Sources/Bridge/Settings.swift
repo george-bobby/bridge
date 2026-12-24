@@ -709,6 +709,7 @@ struct GeneralSettings: View {
                 }
             }
         }
+        if Prefs.hit(q, "share artifact publish vercel team page gist") { ArtifactTeamRow() }
         if Prefs.hit(q, "jump latest message send scroll end follow chats transcript") {
             SRow(title: "Jump to the latest message when I send", detail: "Off, sending keeps your place") {
                 SToggle(on: Binding(get: { model.jumpOnSend }, set: { v in model.jumpOnSend = v }))
@@ -757,6 +758,33 @@ struct NotificationSettings: View {
             Button { openURL("x-apple.systempreferences:com.apple.Notifications-Settings.extension") } label: { Label("System Settings", systemImage: "arrow.up.right") }
                 .buttonStyle(LButton(small: true))
                 .help("Banner style and sound")
+        }
+    }
+}
+
+/// Where Share publishes artifact pages (harness `artifactTeam`, server/share.js):
+/// a Vercel team the CLI's login sees; Markdown and Mermaid go to a gist.
+struct ArtifactTeamRow: View {
+    @Environment(AppModel.self) var model
+
+    var body: some View {
+        let info = model.shareTargets[""] ?? .null, team = info["vercel"]["team"].string
+        let name = info["vercel"]["teams"].array.first { $0["slug"].string == team }?["name"].string ?? team
+        SRow(title: "Share artifact pages to", detail: "Pages, images and PDFs go to this Vercel team, Markdown and Mermaid to a secret gist; anyone with the link can see them") {
+            Menu {
+                ForEach(info["vercel"]["teams"].array, id: \.self) { t in
+                    Button { pick(t["slug"].string) } label: { if t["slug"].string == team { Label(t["name"].string, systemImage: "checkmark") } else { Text(t["name"].string) } }
+                }
+            } label: { PickerChip(text: name.isEmpty ? (info["vercel"]["error"].string.isEmpty ? "Loading" : "Vercel isn't signed in") : name) { EmptyView() } }
+                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+                .task { await model.loadShareTargets("") }
+        }
+    }
+
+    func pick(_ slug: String) {
+        Task {
+            await model.saveConfig(["harness": ["artifactTeam": slug]])
+            await model.loadShareTargets("", refresh: true)
         }
     }
 }

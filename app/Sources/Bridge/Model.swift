@@ -733,7 +733,12 @@ final class AppModel {
     var browserTabs: [String: [BrowserTab]] = [:]
     /// Subagents and background commands open as tabs: task ids by run (Tasks.swift).
     var taskTabs: [String: [String]] = [:]
+    /// Artifacts open as tabs: artifact ids by run (Artifacts.swift).
+    var artifactTabs: [String: [String]] = [:]
     @ObservationIgnored let web = WebStore()
+    @ObservationIgnored let artifactPages = ArtifactStore()
+    /// GET /api/share/targets per chat: where its artifacts can be shared, and their links.
+    var shareTargets: [String: JSON] = [:]
 
     func openBrowser(_ runId: String, url: String) {
         let tab = BrowserTab(url: url)

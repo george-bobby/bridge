@@ -62,8 +62,9 @@ The pickers under the message box set the chat's agent, model, thinking and fast
 - **Terminal**: a shell that resumes the agent's own session, for when you want its CLI.
 - **Browser** (`⌘T`): web pages beside the chat; preview deployments open here.
 - **Task tabs**: a subagent's or background command's output.
+- **Artifact tabs**: a chart, diagram, page or document the worker made, rendered and kept current as it edits it (see [Artifacts](artifacts.md)).
 
-`⌃Tab` and `⌃⇧Tab` step through the tabs; `⌘W` closes a browser, terminal or task tab.
+`⌃Tab` and `⌃⇧Tab` step through the tabs; `⌘W` closes a browser, terminal, task or artifact tab. With more tabs than room, the ones you're not on show as icons.
 
 ## Split panes
 
