@@ -566,6 +566,8 @@ struct StepView: View, Equatable {
             ThinkingView(step: step)
         case "steer":
             SteerStep(step: step)
+        case "note":
+            NoteStep(step: step)
         case "tool":
             VStack(alignment: .leading, spacing: 8) {
                 if let t = task { TaskCard(task: t, runId: runId) } else { ToolView(step: step) }
@@ -717,6 +719,8 @@ struct EventLine: View {
         case "spawned": return "arrow.triangle.branch"
         case "waiting": return "hourglass"
         case "restart": return "arrow.triangle.2.circlepath"
+        case "compacted": return "arrow.down.right.and.arrow.up.left"
+        case "imported": return "square.and.arrow.down"
         default: return "circle.fill"
         }
     }
@@ -926,6 +930,8 @@ struct Composer: View {
         .onChange(of: text.v) { if draft != text.v { model.drafts[runId] = text.v } }
         .onChange(of: draft) { if text.v != draft { text.v = draft } }
         .onChange(of: model.focusComposer, focusIfOpen)
+        .onChange(of: focused) { if focused { model.composerFocus = runId } else if model.composerFocus == runId { model.composerFocus = nil } }
+        .onDisappear { if model.composerFocus == runId { model.composerFocus = nil } }
         .onChange(of: model.focusPanel, initial: true) {
             guard model.focusPanel, runId == model.panelRun else { return }
             model.focusPanel = false

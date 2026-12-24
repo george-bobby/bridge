@@ -143,7 +143,15 @@ function cleanPrompt(text) {
   }
   const q = t.match(/<user_query>([\s\S]*?)<\/user_query>/);
   if (q) t = q[1];
-  return t.replace(/<timestamp>[\s\S]*?<\/timestamp>/g, "").trim();
+  return (
+    t
+      .replace(/<timestamp>[\s\S]*?<\/timestamp>/g, "")
+      // What the editor or CLI added beside your words: the file open, the selection, the skills it found.
+      .replace(/<(ide_opened_file|ide_selection|mentioned_skills)>[\s\S]*?<\/\1>/g, "")
+      // A paste keeps its text, not its wrapper.
+      .replace(/<\/?pasted_content\b[^>]*>/g, "")
+      .trim()
+  );
 }
 
 /** Injected context rather than something you said. */
@@ -151,12 +159,51 @@ function isNoise(text) {
   const t = String(text || "").trimStart();
   return (
     !t ||
-    /^<(system-reminder|local-command|environment_context|user_instructions|instructions|permissions|user_info|system_info|rules|available_rules|available_skills|bash_mode|system_guidance|INSTRUCTIONS)\b/i.test(t) ||
+    /^<(system[-_]reminder|system_notification|local-command|environment_context|user_instructions|instructions|permissions|user_info|system_info|rules|available_rules|available_skills|bash_mode|system_guidance|INSTRUCTIONS)\b/i.test(t) ||
     t.startsWith("Caveat: The messages below") ||
     t.startsWith("# AGENTS.md instructions") ||
     t.startsWith("Base directory for this skill:") ||
     t.startsWith("[Request interrupted")
   );
+}
+
+const unescape = (s) => String(s || "").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+const tag = (t, name) => unescape((t.match(new RegExp(`<${name}>([\\s\\S]*?)</${name}>`)) || [])[1]).trim();
+
+/**
+ * A background task's notification, which Claude Code and Cursor send as a
+ * prompt of yours when the task ends: its one line ("Background command
+ * completed (exit code 0)"), a command too long to read left out.
+ */
+function taskNote(t) {
+  if (t.startsWith("<task-notification>")) {
+    const line = oneLine(tag(t, "summary")).replace(/\s*Task ids:.*$/, "").replace(/ completed \(exit code 0\)$/, " finished");
+    const m = line.match(/^(.*?) "([\s\S]*)"(.*)$/);
+    return m && m[2].length > 60 ? `${m[1]}${m[3]}` : line || "Background task finished";
+  }
+  if (t.startsWith("<system_notification>") && t.includes("<task>")) {
+    const field = (k) => ((tag(t, "task").match(new RegExp(`^${k}: *(.*)$`, "m")) || [])[1] || "").trim();
+    const detail = field("detail").replace(/_/g, " ").replace("=", " ");
+    return `Background ${field("kind") === "shell" ? "command" : "task"}${field("title") ? ` "${field("title")}"` : ""} ${field("status") === "error" ? "failed" : "finished"}${detail ? ` (${detail})` : ""}`;
+  }
+  return "";
+}
+
+/** The summary a compaction starts the conversation over from (Claude Code's, Cursor's). */
+const COMPACTED = /^(<artifact-content-authored-by-others\/>[\s\S]{0,400}?)?This session is being continued from a previous conversation|^<summary>\n/;
+
+/**
+ * What a prompt in an agent's history is: yours (`text`, without its
+ * wrappers), a background task ending (`note`, a quiet line in the agent's
+ * turn), a compaction (`event`, a line between turns), or neither (`{}`:
+ * context the agent's harness injected).
+ */
+function readPrompt(raw) {
+  const text = cleanPrompt(raw);
+  if (COMPACTED.test(text)) return { event: { phase: "compacted", text: "Conversation compacted" } };
+  const note = taskNote(text);
+  if (note) return { note };
+  return isNoise(text) ? {} : { text };
 }
 
 function describe(name, input) {
@@ -196,30 +243,37 @@ function transcript(agent, model, workdir) {
     }
     turn = null;
   };
+  const step = (step, ts, m) => {
+    lastTs = ts || lastTs;
+    if (!turn) turn = { role: "assistant", kind: "imported", label: "imported", agent, model: m || model || "", state: "done", workdir, steps: [], ts: lastTs, imported: true };
+    if (m && !turn.model) turn.model = m;
+    if (turn.steps.length >= STEPS_MAX * 5) return;
+    if (step.kind === "note") {
+      turn.steps.push({ kind: "note", text: step.text, ts: lastTs });
+      return;
+    }
+    if (step.kind === "text" || step.kind === "thinking") {
+      const prev = turn.steps[turn.steps.length - 1];
+      if (!step.text) return;
+      if (prev && prev.kind === step.kind) prev.text += `\n\n${step.text}`;
+      else turn.steps.push({ kind: step.kind, text: step.text });
+      return;
+    }
+    const s = { kind: "tool", name: step.name || "tool", detail: step.detail || "", id: step.id || "", raw: clip(JSON.stringify(step.input == null ? {} : step.input), /^(TodoWrite|todo_write|update_plan)$/.test(step.name || "") ? 40000 : 2000) };
+    turn.steps.push(s);
+    if (s.id) tools.set(s.id, s);
+  };
   return {
-    user(text, ts) {
-      const t = cleanPrompt(text);
-      if (isNoise(t)) return;
+    // A background task ending carries the agent's turn on, as it did in the agent's own app.
+    user(raw, ts) {
+      const p = readPrompt(raw);
+      if (p.note) return step({ kind: "note", text: p.note }, ts);
+      if (!p.text && !p.event) return;
       endTurn();
       lastTs = ts || lastTs;
-      messages.push({ role: "user", text: clip(t, 20000), ts: lastTs, imported: true });
+      messages.push(p.event ? { role: "event", ...p.event, ts: lastTs, imported: true } : { role: "user", text: clip(p.text, 20000), ts: lastTs, imported: true });
     },
-    step(step, ts, m) {
-      lastTs = ts || lastTs;
-      if (!turn) turn = { role: "assistant", kind: "imported", label: "imported", agent, model: m || model || "", state: "done", workdir, steps: [], ts: lastTs, imported: true };
-      if (m && !turn.model) turn.model = m;
-      if (turn.steps.length >= STEPS_MAX * 5) return;
-      if (step.kind === "text" || step.kind === "thinking") {
-        const prev = turn.steps[turn.steps.length - 1];
-        if (!step.text) return;
-        if (prev && prev.kind === step.kind) prev.text += `\n\n${step.text}`;
-        else turn.steps.push({ kind: step.kind, text: step.text });
-        return;
-      }
-      const s = { kind: "tool", name: step.name || "tool", detail: step.detail || "", id: step.id || "", raw: clip(JSON.stringify(step.input == null ? {} : step.input), /^(TodoWrite|todo_write|update_plan)$/.test(step.name || "") ? 40000 : 2000) };
-      turn.steps.push(s);
-      if (s.id) tools.set(s.id, s);
-    },
+    step,
     result(id, value, ok = true) {
       const s = tools.get(id);
       if (!s) return;
@@ -233,6 +287,59 @@ function transcript(agent, model, workdir) {
       return messages.slice(-MSG_MAX);
     },
   };
+}
+
+/**
+ * A transcript imported before a rule above changed, made what an import
+ * makes now (at boot, store.settleInterrupted): the prompts that weren't
+ * yours go, a background task ending joins the agent's turns around it as
+ * its note, and the import's own line is short. Returns whether it changed.
+ */
+function tidy(messages) {
+  const out = [];
+  let changed = false;
+  let carry = null;
+  for (const m of messages) {
+    if (m.role === "event" && m.phase === "imported") {
+      const text = m.text.replace(/^(Imported from \*\*[^*]+\*\*)[\s\S]+$/, "$1");
+      if (text !== m.text) changed = true;
+      out.push({ ...m, text });
+      carry = null;
+      continue;
+    }
+    if (m.imported && m.role === "user") {
+      const p = readPrompt(m.text);
+      if (p.text === m.text) {
+        out.push(m);
+        carry = null;
+        continue;
+      }
+      changed = true;
+      if (p.text || p.event) {
+        out.push(p.event ? { id: m.id, ts: m.ts, role: "event", ...p.event, imported: true } : { ...m, text: p.text });
+        carry = null;
+        continue;
+      }
+      const prev = out[out.length - 1];
+      carry = carry || (prev && prev.imported && prev.role === "assistant" ? prev : { steps: [] });
+      if (p.note) carry.steps.push({ kind: "note", text: p.note, ts: m.ts });
+      continue;
+    }
+    if (carry && m.imported && m.role === "assistant") {
+      if (out.includes(carry)) {
+        carry.steps.push(...(m.steps || []));
+        carry.text = m.text || carry.text;
+        carry.model = carry.model || m.model;
+        carry = null;
+        continue;
+      }
+      m.steps = [...carry.steps, ...(m.steps || [])];
+    }
+    carry = null;
+    out.push(m);
+  }
+  if (changed) messages.splice(0, messages.length, ...out);
+  return changed;
 }
 
 /* ------------------------------------------------------------ Claude Code */
@@ -258,8 +365,7 @@ function claudePromptOf(e) {
   if (!e || e.type !== "user" || e.isMeta || e.isSidechain || !e.message) return "";
   const c = e.message.content;
   const text = typeof c === "string" ? c : Array.isArray(c) ? c.filter((b) => b.type === "text").map((b) => b.text).join("\n") : "";
-  const t = cleanPrompt(text);
-  return isNoise(t) ? "" : t;
+  return readPrompt(text).text || "";
 }
 
 function claudeSummary(f) {
@@ -358,11 +464,9 @@ function codexSummary(f) {
       id = p.id || p.session_id || id;
       created = secs(p.timestamp || e.timestamp);
     } else if (!prompt && e.type === "response_item" && p.type === "message" && p.role === "user") {
-      const t = cleanPrompt(codexText(p.content));
-      if (!isNoise(t)) prompt = t;
+      prompt = readPrompt(codexText(p.content)).text || "";
     } else if (!prompt && e.type === "event_msg" && p.type === "user_message" && p.message) {
-      const t = cleanPrompt(p.message);
-      if (!isNoise(t)) prompt = t;
+      prompt = readPrompt(p.message).text || "";
     }
     if (prompt && cwd) break;
   }
@@ -476,8 +580,7 @@ function cursorMessages(db) {
 function cursorPromptOf(m) {
   if (!m || m.role !== "user") return "";
   const text = typeof m.content === "string" ? m.content : (m.content || []).filter((b) => b.type === "text").map((b) => b.text).join("\n");
-  const t = cleanPrompt(text);
-  return isNoise(t) ? "" : t;
+  return readPrompt(text).text || "";
 }
 
 function cursorSummary(f) {
@@ -658,4 +761,4 @@ if (!isMainThread && workerData && workerData.fn) {
   }
 }
 
-module.exports = { list, read, listAsync, readAsync, known, AGENTS, cleanPrompt, isNoise };
+module.exports = { list, read, listAsync, readAsync, known, tidy, AGENTS, cleanPrompt, isNoise, readPrompt };

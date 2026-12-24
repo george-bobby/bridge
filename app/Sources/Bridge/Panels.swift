@@ -488,7 +488,7 @@ struct CommandPalette: View {
             PaletteItem(id: "project", icon: sym("folder.badge.plus"), title: "Add a project…") { model.addProject() },
             PaletteItem(id: "refresh", icon: sym("arrow.clockwise"), title: "Refresh", hint: k("refresh")) { Task { await model.refreshAll() } },
             PaletteItem(id: "orchestrator", icon: sym("sparkles", T.purple), title: "Ask the orchestrator", hint: k("orchestrator"), group: "Suggestions", words: "panel composer") { model.showOrchestrator() },
-            PaletteItem(id: "brief", icon: sym("sparkles", T.purple), title: "Ask for a summary", hint: k("brief"), group: "Suggestions", words: "orchestrator summary brief digest status now catch up last 8 hours") { model.quickAsk() },
+            PaletteItem(id: "brief", icon: sym(ChatAsks.summaryIcon), title: "Ask for a summary", hint: k("brief"), group: "Suggestions", words: "orchestrator summary brief digest status where it stands now catch up last 8 hours") { model.quickAsk() },
         ]
         if model.explainTarget != nil {
             all.append(PaletteItem(id: "explain", icon: sym("text.magnifyingglass"), title: "Explain this chat", hint: k("explain"), words: "orchestrator explain plain words what is it pr fix") { model.quickAsk(explain: true) })

@@ -337,10 +337,19 @@ struct ImportRow: View {
     }
 }
 
-/// One message of the preview: who, and the words (tools as a quiet count).
+/// One message of the preview: who, and the words (tools as a quiet count);
+/// a compaction is a quiet line.
 struct PreviewMessage: View {
     let m: JSON
     var body: some View {
+        if m["role"].string == "event" {
+            Text(inline(m["text"].string)).font(T.ui(11.5)).foregroundStyle(T.text3).padding(.leading, 30)
+        } else {
+            message
+        }
+    }
+
+    @ViewBuilder var message: some View {
         let user = m["role"].string == "user"
         let steps = m["steps"].array
         let tools = steps.filter { $0["kind"].string == "tool" }.count
@@ -355,5 +364,22 @@ struct PreviewMessage: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+    }
+}
+
+/// A background task ending, in an imported agent's turn (server/history.js
+/// `taskNote`): the agent's app sent it as a prompt of yours, and it reads as
+/// one quiet line where the turn carried on.
+struct NoteStep: View {
+    let step: JSON
+    var body: some View {
+        let text = step["text"].string
+        HStack(spacing: 6) {
+            Image(systemName: text.hasPrefix("Agent ") ? "person.crop.rectangle.stack" : "terminal").font(.system(size: 11))
+            Text(text).font(T.ui(12)).lineLimit(1).truncationMode(.tail)
+            if step["ts"].double > 0 { Text(Fmt.clock(step["ts"].double)).font(T.ui(11.5)).foregroundStyle(T.text3.opacity(0.7)) }
+        }
+        .foregroundStyle(T.text3)
+        .help(text)
     }
 }

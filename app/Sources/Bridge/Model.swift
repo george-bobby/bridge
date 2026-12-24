@@ -407,6 +407,8 @@ final class AppModel {
     }
     /// Puts the cursor in the panel's composer once it's on screen (⌘O); it clears this.
     var focusPanel = false
+    /// The chat whose composer has the keys, if one does: Explain and Summary's keys act on it.
+    var composerFocus: String?
     /// A session or tab is being dragged: panes show their drop zones.
     var paneDragActive = false
     /// The pane and edge a drag would land on, for the highlight.
@@ -1797,6 +1799,13 @@ final class AppModel {
             if out["queued"].bool { self.say("Queued: the orchestrator explains it when its current turn ends") }
             await self.refreshOpen()
         }
+    }
+
+    /// A chat's own Explain or Summary, asked in it as your message (queued
+    /// behind a running turn): it explains itself, or says where its work stands.
+    func ask(_ chat: String, explain: Bool) async {
+        await act { try await API.post(explain ? "/api/explain" : "/api/brief", ["runId": chat]) }
+        await refreshOpen()
     }
 
     /// Summary: the server gathers where things stand and the catch-up of the

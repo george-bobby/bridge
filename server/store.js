@@ -499,8 +499,9 @@ function saveRun(run) {
  * saying the restart stopped it, so it doesn't read as a crash; every
  * subagent or background command still marked running is stopped and every
  * ask cancelled (kept, since it did happen); a run still marked running is
- * interrupted. Written without saveRun's updatedAt bump, so a restart marks
- * nothing unread.
+ * interrupted; an imported transcript is made what an import makes now
+ * (history.tidy). Written without saveRun's updatedAt bump, so a restart
+ * marks nothing unread.
  */
 function settleInterrupted() {
   ensureRunsDir();
@@ -511,6 +512,7 @@ function settleInterrupted() {
     let dirty = !!run.pendingAsk;
     let stopped = false;
     delete run.pendingAsk;
+    if (run.imported && Array.isArray(run.messages) && require("./history").tidy(run.messages)) dirty = true;
     if (run.action === "running") {
       run.action = "error";
       dirty = true;
