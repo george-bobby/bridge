@@ -561,6 +561,20 @@ test("a Devin turn streams over ACP as it runs, and its next turn loads the same
   assert.ok(!(await last()).steps.some((s) => /replayed/.test(s.text || "")), "the loaded session's replay isn't this turn");
 });
 
+test("an interrupted first Devin turn keeps its session: the message sent with the interrupt resumes it", async () => {
+  const t = await spawnTask("devin interrupt", "stub:wait=4", { opts: { agent: "devin", permissionMode: "bypassPermissions" } });
+  const replies = async () => (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "assistant");
+  await waitFor(async () => ((await replies()).at(-1)?.steps || []).some((s) => s.text === "Devin stub "), 10000, "mid-turn");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "and now this", mode: "interrupt" })).interrupted, true);
+  await waitFor(() => stubLines(t.taskId).some((l) => l.prompt && l.prompt.includes("and now this")), 10000, "sent as the next turn");
+  await waitFor(idle(t.taskId), 10000, "idle");
+  const [first, next] = await replies();
+  assert.equal(first.state, "stopped");
+  assert.equal(next.state, "done");
+  const session = `dv-${stubLines(t.taskId).find((l) => l.argv).pid}`;
+  assert.deepEqual(stubLines(t.taskId).filter((l) => l.acp === "session/new" || l.acp === "session/load").map((l) => [l.acp, l.params.sessionId || ""]), [["session/new", ""], ["session/load", session]]);
+});
+
 test("a usage limit and a dead worker each become an outcome", async () => {
   const l = await spawnTask("limited", "stub:limit");
   await waitFor(statusIs(l.taskId, "usage-limit"), 15000, "usage-limit");

@@ -423,11 +423,10 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
   const opened = (r, e) => {
     if (e) return fail(sid ? "session/load" : "session/new", e);
     sid = sid || r.sessionId;
-    const init = { type: "system", subtype: "init", session_id: sid, bridgeAgent: "devin", ...(model ? { model } : {}) };
     const mode = DEVIN_MODES[permissionMode] || "ask";
     const options = r.configOptions || [];
-    if ((r.modes || {}).currentModeId === mode) return [init, ...configure(options)];
-    return [init, ...call("session/set_mode", { sessionId: sid, modeId: mode }, (_, e2) => (e2 ? fail("session/set_mode", e2) : configure(options)))];
+    if ((r.modes || {}).currentModeId === mode) return configure(options);
+    return call("session/set_mode", { sessionId: sid, modeId: mode }, (_, e2) => (e2 ? fail("session/set_mode", e2) : configure(options)));
   };
   const configure = (options) => {
     const next = model && tries++ < 4 && devinSetting(model, options);
@@ -435,15 +434,20 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
     if (next) return call("session/set_config_option", { sessionId: sid, ...next }, (r, e) => (e ? go() : configure(r.configOptions || [])));
     return go();
   };
+  // The session id goes to the chat with the prompt, before a word comes back:
+  // a turn stopped or interrupted from here on is resumed by the next. One
+  // stopped earlier never told Devin anything, so the next starts afresh with
+  // the instructions only a new session gets.
   const go = () => {
     live = true;
-    return call("session/prompt", { sessionId: sid, prompt: [{ type: "text", text }] }, (r, e) => {
+    const init = { type: "system", subtype: "init", session_id: sid, bridgeAgent: "devin", ...(model ? { model } : {}) };
+    return [init, ...call("session/prompt", { sessionId: sid, prompt: [{ type: "text", text }] }, (r, e) => {
       if (e) return fail("session/prompt", e);
       const reason = r.stopReason || "end_turn";
       // Devin cancels the turn when Bridge stops it (SIGTERM): the stop says how it ended.
       if (reason === "cancelled") return close();
       return reason === "end_turn" ? result() : result({ subtype: reason, result: said.trim() || before || `Devin stopped: ${reason}` });
-    });
+    })];
   };
 
   const update = (u) => {

@@ -118,9 +118,10 @@ test("full access allows once what asks; a session Devin can't open fails the tu
   const f = devin({ permissionMode: "bypassPermissions" });
   f.ad.prompt("Go.");
   f.reply({});
-  f.reply({ sessionId: "s2", modes: modes("accept-edits"), configOptions: [] });
+  assert.deepEqual(f.reply({ sessionId: "s2", modes: modes("accept-edits"), configOptions: [] }), [], "no session id for the chat before Devin has the prompt");
   assert.deepEqual(f.last().params, { sessionId: "s2", modeId: "bypass" });
-  f.reply({});
+  assert.deepEqual(f.reply({}), [{ type: "system", subtype: "init", session_id: "s2", bridgeAgent: "devin" }], "it goes with the prompt, before any reply");
+  assert.equal(f.last().method, "session/prompt");
   f.feed({ jsonrpc: "2.0", id: 9, method: "session/request_permission", params: { options: [{ optionId: "allow_always", kind: "allow_always" }, { optionId: "allow_once", kind: "allow_once" }, { optionId: "reject_once", kind: "reject_once" }] } });
   assert.equal(f.sent.at(-1).result.outcome.optionId, "allow_once", "never a rule that outlives the turn");
   f.feed(f.update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Work" } }));
