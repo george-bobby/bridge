@@ -13,7 +13,7 @@ const http = require("http");
 const { spawn } = require("child_process");
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bridge-http-")));
-const PORT = 47600 + Math.floor(Math.random() * 800);
+const PORT = 46500 + Math.floor(Math.random() * 500);
 let server;
 
 test.before(async () => {

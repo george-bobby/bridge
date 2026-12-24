@@ -19,7 +19,7 @@ const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bridge-harnes
 const DATA = path.join(tmp, "data");
 const REPO = path.join(tmp, "repo");
 const ORIGIN = path.join(tmp, "origin.git");
-const PORT = 47000 + Math.floor(Math.random() * 1500);
+const PORT = 47000 + Math.floor(Math.random() * 1000);
 const URL_ = `http://127.0.0.1:${PORT}`;
 
 const git = (args, cwd = REPO) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();

@@ -3,9 +3,10 @@ name: CI
 # Runs on pull requests. Pushes to main get CI once, inside the Release
 # workflow's `ci` job (no separate push trigger, which ran the whole thing a
 # second time on every merge). Minutes are billed on a private repo and macOS
-# costs 10x, so the macOS `app` job only runs when files that can change the
-# built app or its smoke test change, and reuses main's Swift build when app/
-# didn't change (the Release job saves it).
+# costs 10x, so each job but lint runs only when files it checks change: the
+# macOS `app` job for what can change the built app or its smoke test (reusing
+# main's Swift build, which the Release job saves), `test` for anything but
+# app/, docs/ and top-level Markdown, `plugin` for paseo/.
 
 on:
   pull_request:
@@ -41,32 +42,40 @@ jobs:
         with:
           args: -color
 
-  # Gates the macOS `app` job. A diff that can't be computed fails open: the
-  # app job runs. A skipped job counts as a passed check for branch
-  # protection, so `app` can stay required.
+  # Gates `app`, `test` and `plugin`. A diff that can't be computed fails
+  # open: they all run. A skipped job counts as a passed check for branch
+  # protection, so each can stay required.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     outputs:
       app: ${{ steps.diff.outputs.app }}
+      test: ${{ steps.diff.outputs.test }}
+      plugin: ${{ steps.diff.outputs.plugin }}
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
       - id: diff
-        name: Did app-affecting files change?
+        name: Which checks do the changed files need?
         run: |
           base="${{ github.event.pull_request.base.sha || github.event.before }}"
           head="${{ github.event.pull_request.head.sha || github.sha }}"
           changed="$(git diff --name-only "$base" "$head" 2>/dev/null || echo ALL)"
-          if [[ "$changed" == ALL ]] ||
-             grep -qE '^(app/|scripts/|server/|package\.json|\.github/workflows/)' <<<"$changed"; then
-            echo "app=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "app=false" >> "$GITHUB_OUTPUT"
-          fi
+          # No diff, or a workflow edit: every job runs.
+          all=false
+          if [[ "$changed" == ALL ]] || grep -q '^\.github/workflows/' <<<"$changed"; then all=true; fi
+          needs() { $all || grep -qE "$@" <<<"$changed"; }
+          {
+            echo "app=$(needs '^(app/|scripts/|server/|package\.json)' && echo true || echo false)"
+            # npm test never reads app/, docs/ or top-level Markdown.
+            echo "test=$(needs -v '^(app/|docs/|[^/]+\.md$)' && echo true || echo false)"
+            echo "plugin=$(needs '^paseo/' && echo true || echo false)"
+          } >> "$GITHUB_OUTPUT"
 
   test:
+    needs: changes
+    if: needs.changes.outputs.test == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -79,6 +88,8 @@ jobs:
 
   # The Paseo plugin (paseo/): TypeScript that Paseo compiles, so its packages are installed only here.
   plugin:
+    needs: changes
+    if: needs.changes.outputs.plugin == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     defaults:
@@ -106,11 +117,14 @@ jobs:
       - id: swift
         name: Swift build cache key
         run: ./scripts/swiftcache.sh
-      # Only main's builds are saved (release.yml): a PR that leaves app/ alone rebuilds nothing.
+      # Only main's builds are saved (release.yml): a PR that leaves app/ alone
+      # rebuilds nothing, and one that changes it starts from main's latest
+      # build, recompiling only the Bridge module.
       - uses: actions/cache/restore@v6
         with:
           path: app/.build
           key: ${{ steps.swift.outputs.key }}
+          restore-keys: ${{ steps.swift.outputs.prefix }}
       - name: Build and package Bridge.app
         run: ./scripts/build.sh
       - name: UI smoke test (render every main page against the demo)
