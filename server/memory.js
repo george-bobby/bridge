@@ -276,6 +276,11 @@ function scan() {
 const HOW_TO_PROPOSE = (dir) =>
   `Propose a memory only for a durable fact a future agent here would otherwise get wrong: a user preference or correction, a confirmed non-obvious gotcha, where something outside the repo lives. Not task progress, a guess, or what the repo, its docs or the index already cover. Never edit these files: write the whole topic file (frontmatter \`name\`, a one-sentence \`description\`, \`metadata.type\` user | feedback | project | reference) to \`${path.join(dir, PROPOSED)}/<kebab-name>.md\`; an existing file's name amends it. It's used once approved in Bridge.`;
 
+// Once every agent's home carries the pointer (connect), it says when and
+// how to propose; a session's block keeps only where its proposals go.
+let linked = false;
+const WHERE_TO_PROPOSE = (dir) => `Proposals (see your shared-memory instructions) go to \`${path.join(dir, PROPOSED)}/<kebab-name>.md\`: a one-sentence \`description\`, \`metadata.type\` user | feedback | project | reference.`;
+
 /** What a session is told: the index, capped, and how to propose. The index
  *  is the MEMORY.md the home pointer (`connect`) sends agents to read, so the
  *  block says it's already here. */
@@ -289,7 +294,7 @@ function block(projectId) {
   let index = readIndex(dir).trim();
   if (index.length > INDEX_CAP) index = `${index.slice(0, INDEX_CAP)}\n(index cut short)`;
   const head = `## This project's memory\nIts MEMORY.md, shared by every agent, is below: no need to read it. Topic files are in ${dir}: open one when its line bears on the task.`;
-  return `${head}\n\n${index || "(empty so far)"}\n\n${HOW_TO_PROPOSE(dir)}\n`;
+  return `${head}\n\n${index || "(empty so far)"}\n\n${(linked ? WHERE_TO_PROPOSE : HOW_TO_PROPOSE)(dir)}\n`;
 }
 
 /* -------------------------------------------- agents started elsewhere */
@@ -322,9 +327,11 @@ function pointer() {
  * costs the pointers, not the caller.
  */
 function connect() {
+  linked = false;
   if (!ownsHome()) return;
   try {
     link();
+    linked = true;
   } catch (e) {
     console.error("memory pointers:", e.message);
   }

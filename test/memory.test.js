@@ -118,6 +118,9 @@ test("connect points every agent at the shared memory and keeps what was already
   assert.match(fs.readFileSync(path.join(HOME, ".claude", "CLAUDE.md"), "utf8"), /Shared memory/);
   assert.match(fs.readFileSync(path.join(HOME, ".cursor", "rules", "bridge-memory.mdc"), "utf8"), /alwaysApply: true/);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(HOME, ".claude", "settings.json"), "utf8")), { theme: "dark", autoMemoryEnabled: false });
+  // The pointer says how to propose: a session's block only says where.
+  assert.match(memory.block(id), /see your shared-memory instructions\) go to `[^`]+\.proposed\/<kebab-name>\.md`/);
+  assert.doesNotMatch(memory.block(id), /Propose a memory only/);
 });
 
 test("a server on a scratch data dir never writes the pointers into your real home", () => {
