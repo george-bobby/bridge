@@ -1,0 +1,247 @@
+/**
+ * Checkpoints, retry, fork and resume: server/checkpoint.js on a scratch
+ * repo, then end to end against a real server, a scratch repo and the stub
+ * agent (test/stub.js). Nothing here touches the real data/ or repos.
+ */
+
+const test = require("node:test");
+const assert = require("node:assert");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const { spawn, execFileSync } = require("child_process");
+
+const ROOT = path.join(__dirname, "..");
+const STUB = path.join(__dirname, "stub.js");
+const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bridge-rewind-")));
+const DATA = path.join(tmp, "data");
+const REPO = path.join(tmp, "repo");
+const PORT = 48600 + Math.floor(Math.random() * 1000);
+const URL_ = `http://127.0.0.1:${PORT}`;
+
+const git = (args, cwd = REPO) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+
+function makeRepo(dir) {
+  fs.mkdirSync(dir, { recursive: true });
+  git(["init", "-q", "-b", "main"], dir);
+  git(["config", "user.email", "t@example.com"], dir);
+  git(["config", "user.name", "t"], dir);
+  git(["config", "commit.gpgsign", "false"], dir);
+  fs.writeFileSync(path.join(dir, "README.md"), "scratch\n");
+  fs.writeFileSync(path.join(dir, ".gitignore"), "*.log\n");
+  git(["add", "."], dir);
+  git(["commit", "-q", "-m", "init"], dir);
+}
+
+const ENV = {
+  ...process.env,
+  BRIDGE_DATA_DIR: DATA,
+  CLAUDE_BIN: STUB,
+  BRIDGE_PORT: String(PORT),
+  BRIDGE_ENV_FILE: path.join(tmp, "none.env"),
+  SLACK_USER_NAME: "Alex",
+  BRANCH_PREFIX: "test",
+  BRIDGE_TICK_MS: "300",
+  STUB_LOG: path.join(tmp, "stub.log"),
+  CLAUDE_CONFIG_DIR: path.join(tmp, "claude-home"),
+  BRIDGE_MCP_HOME: path.join(tmp, "home"),
+  BRIDGE_URL: URL_,
+  BRIDGE_TASK_ID: "",
+  GH_TOKEN: "",
+};
+
+let server = null;
+async function api(method, p, body) {
+  const r = await fetch(URL_ + p, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  return { status: r.status, ...j };
+}
+async function waitFor(fn, ms = 15000, what = "condition") {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    const v = await fn();
+    if (v) return v;
+    await new Promise((r) => setTimeout(r, 150));
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+const runOf = async (id) => (await api("GET", `/api/runs/${id}`)).run;
+const idle = (id) => async () => {
+  const run = await runOf(id);
+  const last = run && run.messages[run.messages.length - 1];
+  return !(await api("GET", "/api/state")).jobs.running.includes(id) && last && last.role === "assistant" && last.state !== "running";
+};
+const meta = (id) => JSON.parse(fs.readFileSync(path.join(DATA, "tasks", id, "meta.json"), "utf8"));
+const stubLines = (id) => fs.readFileSync(ENV.STUB_LOG, "utf8").trim().split("\n").map(JSON.parse).filter((l) => l.env && l.env.BRIDGE_TASK_ID === id);
+const lastArgv = (id) => stubLines(id).filter((l) => l.argv).pop().argv;
+const flag = (argv, f) => (argv.includes(f) ? argv[argv.indexOf(f) + 1] : undefined);
+const replies = (run) => run.messages.filter((m) => m.role === "assistant");
+const lines = (dir) => fs.readFileSync(path.join(dir, "stub-append.txt"), "utf8").trim().split("\n").length;
+
+test.before(async () => {
+  makeRepo(REPO);
+  fs.mkdirSync(DATA, { recursive: true });
+  server = spawn(process.execPath, [path.join(ROOT, "server")], { env: ENV, stdio: ["ignore", "pipe", "pipe"] });
+  server.stderr.on("data", (d) => process.env.BRIDGE_TEST_VERBOSE && process.stderr.write(d));
+  await waitFor(async () => (await fetch(`${URL_}/api/state`).then((r) => r.ok).catch(() => false)), 10000, "server up");
+  await api("POST", "/api/projects", { path: REPO });
+});
+test.after(async () => {
+  if (server) await new Promise((r) => (server.on("exit", r), server.kill("SIGTERM")));
+  if (!process.env.BRIDGE_TEST_KEEP) fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test("checkpoint: take, changes, restore, apply and drop leave the checkout's own state alone", async () => {
+  const checkpoint = require("../server/checkpoint");
+  const dir = path.join(tmp, "unit");
+  makeRepo(dir);
+  fs.mkdirSync(path.join(dir, "src"));
+  fs.writeFileSync(path.join(dir, "src", "a.txt"), "one\n");
+  fs.writeFileSync(path.join(dir, "keep.log"), "ignored\n");
+  const cp = await checkpoint.take(dir, "t-unit", "m1");
+  assert.ok(cp && cp.sha && cp.head, "a checkpoint of a dirty checkout");
+  assert.equal(git(["status", "--porcelain"], dir), "?? src/", "the index is untouched");
+  assert.match(git(["for-each-ref", "refs/bridge/t-unit/"], dir), /refs\/bridge\/t-unit\/m1/);
+
+  fs.writeFileSync(path.join(dir, "src", "a.txt"), "two\n");
+  fs.rmSync(path.join(dir, "README.md"));
+  fs.mkdirSync(path.join(dir, "new", "deep"), { recursive: true });
+  fs.writeFileSync(path.join(dir, "new", "deep", "n.txt"), "n\n");
+  fs.writeFileSync(path.join(dir, "more.log"), "ignored too\n");
+  git(["add", "new"], dir);
+  const seen = await checkpoint.changes(dir, cp.sha);
+  assert.deepEqual(seen.files.map((f) => `${f.status} ${f.path}`).sort(), ["A new/deep/n.txt", "D README.md", "M src/a.txt"]);
+  assert.equal(seen.commits, 0);
+
+  assert.equal(await checkpoint.restore(dir, cp.sha), 3);
+  assert.equal(fs.readFileSync(path.join(dir, "src", "a.txt"), "utf8"), "one\n");
+  assert.ok(fs.existsSync(path.join(dir, "README.md")), "a deleted file comes back");
+  assert.ok(!fs.existsSync(path.join(dir, "new")), "an added file goes, with the folders it emptied");
+  assert.ok(fs.existsSync(path.join(dir, "keep.log")) && fs.existsSync(path.join(dir, "more.log")), "ignored files are never touched");
+  assert.equal(git(["status", "--porcelain"], dir), "?? src/", "nothing left staged");
+  assert.deepEqual((await checkpoint.changes(dir, cp.sha)).files, []);
+
+  const other = path.join(tmp, "unit-copy");
+  git(["worktree", "add", "-q", "-b", "copy", other, cp.head], dir);
+  await checkpoint.apply(other, cp.sha);
+  assert.equal(fs.readFileSync(path.join(other, "src", "a.txt"), "utf8"), "one\n", "a fresh checkout takes a checkpoint's files");
+  assert.equal(git(["status", "--porcelain"], other), "?? src/");
+
+  assert.equal(await checkpoint.drop(dir, "t-unit"), 1);
+  assert.equal(git(["for-each-ref", "refs/bridge/"], dir), "");
+  assert.equal(await checkpoint.take(tmp, "t-unit", "m2"), null, "not a checkout: no checkpoint");
+});
+
+test("retry: a follow-up redone from where it was sent, its files put back first", async () => {
+  const t = await api("POST", "/api/tasks", { repo: REPO, title: "retry me", brief: "Append a line.\nstub:append\nstub:report=ready-for-review" });
+  assert.equal(t.ok, true, t.error);
+  await waitFor(idle(t.taskId), 15000, "first turn");
+  const wt = meta(t.taskId).worktree;
+  let run = await runOf(t.taskId);
+  const first = replies(run)[0];
+  assert.ok(first.checkpoint && first.checkpoint.sha, "the turn's checkpoint is on its reply");
+  assert.ok(first.uuid && first.session, "and where Claude's session can be cut");
+
+  await api("POST", `/api/runs/${t.taskId}/followup`, { text: "Another line." });
+  await waitFor(async () => replies(await runOf(t.taskId)).length === 2 && idle(t.taskId)(), 15000, "second turn");
+  assert.equal(lines(wt), 2);
+  run = await runOf(t.taskId);
+  const ask = run.messages.filter((m) => m.role === "user").pop();
+
+  const preview = await api("GET", `/api/runs/${t.taskId}/rewind?message=${ask.id}`);
+  assert.equal(preview.ok, true, preview.error);
+  assert.equal(preview.checkpoint, true);
+  assert.deepEqual(preview.files.map((f) => `${f.status} ${f.path}`), ["M stub-append.txt"]);
+  assert.equal(preview.later, 0);
+
+  const out = await api("POST", `/api/runs/${t.taskId}/retry`, { message: ask.id, revert: true });
+  assert.equal(out.ok, true, out.error);
+  await waitFor(async () => idle(t.taskId)(), 15000, "retried turn");
+  run = await runOf(t.taskId);
+  assert.equal(lines(wt), 2, "put back to one line, then the retried turn added its own");
+  assert.equal(run.messages.filter((m) => m.role === "user").length, 2, "the retried prompt is sent once more, the old one gone");
+  assert.ok(run.messages.some((m) => m.phase === "retry" && /1 file put back/.test(m.text)));
+  const argv = lastArgv(t.taskId);
+  assert.equal(flag(argv, "--resume"), first.session, "a copy of the session that wrote the reply kept");
+  assert.ok(argv.includes("--fork-session"));
+  assert.equal(flag(argv, "--resume-session-at"), first.uuid, "cut at that reply");
+  assert.equal(flag(argv, "--session-id"), run.sessionId);
+  assert.ok(!run.resumeAt, "the copy exists once it answered");
+
+  // The brief retried starts the task over, in a fresh session; no files changed, no checkpoint needed.
+  const again = await api("POST", `/api/runs/${t.taskId}/retry`, { message: run.messages[0].id });
+  assert.equal(again.ok, true, again.error);
+  await waitFor(async () => idle(t.taskId)(), 15000, "restarted task");
+  run = await runOf(t.taskId);
+  assert.equal(replies(run).length, 1);
+  assert.ok(flag(lastArgv(t.taskId), "--session-id") && !lastArgv(t.taskId).includes("--resume"));
+});
+
+test("fork: a worker carried on in a worktree of its own, from now or from an earlier point", async () => {
+  const t = await api("POST", "/api/tasks", { repo: REPO, title: "fork me", brief: "Append a line.\nstub:append\nstub:report=ready-for-review" });
+  await waitFor(idle(t.taskId), 15000, "first turn");
+  await api("POST", `/api/runs/${t.taskId}/followup`, { text: "Another line." });
+  await waitFor(async () => replies(await runOf(t.taskId)).length === 2 && idle(t.taskId)(), 15000, "second turn");
+  const src = await runOf(t.taskId);
+  const [one, two] = replies(src);
+
+  const f = await api("POST", `/api/runs/${t.taskId}/fork`, {});
+  assert.equal(f.ok, true, f.error);
+  const m = meta(f.taskId);
+  assert.equal(m.forkedFrom, t.taskId);
+  assert.equal(m.status, "forked");
+  assert.notEqual(m.worktree, meta(t.taskId).worktree);
+  assert.match(m.branch, /^test\/fork-me-fork/);
+  assert.equal(lines(m.worktree), 2, "the files as they are now");
+  let fork = await runOf(f.taskId);
+  assert.equal(fork.messages.at(-1).phase, "fork");
+  assert.ok(!fork.messages.some((x) => x.checkpoint), "checkpoints stay with the original");
+  assert.deepEqual(fork.resumeAt && [fork.resumeAt.from, fork.resumeAt.at], [two.session, two.uuid]);
+
+  await api("POST", `/api/runs/${f.taskId}/followup`, { text: "Carry on." });
+  await waitFor(idle(f.taskId), 15000, "fork's first turn");
+  const argv = lastArgv(f.taskId);
+  assert.equal(flag(argv, "--resume-session-at"), two.uuid);
+  const prompt = stubLines(f.taskId).filter((l) => l.prompt).pop().prompt;
+  assert.match(prompt, new RegExp(`fork of ${t.taskId}`), "told its new worktree and report");
+  assert.match(prompt, new RegExp(m.worktree.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")));
+  fork = await runOf(f.taskId);
+  assert.ok(!fork.resumeAt);
+  assert.equal(lines(meta(t.taskId).worktree), 2, "the original is untouched");
+
+  const preview = await api("GET", `/api/runs/${t.taskId}/rewind?message=${one.id}&mode=fork`);
+  assert.deepEqual(preview.files.map((x) => x.path), ["stub-append.txt"], "files changed since that point");
+  const then = await api("POST", `/api/runs/${t.taskId}/fork`, { message: one.id, files: "then" });
+  assert.equal(then.ok, true, then.error);
+  assert.equal(lines(meta(then.taskId).worktree), 1, "the files as the next turn found them");
+  assert.equal(replies(await runOf(then.taskId)).length, 1);
+
+  const orch = (await api("GET", "/api/projects")).projects.find((p) => p.path === REPO);
+  const made = await api("POST", `/api/projects/${orch.id}/orchestrator`, {});
+  const refused = await api("POST", `/api/runs/${made.runId}/fork`, {});
+  assert.equal(refused.status, 409);
+  assert.match(refused.error, /only a worker/);
+
+  const clean = await api("POST", `/api/tasks/${then.taskId}/cleanup`, { force: true });
+  assert.equal(clean.ok, true, clean.error);
+  assert.equal(git(["for-each-ref", `refs/bridge/${then.taskId}/`]), "", "cleanup drops a chat's checkpoints");
+});
+
+test("resume: a turn that died partway carries on; nothing rewinds while a turn runs", async () => {
+  const t = await api("POST", "/api/tasks", { repo: REPO, title: "crashy", brief: "stub:exit" });
+  await waitFor(async () => {
+    const run = await runOf(t.taskId);
+    return replies(run)[0] && replies(run)[0].state === "error";
+  }, 15000, "the crash");
+  await waitFor(async () => !(await api("GET", "/api/state")).jobs.running.includes(t.taskId), 5000, "idle");
+  const r = await api("POST", `/api/runs/${t.taskId}/resume`, {});
+  assert.equal(r.ok, true, r.error);
+  await waitFor(async () => stubLines(t.taskId).some((l) => l.prompt && /You were interrupted/.test(l.prompt)), 15000, "the relaunch");
+
+  const w = await api("POST", "/api/tasks", { repo: REPO, title: "busy", brief: "stub:wait=3\nstub:report=ready-for-review" });
+  await waitFor(async () => (await api("GET", "/api/state")).jobs.running.includes(w.taskId), 5000, "running");
+  const run = await runOf(w.taskId);
+  assert.equal((await api("POST", `/api/runs/${w.taskId}/retry`, { message: run.messages[0].id })).status, 409);
+  assert.equal((await api("POST", `/api/runs/${w.taskId}/fork`, {})).status, 409);
+  await waitFor(idle(w.taskId), 15000, "done");
+});

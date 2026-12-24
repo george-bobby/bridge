@@ -755,8 +755,8 @@ final class AppModel {
         // stands, once nothing live says otherwise (a manual move still wins).
         if let issue = linkedIssue(s) { return Column(linear: issue.status) }
         if st == "cleaned" || st == "stopped" { return .done }
-        // Brought in from an agent's own history: nothing has run here yet.
-        if st == "imported" && !isLive(s) { return .backlog }
+        // Brought in from an agent's own history, or forked: nothing has run here yet.
+        if (st == "imported" || st == "forked") && !isLive(s) { return .backlog }
         // The feed looks up every chat's PR, closed ones too, so one missing from
         // it is one no gh account can read (or a feed not loaded yet): stay in
         // review, and past 14 days without a word take it as landed.
@@ -1818,6 +1818,81 @@ final class AppModel {
         }
         await refreshOpen()
         return ok
+    }
+
+    // MARK: retry, fork, resume
+
+    /// "a.swift, b.js and 3 more": the files a rewind would touch, for its alert.
+    private static func fileList(_ p: JSON) -> String {
+        let names = p["files"].array.prefix(3).map { ($0["path"].string as NSString).lastPathComponent }
+        let more = p["count"].int - names.count
+        return names.joined(separator: ", ") + (more > 0 ? " and \(more) more" : "")
+    }
+
+    /// Redo a prompt (or the prompt behind a reply) from where it was sent.
+    /// Asks only what it has to: whether to put back the files changed since
+    /// (when any did), else whether to drop the later prompts (when any).
+    func retry(_ runId: String, message: String) async {
+        await act {
+            let p = try await API.get("/api/runs/\(API.q(runId))/rewind?message=\(API.q(message))")
+            let later = p["later"].int, count = p["count"].int, commits = p["commits"].int
+            let drops = later > 0 ? " The \(Fmt.plural(later, "later prompt")) and \(later == 1 ? "its reply leave" : "their replies leave") this chat." : ""
+            var revert = false
+            if count > 0 {
+                let a = NSAlert()
+                a.messageText = "Put back the files it changed?"
+                a.informativeText = "Since this prompt, \(Fmt.plural(count, "file")) changed: \(Self.fileList(p)). Reverting puts every one back as it was before it ran, changes you made yourself included.\(commits > 0 ? " The \(Fmt.plural(commits, "commit")) made since stay on the branch." : "")\(drops)"
+                a.addButton(withTitle: "Revert and retry")
+                a.addButton(withTitle: "Keep files and retry")
+                a.addButton(withTitle: "Cancel")
+                let r = a.runModal()
+                guard r != .alertThirdButtonReturn else { return }
+                revert = r == .alertFirstButtonReturn
+            } else if later > 0 {
+                let a = NSAlert()
+                a.messageText = "Retry from here?"
+                a.informativeText = String(drops.dropFirst())
+                a.addButton(withTitle: "Retry")
+                a.addButton(withTitle: "Cancel")
+                guard a.runModal() == .alertFirstButtonReturn else { return }
+            }
+            let out = try await API.post("/api/runs/\(API.q(runId))/retry", ["message": message, "revert": revert])
+            if out["queued"].bool { self.say("Queued: it retries once Bridge's server has restarted") }
+        }
+        await refreshOpen()
+    }
+
+    /// A worker's chat carried on as a new one in its own worktree, from
+    /// `message` (the end when empty). From an earlier point whose files have
+    /// changed since, asks which files the fork starts with.
+    func fork(_ runId: String, message: String = "") async {
+        await act {
+            var files = "now"
+            if !message.isEmpty {
+                let p = try await API.get("/api/runs/\(API.q(runId))/rewind?message=\(API.q(message))&mode=fork")
+                if p["count"].int > 0 {
+                    let a = NSAlert()
+                    a.messageText = "Which files should the fork start with?"
+                    a.informativeText = "Since this point, \(Fmt.plural(p["count"].int, "file")) changed: \(Self.fileList(p)). The fork gets a worktree of its own either way; this chat keeps its files."
+                    a.addButton(withTitle: "As they are now")
+                    a.addButton(withTitle: "As they were then")
+                    a.addButton(withTitle: "Cancel")
+                    let r = a.runModal()
+                    guard r != .alertThirdButtonReturn else { return }
+                    if r == .alertSecondButtonReturn { files = "then" }
+                }
+            }
+            let out = try await API.post("/api/runs/\(API.q(runId))/fork", ["message": message, "files": files])
+            self.open(out["taskId"].string)
+            self.focusComposer += 1
+            self.say(out["branch"].nonEmpty.map { "Forked onto \($0): your next message carries on" } ?? "Forked: your next message carries on")
+        }
+    }
+
+    /// Carry on after a turn that stopped or failed partway.
+    func resume(_ runId: String) async {
+        await act { try await API.post("/api/runs/\(API.q(runId))/resume") }
+        await refreshOpen()
     }
 
     // MARK: creating work

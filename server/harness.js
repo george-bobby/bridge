@@ -32,6 +32,7 @@ const tasks = require("./tasks");
 const bus = require("./bus");
 const projects = require("./projects");
 const relay = require("./relay");
+const checkpoint = require("./checkpoint");
 const { readJson, writeJson } = require("./text");
 
 const ROOT = path.join(__dirname, "..");
@@ -715,6 +716,189 @@ async function relaunch(taskId, note = "") {
   );
 }
 
+/* ------------------------------------------------- retry, fork, resume */
+
+const worked = (m) => m.role === "assistant" && (m.state === "done" || m.state === "stopped" || String(m.text || "").trim() || (m.steps || []).length);
+const PROMPT = new Set(["user", "harness", "relay"]);
+
+/** Where a chat's files are: its worktree, else its folder. */
+const checkoutOf = (run) => (tasks.readMeta(run.runId) || {}).worktree || jobs.resolveWorkdir(run);
+
+/**
+ * Point a chat's agent sessions at its first `cut` messages, all it keeps.
+ * Claude carries on from a copy of the session that wrote the last reply
+ * kept, cut at that reply (`run.resumeAt`, jobs.launch); the other agents,
+ * and a reply from before Bridge recorded where to cut, start a fresh session
+ * from a briefing of what's kept. `note` rides on the next prompt of a cut copy.
+ */
+function rewindSession(run, cut, { config = store.readConfig(), note = "" } = {}) {
+  const kept = run.messages.slice(0, cut);
+  const last = [...kept].reverse().find((m) => worked(m) && m.agent === "claude");
+  const agent = store.jobOpts(config, run).agent || "claude";
+  run.agentSessions = {};
+  delete run.compactBrief;
+  delete run.resumeAt;
+  run.sessionId = null;
+  if (last && last.uuid && last.session) {
+    run.resumeAt = { from: last.session, at: last.uuid, ...(note ? { note } : {}) };
+    run.sessionId = crypto.randomUUID();
+  }
+  if (run.imported && !kept.some((m) => m.role === "assistant" && m.kind && m.kind !== "imported")) run.imported = { ...run.imported, briefed: false };
+  if ((agent !== "claude" || !run.resumeAt) && kept.some(worked)) {
+    const has = tasks.exists(run.runId);
+    const text = require("./agents").briefing(
+      { ...run, messages: kept },
+      {
+        meta: has ? tasks.readMeta(run.runId) || {} : {},
+        report: has ? tasks.readReport(run.runId) : null,
+        title: "# Earlier in this session",
+        intro: "This chat was taken back to an earlier point (a retry or a fork), so this is all you have of it. Check it against the repo (`git status`, `git log -5`) and carry on.",
+      }
+    );
+    run.compactBrief = { agent, text, at: Date.now() };
+  }
+}
+
+/**
+ * A retry of message `id`: a prompt, or a reply (its prompt). `cut` is how
+ * much of the chat stays, `turn` the reply being redone (its checkpoint has
+ * the files as it found them), `later` the prompts after it that go too.
+ * A worker's brief starts its task over.
+ */
+function retryPlan(run, id) {
+  const msgs = run.messages;
+  let i = msgs.findIndex((m) => m.id === id);
+  if (i < 0) throw new Error("no such message");
+  if (msgs[i].role === "assistant") {
+    if (msgs[i].kind === "compact") throw new Error("a compaction can't be retried");
+    do i--;
+    while (i >= 0 && msgs[i].role === "event");
+  }
+  const m = msgs[i];
+  if (!m || !PROMPT.has(m.role) || m.queued) throw new Error("only a prompt or its reply can be retried");
+  const turn = msgs.slice(i + 1).find((x) => x.role === "assistant") || null;
+  if (turn && turn.kind === "compact") throw new Error("a compaction can't be retried");
+  const task = run.kind === "task" && tasks.exists(run.runId) && !msgs.slice(0, i).some((x) => x.role === "assistant");
+  const later = msgs.slice(i + 1).filter((x) => PROMPT.has(x.role)).length;
+  return { cut: task ? i + 1 : i, prompt: { text: m.text, role: m.role }, task, turn, later };
+}
+
+/** What a fork after message `id` (the end when none) starts from: `next` is the turn after it, whose checkpoint has the files as they were. */
+function forkPoint(run, id) {
+  const at = id ? run.messages.findIndex((m) => m.id === id) : run.messages.length - 1;
+  if (at < 0 && id) throw new Error("no such message");
+  return { cut: at + 1, next: run.messages.slice(at + 1).find((m) => m.role === "assistant") || null };
+}
+
+/**
+ * What going back to a message would touch, for the app to ask about only
+ * what matters: the files changed since its checkpoint (none to ask about
+ * when nothing changed or there's no checkpoint), the commits made since,
+ * and for a retry the later prompts that would leave the chat.
+ */
+async function rewind(runId, { message, mode = "retry" }) {
+  const run = store.loadRun(runId);
+  if (!run) throw new Error("unknown chat");
+  const plan = mode === "fork" ? forkPoint(run, message) : retryPlan(run, message);
+  const cp = mode === "fork" ? plan.next && plan.next.checkpoint : plan.turn && plan.turn.checkpoint;
+  const dir = checkoutOf(run);
+  const seen = cp && dir && fs.existsSync(dir) ? await checkpoint.changes(dir, cp.sha).catch(() => null) : null;
+  const files = seen ? seen.files : [];
+  return { checkpoint: !!seen, files: files.slice(0, 50), count: files.length, commits: seen ? seen.commits : 0, later: plan.later || 0, live: jobs.isRunning(runId) };
+}
+
+/** Redo a prompt from where it was sent: the chat cut there, its files put back first with `revert`. */
+async function retry(runId, { message, revert = false } = {}) {
+  if (jobs.isRunning(runId)) throw new Error("stop the running turn first");
+  let run = store.loadRun(runId);
+  if (!run) throw new Error("unknown chat");
+  let plan = retryPlan(run, message);
+  let put = 0;
+  if (revert) {
+    const cp = plan.turn && plan.turn.checkpoint;
+    if (!cp) throw new Error("that turn has no checkpoint to go back to");
+    put = await checkpoint.restore(checkoutOf(run), cp.sha);
+    if (jobs.isRunning(runId)) throw new Error("a turn started meanwhile: its files are back as they were, retry once it ends");
+    run = store.loadRun(runId);
+    plan = retryPlan(run, message);
+  }
+  const config = store.readConfig();
+  rewindSession(run, plan.cut, { config });
+  run.messages = run.messages.slice(0, plan.cut);
+  delete run.pendingAsk;
+  const what = put ? `Retried, with ${put} file${put === 1 ? "" : "s"} put back as ${put === 1 ? "it was" : "they were"}` : "Retried";
+  tasks.appendEvent({ taskId: runId, name: "retried", text: what });
+  if (plan.task) {
+    store.saveRun(run);
+    bus.broadcast("run-updated", { runId });
+    return { started: !!jobs.startTask(runId, { config, note: what }) };
+  }
+  store.appendMessage(run, { role: "event", phase: "retry", text: what });
+  store.saveRun(run);
+  bus.broadcast("run-updated", { runId });
+  const out = jobs.startFollowup(runId, plan.prompt.text, { config, role: plan.prompt.role, label: "retry", queue: true });
+  return { started: !(out && out.queued), queued: !!(out && out.queued) };
+}
+
+/**
+ * A worker's chat as a new worker that carries on from message `message`
+ * (the end when none), in a worktree of its own on a new branch: its files
+ * as they are now, or `files: "then"`, as the turn after that point found
+ * them. The original is untouched. Nothing runs until you send a message.
+ */
+async function fork(runId, { message = "", files = "now" } = {}) {
+  const src = store.loadRun(runId);
+  if (!src) throw new Error("unknown chat");
+  if (src.kind === "orchestrator" || !tasks.exists(runId)) throw new Error("only a worker's chat can be forked");
+  if (jobs.isRunning(runId)) throw new Error("wait for its turn to end, or stop it");
+  const meta = tasks.readMeta(runId) || {};
+  const { cut, next } = forkPoint(src, message);
+  const then = files === "then" ? next && next.checkpoint : null;
+  if (files === "then" && !then) throw new Error("there's no checkpoint for that point: fork with the files as they are now");
+  const name = String(meta.title || src.who || "Chat").replace(/ \(fork\)$/, "");
+  const title = `${name.slice(0, 73)} (fork)`;
+  const dir = checkoutOf(src);
+  const repo = meta.repo && fs.existsSync(path.join(meta.repo, ".git")) ? meta.repo : "";
+  let wt = { worktree: dir, branch: meta.branch || "", adopted: "folder" };
+  if (repo) {
+    const here = dir && fs.existsSync(dir);
+    const commit = then ? then.head : here ? await checkpoint.head(dir) : meta.branch || "HEAD";
+    const tree = then ? then.sha : here ? (await checkpoint.snapshot(dir)).tree : commit;
+    const made = await tasks.forkWorktree({ repo, branch: `${env.branchPrefix}/${tasks.slugify(title) || "fork"}`, commit });
+    await checkpoint.apply(made.worktree, tree);
+    wt = made;
+  }
+  const id = tasks.newTaskId(title);
+  let brief = "";
+  try {
+    brief = fs.readFileSync(tasks.paths(runId).brief, "utf8");
+  } catch {}
+  tasks.writeBrief(id, brief || `# ${title}\n\n${src.text || ""}\n`);
+  tasks.writeMeta(id, { kind: "task", title, repo: meta.repo || "", worktree: wt.worktree, branch: wt.branch, base: meta.base || "", from: meta.branch || "", status: "forked", forkedFrom: runId, ...(wt.adopted ? { adopted: wt.adopted } : {}) });
+  const run = store.blankRun(id, { who: title, text: src.text, action: "pending", linearUrl: src.linearUrl });
+  run.kind = "task";
+  if (src.project) run.project = src.project;
+  run.opts = { ...src.opts, workdir: wt.worktree };
+  run.messages = src.messages.slice(0, cut).map(({ checkpoint: _, ...m }) => m);
+  const moved = wt.worktree !== dir ? ` Work in ${wt.worktree} on branch ${wt.branch}; leave ${dir} alone.` : "";
+  rewindSession(run, run.messages.length, { note: `(Bridge: this chat is a fork of ${runId}, "${name}", carried on as task ${id}.${moved} Your report goes to ${tasks.paths(id).report}.)` });
+  const how = wt.adopted ? "in the same folder" : `in its own worktree on \`${wt.branch}\`${then ? ", with the files as they were at that point" : ""}`;
+  store.appendMessage(run, { role: "event", phase: "fork", text: `Forked from **${name}** ${how}. Your next message carries on from here.` });
+  store.saveRun(run);
+  tasks.appendEvent({ taskId: id, name: "forked", text: `from ${runId}${wt.adopted ? "" : ` · ${wt.branch} in ${wt.worktree}`}` });
+  bus.broadcast("runs", { runs: store.listRunSummaries() });
+  return { taskId: id, worktree: wt.worktree, branch: wt.branch };
+}
+
+/** Carry on after a turn that stopped or failed partway: a worker relaunches, any other chat gets a nudge to pick up. */
+async function resume(runId) {
+  if (jobs.isRunning(runId)) throw new Error("it's already running");
+  const run = store.loadRun(runId);
+  if (!run) throw new Error("unknown chat");
+  if (run.kind === "task" && tasks.exists(runId)) return { message: await relaunch(runId, "Resumed from the chat.") };
+  return { message: jobs.startFollowup(runId, "[harness] Your last turn stopped before it finished. Pick up where you left off.", { config: store.readConfig(), role: "harness", label: "resume", queue: true }) };
+}
+
 /* --------------------------------------------------------------- declare */
 
 function declare(taskId, state, text = "") {
@@ -840,7 +1024,10 @@ async function cleanup(taskId, { force = false } = {}) {
     err.refused = true;
     throw err;
   }
+  // Its checkpoints go with it (they live in the repo, beside its branches).
+  const dropCheckpoints = () => checkpoint.drop([meta.repo, meta.worktree].find((d) => d && fs.existsSync(d)), taskId);
   if (!meta.worktree || meta.adopted) {
+    await dropCheckpoints();
     tasks.writeMeta(taskId, { status: "cleaned", cleanedAt: now() });
     closeInbox(taskId);
     return { removed: false, note: meta.adopted ? `${meta.adopted === "local" ? "the main checkout" : "an existing worktree"} isn't Bridge's to remove: left in place` : "no worktree recorded" };
@@ -869,6 +1056,7 @@ async function cleanup(taskId, { force = false } = {}) {
     }
     await tasks.removeWorktree({ repo: meta.repo, worktree: meta.worktree, force: force && (insp.dirty || insp.unpushed > 0) });
   }
+  await dropCheckpoints();
   tasks.writeMeta(taskId, { status: "cleaned", cleanedAt: now() });
   closeInbox(taskId);
   tasks.appendEvent({ taskId, name: "cleaned", text: `${meta.worktree} removed; branch ${meta.branch || "?"} kept${killed.length ? `; stopped pids ${killed.join(", ")}` : ""}` });
@@ -1118,6 +1306,10 @@ module.exports = {
   prepareSlack,
   relaunch,
   followup,
+  rewind,
+  retry,
+  fork,
+  resume,
   declare,
   decide,
   cleanup,

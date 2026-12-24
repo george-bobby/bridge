@@ -501,6 +501,11 @@ async function createWorktree({ repo, branch, from: pick = "", unique = false })
       throw new Error(`no branch called ${picked}`);
     });
   }
+  return { ...(await addWorktree(repo, branch, from, unique)), base, from };
+}
+
+/** The first free `<repo>-worktrees/<name>` (and, `unique`, branch), made on `from`; .worktreeinclude copied in. */
+async function addWorktree(repo, branch, from, unique) {
   const root = worktreeRootFor(repo);
   let dir = "";
   let name = branch;
@@ -514,8 +519,16 @@ async function createWorktree({ repo, branch, from: pick = "", unique = false })
   if (!dir) throw new Error(`no free worktree folder for ${branch} in ${root}`);
   fs.mkdirSync(root, { recursive: true });
   await git(["worktree", "add", "--quiet", "-b", name, dir, from], repo, 120000);
-  const copied = await copyIncludes(repo, dir);
-  return { worktree: dir, branch: name, base, from, copied };
+  return { worktree: dir, branch: name, copied: await copyIncludes(repo, dir) };
+}
+
+/** A fork's worktree: a new branch (`-2`, `-3` when taken) at `commit`, laid out like createWorktree's. */
+async function forkWorktree({ repo, branch, commit }) {
+  if (!repo || !path.isAbsolute(repo) || !fs.existsSync(path.join(repo, ".git"))) throw new Error(`not a git checkout: ${repo}`);
+  await git(["check-ref-format", "--branch", branch], repo);
+  if (!worktreeName(branch)) throw new Error(`bad branch name: ${branch}`);
+  const at = await git(["rev-parse", "--verify", "--quiet", `${commit}^{commit}`], repo);
+  return addWorktree(repo, branch, at, true);
 }
 
 /**
@@ -715,4 +728,5 @@ module.exports = {
   linkedWorktree,
   pidsInside,
   removeWorktree,
+  forkWorktree,
 };

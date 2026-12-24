@@ -961,6 +961,31 @@ async function handle(req, res) {
       }
     }
 
+    // Retry, fork and resume (server/harness.js): what going back to a
+    // message would touch, then the move itself.
+    if (req.method === "GET" && verb === "rewind") {
+      try {
+        return sendJson(res, 200, { ok: true, ...(await harness.rewind(id, { message: String(url.searchParams.get("message") || ""), mode: url.searchParams.get("mode") === "fork" ? "fork" : "retry" })) });
+      } catch (e) {
+        return sendJson(res, 409, { ok: false, error: String(e.message || e) });
+      }
+    }
+    if (req.method === "POST" && (verb === "retry" || verb === "fork" || verb === "resume")) {
+      try {
+        const body = JSON.parse((await readBody(req)) || "{}");
+        const out =
+          verb === "retry"
+            ? await harness.retry(id, { message: String(body.message || ""), revert: body.revert === true })
+            : verb === "fork"
+              ? await harness.fork(id, { message: String(body.message || ""), files: body.files === "then" ? "then" : "now" })
+              : await harness.resume(id);
+        bus.broadcast("runs", { runs: store.listRunSummaries() });
+        return sendJson(res, 200, { ok: true, ...out, message: undefined });
+      } catch (e) {
+        return sendJson(res, 409, { ok: false, error: String(e.message || e) });
+      }
+    }
+
     // Free up context: /compact for Claude, a self-handoff for the others.
     if (req.method === "POST" && verb === "compact") {
       try {

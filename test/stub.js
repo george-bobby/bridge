@@ -12,6 +12,7 @@
  *   stub:noreport             end the turn without a report
  *   stub:report-on-nudge      write a ready-for-review report when nudged
  *   stub:edit                 leave an uncommitted file in the worktree (real work to report)
+ *   stub:append               add a line to stub-append.txt in the worktree, every turn
  *   stub:wait=<seconds>       open a Bash call, go silent, then end
  *   stub:limit                end with a usage-limit error (after any wait)
  *   stub:exit                 die without a result
@@ -135,7 +136,7 @@ stub
   fs.writeFileSync(process.env.BRIDGE_REPORT, text);
 }
 
-const say = (text) => out({ type: "assistant", message: { role: "assistant", content: [{ type: "text", text }] } });
+const say = (text) => out({ type: "assistant", uuid: require("crypto").randomUUID(), message: { role: "assistant", content: [{ type: "text", text }] } });
 const done = (text, extra = {}) => out({ type: "result", subtype: "success", result: text, total_cost_usd: 0, duration_ms: 5, num_turns: 1, usage: {}, ...extra });
 
 async function turn(prompt) {
@@ -182,6 +183,7 @@ async function turn(prompt) {
   if (d.tasks) await tasks();
   if (d.stream) await stream(Number(d.stream) || 20);
   if (d.edit) fs.writeFileSync("stub-edit.txt", "edited\n");
+  if (d.append) fs.appendFileSync("stub-append.txt", `turn ${process.pid}\n`);
   if (d.report) writeReport(d.report, d);
   say("Stub turn done.");
   return done("stub done");

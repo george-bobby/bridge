@@ -299,6 +299,10 @@ struct SessionMenu: View {
                 } else if s.archived {
                     Button { Task { await model.setArchived(s.id, false) } } label: { Label("Unarchive", systemImage: "tray.and.arrow.up") }
                 } else {
+                    if s.isTask {
+                        Button { Task { await model.fork(s.id) } } label: { Label("Fork Chat", systemImage: "arrow.triangle.branch") }
+                            .disabled(model.isLive(s))
+                    }
                     Button { model.confirmArchive(s.id) } label: { Label("Archive…", systemImage: "archivebox") }
                         .disabled(model.isLive(s))
                 }
