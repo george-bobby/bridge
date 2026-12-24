@@ -33,7 +33,7 @@ watch and steer all of it.
 - **Open anywhere**: one click to VS Code, Finder, GitHub, Linear or the Slack thread.
 - **Links you can fix**: a session's PRs (its own and its Linear issue's) and Linear issue sit in its Details; add, edit or remove one by hand.
 - **Archive, don't delete**: done chats leave the sidebar and come back from Sessions › Archived; merged ones can archive themselves.
-- **Sources**: GitHub (any of your `gh` accounts), Linear, Slack, Vercel, incident.io, Granola, Datadog and Modal, cross-linked to the sessions working on them, plus each PR's preview deployment.
+- **Sources**: GitHub (any of your `gh` accounts), Linear, Slack, Vercel, incident.io, Granola, Datadog, Modal and AWS (those three on their CLI's own login), cross-linked to the sessions working on them, plus each PR's preview deployment.
 - **Projects**: a memory per project shared by every agent (they propose, you approve on the Memory page), its own GitHub account, Linear team and automation, and **Default** for work outside a repo.
 - **Rules**: the house rules every agent follows, in Bridge or not.
 - **MCP servers, skills and plugins** for every agent, edited where each agent keeps them.

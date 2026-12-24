@@ -1,12 +1,12 @@
 # Sources
 
-Sources are the tools Bridge reads beside your sessions: GitHub, Linear, Slack, Vercel, incident.io, Granola, Datadog and Modal. Each one you connect gets a page in the sidebar's Sources, cross-linked to the sessions working on it.
+Sources are the tools Bridge reads beside your sessions: GitHub, Linear, Slack, Vercel, incident.io, Granola, Datadog, Modal and AWS. Each one you connect gets a page in the sidebar's Sources, cross-linked to the sessions working on it.
 
-Connect them in Settings › Sources, connected ones first. Each has its status and an **In sidebar** switch, then only what it needs: a key, and a picker where there's a choice. Bridge works out the rest itself: your GitHub login, your Slack and Linear identity, and each project's repository from its git remote.
+Connect them in Settings › Sources, connected ones first. Each has its status and an **In sidebar** switch, then only what it needs: a key, a login, and a picker where there's a choice. Bridge works out the rest itself: your GitHub login, your Slack and Linear identity, and each project's repository from its git remote.
 
-Sources keep themselves current while a Bridge window is on screen, each on its own clock: dev servers every 15 seconds, GitHub, Vercel and incident.io every minute, Linear, Slack and Datadog every two, Modal every three and Granola every five. Nothing is read while Bridge is hidden or minimized, and coming back catches up at once. A source that fails waits longer before each next try, up to 16 times its clock. `⌘R` reloads the page you're on, and `⇧⌘R` reads every source again now, past its clock.
+Sources keep themselves current while a Bridge window is on screen, each on its own clock: dev servers every 15 seconds, GitHub, Vercel and incident.io every minute, Linear, Slack and Datadog every two, Modal every three, Granola and AWS every five. Nothing is read while Bridge is hidden or minimized, and coming back catches up at once. A source that fails waits longer before each next try, up to 16 times its clock. `⌘R` reloads the page you're on, and `⇧⌘R` reads every source again now, past its clock.
 
-Keys are saved in `.env` in Bridge's folder and apply when the server restarts (**Save & restart**). Settings never shows a saved key again, only that it's set. Keys are kept out of the environment sessions inherit, and Bridge's guard refuses a Claude Code session reading `.env`.
+Vercel, Modal and AWS have no key: Bridge reads each one through its own command-line tool and the login you made there (CLI logins, below). Keys are saved in `.env` in Bridge's folder and apply when the server restarts (**Save & restart**). Settings never shows a saved key again, only that it's set. Keys are kept out of the environment sessions inherit, and Bridge's guard refuses a Claude Code session reading `.env`.
 
 ## GitHub
 
@@ -31,11 +31,19 @@ Create a personal API key in Linear (Settings › Security & access › Personal
 
 Bridge reads Slack as you, with a user token from a small Slack app you install to yourself once. See [Connecting Slack](slack.md).
 
+## CLI logins
+
+Vercel, Modal and AWS use their command-line tool's own login: `vercel login`, `modal token new`, and `aws login` or `aws sso login` (IAM Identity Center) for AWS profiles. Bridge never sees a token. SSO works the way each tool does it: the sign-in page in your browser is your company's.
+
+- **Log in**: the button in Settings › Sources or on the source's page runs that login in the terminal panel. The tool opens your browser, and anything it asks is answered right there. The page fills in once you're signed in; no restart.
+- **Signed out**: when a login expires or is revoked, the page and its sidebar row say **Signed out** instead of showing errors, and Bridge stops calling the tool until you log in again, here or in any terminal. When only part is signed out (one AWS profile, one Vercel team that needs SSO), that part says so with its own button and the rest keeps working.
+- **Not installed**: the page offers to install the tool (`npm i -g vercel`, `uv tool install modal`, `brew install awscli`).
+
 ## Vercel
 
-Paste a token from Vercel's Account Settings › Tokens. A team that enforces SAML only answers a token scoped to it: add one per team, comma-separated. Teams no token can read are listed as blocked.
+Bridge reads Vercel as the `vercel` CLI's login. Settings › Sources › Vercel lists your teams, each with a switch: all are read until you turn one off. A team that enforces SAML SSO your login hasn't signed in to says **Needs SSO** on the page and in Settings; **Log in with SSO** runs the CLI's own SSO sign-in for that team, and the other teams keep working meanwhile. A team the login can't read for another reason says why.
 
-The Vercel page shows deployments across your account and teams. Open one in Bridge (a browser tab beside the session on that branch), in your browser or in Vercel.
+The Vercel page shows deployments across the teams you picked; its header narrows to one team. Open one in Bridge (a browser tab beside the session on that branch), in your browser or in Vercel.
 
 **Preview deployments**: each PR's Vercel or Netlify preview shows on the GitHub page and in its session's Details; a click opens it in a browser tab beside the chat.
 
@@ -57,9 +65,15 @@ The Datadog page shows monitors that are alerting, warning or missing data, and 
 
 ## Modal
 
-Install the `modal` CLI. Then paste a token pair from Modal's Settings › API Tokens, or leave both blank to use the CLI's own login (`modal setup`).
+Bridge reads Modal as the `modal` CLI's active profile. A Modal login is a token: `modal token new` gets a new one through your browser, signing in with your workspace's SSO if it uses one. When your workspace caps how long a token lasts, Settings shows when yours expires, and the page turns to Signed out when it does.
 
 The Modal page shows apps per environment with their functions and web endpoints, live containers, GPU spend and this month's bill (the bill needs a workspace manager). It's read-only.
+
+## AWS
+
+Bridge reads every AWS profile the `aws` CLI knows, each signed in its own way: an SSO profile with `aws sso login` (one login signs in every profile on that SSO session), a console login with `aws login`. Settings › Sources › AWS lists the profiles with how each signs in, who it is, a **Log in** button and a switch (all are read until you turn one off), and picks the regions: each profile's own region by default. A profile whose login ended says so at the top of the page with its own **Log in again**, while the others keep showing.
+
+The AWS page shows the accounts and your roles, counts for EC2, ECS, Lambda, RDS, EKS and S3, what's running (instances, ECS clusters with tasks, databases, Kubernetes clusters) and the CloudWatch alarms that are firing, which badge the sidebar. Its header narrows to one profile and one region, and everything opens in the AWS console. It's read-only; a service your role can't read says so and the rest still loads.
 
 ## Dev servers
 

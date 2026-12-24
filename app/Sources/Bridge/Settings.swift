@@ -158,11 +158,12 @@ struct SettingEntry {
         .init(pane: .sources, title: "GitHub default account", words: "github default account accounts gh login", query: "github account"),
         .init(pane: .sources, title: "Linear", words: "linear issues api key team tickets", query: "linear"),
         .init(pane: .sources, title: "Slack", words: "slack token mentions threads", query: "slack"),
-        .init(pane: .sources, title: "Vercel", words: "vercel deployments token", query: "vercel"),
+        .init(pane: .sources, title: "Vercel", words: "vercel deployments cli login teams", query: "vercel"),
         .init(pane: .sources, title: "incident.io", words: "incident.io incidents api key", query: "incidents"),
         .init(pane: .sources, title: "Granola", words: "granola meeting notes api key", query: "granola"),
         .init(pane: .sources, title: "Datadog", words: "datadog monitors errors error tracking api application key site", query: "datadog"),
-        .init(pane: .sources, title: "Modal", words: "modal apps containers gpu inference billing spend token", query: "modal"),
+        .init(pane: .sources, title: "Modal", words: "modal apps containers gpu inference billing spend cli login", query: "modal"),
+        .init(pane: .sources, title: "AWS", words: "aws amazon ec2 ecs lambda rds eks s3 cloudwatch alarms regions cli login", query: "aws"),
         .init(pane: .sources, title: "Only my Granola notes", words: "granola only my notes private shared public hide", query: "granola"),
         .init(pane: .connect, title: "Pair a phone", words: "pair phone connect qr code scan paseo mobile iphone ipad android download app store google play", query: "pair phone"),
         .init(pane: .connect, title: "Bridge plugin for Paseo", words: "bridge plugin paseo install reload chats mirror", query: "bridge plugin"),
@@ -872,7 +873,8 @@ struct DefaultsSettings: View {
 // One group per service: a header with its status and "In sidebar" switch,
 // then only what that service needs. Identities, teams and repos are worked
 // out by the server (server/identity.js); pickers replace typed .env values,
-// and the raw keys live under Advanced as overrides.
+// and the raw keys live under Advanced as overrides. Vercel, Modal and AWS
+// sign in through their CLI instead of a key (Logins.swift).
 
 /// A service's header: icon, name, what it powers, status, and the sidebar switch.
 struct SourceHeader: View {
@@ -882,6 +884,7 @@ struct SourceHeader: View {
     let detail: String
     let connected: Bool
     var status = ""
+    var offText = "Not connected"
 
     var body: some View {
         HStack(alignment: .center, spacing: 12) {
@@ -892,7 +895,7 @@ struct SourceHeader: View {
             VStack(alignment: .leading, spacing: 2) {
                 HStack(spacing: 8) {
                     Text(title).font(T.ui(15, .semibold)).foregroundStyle(T.text)
-                    StatusChip(on: connected, onText: status.isEmpty ? "Connected" : status)
+                    StatusChip(on: connected, onText: status.isEmpty ? "Connected" : status, offText: offText)
                 }
                 Text(detail).font(T.ui(12)).foregroundStyle(T.text3).fixedSize(horizontal: false, vertical: true)
             }
@@ -919,11 +922,12 @@ struct SourceSettings: View {
         (.github, "github pull requests gh login checks default account accounts"),
         (.linear, "linear issues api key team tickets"),
         (.slack, "slack token mentions threads"),
-        (.vercel, "vercel deployments token"),
+        (.vercel, "vercel deployments cli login teams"),
         (.incidents, "incident.io incidents api key"),
         (.granola, "granola meeting notes api key only my private shared public"),
         (.datadog, "datadog monitors errors error tracking api application key site"),
-        (.modal, "modal apps containers gpu inference billing spend token"),
+        (.modal, "modal apps containers gpu inference billing spend cli login"),
+        (.aws, "aws amazon ec2 ecs lambda rds eks s3 cloudwatch alarms regions cli login"),
     ]
 
     var body: some View {
@@ -934,13 +938,14 @@ struct SourceSettings: View {
         }
         .animation(M.snappy, value: shown.map(connected))
         // A source hidden from the sidebar isn't polled: read it once to say whether it's connected.
-        .task { for k in [SourceKind.vercel, .incidents, .granola, .datadog, .modal] where model.feed(k).isNull { await model.load(k.rawValue) } }
+        .task { for k in [SourceKind.vercel, .incidents, .granola, .datadog, .modal, .aws] where model.feed(k).isNull { await model.load(k.rawValue) } }
         // The ones in the sidebar are the reload's own.
-        .onReload { fresh in for k in [SourceKind.vercel, .incidents, .granola, .datadog, .modal] where !model.sourceShown(k) { await model.load(k.rawValue, refresh: fresh) } }
+        .onReload { fresh in for k in [SourceKind.vercel, .incidents, .granola, .datadog, .modal, .aws] where !model.sourceShown(k) { await model.load(k.rawValue, refresh: fresh) } }
     }
 
     func connected(_ k: SourceKind) -> Bool {
-        k == .github ? githubLogin != nil : model.feed(k)["configured"].bool
+        if k == .github { return githubLogin != nil }
+        return model.feed(k)[k.cli == nil ? "configured" : "signedIn"].bool
     }
 
     @ViewBuilder func group(_ k: SourceKind) -> some View {
@@ -953,6 +958,7 @@ struct SourceSettings: View {
         case .granola: granola
         case .datadog: datadog
         case .modal: modal
+        case .aws: aws
         }
     }
 
@@ -1048,12 +1054,6 @@ struct SourceSettings: View {
         }
     }
 
-    var vercel: some View {
-        keyGroup(.vercel, "Vercel", "Deployments; a preview opens beside the session on its branch", ["VERCEL_TOKEN"],
-                 on: model.vercel["configured"].bool, status: model.vercel["user"].nonEmpty.map { "@\($0)" } ?? "",
-                 link: ("Account Settings › Tokens. A team that enforces SAML needs a token scoped to it: add one per team, comma-separated", "https://vercel.com/account/settings/tokens"))
-    }
-
     var incidents: some View {
         keyGroup(.incidents, "incident.io", "Live and recent incidents", ["INCIDENT_API_KEY"],
                  on: model.incidents["configured"].bool, link: ("Settings › API keys in incident.io (admins), read access to incidents", "https://app.incident.io/settings/api-keys"))
@@ -1071,12 +1071,6 @@ struct SourceSettings: View {
         keyGroup(.datadog, "Datadog", "Alerting monitors and open Error Tracking issues, read-only", ["DD_API_KEY", "DD_APP_KEY", "DD_SITE"],
                  on: model.datadog["configured"].bool, status: model.datadog["site"].string,
                  link: ("An API key (Organization Settings) and an application key with monitors_read and error_tracking_read (Personal Settings)", "https://app.datadoghq.com/personal-settings/application-keys"))
-    }
-
-    var modal: some View {
-        keyGroup(.modal, "Modal", "Apps, containers and spend through the modal CLI, read-only; blank keys use its own login", ["MODAL_TOKEN_ID", "MODAL_TOKEN_SECRET"],
-                 on: model.modal["configured"].bool, status: model.modal["workspace"].string,
-                 link: ("A token pair from modal.com › Settings › API Tokens, or run `modal setup` once", "https://modal.com/settings/tokens"))
     }
 
 }

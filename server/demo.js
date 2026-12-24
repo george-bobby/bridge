@@ -882,24 +882,38 @@ const history = {
 
 /* ---------------------------------- Vercel, incident.io, Granola, Datadog */
 
+const demoHarness = () => require("./store").readConfig().harness || {};
+
+// Vercel on the CLI's login: two teams and your own, the ones Settings turned off left out.
+const VERCEL_TEAMS = [
+  { id: "team_Acme0001", slug: "acme", name: "Acme" },
+  { id: "team_AcmeLabs2", slug: "acme-labs", name: "Acme Labs" },
+  { id: "team_Alex00003", slug: "alex-riveras-projects", name: "alex-rivera's projects" },
+];
+
 function vercel() {
   const d = (n, project, branch, state, ago, o = {}) => ({
-    id: `dpl_${n}`, project, url: `https://${project}-${n}-acme.vercel.app`, inspect: `https://vercel.com/acme/${project}/${n}`,
+    id: `dpl_${n}`, project, url: `https://${project}-${n}-${o.team || "acme"}.vercel.app`, inspect: `https://vercel.com/${o.team || "acme"}/${project}/${n}`,
     state, target: o.target || "preview", branch, message: o.message || "", pr: o.pr || null, repo: `acme/${project}`,
-    creator: o.creator || "alex-rivera", team: "acme", createdAt: (now() - ago) * 1000,
+    creator: o.creator || "alex-rivera", team: o.team || "acme", createdAt: (now() - ago) * 1000,
   });
+  const off = new Set(demoHarness().vercelHidden || []);
+  const watched = new Set(VERCEL_TEAMS.filter((t) => !off.has(t.id)).map((t) => t.slug));
   return {
-    configured: true, user: "alex-rivera", teams: ["acme"],
+    configured: true, signedIn: true, user: "alex-rivera", login: "vercel login", loginCommand: "vercel login",
+    teams: VERCEL_TEAMS.map((t) => ({ ...t, watched: watched.has(t.slug), blocked: false })),
+    blocked: [],
     deployments: [
       d("9fk2a", "storefront", "alex/web-133-flaky-e2e", "building", 240, { message: "test(e2e): retry the payment iframe once", pr: 476 }),
       d("7hq1c", "storefront", "alex/web-124-apple-pay", "ready", 1500, { message: "feat(checkout): Apple Pay in the payment step", pr: 482 }),
       d("6bb0d", "storefront", "main", "ready", 3600, { target: "production", message: "Merge #470: keep the dark-mode choice", creator: "sam-ortiz" }),
       d("5xx8e", "storefront", "alex/web-131-rate-limit-search", "failed", 5400, { message: "feat(api): per-key limiter", pr: 479 }),
-      d("4mm2f", "docs", "maya/checkout-guide", "ready", 9000, { message: "docs: the new checkout guide", creator: "maya-chen" }),
+      d("4mm2f", "docs", "maya/checkout-guide", "ready", 9000, { message: "docs: the new checkout guide", creator: "maya-chen", team: "acme-labs" }),
       d("3pp7g", "storefront", "maya/web-123-promo-codes", "ready", 2600, { message: "feat(checkout): promo codes", pr: 485, creator: "maya-chen" }),
       d("2zz5h", "admin", "main", "ready", DAY, { target: "production", message: "chore: bump deps", creator: "priya-raman" }),
       d("1aa3k", "storefront", "sam/next-15-2", "canceled", 7300, { message: "chore(deps): Next.js 15.2", pr: 488, creator: "sam-ortiz" }),
-    ].sort((a, b) => b.createdAt - a.createdAt),
+      d("0lb9x", "labs-playground", "main", "ready", 4 * 3600, { target: "production", message: "feat: streaming demo", team: "acme-labs", creator: "kai-nakamura" }),
+    ].filter((x) => watched.has(x.team)).sort((a, b) => b.createdAt - a.createdAt),
     at: Date.now(),
   };
 }
@@ -994,7 +1008,8 @@ function modal() {
     })),
   ).sort((x, y) => y.startedAt - x.startedAt);
   return {
-    configured: true, workspace: "storefront", user: "alex", environments: ["main", "dev"],
+    configured: true, signedIn: true, login: "modal token new", loginCommand: "modal token new", expiresAt: (now() + 42 * 60) * 1000,
+    workspace: "storefront", user: "alex", environments: ["main", "dev"],
     apps, containers,
     spend: { metered: 4182.37, billed: 4052.37, credits: 30, plan: 100, breakdown: { deployed_apps: 3611.2, ephemeral_apps: 402.15, network_egress: 169.02, llm_tokens: 0 }, today: 265.09 },
     gpus: [{ type: "H100", cost: 198.3 }, { type: "L4", cost: 34.2 }, { type: "A10G", cost: 6.1 }, { type: "A100-80GB", cost: 2.9 }],
@@ -1032,6 +1047,62 @@ function modalApp(id) {
     functions: fns,
     history: a[3] === "deployed" ? [[42, 5 * 3600, "9f3c2e1"], [41, 2 * DAY, "71ab0d4"], [40, 6 * DAY, "c08e5f2"]].map(([v, ago, commit]) => ({ version: `v${v}`, at: (now() - ago) * 1000, by, commit })) : [],
     url: `https://modal.com/id/${id}`,
+  };
+}
+
+// AWS on the CLI's logins: a production account on `aws login` and a staging
+// one on SSO, each in its own region (or the regions Settings watches).
+function aws() {
+  const ago = (s) => (now() - s) * 1000;
+  const host = (r) => `https://${r}.console.aws.amazon.com`;
+  const h = demoHarness();
+  const off = new Set(h.awsHidden || []);
+  const picked = (h.awsRegions || []).filter((r) => ["us-east-1", "eu-west-1"].includes(r));
+  const PROFILES = [
+    { name: "default", kind: "login", sso: "", region: "us-east-1", login: "aws login", account: "123456789012", alias: "acme-prod", role: "AdministratorAccess" },
+    { name: "staging", kind: "sso", sso: "acme", region: "eu-west-1", login: "aws sso login --sso-session acme", account: "210987654321", alias: "acme-staging", role: "Developer" },
+  ];
+  const profiles = PROFILES.map((p) => ({
+    ...p, loginCommand: p.login, watched: !off.has(p.name), signedIn: true, session: "alex",
+    arn: `arn:aws:sts::${p.account}:assumed-role/AWSReservedSSO_${p.role}_0123456789abcdef/alex`,
+  }));
+  const live = profiles.filter((p) => p.watched);
+  const regionsOf = (p) => (picked.length ? picked : [p.region]);
+  const i = (id, name, type, state, profile, r, launched) => ({ id, name, type, state, zone: `${r}a`, launchedAt: ago(launched), profile, region: r, url: `${host(r)}/ec2/home?region=${r}#InstanceDetails:instanceId=${id}` });
+  const c = (name, tasks, services, profile, r) => ({ name, status: "active", tasks, pending: 0, services, profile, region: r, url: `${host(r)}/ecs/v2/clusters/${name}/services?region=${r}` });
+  const db = (id, engine, size, status, profile, r) => ({ id, engine, size, status, profile, region: r, url: `${host(r)}/rds/home?region=${r}#database:id=${id};is-cluster=false` });
+  const a = (name, metric, reason, since, profile, r) => ({ name, metric, reason, since: ago(since), profile, region: r, url: `${host(r)}/cloudwatch/home?region=${r}#alarmsV2:alarm/${name}` });
+  const all = {
+    instances: [
+      i("i-0a1b2c3d4e5f60001", "storefront-web-1", "m7g.large", "running", "default", "us-east-1", 9 * DAY),
+      i("i-0a1b2c3d4e5f60002", "storefront-web-2", "m7g.large", "running", "default", "us-east-1", 9 * DAY),
+      i("i-0a1b2c3d4e5f60003", "search-indexer", "c7g.xlarge", "running", "default", "us-east-1", 2 * DAY),
+      i("i-0a1b2c3d4e5f60004", "bastion", "t4g.micro", "running", "default", "us-east-1", 40 * DAY),
+      i("i-0a1b2c3d4e5f60005", "ci-runner-3", "c7g.2xlarge", "stopped", "default", "us-east-1", 3 * DAY),
+      i("i-0e1f2a3b4c5d60006", "storefront-web-staging", "m7g.large", "running", "staging", "eu-west-1", 9 * DAY),
+    ],
+    clusters: [c("storefront-prod", 12, 4, "default", "us-east-1"), c("workers", 6, 3, "default", "us-east-1"), c("staging", 0, 2, "default", "us-east-1"), c("storefront-staging", 4, 2, "staging", "eu-west-1")],
+    databases: [db("storefront-prod", "aurora-postgresql", "db.r7g.large", "available", "default", "us-east-1"), db("orders-replica", "postgres", "db.r7g.large", "available", "default", "us-east-1"), db("storefront-staging", "aurora-postgresql", "db.r7g.large", "available", "staging", "eu-west-1")],
+    kubernetes: [{ name: "ml-inference", profile: "default", region: "us-east-1", url: `${host("us-east-1")}/eks/home?region=us-east-1#/clusters/ml-inference` }],
+    alarms: [
+      a("checkout-5xx-rate-staging", "AWS/ApplicationELB · HTTPCode_Target_5XX_Count", "Threshold Crossed: 1 datapoint [41.0] was greater than the threshold (25.0).", 1900, "staging", "eu-west-1"),
+      a("orders-db-cpu-high", "AWS/RDS · CPUUtilization", "Threshold Crossed: 3 datapoints were greater than the threshold (80.0).", 2 * 3600, "default", "us-east-1"),
+    ],
+  };
+  const keep = (list) => list.filter((x) => live.some((p) => p.name === x.profile && regionsOf(p).includes(x.region)));
+  const out = Object.fromEntries(Object.entries(all).map(([k, v]) => [k, keep(v)]));
+  const counts = Object.fromEntries(live.map((p) => [p.name, Object.fromEntries(regionsOf(p).map((r) => {
+    const mine = (k) => out[k].filter((x) => x.profile === p.name && x.region === r);
+    const cl = mine("clusters");
+    return [r, { instances: mine("instances").length, running: mine("instances").filter((x) => x.state === "running").length, tasks: cl.reduce((s, x) => s + x.tasks, 0), services: cl.reduce((s, x) => s + x.services, 0), functions: p.name === "default" ? 48 : 9, databases: mine("databases").length, kubernetes: mine("kubernetes").length }];
+  }))]));
+  return {
+    configured: true, signedIn: live.length > 0, partial: false, login: "", loginCommand: "", logins: [],
+    profiles,
+    regions: [...new Set(live.flatMap(regionsOf))],
+    available: ["ap-northeast-1", "ap-south-1", "ap-southeast-2", "ca-central-1", "eu-central-1", "eu-west-1", "eu-west-2", "sa-east-1", "us-east-1", "us-east-2", "us-west-1", "us-west-2"],
+    ...out, counts, buckets: Object.fromEntries(live.map((p) => [p.name, p.name === "default" ? 37 : 6])), errors: {},
+    at: Date.now(),
   };
 }
 
@@ -1378,4 +1449,4 @@ function changelog() {
   };
 }
 
-module.exports = { REPO, terminal, changes, archive, seed, writeSessions, seedHome, plugins, pulls, linear, ports, stopServer, slack, usage, changelog, agents, prActivity, mcp, git, history, vercel, incidents, granola, granolaNote, datadog, tokens, modal, modalApp, permissions };
+module.exports = { REPO, terminal, changes, archive, seed, writeSessions, seedHome, plugins, pulls, linear, ports, stopServer, slack, usage, changelog, agents, prActivity, mcp, git, history, vercel, incidents, granola, granolaNote, datadog, tokens, modal, modalApp, aws, permissions };

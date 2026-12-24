@@ -87,17 +87,11 @@ const env = {
   // Personal API key for the Linear view. Read by the server only, never sent
   // to the app or a session; empty hides the view's data.
   linearApiKey: str("LINEAR_API_KEY"),
-  vercelToken: str("VERCEL_TOKEN"),
-  vercelTeamId: str("VERCEL_TEAM_ID"),
   incidentApiKey: str("INCIDENT_API_KEY"),
   granolaApiKey: str("GRANOLA_API_KEY"),
   datadogApiKey: str("DD_API_KEY"),
   datadogAppKey: str("DD_APP_KEY"),
   datadogSite: str("DD_SITE", "datadoghq.com"),
-  // Modal's token pair (modal.com › Settings › API Tokens) for the Modal feed;
-  // without it the feed uses the modal CLI's own ~/.modal.toml profile.
-  modalTokenId: str("MODAL_TOKEN_ID"),
-  modalTokenSecret: str("MODAL_TOKEN_SECRET"),
   // Slack user token (xoxp-) for the native Slack connector (server/slack.js).
   // Acts as you: no bot, nothing to add to a channel. Server-only, like the
   // Linear key.
@@ -160,14 +154,16 @@ env.childEnv = (extra = {}) => {
 
 // Server-only secret: keep it out of the environment every session inherits.
 delete process.env.LINEAR_API_KEY;
-delete process.env.VERCEL_TOKEN;
 delete process.env.INCIDENT_API_KEY;
 delete process.env.GRANOLA_API_KEY;
 delete process.env.DD_API_KEY;
 delete process.env.DD_APP_KEY;
+delete process.env.SLACK_USER_TOKEN;
+// The Vercel and Modal CLIs' own token variables, which an older .env holds:
+// set, they'd stand in for the CLI login in every session (logins.js reads the CLIs' logins).
+delete process.env.VERCEL_TOKEN;
 delete process.env.MODAL_TOKEN_ID;
 delete process.env.MODAL_TOKEN_SECRET;
-delete process.env.SLACK_USER_TOKEN;
 
 module.exports = env;
 

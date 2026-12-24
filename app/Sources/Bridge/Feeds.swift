@@ -1,14 +1,15 @@
 import SwiftUI
 
-// MARK: - More sources: Vercel, incident.io, Granola, Datadog, Modal
+// MARK: - More sources: Vercel, incident.io, Granola, Datadog, Modal (AWS in AWS.swift)
 //
-// Read-only feeds from server/sources.js (`/api/sources/vercel|incidents|granola|datadog|modal`),
-// each on its own key in .env (Modal: the modal CLI, on its token pair or profile). Which sources the sidebar shows is a Settings
-// choice (`SourceKind`, UserDefaults `sources.hidden`); a source that isn't
-// connected yet says which key it needs.
+// Read-only feeds from server/sources.js (`/api/sources/vercel|incidents|granola|datadog|modal|aws`):
+// incident.io, Granola and Datadog on their own key in .env, Vercel, Modal and
+// AWS on their CLI's own login (`SourceKind.cli`, Logins.swift). Which sources
+// the sidebar shows is a Settings choice (`SourceKind`, UserDefaults
+// `sources.hidden`); a source that isn't connected yet says what it needs.
 
 enum SourceKind: String, CaseIterable, Identifiable {
-    case slack, github, linear, vercel, incidents, granola, datadog, modal
+    case slack, github, linear, vercel, incidents, granola, datadog, modal, aws
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -20,6 +21,7 @@ enum SourceKind: String, CaseIterable, Identifiable {
         case .granola: return "Granola"
         case .datadog: return "Datadog"
         case .modal: return "Modal"
+        case .aws: return "AWS"
         }
     }
     /// Its mark (Brand.swift), or a symbol where Simple Icons has none.
@@ -33,6 +35,7 @@ enum SourceKind: String, CaseIterable, Identifiable {
         case .granola: return "note.text"
         case .datadog: return Brand.datadog.icon
         case .modal: return Brand.modal.icon
+        case .aws: return "cloud"
         }
     }
     var route: Route {
@@ -45,17 +48,23 @@ enum SourceKind: String, CaseIterable, Identifiable {
         case .granola: return .granola
         case .datadog: return .datadog
         case .modal: return .modal
+        case .aws: return .aws
         }
     }
     /// The .env key that connects it, for the ones that need one.
     var key: String? {
         switch self {
         case .linear: return "LINEAR_API_KEY"
-        case .vercel: return "VERCEL_TOKEN"
         case .incidents: return "INCIDENT_API_KEY"
         case .granola: return "GRANOLA_API_KEY"
         case .datadog: return "DD_API_KEY"
-        case .modal: return "MODAL_TOKEN_ID"
+        default: return nil
+        }
+    }
+    /// The CLI whose own login it reads, for the ones on one (Logins.swift).
+    var cli: String? {
+        switch self {
+        case .vercel, .modal, .aws: return rawValue
         default: return nil
         }
     }
@@ -78,6 +87,7 @@ extension AppModel {
         case .granola: return granola
         case .datadog: return datadog
         case .modal: return modal
+        case .aws: return aws
         }
     }
     /// In the sidebar and connected (or not loaded yet): ⌘K leaves the rest out.
@@ -91,6 +101,10 @@ extension AppModel {
         guard let s = SourceKind.allCases.first(where: { $0.route == r }) else { return true }
         return sourceLive(s)
     }
+    /// A source on a CLI's login whose login ended (or never was): its page and sidebar row say so quietly.
+    func signedOut(_ s: SourceKind) -> Bool {
+        s.cli != nil && feed(s)["configured"].bool && !feed(s)["signedIn"].bool
+    }
     func setSource(_ s: SourceKind, shown: Bool) {
         var h = hiddenSources
         if shown { h.remove(s.rawValue) } else { h.insert(s.rawValue) }
@@ -99,6 +113,7 @@ extension AppModel {
         if shown { Task { if s == .slack { await loadSlack() } else { await load(s == .github ? "pulls" : s.rawValue) } } }
     }
     var vercelDeployments: [JSON] { vercel["deployments"].array }
+    var awsAlarms: [JSON] { aws["alarms"].array }
     var alertingMonitors: [JSON] { datadog["monitors"].array.filter { $0["status"].string == "alert" && !$0["muted"].bool } }
     var liveIncidents: [JSON] { incidents["incidents"].array.filter { ["live", "triage"].contains($0["category"].string) } }
 }
@@ -122,8 +137,15 @@ struct SourceSetup: View {
 struct VercelView: View {
     @Environment(AppModel.self) var model
     @AppStorage("vercel.tab") private var tab = "all"
+    @AppStorage("vercel.team") private var team = ""
 
-    var all: [JSON] { model.vercelDeployments }
+    var feed: JSON { model.vercel }
+    /// The teams Settings watches; the header narrows to one of them.
+    var teams: [JSON] { feed["teams"].array.filter { $0["watched"].bool } }
+    var all: [JSON] {
+        let t = teams.contains { $0["slug"].string == team } ? team : ""
+        return t.isEmpty ? model.vercelDeployments : model.vercelDeployments.filter { $0["team"].string == t }
+    }
     var shown: [JSON] {
         switch tab {
         case "production": return all.filter { $0["target"].string == "production" }
@@ -135,36 +157,48 @@ struct VercelView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader(title: "Vercel", subtitle: model.vercel["user"].nonEmpty.map { "@\($0)" + (model.vercel["teams"].array.isEmpty ? "" : " · " + model.vercel["teams"].array.map(\.string).joined(separator: ", ")) } ?? "", icon: SourceKind.vercel.icon) {
-                if model.vercel["configured"].bool {
-                    SlidingTabs(tabs: [
-                        .init(id: "all", label: "All"),
-                        .init(id: "preview", label: "Preview"),
-                        .init(id: "production", label: "Production"),
-                        .init(id: "failed", label: "Failed", count: all.filter { $0["state"].string == "failed" }.count, hot: true),
-                    ], selection: $tab)
-                }
-            }
+            PageHeader(title: "Vercel", subtitle: feed["signedIn"].bool ? feed["user"].nonEmpty.map { "@\($0)" } ?? "" : "", icon: SourceKind.vercel.icon) { actions }
             if let e = model.errors["vercel"], !e.isEmpty { ErrorBar(text: e) }
-            if !blocked.isEmpty { ErrorBar(text: blockedText) }
-            if model.vercel.isNull {
-                EmptyState(icon: "triangle", title: model.loading.contains("vercel") ? "Loading from Vercel…" : "Nothing loaded")
-            } else if !model.vercel["configured"].bool {
-                SourceSetup(kind: .vercel, how: "Create a token at vercel.com › Account Settings › Tokens (any Vercel account can), then paste it as VERCEL_TOKEN. A team that enforces SAML needs a token scoped to it: add one per team, comma-separated. Bridge only reads deployments.")
-            } else if shown.isEmpty {
-                EmptyState(icon: "checkmark.circle", title: "No deployments")
-            } else {
-                ScrollView {
-                    LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
-                        let projects = Dictionary(grouping: shown) { $0["project"].string }
-                        let order = projects.keys.sorted { (projects[$0]?.first?["createdAt"].double ?? 0) > (projects[$1]?.first?["createdAt"].double ?? 0) }
-                        ForEach(order, id: \.self) { name in
-                            Section {
-                                ForEach(projects[name] ?? [], id: \.self) { DeploymentRow(d: $0) }
-                            } header: {
-                                GroupHeader(title: name, count: projects[name]?.count, icon: AnyView(Image(systemName: "triangle.fill").font(.system(size: 9)).foregroundStyle(T.text2)))
-                            }
-                        }
+            if feed["signedIn"].bool, !blocked.isEmpty { ErrorBar(text: blockedText) }
+            if feed["signedIn"].bool { ForEach(teams.filter { $0["needsSso"].bool }, id: \.self) { VercelSSOBar(team: $0) } }
+            content
+        }
+    }
+
+    @ViewBuilder var actions: some View {
+        if feed["signedIn"].bool {
+            if teams.count > 1 { VercelTeamPicker(teams: teams, team: $team) }
+            SlidingTabs(tabs: [
+                .init(id: "all", label: "All"),
+                .init(id: "preview", label: "Preview"),
+                .init(id: "production", label: "Production"),
+                .init(id: "failed", label: "Failed", count: all.filter { $0["state"].string == "failed" }.count, hot: true),
+            ], selection: $tab)
+        }
+    }
+
+    @ViewBuilder var content: some View {
+        if feed.isNull {
+            EmptyState(icon: SourceKind.vercel.icon, title: model.loading.contains("vercel") ? "Loading from Vercel…" : "Nothing loaded")
+        } else if !feed["signedIn"].bool {
+            LoginState(kind: .vercel)
+        } else if shown.isEmpty {
+            EmptyState(icon: "checkmark.circle", title: teams.isEmpty ? "No teams turned on" : "No deployments")
+        } else {
+            list
+        }
+    }
+
+    var list: some View {
+        ScrollView {
+            LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                let projects = Dictionary(grouping: shown) { $0["project"].string }
+                let order = projects.keys.sorted { (projects[$0]?.first?["createdAt"].double ?? 0) > (projects[$1]?.first?["createdAt"].double ?? 0) }
+                ForEach(order, id: \.self) { name in
+                    Section {
+                        ForEach(projects[name] ?? [], id: \.self) { DeploymentRow(d: $0) }
+                    } header: {
+                        GroupHeader(title: name, count: projects[name]?.count, icon: AnyView(Image(systemName: "triangle.fill").font(.system(size: 9)).foregroundStyle(T.text2)))
                     }
                 }
             }
@@ -173,14 +207,55 @@ struct VercelView: View {
 }
 
 extension VercelView {
-    /// Teams no token could read (SAML-enforced ones need a token made for them).
-    var blocked: [JSON] { model.vercel["blocked"].array }
+    /// Teams the login can't read for a reason other than SSO, in the CLI's words.
+    var blocked: [JSON] { feed["blocked"].array }
     var blockedText: String {
-        let names = blocked.map(\.["team"].string).joined(separator: ", ")
-        if blocked.allSatisfy({ $0["saml"].bool }) {
-            return "Can't read \(names): SAML is enforced there. Create a token with that team as its scope (Account Settings › Tokens) and add it to VERCEL_TOKEN, comma-separated."
+        "Can't read " + blocked.map { "\($0["team"].string): \($0["reason"].string)" }.joined(separator: "; ")
+    }
+}
+
+/// A watched team that enforces SAML SSO the CLI's login hasn't signed in to; the other teams keep reading.
+struct VercelSSOBar: View {
+    @Environment(AppModel.self) var model
+    let team: JSON
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Image(systemName: "lock").font(.system(size: 11.5)).foregroundStyle(T.text3)
+            Text("\(team["name"].string) needs SSO").font(T.ui(12, .medium)).foregroundStyle(T.text2)
+            Text("It enforces SAML, and this login hasn't signed in to it").font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1)
+            Spacer()
+            LoginButton(login: model.ssoLogin(team), label: "Log in with SSO", small: true)
         }
-        return "Can't read \(names): " + blocked.map(\.["reason"].string).joined(separator: "; ")
+        .padding(.horizontal, 20).frame(height: 40)
+        .background(T.raised.opacity(0.55))
+        .overlay(alignment: .bottom) { Rectangle().fill(T.line).frame(height: 1) }
+    }
+}
+
+/// Which of the watched teams the Vercel page shows, like the GitHub page's account menu; Settings picks the teams.
+struct VercelTeamPicker: View {
+    @Environment(AppModel.self) var model
+    let teams: [JSON]
+    @Binding var team: String
+
+    var body: some View {
+        let current = teams.first { $0["slug"].string == team }
+        Menu {
+            Section("Vercel Team") {
+                Button { team = "" } label: { if current == nil { Label("All Teams", systemImage: "checkmark") } else { Text("All Teams") } }
+                ForEach(teams, id: \.self) { t in
+                    Button { team = t["slug"].string } label: {
+                        if t["slug"].string == team { Label(t["name"].string, systemImage: "checkmark") } else { Text(t["name"].string) }
+                    }
+                }
+            }
+            Button { model.openSettings(.sources, query: "vercel") } label: { Label("Teams in Settings…", systemImage: "gearshape") }
+        } label: {
+            PickerChip(text: current?["name"].string ?? "All teams") { Image(systemName: "person.2").font(.system(size: 11, weight: .medium)) }
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        .help("Show one team's deployments")
     }
 }
 
@@ -560,7 +635,7 @@ struct ModalView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader(title: "Modal", subtitle: feed["workspace"].string, icon: SourceKind.modal.icon) { actions }
+            PageHeader(title: "Modal", subtitle: feed["signedIn"].bool ? feed["workspace"].string : "", icon: SourceKind.modal.icon) { actions }
             if let e = model.errors["modal"], !e.isEmpty { ErrorBar(text: e) }
             if let e = feed["errors"]["containers"].nonEmpty, tab == "containers" { ErrorBar(text: e) }
             content
@@ -568,7 +643,7 @@ struct ModalView: View {
     }
 
     @ViewBuilder var actions: some View {
-        if feed["configured"].bool {
+        if feed["signedIn"].bool {
             SlidingTabs(tabs: [
                 .init(id: "apps", label: "Apps", count: feed["apps"].array.count),
                 .init(id: "containers", label: "Containers", count: feed["containers"].array.count, hot: true),
@@ -581,8 +656,8 @@ struct ModalView: View {
     @ViewBuilder var content: some View {
         if feed.isNull {
             EmptyState(icon: SourceKind.modal.icon, title: model.loading.contains("modal") ? "Loading from Modal…" : "Nothing loaded")
-        } else if !feed["configured"].bool {
-            SourceSetup(kind: .modal, how: "Bridge reads Modal through the modal CLI. Sign it in once with `modal setup` (it saves ~/.modal.toml), or paste a token pair from modal.com › Settings › API Tokens as MODAL_TOKEN_ID and MODAL_TOKEN_SECRET.")
+        } else if !feed["signedIn"].bool {
+            LoginState(kind: .modal)
         } else {
             ModalSpend(feed: feed)
             Hairline()

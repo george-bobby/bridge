@@ -62,8 +62,17 @@ struct Sidebar: View {
         .animation(M.snappy, value: model.restartPlan == nil)
     }
 
-    /// A source's row: what needs you as the badge, what's open as the count.
+    /// A source's row: what needs you as the badge, what's open as the count;
+    /// "Signed out" in place of both when its CLI login ended.
     @ViewBuilder func sourceItem(_ k: SourceKind) -> some View {
+        if model.signedOut(k) {
+            NavItem(icon: k.icon, label: k.label, route: k.route, note: "Signed out")
+        } else {
+            liveItem(k)
+        }
+    }
+
+    @ViewBuilder func liveItem(_ k: SourceKind) -> some View {
         switch k {
         case .slack:
             NavItem(icon: k.icon, label: k.label, route: k.route, badge: model.slackUnread, count: model.mentions.filter { model.session(forPermalink: $0.permalink) == nil }.count, hot: model.slackUnread > 0)
@@ -81,6 +90,9 @@ struct Sidebar: View {
             NavItem(icon: k.icon, label: k.label, route: k.route, badge: model.alertingMonitors.count, count: model.datadog["issues"].array.count, hot: !model.alertingMonitors.isEmpty)
         case .modal:
             NavItem(icon: k.icon, label: k.label, route: k.route, count: model.modal["containers"].array.count)
+        case .aws:
+            let running = model.aws["counts"].object.values.flatMap { $0.object.values }.reduce(0) { $0 + $1["running"].int }
+            NavItem(icon: k.icon, label: k.label, route: k.route, badge: model.awsAlarms.count, count: running, hot: !model.awsAlarms.isEmpty)
         case .granola:
             NavItem(icon: k.icon, label: k.label, route: k.route, count: model.granolaNotes.filter { Calendar.current.isDateInToday(Date(timeIntervalSince1970: Fmt.iso($0["createdAt"].string))) }.count)
         }

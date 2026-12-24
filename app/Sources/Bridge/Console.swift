@@ -9,6 +9,8 @@ import SwiftUI
 // panel, ⌃⇧` adds a shell). A new shell starts in the folder of what's on
 // screen: the open session's worktree, else the filtered project, else the
 // Default project's folder. Unlike a chat's Terminal tab it never resumes an agent.
+// A shell can also run one command (`run`: a source's CLI login, Logins.swift):
+// its tab closes when the command succeeds and stays, with a shell, when it fails.
 
 @MainActor
 final class Shell: ObservableObject, Identifiable, @preconcurrency LocalProcessTerminalViewDelegate {
@@ -16,19 +18,26 @@ final class Shell: ObservableObject, Identifiable, @preconcurrency LocalProcessT
     let view = BridgeTerminalView(frame: NSRect(x: 0, y: 0, width: 800, height: 260))
     @Published var title = ""
     @Published var dir: String
+    /// The command it runs, if any, shown as its tab's name until the shell names it.
+    let command: String
+    let name: String
     weak var store: ConsoleStore?
 
-    init(dir: String, store: ConsoleStore) {
+    init(dir: String, store: ConsoleStore, command: String = "", name: String = "") {
         self.dir = dir
         self.store = store
+        self.command = command
+        self.name = name
         view.processDelegate = self
-        view.run(TermSession.shell, ["-l", "-i"], environment: TermSession.environment(), in: dir)
+        let shell = TermSession.shell
+        view.run(shell, command.isEmpty ? ["-l", "-i"] : ["-l", "-i", "-c", "\(command) || exec \(shell) -l"], environment: TermSession.environment(), in: dir)
     }
 
     var label: String {
         if !title.isEmpty { return title }
-        let name = URL(fileURLWithPath: TermSession.shell).lastPathComponent
-        return dir == NSHomeDirectory() ? name : "\(name) · \(URL(fileURLWithPath: dir).lastPathComponent)"
+        if !name.isEmpty { return name }
+        let shell = URL(fileURLWithPath: TermSession.shell).lastPathComponent
+        return dir == NSHomeDirectory() ? shell : "\(shell) · \(URL(fileURLWithPath: dir).lastPathComponent)"
     }
 
     func kill() { view.stop() }
@@ -120,7 +129,20 @@ final class ConsoleStore: ObservableObject {
         show()
     }
 
-    func select(_ id: String) {
+    /// `command` in a new shell in your home folder, shown and focused; the
+    /// same command already running is brought back instead of started twice.
+    func run(_ command: String, name: String) {
+        if let s = shells.first(where: { $0.command == command }) { return select(s.id, showing: true) }
+        let s = Shell(dir: NSHomeDirectory(), store: self, command: command, name: name)
+        withAnimation(M.snappy) {
+            shells.append(s)
+            current = s.id
+        }
+        show()
+    }
+
+    func select(_ id: String, showing: Bool = false) {
+        if showing { withAnimation(M.snappy) { open = true } }
         current = id
         focus()
     }

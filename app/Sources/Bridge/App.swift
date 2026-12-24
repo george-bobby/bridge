@@ -25,7 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// Dev aid: render every page of the window to PNGs, for checking the UI
     /// without screen-recording permission. `BRIDGE_SNAPSHOT_DIR=/tmp/x Bridge`.
     private func snapshots(to dir: String) {
-        let routes: [(String, Route)] = [("home", .home), ("board", .board), ("sessions", .sessions), ("archived", .sessions), ("pulls", .pulls), ("linear", .linear), ("vercel", .vercel), ("incidents", .incidents), ("granola", .granola), ("datadog", .datadog), ("modal", .modal), ("inbox", .inbox), ("inbox-decisions", .inbox), ("inbox-activity", .inbox), ("memory", .memory), ("memory-project", .memory), ("slack", .slack), ("usage", .usage), ("settings", .settings), ("compose", .compose), ("settings-general", .settings), ("settings-agents", .settings), ("agent-config", .settings), ("agent-config-error", .settings), ("agent-config-changed", .settings), ("settings-rules", .settings), ("settings-servers", .settings), ("settings-skills", .settings), ("skill-edit", .settings), ("settings-plugins", .settings), ("settings-tokens", .settings), ("settings-savers", .settings), ("tokens-mcp", .settings), ("mcp-tools", .settings), ("mcp-add", .settings), ("settings-sources", .settings), ("settings-projects", .settings), ("settings-connect", .settings), ("connect-qr", .settings), ("settings-shortcuts", .settings), ("settings-advanced", .settings), ("settings-docs", .settings), ("restart", .settings), ("restart-owed", .settings)]
+        let routes: [(String, Route)] = [("home", .home), ("board", .board), ("sessions", .sessions), ("archived", .sessions), ("pulls", .pulls), ("linear", .linear), ("vercel", .vercel), ("incidents", .incidents), ("granola", .granola), ("datadog", .datadog), ("modal", .modal), ("aws", .aws), ("inbox", .inbox), ("inbox-decisions", .inbox), ("inbox-activity", .inbox), ("memory", .memory), ("memory-project", .memory), ("slack", .slack), ("usage", .usage), ("settings", .settings), ("compose", .compose), ("settings-general", .settings), ("settings-agents", .settings), ("agent-config", .settings), ("agent-config-error", .settings), ("agent-config-changed", .settings), ("settings-rules", .settings), ("settings-servers", .settings), ("settings-skills", .settings), ("skill-edit", .settings), ("settings-plugins", .settings), ("settings-tokens", .settings), ("settings-savers", .settings), ("tokens-mcp", .settings), ("mcp-tools", .settings), ("mcp-add", .settings), ("settings-sources", .settings), ("settings-projects", .settings), ("settings-connect", .settings), ("connect-qr", .settings), ("settings-shortcuts", .settings), ("settings-advanced", .settings), ("settings-docs", .settings), ("restart", .settings), ("restart-owed", .settings)]
         let browser = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_URL"]
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 8_000_000_000)
@@ -33,6 +33,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             let chat = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_CHAT"]
             if let s = model.boardSessions.first(where: { $0.id == chat }) ?? model.boardSessions.first(where: { $0.worked }) { pages.append(("chat", .session(s.id))) }
             pages.append(("palette", .board))
+            pages += [("vercel-out", .vercel), ("modal-out", .modal), ("aws-out", .aws), ("sources-out", .settings), ("vercel-sso", .vercel), ("aws-partial", .aws), ("sources-sso", .settings)]
             pages.append(("import", .home))
             pages += [("archive-dialog", .sessions), ("archive-dirty", .sessions)]
             if let last = pages.first(where: { $0.0 == "chat" }) {
@@ -50,6 +51,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             let folded = model.panelCollapsed
             let share = model.panelShare
             let restart = model.restart
+            let feeds = (model.vercel, model.modal, model.aws)
             if let only = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_PAGES"]?.split(separator: ",").map(String.init) {
                 pages = pages.filter { only.contains($0.0) }
             }
@@ -116,6 +118,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 } else if name == "restart-owed" {
                     model.restart = JSON(any: ["stale": [".env", "server/"]])
                 } else { model.restart = restart }
+                // The sources on a CLI's login signed out, or a Vercel team needing SSO and an AWS profile signed out (Logins.swift).
+                model.snapshotLogins(name, feeds)
+                if name == "sources-out" || name == "sources-sso" { model.settingsPane = "sources" }
                 if name == "mcp-tools" || name == "mcp-add" { model.settingsPane = "servers" }
                 // Settings › Tokens with the Workers' MCP picker open.
                 if name == "tokens-mcp" { model.settingsPane = "tokens" }
@@ -431,6 +436,7 @@ struct RootView: View {
         case .granola: GranolaView()
         case .datadog: DatadogView()
         case .modal: ModalView()
+        case .aws: AWSView()
         case .memory: MemoryView()
         case .settings: SettingsView()
         case .compose: ComposePage()
@@ -557,6 +563,8 @@ struct NavItem: View {
     var badge: Int = 0
     var count: Int = 0
     var hot = false
+    /// Quiet words in place of the counts ("Signed out").
+    var note = ""
     @StateObject private var hover = Box(false)
 
     var body: some View {
@@ -576,6 +584,8 @@ struct NavItem: View {
                         if hot { Circle().fill(T.red).frame(width: 5, height: 5) }
                         Text(verbatim: "\(count)").font(T.ui(11.5)).foregroundStyle(T.text3).monospacedDigit()
                     }
+                } else if !note.isEmpty {
+                    Text(note).font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1)
                 }
             }
             .padding(.horizontal, 10)

@@ -672,7 +672,7 @@ async function handle(req, res) {
       return sendJson(res, e.status || 502, { ok: false, error: String(e.message || e) });
     }
   }
-  const src = req.method === "GET" && p.match(/^\/api\/sources\/(pulls|linear|ports|vercel|incidents|granola|datadog|modal)$/);
+  const src = req.method === "GET" && p.match(/^\/api\/sources\/(pulls|linear|ports|vercel|incidents|granola|datadog|modal|aws)$/);
   if (src) {
     try {
       // ?account=<login>: the GitHub feed as one of gh's accounts (server/sources.js).
