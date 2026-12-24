@@ -66,7 +66,7 @@ struct ChatPage: View {
 }
 
 /// The project's orchestrator: its header (project, Git, Relay), then its chat
-/// and composer, with Status and Summary on the composer's top edge. Like every
+/// and composer, with Explain and Summary on the composer's top edge. Like every
 /// orchestrator chat it has no tabs or Details.
 struct OrchestratorPanel: View {
     @Environment(AppModel.self) var model
@@ -305,31 +305,30 @@ struct GitPage: View {
     }
 }
 
-// MARK: - Status and Summary over the composer
+// MARK: - Explain and Summary over the composer
 
-/// The orchestrator's two asks, over its composer's right edge: Status sends
-/// a plain question about right now; Summary has the server gather the
-/// catch-up (`/api/brief`) of the last 8 hours, or of the window its chevron
-/// picks. A worker's composer has none.
+/// The orchestrator's two asks, over its composer's right edge: Explain has it
+/// explain the chat open beside it (`/api/explain`); Summary has the server
+/// gather where things stand and the catch-up (`/api/brief`) of the last 8
+/// hours, or of the window its chevron picks. A worker's composer has none.
 struct OrchestratorAsks: View {
     @Environment(AppModel.self) var model
     let runId: String
 
     static let windows = [("3h", "Summary of the Last 3 Hours"), ("8h", "Summary of the Last 8 Hours"), ("24h", "Summary of the Last 24 Hours"), ("3d", "Summary of the Last 3 Days")]
-    static var statusHelp: String {
-        "Status: where things stand right now. Asks “\(AppModel.catchUpPrompt)”, after the current turn if one is running (\(KeyMap.shared.label("catch-up")))"
+    static func explainHelp(_ title: String) -> String {
+        let t = title.count > 40 ? String(title.prefix(39)) + "…" : title
+        return "Explain “\(t)”: what it is, whether a PR is open, the fix and what changes for users, in plain words. Runs your /explain skill when you have one (\(KeyMap.shared.label("explain")))"
     }
     static var summaryHelp: String {
-        "Summary: a catch-up on the last 8 hours. Bridge gathers what's waiting on you, Slack not yet started, to-dos, workers and events, and the orchestrator sums them up in a few lines (\(KeyMap.shared.label("brief")))"
+        "Summary: where things stand right now and a catch-up on the last 8 hours. Bridge gathers what's waiting on you, to-dos, what each worker is doing and what moved, and the orchestrator sums them up in a few lines (\(KeyMap.shared.label("brief")))"
     }
 
     var body: some View {
         if model.isOrchestratorRun(runId) {
             HStack(spacing: 6) {
                 Spacer(minLength: 0)
-                Button { Task { await model.catchUp(runId) } } label: { Label("Status", systemImage: "text.bubble") }
-                    .buttonStyle(LButton(small: true))
-                    .tooltip(Self.statusHelp)
+                explain
                 summary
             }
             // In line with the composer's frame (inset 32, 8 above it).
@@ -337,6 +336,15 @@ struct OrchestratorAsks: View {
             .frame(maxWidth: 920)
             .frame(maxWidth: .infinity)
         }
+    }
+
+    /// Explain the chat open beside the panel; off on a project's page.
+    var explain: some View {
+        let chat = model.explainTarget
+        return Button { if let chat { Task { await model.explain(orchestrator: runId, chat: chat) } } } label: { Label("Explain", systemImage: "text.magnifyingglass") }
+            .buttonStyle(LButton(small: true))
+            .disabled(chat == nil)
+            .tooltip(chat.map { Self.explainHelp(model.sessionTitle($0)) } ?? "Open a chat to explain it")
     }
 
     /// Summary and its window, one split button: the chevron only ever

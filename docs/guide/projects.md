@@ -33,12 +33,12 @@ Its header has:
 
 A project with no chats yet shows a page that says "Start a worker with the orchestrator": the panel beside it is where you start.
 
-### Status and Summary
+### Explain and Summary
 
 Two buttons above the orchestrator's message box ask it for one of two things:
 
-- **Status** (`⇧⌘U`): where things stand right now. It asks "What's the status now?" and the orchestrator answers from what it already knows, in a line or two.
-- **Summary** (`⇧⌘B`): a catch-up on a stretch of time, 8 hours by default. Bridge gathers what needs you, Slack, your to-dos, your workers and what moved, and the orchestrator sums it up. The arrow beside it picks how far back: Summary of the Last 3 Hours, 8 Hours, 24 Hours or 3 Days. Typing `/brief 24h` does the same.
+- **Explain** (`⇧⌘U`): the chat you have open, in plain words: what it is, whether a PR is open and ready, the fix and where it lives in the code, what users see change, and open questions. It runs your own `/explain` skill or command when the orchestrator is on Claude Code and has one, else Bridge's built-in version. It's off on a project's page, where no chat is open.
+- **Summary** (`⇧⌘B`): where things stand right now and a catch-up on a stretch of time, 8 hours by default. Bridge gathers what needs you, your to-dos, what each worker is doing and what moved, and the orchestrator sums it up. The arrow beside it picks how far back: Summary of the Last 3 Hours, 8 Hours, 24 Hours or 3 Days. Typing `/brief 24h` does the same.
 
 Hover either one to see exactly what it sends.
 

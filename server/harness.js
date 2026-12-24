@@ -1213,6 +1213,7 @@ function catchup(since) {
 
 const SINCE = /^\d{1,3}[mhd]$/;
 const one = (t, n = 200) => String(t || "").replace(/\s+/g, " ").trim().slice(0, n);
+const doing = (t) => (t.awaiting ? ", waiting on you" : t.live ? `, live${t.tool ? `: ${t.tool}` : ""}` : "");
 const ago = (t) => {
   const s = now() - (t || 0);
   return s < 5400 ? `${Math.max(1, Math.round(s / 60))}m` : s < 172800 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86400)}d`;
@@ -1234,12 +1235,39 @@ function brief({ since = "8h", orchestrator = "" } = {}) {
     "",
     ...section("Waiting on you", c.decisions.map((d) => `- ${d.id} (${d.kind}) ${one(d.title, 80)}: ${one(d.text)}`)),
     ...section("To-dos", c.todos.map((t) => `- ${t.key}: ${one(t.text)}`)),
-    ...section("Workers", c.tasks.map((t) => `- ${t.id} [${t.status || "?"}${t.live ? ", live" : ""}] ${one(t.title, 80)}${t.pr ? ` ${t.pr}` : ""}${t.tldr ? `: ${one(t.tldr)}` : ""}`)),
+    ...section("Workers", c.tasks.map((t) => `- ${t.id} [${t.status || "?"}${doing(t)}] ${one(t.title, 80)}${t.pr ? ` ${t.pr}` : ""}${t.tldr ? `: ${one(t.tldr)}` : ""}`)),
     ...section(`What happened (last ${since})`, c.events.slice(-40).map((e) => `- ${ago(e.at)} ago ${e.name} ${e.taskId}: ${one(e.text, 160)}`)),
-    `Brief ${USER} in a few lines: what needs them first (name the Inbox item or chat), then what moved. Skip what they can't act on.`,
+    `Brief ${USER} in a few lines: what needs them first (name the Inbox item or chat), where each live worker stands, then what moved. Skip what they can't act on.`,
   ].join("\n");
   const out = jobs.startFollowup(orch, text, { config: store.readConfig(), role: "relay", label: "brief", queue: true });
   return { runId: orch, queued: !!(out && out.queued) };
+}
+
+/* --------------------------------------------------------------- explain */
+
+const BRIDGE = path.join(ROOT, "bin", "bridge");
+const EXPLAIN = `In this order: 1. What it is: 2-4 sentences a non-engineer follows (what's wrong or wanted, who hits it, why it matters). 2. Is there a PR: link, state, ready or not. 3. The fix: what changes in simple terms, then where in the code and any risk. 4. What users see change: each screen or state, before → after (or "nothing visible"). 5. Open questions, if any.`;
+
+/**
+ * Explain (the app's button): the orchestrator explains one chat in plain
+ * words, asked as your message. Your Claude `/explain` skill or command when
+ * its folder loads one, else the same five parts built in.
+ */
+function explain({ orchestrator = "", runId = "" } = {}) {
+  const orch = projects.isOrchestrator(orchestrator) && store.loadRun(orchestrator);
+  if (!orch) throw new Error("not an orchestrator");
+  const id = store.safeId(runId);
+  const run = id && !projects.isOrchestrator(id) && store.runSummary(id);
+  if (!run) throw new Error("no chat to explain");
+  const link = run.linearUrl || run.permalink || (run.prUrls || [])[0] || "";
+  const title = one(titleOf(id), 80);
+  const config = store.readConfig();
+  const skill = (store.jobOpts(config, orch).agent || "claude") === "claude" && require("./customize").hasClaudeCommand("explain", jobs.resolveWorkdir(orch));
+  const text = skill
+    ? `/explain ${[link, `(Bridge: chat ${id}, "${title}"; \`${BRIDGE} read ${id}\` has its transcript.)`].filter(Boolean).join("\n")}`
+    : `Explain chat ${id} ("${title}") to me in plain language; read it with \`${BRIDGE} read ${id}\`${link ? ` (${link})` : ""}. ${EXPLAIN}`;
+  const out = jobs.startFollowup(orchestrator, text, { config, role: "user", label: "explain", queue: true });
+  return { runId: orchestrator, queued: !!(out && out.queued) };
 }
 
 /* ---------------------------------------------------------------- boot */
@@ -1321,6 +1349,7 @@ module.exports = {
   titleOf,
   catchup,
   brief,
+  explain,
   merge,
   workingCount,
 };

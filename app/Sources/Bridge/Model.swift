@@ -1782,17 +1782,25 @@ final class AppModel {
         }
     }
 
-    /// What Status asks.
-    nonisolated static let catchUpPrompt = "What's the status now?"
-
-    /// Status: the one question, sent to the orchestrator (after its turn, if one runs).
-    func catchUp(_ orchestrator: String) async {
-        open(orchestrator)
-        await send(Self.catchUpPrompt, to: orchestrator, mode: .queue)
+    /// The chat Explain reads: the chat page's focused worker, if one is open.
+    var explainTarget: String? {
+        guard isChatRoute, !openId.isEmpty, !isOrchestratorRun(openId) else { return nil }
+        return openId
     }
 
-    /// Summary: the server gathers the catch-up of the last `since` and hands
-    /// it to the orchestrator in one turn.
+    /// Explain: the orchestrator explains `chat` in plain words, through your
+    /// `/explain` skill when it has one (after its turn, if one runs).
+    func explain(orchestrator: String, chat: String) async {
+        await act {
+            let out = try await API.post("/api/explain", ["orchestrator": orchestrator, "runId": chat])
+            self.open(out["runId"].nonEmpty ?? orchestrator)
+            if out["queued"].bool { self.say("Queued: the orchestrator explains it when its current turn ends") }
+            await self.refreshOpen()
+        }
+    }
+
+    /// Summary: the server gathers where things stand and the catch-up of the
+    /// last `since`, and hands it to the orchestrator in one turn.
     func brief(_ orchestrator: String = "orchestrator", since: String = "8h") async {
         await act {
             let out = try await API.post("/api/brief", ["since": since, "orchestrator": orchestrator])

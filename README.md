@@ -20,7 +20,7 @@ only where a decision is yours. Each project's orchestrator writes the briefs,
 starts the workers and tells you what came back. The SwiftUI app is where you
 watch and steer all of it.
 
-- **An orchestrator beside every chat**: a panel on the right that follows the chat's project, with its Source Control a click away, **Status** for where things stand and **Summary** for the full catch-up.
+- **An orchestrator beside every chat**: a panel on the right that follows the chat's project, with its Source Control a click away, **Explain** for the chat in front of you and **Summary** for where everything stands.
 - **Relay**: one switch per project runs its workers on their own: Bridge decides what they ask (Slack posts still wait for you), the orchestrator handles their outcomes, and you get one digest.
 - **An Inbox for what's yours**: Asks waiting on you, Decisions you set aside to tick off later, and Activity.
 - **A board of sessions** that move on their own: Backlog, In Progress, Needs You, In Review, Done.
@@ -51,7 +51,7 @@ watch and steer all of it.
 | ![Home](docs/screenshots/home.png) **Home**: what's running, what needs you, PRs and issues | ![Inbox](docs/screenshots/inbox.png) **Inbox**: asks waiting on you, decisions to tick off, activity |
 | ![Linear](docs/screenshots/linear.png) **Linear**: your issues with sub-issues as a tree | ![Command menu](docs/screenshots/palette.png) **⌘K**: commands and full-text search |
 | ![Connect](docs/screenshots/connect.png) **On your phone**: scan a code with Paseo and every chat comes with you | ![Vercel](docs/screenshots/vercel.png) **Vercel**: deployments across your teams, opened next to the session on that branch |
-| ![Orchestrator](docs/screenshots/orchestrator.png) **Orchestrator**: one per project, beside every chat, with Status and Summary on its message box | ![Rules](docs/screenshots/rules.png) **Rules**: the house rules every session follows |
+| ![Orchestrator](docs/screenshots/orchestrator.png) **Orchestrator**: one per project, beside every chat, with Explain and Summary on its message box | ![Rules](docs/screenshots/rules.png) **Rules**: the house rules every session follows |
 
 Every screenshot is the built-in demo (`npm run demo`): a fictional team, no real data.
 
