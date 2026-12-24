@@ -14,7 +14,7 @@ struct Session: Identifiable, Hashable {
     var task: JSON { j["task"] }
     var taskStatus: String { task["status"].string }
     var branch: String { task["branch"].string }
-    var title: String { (isTask ? task["title"].nonEmpty : nil) ?? j["who"].nonEmpty ?? "Session" }
+    var title: String { (isTask ? task["title"].nonEmpty : nil) ?? j["title"].nonEmpty ?? j["who"].nonEmpty ?? "Session" }
     var who: String { j["who"].string }
     var channel: String { j["channel"].string }
     var text: String { j["text"].string }
@@ -1114,6 +1114,33 @@ final class AppModel {
         await act { try await API.post("/api/runs/\(API.q(id))/pin", ["pinned": on]) }
     }
 
+    func renameChat(_ s: Session) {
+        let short = s.title.count > 60 ? String(s.title.prefix(59)) + "…" : s.title
+        guard let typed = askText("Rename \u{201C}\(short)\u{201D}", info: "", value: s.title, button: "Rename") else { return }
+        let name = String(typed.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(80))
+        guard !name.isEmpty, name != s.title else { return }
+        retitle(s.id, name)
+        Task {
+            do { try await API.post("/api/runs/\(API.q(s.id))/title", ["title": name]) } catch {
+                retitle(s.id, s.title)
+                say("Couldn't rename \u{201C}\(short)\u{201D}: \(error.localizedDescription)", bad: true)
+            }
+        }
+    }
+
+    private func retitle(_ id: String, _ title: String) {
+        guard let i = sessions.firstIndex(where: { $0.id == id }) else { return }
+        var o = sessions[i].j.object
+        if sessions[i].isTask {
+            var t = sessions[i].task.object
+            t["title"] = .str(title)
+            o["task"] = .obj(t)
+        } else {
+            o["title"] = .str(title)
+        }
+        sessions[i] = Session(j: .obj(o))
+    }
+
     /// `direct` opens it on "Start it now" (a project row's New task button).
     func compose(in projectId: String?, direct: Bool? = nil) {
         composeProject = projectId
@@ -2044,29 +2071,36 @@ final class AppModel {
 
     /// Archive a chat (its open questions and to-dos are dismissed; the chat
     /// is kept), optionally deleting the worktree Bridge made for it, or bring
-    /// it back. Use `confirmArchive` to archive from the UI.
+    /// it back. Use `confirmArchive` to archive from the UI. The chat moves at
+    /// once and the server's part (deleting a worktree can take minutes) runs
+    /// behind it: only a failure comes back, with the chat put back.
     func setArchived(_ id: String, _ on: Bool, deleteWorktree: Bool = false, force: Bool = false) async {
         let title = sessions.first { $0.id == id }?.title ?? "Session"
         let short = "\u{201C}\(title.count > 40 ? String(title.prefix(39)) + "…" : title)\u{201D}"
-        await act {
-            let out = try await API.post("/api/runs/\(API.q(id))/archive", ["archived": on, "deleteWorktree": deleteWorktree, "force": force])
-            if let i = self.sessions.firstIndex(where: { $0.id == id }) {
-                var o = self.sessions[i].j.object
-                o["archived"] = .bool(on)
-                o["archivedAt"] = .num(on ? Date().timeIntervalSince1970 : 0)
-                withAnimation(M.snappy) { self.sessions[i] = Session(j: .obj(o)) }
-            }
-            if on {
-                // Off the archived chat only; the board stays the board.
-                if case .session(let r) = self.route, r == id { self.navigate(.sessions) }
-                if self.openId == id { self.openId = "" }
-                self.forgetPanes(of: id)
-                let gone = out["worktree"]["removed"].bool ? " and deleted its worktree" : ""
-                self.say("Archived \(short)\(gone). Find it under Sessions › Archived")
-            } else {
-                self.say("Unarchived \(short)")
-            }
+        markArchived(id, on)
+        if on {
+            // Off the archived chat only; the board stays the board.
+            if case .session(let r) = route, r == id { navigate(.sessions) }
+            if openId == id { openId = "" }
+            forgetPanes(of: id)
+            say("Archived \(short)\(deleteWorktree ? "; deleting its worktree" : ""). Find it under Sessions › Archived")
+        } else {
+            say("Unarchived \(short)")
         }
+        do {
+            _ = try await API.request("POST", "/api/runs/\(API.q(id))/archive", ["archived": on, "deleteWorktree": deleteWorktree, "force": force], timeout: 600)
+        } catch {
+            markArchived(id, !on)
+            say("Couldn't \(on ? "archive" : "unarchive") \(short): \(error.localizedDescription)", bad: true)
+        }
+    }
+
+    private func markArchived(_ id: String, _ on: Bool) {
+        guard let i = sessions.firstIndex(where: { $0.id == id }) else { return }
+        var o = sessions[i].j.object
+        o["archived"] = .bool(on)
+        o["archivedAt"] = .num(on ? Date().timeIntervalSince1970 : 0)
+        withAnimation(M.snappy) { sessions[i] = Session(j: .obj(o)) }
     }
 
     /// The chat Explain reads: the chat page's focused worker, if one is open.

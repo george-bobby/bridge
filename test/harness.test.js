@@ -2178,6 +2178,13 @@ test("bridge archive|unarchive|stop|rename: an orchestrator's, within its scope;
   assert.equal((await summary(t.taskId)).task.title, "Renamed by orchestrator");
   assert.equal(as("orchestrator", defaultOrch, "rename", t.taskId, "Renamed again").code, 0);
   assert.equal((await summary(t.taskId)).task.title, "Renamed again");
+  // The app renames any chat but an orchestrator: one that isn't a task keeps its name on the run.
+  const now = Math.floor(Date.now() / 1000);
+  fs.writeFileSync(path.join(DATA, "runs", "thread-chat.json"), JSON.stringify({ runId: "thread-chat", who: "Jordan Lee", text: "Export drops a row", createdAt: now, updatedAt: now, opts: {}, messages: [] }));
+  assert.equal((await api("POST", "/api/runs/thread-chat/title", { title: "  CSV   export " })).title, "CSV export");
+  assert.equal((await summary("thread-chat")).title, "CSV export");
+  assert.equal((await api("GET", "/api/sessions")).sessions.find((x) => x.id === "thread-chat").title, "CSV export", "the roster's name too");
+  assert.match((await api("POST", `/api/runs/${orchId}/title`, { title: "Mine" })).error, /project's name/);
 
   // Archive with --delete-worktree refuses on uncommitted work (no force from an orchestrator).
   fs.writeFileSync(path.join(t.worktree, "wip.txt"), "wip\n");

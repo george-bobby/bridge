@@ -132,7 +132,7 @@ function titleOf(taskId) {
   // The cached summary carries who/text/permalink: no need to parse a
   // transcript that can run to megabytes for its title (the Inbox asks per row).
   const run = store.runSummary(taskId);
-  return String(meta.title || (run && (run.who !== "Slack thread" ? `${run.who}: ${run.text}` : run.permalink)) || taskId).slice(0, 90);
+  return String(meta.title || (run && (run.title || (run.who !== "Slack thread" ? `${run.who}: ${run.text}` : run.permalink))) || taskId).slice(0, 90);
 }
 
 /* -------------------------------------------------------------- outcomes */
@@ -803,7 +803,7 @@ async function prepareSlack(runId) {
   if (tasks.exists(runId)) return run;
   const project = projects.get(projects.of(run));
   const repoPath = path.resolve((project && project.path) || projects.rootDir());
-  const title = tasks.titleFrom(run.text || "") || "Slack thread";
+  const title = run.title || tasks.titleFrom(run.text || "") || "Slack thread";
   // Not a git checkout (Default's root folder): the session just runs there.
   const plain = !fs.existsSync(path.join(repoPath, ".git"));
   const wt = plain
@@ -1364,25 +1364,44 @@ async function worktreeState(id) {
   return { ...base, owned: true, ...insp };
 }
 
+const deleting = new Set();
+
 /**
  * Archiving a chat puts it away without losing it: its open decisions and
  * to-dos close and it leaves the sidebar, board, Workers and the roster.
  * With `deleteWorktree`, a worktree Bridge made goes too (the branch stays),
- * through cleanup: uncommitted or unpushed work refuses (`err.refused`, the
- * chat stays put) unless `force`. Anything else is left on disk.
+ * through cleanup: uncommitted or unpushed work refuses (`err.refused`)
+ * unless `force`. Anything else is left on disk. The chat leaves the lists
+ * before the worktree's checks and removal, which can take a while; a refusal
+ * or failure puts it back as it was, its Inbox items still open.
  * Unarchiving brings the chat back as it was; the closed Inbox items stay closed.
  */
 async function archive(id, on = true, { deleteWorktree = false, force = false } = {}) {
   if (on && jobs.isRunning(id)) throw new Error("stop the running job first");
+  if (deleting.has(id)) throw new Error("its worktree is still being deleted");
+  const mark = (v, opts) => {
+    const archived = store.setArchived(id, v, opts);
+    if (tasks.exists(id)) tasks.writeMeta(id, { archived });
+    bus.broadcast("runs", { runs: store.listRunSummaries() });
+    return archived;
+  };
   let worktree = null;
-  if (on && deleteWorktree && (await worktreeState(id)).owned) worktree = await cleanup(id, { force });
-  const archived = store.setArchived(id, on);
-  if (tasks.exists(id)) {
-    tasks.writeMeta(id, { archived });
-    tasks.appendEvent({ taskId: id, name: archived ? "archived" : "unarchived", text: archived ? "chat archived; its open decisions and to-dos were dismissed" : "chat unarchived" });
+  if (on && deleteWorktree) {
+    const was = !!(store.runSummary(id) || {}).archived;
+    mark(true);
+    deleting.add(id);
+    try {
+      if ((await worktreeState(id)).owned) worktree = await cleanup(id, { force });
+    } catch (err) {
+      if (!was) mark(false, { undo: true });
+      throw err;
+    } finally {
+      deleting.delete(id);
+    }
   }
+  const archived = mark(on);
+  if (tasks.exists(id)) tasks.appendEvent({ taskId: id, name: archived ? "archived" : "unarchived", text: archived ? "chat archived; its open decisions and to-dos were dismissed" : "chat unarchived" });
   if (archived) closeInbox(id);
-  bus.broadcast("runs", { runs: store.listRunSummaries() });
   return { archived, ...(worktree ? { worktree } : {}) };
 }
 

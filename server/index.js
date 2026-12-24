@@ -1152,7 +1152,7 @@ async function handle(req, res) {
         const run = store.loadRun(id);
         if (!run) throw new Error("no such run");
         const meta = tasks.exists(id) ? tasks.readMeta(id) || {} : {};
-        const title = meta.title || run.who || id;
+        const title = meta.title || run.title || run.who || id;
         const transcript = path.join(store.PATHS.runs, `${id}.json`);
         const text = require("./agents").briefing(run, {
           meta,
@@ -1184,7 +1184,8 @@ async function handle(req, res) {
       return;
     }
 
-    // A task chat's title (the sidebar's name for it).
+    // A chat's title (the sidebar's name for it): a task's in its meta, any
+    // other's on the run; an orchestrator goes by its project's name.
     if (req.method === "POST" && verb === "title") {
       try {
         const body = JSON.parse((await readBody(req)) || "{}");
@@ -1192,8 +1193,11 @@ async function handle(req, res) {
         if (why) return sendJson(res, 403, { ok: false, error: why });
         const title = String(body.title || "").replace(/\s+/g, " ").trim().slice(0, 80);
         if (!title) throw new Error("a title can't be empty");
-        if (!tasks.exists(id)) throw new Error(`only a task chat can be renamed: ${id}`);
-        tasks.writeMeta(id, { title });
+        const chat = store.runSummary(id);
+        if (!chat) throw new Error(`no such chat: ${id}`);
+        if (chat.kind === "orchestrator" || projects.isOrchestrator(id)) throw new Error("an orchestrator goes by its project's name");
+        if (chat.kind === "task" && tasks.exists(id)) tasks.writeMeta(id, { title });
+        else store.setTitle(id, title);
         bus.broadcast("runs", { runs: store.listRunSummaries() });
         sendJson(res, 200, { ok: true, title });
       } catch (e) {

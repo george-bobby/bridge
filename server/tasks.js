@@ -765,8 +765,14 @@ function pidsInside(dir) {
   });
 }
 
-async function removeWorktree({ repo, worktree, force }) {
-  await git(["worktree", "remove", ...(force ? ["--force"] : []), "--", worktree], repo, 60000);
+function removeWorktree({ repo, worktree, force }) {
+  return new Promise((resolve, reject) => {
+    execFile("git", ["worktree", "remove", ...(force ? ["--force"] : []), "--", worktree], { cwd: repo, timeout: 300000 }, (err, _out, stderr) => {
+      if (!err) return resolve();
+      const why = String(stderr || "").trim().split("\n").pop().replace(/^(error|fatal): /, "");
+      reject(new Error(err.killed ? `deleting ${worktree} took over 5 minutes` : why || err.message));
+    });
+  });
 }
 
 /** A task's title from its brief: the first line that says something, not a

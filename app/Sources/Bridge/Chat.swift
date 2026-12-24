@@ -96,6 +96,8 @@ struct ChatView: View {
                 SessionIcon(session: s, size: 14)
                 if !s.issueKey.isEmpty && !model.noLinear(s) && !s.title.hasPrefix(s.issueKey) { Text(s.issueKey).font(T.mono(12.5)).foregroundStyle(T.text3) }
                 Text(s.title).font(T.ui(14, .semibold)).foregroundStyle(T.text).lineLimit(1)
+                    .onTapGesture(count: 2) { model.renameChat(s) }
+                    .help("Double-click to rename")
                 IconButton(icon: model.inspectorShown ? "info.circle.fill" : "info.circle", help: "\(model.inspectorShown ? "Hide" : "Show") details (\(KeyMap.shared.label("details")))", size: B.small, on: model.inspectorShown) {
                     model.toggleDetails()
                 }

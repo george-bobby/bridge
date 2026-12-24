@@ -241,7 +241,7 @@ struct SessionRow: View {
 
 /// Every session's right-click menu (sidebar, board, lists, panes, the chat's
 /// and the orchestrator panel's ⋯): open, then where else it opens, its
-/// state, copy, and archive or clear last.
+/// name and state, copy, and archive or clear last.
 struct SessionMenu: View {
     @Environment(AppModel.self) var model
     let session: Session
@@ -269,6 +269,7 @@ struct SessionMenu: View {
         // An orchestrator isn't on the board or in the pinned list, and its project is its own.
         if !s.isOrchestrator {
             Section {
+                Button { model.renameChat(s) } label: { Label("Rename…", systemImage: "pencil") }
                 if !ownHeader {
                     Button { Task { await model.setPinned(s.id, !s.pinned) } } label: {
                         Label(s.pinned ? "Unpin from Sidebar" : "Pin to Sidebar", systemImage: s.pinned ? "star.slash" : "star")

@@ -29,7 +29,7 @@ function list({ project = "", all = false, self = "", isRunning = () => false } 
       const report = tasks.readReport(s.runId);
       return {
         id: s.runId,
-        title: String(t.title || (s.kind === "orchestrator" ? `Orchestrator (${s.project || "default"})` : s.who && s.who !== "Slack thread" ? s.who : s.text || s.permalink || s.runId)).replace(/\s+/g, " ").slice(0, 100),
+        title: String(t.title || s.title || (s.kind === "orchestrator" ? `Orchestrator (${s.project || "default"})` : s.who && s.who !== "Slack thread" ? s.who : s.text || s.permalink || s.runId)).replace(/\s+/g, " ").slice(0, 100),
         kind: s.kind,
         project: s.project || "",
         status: t.status || s.action || "",

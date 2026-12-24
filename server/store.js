@@ -459,18 +459,27 @@ function setPinned(id, pinned) {
   return !!run.pinned;
 }
 
-/** Archive a chat (out of the sidebar, board and roster) or bring it back. Not activity. */
-function setArchived(id, archived) {
+/** Archive a chat (out of the sidebar, board and roster) or bring it back. Not activity.
+ *  `undo` puts back an archive that failed: not an unarchive by hand. */
+function setArchived(id, archived, { undo = false } = {}) {
   const run = loadRun(id);
   if (!run) throw new Error("no such run");
   if (archived) run.archivedAt = run.archivedAt || Math.floor(Date.now() / 1000);
   else if (run.archivedAt) {
     delete run.archivedAt;
     // Brought back by hand: auto-archive leaves it alone from now on.
-    run.unarchivedAt = Math.floor(Date.now() / 1000);
+    if (!undo) run.unarchivedAt = Math.floor(Date.now() / 1000);
   }
   writeRun(run);
   return !!run.archivedAt;
+}
+
+function setTitle(id, title) {
+  const run = loadRun(id);
+  if (!run) throw new Error("no such run");
+  run.title = title;
+  writeRun(run);
+  return title;
 }
 
 /** Whether any agent has a session for this chat: Claude's id, or another agent's. */
@@ -697,6 +706,7 @@ function summariseRun(run) {
     runId: run.runId,
     kind: run.kind || "slack",
     task,
+    title: run.title || "",
     createdAt: run.createdAt,
     updatedAt: run.updatedAt,
     who: run.who,
@@ -867,6 +877,7 @@ module.exports = {
   setLinks,
   prLinks,
   setArchived,
+  setTitle,
   setProject,
   hasSession,
   settleInterrupted,

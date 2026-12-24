@@ -55,6 +55,8 @@ A restart waits for running turns, but one you force, one that waited ten minute
 
 Bridge won't delete a worktree with uncommitted or unpushed work unless you tell the archive dialog to. Commit and push first, or archive and keep the worktree.
 
+If the chat comes back a moment after you archived it, deleting its worktree failed (a file it couldn't remove, say) and Bridge said why. Fix that and archive it again; a folder that's no longer a git worktree is left on disk.
+
 ## No notifications
 
 Notifications need the installed app (`npm run app`). Allow them in System Settings › Notifications › Bridge, and check Settings › General › Notifications.
