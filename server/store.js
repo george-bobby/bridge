@@ -358,7 +358,6 @@ function blankRun(id, seed = {}) {
     // composer. Sparse on purpose: a key that isn't here follows the default,
     // so changing a default still moves chats you never tuned.
     opts: {},
-    seenAt: 0, // when you last opened this chat — drives the unread dot
     messages: [],
   };
 }
@@ -411,15 +410,25 @@ function setBoard(id, column) {
 }
 
 /**
- * When you last looked at each chat, the unread dot's other half: opening
- * and leaving a chat writes these few bytes instead of the chat's run file,
- * which is megabytes to parse and serialise on the event loop on every
- * switch. A run file's own `seenAt` is the time it was written with; the
- * later of the two counts.
+ * When you last looked at each chat, by run id: the unread dot's other half.
+ * Opening and leaving a chat writes these few bytes, never the chat's run
+ * file, which is megabytes to parse and serialise on the event loop on every
+ * switch. A chat with no time here was never looked at.
  */
 const SEEN_FILE = path.join(DATA_DIR, "seen.json");
 let seenTimes = null;
 const seenMap = () => (seenTimes = seenTimes || readJson(SEEN_FILE, {}) || {});
+
+/** At boot, when there's no seen file yet: every chat there is counts as
+ *  seen as of now, so none lights up for having no time. */
+function seedSeen() {
+  if (fs.existsSync(SEEN_FILE)) return;
+  ensureRunsDir();
+  const at = Math.floor(Date.now() / 1000);
+  seenTimes = {};
+  for (const f of fs.readdirSync(RUNS_DIR)) if (f.endsWith(".json") && !f.includes(".tmp-")) seenTimes[f.slice(0, -5)] = at;
+  writeJson(SEEN_FILE, seenTimes, { compact: true });
+}
 
 /** You've seen this chat up to now: clears its unread dot. Not activity: it
  *  must not reorder the sidebar, and it fires on every chat open and leave.
@@ -625,12 +634,12 @@ function summaryEntry(f, projectsStamp) {
 }
 
 function remember(f, stamp, run) {
-  const entry = { stamp, summary: run && run.runId ? summariseRun(run) : null, seenAt: (run && run.seenAt) || 0 };
+  const entry = { stamp, summary: run && run.runId ? summariseRun(run) : null };
   summaryCache.set(f, entry);
   return entry;
 }
 
-const seenAtOf = (hit) => Math.max(hit.seenAt, seenMap()[hit.summary.runId] || 0);
+const seenAtOf = (hit) => seenMap()[hit.summary.runId] || 0;
 
 // Something new since you last looked, once the turn has ended: every
 // streamed event bumps updatedAt, so a working chat would light it after
@@ -839,6 +848,7 @@ module.exports = {
   saveRun,
   setBoard,
   markSeen,
+  seedSeen,
   setPinned,
   setLinks,
   prLinks,

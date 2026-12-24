@@ -16,7 +16,14 @@ const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bridge-http-"
 const PORT = 24500 + Math.floor(Math.random() * 500);
 let server;
 
+// A chat from before the server kept seen times (data/seen.json).
+const writeRun = (id, updatedAt) => {
+  fs.mkdirSync(path.join(tmp, "data", "runs"), { recursive: true });
+  fs.writeFileSync(path.join(tmp, "data", "runs", `${id}.json`), JSON.stringify({ runId: id, who: id, createdAt: updatedAt, updatedAt, action: "done", messages: [{ id: "m1", role: "assistant", text: "done", state: "done", ts: updatedAt }] }));
+};
+
 test.before(async () => {
+  writeRun("earlier", Math.floor(Date.now() / 1000) - 600);
   server = spawn(process.execPath, [path.join(__dirname, "..", "server")], {
     env: { ...process.env, BRIDGE_DATA_DIR: path.join(tmp, "data"), BRIDGE_PORT: String(PORT), BRIDGE_ENV_FILE: path.join(tmp, "none.env"), BRIDGE_MCP_HOME: path.join(tmp, "home"), CLAUDE_CONFIG_DIR: path.join(tmp, "claude-home"), CLAUDE_BIN: path.join(__dirname, "stub.js"), PORT: "1" },
     stdio: "ignore",
@@ -122,4 +129,16 @@ test("a chat fetched with the stamp the app holds answers `same`; opening it nev
   const changed = await get(`?have=${encodeURIComponent(full.stamp)}`);
   assert.strictEqual(changed.run.messages[0].text, "second");
   assert.notStrictEqual(changed.stamp, full.stamp);
+});
+
+test("the first boot counts every chat there as seen; one that ends later lights until opened", async () => {
+  const unread = async (id) => JSON.parse((await request("/api/runs")).text).runs.find((r) => r.runId === id).unread;
+  assert.strictEqual(await unread("earlier"), false, "no dot for a chat from before seen times");
+  assert.ok(JSON.parse(fs.readFileSync(path.join(tmp, "data", "seen.json"), "utf8")).earlier > 0);
+  writeRun("later", Math.floor(Date.now() / 1000) + 5);
+  assert.strictEqual(await unread("later"), true, "something new since boot");
+  assert.strictEqual((await request("/api/runs/later/seen", { method: "POST", headers: { Origin: `http://127.0.0.1:${PORT}` } })).status, 200);
+  assert.strictEqual(await unread("later"), true, "an update stamped after the open is still new");
+  writeRun("later", Math.floor(Date.now() / 1000) - 5);
+  assert.strictEqual(await unread("later"), false, "opened after its last update: read");
 });

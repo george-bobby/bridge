@@ -273,7 +273,11 @@ const csvTasks = () => [
   },
 ];
 
+/** The chats the demo shows as already read (data/seen.json). */
+let seenIds = new Set();
+
 function run(runId, o) {
+  if (o.seen) seenIds.add(runId);
   return {
     runId,
     createdAt: now() - o.age,
@@ -289,7 +293,6 @@ function run(runId, o) {
     kind: o.kind || "slack",
     sessionId: o.messages && o.messages.length ? `demo-${runId}` : null,
     opts: o.opts || {},
-    seenAt: o.seen ? now() : 0,
     messages: o.messages || [],
     ...(o.board ? { board: { column: o.board, at: Date.now() } } : {}),
     ...(o.project ? { project: o.project } : {}),
@@ -591,7 +594,9 @@ function seedMemory(dir) {
 function writeSessions(dataDir) {
   seq = 0;
   demoDir = dataDir;
+  seenIds = new Set();
   for (const r of sessions()) fs.writeFileSync(path.join(dataDir, "runs", `${r.runId}.json`), JSON.stringify(r, null, 1));
+  fs.writeFileSync(path.join(dataDir, "seen.json"), JSON.stringify(Object.fromEntries([...seenIds].map((id) => [id, now()]))));
 }
 
 /* -------------------------------------------------------------- Slack */

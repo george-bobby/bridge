@@ -70,7 +70,6 @@ test("the unread dot lights only once a turn has ended with something new", () =
   const store = require("../server/store");
   const unread = () => store.listRunSummaries().find((x) => x.runId === "dot").unread;
   const run = store.blankRun("dot", { action: "running" });
-  run.seenAt = 1;
   run.messages = [{ id: "m1", role: "assistant", state: "running", text: "working", steps: [{ kind: "tool", name: "Bash" }] }];
   store.saveRun(run);
   assert.equal(unread(), false, "a tool call mid-turn lights nothing");
