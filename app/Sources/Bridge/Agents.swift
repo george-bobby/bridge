@@ -18,7 +18,7 @@ enum AgentKind: String, CaseIterable, Identifiable {
     var color: Color { self == .claude ? Color(red: 0xD9 / 255, green: 0x77 / 255, blue: 0x57 / 255) : T.text }
     var hint: String {
         switch self {
-        case .claude: return "Claude Code. Runs inside Bridge's guard: risky writes come to you as Allow/Deny cards."
+        case .claude: return "Claude Code. Outside Bypass, Bridge's guard puts risky writes to you as Allow/Deny cards."
         case .codex: return "OpenAI Codex CLI. Uses its own sandbox and approvals; Bridge's guard doesn't apply."
         case .cursor: return "Cursor's agent CLI. Uses its own permissions; Bridge's guard doesn't apply."
         case .devin: return "Devin CLI. Uses its own permission modes; Bridge's guard doesn't apply."

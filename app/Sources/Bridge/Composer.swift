@@ -819,7 +819,7 @@ enum AccessMode: String, CaseIterable, Identifiable {
         case (.claude, .plan): return "Reads and plans, changes nothing. Ends by asking you to approve its plan, then builds it."
         case (.claude, .manual): return "Asks you before every tool call it isn't already allowed to make."
         case (.claude, .acceptEdits): return "Edits files freely. Shell commands still come to you as Allow / Deny cards."
-        case (.claude, .bypassPermissions): return "Runs everything without asking. Bridge's guard still holds outward writes (Slack, PRs, Linear) for you."
+        case (.claude, .bypassPermissions): return "Runs everything without asking, outward writes too (Slack, PRs, Linear): the agent's own judgment decides."
         case (.codex, .plan): return "Read-only sandbox: reads and runs read-only commands, writes nothing."
         case (.codex, .manual), (.codex, .acceptEdits): return "Workspace-write sandbox: edits inside the folder, no network. Codex doesn't stop to ask in headless runs."
         case (.codex, .bypassPermissions): return "No sandbox and no approvals. Bridge's guard doesn't apply to Codex."

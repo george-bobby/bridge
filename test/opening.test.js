@@ -88,7 +88,7 @@ test("a worker opens on its brief, no pipeline text; a plan-mode worker is told 
 
   const t = await spawnTask("ABC-12 Fix the export", `Linear issue ABC-12: Fix the export\n${LINEAR}\n\nRead the issue.\nstub:report=ready-for-review`);
   const brief = path.join(DATA, "tasks", t.taskId, "brief.md");
-  assert.equal(await promptOf(t.taskId), `Read ${brief} and begin.`);
+  assert.equal(await promptOf(t.taskId), `Read ${brief} and begin.\n\n## Bridge\n- You are on BYPASS PERMISSIONS: nothing waits for Alex's OK, outward writes included; your own judgment decides.`, "Bypass, the default, is said: the Common rules' drafts step aside");
   await waitFor(idle(t.taskId), 15000, "worker idle");
   const r = (await api("GET", `/api/runs/${t.taskId}`)).run;
   assert.equal(r.linearUrl, LINEAR, "the Linear link is still recorded");
@@ -101,6 +101,30 @@ test("a worker opens on its brief, no pipeline text; a plan-mode worker is told 
   await waitFor(idle(plan.taskId), 15000, "plan worker idle");
 });
 
+test("Bypass is said when a session hasn't heard it: its first turn, a change of mode, a compaction; the other modes every turn", async () => {
+  const BYPASS = "You are on BYPASS PERMISSIONS: nothing waits for Alex's OK, outward writes included; your own judgment decides.";
+  const t = await spawnTask("bypass said", "Say it once.\nstub:report=ready-for-review");
+  assert.ok((await promptOf(t.taskId)).endsWith(`## Bridge\n- ${BYPASS}`));
+  await waitFor(idle(t.taskId), 15000, "idle");
+  const said = () => stubLog().filter((l) => l.prompt != null && l.env.BRIDGE_TASK_ID === t.taskId).map((l) => String(l.prompt));
+  const turn = async (text) => {
+    assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text })).ok, true);
+    await waitFor(idle(t.taskId), 15000, `${text} idle`);
+    return waitFor(() => said().find((p) => p.endsWith(text)), 10000, text);
+  };
+  assert.equal(await turn("next"), "next", "heard already: not said again");
+  const mode = (permissionMode) => api("POST", `/api/runs/${t.taskId}/opts`, { opts: { permissionMode } });
+  await mode("acceptEdits");
+  assert.match(await turn("edit this"), /^You are in EDIT MODE: .*\n\nedit this$/s);
+  assert.match(await turn("edit more"), /^You are in EDIT MODE: /, "the narrower modes every turn");
+  await mode("bypassPermissions");
+  assert.equal(await turn("back"), `${BYPASS}\n\nback`, "back on Bypass: said again");
+  assert.equal(await turn("still"), "still");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/compact`, {})).ok, true);
+  await waitFor(idle(t.taskId), 15000, "compacted");
+  assert.equal(await turn("after"), `${BYPASS}\n\nafter`, "a compacted session hears it again");
+});
+
 test("a Slack thread run is an ordinary worker in its chat's project", async () => {
   const project = (await api("POST", "/api/projects", { path: REPO })).project;
   const r = await api("POST", "/api/runs", { url: SLACK, project: project.id });
@@ -108,7 +132,7 @@ test("a Slack thread run is an ordinary worker in its chat's project", async () 
   assert.equal(r.started, true);
   const prompt = await promptOf(r.runId);
   const brief = path.join(DATA, "tasks", r.runId, "brief.md");
-  assert.equal(prompt, `Read ${brief} and begin.`, prompt.slice(0, 200));
+  assert.equal(prompt, `Read ${brief} and begin.\n\n## Bridge\n- You are on BYPASS PERMISSIONS: nothing waits for Alex's OK, outward writes included; your own judgment decides.`, prompt.slice(0, 200));
   const text = fs.readFileSync(brief, "utf8");
   assert.ok(text.includes(SLACK), "the thread link is the brief");
   const meta = JSON.parse(fs.readFileSync(path.join(DATA, "tasks", r.runId, "meta.json"), "utf8"));

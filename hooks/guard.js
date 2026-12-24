@@ -21,12 +21,11 @@
  *   (none) everything else falls through to the session's own permission mode.
  *
  * Claude Code honours a hook's `ask` in every mode, even "Bypass permissions",
- * so the hook payload's `permission_mode` reaches the policy: on bypass,
- * routine writes pass, Slack, Linear and doc writes still ask, and the
- * destructive hard limits (force-push to main, deleting data, --admin
- * merges) are denied with the reason. An `ask` must mean a real outward write
- * or destructive git, never a parser guess (test/policy.test.js holds the
- * false positives seen).
+ * so the hook payload's `permission_mode` reaches the policy: on bypass no
+ * write is held back (Slack, Linear, docs, merges and deletes pass); only the
+ * rails above and Bridge's own API and data folder are still denied. An
+ * `ask` must mean a real outward write or destructive git, never a parser
+ * guess (test/policy.test.js holds the false positives seen).
  *
  * Fails open on a malformed hook payload (prints nothing, exits 0): a guard
  * that crashes on input it didn't expect would block every tool call in
@@ -85,7 +84,7 @@ process.stdin.on("end", () => {
   const verdict = policy.check(input.tool_name, input.tool_input || {}, {
     ownServer: ownServer(input.cwd),
     branchAt: (dir, how) => branchAt(dir, input.cwd, how),
-    // Claude Code says which permission mode the session is in; full access relaxes routine writes.
+    // Claude Code says which permission mode the session is in; on Bypass no write is held back.
     bypass: input.permission_mode === "bypassPermissions",
   });
   if (!verdict) process.exit(0);

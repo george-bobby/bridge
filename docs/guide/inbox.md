@@ -22,7 +22,7 @@ A rewritten report keeps the asks it still lists and drops the rest. An ask you'
 
 - **Pick an option**: it goes back as written (for example `B) Per IP`), with anything you typed below it.
 - **Type an answer** and send it.
-- **Approve** or **Decline** an action request: the session makes the write only after you approve it, and shows you the exact text once more before it goes out.
+- **Approve** or **Decline** an action request: the session makes the write only after you approve it, and outside Bypass shows you the exact text once more before it goes out.
 - **Allow** or **Deny** a permission card. Always allow, when offered, trusts the rule the agent proposed for calls like it.
 - **Resume** a stopped worker, with an optional note.
 - **⋯**: Remind me tomorrow, or Dismiss. A dismissed ask moves to Decisions until you tick it off.
@@ -47,23 +47,23 @@ Each chat's permissions picker, and Settings › Agents for new sessions, set ho
 - **Plan mode**: reads and plans, changes nothing, and asks you to approve its plan before building it. Once you approve, it builds in your default mode (with relay on, Bridge approves and it builds in the worker's relay mode).
 - **Ask before acting**: asks before every tool call it isn't already allowed to make.
 - **Accept edits**: edits files freely; shell commands still come to you as Allow or Deny cards.
-- **Bypass permissions** (the default): runs everything without asking, inside Bridge's guard.
+- **Bypass permissions** (the default): runs everything without asking, outward writes included.
 
 These are Claude Code's modes. Other agents map them onto their own sandboxes and permission modes, and the picker says what each does there.
 
 ### Bypass permissions
 
-On Bypass permissions, Bridge's guard sorts what a Claude Code session does:
+On Bypass permissions, Bridge holds nothing back: Slack posts, Linear and doc edits, merges, force-pushes and deletes go ahead on the agent's own judgment, with relay on or off. Nothing waits in your Inbox for approval, and each turn tells the agent it's on Bypass, so the house rules' drafts step aside. Reading Slack, Linear, GitHub, Notion or Google never asks, in any mode.
 
-- **Routine writes pass**: editing files, running commands, committing, pushing its own branch, opening and updating its PR, replying to review comments.
-- **Slack, Linear and doc writes ask**: you approve the exact text before anything is posted, filed or edited (Notion and Google Workspace count as docs). With relay on, Linear and doc writes go out without asking and Activity keeps their exact text (the first 2,000 characters); Slack posts always wait for you.
-- **Hard limits are refused**, always: a force-push that could reach `main`, deleting data (discarding uncommitted work, deleting branches, DELETE requests) and admin merges. The agent is told why, and finds another way or lists it for you.
+In the other modes, Bridge's guard sorts what a Claude Code session does:
 
-Workers leave merging to you unless the project's automation allows it (Settings › Projects).
+- **Slack, Linear and doc writes ask**: you approve the exact text before anything is posted, filed or edited (Gmail counts as Slack; Notion, Google Calendar, Drive, Docs and Sheets count as docs). With relay on, Linear and doc writes go out without asking and Activity keeps their exact text (the first 2,000 characters); Slack posts always wait for you.
+- **Merges, destructive git and other outward writes ask**: with relay on, Bridge allows the routine ones and refuses the hard limits (a force-push that could reach `main`, deleting data, admin merges), telling the agent why.
+- **Workers leave merging to you** unless the project's automation allows it (Settings › Projects).
 
 ### The guard
 
-Bridge's guard runs in every Claude Code session, whatever its mode:
+In every Claude Code session, whatever its mode, Bypass included, Bridge's guard refuses these outright, without asking you:
 
 - It refuses printing tokens, dumping the environment, reading `.env` and killing processes by pattern.
 - A session can't loosen its own guard or change Bridge's settings.

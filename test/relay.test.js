@@ -101,69 +101,73 @@ test("live AskUserQuestion: answered only when every question has one (Recommend
   assert.equal(relay.autoQuestions(true, [{ ...qs[0], multiSelect: true }]), null);
 });
 
-test("bypass permissions: routine writes pass, hard limits are refused, Slack, Linear and docs still ask", () => {
-  // Each of these raised an Allow/Deny card on a "Bypass permissions" chat.
-  for (const c of ["gh pr merge 5 --merge", "gh pr close 5", "curl -X POST https://api.example.com/x -d y", "git push --force origin feature/x", "git push --force", "gh api -X PATCH repos/o/r/releases/1 -f name=x"]) {
-    assert.equal(guard(false, c, "feature/x", true), "pass", c);
+test("bypass permissions: Bridge holds no write back, relay or not; its rails and its own state still refuse", () => {
+  // Each of these raised an Allow/Deny card or a refusal on a "Bypass permissions" chat.
+  const writes = ["gh pr merge 5 --merge", "gh pr close 5 --delete-branch", "gh pr merge 5 --admin --merge", "curl -X POST https://api.example.com/x -d y", "curl -X DELETE https://api.example.com/x", "git push --force origin main", "git push --force", "git push --mirror origin", "git reset --hard origin/main", "git clean -fdx", "git branch -D x", "git stash drop", "gh issue create -t x", "gh repo delete o/r --yes", "curl -X POST https://slack.com/api/chat.postMessage -d text=hi"];
+  for (const c of writes) {
+    assert.equal(guard(false, c, "", true), "pass", c);
+    assert.equal(guard(true, c, "", true), "pass", `relay on: ${c}`);
   }
-  assert.equal(mcp(false, "mcp__acme-mcp__items", { method: "PATCH", path: "/x" }, true), "pass");
-  for (const c of ["git push --force origin main", "git push --force-with-lease origin master", "git push --mirror origin", "git reset --hard origin/main", "git clean -fdx", "git branch -D x", "git stash drop", "git worktree remove --force /w", "git push origin :old", "gh pr merge 5 --admin --merge", "gh pr close 5 --delete-branch", "gh repo delete o/r --yes", "gh api -X DELETE repos/o/r/git/refs/heads/x", "curl -X DELETE https://api.example.com/x"]) {
-    assert.equal(guard(false, c, "feature/x", true), "deny", c);
-  }
-  assert.equal(guard(false, "git push --force", "", true), "deny", "a branch Bridge can't tell may be main");
-  assert.equal(guard(false, "git push --force-with-lease", "main", true), "deny");
-  assert.equal(mcp(false, "mcp__acme__delete_record", {}, true), "deny");
-  assert.equal(mcp(false, "mcp__acme-mcp__items", { method: "DELETE", path: "/x" }, true), "deny");
-  // Writes as you keep their exact-payload card.
-  for (const t of ["mcp__acme__slack_send_message", "mcp__acme__linear_save_issue", "mcp__acme__notion_notion-create-pages"]) assert.equal(mcp(false, t, {}, true), "ask", t);
-  assert.equal(guard(false, "gh issue create -t x", "feature/x", true), "ask");
-  const why = (command) => check("Bash", { command }, opts(false, "feature/x", true)).reason;
-  assert.match(why("git push --force origin main"), /a hard limit even with full access\. Push to your own branch by name/);
-  assert.match(why("git stash drop"), /^git stash drop deletes data, a hard limit even with full access/);
-  assert.match(why("gh pr merge 5 --admin"), /merges past required checks \(--admin\)/);
-  // Relay keeps its own rails on bypass: merges go through `bridge merge`, routine writes pass.
-  assert.equal(guard(true, "gh pr merge 5 --merge", "feature/x", true), "deny");
-  assert.equal(guard(true, "curl -X POST https://api.example.com/x -d y", "feature/x", true), "pass");
-  // Without bypass nothing changes with relay off.
+  for (const t of ["mcp__acme__slack_send_message", "mcp__acme__linear_save_issue", "mcp__acme__notion_notion-create-pages", "mcp__acme__delete_record", "mcp__claude_ai_Gmail__send_message"]) assert.equal(mcp(true, t, {}, true), "pass", t);
+  assert.equal(mcp(false, "mcp__acme-mcp__items", { method: "DELETE", path: "/x" }, true), "pass");
+  // The rails never ask: they refuse, with the safe way, in every mode.
+  for (const c of ["pkill -f node", "env", "cat .env", "ps aux", "rm -rf ~"]) assert.equal(guard(false, c, "", true), "deny", c);
+  // Bridge's own API and data folder stay out of reach, so a session can't relax its guard.
+  const port = require("../server/env").port;
+  assert.equal(guard(false, `curl -X POST http://127.0.0.1:${port}/api/config -d x`, "", true), "deny");
+  assert.equal(check("Write", { file_path: require("path").join(require("../server/env").dataDir, "config.json") }, opts(false, "", true)).decision, "deny");
+  // Outside Bypass nothing changes: relay off asks, relay on refuses hard limits and merges with the reason.
+  for (const c of writes) assert.notEqual(guard(false, c, ""), "pass", `not bypass: ${c}`);
   assert.equal(guard(false, "gh pr merge 5 --merge"), "ask");
   assert.equal(guard(false, "git push --force", ""), "ask");
+  assert.equal(guard(true, "gh pr merge 5 --merge", "feature/x"), "deny");
+  assert.equal(guard(true, "curl -X POST https://api.example.com/x -d y", "feature/x"), "ask", "relay takes it in jobs.onAsk");
+  const why = (command) => check("Bash", { command }, opts(true, "feature/x")).reason;
+  assert.match(why("git push --force origin main"), /a hard limit while relay is on\. Push to your own branch by name/);
+  assert.match(why("git stash drop"), /^git stash drop deletes data, a hard limit while relay is on/);
+  assert.match(why("gh pr merge 5 --admin"), /merges past required checks \(--admin\), a hard limit while relay is on\. Merge without --admin once CI is green \(`bridge merge <task-id>`\)/);
+  assert.equal(guard(true, "git push --force", ""), "deny", "a branch Bridge can't tell may be main");
 });
 
-test("live prompts: relay decides every one, bypass answers Claude Code's own, relay off waits", () => {
+test("live prompts: relay decides every one, bypass allows whatever Claude Code still asks, relay off waits", () => {
   const ask = (category = "otherWrites") => ({ decision: "ask", category, reason: "x is an outward write" });
   const refuse = { decision: "deny", category: "destructiveGit", reason: "git stash drop deletes data, a hard limit while relay is on." };
   const live = (on, a, user = "Ada") => relay.live(on, a, { user });
   // The guard's routine ask: taken with relay on, logged; a hard limit comes back refused with its reason.
   assert.deepEqual(live(true, { tool: "Bash", input: { command: "curl -X POST localhost:9/api/x" }, verdict: ask(), detail: "curl" }), { behavior: "allow", log: "allowed Bash: curl" });
   assert.deepEqual(live(true, { tool: "Bash", verdict: refuse }), { behavior: "deny", message: refuse.reason, log: "refused Bash (destructiveGit)" });
-  assert.deepEqual(live(true, { tool: "Bash", verdict: refuse, bypass: true }).behavior, "deny", "a hard limit is refused on any mode");
+  const rail = { decision: "deny", category: "safety", reason: "pkill kills by pattern and can take down unrelated apps." };
+  assert.deepEqual(live(false, { tool: "Bash", verdict: rail, bypass: true }), { behavior: "deny", message: rail.reason, log: "refused Bash (safety)" }, "a rail is refused on Bypass too");
   assert.equal(live(false, { tool: "Bash", verdict: ask() }), null, "relay off: the guard's card waits for you");
   // Linear and doc writes: relay sends them, their exact payload logged; relay off they wait for you, bypass or not.
   const input = { title: "Export drops a row", description: "Steps:\n- export" };
   assert.deepEqual(live(true, { tool: "mcp__acme__linear_save_issue", input, verdict: ask("tickets"), detail: "Export" }), { behavior: "allow", log: `allowed mcp__acme__linear_save_issue (tickets): ${JSON.stringify(input)}` });
-  assert.deepEqual(live(true, { tool: "Bash", input: { command: 'gh issue create --title "x"' }, verdict: ask("tickets"), bypass: true }), { behavior: "allow", log: 'allowed Bash (tickets): "gh issue create --title \\"x\\""' });
+  assert.deepEqual(live(true, { tool: "Bash", input: { command: 'gh issue create --title "x"' }, verdict: ask("tickets") }), { behavior: "allow", log: 'allowed Bash (tickets): "gh issue create --title \\"x\\""' });
   assert.equal(live(true, { tool: "mcp__acme__notion_create", input: { body: "y".repeat(5000) }, verdict: ask("docs") }).log.length < 2100, true, "a long payload is clipped");
   assert.equal(live(true, { tool: "mcp__acme__notion_create", input: { text: "two  spaces" }, verdict: ask("docs"), detail: "#a\n#b" }).log, 'allowed mcp__acme__notion_create (docs): {"text":"two  spaces"}', "its spacing kept");
   assert.equal(live(true, { tool: "Bash", input: { command: "cat <<X\nhi\nX" }, verdict: ask(), detail: "cat <<X\nhi\nX" }).log, "allowed Bash: cat <<X hi X", "the rest on one line");
   assert.equal(live(false, { tool: "mcp__acme__linear_save_issue", verdict: ask("tickets") }), null);
-  // A Slack post (the guard's chat writes) waits for you on its card in every mode, relay or not.
-  for (const [on, bypass] of [[true, false], [true, true], [false, true], [false, false]]) {
-    assert.equal(live(on, { tool: "mcp__acme__slack_send_message", input: { text: "hi" }, verdict: ask("chat"), bypass }), null, `relay ${on}, bypass ${bypass}`);
-    assert.equal(live(on, { tool: "Bash", input: { command: "curl -X POST https://slack.com/api/chat.postMessage -d text=hi" }, verdict: ask("chat"), bypass }), null);
+  // A Slack post (the guard's chat writes) waits for you on its card outside Bypass, relay or not; on Bypass nothing waits.
+  for (const on of [true, false]) {
+    assert.equal(live(on, { tool: "mcp__acme__slack_send_message", input: { text: "hi" }, verdict: ask("chat") }), null, `relay ${on}`);
+    assert.equal(live(on, { tool: "Bash", input: { command: "curl -X POST https://slack.com/api/chat.postMessage -d text=hi" }, verdict: ask("chat") }), null);
+    assert.deepEqual(live(on, { tool: "mcp__acme__slack_send_message", input: { text: "hi" }, verdict: ask("chat"), bypass: true }), { behavior: "allow" }, `relay ${on}, bypass`);
   }
-  // Claude Code's own prompts: relay and bypass take them unless they delete data; a plain one isn't logged (full access runs it unasked).
+  // Claude Code's own prompts: relay takes them unless they delete data; Bypass takes them all. A plain one isn't logged (full access runs it unasked).
   assert.deepEqual(live(true, { tool: "Bash", input: { command: "npm test" }, detail: "npm test" }), { behavior: "allow" });
   const rm = { tool: "Bash", input: { command: 'rm -rf "$(mktemp -d)/x"' }, reason: "Dangerous rm operation on statically-unresolvable target: command substitution output" };
-  for (const [on, bypass] of [[true, false], [false, true]]) {
+  const deleting = ["git reset --hard HEAD~1", "psql -c 'drop table users'", "rm -f a.txt", "git branch -D old", "git worktree remove --force /w"];
+  for (const [on, bypass] of [[true, false], [false, true], [true, true]]) {
     assert.equal(live(on, { tool: "Bash", input: { command: "npm test" }, bypass }).behavior, "allow", `${on} ${bypass}`);
     assert.equal(live(on, { tool: "mcp__acme__get_project", bypass }).behavior, "allow");
-    const r = live(on, { ...rm, bypass });
-    assert.equal(r.behavior, "deny");
-    assert.match(r.message, /^Dangerous rm operation on statically-unresolvable target: command substitution output\. Bridge: deleting data is a hard limit/);
-    for (const c of ["git reset --hard HEAD~1", "psql -c 'drop table users'", "rm -f a.txt", "git branch -D old", "git worktree remove --force /w"]) assert.equal(live(on, { tool: "Bash", input: { command: c }, bypass }).behavior, "deny", c);
     for (const c of ["git reset HEAD -- README.md", "git reset --soft HEAD~1", "git worktree remove /w", "git branch -d merged"]) assert.equal(live(on, { tool: "Bash", input: { command: c }, bypass }).behavior, "allow", `${c}: keeps the data`);
   }
-  assert.match(live(true, rm).message, /hard limit while relay is on/);
+  for (const on of [false, true]) assert.deepEqual(live(on, { ...rm, bypass: true }), { behavior: "allow" }, "Bypass: an rm Claude Code can't check goes ahead");
+  for (const c of deleting) assert.deepEqual(live(false, { tool: "Bash", input: { command: c }, bypass: true }), { behavior: "allow" }, `bypass: ${c}`);
+  const r = live(true, rm);
+  assert.equal(r.behavior, "deny");
+  assert.match(r.message, /^Dangerous rm operation on statically-unresolvable target: command substitution output\. Bridge: deleting data is a hard limit while relay is on/);
+  for (const c of deleting) assert.equal(live(true, { tool: "Bash", input: { command: c } }).behavior, "deny", c);
   assert.equal(live(false, { tool: "Bash", input: { command: "npm test" } }), null, "relay off without bypass waits");
   assert.equal(live(false, rm), null, "nor deleting data");
   // Questions: a recommended option is taken; with relay on one without goes back to the agent.

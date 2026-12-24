@@ -21,13 +21,18 @@
  *     text" the harness requires. Each outward category can be relaxed to
  *     `allow` in config (`harness.policy`); the defaults are below. Relay and
  *     the session's permission mode then adjust an `ask` (server/relay.js
- *     gate): on "Bypass permissions" routine writes pass and the destructive
- *     hard limits (force-push to main, deleting data, an --admin merge) are
- *     refused; a worker relay covers has its hard limits refused too.
+ *     gate): on "Bypass permissions" nothing in this family holds a call back,
+ *     Slack, Linear, docs, merges and deletes included; a worker relay covers
+ *     has its hard limits (force-push to main, deleting data, an --admin
+ *     merge) refused.
+ *
+ * Bridge's own API and data folder are refused in every mode, Bypass too:
+ * a session writes there only what bin/bridge sends (BRIDGE_WRITES,
+ * checkStateWrite), so it can't relax its own guard.
  *
  * A known service's API (Slack, Linear, Notion, Google, GitHub) is judged by
  * the same categories whether it's called through its CLI, an MCP tool, curl
- * or a script, so full access can't send a Slack post or a merge past them.
+ * or a script, so another way to call it never skips its category.
  *
  * Deliberately conservative about what it can't parse: a `kill` whose target
  * is a variable or a command substitution is not an exact PID, so it is denied.
@@ -92,7 +97,7 @@ const deny = (reason, category = "safety") => ({ decision: "deny", reason, categ
 
 /**
  * An outward or destructive call: `ask` per the policy, then adjusted for
- * relay (`policy.relay`) and full access (`policy.bypass`). `hard` names a
+ * relay (`policy.relay`) and Bypass (`policy.bypass`, which lets it pass). `hard` names a
  * destructive hard limit: "main", "deletes" or "admin" (server/relay.js).
  */
 function gate(category, what, policy, { hard = "" } = {}) {
@@ -101,7 +106,7 @@ function gate(category, what, policy, { hard = "" } = {}) {
   if (policy[category] !== "ask" && (!hard || category === "destructiveGit")) return null;
   const m = relay.gate(policy.relay, { category, hard, bypass: policy.bypass });
   if (m === "allow") return null;
-  if (m === "deny") return { decision: "deny", category, reason: relay.denyReason(USER, { hard, what, relay: policy.relay }) };
+  if (m === "deny") return { decision: "deny", category, reason: relay.denyReason(USER, { hard, what }) };
   return {
     decision: "ask",
     category,
@@ -557,7 +562,7 @@ function graphqlWrite(text, service, what, policy) {
 }
 
 const SERVICE_API = /^(hooks\.slack\.com\/(services|workflows|triggers)\/|([\w-]+\.)?slack\.com\/api\/|api\.linear\.app\/graphql|api\.notion\.com\/v1\/|[\w-]+\.googleapis\.com\/|api\.github\.com\/)/;
-const SLACK_READ = /^(auth\.test|api\.test|search\.[\w.]+|[\w.]+\.(list|info|history|replies|members|get\w*|lookup\w*))$/;
+const SLACK_READ = /^(auth\.test|api\.test|search\.[\w.]+|users\.conversations|[\w.]+\.(list|info|history|replies|members|get\w*|lookup\w*))$/;
 const GOOGLE_DOCS = /^(docs|sheets|slides|drive|forms|keep|tasks|calendar)\.googleapis\.com$/;
 
 /**
@@ -594,6 +599,23 @@ function serviceWrite(url, { method = "POST", text = null, script = false } = {}
   if (GOOGLE_DOCS.test(host) || (host === "www.googleapis.com" && /^\/(upload\/)?(drive|calendar)\//.test(p))) return gate("docs", what, policy, { hard });
   if (host === "api.github.com") return githubWrite(p, { method, body: text, graphql: text }, what, policy);
   return undefined;
+}
+
+/**
+ * A GET to Slack's Web API that writes: its methods take their arguments in
+ * the query string, so `chat.postMessage?channel=…&text=…` posts. Judged by
+ * its method as a POST is; a read or a file download passes.
+ */
+function slackGet(url, what, policy) {
+  let u;
+  try {
+    u = new URL(/^[a-z][\w+.-]*:\/\//i.test(url) ? url : `https://${url}`);
+  } catch {
+    return null;
+  }
+  const host = u.hostname.toLowerCase().replace(/\.$/, "");
+  const m = (host === "slack.com" || host.endsWith(".slack.com")) && /^\/api\/([\w.]+)/.exec(u.pathname);
+  return m && !SLACK_READ.test(m[1]) ? gate("chat", what, policy, { hard: /(^|\.)delete\w*$/i.test(m[1]) ? "deletes" : "" }) : null;
 }
 
 /* ------------------------------------------------------- Bridge's own API */
@@ -634,7 +656,11 @@ const LOOP_URL = new RegExp(String.raw`^(?:(https?):\/\/)?(?:[^@\/\s]*@)?${LOOP_
 const BRIDGE_VAR = /^\$\{?BRIDGE_URL\}?(\/[^\s?#'"]*)?/;
 // URLs inside a script (node -e, python -c, a heredoc); loopTarget picks the loopback ones.
 const URL_IN_TEXT = new RegExp(String.raw`(?:https?:\/\/[^\s\/?#'"\x60);&|<>]+|\$\{?BRIDGE_URL\}?)(?:\/[^\s?#'"\x60);&|<>]*)?`, "gi");
-const WRITE_HINT = /\b(POST|PUT|PATCH|DELETE)\b|\bmethod\s*[:=]|\.(post|put|patch|delete)\s*\(|\bdata\s*=|\bbody\s*:|--data|\s-d\s/i;
+// A `data` variable holding a parsed response (`data = r.json()`, `json.load(…)`) reads.
+const WRITE_HINT = /\b(POST|PUT|PATCH|DELETE)\b|\bmethod\s*[:=]|\.(post|put|patch|delete)\s*\(|\bdata\s*=(?!=|\s*(await\s+)?(json\.loads?\s*\(|JSON\.parse\s*\(|[^;\n]*\.json\s*\(\s*\)))|\bbody\s*:|--data|\s-d\s/i;
+// Case matters for these: urllib's positional data makes a POST (`urlopen(url, payload)`,
+// `Request(url, body)`), and so does curl's -d, -F or -T quoted in a script's argv.
+const CASED_HINT = /\b(urlopen|Request)\(\s*[^(),]+,\s*(?![A-Za-z_]\w*\s*=[^=]|\{)\S|["']-[dFT]["']/;
 const INTERPRETER = /(^|[\s;&|(/])(node|nodejs|python[\d.]*|ruby|perl|php|deno|bun|osascript)(\s|$)/;
 
 /** The dashboard's port(s): its .env, and the BRIDGE_URL every session gets. */
@@ -733,7 +759,7 @@ function checkHttp(t, policy, own, seg = "") {
     if (/^:\d*\//.test(urls[0] || "")) urls[0] = `localhost${urls[0]}`;
     if (urls.slice(1).some((a) => /^[^=:\s]+(:?=|==|@)/.test(a) && !/==/.test(a))) body = true;
   }
-  if (!((method && !/^(GET|HEAD|OPTIONS)$/i.test(method)) || body)) return null;
+  if (!((method && !/^(GET|HEAD|OPTIONS)$/i.test(method)) || body)) return strictest(urls.map((u) => slackGet(u, `${t[0]} GET ${u}`.slice(0, 140), policy)));
   const verb = method.toUpperCase() || "POST";
   const what = `${t[0]} ${verb} ${urls[0] || ""}`.slice(0, 140);
   const hard = verb === "DELETE" ? "deletes" : "";
@@ -772,11 +798,16 @@ function checkLoopScript(c, httpSegs, policy, own) {
   }
   const dev = new RegExp(String.raw`/dev/(?:tcp|udp)/${LOOP_HOST}/(\d+)`, "gi");
   for (const m of c.matchAll(dev)) if (PORTS.has(String(Number(m[1])))) return deny("a /dev/tcp connection to Bridge's own port can make any request to its API. A session's writes go through bin/bridge.");
-  if (!INTERPRETER.test(c) || !WRITE_HINT.test(c)) return null;
+  if (!INTERPRETER.test(c)) return null;
+  const writes = WRITE_HINT.test(c) || CASED_HINT.test(c);
   const verb = /\bDELETE\b|\.delete\s*\(/.test(c) ? "DELETE" : "POST";
   const verdicts = [];
   for (const m of c.matchAll(URL_IN_TEXT)) {
     if (httpSegs.some((s) => s.includes(m[0]))) continue;
+    if (!writes) {
+      verdicts.push(slackGet(m[0], `a script calling ${m[0]}`.slice(0, 140), policy));
+      continue;
+    }
     const what = `a script writing to ${m[0]}`.slice(0, 140);
     const target = loopTarget(m[0]) || mobileTarget(m[0]);
     verdicts.push(target ? loopWrite(target, what, policy, own, verb === "DELETE" ? "deletes" : "") : serviceWrite(m[0], { method: verb, text: c, script: true }, what, policy));
@@ -789,17 +820,19 @@ function checkLoopScript(c, httpSegs, policy, own) {
 // Tool names that only read, whatever server they come from. Extra prefixes
 // for tools specific to your own MCP servers go in MCP_READ_PREFIXES (.env).
 const READ_VERB = new RegExp(
-  "^(" +
-    [
-      "get|list|search|read|fetch|find|lookup|query|describe|inspect|view|check|analy[sz]e|aggregate|explain|estimate|summari[sz]e|rank|recommend|whoami|download|extract|validate|preview|export|discover|load|guide|ask|forecast|diff|explore|filter|pull|batch_get|retrieve|render|detect|my_|can_",
-      ...env.mcpReadPrefixes.filter((s) => {
+  "^((" +
+    "get|list|search|read|fetch|find|lookup|query|describe|inspect|view|check|analy[sz]e|aggregate|explain|estimate|summari[sz]e|rank|recommend|whoami|download|extract|validate|preview|export|discover|load|guide|ask|forecast|diff|explore|filter|pull(?!_request)|batch_get|retrieve|render|detect|wait|my|can" +
+    ")(_|$)" +
+    env.mcpReadPrefixes
+      .filter((s) => {
         try {
           return !!new RegExp(s);
         } catch {
           return false;
         }
-      }),
-    ].join("|") +
+      })
+      .map((s) => `|${s}`)
+      .join("") +
     ")"
 );
 // Servers whose writes stay on this machine or in the user's own private space.
@@ -808,12 +841,42 @@ const LOCAL_SERVER = /^(chrome-devtools|claude-vscode|claude_ai_Claude_Docs|skl|
 // A tool that deletes, by its name (dashes read as underscores).
 const MCP_DELETE = /(^|_)(delete|destroy|drop|purge|wipe|erase|truncate)(_|$)/;
 
+/** A name as words: camelCase split, dashes read as underscores, lower case (`ListIssues` is list_issues). */
+const words = (s) =>
+  String(s)
+    .replace(/([a-z\d])([A-Z])/g, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
+    .replace(/-/g, "_")
+    .toLowerCase();
+
+/**
+ * The services the policy knows, found in the tool's own name (`slack_send_message`),
+ * a gateway's namespace (`linear__ListIssues`) or the server's name (`claude.ai
+ * Gmail`), in that order: each one's writes are its category, whatever server
+ * carries them. GitHub sorts its own (prMerge, prComments, tickets, the PR workflow).
+ */
+const MCP_SERVICES = [
+  [/slack/, "chat"],
+  [/(^|_)linear(_|$)/, "tickets"],
+  [/notion/, "docs"],
+  [/(^|_)github(_|$)/, "github"],
+  [/(^|_)(gmail|google_chat)(_|$)/, "chat"],
+  [/(^|_)google_(calendar|drive|docs|sheets|slides|forms|keep|tasks)(_|$)/, "docs"],
+];
+// What such a service's tools that only read start with, once its own name is cut off.
+const SERVICE_READ = /^(get|list|search|read|fetch|find|lookup|query|retrieve|describe|view|aggregate|check|extract|download|whoami|wait|suggest)(_|$)|^(connector_search|memory_search|open_conversation|pull_request_read|issue_read|ui_get|actions_(get|list)|run_secret_scanning)$/;
+// Names that start like a read but create or grant: `get_or_create_drive`, Vercel's
+// `get_access_to_vercel_url` (a shareable link past deployment protection).
+const NOT_READ = /(^|_)or_(create|update|upsert|insert|add|set)(_|$)|^get_access_to_/;
+
 function checkMcp(name, input, policy) {
   const m = /^mcp__([^_].*?)__(.+)$/.exec(name);
   if (!m) return null;
   const [, server, tool] = m;
   if (LOCAL_SERVER.test(server)) return null;
-  const t = tool.toLowerCase().replace(/-/g, "_");
+  // A gateway namespaces each backend's tools (`linear__ListIssues`): the last part is the tool.
+  const parts = words(tool).split(/__+/).filter(Boolean);
+  const t = parts.pop() || "";
   const what = `${tool}`;
   // A request tool that multiplexes an HTTP API says its method: GET reads, DELETE deletes.
   const verb = String((input && (input.method || input.http_method || input.httpMethod)) || "").toUpperCase();
@@ -823,35 +886,28 @@ function checkMcp(name, input, policy) {
   // Drafts are not sent; reading is not writing.
   if (/draft/.test(t) && !/send_message$/.test(t)) return null;
 
-  if (/slack/.test(t)) {
-    if (/(^|_)(read|list|search|get|lookup|download|open_conversation)/.test(t)) return null;
-    return g("chat");
-  }
-  if (/^linear_/.test(t)) {
-    if (/^linear_(get|list|search|extract|whoami)/.test(t)) return null;
-    return g("tickets");
-  }
-  if (/^github_/.test(t)) {
-    if (/^github_(get|list|search|pull_request_read|issue_read|ui_get|actions_get|actions_list|run_secret_scanning)/.test(t)) return null;
-    if (/merge_pull_request/.test(t)) return g("prMerge");
-    if (/reply_to_pull_request_comment|pull_request_review_write|add_comment_to_pending_review|request_copilot_review/.test(t)) return g("prComments");
-    if (!hard && /create_pull_request$|update_pull_request(_branch)?$|create_branch|push_files|create_or_update_file/.test(t)) return null; // the PR workflow
-    if (/issue|sub_issue/.test(t)) return g("tickets");
-    return g("otherWrites");
-  }
-  if (/notion/.test(t)) {
-    if (/notion_(fetch|search|get|list|query|view|read|download|memory_search|connector_search)/.test(t)) return null;
-    return g("docs");
-  }
   if (/^google_workspace_.*_call$/.test(t)) {
     // These multiplex reads and writes behind one tool; the method name says which.
     const method = String((input && (input.method || input.operation || input.name)) || "").toLowerCase();
     if (method && /(^|\.)(get|list|search|watch|export)$/.test(method.split(".").pop())) return null;
     return gate(/gmail|chat/.test(t) ? "chat" : "docs", what, policy, { hard: hard || (/(^|\.)delete$/.test(method) ? "deletes" : "") });
   }
+  const known = (s) => MCP_SERVICES.find(([re]) => re.test(s));
+  // The rest of Google Workspace's gateway (`_schema`, `export_status`) is no service write.
+  const service = !/^google_workspace_/.test(t) && (known(t) || known(parts.join("__")) || known(words(server)));
+  if (service) {
+    const op = t.replace(/^((slack|linear|notion|github|gmail|calendar)_)+/, "");
+    if (!hard && SERVICE_READ.test(op) && !NOT_READ.test(op)) return null;
+    if (service[1] !== "github") return g(service[1]);
+    if (/merge_pull_request/.test(op)) return g("prMerge");
+    if (/reply_to_pull_request_comment|pull_request_review_write|add_comment_to_pending_review|request_copilot_review/.test(op)) return g("prComments");
+    if (!hard && /create_pull_request$|update_pull_request(_branch)?$|create_branch|push_files|create_or_update_file/.test(op)) return null; // the PR workflow
+    if (/issue/.test(op)) return g("tickets");
+    return g("otherWrites");
+  }
   if (/^(GET|HEAD|OPTIONS)$/.test(verb)) return null;
   if (/^send_|_send_|^launch_|^activate_|^deploy_|^run_modal|^manage_modal|^merge/.test(t)) return g("otherWrites");
-  if (!hard && READ_VERB.test(t)) return null;
+  if (!hard && READ_VERB.test(t) && !NOT_READ.test(t)) return null;
   if (!hard && /^(execute_sql|execute_code|datadog_execute_code|depot_ci_methods|upload_get_url|upload_list|upload_get_download_url)$/.test(t)) return null;
   return g("otherWrites");
 }
@@ -941,7 +997,7 @@ function sessionRelay(project, task) {
  * `ownServer(port)`: whether a local port is served from the session's own
  * checkout (the guard looks it up with lsof); without it every other local
  * API write asks. `bypass`: the session runs on "Bypass permissions" (the
- * hook's `permission_mode`), so routine writes pass (server/relay.js gate).
+ * hook's `permission_mode`), so no write is held back (server/relay.js gate).
  * `relay`: relay covers the session, read from its project and task.
  */
 function check(toolName, toolInput = {}, { policy = loadPolicy(), project = sessionProject(), auto = (project && project.auto) || {}, role: who = process.env.BRIDGE_ROLE || "", task = process.env.BRIDGE_TASK_ID || "", relay: on = sessionRelay(project, task), ownServer = NOT_OWN, branchAt = NO_BRANCH, bypass = false } = {}) {
