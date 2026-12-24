@@ -2173,7 +2173,8 @@ function sessionWorkdir(run) {
  * prompts, and silently inheriting the skip flag would make a button labelled
  * "open in terminal" more dangerous than it reads. Model, effort, fast mode,
  * context window and the role's MCP servers do carry over — those are what
- * the chat is, rather than what it is allowed to do.
+ * the chat is, rather than what it is allowed to do. The other agents resume
+ * their own session as it is.
  */
 function terminalCommand(run, config) {
   const opts = store.jobOpts(config, run);
