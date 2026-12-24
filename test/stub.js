@@ -32,14 +32,15 @@
  *                             a tool call and its result, a second call's text
  *   stub:tasks                run a subagent (its own tool call) and a background
  *                             command, with the task_* events Claude sends
- *   stub:background=<seconds> (a worker's first turn) start a background command
+ *   stub:background=<seconds>[,<id>]  (a worker's first turn, or a message that
+ *                             says it) start background command <id> (bg2)
  *                             before anything else; when it finishes, a turn of
- *                             its own asks for a ticket write, which fails as
- *                             Claude's does ("Stream closed") if stdin has ended
- *                             by then. A message sent while it runs starts a
- *                             turn at once, during which the command finishes
- *                             too late for it: the asking turn follows that
- *                             turn's result
+ *                             its own asks for a ticket write (stub:after=<kind>:
+ *                             a stub:ask kind instead), which fails as Claude's
+ *                             does ("Stream closed") if stdin has ended by then.
+ *                             A message sent while it runs starts a turn at
+ *                             once, during which the command finishes too late
+ *                             for it: the asking turn follows that turn's result
  *   stub:loop=<seconds>       schedule a one-shot prompt (CronCreate) that fires a
  *                             turn of its own that many seconds later, unless the
  *                             process has gone by then (Claude's die with it)
@@ -196,7 +197,8 @@ async function turn(prompt) {
   }
   if (d.exit) process.exit(1);
   if (d.orphan) require("child_process").spawn("sleep", [String([].concat(d.orphan)[0])], { stdio: ["ignore", "inherit", "ignore"], detached: true }).unref();
-  if (d.background && /Read \S+brief\.md/.test(prompt)) backgroundTask(Number([].concat(d.background)[0]) || 1);
+  const bg = (/stub:background=(\S+)/.exec(prompt) || [])[1] || (/Read \S+brief\.md/.test(prompt) && d.background && String([].concat(d.background)[0]));
+  if (bg) backgroundTask(Number(bg.split(",")[0]) || 1, bg.split(",")[1] || "bg2", d.after && String([].concat(d.after)[0]));
   if (d.wait) {
     out({ type: "stream_event", event: { type: "message_start" } });
     out({ type: "stream_event", event: { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "tu1", name: "Bash" } } });
@@ -256,7 +258,8 @@ async function ask(kind) {
   const updates = answer.updatedPermissions || [];
   const rules = updates.filter((u) => u.type !== "setMode");
   const mode = updates.find((u) => u.type === "setMode");
-  say(`answer: ${answer.behavior}${rules.length ? ` always: ${rules.length}` : ""}${mode ? ` mode: ${mode.mode}` : ""}${answer.message ? ` (${answer.message})` : ""}`);
+  const answers = answer.updatedInput && answer.updatedInput.answers;
+  say(`answer: ${answer.behavior}${rules.length ? ` always: ${rules.length}` : ""}${mode ? ` mode: ${mode.mode}` : ""}${answer.message ? ` (${answer.message})` : ""}${answers ? ` answers: ${JSON.stringify(answers)}` : ""}`);
 }
 
 async function stream(n) {
@@ -321,14 +324,14 @@ async function tasks() {
 }
 
 /** Like Claude: the process outlives the turn's result while the command runs, then a turn of its own reads it. */
-function backgroundTask(seconds) {
-  const task = { task_id: "bg2", task_type: "local_bash", description: "Watch CI" };
-  out({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "tu-bg2", name: "Bash", input: { command: "gh pr checks 1 --watch", run_in_background: true } }] } });
-  out({ type: "system", subtype: "task_started", tool_use_id: "tu-bg2", is_backgrounded: true, ...task });
+function backgroundTask(seconds, id = "bg2", after = "") {
+  const task = { task_id: id, task_type: "local_bash", description: "Watch CI" };
+  out({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: `tu-${id}`, name: "Bash", input: { command: "gh pr checks 1 --watch", run_in_background: true } }] } });
+  out({ type: "system", subtype: "task_started", tool_use_id: `tu-${id}`, is_backgrounded: true, ...task });
   out({ type: "system", subtype: "background_tasks_changed", tasks: [task] });
-  out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu-bg2", content: "Command running in background with ID: bg2." }] } });
+  out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: `tu-${id}`, content: `Command running in background with ID: ${id}.` }] } });
   let markRead;
-  background = { over: false, read: new Promise((r) => (markRead = r)), markRead };
+  background = { id, after, over: false, read: new Promise((r) => (markRead = r)), markRead };
   background.timer = setTimeout(() => {
     backgroundEnds();
     busy = busy.then(afterBackground).then(markRead);
@@ -338,7 +341,7 @@ function backgroundTask(seconds) {
 function backgroundEnds() {
   clearTimeout(background.timer);
   background.over = true;
-  out({ type: "system", subtype: "task_notification", task_id: "bg2", tool_use_id: "tu-bg2", status: "completed", summary: 'Background command "Watch CI" completed (exit code 0)' });
+  out({ type: "system", subtype: "task_notification", task_id: background.id, tool_use_id: `tu-${background.id}`, status: "completed", summary: 'Background command "Watch CI" completed (exit code 0)' });
   out({ type: "system", subtype: "background_tasks_changed", tasks: [] });
 }
 
@@ -355,7 +358,7 @@ async function steeredTurn(text) {
 async function afterBackground() {
   out({ type: "system", subtype: "init", session_id: "stub" });
   await sleep(300); // the model's call before its tool call
-  await ask(true);
+  await ask(background.after || true);
   return done("after the background command");
 }
 

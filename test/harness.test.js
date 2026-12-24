@@ -1111,6 +1111,29 @@ test("resumed, Claude settles what the last process left before reading the prom
   assert.ok(JSON.stringify(last.steps).includes("answer: allow"));
 });
 
+test("AskUserQuestion and ExitPlanMode reach you while a background command runs, before the turn's result and after it, in a resumed session too", async () => {
+  const t = await spawnTask("asks-bg", "stub:background=60");
+  await waitFor(resultOut(t.taskId), 10000, "the command running");
+  await api("POST", `/api/runs/${t.taskId}/stop`);
+  await waitFor(idle(t.taskId), 10000, "stopped");
+  // Resumed (Claude settles the last process's task first), the turn starts a command, then asks: before its result.
+  await api("POST", `/api/runs/${t.taskId}/followup`, { text: "stub:resume-notice=bg2\nstub:background=2,bg3\nstub:ask=question\nstub:after=plan" });
+  const pending = (tool) => waitFor(async () => {
+    const a = (await api("GET", `/api/runs/${t.taskId}`)).run.pendingAsk;
+    return a && a.tool === tool && a;
+  }, 10000, `${tool} waiting for you`);
+  const q = await pending("AskUserQuestion");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/answer`, { askId: q.id, behavior: "allow", answers: { "Which store?": "Postgres" } })).ok, true);
+  // After the result the command ends, and the turn Claude starts by itself asks for a plan's approval.
+  const p = await pending("ExitPlanMode");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/answer`, { askId: p.id, behavior: "allow" })).ok, true);
+  await waitFor(idle(t.taskId), 10000, "done");
+  const said = JSON.stringify(await messagesOf(t.taskId));
+  assert.match(said, /answer: allow answers: \{\\"Which store\?\\":\\"Postgres\\"\}/);
+  assert.equal((said.match(/answer: allow/g) || []).length, 2);
+  assert.ok(!said.includes("Stream closed"), said);
+});
+
 test("a /loop's scheduled prompt fires in the same process: stdin stays open for it, and it gets a reply of its own", async () => {
   const t = await spawnTask("looped", "stub:loop=3\nstub:report=ready-for-review");
   await waitFor(async () => (await messagesOf(t.taskId)).filter((m) => m.role === "assistant").length >= 2, 15000, "the scheduled turn");
