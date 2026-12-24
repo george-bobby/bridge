@@ -57,7 +57,7 @@ struct Sidebar: View {
             }
             NavItem(icon: "gearshape", label: "Settings", route: .settings)
                 .overlay(alignment: .trailing) { ServerStatus().padding(.trailing, 10.z).allowsHitTesting(false) }
-                .help(model.connected ? "\(model.liveCount) running · the server at \(API.base.host ?? "localhost"):\(API.base.port ?? 80)" : "Offline: the server isn't answering")
+                .help(model.connected ? "\(model.liveCount) running · the server at \(API.base.host ?? "localhost"):\(String(API.base.port ?? 80))" : "Offline: the server isn't answering")
                 .padding(.horizontal, 10.z).padding(.top, 6.z)
             SidebarFooter()
         }

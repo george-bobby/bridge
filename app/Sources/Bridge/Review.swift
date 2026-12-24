@@ -26,7 +26,6 @@ struct ChangesView: View {
                 if s["behind"].int > 0 { Chip(text: "\(s["behind"].int) behind", icon: "arrow.down", tint: T.accent) }
                 if !s.isNull { Text(verbatim: "\(s["files"].array.count) changed").font(T.ui(12)).foregroundStyle(T.text3) }
                 Spacer()
-                IconButton(icon: "arrow.clockwise", help: "Refresh") { load() }
             }
             .padding(.horizontal, 16.z).frame(height: 40.z)
             Hairline()

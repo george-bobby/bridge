@@ -78,12 +78,12 @@ struct PRBadge: View {
             if !pr.open || pr.draft { Text(pr.stateLabel).font(T.ui(size)).foregroundStyle(pr.stateTint) }
         }
         .fixedSize()
-        .help("\(pr.stateLabel) pull request #\(pr.number)")
+        .help("\(pr.stateLabel) pull request #\(String(pr.number))")
     }
 }
 
-/// The head commit's CI in one word ("passed", "2 failing", "running"),
-/// with the counts behind it in the tooltip.
+/// The head commit's CI as an icon, with the number failing beside a red
+/// one and every count in the tooltip.
 struct ChecksBadge: View {
     let pr: PullRequest
     var size: CGFloat = 11.5
@@ -92,7 +92,7 @@ struct ChecksBadge: View {
         if let (icon, label, tint) = look {
             HStack(spacing: 3.z) {
                 Image(systemName: icon).font(T.ui(size - 1.5, .semibold))
-                Text(label).font(T.ui(size))
+                if !label.isEmpty { Text(verbatim: label).font(T.ui(size)) }
             }
             .foregroundStyle(tint)
             .fixedSize()
@@ -101,9 +101,9 @@ struct ChecksBadge: View {
     }
 
     var look: (String, String, Color)? {
-        if pr.failing { return ("xmark.circle", pr.failCount > 0 ? "\(pr.failCount) failing" : "failing", T.red) }
-        if pr.running { return ("circle.dashed", pr.pendingCount > 0 ? "\(pr.pendingCount) running" : "running", T.orange) }
-        if pr.checks == "SUCCESS" { return ("checkmark.circle", "passed", T.green) }
+        if pr.failing { return ("xmark.circle", pr.failCount > 0 ? "\(pr.failCount)" : "", T.red) }
+        if pr.running { return ("circle.dashed", "", T.orange) }
+        if pr.checks == "SUCCESS" { return ("checkmark.circle", "", T.green) }
         return nil
     }
 
@@ -328,7 +328,7 @@ struct StatusItems: View {
         }
         Divider()
         Button { Task { await model.move(s.id, to: nil) } } label: {
-            Label(model.linkedIssue(s).map { "Follow Linear (\($0.state))" } ?? "Automatic", systemImage: s.placed == nil ? "checkmark" : "wand.and.stars")
+            Label(model.linkedIssue(s).map { "Follow Linear (\($0.state))" } ?? "Automatic", systemImage: s.placed == nil ? "checkmark" : "arrow.uturn.backward")
         }
     }
 }

@@ -117,7 +117,6 @@ struct SkillsSettings: View {
             ProjectPanel(current: project.v) { id in projectOpen.v = false; project.v = id } add: { projectOpen.v = false; model.addProject() }
                 .environment(model)
         }
-        IconButton(icon: "arrow.clockwise", help: "Read the folders again", size: B.small) { Task { await load() } }
         Button { newOpen.v = true } label: { Label("New skill", systemImage: "plus") }
             .buttonStyle(LButton(.primary, small: true))
             .popover(isPresented: $newOpen.v, arrowEdge: .bottom) {
@@ -409,7 +408,6 @@ struct PluginsSettings: View {
     @StateObject private var data = Box(JSON.null)
     @StateObject private var query = Box("")
     @StateObject private var busy = Box(Set<String>())
-    @StateObject private var refreshing = Box(false)
 
     var claude: JSON { data.v["claude"] }
     var available: [JSON] {
@@ -443,8 +441,6 @@ struct PluginsSettings: View {
                 SRow(title: "No plugins installed", detail: "Browse the marketplace below") { EmptyView() }
             }
             ForEach(hits(claude["installed"].array, "claude code"), id: \.self) { p in installedRow(p) }
-        } trailing: {
-            if q.isEmpty { IconButton(icon: "arrow.clockwise", help: "List again from the marketplaces", spinning: refreshing.v, size: B.small) { Task { await load(refresh: true) } } }
         }
     }
 
@@ -547,9 +543,7 @@ struct PluginsSettings: View {
     }
 
     func load(refresh: Bool = false) async {
-        refreshing.v = refresh
         data.v = (try? await API.get("/api/customize/plugins\(refresh ? "?refresh=1" : "")")) ?? .obj(["claude": .obj(["error": .str("Bridge's server didn't answer")])])
-        refreshing.v = false
     }
 
     /// `id` is what the agent's CLI takes; `key` the row's id while it's busy.

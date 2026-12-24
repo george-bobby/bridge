@@ -116,9 +116,7 @@ struct SourceControlView: View {
     var changesSection: some View {
         let files = status.v["files"].array
         return VStack(spacing: 0) {
-            SectionBar(title: "Changes", count: files.count) {
-                IconButton(icon: "arrow.clockwise", help: "Refresh", spinning: busy.v == "load", size: B.small) { load() }
-            }
+            SectionBar(title: "Changes", count: files.count) { EmptyView() }
             ScrollView {
                 if files.isEmpty && !status.v.isNull {
                     Text("No uncommitted changes in the checkout").font(T.ui(12)).foregroundStyle(T.text3).padding(.horizontal, 14.z).padding(.vertical, 8.z).frame(maxWidth: .infinity, alignment: .leading)
@@ -132,7 +130,6 @@ struct SourceControlView: View {
         VStack(spacing: 0) {
             SectionBar(title: "Graph", count: nil) {
                 IconButton(icon: "arrow.down.circle", help: "Fetch", spinning: busy.v == "fetch", size: B.small) { run("fetch") }.disabled(!busy.v.isEmpty)
-                IconButton(icon: "arrow.clockwise", help: "Refresh", size: B.small) { load() }
             }
             CommitGraph(commits: graph.v["commits"].array, selected: pick.v.hasPrefix("commit:") ? String(pick.v.dropFirst(7)) : "") { openCommit($0) }
         }

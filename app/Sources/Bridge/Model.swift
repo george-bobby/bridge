@@ -345,6 +345,8 @@ final class RunBox {
     @ObservationIgnored var stamp = ""
     /// The bytes it came as, for the cache's budget.
     @ObservationIgnored var bytes = 0
+    /// Why the last read failed, shown in place of a transcript never read.
+    var failed = ""
     /// Bumped with every change: what the derived values below were read at.
     @ObservationIgnored private var version = 0
     @ObservationIgnored private var planAt: (Int, Plan)?
@@ -1816,7 +1818,21 @@ final class AppModel {
     }
 
     func fetchRun(_ id: String) async {
-        if let r = try? await Self.load(id, box(id)) { adopt(id, r) }
+        if let r = await read(id) { adopt(id, r) }
+    }
+
+    /// `load`, keeping why it failed on the box (cleared by the next read that works).
+    private func read(_ id: String) async -> JSON? {
+        let b = box(id)
+        do {
+            let r = try await Self.load(id, b)
+            if !b.failed.isEmpty { b.failed = "" }
+            return r
+        } catch {
+            let why = error.localizedDescription
+            if b.failed != why { b.failed = why }
+            return nil
+        }
     }
 
     /// Read a chat's run again (⌘R, ⇧⌘R). `hard` first drops what's held
@@ -1939,7 +1955,7 @@ final class AppModel {
     /// chats mid-request must never show one chat's run or report in another.
     func refreshOpen(task: Bool = true) async {
         let id = openId
-        guard !id.isEmpty, let r = try? await Self.load(id, box(id)), id == openId else { return }
+        guard !id.isEmpty, let r = await read(id), id == openId else { return }
         adopt(id, r)
         await refreshPanes()
         guard task else { return }

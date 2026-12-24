@@ -999,23 +999,33 @@ struct SourceSettings: View {
 
     var githubLogin: String? { model.pulls["login"].nonEmpty ?? id["github"]["login"].nonEmpty }
 
+    /// Who the feed reads as (one account, or all of gh's) and who chats open PRs as (gh's active account, unless their project picks one).
+    var githubDetail: String {
+        guard let login = githubLogin else { return "Run gh auth login in a terminal" }
+        let active = id["github"]["login"].nonEmpty ?? login
+        let n = model.githubAccounts.count
+        let reads = model.pulls["login"].string.isEmpty && n > 1 ? "all \(n) of gh's accounts" : "@\(login)"
+        return "Bridge reads PRs as \(reads); chats open them as @\(active) unless their project picks an account. Branches start with \(id["derived"]["BRANCH_PREFIX"].nonEmpty ?? active)/"
+    }
+
     var github: some View {
         let login = githubLogin
         return VStack(alignment: .leading, spacing: 0) {
             SourceHeader(kind: .github, title: "GitHub", detail: "Your pull requests, checks and reviews, through gh's login", connected: login != nil, status: login.map { "@\($0)" } ?? "")
             SSection(title: "") {
-                SRow(title: login == nil ? "Not signed in" : "Signed in with gh", detail: login == nil ? "Run gh auth login in a terminal" : "Bridge reads and opens PRs as @\(login!); branches start with \(id["derived"]["BRANCH_PREFIX"].nonEmpty ?? login!)/") {
+                SRow(title: login == nil ? "Not signed in" : "Signed in with gh", detail: githubDetail) {
                     if login == nil {
                         Button { ConsoleStore.shared.add(NSHomeDirectory()) } label: { Label("Open terminal", systemImage: "terminal") }.buttonStyle(LButton())
-                    } else {
-                        IconButton(icon: "arrow.clockwise", help: "Check again", size: B.small) { Task { await model.load("pulls", refresh: true); await model.loadIdentity(refresh: true); await model.loadGithubAccounts() } }
                     }
                 }
                 defaultAccount
             }
         }
         .task { await model.loadGithubAccounts() }
-        .onReload { await model.loadGithubAccounts(refresh: $0) }
+        .onReload { fresh in
+            await model.loadGithubAccounts(refresh: fresh)
+            await model.loadIdentity(refresh: fresh)
+        }
     }
 
     /// With two or more gh accounts: what the feed reads, all of them ("") or one, unless the GitHub page picks otherwise.

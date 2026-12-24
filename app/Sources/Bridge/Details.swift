@@ -426,7 +426,6 @@ struct PRActivitySection: View {
                 Text("Pull request").font(T.ui(11.5, .semibold)).foregroundStyle(T.text3)
                 if urls.count > 1 { picker }
                 Spacer()
-                IconButton(icon: "arrow.clockwise", help: "Refresh from GitHub", spinning: loading.v, size: B.mini) { Task { await reload(true) } }
             }
             if let failed { LoadError(title: "Couldn't load the pull request", message: failed, compact: true) { Task { await reload(true) } } }
             if let pr {

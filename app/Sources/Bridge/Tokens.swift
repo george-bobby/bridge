@@ -216,8 +216,6 @@ struct SpendSection: View {
         } trailing: {
             HStack(spacing: 6.z) {
                 SSelect(value: period.v, choices: Self.periods) { p in period.v = p; load() }
-                IconButton(icon: "arrow.clockwise", help: "Read the logs again", spinning: loading.v, size: B.small) { load(refresh: true) }
-                    .disabled(loading.v)
             }
         }
         .task { load() }

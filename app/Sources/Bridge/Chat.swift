@@ -323,7 +323,10 @@ private struct TranscriptScroll: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 26.z) {
-                    if run.isNull {
+                    if run.isNull && !box.failed.isEmpty {
+                        LoadError(title: "Couldn't load this chat", message: box.failed) { Task { await model.reloadRun(runId, hard: false) } }
+                            .frame(maxWidth: 460.z).padding(40.z).frame(maxWidth: .infinity)
+                    } else if run.isNull {
                         ProgressView().controlSize(.small.z).frame(maxWidth: .infinity).padding(40.z)
                     } else if messages.isEmpty {
                         let orchestrator = model.sessions.first { $0.id == runId }?.isOrchestrator ?? false

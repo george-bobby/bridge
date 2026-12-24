@@ -30,7 +30,6 @@ final class ComposerData: ObservableObject {
     @Published var loadingFiles: Set<String> = []
     @Published var fileErrors: [String: String] = [:]
     @Published var commands: [String: [JSON]] = [:]
-    @Published var refreshingModels = false
     /// Snapshot hook: which picker to open ("model", "access", "context").
     @Published var snapshotOpen = ""
 
@@ -351,12 +350,6 @@ extension AppModel {
         if id.isEmpty { return agent == .claude ? "Default" : agent.label }
         return modelItem(agent, id)?.label ?? id
     }
-
-    func refreshAgents() async {
-        ComposerData.shared.refreshingModels = true
-        await loadAgents(refresh: true)
-        ComposerData.shared.refreshingModels = false
-    }
 }
 
 enum Effort {
@@ -527,9 +520,6 @@ struct ModelPanel: View {
                             onTab: { fwd in cycle(fwd) },
                             onSide: { fwd in cycle(fwd) })
                     .frame(height: 20.z)
-                IconButton(icon: "arrow.clockwise", help: "Fetch every agent's model list again", spinning: data.refreshingModels) {
-                    Task { await model.refreshAgents() }
-                }
             }
             .padding(.horizontal, 12.z).frame(height: 44.z)
             tabs.padding(.horizontal, 10.z).padding(.bottom, 8.z)
@@ -588,10 +578,7 @@ struct ModelPanel: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 1) {
-                    if items.isEmpty && !entries.contains(where: { if case .empty = $0 { return true }; return false }) {
-                        Text(model.agentCatalog.isNull ? "Loading models…" : "No models match \"\(intent.query)\"").font(T.ui(12.5)).foregroundStyle(T.text3)
-                            .frame(maxWidth: .infinity).padding(.vertical, 30.z)
-                    }
+                    if items.isEmpty && !entries.contains(where: { if case .empty = $0 { return true }; return false }) { noRows }
                     ForEach(entries) { e in entryView(e).id(e.id) }
                 }
                 .padding(6.z)
@@ -603,6 +590,17 @@ struct ModelPanel: View {
                 return h + 30
             })))
             .onChange(of: hi.v) { if items.indices.contains(hi.v) { proxy.scrollTo(items[hi.v].id) } }
+        }
+    }
+
+    /// No rows: the catalog is on its way, failed, or nothing matches.
+    @ViewBuilder var noRows: some View {
+        if model.agentCatalog.isNull && !model.agentCatalogError.isEmpty {
+            LoadError(title: "Couldn't load the models", message: model.agentCatalogError, compact: true) { Task { await model.loadAgents() } }
+                .padding(6.z)
+        } else {
+            Text(model.agentCatalog.isNull ? "Loading models…" : "No models match \"\(intent.query)\"").font(T.ui(12.5)).foregroundStyle(T.text3)
+                .frame(maxWidth: .infinity).padding(.vertical, 30.z)
         }
     }
 
@@ -1471,7 +1469,7 @@ struct PromptEditor: View {
         }
         return hits.prefix(60).map { c in
             let src = c["source"].string
-            let icon = src == "built-in" ? "command" : src == "plugin" ? "puzzlepiece.extension" : src == "command" ? "terminal" : "wand.and.stars"
+            let icon = src == "built-in" ? "command" : src == "plugin" ? "puzzlepiece.extension" : src == "command" ? "terminal" : "graduationcap"
             let tint = src == "built-in" ? T.text2 : src == "plugin" ? T.purple : T.yellow
             let scope = c["scope"].string
             return TriggerItem(id: c["name"].string, lead: .symbol(icon, tint), title: "/" + c["name"].string, subtitle: c["description"].string,

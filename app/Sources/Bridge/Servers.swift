@@ -321,9 +321,6 @@ struct MCPSettings: View {
                 }
             }
             Spacer()
-            IconButton(icon: "arrow.clockwise", help: "Check every server again", spinning: store.checking(agent), size: B.small) {
-                Task { await store.load(agent, refresh: true) }
-            }
             Button { model.mcpSheet = .add(agent) } label: { Label("Add server", systemImage: "plus") }
                 .buttonStyle(LButton(.primary, small: true))
                 .disabled(!l["installed"].bool && !l.isNull)
@@ -931,7 +928,6 @@ struct MCPToolsSheet: View {
             }
             Spacer()
             SearchField(placeholder: "Filter tools", text: $query.v).frame(width: 180.z)
-            IconButton(icon: "arrow.clockwise", help: "List again", spinning: data == nil) { Task { await store.loadTools(server, run: run, refresh: true) } }
             IconButton(icon: "xmark", help: "Close (Esc)") { model.mcpSheet = nil }
         }
         .padding(.horizontal, 16.z).padding(.vertical, 12.z)

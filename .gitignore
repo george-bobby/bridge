@@ -1,9 +1,10 @@
 # ─── Secrets and machine-specific configuration ──────────────────────────────
 # Every Slack member id, Linear slug and absolute path lives here. .env.example
-# is the committed documentation for it.
+# is the committed documentation for it; every other .env.* (a backup, a
+# local override) holds keys too.
 .env
-.env.local
-.env.*.local
+.env.*
+!.env.example
 
 # ─── Runtime state ───────────────────────────────────────────────────────────
 # Everything the dashboard writes: config.json and runs/ (chat transcripts,
