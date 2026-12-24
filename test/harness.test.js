@@ -1007,6 +1007,28 @@ test("a background command that outlives the turn keeps the session's stdin: it 
   assert.ok(!steps.includes("Stream closed"), steps);
 });
 
+test("a message sent while the session only waits on its background command starts a turn at once; the command ending in it is read by a turn after, which can still ask", async () => {
+  const t = await spawnTask("steer-wait", "stub:background=60\nstub:report=ready-for-review");
+  const reply = async () => (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((x) => x.role === "assistant").pop();
+  await waitFor(async () => {
+    const m = await reply();
+    return m.state === "done" && (m.tasks || []).some((x) => x.id === "bg2" && x.status === "running");
+  }, 10000, "the turn's result, its command still running");
+  const r = await api("POST", `/api/runs/${t.taskId}/followup`, { text: "is it merged yet?", mode: "steer" });
+  assert.equal(r.steered, true, "the waiting session takes the message, not the queue");
+  await waitFor(async () => (await reply()).steps.some((s) => s.kind === "text" && s.text === "Steered: is it merged yet?"), 5000, "the steered turn");
+  const ask = await waitFor(async () => (await api("GET", `/api/runs/${t.taskId}`)).run.pendingAsk, 10000, "the ask of the turn that reads the command");
+  assert.equal((await reply()).state, "running", "a turn after the result shows as working");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/answer`, { askId: ask.id, behavior: "allow" })).ok, true);
+  await waitFor(idle(t.taskId), 10000, "the session ending after that turn");
+  const m = await reply();
+  assert.equal(m.state, "done");
+  assert.equal(m.steps.find((s) => s.kind === "steer").state, "read");
+  const steps = JSON.stringify(m.steps);
+  assert.ok(steps.includes("answer: allow"), steps);
+  assert.ok(!steps.includes("Stream closed"), steps);
+});
+
 /** The app's Delta.apply (app/Sources/Bridge/Core.swift), for the test below. */
 function applyDelta(d, run) {
   const m = [...run.messages].reverse().find((x) => x.id === d.msgId);

@@ -1002,7 +1002,8 @@ function resumeHeld(config = store.readConfig()) {
  * stdin mid-turn); it shows in the reply as a `steer` step, marked read when
  * the session echoes it back. Codex, Cursor and Devin run a turn as one
  * process with its prompt closed off, so for them, for a slash command, and
- * once a Claude turn has already finished, it is queued instead (`steered: false`).
+ * once a Claude turn has already finished, it is queued instead (`steered: false`),
+ * unless that session only waits on a background task: then it starts a turn.
  */
 function steer(runId, text, { config }) {
   const job = running.get(runId);
@@ -1724,17 +1725,35 @@ function wire(child, runId, msgId, kind, gate = null) {
   /* -- ending stdin ---------------------------------------------------------
    * Claude outlives its `result` while a background command or subagent runs
    * (`background_tasks_changed` lists them on every change), then starts a
-   * turn of its own to read them. Its permission prompts travel on stdin, as
-   * the app's stop_task does: once stdin has ended Claude fails a prompt at
-   * once ("Tool permission request failed: AbortError: Stream closed") and a
-   * stop never arrives. So stdin is kept open until none runs and a turn's
-   * result ends it, or 15s after the last one ends with no turn begun. */
-  let background = 0;
+   * turn of its own to read one that ended. One that ends mid-turn is read in
+   * that turn (its notice echoed back) or, too late for it, in a turn right
+   * after its result. Their permission prompts travel on stdin, as the app's
+   * stop_task does: once stdin has ended Claude fails a prompt at once ("Tool
+   * permission request failed: AbortError: Stream closed") and a stop never
+   * arrives. So stdin is kept open while one runs or its notice is unread, and
+   * a message steered in meanwhile starts a turn at once. A turn's result ends
+   * it once neither holds, or 15s after with no turn begun (a stopped task
+   * starts none). */
+  let background = new Set();
+  const unread = new Set();
   let keptOpen = false;
   let inTurn = false;
+  const awaitTurn = () => {
+    if (!owner) return;
+    clearTimeout(owner.linger);
+    owner.linger = setTimeout(() => {
+      unread.clear();
+      endInput();
+    }, 15000);
+    owner.linger.unref();
+  };
   const endInput = () => {
-    keptOpen = background > 0;
-    if (keptOpen) return;
+    keptOpen = background.size > 0 || unread.size > 0;
+    if (owner) owner.live = keptOpen && !!owner.steer;
+    if (keptOpen) {
+      if (!background.size) awaitTurn();
+      return;
+    }
     try {
       child.stdin.end();
     } catch {
@@ -1766,17 +1785,21 @@ function wire(child, runId, msgId, kind, gate = null) {
     }
 
     if (ev.type === "system" && ev.subtype === "background_tasks_changed") {
-      background = Array.isArray(ev.tasks) ? ev.tasks.length : 0;
-      if (!background && keptOpen && !inTurn && owner) {
-        clearTimeout(owner.linger);
-        owner.linger = setTimeout(endInput, 15000);
-        owner.linger.unref();
-      }
+      const now = new Set((Array.isArray(ev.tasks) ? ev.tasks : []).map((t) => t.task_id));
+      if (inTurn) for (const id of background) if (!now.has(id)) unread.add(id);
+      background = now;
+      if (!background.size && keptOpen && !inTurn) awaitTurn();
       return;
     }
     if (ev.type === "system" && ev.subtype === "init") {
       inTurn = true;
-      if (keptOpen && owner) clearTimeout(owner.linger);
+      unread.clear();
+      // A turn after the result (its own, or a message's): the reply works again.
+      if (keptOpen && owner) {
+        clearTimeout(owner.linger);
+        commit((m) => (m.state = "running"));
+        bus.broadcast("run-updated", { runId });
+      }
     }
     if (ev.type === "system" && ev.subtype === "init" && ev.bridgeAgent && ev.session_id) {
       commit((m, run) => {
@@ -1860,8 +1883,11 @@ function wire(child, runId, msgId, kind, gate = null) {
       return;
     }
 
-    // A user message echoed back: the opening prompt, or a steer now read.
+    // A user message echoed back: the opening prompt, a steer now read, or a
+    // background task's notice read mid-turn.
     if (ev.type === "user" && ev.message && typeof ev.message.content === "string") {
+      const notice = /^<task-notification>\s*<task-id>([^<]+)<\/task-id>/.exec(ev.message.content);
+      if (notice) unread.delete(notice[1]);
       onEcho(ev.message.content);
       return;
     }

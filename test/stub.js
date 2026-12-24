@@ -35,7 +35,10 @@
  *   stub:background=<seconds> start a background command and end the turn; when
  *                             it finishes, a turn of its own asks for a ticket
  *                             write, which fails as Claude's does ("Stream
- *                             closed") if stdin has ended by then
+ *                             closed") if stdin has ended by then. A message
+ *                             sent while it runs starts a turn at once, during
+ *                             which the command finishes too late for it: the
+ *                             asking turn follows that turn's result
  *   stub:artifact             write chart.html in the chat's artifacts folder and
  *                             show it with `bridge artifact`, twice, as a Bash call
  *   stub:orphan=<seconds>     leave a `sleep` holding stdout open that long
@@ -79,7 +82,7 @@ const out = (o) => process.stdout.write(JSON.stringify(o) + "\n");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let waitingAnswer = null;
 let inputClosed = false;
-let background = null; // stub:background's command, until the turn that reads it is done
+let background = null; // stub:background's command: `over` once it ends, `read` once a turn has read it
 const replay = process.argv.includes("--replay-user-messages");
 let steerBox = null; // messages steered into the wait in progress
 const echo = (content) => replay && out({ type: "user", isReplay: true, message: { role: "user", content } });
@@ -292,13 +295,34 @@ function backgroundTask(seconds) {
   out({ type: "system", subtype: "task_started", tool_use_id: "tu-bg2", is_backgrounded: true, ...task });
   out({ type: "system", subtype: "background_tasks_changed", tasks: [task] });
   out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu-bg2", content: "Command running in background with ID: bg2." }] } });
-  background = sleep(seconds * 1000).then(() => (busy = busy.then(afterBackground)));
+  let markRead;
+  background = { over: false, read: new Promise((r) => (markRead = r)), markRead };
+  background.timer = setTimeout(() => {
+    backgroundEnds();
+    busy = busy.then(afterBackground).then(markRead);
+  }, seconds * 1000);
+}
+
+function backgroundEnds() {
+  clearTimeout(background.timer);
+  background.over = true;
+  out({ type: "system", subtype: "task_notification", task_id: "bg2", tool_use_id: "tu-bg2", status: "completed", summary: 'Background command "Watch CI" completed (exit code 0)' });
+  out({ type: "system", subtype: "background_tasks_changed", tasks: [] });
+}
+
+/** A message sent while the command runs: a turn at once, ending with the command still unread. */
+async function steeredTurn(text) {
+  out({ type: "system", subtype: "init", session_id: "stub" });
+  echo(text);
+  backgroundEnds();
+  say(`Steered: ${text}`);
+  done("steered");
+  busy = busy.then(afterBackground).then(background.markRead);
 }
 
 async function afterBackground() {
-  out({ type: "system", subtype: "task_notification", task_id: "bg2", tool_use_id: "tu-bg2", status: "completed", summary: 'Background command "Watch CI" completed (exit code 0)' });
-  out({ type: "system", subtype: "background_tasks_changed", tasks: [] });
   out({ type: "system", subtype: "init", session_id: "stub" });
+  await sleep(300); // the model's call before its tool call
   // Claude Code's sendRequest: `if (this.inputClosed) throw new AbortError("Stream closed")`, before anything is written.
   if (inputClosed) {
     out({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "tu-late", name: "Bash", input: { command: "gh issue create --title stub" } }] } });
@@ -345,13 +369,14 @@ function claude() {
         const content = typeof m.message.content === "string" ? m.message.content : JSON.stringify(m.message.content);
         if (process.env.STUB_LOG) fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ prompt: content, pid: process.pid, env: { BRIDGE_ROLE: process.env.BRIDGE_ROLE, BRIDGE_TASK_ID: process.env.BRIDGE_TASK_ID } }) + "\n");
         if (steerBox) steerBox.push(content);
+        else if (background && !background.over) busy = busy.then(() => steeredTurn(content));
         else busy = busy.then(() => turn(content));
       }
     }
   });
   process.stdin.on("end", () => {
     inputClosed = true;
-    Promise.resolve(background)
+    Promise.resolve(background && background.read)
       .then(() => busy)
       .then(() => process.exit(0));
   });
