@@ -589,8 +589,7 @@ struct PaneView: View {
     var full: some View {
         VStack(spacing: 0) {
             if model.isSplit { PaneHeader(pane: pane, focused: focused, width: width).transition(.opacity) }
-            ZStack { PaneContent(run: pane.run, tab: pane.tab).id(pane.run + "|" + pane.tab).transition(.opacity) }
-                .animation(M.page, value: pane.run + "|" + pane.tab)
+            ZStack { PaneContent(run: pane.run, tab: pane.tab).id(pane.run + "|" + pane.tab) }
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .clipped()
             if drawer {
