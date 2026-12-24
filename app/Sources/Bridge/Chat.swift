@@ -140,10 +140,21 @@ struct SessionTabs: View {
     /// tabs other than the current one are icons, rather than the strip widening the page.
     var crowded: Bool {
         if narrow { return true }
-        let labels = ["Chat", "Changes"] + (model.terminalTabs.contains(runId) ? ["Terminal"] : []) + (model.browserTabs[runId] ?? []).map { model.web.existing($0.id)?.label ?? $0.url }
-            + (model.taskTabs[runId] ?? []).map { model.agentTask(runId, $0)?.title ?? "Task" } + (model.artifactTabs[runId] ?? []).map { model.artifact(runId, $0)?.title ?? "Artifact" }
-        let need = labels.reduce(CGFloat(48)) { $0 + CGFloat(min($1.count, pane == nil ? 26 : 18)) * (pane == nil ? 7 : 6.5) + (pane == nil ? 52 : 44) }
+        let cap = pane == nil ? 26 : 18
+        let perChar: CGFloat = pane == nil ? 7 : 6.5
+        let pad: CGFloat = pane == nil ? 52 : 44
+        let need = labels.reduce(CGFloat(48)) { sum, label in sum + CGFloat(min(label.count, cap)) * perChar + pad }
         return need.z > room.v
+    }
+
+    /// Every tab's label, in the strip's order (split up for CI's slower type-checker).
+    var labels: [String] {
+        var out = ["Chat", "Changes"]
+        if model.terminalTabs.contains(runId) { out.append("Terminal") }
+        out += (model.browserTabs[runId] ?? []).map { model.web.existing($0.id)?.label ?? $0.url }
+        out += (model.taskTabs[runId] ?? []).map { model.agentTask(runId, $0)?.title ?? "Task" }
+        out += (model.artifactTabs[runId] ?? []).map { model.artifact(runId, $0)?.title ?? "Artifact" }
+        return out
     }
 
     var body: some View {

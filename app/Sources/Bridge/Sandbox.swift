@@ -125,7 +125,7 @@ enum ArtifactDocument {
     /// to quirks mode); the page's own styles still win (`:where` is zero specificity).
     static func inject(_ html: String) -> String {
         if let r = html.range(of: #"^\s*<!doctype[^>]*>"#, options: [.regularExpression, .caseInsensitive]) {
-            return html[r] + head + html[r.upperBound...]
+            return String(html[r]) + head + String(html[r.upperBound...])
         }
         return head + html
     }
