@@ -242,7 +242,7 @@ const claude = (ago, steps, o = {}) => ({
   durationMs: o.ms || 0,
   turns: o.turns || 0,
   usage: { input: 0, output: o.out || 0, cacheRead: o.ctx || 0, cacheWrite: 0, thinking: 0, ...(o.ctx ? { context: o.ctx } : {}) },
-  ...(o.ctx ? { contextWindow: 200000 } : {}),
+  ...(o.ctx ? { contextWindow: 1000000 } : {}),
   workdir: o.workdir || REPO,
   ...(o.tasks ? { tasks: o.tasks } : {}),
 });
@@ -827,18 +827,18 @@ const agents = () => [
   {
     id: "claude", label: "Claude", installed: true, version: "2.3.1",
     models: [
-      { id: "opus", label: "Opus 5.5", hint: "For complex work and everyday tasks · → claude-opus-5-5 · 1M context", efforts: ["low", "medium", "high", "xhigh"], fast: true, alias: true, group: "Latest" },
-      { id: "sonnet", label: "Sonnet 5.5", hint: "Most efficient for simpler tasks · → claude-sonnet-5-5 · 1M context", efforts: ["low", "medium", "high", "xhigh", "max"], fast: false, alias: true, group: "Latest" },
+      { id: "opus", label: "Opus 5.5", hint: "For complex work and everyday tasks · → claude-opus-5-5 · 1M context", efforts: ["low", "medium", "high", "xhigh"], fast: true, alias: true, group: "Latest", windows: [200000, 1000000] },
+      { id: "sonnet", label: "Sonnet 5.5", hint: "Most efficient for simpler tasks · → claude-sonnet-5-5 · 1M context", efforts: ["low", "medium", "high", "xhigh", "max"], fast: false, alias: true, group: "Latest", windows: [200000, 1000000] },
       { id: "haiku", label: "Haiku 5.5", hint: "Fastest for quick answers · → claude-haiku-5-5", efforts: ["low", "medium", "high"], fast: false, alias: true, group: "Latest" },
-      { id: "claude-opus-5", label: "Opus 5", hint: "For complex tasks · 1M context", efforts: ["low", "medium", "high", "xhigh", "max"], fast: true, group: "Versions" },
+      { id: "claude-opus-5", label: "Opus 5", hint: "For complex tasks · 1M context", efforts: ["low", "medium", "high", "xhigh", "max"], fast: true, group: "Versions", windows: [200000, 1000000] },
       { id: "claude-haiku-4-5", label: "Haiku 4.5", hint: "claude-haiku-4-5 · 200k context", efforts: [], fast: false, group: "Versions" },
     ],
   },
   {
     id: "codex", label: "Codex", installed: true, version: "codex-cli 0.172.0",
     models: [
-      { id: "gpt-5.3-codex", label: "GPT-5.3 Codex", hint: "Optimised for agentic coding", efforts: ["low", "medium", "high", "xhigh", "max", "ultra"], effort: "medium", fast: true, tier: "priority" },
-      { id: "gpt-5.6-sol", label: "GPT-5.6 Sol", hint: "Previous generation model for coding and everyday work", efforts: ["low", "medium", "high"], effort: "medium", fast: false },
+      { id: "gpt-5.3-codex", label: "GPT-5.3 Codex", hint: "Optimised for agentic coding", efforts: ["low", "medium", "high", "xhigh", "max", "ultra"], effort: "medium", fast: true, tier: "priority", windows: [272000, 872000] },
+      { id: "gpt-5.6-sol", label: "GPT-5.6 Sol", hint: "Previous generation model for coding and everyday work", efforts: ["low", "medium", "high"], effort: "medium", fast: false, windows: [272000, 872000] },
     ],
   },
   {
@@ -857,6 +857,7 @@ const agents = () => [
       { id: "claude-opus-5.5", label: "Claude Opus 5.5", hint: "High cost · 1M context", effort: "medium", efforts: ["low", "medium", "high", "xhigh", "max"], fast: true, variants: variants("claude-opus-5-5", ["low", "medium", "high", "xhigh", "max"], "fast") },
       { id: "gpt-6-sol", label: "GPT-6 Sol", hint: "Med cost · 1M context", effort: "medium", efforts: ["none", "low", "medium", "high", "xhigh", "max"], fast: true, variants: variants("gpt-6-sol", ["none", "low", "medium", "high", "xhigh", "max"], "priority") },
       { id: "kimi-k2.7", label: "Kimi K2.7", hint: "Low cost · 262k context", efforts: [], fast: false, variants: [{ id: "kimi-k2-7", effort: "", fast: false }] },
+      { id: "glm-5.2", label: "GLM-5.2", hint: "Low cost · 1M context", effort: "high", efforts: ["high", "max"], fast: false, windows: [200000, 1000000], variants: ["", "-1m"].flatMap((w) => ["high", "max"].map((e) => ({ id: `glm-5-2${e === "high" ? "" : `-${e}`}${w}`, effort: e, fast: false, window: w ? 1000000 : 200000 }))) },
     ],
   },
 ];

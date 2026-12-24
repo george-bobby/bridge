@@ -277,13 +277,13 @@ enum Lane: Hashable, Identifiable {
     }
 }
 
-let needsStatuses: Set<String> = ["needs-input", "blocked", "worker-gone", "usage-limit", "idle-without-report"]
+let needsStatuses: Set<String> = ["needs-input", "blocked", "worker-gone", "usage-limit", "idle-without-report", "agent-error"]
 let settledStatuses: Set<String> = ["ready-for-review", "pushed-follow-up", "idle", "stopped", "cleaned", "imported", "forked"]
 
 let statusLabels: [String: String] = [
     "ready-for-review": "Ready", "needs-input": "Needs input", "blocked": "Blocked", "pushed-follow-up": "Pushed",
-    "idle-without-report": "No report", "worker-gone": "Lost", "usage-limit": "Usage limit",
-    "working": "Working", "cleaned": "Cleaned up", "stopped": "Stopped", "idle": "Replied",
+    "idle-without-report": "No report", "worker-gone": "Lost", "usage-limit": "Usage limit", "agent-error": "Agent error",
+    "working": "Working", "retrying": "Retrying", "cleaned": "Cleaned up", "stopped": "Stopped", "idle": "Replied",
 ]
 
 // MARK: - Routes
@@ -896,7 +896,8 @@ final class AppModel {
         let p = pr(for: s.prUrl)
         if let p, !p.open { return .done }
         if isAwaiting(s) || needsStatuses.contains(st) { return .needs }
-        if isLive(s) || st == "working" { return .doing }
+        // Retrying: Bridge runs its failed turn again once the agent answers.
+        if isLive(s) || st == "working" || st == "retrying" { return .doing }
         // A linked Linear issue is the source of truth for where the work
         // stands, once nothing live says otherwise (a manual move still wins).
         if let issue = linkedIssue(s) { return Column(linear: issue.status) }

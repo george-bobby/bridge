@@ -6,6 +6,7 @@
  * which owns the state; this script holds none.
  *
  *   bridge spawn --repo <path> --title "<t>" (--brief "<text>" | --brief-file <f>) [--branch b] [--agent a] [--agent-model m] [--mode plan|manual|acceptEdits|bypassPermissions] [--no-start]
+ *                                            --agent-model: that agent's model from the first turn on (an id it doesn't list is refused with the ones it does)
  *   bridge usage                              compact plan usage for every agent
  *   bridge agent <id> <agent> [--model m]     switch that chat on its next turn
  *   bridge slack <slack thread url>           start a worker on a Slack thread
@@ -154,10 +155,6 @@ async function main() {
         if (!AGENTS.includes(String(flags.agent))) die("--agent is claude, codex, cursor or devin");
         opts.agent = String(flags.agent);
       }
-      if (flags["agent-model"]) {
-        if (flags.agent === "claude") opts.model = String(flags["agent-model"]);
-        else opts.agentModel = String(flags["agent-model"]);
-      }
       if (flags.mode && !MODES.includes(String(flags.mode))) die(`--mode is ${MODES.join(", ")}`);
       const out = await call("POST", "/api/tasks", {
         repo: typeof flags.repo === "string" ? path.resolve(flags.repo) : undefined,
@@ -165,6 +162,8 @@ async function main() {
         brief,
         branch: flags.branch,
         opts,
+        // For whichever agent it runs on, the project's when --agent is left out.
+        model: typeof flags["agent-model"] === "string" ? flags["agent-model"] : undefined,
         mode: flags.mode ? String(flags.mode) : undefined,
         start: !flags["no-start"],
         by: BY,

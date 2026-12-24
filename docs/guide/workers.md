@@ -23,6 +23,7 @@ Other ways to start a worker:
 - **Its own worktree**: a folder beside the repository (`<repo>-worktrees/<branch>`), on its own branch named after your GitHub login and the task. A folder that isn't a git checkout, like Default's, is worked in place.
 - **Working a ticket**: a worker handed a Linear issue or Slack thread follows the house rules (Settings › Rules) and its project's memory: check the work isn't already done, find a bug's root cause, plan a large change with you or build a small one, verify it on the running app, open the PR and see it through review and CI.
 - **Its report**: a worker that changes code keeps a short report: its status, a TL;DR, what it changed and verified, open questions and action requests. The report shows in the chat's Details, not as a line in the chat, and its questions and requests land in your Inbox. A worker that only answers a question just answers.
+- **When its agent fails**: if the agent itself fails a turn (its service refuses this Mac's IP, the network is down, its login ran out, a rate limit), the reply shows the agent's own error and the worker isn't asked for a report. For a failure that passes, the chat says Retrying and Bridge runs the turn again, in the same session, once the agent answers again: checked after 30 seconds, then less often, for about two hours. A message you send meanwhile waits for it; Retry or Resume under the reply goes at once. Anything else, or one that outlasts that, shows Agent error with Resume in your Inbox.
 - **No cap**: every task starts at once, each in its own worktree unless you picked an existing worktree or the local checkout.
 
 ## The chat
@@ -54,7 +55,7 @@ Bridge keeps a checkpoint of a worker's files at the start of every turn (whatev
 - `⌘.`, or the stop square, stops the turn.
 - The arrow beside the send button lists the ways to send for the chat as it is (Send, or Steer, Queue and Interrupt and Send while a turn runs), each with its keys; hover the send button to see the keys too.
 
-The pickers under the message box set the chat's agent, model, thinking and fast mode, and its permissions (see [Inbox and relay](inbox.md)). In the model picker, `↑` and `↓` move through the models and `←` and `→` switch the agent tabs; Thinking and Fast mode at its foot offer only what the chat's model has, and stay set when you switch models. Typing a level or "fast" with a model's name ("opus max fast") picks all three at once. The context meter shows how full the chat's context is, and compacts it (see [Tokens and usage](tokens.md)).
+The pickers under the message box set the chat's agent, model, thinking, fast mode and context window, and its permissions (see [Inbox and relay](inbox.md)). In the model picker, `↑` and `↓` move through the models and `←` and `→` switch the agent tabs; Thinking, Fast mode and Context at its foot offer only what the chat's model has, and stay set when you switch models. Every chat runs in the largest context window its model offers (1M for Claude, Codex's long context, Devin's 1M models); Context switches a chat to the model's standard window where it has two. Typing a level or "fast" with a model's name ("opus max fast") picks all three at once. The context meter shows how full the chat's context is, and compacts it (see [Tokens and usage](tokens.md)).
 
 ## Tabs
 

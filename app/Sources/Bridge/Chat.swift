@@ -1105,7 +1105,7 @@ struct Composer: View {
         HStack(spacing: Self.gap) {
             Button { Attachment.pick().forEach { add($0) } } label: { ComposerChip(icon: "paperclip", text: "") }
                 .buttonStyle(.plain).help("Attach images or files (or paste / drop them here)")
-            AgentModelPicker(agent: agent, modelId: value(agent == .claude ? "model" : "agentModel").string, effort: value("effort").string, fast: value("fast").bool,
+            AgentModelPicker(agent: agent, modelId: value(agent == .claude ? "model" : "agentModel").string, effort: value("effort").string, fast: value("fast").bool, window: value("window").string,
                              pick: { a, m, o in pickModel(a, m, was: agent, with: o) }, tune: { o in Task { await model.setOpts(runId, o) } }, compact: compact)
             AccessPicker(agent: agent, mode: value("permissionMode").string, compact: access ?? compact) { m in Task { await model.setOpts(runId, ["permissionMode": m]) } }
         }

@@ -283,7 +283,7 @@ async function handle(req, res) {
         // An orchestrator's worker starts in its own project (its checkout when no repo is named).
         const scope = by ? roster.spawnScope(by, body.repo) : { repo: body.repo };
         if (scope.why) return forbid(scope.why);
-        return ok(await harness.spawnTask({ repo: scope.repo, title: body.title, brief: body.brief, branch: body.branch, base: body.base, workspace: body.workspace, opts: body.opts, mode: body.mode, start: body.start !== false }));
+        return ok(await harness.spawnTask({ repo: scope.repo, title: body.title, brief: body.brief, branch: body.branch, base: body.base, workspace: body.workspace, opts: body.opts, model: body.model, mode: body.mode, start: body.start !== false }));
       }
       if (req.method === "GET" && p === "/api/inbox") return ok(harness.inbox());
       if (req.method === "POST" && p === "/api/inbox/bulk") return ok(await harness.bulk(String(body.action || ""), Array.isArray(body.ids) ? body.ids.slice(0, 500) : []));
@@ -1008,8 +1008,10 @@ async function handle(req, res) {
         const body = JSON.parse((await readBody(req)) || "{}");
         const why = outOfScope(body, { self: true });
         if (why) return sendJson(res, 403, { ok: false, error: why });
-        const clean = store.sanitizeJobOpts({ agent: body.agent, agentModel: body.model == null ? "" : body.model });
+        const clean = store.sanitizeJobOpts({ agent: body.agent });
         if (!clean.agent) throw new Error("agent is claude, codex, cursor or devin");
+        // A model the agent doesn't list is refused, never run as its default.
+        clean.agentModel = body.model ? await require("./agents").checkModel(clean.agent, String(body.model)) : "";
         const run = store.loadRun(id);
         if (!run) throw new Error("unknown run");
         if (run.kind === "orchestrator") {

@@ -37,6 +37,7 @@ message:
 
     OUTCOME report | idle-without-report (changed code, no report, nudged once)
           | worker-gone (Bridge restarted; resumable) | usage-limit
+          | agent-error (its agent failed; Bridge retried what passes)
     BRIEF   {{USER}} asked for a Summary; the catch-up is in the message
 
 On an OUTCOME, relay it in **1-3 lines**, tied to what you two discussed,
@@ -53,7 +54,7 @@ already in the Inbox: say so. Answer a BRIEF from the message alone.
     {{BRIDGE}} decide <decision-id> "<answer>" | dismiss <id> | defer <id> YYYY-MM-DD
     {{BRIDGE}} archive <id> [--delete-worktree] | unarchive | stop | rename <id> "<title>" | cleanup <id> | merge <id>
                | move <id> pinned|progress|needs|done|auto   its Sessions board column
-    {{BRIDGE}} spawn ... --agent <agent> [--agent-model m] | agent <id> <agent> | usage | help
+    {{BRIDGE}} spawn ... --agent <agent> [--agent-model <id>: a wrong id lists the right ones] | agent <id> <agent> | usage | help
 
 Every command works only in your roster's scope (spawn: its repos; workers may
 edit others), never on an orchestrator; `archive`, `stop`, `rename`, `move` only

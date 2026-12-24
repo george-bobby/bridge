@@ -92,6 +92,11 @@ const isRunning = (runId) => running.has(runId);
 
 // Chats a retry is putting back files in: no turn starts there until it's done.
 const reserved = new Set();
+// Chats whose failed turn waits for its agent to answer again (harness.agentFailed):
+// what's queued meanwhile goes after that turn has run again. A start of
+// your own (a retry, a relaunch, an interrupt) goes at once and ends the wait.
+const retrying = new Set();
+const awaitAgent = (runId, on) => (on ? retrying.add(runId) : retrying.delete(runId));
 /** Hold `runId` for a rewind; returns the release. */
 function reserve(runId) {
   if (running.has(runId) || reserved.has(runId)) throw new Error("this chat is busy: stop its turn first");
@@ -257,15 +262,11 @@ function permissionArgs(mode, after = "") {
   return ["--dangerously-skip-permissions"];
 }
 
-/** The `--model` value for a set of job options. The 1M-context window is
- *  requested as a suffix on the model id rather than a flag of its own, so it
- *  rides along with whichever model was picked: `opus` -> `opus[1m]`. Both the
- *  spawned job and the "open in terminal" command go through here, or the
+/** Claude's model, effort, fast mode and window for a chat's options
+ *  (agents.tune): its 1M window is a suffix on the model id, `opus[1m]`. Both
+ *  the spawned job and the "open in terminal" command go through here, or the
  *  terminal you hand the session to is a different session. */
-function modelId(opts) {
-  const base = opts.model || "opus";
-  return opts.context1m ? `${base}[1m]` : base;
-}
+const claudeTune = (opts) => agents.tune("claude", { model: opts.model || "opus", effort: opts.effort, fast: opts.fast, window: opts.window });
 
 /** What the session is allowed to do, in the second person, so the prompt and
  *  the argv can never drift apart. With relay on (`on`) Bridge decides every
@@ -336,18 +337,16 @@ function mcpSettings(policy) {
 }
 
 /**
- * A session's inline settings for `--settings`: its role's MCP servers, the
- * orchestrator's auto-compact window (harness `orchestratorCompactK`), fast
- * mode and the guard hook. Loaded per session so it never touches
+ * A session's inline settings for `--settings`: its role's MCP servers, where
+ * a chat on its standard window compacts (`compact`, agents.tune), fast mode
+ * and the guard hook. Loaded per session so it never touches
  * ~/.claude/settings.json, and so a session the harness didn't start is never
  * affected by it. See server/policy.js for what the guard decides.
  */
-function sessionSettings(role, config, project = "", { fast = false } = {}) {
+function sessionSettings(role, config, project = "", { fast = false, compact = 0 } = {}) {
   const cmd = `${shellQuote(process.execPath)} ${shellQuote(path.join(ROOT, "hooks", "guard.js"))}`;
-  const h = harnessOf(config);
-  const compact = role === "orchestrator" && Number(h.orchestratorCompactK) > 0 ? { autoCompactWindow: Number(h.orchestratorCompactK) * 1000 } : {};
   // Fast mode: headless Claude turns it on only when the settings passed in ask for it.
-  return JSON.stringify({ ...mcpSettings(mcpPolicy(role, config, project)), ...compact, ...(fast ? { fastMode: true } : {}), hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: cmd, timeout: 10 }] }] } });
+  return JSON.stringify({ ...mcpSettings(mcpPolicy(role, config, project)), ...(compact ? { autoCompactWindow: compact } : {}), ...(fast ? { fastMode: true } : {}), hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: cmd, timeout: 10 }] }] } });
 }
 
 function fill(text, values) {
@@ -467,7 +466,7 @@ const mcpLabel = (p) => (p === "none" ? "none" : p === "all" || !Array.isArray(p
 function launch(run, { prompt: ask, kind, config, label }) {
   const opts = store.jobOpts(config, run);
   const workdir = resolveWorkdir(run);
-  const model = modelId(opts);
+  const model = opts.model || "opus";
 
   // Mint the chat's Claude session id on Claude's first turn here; reuse it
   // after. Turns other agents ran never made a Claude session to resume.
@@ -481,8 +480,8 @@ function launch(run, { prompt: ask, kind, config, label }) {
   if (fresh || fork) run.sessionId = crypto.randomUUID();
 
   const agent = opts.agent || "claude";
-  // The model, effort and fast mode as this agent runs them (agents.tune).
-  const tuned = agents.tune(agent, { model: agent === "claude" ? model : opts.agentModel || "", effort: opts.effort, fast: opts.fast });
+  // The model, effort, fast mode and window as this agent runs them (agents.tune).
+  const tuned = agent === "claude" ? claudeTune(opts) : agents.tune(agent, { model: opts.agentModel || "", effort: opts.effort, fast: opts.fast, window: opts.window });
   // Another agent worked here since this one last did: brief it first.
   // A session compacted without a native /compact restarts its agent with
   // the summary taken at compaction instead.
@@ -546,7 +545,7 @@ function launch(run, { prompt: ask, kind, config, label }) {
   const args = [
     "-p",
     "--model",
-    model,
+    tuned.model,
     ...permissionArgs(opts.permissionMode, opts.permissionMode === "plan" ? workingMode(run.runId, projectOf(run), "claude", config) : ""),
     // The prompt travels on stdin as a stream-json message rather than in argv,
     // because stdin has to stay open anyway: it is the channel a permission
@@ -580,7 +579,7 @@ function launch(run, { prompt: ask, kind, config, label }) {
   if (!env.dataDir.startsWith(ROOT + path.sep)) args.push("--add-dir", env.dataDir);
   // Every harness session gets the guard hook, its role's MCP servers and instructions.
   const role = roleOf(run);
-  args.push("--settings", sessionSettings(role, config, projectOf(run), { fast: tuned.fast }));
+  args.push("--settings", sessionSettings(role, config, projectOf(run), { fast: tuned.fast, compact: tuned.compact }));
   let sysFile = "";
   try {
     // By file rather than argv: the memory block can run to tens of KB, and on
@@ -628,6 +627,8 @@ function launch(run, { prompt: ask, kind, config, label }) {
     project: projectOf(run),
     permissionMode: opts.permissionMode,
     gate,
+    // Where its standard window compacts: the window the meter reads.
+    compact: tuned.compact || 0,
   });
   events.emit("start", { runId: run.runId, kind, role });
   bus.broadcast("jobs", { running: runningIds(), awaiting: awaitingIds() });
@@ -713,7 +714,7 @@ function launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, ro
     memoryDir = memory.dirOf(projects.of(run, tasks.readMeta(run.runId) || {}));
     fs.mkdirSync(path.join(memoryDir, ".proposed"), { recursive: true });
   } catch {}
-  const turn = { workdir, sessionId, permissionMode: opts.permissionMode, model: tuned.model, effort: agent === "codex" ? tuned.effort : "", tier: tuned.tier, memoryDir, taskDir: dir };
+  const turn = { workdir, sessionId, permissionMode: opts.permissionMode, model: tuned.model, effort: agent === "codex" ? tuned.effort : "", tier: tuned.tier, window: agent === "codex" ? tuned.window : 0, memoryDir, taskDir: dir };
   const cmd = agents.command(agent, turn);
   const child = spawn(cmd.bin, cmd.args, { cwd: workdir, stdio: ["pipe", "pipe", "pipe"], env: sessionEnv(run, role) });
 
@@ -735,28 +736,42 @@ function launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, ro
   });
   let drained;
   const done = new Promise((r) => (drained = r));
-  child.stdout.on("end", () => {
+  // The turn closes once stdout and stderr are both read: an agent that dies
+  // without its answer says why on stderr, and the reply fails in those words.
+  let said = "";
+  let open = 2;
+  const close = () => {
+    if (--open) return;
     if (buf) emit(ad.line(buf));
     // A turn you stopped ends as stopped, not as one that died without an answer.
-    if (!(running.get(run.runId) || {}).stopped) emit(ad.end());
+    if (!(running.get(run.runId) || {}).stopped) emit(ad.end(said));
     out.end();
-  });
+  };
+  child.stdout.on("end", close);
   out.on("end", drained);
   child.on("error", () => out.end());
   // The protocol servers log every step to stderr (Devin to its log file
   // too): only their warnings and errors say anything about a turn that failed.
-  let errors = child.stderr;
-  if (cmd.rpc) {
-    errors = new PassThrough();
-    let rest = "";
-    child.stderr.setEncoding("utf8");
-    child.stderr.on("data", (c) => {
-      const lines = (rest + c).split("\n");
-      rest = lines.pop();
-      for (const l of lines) if (!/^\S+\s+(TRACE|DEBUG|INFO)\s/.test(l)) errors.write(`${l}\n`);
-    });
-    child.stderr.on("end", () => errors.end());
-  }
+  const errors = new PassThrough();
+  let rest = "";
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (c) => {
+    const lines = (rest + c).split("\n");
+    rest = lines.pop();
+    for (const l of lines) {
+      if (cmd.rpc && /^\S+\s+(TRACE|DEBUG|INFO)\s/.test(l)) continue;
+      errors.write(`${l}\n`);
+      said = `${said}${l}\n`.slice(-4000);
+    }
+  });
+  child.stderr.on("end", () => {
+    if (rest) {
+      errors.write(rest);
+      said += rest;
+    }
+    errors.end();
+    close();
+  });
   const proxy = {
     stdout: out,
     stderr: errors,
@@ -771,7 +786,8 @@ function launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, ro
   };
 
   const reportBefore = role === "orchestrator" ? null : tasks.readReport(run.runId);
-  running.set(run.runId, { child, msgId: reply.id, kind, role, agent, startedAt: Date.now(), lastEventAt: Date.now(), openTool: "", asks: new Map(), reportHashBefore: reportBefore ? reportBefore.hash : "", permissionMode: opts.permissionMode, gate });
+  // `fresh`: this turn opens the agent's session (a failed one that never got a word in is forgotten).
+  running.set(run.runId, { child, msgId: reply.id, kind, role, agent, fresh: !sessionId, startedAt: Date.now(), lastEventAt: Date.now(), openTool: "", asks: new Map(), reportHashBefore: reportBefore ? reportBefore.hash : "", permissionMode: opts.permissionMode, gate });
   events.emit("start", { runId: run.runId, kind, role });
   bus.broadcast("jobs", { running: runningIds(), awaiting: awaitingIds() });
   wire(proxy, run.runId, reply.id, kind, gate);
@@ -803,7 +819,8 @@ function writeLine(child, obj) {
  * message and the running turn, so its next run can tell this one still goes.
  */
 function startFollowup(runId, text, { config, label = "follow-up", role = "user", queue = false, schedule = "" }) {
-  if (holding || running.has(runId) || reserved.has(runId) || (queue && pending.has(runId))) {
+  if (!queue) retrying.delete(runId);
+  if (holding || running.has(runId) || reserved.has(runId) || retrying.has(runId) || (queue && pending.has(runId))) {
     if (!queue && !holding) throw new Error("a job is already running in this chat");
     const q = pending.get(runId) || [];
     const item = { id: crypto.randomUUID().slice(0, 8), text, label, role, at: Date.now(), ...(schedule ? { schedule } : {}) };
@@ -873,6 +890,21 @@ function compact(runId, { config, instructions = "" }) {
   return { native: false };
 }
 
+/** Forget an agent's session it no longer has (Devin's "Session not found"):
+ *  its next turn opens a fresh one from a briefing, as after a compaction. */
+function lostSession(run, agent) {
+  const meta = tasks.exists(run.runId) ? tasks.readMeta(run.runId) || {} : {};
+  const text = agents.briefing(run, {
+    meta,
+    report: tasks.exists(run.runId) ? tasks.readReport(run.runId) : null,
+    title: "# Your earlier session is gone: carry on from this summary",
+    intro: `${agents.AGENTS[agent].label} no longer has this chat's session, so this summary is all you have of it. Check it against the repo (\`git status\`, \`git log -5\`) and carry on.`,
+    transcript: path.join(store.PATHS.runs, `${run.runId}.json`),
+  });
+  run.agentSessions = { ...(run.agentSessions || {}), [agent]: "" };
+  run.compactBrief = { agent, text, at: Date.now() };
+}
+
 /**
  * Clear a chat: its transcript, every agent's session and the queue, so the
  * next turn starts from nothing. The run itself (id, kind, project, options)
@@ -917,7 +949,7 @@ function takePending(runId) {
  */
 function drain(runId, config = store.readConfig()) {
   if (running.has(runId)) return true;
-  if (reserved.has(runId)) return pending.has(runId);
+  if (reserved.has(runId) || retrying.has(runId)) return pending.has(runId);
   // Held for a restart: the queue's next turn runs after it.
   if (holding) return pending.has(runId);
   const next = takePending(runId);
@@ -1057,6 +1089,7 @@ const LINEAR = /https:\/\/linear\.app\/[^\s)>\]"'`]+\/issue\/[^\s)>\]"'`]+/;
 /** A worker's first turn: read the brief and begin. Null while it's held for a restart. */
 function startTask(runId, { config, note = "" }) {
   if (running.has(runId) || reserved.has(runId)) throw new Error("a job is already running in this chat");
+  retrying.delete(runId);
   const run = store.loadRun(runId);
   if (!run) throw new Error("unknown run");
   if (holding) {
@@ -1176,10 +1209,11 @@ const FAILURES = {
   refusal: "The model refused to go on",
 };
 
-/** The red line under a failed turn: an adapter's failure (`error`) says
- *  what the agent's server wrote on stderr (its warnings and errors), the
- *  rest what their subtype means; "" leaves the app's own words. */
-const failure = (subtype, stderr) => (subtype === "error" && String(stderr || "").trim().split("\n").slice(-3).join(" ")) || FAILURES[subtype] || "";
+/** The red line under a failed turn whose result has no `error` of its own
+ *  (an adapter names one when its reply holds what the agent said before it
+ *  died): what its subtype means; "" leaves the app's own words, as for an
+ *  agent's error that is the reply itself. */
+const failure = (subtype) => FAILURES[subtype] || "";
 
 function wire(child, runId, msgId, kind, gate = null) {
   let buf = "";
@@ -1794,6 +1828,9 @@ function wire(child, runId, msgId, kind, gate = null) {
     }
 
     if (ev.type === "assistant" && ev.message && Array.isArray(ev.message.content)) {
+      // Claude Code's API error, as a message of its own: the turn's result
+      // says it, and the turn did nothing (a retry sends its prompt again).
+      if (ev.is_api_error_message) return;
       // Where a later retry or fork can cut the session (--resume-session-at).
       if (ev.uuid) patch((m) => (m.uuid = ev.uuid));
       // A forked session exists once it has answered: later turns resume it.
@@ -1913,9 +1950,12 @@ function wire(child, runId, msgId, kind, gate = null) {
       } catch {
         /* already gone; `close` is on its way */
       }
-      const failed = ev.subtype && ev.subtype !== "success";
+      // Claude Code ends an API error (offline, signed out, refused) as a
+      // "success" with `is_error`, its words in `result`.
+      const failed = (ev.subtype && ev.subtype !== "success") || ev.is_error === true;
       const jr = running.get(runId);
-      if (jr) jr.result = { failed: !!failed, text: String(ev.result || "").slice(-2000), subtype: ev.subtype || "" };
+      // `error`: why it failed, when `text` holds what the agent said before; `retryable`: the agent's own say.
+      if (jr) jr.result = { failed: !!failed, text: String(ev.result || "").slice(-2000), error: String(ev.error || "").slice(0, 2000), subtype: ev.subtype || "", ...(typeof ev.retryable === "boolean" ? { retryable: ev.retryable } : {}) };
       // The result event's usage is the whole run's, counted by the CLI rather
       // than summed by us — so it wins over the running total wherever it
       // exists, and the running total covers the case where it doesn't.
@@ -1933,7 +1973,8 @@ function wire(child, runId, msgId, kind, gate = null) {
       // Every model the run touched reports its own window; the largest is the
       // one worth measuring "how full is the context" against.
       const windows = Object.values(ev.modelUsage || {}).map((m) => Number(m.contextWindow) || 0);
-      const contextWindow = windows.length ? Math.max(...windows) : 0;
+      // A chat on Claude's standard window compacts before it: that's how far it can fill.
+      const contextWindow = Math.min(windows.length ? Math.max(...windows) : 0, (jr && jr.compact) || Infinity) || (jr && jr.compact) || 0;
 
       commit((m, run) => {
         // `result` is the final text. Prefer it over the accumulated stream:
@@ -1953,7 +1994,13 @@ function wire(child, runId, msgId, kind, gate = null) {
         m.turns = (Number(ev.num_turns) || 0) + carry.turns;
         m.usage = kind === "compact" && compacted ? { input: compacted.post, output: 0, cacheRead: 0, cacheWrite: 0, thinking: 0, context: compacted.post } : final;
         if (contextWindow) m.contextWindow = contextWindow;
-        if (failed) m.error = failure(ev.subtype, stderr);
+        if (failed) m.error = ev.error ? clip(String(ev.error), 600) : failure(ev.subtype);
+        // A session this turn opened that failed before a word came back holds
+        // nothing (perhaps not even the prompt): the next turn opens a fresh
+        // one, with the instructions only a new session gets.
+        if (failed && jr && jr.fresh && jr.agent && !(m.steps || []).length) run.agentSessions = { ...(run.agentSessions || {}), [jr.agent]: "" };
+        // A session its agent no longer has: the next turn opens a new one from a briefing.
+        if (failed && ev.lost && jr && jr.agent) lostSession(run, jr.agent);
         if (kind === "task") run.action = failed ? "error" : "acted";
       });
       push({
@@ -2024,9 +2071,6 @@ function wire(child, runId, msgId, kind, gate = null) {
         t.status = "stopped";
         t.endedAt = Date.now();
       }
-      // A process that dies says why on stderr, which can land after the
-      // result its adapter made up on stdout's end: by now it's all in.
-      if (m.state === "error" && !m.error && (job.result || {}).subtype === "error") m.error = failure("error", stderr);
       if (m.state === "running") {
         m.state = why === "stopped" ? "stopped" : "error";
         m.usage = { ...usage };
@@ -2255,8 +2299,8 @@ function terminalCommand(run, config) {
     const argv = { codex: ["codex", ...(id ? ["resume", id] : [])], cursor: ["cursor-agent", ...(id ? ["--resume", id] : [])], devin: ["devin", "-c"] }[agent];
     return { workdir, resumed: !!id || agent === "devin", command: `cd ${shellQuote(workdir)} && ${argv.map(shellQuote).join(" ")}` };
   }
-  const tuned = agents.tune("claude", { model: modelId(opts), effort: opts.effort, fast: opts.fast });
-  const argv = ["claude", "--model", modelId(opts), "--settings", sessionSettings(roleOf(run), config, projectOf(run), { fast: tuned.fast })];
+  const tuned = claudeTune(opts);
+  const argv = ["claude", "--model", tuned.model, "--settings", sessionSettings(roleOf(run), config, projectOf(run), { fast: tuned.fast, compact: tuned.compact })];
   if (tuned.effort) argv.push("--effort", tuned.effort);
   // No session yet means no job has ever run here — open a fresh one in the
   // right repo rather than failing on a `--resume` of nothing. A retry or
@@ -2327,6 +2371,7 @@ module.exports = {
   stop,
   isRunning,
   reserve,
+  awaitAgent,
   runningIds,
   awaitingIds,
   pendingPermissions,

@@ -14,6 +14,8 @@
  *   idle-without-report  it changed code but ended without one (after one automatic nudge)
  *   worker-gone          it died, or the dashboard restarted under it
  *   usage-limit          the agent hit a usage limit
+ *   agent-error          the agent failed the turn (its API, a login, the network):
+ *                        status `retrying` while Bridge waits for it to answer again
  *
  * Each outcome goes to events.log, the task's chat, the Inbox (decisions and
  * to-dos), a notification when it needs you, and, for a worker relay covers
@@ -33,11 +35,14 @@ const bus = require("./bus");
 const projects = require("./projects");
 const relay = require("./relay");
 const checkpoint = require("./checkpoint");
+const agents = require("./agents");
 
 const ROOT = path.join(__dirname, "..");
 const ORCH = "orchestrator";
 const USER = env.slackUserName;
 const now = () => Math.floor(Date.now() / 1000);
+// The watcher's tick: auto-archive and agent-error retries (agentFailed) run on it.
+const TICK = Number(process.env.BRIDGE_TICK_MS) || 30000;
 
 const cfg = () => store.readConfig().harness;
 
@@ -124,12 +129,14 @@ function titleOf(taskId) {
 
 /* -------------------------------------------------------------- outcomes */
 
-const NEEDS_YOU = new Set(["needs-input", "blocked", "idle-without-report", "worker-gone", "usage-limit"]);
+const NEEDS_YOU = new Set(["needs-input", "blocked", "idle-without-report", "worker-gone", "usage-limit", "agent-error"]);
 
+/** `info.retry`: Bridge is on it (agentFailed), so it says so in the chat and
+ *  events.log and asks nothing: no Inbox item, notification or relay. */
 function outcome(taskId, name, info = {}) {
   const parsed = info.parsed || null;
   // Written to meta.json: a report's own status, else the outcome's name.
-  const status = name !== "report" ? name : parsed ? parsed.status : "unknown";
+  const status = name !== "report" ? (info.retry ? "retrying" : name) : parsed ? parsed.status : "unknown";
   const title = titleOf(taskId);
   const text =
     name === "report"
@@ -154,7 +161,7 @@ function outcome(taskId, name, info = {}) {
     }
     // Workers write `pr: none` too; only a URL is a PR. The chat shows it; no review to-do.
     if (/^https?:\/\//.test(parsed.fields.pr || "")) tasks.writeMeta(taskId, { prUrl: parsed.fields.pr });
-  } else if (NEEDS_YOU.has(name)) {
+  } else if (NEEDS_YOU.has(name) && !info.retry) {
     tasks.closeTaskDecisions(taskId, ["resume"]);
     created.push(tasks.addDecision({ taskId, kind: "resume", text: `${name}: ${text}` }).decision);
   }
@@ -171,7 +178,7 @@ function outcome(taskId, name, info = {}) {
 
   // Relay takes a question's recommended option (server/relay.js), and the
   // outcome goes to the orchestrator instead of notifying you.
-  const on = covered(taskId);
+  const on = !info.retry && covered(taskId);
   const auto = new Map();
   for (const d of created) {
     const answer = relay.autoAnswer(on, d.kind, tasks.parseAsk(d.text));
@@ -179,8 +186,8 @@ function outcome(taskId, name, info = {}) {
   }
   const left = tasks.openDecisions().filter((d) => d.taskId === taskId && !auto.has(d.id));
   const needsYou =
-    NEEDS_YOU.has(name) || (parsed && (parsed.actions.length > 0 || parsed.yours.length > 0)) || (NEEDS_YOU.has(status) && (left.length > 0 || !auto.size));
-  bus.broadcast("outcome", { taskId, name, status, text, title, needsYou, notify: !on });
+    !info.retry && (NEEDS_YOU.has(name) || (parsed && (parsed.actions.length > 0 || parsed.yours.length > 0)) || (NEEDS_YOU.has(status) && (left.length > 0 || !auto.size)));
+  bus.broadcast("outcome", { taskId, name, status, text, title, needsYou, notify: !on && !info.retry });
   bus.broadcast("inbox", inbox());
   bus.broadcast("runs", { runs: store.listRunSummaries() });
 
@@ -366,12 +373,21 @@ function ghJson(args, { raw = false } = {}) {
 
 /* ------------------------------------------------------------- job ends */
 
-const LIMIT = /(usage limit|rate[ -]?limit(ed)?|limit reached|quota exceeded|credit balance is too low|out of (extra )?usage|5-hour limit|weekly limit)/i;
+// A limit that lasts (a plan's usage, a session's or week's): the same agent
+// would hit it again. A rate limit passes in a minute: retried (agentFailed).
+const LIMIT = /(usage limit|session limit|limit reached|quota exceeded|credit balance is too low|out of (extra )?usage|5-hour limit|weekly limit|hit your \w+ limit)/i;
+const RATE = /rate[ -]?limit|too many requests/i;
 
 async function onJobEnd(e) {
   const { runId, role, why, result, stderr, reportHashBefore, mode } = e;
+  const failed = !!(result && result.failed);
+  // A turn that ended well, or one you stopped, ends any retry waiting here.
+  if (!failed || why === "stopped") forget(runId);
+  const passes = failed && why !== "stopped" && agents.transient(result);
 
   if (role === "orchestrator" || e.kind === "compact") {
+    // Its failed turn goes again once its agent answers, ahead of what's queued.
+    if (role === "orchestrator" && passes) return agentFailed(runId, result, { retry: true });
     jobs.drain(runId);
     return;
   }
@@ -386,28 +402,35 @@ async function onJobEnd(e) {
     return;
   }
 
-  const said = `${(result && result.text) || ""}\n${stderr || ""}`;
-  if (LIMIT.test(said) && (!result || result.failed || why !== "closed")) {
+  const said = `${(result && result.error) || ""}\n${(result && result.text) || ""}\n${stderr || ""}`;
+  if (!RATE.test(said) && LIMIT.test(said) && (!result || result.failed || why !== "closed")) {
     outcome(runId, "usage-limit", { text: (said.match(new RegExp(`.{0,120}${LIMIT.source}.{0,120}`, "i")) || [said.trim().slice(-200)])[0] });
     return;
   }
 
+  const r = tasks.readReport(runId);
+  // A failure that passes on its own: the turn goes again once the agent
+  // answers, ahead of what's queued. A report it wrote first stands instead.
+  if (passes && !(r && r.hash !== meta.reportHash)) return agentFailed(runId, result, { retry: true });
+
   // A queued follow-up goes in before judging this turn: the worker is about
   // to get another turn, and it will report at the end of that one.
   if (jobs.drain(runId)) return;
-  if (mode === "plan" && result && !result.failed && approvePlan(runId)) return;
+  if (mode === "plan" && result && !failed && approvePlan(runId)) return;
 
-  const r = tasks.readReport(runId);
   const changedThisTurn = r && r.hash !== reportHashBefore;
   if (r && r.hash !== meta.reportHash) {
     tasks.writeMeta(runId, { reportHash: r.hash, nudged: false });
     outcome(runId, "report", { parsed: r.parsed });
   } else if (!changedThisTurn) {
     const crashed = !result && why !== "closed";
-    const work = !crashed && !meta.imported && !r && (await hasWork(meta));
+    const work = !crashed && !failed && !meta.imported && !r && (await hasWork(meta));
     if (jobs.isRunning(runId)) return;
     if (crashed) {
       outcome(runId, "worker-gone", { text: `the session ended without a result (${why}). ${String(stderr || "").trim().split("\n").slice(-2).join(" ")}`.trim() });
+    } else if (failed) {
+      // The agent failed, not the worker: its reply says why, and no nudge.
+      agentFailed(runId, result, { retry: false });
     } else if (!work) {
       // A turn that answered a question, or a follow-up on a chat that already
       // has a report, ends like any chat's: no nudge (a nudge is a whole extra
@@ -430,6 +453,117 @@ async function onJobEnd(e) {
       outcome(runId, "idle-without-report", { text: "changed code but ended without a report, even after a nudge" });
     }
   }
+}
+
+/* ----------------------------------------------------------- agent errors */
+
+/**
+ * A turn its agent failed (its API refused or couldn't be reached, a login
+ * ran out, the process died without an answer): the reply says why in the
+ * agent's words, and the worker gets no nudge, since it didn't forget its
+ * report. One that passes on its own (agents.transient) goes again once the
+ * agent answers (`retries`, checked on the tick, agents.answers): as it was,
+ * in the same session, when it failed before doing anything, else picked up
+ * where it stopped. Nothing is filed for you meanwhile (status `retrying`).
+ * Anything else, or one still failing after RETRY_CHECKS, is an
+ * `agent-error` outcome with Resume in the Inbox.
+ */
+const RETRY_TICKS = [1, 2, 4, 10]; // ticks between checks, the last repeating: 30s, 1m, 2m, then 5m
+const RETRY_CHECKS = 30; // about two hours of them
+const retries = new Map(); // runId -> { agent, checks, next, why }
+/** A retry to make (what's queued in the chat waits for it), or none. */
+function arm(runId, r) {
+  retries.set(runId, r);
+  jobs.awaitAgent(runId, true);
+}
+function forget(runId) {
+  retries.delete(runId);
+  jobs.awaitAgent(runId, false);
+}
+
+/** The agent and label of a chat's last reply: the one that failed. */
+function failedAgent(runId) {
+  const run = store.loadRun(runId);
+  const reply = run && [...run.messages].reverse().find((m) => m.role === "assistant");
+  const agent = (reply && agents.AGENTS[reply.agent] && reply.agent) || "claude";
+  return { agent, label: agents.AGENTS[agent].label, reply };
+}
+
+function agentFailed(runId, result, { retry }) {
+  const { agent, label } = failedAgent(runId);
+  const why = one(result.error || result.text, 300).replace(/\.+$/, "") || "no reason given";
+  const was = retries.get(runId) || { checks: 0 };
+  if (retry && was.checks < RETRY_CHECKS) arm(runId, { agent, checks: was.checks + 1, next: Date.now() + TICK * RETRY_TICKS[Math.min(was.checks, RETRY_TICKS.length - 1)], why });
+  else {
+    forget(runId);
+    retry = false;
+  }
+  const text = retry ? `${label} failed: ${why}. Bridge runs the turn again once ${label} answers` : was.checks ? `${label} still fails after ${was.checks} checks: ${why}` : `${label} failed: ${why}`;
+  if (projects.isOrchestrator(runId)) eventLine(runId, "outcome", `**agent-error** · ${text}`);
+  else outcome(runId, "agent-error", { text, retry });
+  // What waited for the retry goes now that there's none.
+  if (!retry) jobs.drain(runId);
+}
+
+function eventLine(runId, phase, text) {
+  const run = store.loadRun(runId);
+  if (!run) return;
+  const msg = store.appendMessage(run, { role: "event", phase, text: text.slice(0, 600) });
+  store.saveRun(run);
+  bus.broadcast("message", { runId, message: msg });
+}
+
+/** The tick's look at the retries due: one check per agent, then each chat's turn goes again. */
+function checkRetries() {
+  const asked = new Map();
+  const ask = (agent) => {
+    if (!asked.has(agent)) asked.set(agent, agents.answers(agent).catch(() => false));
+    return asked.get(agent);
+  };
+  for (const [runId, r] of retries) {
+    // A turn running here ends it or sets the next (onJobEnd).
+    if (r.checking || Date.now() < r.next || jobs.isRunning(runId)) continue;
+    if (!store.loadRun(runId) || (tasks.readMeta(runId) || {}).archived) {
+      forget(runId);
+      continue;
+    }
+    r.checking = true;
+    ask(r.agent)
+      .then(async (up) => {
+        r.checking = false;
+        if (retries.get(runId) !== r || jobs.isRunning(runId)) return;
+        if (up) return again(runId, r);
+        if (r.checks >= RETRY_CHECKS) return agentFailed(runId, { text: r.why }, { retry: false });
+        r.next = Date.now() + TICK * RETRY_TICKS[Math.min(r.checks, RETRY_TICKS.length - 1)];
+        r.checks++;
+      })
+      .catch((e) => {
+        // It couldn't go again (busy, or cut since): it's yours, and what waited for it goes now.
+        tasks.appendEvent({ taskId: runId, name: "retry-failed", text: e.message });
+        const text = `${agents.AGENTS[r.agent].label} answers again, but its failed turn couldn't run again (${e.message})`;
+        if (projects.isOrchestrator(runId)) eventLine(runId, "outcome", `**agent-error** · ${text}`);
+        else outcome(runId, "agent-error", { text });
+        forget(runId);
+        jobs.drain(runId);
+      });
+  }
+}
+
+/** The failed turn, again: as it was when it did nothing (retry, same session), else carried on (resume). */
+async function again(runId, r) {
+  const { label, reply } = failedAgent(runId);
+  // Nothing to run again: a turn since ended well, or the chat was cleared.
+  if (!reply || reply.state !== "error") return void forget(runId);
+  const note = `Retried automatically: ${label} answers again${r.why ? ` (it had failed: ${r.why})` : ""}`;
+  // A turn with no prompt of its own (a relaunch that started the task again) is resumed too.
+  let asWas = !(reply.steps || []).length;
+  try {
+    if (asWas) retryPlan(store.loadRun(runId), reply.id);
+  } catch {
+    asWas = false;
+  }
+  if (asWas) await retry(runId, { message: reply.id, note });
+  else await resume(runId, { note });
 }
 
 /** Whether a task's checkout holds work worth a report: uncommitted changes or commits on its branch. */
@@ -477,11 +611,20 @@ const workingCount = () => jobs.runningIds().filter((id) => !projects.isOrchestr
  * A worker from a brief: validate, worktree, chat, task folder, then start.
  * Returns the task id.
  */
-async function spawnTask({ repo, title, brief, branch, base = "", workspace = "", opts = {}, mode = "", start = true, schedule = "" }) {
+async function spawnTask({ repo, title, brief, branch, base = "", workspace = "", opts = {}, model = "", mode = "", start = true, schedule = "" }) {
   const text = String(brief || "").trim();
   if (!text) throw new Error("a task needs a brief");
   if (text.length > 60000) throw new Error("brief too long");
   const repoPath = path.resolve(String(repo || projects.rootDir()));
+  // Its agent: the one named, else its project's, pinned below. Its model
+  // (`model`, `bridge spawn --agent-model`, else the one in `opts` for that
+  // agent) is checked first: one the agent doesn't list is refused, never
+  // swapped for its default on the first turn.
+  const own = store.sanitizeJobOpts(opts);
+  const agent = own.agent || store.jobOpts(store.readConfig(), { opts: { workdir: repoPath } }).agent || "claude";
+  const key = agent === "claude" ? "model" : "agentModel";
+  const pick = String(model || own[key] || "").trim();
+  if (pick) own[key] = await agents.checkModel(agent, pick);
   const t = title ? String(title).replace(/^#+\s*/, "").slice(0, 80).trim() : tasks.titleFrom(text);
   const id = tasks.newTaskId(t);
   // `<prefix>/<slug>`; two tasks with the same title get `-2`, `-3`… (createWorktree).
@@ -512,10 +655,9 @@ async function spawnTask({ repo, title, brief, branch, base = "", workspace = ""
   // Its mode: the one named (`bridge spawn --mode`), else with relay on in its
   // project its agent's working mode in place of your default (jobs.startMode).
   const named = store.sanitizeJobOpts({ permissionMode: mode }).permissionMode;
-  run.opts = { ...store.sanitizeJobOpts(opts), workdir: wt.worktree };
   // Unnamed, it gets its project's agent, pinned: changing that later moves
   // the orchestrator and new workers, never one mid-task.
-  if (!run.opts.agent) run.opts.agent = store.jobOpts(store.readConfig(), run).agent || "claude";
+  run.opts = { ...own, agent, workdir: wt.worktree };
   const chosen = named || jobs.startMode(run, store.readConfig());
   if (chosen) run.opts.permissionMode = chosen;
   store.appendMessage(run, { role: "user", text, ...(schedule ? { schedule } : {}) });
@@ -701,12 +843,16 @@ const checkoutOf = (run) => (tasks.readMeta(run.runId) || {}).worktree || jobs.r
  * Claude carries on from a copy of the session that wrote the last reply
  * kept, cut at that reply (`run.resumeAt`, jobs.launch); the other agents,
  * and a reply from before Bridge recorded where to cut, start a fresh session
- * from a briefing of what's kept. `note` rides on the next prompt of a cut copy.
+ * from a briefing of what's kept, unless the cut takes nothing they did (a
+ * turn that failed before doing anything): then their session carries on.
+ * `note` rides on the next prompt of a cut copy.
  */
 function rewindSession(run, cut, { config = store.readConfig(), note = "" } = {}) {
   const kept = run.messages.slice(0, cut);
   const last = [...kept].reverse().find((m) => worked(m) && m.agent === "claude");
   const agent = store.jobOpts(config, run).agent || "claude";
+  const did = (m) => m.role === "assistant" && (m.state === "done" || (m.steps || []).length);
+  if (agent !== "claude" && (run.agentSessions || {})[agent] && !run.messages.slice(cut).some(did)) return;
   run.agentSessions = {};
   delete run.compactBrief;
   delete run.resumeAt;
@@ -783,8 +929,9 @@ async function rewind(runId, { message, mode = "retry" }) {
  * Redo a prompt from where it was sent: the chat cut there, its files put
  * back first with `revert`. No turn starts in the chat meanwhile (a message
  * sent then waits), and the retried prompt goes ahead of anything queued.
+ * `note`: Bridge's own retry after an agent error, which says so instead.
  */
-async function retry(runId, { message, revert = false } = {}) {
+async function retry(runId, { message, revert = false, note = "" } = {}) {
   const release = jobs.reserve(runId);
   let plan, put, run;
   const config = store.readConfig();
@@ -801,18 +948,20 @@ async function retry(runId, { message, revert = false } = {}) {
     }
     rewindSession(run, plan.cut, { config });
     run.messages = run.messages.slice(0, plan.cut);
+    // Bridge's earlier try at the same prompt, gone with it: one line says it.
+    while (note && (run.messages.at(-1) || {}).auto) run.messages.pop();
     delete run.pendingAsk;
   } finally {
     release();
   }
-  const what = put ? `Retried, with ${put} file${put === 1 ? "" : "s"} put back as ${put === 1 ? "it was" : "they were"}` : "Retried";
+  const what = note || (put ? `Retried, with ${put} file${put === 1 ? "" : "s"} put back as ${put === 1 ? "it was" : "they were"}` : "Retried");
   tasks.appendEvent({ taskId: runId, name: "retried", text: what });
   if (plan.task) {
     store.saveRun(run);
     bus.broadcast("run-updated", { runId });
     return { started: !!jobs.startTask(runId, { config, note: what }) };
   }
-  store.appendMessage(run, { role: "event", phase: "retry", text: what });
+  store.appendMessage(run, { role: "event", phase: "retry", text: what, ...(note ? { auto: true } : {}) });
   store.saveRun(run);
   bus.broadcast("run-updated", { runId });
   const out = jobs.startFollowup(runId, plan.prompt.text, { config, role: plan.prompt.role, label: "retry" });
@@ -869,13 +1018,15 @@ async function fork(runId, { message = "", files = "now" } = {}) {
   return { taskId: id, worktree: wt.worktree, branch: wt.branch };
 }
 
-/** Carry on after a turn that stopped or failed partway: a worker relaunches, any other chat gets a nudge to pick up. */
-async function resume(runId) {
+/** Carry on after a turn that stopped or failed partway: a worker relaunches, any other chat gets a nudge to pick up. `note`: why, when Bridge does it. */
+async function resume(runId, { note = "" } = {}) {
   if (jobs.isRunning(runId)) throw new Error("it's already running");
+  // Yours (or Bridge's own retry): it goes now, not behind a wait for the agent.
+  jobs.awaitAgent(runId, false);
   const run = store.loadRun(runId);
   if (!run) throw new Error("unknown chat");
-  if (run.kind === "task" && tasks.exists(runId)) return { message: await relaunch(runId, "Resumed from the chat.") };
-  return { message: jobs.startFollowup(runId, "[harness] Your last turn stopped before it finished. Pick up where you left off.", { config: store.readConfig(), role: "harness", label: "resume", queue: true }) };
+  if (run.kind === "task" && tasks.exists(runId)) return { message: await relaunch(runId, note || "Resumed from the chat.") };
+  return { message: jobs.startFollowup(runId, `[harness] Your last turn stopped before it finished. Pick up where you left off.${note ? ` (${note})` : ""}`, { config: store.readConfig(), role: "harness", label: "resume", queue: true }) };
 }
 
 /* --------------------------------------------------------------- declare */
@@ -1332,6 +1483,11 @@ function recover() {
     }
     // One a held follow-up already resumed (jobs.resumeHeld) wasn't lost.
     if (m.status === "working" && !jobs.isRunning(m.id)) outcome(m.id, "worker-gone", { text: `${RESTARTED}; resume it to continue`, resumed: `${RESTARTED}; relay resumed it automatically`, restart: true });
+    // A retry the last server was waiting to make: its checks start over.
+    else if (m.status === "retrying" && !jobs.isRunning(m.id)) {
+      const { agent, reply } = failedAgent(m.id);
+      arm(m.id, { agent, checks: 0, next: Date.now() + TICK, why: one(reply && ((reply.error !== "error" && reply.error) || reply.text), 300) });
+    }
   }
 }
 
@@ -1350,9 +1506,9 @@ function start() {
     } catch {}
   });
   recover();
-  const tick = Number(process.env.BRIDGE_TICK_MS) || 30000;
   let archivedAt = 0;
   setInterval(() => {
+    checkRetries();
     // Merged PRs move slowly: look every ten minutes, off the feed's cache.
     if (cfg().autoArchiveDays && Date.now() - archivedAt > 600_000) {
       archivedAt = Date.now();
@@ -1361,7 +1517,7 @@ function start() {
         .then((p) => autoArchive(p))
         .catch(() => {}); // no gh login or offline: try again next round
     }
-  }, tick).unref();
+  }, TICK).unref();
 }
 
 module.exports = {
