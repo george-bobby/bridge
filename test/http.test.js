@@ -105,18 +105,18 @@ test("half an emoji in a transcript never reaches the app as a lone surrogate", 
   }
 });
 
-test("a chat fetched with the stamp the app holds answers `same`; opening it never rewrites it", async () => {
+test("a chat's end comes with the stamp the app holds and `same` after it; opening it never rewrites it", async () => {
   const dir = path.join(tmp, "data", "runs");
   fs.mkdirSync(dir, { recursive: true });
   const file = path.join(dir, "big.json");
   const now = Math.floor(Date.now() / 1000);
   const write = (text) => fs.writeFileSync(file, JSON.stringify({ runId: "big", who: "big", createdAt: now, updatedAt: now, messages: [{ id: "m1", role: "assistant", text, state: "done", ts: now }] }));
   write("first");
-  const get = async (q = "") => JSON.parse((await request(`/api/runs/big${q}`)).text);
-  const full = await get();
-  assert.strictEqual(full.run.messages[0].text, "first");
-  assert.ok(full.stamp, "the answer carries the file's stamp");
-  const same = await get(`?have=${encodeURIComponent(full.stamp)}`);
+  const get = async (q = "") => JSON.parse((await request(`/api/runs/big?rows=60${q}`)).text);
+  const page = await get();
+  assert.strictEqual(page.run.messages[0].text, "first");
+  assert.ok(page.stamp, "the answer carries the file's stamp");
+  const same = await get(`&have=${encodeURIComponent(page.stamp)}`);
   assert.deepStrictEqual([same.same, same.run, typeof same.seq], [true, undefined, "number"]);
   const before = fs.statSync(file);
   const origin = { method: "POST", headers: { Origin: `http://127.0.0.1:${PORT}` } };
@@ -124,11 +124,47 @@ test("a chat fetched with the stamp the app holds answers `same`; opening it nev
   assert.strictEqual((await request("/api/runs/big/seen", origin)).status, 200);
   const after = fs.statSync(file);
   assert.deepStrictEqual([after.ino, after.mtimeMs], [before.ino, before.mtimeMs], "seen leaves the run file alone");
-  assert.strictEqual((await get(`?have=${encodeURIComponent(full.stamp)}`)).same, true);
+  assert.strictEqual((await get(`&have=${encodeURIComponent(page.stamp)}`)).same, true);
   write("second");
-  const changed = await get(`?have=${encodeURIComponent(full.stamp)}`);
+  const changed = await get(`&have=${encodeURIComponent(page.stamp)}`);
   assert.strictEqual(changed.run.messages[0].text, "second");
-  assert.notStrictEqual(changed.stamp, full.stamp);
+  assert.notStrictEqual(changed.stamp, page.stamp);
+});
+
+test("a long chat comes a page at a time: its end with the whole chat's prompts, then older pages by message id", async () => {
+  const dir = path.join(tmp, "data", "runs");
+  fs.mkdirSync(dir, { recursive: true });
+  const now = Math.floor(Date.now() / 1000);
+  const todo = (todos, merge) => ({ kind: "tool", name: "TodoWrite", raw: JSON.stringify(merge ? { todos, merge } : { todos }) });
+  const messages = [];
+  for (let i = 0; i < 40; i++) {
+    messages.push({ id: `u${i}`, role: "user", text: `prompt ${i} with a } and a "quote"`, ts: now + i });
+    const steps = [{ kind: "text", text: `reply ${i}` }, { kind: "tool", name: "Bash", detail: "ls" }];
+    if (i === 3) steps.push(todo([{ content: "old plan", status: "pending" }]));
+    if (i === 10) steps.push(todo([{ id: "a", content: "write it", status: "pending" }]));
+    if (i === 30) steps.push(todo([{ id: "a", status: "completed" }], true));
+    messages.push({ id: `a${i}`, role: "assistant", text: "", state: "done", steps, ...(i === 5 ? { tasks: [{ id: "t1", type: "agent", status: "completed" }] } : {}), ts: now + i });
+  }
+  // Indented like the demo's files: the byte scan reads both.
+  fs.writeFileSync(path.join(dir, "long.json"), JSON.stringify({ runId: "long", who: "long", createdAt: now, updatedAt: now, messages, kind: "task" }, null, 1));
+  const page = JSON.parse((await request("/api/runs/long?rows=20")).text);
+  assert.strictEqual(page.total, 80);
+  assert.strictEqual(page.from, 80 - page.run.messages.length);
+  assert.ok(page.from > 60 && page.from < 75, `about 20 rows: from ${page.from}`);
+  assert.deepStrictEqual(page.run.messages.map((m) => m.id), messages.slice(page.from).map((m) => m.id));
+  assert.strictEqual(page.run.kind, "task", "the run's own fields come along, the ones after `messages` too");
+  assert.deepStrictEqual(page.prompts.map((p) => p.i), messages.map((m, i) => (m.role === "user" ? i : -1)).filter((i) => i >= 0), "every prompt in the chat");
+  assert.strictEqual(page.prompts[1].text, 'prompt 1 with a } and a "quote"');
+  assert.deepStrictEqual(page.plan.map((c) => c.i), [21, 61], "the to-do calls a replay needs: the last full list on");
+  assert.deepStrictEqual(page.tasks.map((t) => [t.i, t.task.id]), [[11, "t1"]]);
+  const older = JSON.parse((await request(`/api/runs/long?before=${page.run.messages[0].id}&rows=20`)).text);
+  assert.deepStrictEqual(older.messages.map((m) => m.id), messages.slice(older.from, page.from).map((m) => m.id));
+  assert.ok(older.from < page.from);
+  const jump = JSON.parse((await request(`/api/runs/long?before=${page.run.messages[0].id}&count=${page.from}`)).text);
+  assert.deepStrictEqual([jump.from, jump.messages.length], [0, page.from]);
+  assert.strictEqual(JSON.parse((await request("/api/runs/long?before=nope&rows=20")).text).gone, true);
+  const whole = JSON.parse((await request("/api/runs/long")).text);
+  assert.deepStrictEqual([whole.run.messages.length, whole.from, whole.stamp], [80, undefined, undefined], "no `rows`: the whole run, as Paseo reads it");
 });
 
 test("the first boot counts every chat there as seen; one that ends later lights until opened", async () => {

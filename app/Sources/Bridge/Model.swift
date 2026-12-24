@@ -312,41 +312,93 @@ enum Route: Hashable {
 
 /// One chat's loaded run, observed on its own: a token streaming into one
 /// chat, or a chat loaded on hover, redraws only the views showing that chat.
+/// It holds the end of the chat (server/pages.js), older messages added as the
+/// transcript reads up or jumps there and dropped again when it leaves, so
+/// neither its download nor its memory grows with the chat.
 @MainActor
 @Observable
 final class RunBox {
+    /// The run's own fields; its `messages` are the chat's from `from` to the end.
     private(set) var run: JSON = .null
+    /// The chat-wide index of `run["messages"][0]`.
+    private(set) var from = 0
+    /// What the whole chat holds beyond the loaded messages.
+    private(set) var index = RunIndex()
     /// The run file's stamp it was read at: the next fetch's `have`.
     @ObservationIgnored var stamp = ""
     /// The bytes it came as, for the cache's budget.
     @ObservationIgnored var bytes = 0
-    /// Bumped with every new `run`: what the derived values below were read at.
+    /// Bumped with every change: what the derived values below were read at.
     @ObservationIgnored private var version = 0
     @ObservationIgnored private var planAt: (Int, Plan)?
     @ObservationIgnored private var tasksAt: (Int, [AgentTask])?
+    @ObservationIgnored private var promptsAt: (Int, [PromptRef])?
 
-    func set(_ run: JSON) {
+    var messages: [JSON] { run["messages"].array }
+    /// Messages in the whole chat.
+    var total: Int { from + messages.count }
+
+    func set(_ run: JSON, from: Int? = nil, index: RunIndex? = nil) {
         self.run = run
+        if let from { self.from = from }
+        if let index { self.index = index }
         version &+= 1
     }
 
-    /// The agent's task list (Plan.swift), read once per run rather than on
-    /// every render of the pill and the Details section.
+    /// The agent's task list (Plan.swift): the to-do calls before the loaded
+    /// messages, then theirs; read once per change rather than per render.
     var plan: Plan {
-        let r = run
+        let (r, lo, ix) = (run, from, index)
         if let (v, p) = planAt, v == version { return p }
-        let p = Plan.of(r)
+        let p = Plan.replay(ix.plan.filter { $0.0 < lo }.map(\.1) + Plan.calls(r["messages"].array))
         planAt = (version, p)
         return p
     }
 
     /// Every subagent and background command, oldest first (Tasks.swift).
     var tasks: [AgentTask] {
-        let r = run
+        let (r, lo, ix) = (run, from, index)
         if let (v, t) = tasksAt, v == version { return t }
-        let t = r["messages"].array.flatMap { $0["tasks"].array }.map(AgentTask.init)
+        let t = (ix.tasks.filter { $0.0 < lo }.map(\.1) + r["messages"].array.flatMap { $0["tasks"].array }).map(AgentTask.init)
         tasksAt = (version, t)
         return t
+    }
+
+    /// Every prompt in the chat, for the stepper and the Prompts list.
+    var prompts: [PromptRef] {
+        let (r, lo, ix) = (run, from, index)
+        if let (v, p) = promptsAt, v == version { return p }
+        let loaded = r["messages"].array.enumerated().compactMap { k, m in
+            MessageNav.isPrompt(m) ? PromptRef(index: lo + k, id: m["id"].string, ts: m["ts"].double, text: String(m["text"].string.prefix(RunIndex.promptText))) : nil
+        }
+        let p = ix.prompts.filter { $0.index < lo } + loaded
+        promptsAt = (version, p)
+        return p
+    }
+}
+
+/// A prompt anywhere in a chat: where it is, and enough of it to list.
+struct PromptRef: Equatable {
+    let index: Int
+    let id: String
+    let ts: Double
+    let text: String
+}
+
+/// The whole chat as `GET /api/runs/:id?rows=` indexes it: its prompts, the
+/// to-do calls a replay of the task list needs, and its tasks, each with
+/// the index of its message.
+struct RunIndex {
+    static let promptText = 200
+    var prompts: [PromptRef] = []
+    var plan: [(Int, String)] = []
+    var tasks: [(Int, JSON)] = []
+
+    init() {}
+    init(_ r: JSON) {
+        prompts = r["prompts"].array.map { PromptRef(index: $0["i"].int, id: $0["id"].string, ts: $0["ts"].double, text: $0["text"].string) }
+        plan = r["plan"].array.map { ($0["i"].int, $0["raw"].string) }
+        tasks = r["tasks"].array.map { ($0["i"].int, $0["task"]) }
     }
 }
 
@@ -1670,7 +1722,7 @@ final class AppModel {
             }
             b.stamp = r["stamp"].string
             b.bytes = r["bytes"].int
-            setRun(id, run)
+            b.set(run, from: r["from"].int, index: RunIndex(r))
         }
         queues[id] = r["queue"].array
         runOrder.removeAll { $0 == id }
@@ -1690,7 +1742,7 @@ final class AppModel {
             // Freed off the main thread: a big transcript is a lot of nodes.
             let old = b.run
             DispatchQueue.global(qos: .utility).async { withExtendedLifetime(old) {} }
-            b.set(.null)
+            b.set(.null, from: 0, index: RunIndex())
             b.stamp = ""
             b.bytes = 0
             deltaLog[k] = nil
@@ -1715,25 +1767,75 @@ final class AppModel {
     }
 
     func fetchRun(_ id: String) async {
-        let b = box(id)
-        if let r = try? await Self.load(id, have: b.run.isNull ? "" : b.stamp, held: b.run) { adopt(id, r) }
+        if let r = try? await Self.load(id, box(id)) { adopt(id, r) }
     }
 
-    /// `GET /api/runs/:id`, off the main thread: `have` the stamp of the run
-    /// held, which comes back `same` when the file hasn't changed; a changed
-    /// one keeps the held copy of every message that didn't change, so the
-    /// views comparing them stop at the first pointer, and the duplicates are
-    /// freed here rather than on the main thread.
-    nonisolated static func load(_ id: String, have: String, held: JSON) async throws -> JSON {
-        let (r, bytes) = try await API.fetch("/api/runs/\(API.q(id))" + (have.isEmpty ? "" : "?have=\(API.q(have))"))
-        guard case .obj(var out) = r, !r["same"].bool else { return r }
-        out["bytes"] = .num(Double(bytes))
-        guard case .obj(var run) = r["run"], case .arr(var msgs)? = run["messages"] else { return .obj(out) }
+    /// The end of the chat (`GET /api/runs/:id?rows=`), fetched and merged off
+    /// the main thread with what the box holds: `have` its stamp, which comes
+    /// back `same` when the file hasn't changed. A changed one keeps the
+    /// older messages loaded when the chat only grew, and the held copy of
+    /// every message that didn't change, so the views comparing them stop at
+    /// the first pointer and the duplicates are freed here.
+    static func load(_ id: String, _ b: RunBox) async throws -> JSON {
+        let held = b.run, heldFrom = b.from, heldBytes = b.bytes
+        let have = held.isNull ? "" : "&have=\(API.q(b.stamp))"
+        let answer = try await API.fetch("/api/runs/\(API.q(id))?rows=\(TranscriptWindow.budget)\(have)")
+        return await merged(answer, held: held, heldFrom: heldFrom, heldBytes: heldBytes)
+    }
+
+    nonisolated private static func merged(_ answer: (JSON, Int), held: JSON, heldFrom: Int, heldBytes: Int) async -> JSON {
+        let (r, bytes) = answer
+        guard case .obj(var out) = r, !r["same"].bool, case .obj(var run) = r["run"], case .arr(var msgs)? = run["messages"] else { return r }
+        var from = r["from"].int, size = bytes
         let old = held["messages"].array
-        for i in msgs.indices where i < old.count && msgs[i] == old[i] { msgs[i] = old[i] }
+        if heldFrom < from, let first = msgs.first, let p = old.firstIndex(where: { $0["id"].string == first["id"].string }), heldFrom + p == from {
+            msgs = Array(old[..<p]) + msgs
+            from = heldFrom
+            size += heldBytes
+        }
+        for k in msgs.indices {
+            let j = from + k - heldFrom
+            if j >= 0, j < old.count, msgs[k] == old[j] { msgs[k] = old[j] }
+        }
         run["messages"] = .arr(msgs)
         out["run"] = .obj(run)
+        out["from"] = .num(Double(from))
+        out["bytes"] = .num(Double(size))
         return .obj(out)
+    }
+
+    /// Older messages, off the main thread: up to message `target` (a jump),
+    /// else about a window's worth before the first one loaded. A chat that
+    /// lost that message (a rewind, a clear) is read again from its end.
+    func loadOlder(_ id: String, to target: Int? = nil) async {
+        let b = box(id)
+        guard b.from > 0, let first = b.messages.first?["id"].nonEmpty, !loadingOlder.contains(id) else { return }
+        loadingOlder.insert(id)
+        defer { loadingOlder.remove(id) }
+        let page = target.map { "count=\(max(1, b.from - $0))" } ?? "rows=\(TranscriptWindow.budget)"
+        guard let answer = try? await API.fetch("/api/runs/\(API.q(id))?before=\(API.q(first))&\(page)") else { return }
+        let (r, bytes) = answer
+        if r["gone"].bool { return await fetchRun(id) }
+        guard b.messages.first?["id"].string == first, case .obj(var run) = b.run else { return }
+        run["messages"] = .arr(r["messages"].array + b.messages)
+        b.bytes += bytes
+        b.set(.obj(run), from: r["from"].int)
+    }
+    @ObservationIgnored private var loadingOlder: Set<String> = []
+
+    /// Back to the end of the chat alone, once the transcript no longer shows
+    /// what's above it (it left, or jumped to the end): what was loaded for
+    /// reading up is freed, off the main thread.
+    func dropOlder(_ id: String) {
+        guard let b = boxes[id], case .obj(var run) = b.run else { return }
+        let msgs = b.messages
+        let k = TranscriptWindow.start(msgs, before: msgs.count)
+        guard k > 0 else { return }
+        let old = Array(msgs[..<k])
+        DispatchQueue.global(qos: .utility).async { withExtendedLifetime(old) {} }
+        run["messages"] = .arr(Array(msgs[k...]))
+        b.bytes = b.bytes * (msgs.count - k) / max(1, msgs.count)
+        b.set(.obj(run), from: b.from + k)
     }
 
     /// Hovering a chat in the sidebar loads it, so the click opens it already
@@ -1773,9 +1875,7 @@ final class AppModel {
     /// chats mid-request must never show one chat's run or report in another.
     func refreshOpen(task: Bool = true) async {
         let id = openId
-        guard !id.isEmpty else { return }
-        let b = box(id)
-        guard let r = try? await Self.load(id, have: b.run.isNull ? "" : b.stamp, held: b.run), id == openId else { return }
+        guard !id.isEmpty, let r = try? await Self.load(id, box(id)), id == openId else { return }
         adopt(id, r)
         await refreshPanes()
         guard task else { return }

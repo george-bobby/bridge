@@ -291,28 +291,31 @@ struct LiveBadge: View {
 }
 
 struct Transcript: View {
-    let run: JSON
+    let box: RunBox
     let runId: String
     @StateObject private var holder = NavHolder()
 
     var body: some View {
-        TranscriptScroll(run: run, runId: runId, nav: holder.nav, selection: holder.selection, window: holder.nav.window)
+        TranscriptScroll(box: box, runId: runId, nav: holder.nav, selection: holder.selection, window: holder.nav.window)
     }
 }
 
-/// The transcript itself, observing only its window (Messages.swift): a
-/// scroll or a flash never re-renders it.
+/// The transcript itself, observing only its chat's run and its window
+/// (Messages.swift): a scroll or a flash never re-renders it. Messages are
+/// numbered in the whole chat; the box holds them from `box.from` on.
 private struct TranscriptScroll: View {
     @Environment(AppModel.self) var model
-    let run: JSON
+    let box: RunBox
     let runId: String
     let nav: MessageNav
     let selection: TranscriptSelection
     @ObservedObject var window: TranscriptWindow
 
     var body: some View {
+        let run = box.run, lo = box.from
         let messages = run["messages"].array
-        let from = window.start(messages)
+        let total = lo + messages.count
+        let from = window.start(box)
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 26) {
@@ -329,11 +332,11 @@ private struct TranscriptScroll: View {
                         }
                     }
                     let who = run["who"].string, channel = run["channel"].string
-                    let lastTurn = messages.lastIndex { $0["role"].string == "assistant" } ?? -1
-                    ForEach(from..<messages.count, id: \.self) { i in
+                    let lastTurn = messages.lastIndex { $0["role"].string == "assistant" }.map { lo + $0 } ?? -1
+                    ForEach(from..<total, id: \.self) { i in
                         // Equatable: while a reply streams only its own
                         // message re-renders, not every one above it.
-                        MessageView(m: messages[i], who: who, channel: channel, runId: runId, last: i == lastTurn)
+                        MessageView(m: messages[i - lo], who: who, channel: channel, runId: runId, last: i == lastTurn)
                             .equatable()
                             .background(FlashMark(flash: nav.flash, index: i))
                             .transition(.opacity.combined(with: .offset(y: 10)))
@@ -341,7 +344,7 @@ private struct TranscriptScroll: View {
                     Color.clear.frame(height: 8).id("end")
                 }
                 .scrollTargetLayout()
-                .animation(M.snappy, value: messages.count)
+                .animation(M.snappy, value: total)
                 .padding(.horizontal, 40).padding(.vertical, 28)
                 .frame(maxWidth: 920, alignment: .leading)
                 .frame(maxWidth: .infinity)
@@ -364,7 +367,7 @@ private struct TranscriptScroll: View {
             // Shrinking too: rows measured shorter than guessed must not leave the view past the end.
             // The selection chip moves with its text.
             .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { old, new in
-                if abs(new - old) > 0.5, nav.following, nav.pinned == nil, !nav.userScrolling { nav.toEnd(proxy, count: messages.count) }
+                if abs(new - old) > 0.5, nav.following, nav.pinned == nil, !nav.userScrolling { nav.toEnd(proxy, count: total) }
                 DispatchQueue.main.async { selection.refresh() }
             }
             .onScrollPhaseChange { _, phase in
@@ -375,19 +378,25 @@ private struct TranscriptScroll: View {
             .onScrollGeometryChange(for: CGRect.self) { $0.visibleRect } action: { _, _ in selection.hide() }
             .overlay { SelectionChip(selection: selection) }
             .overlay(alignment: .topTrailing) {
-                MessageStepper(nav: nav, list: nav.list, messages: messages)
+                MessageStepper(nav: nav, list: nav.list)
                     .padding(.top, 14).padding(.trailing, 10).padding(.leading, 16)
             }
             .onAppear {
                 nav.proxy = proxy
                 selection.runId = runId
                 model.messageNavs[runId] = nav
+                let m = model
+                window.load = { [weak m] target in await m?.loadOlder(runId, to: target) }
+                window.unload = { [weak m] in m?.dropOlder(runId) }
                 // Not `defaultScrollAnchor(.bottom)`: it asks the lazy stack
                 // for its bottom before any row is measured (see `toEnd`).
-                if nav.following { DispatchQueue.main.async { nav.toEnd(proxy, count: messages.count) } }
+                if nav.following { DispatchQueue.main.async { nav.toEnd(proxy, count: total) } }
             }
-            .onDisappear { if model.messageNavs[runId] === nav { model.messageNavs[runId] = nil } }
-            .onChange(of: messages.count, initial: true) { nav.update(messages, jumpOnSend: model.jumpOnSend) }
+            .onDisappear {
+                if model.messageNavs[runId] === nav { model.messageNavs[runId] = nil }
+                model.dropOlder(runId)
+            }
+            .onChange(of: "\(total)|\(lo)|\(box.index.prompts.count)", initial: true) { nav.update(box, jumpOnSend: model.jumpOnSend) }
         }
     }
 }

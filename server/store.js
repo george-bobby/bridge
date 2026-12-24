@@ -859,6 +859,7 @@ module.exports = {
   listRunSummaries,
   runSummary,
   runStamp: (id) => (safeId(id) ? stampOf(runPath(safeId(id))) : ""),
+  runFile: (id) => (safeId(id) ? runPath(safeId(id)) : null),
   listRunSessions,
   searchRuns,
   appendMessage,

@@ -31,6 +31,7 @@ const dotenv = require("./dotenv");
 const slack = env.demo ? require("./demo").slack : require("./slack");
 const rules = require("./rules");
 const restart = require("./restart");
+const pages = require("./pages");
 const { json } = require("./text");
 
 const ROOT = path.join(__dirname, "..");
@@ -814,12 +815,20 @@ async function handle(req, res) {
       // Current to the last streamed delta: `seq` tells the app which of the
       // deltas it holds are already in here (see jobs.flushLive).
       const seq = jobs.flushLive(id);
-      // The file's stamp, taken before its bytes: a write in between only
-      // makes the app's next `have` miss. The app holding that stamp
-      // already has this run: it gets `same` instead of megabytes again.
-      const stamp = store.runStamp(id);
-      if (stamp && url.searchParams.get("have") === stamp) {
-        sendJson(res, 200, { same: true, stamp, seq, queue: jobs.queueOf(id) });
+      // The app reads a chat a page at a time (server/pages.js): its end
+      // (`rows`, `have` the stamp it holds), or the messages before one it has.
+      const rows = Number(url.searchParams.get("rows")) || 0;
+      const older = url.searchParams.get("before");
+      if (rows || older) {
+        const page = older
+          ? pages.before(id, older, { rows: rows || pages.ROWS, count: Number(url.searchParams.get("count")) || 0 })
+          : pages.tail(id, { rows, have: url.searchParams.get("have") || "" });
+        if (!page) {
+          sendJson(res, 404, { ok: false, error: "no such run" });
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+        res.end(`${page},"seq":${seq},"queue":${json(jobs.queueOf(id))}}`);
         return;
       }
       const body = store.runBytes(id);
@@ -833,7 +842,7 @@ async function handle(req, res) {
       res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
       res.write('{"run":');
       res.write(body);
-      res.end(`,"stamp":${json(stamp)},"seq":${seq},"queue":${json(jobs.queueOf(id))}}`);
+      res.end(`,"seq":${seq},"queue":${json(jobs.queueOf(id))}}`);
       return;
     }
 

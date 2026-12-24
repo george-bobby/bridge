@@ -744,7 +744,7 @@ struct PaneContent: View {
             // Not a VStack: it asks the transcript's scroll view for its
             // ideal height first, which makes the lazy stack size its rows.
             ChatColumn {
-                Transcript(run: model.runData(run), runId: run)
+                Transcript(box: model.box(run), runId: run)
                 PlanPill(runId: run)
                 TaskStrip(runId: run)
                 QueueStrip(runId: run)
