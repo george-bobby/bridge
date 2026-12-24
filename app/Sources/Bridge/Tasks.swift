@@ -12,8 +12,11 @@ struct AgentTask: Identifiable, Hashable {
     let j: JSON
     var id: String { j["id"].string }
     var toolUseId: String { j["toolUseId"].string }
-    var isAgent: Bool { j["type"].string != "bash" }
-    var title: String { j["description"].nonEmpty ?? (isAgent ? "Subagent" : command) }
+    /// The server keeps Claude's own kind: `bash` (a background command or a
+    /// Monitor), `agent` (a subagent), or another it names (a workflow).
+    var isAgent: Bool { j["type"].string.contains("agent") }
+    var isCommand: Bool { j["type"].string == "bash" }
+    var title: String { j["description"].nonEmpty ?? (isAgent ? "Subagent" : command.isEmpty ? kindLabel : command) }
     var subagentType: String { j["subagentType"].string }
     var prompt: String { j["prompt"].string }
     var background: Bool { j["background"].bool }
@@ -30,7 +33,8 @@ struct AgentTask: Identifiable, Hashable {
     var steps: [JSON] { j["steps"].array }
 
     var kindLabel: String {
-        if !isAgent { return background ? "Background command" : "Command" }
+        if isCommand { return background ? "Background command" : "Command" }
+        if !isAgent { return j["type"].string == "workflow" ? "Workflow" : "Background task" }
         let t = subagentType.isEmpty || subagentType == "general-purpose" ? "Subagent" : "\(subagentType) subagent"
         return background ? "\(t) · background" : t
     }
@@ -305,7 +309,7 @@ struct TaskListRow: View {
             VStack(alignment: .leading, spacing: 2.z) {
                 Text(t.title).font(T.ui(12.5, .medium)).foregroundStyle(T.text).lineLimit(1)
                 HStack(spacing: 4.z) {
-                    Text(t.isAgent ? t.kindLabel : t.command).font(t.isAgent ? T.ui(11.5) : T.mono(11)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.middle)
+                    Text(t.isAgent || t.command.isEmpty ? t.kindLabel : t.command).font(t.isAgent || t.command.isEmpty ? T.ui(11.5) : T.mono(11)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.middle)
                     Text("·").foregroundStyle(T.text3)
                     TaskMetrics(task: t)
                 }
