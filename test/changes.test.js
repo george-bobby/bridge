@@ -10,11 +10,15 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { execFileSync } = require("child_process");
-const env = require("../server/env");
-const changes = require("../server/changes");
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bridge-changes-")));
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+// A scratch data dir and no .env: the checkout's own (its identity.json's login
+// shell PATH, its EXTRA_PATH) would pick a real gh over the fakes below.
+process.env.BRIDGE_DATA_DIR = path.join(tmp, "data");
+process.env.BRIDGE_ENV_FILE = path.join(tmp, "none.env");
+const env = require("../server/env");
+const changes = require("../server/changes");
 
 const ID = ["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"];
 const git = (cwd, ...a) => execFileSync("git", [...ID, ...a], { cwd, stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
