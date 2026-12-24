@@ -192,7 +192,7 @@ test("the Details panel's PR: read from the fixture, or why it couldn't be, as a
   assert.deepStrictEqual([ok.status, ok.ok, ok.pr.number], [200, true, 482]);
   const walled = await pr("https://github.com/globex/api/pull/12");
   assert.deepStrictEqual([walled.status, walled.ok], [400, false]);
-  assert.match(walled.error, /^globex allows only listed IP addresses.*Extra PATH \(Settings › Advanced\)/);
+  assert.match(walled.error, /^globex allows only listed IP addresses.*first on your login shell's PATH/);
   assert.doesNotMatch(walled.error, /GraphQL|Although you appear/, "gh's own words stay on the server");
   assert.match((await pr("https://github.com/acme/storefront/pull/999")).error, /^alex-rivera can't see #999 in acme\/storefront/);
   assert.match((await pr("https://example.com/pull/1")).error, /isn't a GitHub pull request link/);
