@@ -296,10 +296,24 @@ struct ArtifactShareButton: View {
         }
     }
 
+    /// The first share to a team creates Bridge's project there and opens it to anyone: asked once, before anything leaves.
+    func firstTime(_ to: String?) -> Bool {
+        let dest = to ?? (gist ? "gist" : "vercel:\(info["vercel"]["team"].string)")
+        guard dest.hasPrefix("vercel:") else { return true }
+        let slug = String(dest.dropFirst(7))
+        guard !(info["vercel"]["teams"].array.first { $0["slug"].string == slug }?["ready"].bool ?? false) else { return true }
+        let a = NSAlert()
+        a.messageText = "Share to \(teamName(slug)) on Vercel?"
+        a.informativeText = "This creates the project bridge-artifacts in \(teamName(slug)) and turns off its Vercel login, so anyone with the link can open this page and any other you share there."
+        a.addButton(withTitle: "Share")
+        a.addButton(withTitle: "Cancel")
+        return a.runModal() == .alertFirstButtonReturn
+    }
+
     func teamName(_ slug: String) -> String { info["vercel"]["teams"].array.first { $0["slug"].string == slug }?["name"].string ?? slug }
 
     func share(_ to: String?) {
-        guard !busy.v else { return }
+        guard !busy.v, firstTime(to) else { return }
         busy.v = true
         Task {
             await model.shareArtifact(runId, artifact, to: to)

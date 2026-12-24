@@ -70,10 +70,8 @@ function run(bin, args, { cwd = os.homedir(), extra = {}, strip = [], prepend = 
 /** gh as its active account: no token from the environment stands in for it. */
 const gh = (args) => run(process.env.BRIDGE_GH || "gh", args, { strip: ["GH_TOKEN", "GITHUB_TOKEN"] });
 
-async function ghLogin() {
-  const a = (await require("./accounts").list()).find((x) => x.active && x.host === "github.com");
-  return a ? a.login : "";
-}
+/** The account the gist goes up as: asked of gh the way the gist is made (a GH_TOKEN in the server's environment would name another). */
+const ghLogin = () => gh(["api", "user", "--jq", ".login"]).then((s) => s.trim(), () => "");
 
 /* ----------------------------------------------------------- vercel */
 
@@ -151,7 +149,9 @@ async function vercelTeams() {
   );
   const chosen = store.readConfig().harness.artifactTeam;
   const team = (teams.find((t) => t.slug === chosen) || teams.find((t) => t.own) || teams[0] || {}).slug || "";
-  return { teams: teams.map(({ slug, name, needsSso }) => ({ slug, name, ...(needsSso ? { needsSso: true } : {}) })), team };
+  // `ready`: Bridge has published to it before (its project exists and is open); the app asks once before the first.
+  const ready = (slug) => fs.existsSync(siteDir(slug));
+  return { teams: teams.map(({ slug, name, needsSso }) => ({ slug, name, ...(needsSso ? { needsSso: true } : {}), ...(ready(slug) ? { ready: true } : {}) })), team };
 }
 
 /* ---------------------------------------------------------- publish */

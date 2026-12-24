@@ -92,8 +92,8 @@ final class ArtifactScheme: NSObject, WKURLSchemeHandler {
 // MARK: - Documents
 
 /// An artifact's file as the page that shows it: HTML as written plus the CSP
-/// and Bridge's colors; SVG, images and PDFs as they are; Mermaid and Markdown
-/// in a small page that renders them. Self-contained, so Share and Open in
+/// and Bridge's colors; SVG and images centred on the chat's surface; PDFs as
+/// they are; Mermaid and Markdown in a small page that renders them. Self-contained, so Share and Open in
 /// Browser hand out the same page (`standalone`).
 enum ArtifactDocument {
     /// Pinned, with their hashes: a changed file on the CDN doesn't run.
@@ -104,7 +104,10 @@ enum ArtifactDocument {
         guard let data = FileManager.default.contents(atPath: a.path) else { return nil }
         let text = String(decoding: data, as: UTF8.self)
         switch a.format {
-        case "svg", "image", "pdf": return (data, mime(a.path))
+        case "pdf": return (data, mime(a.path))
+        case "svg", "image":
+            let img = "<img class=\"media\" alt=\"\(escape(a.title))\" src=\"data:\(mime(a.path));base64,\(data.base64EncodedString())\">"
+            return (page(a.title, body: "<main class=\"media\">\(img)</main>"), "text/html; charset=utf-8")
         case "html": return (Data(inject(text).utf8), "text/html; charset=utf-8")
         case "mermaid": return (page(a.title, body: mermaidBody(text)), "text/html; charset=utf-8")
         case "markdown": return (page(a.title, body: markdownBody(text)), "text/html; charset=utf-8")
@@ -147,10 +150,12 @@ enum ArtifactDocument {
             + " :where(html) { background: var(--bg); color: var(--text); font: 14px/1.55 var(--font); -webkit-font-smoothing: antialiased; }"
     }()
 
-    /// The pages Bridge writes itself (Mermaid, Markdown).
+    /// The pages Bridge writes itself (Mermaid, Markdown, SVG and images).
     static let shell = """
     body { margin: 0; }
     a { color: var(--link); }
+    main.media { min-height: 100vh; box-sizing: border-box; display: flex; align-items: center; justify-content: center; padding: 32px; }
+    img.media { max-width: 100%; max-height: calc(100vh - 64px); }
     .diagram { padding: 32px; overflow-x: auto; text-align: center; }
     .diagram svg { display: inline-block; max-width: none; }
     .md { max-width: 760px; margin: 0 auto; padding: 32px 40px 48px; }

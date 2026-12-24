@@ -166,7 +166,7 @@ const calls = (name) => (fs.existsSync(path.join(tmp, `${name}.log`)) ? fs.readF
 test("Share: Markdown and Mermaid as a secret gist on gh's active account, again as a revision of the same gist", async () => {
   process.env.BRIDGE_GH = fakeBin(
     "gh",
-    `if (args[0] === "auth") { console.log(JSON.stringify({ hosts: { "github.com": [{ login: "ada-work", active: false }, { login: "ada", active: true }] } })); process.exit(0); }
+    `if (args[0] === "api" && args[1] === "user") { console.log(process.env.GH_TOKEN ? "token-account" : "ada"); process.exit(0); }
 if (args[0] === "gist" && args[1] === "create") { fs.copyFileSync(args[2], log + ".body"); console.log("https://gist.github.com/ada/0123456789abcdef0123456789abcdef"); process.exit(0); }
 if (args[0] === "gist" && args[1] === "edit") { fs.copyFileSync(args[5], log + ".body"); process.exit(0); }
 process.exit(1);`,
@@ -180,6 +180,7 @@ process.exit(1);`,
   const steps = [artifacts.step({ runId: run, messages: [] }, { path: doc }), artifacts.step({ runId: run, messages: [] }, { path: flow })];
   fs.writeFileSync(path.join(DATA, "runs", `${run}.json`), JSON.stringify({ runId: run, messages: [{ id: "m1", role: "assistant", steps }] }));
 
+  assert.deepEqual((await share.targets({ refresh: true })).gist, { account: "ada" }, "the account the gist goes up as, not a GH_TOKEN's");
   const first = await share.publish(run, steps[0].id);
   assert.deepEqual(first, { url: "https://gist.github.com/ada/0123456789abcdef0123456789abcdef", to: "gist", updated: false });
   const create = calls("gh").find((c) => c.args[1] === "create");
@@ -217,7 +218,7 @@ process.exit(1);`,
   process.env.VERCEL_TOKEN = "never-read";
   const share = require("../server/share");
   const t = await share.targets({ refresh: true });
-  assert.deepEqual(t.vercel, { teams: [{ slug: "acme", name: "Acme" }, { slug: "adas-projects", name: "Ada's projects" }, { slug: "corp", name: "Corp", needsSso: true }, { slug: "locked", name: "Locked" }], team: "adas-projects" }, "your own team by default; Corp needs SSO");
+  assert.deepEqual(t.vercel, { teams: [{ slug: "acme", name: "Acme" }, { slug: "adas-projects", name: "Ada's projects" }, { slug: "corp", name: "Corp", needsSso: true }, { slug: "locked", name: "Locked" }], team: "adas-projects" }, "your own team by default; Corp needs SSO; none published to yet");
 
   const run = "t-page";
   const page = write("data/tasks/t-page/artifacts/latency.html", "<!doctype html><title>Latency</title><p>raw</p>");
@@ -244,6 +245,7 @@ process.exit(1);`,
     assert.ok(calls("vercel").some((c) => c.args.join(" ") === "project protection disable bridge-artifacts --vercel-authentication --scope acme"), "Vercel Authentication off on Bridge's own project");
     const again = await share.publish(run, step.id, { to: "vercel:acme" });
     assert.deepEqual([again.url, again.updated], [out.url, true], "the same link, redeployed");
+    assert.equal((await share.targets({ refresh: true })).vercel.teams.find((x) => x.slug === "acme").ready, true, "published to: no first-time question");
     assert.match(fs.readFileSync(path.join(DATA, "shares", "acme", file), "utf8"), /raw/, "no copy from the app: the file itself");
 
     // A copy from anywhere but the app's folder is ignored.
