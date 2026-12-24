@@ -76,7 +76,7 @@ private struct AskStyle {
         switch kind {
         case "action":
             (label, icon, tint, verb) = ("Approval", "hand.raised.fill", T.orange, "Approve")
-            help = "The session makes this write; you see its exact payload once more first"
+            help = "The session makes this write; outside Bypass you see its exact payload once more first"
             placeholder = "Anything to add (optional)"
         case "resume":
             (label, icon, tint, verb) = ("Stopped", "arrow.clockwise.circle.fill", T.yellow, "Resume")

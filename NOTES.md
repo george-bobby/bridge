@@ -28,9 +28,13 @@ report.md, system.md}` and `data/tasks/{decisions.json, todos.json, events.log}`
   on branches `<BRANCH_PREFIX>/<slug>` (the prefix
   defaults to your GitHub login; `-2`, `-3` when taken). Setup is the
   worker's, following the repo's CLAUDE.md.
-- **Permissions**: full access plus the guard: the hard limits (a force-push
-  that can reach main, deleting data, an `--admin` merge) are denied, and a
-  Slack, Linear or doc write waits for you on its exact payload. What relay
+- **Permissions**: Bypass permissions, where Bridge holds nothing back: the
+  user found approvals on a full-access chat were friction, and wants the
+  agent's own judgment there, outward writes included. Only the guard's rails
+  (secrets, kills) and Bridge's own API and state still refuse it, since a
+  session must not loosen its guard. In the other modes the hard limits (a
+  force-push that can reach main, deleting data, an `--admin` merge) ask, and
+  a Slack, Linear or doc write waits for you on its exact payload. What relay
   decides instead, and why: docs/dev/harness.md › Outcomes.
 - **Capacity**: no worker cap and no lock on shared resources (ports, DBs):
   every task starts right away in its own worktree.
@@ -147,7 +151,8 @@ running on Saturday or yesterday's landing just before today's.
   carries the session's `permission_mode` (`bypassPermissions` under the skip
   flag), which is how the guard knows a session has full access. Claude Code
   still asks on its own, even then, for an rm whose target it can't resolve
-  (a `$(...)`, an empty variable); Bridge refuses those with its reason.
+  (a `$(...)`, an empty variable); Bridge allows those on Bypass and, with
+  relay on in the other modes, refuses them with its reason.
 - **Reports are written loosely.** Workers write `pr: none (...)` and bullets
   like "None. (aside)": the parser takes only URLs as PRs and a leading "None"
   as none.

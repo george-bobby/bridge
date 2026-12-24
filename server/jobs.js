@@ -38,10 +38,10 @@
  *
  * Those prompts reach you unless Bridge answers them itself (onAsk,
  * server/relay.js live()): a worker relay covers leaves none waiting. Under
- * `bypassPermissions` only questions and plan approvals, the
- * guard's Slack, Linear and doc writes, and Claude Code's own checks on an rm
- * it can't resolve route here; Bridge answers the last itself, so a
- * full-access job stops only when it genuinely needs an answer.
+ * `bypassPermissions` the guard holds nothing back, so only questions, plan
+ * approvals and Claude Code's own checks (an rm it can't resolve) route here;
+ * Bridge allows the last itself, so a full-access job stops only when it
+ * genuinely needs an answer.
  *
  * With a live stdin the child doesn't exit on its own: it waits for more
  * input. `result` is the signal to close stdin, and that is the only way a
@@ -243,8 +243,8 @@ function resolveWorkdir(run) {
  *               approved into full access needs that on offer from the start
  *   manual      asks you before every tool call it isn't already allowed
  *   acceptEdits edits files freely; Bash still asks
- *   bypass...   full access, the default (the guard still refuses the hard
- *               limits and gates Slack, Linear and doc writes)
+ *   bypass...   full access, the default: the guard holds no write back, only
+ *               its rails and Bridge's own API and data folder still refuse
  *
  * Every prompt the narrower modes raise reaches you through
  * --permission-prompt-tool (see launch()).
@@ -267,8 +267,10 @@ function modelId(opts) {
 
 /** What the session is allowed to do, in the second person, so the prompt and
  *  the argv can never drift apart. With relay on (`on`) Bridge decides every
- *  prompt as it comes: nothing to wait for, so only plan mode is said. */
+ *  prompt as it comes: nothing to wait for, so only plan mode and Bypass are
+ *  said (the Common rules' drafts step aside on Bypass). */
 function permissionRule(mode, on = false) {
+  if (mode === "bypassPermissions") return `You are on BYPASS PERMISSIONS: nothing waits for ${USER}'s OK, outward writes included; your own judgment decides.`;
   if (mode === "plan") {
     return `You are in PLAN MODE: you can read anything, but you cannot edit files or run commands until a plan is approved. Investigate, then present a concrete plan (with ExitPlanMode where you have it, else as your final message). ${on ? "Relay is on, so Bridge approves it" : `${USER} is at the dashboard and will approve or reject it`}: once approved you continue straight into the work, so write the plan as something you are about to do.`;
   }
@@ -284,6 +286,21 @@ function permissionRule(mode, on = false) {
 
 /** A chat's permission rule (relay covers it or not). */
 const ruleFor = (run, opts) => permissionRule(opts.permissionMode, covered(run.runId, projectOf(run)));
+
+/**
+ * The mode line a turn carries: the narrower modes' rules every turn (a
+ * resumed session keeps the last turn's), Bypass's when the session hasn't
+ * heard it: a new session (first turn, cleared, rewound, compacted), a change
+ * of mode or agent (`run.modeSaid`, which compact() also drops).
+ */
+function modeLine(run, opts) {
+  const agent = opts.agent || "claude";
+  const now = `${agent} ${opts.permissionMode}`;
+  const said = run.modeSaid;
+  run.modeSaid = now;
+  const session = agent === "claude" ? run.sessionId : (run.agentSessions || {})[agent];
+  return opts.permissionMode === "bypassPermissions" && said === now && session ? "" : ruleFor(run, opts);
+}
 
 /* ------------------------------------------------------------------- roles */
 
@@ -799,16 +816,13 @@ function startFollowup(runId, text, { config, label = "follow-up", role = "user"
   }
   const run = store.loadRun(runId);
   if (!run) throw new Error("unknown run");
-  const fresh = !store.hasSession(run);
 
   const userMsg = store.appendMessage(run, { role, text, ...(schedule ? { schedule } : {}) });
   bus.broadcast("message", { runId, message: userMsg });
 
   // The mode can change between turns of the same chat, and a resumed session
-  // carries the previous turn's instructions — so restate the rule every time
-  // rather than only in the opening preamble.
-  const rule = ruleFor(run, store.jobOpts(config, run));
-  const reply = launch(run, { kind: "followup", label, config, prompt: fresh ? text : lead(text, rule) });
+  // carries the previous turn's instructions (modeLine).
+  const reply = launch(run, { kind: "followup", label, config, prompt: lead(text, modeLine(run, store.jobOpts(config, run))) });
   if (schedule && running.has(runId)) running.get(runId).schedule = schedule;
   return reply;
 }
@@ -831,6 +845,8 @@ function compact(runId, { config, instructions = "" }) {
   if (!done.length) throw new Error("nothing to compact yet");
   const last = done[done.length - 1].agent;
   const extra = String(instructions || "").replace(/\s+/g, " ").trim().slice(0, 500);
+  // What the session was told goes with its context: the next turn says the mode again.
+  delete run.modeSaid;
   if (agent === "claude" && last === "claude" && run.sessionId) {
     if (holding) throw new Error("Bridge's server restarts once no turn is running: compact after that");
     const userMsg = store.appendMessage(run, { role: "user", text: `/compact${extra ? ` ${extra}` : ""}` });
@@ -1061,8 +1077,8 @@ function startTask(runId, { config, note = "" }) {
   if (linear && !run.linearUrl) run.linearUrl = linear[0].replace(/[.,;:]+$/, "");
   const msg = store.appendMessage(run, { role: "event", phase: "spawned", text: note || "Started" });
   bus.broadcast("message", { runId, message: msg });
-  // The mode line rides on the first message; later turns restate it.
-  const rule = ruleFor(run, store.jobOpts(config, run));
+  // The mode line rides on the first message; later turns restate it (modeLine).
+  const rule = modeLine(run, store.jobOpts(config, run));
   return launch(run, {
     kind: "task",
     label: "worker",

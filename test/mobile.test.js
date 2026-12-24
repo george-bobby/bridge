@@ -148,7 +148,8 @@ test("a browser with a strict cookie jar stays paired: it pairs at mac.local, fo
 });
 
 test("a permission card is answered from the page, with the CSRF token, and logged in Activity", async () => {
-  const t = await api("POST", "/api/tasks", { repo: REPO, title: "ticket write", brief: "stub:ask\nstub:report=ready-for-review" });
+  // Outside Bypass: on it nothing waits for a card.
+  const t = await api("POST", "/api/tasks", { repo: REPO, title: "ticket write", brief: "stub:ask\nstub:report=ready-for-review", mode: "acceptEdits" });
   assert.equal(t.ok, true, t.error);
   const html = await waitFor(async () => {
     const r = await page("/m", { cookie });

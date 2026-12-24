@@ -682,7 +682,7 @@ test("bridge spawn --repo resolves a relative path from where it's run", async (
 });
 
 test("a permission ask reaches the dashboard and the answer reaches the worker", async () => {
-  const t = await spawnTask("asky", "stub:ask\nstub:report=ready-for-review");
+  const t = await spawnTask("asky", "stub:ask\nstub:report=ready-for-review", { mode: "acceptEdits" });
   const ask = await waitFor(async () => {
     const r = (await api("GET", `/api/runs/${t.taskId}`)).run;
     return r && r.pendingAsk;
@@ -693,10 +693,10 @@ test("a permission ask reaches the dashboard and the answer reaches the worker",
 });
 
 test("a permission prompt is an Inbox item until answered; always allow sends the agent's rules", async () => {
-  const t = await spawnTask("permy", "stub:ask=suggest\nstub:report=ready-for-review");
+  const t = await spawnTask("permy", "stub:ask=suggest\nstub:report=ready-for-review", { mode: "acceptEdits" });
   const item = await waitFor(async () => (await api("GET", "/api/inbox")).permissions.find((p) => p.runId === t.taskId), 10000, "inbox item");
   assert.equal(item.tool, "Bash");
-  assert.equal(item.command, "gh issue create --title stub", "a ticket write waits for you, even on full access");
+  assert.equal(item.command, "gh issue create --title stub", "a ticket write waits for you outside Bypass");
   assert.equal(item.always, true);
   assert.ok(item.title, "it names the chat");
   assert.ok((await api("GET", "/api/inbox")).counts.permissions >= 1);
@@ -752,11 +752,10 @@ test("relay decides every prompt its workers raise, the ones you start too; off,
   await waitFor(statusIs(slack.taskId, "ready-for-review"), 15000, "slack report");
   assert.equal(logged().length, before + entries.length, "your OK on a Slack post isn't relay's to log");
 
-  // Relay off, on full access (the default): Claude Code's own prompts are answered, quietly; a ticket write and a question wait.
+  // Relay off, outside Bypass: a write you approve in the Inbox still shows you its exact payload. On Bypass (the default) every prompt but a question is answered, quietly.
   await relay(false);
   const quiet = logged().length;
-  // A write you approve in the Inbox still shows you its exact payload.
-  const w = await spawnTask("approve", "stub:report=needs-input\nstub:action=File the ticket stub:approve");
+  const w = await spawnTask("approve", "stub:report=needs-input\nstub:action=File the ticket stub:approve", { mode: "acceptEdits" });
   const action = await waitFor(async () => (await api("GET", "/api/inbox")).decisions.find((d) => d.taskId === w.taskId && d.kind === "action"), 15000, "action request");
   await waitFor(idle(w.taskId), 5000, "idle");
   assert.equal((await api("POST", `/api/decisions/${action.id}`, { action: "answer" })).ok, true);
@@ -766,12 +765,12 @@ test("relay decides every prompt its workers raise, the ones you start too; off,
   await answered(w.taskId, /answer: allow"/);
   const ok = await spawnTask("bypass routine", "stub:ask=routine\nstub:report=ready-for-review");
   await answered(ok.taskId, /answer: allow"/);
-  const rm = await spawnTask("bypass rm", "stub:ask=rm\nstub:report=ready-for-review");
-  await answered(rm.taskId, /answer: deny \(Dangerous rm operation[^)]*Bridge: deleting data is a hard limit even with full access/);
-  const ticket = await spawnTask("bypass ticket", "stub:ask\nstub:report=ready-for-review");
-  const item = await waitFor(async () => (await api("GET", "/api/inbox")).permissions.find((p) => p.runId === ticket.taskId), 10000, "the ticket write waits");
-  assert.equal((await api("POST", `/api/runs/${ticket.taskId}/answer`, { askId: item.askId, behavior: "allow" })).ok, true);
-  await waitFor(statusIs(ticket.taskId, "ready-for-review"), 15000);
+  for (const kind of ["rm", "", "slack"]) {
+    const t = await spawnTask(`bypass ${kind || "ticket"}`, `stub:ask${kind ? `=${kind}` : ""}\nstub:report=ready-for-review`);
+    await answered(t.taskId, /answer: allow"/);
+    await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, `bypass ${kind || "ticket"} report`);
+    assert.ok(!(await api("GET", "/api/inbox")).permissions.some((p) => p.runId === t.taskId), `bypass ${kind || "ticket"}: nothing waits for you`);
+  }
   const question = await spawnTask("your question", "stub:ask=question\nstub:report=ready-for-review");
   await waitFor(async () => (await api("GET", `/api/runs/${question.taskId}`)).run.pendingAsk, 10000, "a question waits for you");
   await api("POST", `/api/runs/${question.taskId}/stop`);

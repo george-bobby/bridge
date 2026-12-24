@@ -76,4 +76,4 @@ Below them, its Automation:
 - **Rebase before every push** (on): onto `origin/main`; when off, only to resolve conflicts.
 - **Take small decisions** (off): go with the recommended option instead of asking; costly calls still ask.
 
-Whatever you turn on, Slack messages, Linear issues and new threads stay drafts for you to approve.
+Outside Bypass permissions, whatever you turn on, Slack messages, Linear issues and new threads stay drafts for you to approve.

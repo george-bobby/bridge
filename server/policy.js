@@ -21,13 +21,18 @@
  *     text" the harness requires. Each outward category can be relaxed to
  *     `allow` in config (`harness.policy`); the defaults are below. Relay and
  *     the session's permission mode then adjust an `ask` (server/relay.js
- *     gate): on "Bypass permissions" routine writes pass and the destructive
- *     hard limits (force-push to main, deleting data, an --admin merge) are
- *     refused; a worker relay covers has its hard limits refused too.
+ *     gate): on "Bypass permissions" nothing in this family holds a call back,
+ *     Slack, Linear, docs, merges and deletes included; a worker relay covers
+ *     has its hard limits (force-push to main, deleting data, an --admin
+ *     merge) refused.
+ *
+ * Bridge's own API and data folder are refused in every mode, Bypass too:
+ * a session writes there only what bin/bridge sends (BRIDGE_WRITES,
+ * checkStateWrite), so it can't relax its own guard.
  *
  * A known service's API (Slack, Linear, Notion, Google, GitHub) is judged by
  * the same categories whether it's called through its CLI, an MCP tool, curl
- * or a script, so full access can't send a Slack post or a merge past them.
+ * or a script, so another way to call it never skips its category.
  *
  * Deliberately conservative about what it can't parse: a `kill` whose target
  * is a variable or a command substitution is not an exact PID, so it is denied.
@@ -92,7 +97,7 @@ const deny = (reason, category = "safety") => ({ decision: "deny", reason, categ
 
 /**
  * An outward or destructive call: `ask` per the policy, then adjusted for
- * relay (`policy.relay`) and full access (`policy.bypass`). `hard` names a
+ * relay (`policy.relay`) and Bypass (`policy.bypass`, which lets it pass). `hard` names a
  * destructive hard limit: "main", "deletes" or "admin" (server/relay.js).
  */
 function gate(category, what, policy, { hard = "" } = {}) {
@@ -101,7 +106,7 @@ function gate(category, what, policy, { hard = "" } = {}) {
   if (policy[category] !== "ask" && (!hard || category === "destructiveGit")) return null;
   const m = relay.gate(policy.relay, { category, hard, bypass: policy.bypass });
   if (m === "allow") return null;
-  if (m === "deny") return { decision: "deny", category, reason: relay.denyReason(USER, { hard, what, relay: policy.relay }) };
+  if (m === "deny") return { decision: "deny", category, reason: relay.denyReason(USER, { hard, what }) };
   return {
     decision: "ask",
     category,
@@ -979,7 +984,7 @@ function sessionRelay(project, task) {
  * `ownServer(port)`: whether a local port is served from the session's own
  * checkout (the guard looks it up with lsof); without it every other local
  * API write asks. `bypass`: the session runs on "Bypass permissions" (the
- * hook's `permission_mode`), so routine writes pass (server/relay.js gate).
+ * hook's `permission_mode`), so no write is held back (server/relay.js gate).
  * `relay`: relay covers the session, read from its project and task.
  */
 function check(toolName, toolInput = {}, { policy = loadPolicy(), project = sessionProject(), auto = (project && project.auto) || {}, role: who = process.env.BRIDGE_ROLE || "", task = process.env.BRIDGE_TASK_ID || "", relay: on = sessionRelay(project, task), ownServer = NOT_OWN, branchAt = NO_BRANCH, bypass = false } = {}) {

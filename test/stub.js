@@ -144,9 +144,13 @@ stub
 const say = (text) => out({ type: "assistant", uuid: require("crypto").randomUUID(), message: { role: "assistant", content: [{ type: "text", text }] } });
 const done = (text, extra = {}) => out({ type: "result", subtype: "success", result: text, total_cost_usd: 0, duration_ms: 5, num_turns: 1, usage: {}, ...extra });
 
-async function turn(prompt) {
+// The mode line Bridge puts in front of a turn (jobs.modeLine) isn't the message.
+const message = (text) => String(text).replace(/^You are (in|on) [A-Z ]+:[^\n]*\n\n/, "");
+
+async function turn(said) {
   out({ type: "system", subtype: "init", session_id: "stub" });
-  echo(prompt);
+  echo(said);
+  const prompt = message(said);
   if (/^\/compact\b/.test(prompt)) {
     out({ type: "system", subtype: "status", status: "compacting" });
     out({ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "manual", pre_tokens: 42000, post_tokens: 6000 } });
@@ -324,7 +328,10 @@ function claude() {
 
 const rpcLog = (o) => process.env.STUB_LOG && fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ ...o, pid: process.pid, env: { BRIDGE_ROLE: process.env.BRIDGE_ROLE, BRIDGE_TASK_ID: process.env.BRIDGE_TASK_ID } }) + "\n");
 const rpcReply = (id, result) => out({ jsonrpc: "2.0", id, result });
-const turnDirectives = (text) => (/^\[harness\] Relay is on, so/.test(text) ? { report: "ready-for-review" } : directives(briefText(text) + "\n" + text));
+const turnDirectives = (said) => {
+  const text = message(said);
+  return /^\[harness\] Relay is on, so/.test(text) ? { report: "ready-for-review" } : directives(briefText(text) + "\n" + text);
+};
 
 /** JSON-RPC requests on stdin, each logged before `handle` gets it. */
 function rpcServer(handle) {
