@@ -70,7 +70,6 @@ test("the unread dot lights only once a turn has ended with something new", () =
   const store = require("../server/store");
   const unread = () => store.listRunSummaries().find((x) => x.runId === "dot").unread;
   const run = store.blankRun("dot", { action: "running" });
-  run.seenAt = 1;
   run.messages = [{ id: "m1", role: "assistant", state: "running", text: "working", steps: [{ kind: "tool", name: "Bash" }] }];
   store.saveRun(run);
   assert.equal(unread(), false, "a tool call mid-turn lights nothing");
@@ -79,9 +78,12 @@ test("the unread dot lights only once a turn has ended with something new", () =
   store.saveRun(run);
   assert.equal(unread(), true, "the ended turn is there to read");
   const at = store.loadRun("dot").updatedAt;
-  store.markSeen("dot");
+  const stamp = store.runStamp("dot");
+  assert.equal(store.markSeen("dot"), true, "its dot went out");
   assert.equal(unread(), false, "opening it clears the dot");
   assert.equal(store.loadRun("dot").updatedAt, at, "seeing a chat isn't activity: the sidebar keeps its order");
+  assert.equal(store.runStamp("dot"), stamp, "nor a rewrite of its run file");
+  assert.equal(store.markSeen("dot"), false, "nothing new: nothing to clear");
 });
 
 test("the Inbox files are capped by dropping closed items, never an open one", () => {

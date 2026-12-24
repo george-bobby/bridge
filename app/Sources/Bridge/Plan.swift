@@ -27,30 +27,36 @@ struct Plan: Equatable {
 
     static let tools: Set<String> = ["TodoWrite", "todo_write", "update_plan"]
 
-    /// The plan as of the last to-do call in the transcript.
-    static func of(_ run: JSON) -> Plan {
+    /// Every to-do call's input in these messages, in order.
+    static func calls(_ messages: [JSON]) -> [String] {
+        messages.filter { $0["role"].string == "assistant" }.flatMap { m in
+            m["steps"].array.filter { $0["kind"].string == "tool" && tools.contains($0["name"].string) }.map { $0["raw"].string }
+        }
+    }
+
+    /// The plan as of the last of these to-do calls (server/pages.js sends
+    /// the ones before the loaded messages that still count).
+    static func replay(_ calls: [String]) -> Plan {
         var items: [PlanItem] = []
-        for m in run["messages"].array where m["role"].string == "assistant" {
-            for s in m["steps"].array where s["kind"].string == "tool" && tools.contains(s["name"].string) {
-                let raw = JSON.parse(text: s["raw"].string)
-                if raw.isNull { continue }
-                let list = raw["todos"].array.isEmpty ? raw["plan"].array : raw["todos"].array
-                let next = list.enumerated().compactMap { i, t -> PlanItem? in
-                    let text = (t["content"].nonEmpty ?? t["step"].nonEmpty ?? t["title"].nonEmpty ?? t["activeForm"].string).trimmingCharacters(in: .whitespacesAndNewlines)
-                    let id = t["id"].nonEmpty ?? text
-                    if text.isEmpty && t["id"].nonEmpty == nil { return nil }
-                    return PlanItem(id: id, text: text, status: (t["status"].nonEmpty ?? "pending").lowercased())
+        for call in calls {
+            let raw = JSON.parse(text: call)
+            if raw.isNull { continue }
+            let list = raw["todos"].array.isEmpty ? raw["plan"].array : raw["todos"].array
+            let next = list.enumerated().compactMap { i, t -> PlanItem? in
+                let text = (t["content"].nonEmpty ?? t["step"].nonEmpty ?? t["title"].nonEmpty ?? t["activeForm"].string).trimmingCharacters(in: .whitespacesAndNewlines)
+                let id = t["id"].nonEmpty ?? text
+                if text.isEmpty && t["id"].nonEmpty == nil { return nil }
+                return PlanItem(id: id, text: text, status: (t["status"].nonEmpty ?? "pending").lowercased())
+            }
+            if raw["merge"].bool {
+                // Cursor updates items by id and appends new ones.
+                for n in next {
+                    if let i = items.firstIndex(where: { $0.id == n.id }) {
+                        items[i] = PlanItem(id: n.id, text: n.text.isEmpty ? items[i].text : n.text, status: n.status)
+                    } else { items.append(n) }
                 }
-                if raw["merge"].bool {
-                    // Cursor updates items by id and appends new ones.
-                    for n in next {
-                        if let i = items.firstIndex(where: { $0.id == n.id }) {
-                            items[i] = PlanItem(id: n.id, text: n.text.isEmpty ? items[i].text : n.text, status: n.status)
-                        } else { items.append(n) }
-                    }
-                } else if !next.isEmpty || raw["todos"].isNull == false {
-                    items = next
-                }
+            } else if !next.isEmpty || raw["todos"].isNull == false {
+                items = next
             }
         }
         return Plan(items: items)
@@ -64,7 +70,7 @@ extension AppModel {
         if !kept.isEmpty {
             return Plan(items: kept.enumerated().map { i, t in PlanItem(id: "\(i)", text: t["text"].string, status: t["status"].nonEmpty ?? "pending") })
         }
-        return Plan.of(runData(runId))
+        return box(runId).plan
     }
 }
 

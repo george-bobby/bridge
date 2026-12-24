@@ -206,7 +206,13 @@ const DEFAULT_CONFIG = {
 /** Run files are rewritten every 600ms while a turn streams and can run to
  *  megabytes: written compact, which is a third smaller and quicker to
  *  serialise than the indented form config.json keeps for hand-editing. */
-const writeRun = (run) => writeJson(runPath(run.runId), run, { compact: true });
+const writeRun = (run) => {
+  writeJson(runPath(run.runId), run, { compact: true });
+  // The run just written is the summary's source: no parsing it back.
+  const f = `${run.runId}.json`;
+  const stamp = summaryStamp(f);
+  if (stamp) remember(f, stamp, run);
+};
 
 /* ------------------------------------------------------------------ config */
 
@@ -358,7 +364,6 @@ function blankRun(id, seed = {}) {
     // composer. Sparse on purpose: a key that isn't here follows the default,
     // so changing a default still moves chats you never tuned.
     opts: {},
-    seenAt: 0, // when you last opened this chat — drives the unread dot
     messages: [],
   };
 }
@@ -410,13 +415,41 @@ function setBoard(id, column) {
   return run.board || null;
 }
 
+/**
+ * When you last looked at each chat, by run id: the unread dot's other half.
+ * Opening and leaving a chat writes these few bytes, never the chat's run
+ * file, which is megabytes to parse and serialise on the event loop on every
+ * switch. A chat with no time here was never looked at.
+ */
+const SEEN_FILE = path.join(DATA_DIR, "seen.json");
+let seenTimes = null;
+const seenMap = () => (seenTimes = seenTimes || readJson(SEEN_FILE, {}) || {});
+
+/** At boot, when there's no seen file yet: every chat there is counts as
+ *  seen as of now, so none lights up for having no time. */
+function seedSeen() {
+  if (fs.existsSync(SEEN_FILE)) return;
+  ensureRunsDir();
+  const at = Math.floor(Date.now() / 1000);
+  seenTimes = {};
+  for (const f of fs.readdirSync(RUNS_DIR)) if (f.endsWith(".json") && !f.includes(".tmp-")) seenTimes[f.slice(0, -5)] = at;
+  writeJson(SEEN_FILE, seenTimes, { compact: true });
+}
+
 /** You've seen this chat up to now: clears its unread dot. Not activity: it
- *  must not reorder the sidebar, and it fires on every chat open and leave. */
+ *  must not reorder the sidebar, and it fires on every chat open and leave.
+ *  True when its dot went out; nothing is written when nothing is new. */
 function markSeen(id) {
-  const run = loadRun(id);
-  if (!run) return;
-  run.seenAt = Math.floor(Date.now() / 1000);
-  writeRun(run);
+  const safe = safeId(id);
+  const hit = safe && summaryEntry(`${safe}.json`);
+  if (!hit || !hit.summary) return false;
+  const s = hit.summary;
+  const was = unreadOf(hit);
+  if (!s.live && seenAtOf(hit) >= (s.updatedAt || 0)) return false;
+  const map = seenMap();
+  map[safe] = Math.floor(Date.now() / 1000);
+  writeJson(SEEN_FILE, map, { compact: true });
+  return was;
 }
 
 /** Pin a chat (the sidebar's Pinned and the board's), or unpin it. Not activity either. */
@@ -571,6 +604,8 @@ function listRunSummaries() {
     if (summary) out.push(summary);
   }
   for (const f of summaryCache.keys()) if (!seen.has(f)) summaryCache.delete(f);
+  // A deleted chat's seen time goes with it (written with the next one).
+  for (const id of Object.keys(seenMap())) if (!seen.has(`${id}.json`)) delete seenTimes[id];
   return out.sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
 }
 
@@ -592,18 +627,38 @@ function stampOf(file) {
   }
 }
 
-function cachedSummary(f, projectsStamp = stampOf(require("./projects").FILE)) {
-  const file = path.join(RUNS_DIR, f);
-  const runStamp = stampOf(file);
-  if (!runStamp) return null;
-  const id = f.slice(0, -5);
-  const stamp = `${runStamp}|${stampOf(path.join(DATA_DIR, "tasks", id, "meta.json"))}|${projectsStamp}`;
+function summaryStamp(f, projectsStamp = stampOf(require("./projects").FILE)) {
+  const runStamp = stampOf(path.join(RUNS_DIR, f));
+  return runStamp && `${runStamp}|${stampOf(path.join(DATA_DIR, "tasks", f.slice(0, -5), "meta.json"))}|${projectsStamp}`;
+}
+
+/** The cache entry for a run file, read again only when its stamp moved. */
+function summaryEntry(f, projectsStamp) {
+  const stamp = summaryStamp(f, projectsStamp);
+  if (!stamp) return null;
   const hit = summaryCache.get(f);
-  if (hit && hit.stamp === stamp) return hit.summary;
-  const run = readJson(file, null);
-  const summary = run && run.runId ? summariseRun(run) : null;
-  summaryCache.set(f, { stamp, summary });
-  return summary;
+  if (hit && hit.stamp === stamp) return hit;
+  return remember(f, stamp, readJson(path.join(RUNS_DIR, f), null));
+}
+
+function remember(f, stamp, run) {
+  const entry = { stamp, summary: run && run.runId ? summariseRun(run) : null };
+  summaryCache.set(f, entry);
+  return entry;
+}
+
+const seenAtOf = (hit) => seenMap()[hit.summary.runId] || 0;
+
+// Something new since you last looked, once the turn has ended: every
+// streamed event bumps updatedAt, so a working chat would light it after
+// each tool call.
+const unreadOf = (hit) => !hit.summary.live && (hit.summary.updatedAt || 0) > seenAtOf(hit);
+
+function cachedSummary(f, projectsStamp) {
+  const hit = summaryEntry(f, projectsStamp);
+  if (!hit || !hit.summary) return null;
+  hit.summary.unread = unreadOf(hit);
+  return hit.summary;
 }
 
 /** One chat's summary (its title, who and text) without parsing its transcript again. */
@@ -661,10 +716,7 @@ function summariseRun(run) {
     agent: (run.opts && run.opts.agent) || "",
     permalink: run.permalink,
     messages: messages.length,
-    // Something new since you last looked, once the turn has ended: every
-    // streamed event bumps updatedAt, so a working chat would light it after
-    // each tool call.
-    unread: !live && (run.updatedAt || 0) > (run.seenAt || 0),
+    unread: false,
     // A job blocked on you, rather than merely working. Deliberately louder
     // than `unread` in the sidebar: an unread chat is something to read when
     // you get to it, an awaiting one is a session sitting idle burning nothing
@@ -806,6 +858,7 @@ module.exports = {
   saveRun,
   setBoard,
   markSeen,
+  seedSeen,
   setPinned,
   setLinks,
   prLinks,
@@ -816,6 +869,7 @@ module.exports = {
   listRunSummaries,
   runSummary,
   runStamp: (id) => (safeId(id) ? stampOf(runPath(safeId(id))) : ""),
+  runFile: (id) => (safeId(id) ? runPath(safeId(id)) : null),
   listRunSessions,
   searchRuns,
   appendMessage,

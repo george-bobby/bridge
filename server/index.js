@@ -31,6 +31,7 @@ const dotenv = require("./dotenv");
 const slack = env.demo ? require("./demo").slack : require("./slack");
 const rules = require("./rules");
 const restart = require("./restart");
+const pages = require("./pages");
 const { json } = require("./text");
 
 const ROOT = path.join(__dirname, "..");
@@ -819,6 +820,22 @@ async function handle(req, res) {
       // Current to the last streamed delta: `seq` tells the app which of the
       // deltas it holds are already in here (see jobs.flushLive).
       const seq = jobs.flushLive(id);
+      // The app reads a chat a page at a time (server/pages.js): its end
+      // (`rows`, `have` the stamp it holds), or the messages before one it has.
+      const rows = Number(url.searchParams.get("rows")) || 0;
+      const older = url.searchParams.get("before");
+      if (rows || older) {
+        const page = older
+          ? pages.before(id, older, { rows: rows || pages.ROWS, count: Number(url.searchParams.get("count")) || 0 })
+          : pages.tail(id, { rows, have: url.searchParams.get("have") || "" });
+        if (!page) {
+          sendJson(res, 404, { ok: false, error: "no such run" });
+          return;
+        }
+        res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+        res.end(`${page},"seq":${seq},"queue":${json(jobs.queueOf(id))}}`);
+        return;
+      }
       const body = store.runBytes(id);
       if (!body) {
         sendJson(res, 404, { ok: false, error: "no such run" });
@@ -1159,8 +1176,7 @@ async function handle(req, res) {
 
     // Clears the unread dot (on every chat open and leave).
     if (req.method === "POST" && verb === "seen") {
-      store.markSeen(id);
-      bus.broadcast("runs", { runs: store.listRunSummaries() });
+      if (store.markSeen(id)) bus.broadcast("runs", { runs: store.listRunSummaries() });
       sendJson(res, 200, { ok: true });
       return;
     }
@@ -1274,6 +1290,8 @@ function proposalsChanged() {
 // The rules go into your home before any turn starts, so none carries them twice.
 rules.connect();
 
+// A first boot with seen times counts every chat there as read.
+store.seedSeen();
 // Every session died with the last process: settle what it left running
 // before the first render, start what a restart held, then recovery turns
 // lost workers into outcomes.

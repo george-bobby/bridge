@@ -77,7 +77,7 @@ enum TaskTone {
 extension AppModel {
     /// Every task in the chat, oldest first.
     func agentTasks(_ runId: String) -> [AgentTask] {
-        runData(runId)["messages"].array.flatMap { $0["tasks"].array }.map(AgentTask.init)
+        box(runId).tasks
     }
 
     func agentTask(_ runId: String, _ id: String) -> AgentTask? { agentTasks(runId).first { $0.id == id } }

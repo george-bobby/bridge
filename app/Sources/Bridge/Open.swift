@@ -120,31 +120,14 @@ struct OpenPlaces {
         model.say("Opened in \(t.label)")
     }
 
-    /// The branch on the remote's web page, from the folder's `origin`.
-    static var remotes: [String: String] = [:]
-    static func branchURL(folder: String, branch: String) -> String {
-        guard !folder.isEmpty else { return "" }
-        let base: String
-        if let cached = remotes[folder] { base = cached } else {
-            let p = Process()
-            p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
-            p.arguments = ["-C", folder, "remote", "get-url", "origin"]
-            let out = Pipe()
-            p.standardOutput = out
-            p.standardError = FileHandle.nullDevice
-            var raw = ""
-            if (try? p.run()) != nil {
-                p.waitUntilExit()
-                raw = String(data: out.fileHandleForReading.readDataToEndOfFile(), encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            }
-            base = webURL(remote: raw)
-            remotes[folder] = base
-        }
-        guard !base.isEmpty else { return "" }
+    /// The branch on the remote's web page, from the folder's `origin`; ""
+    /// until `Remotes` has read it.
+    @MainActor static func branchURL(folder: String, branch: String) -> String {
+        guard !folder.isEmpty, let base = Remotes.shared.web(folder), !base.isEmpty else { return "" }
         return branch.isEmpty ? base : "\(base)/tree/\(branch.addingPercentEncoding(withAllowedCharacters: .urlPathAllowed) ?? branch)"
     }
 
-    static func webURL(remote: String) -> String {
+    nonisolated static func webURL(remote: String) -> String {
         var r = remote
         if r.hasPrefix("git@") { r = "https://" + r.dropFirst(4).replacingOccurrences(of: ":", with: "/") }
         if r.hasPrefix("ssh://git@") { r = "https://" + r.dropFirst(10) }
@@ -154,10 +137,44 @@ struct OpenPlaces {
     }
 }
 
+/// Each folder's `origin` as a web URL, read with git off the main thread
+/// once per folder: a view's body waiting on git stalled every chat switch.
+@MainActor final class Remotes: ObservableObject {
+    static let shared = Remotes()
+    @Published private var urls: [String: String] = [:]
+    private var asked: Set<String> = []
+
+    /// nil until read (the read starts here).
+    func web(_ folder: String) -> String? {
+        if let hit = urls[folder] { return hit }
+        if asked.insert(folder).inserted {
+            Task.detached(priority: .utility) {
+                let base = OpenPlaces.webURL(remote: Remotes.origin(folder))
+                await MainActor.run { Remotes.shared.urls[folder] = base }
+            }
+        }
+        return nil
+    }
+
+    nonisolated static func origin(_ folder: String) -> String {
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/usr/bin/git")
+        p.arguments = ["-C", folder, "remote", "get-url", "origin"]
+        let out = Pipe()
+        p.standardOutput = out
+        p.standardError = FileHandle.nullDevice
+        guard (try? p.run()) != nil else { return "" }
+        let data = out.fileHandleForReading.readDataToEndOfFile()
+        p.waitUntilExit()
+        return String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+    }
+}
+
 struct OpenInButton: View {
     @Environment(AppModel.self) var model
     let session: Session
     @StateObject private var hover = Box(false)
+    @ObservedObject private var remotes = Remotes.shared
 
     var body: some View {
         let places = OpenPlaces(session: session, model: model)
