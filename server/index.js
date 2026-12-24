@@ -243,7 +243,7 @@ async function handle(req, res) {
 
   // --- the harness ---------------------------------------------------------
   // What bin/bridge and the Inbox talk to. Same origin rules as every other route.
-  if (p === "/api/tasks" || p.startsWith("/api/tasks/") || p === "/api/inbox" || p === "/api/catchup" || p.startsWith("/api/decisions/") || p.startsWith("/api/todos") || p === "/api/brief") {
+  if (p === "/api/tasks" || p.startsWith("/api/tasks/") || p === "/api/inbox" || p === "/api/catchup" || p.startsWith("/api/decisions/") || p.startsWith("/api/todos") || p === "/api/brief" || p === "/api/explain") {
     try {
       const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
       const ok = (extra) => sendJson(res, 200, { ok: true, ...extra });
@@ -255,6 +255,7 @@ async function handle(req, res) {
       if (req.method === "GET" && p === "/api/inbox") return ok(harness.inbox());
       if (req.method === "GET" && p === "/api/catchup") return ok(harness.catchup(url.searchParams.get("since") || "8h"));
       if (req.method === "POST" && p === "/api/brief") return ok(harness.brief({ since: String(body.since || "8h"), orchestrator: String(body.orchestrator || "") }));
+      if (req.method === "POST" && p === "/api/explain") return ok(harness.explain({ orchestrator: String(body.orchestrator || ""), runId: String(body.runId || "") }));
       if (req.method === "POST" && p === "/api/todos/done") {
         const out = tasks.doneTodo(String(body.key || ""));
         bus.broadcast("inbox", harness.inbox());
@@ -325,7 +326,7 @@ async function handle(req, res) {
     const proj = url.searchParams.get("project") ? projects.get(String(url.searchParams.get("project"))) : null;
     const dir = run ? jobs.resolveWorkdir(run) : proj && proj.path && fs.existsSync(proj.path) ? proj.path : jobs.resolveWorkdir();
     const out = new Map();
-    const { frontmatter } = require("./customize");
+    const { frontmatter, claudeRoots } = require("./customize");
     const add = (c) => {
       if (!c.name || out.has(c.name)) return;
       out.set(c.name, { name: c.name, description: String(c.description || "").slice(0, 240), source: c.source, scope: c.scope || "", hint: c.hint || "" });
@@ -367,11 +368,11 @@ async function handle(req, res) {
       else if (BUILTIN.has(c.name)) add({ name: c.name, description: desc, source: "built-in", scope: "built-in", hint: c.argumentHint });
       else add({ name: c.name, description: desc, source: "skill", scope: "bundled", hint: c.argumentHint });
     }
-    const home = os.homedir();
-    for (const [root, scope] of [[path.join(dir, ".claude"), "project"], [path.join(home, ".claude"), "user"]]) {
+    for (const [root, scope] of claudeRoots(dir)) {
       read(path.join(root, "skills"), "skill", scope);
       read(path.join(root, "commands"), "command", scope);
     }
+    const home = os.homedir();
     for (const [base, scope] of [[path.join(dir, ".agents", "skills"), "project"], [path.join(dir, ".devin", "skills"), "devin · project"], [path.join(dir, ".cursor", "skills"), "cursor · project"], [path.join(home, ".agents", "skills"), "user"], [path.join(home, ".devin", "skills"), "devin"], [path.join(home, ".config", "devin", "skills"), "devin"], [path.join(home, ".codex", "skills"), "codex"]]) read(base, "skill", scope);
     // Bridge's own, handled by the app before anything reaches the agent.
     if (run && run.kind === "orchestrator") add({ name: "brief", description: "Summary: what needs you, to-dos, workers and what moved", source: "built-in", scope: "bridge", hint: "[3h | 8h | 24h | 3d]" });
