@@ -776,17 +776,19 @@ function checkLoopScript(c, httpSegs, policy, own) {
 // Tool names that only read, whatever server they come from. Extra prefixes
 // for tools specific to your own MCP servers go in MCP_READ_PREFIXES (.env).
 const READ_VERB = new RegExp(
-  "^(" +
-    [
-      "get|list|search|read|fetch|find|lookup|query|describe|inspect|view|check|analy[sz]e|aggregate|explain|estimate|summari[sz]e|rank|recommend|whoami|download|extract|validate|preview|export|discover|load|guide|ask|forecast|diff|explore|filter|pull|batch_get|retrieve|render|detect|my_|can_",
-      ...env.mcpReadPrefixes.filter((s) => {
+  "^((" +
+    "get|list|search|read|fetch|find|lookup|query|describe|inspect|view|check|analy[sz]e|aggregate|explain|estimate|summari[sz]e|rank|recommend|whoami|download|extract|validate|preview|export|discover|load|guide|ask|forecast|diff|explore|filter|pull(?!_request)|batch_get|retrieve|render|detect|wait|my|can" +
+    ")(_|$)" +
+    env.mcpReadPrefixes
+      .filter((s) => {
         try {
           return !!new RegExp(s);
         } catch {
           return false;
         }
-      }),
-    ].join("|") +
+      })
+      .map((s) => `|${s}`)
+      .join("") +
     ")"
 );
 // Servers whose writes stay on this machine or in the user's own private space.
@@ -795,12 +797,42 @@ const LOCAL_SERVER = /^(chrome-devtools|claude-vscode|claude_ai_Claude_Docs|skl|
 // A tool that deletes, by its name (dashes read as underscores).
 const MCP_DELETE = /(^|_)(delete|destroy|drop|purge|wipe|erase|truncate)(_|$)/;
 
+/** A name as words: camelCase split, dashes read as underscores, lower case (`ListIssues` is list_issues). */
+const words = (s) =>
+  String(s)
+    .replace(/([a-z\d])([A-Z])/g, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
+    .replace(/-/g, "_")
+    .toLowerCase();
+
+/**
+ * The services the policy knows, found in the tool's own name (`slack_send_message`),
+ * a gateway's namespace (`linear__ListIssues`) or the server's name (`claude.ai
+ * Gmail`), in that order: each one's writes are its category, whatever server
+ * carries them. GitHub sorts its own (prMerge, prComments, tickets, the PR workflow).
+ */
+const MCP_SERVICES = [
+  [/slack/, "chat"],
+  [/(^|_)linear(_|$)/, "tickets"],
+  [/notion/, "docs"],
+  [/(^|_)github(_|$)/, "github"],
+  [/(^|_)(gmail|google_chat)(_|$)/, "chat"],
+  [/(^|_)google_(calendar|drive|docs|sheets|slides|forms|keep|tasks)(_|$)/, "docs"],
+];
+// What such a service's tools that only read start with, once its own name is cut off.
+const SERVICE_READ = /^(get|list|search|read|fetch|find|lookup|query|retrieve|describe|view|aggregate|check|extract|download|whoami|wait|suggest)(_|$)|^(connector_search|memory_search|open_conversation|pull_request_read|issue_read|ui_get|actions_(get|list)|run_secret_scanning)$/;
+// Names that start like a read but create or grant: `get_or_create_drive`, Vercel's
+// `get_access_to_vercel_url` (a shareable link past deployment protection).
+const NOT_READ = /(^|_)or_(create|update|upsert|insert|add|set)(_|$)|^get_access_to_/;
+
 function checkMcp(name, input, policy) {
   const m = /^mcp__([^_].*?)__(.+)$/.exec(name);
   if (!m) return null;
   const [, server, tool] = m;
   if (LOCAL_SERVER.test(server)) return null;
-  const t = tool.toLowerCase().replace(/-/g, "_");
+  // A gateway namespaces each backend's tools (`linear__ListIssues`): the last part is the tool.
+  const parts = words(tool).split(/__+/).filter(Boolean);
+  const t = parts.pop() || "";
   const what = `${tool}`;
   // A request tool that multiplexes an HTTP API says its method: GET reads, DELETE deletes.
   const verb = String((input && (input.method || input.http_method || input.httpMethod)) || "").toUpperCase();
@@ -810,35 +842,28 @@ function checkMcp(name, input, policy) {
   // Drafts are not sent; reading is not writing.
   if (/draft/.test(t) && !/send_message$/.test(t)) return null;
 
-  if (/slack/.test(t)) {
-    if (/(^|_)(read|list|search|get|lookup|download|open_conversation)/.test(t)) return null;
-    return g("chat");
-  }
-  if (/^linear_/.test(t)) {
-    if (/^linear_(get|list|search|extract|whoami)/.test(t)) return null;
-    return g("tickets");
-  }
-  if (/^github_/.test(t)) {
-    if (/^github_(get|list|search|pull_request_read|issue_read|ui_get|actions_get|actions_list|run_secret_scanning)/.test(t)) return null;
-    if (/merge_pull_request/.test(t)) return g("prMerge");
-    if (/reply_to_pull_request_comment|pull_request_review_write|add_comment_to_pending_review|request_copilot_review/.test(t)) return g("prComments");
-    if (!hard && /create_pull_request$|update_pull_request(_branch)?$|create_branch|push_files|create_or_update_file/.test(t)) return null; // the PR workflow
-    if (/issue|sub_issue/.test(t)) return g("tickets");
-    return g("otherWrites");
-  }
-  if (/notion/.test(t)) {
-    if (/notion_(fetch|search|get|list|query|view|read|download|memory_search|connector_search)/.test(t)) return null;
-    return g("docs");
-  }
   if (/^google_workspace_.*_call$/.test(t)) {
     // These multiplex reads and writes behind one tool; the method name says which.
     const method = String((input && (input.method || input.operation || input.name)) || "").toLowerCase();
     if (method && /(^|\.)(get|list|search|watch|export)$/.test(method.split(".").pop())) return null;
     return gate(/gmail|chat/.test(t) ? "chat" : "docs", what, policy, { hard: hard || (/(^|\.)delete$/.test(method) ? "deletes" : "") });
   }
+  const known = (s) => MCP_SERVICES.find(([re]) => re.test(s));
+  // The rest of Google Workspace's gateway (`_schema`, `export_status`) is no service write.
+  const service = !/^google_workspace_/.test(t) && (known(t) || known(parts.join("__")) || known(words(server)));
+  if (service) {
+    const op = t.replace(/^((slack|linear|notion|github|gmail|calendar)_)+/, "");
+    if (!hard && SERVICE_READ.test(op) && !NOT_READ.test(op)) return null;
+    if (service[1] !== "github") return g(service[1]);
+    if (/merge_pull_request/.test(op)) return g("prMerge");
+    if (/reply_to_pull_request_comment|pull_request_review_write|add_comment_to_pending_review|request_copilot_review/.test(op)) return g("prComments");
+    if (!hard && /create_pull_request$|update_pull_request(_branch)?$|create_branch|push_files|create_or_update_file/.test(op)) return null; // the PR workflow
+    if (/issue/.test(op)) return g("tickets");
+    return g("otherWrites");
+  }
   if (/^(GET|HEAD|OPTIONS)$/.test(verb)) return null;
   if (/^send_|_send_|^launch_|^activate_|^deploy_|^run_modal|^manage_modal|^merge/.test(t)) return g("otherWrites");
-  if (!hard && READ_VERB.test(t)) return null;
+  if (!hard && READ_VERB.test(t) && !NOT_READ.test(t)) return null;
   if (!hard && /^(execute_sql|execute_code|datadog_execute_code|depot_ci_methods|upload_get_url|upload_list|upload_get_download_url)$/.test(t)) return null;
   return g("otherWrites");
 }

@@ -56,7 +56,8 @@ These are Claude Code's modes. Other agents map them onto their own sandboxes an
 On Bypass permissions, Bridge's guard sorts what a Claude Code session does:
 
 - **Routine writes pass**: editing files, running commands, committing, pushing its own branch, opening and updating its PR, replying to review comments.
-- **Slack, Linear and doc writes ask**: you approve the exact text before anything is posted, filed or edited (Notion and Google Workspace count as docs). With relay on, Linear and doc writes go out without asking and Activity keeps their exact text (the first 2,000 characters); Slack posts always wait for you.
+- **Reads pass**: searching, listing and reading Slack, Linear, GitHub, Notion or Google never asks, through any MCP server.
+- **Slack, Linear and doc writes ask**: you approve the exact text before anything is posted, filed or edited (Gmail counts as Slack; Notion, Google Calendar, Drive, Docs and Sheets count as docs). With relay on, Linear and doc writes go out without asking and Activity keeps their exact text (the first 2,000 characters); Slack posts always wait for you.
 - **Hard limits are refused**, always: a force-push that could reach `main`, deleting data (discarding uncommitted work, deleting branches, DELETE requests) and admin merges. The agent is told why, and finds another way or lists it for you.
 
 Workers leave merging to you unless the project's automation allows it (Settings › Projects).
