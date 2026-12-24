@@ -131,12 +131,14 @@ function gh(args, input, token = "") {
 }
 
 const ISSUE_KEY = /\b([A-Z][A-Z0-9]{1,9}-\d+)\b/;
+/** A branch names its issue first in its last part (Linear's `<you>/<key>-<slug>`): `fix-header-2` names none. */
+const branchKey = (ref) => (/^([A-Z][A-Z0-9]{1,9}-\d+)\b/.exec(String(ref || "").split("/").pop().toUpperCase()) || [])[1] || "";
 
 function shapePr(n) {
   const head = n.commits && n.commits.nodes && n.commits.nodes[0];
   const rollup = head && head.commit.statusCheckRollup;
   const checks = (rollup && rollup.state) || "";
-  const key = (String(n.title).match(ISSUE_KEY) || String(n.headRefName || "").toUpperCase().match(ISSUE_KEY) || [])[1] || "";
+  const key = (String(n.title).match(ISSUE_KEY) || [])[1] || branchKey(n.headRefName);
   return {
     number: n.number,
     title: n.title,
@@ -489,6 +491,21 @@ async function loadLinear() {
     createdAt: n.createdAt,
   }));
   return { configured: true, viewer: v.name, org: v.organization ? v.organization.urlKey : "", issues, at: Date.now() };
+}
+
+/** One issue by its key ("ENG-123"), for a worker started from its link; null without a key. */
+async function linearIssue(key) {
+  if (!env.linearApiKey || !/^[A-Z][A-Z0-9]*-\d+$/.test(key)) return null;
+  const res = await fetch("https://api.linear.app/graphql", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: env.linearApiKey },
+    body: JSON.stringify({ query: "query($id: String!) { issue(id: $id) { identifier title url description branchName } }", variables: { id: key } }),
+    signal: AbortSignal.timeout(10_000),
+  });
+  const out = await res.json().catch(() => ({}));
+  const n = out.data && out.data.issue;
+  if (!n) throw new Error((out.errors && out.errors[0] && out.errors[0].message) || `Linear answered ${res.status}`);
+  return { key: n.identifier, title: n.title, url: n.url, description: String(n.description || "").slice(0, 4000), branch: n.branchName || "" };
 }
 
 /* ------------------------------------------------------------ dev servers */
@@ -1043,7 +1060,7 @@ async function demoPulls({ account = "" } = {}) {
 }
 
 module.exports = demo
-  ? { pulls: demoPulls, changelog: async () => demo.changelog(), linear: async () => demo.linear(), ports: async () => demo.ports(), vercel: async () => demo.vercel(), incidents: async () => demo.incidents(), granola: async () => demo.granola(), datadog: async () => demo.datadog(), modal: async () => demo.modal(), aws: async () => demo.aws(), granolaNote, modalApp, stopServer: async (pid) => demo.stopServer(pid), stopListed, prChanged }
+  ? { pulls: demoPulls, changelog: async () => demo.changelog(), linear: async () => demo.linear(), linearIssue: async (key) => demo.linear().issues.find((i) => i.key === key) || null, ports: async () => demo.ports(), vercel: async () => demo.vercel(), incidents: async () => demo.incidents(), granola: async () => demo.granola(), datadog: async () => demo.datadog(), modal: async () => demo.modal(), aws: async () => demo.aws(), granolaNote, modalApp, stopServer: async (pid) => demo.stopServer(pid), stopListed, prChanged }
   : {
   prChanged,
   // Two lsof runs a load: a few seconds' reuse covers a page and the Details panel asking together.
@@ -1053,6 +1070,7 @@ module.exports = demo
   pulls: (o) => pullsFor(o),
   changelog,
   linear: (o) => cached("linear", loadLinear, o),
+  linearIssue,
   vercel: (o) => {
     const hidden = vercelHidden();
     return onLogin("vercel", `vercel:${hidden.join(",")}`, () => loadVercel(hidden), o);

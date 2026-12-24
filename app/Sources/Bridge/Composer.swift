@@ -1563,23 +1563,32 @@ struct TriggerMenu: View {
 // MARK: - New task page
 
 extension AppModel {
-    /// The New task page's create: like `create(_:direct:project:)`, plus the
-    /// worker's job options and workspace for a worker started directly.
+    /// The New task page's create: a Slack thread or Linear issue link (with
+    /// whatever you wrote beside it) starts a worker on it; anything else is
+    /// written up by the orchestrator or handed straight to a worker with its
+    /// job options and workspace.
     func createTask(_ text: String, direct: Bool, project: String?, opts: [String: Any], workspace: [String: Any] = [:]) async -> Bool {
         let repo = project.flatMap { self.project($0)?.path } ?? ""
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return false }
-        if !direct || Self.isSlackThread(t) {
-            return await create(t, direct: direct, project: project)
-        }
+        if TaskLink.find(in: t) != nil { return await startLink(t, project: project, opts: opts) }
         var ok = false
         await act {
-            var body: [String: Any] = ["brief": t, "opts": opts]
-            if !repo.isEmpty { body["repo"] = repo }
-            body.merge(workspace) { $1 }
-            let out = try await API.post("/api/tasks", body)
-            self.say("Worker started on \(out["branch"].string)")
-            self.open(out["taskId"].string)
+            if direct {
+                var body: [String: Any] = ["brief": t, "opts": opts]
+                if !repo.isEmpty { body["repo"] = repo }
+                body.merge(workspace) { $1 }
+                let out = try await API.post("/api/tasks", body)
+                self.say("Worker started on \(out["branch"].string)")
+                self.open(out["taskId"].string)
+            } else {
+                var orch = self.orchestratorId(project)
+                if !self.sessions.contains(where: { $0.id == orch }), let pid = project {
+                    orch = try await API.post("/api/projects/\(API.q(pid))/orchestrator")["runId"].string
+                }
+                try await API.post("/api/runs/\(API.q(orch))/followup", ["text": t, "mode": "queue"])
+                self.open(orch)
+            }
             ok = true
         }
         return ok
@@ -1614,7 +1623,10 @@ struct ComposePage: View {
     var popoverShown: Bool { NSApp.windows.contains { $0.isVisible && String(describing: type(of: $0)).contains("Popover") } }
     var gitQuery: String { project.v.isEmpty ? "" : "?project=\(API.q(project.v))" }
 
-    var isSlack: Bool { AppModel.isSlackThread(text.v) }
+    /// A Slack thread or Linear issue link in the text: one card starts a worker on it.
+    var link: TaskLink? { TaskLink.find(in: text.v) }
+    /// The page starts a worker now (a link, or Start it now) rather than asking the orchestrator.
+    var starts: Bool { direct.v || link != nil }
 
     /// The project's agent, with Settings' model when it's the same agent (else that agent's default).
     func projectAgent() {
@@ -1646,7 +1658,7 @@ struct ComposePage: View {
             .scrollIndicators(.never)
         }
         .animation(M.snappy, value: direct.v)
-        .animation(M.snappy, value: isSlack)
+        .animation(M.snappy, value: link?.key)
         .onAppear {
             focused = true
             text.v = model.composeText
@@ -1669,7 +1681,11 @@ struct ComposePage: View {
             project.v = model.composeProject ?? model.projectFilter ?? AppModel.rootId
             if let d = model.composeAsk.direct { direct.v = d }
         }
-        .onChange(of: data.snapshotOpen) { if data.snapshotOpen.hasPrefix("compose-") { direct.v = true } }
+        .onChange(of: data.snapshotOpen) {
+            if data.snapshotOpen.hasPrefix("compose-") { direct.v = true }
+            if data.snapshotOpen == "compose-slack" { text.v = "https://acme.slack.com/archives/C02/p1732530002000200\n\nOnly the API: leave the search page as it is." }
+            if data.snapshotOpen == "compose-linear" { text.v = "https://linear.app/acme/issue/WEB-131" }
+        }
         .task(id: project.v) {
             // A new project: back to a fresh worktree right away, then its own branches.
             withAnimation(M.snappy) {
@@ -1689,12 +1705,12 @@ struct ComposePage: View {
     var card: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            if direct.v && !isSlack && !git.v.isNull {
+            if direct.v && link == nil && !git.v.isNull {
                 WorkspaceBar(git: git.v, workspace: $workspace.v, base: $base.v, branchName: $branchName.v)
                     .padding(.horizontal, 8.z).padding(.top, 2.z).padding(.bottom, 2.z)
                     .transition(.opacity)
             }
-            PromptEditor(text: $text.v, placeholder: "Describe what you want built, or paste a Slack thread link…  @ files · # sessions · / skills",
+            PromptEditor(text: $text.v, placeholder: "Describe what you want built, or paste a Slack or Linear link…  @ files · # sessions · / skills",
                          source: .project(project.v), fontSize: 15, minHeight: 96, maxHeight: 280, menuAbove: false,
                          focused: $focused) { a in withAnimation(M.snappy) { items.v.append(a) } }
                 .padding(.horizontal, 14.z).padding(.top, 4.z)
@@ -1745,8 +1761,10 @@ struct ComposePage: View {
     }
 
     @ViewBuilder var modes: some View {
-        if isSlack {
-            ModeCard(icon: "number", tint: T.slack, title: "Slack thread", detail: "A worker reads the thread and does the work", on: true) {}
+        if let l = link {
+            let noun = l.slack ? "thread" : "issue"
+            ModeCard(icon: l.slack ? "number" : "circle.lefthalf.filled", tint: l.slack ? T.slack : T.accent, title: l.slack ? "Slack thread" : "Linear issue \(l.key)",
+                     detail: l.alone && items.v.isEmpty ? "A worker reads the \(noun), does the work and reports back" : "A worker reads the \(noun) and does the work with your instructions", on: true) {}
                 .transition(.opacity)
         } else {
             HStack(spacing: 10.z) {
@@ -1763,13 +1781,13 @@ struct ComposePage: View {
         HStack(spacing: 4.z) {
             Button { withAnimation(M.snappy) { items.v += Attachment.pick() } } label: { ComposerChip(icon: "paperclip", text: "") }
                 .buttonStyle(.plain).help("Attach images or files")
-            if direct.v && !isSlack {
+            if starts {
                 let a = AgentKind.of(agent.v)
                 AgentModelPicker(agent: a, modelId: modelId.v, effort: effort.v, fast: fast.v,
                                  pick: { na, m, o in agent.v = na.rawValue; modelId.v = m; agentPicked.v = true; tune(o) }, tune: tune)
                 AccessPicker(agent: a, mode: mode.v) { mode.v = $0 }
                     .transition(.opacity)
-            } else if !isSlack {
+            } else {
                 HStack(spacing: 6.z) {
                     AgentMark(agent: model.defaultAgent(project: project.v), size: 14)
                     Text("The orchestrator chooses the agent").font(T.ui(11.5)).foregroundStyle(T.text3)
@@ -1782,13 +1800,14 @@ struct ComposePage: View {
             Button { submit() } label: {
                 HStack(spacing: 6.z) {
                     if busy.v { ProgressView().controlSize(.mini.z) }
-                    Text(isSlack || direct.v ? "Start" : "Send to orchestrator")
+                    Text(busy.v ? (starts ? "Starting…" : "Sending…") : starts ? "Start" : "Send to orchestrator")
                     Image(systemName: "arrow.up").font(T.ui(10, .bold))
                 }
             }
             .buttonStyle(LButton(.primary))
             .keyboardShortcut(.return, modifiers: .command)
             .disabled(busy.v || empty)
+            .help(empty ? "Describe the task first, or paste a Slack or Linear link" : "")
         }
         .padding(.horizontal, 12.z).padding(.vertical, 10.z)
         .background(T.panel.opacity(0.35))
@@ -1986,7 +2005,7 @@ enum ComposerSnapshots {
             model.composeOpen = true
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             shoot(dir, "compose")
-            for name in ["compose-direct", "compose-workspace", "compose-base"] {
+            for name in ["compose-direct", "compose-workspace", "compose-base", "compose-slack", "compose-linear"] {
                 data.snapshotOpen = name
                 try? await Task.sleep(nanoseconds: 1_800_000_000)
                 shoot(dir, name)
