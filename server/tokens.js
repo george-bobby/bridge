@@ -262,7 +262,7 @@ function rtkSaver() {
   return {
     id: "rtk",
     name: "RTK",
-    blurb: "Compresses shell output (tests, git, builds, logs) before the agent reads it, through a hook that rewrites commands to `rtk …`.",
+    blurb: "Compresses shell output (tests, git, builds, logs) before the agent reads it, with a hook that runs commands through rtk.",
     url: "https://github.com/rtk-ai/rtk",
     installed: !!bin,
     enabled: agents.some((a) => a.on),

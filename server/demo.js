@@ -1094,7 +1094,7 @@ function tokens() {
     options: demoSaverOptions(id),
   });
   const savers = () => [
-    saver("rtk", "RTK", "Compresses shell output (tests, git, builds, logs) before the agent reads it, through a hook that rewrites commands to `rtk …`.", "rtk-ai/rtk", ["Claude", "Codex", "Cursor"], "1,284 commands, 2,913,402 tokens saved (78%)"),
+    saver("rtk", "RTK", "Compresses shell output (tests, git, builds, logs) before the agent reads it, with a hook that runs commands through rtk.", "rtk-ai/rtk", ["Claude", "Codex", "Cursor"], "1,284 commands, 2,913,402 tokens saved (78%)"),
     saver("caveman", "Caveman", "Makes the agent's replies terse: drops filler, keeps code, commands and exact errors. Starts with every session.", "JuliusBrussee/caveman", ["Claude", "Codex", "Cursor"]),
     saver("ponytail", "Ponytail", "Pushes the agent to the smallest change that works: reuse what exists, standard library first, no unrequested abstractions.", "DietrichGebert/ponytail", ["Claude", "Codex", "Devin"]),
   ];

@@ -557,7 +557,7 @@ struct CommandPalette: View {
             all.append(PaletteItem(id: "set-\(e.pane.rawValue)-\(e.title)", icon: sym(e.pane.icon), title: e.title, group: "Settings", words: "\(e.words) \(e.pane.label.lowercased())") { model.openSettings(e.pane, query: e.query) })
         }
         for p in SettingsPane.allCases {
-            all.append(PaletteItem(id: "set-\(p.rawValue)", icon: sym(p.icon), title: "\(p.label) settings", group: "Settings", words: p.blurb) { model.openSettings(p) })
+            all.append(PaletteItem(id: "set-\(p.rawValue)", icon: sym(p.icon), title: "\(p.label) settings", group: "Settings", words: p.words) { model.openSettings(p) })
         }
         for i in model.issues where model.sourceLive(.linear) && i.active {
             all.append(PaletteItem(id: "i-\(i.key)", icon: AnyView(StatusIcon(kind: i.status, color: hexColor(i.stateColor), size: 13)), title: i.title, detail: i.key, group: "Issues") { openURL(i.url) })

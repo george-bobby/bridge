@@ -45,7 +45,7 @@ Bridge won't delete a worktree with uncommitted or unpushed work unless you tell
 
 ## No notifications
 
-Notifications need the installed app (`npm run app`). Allow them in System Settings › Notifications › Bridge, and check Settings › Notifications.
+Notifications need the installed app (`npm run app`). Allow them in System Settings › Notifications › Bridge, and check Settings › General › Notifications.
 
 ## A source shows an error
 

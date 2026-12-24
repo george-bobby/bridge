@@ -1,6 +1,6 @@
 # Inbox and relay
 
-The Inbox holds only what Bridge's sessions need from you. Its count shows on the sidebar's Inbox row, and on the Dock icon if you turn that on in Settings › Notifications.
+The Inbox holds only what Bridge's sessions need from you. Its count shows on the sidebar's Inbox row, and on the Dock icon if you turn that on in Settings › General › Notifications.
 
 ## Tabs
 
@@ -70,4 +70,4 @@ Relay covers every worker in the project, the ones you start yourself too; the o
 
 ## Notifications
 
-Settings › Notifications picks the macOS notifications Bridge sends: when a session needs you, when a worker reports, when something new reaches you on Slack, when an agent proposes a memory (once per note; clicking it opens the Memory page's Requests), and the Dock badge. Banner style and sound are set in System Settings › Notifications. Notifications need the installed app (`npm run app`).
+Settings › General › Notifications picks the macOS notifications Bridge sends: when a session needs you, when a worker reports, when something new reaches you on Slack, when an agent proposes a memory (once per note; clicking it opens the Memory page's Requests), and the Dock badge. Banner style and sound are set in System Settings › Notifications. Notifications need the installed app (`npm run app`).
