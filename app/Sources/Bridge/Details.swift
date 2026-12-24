@@ -34,8 +34,12 @@ extension AppModel {
 
     func loadPRActivity(_ runId: String, url: String, refresh: Bool = false) async {
         guard !url.isEmpty else { return }
-        if let out = try? await API.get("/api/runs/\(API.q(runId))/pr?url=\(API.q(url))" + (refresh ? "&refresh=1" : "")), !out["pr"].isNull {
-            withAnimation(M.snappy) { prActivity[url] = out["pr"] }
+        do {
+            let out = try await API.get("/api/runs/\(API.q(runId))/pr?url=\(API.q(url))" + (refresh ? "&refresh=1" : ""))
+            withAnimation(M.snappy) { prActivity[url] = out["pr"]; prErrors[url] = nil }
+        } catch {
+            guard !Task.isCancelled else { return }
+            withAnimation(M.snappy) { prErrors[url] = error.localizedDescription }
         }
     }
 }
@@ -416,6 +420,7 @@ struct PRActivitySection: View {
 
     var body: some View {
         let pr = model.prActivity[url]
+        let failed = loading.v ? nil : model.prErrors[url]
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 6) {
                 Text("Pull request").font(T.ui(11.5, .semibold)).foregroundStyle(T.text3)
@@ -423,12 +428,13 @@ struct PRActivitySection: View {
                 Spacer()
                 IconButton(icon: "arrow.clockwise", help: "Refresh from GitHub", spinning: loading.v, size: B.mini) { Task { await reload(true) } }
             }
+            if let failed { LoadError(title: "Couldn't load the pull request", message: failed, compact: true) { Task { await reload(true) } } }
             if let pr {
                 PRSummary(pr: pr)
                 ChecksSummary(checks: pr["checks"].array)
                 if !pr["reviewers"].array.isEmpty { Reviewers(reviewers: pr["reviewers"].array) }
                 PRConversation(items: pr["conversation"].array)
-            } else {
+            } else if failed == nil {
                 VStack(alignment: .leading, spacing: 8) {
                     RoundedRectangle(cornerRadius: 4).fill(T.raised).frame(height: 12)
                     RoundedRectangle(cornerRadius: 4).fill(T.raised).frame(width: 160, height: 12)

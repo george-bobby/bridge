@@ -13,6 +13,7 @@ const fs = require("fs");
 const path = require("path");
 const { execFile } = require("child_process");
 const env = require("./env");
+const accounts = require("./accounts");
 const { previews } = require("./previews");
 
 function git(args, cwd, timeout = 60000) {
@@ -21,9 +22,9 @@ function git(args, cwd, timeout = 60000) {
   );
 }
 
-const gh = (args, cwd) =>
+const gh = (args, cwd, extra = {}) =>
   new Promise((resolve, reject) =>
-    execFile("gh", args, { cwd, timeout: 60000, env: env.childEnv() }, (err, out, errOut) =>
+    execFile("gh", args, { cwd, timeout: 60000, env: env.childEnv(extra) }, (err, out, errOut) =>
       err ? reject(new Error(String(errOut || err.message).trim().split("\n").slice(-2).join(" "))) : resolve(String(out).trim()),
     ),
   );
@@ -266,18 +267,42 @@ function shapeActivity(pr, inline, head = null) {
   };
 }
 
-/** A PR's review state, checks and comments, by URL. */
-async function activity(prUrl, { refresh = false } = {}) {
+function ghProblem(message, [, owner, repo, number], as) {
+  const m = String(message || "");
+  if (/IP allow list/i.test(m)) return `${owner} allows only listed IP addresses, and this Mac's isn't one. Put a gh wrapper that goes through an allowed network first in Extra PATH (Settings › Advanced), then restart the server.`;
+  if (/Could not resolve to a (Repository|PullRequest)|HTTP 404/i.test(m)) return `${as} can't see #${number} in ${owner}/${repo}, or it doesn't exist. In Settings › Projects, give this chat's project a GitHub account that can.`;
+  if (/ENOENT/.test(m)) return "Bridge can't find gh. Install it, or add its folder to Extra PATH (Settings › Advanced).";
+  if (/gh auth login|HTTP 401/i.test(m)) return `gh isn't logged in as ${as}: run gh auth login.`;
+  const line = m.split("\n")[0].trim();
+  return line.length > 200 ? `${line.slice(0, 199)}…` : line || "gh failed without saying why";
+}
+
+/** A PR's review state, checks and comments, by URL, read as `account` (else gh's active one). */
+async function activity(prUrl, { refresh = false, account = null } = {}) {
   const m = String(prUrl || "").match(/^https:\/\/github\.com\/([A-Za-z0-9-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d+)/);
-  if (!m || /^\.+$/.test(m[2])) return { pr: null };
-  if (env.demo) return { pr: require("./demo").prActivity(prUrl) };
+  if (!m || /^\.+$/.test(m[2])) throw new Error(prUrl ? "That isn't a GitHub pull request link" : "This chat links no pull request");
+  const login = (account && account.login) || "";
+  const host = (account && account.host) || "github.com";
+  const fail = async (e) => {
+    const active = login || ((await accounts.list()).find((a) => a.active && a.host === host) || {}).login;
+    throw new Error(ghProblem(e.message, m, active || "gh's active account"));
+  };
+  if (env.demo) {
+    try {
+      return { pr: require("./demo").prActivity(prUrl) };
+    } catch (e) {
+      return fail(e);
+    }
+  }
   const key = m[0];
   const hit = activityCache.get(key);
   if (!refresh && hit && Date.now() - hit.at < ACTIVITY_TTL) return hit.data;
+  const token = login ? await accounts.tokenFor(login, host) : "";
+  const extra = token ? { GH_TOKEN: token, GH_HOST: host } : {};
   const [view, inline, head] = await Promise.all([
-    gh(["pr", "view", key, "--json", PR_JSON]),
-    gh(["api", `repos/${m[1]}/${m[2]}/pulls/${m[3]}/comments?per_page=100`]).then((o) => JSON.parse(o || "[]")).catch(() => []),
-    gh(["api", "graphql", "-f", `query=${HEAD_QUERY}`, "-f", `owner=${m[1]}`, "-f", `name=${m[2]}`, "-F", `number=${m[3]}`])
+    gh(["pr", "view", key, "--json", PR_JSON], undefined, extra).catch(fail),
+    gh(["api", `repos/${m[1]}/${m[2]}/pulls/${m[3]}/comments?per_page=100`], undefined, extra).then((o) => JSON.parse(o || "[]")).catch(() => []),
+    gh(["api", "graphql", "-f", `query=${HEAD_QUERY}`, "-f", `owner=${m[1]}`, "-f", `name=${m[2]}`, "-F", `number=${m[3]}`], undefined, extra)
       .then((o) => {
         const n = JSON.parse(o).data.repository.pullRequest.commits.nodes[0];
         return n ? n.commit : null;

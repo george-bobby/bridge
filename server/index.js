@@ -1091,7 +1091,8 @@ async function handle(req, res) {
         const dir = env.demo ? (project ? require("./demo").REPO : meta.worktree) || "" : project && project.path && fs.existsSync(project.path) ? project.path : meta.worktree && fs.existsSync(meta.worktree) ? meta.worktree : jobs.resolveWorkdir(run);
         const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
         if (req.method === "GET" && verb === "pr") {
-          return sendJson(res, 200, { ok: true, ...(await changes.activity(url.searchParams.get("url") || store.prLinks(run, meta)[0], { refresh: url.searchParams.get("refresh") === "1" })) });
+          const account = (projects.get(projects.of(run, meta)) || {}).github;
+          return sendJson(res, 200, { ok: true, ...(await changes.activity(url.searchParams.get("url") || store.prLinks(run, meta)[0], { refresh: url.searchParams.get("refresh") === "1", account })) });
         }
         if (req.method === "GET" && verb === "changes") return sendJson(res, 200, { ok: true, ...(await changes.status(dir)) });
         if (req.method === "GET" && verb === "diff") return sendJson(res, 200, { ok: true, diff: await changes.diff(dir, url.searchParams.get("file")) });

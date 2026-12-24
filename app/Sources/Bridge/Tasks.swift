@@ -579,7 +579,7 @@ struct CommandTaskBody: View {
                     if !output.v["text"].string.isEmpty { IconButton(icon: "doc.on.doc", help: "Copy output", size: B.small) { copyToPasteboard(output.v["text"].string) } }
                 }
                 if !failed.v.isEmpty && !t.running {
-                    MCPLoadError(title: "Couldn't read the output", message: failed.v) { attempt.v += 1 }
+                    LoadError(title: "Couldn't read the output", message: failed.v) { attempt.v += 1 }
                 } else {
                     OutputPane(text: TaskOutput.clean(output.v["text"].string), running: t.running, loaded: !output.v.isNull, exists: output.v["exists"].bool)
                 }

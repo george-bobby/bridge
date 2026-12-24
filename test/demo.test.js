@@ -175,3 +175,15 @@ test("demo serves a worker's Changes and the orchestrator's Source Control witho
   assert.ok(wt.files.some((f) => f.path.includes("/")), "nested paths for the folder tree");
   assert.match((await get(`/api/runs/${worker.runId}/diff?file=${encodeURIComponent(wt.files[0].path)}`)).diff, /^\+\+\+ b\//m);
 });
+
+test("the Details panel's PR: read from the fixture, or why it couldn't be, as an error the app shows", async () => {
+  const pr = (url) => fetch(`${URL_}/api/runs/t-241125-web-124-apple-pay/pr?url=${encodeURIComponent(url)}`).then(async (r) => ({ status: r.status, ...(await r.json()) }));
+  const ok = await pr("https://github.com/acme/storefront/pull/482");
+  assert.deepStrictEqual([ok.status, ok.ok, ok.pr.number], [200, true, 482]);
+  const walled = await pr("https://github.com/globex/api/pull/12");
+  assert.deepStrictEqual([walled.status, walled.ok], [400, false]);
+  assert.match(walled.error, /^globex allows only listed IP addresses.*Extra PATH \(Settings › Advanced\)/);
+  assert.doesNotMatch(walled.error, /GraphQL|Although you appear/, "gh's own words stay on the server");
+  assert.match((await pr("https://github.com/acme/storefront/pull/999")).error, /^alex-rivera can't see #999 in acme\/storefront/);
+  assert.match((await pr("https://example.com/pull/1")).error, /isn't a GitHub pull request link/);
+});
