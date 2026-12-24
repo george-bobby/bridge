@@ -804,7 +804,8 @@ struct MCPEditor: View {
         if form.type == "stdio" { form.splitCommand() }
         form.error = ""
         let name = form.name.trimmingCharacters(in: .whitespaces)
-        let targets = AgentKind.allCases.filter { form.targets.contains($0) }
+        let picked = form.targets
+        let targets = AgentKind.allCases.filter { picked.contains($0) }
         let original = editing?.name ?? ""
         let (model, form, sheet, editing, body) = (model, form, sheet, editing, form.body)
         model.mcpSheet = nil
