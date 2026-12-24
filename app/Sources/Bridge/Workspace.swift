@@ -195,11 +195,10 @@ struct SidebarFooter: View {
 
     func usageButton(_ providers: [UsageProvider]) -> some View {
         Button { usageOpen.v.toggle() } label: {
-            HStack(spacing: 10.z) {
+            HStack(spacing: 0) {
                 ForEach(providers) { p in
-                    if let w = p.tightest { UsageGauge(provider: p, window: w) }
+                    if let w = p.tightest { UsageGauge(provider: p, window: w).frame(maxWidth: .infinity, alignment: .leading) }
                 }
-                Spacer(minLength: 0)
             }
             .padding(.horizontal, 10.z).frame(height: 34.z)
             .background(RoundedRectangle(cornerRadius: 8.z, style: .continuous).fill(usageOpen.v || model.route == .usage ? T.sideSelected : T.sideHover))

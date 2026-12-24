@@ -1,6 +1,8 @@
 // Claude's usage answer: enterprise seats publish spend (used vs a monthly
 // cap) instead of rate windows; the parser turns either into the windows and
-// details the Usage page renders. Payloads here are fictional.
+// details the Usage page renders. Devin's comes from the account status its
+// CLI caches, a protobuf laid out as recorded from a real cache (fields the
+// parser skips included). Payloads here are fictional.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -10,7 +12,8 @@ const path = require("path");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-usage-"));
 process.env.BRIDGE_DATA_DIR = tmp;
 process.env.BRIDGE_ENV_FILE = path.join(tmp, "none.env");
-const { claudeResult } = require("../server/usage");
+process.env.HOME = tmp;
+const { claudeResult, devin, devinResult } = require("../server/usage");
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 const creds = { subscriptionType: "enterprise", rateLimitTier: "tier_5x" };
@@ -50,7 +53,8 @@ test("a monthly cap turns spend into a Monthly spend window", () => {
   assert.equal(w.label, "Monthly spend");
   assert.equal(w.usedPct, 12.5);
   assert.equal(w.resetsAt, null);
-  assert.ok(r.details.some((d) => d.label === "Spend" && d.value === "$62.50 of $500.00"));
+  assert.equal(w.amount, "$62.50 of $500.00", "what the percent is of, beside it");
+  assert.deepEqual(r.details, [{ label: "Extra usage", value: "Enabled" }], "no Spend row repeating the window");
 });
 
 test("a cap missing from spend falls back to extra_usage's monthly_limit, computed pct", () => {
@@ -61,7 +65,7 @@ test("a cap missing from spend falls back to extra_usage's monthly_limit, comput
   );
   const w = r.windows.find((x) => x.id === "spend");
   assert.equal(w.usedPct, 25);
-  assert.ok(r.details.some((d) => d.value === "$250.00 of $1,000.00"));
+  assert.equal(w.amount, "$250.00 of $1,000.00");
 });
 
 test("rate windows still parse, and no spend means no Spend line", () => {
@@ -89,4 +93,97 @@ test("rate windows still parse, and no spend means no Spend line", () => {
   );
   assert.equal(r.windows[0].resetsAt, Date.parse(resets));
   assert.deepEqual(r.details, [{ label: "Extra usage", value: "Disabled" }]);
+});
+
+/* ---------------------------------------------------------------- Devin */
+
+const varint = (n) => {
+  const out = [];
+  for (; n >= 128; n = Math.floor(n / 128)) out.push((n % 128) | 128);
+  return Buffer.from([...out, n]);
+};
+const field = (n, wire, body) => Buffer.concat([varint(n * 8 + wire), wire === 2 ? varint(body.length) : Buffer.alloc(0), body]);
+const msg = (n, ...parts) => field(n, 2, Buffer.concat(parts));
+const str = (n, s) => field(n, 2, Buffer.from(s));
+const num = (n, v) => field(n, 0, v === -1 ? Buffer.from([255, 255, 255, 255, 255, 255, 255, 255, 255, 1]) : varint(v));
+const dbl = (n, v) => {
+  const b = Buffer.alloc(8);
+  b.writeDoubleLE(v);
+  return field(n, 1, b);
+};
+const flt = (n, v) => {
+  const b = Buffer.alloc(4);
+  b.writeFloatLE(v);
+  return field(n, 5, b);
+};
+const secs = (iso) => Date.parse(iso) / 1000;
+
+/** The CLI's user_status cache: UserStatus with its plan_status (13). */
+function devinCache({ used, limit, fetched = "2026-12-24T18:29:00Z" }) {
+  const status = Buffer.concat([
+    num(1, 1),
+    str(3, "Alex Rivera"),
+    str(5, "devin-team$account-0000"),
+    num(6, 2),
+    str(7, "alex@acme.dev"),
+    num(10, 12),
+    msg(
+      13,
+      msg(1, num(1, 12), str(2, "Cognition Platform (Enterprise)"), num(9, -1), msg(33, num(1, 1), str(5, "acme.devinenterprise.com"), str(8, "Acme"))),
+      msg(2, num(1, secs("2026-09-04T08:00:00Z"))),
+      msg(3, num(1, secs("2027-09-04T08:00:00Z"))),
+      num(8, -1),
+      ...(used == null ? [] : [dbl(19, used)]),
+      ...(limit == null ? [] : [dbl(20, limit), dbl(23, limit)]),
+    ),
+    msg(32, str(32, "none"), str(35, "10.0.0.0/8")),
+    msg(33, msg(1, str(1, "Claude Opus 5.5 Medium"), flt(3, 45), str(22, "claude-opus-5-5-medium"))),
+  ]);
+  return { version: 1, identity_digest: "0000", fetched_at_secs: secs(fetched), payload: status.toString("base64") };
+}
+
+test("Devin: the month's ACUs against the limit, resetting on the 1st at plan_start's hour", () => {
+  const r = devinResult(devinCache({ used: 388.97, limit: 1500 }), Date.parse("2026-12-24T18:30:00Z"));
+  assert.equal(r.plan, "Enterprise", "of Cognition Platform (Enterprise)");
+  assert.equal(r.account, "alex@acme.dev");
+  assert.equal(r.fetchedAt, Date.parse("2026-12-24T18:29:00Z"));
+  assert.equal(r.windows.length, 1);
+  const w = r.windows[0];
+  assert.equal(w.label, "Monthly ACUs");
+  assert.equal(Math.round(w.usedPct), 26, "the CLI's /usage: 388.97 of 1500.00 ACUs · 26% used");
+  assert.equal(w.resetsAt, Date.parse("2027-01-01T08:00:00Z"));
+  assert.equal(w.duration, 31 * 86400);
+  assert.equal(w.amount, "388.97 of 1,500.00 ACUs");
+  assert.deepEqual(r.details, [], "no row repeating the window");
+});
+
+test("Devin: before plan_start's hour on the 1st, the old cycle still runs", () => {
+  const r = devinResult(devinCache({ used: 1200, limit: 1500, fetched: "2027-01-01T06:00:00Z" }), Date.parse("2027-01-01T07:00:00Z"));
+  assert.equal(r.windows[0].usedPct, 80);
+  assert.equal(r.windows[0].resetsAt, Date.parse("2027-01-01T08:00:00Z"));
+});
+
+test("Devin: a cache from before the reset shows the new cycle without a figure", () => {
+  const r = devinResult(devinCache({ used: 1200, limit: 1500, fetched: "2026-12-31T22:00:00Z" }), Date.parse("2027-01-02T10:00:00Z"));
+  assert.equal(r.windows[0].usedPct, null);
+  assert.equal(r.windows[0].resetsAt, Date.parse("2027-02-01T08:00:00Z"));
+  assert.deepEqual(r.details, [{ label: "Plan usage", value: "Devin hasn't run since this cycle began", info: true }]);
+});
+
+test("Devin: no ACU limit is a note with the month's ACUs, no window", () => {
+  const r = devinResult(devinCache({ used: 12.5 }), Date.parse("2026-12-24T18:30:00Z"));
+  assert.deepEqual(r.windows, []);
+  assert.deepEqual(r.details, [{ label: "Plan usage", value: "12.50 ACUs this cycle, no limit", info: true }]);
+});
+
+test("Devin: reads the newest of the CLI's caches, and says so when there is none", async () => {
+  assert.equal((await devin()).status, "unavailable");
+  const dir = path.join(tmp, ".cache/devin/cli");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(path.join(dir, "user_status.aaaa.bin"), JSON.stringify(devinCache({ used: 100, limit: 1000, fetched: "2026-12-24T18:29:00Z" })));
+  fs.writeFileSync(path.join(dir, "user_status.bbbb.bin"), JSON.stringify(devinCache({ used: 150, limit: 1000, fetched: "2026-12-24T18:00:00Z" })));
+  fs.writeFileSync(path.join(dir, "managed_plugins.aaaa.bin"), "{}");
+  const r = await devin();
+  assert.equal(r.status, "ok");
+  assert.equal(r.fetchedAt, Date.parse("2026-12-24T18:29:00Z"));
 });
