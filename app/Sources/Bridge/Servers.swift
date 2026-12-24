@@ -81,7 +81,7 @@ enum MCPStatus {
 final class MCPStore: ObservableObject {
     static let shared = MCPStore()
 
-    /// By agent (Settings, the default repo) or "agent|run" (a chat's worktree).
+    /// By agent (Settings, the default repo), "agent|run" (a chat's worktree) or "agent@project" (a project's folder).
     @Published var lists: [String: JSON] = [:]
     @Published var loading: Set<String> = []
     @Published var busy: Set<String> = []
@@ -94,17 +94,21 @@ final class MCPStore: ObservableObject {
         didSet { UserDefaults.standard.set(selected, forKey: "mcp.agent") }
     }
 
-    static func key(_ agent: AgentKind, _ run: String?) -> String { run.map { "\(agent.rawValue)|\($0)" } ?? agent.rawValue }
-    static func query(_ run: String?, refresh: Bool = false) -> String {
+    static func key(_ agent: AgentKind, _ run: String?, project: String? = nil) -> String {
+        run.map { "\(agent.rawValue)|\($0)" } ?? project.map { "\(agent.rawValue)@\($0)" } ?? agent.rawValue
+    }
+    static func query(_ run: String?, project: String? = nil, refresh: Bool = false) -> String {
         var q: [String] = []
-        if let run { q.append("run=\(API.q(run))") }
+        if let run { q.append("run=\(API.q(run))") } else if let project { q.append("project=\(API.q(project))") }
         if refresh { q.append("refresh=1") }
         return q.isEmpty ? "" : "?" + q.joined(separator: "&")
     }
 
-    func list(_ agent: AgentKind, run: String? = nil) -> JSON { lists[Self.key(agent, run)] ?? .null }
-    func servers(_ agent: AgentKind, run: String? = nil) -> [MCPServer] { list(agent, run: run)["servers"].array.map(MCPServer.init) }
-    func checking(_ agent: AgentKind, run: String? = nil) -> Bool { list(agent, run: run)["checking"].bool || loading.contains(Self.key(agent, run)) }
+    func list(_ agent: AgentKind, run: String? = nil, project: String? = nil) -> JSON { lists[Self.key(agent, run, project: project)] ?? .null }
+    func servers(_ agent: AgentKind, run: String? = nil, project: String? = nil) -> [MCPServer] { list(agent, run: run, project: project)["servers"].array.map(MCPServer.init) }
+    func checking(_ agent: AgentKind, run: String? = nil, project: String? = nil) -> Bool {
+        list(agent, run: run, project: project)["checking"].bool || loading.contains(Self.key(agent, run, project: project))
+    }
 
     /// Why the agent's list couldn't be read, if it couldn't: no answer, or the agent's CLI failed.
     func error(_ agent: AgentKind, run: String? = nil) -> String? {
@@ -112,14 +116,14 @@ final class MCPStore: ObservableObject {
     }
 
     @discardableResult
-    func load(_ agent: AgentKind, run: String? = nil, refresh: Bool = false) async -> Bool {
-        let k = Self.key(agent, run)
+    func load(_ agent: AgentKind, run: String? = nil, project: String? = nil, refresh: Bool = false) async -> Bool {
+        let k = Self.key(agent, run, project: project)
         seq[k, default: 0] += 1
         let mine = seq[k]!
         if refresh { loading.insert(k) }
         defer { if refresh && seq[k] == mine { loading.remove(k) } }
         do {
-            let out = try await API.get("/api/mcp/\(agent.rawValue)\(Self.query(run, refresh: refresh))")
+            let out = try await API.get("/api/mcp/\(agent.rawValue)\(Self.query(run, project: project, refresh: refresh))")
             guard seq[k] == mine else { return true }
             errors[k] = nil
             if lists[k] != out { withAnimation(M.snappy) { lists[k] = out } }
@@ -141,10 +145,11 @@ final class MCPStore: ObservableObject {
     /// for chats no longer on screen are dropped; their composer reloads one.
     func changed(_ agent: String, live: Set<String>) {
         let a = AgentKind.of(agent)
-        for k in lists.keys where k == a.rawValue || k.hasPrefix("\(a.rawValue)|") {
+        for k in lists.keys where k == a.rawValue || k.hasPrefix("\(a.rawValue)|") || k.hasPrefix("\(a.rawValue)@") {
             let run = k.contains("|") ? String(k.split(separator: "|", maxSplits: 1)[1]) : nil
+            let project = k.contains("@") ? String(k.split(separator: "@", maxSplits: 1)[1]) : nil
             if let run, !live.contains(run) { lists[k] = nil; continue }
-            Task { await load(a, run: run) }
+            Task { await load(a, run: run, project: project) }
         }
     }
 

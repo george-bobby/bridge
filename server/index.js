@@ -615,7 +615,9 @@ async function handle(req, res) {
       else if (m && req.method === "POST" && m[2]) out = { runId: harness.ensureOrchestrator(m[1]).runId };
       else if (m && req.method === "POST" && body.agent !== undefined) {
         // The agent moves its orchestrator too: through the one path that does both.
+        // The rest is checked first, so a bad value leaves the agent alone.
         const { agent, ...rest } = body;
+        if (rest.mcp !== undefined) projects.checkMcp(rest.mcp);
         harness.setProjectAgent(m[1], agent);
         out = { project: Object.keys(rest).length ? projects.update(m[1], await projectIdentity(rest)) : projects.get(m[1]) };
       } else if (m && req.method === "POST") out = { project: projects.update(m[1], await projectIdentity(body)) };

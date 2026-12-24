@@ -299,8 +299,11 @@ const roleOf = (run) => (run && run.kind === "orchestrator" ? "orchestrator" : "
 
 /** Which of your MCP servers a role's sessions load (harness `mcp`, Settings ›
  *  Tokens): "all", "none" or a list of names. Workers are task and Slack chats. */
-function mcpPolicy(role, config) {
-  return (harnessOf(config).mcp || {})[role === "orchestrator" ? "orchestrator" : "worker"] || "all";
+/** A role's MCP servers: its project's own pick (Settings › Projects), else Settings › Tokens'. */
+function mcpPolicy(role, config, project = "") {
+  const key = role === "orchestrator" ? "orchestrator" : "worker";
+  const own = ((project && projects.get(project)) || {}).mcp || {};
+  return own[key] || (harnessOf(config).mcp || {})[key] || "all";
 }
 
 /** A policy as Claude settings: "all" leaves your own config alone; anything
@@ -319,11 +322,11 @@ function mcpSettings(policy) {
  * and so a session the harness didn't start is never affected by it. See
  * server/policy.js for what the guard decides.
  */
-function sessionSettings(role, config) {
+function sessionSettings(role, config, project = "") {
   const cmd = `${shellQuote(process.execPath)} ${shellQuote(path.join(ROOT, "hooks", "guard.js"))}`;
   const h = harnessOf(config);
   const compact = role === "orchestrator" && Number(h.orchestratorCompactK) > 0 ? { autoCompactWindow: Number(h.orchestratorCompactK) * 1000 } : {};
-  return JSON.stringify({ ...mcpSettings(mcpPolicy(role, config)), ...compact, hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: cmd, timeout: 10 }] }] } });
+  return JSON.stringify({ ...mcpSettings(mcpPolicy(role, config, project)), ...compact, hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: cmd, timeout: 10 }] }] } });
 }
 
 function fill(text, values) {
@@ -386,7 +389,7 @@ function systemPrompt(run, config) {
       DATA: env.dataDir,
       REPO: project ? project.path : resolveWorkdir(),
     });
-    const mcp = mcpPolicy("orchestrator", config) === "none" ? `${MCP_OFF}\n\n` : "";
+    const mcp = mcpPolicy("orchestrator", config, run.project) === "none" ? `${MCP_OFF}\n\n` : "";
     const ident = project && project.linear === "none" ? `${identityLine(project)}\n\n` : "";
     return `${base}\n\n${ident}${relayLine(relayOf(run))}\n\n${mcp}${house}${orchestratorRoster(run)}\n`;
   }
@@ -483,7 +486,7 @@ function launch(run, { prompt: ask, kind, config, label }) {
     const now = rosterRows(run);
     if (kind !== "compact") {
       const on = relayOf(run);
-      const mcp = mcpPolicy("orchestrator", config);
+      const mcp = mcpPolicy("orchestrator", config, projectOf(run));
       const notes = [];
       if (!firstTurn && !run.imported && run.relaySeen !== on) notes.push(`(Bridge: relay changed. ${relayLine(on)})`);
       if (!firstTurn && JSON.stringify(run.mcpSeen || "all") !== JSON.stringify(mcp)) notes.push(mcp === "none" ? `(Bridge: ${MCP_OFF})` : `(Bridge: this chat's MCP servers are now ${mcpLabel(mcp)}.)`);
@@ -553,7 +556,7 @@ function launch(run, { prompt: ask, kind, config, label }) {
   if (!env.dataDir.startsWith(ROOT + path.sep)) args.push("--add-dir", env.dataDir);
   // Every harness session gets the guard hook, its role's MCP servers and instructions.
   const role = roleOf(run);
-  args.push("--settings", sessionSettings(role, config));
+  args.push("--settings", sessionSettings(role, config, projectOf(run)));
   let sysFile = "";
   try {
     // By file rather than argv: the memory block can run to tens of KB, and on
@@ -578,7 +581,7 @@ function launch(run, { prompt: ask, kind, config, label }) {
   // `#!/usr/bin/env node` can land on a version-manager shim (mise), and the
   // mise shim is SIGKILLed on a long argv like the appended system prompt.
   const [bin, argv] = env.claudeBin.endsWith(".js") ? [process.execPath, [env.claudeBin, ...args]] : [env.claudeBin, args];
-  const wait = !fresh && kind !== "compact" ? mcpWaitMs(role, config) : 0;
+  const wait = !fresh && kind !== "compact" ? mcpWaitMs(role, config, projectOf(run)) : 0;
   const child = spawn(bin, argv, { cwd: workdir, stdio: ["pipe", "pipe", "pipe"], env: { ...sessionEnv(run, role), ...(wait ? { CLAUDE_CODE_MCP_STARTUP_WAIT_MS: String(wait) } : {}) } });
 
   const reportBefore = role === "orchestrator" ? null : tasks.readReport(run.runId);
@@ -633,8 +636,9 @@ function checkpointTurn(runId, msgId, dir) {
  * dropped, then re-added with their schemas and instructions, and both notices
  * stay in the context for good, every turn. Fresh sessions have nothing to drop.
  */
-function mcpWaitMs(role, config) {
-  if (mcpPolicy(role, config) === "none") return 0;
+function mcpWaitMs(role, config, project = "") {
+  const policy = mcpPolicy(role, config, project);
+  if (policy === "none" || (Array.isArray(policy) && !policy.length)) return 0;
   return Math.max(0, Math.round(Number(harnessOf(config).mcpWaitSec) || 0)) * 1000;
 }
 
@@ -2176,7 +2180,7 @@ function terminalCommand(run, config) {
     const argv = { codex: ["codex", ...(id ? ["resume", id] : [])], cursor: ["cursor-agent", ...(id ? ["--resume", id] : [])], devin: ["devin", "-c"] }[agent];
     return { workdir, resumed: !!id || agent === "devin", command: `cd ${shellQuote(workdir)} && ${argv.map(shellQuote).join(" ")}` };
   }
-  const argv = ["claude", "--model", modelId(opts), "--settings", sessionSettings(roleOf(run), config)];
+  const argv = ["claude", "--model", modelId(opts), "--settings", sessionSettings(roleOf(run), config, projectOf(run))];
   if (opts.effort) argv.push("--effort", opts.effort);
   // No session yet means no job has ever run here — open a fresh one in the
   // right repo rather than failing on a `--resume` of nothing. A retry or

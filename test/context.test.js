@@ -45,6 +45,36 @@ test("MCP servers per role: the orchestrator loads none, workers all of yours, a
   store.writeConfig({ harness: { mcp: { orchestrator: "none", worker: "all" } } });
 });
 
+test("a project's own MCP servers win over Settings › Tokens for its sessions; null goes back", () => {
+  const projects = require("../server/projects");
+  const repo = path.join(tmp, "acme");
+  fs.mkdirSync(path.join(repo, ".git"), { recursive: true });
+  const id = projects.add({ path: repo, name: "acme" }).id;
+  const withProject = (role, project) => JSON.parse(jobs.sessionSettings(role, store.readConfig(), project));
+  assert.deepEqual(projects.get(id).mcp, {}, "none of its own: Settings › Tokens'");
+  assert.deepEqual(Object.keys(withProject("task", id)), ["hooks"]);
+
+  projects.update(id, { mcp: { worker: ["chrome-devtools", "chrome-devtools"], orchestrator: "none" } });
+  assert.deepEqual(projects.get(id).mcp, { worker: ["chrome-devtools"], orchestrator: "none" });
+  assert.deepEqual(withProject("task", id).allowedMcpServers, [{ serverName: "chrome-devtools" }]);
+  assert.equal(jobs.mcpWaitMs("orchestrator", store.readConfig(), id), 0);
+  assert.deepEqual(Object.keys(settings("task")), ["hooks"], "other projects keep Settings › Tokens'");
+
+  projects.update(id, { mcp: { worker: null } });
+  assert.deepEqual(projects.get(id).mcp, { orchestrator: "none" });
+  assert.deepEqual(Object.keys(withProject("task", id)), ["hooks"]);
+  assert.throws(() => projects.update(id, { mcp: { worker: 3 } }), /all, none or a list/);
+  for (const bad of [["none"], "none", null]) assert.throws(() => projects.update(id, { mcp: bad }), /orchestrator, worker/);
+  projects.update(id, { mcp: { worker: [] } });
+  assert.equal(jobs.mcpWaitMs("task", store.readConfig(), id), 0, "an empty list loads nothing: nothing to wait for");
+  projects.update(id, { mcp: { worker: null } });
+
+  projects.update("default", { mcp: { worker: "none" } });
+  assert.deepEqual(withProject("task", "default").allowedMcpServers, [], "Default's too");
+  projects.update("default", { mcp: { worker: "" } });
+  assert.deepEqual(projects.get("default").mcp, {});
+});
+
 test("a server's cost per call is its tool names, ~1.9 characters a token", () => {
   const { toolTokens } = require("../server/mcp");
   assert.equal(toolTokens("acme-mcp", [{ name: "linear_get_issue" }]), Math.round("mcp__acme-mcp__linear_get_issue\n".length / 1.9));

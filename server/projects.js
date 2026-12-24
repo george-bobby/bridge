@@ -43,7 +43,7 @@ function rootDir() {
 const rootProject = () => {
   const r = rootPrefs();
   // The demo's fictional team shows a fictional folder until one is picked, never this Mac's home.
-  return { id: DEFAULT, name: r.name || "Default", path: env.demo && !r.path ? "/Users/you/Development" : rootDir(), root: true, auto: automation(r.auto), relay: r.relay === true, agent: r.agent || "", ...(r.github ? { github: r.github } : {}), ...(r.linear ? { linear: r.linear } : {}) };
+  return { id: DEFAULT, name: r.name || "Default", path: env.demo && !r.path ? "/Users/you/Development" : rootDir(), root: true, auto: automation(r.auto), relay: r.relay === true, agent: r.agent || "", mcp: r.mcp || {}, ...(r.github ? { github: r.github } : {}), ...(r.linear ? { linear: r.linear } : {}) };
 };
 
 const AGENTS = ["claude", "codex", "cursor", "devin"];
@@ -55,6 +55,34 @@ function applyAgent(target, patch) {
   if (a && !AGENTS.includes(a)) throw new Error("agent is claude, codex, cursor, devin or \"\" for the default");
   if (a) target.agent = a;
   else delete target.agent;
+}
+
+/**
+ * The project's own MCP servers per role, over Settings › Tokens' (`mcp`:
+ * {orchestrator, worker}, each "all", "none" or server names), applied in
+ * place: null or "" for a role goes back to Settings › Tokens.
+ */
+function applyMcp(target, patch) {
+  if (patch.mcp === undefined) return;
+  const picks = checkMcp(patch.mcp);
+  const next = { ...(target.mcp || {}), ...picks };
+  for (const role of Object.keys(next)) if (next[role] === null) delete next[role];
+  if (Object.keys(next).length) target.mcp = next;
+  else delete target.mcp;
+}
+
+/** `mcp` as a patch: each role it names mapped to its pick, or null to go back. Throws on anything else. */
+function checkMcp(mcp) {
+  if (!mcp || typeof mcp !== "object" || Array.isArray(mcp)) throw new Error("mcp is {orchestrator, worker}");
+  const { mcpPick } = require("./store");
+  const out = {};
+  for (const role of ["orchestrator", "worker"]) {
+    if (!(role in mcp)) continue;
+    const raw = mcp[role];
+    if (raw == null || raw === "") out[role] = null;
+    else if (!(out[role] = mcpPick(raw))) throw new Error("mcp is all, none or a list of server names, per role");
+  }
+  return out;
 }
 
 /** Relay on or off, applied in place to the stored object: kept only when on. */
@@ -112,6 +140,7 @@ function updateRoot(patch) {
   if (patch.auto !== undefined) next.auto = packAuto(next.auto, patch.auto);
   applyRelay(next, patch);
   applyAgent(next, patch);
+  applyMcp(next, patch);
   applyIdentity(next, patch);
   if (patch.path !== undefined) {
     const dir = expand(patch.path);
@@ -137,7 +166,7 @@ function read() {
 
 const write = (all) => writeJson(FILE, all);
 
-const withAuto = (p) => ({ ...p, auto: automation(p.auto), relay: p.relay === true, agent: p.agent || "" });
+const withAuto = (p) => ({ ...p, auto: automation(p.auto), relay: p.relay === true, agent: p.agent || "", mcp: p.mcp || {} });
 
 /** Default first, then every project: what the sidebar and pickers show. */
 const withRoot = () => [rootProject(), ...read().map(withAuto)];
@@ -169,6 +198,7 @@ function update(id, patch) {
   if (patch.name) p.name = String(patch.name).slice(0, 60);
   applyRelay(p, patch);
   applyAgent(p, patch);
+  applyMcp(p, patch);
   applyIdentity(p, patch);
   if (patch.auto !== undefined) {
     const packed = packAuto(p.auto, patch.auto);
@@ -208,4 +238,4 @@ function of(run, meta = {}) {
 const orchestratorId = (projectId) => (!projectId || projectId === DEFAULT ? "orchestrator" : `orchestrator-${projectId}`);
 const isOrchestrator = (runId) => runId === "orchestrator" || String(runId || "").startsWith("orchestrator-");
 
-module.exports = { withRoot, get, add, update, remove, of, rootDir, automation, DEFAULT, orchestratorId, isOrchestrator, FILE };
+module.exports = { withRoot, get, add, update, remove, of, rootDir, automation, DEFAULT, orchestratorId, isOrchestrator, FILE, checkMcp };
