@@ -1028,8 +1028,8 @@ async function handle(req, res) {
       }
     }
 
-    // Stop, archive and rename also come from an orchestrator (`bin/bridge`,
-    // body `by`: its chat id), which may only touch chats in its scope.
+    // Stop, archive, rename, pin and board moves also come from an orchestrator
+    // (`bin/bridge`, body `by`: its chat id), which may only touch chats in its scope.
     const outOfScope = (body) => (body && body.by ? require("./roster").refuse(store.safeId(String(body.by)) || "-", id) : "");
 
     if (req.method === "POST" && verb === "stop") {
@@ -1115,6 +1115,8 @@ async function handle(req, res) {
     if (req.method === "POST" && (verb === "pin" || verb === "project")) {
       try {
         const body = JSON.parse((await readBody(req)) || "{}");
+        const why = outOfScope(body);
+        if (why) return sendJson(res, 403, { ok: false, error: why });
         const out = verb === "pin" ? { pinned: store.setPinned(id, !!body.pinned) } : { project: store.setProject(id, String(body.project || "")) };
         bus.broadcast("runs", { runs: store.listRunSummaries() });
         sendJson(res, 200, { ok: true, ...out });
@@ -1141,6 +1143,8 @@ async function handle(req, res) {
     if (req.method === "POST" && verb === "board") {
       try {
         const body = JSON.parse((await readBody(req)) || "{}");
+        const why = outOfScope(body);
+        if (why) return sendJson(res, 403, { ok: false, error: why });
         const board = store.setBoard(id, body.column);
         if (body.pinned === false) store.setPinned(id, false);
         bus.broadcast("runs", { runs: store.listRunSummaries() });

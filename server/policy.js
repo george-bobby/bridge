@@ -611,8 +611,8 @@ const BRIDGE_WRITES = [
   /^\/api\/runs\/[^/]+\/(followup|agent)$/,
   /^\/api\/decisions\/[^/]+$/,
 ];
-/** Writes only an orchestrator session makes: `bridge archive|unarchive|stop|rename`. */
-const ORCHESTRATOR_WRITES = [/^\/api\/runs\/[^/]+\/(archive|stop|title)$/];
+/** Writes only an orchestrator session makes: `bridge archive|unarchive|stop|rename|move`. */
+const ORCHESTRATOR_WRITES = [/^\/api\/runs\/[^/]+\/(archive|stop|title|board|pin)$/];
 /** The calling session's role (`BRIDGE_ROLE`), set per check(). */
 let role = "";
 

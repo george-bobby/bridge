@@ -1506,6 +1506,51 @@ test("bridge archive|unarchive|stop|rename: an orchestrator's, within its scope;
   await waitFor(idle(live.taskId), 10000, "stopped");
 });
 
+test("bridge move: an orchestrator's, within its scope, through every board column", async () => {
+  const proj = (await api("GET", "/api/projects")).projects.find((p) => p.path === REPO);
+  const orchId = (await api("POST", `/api/projects/${proj.id}/orchestrator`, {})).runId;
+  const defaultOrch = (await api("POST", "/api/projects/default/orchestrator", {})).runId;
+  const other = path.join(tmp, "move-other");
+  fs.mkdirSync(other, { recursive: true });
+  git(["init", "-q", "-b", "main"], other);
+  const otherProj = (await api("POST", "/api/projects", { path: other })).project;
+  const otherOrch = (await api("POST", `/api/projects/${otherProj.id}/orchestrator`, {})).runId;
+  const as = (role, id, ...args) => {
+    const r = spawnSync(process.execPath, [path.join(ROOT, "bin", "bridge"), ...args], { env: { ...ENV, BRIDGE_ROLE: role, BRIDGE_TASK_ID: id }, encoding: "utf8" });
+    return { code: r.status, out: r.stdout, err: r.stderr };
+  };
+  const card = async (id) => {
+    const s = (await api("GET", "/api/runs")).runs.find((r) => r.runId === id);
+    return [s.board, s.pinned];
+  };
+  const t = await spawnTask("card to move", "x", { start: false });
+
+  // A worker can't; another project's orchestrator gets 403, through bin/bridge or the route; nor another orchestrator's chat.
+  assert.match(as("task", t.taskId, "move", t.taskId, "done").err, /orchestrator's/);
+  const far = as("orchestrator", otherOrch, "move", t.taskId, "done");
+  assert.notEqual(far.code, 0);
+  assert.match(far.err, /outside this orchestrator's/);
+  assert.match(as("orchestrator", otherOrch, "move", t.taskId, "pinned").err, /outside/);
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/board`, { by: otherOrch, column: "done" })).status, 403);
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/pin`, { by: otherOrch, pinned: true })).status, 403);
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/board`, { by: t.taskId, column: "done" })).status, 403, "`by` must be an orchestrator");
+  assert.match(as("orchestrator", orchId, "move", defaultOrch, "done").err, /another orchestrator/);
+  assert.deepStrictEqual(await card(t.taskId), ["", false], "nothing moved");
+  for (const bad of ["review", "doing", "constructor", ""]) assert.match(as("orchestrator", orchId, "move", t.taskId, bad).err, /move <id> pinned\|progress/, bad);
+
+  // Pinned, then each column (one that unpins in the same call), then back to automatic.
+  const steps = [["pinned", ["", true]], ["done", ["done", false]], ["progress", ["doing", false]], ["needs", ["needs", false]], ["pinned", ["needs", true]], ["auto", ["", false]]];
+  for (const [column, want] of steps) {
+    const r = as("orchestrator", orchId, "move", t.taskId, column);
+    assert.equal(r.code, 0, r.err);
+    assert.equal(r.out.trim(), `moved: ${column}`);
+    assert.deepStrictEqual(await card(t.taskId), want, column);
+  }
+  // The default orchestrator sees every project.
+  assert.equal(as("orchestrator", defaultOrch, "move", t.taskId, "done").code, 0);
+  assert.deepStrictEqual(await card(t.taskId), ["done", false]);
+});
+
 test("bridge plan: a worker's task list, set, ticked and shown on its session", async () => {
   const t = await spawnTask("planny", "stub:report=ready-for-review");
   await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "report");
