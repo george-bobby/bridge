@@ -16,7 +16,7 @@ const STUB = path.join(__dirname, "stub.js");
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bridge-rewind-")));
 const DATA = path.join(tmp, "data");
 const REPO = path.join(tmp, "repo");
-const PORT = 48600 + Math.floor(Math.random() * 1000);
+const PORT = 42000 + Math.floor(Math.random() * 1000);
 const URL_ = `http://127.0.0.1:${PORT}`;
 
 const git = (args, cwd = REPO) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
