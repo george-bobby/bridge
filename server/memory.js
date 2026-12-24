@@ -45,7 +45,14 @@ function describe(text, file) {
     return m[1] === '"' ? m[2].replace(/\\(["\\])/g, "$1") : m[2].replace(/''/g, "'");
   };
   const heading = (text.match(/^#\s+(.+)$/m) || [, ""])[1].trim();
-  return { title: field("name") || heading || file.replace(/\.md$/, ""), desc: field("description"), type: field("type") };
+  return { title: field("name") || heading || file.replace(/\.md$/, ""), heading, desc: field("description"), type: field("type") };
+}
+
+/** An index line's title: the file's heading, else its name in words (`feedback-voice-dictation` → "Voice dictation"). */
+function indexTitle(meta) {
+  if (meta.heading) return meta.heading;
+  const words = meta.title.replace(/\.md$/, "").replace(new RegExp(`^(${TYPES.join("|")})-`), "").replace(/[-_]+/g, " ").trim();
+  return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
 function files(dir) {
@@ -136,8 +143,10 @@ function addToIndex(text, { name, title, hook }) {
     lines[at] = line(lines[at].match(/\[([^\]]*)\]/)[1]);
     return lines.join("\n");
   }
+  // Under the last entry when the index ends with one, else after a blank line.
   const body = text.replace(/\s*$/, "");
-  return `${body ? `${body}\n\n` : ""}${line(title)}\n`;
+  const gap = !body ? "" : ENTRY.test(body.slice(body.lastIndexOf("\n") + 1)) ? "\n" : "\n\n";
+  return `${body}${gap}${line(title)}\n`;
 }
 
 /** Drop a file's entry, and its heading if that leaves the section empty. */
@@ -176,7 +185,7 @@ function approve(projectId, name, text) {
   if (!TYPES.includes(meta.type)) throw new Error(`frontmatter needs metadata.type of ${TYPES.join(" | ")}`);
   const dir = dirOf(projectId);
   save(resolve(projectId, name), body);
-  save(path.join(dir, "MEMORY.md"), addToIndex(readIndex(dir), { name, title: meta.title, hook: meta.desc }));
+  save(path.join(dir, "MEMORY.md"), addToIndex(readIndex(dir), { name, title: indexTitle(meta), hook: meta.desc }));
   fs.rmSync(from, { force: true });
   connect(); // a first memory puts Default in the pointers
   return { name, approvedAt: Math.floor(Date.now() / 1000) };
