@@ -143,8 +143,7 @@ function claudeResult(j, c, p) {
   const used = money(s.used, fb) || money(eu.used_credits, fb);
   const cap = money(s.limit, fb) || money(s.cap, fb) || money(eu.monthly_limit, fb);
   if (cap && cap.minor > 0) {
-    windows.push({ id: "spend", label: "Monthly spend", short: "mo", usedPct: pct(s.percent ?? (((used && used.minor) || 0) / cap.minor) * 100), resetsAt: null, duration: 2592000 });
-    details.push({ label: "Spend", value: `${used ? used.str : "$0.00"} of ${cap.str}` });
+    windows.push({ id: "spend", label: "Monthly spend", short: "mo", usedPct: pct(s.percent ?? (((used && used.minor) || 0) / cap.minor) * 100), resetsAt: null, duration: 2592000, amount: `${used ? used.str : "$0.00"} of ${cap.str}` });
   } else if (used && used.minor > 0) {
     details.push({ label: "Spend", value: `${used.str} this cycle, no spend limit` });
   }
@@ -280,18 +279,18 @@ async function cursor() {
   const duration = end && start && end > start ? Math.round((end - start) / 1000) : 2592000;
   const windows = [];
   const details = [];
+  const included = p.limit != null ? `${dollars(p.totalSpend || 0)} of ${dollars(p.limit)}` : "";
   for (const [id, lbl, v] of [["total", "Monthly", p.totalPercentUsed], ["auto", "Cursor models", p.autoPercentUsed], ["api", "Other models", p.apiPercentUsed]]) {
-    if (v != null) windows.push({ id, label: lbl, short: id === "total" ? "mo" : lbl, usedPct: pct(v), resetsAt: end, duration });
+    if (v != null) windows.push({ id, label: lbl, short: id === "total" ? "mo" : lbl, usedPct: pct(v), resetsAt: end, duration, ...(id === "total" && included ? { amount: included } : {}) });
   }
-  if (p.limit != null) details.push({ label: "Included", value: `${dollars(p.totalSpend || 0)} of ${dollars(p.limit)}` });
+  if (included && p.totalPercentUsed == null) details.push({ label: "Included", value: included });
   // Team and enterprise plans: no planUsage; the member's own spend vs its per-user limit.
   const mine = (t.teamMemberSpend || []).find((m) => (me.userId && m.userId === me.userId) || (me.email && m.email === me.email));
   if (mine) {
     const spent = Number(mine.spendCents ?? mine.overallSpendCents) || 0;
     const limit = Number(mine.effectivePerUserLimitDollars ?? mine.monthlyLimitDollars ?? mine.hardLimitOverrideDollars) || 0;
     if (limit > 0) {
-      windows.push({ id: "spend", label: "Monthly spend", short: "mo", usedPct: pct((spent / (limit * 100)) * 100), resetsAt: end, duration });
-      details.push({ label: "Spend", value: `${dollars(spent)} of ${dollars(limit * 100)}` });
+      windows.push({ id: "spend", label: "Monthly spend", short: "mo", usedPct: pct((spent / (limit * 100)) * 100), resetsAt: end, duration, amount: `${dollars(spent)} of ${dollars(limit * 100)}` });
     } else details.push({ label: "Spend", value: `${dollars(spent)} this cycle, no per-user limit` });
   }
   for (const g of ((grants && grants.json) || {}).activeGrants || []) {
@@ -365,8 +364,7 @@ function devinResult(cache, now = Date.now()) {
   const details = [];
   if (!current) details.push({ label: "Plan usage", value: "Devin hasn't run since this cycle began", info: true });
   if (limit > 0) {
-    windows.push({ id: "acu", label: "Monthly ACUs", short: "mo", usedPct: current ? pct((used / limit) * 100) : null, resetsAt: end, duration: Math.round((end - start) / 1000) });
-    if (current) details.push({ label: "Cycle", value: `${acus(used)} of ${acus(limit)} ACUs` });
+    windows.push({ id: "acu", label: "Monthly ACUs", short: "mo", usedPct: current ? pct((used / limit) * 100) : null, resetsAt: end, duration: Math.round((end - start) / 1000), amount: current ? `${acus(used)} of ${acus(limit)} ACUs` : "" });
   } else if (current) details.push({ label: "Plan usage", value: `${acus(used)} ACUs this cycle, no limit`, info: true });
   const plan = str(sub(s, 1), 2); // "Cognition Platform (Enterprise)": the tier, as the others show theirs
   return { status: "ok", plan: (/\(([^)]+)\)$/.exec(plan) || [, plan])[1], account: str(u, 7), windows, details, fetchedAt: fetched };

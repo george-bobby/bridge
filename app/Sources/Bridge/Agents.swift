@@ -46,6 +46,12 @@ struct UsageWindow: Identifiable, Hashable {
     var used: Double? { j["usedPct"].isNull ? nil : j["usedPct"].double }
     var resetsAt: Double? { j["resetsAt"].isNull ? nil : j["resetsAt"].double / 1000 }
     var duration: Double? { j["duration"].isNull ? nil : j["duration"].double }
+    /// What the percent is of ("$310.40 of $1,000.00"), shown beside it.
+    var amount: String { j["amount"].string }
+    var percent: String { used.map { "\(Int($0.rounded()))%" } ?? "—" }
+
+    /// An empty meter, hidden, that holds a row's place in a shorter card.
+    static let blank = UsageWindow(j: .obj(["label": .str(" ")]))
 
     var tone: Color {
         guard let u = used else { return T.text3 }
@@ -81,6 +87,12 @@ enum Countdown {
     }
 }
 
+/// One line of a provider's windows section: a window, or a note in its place.
+enum UsageSlot {
+    case window(UsageWindow)
+    case note(String, Color)
+}
+
 struct UsageProvider: Identifiable {
     let j: JSON
     var id: String { j["id"].string }
@@ -102,6 +114,13 @@ struct UsageProvider: Identifiable {
         if j["status"].string == "error" { return T.red }
         let r = reason.lowercased()
         return r.contains("rejected") || r.contains("expired") || r.contains("rate limited") ? T.orange : T.text3
+    }
+    /// The windows section, top to bottom: a problem, notes, then each window.
+    var slots: [UsageSlot] {
+        var out: [UsageSlot] = ok ? [] : [.note(reason, problemTone)]
+        out += notes.map { .note($0, T.text3) }
+        out += windows.map { .window($0) }
+        return out.isEmpty ? [.note("No plan limits published", T.text3)] : out
     }
 }
 
@@ -134,13 +153,15 @@ struct UsageGauge: View {
                 AgentMark(agent: provider.agent, size: 7)
             }
             .frame(width: 16.z, height: 16.z)
-            Text(verbatim: "\(Int((window.used ?? 0).rounded()))%").font(T.ui(11, .semibold)).foregroundStyle(window.tone).monospacedDigit().lineLimit(1)
+            Text(verbatim: window.percent).font(T.ui(11, .semibold)).foregroundStyle(window.tone).monospacedDigit().lineLimit(1)
         }
         .help("\(provider.agent.label) · \(window.label) · resets in \(Countdown.until(window.resetsAt))")
     }
 }
 
-/// Every agent's windows, compactly: the sidebar's usage popover.
+/// Every agent's windows, compactly: the sidebar's usage popover. Each
+/// provider is the page's card in short: its name and plan, then a row per
+/// window, with label, bar, percent and countdown in columns that line up.
 struct UsageCard: View {
     let providers: [UsageProvider]
     var open: (() -> Void)? = nil
@@ -180,31 +201,34 @@ struct UsageCardRow: View {
     let provider: UsageProvider
 
     var body: some View {
-        let p = provider
-        VStack(alignment: .leading, spacing: 7.z) {
+        VStack(alignment: .leading, spacing: 8.z) {
             HStack(spacing: 7.z) {
-                AgentMark(agent: p.agent, size: 16)
-                Text(p.agent.label).font(T.ui(12.5, .semibold)).foregroundStyle(T.text)
-                if !p.plan.isEmpty { Text(p.plan).font(T.ui(11)).foregroundStyle(T.text3) }
-                Spacer()
-                if let w = p.tightest {
-                    Text(verbatim: "\(Int((w.used ?? 0).rounded()))%").font(T.ui(12, .semibold)).foregroundStyle(w.tone).monospacedDigit()
-                }
+                AgentMark(agent: provider.agent, size: 16)
+                Text(provider.agent.label).font(T.ui(12.5, .semibold)).foregroundStyle(T.text).fixedSize()
+                if !provider.plan.isEmpty { Text(provider.plan).font(T.ui(11)).foregroundStyle(T.text3).lineLimit(1) }
             }
-            if !p.ok {
-                UsageNote(text: p.reason, tone: p.problemTone)
-            } else if p.windows.isEmpty {
-                UsageNote(text: p.notes.first ?? "No plan limits published", tone: T.text3)
-            }
-            ForEach(p.windows) { w in
-                HStack(spacing: 10.z) {
-                    Text(w.label).font(T.ui(11.5)).foregroundStyle(T.text2).frame(width: 96.z, alignment: .leading).lineLimit(1)
-                    UsageBar(window: w, height: 4)
-                    Text(Countdown.until(w.resetsAt)).font(T.ui(11)).foregroundStyle(T.text3).monospacedDigit().frame(width: 48.z, alignment: .trailing)
+            ForEach(Array(provider.slots.enumerated()), id: \.offset) { _, slot in
+                switch slot {
+                case .window(let w): UsageCardWindow(window: w)
+                case .note(let text, let tone): UsageNote(text: text, tone: tone)
                 }
             }
         }
         .padding(.horizontal, 16.z).padding(.vertical, 12.z)
+    }
+}
+
+struct UsageCardWindow: View {
+    let window: UsageWindow
+    var body: some View {
+        HStack(spacing: 10.z) {
+            Text(window.label).font(T.ui(11.5)).foregroundStyle(T.text2).lineLimit(1).frame(width: 96.z, alignment: .leading)
+            UsageBar(window: window, height: 4)
+            Text(verbatim: window.percent).font(T.ui(11.5, .semibold)).foregroundStyle(window.used == nil ? T.text3 : window.tone).monospacedDigit()
+                .frame(width: 36.z, alignment: .trailing)
+            Text(window.resetsAt == nil ? "—" : Countdown.until(window.resetsAt)).font(T.ui(11)).foregroundStyle(T.text3).monospacedDigit()
+                .lineLimit(1).frame(width: 48.z, alignment: .trailing)
+        }
     }
 }
 
@@ -237,8 +261,10 @@ struct UsageBar: View {
 }
 
 /// The Usage page: plan windows per agent, and what Bridge ran on each.
+/// Cards go two to a row when they fit; a row's cards share one shape.
 struct UsageView: View {
     @Environment(AppModel.self) var model
+    @StateObject private var width = Box<CGFloat>(0)
 
     var body: some View {
         VStack(spacing: 0) {
@@ -256,9 +282,7 @@ struct UsageView: View {
                     ProgressView().controlSize(.small.z).frame(maxWidth: .infinity).padding(40.z)
                 }
             }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 360), spacing: 16.z, alignment: .top)], alignment: .leading, spacing: 16.z) {
-                ForEach(model.usageProviders) { p in ProviderCard(provider: p) }
-            }
+            grid
             HStack(spacing: 6.z) {
                 Image(systemName: "lock").font(T.ui(10, .medium))
                 Text("Read with each agent's own login on this Mac. Bridge never stores those tokens.")
@@ -269,107 +293,191 @@ struct UsageView: View {
         .frame(maxWidth: 1000.z)
         .frame(maxWidth: .infinity)
     }
+
+    var grid: some View {
+        let all = model.usageProviders
+        let columns = width.v >= 736.z ? 2 : 1
+        let rows = stride(from: 0, to: all.count, by: columns).map { Array(all[$0 ..< min($0 + columns, all.count)]) }
+        return VStack(spacing: 16.z) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { _, row in UsageRow(providers: row, columns: columns) }
+        }
+        .frame(maxWidth: .infinity)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width.v = $0 }
+    }
 }
 
+/// What every card in a row makes room for, so their sections line up.
+struct UsageShape {
+    let slots: Int
+    let facts: Int
+    let acu: Bool
+    init(_ providers: [UsageProvider]) {
+        slots = providers.map(\.slots.count).max() ?? 0
+        facts = providers.map(\.facts.count).max() ?? 0
+        acu = providers.contains { $0.agent == .devin }
+    }
+}
+
+struct UsageRow: View {
+    let providers: [UsageProvider]
+    let columns: Int
+    var body: some View {
+        let shape = UsageShape(providers)
+        HStack(alignment: .top, spacing: 16.z) {
+            ForEach(providers) { ProviderCard(provider: $0, shape: shape) }
+            ForEach(0 ..< max(0, columns - providers.count), id: \.self) { _ in Color.clear.frame(maxWidth: .infinity, maxHeight: 1) }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// One agent: who and which plan, its windows (or what stands in for them),
+/// its facts, then what Bridge ran on it. Every card has all four, each padded
+/// to its row's `shape` with hidden rows.
 struct ProviderCard: View {
     let provider: UsageProvider
+    let shape: UsageShape
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header.padding(16.z)
             Hairline()
-            VStack(alignment: .leading, spacing: 14.z) {
-                status
-                ForEach(provider.windows) { WindowMeter(window: $0) }
-                if !provider.facts.isEmpty { facts }
-            }
-            .padding(16.z)
-            .frame(maxWidth: .infinity, minHeight: 92.z, alignment: .topLeading)
-            if !provider.j["local"].isNull {
+            windows.padding(16.z)
+            if shape.facts > 0 {
                 Hairline()
-                HStack(alignment: .top, spacing: 0) {
-                    LocalStat(title: "7 days", b: provider.j["local"]["week"], acu: provider.agent == .devin)
-                    LocalStat(title: "30 days", b: provider.j["local"]["month"], acu: provider.agent == .devin)
-                }
-                .padding(.horizontal, 16.z).padding(.vertical, 12.z)
-                .background(T.bg.opacity(0.35))
+                facts.padding(.horizontal, 16.z).padding(.vertical, 4.z)
             }
+            Spacer(minLength: 0)
+            Hairline()
+            local
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         .card()
     }
 
     var header: some View {
         HStack(spacing: 10.z) {
             AgentMark(agent: provider.agent, size: 24)
-            VStack(alignment: .leading, spacing: 1) {
+            VStack(alignment: .leading, spacing: 2.z) {
                 HStack(spacing: 6.z) {
-                    Text(provider.agent.label).font(T.ui(14, .semibold)).foregroundStyle(T.text)
+                    Text(provider.agent.label).font(T.ui(14, .semibold)).foregroundStyle(T.text).fixedSize()
                     if !provider.plan.isEmpty { Chip(text: provider.plan) }
                 }
-                if !provider.account.isEmpty { Text(provider.account).font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1) }
+                .frame(height: 22.z)
+                Text(provider.account.isEmpty ? " " : provider.account).font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1)
             }
-            Spacer()
-            if !provider.ok {
-                Chip(text: provider.j["status"].string == "error" ? "Error" : "Unavailable", dot: provider.problemTone == T.text3 ? T.text3 : provider.problemTone)
-            } else if let stale = provider.j["stale"].nonEmpty {
-                Chip(text: "Stale", dot: T.orange).help(stale)
-            } else if let w = provider.tightest {
-                Text(verbatim: "\(Int((w.used ?? 0).rounded()))%").font(T.ui(20, .semibold)).foregroundStyle(w.tone).monospacedDigit()
-                    .help("\(w.label): the window closest to its limit")
-            }
+            Spacer(minLength: 8.z)
+            status
         }
     }
 
     @ViewBuilder var status: some View {
         if !provider.ok {
-            UsageNote(text: provider.reason, tone: provider.problemTone)
+            Chip(text: provider.j["status"].string == "error" ? "Error" : "Unavailable", dot: provider.problemTone == T.text3 ? T.text3 : provider.problemTone)
+        } else if let stale = provider.j["stale"].nonEmpty {
+            Chip(text: "Stale", dot: T.orange).help(stale)
         }
-        ForEach(provider.notes, id: \.self) { UsageNote(text: $0) }
-        if provider.ok && provider.windows.isEmpty && provider.notes.isEmpty { UsageNote(text: "No plan limits published") }
+    }
+
+    var windows: some View {
+        let slots = provider.slots
+        return VStack(alignment: .leading, spacing: 14.z) {
+            ForEach(Array(slots.enumerated()), id: \.offset) { _, slot in UsageSlotView(slot: slot) }
+            ForEach(0 ..< max(0, shape.slots - slots.count), id: \.self) { _ in WindowMeter(window: .blank).hidden() }
+        }
+        .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
     var facts: some View {
-        VStack(spacing: 0) {
-            ForEach(Array(provider.facts.enumerated()), id: \.offset) { i, d in
-                if i > 0 { Hairline() }
-                HStack(alignment: .firstTextBaseline) {
-                    Text(d["label"].string).font(T.ui(12)).foregroundStyle(T.text2)
-                    Spacer(minLength: 12.z)
-                    Text(d["value"].string).font(T.ui(12, .medium)).foregroundStyle(T.text).monospacedDigit().multilineTextAlignment(.trailing)
-                }
-                .padding(.vertical, 7.z)
+        let rows = provider.facts
+        return VStack(spacing: 0) {
+            ForEach(Array(rows.enumerated()), id: \.offset) { i, d in FactRow(label: d["label"].string, value: d["value"].string, first: i == 0) }
+            ForEach(rows.count ..< max(rows.count, shape.facts), id: \.self) { i in FactRow(label: " ", value: " ", first: i == 0).hidden() }
+        }
+    }
+
+    var local: some View {
+        HStack(alignment: .top, spacing: 0) {
+            LocalStat(title: "7 days", b: provider.j["local"]["week"], acu: provider.agent == .devin, room: shape.acu)
+            LocalStat(title: "30 days", b: provider.j["local"]["month"], acu: provider.agent == .devin, room: shape.acu)
+        }
+        .padding(.horizontal, 16.z).padding(.vertical, 12.z)
+        .background(T.bg.opacity(0.35))
+    }
+}
+
+/// A window, or a note at a window's height so the rows below stay level.
+struct UsageSlotView: View {
+    let slot: UsageSlot
+    var body: some View {
+        switch slot {
+        case .window(let w): WindowMeter(window: w)
+        case .note(let text, let tone):
+            ZStack(alignment: .topLeading) {
+                WindowMeter(window: .blank).hidden()
+                UsageNote(text: text, tone: tone)
             }
         }
     }
 }
 
+/// Three lines, always: label, what it's of and the percent; the bar; the reset.
 struct WindowMeter: View {
     let window: UsageWindow
     var body: some View {
-        let w = window
         VStack(alignment: .leading, spacing: 6.z) {
+            top
+            UsageBar(window: window, height: 6)
+            bottom
+        }
+    }
+
+    var top: some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8.z) {
+            Text(window.label).font(T.ui(12.5, .medium)).foregroundStyle(T.text).lineLimit(1)
+            Spacer(minLength: 8.z)
+            if !window.amount.isEmpty { Text(window.amount).font(T.ui(11.5)).foregroundStyle(T.text3).monospacedDigit().lineLimit(1) }
+            Text(verbatim: window.percent).font(T.ui(12.5, .semibold)).foregroundStyle(window.used == nil ? T.text3 : window.tone).monospacedDigit()
+                .frame(minWidth: 36.z, alignment: .trailing)
+        }
+    }
+
+    var bottom: some View {
+        HStack(spacing: 4.z) {
+            Text(window.resetsAt.map { "Resets in \(Countdown.until($0)) · \(Countdown.clock($0))" } ?? "No reset time published").lineLimit(1)
+            Spacer(minLength: 8.z)
+            if let out = window.runsOut {
+                Label("Runs out \(Countdown.clock(out))", systemImage: "exclamationmark.triangle.fill").foregroundStyle(T.orange).lineLimit(1)
+            }
+        }
+        .font(T.ui(11)).foregroundStyle(T.text3)
+    }
+}
+
+struct FactRow: View {
+    let label: String
+    let value: String
+    var first = false
+    var body: some View {
+        VStack(spacing: 0) {
+            if !first { Hairline() }
             HStack(alignment: .firstTextBaseline) {
-                Text(w.label).font(T.ui(12.5, .medium)).foregroundStyle(T.text)
-                Spacer()
-                Text(w.used.map { "\(Int($0.rounded()))%" } ?? "—").font(T.ui(12.5, .semibold)).foregroundStyle(w.used == nil ? T.text3 : w.tone).monospacedDigit()
+                Text(label).font(T.ui(12)).foregroundStyle(T.text2).lineLimit(1)
+                Spacer(minLength: 12.z)
+                Text(value).font(T.ui(12, .medium)).foregroundStyle(T.text).monospacedDigit().lineLimit(1).truncationMode(.middle).help(value)
             }
-            UsageBar(window: w, height: 6)
-            HStack(spacing: 4.z) {
-                if let r = w.resetsAt { Text("Resets in \(Countdown.until(r)) · \(Countdown.clock(r))") }
-                if let out = w.runsOut {
-                    Spacer()
-                    Label("Runs out \(Countdown.clock(out))", systemImage: "exclamationmark.triangle.fill").foregroundStyle(T.orange)
-                }
-            }
-            .font(T.ui(11)).foregroundStyle(T.text3)
+            .padding(.vertical, 8.z)
         }
     }
 }
 
+/// What Bridge ran on the agent over a period; `room` keeps an ACU line's
+/// place when another card in the row has one.
 struct LocalStat: View {
     let title: String
     let b: JSON
     let acu: Bool
+    let room: Bool
     var body: some View {
         VStack(alignment: .leading, spacing: 3.z) {
             Text("Through Bridge · \(title)").font(T.ui(11)).foregroundStyle(T.text3)
@@ -378,13 +486,12 @@ struct LocalStat: View {
                 Text("·").foregroundStyle(T.text3)
                 Text(verbatim: "\(Fmt.tokens(b["tokens"].int)) tokens")
             }
-            .font(T.ui(12, .medium)).foregroundStyle(T.text2).monospacedDigit()
-            if acu { Text(String(format: "%.2f ACUs", b["acu"].double)).font(T.ui(12, .medium)).foregroundStyle(T.text2).monospacedDigit() }
+            if acu || room { Text(String(format: "%.2f ACUs", b["acu"].double)).opacity(acu ? 1 : 0) }
         }
+        .font(T.ui(12, .medium)).foregroundStyle(T.text2).monospacedDigit().lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
-
 
 // MARK: - Agent catalog
 

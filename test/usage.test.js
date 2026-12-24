@@ -53,7 +53,8 @@ test("a monthly cap turns spend into a Monthly spend window", () => {
   assert.equal(w.label, "Monthly spend");
   assert.equal(w.usedPct, 12.5);
   assert.equal(w.resetsAt, null);
-  assert.ok(r.details.some((d) => d.label === "Spend" && d.value === "$62.50 of $500.00"));
+  assert.equal(w.amount, "$62.50 of $500.00", "what the percent is of, beside it");
+  assert.deepEqual(r.details, [{ label: "Extra usage", value: "Enabled" }], "no Spend row repeating the window");
 });
 
 test("a cap missing from spend falls back to extra_usage's monthly_limit, computed pct", () => {
@@ -64,7 +65,7 @@ test("a cap missing from spend falls back to extra_usage's monthly_limit, comput
   );
   const w = r.windows.find((x) => x.id === "spend");
   assert.equal(w.usedPct, 25);
-  assert.ok(r.details.some((d) => d.value === "$250.00 of $1,000.00"));
+  assert.equal(w.amount, "$250.00 of $1,000.00");
 });
 
 test("rate windows still parse, and no spend means no Spend line", () => {
@@ -152,7 +153,8 @@ test("Devin: the month's ACUs against the limit, resetting on the 1st at plan_st
   assert.equal(Math.round(w.usedPct), 26, "the CLI's /usage: 388.97 of 1500.00 ACUs · 26% used");
   assert.equal(w.resetsAt, Date.parse("2027-01-01T08:00:00Z"));
   assert.equal(w.duration, 31 * 86400);
-  assert.deepEqual(r.details, [{ label: "Cycle", value: "388.97 of 1,500.00 ACUs" }]);
+  assert.equal(w.amount, "388.97 of 1,500.00 ACUs");
+  assert.deepEqual(r.details, [], "no row repeating the window");
 });
 
 test("Devin: before plan_start's hour on the 1st, the old cycle still runs", () => {

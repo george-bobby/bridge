@@ -812,11 +812,11 @@ function usage() {
         { id: "secondary", label: "Weekly", short: "wk", usedPct: 84, resetsAt: h(5 * 24 + 12), duration: 604800 },
       ], details: [], local: local(6, 820_000, 0) },
       { id: "cursor", label: "Cursor", status: "ok", plan: "Enterprise", account: "alex@acme.dev", fetchedAt: Date.now(), windows: [
-        { id: "spend", label: "Monthly spend", short: "mo", usedPct: 31, resetsAt: h(17 * 24), duration: 2592000 },
-      ], details: [{ label: "Spend", value: "$310.40 of $1,000.00" }, { label: "Team", value: "Acme" }], local: local(3, 240_000, 0) },
+        { id: "spend", label: "Monthly spend", short: "mo", usedPct: 31, resetsAt: h(17 * 24), duration: 2592000, amount: "$310.40 of $1,000.00" },
+      ], details: [{ label: "Team", value: "Acme" }], local: local(3, 240_000, 0) },
       { id: "devin", label: "Devin", status: "ok", plan: "Enterprise", account: "alex@acme.dev", fetchedAt: Date.now(), windows: [
-        { id: "acu", label: "Monthly ACUs", short: "mo", usedPct: 25.93, resetsAt: h(7 * 24 + 5), duration: 2678400 },
-      ], details: [{ label: "Cycle", value: "388.97 of 1,500.00 ACUs" }], local: local(4, 510_000, 0, 1.8) },
+        { id: "acu", label: "Monthly ACUs", short: "mo", usedPct: 25.93, resetsAt: h(7 * 24 + 5), duration: 2678400, amount: "388.97 of 1,500.00 ACUs" },
+      ], details: [], local: local(4, 510_000, 0, 1.8) },
     ],
   };
 }
