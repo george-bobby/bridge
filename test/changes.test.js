@@ -128,12 +128,13 @@ test("PR activity reads as the project's account, and a refusal comes back as on
     "esac",
   ];
   fs.writeFileSync(path.join(bin, "gh"), script.join("\n") + "\n", { mode: 0o755 });
-  const saved = [env.extraPath, process.env.PATH];
-  t.after(() => ([env.extraPath, process.env.PATH] = saved));
+  const saved = [env.extraPath, env.shellPath, process.env.PATH];
+  t.after(() => ([env.extraPath, env.shellPath, process.env.PATH] = saved));
   env.extraPath = bin;
+  env.shellPath = "";
 
   await assert.rejects(changes.activity("https://github.com/globex/api/pull/12"), (e) => {
-    assert.match(e.message, /^globex allows only listed IP addresses, and this Mac's isn't one\. Put a gh wrapper .* first in Extra PATH \(Settings › Advanced\), then restart the server\.$/);
+    assert.match(e.message, /^globex allows only listed IP addresses, and this Mac's isn't one\. Put a gh wrapper .* first on your login shell's PATH, then restart the server\.$/);
     return true;
   });
   await assert.rejects(changes.activity("https://github.com/acme/web/pull/7", { account: { login: "alex", host: "github.com" } }), /^Error: alex can't see #7 in acme\/web, or it doesn't exist\. In Settings › Projects/);
@@ -150,6 +151,7 @@ test("PR activity reads as the project's account, and a refusal comes back as on
   assert.ok(!calls.includes("auth switch"));
 
   env.extraPath = path.join(tmp, "nothing-here");
+  env.shellPath = "";
   process.env.PATH = "/nonexistent";
   await assert.rejects(changes.activity("https://github.com/acme/web/pull/8"), /Bridge can't find gh\. Install it, or add its folder to Extra PATH/);
   await assert.rejects(changes.activity("https://example.com/acme/web/pull/8"), /isn't a GitHub pull request link/);

@@ -12,7 +12,7 @@ const os = require("os");
 
 const env = require("./env");
 
-const gh = () => env.ghBin();
+const gh = () => process.env.BRIDGE_GH || env.ghBin();
 
 function run(args, extra) {
   return new Promise((resolve) =>

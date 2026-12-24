@@ -40,8 +40,7 @@ test("gh is the one your login shell runs: its PATH order wins over EXTRA_PATH's
     return d;
   };
   const [wrapper, brew] = [dir("shims"), dir("homebrew")];
-  const was = { extraPath: env.extraPath, shellPath: env.shellPath, gh: process.env.BRIDGE_GH };
-  delete process.env.BRIDGE_GH;
+  const was = { extraPath: env.extraPath, shellPath: env.shellPath };
   try {
     // An explicit EXTRA_PATH that names only Homebrew's, as an older .env does.
     Object.assign(env, { extraPath: brew, shellPath: `${wrapper}:/usr/bin:${brew}` });
@@ -51,12 +50,8 @@ test("gh is the one your login shell runs: its PATH order wins over EXTRA_PATH's
     assert.equal(env.ghBin(), path.join(brew, "gh"));
     id.apply(env, { path: `${wrapper}:${brew}` });
     assert.equal(env.ghBin(), path.join(wrapper, "gh"), "identity keeps the shell's PATH for it");
-    process.env.BRIDGE_GH = "/fake/gh";
-    assert.equal(env.ghBin(), "/fake/gh", "the tests' fake still wins");
   } finally {
     Object.assign(env, { extraPath: was.extraPath, shellPath: was.shellPath });
-    if (was.gh === undefined) delete process.env.BRIDGE_GH;
-    else process.env.BRIDGE_GH = was.gh;
   }
 });
 

@@ -281,7 +281,7 @@ const UNSEEN = /Could not resolve to a (Repository|PullRequest)|HTTP 404/i;
 
 function ghProblem(message, [, owner, repo, number], as) {
   const m = String(message || "");
-  if (/IP allow list/i.test(m)) return `${owner} allows only listed IP addresses, and this Mac's isn't one. Put a gh wrapper that goes through an allowed network first in Extra PATH (Settings › Advanced), then restart the server.`;
+  if (/IP allow list/i.test(m)) return `${owner} allows only listed IP addresses, and this Mac's isn't one. Put a gh wrapper that goes through an allowed network first on your login shell's PATH, then restart the server.`;
   if (UNSEEN.test(m) && Array.isArray(as)) return `None of gh's accounts (${as.join(", ")}) can see #${number} in ${owner}/${repo}, or it doesn't exist. Log in to one that can with gh auth login.`;
   if (UNSEEN.test(m)) return `${as} can't see #${number} in ${owner}/${repo}, or it doesn't exist. In Settings › Projects, give this chat's project a GitHub account that can.`;
   if (/ENOENT/.test(m)) return "Bridge can't find gh. Install it, or add its folder to Extra PATH (Settings › Advanced).";
