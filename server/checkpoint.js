@@ -5,7 +5,9 @@
  * A checkpoint is a commit object of the whole working tree (tracked files,
  * and untracked ones git doesn't ignore, up to MAX_FILE each), built through
  * a scratch index so the checkout's own index, stash and branches are never
- * touched, and kept from gc by a ref under `refs/bridge/<chat>/`. jobs.launch
+ * touched, and kept from gc by a ref under `refs/bridge/<chat>/`. No
+ * checkpoint at all rather than a partial one: not in your home or /, nor
+ * past MAX_UNTRACKED untracked files. jobs.launch
  * takes one before a worker's prompt reaches its agent; `drop` removes a
  * chat's refs with its worktree. Any agent, any tool: it's git, not the
  * agent's own edit log.
@@ -56,7 +58,11 @@ async function scratch(top, fn) {
   }
 }
 
-const top = (dir) => git(dir, ["rev-parse", "--show-toplevel"]);
+async function top(dir) {
+  const root = await git(dir, ["rev-parse", "--show-toplevel"]);
+  if (root === "/" || root === os.homedir()) throw new Error("not checkpointing a whole home");
+  return root;
+}
 
 /** The working tree as a tree object: `{ top, tree }`. Throws outside a git checkout. */
 async function snapshot(dir) {
@@ -64,16 +70,15 @@ async function snapshot(dir) {
   const tree = await scratch(root, async (env) => {
     await git(root, ["add", "-u"], { env });
     const others = (await git(root, ["ls-files", "-z", "--others", "--exclude-standard"])).split("\0").filter(Boolean);
-    const keep = others
-      .filter((f) => {
-        try {
-          const s = fs.lstatSync(path.join(root, f));
-          return s.isSymbolicLink() || (s.isFile() && s.size <= MAX_FILE);
-        } catch {
-          return false;
-        }
-      })
-      .slice(0, MAX_UNTRACKED);
+    if (others.length > MAX_UNTRACKED) throw new Error(`more than ${MAX_UNTRACKED} untracked files`);
+    const keep = others.filter((f) => {
+      try {
+        const s = fs.lstatSync(path.join(root, f));
+        return s.isSymbolicLink() || (s.isFile() && s.size <= MAX_FILE);
+      } catch {
+        return false;
+      }
+    });
     if (keep.length) await git(root, ["add", "--pathspec-from-file=-", "--pathspec-file-nul"], { env, input: keep.join("\0") });
     return git(root, ["write-tree"], { env });
   });
@@ -86,8 +91,10 @@ const head = (root) => git(root, ["rev-parse", "-q", "--verify", "HEAD^{commit}"
 async function take(dir, runId, key) {
   try {
     const { top: root, tree } = await snapshot(dir);
+    // A file born before now existed then, captured or not (restore).
+    const taken = Date.now() + 1;
     const at = await head(root);
-    const sha = await git(root, ["commit-tree", tree, ...(at ? ["-p", at] : []), "-m", `Bridge checkpoint ${runId}`], { env: IDENT });
+    const sha = await git(root, ["commit-tree", tree, ...(at ? ["-p", at] : []), "-m", `Bridge checkpoint ${runId}\n\nat ${taken}`], { env: IDENT });
     await git(root, ["update-ref", `refs/bridge/${runId}/${key}`, sha]);
     return { sha, head: at };
   } catch {
@@ -120,10 +127,21 @@ const inside = (root, rel) => {
  * Put `dir`'s files back as checkpoint `sha` had them: changed and deleted
  * ones rewritten, ones added since removed (their emptied folders too), and
  * the index entries of every path it touched reset to HEAD so nothing is
- * left staged. Commits made since stay. Returns how many files it touched.
+ * left staged. Commits made since stay. A file the checkpoint left out (over
+ * MAX_FILE then) is never taken for one added since: one created before it
+ * stays. Returns how many files it touched.
  */
 async function restore(dir, sha) {
-  const { top: root, files } = await changes(dir, sha);
+  const { top: root, files: all } = await changes(dir, sha);
+  const at = Number((/^at (\d+)$/m.exec(await git(root, ["show", "-s", "--format=%B", sha])) || [])[1]) || 0;
+  const born = (rel) => {
+    try {
+      return fs.lstatSync(path.join(root, rel)).birthtimeMs;
+    } catch {
+      return Infinity;
+    }
+  };
+  const files = all.filter((f) => f.status !== "A" || born(f.path) >= at);
   if (!files.length) return 0;
   const back = files.filter((f) => f.status !== "A").map((f) => f.path);
   if (back.length) {

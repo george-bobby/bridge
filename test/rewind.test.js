@@ -98,9 +98,10 @@ test("checkpoint: take, changes, restore, apply and drop leave the checkout's ow
   fs.mkdirSync(path.join(dir, "src"));
   fs.writeFileSync(path.join(dir, "src", "a.txt"), "one\n");
   fs.writeFileSync(path.join(dir, "keep.log"), "ignored\n");
+  fs.writeFileSync(path.join(dir, "big.bin"), Buffer.alloc(6 * 1024 * 1024));
   const cp = await checkpoint.take(dir, "t-unit", "m1");
   assert.ok(cp && cp.sha && cp.head, "a checkpoint of a dirty checkout");
-  assert.equal(git(["status", "--porcelain"], dir), "?? src/", "the index is untouched");
+  assert.equal(git(["status", "--porcelain"], dir), "?? big.bin\n?? src/", "the index is untouched");
   assert.match(git(["for-each-ref", "refs/bridge/t-unit/"], dir), /refs\/bridge\/t-unit\/m1/);
 
   fs.writeFileSync(path.join(dir, "src", "a.txt"), "two\n");
@@ -108,9 +109,10 @@ test("checkpoint: take, changes, restore, apply and drop leave the checkout's ow
   fs.mkdirSync(path.join(dir, "new", "deep"), { recursive: true });
   fs.writeFileSync(path.join(dir, "new", "deep", "n.txt"), "n\n");
   fs.writeFileSync(path.join(dir, "more.log"), "ignored too\n");
+  fs.writeFileSync(path.join(dir, "big.bin"), "small now\n");
   git(["add", "new"], dir);
   const seen = await checkpoint.changes(dir, cp.sha);
-  assert.deepEqual(seen.files.map((f) => `${f.status} ${f.path}`).sort(), ["A new/deep/n.txt", "D README.md", "M src/a.txt"]);
+  assert.deepEqual(seen.files.map((f) => `${f.status} ${f.path}`).sort(), ["A big.bin", "A new/deep/n.txt", "D README.md", "M src/a.txt"], "too big for the checkpoint then, so it looks added");
   assert.equal(seen.commits, 0);
 
   assert.equal(await checkpoint.restore(dir, cp.sha), 3);
@@ -118,18 +120,22 @@ test("checkpoint: take, changes, restore, apply and drop leave the checkout's ow
   assert.ok(fs.existsSync(path.join(dir, "README.md")), "a deleted file comes back");
   assert.ok(!fs.existsSync(path.join(dir, "new")), "an added file goes, with the folders it emptied");
   assert.ok(fs.existsSync(path.join(dir, "keep.log")) && fs.existsSync(path.join(dir, "more.log")), "ignored files are never touched");
-  assert.equal(git(["status", "--porcelain"], dir), "?? src/", "nothing left staged");
-  assert.deepEqual((await checkpoint.changes(dir, cp.sha)).files, []);
+  assert.ok(fs.existsSync(path.join(dir, "big.bin")), "a file that predates the checkpoint is never taken for an added one");
+  assert.equal(git(["status", "--porcelain"], dir), "?? big.bin\n?? src/", "nothing left staged");
+  assert.deepEqual((await checkpoint.changes(dir, cp.sha)).files.map((f) => f.path), ["big.bin"]);
 
   const other = path.join(tmp, "unit-copy");
   git(["worktree", "add", "-q", "-b", "copy", other, cp.head], dir);
   await checkpoint.apply(other, cp.sha);
   assert.equal(fs.readFileSync(path.join(other, "src", "a.txt"), "utf8"), "one\n", "a fresh checkout takes a checkpoint's files");
   assert.equal(git(["status", "--porcelain"], other), "?? src/");
+  fs.rmSync(path.join(dir, "big.bin"));
 
   assert.equal(await checkpoint.drop(dir, "t-unit"), 1);
   assert.equal(git(["for-each-ref", "refs/bridge/"], dir), "");
   assert.equal(await checkpoint.take(tmp, "t-unit", "m2"), null, "not a checkout: no checkpoint");
+  for (let i = 0; i < 5001; i++) fs.writeFileSync(path.join(dir, "src", `f${i}`), "");
+  assert.equal(await checkpoint.take(dir, "t-unit", "m3"), null, "too many untracked files: none rather than part of them");
 });
 
 test("retry: a follow-up redone from where it was sent, its files put back first", async () => {
