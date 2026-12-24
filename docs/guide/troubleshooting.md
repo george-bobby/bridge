@@ -21,6 +21,10 @@ Bridge used to ask as "node". After updating, allow Bridge when macOS asks, then
 
 With the server running under `npm run dev`, macOS asks for your terminal app instead.
 
+## A chat says Retrying or Agent error
+
+Its agent failed the turn, and the reply under it says why in the agent's words. Retrying means it should pass on its own (the network, a proxy, an IP allow list, a login, a rate limit): Bridge runs the turn again once the agent answers. For an IP allow list, check that the route your team allows is up (a VPN or proxy). Agent error means it won't pass by waiting: read the error, fix what it says, then click Resume in the Inbox or Retry under the reply.
+
 ## A key or setting didn't take effect
 
 Changes to `.env` (keys and overrides) apply when the server restarts: use **Save & restart** in Settings, or run `npm restart` in Bridge's folder. Either waits until no chat is mid-turn; see [Restarting the server](start.md).

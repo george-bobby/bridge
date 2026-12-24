@@ -540,10 +540,12 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
     ];
   };
   // Devin's own words (an IP allowlist, a login, the network), and whether it says trying again can help.
+  // `lost`: the session is gone from Devin's store, so resuming it can never work.
   const fail = (e) => {
     if (resulted) return [];
-    const again = e.data && typeof e.data === "object" ? e.data["cognition.ai/retryable"] : undefined;
-    return result({ subtype: "error", result: rpcWords(e), ...(typeof again === "boolean" ? { retryable: again } : {}) });
+    const data = e.data && typeof e.data === "object" ? e.data : {};
+    const again = data["cognition.ai/retryable"];
+    return result({ subtype: "error", result: rpcWords(e), ...(typeof again === "boolean" ? { retryable: again } : {}), ...(data["cognition.ai/errorKind"] === "session_not_found" ? { lost: true } : {}) });
   };
 
   // The session, then its mode, its model and the prompt, one request at a time.
@@ -1184,7 +1186,10 @@ async function checkModel(agent, id) {
   let list = data ? (data.agents.find((a) => a.id === agent) || {}).models || [] : [];
   if (!known(list) && !env.demo) list = (await sh(AGENTS[agent].bin(), ["--version"], 10000)) ? await models(agent) : [];
   if (known(list)) return id;
-  throw new Error(list.length ? `${label} has no model "${id}". Its models: ${list.map((m) => m.id).join(", ")}` : `${label} lists no models here, so "${id}" can't be checked: is it installed and signed in?`);
+  if (!list.length) throw new Error(`${label} lists no models here, so "${id}" can't be checked: is it installed and signed in?`);
+  // A family of many models (Devin's Fusion pairs) is named once, by one of its ids.
+  const families = [...new Set(list.filter((m) => m.group).map((m) => m.group))].map((g) => `${list.filter((m) => m.group === g).length} ${g} models such as ${list.find((m) => m.group === g).id}`);
+  throw new Error(`${label} has no model "${id}". Its models: ${[list.filter((m) => !m.group).map((m) => m.id).join(", "), ...families].filter(Boolean).join("; and ")}`);
 }
 
 let catalogCache = null;

@@ -92,6 +92,11 @@ const isRunning = (runId) => running.has(runId);
 
 // Chats a retry is putting back files in: no turn starts there until it's done.
 const reserved = new Set();
+// Chats whose failed turn waits for its agent to answer again (harness.agentFailed):
+// what's queued meanwhile goes after that turn has run again. A start of
+// your own (a retry, a relaunch, an interrupt) goes at once and ends the wait.
+const retrying = new Set();
+const awaitAgent = (runId, on) => (on ? retrying.add(runId) : retrying.delete(runId));
 /** Hold `runId` for a rewind; returns the release. */
 function reserve(runId) {
   if (running.has(runId) || reserved.has(runId)) throw new Error("this chat is busy: stop its turn first");
@@ -799,7 +804,8 @@ function writeLine(child, obj) {
  * message and the running turn, so its next run can tell this one still goes.
  */
 function startFollowup(runId, text, { config, label = "follow-up", role = "user", queue = false, schedule = "" }) {
-  if (holding || running.has(runId) || reserved.has(runId) || (queue && pending.has(runId))) {
+  if (!queue) retrying.delete(runId);
+  if (holding || running.has(runId) || reserved.has(runId) || retrying.has(runId) || (queue && pending.has(runId))) {
     if (!queue && !holding) throw new Error("a job is already running in this chat");
     const q = pending.get(runId) || [];
     const item = { id: crypto.randomUUID().slice(0, 8), text, label, role, at: Date.now(), ...(schedule ? { schedule } : {}) };
@@ -870,6 +876,21 @@ function compact(runId, { config, instructions = "" }) {
   return { native: false };
 }
 
+/** Forget an agent's session it no longer has (Devin's "Session not found"):
+ *  its next turn opens a fresh one from a briefing, as after a compaction. */
+function lostSession(run, agent) {
+  const meta = tasks.exists(run.runId) ? tasks.readMeta(run.runId) || {} : {};
+  const text = agents.briefing(run, {
+    meta,
+    report: tasks.exists(run.runId) ? tasks.readReport(run.runId) : null,
+    title: "# Your earlier session is gone: carry on from this summary",
+    intro: `${agents.AGENTS[agent].label} no longer has this chat's session, so this summary is all you have of it. Check it against the repo (\`git status\`, \`git log -5\`) and carry on.`,
+    transcript: path.join(store.PATHS.runs, `${run.runId}.json`),
+  });
+  run.agentSessions = { ...(run.agentSessions || {}), [agent]: "" };
+  run.compactBrief = { agent, text, at: Date.now() };
+}
+
 /**
  * Clear a chat: its transcript, every agent's session and the queue, so the
  * next turn starts from nothing. The run itself (id, kind, project, options)
@@ -914,7 +935,7 @@ function takePending(runId) {
  */
 function drain(runId, config = store.readConfig()) {
   if (running.has(runId)) return true;
-  if (reserved.has(runId)) return pending.has(runId);
+  if (reserved.has(runId) || retrying.has(runId)) return pending.has(runId);
   // Held for a restart: the queue's next turn runs after it.
   if (holding) return pending.has(runId);
   const next = takePending(runId);
@@ -1054,6 +1075,7 @@ const LINEAR = /https:\/\/linear\.app\/[^\s)>\]"'`]+\/issue\/[^\s)>\]"'`]+/;
 /** A worker's first turn: read the brief and begin. Null while it's held for a restart. */
 function startTask(runId, { config, note = "" }) {
   if (running.has(runId) || reserved.has(runId)) throw new Error("a job is already running in this chat");
+  retrying.delete(runId);
   const run = store.loadRun(runId);
   if (!run) throw new Error("unknown run");
   if (holding) {
@@ -1792,6 +1814,9 @@ function wire(child, runId, msgId, kind, gate = null) {
     }
 
     if (ev.type === "assistant" && ev.message && Array.isArray(ev.message.content)) {
+      // Claude Code's API error, as a message of its own: the turn's result
+      // says it, and the turn did nothing (a retry sends its prompt again).
+      if (ev.is_api_error_message) return;
       // Where a later retry or fork can cut the session (--resume-session-at).
       if (ev.uuid) patch((m) => (m.uuid = ev.uuid));
       // A forked session exists once it has answered: later turns resume it.
@@ -1959,6 +1984,8 @@ function wire(child, runId, msgId, kind, gate = null) {
         // nothing (perhaps not even the prompt): the next turn opens a fresh
         // one, with the instructions only a new session gets.
         if (failed && jr && jr.fresh && jr.agent && !(m.steps || []).length) run.agentSessions = { ...(run.agentSessions || {}), [jr.agent]: "" };
+        // A session its agent no longer has: the next turn opens a new one from a briefing.
+        if (failed && ev.lost && jr && jr.agent) lostSession(run, jr.agent);
         if (kind === "task") run.action = failed ? "error" : "acted";
       });
       push({
@@ -2029,9 +2056,6 @@ function wire(child, runId, msgId, kind, gate = null) {
         t.status = "stopped";
         t.endedAt = Date.now();
       }
-      // A process that dies says why on stderr, which can land after the
-      // result its adapter made up on stdout's end: by now it's all in.
-      if (m.state === "error" && !m.error && (job.result || {}).subtype === "error") m.error = failure("error", stderr);
       if (m.state === "running") {
         m.state = why === "stopped" ? "stopped" : "error";
         m.usage = { ...usage };
@@ -2331,6 +2355,7 @@ module.exports = {
   stop,
   isRunning,
   reserve,
+  awaitAgent,
   runningIds,
   awaitingIds,
   pendingPermissions,

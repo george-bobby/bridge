@@ -715,6 +715,27 @@ test("a Devin prompt refused mid-session runs again in the same session, sent on
   assert.equal(run.agentSessions.devin, session);
 });
 
+test("a Devin session Devin no longer has is yours, and the next turn starts a fresh one from a briefing", async (t0) => {
+  t0.after(up);
+  const t = await spawnTask("devin lost", "stub:report=ready-for-review", { opts: { agent: "devin", permissionMode: "bypassPermissions" } });
+  await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "report");
+  await waitFor(idle(t.taskId), 5000, "idle");
+  down("gone");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "carry on" })).ok, true);
+  await waitFor(statusIs(t.taskId, "agent-error"), 15000, "agent-error: waiting won't bring it back");
+  const run = (await api("GET", `/api/runs/${t.taskId}`)).run;
+  assert.equal((await replies(t.taskId)).at(-1).text, "Session not found");
+  assert.equal(run.agentSessions.devin, "", "forgotten");
+  assert.ok((await api("GET", "/api/inbox")).decisions.some((d) => d.taskId === t.taskId && d.kind === "resume"));
+  up();
+  assert.equal((await api("POST", `/api/tasks/${t.taskId}/relaunch`, {})).ok, true);
+  await waitFor(async () => (await replies(t.taskId)).at(-1).state === "done", 15000, "resumed");
+  const last = stubLines(t.taskId).filter((l) => l.rpc === "session/new" || l.rpc === "session/load").at(-1);
+  assert.equal(last.rpc, "session/new", "a new session, not the lost one");
+  const prompt = stubLines(t.taskId).filter((l) => l.prompt).at(-1).prompt;
+  assert.ok(prompt.includes("<instructions>") && prompt.includes("# Your earlier session is gone: carry on from this summary"), "with the instructions and a briefing");
+});
+
 test("Claude's API errors fail the turn in its words: one that passes is retried, a bad request is yours, and neither is nudged", async (t0) => {
   t0.after(up);
   down();
@@ -733,6 +754,25 @@ test("Claude's API errors fail the turn in its words: one that passes is retried
   const d = (await api("GET", "/api/inbox")).decisions.find((x) => x.taskId === b.taskId);
   assert.equal(d.kind, "resume");
   assert.match(d.text, /^agent-error: Claude failed: API Error: 400/);
+});
+
+test("an orchestrator's turn its agent fails goes again once the agent answers, ahead of what's queued", async (t0) => {
+  t0.after(up);
+  await waitFor(idle("orchestrator"), 15000, "orchestrator idle");
+  down();
+  assert.equal((await api("POST", "/api/runs/orchestrator/followup", { text: "where are we" })).ok, true);
+  const orch = async () => (await api("GET", "/api/runs/orchestrator")).run.messages;
+  await waitFor(async () => (await orch()).some((m) => m.phase === "outcome" && m.text === "**agent-error** · Claude failed: API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED). Bridge runs the turn again once Claude answers"), 15000, "the failure said");
+  assert.deepEqual((await replies("orchestrator")).at(-1).steps, [], "Claude's API error message isn't a step: the turn did nothing");
+  assert.equal((await api("POST", "/api/runs/orchestrator/followup", { text: "and then this" })).queued, true, "a message sent meanwhile waits for the retry");
+  up();
+  await waitFor(async () => (await orch()).filter((m) => m.role === "assistant" && m.state === "done").length >= 2 && (await idle("orchestrator")()), 15000, "the turn again, then the queued one");
+  const ms = await orch();
+  const at = (re) => ms.findIndex((m) => re.test(m.text || ""));
+  assert.ok(at(/^Retried automatically: Claude answers again/) >= 0);
+  assert.ok(at(/^where are we$/) < at(/^and then this$/), "the retried prompt first");
+  assert.equal(ms.filter((m) => m.text === "where are we").length, 1);
+  assert.ok(!ms.some((m) => m.role === "assistant" && m.state === "error"), "the failed try is gone with its prompt");
 });
 
 test("Cursor that dies offline fails in its stderr's words, and is retried once it lists its models again", async (t0) => {

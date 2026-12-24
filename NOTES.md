@@ -41,7 +41,10 @@ report.md, system.md}` and `data/tasks/{decisions.json, todos.json, events.log}`
 
 `report` · `idle-without-report` (after one automatic nudge) ·
 `worker-gone` (crashed, or the server restarted mid-turn) ·
-`usage-limit`. Each goes to `events.log`, the task's chat, the Inbox (questions
+`usage-limit` · `agent-error` (the agent failed the turn; one that passes on
+its own is `retrying` and runs again once the agent answers, in the same
+session, instead of a nudge for a report the worker never had a chance to
+write). Each goes to `events.log`, the task's chat, the Inbox (questions
 and action requests become decisions; an ask you dismiss becomes a to-do), a
 notification when it needs you, or a relay turn instead when relay covers the
 work.

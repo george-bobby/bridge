@@ -54,7 +54,7 @@
  * While the file $STUB_DOWN exists, the agent's service is down, failing the
  * way the real ones do: Devin's session/new and session/load refuse with its
  * IP-allowlist error (the file says `prompt`: session/prompt does, before a
- * word), its model list exits 1; Claude ends each turn with its API error
+ * word; `gone`: session/load answers "Session not found"), its model list exits 1; Claude ends each turn with its API error
  * (`bad` in the file: a 400 that trying again won't fix); Cursor exits 1 with
  * its error on stderr. Removing the file brings it back.
  *
@@ -170,7 +170,7 @@ async function turn(prompt) {
   const off = down();
   if (off !== null) {
     const text = off === "bad" ? 'API Error: 400 {"type":"invalid_request_error","message":"prompt is malformed"}' : "API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)";
-    say(text);
+    out({ type: "assistant", uuid: require("crypto").randomUUID(), error: "server_error", is_api_error_message: true, message: { model: "<synthetic>", role: "assistant", content: [{ type: "text", text }] } });
     return done(text, { is_error: true, terminal_reason: "api_error", api_error: off === "bad" ? "invalid_request" : "connection_failed" });
   }
   if (/^\/compact\b/.test(prompt)) {
@@ -439,7 +439,8 @@ function devin() {
   rpcServer((m, p) => {
     const off = down();
     if (m.method === "initialize") rpcReply(m.id, { protocolVersion: 1 });
-    else if (off !== null && off !== "prompt" && (m.method === "session/new" || m.method === "session/load")) refuse(m.id, -32000, `Authentication failed: that API key was rejected by the Windsurf API server: ${ALLOWLIST}`);
+    else if (off === "gone" && m.method === "session/load") refuse(m.id, -32016, "Session not found", { "cognition.ai/errorKind": "session_not_found", "cognition.ai/retryable": false });
+    else if (off !== null && off !== "prompt" && off !== "gone" && (m.method === "session/new" || m.method === "session/load")) refuse(m.id, -32000, `Authentication failed: that API key was rejected by the Windsurf API server: ${ALLOWLIST}`);
     else if (off === "prompt" && m.method === "session/prompt") {
       rpcLog({ prompt: (p.prompt || []).map((b) => b.text).join("") });
       refuse(m.id, -32022, ALLOWLIST);

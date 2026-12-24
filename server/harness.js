@@ -382,7 +382,7 @@ async function onJobEnd(e) {
   const { runId, role, why, result, stderr, reportHashBefore, mode } = e;
   const failed = !!(result && result.failed);
   // A turn that ended well, or one you stopped, ends any retry waiting here.
-  if (!failed || why === "stopped") retries.delete(runId);
+  if (!failed || why === "stopped") forget(runId);
   const passes = failed && why !== "stopped" && agents.transient(result);
 
   if (role === "orchestrator" || e.kind === "compact") {
@@ -471,6 +471,15 @@ async function onJobEnd(e) {
 const RETRY_TICKS = [1, 2, 4, 10]; // ticks between checks, the last repeating: 30s, 1m, 2m, then 5m
 const RETRY_CHECKS = 30; // about two hours of them
 const retries = new Map(); // runId -> { agent, checks, next, why }
+/** A retry to make (what's queued in the chat waits for it), or none. */
+function arm(runId, r) {
+  retries.set(runId, r);
+  jobs.awaitAgent(runId, true);
+}
+function forget(runId) {
+  retries.delete(runId);
+  jobs.awaitAgent(runId, false);
+}
 
 /** The agent and label of a chat's last reply: the one that failed. */
 function failedAgent(runId) {
@@ -482,11 +491,11 @@ function failedAgent(runId) {
 
 function agentFailed(runId, result, { retry }) {
   const { agent, label } = failedAgent(runId);
-  const why = one(result.error || result.text, 300) || "no reason given";
+  const why = one(result.error || result.text, 300).replace(/\.+$/, "") || "no reason given";
   const was = retries.get(runId) || { checks: 0 };
-  if (retry && was.checks < RETRY_CHECKS) retries.set(runId, { agent, checks: was.checks + 1, next: Date.now() + TICK * RETRY_TICKS[Math.min(was.checks, RETRY_TICKS.length - 1)], why });
+  if (retry && was.checks < RETRY_CHECKS) arm(runId, { agent, checks: was.checks + 1, next: Date.now() + TICK * RETRY_TICKS[Math.min(was.checks, RETRY_TICKS.length - 1)], why });
   else {
-    retries.delete(runId);
+    forget(runId);
     retry = false;
   }
   const text = retry ? `${label} failed: ${why}. Bridge runs the turn again once ${label} answers` : was.checks ? `${label} still fails after ${was.checks} tries: ${why}` : `${label} failed: ${why}`;
@@ -515,7 +524,7 @@ function checkRetries() {
     // A turn running here ends it or sets the next (onJobEnd).
     if (r.checking || Date.now() < r.next || jobs.isRunning(runId)) continue;
     if (!store.loadRun(runId) || (tasks.readMeta(runId) || {}).archived) {
-      retries.delete(runId);
+      forget(runId);
       continue;
     }
     r.checking = true;
@@ -528,7 +537,12 @@ function checkRetries() {
         r.next = Date.now() + TICK * RETRY_TICKS[Math.min(r.checks, RETRY_TICKS.length - 1)];
         r.checks++;
       })
-      .catch((e) => tasks.appendEvent({ taskId: runId, name: "retry-failed", text: e.message }));
+      .catch((e) => {
+        // It can't go again (cut since, or busy): what waited for it goes now.
+        forget(runId);
+        jobs.drain(runId);
+        tasks.appendEvent({ taskId: runId, name: "retry-failed", text: e.message });
+      });
   }
 }
 
@@ -536,7 +550,7 @@ function checkRetries() {
 async function again(runId, r) {
   const { label, reply } = failedAgent(runId);
   // Nothing to run again: a turn since ended well, or the chat was cleared.
-  if (!reply || reply.state !== "error") return void retries.delete(runId);
+  if (!reply || reply.state !== "error") return void forget(runId);
   const note = `Retried automatically: ${label} answers again${r.why ? ` (it had failed: ${r.why})` : ""}`;
   if (!(reply.steps || []).length) await retry(runId, { message: reply.id, note });
   else await resume(runId, { note });
@@ -997,6 +1011,8 @@ async function fork(runId, { message = "", files = "now" } = {}) {
 /** Carry on after a turn that stopped or failed partway: a worker relaunches, any other chat gets a nudge to pick up. `note`: why, when Bridge does it. */
 async function resume(runId, { note = "" } = {}) {
   if (jobs.isRunning(runId)) throw new Error("it's already running");
+  // Yours (or Bridge's own retry): it goes now, not behind a wait for the agent.
+  jobs.awaitAgent(runId, false);
   const run = store.loadRun(runId);
   if (!run) throw new Error("unknown chat");
   if (run.kind === "task" && tasks.exists(runId)) return { message: await relaunch(runId, note || "Resumed from the chat.") };
@@ -1460,7 +1476,7 @@ function recover() {
     // A retry the last server was waiting to make: its checks start over.
     else if (m.status === "retrying" && !jobs.isRunning(m.id)) {
       const { agent, reply } = failedAgent(m.id);
-      retries.set(m.id, { agent, checks: 0, next: Date.now() + TICK, why: one(reply && ((reply.error !== "error" && reply.error) || reply.text), 300) });
+      arm(m.id, { agent, checks: 0, next: Date.now() + TICK, why: one(reply && ((reply.error !== "error" && reply.error) || reply.text), 300) });
     }
   }
 }

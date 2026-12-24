@@ -168,6 +168,7 @@ test("a model a worker is pinned to must be one its agent lists: a model's id or
   assert.equal(await checkModel("codex", "gpt-a"), "gpt-a");
   // Devin's `--model` would quietly fall back to the default on any of these.
   await assert.rejects(checkModel("devin", "swe-9"), { message: 'Devin has no model "swe-9". Its models: swe-2.1, gpt-6-sol, glm-5.2, glm-5-2-1m, fusion-claude-opus-5-5-high-sidekick-gpt-6-luna-high' });
+  assert.equal(await checkModel("devin", "fusion-claude-opus-5-5-high-sidekick-gpt-6-luna-high"), "fusion-claude-opus-5-5-high-sidekick-gpt-6-luna-high");
   await assert.rejects(checkModel("codex", "gpt-hidden"), /Codex has no model "gpt-hidden". Its models: gpt-a, gpt-b$/, "one it hides isn't offered");
   await assert.rejects(checkModel("claude", "opus"), /Claude lists no models here, so "opus" can't be checked/, "an agent that can't run checks nothing");
 });

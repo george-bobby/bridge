@@ -114,6 +114,7 @@ test("full access allows once what asks; a session Devin can't open fails the tu
   assert.equal(evs.at(-1).subtype, "error");
   assert.equal(evs.at(-1).result, "Session not found", "Devin's own words");
   assert.equal(evs.at(-1).retryable, false, "and its say on trying again");
+  assert.equal(evs.at(-1).lost, true, "a session it no longer has");
 
   const f = devin({ permissionMode: "bypassPermissions" });
   f.ad.prompt("Go.");
