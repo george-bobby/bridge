@@ -498,7 +498,7 @@ function agentFailed(runId, result, { retry }) {
     forget(runId);
     retry = false;
   }
-  const text = retry ? `${label} failed: ${why}. Bridge runs the turn again once ${label} answers` : was.checks ? `${label} still fails after ${was.checks} tries: ${why}` : `${label} failed: ${why}`;
+  const text = retry ? `${label} failed: ${why}. Bridge runs the turn again once ${label} answers` : was.checks ? `${label} still fails after ${was.checks} checks: ${why}` : `${label} failed: ${why}`;
   if (projects.isOrchestrator(runId)) eventLine(runId, "outcome", `**agent-error** · ${text}`);
   else outcome(runId, "agent-error", { text, retry });
   // What waited for the retry goes now that there's none.
