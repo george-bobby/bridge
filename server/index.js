@@ -339,7 +339,8 @@ async function handle(req, res) {
           await harness.relaunch(id, String(body.note || "").slice(0, 2000));
           return ok({});
         }
-        if (req.method === "POST" && verb === "cleanup") return ok(await harness.cleanup(id, { force: !!body.force }));
+        // Like archive's, `force` (deleting unpushed work) is never taken from an orchestrator.
+        if (req.method === "POST" && verb === "cleanup") return ok(await harness.cleanup(id, { force: !!body.force && !by }));
         if (req.method === "POST" && verb === "merge") return ok(await harness.merge(id, { by: by ? "orchestrator" : "" }));
       }
       return sendJson(res, 404, { ok: false, error: `no harness route for ${req.method} ${p}` });

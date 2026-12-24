@@ -1323,6 +1323,12 @@ test("cleanup refuses unpushed work, removes with --force, keeps the branch", as
   assert.match(refused.err, /unpushed/);
   assert.ok(fs.existsSync(t.worktree));
 
+  // An orchestrator never forces it, through bin/bridge or the route.
+  const orch = (await api("POST", "/api/projects/default/orchestrator", {})).runId;
+  assert.match(cliAs({ BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: orch }, "cleanup", t.taskId, "--force").err, /cleanup --force is the app's/);
+  assert.equal((await api("POST", `/api/tasks/${t.taskId}/cleanup`, { force: true, by: orch })).status, 409, "force is the app's");
+  assert.ok(fs.existsSync(t.worktree), "worktree kept");
+
   const forced = cli("cleanup", t.taskId, "--force");
   assert.equal(forced.code, 0, forced.err);
   assert.ok(!fs.existsSync(t.worktree));

@@ -287,6 +287,7 @@ async function main() {
     }
     case "cleanup": {
       if (!pos[0]) die("cleanup <id> [--force]");
+      if (flags.force && BY) die("cleanup --force is the app's: an orchestrator never deletes unpushed work, so say what's unpushed and leave it");
       const out = await call("POST", `/api/tasks/${encodeURIComponent(pos[0])}/cleanup`, { force: !!flags.force, by: BY });
       console.log(`${out.removed ? "worktree removed" : out.note || "nothing to remove"}${out.branch ? `; branch ${out.branch} kept` : ""}${out.killed && out.killed.length ? `; stopped pids ${out.killed.join(", ")}` : ""}`);
       return;
