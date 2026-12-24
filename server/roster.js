@@ -116,21 +116,54 @@ function forOrchestrator(run, opts = {}) {
   return { sessions, scope: all ? "all projects" : `project ${p ? p.name || p.id : run.project}`, all };
 }
 
-/**
- * Why orchestrator `by` may not act on chat `id` (archive, stop, rename), or
- * "" when it may: the chat must be in its scope (its project, or any for the
- * default one), and never itself or another orchestrator.
- */
-function refuse(by, id) {
+/** Orchestrator chat `by`, or null; `wide` when it reaches every project (Default's). */
+function orchestrator(by) {
   const orch = store.loadRun(by);
-  if (!orch || orch.kind !== "orchestrator") return `${by} is not an orchestrator`;
-  if (id === by) return "an orchestrator can't do that to its own chat";
+  if (!orch || orch.kind !== "orchestrator") return null;
+  return { orch, wide: !orch.project || orch.project === projects.DEFAULT };
+}
+
+const outside = (what, project, orch) => `${what} is in project ${project || projects.DEFAULT}, outside this orchestrator's (${orch.project}): only that project's orchestrator can do this`;
+
+/**
+ * Why orchestrator `by` may not act on chat `id` (every bin/bridge write that
+ * names a chat), or "" when it may: the chat must be in its scope (its
+ * project, or any for the default one), never another orchestrator, and
+ * itself only where `self` allows (its own artifact or agent).
+ */
+function refuse(by, id, { self = false } = {}) {
+  const o = orchestrator(by);
+  if (!o) return `${by} is not an orchestrator`;
+  if (id === by) return self ? "" : "an orchestrator can't do that to its own chat";
   if (projects.isOrchestrator(id)) return "that's another orchestrator's chat";
   const s = store.runSummary(id);
   if (!s) return `no such chat: ${id}`;
-  const all = !orch.project || orch.project === projects.DEFAULT;
-  if (!all && s.project !== orch.project) return `${id} is in project ${s.project || "Default"}, outside this orchestrator's (${orch.project})`;
-  return "";
+  return o.wide || s.project === o.orch.project ? "" : outside(id, s.project, o.orch);
 }
 
-module.exports = { list, markdown, rows, diff, forOrchestrator, refuse, PROMPT_MAX };
+/**
+ * Where orchestrator `by` may start a worker (`bridge spawn`): `repo`, else
+ * its project's checkout, and `why` not ("" when it may). A repo in no
+ * project is Default's, so only the default orchestrator starts workers there.
+ */
+function spawnScope(by, repo) {
+  const o = orchestrator(by);
+  if (!o) return { why: `${by} is not an orchestrator` };
+  const own = !o.wide && projects.get(o.orch.project);
+  const dir = path.resolve(String(repo || (own && own.path) || projects.rootDir()));
+  const lands = projects.of({}, { repo: dir });
+  return { repo: dir, why: o.wide || lands === o.orch.project ? "" : outside(dir, lands, o.orch) };
+}
+
+/**
+ * The project a Slack worker from orchestrator `by` starts in (`bridge slack`):
+ * `project`, else its own, and `why` not when that's outside its scope.
+ */
+function slackScope(by, project) {
+  const o = orchestrator(by);
+  if (!o) return { why: `${by} is not an orchestrator` };
+  const to = project || (o.wide ? "" : o.orch.project);
+  return { project: to, why: o.wide || to === o.orch.project ? "" : outside("that thread's worker", to, o.orch) };
+}
+
+module.exports = { list, markdown, rows, diff, forOrchestrator, refuse, spawnScope, slackScope, PROMPT_MAX };

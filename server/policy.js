@@ -602,7 +602,8 @@ function serviceWrite(url, { method = "POST", text = null, script = false } = {}
  * The writes a session may make to the dashboard: what bin/bridge sends.
  * Every other write is the app's (Settings, .env, restart, Slack replies,
  * answering an ask), or a session could relax its own policy, post to Slack
- * as you or approve its own tool calls.
+ * as you or approve its own tool calls. Each route keeps an orchestrator's
+ * write to its scope by the `by` it sends (server/roster.js).
  */
 const BRIDGE_WRITES = [
   /^\/api\/tasks$/,
@@ -949,4 +950,4 @@ function check(toolName, toolInput = {}, { policy = loadPolicy(), project = sess
   return null;
 }
 
-module.exports = { check, loadPolicy, pushBranch, DEFAULT_POLICY };
+module.exports = { check, loadPolicy, pushBranch, DEFAULT_POLICY, BRIDGE_WRITES, ORCHESTRATOR_WRITES };
