@@ -209,7 +209,6 @@ struct SessionRow: View {
                 Text(session.isTask ? "TASK" : "SLACK").font(T.mono(10, .semibold)).foregroundStyle(session.isTask ? T.accent : T.slack).frame(width: 38, alignment: .leading)
                 if !session.issueKey.isEmpty && !model.noLinear(session) && !session.title.hasPrefix(session.issueKey) { Text(session.issueKey).font(T.mono(11.5)).foregroundStyle(T.text3) }
                 Text(session.title).font(T.ui(13, .medium)).foregroundStyle(T.text).lineLimit(1)
-                if session.pinned { Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(T.yellow) }
                 Text(model.isAwaiting(session) ? session.askedFor : session.statusLine.isEmpty ? session.snippet : session.statusLine)
                     .font(T.ui(12.5)).foregroundStyle(model.isAwaiting(session) ? T.orange : T.text3).lineLimit(1)
                 Spacer(minLength: 8)
@@ -321,12 +320,12 @@ struct StatusItems: View {
         let s = session
         ForEach(Column.allCases) { c in
             Button { Task { await model.move(s.id, to: c) } } label: {
-                Label(c.label, systemImage: s.boardPin == c.rawValue ? "checkmark" : c.symbol)
+                Label(c.label, systemImage: s.placed == c ? "checkmark" : c.symbol)
             }
         }
         Divider()
         Button { Task { await model.move(s.id, to: nil) } } label: {
-            Label(model.linkedIssue(s).map { "Follow Linear (\($0.state))" } ?? "Automatic", systemImage: s.boardPin.isEmpty ? "checkmark" : "wand.and.stars")
+            Label(model.linkedIssue(s).map { "Follow Linear (\($0.state))" } ?? "Automatic", systemImage: s.placed == nil ? "checkmark" : "wand.and.stars")
         }
     }
 }
@@ -622,7 +621,7 @@ struct BoardView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader(title: "Sessions", subtitle: "Cards follow their session until you drag them", icon: "rectangle.stack") {
+            PageHeader(title: "Sessions", subtitle: "\(shown.count)", icon: "rectangle.stack") {
                 LayoutPicker()
                 ArchivedToggle()
                 ProjectFilterMenu()
@@ -631,11 +630,12 @@ struct BoardView: View {
             }
             GeometryReader { g in
                 // Columns share the width, down to 220pt each; below that the board scrolls.
-                let width = max(220, (g.size.width - 40 - 48) / 5)
+                let n = CGFloat(Lane.all.count)
+                let width = max(220, (g.size.width - 40 - 12 * (n - 1)) / n)
                 let cols = columns
                 ScrollView(.horizontal) {
                     HStack(alignment: .top, spacing: 12) {
-                        ForEach(Column.allCases) { c in BoardColumn(column: c, sessions: cols[c] ?? [], ns: cards).frame(width: width) }
+                        ForEach(Lane.all) { l in BoardColumn(lane: l, sessions: cols[l] ?? [], ns: cards).frame(width: width) }
                     }
                     .animation(M.snappy, value: layout(cols))
                     .padding(20)
@@ -645,20 +645,34 @@ struct BoardView: View {
         }
     }
 
-    func layout(_ cols: [Column: [Session]]) -> [String] { Column.allCases.flatMap { c in (cols[c] ?? []).map { "\(c.rawValue):\($0.id)" } } }
+    func layout(_ cols: [Lane: [Session]]) -> [String] { Lane.all.flatMap { l in (cols[l] ?? []).map { "\(l.id):\($0.id)" } } }
 
-    var columns: [Column: [Session]] {
+    var shown: [Session] {
         let q = query.v.lowercased()
-        let shown = model.boardSessions
+        return model.boardSessions
             .filter { model.inFilter($0) && (q.isEmpty || "\($0.title) \($0.text) \($0.channel) \($0.issueKey)".lowercased().contains(q)) }
             .sorted { $0.updatedAt > $1.updatedAt }
-        return Dictionary(grouping: shown) { model.column(of: $0) }
+    }
+
+    var columns: [Lane: [Session]] { Dictionary(grouping: shown) { model.lane(of: $0) } }
+}
+
+/// A board column's icon: Linear's circle for a state, the pin's star for Pinned.
+struct LaneIcon: View {
+    let lane: Lane
+    var size: CGFloat = 13
+
+    var body: some View {
+        switch lane {
+        case .pinned: Image(systemName: "star.fill").font(.system(size: size * 0.9)).foregroundStyle(T.yellow).frame(width: size, height: size)
+        case .state(let c): StatusIcon(kind: c.status, size: size)
+        }
     }
 }
 
 struct BoardColumn: View {
     @Environment(AppModel.self) var model
-    let column: Column
+    let lane: Lane
     let sessions: [Session]
     let ns: Namespace.ID
     @StateObject private var targeted = Box(false)
@@ -667,8 +681,8 @@ struct BoardColumn: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8) {
-                StatusIcon(kind: column.status, size: 13)
-                Text(column.label).font(T.ui(12.5, .medium)).foregroundStyle(T.text)
+                LaneIcon(lane: lane)
+                Text(lane.label).font(T.ui(12.5, .medium)).foregroundStyle(T.text)
                 Text(verbatim: "\(sessions.count)").font(T.ui(12)).foregroundStyle(T.text3).monospacedDigit()
                     .contentTransition(.numericText())
                 Spacer()
@@ -676,7 +690,7 @@ struct BoardColumn: View {
             .padding(.horizontal, 12).frame(height: 42)
             ScrollView {
                 LazyVStack(spacing: 8) {
-                    let shown = column == .done && !showAll.v ? Array(sessions.prefix(30)) : sessions
+                    let shown = lane == .state(.done) && !showAll.v ? Array(sessions.prefix(30)) : sessions
                     ForEach(shown) { s in
                         BoardCard(session: s)
                             .matchedGeometryEffect(id: s.id, in: ns)
@@ -701,8 +715,14 @@ struct BoardColumn: View {
         .animation(M.hover, value: targeted.v)
         .dropDestination(for: String.self) { ids, _ in
             guard let id = ids.first, let s = model.sessions.first(where: { $0.id == id }) else { return false }
-            // Dropping where it would land on its own unpins it.
-            Task { await model.move(id, to: model.autoColumn(s) == column ? nil : column) }
+            Task {
+                switch lane {
+                // The sidebar's pin: one concept, two places.
+                case .pinned: if !s.pinned { await model.setPinned(id, true) }
+                // Dropping where it would land on its own hands it back to its session.
+                case .state(let c): await model.move(id, to: model.autoColumn(s) == c ? nil : c, unpin: s.pinned)
+                }
+            }
             return true
         } isTargeted: { targeted.v = $0 }
     }
@@ -717,14 +737,13 @@ struct BoardCard: View {
         let pr = model.pr(for: session.prUrl)
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 6) {
-                Text(session.isTask ? "TASK" : "SLACK").font(T.mono(10, .semibold)).foregroundStyle(session.isTask ? T.accent : T.slack)
+                if !session.isTask { Text("SLACK").font(T.mono(10, .semibold)).foregroundStyle(T.slack) }
                 if !session.issueKey.isEmpty && !model.noLinear(session) && !session.title.hasPrefix(session.issueKey) { Text(session.issueKey).font(T.mono(11)).foregroundStyle(T.text3).fixedSize() }
                 ProjectChip(session: session).lineLimit(1)
                 Spacer(minLength: 4)
-                if session.pinned { Image(systemName: "star.fill").font(.system(size: 9)).foregroundStyle(T.yellow) }
-                if !session.boardPin.isEmpty {
+                if session.placed != nil && !session.pinned {
                     Button { Task { await model.move(session.id, to: nil) } } label: {
-                        Image(systemName: "pin.fill").font(.system(size: 9)).foregroundStyle(T.text3)
+                        Image(systemName: "lock.fill").font(.system(size: 9)).foregroundStyle(T.text3)
                     }
                     .buttonStyle(.plain).help("You placed this card. Click to let it follow its session again.")
                 }
@@ -737,10 +756,11 @@ struct BoardCard: View {
             if !session.snippet.isEmpty {
                 Text(session.snippet).font(T.ui(12)).foregroundStyle(T.text2).lineLimit(2)
             }
+            // The icon and outline already say where it stands: only what it
+            // asks you, or what it's doing while it works.
             if model.isAwaiting(session) {
-                Label(session.askedFor.isEmpty ? "Waiting on you" : session.askedFor, systemImage: "hand.raised.fill")
-                    .font(T.ui(11.5, .medium)).foregroundStyle(T.orange).lineLimit(1)
-            } else if !session.statusLine.isEmpty {
+                if !session.askedFor.isEmpty { Text(session.askedFor).font(T.ui(11.5, .medium)).foregroundStyle(T.orange).lineLimit(1) }
+            } else if model.isLive(session) && !session.statusLine.isEmpty {
                 Text(session.statusLine).font(T.ui(11.5)).foregroundStyle(T.accent).lineLimit(1)
             }
             let ports = model.servers(for: session)
@@ -817,13 +837,14 @@ struct SessionsView: View {
         return VStack(spacing: 0) {
             ScrollView {
                 LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
-                    ForEach([Column.needs, .doing, .review, .backlog, .done]) { c in
-                        let rows = all.filter { model.column(of: $0) == c }
+                    // Pinned first, as in the sidebar, then what's waiting on you.
+                    ForEach([Lane.pinned, .state(.needs), .state(.doing), .state(.done)]) { l in
+                        let rows = all.filter { model.lane(of: $0) == l }
                         if !rows.isEmpty {
                             Section {
                                 ForEach(rows) { SessionRow(session: $0).transition(.opacity.combined(with: .move(edge: .top))) }
                             } header: {
-                                GroupHeader(title: c.label, count: rows.count, icon: AnyView(StatusIcon(kind: c.status, size: 13)))
+                                GroupHeader(title: l.label, count: rows.count, icon: AnyView(LaneIcon(lane: l)))
                             }
                         }
                     }

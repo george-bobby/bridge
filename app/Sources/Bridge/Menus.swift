@@ -411,10 +411,8 @@ struct FilterChip: View {
 extension Column {
     var symbol: String {
         switch self {
-        case .backlog: return "circle.dashed"
         case .doing: return "circle.lefthalf.filled"
         case .needs: return "exclamationmark.circle"
-        case .review: return "eye.circle"
         case .done: return "checkmark.circle"
         }
     }
