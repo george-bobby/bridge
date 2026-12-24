@@ -64,7 +64,7 @@ struct MCPRolesSection: View {
     ]
 
     var body: some View {
-        SSection(title: "MCP servers in Bridge sessions", detail: "A session sends the tool names of every server it loads with each API call. Claude sessions only; their next turn picks a change up") {
+        SSection(title: "MCP servers in Bridge sessions", detail: "Their tool names go with every call. Claude sessions, from their next turn") {
             ForEach(Self.roles, id: \.id) { r in
                 if Prefs.hit(q, "mcp servers tools tokens bridge sessions orchestrator workers", r.title, r.detail) { row(r) }
             }
@@ -76,20 +76,20 @@ struct MCPRolesSection: View {
 
     func row(_ r: (id: String, title: String, detail: String)) -> some View {
         let pick = MCPPick(model.config["harness"]["mcp"][r.id])
-        return SRow(title: r.title, detail: r.detail + Self.cost(pick, servers)) {
+        return SRow(title: r.title, detail: [r.detail, Self.cost(pick, servers)].filter { !$0.isEmpty }.joined(separator: " · ")) {
             MCPPickButton(role: r.id, pick: pick, servers: servers, checking: store.checking(.claude)) { p in
                 Task { await model.saveConfig(["harness": ["mcp": [r.id: p.value]]]) }
             }
         }
     }
 
-    /// " · ~54k tokens a call" for the servers a pick loads, once their tools are known.
+    /// "~54k tokens a call" for the servers a pick loads, once their tools are known.
     static func cost(_ pick: MCPPick, _ servers: [MCPServer]) -> String {
         let loaded = servers.filter { pick.loads($0.name) }
         let known = loaded.compactMap(\.tokens)
-        if loaded.isEmpty { return " · no MCP tools" }
+        if loaded.isEmpty { return "no MCP tools" }
         if known.isEmpty { return "" }
-        return " · \(MCPPickButton.approx(known.reduce(0, +))) tokens a call"
+        return "\(MCPPickButton.approx(known.reduce(0, +))) tokens a call"
     }
 }
 
@@ -223,7 +223,7 @@ struct SpendSection: View {
     }
 
     var detail: String {
-        var s = "From CodeBurn, which reads each agent's session logs on this Mac and prices them at list rates"
+        var s = "The agents' session logs on this Mac, priced at list rates by CodeBurn"
         if d["installed"].bool, let v = d["version"].nonEmpty { s += " (v\(v))" }
         return s
     }

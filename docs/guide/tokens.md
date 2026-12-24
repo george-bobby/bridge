@@ -33,7 +33,7 @@ Settings › Savers has three token savers. They're off until you turn them on; 
 - **Caveman**: makes the agent's replies terse, keeping code, commands and exact errors. A Claude Code plugin.
 - **Ponytail**: pushes the agent toward the smallest change that works. A Claude Code plugin.
 
-Below the switches, each saver has its own options, read from and saved to the file the saver itself reads (shown under its name). Each change tells you what it writes or runs before it does.
+Below the switches are one saver's options (the tabs beside the title pick which), read from and saved to the file the saver itself reads (shown under its name). Each change tells you what it writes or runs before it does.
 
 - **RTK** (its `config.toml`): how much the agent's instructions say about RTK, commands it never rewrites, where it keeps cut output for `rtk recall`, savings tracking and history, telemetry, the folders and files it skips, and how many grep matches and `git status` files it shows. Changing the instructions level re-runs `rtk init -g` for each agent RTK is on for.
 - **Caveman** (`~/.config/caveman/config.json`): the mode each session starts in (Caveman, Ultracave, Megacave, Manual or Off), and whether it adds a one-line reminder every turn.

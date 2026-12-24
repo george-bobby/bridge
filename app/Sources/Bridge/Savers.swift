@@ -2,9 +2,10 @@ import SwiftUI
 import AppKit
 
 // Settings › Savers: the token savers (RTK, Caveman, Ponytail) that can be
-// switched on for the agents on this Mac, then each one's own options, read
-// from and written to where the saver keeps them. Every change says what it
-// writes and runs before it does. Server: server/tokens.js.
+// switched on for the agents on this Mac, then one saver's own options (a
+// search shows every saver's), read from and written to where the saver
+// keeps them. Every change says what it writes and runs before it does.
+// Server: server/tokens.js.
 
 @MainActor
 final class SaversStore: ObservableObject {
@@ -20,13 +21,22 @@ final class SaversStore: ObservableObject {
 struct SaversSettings: View {
     let q: String
     @StateObject private var store = SaversStore()
+    /// The saver whose options show ("" is the first).
+    @StateObject private var picked = Box("")
+
+    /// Savers with options to set: one the server can't read yet (not installed) has none.
+    var configurable: [JSON] { store.list.filter { !$0["options"].array.isEmpty } }
 
     var body: some View {
         // SSection hides itself with no rows, so the load hangs off a wrapper that is always there.
         VStack(alignment: .leading, spacing: 0) {
             SaversSection(q: q, store: store)
-            ForEach(store.list, id: \.self["id"].string) { s in
-                SaverOptions(q: q, saver: s, store: store)
+            if !q.isEmpty {
+                ForEach(store.list, id: \.self["id"].string) { s in SaverOptions(q: q, saver: s, store: store) }
+            } else if let s = configurable.first(where: { $0["id"].string == picked.v }) ?? configurable.first {
+                SaverOptions(q: q, saver: s, store: store, title: "Options") {
+                    SlidingTabs(tabs: configurable.map { .init(id: $0["id"].string, label: $0["name"].string) }, selection: Binding(get: { s["id"].string }, set: { picked.v = $0 }))
+                }
             }
         }
         .task { await store.load() }
@@ -41,7 +51,7 @@ struct SaversSection: View {
     @Environment(AppModel.self) var model
 
     var body: some View {
-        SSection(title: "Token savers", detail: "Off unless you turn them on. Each switch runs the commands its project documents, shown to you first; new sessions pick up the change") {
+        SSection(title: "Token savers", detail: "Each switch shows the commands it runs first; new sessions pick up the change") {
             ForEach(store.list, id: \.self["id"].string) { s in
                 if Prefs.hit(q, "token savers reduce", s["name"].string, s["blurb"].string) { row(s) }
             }
@@ -57,7 +67,6 @@ struct SaversSection: View {
                 ForEach(s["agents"].array, id: \.self["agent"].string) { a in
                     Chip(text: a["agent"].string, dot: a["on"].bool ? T.green : T.text3.opacity(0.4))
                 }
-                Chip(text: s["installed"].bool ? "Installed" : "Not installed")
                 if let u = URL(string: s["url"].string) {
                     IconButton(icon: "arrow.up.right.square", help: s["url"].string, size: B.small) { NSWorkspace.shared.open(u) }
                 }
@@ -92,25 +101,34 @@ struct SaversSection: View {
 
 // MARK: A saver's options
 
-struct SaverOptions: View {
+/// One saver's options; on the page, `picker` in the header switches saver.
+struct SaverOptions<Picker: View>: View {
     let q: String
     let saver: JSON
     @ObservedObject var store: SaversStore
+    var title = ""
+    @ViewBuilder var picker: () -> Picker
 
     var name: String { saver["name"].string }
     var detail: String {
         let file = saver["config"].string
-        return file.isEmpty ? "" : "Kept in \(file). New sessions pick up a change."
+        return file.isEmpty ? "" : "Kept in \(file)"
     }
 
     var body: some View {
-        SSection(title: "\(name) options", detail: detail) {
+        SSection(title: title.isEmpty ? "\(name) options" : title, detail: detail) {
             ForEach(saver["options"].array, id: \.self["key"].string) { o in
                 if Prefs.hit(q, "token savers options", name, o["title"].string, o["detail"].string, o["key"].string) {
                     SaverOptionRow(saver: saver, o: o, store: store)
                 }
             }
-        }
+        } trailing: { picker() }
+    }
+}
+
+extension SaverOptions where Picker == EmptyView {
+    init(q: String, saver: JSON, store: SaversStore) {
+        self.init(q: q, saver: saver, store: store) { EmptyView() }
     }
 }
 

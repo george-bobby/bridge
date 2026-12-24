@@ -146,50 +146,37 @@ struct ConnectSettings: View {
         VStack(alignment: .leading, spacing: 0) {
             Color.clear.frame(height: 0).task { await store.load() }
             phone
-            mac
             browser
         }
     }
 
+    /// Pairing first, then what it runs on here: Paseo, Bridge's host in it, the plugin and the relay.
     var phone: some View {
-        SSection(title: "Your phone", detail: "Read, reply, steer, stop and answer questions from anywhere") {
-            if Prefs.hit(q, "pair phone connect qr code scan paseo mobile iphone ipad android host") {
-                SRow(title: "Pair a phone", detail: store.ready || !store.loaded ? "Scan a code with Paseo on your phone: Bridge joins it as a host of its own" : "Set up Bridge's host first") {
+        SSection(title: "Your phone", detail: "Every chat in the Paseo app, from anywhere") {
+            if Prefs.hit(q, "pair phone connect qr code scan paseo mobile iphone ipad android host download app store google play") {
+                SRow(title: "Pair a phone", detail: store.ready || !store.loaded ? "Scan a code with Paseo on your phone" : "Set up Bridge's host first") {
                     Button { model.openPairing() } label: { Label("Show QR code", systemImage: "qrcode") }
                         .buttonStyle(LButton(.primary))
                         .disabled(!store.ready)
                 }
             }
-            if Prefs.hit(q, "get download paseo app store google play iphone ipad android") {
-                SRow(title: "Get Paseo on your phone", detail: "Free, for iPhone, iPad and Android") {
-                    HStack(spacing: 8) {
-                        Button { openURL(PaseoLinks.appStore) } label: { Label("App Store", systemImage: "arrow.up.right") }.buttonStyle(LButton())
-                        Button { openURL(PaseoLinks.googlePlay) } label: { Label("Google Play", systemImage: "arrow.up.right") }.buttonStyle(LButton())
-                    }
-                }
-            }
-        }
-    }
-
-    var mac: some View {
-        SSection(title: "On this Mac", detail: "What your phone connects through") {
             if Prefs.hit(q, "paseo app install download") {
-                SRow(title: "Paseo", detail: "Bridge's host runs on Paseo's daemon, from the Paseo app") { paseoStatus }
+                SRow(title: "Paseo", detail: "The app on this Mac that Bridge's host runs in") { paseoStatus }
             }
             if Prefs.hit(q, "bridge host paseo daemon set up start port") {
-                SRow(title: "Bridge's host", detail: "A Paseo daemon of Bridge's own, on port \(String(store.port == 0 ? 6768 : store.port)): the app lists it beside your own Paseo") { hostStatus }
+                SRow(title: "Bridge's host", detail: "Bridge's own Paseo daemon, on port \(String(store.port == 0 ? 6768 : store.port))") { hostStatus }
             }
             if Prefs.hit(q, "bridge plugin paseo install reload chats mirror") {
                 SRow(title: "Bridge plugin", detail: pluginDetail) { pluginStatus }
             }
             if Prefs.hit(q, "relay end-to-end encrypted connection remote network") {
-                SRow(title: "Relay", detail: "End-to-end encrypted, with no port forwarding: Paseo can't read your code or chats") { relayStatus }
+                SRow(title: "Relay", detail: "End-to-end encrypted: Paseo can't read your code or chats") { relayStatus }
             }
         }
     }
 
     var browser: some View {
-        SSection(title: "The Inbox in a browser", detail: "Asks, Decisions, Activity, Memory and a message box, in any browser on your Wi-Fi") {
+        SSection(title: "The Inbox in a browser", detail: "Asks, Decisions, Activity, Memory and a message box, on your Wi-Fi") {
             if Prefs.hit(q, "browser inbox approvals page web wifi network mobile port message") {
                 SRow(title: "Browser Inbox", detail: pageDetail) { pageSwitch }
             }
@@ -212,7 +199,7 @@ struct ConnectSettings: View {
     var pageDetail: String {
         if let e = store.mobile["error"].nonEmpty { return e }
         let port = store.mobile["port"].int == 0 ? 4321 : store.mobile["port"].int
-        return store.mobileOn ? "On, on port \(String(port)): plain HTTP, so anyone on your Wi-Fi can read it as it goes by" : "Off: the page isn't served to your network"
+        return store.mobileOn ? "On port \(String(port)), over plain HTTP: anyone on your Wi-Fi can read it as it goes by" : ""
     }
 
     @ViewBuilder var pageSwitch: some View {

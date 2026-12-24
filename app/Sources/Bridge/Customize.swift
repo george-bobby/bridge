@@ -434,19 +434,19 @@ struct PluginsSettings: View {
     }
 
     var claudeSection: some View {
-        SSection(title: "Claude Code", detail: "Installed through Claude Code's plugin command; a plugin can add skills, commands, agents, hooks and MCP servers") {
+        SSection(title: "Claude") {
             if q.isEmpty, let e = claude["error"].nonEmpty { SRow(title: "Couldn't list plugins", detail: e) { EmptyView() } }
             if q.isEmpty && claude["installed"].array.isEmpty && claude["error"].string.isEmpty {
                 SRow(title: "No plugins installed", detail: "Browse the marketplace below") { EmptyView() }
             }
             ForEach(hits(claude["installed"].array, "claude code"), id: \.self) { p in installedRow(p) }
         } trailing: {
-            if q.isEmpty { IconButton(icon: "arrow.clockwise", help: "List again from the marketplaces", spinning: refreshing.v) { Task { await load(refresh: true) } } }
+            if q.isEmpty { IconButton(icon: "arrow.clockwise", help: "List again from the marketplaces", spinning: refreshing.v, size: B.small) { Task { await load(refresh: true) } } }
         }
     }
 
     var marketplace: some View {
-        SSection(title: "Claude Code marketplace", detail: "\(claude["available"].array.count) plugins from your marketplaces, most installed first") {
+        SSection(title: "Claude marketplace", detail: "\(claude["available"].array.count) plugins from your marketplaces, most installed first") {
             if q.isEmpty {
                 HStack { SearchField(placeholder: "Search plugins", text: $query.v); Spacer() }
                     .padding(.horizontal, 16).padding(.vertical, 10)
@@ -458,7 +458,7 @@ struct PluginsSettings: View {
 
     var codexSection: some View {
         let j = data.v["codex"]
-        return SSection(title: "Codex", detail: "Installed with codex plugin add, from Codex's marketplaces; listed from ~/.codex/config.toml") {
+        return SSection(title: "Codex", detail: "Add them with codex plugin add") {
             if q.isEmpty && j["plugins"].array.isEmpty { SRow(title: "No Codex plugins", detail: j["error"].nonEmpty ?? "Codex lists them in ~/.codex/config.toml") { EmptyView() } }
             ForEach(hits(j["plugins"].array, "codex"), id: \.self) { p in
                 agentRow(p, agent: "codex", chips: p["enabled"].bool ? [] : ["Off"])
@@ -467,7 +467,7 @@ struct PluginsSettings: View {
     }
 
     var cursorSection: some View {
-        SSection(title: "Cursor", detail: "Plugins Cursor has fetched. Install, remove and switch them off in Cursor itself") {
+        SSection(title: "Cursor", detail: "Read-only: Cursor manages its own") {
             if q.isEmpty && data.v["cursor"]["plugins"].array.isEmpty { SRow(title: "No Cursor plugins", detail: "Cursor keeps them in ~/.cursor/plugins") { EmptyView() } }
             ForEach(hits(data.v["cursor"]["plugins"].array, "cursor"), id: \.self) { p in cursorRow(p) }
         }
@@ -475,7 +475,7 @@ struct PluginsSettings: View {
 
     var devinSection: some View {
         let j = data.v["devin"]
-        return SSection(title: "Devin", detail: "Installed with devin plugins install, from a GitHub repo; your org's required plugins come back if removed") {
+        return SSection(title: "Devin", detail: "Add them with devin plugins install; your org's required ones come back if removed") {
             if q.isEmpty && j["plugins"].array.isEmpty { SRow(title: j["error"].nonEmpty == nil ? "No Devin plugins" : "Couldn't list plugins", detail: j["error"].nonEmpty ?? "devin plugins list shows none") { EmptyView() } }
             ForEach(hits(j["plugins"].array, "devin"), id: \.self) { p in
                 agentRow(p, agent: "devin", chips: p["blocked"].bool ? ["Blocked"] : [])

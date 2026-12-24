@@ -15,12 +15,15 @@ const { spawn } = require("child_process");
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bridge-http-")));
 const PORT = 24500 + Math.floor(Math.random() * 500);
 let server;
+/** Everything the server printed: a config's keys must never show up here. */
+let logged = "";
 
 test.before(async () => {
   server = spawn(process.execPath, [path.join(__dirname, "..", "server")], {
     env: { ...process.env, BRIDGE_DATA_DIR: path.join(tmp, "data"), BRIDGE_PORT: String(PORT), BRIDGE_ENV_FILE: path.join(tmp, "none.env"), BRIDGE_MCP_HOME: path.join(tmp, "home"), CLAUDE_CONFIG_DIR: path.join(tmp, "claude-home"), CLAUDE_BIN: path.join(__dirname, "stub.js"), PORT: "1" },
-    stdio: "ignore",
+    stdio: ["ignore", "pipe", "pipe"],
   });
+  for (const out of [server.stdout, server.stderr]) out.on("data", (d) => (logged += d));
   const end = Date.now() + 10000;
   while (Date.now() < end) {
     if (await fetch(`http://127.0.0.1:${PORT}/api/state`).then((r) => r.ok).catch(() => false)) return;
@@ -96,4 +99,31 @@ test("half an emoji in a transcript never reaches the app as a lone surrogate", 
     assert.ok(r.text.includes("needle"), p);
     assert.doesNotMatch(r.text, lone, p);
   }
+});
+
+test("Settings › Agents › Config: read, save what parses, refuse the rest, keep an outside change, log nothing", async () => {
+  const at = "/api/customize/config/claude";
+  const body = (r) => JSON.parse(r.text);
+  const post = (b) => request(at, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(b) });
+  const read = body(await request(at));
+  assert.deepStrictEqual([read.ok, read.format, read.path], [true, "json", path.join(tmp, "home", ".claude", "settings.json")]);
+  const saved = body(await post({ text: '{ "env": { "API_TOKEN": "sk-live-41" } }\n', version: read.version }));
+  assert.strictEqual(saved.saved, true);
+  const file = path.join(tmp, "home", ".claude", "settings.json");
+  assert.strictEqual(fs.readFileSync(file, "utf8"), '{ "env": { "API_TOKEN": "sk-live-41" } }\n');
+
+  const bad = await post({ text: '{ "env": { "API_TOKEN": sk-live-42 } }', version: saved.version });
+  assert.strictEqual(bad.status, 400);
+  assert.match(body(bad).error, /line 1, column 25/);
+  assert.ok(!bad.text.includes("sk-live"), "the error never quotes the file");
+
+  fs.writeFileSync(file, '{ "model": "sonnet" }\n'); // Claude Code rewrote it meanwhile
+  const stale = body(await post({ text: '{ "model": "haiku" }\n', version: saved.version }));
+  assert.deepStrictEqual([stale.saved, stale.conflict], [false, true]);
+  assert.strictEqual(fs.readFileSync(file, "utf8"), '{ "model": "sonnet" }\n');
+  assert.strictEqual(body(await post({ text: '{ "model": "haiku" }\n', version: stale.version })).saved, true, "saved over what's there now, once the app keeps its own");
+
+  assert.strictEqual(body(await request("/api/customize/config/codex")).format, "toml");
+  assert.strictEqual((await request("/api/customize/config/shared")).status, 404);
+  assert.ok(!logged.includes("sk-live"), "nothing of the file reaches the server's log");
 });

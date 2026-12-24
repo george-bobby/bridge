@@ -141,4 +141,78 @@ test("Codex and Devin plugins only take remove, and no flags", async () => {
   await assert.rejects(c.agentPlugin("cursor", "remove", "x"), /can't be changed/);
 });
 
+test("each agent's config file, in the scratch home", () => {
+  assert.equal(c.configFile("claude").file, path.join(HOME, ".claude", "settings.json"));
+  assert.equal(c.configFile("codex").file, path.join(HOME, ".codex", "config.toml"));
+  assert.equal(c.configFile("cursor").file, path.join(HOME, ".cursor", "cli-config.json"));
+  assert.deepEqual(c.configFile("devin"), { file: path.join(HOME, ".config", "devin", "config.json"), format: "jsonc" });
+  assert.throws(() => c.configFile("shared"), /no config file/);
+});
+
+test("a config saves only when it parses, in one rename, keeping the copy it replaces", () => {
+  const file = c.configFile("claude").file;
+  const fresh = c.readConfig("claude");
+  assert.deepEqual([fresh.exists, fresh.text, fresh.version], [false, "{}\n", ""], "not there yet: an empty object to start from");
+  const first = c.writeConfig("claude", { text: '{\n  "model": "opus"\n}\n', version: fresh.version });
+  assert.equal(first.saved, true);
+  assert.equal(fs.readFileSync(file, "utf8"), '{\n  "model": "opus"\n}\n');
+  assert.equal(fs.statSync(file).mode & 0o777, 0o600, "a new one is yours alone: it can hold keys");
+  assert.equal(first.backup, "", "nothing to keep the first time");
+
+  fs.chmodSync(file, 0o644);
+  const read = c.readConfig("claude");
+  assert.equal(read.version, first.version);
+  const second = c.writeConfig("claude", { text: '{ "model": "sonnet" }\n', version: read.version });
+  assert.equal(second.saved, true);
+  assert.equal(fs.readFileSync(`${file}.bridge.bak`, "utf8"), '{\n  "model": "opus"\n}\n', "the copy it replaced");
+  assert.equal(fs.statSync(file).mode & 0o777, 0o644, "permissions kept");
+  assert.equal(fs.statSync(`${file}.bridge.bak`).mode & 0o777, 0o644);
+  assert.deepEqual(fs.readdirSync(path.dirname(file)).filter((f) => f.includes(".tmp-")), [], "no temp file left behind");
+
+  // What won't parse is refused where it breaks, without quoting the file, and nothing is written.
+  assert.throws(() => c.writeConfig("claude", { text: '{\n  "token": "sk-live-9",\n}', version: second.version }), (e) => /line 3, column 1/.test(e.message) && !e.message.includes("sk-live"));
+  assert.throws(() => c.writeConfig("claude", { text: '{"token": sk-live-9}', version: second.version }), (e) => /Not valid JSON/.test(e.message) && !e.message.includes("sk-live"));
+  assert.throws(() => c.writeConfig("claude", { text: "[1]", version: second.version }), /one JSON object/);
+  assert.throws(() => c.writeConfig("claude", { text: '// note\n{"a": 1}', version: second.version }), /Not valid JSON/, "Claude's file takes no comments");
+  assert.equal(fs.readFileSync(file, "utf8"), '{ "model": "sonnet" }\n');
+});
+
+test("a config changed outside since it was read isn't overwritten; saving on what's there now is", () => {
+  const file = c.configFile("cursor").file;
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  fs.writeFileSync(file, '{ "version": 1 }\n');
+  const read = c.readConfig("cursor");
+  fs.writeFileSync(file, '{ "version": 2 }\n'); // cursor-agent wrote it meanwhile
+  const out = c.writeConfig("cursor", { text: '{ "version": 3 }\n', version: read.version });
+  assert.deepEqual([out.saved, out.conflict], [false, true]);
+  assert.equal(fs.readFileSync(file, "utf8"), '{ "version": 2 }\n', "theirs kept");
+  assert.equal(out.version, c.readConfig("cursor").version, "says what's there now");
+  assert.equal(c.writeConfig("cursor", { text: '{ "version": 3 }\n', version: out.version }).saved, true, "Keep mine: yours, over theirs");
+  assert.equal(fs.readFileSync(file, "utf8"), '{ "version": 3 }\n');
+});
+
+test("Codex's TOML and Devin's commented JSON are checked as those agents read them", () => {
+  const codex = c.readConfig("codex");
+  assert.equal(codex.format, "toml");
+  assert.throws(() => c.writeConfig("codex", { text: 'model = "a"\nmodel = "b"\n', version: codex.version }), /Not valid TOML, line 2: duplicate key model/);
+  assert.equal(c.writeConfig("codex", { text: 'model = "gpt-6.1"\n[mcp_servers.docs]\nurl = "https://docs.acme.dev/mcp"\n', version: codex.version }).saved, true);
+  const devin = '// Devin CLI\n{\n  /* the model */ "agent": { "model": "sonnet" },\n  "theme_mode": "dark" // or light\n}\n';
+  assert.equal(c.writeConfig("devin", { text: devin, version: "" }).saved, true);
+  assert.equal(c.readConfig("devin").text, devin, "comments kept as written");
+  assert.throws(() => c.writeConfig("devin", { text: '{\n  // ok\n  "a": \n}', version: c.readConfig("devin").version }), /line 4, column 1/);
+});
+
+test("a linked config is saved where the link points; the link stays", () => {
+  const target = path.join(tmp, "dotfiles", "settings.json");
+  fs.mkdirSync(path.dirname(target), { recursive: true });
+  fs.writeFileSync(target, "{}\n");
+  const file = c.configFile("claude").file;
+  fs.rmSync(file);
+  fs.symlinkSync(target, file);
+  c.writeConfig("claude", { text: '{ "model": "haiku" }\n', version: c.readConfig("claude").version });
+  assert.ok(fs.lstatSync(file).isSymbolicLink());
+  assert.equal(fs.readFileSync(target, "utf8"), '{ "model": "haiku" }\n');
+  assert.equal(fs.readFileSync(`${target}.bridge.bak`, "utf8"), "{}\n");
+});
+
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
