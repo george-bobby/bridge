@@ -82,12 +82,20 @@ test("a chat's PR the searches miss carries its real state, looked up in one bat
   assert.deepEqual([look[0].as, look[0].urls.length], ["alex", 5]);
   assert.deepEqual([look[1].as, look[1].urls.sort()], ["alex-work", [`${A}/private/pull/9`, `${A}/web/pull/404`]]);
 
-  // Settled PRs aren't asked about again; an open one is; one nobody could see waits a while.
+  // Read again past the feed's cache (Bridge pushed to another PR): settled
+  // PRs aren't asked about again; an open one is; one nobody could see waits a while.
   fs.rmSync(LOG);
-  const again = await sources.pulls({ account: "alex", refresh: true });
+  sources.prChanged([`${A}/web/pull/1`]);
+  const again = await sources.pulls({ account: "alex" });
   assert.deepEqual(calls().filter((c) => c.kind === "resource").map((c) => c.urls), [[`${A}/web/pull/10`]]);
   assert.ok(urls(again.merged).includes(`${A}/private/pull/9`), "the other account's merge is remembered");
   assert.deepEqual(urls(again.closed), [`${A}/web/pull/8`]);
+
+  // ⇧⌘R asks again about the closed one and the one nobody could see; a merge never changes.
+  fs.rmSync(LOG);
+  const fresh = await sources.pulls({ account: "alex", refresh: true });
+  assert.deepEqual([...new Set(calls().filter((c) => c.kind === "resource").flatMap((c) => c.urls))].sort(), [`${A}/web/pull/10`, `${A}/web/pull/404`, `${A}/web/pull/8`]);
+  assert.deepEqual(urls(fresh.closed), [`${A}/web/pull/8`]);
 });
 
 test("the feed as one account: ?account, Settings' pick, a cache each, unknown logins refused", async () => {

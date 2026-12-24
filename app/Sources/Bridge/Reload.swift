@@ -57,18 +57,21 @@ extension AppModel {
     /// The chat page's chats: their runs, task records and slash commands.
     private func reloadChats(fresh: Bool) async {
         guard onChatPage else { return }
-        if fresh { for id in paneRuns.union([openId]) where !id.isEmpty { forgetRun(id) } }
-        if !openId.isEmpty {
+        if fresh {
+            for id in paneRuns.union([openId]) where !id.isEmpty { await forgetRun(id) }
+        } else if !openId.isEmpty {
             await refreshOpen()
-            await loadCommands(for: openId, refresh: fresh)
         }
+        if !openId.isEmpty { await loadCommands(for: openId, refresh: fresh) }
         await refreshPanes(all: true)
     }
 
-    /// ⇧⌘R on a chat: nothing held for it answers its next read. Runs are
-    /// always read whole, so what's left is its task record.
-    func forgetRun(_ id: String) {
+    /// ⇧⌘R on a chat: nothing held for it answers its next read, neither its
+    /// task record nor its run (`reloadRun(hard:)`: its stamp, its messages
+    /// and the pages loaded above them), read again from its end.
+    func forgetRun(_ id: String) async {
         taskCache[id] = nil
+        await reloadRun(id, hard: true)
     }
 
     /// A browser tab in the focused pane reloads its page; ⇧⌘R from the

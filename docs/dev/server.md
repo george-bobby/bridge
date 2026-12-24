@@ -62,16 +62,18 @@ Every cache has a lifetime and the events that drop it. A lifetime that spares a
 
 | Server (`server/`) | Holds | Lifetime | Dropped by |
 | --- | --- | --- | --- |
-| `sources.cached` (sources.js) | each feed: pulls per gh account, Linear, Vercel, incident.io, Granola, Datadog; a Granola note, a Modal app, by id | 1 min; Modal 3 min, ports 5 s, changelog 10 min | `?refresh=1`; pulls: `prChanged` (Create PR, Push and Sync from Changes or Source Control, `bridge merge`), which also sends the app a `feed` event; ports: Stop on a dev server. A read a refresh or a drop overtook isn't kept. Expired note and app entries are pruned |
-| `settled`, `unseen` (sources.js) | chats' PRs the searches miss: merged, closed, unreadable | merged for good; closed and unreadable 10 min | `prChanged` for its URL; pruned to what unarchived chats link to |
+| `sources.cached` (sources.js) | each feed: pulls per gh account and each account's searches (`search:<login>`), Linear, Vercel, incident.io, Granola, Datadog, Modal, AWS; a Granola note, a Modal app, by id | 1 min; Modal 3 min, AWS 5 min, ports 5 s, changelog 10 min | `?refresh=1`; pulls and searches: `prChanged` (Create PR, Push and Sync from Changes or Source Control, `bridge merge`), which also sends the app a `feed` event; ports: Stop on a dev server. A read a refresh or a drop overtook isn't kept. Expired note and app entries are pruned |
+| `settled`, `unseen` (sources.js) | chats' PRs the searches miss: merged, closed, unreadable | merged for good; closed and unreadable 10 min | `prChanged` for its URL; `?refresh=1` asks about the closed and unreadable ones again; pruned to what unarchived chats link to |
+| `signedOut` (sources.js `onLogin`) | a CLI source's signed-out answer (Vercel, Modal, AWS) | until the CLI's login files change, or 10 min | `?refresh=1`, a change to the login files (`logins.stamp`) |
+| `cache` (pages.js) | each run file's page index | keyed by the file's stamp; the 40 most recent | any write (a new stamp) |
 | `activityCache` (changes.js) | a PR's review state, checks and conversation | 45 s | `?refresh=1`, `prChanged`; expired ones pruned |
 | `memo`, `tokens` (accounts.js) | gh's accounts; each one's token | 1 min; 5 min | `?refresh=1`, a project or Settings save checking an account |
 | `catalogCache` (agents.js) | installed agents, versions, models | 30 min | `?refresh=1` (⇧⌘R on the chat page, New task or Settings) |
 | `probes` (agents.js) | Claude's slash commands and model menu, per folder | 10 min | `?refresh=1`, a skill created, edited or deleted, a Claude Code plugin installed, removed or switched (Settings › Plugins, a token saver); expired ones pruned |
-| `codexLists`, `devinLists` (mcp.js) | `codex` / `devin mcp list` | 1 min while their config files' stamps hold | every MCP write, `?refresh=1`; expired ones pruned |
+| `codexLists`, `devinLists` (mcp.js) | `codex` / `devin mcp list` | 1 min while their config files' stamps hold | every MCP write, a save in Settings › Agents › Config, `?refresh=1`; expired ones pruned |
 | `claudeProbes`, `cursorStatuses` (mcp.js) | Claude's live MCP servers, Cursor's statuses, per folder | 3 min; 5 min | MCP writes, a Claude Code plugin change, `?refresh=1`; expired ones pruned |
 | `checks`, `toolsSeen` (mcp.js) | a server's handshake and tools, by config hash | re-checked after 5 min, gone after an hour; tools until a restart | `?refresh=1`, a finished login; an edit is a new hash |
-| `catalog`, `devinListed` (customize.js) | Claude Code's plugin catalog; `devin plugins list` | 10 min; 1 min while installed.json's stamp holds | `?refresh=1`, an install, remove or switch, a saver's toggle |
+| `catalog`, `devinListed` (customize.js) | Claude Code's plugin catalog; `devin plugins list` | 10 min; 1 min while installed.json's stamp holds | `?refresh=1`, an install, remove or switch, a saver's toggle, a save in Settings › Agents › Config |
 | `cbCache` (tokens.js) | CodeBurn's summary per period | 5 min | `?refresh=1` |
 | `cache` (usage.js) | plan usage per agent | 4 min (Claude's endpoint 429s) | `?refresh=1`, except during a 429's back-off |
 | `me`, `users`, `channels` (slack.js) | who the token is; user and channel names | 10 min; a day | `/api/slack/status?refresh=1`; expired names pruned |
@@ -82,7 +84,7 @@ Every cache has a lifetime and the events that drop it. A lifetime that spares a
 
 | App (`app/`) | Holds | Lifetime | Dropped by |
 | --- | --- | --- | --- |
-| `runs`, `openRun`, `deltaLog`, `taskCache` (Model.swift) | chats opened, deltas since their last read, task records | the 30 to 40 most recent; never one on screen | re-read on open, `message` and `run-updated`, ⌘R; ⇧⌘R `forgetRun` |
+| `RunBox`es, `deltaLog`, `taskCache` (Model.swift) | each chat opened: its end and the pages read above it, its stamp; deltas since its last read; task records | 64 MB of answers or 40 chats; never one on screen | re-read with `?have=<stamp>` on open, `message` and `run-updated`, ⌘R; ⇧⌘R `forgetRun` (`reloadRun(hard:)`: stamp and pages dropped, the end read whole) |
 | `sessions`, `inbox`, the state | what the live stream carries | while the stream runs | every event; ⌘R and ⇧⌘R read `/api/state`, `/api/runs` and `/api/inbox` again |
 | feeds (`pulls`, `linear`, …, `usage`, Slack) | each source | `pollEvery` (Model.swift) | ⌘R, ⇧⌘R, the `feed` event |
 | `prActivity` | a PR's activity by URL | the app session | re-read whenever a Details panel shows it, ⌘R, ⇧⌘R |

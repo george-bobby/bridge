@@ -207,7 +207,7 @@ const unseen = new Map();
  */
 function prChanged(urls = []) {
   if (!urls.length) return;
-  drop("pulls:");
+  drop("pulls:", "search:");
   for (const u of urls) {
     settled.delete(normPr(u));
     unseen.delete(normPr(u));
@@ -272,10 +272,12 @@ async function otherTokens(skip) {
   return out;
 }
 
-/** The PRs Bridge's chats link to that `feed`'s searches miss, asked as `tokens` (the feed's accounts), then gh's other accounts. */
-async function addLinked(feed, tokens) {
+/** The PRs Bridge's chats link to that `feed`'s searches miss, asked as `tokens` (the feed's accounts), then gh's other accounts.
+ *  `refresh` (⇧⌘R) asks again about the closed and unreadable ones too; a merged PR never changes. */
+async function addLinked(feed, tokens, refresh = false) {
   const listed = new Set([...feed.mine, ...feed.review, ...feed.merged].map((p) => normPr(p.url)));
   const now = Date.now();
+  const recent = (at) => !refresh && now - at < RECHECK;
   const found = [];
   let ask = [];
   const chats = chatPrUrls();
@@ -284,8 +286,8 @@ async function addLinked(feed, tokens) {
   for (const [k, url] of chats) {
     if (listed.has(k)) continue;
     const hit = settled.get(k);
-    if (hit && (hit.pr.state === "MERGED" || now - hit.at < RECHECK)) found.push(hit.pr);
-    else if (!(now - (unseen.get(k) || 0) < RECHECK)) ask.push(url);
+    if (hit && (hit.pr.state === "MERGED" || recent(hit.at))) found.push(hit.pr);
+    else if (!recent(unseen.get(k) || 0)) ask.push(url);
   }
   const failed = new Set();
   const askAs = async (list) => {
@@ -388,7 +390,7 @@ async function loadPulls(reads, { all, refresh }) {
   const feed = { login: all ? "" : feeds[0].login, accounts: feeds.map((f) => f.login), ...mergeFeeds(feeds), failed, at: Date.now() };
   if (failed.length === reads.length) feed.stale = failed[0].error;
   const tokens = await Promise.all(reads.filter((l, i) => got[i].status === "fulfilled").map((l) => (l ? accounts.tokenFor(l) : "")));
-  await addLinked(feed, tokens);
+  await addLinked(feed, tokens, refresh);
   return feed;
 }
 
