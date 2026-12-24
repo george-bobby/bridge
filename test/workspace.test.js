@@ -34,19 +34,40 @@ const RUN_ID = "1700000001.000100";
 let server;
 
 test.before(async () => {
-  // A stand-in Codex: reads the prompt from stdin, prints `codex exec --json` events.
+  // A stand-in `codex app-server`: JSON-RPC on stdio, thread th-123 unless
+  // resumed, the turn's prompt appended to codex-prompt.txt, then one command
+  // and one reply.
   fs.writeFileSync(
-    ENV.CODEX_BIN,
-    `#!/bin/sh
-cat >> "${tmp}/codex-prompt.txt"
-printf '%s\\n' '{"type":"thread.started","thread_id":"th-123"}'
-printf '%s\\n' '{"type":"item.started","item":{"id":"i1","type":"command_execution","command":"ls","status":"in_progress"}}'
-printf '%s\\n' '{"type":"item.completed","item":{"id":"i1","type":"command_execution","command":"ls","aggregated_output":"a.txt\\n","exit_code":0,"status":"completed"}}'
-printf '%s\\n' '{"type":"item.completed","item":{"id":"i2","type":"agent_message","text":"Codex says hi"}}'
-printf '%s\\n' '{"type":"turn.completed","usage":{"input_tokens":100,"cached_input_tokens":40,"output_tokens":7}}'
+    path.join(tmp, "fake-codex.js"),
+    `const fs = require("fs");
+let thread = "", buf = "";
+const out = (m) => process.stdout.write(JSON.stringify({ jsonrpc: "2.0", ...m }) + "\\n");
+const note = (method, params) => out({ method, params: { threadId: thread, turnId: "tu", ...params } });
+process.stdin.on("data", (c) => {
+  buf += c;
+  let i;
+  while ((i = buf.indexOf("\\n")) >= 0) {
+    const m = JSON.parse(buf.slice(0, i) || "{}");
+    buf = buf.slice(i + 1);
+    if (m.id == null) continue;
+    const p = m.params || {};
+    if (m.method === "thread/start") thread = "th-123";
+    if (m.method === "thread/resume") thread = p.threadId;
+    if (m.method !== "turn/start") { out({ id: m.id, result: m.method === "initialize" ? {} : { thread: { id: thread } } }); continue; }
+    fs.appendFileSync(${JSON.stringify(path.join(tmp, "codex-prompt.txt"))}, (p.input || []).map((b) => b.text).join(""));
+    out({ id: m.id, result: { turn: { id: "tu", status: "inProgress" } } });
+    const cmd = { type: "commandExecution", id: "i1", command: "ls", status: "inProgress", aggregatedOutput: null, exitCode: null };
+    note("item/started", { item: cmd });
+    note("item/completed", { item: { ...cmd, status: "completed", aggregatedOutput: "a.txt\\n", exitCode: 0 } });
+    note("item/completed", { item: { type: "agentMessage", id: "i2", text: "Codex says hi" } });
+    note("thread/tokenUsage/updated", { tokenUsage: { total: { totalTokens: 107 }, last: { totalTokens: 107, inputTokens: 100, cachedInputTokens: 40, cacheWriteInputTokens: 0, outputTokens: 7, reasoningOutputTokens: 0 }, modelContextWindow: 258400 } });
+    note("turn/completed", { turn: { id: "tu", status: "completed" } });
+  }
+});
+process.stdin.on("end", () => process.exit(0));
 `,
-    { mode: 0o755 },
   );
+  fs.writeFileSync(ENV.CODEX_BIN, `#!/bin/sh\nexec "${process.execPath}" "${path.join(tmp, "fake-codex.js")}" "$@"\n`, { mode: 0o755 });
   fs.mkdirSync(path.join(DATA, "runs"), { recursive: true });
   fs.writeFileSync(
     path.join(DATA, "runs", `${RUN_ID}.json`),

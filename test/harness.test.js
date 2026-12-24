@@ -613,7 +613,7 @@ test("an interrupted first Devin turn keeps its session: the message sent with t
   assert.deepEqual(stubLines(t.taskId).filter((l) => l.rpc === "session/new" || l.rpc === "session/load").map((l) => [l.rpc, l.params.sessionId || ""]), [["session/new", ""], ["session/load", session]]);
 });
 
-test("a chat's thinking level and fast mode reach the command line: Claude's --effort and fastMode, Codex's config", async () => {
+test("a chat's thinking level and fast mode reach the agent: Claude's --effort and fastMode, Codex's turn/start", async () => {
   // No catalog fetched here: Claude gets the nearest level its --effort takes, Codex the one asked.
   const c = await spawnTask("tuned claude", "stub:report=ready-for-review", { opts: { effort: "ultra", fast: true } });
   await waitFor(statusIs(c.taskId, "ready-for-review"), 15000, "report");
@@ -625,8 +625,8 @@ test("a chat's thinking level and fast mode reach the command line: Claude's --e
 
   const x = await spawnTask("tuned codex", "stub:report=ready-for-review", { opts: { agent: "codex", effort: "ultra", fast: true } });
   await waitFor(statusIs(x.taskId, "ready-for-review"), 15000, "report");
-  const [codex] = argvOf(x.taskId);
-  assert.ok(codex.includes("model_reasoning_effort=ultra") && codex.includes("service_tier=priority"), codex.join(" "));
+  const start = stubLines(x.taskId).find((l) => l.rpc === "turn/start").params;
+  assert.deepEqual([start.effort, start.serviceTier], ["ultra", "priority"]);
 
   const plain = await spawnTask("untuned", "stub:report=ready-for-review", { opts: { effort: "", fast: false } });
   await waitFor(statusIs(plain.taskId, "ready-for-review"), 15000, "report");
