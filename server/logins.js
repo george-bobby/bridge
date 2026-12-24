@@ -197,10 +197,10 @@ function words(text) {
  * words, marked `missing` (not installed), `signedOut` (its login ended) and
  * `never` (it never had one).
  */
-function run(name, args, { timeout = 60_000 } = {}) {
+function run(name, args, { timeout = 60_000, cwd } = {}) {
   const c = CLIS[name];
   return new Promise((resolve, reject) => {
-    execFile(bin(name), args, { maxBuffer: 40e6, timeout, env: cliEnv(name) }, (err, stdout, stderr) => {
+    execFile(bin(name), args, { maxBuffer: 40e6, timeout, env: cliEnv(name), ...(cwd ? { cwd } : {}) }, (err, stdout, stderr) => {
       if (!err) return resolve(String(stdout));
       if (err.code === "ENOENT") return reject(Object.assign(new Error(`The ${name} CLI isn't installed: ${c.install}`), { missing: true }));
       const text = `${stderr || ""}\n${err.killed ? "" : stdout || ""}`;

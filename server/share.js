@@ -22,6 +22,7 @@ const { execFile } = require("child_process");
 const env = require("./env");
 const store = require("./store");
 const tasks = require("./tasks");
+const logins = require("./logins");
 
 const PROJECT = "bridge-artifacts";
 const GIST = new Set(["markdown", "mermaid"]);
@@ -52,10 +53,9 @@ const words = (text) =>
     .replace(/^Error:\s*/i, "")
     .slice(0, 300);
 
-function run(bin, args, { cwd = os.homedir(), extra = {}, strip = [], prepend = "", timeout = 60_000 } = {}) {
-  const e = env.childEnv(extra);
+function run(bin, args, { cwd = os.homedir(), strip = [], timeout = 60_000 } = {}) {
+  const e = env.childEnv();
   for (const k of strip) delete e[k];
-  if (prepend) e.PATH = `${prepend}:${e.PATH}`;
   return new Promise((resolve, reject) =>
     execFile(bin, args, { cwd, env: e, timeout, maxBuffer: 20e6 }, (err, stdout, stderr) => {
       if (!err) return resolve(String(stdout));
@@ -75,39 +75,8 @@ const ghLogin = () => gh(["api", "user", "--jq", ".login"]).then((s) => s.trim()
 
 /* ----------------------------------------------------------- vercel */
 
-// A version manager's shim answers only in a folder that pins a version, and the server runs in none.
-const SHIMS = /\/(mise|rtx|asdf)\/shims\/?$|\/\.asdf\/shims\/?$/;
-const executable = (p) => {
-  try {
-    fs.accessSync(p, fs.constants.X_OK);
-    return fs.statSync(p).isFile();
-  } catch {
-    return false;
-  }
-};
-
-/** The vercel binary: BRIDGE_VERCEL (the tests' fake), the first real one on the PATH, else one under a mise or nvm node. */
-function vercelBin() {
-  if (process.env.BRIDGE_VERCEL) return process.env.BRIDGE_VERCEL;
-  const onPath = env.childPath().split(":").filter((d) => d && !SHIMS.test(d)).map((d) => path.join(d, "vercel")).find(executable);
-  if (onPath) return onPath;
-  for (const root of [path.join(os.homedir(), ".local", "share", "mise", "installs", "node"), path.join(os.homedir(), ".nvm", "versions", "node")]) {
-    let versions = [];
-    try {
-      versions = fs.readdirSync(root).filter((v) => /^v?\d+\.\d+\.\d+$/.test(v));
-    } catch {}
-    const n = (v) => v.replace(/^v/, "").split(".").map(Number);
-    versions.sort((a, b) => n(b)[0] - n(a)[0] || n(b)[1] - n(a)[1] || n(b)[2] - n(a)[2]);
-    for (const v of versions) if (executable(path.join(root, v, "bin", "vercel"))) return path.join(root, v, "bin", "vercel");
-  }
-  return "vercel";
-}
-
-/** The vercel CLI on its own login (never VERCEL_TOKEN); CI so a team needing SAML SSO fails instead of opening a browser. */
-function vc(args, opts = {}) {
-  const bin = vercelBin();
-  return run(bin, args, { ...opts, extra: { CI: "1", NO_COLOR: "1", VERCEL_TELEMETRY_DISABLED: "1" }, strip: ["VERCEL_TOKEN", "VERCEL_ORG_ID", "VERCEL_PROJECT_ID"], prepend: bin.includes("/") ? path.dirname(bin) : "" });
-}
+/** The vercel CLI on its own login (logins.js: never VERCEL_TOKEN, CI so a team needing SAML SSO fails instead of opening a browser). */
+const vc = (args, opts) => logins.run("vercel", args, opts);
 const vcJson = async (args, opts) => JSON.parse(await vc(args, opts));
 const ssoError = (e) => /saml|re-?authenticat/i.test(String(e.message || e));
 
@@ -258,4 +227,4 @@ async function open(team) {
   if (after.ssoProtection || after.passwordProtection) throw new Error(`${team} keeps ${PROJECT} behind a Vercel login (Settings › Deployment Protection): the link opens only for its members`);
 }
 
-module.exports = { targets, publish, shares, vercelBin, PROJECT };
+module.exports = { targets, publish, shares, PROJECT };
