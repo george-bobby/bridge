@@ -266,9 +266,9 @@ async function turn(said) {
   if (d.edit) fs.writeFileSync("stub-edit.txt", "edited\n");
   if (d.append) fs.appendFileSync("stub-append.txt", `turn ${process.pid}\n`);
   if (d.report) writeReport(d.report, d);
-  const said = d.say && [].concat(d.say).filter((x) => x !== true).pop();
-  say(said ? said.replace(/\\n/g, "\n") : "Stub turn done.");
-  return done(said ? said.replace(/\\n/g, "\n") : "stub done");
+  const words = d.say && [].concat(d.say).filter((x) => x !== true).pop();
+  say(words ? words.replace(/\\n/g, "\n") : "Stub turn done.");
+  return done(words ? words.replace(/\\n/g, "\n") : "stub done");
 }
 
 /** One prompt to the dashboard (the kinds stub:ask names; anything else a ticket write), and its answer said back. */
