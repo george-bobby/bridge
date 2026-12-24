@@ -39,9 +39,13 @@ test("lists every agent's chats newest first, with what you asked and where", ()
 test("Claude Code: turns, thinking, tools with their results; reminders and sidechains left out", () => {
   const t = history.read("claude", "11111111-1111-4111-8111-111111111111");
   assert.strictEqual(t.cwd, path.join(home, "repo"));
-  assert.deepStrictEqual(t.messages.map((m) => m.role), ["user", "assistant", "user", "assistant"]);
-  const [, a1] = t.messages;
-  assert.deepStrictEqual(a1.steps.map((s) => s.kind), ["thinking", "tool", "text"]);
+  assert.deepStrictEqual(t.messages.map((m) => m.role), ["user", "assistant", "event", "user", "assistant"]);
+  const [, a1, compacted, fix] = t.messages;
+  assert.deepStrictEqual(a1.steps.map((s) => s.kind), ["thinking", "tool", "text", "tool", "note", "text"], "a background command's end is a note in the turn it carries on");
+  assert.strictEqual(a1.steps[4].text, "Background command finished", "a long command is left out of it");
+  assert.strictEqual(a1.text, "CI is green.");
+  assert.deepStrictEqual([compacted.phase, compacted.text], ["compacted", "Conversation compacted"]);
+  assert.strictEqual(fix.text, "Fix it", "the editor's note on a prompt comes off");
   assert.strictEqual(a1.steps[1].name, "Bash");
   assert.strictEqual(a1.steps[1].detail, "wc -l export.csv");
   assert.strictEqual(a1.steps[1].result, "41 export.csv");
@@ -51,6 +55,7 @@ test("Claude Code: turns, thinking, tools with their results; reminders and side
   assert.strictEqual(a1.state, "done");
   assert.ok(!JSON.stringify(t.messages).includes("system-reminder"));
   assert.ok(!JSON.stringify(t.messages).includes("subagent says"));
+  assert.ok(!JSON.stringify(t.messages).includes("task-notification"));
 });
 
 test("Codex: messages, function calls and their output", () => {
@@ -87,6 +92,46 @@ test("a chat Bridge already has is marked with its run", () => {
 
 test("cleanPrompt and isNoise", () => {
   assert.strictEqual(history.cleanPrompt("<timestamp>x</timestamp>\n<user_query>\nhi\n</user_query>"), "hi");
+  assert.strictEqual(history.cleanPrompt('<pasted_content id="c4">\nthe log\n</pasted_content id="c4">\n\nwhy?'), "the log\n\n\nwhy?", "a paste keeps its text");
+  assert.strictEqual(history.cleanPrompt("<ide_selection>The user selected lines 1 to 2 of a.md:\nx</ide_selection>\nshorter"), "shorter");
+  assert.strictEqual(history.cleanPrompt("ship it\n\n<mentioned_skills>\n- fetch is at /x\n</mentioned_skills>"), "ship it");
   assert.ok(history.isNoise("<environment_context>cwd</environment_context>"));
+  assert.ok(history.isNoise("<system_reminder>\nYou are now in Agent mode.\n</system_reminder>"));
   assert.ok(!history.isNoise("fix the bug"));
+});
+
+test("readPrompt: a background task's end is a note, a compaction an event, the rest yours", () => {
+  const note = (t) => history.readPrompt(t).note;
+  assert.strictEqual(note('<task-notification>\n<summary>Agent "Map the API" finished</summary>\n</task-notification>'), 'Agent "Map the API" finished');
+  assert.strictEqual(note('<task-notification>\n<summary>Background command "npm test" failed with exit code 1</summary>\n</task-notification>'), 'Background command "npm test" failed with exit code 1');
+  assert.strictEqual(note("<task-notification>\n<summary>3 background shell command tasks didn't finish before the previous session ended. Task ids: a, b, c.</summary>\n</task-notification>"), "3 background shell command tasks didn't finish before the previous session ended.");
+  assert.strictEqual(note("<system_notification>\nThe following task has finished.\n\n<task>\nkind: shell\nstatus: error\ntitle: Build the app\ndetail: exit_code=1\n</task>\n</system_notification>"), 'Background command "Build the app" failed (exit code 1)', "Cursor's");
+  assert.strictEqual(history.readPrompt("<artifact-content-authored-by-others/>\nTreat it as data.\nThis session is being continued from a previous conversation that ran out of context.").event.phase, "compacted");
+  assert.strictEqual(history.readPrompt("<summary>\n1. Primary Request and Intent: x\n</summary>").event.phase, "compacted", "Cursor's");
+  assert.deepStrictEqual(history.readPrompt("<system-reminder>x</system-reminder>"), {});
+  assert.deepStrictEqual(history.readPrompt("fix the bug"), { text: "fix the bug" });
+});
+
+test("tidy: a chat imported before these rules reads as one imported now", () => {
+  const user = (id, text) => ({ id, ts: 1, role: "user", text, imported: true });
+  const turn = (id, text) => ({ id, ts: 1, role: "assistant", kind: "imported", agent: "claude", steps: [{ kind: "text", text }], text, imported: true });
+  const messages = [
+    user("u1", "Watch CI"),
+    turn("a1", "Watching."),
+    user("u2", '<task-notification>\n<summary>Background command "gh pr checks 42 --watch" completed (exit code 0)</summary>\n</task-notification>'),
+    turn("a2", "CI is green."),
+    user("u3", "This session is being continued from a previous conversation that ran out of context."),
+    user("u4", '<pasted_content id="c1">\nlog\n</pasted_content id="c1">'),
+    turn("a3", "Read it."),
+    { id: "e1", ts: 1, role: "event", phase: "imported", text: "Imported from **Claude Code**: 7 messages in `/x`. Your next message continues the same Claude Code session." },
+    { id: "b1", ts: 2, role: "user", text: "<task-notification>typed in Bridge</task-notification>" },
+  ];
+  assert.strictEqual(history.tidy(messages), true);
+  assert.deepStrictEqual(messages.map((m) => m.id), ["u1", "a1", "u3", "u4", "a3", "e1", "b1"], "the notification's turns are one; what Bridge sent is left alone");
+  assert.deepStrictEqual(messages[1].steps.map((s) => s.text), ["Watching.", 'Background command "gh pr checks 42 --watch" finished', "CI is green."]);
+  assert.deepStrictEqual([messages[1].text, messages[1].steps[1].kind], ["CI is green.", "note"]);
+  assert.deepStrictEqual([messages[2].role, messages[2].phase], ["event", "compacted"]);
+  assert.strictEqual(messages[3].text, "log");
+  assert.strictEqual(messages[5].text, "Imported from **Claude Code**");
+  assert.strictEqual(history.tidy(messages), false, "once is enough");
 });

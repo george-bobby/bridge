@@ -163,6 +163,8 @@ struct Hotkey: Identifiable {
             Task { await m.stop(id) }
             return true
         },
+        Hotkey("explain", "Explain this chat", "Chat", ["⇧⌘U"], note: "The chat explains itself in plain words; in the orchestrator's composer, the orchestrator explains the chat beside it") { $0.quickAsk(explain: true) },
+        Hotkey("brief", "Ask for a summary", "Chat", ["⇧⌘B"], note: "In a chat: where its work stands. In the orchestrator's composer or off a chat: the project's catch-up on the last 8 hours") { $0.quickAsk() },
 
         Hotkey("split", "Split right", "Panes", ["⌘\\"]) { m in
             guard m.isChatRoute else { return false }
@@ -190,8 +192,6 @@ struct Hotkey: Identifiable {
             if m.onChatPage { m.togglePanel() } else { m.showOrchestrator(focus: false) }
             return true
         },
-        Hotkey("brief", "Ask for a summary", "Orchestrator", ["⇧⌘B"], note: "Summary: the project's orchestrator briefs you on right now and the last 8 hours") { $0.quickAsk() },
-        Hotkey("explain", "Explain this chat", "Orchestrator", ["⇧⌘U"], note: "On a chat: the project's orchestrator explains it in plain words") { $0.quickAsk(explain: true) },
 
         Hotkey("terminal", "Show or hide the terminal", "Terminal", ["⌃`"], scope: .global) { m in
             m.paletteOpen = false
@@ -335,10 +335,16 @@ extension AppModel {
         return true
     }
 
-    /// Summary, or Explain on the focused chat, from a key or a menu: the
-    /// project's orchestrator. Explain with no chat open does nothing.
+    /// Explain or Summary from a key, a menu or ⌘K, on the focused chat: the
+    /// one whose composer has the keys, else the focused pane's. A chat asks
+    /// itself; the orchestrator explains the chat open beside it and sums up
+    /// its project, as off a chat (where Explain does nothing).
     @discardableResult
     func quickAsk(explain: Bool = false) -> Bool {
+        if let own = composerFocus ?? explainTarget, !isOrchestratorRun(own) {
+            Task { await ask(own, explain: explain) }
+            return true
+        }
         let chat = explain ? explainTarget : nil
         if explain, chat == nil { return false }
         let pid = contextProject ?? panelProject, run = orchestratorId(pid)

@@ -294,39 +294,64 @@ struct GitPage: View {
 
 // MARK: - Explain and Summary over the composer
 
-/// The orchestrator's two asks, over its composer's right edge: Explain has it
-/// explain the chat open beside it (`/api/explain`); Summary has the server
-/// gather where things stand and the catch-up (`/api/brief`) of the last 8
-/// hours, or of the window its chevron picks. A worker's composer has none.
-struct OrchestratorAsks: View {
+/// Explain and Summary over a chat's composer, at its right edge. A chat asks
+/// itself, as your message (queued behind a running turn): Explain has it
+/// explain itself in plain words, Summary say where its work stands. The
+/// orchestrator's Explain is about the chat open beside it (`/api/explain`),
+/// and its Summary is the server's catch-up (`/api/brief`) of the last 8
+/// hours, or of the window its chevron picks.
+struct ChatAsks: View {
     @Environment(AppModel.self) var model
     let runId: String
 
     static let windows = [("3h", "Summary of the Last 3 Hours"), ("8h", "Summary of the Last 8 Hours"), ("24h", "Summary of the Last 24 Hours"), ("3d", "Summary of the Last 3 Days")]
+    static let summaryIcon = "text.alignleft"
+    static let parts = "what it is, whether a PR is open, the fix and what changes for users, in plain words. Runs your /explain skill when there is one"
     static func explainHelp(_ title: String) -> String {
         let t = title.count > 40 ? String(title.prefix(39)) + "…" : title
-        return "Explain “\(t)”: what it is, whether a PR is open, the fix and what changes for users, in plain words. Runs your /explain skill when you have one (\(KeyMap.shared.label("explain")))"
+        return "Explain “\(t)”: \(parts) (\(KeyMap.shared.label("explain")))"
     }
     static var summaryHelp: String {
         "Summary: where things stand right now and a catch-up on the last 8 hours. Bridge gathers what's waiting on you, to-dos, what each worker is doing and what moved, and the orchestrator sums them up in a few lines (\(KeyMap.shared.label("brief")))"
     }
 
+    var orchestrator: Bool { model.isOrchestratorRun(runId) }
+
     var body: some View {
-        if model.isOrchestratorRun(runId) {
-            HStack(spacing: 6) {
-                Spacer(minLength: 0)
-                explain
-                summary
+        HStack(spacing: 6) {
+            Spacer(minLength: 0)
+            if orchestrator {
+                aboutChat
+                catchUp
+            } else {
+                ownExplain
+                ownSummary
             }
-            // In line with the composer's frame (inset 32, 8 above it).
-            .padding(.horizontal, 32).padding(.top, 6).padding(.bottom, -2)
-            .frame(maxWidth: 920)
-            .frame(maxWidth: .infinity)
         }
+        // In line with the composer's frame (inset 32, 8 above it).
+        .padding(.horizontal, 32).padding(.top, 6).padding(.bottom, -2)
+        .frame(maxWidth: 920)
+        .frame(maxWidth: .infinity)
     }
 
-    /// Explain the chat open beside the panel; off on a project's page.
-    var explain: some View {
+    /// The chat explains itself.
+    var ownExplain: some View {
+        Button { Task { await model.ask(runId, explain: true) } } label: { Label("Explain", systemImage: "text.magnifyingglass") }
+            .buttonStyle(LButton(small: true))
+            .tooltip("Explain this chat: \(Self.parts) (\(KeyMap.shared.label("explain")))")
+    }
+
+    /// Where the chat's work stands; nothing to say before its first turn.
+    var ownSummary: some View {
+        let worked = model.sessions.first { $0.id == runId }?.worked ?? false
+        return Button { Task { await model.ask(runId, explain: false) } } label: { Label("Summary", systemImage: Self.summaryIcon) }
+            .buttonStyle(LButton(small: true))
+            .disabled(!worked)
+            .tooltip(worked ? "Summary: where this chat's work stands: what's done, what's in flight, what's waiting on you and its links (\(KeyMap.shared.label("brief")))" : "Nothing to sum up before its first turn")
+    }
+
+    /// The orchestrator explains the chat open beside the panel; off on a project's page.
+    var aboutChat: some View {
         let chat = model.explainTarget
         return Button { if let chat { Task { await model.explain(orchestrator: runId, chat: chat) } } } label: { Label("Explain", systemImage: "text.magnifyingglass") }
             .buttonStyle(LButton(small: true))
@@ -334,12 +359,12 @@ struct OrchestratorAsks: View {
             .tooltip(chat.map { Self.explainHelp(model.sessionTitle($0)) } ?? "Open a chat to explain it")
     }
 
-    /// Summary and its window, one split button: the chevron only ever
-    /// changes how far back the summary goes.
-    var summary: some View {
+    /// The project's catch-up and its window, one split button: the chevron
+    /// only ever changes how far back the summary goes.
+    var catchUp: some View {
         let shape = RoundedRectangle(cornerRadius: B.radius(B.small), style: .continuous)
         return HStack(spacing: 0) {
-            Button { Task { await model.brief(runId) } } label: { Label("Summary", systemImage: "text.alignleft") }
+            Button { Task { await model.brief(runId) } } label: { Label("Summary", systemImage: Self.summaryIcon) }
                 .buttonStyle(LButton(.ghost, small: true))
                 .tooltip(Self.summaryHelp)
             Rectangle().fill(T.line).frame(width: 1, height: 14)

@@ -255,8 +255,8 @@ async function handle(req, res) {
       if (req.method === "GET" && p === "/api/inbox") return ok(harness.inbox());
       if (req.method === "POST" && p === "/api/inbox/bulk") return ok(await harness.bulk(String(body.action || ""), Array.isArray(body.ids) ? body.ids.slice(0, 500) : []));
       if (req.method === "GET" && p === "/api/catchup") return ok(harness.catchup(url.searchParams.get("since") || "8h"));
-      if (req.method === "POST" && p === "/api/brief") return ok(harness.brief({ since: String(body.since || "8h"), orchestrator: String(body.orchestrator || "") }));
-      if (req.method === "POST" && p === "/api/explain") return ok(harness.explain({ orchestrator: String(body.orchestrator || ""), runId: String(body.runId || "") }));
+      if (req.method === "POST" && p === "/api/brief") return ok(await harness.brief({ since: String(body.since || "8h"), orchestrator: String(body.orchestrator || ""), runId: String(body.runId || "") }));
+      if (req.method === "POST" && p === "/api/explain") return ok(await harness.explain({ orchestrator: String(body.orchestrator || ""), runId: String(body.runId || "") }));
       if (req.method === "POST" && p === "/api/todos/done") {
         const out = tasks.doneTodo(String(body.key || ""));
         bus.broadcast("inbox", harness.inbox());

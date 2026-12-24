@@ -332,7 +332,7 @@ struct BridgeCommands: Commands {
             HotkeyItem(model: model, id: "next-chat", title: "Next Chat", icon: "chevron.down")
             Divider()
             HotkeyItem(model: model, id: "orchestrator", title: "Ask the Orchestrator", icon: "point.3.connected.trianglepath.dotted")
-            HotkeyItem(model: model, id: "brief", title: "Ask for a Summary", icon: "text.alignleft")
+            HotkeyItem(model: model, id: "brief", title: "Ask for a Summary", icon: ChatAsks.summaryIcon)
             HotkeyItem(model: model, id: "explain", title: "Explain This Chat", icon: "text.magnifyingglass")
             Divider()
             Button { model.addProject() } label: { Label("Add Project…", systemImage: "folder.badge.plus") }

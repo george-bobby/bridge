@@ -467,6 +467,32 @@ test("Explain asks the orchestrator about one chat: your /explain skill when it 
   await api("POST", `/api/runs/${t.taskId}/archive`, {});
 });
 
+test("in a chat, Explain and Summary ask that chat itself, as your message", async () => {
+  const t = await spawnTask("explain yourself", "x", { start: false });
+  assert.equal((await api("POST", "/api/brief", { runId: "orchestrator" })).status, 400, "an orchestrator's Summary is its catch-up");
+  assert.equal((await api("POST", "/api/brief", { runId: "nope" })).status, 400, "no such chat");
+  assert.equal((await api("POST", "/api/explain", { runId: "orchestrator" })).status, 400, "an orchestrator isn't explained");
+  const said = (re) => waitFor(async () => (await api("GET", `/api/runs/${t.taskId}`)).run.messages.find((m) => m.role === "user" && re.test(m.text)), 10000, "the chat's own message");
+  assert.equal((await api("POST", "/api/explain", { runId: t.taskId })).runId, t.taskId);
+  const plain = await said(/^Explain this chat to me in plain language\. In this order: 1\. What it is/);
+  assert.ok(plain.text.includes("5. Open questions"), plain.text);
+  assert.equal((await api("POST", "/api/brief", { runId: t.taskId, since: "soon" })).runId, t.taskId, "one chat has no window");
+  await said(/^Where does your work stand\? In a few lines: what's done, what's in flight, what's waiting on me, and the links/);
+  const skill = path.join(ENV.BRIDGE_MCP_HOME, ".claude", "skills", "explain");
+  fs.mkdirSync(skill, { recursive: true });
+  fs.writeFileSync(path.join(skill, "SKILL.md"), "---\nname: explain\n---\nExplain $ARGUMENTS.\n");
+  try {
+    await api("POST", "/api/explain", { runId: t.taskId });
+    await said(/^\/explain$/);
+  } finally {
+    fs.rmSync(skill, { recursive: true, force: true });
+  }
+  const orch = (await api("GET", "/api/runs/orchestrator")).run.messages;
+  assert.ok(!orch.some((m) => /explain yourself|Where does your work stand/.test(m.text || "")), "the orchestrator isn't asked");
+  await waitFor(idle(t.taskId), 20000, "chat idle");
+  await api("POST", `/api/runs/${t.taskId}/archive`, {});
+});
+
 test("no report: an answer ends quietly; changed code gets one nudge, then idle-without-report", async () => {
   const q = await spawnTask("a question", "stub:noreport");
   await waitFor(statusIs(q.taskId, "idle"), 15000, "idle after an answer");

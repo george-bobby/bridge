@@ -292,7 +292,7 @@ struct SessionMenu: View {
                     Button { Task { await model.stop(s.id) } } label: { Label("Stop", systemImage: "stop.circle") }
                 }
                 if s.isOrchestrator {
-                    Button { Task { await model.brief(s.id) } } label: { Label("Ask for a Summary", systemImage: "text.alignleft") }
+                    Button { Task { await model.brief(s.id) } } label: { Label("Ask for a Summary", systemImage: ChatAsks.summaryIcon) }
                     Button(role: .destructive) { Task { await model.clearChat(s.id) } } label: { Label("Clear Chat…", systemImage: "eraser") }
                         .disabled(model.isLive(s))
                 } else if s.archived {

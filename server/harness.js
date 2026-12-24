@@ -568,7 +568,7 @@ async function importChat({ agent, id, project = "", history = require("./histor
   if (agent === "claude") run.sessionId = id;
   else run.agentSessions = { [agent]: id };
   for (const m of t.messages) store.appendMessage(run, m);
-  store.appendMessage(run, { role: "event", phase: "imported", text: `Imported from **${label}**: ${t.messages.length} messages${cwd ? ` in \`${cwd}\`` : ""}. Your next message continues the same ${label} session.` });
+  store.appendMessage(run, { role: "event", phase: "imported", text: `Imported from **${label}**` });
   run.createdAt = Math.min(...t.messages.map((m) => m.ts || now())) || now();
   // The project it belongs to: the one it was imported into, else the one its
   // folder is in. Set directly: store.setProject would also move a chat
@@ -1241,13 +1241,28 @@ const ago = (t) => {
   return s < 5400 ? `${Math.max(1, Math.round(s / 60))}m` : s < 172800 ? `${Math.round(s / 3600)}h` : `${Math.round(s / 86400)}d`;
 };
 
+/** A chat's own Summary: where its work stands. */
+const STANDING = "Where does your work stand? In a few lines: what's done, what's in flight, what's waiting on me, and the links (PR, ticket, preview).";
+
+/** Asked of a chat itself, as if typed in its composer (queued behind a running turn). */
+async function askChat(id, text) {
+  const out = await followup(id, text);
+  return { runId: id, queued: !!out.queued };
+}
+
 /**
  * Summary (the app's button, `/brief`): the catch-up, gathered here and handed to the orchestrator in
  * one turn, so it summarises what's already in front of it instead of
  * querying the harness first. Returns its id, and whether the turn queued
- * behind one already running.
+ * behind one already running. A chat's own (`runId`) asks it where its work
+ * stands: one chat has no stretch of time to catch up on.
  */
-function brief({ since = "8h", orchestrator = "" } = {}) {
+async function brief({ since = "8h", orchestrator = "", runId = "" } = {}) {
+  if (runId) {
+    const id = store.safeId(runId);
+    if (!id || projects.isOrchestrator(id) || !store.loadRun(id)) throw new Error("no such chat");
+    return askChat(id, STANDING);
+  }
   if (!SINCE.test(since)) throw new Error("since is like 3h, 45m or 2d");
   const orch = orchestrator && projects.isOrchestrator(orchestrator) && store.loadRun(orchestrator) ? orchestrator : ensureOrchestrator().runId;
   const c = catchup(since);
@@ -1270,20 +1285,23 @@ function brief({ since = "8h", orchestrator = "" } = {}) {
 const EXPLAIN = `In this order: 1. What it is: 2-4 sentences a non-engineer follows (what's wrong or wanted, who hits it, why it matters). 2. Is there a PR: link, state, ready or not. 3. The fix: what changes in simple terms, then where in the code and any risk. 4. What users see change: each screen or state, before → after (or "nothing visible"). 5. Open questions, if any.`;
 
 /**
- * Explain (the app's button): the orchestrator explains one chat in plain
- * words, asked as your message. Your Claude `/explain` skill or command when
- * its folder loads one, else the same five parts built in.
+ * Explain (the app's button): one chat explained in plain words, asked as
+ * your message: by the orchestrator beside it, or with no orchestrator by the
+ * chat itself. Your Claude `/explain` skill or command when the asked
+ * session's folder loads one, else the same five parts built in.
  */
-function explain({ orchestrator = "", runId = "" } = {}) {
-  const orch = projects.isOrchestrator(orchestrator) && store.loadRun(orchestrator);
-  if (!orch) throw new Error("not an orchestrator");
+async function explain({ orchestrator = "", runId = "" } = {}) {
   const id = store.safeId(runId);
   const run = id && !projects.isOrchestrator(id) && store.runSummary(id);
+  const orch = orchestrator && projects.isOrchestrator(orchestrator) && store.loadRun(orchestrator);
+  if (orchestrator && !orch) throw new Error("not an orchestrator");
   if (!run) throw new Error("no chat to explain");
   const link = run.linearUrl || run.permalink || (run.prUrls || [])[0] || "";
-  const title = one(titleOf(id), 80);
   const config = store.readConfig();
-  const skill = (store.jobOpts(config, orch).agent || "claude") === "claude" && require("./customize").hasClaudeCommand("explain", jobs.resolveWorkdir(orch));
+  const asked = orch || store.loadRun(id);
+  const skill = (store.jobOpts(config, asked).agent || "claude") === "claude" && require("./customize").hasClaudeCommand("explain", jobs.resolveWorkdir(asked));
+  if (!orch) return askChat(id, skill ? `/explain${link ? ` ${link}` : ""}` : `Explain this chat to me in plain language${link ? ` (${link})` : ""}. ${EXPLAIN}`);
+  const title = one(titleOf(id), 80);
   const text = skill
     ? `/explain ${[link, `(Bridge: chat ${id}, "${title}"; \`${jobs.BRIDGE} read ${id}\` has its transcript.)`].filter(Boolean).join("\n")}`
     : `Explain chat ${id} ("${title}") to me in plain language; read it with \`${jobs.BRIDGE} read ${id}\`${link ? ` (${link})` : ""}. ${EXPLAIN}`;

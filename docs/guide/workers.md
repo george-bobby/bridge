@@ -30,6 +30,7 @@ Other ways to start a worker:
 The transcript streams as the agent works: its replies, the tools it runs with their output, and inline diffs. Select any text, across paragraphs, lists and code, and two icons appear by it: Quote in reply adds the selection to that chat's reply as a quote, ready for you to write under it (or press `⌘L`), and Copy copies it. Hover a table for Copy table (its Markdown, with tab-separated cells for spreadsheets) and Copy as image.
 
 - **Cards**: an approval (Allow or Deny, with the exact command or text), a question with options, or a plan to approve. They wait in your Inbox too.
+- **Explain and Summary**: two buttons over the message box ask the chat itself, as your message (after the current turn, if one runs). Explain (`⇧⌘U`) has it explain itself in plain words: what it is, whether a PR is open, the fix, what users see change and open questions, through your own `/explain` skill when it runs on Claude Code and has one. Summary (`⇧⌘B`) has it say where its work stands: what's done, what's in flight, what waits on you, and its links.
 - **Task progress**: the agent's to-do list as a pill over the message box (`3/10 tasks`); click it for the list.
 - **Subagents and background commands**: a strip over the message box shows what's still running; open one in its own tab, or stop it.
 - **Moving around**: the stepper at the top right jumps from prompt to prompt and lists them all; `⌥↑` and `⌥↓` do the same (add `⇧` for every message).
@@ -114,3 +115,5 @@ Archive puts a finished chat away: it leaves the sidebar, the board and the orch
 ## Import a chat
 
 `⇧⌘I`, or Import a chat on the New task page, lists your agents' chats on this Mac. Pick one and the project to file it under: it becomes a worker that carries on the same agent session, in the folder it ran in.
+
+Its transcript holds what you and the agent said. What the agent's app added as if you had said it isn't shown as yours: a background task finishing is a quiet line in the agent's reply, a compaction is a line between turns, and context the app injected (reminders, the file open in your editor) is left out.
