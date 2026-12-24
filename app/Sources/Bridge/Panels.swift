@@ -42,6 +42,8 @@ struct MemoryView: View {
 
     var header: some View {
         PageHeader(title: "Memory", subtitle: "Shared by Claude Code, Codex, Cursor and Devin, one memory per project", icon: "book.closed") {
+            LinkButton("Rules for every project") { model.openSettings(.rules) }
+                .help("Settings › Rules: the house rules every agent reads, in every project")
             if model.memoryTab == "memories" {
                 projectPicker
                 actions
