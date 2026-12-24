@@ -737,7 +737,7 @@ struct BoardCard: View {
         let pr = model.pr(for: session.prUrl)
         VStack(alignment: .leading, spacing: 9) {
             HStack(spacing: 6) {
-                Text(session.isTask ? "TASK" : "SLACK").font(T.mono(10, .semibold)).foregroundStyle(session.isTask ? T.accent : T.slack)
+                if !session.isTask { Text("SLACK").font(T.mono(10, .semibold)).foregroundStyle(T.slack) }
                 if !session.issueKey.isEmpty && !model.noLinear(session) && !session.title.hasPrefix(session.issueKey) { Text(session.issueKey).font(T.mono(11)).foregroundStyle(T.text3).fixedSize() }
                 ProjectChip(session: session).lineLimit(1)
                 Spacer(minLength: 4)
@@ -756,10 +756,11 @@ struct BoardCard: View {
             if !session.snippet.isEmpty {
                 Text(session.snippet).font(T.ui(12)).foregroundStyle(T.text2).lineLimit(2)
             }
+            // The icon and outline already say where it stands: only what it
+            // asks you, or what it's doing while it works.
             if model.isAwaiting(session) {
-                Label(session.askedFor.isEmpty ? "Waiting on you" : session.askedFor, systemImage: "hand.raised.fill")
-                    .font(T.ui(11.5, .medium)).foregroundStyle(T.orange).lineLimit(1)
-            } else if !session.statusLine.isEmpty {
+                if !session.askedFor.isEmpty { Text(session.askedFor).font(T.ui(11.5, .medium)).foregroundStyle(T.orange).lineLimit(1) }
+            } else if model.isLive(session) && !session.statusLine.isEmpty {
                 Text(session.statusLine).font(T.ui(11.5)).foregroundStyle(T.accent).lineLimit(1)
             }
             let ports = model.servers(for: session)
