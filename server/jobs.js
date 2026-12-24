@@ -637,7 +637,8 @@ function checkpointTurn(runId, msgId, dir) {
  * stay in the context for good, every turn. Fresh sessions have nothing to drop.
  */
 function mcpWaitMs(role, config, project = "") {
-  if (mcpPolicy(role, config, project) === "none") return 0;
+  const policy = mcpPolicy(role, config, project);
+  if (policy === "none" || (Array.isArray(policy) && !policy.length)) return 0;
   return Math.max(0, Math.round(Number(harnessOf(config).mcpWaitSec) || 0)) * 1000;
 }
 

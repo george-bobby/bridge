@@ -64,6 +64,10 @@ test("a project's own MCP servers win over Settings › Tokens for its sessions;
   assert.deepEqual(projects.get(id).mcp, { orchestrator: "none" });
   assert.deepEqual(Object.keys(withProject("task", id)), ["hooks"]);
   assert.throws(() => projects.update(id, { mcp: { worker: 3 } }), /all, none or a list/);
+  for (const bad of [["none"], "none", null]) assert.throws(() => projects.update(id, { mcp: bad }), /orchestrator, worker/);
+  projects.update(id, { mcp: { worker: [] } });
+  assert.equal(jobs.mcpWaitMs("task", store.readConfig(), id), 0, "an empty list loads nothing: nothing to wait for");
+  projects.update(id, { mcp: { worker: null } });
 
   projects.update("default", { mcp: { worker: "none" } });
   assert.deepEqual(withProject("task", "default").allowedMcpServers, [], "Default's too");

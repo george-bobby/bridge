@@ -52,8 +52,8 @@ struct ProjectAutomation: View {
                 SSelect(value: p.id, choices: model.projects.map { ($0.id, $0.name) }) { picked.v = $0 }
             }
             .onChange(of: model.projects) { pending.v = [:] }
+            .task(id: p.id) { if mcp.list(.claude, project: p.id).isNull { await mcp.load(.claude, project: p.id) } }
             .task {
-                if mcp.list(.claude).isNull { await mcp.load(.claude) }
                 if let out = try? await API.get("/api/github/accounts") { accounts.v = out["accounts"].array }
                 if model.identity.isNull { await model.loadIdentity() }
             }
@@ -80,11 +80,11 @@ struct ProjectAutomation: View {
     }
 
     func mcpRow(_ p: Project, _ role: String, title: String) -> some View {
-        let servers = mcp.servers(.claude).filter { $0.enabled }
+        let servers = mcp.servers(.claude, project: p.id).filter { $0.enabled }
         let own = p.j["mcp"][role], global = MCPPick(model.config["harness"]["mcp"][role])
         let pick = own.isNull ? global : MCPPick(own)
         return SRow(title: title, detail: "Their tool names ride on every call: load only what \(p.name) needs" + MCPRolesSection.cost(pick, servers)) {
-            MCPPickButton(role: "\(p.id)-\(role)", pick: pick, servers: servers, checking: mcp.checking(.claude), inherited: global, follows: own.isNull,
+            MCPPickButton(role: "\(p.id)-\(role)", pick: pick, servers: servers, checking: mcp.checking(.claude, project: p.id), inherited: global, follows: own.isNull,
                           follow: { Task { await model.updateProject(p.id, ["mcp": [role: NSNull()]]) } }) { v in
                 Task { await model.updateProject(p.id, ["mcp": [role: v.value]]) }
             }
