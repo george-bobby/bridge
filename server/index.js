@@ -229,6 +229,7 @@ async function handle(req, res) {
     res.write(`event: state\ndata: ${json(snapshot())}\n\n`);
     res.write(`event: runs\ndata: ${json({ runs: store.listRunSummaries() })}\n\n`);
     res.write(`event: inbox\ndata: ${json(harness.inbox())}\n\n`);
+    res.write(`event: schedules\ndata: ${json({ schedules: require("./schedules").list() })}\n\n`);
     return;
   }
 
@@ -543,6 +544,25 @@ async function handle(req, res) {
   if ((req.method === "GET" && p === "/api/identity") || (req.method === "POST" && p === "/api/identity/refresh")) {
     if (req.method === "POST") await refreshIdentity();
     return sendJson(res, 200, { ok: true, ...identity.summary() });
+  }
+
+  // --- schedules: a chat's follow-up or a new task at a time or on a repeat (server/schedules.js) ---
+  // The app's alone: sessions can't write here (policy.js BRIDGE_WRITES).
+  if (p === "/api/schedules" || p.startsWith("/api/schedules/")) {
+    const schedules = require("./schedules");
+    try {
+      const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
+      if (req.method === "GET" && p === "/api/schedules") return sendJson(res, 200, { ok: true, schedules: schedules.list() });
+      if (req.method === "POST" && p === "/api/schedules") return sendJson(res, 200, { ok: true, schedule: schedules.create(body) });
+      if (req.method === "POST" && p === "/api/schedules/preview") return sendJson(res, 200, { ok: true, next: schedules.preview(body.when) });
+      const m = p.match(/^\/api\/schedules\/(s-[a-f0-9]+)(\/run)?$/);
+      if (m && req.method === "POST" && m[2]) return sendJson(res, 200, { ok: true, ...(await schedules.runNow(m[1])) });
+      if (m && req.method === "POST") return sendJson(res, 200, { ok: true, schedule: schedules.update(m[1], body) });
+      if (m && req.method === "DELETE" && !m[2]) return sendJson(res, 200, { ok: true, deleted: schedules.remove(m[1]) });
+      return sendJson(res, 404, { ok: false, error: `no schedules route for ${req.method} ${p}` });
+    } catch (e) {
+      return sendJson(res, e.missing ? 404 : e.busy ? 409 : 400, { ok: false, error: String(e.message || e) });
+    }
   }
 
   // --- Settings › Connect: Bridge on your phone through Paseo (server/paseo.js) ---
@@ -1337,10 +1357,11 @@ rules.connect();
 store.seedSeen();
 // Every session died with the last process: settle what it left running
 // before the first render, start what a restart held, then recovery turns
-// lost workers into outcomes.
+// lost workers into outcomes, and schedules run what came due meanwhile.
 store.settleInterrupted();
 jobs.resumeHeld();
 harness.start();
+require("./schedules").start();
 setInterval(pollFiles, 1500).unref();
 pollFiles();
 

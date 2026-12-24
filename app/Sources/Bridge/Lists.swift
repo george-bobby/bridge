@@ -279,6 +279,9 @@ struct SessionMenu: View {
                 }
             }
         }
+        if !s.archived {
+            Section { ScheduleMenuItems(session: s) }
+        }
         Menu {
             if !s.branch.isEmpty { Button { copyToPasteboard(s.branch) } label: { Label("Branch Name", systemImage: "arrow.triangle.branch") } }
             if !s.prUrl.isEmpty { Button { copyToPasteboard(s.prUrl) } label: { Label("Pull Request Link", systemImage: "link") } }

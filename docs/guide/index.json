@@ -4,6 +4,7 @@
   { "id": "workers", "title": "Workers and sessions", "file": "workers.md", "section": "Basics" },
   { "id": "inbox", "title": "Inbox and relay", "file": "inbox.md", "section": "Working" },
   { "id": "artifacts", "title": "Artifacts", "file": "artifacts.md", "section": "Working" },
+  { "id": "schedules", "title": "Schedules", "file": "schedules.md", "section": "Working" },
   { "id": "sources", "title": "Sources", "file": "sources.md", "section": "Working" },
   { "id": "slack", "title": "Connecting Slack", "file": "slack.md", "section": "Working" },
   { "id": "tokens", "title": "Tokens and usage", "file": "tokens.md", "section": "Working" },

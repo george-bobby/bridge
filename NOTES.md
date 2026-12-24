@@ -110,6 +110,25 @@ rather than a project per artifact cluttering a company team; the team's
 Vercel Authentication (Mercor's Enterprise teams protect all deployments) is
 turned off for that project alone. Nothing is published unless you click.
 
+## Schedules
+
+Bridge's server owns the timers (`server/schedules.js`), not the agents or
+launchd. Claude Code's `/loop` and `CronCreate` fire only while an
+interactive session sits idle, and a Bridge turn is a headless process that
+exits at its result; its `/schedule` makes cloud tasks on Anthropic's side.
+Codex's and Cursor's CLIs have no scheduler (Codex's desktop app and
+Cursor's and Devin's clouds do, outside Bridge's sessions). Paseo's schedules
+start fresh Paseo agents and need its daemon; none of these can follow up a
+Bridge chat. launchd's calendar jobs would mean a plist per schedule and a
+curl that fails while the server is down. A run goes through the same paths
+as a message you send or New task, so it works on all four agents with
+relay, the guard and permission modes as they are.
+
+Missed runs: the latest runs once when Bridge is back if it's under 12 hours
+late and nearer its own time than the next run's, else it's logged as missed.
+That keeps a 9:00 catch-up when the lid opens at 9:20, without Friday's
+running on Saturday or yesterday's landing just before today's.
+
 ## Quirks
 
 - **Long argv kills node on this machine.** Any `node script.js <arg>` with an

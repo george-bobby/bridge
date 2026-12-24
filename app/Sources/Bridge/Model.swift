@@ -289,7 +289,7 @@ let statusLabels: [String: String] = [
 // MARK: - Routes
 
 enum Route: Hashable {
-    case home, inbox, slack, board, sessions, pulls, linear, vercel, incidents, granola, datadog, modal, aws, memory, usage, settings
+    case home, inbox, slack, board, sessions, pulls, linear, vercel, incidents, granola, datadog, modal, aws, memory, schedules, usage, settings
     /// New task: the composer as its own page, like a fresh chat.
     case compose
     case session(String)
@@ -315,6 +315,7 @@ enum Route: Hashable {
         case .modal: return "Modal"
         case .aws: return "AWS"
         case .memory: return "Memory"
+        case .schedules: return "Schedules"
         case .settings: return "Settings"
         case .compose: return "New task"
         case .session: return "Session"
@@ -1679,6 +1680,7 @@ final class AppModel {
         case "mcp": MCPStore.shared.changed(d["agent"].string, live: paneRuns.union([openId]))
         case "identity": identity = d
         case "mobile": ConnectStore.shared.changed(d)
+        case "schedules": ScheduleStore.shared.changed(d)
         case "queue": withAnimation(M.snappy) { queues[d["runId"].string] = d["queue"].array }
         case "delta":
             // Tokens stream at dozens a second: patched into the chat held

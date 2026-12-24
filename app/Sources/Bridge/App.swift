@@ -25,7 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// Dev aid: render every page of the window to PNGs, for checking the UI
     /// without screen-recording permission. `BRIDGE_SNAPSHOT_DIR=/tmp/x Bridge`.
     private func snapshots(to dir: String) {
-        let routes: [(String, Route)] = [("home", .home), ("board", .board), ("sessions", .sessions), ("archived", .sessions), ("pulls", .pulls), ("linear", .linear), ("vercel", .vercel), ("incidents", .incidents), ("granola", .granola), ("datadog", .datadog), ("modal", .modal), ("aws", .aws), ("inbox", .inbox), ("inbox-decisions", .inbox), ("inbox-activity", .inbox), ("memory", .memory), ("memory-project", .memory), ("slack", .slack), ("usage", .usage), ("settings", .settings), ("compose", .compose), ("settings-general", .settings), ("settings-agents", .settings), ("agent-config", .settings), ("agent-config-error", .settings), ("agent-config-changed", .settings), ("settings-rules", .settings), ("settings-servers", .settings), ("settings-skills", .settings), ("skill-edit", .settings), ("settings-plugins", .settings), ("settings-tokens", .settings), ("settings-savers", .settings), ("tokens-mcp", .settings), ("mcp-tools", .settings), ("mcp-add", .settings), ("settings-sources", .settings), ("settings-projects", .settings), ("settings-connect", .settings), ("connect-qr", .settings), ("settings-shortcuts", .settings), ("settings-advanced", .settings), ("settings-docs", .settings), ("restart", .settings), ("restart-owed", .settings)]
+        let routes: [(String, Route)] = [("home", .home), ("board", .board), ("sessions", .sessions), ("archived", .sessions), ("pulls", .pulls), ("linear", .linear), ("vercel", .vercel), ("incidents", .incidents), ("granola", .granola), ("datadog", .datadog), ("modal", .modal), ("aws", .aws), ("inbox", .inbox), ("inbox-decisions", .inbox), ("inbox-activity", .inbox), ("memory", .memory), ("memory-project", .memory), ("schedules", .schedules), ("schedule-edit", .schedules), ("schedule-new", .schedules), ("slack", .slack), ("usage", .usage), ("settings", .settings), ("compose", .compose), ("settings-general", .settings), ("settings-agents", .settings), ("agent-config", .settings), ("agent-config-error", .settings), ("agent-config-changed", .settings), ("settings-rules", .settings), ("settings-servers", .settings), ("settings-skills", .settings), ("skill-edit", .settings), ("settings-plugins", .settings), ("settings-tokens", .settings), ("settings-savers", .settings), ("tokens-mcp", .settings), ("mcp-tools", .settings), ("mcp-add", .settings), ("settings-sources", .settings), ("settings-projects", .settings), ("settings-connect", .settings), ("connect-qr", .settings), ("settings-shortcuts", .settings), ("settings-advanced", .settings), ("settings-docs", .settings), ("restart", .settings), ("restart-owed", .settings)]
         let browser = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_URL"]
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 8_000_000_000)
@@ -84,6 +84,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 // Memory's Requests; memory-project: Edit on the newest request, its project's Memories with it open (Default's without one).
                 if name == "memory" { model.memoryTab = "requests" }
                 if name == "memory-project" { let p = model.memoryProposals.first; model.openMemory(p?["project"].string ?? AppModel.rootId, proposal: p?["name"].string ?? "") }
+                // The schedule sheet: the first schedule open, and a new task schedule.
+                ScheduleStore.shared.draft = name == "schedule-edit" ? ScheduleStore.shared.list.first.map { ScheduleDraft($0) } : name == "schedule-new" ? ScheduleDraft(project: model.projects.last?.id ?? AppModel.rootId) : nil
                 if name == "split" { model.splitRight(); model.splitRight() }
                 if name == "split4" { for _ in 0..<3 { model.splitRight() } }
                 // Two sessions side by side, the first with its details drawer.
@@ -323,6 +325,8 @@ let navOrder: [(label: String, icon: String, route: Route)] = [
     ("Sessions", "rectangle.stack", .sessions),
     ("Memory", "book.closed", .memory),
 ] + SourceKind.allCases.map { ($0.label, $0.icon, $0.route) } + [
+    // After the sources: ⌘1…⌘9 keep the pages they had.
+    ("Schedules", "clock", .schedules),
     ("Usage", "gauge.with.dots.needle.50percent", .usage),
 ]
 
@@ -443,6 +447,7 @@ struct RootView: View {
         .overlay { if let s = model.mcpSheet { MCPSheetHost(sheet: s).transition(.opacity) } }
         .overlay { if let a = model.archiveAsk { ArchiveSheet(ask: a).padding(.top, 120).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).transition(.opacity) } }
         .overlay { if let a = model.pairAsk { PairSheet(ask: a).padding(.top, 120).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).transition(.opacity) } }
+        .overlay { ScheduleSheetHost() }
         .overlay(alignment: .bottom) { ToastView() }
         .overlay { if !model.connected && !model.everConnected { ConnectingView().transition(.opacity) } }
         .animation(M.snappy, value: model.paletteOpen)
@@ -470,6 +475,7 @@ struct RootView: View {
         case .modal: ModalView()
         case .aws: AWSView()
         case .memory: MemoryView()
+        case .schedules: SchedulesView()
         case .settings: SettingsView()
         case .compose: ComposePage()
         case .session, .project, .git: ChatPage()
