@@ -638,11 +638,6 @@ struct PaneHeader: View {
                 Text(model.sessionTitle(pane.run))
                     .font(T.ui(13, .semibold)).foregroundStyle(focused ? T.text : T.text2)
                     .lineLimit(1).truncationMode(.tail)
-                if live {
-                    Group { if narrow { LiveIcon(size: 10) } else { LiveBadge() } }
-                        .fixedSize()
-                        .transition(.scale.combined(with: .opacity))
-                }
                 Spacer(minLength: 6)
             }
             .frame(maxHeight: .infinity)

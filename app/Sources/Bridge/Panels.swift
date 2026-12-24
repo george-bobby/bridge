@@ -295,7 +295,7 @@ struct MemoryProposalRow: View {
 
     var chips: some View {
         HStack(spacing: 8) {
-            Chip(text: p["updates"].bool ? "Update" : "New memory", icon: "book.closed.fill", tint: T.accent)
+            Chip(text: p["updates"].bool ? "Update" : "New", icon: "book.closed.fill", tint: T.accent)
             if let type = p["type"].nonEmpty { Chip(text: type) }
             Text(verbatim: "\(p["projectName"].nonEmpty ?? p["project"].string) · \(p["name"].string)").font(T.ui(12.5, .medium)).foregroundStyle(T.text2).lineLimit(1)
             Spacer()
