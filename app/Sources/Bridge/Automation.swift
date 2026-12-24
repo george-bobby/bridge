@@ -32,8 +32,8 @@ struct ProjectAutomation: View {
     var body: some View {
         if let p = project {
             SSection(title: "Automation", detail: "What workers in \(p.name) do without asking. Slack, Linear and new threads always stay drafts") {
-                if Prefs.hit(q, "relay orchestrator outcomes approvals digest workers project") {
-                    SRow(title: "Relay", detail: "Workers' outcomes go to \(p.name)'s orchestrator, which handles their routine approvals and leaves you a digest; off, approvals and questions wait for you. Also the orchestrator panel's switch") {
+                if Prefs.hit(q, "relay orchestrator outcomes approvals workers project") {
+                    SRow(title: "Relay", detail: "Workers' outcomes go to \(p.name)'s orchestrator, which handles their routine approvals, logged in Inbox › Activity; off, approvals and questions wait for you. Also the orchestrator panel's switch") {
                         SToggle(on: Binding(get: { p.relay }, set: { v in Task { await model.setRelay(p.id, v) } }))
                     }
                 }

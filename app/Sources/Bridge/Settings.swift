@@ -141,7 +141,7 @@ struct SettingEntry {
         .init(pane: .agents, title: "Default permissions", words: "default permissions permission mode access", query: "default permissions"),
         .init(pane: .agents, title: "Default thinking", words: "default thinking effort reasoning", query: "default thinking"),
 
-        .init(pane: .projects, title: "Relay", words: "relay orchestrator outcomes approvals digest workers project", query: "relay"),
+        .init(pane: .projects, title: "Relay", words: "relay orchestrator outcomes approvals workers project", query: "relay"),
         .init(pane: .projects, title: "Automation", words: "automation auto merge review resolve rebase decide workers project github account linear team", query: "automation"),
         .init(pane: .rules, title: "Common rules", words: "common rules house rules instructions prompt worktree rebase branch pr ticket linear capture markdown edit", query: "common rules"),
         .init(pane: .tokens, title: "MCP servers in Bridge sessions", words: "mcp servers tools tokens bridge sessions orchestrator workers", query: "mcp servers"),

@@ -45,7 +45,7 @@ function baseUrl() {
   return `http://127.0.0.1:${port || 4319}`;
 }
 
-/** Who's calling: what the orchestrator merges or decides is tagged in the user's digest. */
+/** Who's calling: what the orchestrator merges or decides is tagged in the user's Activity. */
 const BY = process.env.BRIDGE_ROLE === "orchestrator" ? "orchestrator" : "";
 /** Who decides an Inbox item: a session, never the user (the app sends no `by`). */
 const DECIDER = BY || "worker";

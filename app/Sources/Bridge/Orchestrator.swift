@@ -173,7 +173,7 @@ struct RelaySwitch: View {
     let projectId: String
     var compact = false
 
-    static let help = "On: its workers' outcomes come to this orchestrator, which handles their routine approvals and leaves you a digest. Off: approvals and questions wait for you"
+    static let help = "On: its workers' outcomes come to this orchestrator, which handles their routine approvals, logged in Inbox › Activity. Off: approvals and questions wait for you"
 
     var body: some View {
         let on = model.project(projectId)?.relay ?? false
