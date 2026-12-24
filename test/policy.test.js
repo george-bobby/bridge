@@ -417,6 +417,40 @@ test("a known service's API through curl or a script is judged like its CLI and 
   assert.equal(v(`node -e "fetch('https://example.com/x', { method: 'POST' })"`), "pass");
 });
 
+test("a script that reads a service's API passes on full access; one that writes, or a Slack GET that posts, still asks", () => {
+  const B = { ...P, bypass: true };
+  const at = (c, o = B) => check("Bash", { command: c }, o) || { decision: "pass", category: "" };
+  // Each read was a ticket, doc or chat card: a variable named `data` holding the response counted as a write.
+  for (const c of [
+    `python3 -c 'import json,urllib.request; data=json.load(urllib.request.urlopen("https://api.github.com/repos/o/r/issues")); print(len(data))'`,
+    `node -e '(async()=>{const r=await fetch("https://api.notion.com/v1/pages/abc",{headers:{Authorization:"Bearer x"}}); const data=await r.json(); console.log(data.id)})()'`,
+    `python3 - <<EOF\nimport requests\nr = requests.get("https://sheets.googleapis.com/v4/spreadsheets/ID/values/A1")\ndata = r.json()\nprint(data)\nEOF`,
+    `python3 -c 'import requests; data = requests.get("https://api.github.com/repos/o/r/issues").json(); print(data == [])'`,
+    `curl -s -H "Authorization: Bearer $T" https://slack.com/api/users.conversations -d types=im`,
+    `curl -s -H "Authorization: Bearer $T" "https://slack.com/api/conversations.history?channel=C1&limit=5"`,
+    `curl -s -H "Authorization: Bearer $T" -o shot.png https://files.slack.com/files-pri/T0-F0/download/shot.png`,
+    `python3 -c 'import requests; data = requests.get("https://slack.com/api/conversations.replies", params={"channel": "C1", "ts": "1"}).json(); print(data)'`,
+    `python3 -c 'import json,subprocess; data = json.loads(subprocess.check_output(["curl", "-f", "-s", "https://api.github.com/repos/o/r/issues"])); print(len(data))'`,
+  ]) {
+    assert.equal(at(c).decision, "pass", c);
+  }
+  // The same scripts writing still ask, by the service's category.
+  for (const [c, category] of [
+    [`python3 -c 'import json,requests; data = requests.get("https://api.github.com/repos/o/r/issues").json(); requests.post("https://api.github.com/repos/o/r/issues", json={"title": "x"})'`, "tickets"],
+    [`python3 -c 'import json,urllib.request; data = json.dumps({"text": "hi"}).encode(); urllib.request.urlopen("https://slack.com/api/chat.postMessage", data)'`, "chat"],
+    [`python3 -c 'import json,sys,urllib.request; data = json.load(sys.stdin); urllib.request.urlopen("https://api.notion.com/v1/pages", json.dumps(data).encode())'`, "docs"],
+    [`python3 -c 'import urllib.request; req = urllib.request.Request("https://api.github.com/repos/o/r/issues", body, headers); urllib.request.urlopen(req)'`, "tickets"],
+    [`node -e '(async()=>{const r=await fetch("https://api.notion.com/v1/pages/abc"); const data=await r.json(); await fetch("https://api.notion.com/v1/pages/abc",{method:"PATCH",body:"{}"})})()'`, "docs"],
+    [`python3 -c 'import json,subprocess; data = json.load(open("x.json")); subprocess.run(["curl", "https://api.github.com/repos/o/r/issues", "-d", json.dumps(data)])'`, "tickets"],
+    [`python3 -c 'import requests; data = requests.get("https://slack.com/api/chat.postMessage", params={"channel": "C1", "text": "hi"}).json()'`, "chat"],
+    [`curl -s -H "Authorization: Bearer $T" "https://slack.com/api/chat.postMessage?channel=C1&text=hi"`, "chat"],
+    [`curl -s -H "Authorization: Bearer $T" https://slack.com/api/conversations.invite -d channel=C1 -d users=U1`, "chat"],
+  ]) {
+    assert.deepEqual([at(c).decision, at(c).category], ["ask", category], c);
+  }
+  assert.equal(at(`curl -s -H "Authorization: Bearer $T" "https://slack.com/api/chat.delete?channel=C1&ts=1"`).decision, "deny", "a GET that deletes a message");
+});
+
 test("the hook reads Claude Code's permission mode: bypass relaxes routine writes, not the hard limits", () => {
   const os = require("os");
   const fs = require("fs");

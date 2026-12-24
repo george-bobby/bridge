@@ -557,7 +557,7 @@ function graphqlWrite(text, service, what, policy) {
 }
 
 const SERVICE_API = /^(hooks\.slack\.com\/(services|workflows|triggers)\/|([\w-]+\.)?slack\.com\/api\/|api\.linear\.app\/graphql|api\.notion\.com\/v1\/|[\w-]+\.googleapis\.com\/|api\.github\.com\/)/;
-const SLACK_READ = /^(auth\.test|api\.test|search\.[\w.]+|[\w.]+\.(list|info|history|replies|members|get\w*|lookup\w*))$/;
+const SLACK_READ = /^(auth\.test|api\.test|search\.[\w.]+|users\.conversations|[\w.]+\.(list|info|history|replies|members|get\w*|lookup\w*))$/;
 const GOOGLE_DOCS = /^(docs|sheets|slides|drive|forms|keep|tasks|calendar)\.googleapis\.com$/;
 
 /**
@@ -596,6 +596,23 @@ function serviceWrite(url, { method = "POST", text = null, script = false } = {}
   return undefined;
 }
 
+/**
+ * A GET to Slack's Web API that writes: its methods take their arguments in
+ * the query string, so `chat.postMessage?channel=…&text=…` posts. Judged by
+ * its method as a POST is; a read or a file download passes.
+ */
+function slackGet(url, what, policy) {
+  let u;
+  try {
+    u = new URL(/^[a-z][\w+.-]*:\/\//i.test(url) ? url : `https://${url}`);
+  } catch {
+    return null;
+  }
+  const host = u.hostname.toLowerCase().replace(/\.$/, "");
+  const m = (host === "slack.com" || host.endsWith(".slack.com")) && /^\/api\/([\w.]+)/.exec(u.pathname);
+  return m && !SLACK_READ.test(m[1]) ? gate("chat", what, policy, { hard: /(^|\.)delete\w*$/i.test(m[1]) ? "deletes" : "" }) : null;
+}
+
 /* ------------------------------------------------------- Bridge's own API */
 
 /**
@@ -621,7 +638,11 @@ const LOOP_URL = new RegExp(String.raw`^(?:(https?):\/\/)?(?:[^@\/\s]*@)?${LOOP_
 const BRIDGE_VAR = /^\$\{?BRIDGE_URL\}?(\/[^\s?#'"]*)?/;
 // URLs inside a script (node -e, python -c, a heredoc); loopTarget picks the loopback ones.
 const URL_IN_TEXT = new RegExp(String.raw`(?:https?:\/\/[^\s\/?#'"\x60);&|<>]+|\$\{?BRIDGE_URL\}?)(?:\/[^\s?#'"\x60);&|<>]*)?`, "gi");
-const WRITE_HINT = /\b(POST|PUT|PATCH|DELETE)\b|\bmethod\s*[:=]|\.(post|put|patch|delete)\s*\(|\bdata\s*=|\bbody\s*:|--data|\s-d\s/i;
+// A `data` variable holding a parsed response (`data = r.json()`, `json.load(…)`) reads.
+const WRITE_HINT = /\b(POST|PUT|PATCH|DELETE)\b|\bmethod\s*[:=]|\.(post|put|patch|delete)\s*\(|\bdata\s*=(?!=|\s*(await\s+)?(json\.loads?\s*\(|JSON\.parse\s*\(|[^;\n]*\.json\s*\(\s*\)))|\bbody\s*:|--data|\s-d\s/i;
+// Case matters for these: urllib's positional data makes a POST (`urlopen(url, payload)`,
+// `Request(url, body)`), and so does curl's -d, -F or -T quoted in a script's argv.
+const CASED_HINT = /\b(urlopen|Request)\(\s*[^(),]+,\s*(?![A-Za-z_]\w*\s*=[^=]|\{)\S|["']-[dFT]["']/;
 const INTERPRETER = /(^|[\s;&|(/])(node|nodejs|python[\d.]*|ruby|perl|php|deno|bun|osascript)(\s|$)/;
 
 /** The dashboard's port(s): its .env, and the BRIDGE_URL every session gets. */
@@ -720,7 +741,7 @@ function checkHttp(t, policy, own, seg = "") {
     if (/^:\d*\//.test(urls[0] || "")) urls[0] = `localhost${urls[0]}`;
     if (urls.slice(1).some((a) => /^[^=:\s]+(:?=|==|@)/.test(a) && !/==/.test(a))) body = true;
   }
-  if (!((method && !/^(GET|HEAD|OPTIONS)$/i.test(method)) || body)) return null;
+  if (!((method && !/^(GET|HEAD|OPTIONS)$/i.test(method)) || body)) return strictest(urls.map((u) => slackGet(u, `${t[0]} GET ${u}`.slice(0, 140), policy)));
   const verb = method.toUpperCase() || "POST";
   const what = `${t[0]} ${verb} ${urls[0] || ""}`.slice(0, 140);
   const hard = verb === "DELETE" ? "deletes" : "";
@@ -759,11 +780,16 @@ function checkLoopScript(c, httpSegs, policy, own) {
   }
   const dev = new RegExp(String.raw`/dev/(?:tcp|udp)/${LOOP_HOST}/(\d+)`, "gi");
   for (const m of c.matchAll(dev)) if (PORTS.has(String(Number(m[1])))) return deny("a /dev/tcp connection to Bridge's own port can make any request to its API. A session's writes go through bin/bridge.");
-  if (!INTERPRETER.test(c) || !WRITE_HINT.test(c)) return null;
+  if (!INTERPRETER.test(c)) return null;
+  const writes = WRITE_HINT.test(c) || CASED_HINT.test(c);
   const verb = /\bDELETE\b|\.delete\s*\(/.test(c) ? "DELETE" : "POST";
   const verdicts = [];
   for (const m of c.matchAll(URL_IN_TEXT)) {
     if (httpSegs.some((s) => s.includes(m[0]))) continue;
+    if (!writes) {
+      verdicts.push(slackGet(m[0], `a script calling ${m[0]}`.slice(0, 140), policy));
+      continue;
+    }
     const what = `a script writing to ${m[0]}`.slice(0, 140);
     const target = loopTarget(m[0]) || mobileTarget(m[0]);
     verdicts.push(target ? loopWrite(target, what, policy, own, verb === "DELETE" ? "deletes" : "") : serviceWrite(m[0], { method: verb, text: c, script: true }, what, policy));
