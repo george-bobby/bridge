@@ -344,8 +344,10 @@ function rpcServer(handle) {
       handle(m, m.params || {});
     }
   });
-  process.stdin.on("end", () => process.exit(0));
+  // A process dying on its own (stub:exit) finishes saying why first.
+  process.stdin.on("end", () => dying || process.exit(0));
 }
+let dying = false;
 
 /** `codex app-server`: a thread per process unless resumed. */
 function codex() {
@@ -388,10 +390,17 @@ function devin() {
     update({ sessionUpdate: "tool_call", toolCallId: "t1", title: "Ran ls", kind: "execute", rawInput: { command: "ls" }, _meta: { "cognition.ai/inferenceToolName": "exec" } });
     update({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed", content: [{ type: "content", content: { type: "text", text: "a.txt" } }] });
     words("Devin stub ");
-    // Dies mid-turn, saying why on stderr as Devin logs it (an INFO line the server leaves out, then the error).
+    // Dies mid-turn, saying why on stderr as Devin logs it (an INFO line the
+    // server leaves out, then the error), the error only after stdout has
+    // closed: the order a loaded machine can deliver them in.
     if (d.exit) {
-      process.stderr.write("2026-12-24T23:36:00Z INFO agent: turn started\n2026-12-24T23:36:01Z ERROR agent: Permission denied: not on your team's IP allowlist\n");
-      process.exit(1);
+      dying = true;
+      process.stderr.write("2026-12-24T23:36:00Z INFO agent: turn started\n");
+      process.stdout.end(() => setTimeout(() => {
+        process.stderr.write("2026-12-24T23:36:01Z ERROR agent: Permission denied: not on your team's IP allowlist\n");
+        process.exit(1);
+      }, 300));
+      return;
     }
     if (d.wait) await sleep(Number([].concat(d.wait)[0]) * 1000);
     if (d.report && process.env.BRIDGE_REPORT) writeReport([].concat(d.report)[0], d);

@@ -2006,6 +2006,9 @@ function wire(child, runId, msgId, kind, gate = null) {
         t.status = "stopped";
         t.endedAt = Date.now();
       }
+      // A process that dies says why on stderr, which can land after the
+      // result its adapter made up on stdout's end: by now it's all in.
+      if (m.state === "error" && !m.error && (job.result || {}).subtype === "error") m.error = failure("error", stderr);
       if (m.state === "running") {
         m.state = why === "stopped" ? "stopped" : "error";
         m.usage = { ...usage };

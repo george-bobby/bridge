@@ -602,11 +602,12 @@ test("a Devin turn streams over ACP as it runs, and its next turn loads the same
 test("a Devin process that dies mid-turn says why: its error line, not its INFO, and no protocol words", async () => {
   const t = await spawnTask("devin dies", "stub:exit", { opts: { agent: "devin", permissionMode: "acceptEdits" } });
   await waitFor(async () => (await api("GET", `/api/runs/${t.taskId}`)).run.messages.some((m) => m.role === "assistant" && m.state === "error"), 15000, "the failed turn");
+  // Its reason comes on stderr after stdout has closed: it's there once the turn has ended.
+  await waitFor(idle(t.taskId), 10000, "idle");
   const m = (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((x) => x.role === "assistant").pop();
   assert.equal(m.text, "Devin stub");
   assert.match(m.error, /ERROR agent: Permission denied: not on your team's IP allowlist/);
   assert.doesNotMatch(m.error, /INFO/);
-  await waitFor(idle(t.taskId), 10000, "idle");
   await api("POST", `/api/runs/${t.taskId}/archive`, {});
 });
 
