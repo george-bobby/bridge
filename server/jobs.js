@@ -121,7 +121,8 @@ const NOT_PERMISSION = new Set(["AskUserQuestion", "ExitPlanMode"]);
  * Every allow/deny prompt a live session is blocked on, oldest first: the
  * Inbox's Approval items. `always` is offered only when the agent sent
  * permission suggestions (Claude Code's own prompts); the guard's hard-gate
- * asks come without any, so they are allowed once at a time.
+ * asks come without any, so they are allowed once at a time. `routine`: the
+ * Inbox's Approve All may allow it (relay.routine).
  */
 function pendingPermissions() {
   return liveAsks()
@@ -136,7 +137,7 @@ function liveAsks() {
     for (const [askId, e] of j.asks || []) {
       if (!e.ask || e.auto) continue;
       const a = e.ask;
-      out.push({ runId, askId, tool: a.tool, display: a.display, detail: a.detail, description: a.description, reason: a.reason, blockedPath: a.blockedPath, command: commandOf(e.input), summary: askSummary(a), askedAt: a.askedAt, always: a.suggestions.length > 0, questions: a.questions, plan: a.plan });
+      out.push({ runId, askId, tool: a.tool, display: a.display, detail: a.detail, description: a.description, reason: a.reason, blockedPath: a.blockedPath, command: commandOf(e.input), summary: askSummary(a), askedAt: a.askedAt, always: a.suggestions.length > 0, routine: !!e.routine, questions: a.questions, plan: a.plan });
     }
   }
   return out.sort((x, y) => x.askedAt - y.askedAt);
@@ -1542,6 +1543,7 @@ function wire(child, runId, msgId, kind, gate = null) {
     const on = covered(runId, job.project);
     const bypass = job.permissionMode === "bypassPermissions";
     const verdict = NOT_PERMISSION.has(tool) ? null : guardVerdict(runId, job, tool, input, { project, on, bypass });
+    job.asks.get(askId).routine = relay.routine({ tool, input, verdict, requiresUser: ask.requiresUser, reason: ask.reason });
     const own = /\(harness write policy\)/.test(ask.reason) ? "" : ask.reason;
     const auto = relay.live(on, { tool, input, verdict, bypass, requiresUser: ask.requiresUser, reason: own, detail }, { user: USER });
     if (auto) {

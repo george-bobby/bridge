@@ -22,7 +22,7 @@ watch and steer all of it.
 
 - **An orchestrator beside every chat**: a panel on the right that follows the chat's project, with its Source Control a click away, **Explain** for the chat in front of you and **Summary** for where everything stands.
 - **Relay**: one switch per project runs its workers on their own: Bridge decides what they ask (Slack posts still wait for you), the orchestrator handles their outcomes, and what relay settles shows in Inbox › Activity without asking for you.
-- **An Inbox for what's yours**: Asks waiting on you, Decisions you set aside to tick off later, and Activity.
+- **An Inbox for what's yours**: Asks waiting on you, Decisions you set aside to tick off later, and Activity; right-click it to mark all read, approve routine prompts or deny all at once.
 - **A board of sessions** that move on their own: Backlog, In Progress, Needs You, In Review, Done.
 - **Chats like a chat app**: streaming, steer or queue a message mid-turn, a stop button, selectable text, inline diffs, tool output, Allow/Deny cards.
 - **Retry, fork and resume**: send a prompt again, putting back the files it changed if you like (Bridge checkpoints a worker's files every turn), fork a worker's chat from any reply into a worktree of its own, and pick up a turn that failed partway.

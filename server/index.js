@@ -243,7 +243,7 @@ async function handle(req, res) {
 
   // --- the harness ---------------------------------------------------------
   // What bin/bridge and the Inbox talk to. Same origin rules as every other route.
-  if (p === "/api/tasks" || p.startsWith("/api/tasks/") || p === "/api/inbox" || p === "/api/catchup" || p.startsWith("/api/decisions/") || p.startsWith("/api/todos") || p === "/api/brief" || p === "/api/explain") {
+  if (p === "/api/tasks" || p.startsWith("/api/tasks/") || p === "/api/inbox" || p === "/api/inbox/bulk" || p === "/api/catchup" || p.startsWith("/api/decisions/") || p.startsWith("/api/todos") || p === "/api/brief" || p === "/api/explain") {
     try {
       const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
       const ok = (extra) => sendJson(res, 200, { ok: true, ...extra });
@@ -253,6 +253,7 @@ async function handle(req, res) {
         return ok(await harness.spawnTask({ repo: body.repo, title: body.title, brief: body.brief, branch: body.branch, base: body.base, workspace: body.workspace, opts: body.opts, mode: body.mode, start: body.start !== false }));
       }
       if (req.method === "GET" && p === "/api/inbox") return ok(harness.inbox());
+      if (req.method === "POST" && p === "/api/inbox/bulk") return ok(await harness.bulk(String(body.action || ""), Array.isArray(body.ids) ? body.ids.slice(0, 500) : []));
       if (req.method === "GET" && p === "/api/catchup") return ok(harness.catchup(url.searchParams.get("since") || "8h"));
       if (req.method === "POST" && p === "/api/brief") return ok(harness.brief({ since: String(body.since || "8h"), orchestrator: String(body.orchestrator || "") }));
       if (req.method === "POST" && p === "/api/explain") return ok(harness.explain({ orchestrator: String(body.orchestrator || ""), runId: String(body.runId || "") }));

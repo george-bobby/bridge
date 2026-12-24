@@ -982,6 +982,47 @@ async function settle(d, { answer, action, by }) {
   return rec;
 }
 
+/**
+ * The Inbox's bulk actions (its sidebar row's menu and the page's ⋯), on
+ * exactly the items you confirmed: `ids` are decision ids and live prompts'
+ * askIds, each judged again here, and nothing that arrived since is touched.
+ *   approve      allows Claude Code's own prompts once (`routine`); a write
+ *                the guard puts to you on its exact payload, a deletion and
+ *                every action request stay for you, one by one
+ *   deny         denies every live prompt and declines every action request
+ *                (to your Decisions, as Decline does)
+ *   recommended  answers each report question that has one recommended
+ *                option with it (`pick`), as relay does
+ * Counts what it did: `prompts` and `asks` acted on, `skipped` (not this
+ * action's to take) and `gone` (already answered, or its session stopped).
+ */
+async function bulk(action, ids = []) {
+  if (!["approve", "deny", "recommended"].includes(action)) throw new Error(`no such bulk action: ${action}`);
+  const want = new Set(ids.map(String));
+  const live = jobs.pendingPermissions().filter((p) => want.has(p.askId));
+  const asks = tasks.openDecisions().filter((d) => want.has(d.id));
+  const out = { prompts: 0, asks: 0, skipped: 0, gone: want.size - live.length - asks.length };
+  const run = async (key, fn) => {
+    try {
+      await fn();
+      out[key]++;
+    } catch {
+      out.gone++;
+    }
+  };
+  for (const p of live) {
+    if (action === "recommended" || (action === "approve" && !p.routine)) out.skipped++;
+    else await run("prompts", () => jobs.answerAsk(p.runId, p.askId, { behavior: action === "approve" ? "allow" : "deny" }));
+  }
+  for (const d of asks) {
+    const answer = action === "recommended" && relay.pick(d.kind, tasks.parseAsk(d.text));
+    if (action === "deny" ? d.kind !== "action" : !answer) out.skipped++;
+    else await run("asks", () => decide(d.id, answer ? { answer } : { action: "dismiss" }));
+  }
+  bus.broadcast("inbox", inbox());
+  return out;
+}
+
 /* --------------------------------------------------------------- cleanup */
 
 /** Another live task working in this task's checkout (it adopted it, or holds it as its own), if any. */
@@ -1166,7 +1207,11 @@ function inbox() {
     if (!titles.has(id)) titles.set(id, titleOf(id));
     return titles.get(id);
   };
-  const decisions = tasks.openDecisions().map((d) => ({ ...d, ...tasks.parseAsk(d.text), title: t(d.taskId) }));
+  // `pick`: the answer Answer All with Recommended sends, for a question with one recommended option.
+  const decisions = tasks.openDecisions().map((d) => {
+    const ask = tasks.parseAsk(d.text);
+    return { ...d, ...ask, pick: relay.pick(d.kind, ask) || "", title: t(d.taskId) };
+  });
   const todos = tasks.todos().filter((x) => !x.done).map((x) => ({ ...x, ...tasks.parseAsk(x.text), title: x.taskId ? t(x.taskId) : "" }));
   // Allow/deny prompts live sessions are blocked on, answered with POST /api/runs/:id/answer.
   const permissions = (env.demo ? require("./demo").permissions() : jobs.pendingPermissions()).map((p) => ({ ...p, title: p.title || t(p.runId) }));
@@ -1316,6 +1361,7 @@ module.exports = {
   resume,
   declare,
   decide,
+  bulk,
   cleanup,
   archive,
   autoArchive,

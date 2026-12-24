@@ -79,12 +79,14 @@ function recommended(ask) {
   return rec.length === 1 ? rec[0] : null;
 }
 
-/** Whether Bridge answers a report's question itself, and with what ("B) label"). */
-function autoAnswer(on, kind, ask) {
-  if (!on || kind !== "question") return null;
-  const r = recommended(ask);
+/** A report question's recommended option as its answer ("B) label"), or null: what relay and the Inbox's Answer All with Recommended send. */
+function pick(kind, ask) {
+  const r = kind === "question" && recommended(ask);
   return r ? `${r.key}) ${r.label}` : null;
 }
+
+/** Whether Bridge answers a report's question itself, and with what ("B) label"). */
+const autoAnswer = (on, kind, ask) => (on ? pick(kind, ask) : null);
 
 /**
  * A live AskUserQuestion: answers for every question when each has exactly one
@@ -112,6 +114,18 @@ function deletesData({ tool, input = {}, reason = "" } = {}) {
   if (/\brm\b|\bremov|\bdelet/i.test(String(reason))) return true;
   const c = String(input.command || "");
   return tool === "Bash" && (RISKY.test(c) || RISKY_SQL.test(c));
+}
+
+/**
+ * Whether the Inbox's Approve All may allow a live prompt left to you: only
+ * Claude Code's own prompt for a call the guard lets through. Never a call
+ * the guard puts to you on its exact payload (Slack, Linear and doc writes,
+ * merges, destructive git, other outward writes), a deletion, a question or
+ * plan, or a prompt only a person can answer.
+ */
+function routine({ tool, input = {}, verdict = null, requiresUser = false, reason = "" } = {}) {
+  if (tool === "AskUserQuestion" || tool === "ExitPlanMode" || verdict || requiresUser || /\(harness write policy\)/.test(String(reason))) return false;
+  return !deletesData({ tool, input, reason });
 }
 
 /**
@@ -211,4 +225,4 @@ function line(on, { user = "the user" } = {}) {
     : `Relay is off: workers' outcomes go to ${user}'s Inbox, not to you.`;
 }
 
-module.exports = { covers, working, gate, denyReason, autoAnswer, autoQuestions, live, deletesData, ciGreen, mergeRefusal, line };
+module.exports = { covers, working, gate, denyReason, pick, autoAnswer, autoQuestions, live, routine, deletesData, ciGreen, mergeRefusal, line };
