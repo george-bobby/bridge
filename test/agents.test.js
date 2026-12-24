@@ -1,7 +1,7 @@
 // The Codex, Cursor and Devin adapters (server/agents.js) on recorded output:
 // Devin's ACP session (streamed text, steps, subagents, a model call's
-// context and window, the turn's ACUs, modes and models on resume), and what
-// the window held on Codex's and Cursor's last call.
+// context and window, the turn's ACUs, modes and models on resume), Codex's
+// app server (deltas, sandboxes, its token counts) and Cursor's partial output.
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const fs = require("fs");
@@ -11,7 +11,6 @@ const path = require("path");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-agents-"));
 process.env.BRIDGE_DATA_DIR = tmp;
 process.env.BRIDGE_ENV_FILE = path.join(tmp, "none.env");
-process.env.CODEX_HOME = path.join(tmp, "codex");
 const agents = require("../server/agents");
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
@@ -149,43 +148,96 @@ test("a Devin subagent's steps go to its task, not the parent's transcript", () 
   assert.equal(evs[0].message.content[0].content, "42");
 });
 
-test("Codex: the last call's prompt and window come from its session log, cached input apart", () => {
-  const thread = "01a2a7c8-dc3d-7f20-b2fe-79f3b569ea05";
-  const day = path.join(process.env.CODEX_HOME, "sessions", "2026", "12", "24");
-  fs.mkdirSync(day, { recursive: true });
-  const count = (input, cached) => JSON.stringify({ type: "event_msg", payload: { type: "token_count", info: { total_token_usage: { input_tokens: 35520 }, last_token_usage: { input_tokens: input, cached_input_tokens: cached, output_tokens: 11 }, model_context_window: 258400 } } });
-  fs.writeFileSync(path.join(day, `rollout-2026-12-24T16-51-28-${thread}.jsonl`), [count(17721, 0), JSON.stringify({ type: "event_msg", payload: { type: "agent_message" } }), count(17799, 17664), ""].join("\n"));
-  const ad = agents.adapter("codex");
-  ad.line(JSON.stringify({ type: "thread.started", thread_id: thread }));
-  const result = ad.line(JSON.stringify({ type: "turn.completed", usage: { input_tokens: 35520, cached_input_tokens: 17664, output_tokens: 48 } })).at(-1);
-  assert.deepEqual(result.usage, { input_tokens: 17856, output_tokens: 48, cache_read_input_tokens: 17664 });
-  assert.equal(result.context, 17799);
-  assert.deepEqual(Object.values(result.modelUsage), [{ contextWindow: 258400 }]);
+test("Codex over its app server: the reply streams as deltas, each call's prompt and window as Codex counts them", () => {
+  const sent = [];
+  const ad = agents.adapter("codex", { send: (m) => sent.push(m), workdir: "/w", permissionMode: "acceptEdits", model: "gpt-6-luna", effort: "low", memoryDir: "/mem", taskDir: "/task" });
+  const feed = (...msgs) => msgs.flatMap((m) => ad.line(JSON.stringify(m)));
+  const last = () => sent.filter((m) => m.method && m.id != null).at(-1);
+  const reply = (result) => feed({ jsonrpc: "2.0", id: last().id, result });
+  const note = (method, params) => ({ jsonrpc: "2.0", method, params: { threadId: "th1", turnId: "tu1", ...params } });
+  ad.prompt("Read a.txt and b.txt, then add the numbers.");
+  assert.equal(last().method, "initialize");
+  reply({ userAgent: "codex" });
+  assert.equal(sent.at(-2).method, "initialized");
+  assert.deepEqual(last().params, { cwd: "/w", approvalPolicy: "never", model: "gpt-6-luna" }, "thread/start");
+  const opened = reply({ thread: { id: "th1" } });
+  assert.deepEqual(opened[0], { type: "system", subtype: "init", session_id: "th1", bridgeAgent: "codex" }, "the thread id goes to the chat with the prompt");
+  assert.equal(last().method, "turn/start");
+  assert.deepEqual(last().params.sandboxPolicy, { type: "workspaceWrite", writableRoots: ["/mem", "/task"], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false }, "accept-edits: the folder, the memory and the report");
+  assert.deepEqual([last().params.approvalPolicy, last().params.model, last().params.effort], ["never", "gpt-6-luna", "low"]);
+  assert.deepEqual(reply({ turn: { id: "tu1", status: "inProgress" } }), []);
 
-  const gone = agents.adapter("codex");
-  gone.line(JSON.stringify({ type: "thread.started", thread_id: "no-log" }));
-  const r = gone.line(JSON.stringify({ type: "turn.completed", usage: { input_tokens: 10 } })).at(-1);
-  assert.equal(r.subtype, "success");
-  assert.equal(r.context, undefined, "no log, no guess");
+  const cmd = { type: "commandExecution", id: "exec-1", command: "/bin/zsh -lc 'cat a.txt b.txt'", status: "inProgress", aggregatedOutput: null, exitCode: null };
+  let evs = feed(note("item/started", { item: { type: "userMessage", id: "u1" } }), note("item/started", { item: cmd }));
+  assert.deepEqual(evs.map((e) => e.message.content[0]), [{ type: "tool_use", id: "exec-1", name: "Bash", input: { command: "cat a.txt b.txt" } }], "the command shows as it starts");
+  evs = feed(note("item/completed", { item: { ...cmd, status: "completed", aggregatedOutput: "42\n58\n", exitCode: 0 } }));
+  assert.deepEqual(evs[0].message.content[0], { type: "tool_result", tool_use_id: "exec-1", content: "42\n58\n", is_error: false });
+  const tokens = (last, total) => note("thread/tokenUsage/updated", { tokenUsage: { total: { totalTokens: total }, last, modelContextWindow: 258400 } });
+  const first = { totalTokens: 17761, inputTokens: 17724, cachedInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 37, reasoningOutputTokens: 0 };
+  evs = feed(tokens(first, 17761), tokens(first, 17761));
+  assert.equal(streamed(evs, "message_delta").length, 1, "each call counted once");
+  assert.equal(streamed(evs, "message_delta")[0].context_window, 258400);
+
+  evs = feed(note("item/started", { item: { type: "agentMessage", id: "m1", text: "" } }), ...["The sum", " is ", "100."].map((delta) => note("item/agentMessage/delta", { itemId: "m1", delta })));
+  assert.deepEqual(streamed(evs, "content_block_delta").map((e) => e.delta.text), ["The sum", " is ", "100."], "word by word, before the message is whole");
+  evs = feed(note("item/completed", { item: { type: "agentMessage", id: "m1", text: "The sum is 100." } }));
+  assert.deepEqual(evs.map((e) => e.event.type), ["content_block_stop"], "its whole copy only closes the block");
+  feed(tokens({ totalTokens: 17818, inputTokens: 17802, cachedInputTokens: 17664, cacheWriteInputTokens: 0, outputTokens: 16, reasoningOutputTokens: 0 }, 35579));
+  const result = feed(note("turn/completed", { turn: { id: "tu1", status: "completed" } })).at(-1);
+  assert.equal(result.type, "result");
+  assert.equal(result.result, "The sum is 100.");
+  assert.deepEqual(result.usage, { input_tokens: 17724 + 138, output_tokens: 53, cache_read_input_tokens: 17664 });
+  assert.deepEqual(Object.values(result.modelUsage), [{ contextWindow: 258400 }]);
 });
 
-test("Cursor: one model call's prompt is the window's fill; its 1M models say so in their name", () => {
+test("Codex resumes its thread in the chat's sandbox, a stop ends as stopped, and what would ask is declined", () => {
+  const sent = [];
+  const ad = agents.adapter("codex", { send: (m) => sent.push(m), workdir: "/w", sessionId: "th9", permissionMode: "plan" });
+  const feed = (m) => ad.line(JSON.stringify(m));
+  const last = () => sent.filter((m) => m.method && m.id != null).at(-1);
+  ad.prompt("Plan it.");
+  feed({ jsonrpc: "2.0", id: last().id, result: {} });
+  assert.deepEqual([last().method, last().params], ["thread/resume", { threadId: "th9", cwd: "/w", excludeTurns: true }]);
+  feed({ jsonrpc: "2.0", id: last().id, result: { thread: { id: "th9" } } });
+  assert.deepEqual(last().params.sandboxPolicy, { type: "readOnly", networkAccess: false });
+  feed({ jsonrpc: "2.0", id: 50, method: "item/commandExecution/requestApproval", params: {} });
+  assert.deepEqual(sent.at(-1), { jsonrpc: "2.0", id: 50, result: { decision: "decline" } });
+  feed({ jsonrpc: "2.0", method: "item/agentMessage/delta", params: { itemId: "m1", delta: "Half" } });
+  assert.deepEqual(feed({ jsonrpc: "2.0", method: "turn/completed", params: { turn: { status: "interrupted" } } }).map((e) => e.event.type), ["content_block_stop"], "no result: the stop says how it ended");
+
+  const gone = agents.adapter("codex", { send: (m) => sent.push(m), workdir: "/w", sessionId: "lost", permissionMode: "bypassPermissions" });
+  gone.prompt("Go.");
+  gone.line(JSON.stringify({ jsonrpc: "2.0", id: last().id, result: {} }));
+  assert.equal(gone.line(JSON.stringify({ jsonrpc: "2.0", id: last().id, error: { code: -32600, message: "thread not found" } })).at(-1).result, "Codex thread/resume: thread not found");
+});
+
+test("Cursor streams text and thinking as deltas; one model call's prompt is the window's fill; its 1M models say so in their name", () => {
   const run = (model, tools) => {
     const ad = agents.adapter("cursor");
-    ad.line(JSON.stringify({ type: "system", subtype: "init", session_id: "c1", model }));
-    if (tools) ad.line(JSON.stringify({ type: "tool_call", subtype: "started", call_id: "t1", tool_call: { readToolCall: { args: { path: "/w/a.txt" } } } }));
-    return ad.line(JSON.stringify({ type: "result", subtype: "success", result: "100", usage: { inputTokens: 10101, outputTokens: 365, cacheReadTokens: 20608, cacheWriteTokens: 0 } })).at(-1);
+    const feed = (...evs) => evs.flatMap((e) => ad.line(JSON.stringify(e)));
+    const out = feed({ type: "system", subtype: "init", session_id: "c1", model });
+    out.push(...feed({ type: "thinking", subtype: "delta", text: "Read " }, { type: "thinking", subtype: "delta", text: "it." }, { type: "thinking", subtype: "completed" }));
+    out.push(...feed(...["Reading", " a.txt."].map((text) => ({ type: "assistant", message: { content: [{ type: "text", text }] }, timestamp_ms: 1 }))));
+    out.push(...feed({ type: "assistant", message: { content: [{ type: "text", text: "Reading a.txt." }] }, model_call_id: "mc1" }));
+    if (tools) out.push(...feed({ type: "tool_call", subtype: "started", call_id: "t1", tool_call: { readToolCall: { args: { path: "/w/a.txt" } } } }));
+    out.push(...feed({ type: "result", subtype: "success", result: "Reading a.txt.", usage: { inputTokens: 10101, outputTokens: 365, cacheReadTokens: 20608, cacheWriteTokens: 0 } }));
+    return out;
   };
   const one = run("Claude Opus 5 1M Thinking", false);
-  assert.equal(one.context, 30709);
-  assert.deepEqual(one.modelUsage, { "Claude Opus 5 1M Thinking": { contextWindow: 1000000 } });
-  assert.deepEqual(one.usage, { input_tokens: 10101, output_tokens: 365, cache_read_input_tokens: 20608, cache_creation_input_tokens: 0 });
-  const many = run("Composer 2.5", true);
+  assert.deepEqual(streamed(one, "content_block_delta").map((e) => e.delta.thinking || e.delta.text), ["Read ", "it.", "Reading", " a.txt."]);
+  assert.equal(streamed(one, "content_block_stop").length, 2, "the whole message closes its block instead of printing twice");
+  const result = one.at(-1);
+  assert.equal(result.context, 30709);
+  assert.deepEqual(result.modelUsage, { "Claude Opus 5 1M Thinking": { contextWindow: 1000000 } });
+  assert.deepEqual(result.usage, { input_tokens: 10101, output_tokens: 365, cache_read_input_tokens: 20608, cache_creation_input_tokens: 0 });
+  const many = run("Composer 2.5", true).at(-1);
   assert.equal(many.context, undefined, "with tools the sum spans several calls");
   assert.deepEqual(Object.values(many.modelUsage), [{ contextWindow: 200000 }]);
 });
 
-test("Devin runs as an ACP server, in-process, the chat's model on its command line", () => {
-  assert.deepEqual(agents.command("devin", { workdir: "/w", model: "swe-2-1-max" }), { bin: "devin", args: ["acp", "--process-model", "in-process", "--model", "swe-2-1-max"], acp: true });
+test("Codex and Devin run protocol servers; Cursor streams partial output", () => {
+  assert.deepEqual(agents.command("devin", { workdir: "/w", model: "swe-2-1-max" }), { bin: "devin", args: ["acp", "--process-model", "in-process", "--model", "swe-2-1-max"], rpc: true });
   assert.deepEqual(agents.command("devin", { workdir: "/w" }).args, ["acp", "--process-model", "in-process"]);
+  assert.deepEqual(agents.command("codex", { workdir: "/w", sessionId: "th1", permissionMode: "plan" }), { bin: "codex", args: ["app-server"], rpc: true });
+  assert.ok(agents.command("cursor", { workdir: "/w" }).args.includes("--stream-partial-output"));
 });

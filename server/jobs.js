@@ -689,15 +689,15 @@ function launchAgent(run, { agent, opts, workdir, reply, prompt, kind, role, sys
     memoryDir = memory.dirOf(projects.of(run, tasks.readMeta(run.runId) || {}));
     fs.mkdirSync(path.join(memoryDir, ".proposed"), { recursive: true });
   } catch {}
-  const model = opts.agentModel || "";
-  const cmd = agents.command(agent, { workdir, sessionId, permissionMode: opts.permissionMode, model, effort: agent === "codex" && opts.effort && opts.effort !== "max" ? opts.effort : "", memoryDir, taskDir: dir });
+  const turn = { workdir, sessionId, permissionMode: opts.permissionMode, model: opts.agentModel || "", effort: agent === "codex" && opts.effort && opts.effort !== "max" ? opts.effort : "", memoryDir, taskDir: dir };
+  const cmd = agents.command(agent, turn);
   const child = spawn(cmd.bin, cmd.args, { cwd: workdir, stdio: ["pipe", "pipe", "pipe"], env: sessionEnv(run, role) });
 
   // The translated stream wire() reads, and a `close` that waits for it: the
   // child can exit before the last translated line has been consumed.
   const { PassThrough } = require("stream");
   const out = new PassThrough();
-  const ad = agents.adapter(agent, { send: (m) => writeLine(child, m), workdir, sessionId, permissionMode: opts.permissionMode, model });
+  const ad = agents.adapter(agent, { send: (m) => writeLine(child, m), ...turn });
   const emit = (evs) => evs.forEach((ev) => out.write(JSON.stringify(ev) + "\n"));
   let buf = "";
   child.stdout.setEncoding("utf8");
@@ -719,10 +719,10 @@ function launchAgent(run, { agent, opts, workdir, reply, prompt, kind, role, sys
   });
   out.on("end", drained);
   child.on("error", () => out.end());
-  // Devin logs every step to stderr (and to its own log file): only its
-  // warnings and errors say anything about a turn that failed.
+  // The protocol servers log every step to stderr (Devin to its log file
+  // too): only their warnings and errors say anything about a turn that failed.
   let errors = child.stderr;
-  if (cmd.acp) {
+  if (cmd.rpc) {
     errors = new PassThrough();
     let rest = "";
     child.stderr.setEncoding("utf8");
@@ -752,8 +752,8 @@ function launchAgent(run, { agent, opts, workdir, reply, prompt, kind, role, sys
   bus.broadcast("jobs", { running: runningIds(), awaiting: awaitingIds() });
   wire(proxy, run.runId, reply.id, kind, gate);
   child.stdin.on("error", () => {});
-  // The prompt goes once the turn's checkpoint is taken: all of stdin, or over ACP.
-  gate.then(() => (cmd.acp ? ad.prompt(text) : child.stdin.end(text)));
+  // The prompt goes once the turn's checkpoint is taken: all of stdin, or over the protocol.
+  gate.then(() => (cmd.rpc ? ad.prompt(text) : child.stdin.end(text)));
   return reply;
 }
 
@@ -1769,6 +1769,8 @@ function wire(child, runId, msgId, kind, gate = null) {
           } else {
             const i = addStep({ kind: "tool", name: block.name, detail, id: block.id || "", raw });
             if (i >= 0 && block.id) toolStep.set(block.id, i);
+            const j = running.get(runId);
+            if (j) j.openTool = block.name || "tool";
           }
           continue;
         }

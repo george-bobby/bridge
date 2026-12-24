@@ -27,30 +27,22 @@ const AGENTS = {
 };
 const NAMES = Object.keys(AGENTS);
 
-/** Command line for one turn. The prompt always goes on stdin: briefings run
- *  long, and a long argv is fragile. */
-function command(agent, { workdir, sessionId, permissionMode, model, effort, memoryDir, taskDir }) {
+/** Command line for one turn. Cursor takes the prompt on stdin (briefings
+ *  run long, and a long argv is fragile); Codex and Devin (`rpc`) run a
+ *  protocol server on stdio, and the session, its permissions, model and the
+ *  prompt go over it (`appServer`, `acp`). */
+function command(agent, { workdir, sessionId, permissionMode, model }) {
   const full = permissionMode === "bypassPermissions";
   const bin = AGENTS[agent].bin();
-  if (agent === "codex") {
-    // Plan is its read-only sandbox. `--sandbox` and `--add-dir` are exec's
-    // own options: `exec resume` refuses them, so they go before it.
-    const sandbox = full ? [] : ["--sandbox", permissionMode === "plan" ? "read-only" : "workspace-write"];
-    // The shared memory and the task folder sit outside the worktree: memory
-    // proposals and the report must be writable.
-    const extra = !full && permissionMode !== "plan" ? [memoryDir, taskDir].filter(Boolean).flatMap((d) => ["--add-dir", d]) : [];
-    const base = ["exec", ...sandbox, ...extra, ...(sessionId ? ["resume", sessionId] : []), "--json", "--skip-git-repo-check", ...(full ? ["--dangerously-bypass-approvals-and-sandbox"] : [])];
-    if (!sessionId) base.push("-C", workdir);
-    if (model) base.push("-m", model);
-    if (effort) base.push("-c", `model_reasoning_effort=${effort}`);
-    return { bin, args: [...base, "-"] };
-  }
+  // Codex's app server streams each message as it is written; `exec --json`
+  // only hands one over whole.
+  if (agent === "codex") return { bin, args: ["app-server"], rpc: true };
   if (agent === "cursor") {
     // --approve-mcps: headless, an unapproved server is silently skipped, so
     // the servers enabled in Settings › Servers would never load. Not when
     // the repo brings its own .cursor/mcp.json: those still need your OK in Cursor.
     const ownServers = fs.existsSync(path.join(workdir, ".cursor", "mcp.json"));
-    const args = ["-p", "--output-format", "stream-json", "--trust", ...(ownServers ? [] : ["--approve-mcps"]), "--workspace", workdir];
+    const args = ["-p", "--output-format", "stream-json", "--stream-partial-output", "--trust", ...(ownServers ? [] : ["--approve-mcps"]), "--workspace", workdir];
     // Cursor has no edits-only mode: --force lets it edit and run commands.
     if (full || permissionMode === "acceptEdits") args.push("--force");
     else if (permissionMode === "plan") args.push("--mode", "plan");
@@ -58,12 +50,8 @@ function command(agent, { workdir, sessionId, permissionMode, model, effort, mem
     if (model) args.push("--model", model);
     return { bin, args };
   }
-  if (agent === "devin") {
-    // An ACP server on stdio (`acp` below): the session, its mode, model and
-    // the prompt go over the protocol, and the turn streams back as it runs.
-    // In-process, so stopping the process stops the turn.
-    return { bin, args: ["acp", "--process-model", "in-process", ...(model ? ["--model", model] : [])], acp: true };
-  }
+  // In-process, so stopping the process stops the turn.
+  if (agent === "devin") return { bin, args: ["acp", "--process-model", "in-process", ...(model ? ["--model", model] : [])], rpc: true };
   throw new Error(`unknown agent: ${agent}`);
 }
 
@@ -83,93 +71,114 @@ const TOOL = {
   fetchToolCall: "WebFetch",
 };
 
-const text = (t) => ({ type: "assistant", message: { content: [{ type: "text", text: t }] } });
 const toolUse = (id, name, input) => ({ type: "assistant", message: { content: [{ type: "tool_use", id, name, input }] } });
 const toolResult = (id, content, isError) => ({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: String(content || "").slice(0, 20000), is_error: !!isError }] } });
 
+/**
+ * Claude's partial messages for an agent that streams: `delta` writes text or
+ * thinking into the open block (opening the model call and the block as
+ * needed), `close` ends the block, `usage` ends the model call with what it
+ * cost and the window it ran in (`context_window`).
+ */
+function partial() {
+  const ev = (event) => ({ type: "stream_event", event });
+  let open = false;
+  let block = null;
+  let index = 0;
+  const begin = () => (open ? [] : ((open = true), [ev({ type: "message_start", message: { usage: {} } })]));
+  const close = () => {
+    if (!block) return [];
+    const i = block.index;
+    block = null;
+    return [ev({ type: "content_block_stop", index: i })];
+  };
+  return {
+    close,
+    delta(kind, t) {
+      const out = [...begin(), ...(block && block.kind !== kind ? close() : [])];
+      if (!block) {
+        block = { kind, index: index++ };
+        out.push(ev({ type: "content_block_start", index: block.index, content_block: kind === "text" ? { type: "text", text: "" } : { type: "thinking", thinking: "" } }));
+      }
+      out.push(ev({ type: "content_block_delta", index: block.index, delta: kind === "text" ? { type: "text_delta", text: t } : { type: "thinking_delta", thinking: t } }));
+      return out;
+    },
+    usage(u, window) {
+      const out = [...begin(), ...close(), ev({ type: "message_delta", usage: u, context_window: window })];
+      open = false;
+      return out;
+    },
+  };
+}
+
+/** A JSON-RPC client over the child's stdin: `request` remembers what to do
+ *  with the answer, `answered` does it (returning its events). */
+function client(send) {
+  let id = 0;
+  const calls = new Map();
+  return {
+    request(method, params, then) {
+      calls.set(++id, then);
+      send({ jsonrpc: "2.0", id, method, params });
+      return [];
+    },
+    answered(m) {
+      const then = calls.get(m.id);
+      calls.delete(m.id);
+      return then ? then(m.result || {}, m.error) : [];
+    },
+  };
+}
+
 /** A translator for one turn: `line(json)` returns Claude-shaped events,
- *  `end()` returns whatever closes the turn. Devin's (`acp`) also answers
- *  back through `opts.send` and starts with `prompt(text)`. */
+ *  `end()` returns whatever closes the turn. Codex's (`appServer`) and
+ *  Devin's (`acp`) also answer back through `opts.send` and start with
+ *  `prompt(text)`. */
 function adapter(agent, opts = {}) {
   if (agent === "devin") return acp(opts);
+  if (agent === "codex") return appServer(opts);
+  return cursor();
+}
+
+/**
+ * One Cursor turn: `cursor-agent -p --output-format stream-json
+ * --stream-partial-output`. Text arrives as deltas (assistant events without
+ * a model_call_id), then once whole (with one), which closes the block;
+ * thinking as `thinking` deltas. Tool calls are started and completed.
+ */
+function cursor() {
   const started = Date.now();
-  let last = "";
-  let usage = null;
-  let thinking = "";
+  const p = partial();
   let resulted = false;
-  // What the window held on the turn's last model call, and its size, where
-  // the agent tells: on the result as `context` and Claude's `modelUsage`.
-  let context = 0;
+  let streamed = ""; // the text block in flight, to tell its whole copy from a delta
   let window = 0;
   let model = "";
   let tools = 0;
-  let thread = "";
   const result = (extra = {}) => {
     resulted = true;
-    return {
-      type: "result",
-      subtype: "success",
-      result: last,
-      duration_ms: Date.now() - started,
-      usage: usage || {},
-      total_cost_usd: 0,
-      ...(context ? { context } : {}),
-      ...(window ? { modelUsage: { [model || agent]: { contextWindow: window } } } : {}),
-      ...extra,
-    };
+    return [...p.close(), { type: "result", subtype: "success", result: "", duration_ms: Date.now() - started, usage: {}, total_cost_usd: 0, ...(window ? { modelUsage: { [model || "cursor"]: { contextWindow: window } } } : {}), ...extra }];
   };
-
-  const codex = (ev) => {
-    if (ev.type === "thread.started") {
-      thread = ev.thread_id;
-      return [{ type: "system", subtype: "init", session_id: ev.thread_id, bridgeAgent: agent }];
-    }
-    const it = ev.item || {};
-    if (ev.type === "item.started" && it.type === "command_execution") return [toolUse(it.id, "Bash", { command: unwrapShell(it.command) })];
-    if (ev.type === "item.completed") {
-      if (it.type === "agent_message") return [text((last = it.text || ""))];
-      if (it.type === "reasoning") return [{ type: "assistant", message: { content: [{ type: "thinking", thinking: it.text || "" }] } }];
-      if (it.type === "command_execution") return [toolResult(it.id, it.aggregated_output, it.exit_code !== 0)];
-      if (it.type === "file_change") {
-        const files = (it.changes || []).map((c) => `${c.kind || "edit"} ${c.path}`).join("\n");
-        return [toolUse(it.id, "Edit", { file_path: (it.changes || []).map((c) => c.path).join(", ") }), toolResult(it.id, files, it.status === "failed")];
-      }
-      if (it.type === "mcp_tool_call") return [toolUse(it.id, `mcp__${it.server}__${it.tool}`, it.arguments || {}), toolResult(it.id, JSON.stringify(it.result || it.error || ""), !!it.error)];
-      if (it.type === "web_search") return [toolUse(it.id, "WebSearch", { query: it.query }), toolResult(it.id, "", false)];
-      if (it.type === "error") return [text(`Error: ${it.message}`)];
-    }
-    if (ev.type === "turn.completed") {
-      const u = ev.usage || {};
-      // Codex counts cached input inside input_tokens; Claude's leaves it out.
-      usage = { input_tokens: Math.max(0, (u.input_tokens || 0) - (u.cached_input_tokens || 0)), output_tokens: (u.output_tokens || 0) + (u.reasoning_output_tokens || 0), cache_read_input_tokens: u.cached_input_tokens || 0 };
-      // Those are the turn's totals. The last call's prompt and the window are
-      // in Codex's own session log, written before it reports the turn done.
-      ({ context = 0, window = 0 } = codexContext(thread));
-      return [result()];
-    }
-    if (ev.type === "turn.failed" || ev.type === "error") return [result({ subtype: "error", result: (ev.error && ev.error.message) || ev.message || "Codex failed" })];
-    return [];
-  };
-
-  const cursor = (ev) => {
+  const line = (ev) => {
     if (ev.type === "system" && ev.subtype === "init") {
       model = ev.model || "";
       window = cursorWindow(model);
-      return [{ type: "system", subtype: "init", session_id: ev.session_id, bridgeAgent: agent, model: ev.model }];
+      return [{ type: "system", subtype: "init", session_id: ev.session_id, bridgeAgent: "cursor", model: ev.model }];
     }
     if (ev.type === "thinking") {
-      if (ev.subtype === "delta") thinking += ev.text || "";
-      if (ev.subtype === "completed" && thinking) {
-        const t = thinking;
-        thinking = "";
-        return [{ type: "assistant", message: { content: [{ type: "thinking", thinking: t }] } }];
-      }
-      return [];
+      if (ev.subtype === "delta" && ev.text) return p.delta("thinking", ev.text);
+      return ev.subtype === "completed" ? p.close() : [];
     }
     if (ev.type === "assistant") {
       const t = ((ev.message || {}).content || []).filter((c) => c.type === "text").map((c) => c.text).join("");
-      if (t) last = t;
-      return t ? [text(t)] : [];
+      if (!t) return [];
+      // The whole message after its deltas: the block is done.
+      if (ev.model_call_id || (streamed && t === streamed)) {
+        const out = streamed ? p.close() : [...p.delta("text", t), ...p.close()];
+        streamed = "";
+        return out;
+      }
+      streamed += t;
+      return p.delta("text", t);
     }
     if (ev.type === "tool_call") {
       const [key, call] = Object.entries(ev.tool_call || {})[0] || ["tool", {}];
@@ -178,7 +187,8 @@ function adapter(agent, opts = {}) {
       const input = name === "Bash" ? { command: args.command } : args.path ? { file_path: args.path, ...args } : args;
       if (ev.subtype === "started") {
         tools++;
-        return [toolUse(ev.call_id, name, input)];
+        streamed = "";
+        return [...p.close(), toolUse(ev.call_id, name, input)];
       }
       if (ev.subtype === "completed") {
         const r = call.result || {};
@@ -190,15 +200,14 @@ function adapter(agent, opts = {}) {
     }
     if (ev.type === "result") {
       const u = ev.usage || {};
-      usage = { input_tokens: u.inputTokens || 0, output_tokens: u.outputTokens || 0, cache_read_input_tokens: u.cacheReadTokens || 0, cache_creation_input_tokens: u.cacheWriteTokens || 0 };
+      const usage = { input_tokens: u.inputTokens || 0, output_tokens: u.outputTokens || 0, cache_read_input_tokens: u.cacheReadTokens || 0, cache_creation_input_tokens: u.cacheWriteTokens || 0 };
       // Cursor reports the turn's sum only. A turn without tool calls is one
       // model call, so that sum is what the window held; otherwise no one knows.
-      if (!tools) context = usage.input_tokens + usage.cache_read_input_tokens + usage.cache_creation_input_tokens;
-      return [result({ subtype: ev.is_error ? "error" : "success", result: ev.result || last, duration_ms: ev.duration_ms || Date.now() - started })];
+      const context = tools ? 0 : usage.input_tokens + usage.cache_read_input_tokens + usage.cache_creation_input_tokens;
+      return result({ subtype: ev.is_error ? "error" : "success", result: ev.result || "", duration_ms: ev.duration_ms || Date.now() - started, usage, ...(context ? { context } : {}) });
     }
     return [];
   };
-
   return {
     line(raw) {
       let ev;
@@ -207,11 +216,10 @@ function adapter(agent, opts = {}) {
       } catch {
         return [];
       }
-      return agent === "codex" ? codex(ev) : cursor(ev);
+      return line(ev);
     },
-    /** The child closed its stdout. */
     end() {
-      return resulted ? [] : [result({ subtype: "error", result: last || `${AGENTS[agent].label} ended without finishing the turn` })];
+      return resulted ? [] : result({ subtype: "error", result: "Cursor ended without finishing the turn" });
     },
   };
 }
@@ -220,60 +228,169 @@ function adapter(agent, opts = {}) {
  *  Thinking"): the 1M variants say so; the rest run in Cursor's standard 200k. */
 const cursorWindow = (label) => (!label ? 0 : /\b1M\b/.test(label) ? 1_000_000 : 200_000);
 
-/**
- * What Codex's last model call held and the window it counts against, from
- * the session log Codex keeps (`$CODEX_HOME/sessions/YYYY/MM/DD/rollout-…-<thread>.jsonl`,
- * its newest `token_count`). `{}` when there is no log.
- */
-const rollouts = new Map(); // thread id -> its log
-function codexContext(thread) {
-  if (!thread) return {};
-  const root = path.join(process.env.CODEX_HOME || path.join(require("os").homedir(), ".codex"), "sessions");
-  const desc = (dir) => {
-    try {
-      return fs.readdirSync(dir).sort().reverse();
-    } catch {
-      return [];
-    }
-  };
-  let file = rollouts.get(thread);
-  if (!file || !fs.existsSync(file)) {
-    file = "";
-    // Newest day first: a session is usually today's, and a resumed one keeps its first day's log.
-    find: for (const y of desc(root)) for (const m of desc(path.join(root, y))) for (const d of desc(path.join(root, y, m))) {
-      const hit = desc(path.join(root, y, m, d)).find((n) => n.endsWith(`-${thread}.jsonl`));
-      if (hit) {
-        file = path.join(root, y, m, d, hit);
-        break find;
-      }
-    }
-    if (!file) return {};
-    rollouts.set(thread, file);
-  }
-  for (const line of tail(file, 256 * 1024).split("\n").reverse()) {
-    if (!line.includes('"token_count"')) continue;
-    try {
-      const info = JSON.parse(line).payload.info || {};
-      const u = info.last_token_usage;
-      if (u) return { context: Number(u.input_tokens) || 0, window: Number(info.model_context_window) || 0 };
-    } catch {}
-  }
-  return {};
+/* ---------------------------------------------- Codex over its app server */
+
+/** Bridge's permission modes as Codex sandboxes. It never asks (approvals
+ *  `never`, as `codex exec`): what the sandbox refuses fails. */
+function codexSandbox(permissionMode, writable) {
+  if (permissionMode === "bypassPermissions") return { type: "dangerFullAccess" };
+  if (permissionMode === "plan") return { type: "readOnly", networkAccess: false };
+  // The shared memory and the task folder sit outside the worktree: memory
+  // proposals and the report must be writable.
+  return { type: "workspaceWrite", writableRoots: writable, networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false };
 }
 
-/** The last `bytes` of a file: its newest lines, without reading a log that can run to megabytes. */
-function tail(file, bytes) {
-  let fd;
-  try {
-    fd = fs.openSync(file, "r");
-    const size = fs.fstatSync(fd).size;
-    const buf = Buffer.alloc(Math.min(bytes, size));
-    return buf.subarray(0, fs.readSync(fd, buf, 0, buf.length, size - buf.length)).toString("utf8");
-  } catch {
-    return "";
-  } finally {
-    if (fd !== undefined) fs.closeSync(fd);
-  }
+/**
+ * One Codex turn over its app server (`codex app-server`, JSON-RPC on stdio:
+ * the protocol Codex's own apps use, where `codex exec --json` hands over a
+ * message only once it is whole). `prompt(text)` starts or resumes the thread
+ * and starts the turn with the chat's sandbox, model and effort. What streams
+ * back, translated:
+ *
+ *   item/agentMessage/delta, item/reasoning/*Delta   text and thinking deltas
+ *   item/started, item/completed                     tool_use, then its tool_result
+ *   thread/tokenUsage/updated                        one model call: its prompt and
+ *                                                    Codex's window for the model
+ *   turn/completed                                   the result
+ */
+function appServer({ send, workdir = "", sessionId = "", permissionMode = "", model = "", effort = "", memoryDir = "", taskDir = "" }) {
+  const started = Date.now();
+  const full = permissionMode === "bypassPermissions";
+  const rpc = client(send);
+  const p = partial();
+  let thread = sessionId;
+  let text = "";
+  let live = false;
+  let resulted = false;
+  let last = "";
+  let window = 0;
+  let counted = "";
+  const usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0 };
+  const deltas = new Set(); // items whose text streamed
+  const opened = new Set(); // tool items already shown
+
+  const result = (extra = {}) => {
+    resulted = true;
+    return [...p.close(), { type: "result", subtype: "success", result: last, duration_ms: Date.now() - started, usage, total_cost_usd: 0, ...(window ? { modelUsage: { [model || "codex"]: { contextWindow: window } } } : {}), ...extra }];
+  };
+  const fail = (method, e) => (resulted ? [] : result({ subtype: "error", result: `Codex ${method}: ${e.message || "failed"}` }));
+
+  // The thread id goes to the chat with the prompt, as Devin's does.
+  const go = () => {
+    live = true;
+    const sandboxPolicy = codexSandbox(permissionMode, [memoryDir, taskDir].filter(Boolean));
+    const params = { threadId: thread, input: [{ type: "text", text, text_elements: [] }], cwd: workdir, approvalPolicy: "never", sandboxPolicy, ...(model ? { model } : {}), ...(effort ? { effort } : {}) };
+    return [{ type: "system", subtype: "init", session_id: thread, bridgeAgent: "codex" }, ...rpc.request("turn/start", params, (_, e) => (e ? fail("turn/start", e) : []))];
+  };
+
+  /** A tool item as Claude's tool_use, or null for one that isn't a tool. */
+  const tool = (it) => {
+    if (it.type === "commandExecution") return { name: "Bash", input: { command: unwrapShell(it.command) } };
+    if (it.type === "fileChange") return { name: "Edit", input: { file_path: (it.changes || []).map((c) => c.path).join(", ") } };
+    if (it.type === "mcpToolCall") return { name: `mcp__${it.server}__${it.tool}`, input: it.arguments || {} };
+    if (it.type === "webSearch") return { name: "WebSearch", input: { query: it.query || "" } };
+    return null;
+  };
+  const output = (it) => {
+    if (it.type === "commandExecution") return [it.aggregatedOutput, it.status === "failed" || it.status === "declined" || (it.exitCode != null && it.exitCode !== 0)];
+    if (it.type === "fileChange") return [(it.changes || []).map((c) => `${(c.kind || {}).type || "update"} ${c.path}`).join("\n"), it.status === "failed" || it.status === "declined"];
+    if (it.type === "mcpToolCall") return [JSON.stringify(it.result || it.error || ""), !!it.error];
+    return ["", false];
+  };
+
+  const item = (it, done) => {
+    if (it.type === "agentMessage") {
+      if (!done) return [];
+      if (it.text) last = it.text;
+      // A message that didn't stream arrives whole.
+      return deltas.has(it.id) || !it.text ? p.close() : [...p.delta("text", it.text), ...p.close()];
+    }
+    if (it.type === "reasoning") {
+      if (!done) return [];
+      const t = [...(it.summary || []), ...(it.content || [])].join("\n\n");
+      return deltas.has(it.id) || !t ? p.close() : [...p.delta("thinking", t), ...p.close()];
+    }
+    const t = tool(it);
+    if (!t) return [];
+    const out = [];
+    if (!opened.has(it.id)) {
+      opened.add(it.id);
+      out.push(...p.close(), toolUse(it.id, t.name, t.input));
+    }
+    if (done) {
+      const [body, failed] = output(it);
+      out.push(toolResult(it.id, body, failed));
+    }
+    return out;
+  };
+
+  const notified = (method, q) => {
+    if (method === "item/agentMessage/delta" || method === "item/reasoning/summaryTextDelta" || method === "item/reasoning/textDelta") {
+      if (!q.delta) return [];
+      deltas.add(q.itemId);
+      return p.delta(method === "item/agentMessage/delta" ? "text" : "thinking", q.delta);
+    }
+    if (method === "item/reasoning/summaryPartAdded") return deltas.has(q.itemId) ? p.delta("thinking", "\n\n") : [];
+    if (method === "item/started" || method === "item/completed") return item(q.item || {}, method === "item/completed");
+    if (method === "thread/tokenUsage/updated") {
+      const t = q.tokenUsage || {};
+      const l = t.last || {};
+      const key = [l.totalTokens, l.inputTokens, l.outputTokens, (t.total || {}).totalTokens].join();
+      if (key === counted) return [];
+      counted = key;
+      // Codex counts cached input inside inputTokens; Claude's leaves it out.
+      const one = { input_tokens: Math.max(0, (l.inputTokens || 0) - (l.cachedInputTokens || 0)), cache_read_input_tokens: l.cachedInputTokens || 0, cache_creation_input_tokens: 0, output_tokens: (l.outputTokens || 0) + (l.reasoningOutputTokens || 0) };
+      usage.input_tokens += one.input_tokens;
+      usage.cache_read_input_tokens += one.cache_read_input_tokens;
+      usage.output_tokens += one.output_tokens;
+      window = Number(t.modelContextWindow) || window;
+      return p.usage(one, window);
+    }
+    if (method === "turn/completed") {
+      const turn = q.turn || {};
+      // Bridge stopped it: the stop says how it ended.
+      if (turn.status === "interrupted") return p.close();
+      return turn.status === "failed" ? result({ subtype: "error", result: (turn.error && turn.error.message) || last || "Codex failed" }) : result();
+    }
+    return [];
+  };
+
+  return {
+    line(raw) {
+      let m;
+      try {
+        m = JSON.parse(raw);
+      } catch {
+        return [];
+      }
+      if (m.id != null && !m.method) return rpc.answered(m);
+      // It asks only what its sandbox refuses, which approvals `never` rules out;
+      // full access allows it, the rest refuses.
+      if (m.id != null) {
+        if (/requestApproval$/.test(m.method)) send({ jsonrpc: "2.0", id: m.id, result: { decision: full ? "accept" : "decline" } });
+        else send({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "Method not found" } });
+        return [];
+      }
+      if (!live || resulted) return [];
+      return notified(m.method, m.params || {});
+    },
+    prompt(t) {
+      text = t;
+      rpc.request("initialize", { clientInfo: { name: "bridge", title: "Bridge", version: "1" }, capabilities: { experimentalApi: false, requestAttestation: false } }, (r, e) => {
+        if (e) return fail("initialize", e);
+        send({ jsonrpc: "2.0", method: "initialized" });
+        if (thread) return rpc.request("thread/resume", { threadId: thread, cwd: workdir, excludeTurns: true }, (_, e2) => (e2 ? fail("thread/resume", e2) : go()));
+        return rpc.request("thread/start", { cwd: workdir, approvalPolicy: "never", ...(model ? { model } : {}) }, (r2, e2) => {
+          if (e2) return fail("thread/start", e2);
+          thread = (r2.thread || {}).id || "";
+          return go();
+        });
+      });
+    },
+    end() {
+      return resulted ? [] : result({ subtype: "error", result: last || "Codex ended without finishing the turn" });
+    },
+  };
 }
 
 /* ------------------------------------------------------- Devin over ACP */
@@ -367,13 +484,9 @@ function devinSetting(uid, options) {
  */
 function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = "" }) {
   const started = Date.now();
-  let rid = 0;
-  const calls = new Map(); // request id -> (result, error) => events
-  const call = (method, params, then) => {
-    calls.set(++rid, then);
-    send({ jsonrpc: "2.0", id: rid, method, params });
-    return [];
-  };
+  const rpc = client(send);
+  const call = rpc.request;
+  const p = partial();
   let sid = sessionId;
   let text = "";
   let live = false; // the prompt is out: what streams now is this turn
@@ -388,32 +501,10 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
   const tools = new Map(); // tool call id -> { u, name, input }
   const subagents = new Map(); // subagent id -> the run_subagent call that started it
 
-  // The model call in flight and its open content block, as partial messages.
-  const ev = (event) => ({ type: "stream_event", event });
-  let open = false;
-  let block = null;
-  let index = 0;
-  const begin = () => (open ? [] : ((open = true), [ev({ type: "message_start", message: { usage: {} } })]));
-  const close = () => {
-    if (!block) return [];
-    const i = block.index;
-    block = null;
-    return [ev({ type: "content_block_stop", index: i })];
-  };
-  const delta = (kind, t) => {
-    const out = [...begin(), ...(block && block.kind !== kind ? close() : [])];
-    if (!block) {
-      block = { kind, index: index++ };
-      out.push(ev({ type: "content_block_start", index: block.index, content_block: kind === "text" ? { type: "text", text: "" } : { type: "thinking", thinking: "" } }));
-    }
-    out.push(ev({ type: "content_block_delta", index: block.index, delta: kind === "text" ? { type: "text_delta", text: t } : { type: "thinking_delta", thinking: t } }));
-    return out;
-  };
-
   const result = (extra = {}) => {
     resulted = true;
     return [
-      ...close(),
+      ...p.close(),
       { type: "result", subtype: "success", result: said.trim() ? said : before, duration_ms: Date.now() - started, usage, total_cost_usd: 0, acu, ...(window ? { modelUsage: { [model || "devin"]: { contextWindow: window } } } : {}), ...extra },
     ];
   };
@@ -445,7 +536,7 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
       if (e) return fail("session/prompt", e);
       const reason = r.stopReason || "end_turn";
       // Devin cancels the turn when Bridge stops it (SIGTERM): the stop says how it ended.
-      if (reason === "cancelled") return close();
+      if (reason === "cancelled") return p.close();
       return reason === "end_turn" ? result() : result({ subtype: reason, result: said.trim() || before || `Devin stopped: ${reason}` });
     })];
   };
@@ -460,7 +551,7 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
         const t = (u.content || {}).type === "text" ? u.content.text : "";
         if (!t || !mine) return [];
         if (u.sessionUpdate === "agent_message_chunk") said += t;
-        return delta(u.sessionUpdate === "agent_message_chunk" ? "text" : "thinking", t);
+        return p.delta(u.sessionUpdate === "agent_message_chunk" ? "text" : "thinking", t);
       }
       case "usage_update": {
         const input = Number(meta["cognition.ai/inputTokens"]) || 0;
@@ -475,9 +566,7 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
         usage.cache_read_input_tokens += cached;
         usage.output_tokens += output;
         window = Number(u.size) || window;
-        const out = [...begin(), ...close(), ev({ type: "message_delta", usage: one, context_window: window })];
-        open = false;
-        return out;
+        return p.usage(one, window);
       }
       case "tool_call": {
         const t = devinTool(u);
@@ -488,7 +577,7 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
         tools.set(u.toolCallId, { u, ...t });
         if (said.trim()) before = said;
         said = "";
-        return [...close(), toolUse(u.toolCallId, t.name, t.input)];
+        return [...p.close(), toolUse(u.toolCallId, t.name, t.input)];
       }
       case "tool_call_update": {
         const start = meta["cognition.ai/subagent_started"];
@@ -533,11 +622,7 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
       } catch {
         return [];
       }
-      if (m.id != null && !m.method) {
-        const then = calls.get(m.id);
-        calls.delete(m.id);
-        return then ? then(m.result || {}, m.error) : [];
-      }
+      if (m.id != null && !m.method) return rpc.answered(m);
       if (m.method === "session/request_permission") {
         const pick = ((m.params || {}).options || []).find((o) => o.kind === (permissionMode === "bypassPermissions" ? "allow_once" : "reject_once"));
         send({ jsonrpc: "2.0", id: m.id, result: { outcome: pick ? { outcome: "selected", optionId: pick.optionId } : { outcome: "cancelled" } } });

@@ -55,7 +55,7 @@ const ENV = {
   BRIDGE_URL: URL_,
   BRIDGE_TASK_ID: "",
   BRIDGE_GH: path.join(tmp, "gh"),
-  // test/stub.js as Codex (`codex exec`) and Devin (`devin acp`).
+  // test/stub.js as Codex (`codex app-server`) and Devin (`devin acp`).
   CODEX_BIN: path.join(tmp, "codex"),
   DEVIN_BIN: path.join(tmp, "devin"),
   // A token in the developer's environment isn't one of the fake gh's accounts.
@@ -518,19 +518,30 @@ test("relay off: a worker's outcome stays with you; on: it goes to its project's
   }
 });
 
-test("a Codex chat's next turn resumes its session in the same sandbox: exec's own options go before `resume`", async () => {
-  const t = await spawnTask("codex sandbox", "stub:report=ready-for-review", { opts: { agent: "codex", permissionMode: "acceptEdits" } });
+test("a Codex chat streams over its app server, and its next turn resumes the thread in the same sandbox", async () => {
+  const t = await spawnTask("codex sandbox", "stub:wait=2\nstub:report=ready-for-review", { opts: { agent: "codex", permissionMode: "acceptEdits" } });
+  const last = async () => (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "assistant").pop();
+  await waitFor(async () => {
+    const m = await last();
+    return m && m.state === "running" && (m.steps || []).some((s) => s.kind === "text" && s.text === "Codex stub ");
+  }, 10000, "its first words, mid-turn");
   await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "report");
   await waitFor(idle(t.taskId), 5000, "idle");
+  const m = await last();
+  assert.equal(m.text, "Codex stub turn done.");
+  assert.equal(m.usage.context, 10, "the last call's prompt");
+  assert.equal(m.contextWindow, 258400);
   assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "one more" })).ok, true);
   await waitFor(() => argvOf(t.taskId).length === 2, 10000, "the next turn");
   await waitFor(idle(t.taskId), 10000, "idle");
-  const [first, next] = argvOf(t.taskId);
-  assert.deepEqual(first.slice(0, 3), ["exec", "--sandbox", "workspace-write"]);
-  assert.deepEqual(next.slice(0, 3), ["exec", "--sandbox", "workspace-write"], "`exec resume` refuses --sandbox: it goes before");
-  assert.ok(next.indexOf("--add-dir") < next.indexOf("resume"), "so does --add-dir");
-  assert.ok(next.includes(path.join(DATA, "tasks", t.taskId)), "its report's folder is writable in the sandbox");
-  assert.equal(next[next.indexOf("resume") + 1], `th-${stubLines(t.taskId)[0].pid}`, "the same Codex session");
+  assert.deepEqual(argvOf(t.taskId), [["app-server"], ["app-server"]]);
+  const thread = `th-${stubLines(t.taskId)[0].pid}`;
+  const calls = stubLines(t.taskId).filter((l) => l.rpc);
+  assert.deepEqual(calls.map((l) => [l.rpc, l.params.threadId || ""]), [["thread/start", ""], ["turn/start", thread], ["thread/resume", thread], ["turn/start", thread]]);
+  for (const c of calls.filter((l) => l.rpc === "turn/start")) {
+    assert.equal(c.params.sandboxPolicy.type, "workspaceWrite");
+    assert.ok(c.params.sandboxPolicy.writableRoots.includes(path.join(DATA, "tasks", t.taskId)), "its report's folder is writable in the sandbox");
+  }
 });
 
 test("a Devin turn streams over ACP as it runs, and its next turn loads the same session in the chat's mode", async () => {
@@ -555,7 +566,7 @@ test("a Devin turn streams over ACP as it runs, and its next turn loads the same
   assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "one more" })).ok, true);
   await waitFor(() => stubLines(t.taskId).some((l) => l.prompt && l.prompt.includes("one more")), 10000, "the next turn");
   await waitFor(idle(t.taskId), 10000, "idle");
-  const calls = stubLines(t.taskId).filter((l) => l.acp).map((l) => [l.acp, l.params.sessionId || "", l.params.modeId || ""]);
+  const calls = stubLines(t.taskId).filter((l) => l.rpc).map((l) => [l.rpc, l.params.sessionId || "", l.params.modeId || ""]);
   const session = `dv-${stubLines(t.taskId).find((l) => l.argv).pid}`;
   assert.deepEqual(calls, [["session/new", "", ""], ["session/prompt", session, ""], ["session/load", session, ""], ["session/set_mode", session, "plan"], ["session/prompt", session, ""]]);
   assert.ok(!(await last()).steps.some((s) => /replayed/.test(s.text || "")), "the loaded session's replay isn't this turn");
@@ -572,7 +583,7 @@ test("an interrupted first Devin turn keeps its session: the message sent with t
   assert.equal(first.state, "stopped");
   assert.equal(next.state, "done");
   const session = `dv-${stubLines(t.taskId).find((l) => l.argv).pid}`;
-  assert.deepEqual(stubLines(t.taskId).filter((l) => l.acp === "session/new" || l.acp === "session/load").map((l) => [l.acp, l.params.sessionId || ""]), [["session/new", ""], ["session/load", session]]);
+  assert.deepEqual(stubLines(t.taskId).filter((l) => l.rpc === "session/new" || l.rpc === "session/load").map((l) => [l.rpc, l.params.sessionId || ""]), [["session/new", ""], ["session/load", session]]);
 });
 
 test("a usage limit and a dead worker each become an outcome", async () => {
@@ -781,14 +792,13 @@ test("Codex under relay: full access to build in; plan is its read-only sandbox,
   const full = await spawnTask("codex relay", "stub:report=ready-for-review", { opts: { agent: "codex" } });
   await waitFor(statusIs(full.taskId, "ready-for-review"), 15000, "report");
   assert.equal(await modeOf(full.taskId), "bypassPermissions");
-  assert.ok(argvOf(full.taskId)[0].includes("--dangerously-bypass-approvals-and-sandbox"));
+  const sandboxes = (id) => stubLines(id).filter((l) => l.rpc === "turn/start").map((l) => l.params.sandboxPolicy.type);
+  assert.deepEqual(sandboxes(full.taskId), ["dangerFullAccess"]);
 
   const t = await spawnTask("codex plan", "Plan the cache.", { opts: { agent: "codex", permissionMode: "plan" } });
   await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "built after the plan");
-  const [plan, build] = argvOf(t.taskId);
-  assert.deepEqual(plan.slice(0, 3), ["exec", "--sandbox", "read-only"]);
-  assert.ok(build.includes("--dangerously-bypass-approvals-and-sandbox") && !build.includes("--sandbox"), "built in full access");
-  assert.equal(build[build.indexOf("resume") + 1], `th-${stubLines(t.taskId)[0].pid}`, "the same Codex session");
+  assert.deepEqual(sandboxes(t.taskId), ["readOnly", "dangerFullAccess"], "planned read-only, built in full access");
+  assert.equal(stubLines(t.taskId).find((l) => l.rpc === "thread/resume").params.threadId, `th-${stubLines(t.taskId)[0].pid}`, "the same Codex thread");
   assert.equal(await modeOf(t.taskId), "bypassPermissions");
   assert.ok(digest().some((e) => e.taskId === t.taskId && e.text === "approved the plan; building in bypassPermissions"));
 

@@ -601,9 +601,9 @@ enum AccessMode: String, CaseIterable, Identifiable {
         switch (a, self) {
         case (.claude, .bypassPermissions): return "--dangerously-skip-permissions"
         case (.claude, _): return "--permission-mode \(rawValue)"
-        case (.codex, .plan): return "--sandbox read-only"
-        case (.codex, .bypassPermissions): return "--dangerously-bypass-approvals-and-sandbox"
-        case (.codex, _): return "--sandbox workspace-write"
+        case (.codex, .plan): return "sandbox read-only"
+        case (.codex, .bypassPermissions): return "sandbox danger-full-access"
+        case (.codex, _): return "sandbox workspace-write"
         case (.cursor, .plan): return "--mode plan"
         case (.cursor, .manual): return "no --force"
         case (.cursor, _): return "--force"

@@ -458,8 +458,8 @@ struct AssistantMessage: View {
                 let steps = m["steps"].array
                 if steps.isEmpty && !m["text"].string.isEmpty { MarkdownText(text: m["text"].string) }
                 let tasks = m["tasks"].array
-                ForEach(Array(steps.enumerated()), id: \.offset) { _, s in StepView(step: s, runId: runId, tasks: tasks).equatable() }
-                footer(state)
+                ForEach(Array(steps.enumerated()), id: \.offset) { _, s in StepView(step: s, runId: runId, tasks: tasks, live: state == "running").equatable() }
+                footer(state, steps: steps)
                 if last && (state == "error" || state == "stopped") { TurnRecovery(runId: runId, message: m["id"].string, retry: m["kind"].string != "compact") }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -468,9 +468,9 @@ struct AssistantMessage: View {
         .hoverBox(hover)
     }
 
-    @ViewBuilder func footer(_ state: String) -> some View {
+    @ViewBuilder func footer(_ state: String, steps: [JSON]) -> some View {
         if state == "running" {
-            HStack(spacing: 7) { LiveIcon(size: 11); Text("Working…").font(T.ui(12)).foregroundStyle(T.text3).shimmer() }
+            if !Self.showsWork(steps) { HStack(spacing: 7) { LiveIcon(size: 11); Text("Working…").font(T.ui(12)).foregroundStyle(T.text3).shimmer() } }
         } else if state == "error" {
             Label(m["error"].nonEmpty ?? "The session ended with an error", systemImage: "exclamationmark.triangle.fill")
                 .font(T.ui(12)).foregroundStyle(T.red)
@@ -491,6 +491,14 @@ struct AssistantMessage: View {
     func duration(_ ms: Double) -> String {
         let s = Int(ms / 1000)
         return s < 60 ? "\(s)s" : "\(s / 60)m \(s % 60)s"
+    }
+
+    /// A running turn's own steps show it working: text or thinking still
+    /// streaming, a tool call without its result, a question waiting for you.
+    /// "Working…" only fills the gaps, before the first event and between them.
+    static func showsWork(_ steps: [JSON]) -> Bool {
+        if let last = steps.last, ["text", "thinking"].contains(last["kind"].string), last["streaming"].bool { return true }
+        return steps.contains { $0["kind"].string == "tool" && $0["ok"].isNull && $0["result"].string.isEmpty }
     }
 }
 
@@ -550,6 +558,8 @@ struct StepView: View, Equatable {
     let runId: String
     /// The message's subagents and background commands, for their cards.
     var tasks: [JSON] = []
+    /// Its turn is still running: a tool call without a result is in flight.
+    var live = false
 
     /// The task this tool call started, if it started one.
     var task: AgentTask? {
@@ -568,7 +578,7 @@ struct StepView: View, Equatable {
             SteerStep(step: step)
         case "tool":
             VStack(alignment: .leading, spacing: 8) {
-                if let t = task { TaskCard(task: t, runId: runId) } else { ToolView(step: step) }
+                if let t = task { TaskCard(task: t, runId: runId) } else { ToolView(step: step, live: live) }
                 if !step["ask"].isNull { AskCard(ask: step["ask"], runId: runId) }
             }
         default:
@@ -582,14 +592,15 @@ struct ThinkingView: View {
     @StateObject private var open = Box(false)
     var body: some View {
         let text = step["text"].string
-        if step["streaming"].bool && text.isEmpty {
+        let streaming = step["streaming"].bool
+        if streaming && text.isEmpty {
             HStack(spacing: 6) { Image(systemName: "brain").font(.system(size: 11)).symbolEffect(.pulse); Text("Thinking…").font(T.ui(12)).shimmer() }.foregroundStyle(T.text3)
         } else if !text.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 Button { withAnimation(M.snappy) { open.v.toggle() } } label: {
                     HStack(spacing: 6) {
-                        Image(systemName: "brain").font(.system(size: 11))
-                        Text("Thought").font(T.ui(12))
+                        Image(systemName: "brain").font(.system(size: 11)).symbolEffect(.pulse, isActive: streaming)
+                        Text(streaming ? "Thinking…" : "Thought").font(T.ui(12)).shimmer(streaming)
                         if step["tokens"].int > 0 { Text(verbatim: "· \(Fmt.tokens(step["tokens"].int)) tokens").font(T.ui(12)) }
                         Image(systemName: "chevron.right").font(.system(size: 8, weight: .bold))
                             .rotationEffect(.degrees(open.v ? 90 : 0))
@@ -611,6 +622,8 @@ struct ThinkingView: View {
 
 struct ToolView: View {
     let step: JSON
+    /// Its turn is still running.
+    var live = false
     @StateObject private var open = Box(false)
     /// Edits show their diff until you fold it.
     @StateObject private var folded = Box(false)
@@ -637,6 +650,7 @@ struct ToolView: View {
                     Text(ToolView.display(name)).font(T.ui(12, .medium)).foregroundStyle(T.text2)
                     Text(step["detail"].string).font(T.mono(11.5)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.middle)
                     Spacer(minLength: 6)
+                    if live && step["ok"].isNull && result.isEmpty && step["ask"]["state"].string != "pending" { LiveIcon(size: 11) }
                     if step["ok"].isNull && result.isEmpty && step["ask"].isNull && !isEdit {
                         EmptyView()
                     } else {
