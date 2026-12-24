@@ -37,9 +37,9 @@ const current = () => {
   return own == null ? defaults() : own.trim();
 };
 
-/** { text, default, custom, home } for the Settings editor. */
+/** { text, default, custom, home, failed } for the Settings editor. */
 function get() {
-  return { text: current(), default: defaults(), custom: read(FILE) != null, home: where() };
+  return { text: current(), default: defaults(), custom: read(FILE) != null, home: where(), failed };
 }
 
 function save(text) {
@@ -71,17 +71,20 @@ const homes = () => [
   { path: path.join(home(), ".cursor", "rules", "bridge-rules.mdc"), agents: "Cursor" },
 ];
 
-// The rules the last connect put in your home; null when it didn't.
+// The rules the last connect put in your home; null when it didn't, and the
+// files it couldn't update.
 let written = null;
+let failed = [];
 
 /** Whether your home carries the rules in force, so sessions needn't. */
 const inHome = () => written !== null && written === current();
 
+const tilde = (file) => (file.startsWith(home() + path.sep) ? `~${file.slice(home().length)}` : file);
+
 /** Where the rules live when your home carries them, home shown as `~`. */
 function where() {
   if (!inHome() || !written) return [];
-  const h = home();
-  return homes().map((f) => ({ ...f, path: f.path.startsWith(h + path.sep) ? `~${f.path.slice(h.length)}` : f.path }));
+  return homes().map((f) => ({ ...f, path: tilde(f.path) }));
 }
 
 /**
@@ -89,24 +92,32 @@ function where() {
  * prompt, into every agent's own instructions: a block in ~/.claude/CLAUDE.md
  * (Claude Code, Devin) and ~/.codex/AGENTS.md, a Cursor user rule. Blank
  * rules remove them. Run at startup and after every save and reset; only the
- * real server touches your home (`ownsHome`). Never throws: a home it can't
- * write to leaves the rules in the sessions' prompts.
+ * real server touches your home (`ownsHome`). Each file on its own; never
+ * throws: one it can't update is named in `failed` (Settings › Rules says
+ * so) and leaves the rules in the sessions' prompts.
  */
 function connect() {
   written = null;
+  failed = [];
   if (!ownsHome()) return;
-  try {
-    const text = current();
-    const { fill, USER, BRIDGE } = require("./jobs"); // here: jobs requires this module
-    const body = text && `## Common rules\n\n${fill(text, { USER, BRIDGE })}`;
-    const [claude, codex, cursor] = homes().map((f) => f.path);
-    upsertBlock(claude, BEGIN, END, body);
-    upsertBlock(codex, BEGIN, END, body);
-    putFile(cursor, body && `---\ndescription: Common rules from Bridge\nalwaysApply: true\n---\n\n${body}\n`);
-    written = text;
-  } catch (e) {
-    console.error("rules in your home:", e.message);
+  const text = current();
+  const { fill, USER, BRIDGE } = require("./jobs"); // here: jobs requires this module
+  const body = text && `## Common rules\n\n${fill(text, { USER, BRIDGE })}`;
+  const [claude, codex, cursor] = homes().map((f) => f.path);
+  const writes = [
+    [claude, () => upsertBlock(claude, BEGIN, END, body)],
+    [codex, () => upsertBlock(codex, BEGIN, END, body)],
+    [cursor, () => putFile(cursor, body && `---\ndescription: Common rules from Bridge\nalwaysApply: true\n---\n\n${body}\n`)],
+  ];
+  for (const [file, write] of writes) {
+    try {
+      write();
+    } catch (e) {
+      failed.push(`${tilde(file)}: ${e.code || e.message}`);
+      console.error("rules in your home:", file, e.message);
+    }
   }
+  if (!failed.length) written = text;
 }
 
 module.exports = { get, save, reset, block, connect, inHome, FILE, DEFAULT };

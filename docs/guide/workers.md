@@ -37,10 +37,11 @@ The transcript streams as the agent works: its replies, the tools it runs with t
 ### Retry, fork and resume
 
 - **Retry**: hover a prompt you sent and click the arrow to send it again from where it was sent. Everything after it leaves the chat (Bridge asks first when that includes later prompts). If the turn changed files, Bridge asks whether to put them back as they were before it ran, listing them: Revert and retry, or Keep files and retry. It asks nothing when no file changed. Reverting puts back every file changed since, yours included; commits made since stay on the branch.
-- **Fork**: hover a worker's reply and click the branch icon (Fork from here), or right-click the chat › Fork Chat, for a new worker that carries on from that point in a worktree of its own, on a new branch. The original chat and its files stay as they are. Forking from an earlier reply whose files have changed since asks which files the fork starts with: as they are now, or as they were then.
+- **What it can't put back**: files git ignores and untracked files over 5 MB aren't in the checkpoint, so Retry neither lists nor reverts them.
+- **Fork**: hover a worker's reply and click the branch icon (Fork from here), or right-click the chat › Fork Chat, for a new worker that carries on from that point in a worktree of its own, on a new branch. The original chat and its files stay as they are. A worker in a folder that isn't a git checkout has no worktree to copy: its fork works in the same folder. Forking from an earlier reply whose files have changed since asks which files the fork starts with: as they are now, or as they were then.
 - **Resume**: when the latest turn stopped or failed partway (an error, a crash, a server restart), Retry and Resume sit under it: Retry sends its prompt again, Resume carries on from where it stopped in the same session.
 
-Bridge keeps a checkpoint of a worker's files at the start of every turn (whatever the agent, whatever tool made the change), which is what Retry puts back and Fork starts from. Nothing can be retried or forked while a turn runs.
+Bridge keeps a checkpoint of a worker's files at the start of every turn (whatever the agent, whatever tool made the change; not ignored files or untracked ones over 5 MB), which is what Retry puts back and Fork starts from. Nothing can be retried or forked while a turn runs.
 
 ### Sending
 

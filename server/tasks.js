@@ -55,12 +55,15 @@ const paths = (id) => {
   return { dir: d, brief: path.join(d, "brief.md"), meta: path.join(d, "meta.json"), report: path.join(d, "report.md") };
 };
 
-/** `t-261113-1702-fix-login-redirect`: sortable, readable, and a valid runId. */
+/** `t-261113-1702-fix-login-redirect`: sortable, readable, and a valid runId; `-2`, `-3` when a task has it already. */
 function newTaskId(title) {
   const d = new Date();
   const p = (n) => String(n).padStart(2, "0");
   const stamp = `${String(d.getFullYear()).slice(2)}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
-  return `t-${stamp}-${slugify(title) || "task"}`.slice(0, 80);
+  const base = `t-${stamp}-${slugify(title) || "task"}`.slice(0, 76);
+  let id = base;
+  for (let n = 2; fs.existsSync(taskDir(id)); n++) id = `${base}-${n}`;
+  return id;
 }
 
 function slugify(s) {

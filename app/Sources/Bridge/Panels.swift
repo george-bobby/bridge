@@ -17,11 +17,13 @@ struct MemoryView: View {
     @StateObject private var text = Box("")
     @StateObject private var saved = Box("")
     @StateObject private var loading = Box(false)
+    /// The project whose memories are loaded: `model.memoryProject` once any unsaved edits are settled.
+    @StateObject private var shown = Box("")
 
     var name: String { String(selected.v.dropFirst(2)) }
     var isProposal: Bool { selected.v.hasPrefix("p:") }
     var dirty: Bool { text.v != saved.v && !selected.v.isEmpty }
-    var loaded: Bool { list.v["project"].string == model.memoryProject }
+    var loaded: Bool { !shown.v.isEmpty && list.v["project"].string == shown.v }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -29,10 +31,9 @@ struct MemoryView: View {
             if model.memoryTab == "requests" { requests } else { memories }
         }
         .onAppear { if model.project(model.memoryProject) == nil { model.memoryProject = model.projectFilter ?? AppModel.rootId } }
-        .task(id: model.memoryProject) {
-            guard !model.memoryProject.isEmpty else { return }
-            // Opened on another project from outside the page: nothing of the last one stays.
-            if !loaded { clear(); list.v = .null }
+        .onChange(of: model.memoryProject, initial: true) { follow(model.memoryProject) }
+        .task(id: shown.v) {
+            guard !shown.v.isEmpty else { return }
             await reload()
             pick()
         }
@@ -159,13 +160,27 @@ struct MemoryView: View {
         }
     }
 
-    var q: String { "project=\(API.q(model.memoryProject))" }
+    var q: String { "project=\(API.q(shown.v))" }
 
     func reload() async {
-        let project = model.memoryProject
+        let project = shown.v
         let out = (try? await API.get("/api/memory?\(q)")) ?? .null
-        guard project == model.memoryProject else { return }
-        list.v = out.isNull ? .obj(["files": .arr([]), "proposals": .arr([])]) : out
+        guard project == shown.v else { return }
+        list.v = out.isNull ? .obj(["project": .str(project), "files": .arr([]), "proposals": .arr([])]) : out
+    }
+
+    /// Another project picked from outside the page (its menu, Edit on a
+    /// request): unsaved edits ask first, and Keep editing stays where it was.
+    func follow(_ id: String) {
+        guard !id.isEmpty, id != shown.v else { return }
+        if dirty && !confirmDiscard(name) {
+            model.memoryProject = shown.v
+            model.memorySelect = ""
+            return
+        }
+        clear()
+        list.v = .null
+        shown.v = id
     }
 
     /// Edit on a request: open that proposal once, after its project's list.
@@ -194,7 +209,6 @@ struct MemoryView: View {
     func switchProject(_ id: String) {
         guard id != model.memoryProject, leave() else { return }
         clear()
-        list.v = .null
         model.memoryProject = id
     }
 
@@ -215,7 +229,7 @@ struct MemoryView: View {
 
     func post(_ verb: String, _ extra: [String: String] = [:], done: String, keep: Bool = false) {
         let file = name
-        var body = ["name": file, "project": model.memoryProject]
+        var body = ["name": file, "project": shown.v]
         body.merge(extra) { $1 }
         Task {
             await model.act {

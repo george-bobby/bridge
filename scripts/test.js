@@ -24,7 +24,8 @@ const files = fs.readdirSync(dir).filter((f) => f.endsWith(".test.js")).sort().m
 // Two files at a time: harness.test.js alone takes over half the suite, mostly
 // waiting on its stub agent, and the rest run beside it. Each file that
 // starts a server takes ports from its own range (`grep -n "Math.random() \*"
-// test/` lists them), so none collide.
+// test/` lists them), all between 20000 and 32000: below Linux's and macOS's
+// ephemeral ports, which a `listen(0)` or an outgoing connection takes.
 const r = spawnSync(process.execPath, ["--test", "--test-concurrency=2", ...process.argv.slice(2), ...files], { env, stdio: "inherit" });
 fs.rmSync(home, { recursive: true, force: true });
 process.exit(r.status == null ? 1 : r.status);

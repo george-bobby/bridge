@@ -118,5 +118,30 @@ test("a home it can't write to leaves the rules in every prompt", () => {
   }
   assert.equal(rules.inHome(), false);
   assert.deepEqual(rules.get().home, []);
+  assert.deepEqual(rules.get().failed.map((f) => f.split(":")[0]), [CODEX.replace(HOME, "~")], "said, file by file");
   for (const p of prompts()) assert.match(p, /## Common rules\n\nThese hold in every repo/);
+  // The others are still updated: blank rules leave Claude's and Cursor's files.
+  console.error = () => {};
+  try {
+    rules.save("");
+  } finally {
+    console.error = error;
+  }
+  assert.doesNotMatch(readOr(CLAUDE), /bridge:rules/);
+  assert.equal(fs.existsSync(CURSOR), false);
+});
+
+test("a file it can't read is never written over", () => {
+  fs.writeFileSync(CLAUDE, "# Mine\n");
+  fs.chmodSync(CLAUDE, 0o000);
+  const error = console.error;
+  console.error = () => {};
+  try {
+    rules.save("Rule one.");
+  } finally {
+    console.error = error;
+    fs.chmodSync(CLAUDE, 0o644);
+  }
+  assert.equal(fs.readFileSync(CLAUDE, "utf8"), "# Mine\n");
+  assert.ok(rules.get().failed.some((f) => f.startsWith(CLAUDE.replace(HOME, "~"))));
 });

@@ -424,7 +424,8 @@ struct UserMessage: View {
                 MessageHead(name: name, detail: fromSlack ? (channel.isEmpty ? "Slack" : "in \(channel)") : "", ts: m["ts"].double)
                     .frame(maxWidth: .infinity, minHeight: 18, maxHeight: 18, alignment: .leading)
                     .overlay(alignment: .trailing) {
-                        if hover.v && role == "user" && !m["queued"].bool && !runId.isEmpty { RewindButtons(runId: runId, message: m["id"].string, retry: true).transition(.opacity) }
+                        // A compaction's prompt has nothing to redo.
+                        if hover.v && role == "user" && !m["queued"].bool && !runId.isEmpty && !raw.hasPrefix("/compact") { RewindButtons(runId: runId, message: m["id"].string, retry: true).transition(.opacity) }
                     }
                 if !text.isEmpty { MarkdownText(text: text) }
                 if !files.isEmpty { MessageFiles(files: files) }
@@ -459,7 +460,7 @@ struct AssistantMessage: View {
                 let tasks = m["tasks"].array
                 ForEach(Array(steps.enumerated()), id: \.offset) { _, s in StepView(step: s, runId: runId, tasks: tasks).equatable() }
                 footer(state)
-                if last && (state == "error" || state == "stopped") { TurnRecovery(runId: runId, message: m["id"].string) }
+                if last && (state == "error" || state == "stopped") { TurnRecovery(runId: runId, message: m["id"].string, retry: m["kind"].string != "compact") }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
@@ -524,13 +525,17 @@ struct TurnRecovery: View {
     @Environment(AppModel.self) var model
     let runId: String
     let message: String
+    /// Not a compaction's: there's nothing to redo, only to carry on from.
+    var retry = true
 
     var body: some View {
         if let s = model.sessions.first(where: { $0.id == runId }), !model.isLive(s) {
             HStack(spacing: 8) {
-                Button { Task { await model.retry(runId, message: message) } } label: { Label("Retry", systemImage: "arrow.counterclockwise") }
-                    .buttonStyle(LButton(small: true))
-                    .help("Send its prompt again from where it was sent")
+                if retry {
+                    Button { Task { await model.retry(runId, message: message) } } label: { Label("Retry", systemImage: "arrow.counterclockwise") }
+                        .buttonStyle(LButton(small: true))
+                        .help("Send its prompt again from where it was sent")
+                }
                 Button { Task { await model.resume(runId) } } label: { Label("Resume", systemImage: "play") }
                     .buttonStyle(LButton(small: true))
                     .help("Carry on from where it stopped, in the same session")

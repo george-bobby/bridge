@@ -16,7 +16,7 @@ const STUB = path.join(__dirname, "stub.js");
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bridge-rewind-")));
 const DATA = path.join(tmp, "data");
 const REPO = path.join(tmp, "repo");
-const PORT = 42000 + Math.floor(Math.random() * 1000);
+const PORT = 29000 + Math.floor(Math.random() * 1000);
 const URL_ = `http://127.0.0.1:${PORT}`;
 
 const git = (args, cwd = REPO) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -112,7 +112,7 @@ test("checkpoint: take, changes, restore, apply and drop leave the checkout's ow
   fs.writeFileSync(path.join(dir, "big.bin"), "small now\n");
   git(["add", "new"], dir);
   const seen = await checkpoint.changes(dir, cp.sha);
-  assert.deepEqual(seen.files.map((f) => `${f.status} ${f.path}`).sort(), ["A big.bin", "A new/deep/n.txt", "D README.md", "M src/a.txt"], "too big for the checkpoint then, so it looks added");
+  assert.deepEqual(seen.files.map((f) => `${f.status} ${f.path}`).sort(), ["A new/deep/n.txt", "D README.md", "M src/a.txt"], "a file too big for the checkpoint isn't one it can put back");
   assert.equal(seen.commits, 0);
 
   assert.equal(await checkpoint.restore(dir, cp.sha), 3);
@@ -120,9 +120,9 @@ test("checkpoint: take, changes, restore, apply and drop leave the checkout's ow
   assert.ok(fs.existsSync(path.join(dir, "README.md")), "a deleted file comes back");
   assert.ok(!fs.existsSync(path.join(dir, "new")), "an added file goes, with the folders it emptied");
   assert.ok(fs.existsSync(path.join(dir, "keep.log")) && fs.existsSync(path.join(dir, "more.log")), "ignored files are never touched");
-  assert.ok(fs.existsSync(path.join(dir, "big.bin")), "a file that predates the checkpoint is never taken for an added one");
+  assert.equal(fs.readFileSync(path.join(dir, "big.bin"), "utf8"), "small now\n", "nor removed");
   assert.equal(git(["status", "--porcelain"], dir), "?? big.bin\n?? src/", "nothing left staged");
-  assert.deepEqual((await checkpoint.changes(dir, cp.sha)).files.map((f) => f.path), ["big.bin"]);
+  assert.deepEqual((await checkpoint.changes(dir, cp.sha)).files, []);
 
   const other = path.join(tmp, "unit-copy");
   git(["worktree", "add", "-q", "-b", "copy", other, cp.head], dir);
@@ -131,7 +131,31 @@ test("checkpoint: take, changes, restore, apply and drop leave the checkout's ow
   assert.equal(git(["status", "--porcelain"], other), "?? src/");
   fs.rmSync(path.join(dir, "big.bin"));
 
-  assert.equal(await checkpoint.drop(dir, "t-unit"), 1);
+  // A path is a path: restoring a[1].txt leaves a staged a1.txt staged.
+  fs.writeFileSync(path.join(dir, "a[1].txt"), "one\n");
+  git(["add", "a[1].txt"], dir);
+  git(["commit", "-q", "-m", "brackets"], dir);
+  fs.writeFileSync(path.join(dir, "a1.txt"), "staged\n");
+  git(["add", "a1.txt"], dir);
+  const lit = await checkpoint.take(dir, "t-unit", "m4");
+  fs.writeFileSync(path.join(dir, "a[1].txt"), "two\n");
+  assert.equal(await checkpoint.restore(dir, lit.sha), 1);
+  assert.match(git(["status", "--porcelain"], dir), /^A {2}a1\.txt$/m, "still staged");
+  // A file never goes back where a folder now holds files the checkpoint didn't have.
+  git(["rm", "-q", "--cached", "a1.txt"], dir);
+  fs.rmSync(path.join(dir, "a1.txt"));
+  const folder = await checkpoint.take(dir, "t-unit", "m5");
+  fs.rmSync(path.join(dir, "README.md"));
+  fs.mkdirSync(path.join(dir, "README.md"));
+  fs.writeFileSync(path.join(dir, "README.md", "new.txt"), "n\n");
+  fs.writeFileSync(path.join(dir, "README.md", "keep.log"), "ignored\n");
+  await assert.rejects(checkpoint.restore(dir, folder.sha), /README\.md\/keep\.log/);
+  assert.ok(fs.existsSync(path.join(dir, "README.md", "keep.log")) && fs.existsSync(path.join(dir, "README.md", "new.txt")), "and touches nothing");
+  fs.rmSync(path.join(dir, "README.md", "keep.log"));
+  assert.equal(await checkpoint.restore(dir, folder.sha), 2);
+  assert.equal(fs.readFileSync(path.join(dir, "README.md"), "utf8"), "scratch\n", "the folder of added files goes, the file comes back");
+
+  assert.equal(await checkpoint.drop(dir, "t-unit"), 3);
   assert.equal(git(["for-each-ref", "refs/bridge/"], dir), "");
   assert.equal(await checkpoint.take(tmp, "t-unit", "m2"), null, "not a checkout: no checkpoint");
   for (let i = 0; i < 5001; i++) fs.writeFileSync(path.join(dir, "src", `f${i}`), "");
@@ -193,6 +217,9 @@ test("fork: a worker carried on in a worktree of its own, from now or from an ea
 
   const f = await api("POST", `/api/runs/${t.taskId}/fork`, {});
   assert.equal(f.ok, true, f.error);
+  const twice = await api("POST", `/api/runs/${t.taskId}/fork`, {});
+  assert.notEqual(twice.taskId, f.taskId, "two forks in the same second are two chats");
+  assert.equal(meta(f.taskId).worktree !== meta(twice.taskId).worktree, true);
   const m = meta(f.taskId);
   assert.equal(m.forkedFrom, t.taskId);
   assert.equal(m.status, "forked");

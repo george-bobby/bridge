@@ -10,9 +10,16 @@ final class RulesFile: ObservableObject {
     @Published var saved = ""
     @Published var custom = false
     @Published var home: [String] = []
+    @Published var failed: [String] = []
     @Published var loaded = false
 
     var dirty: Bool { text != saved }
+    /// Who reads the rules: every agent from its own files, else Bridge's sessions (and why).
+    var reach: String {
+        if !failed.isEmpty { return "Couldn't update \(failed.joined(separator: ", ")), so Bridge adds these to every session it starts." }
+        if home.isEmpty { return "Bridge adds these to every session it starts." }
+        return "Every agent reads these, in Bridge or not: \(home.joined(separator: ", "))."
+    }
 
     func apply(_ j: JSON?) {
         guard let j else { return }
@@ -20,6 +27,7 @@ final class RulesFile: ObservableObject {
         saved = text
         custom = j["custom"].bool
         home = j["home"].array.map { "\($0["path"].string) (\($0["agents"].string))" }
+        failed = j["failed"].array.map(\.string)
         loaded = true
     }
 
@@ -80,7 +88,7 @@ struct RulesSettings: View {
                     .buttonStyle(LButton(.primary, small: true)).disabled(!rules.dirty).help("Save (⌘S)")
             }
             .frame(height: B.small)
-            Text(rules.home.isEmpty ? "Bridge adds these to every session it starts." : "Every agent reads these, in Bridge or not: \(rules.home.joined(separator: ", ")).")
+            Text(rules.reach)
                 .font(T.ui(12)).foregroundStyle(T.text3).fixedSize(horizontal: false, vertical: true).opacity(rules.loaded ? 1 : 0)
         }
         .padding(.horizontal, 2)

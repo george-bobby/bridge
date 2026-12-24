@@ -89,6 +89,15 @@ const pending = new Map(); // runId -> [{ id, text, label, role, at }]
 const running = new Map(); // runId -> { child, msgId, kind, startedAt, lastEventAt, openTool, asks, ... }
 
 const isRunning = (runId) => running.has(runId);
+
+// Chats a retry is putting back files in: no turn starts there until it's done.
+const reserved = new Set();
+/** Hold `runId` for a rewind; returns the release. */
+function reserve(runId) {
+  if (running.has(runId) || reserved.has(runId)) throw new Error("this chat is busy: stop its turn first");
+  reserved.add(runId);
+  return () => reserved.delete(runId);
+}
 const runningIds = () => [...running.keys()];
 /** What a live job was last seen doing, for `bridge status`. */
 function activity(runId) {
@@ -755,7 +764,7 @@ function writeLine(child, obj) {
  * after another, and a message never jumps it.
  */
 function startFollowup(runId, text, { config, label = "follow-up", role = "user", queue = false }) {
-  if (holding || running.has(runId) || (queue && pending.has(runId))) {
+  if (holding || running.has(runId) || reserved.has(runId) || (queue && pending.has(runId))) {
     if (!queue && !holding) throw new Error("a job is already running in this chat");
     const q = pending.get(runId) || [];
     const item = { id: crypto.randomUUID().slice(0, 8), text, label, role, at: Date.now() };
@@ -868,6 +877,7 @@ function takePending(runId) {
  */
 function drain(runId, config = store.readConfig()) {
   if (running.has(runId)) return true;
+  if (reserved.has(runId)) return pending.has(runId);
   // Held for a restart: the queue's next turn runs after it.
   if (holding) return pending.has(runId);
   const next = takePending(runId);
@@ -1004,7 +1014,7 @@ const LINEAR = /https:\/\/linear\.app\/[^\s)>\]"'`]+\/issue\/[^\s)>\]"'`]+/;
 
 /** A worker's first turn: read the brief and begin. Null while it's held for a restart. */
 function startTask(runId, { config, note = "" }) {
-  if (running.has(runId)) throw new Error("a job is already running in this chat");
+  if (running.has(runId) || reserved.has(runId)) throw new Error("a job is already running in this chat");
   const run = store.loadRun(runId);
   if (!run) throw new Error("unknown run");
   if (holding) {
@@ -2233,6 +2243,7 @@ module.exports = {
   answerAsk,
   stop,
   isRunning,
+  reserve,
   runningIds,
   awaitingIds,
   pendingPermissions,

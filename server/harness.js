@@ -807,25 +807,32 @@ async function rewind(runId, { message, mode = "retry" }) {
   return { checkpoint: !!seen, files: files.slice(0, 50), count: files.length, commits: seen ? seen.commits : 0, later: plan.later || 0, live: jobs.isRunning(runId) };
 }
 
-/** Redo a prompt from where it was sent: the chat cut there, its files put back first with `revert`. */
+/**
+ * Redo a prompt from where it was sent: the chat cut there, its files put
+ * back first with `revert`. No turn starts in the chat meanwhile (a message
+ * sent then waits), and the retried prompt goes ahead of anything queued.
+ */
 async function retry(runId, { message, revert = false } = {}) {
-  if (jobs.isRunning(runId)) throw new Error("stop the running turn first");
-  let run = store.loadRun(runId);
-  if (!run) throw new Error("unknown chat");
-  let plan = retryPlan(run, message);
-  let put = 0;
-  if (revert) {
-    const cp = plan.turn && plan.turn.checkpoint;
-    if (!cp) throw new Error("that turn has no checkpoint to go back to");
-    put = await checkpoint.restore(checkoutOf(run), cp.sha);
-    if (jobs.isRunning(runId)) throw new Error("a turn started meanwhile: its files are back as they were, retry once it ends");
-    run = store.loadRun(runId);
-    plan = retryPlan(run, message);
-  }
+  const release = jobs.reserve(runId);
+  let plan, put, run;
   const config = store.readConfig();
-  rewindSession(run, plan.cut, { config });
-  run.messages = run.messages.slice(0, plan.cut);
-  delete run.pendingAsk;
+  try {
+    run = store.loadRun(runId);
+    if (!run) throw new Error("unknown chat");
+    plan = retryPlan(run, message);
+    if (revert) {
+      const cp = plan.turn && plan.turn.checkpoint;
+      if (!cp) throw new Error("that turn has no checkpoint to go back to");
+      put = await checkpoint.restore(checkoutOf(run), cp.sha);
+      run = store.loadRun(runId);
+      plan = retryPlan(run, message);
+    }
+    rewindSession(run, plan.cut, { config });
+    run.messages = run.messages.slice(0, plan.cut);
+    delete run.pendingAsk;
+  } finally {
+    release();
+  }
   const what = put ? `Retried, with ${put} file${put === 1 ? "" : "s"} put back as ${put === 1 ? "it was" : "they were"}` : "Retried";
   tasks.appendEvent({ taskId: runId, name: "retried", text: what });
   if (plan.task) {
@@ -836,7 +843,7 @@ async function retry(runId, { message, revert = false } = {}) {
   store.appendMessage(run, { role: "event", phase: "retry", text: what });
   store.saveRun(run);
   bus.broadcast("run-updated", { runId });
-  const out = jobs.startFollowup(runId, plan.prompt.text, { config, role: plan.prompt.role, label: "retry", queue: true });
+  const out = jobs.startFollowup(runId, plan.prompt.text, { config, role: plan.prompt.role, label: "retry" });
   return { started: !(out && out.queued), queued: !!(out && out.queued) };
 }
 

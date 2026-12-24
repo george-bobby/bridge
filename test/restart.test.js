@@ -18,7 +18,7 @@ const IDLE = path.join(ROOT, "scripts", "idle.js");
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bridge-restart-")));
 const DATA = path.join(tmp, "data");
 const REPO = path.join(tmp, "repo");
-const PORT = 44000 + Math.floor(Math.random() * 1000);
+const PORT = 22000 + Math.floor(Math.random() * 1000);
 const URL_ = `http://127.0.0.1:${PORT}`;
 const ENV_FILE = path.join(tmp, "test.env");
 

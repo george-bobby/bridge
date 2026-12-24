@@ -36,11 +36,14 @@ function ownsHome() {
   }
 }
 
+// null only for a file that isn't there: one that can't be read is never
+// taken for empty and written over.
 const read = (file) => {
   try {
     return fs.readFileSync(file, "utf8");
-  } catch {
-    return null;
+  } catch (e) {
+    if (e.code === "ENOENT") return null;
+    throw e;
   }
 };
 
