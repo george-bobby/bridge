@@ -5,6 +5,7 @@ Settings opens in the window (`⌘,`, or Settings at the bottom of the sidebar),
 ## General
 
 - **Theme**: light, dark, or follow macOS.
+- **Zoom**: the size of everything in the window, text and controls, from 75% to 200%; 100% by default. `⌘+`, `⌘-` and `⌘0` change it too (View › Zoom In, Zoom Out, Actual Size).
 - **Hide merged chats**: on by default. Merged chats leave their project in the sidebar; Sessions and `⌘K` still list them, and pinned ones stay pinned.
 - **Auto-archive merged chats**: archive a chat once its PR has been merged for the days you pick (up to 14), or Off. Its worktree stays.
 - **Share artifact pages to**: the Vercel team an artifact's Share publishes pages, SVG, images and PDFs to (your own by default); Markdown and Mermaid go up as a secret gist. See [Artifacts](artifacts.md).

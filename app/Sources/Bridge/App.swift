@@ -363,6 +363,11 @@ struct BridgeCommands: Commands {
             HotkeyItem(model: model, id: "sidebar", title: "Toggle Sidebar", icon: "sidebar.left")
             HotkeyItem(model: model, id: "details", title: "Toggle Details", icon: "sidebar.right")
             Divider()
+            let zoom = Zoom.shared.percent
+            HotkeyItem(model: model, id: "zoom-reset", title: "Actual Size", icon: "1.magnifyingglass").disabled(zoom == 100)
+            HotkeyItem(model: model, id: "zoom-in", title: "Zoom In", icon: "plus.magnifyingglass").disabled(zoom == Zoom.steps.last)
+            HotkeyItem(model: model, id: "zoom-out", title: "Zoom Out", icon: "minus.magnifyingglass").disabled(zoom == Zoom.steps.first)
+            Divider()
         }
         CommandMenu("Go") {
             HotkeyItem(model: model, id: "palette", title: "Command Menu…", icon: "command")
@@ -426,15 +431,15 @@ struct RootView: View {
         .gesture(SpatialTapGesture(count: 2).onEnded { if $0.location.y <= T.headerHeight + T.panelInset { titleBarDoubleClick() } })
         .ignoresSafeArea()
         .overlay(alignment: .topLeading) {
-            HStack(spacing: 2) {
+            HStack(spacing: 2.z) {
                 IconButton(icon: "sidebar.left", help: "\(model.sidebarHidden ? "Show" : "Hide") sidebar (\(KeyMap.shared.label("sidebar")))") { model.toggleSidebar() }
                 IconButton(icon: "chevron.left", help: "Back (\(KeyMap.shared.label("back")))") { model.back() }
                     .disabled(model.backStack.isEmpty)
                 IconButton(icon: "chevron.right", help: "Forward (\(KeyMap.shared.label("forward")))") { model.forward() }
                     .disabled(model.forwardStack.isEmpty)
             }
-            .frame(height: 28)
-            .padding(.leading, Chrome.buttonsLeft).padding(.top, Chrome.center(sidebarHidden: model.sidebarHidden) - 14)
+            .frame(height: 28.z)
+            .padding(.leading, Chrome.buttonsLeft).padding(.top, Chrome.center(sidebarHidden: model.sidebarHidden) - 14.z)
             .ignoresSafeArea()
         }
         .overlay {
@@ -447,8 +452,8 @@ struct RootView: View {
         .overlay { if model.paletteOpen { CommandPalette().transition(.opacity) } }
         .overlay { if model.importOpen { ImportSheet().transition(.opacity) } }
         .overlay { if let s = model.mcpSheet { MCPSheetHost(sheet: s).transition(.opacity) } }
-        .overlay { if let a = model.archiveAsk { ArchiveSheet(ask: a).padding(.top, 120).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).transition(.opacity) } }
-        .overlay { if let a = model.pairAsk { PairSheet(ask: a).padding(.top, 120).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).transition(.opacity) } }
+        .overlay { if let a = model.archiveAsk { ArchiveSheet(ask: a).padding(.top, 120.z).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).transition(.opacity) } }
+        .overlay { if let a = model.pairAsk { PairSheet(ask: a).padding(.top, 120.z).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top).transition(.opacity) } }
         .overlay { ScheduleSheetHost() }
         .overlay(alignment: .bottom) { ToastView() }
         .overlay { if !model.connected && !model.everConnected { ConnectingView().transition(.opacity) } }
@@ -501,7 +506,7 @@ struct NavHighlight: View {
     let on: Bool
     let hover: Bool
     var body: some View {
-        RoundedRectangle(cornerRadius: 7, style: .continuous).fill(on ? T.sideSelected : hover ? T.sideHover : .clear)
+        RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(on ? T.sideSelected : hover ? T.sideHover : .clear)
     }
 }
 
@@ -510,11 +515,11 @@ struct ConnectingView: View {
     var body: some View {
         ZStack {
             T.bg
-            VStack(spacing: 14) {
-                Logo(size: 56).padding(.bottom, 4)
+            VStack(spacing: 14.z) {
+                Logo(size: 56).padding(.bottom, 4.z)
                 if model.needsRoot { locate } else { starting }
                 if !model.serverError.isEmpty {
-                    Text(model.serverError).font(T.ui(12)).foregroundStyle(T.orange).multilineTextAlignment(.center).frame(maxWidth: 420).textSelection(.enabled)
+                    Text(model.serverError).font(T.ui(12)).foregroundStyle(T.orange).multilineTextAlignment(.center).frame(maxWidth: 420.z).textSelection(.enabled)
                 }
             }
         }
@@ -522,14 +527,14 @@ struct ConnectingView: View {
     }
 
     private var starting: some View {
-        VStack(spacing: 14) {
+        VStack(spacing: 14.z) {
             Text("Starting Bridge…").font(T.ui(13, .medium)).foregroundStyle(T.text2)
-            ProgressView().controlSize(.small)
+            ProgressView().controlSize(.small.z)
         }
     }
 
     private var locate: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 12.z) {
             Text("Bridge's server runs from a clone of its repo").font(T.ui(13, .medium)).foregroundStyle(T.text2)
             Text(verbatim: "git clone https://github.com/george-bobby/bridge.git").font(T.mono(12)).foregroundStyle(T.text3).textSelection(.enabled)
             Button("Choose folder…") { model.chooseRoot() }.buttonStyle(LButton(.primary))
@@ -542,7 +547,7 @@ struct ConnectingView: View {
 struct Logo: View {
     var size: CGFloat = 20
     var body: some View {
-        let shape = RoundedRectangle(cornerRadius: size * 0.225, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: size.z * 0.225, style: .continuous)
         // Heavier strokes and no hangers at sidebar sizes, as the icon does at 16/32px.
         let small = size < 24
         ZStack {
@@ -553,7 +558,7 @@ struct Logo: View {
                 .fill(LinearGradient(colors: [Color(red: 0.48, green: 0.51, blue: 0.94), T.accent, Color(red: 0.23, green: 0.17, blue: 0.61)], startPoint: .top, endPoint: .bottom))
         }
         .overlay(shape.strokeBorder(Color.black.opacity(0.08), lineWidth: max(0.5, size * 0.012)))
-        .frame(width: size, height: size)
+        .frame(width: size.z, height: size.z)
     }
 }
 
@@ -590,7 +595,7 @@ struct SideLabel: View {
     init(_ text: String) { self.text = text }
     var body: some View {
         Text(text).font(T.ui(11.5, .semibold)).foregroundStyle(T.text3)
-            .padding(.horizontal, 10).padding(.top, 20).padding(.bottom, 6)
+            .padding(.horizontal, 10.z).padding(.top, 20.z).padding(.bottom, 6.z)
     }
 }
 
@@ -610,26 +615,26 @@ struct NavItem: View {
     var body: some View {
         let on = model.route == route || also.contains(model.route)
         Button { model.route = route } label: {
-            HStack(spacing: 10) {
-                NavIcon(icon: icon).frame(width: 18)
+            HStack(spacing: 10.z) {
+                NavIcon(icon: icon).frame(width: 18.z)
                     .foregroundStyle(on ? T.accent : T.text2)
                 Text(label).font(T.ui(13.5, on ? .medium : .regular)).foregroundStyle(on ? T.text : T.text2)
                 Spacer()
                 if badge > 0 {
                     Text(verbatim: "\(badge)").font(T.ui(10.5, .semibold)).foregroundStyle(.white).monospacedDigit()
-                        .padding(.horizontal, 5).frame(minWidth: 17, minHeight: 16)
+                        .padding(.horizontal, 5.z).frame(minWidth: 17.z, minHeight: 16.z)
                         .background(Capsule().fill(hot ? T.orange : T.text3))
                 } else if count > 0 {
-                    HStack(spacing: 4) {
-                        if hot { Circle().fill(T.red).frame(width: 5, height: 5) }
+                    HStack(spacing: 4.z) {
+                        if hot { Circle().fill(T.red).frame(width: 5.z, height: 5.z) }
                         Text(verbatim: "\(count)").font(T.ui(11.5)).foregroundStyle(T.text3).monospacedDigit()
                     }
                 } else if !note.isEmpty {
                     Text(note).font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1)
                 }
             }
-            .padding(.horizontal, 10)
-            .frame(height: 32)
+            .padding(.horizontal, 10.z)
+            .frame(height: 32.z)
             .background(NavHighlight(on: on, hover: hover.v))
             .contentShape(Rectangle())
         }
@@ -651,18 +656,18 @@ struct SessionNavItem: View {
         let on = model.route == .session(session.id)
         let pr = model.pr(for: session.prUrl)
         let twoLine = subtitle != nil || pr != nil || !session.prUrl.isEmpty
-        HStack(alignment: twoLine ? .top : .center, spacing: 10) {
-            SessionIcon(session: session).frame(width: 18, height: 18)
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(alignment: twoLine ? .top : .center, spacing: 10.z) {
+            SessionIcon(session: session).frame(width: 18.z, height: 18.z)
+            VStack(alignment: .leading, spacing: 2.z) {
                 Text(session.title).font(T.ui(13, on ? .medium : .regular)).foregroundStyle(on ? T.text : T.text2).lineLimit(1)
                 metaLine(pr)
             }
-            Spacer(minLength: 4)
+            Spacer(minLength: 4.z)
             marker(twoLine)
         }
-        .padding(.leading, 10 + indent).padding(.trailing, 10)
-        .padding(.vertical, twoLine ? 6 : 0)
-        .frame(minHeight: 30)
+        .padding(.leading, (10 + indent).z).padding(.trailing, 10.z)
+        .padding(.vertical, twoLine ? 6.z : 0)
+        .frame(minHeight: 30.z)
         .background(NavHighlight(on: on, hover: hover.v))
         .contentShape(Rectangle())
         // A tap, not a Button: a Button tracks the mouse itself and a drag
@@ -690,8 +695,8 @@ struct SessionNavItem: View {
 
 
     @ViewBuilder func marker(_ twoLine: Bool) -> some View {
-        if model.isAwaiting(session) { PulseDot(color: T.orange).padding(.top, twoLine ? 6 : 0) }
-        else if session.unread && !model.isLive(session) && model.route != .session(session.id) { Circle().fill(T.accent).frame(width: 6, height: 6).padding(.top, twoLine ? 6 : 0) }
+        if model.isAwaiting(session) { PulseDot(color: T.orange).padding(.top, twoLine ? 6.z : 0) }
+        else if session.unread && !model.isLive(session) && model.route != .session(session.id) { Circle().fill(T.accent).frame(width: 6.z, height: 6.z).padding(.top, twoLine ? 6.z : 0) }
     }
 
     /// Under the title, only what the icon can't say: the question a waiting
@@ -703,8 +708,8 @@ struct SessionNavItem: View {
         } else if let pr {
             PRMetaLine(pr: pr, run: session.id)
         } else if !session.prUrl.isEmpty {
-            HStack(spacing: 3) {
-                Image(systemName: "arrow.triangle.pull").font(.system(size: 10, weight: .semibold))
+            HStack(spacing: 3.z) {
+                Image(systemName: "arrow.triangle.pull").font(T.ui(10, .semibold))
                 Text(verbatim: session.prNumber).font(T.ui(11.5)).monospacedDigit()
             }
             .foregroundStyle(T.text3)
@@ -736,7 +741,7 @@ struct PRMetaLine: View {
     }
 
     func line(keep: Int) -> some View {
-        HStack(spacing: 5) {
+        HStack(spacing: 5.z) {
             PRBadge(pr: pr)
             if keep >= 1, ChecksBadge(pr: pr).look != nil {
                 Text("·").font(T.ui(11.5)).foregroundStyle(T.text3)
@@ -750,9 +755,9 @@ struct PRMetaLine: View {
                 Text("·").font(T.ui(11.5)).foregroundStyle(T.text3)
                 PreviewChip(preview: p, run: run, compact: true)
             }
-            Spacer(minLength: 4)
+            Spacer(minLength: 4.z)
             if keep >= 3 && pr.open && pr.additions + pr.deletions > 0 {
-                HStack(spacing: 4) {
+                HStack(spacing: 4.z) {
                     Text(verbatim: "+\(pr.additions)").foregroundStyle(T.green)
                     Text(verbatim: "−\(pr.deletions)").foregroundStyle(T.red)
                 }
@@ -782,14 +787,14 @@ struct SessionIcon: View {
 /// A faint ring with a third of it turning clockwise once a second, round a dot.
 struct LiveIcon: View {
     var size: CGFloat = 14
-    var body: some View { LayerIcon(kind: .live).frame(width: size, height: size).allowsHitTesting(false) }
+    var body: some View { LayerIcon(kind: .live).frame(width: size.z, height: size.z).allowsHitTesting(false) }
 }
 
 /// A dot with a ring swelling out of it and fading, every 1.4 s.
 struct PulseDot: View {
     let color: Color
     var size: CGFloat = 6
-    var body: some View { LayerIcon(kind: .pulse(NSColor(color))).frame(width: size, height: size).allowsHitTesting(false) }
+    var body: some View { LayerIcon(kind: .pulse(NSColor(color))).frame(width: size.z, height: size.z).allowsHitTesting(false) }
 }
 
 /// LiveIcon and PulseDot, turned by Core Animation in the render server: a
@@ -939,16 +944,16 @@ struct ToastView: View {
     var body: some View {
         Group {
             if let t = model.toast {
-                HStack(spacing: 8) {
+                HStack(spacing: 8.z) {
                     Image(systemName: model.toastBad ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                         .foregroundStyle(model.toastBad ? T.red : T.green)
                     Text(t).font(T.ui(12.5)).foregroundStyle(T.text).lineLimit(2)
                 }
-                .padding(.horizontal, 14).padding(.vertical, 9)
+                .padding(.horizontal, 14.z).padding(.vertical, 9.z)
                 .background(.regularMaterial, in: Capsule())
                 .overlay(Capsule().stroke(T.line, lineWidth: 1))
                 .shadow(color: T.shade.opacity(0.35), radius: 18, y: 6)
-                .padding(.bottom, 22)
+                .padding(.bottom, 22.z)
                 .transition(.opacity)
             }
         }
@@ -970,33 +975,33 @@ struct MenuBarPanel: View {
                 Spacer()
                 Text(verbatim: "\(model.liveCount) running").font(T.ui(11.5)).foregroundStyle(T.text3)
             }
-            .padding(12)
+            .padding(12.z)
             Hairline()
             let needs = model.boardSessions.filter { model.column(of: $0) == .needs }
             let live = model.runningSessions
             if needs.isEmpty && live.isEmpty {
-                Text("Nothing running, nothing waiting.").font(T.ui(12)).foregroundStyle(T.text3).padding(12)
+                Text("Nothing running, nothing waiting.").font(T.ui(12)).foregroundStyle(T.text3).padding(12.z)
             }
             ForEach(needs + live) { s in
                 Button { show(s.id) } label: {
-                    HStack(spacing: 8) {
+                    HStack(spacing: 8.z) {
                         SessionIcon(session: s)
                         Text(s.title).font(T.ui(12.5)).lineLimit(1)
                         Spacer()
                         Text(Fmt.ago(s.updatedAt)).font(T.ui(11)).foregroundStyle(T.text3)
                     }
-                    .padding(.horizontal, 12).frame(height: 30).contentShape(Rectangle())
+                    .padding(.horizontal, 12.z).frame(height: 30.z).contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
             }
             Hairline()
             Button { show(nil) } label: {
                 HStack { Text("Open Bridge").font(T.ui(12.5)); Spacer() }
-                    .padding(.horizontal, 12).frame(height: 32).contentShape(Rectangle())
+                    .padding(.horizontal, 12.z).frame(height: 32.z).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
         }
-        .frame(width: 320)
+        .frame(width: 320.z)
         .background(T.panel)
     }
 

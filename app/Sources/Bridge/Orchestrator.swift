@@ -10,9 +10,9 @@ import SwiftUI
 struct ChatPage: View {
     @Environment(AppModel.self) var model
 
-    static let minWidth: CGFloat = 320
+    static var minWidth: CGFloat { 320.z }
     /// What the middle keeps, at least; narrower, the panel is a strip.
-    static let mainMin: CGFloat = 420
+    static var mainMin: CGFloat { 420.z }
 
     var body: some View {
         GeometryReader { g in
@@ -76,7 +76,7 @@ struct OrchestratorPanel: View {
                 PaneContent(run: s.id, tab: "chat").id(s.id)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
-                ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+                ProgressView().controlSize(.small.z).frame(maxWidth: .infinity, maxHeight: .infinity)
                     .task(id: "\(pid)|\(model.connected)") { if model.connected { await model.ensureOrchestrator(pid) } }
             }
         }
@@ -92,11 +92,11 @@ struct PanelHeader: View {
     var body: some View {
         let s = model.panelSession
         let live = s.map { model.isLive($0) && !model.isAwaiting($0) } ?? false
-        HStack(spacing: 8) {
+        HStack(spacing: 8.z) {
             ZStack {
-                if live { LiveIcon(size: 11) } else { Image(systemName: "point.3.connected.trianglepath.dotted").font(.system(size: 12)).foregroundStyle(T.purple) }
+                if live { LiveIcon(size: 11) } else { Image(systemName: "point.3.connected.trianglepath.dotted").font(T.ui(12)).foregroundStyle(T.purple) }
             }
-            .frame(width: 14)
+            .frame(width: 14.z)
             .help(live ? "The orchestrator is working" : "Orchestrator")
             // Narrow, the Git button and the relay switch drop their labels.
             ViewThatFits(in: .horizontal) {
@@ -107,14 +107,14 @@ struct PanelHeader: View {
             if let s { MoreMenu(size: B.small) { SessionMenu(session: s) } }
             IconButton(icon: "arrow.right.to.line", help: "Collapse (\(KeyMap.shared.label("panel")))", size: B.small) { model.togglePanel() }
         }
-        .padding(.leading, 14).padding(.trailing, 8)
+        .padding(.leading, 14.z).padding(.trailing, 8.z)
         .frame(height: T.headerHeight)
         .overlay(alignment: .bottom) { Rectangle().fill(T.line).frame(height: 1) }
         .animation(M.snappy, value: live)
     }
 
     func controls(compact: Bool) -> some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 8.z) {
             OrchestratorProjectPicker(projectId: projectId)
             GitButton(projectId: projectId, compact: compact)
             RelaySwitch(projectId: projectId, compact: compact)
@@ -173,7 +173,7 @@ struct RelaySwitch: View {
 
     var body: some View {
         let on = model.project(projectId)?.relay ?? false
-        HStack(spacing: 6) {
+        HStack(spacing: 6.z) {
             if !compact { Text("Relay").font(T.ui(12, .medium)).foregroundStyle(on ? T.text : T.text2) }
             SToggle(on: Binding(get: { on }, set: { v in Task { await model.setRelay(projectId, v) } }))
         }
@@ -189,21 +189,21 @@ struct PanelStrip: View {
 
     var body: some View {
         let s = model.panelSession
-        VStack(spacing: 10) {
+        VStack(spacing: 10.z) {
             IconButton(icon: "arrow.left.to.line", help: "Expand the orchestrator (\(KeyMap.shared.label("panel")))", size: B.small) { model.togglePanel() }
-                .padding(.top, 10)
+                .padding(.top, 10.z)
             ZStack {
                 if let s, model.isLive(s) && !model.isAwaiting(s) { LiveIcon(size: 11) }
-                else { Image(systemName: "point.3.connected.trianglepath.dotted").font(.system(size: 12)).foregroundStyle(T.purple) }
+                else { Image(systemName: "point.3.connected.trianglepath.dotted").font(T.ui(12)).foregroundStyle(T.purple) }
             }
             .overlay(alignment: .topTrailing) {
-                if let s, s.unread && !model.isLive(s) { Circle().fill(T.accent).frame(width: 6, height: 6).offset(x: 4, y: -3) }
+                if let s, s.unread && !model.isLive(s) { Circle().fill(T.accent).frame(width: 6.z, height: 6.z).offset(x: 4.z, y: -3.z) }
             }
             GeometryReader { g in
                 Text(s.map(model.orchestratorTitle) ?? "Orchestrator")
                     .font(T.ui(12.5, .medium)).foregroundStyle(hover.v ? T.text : T.text2)
                     .lineLimit(1)
-                    .frame(width: g.size.height, height: 20, alignment: .leading)
+                    .frame(width: g.size.height, height: 20.z, alignment: .leading)
                     .rotationEffect(.degrees(90))
                     .frame(width: g.size.width, height: g.size.height)
             }
@@ -228,7 +228,7 @@ struct PanelDivider: View {
         Rectangle().fill(hover.v || start.v != nil ? T.accent.opacity(0.7) : T.line)
             .frame(width: 1)
             .overlay {
-                Color.clear.frame(width: 9).contentShape(Rectangle())
+                Color.clear.frame(width: 9.z).contentShape(Rectangle())
                     .onHover { inside in
                         hover.v = inside
                         if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
@@ -286,7 +286,7 @@ struct GitPage: View {
             if model.sessions.contains(where: { $0.id == run }) {
                 SourceControlView(runId: run)
             } else {
-                ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
+                ProgressView().controlSize(.small.z).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
     }
@@ -318,7 +318,7 @@ struct ChatAsks: View {
     var orchestrator: Bool { model.isOrchestratorRun(runId) }
 
     var body: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 6.z) {
             Spacer(minLength: 0)
             if orchestrator {
                 aboutChat
@@ -329,8 +329,8 @@ struct ChatAsks: View {
             }
         }
         // In line with the composer's frame (inset 32, 8 above it).
-        .padding(.horizontal, 32).padding(.top, 6).padding(.bottom, -2)
-        .frame(maxWidth: 920)
+        .padding(.horizontal, 32.z).padding(.top, 6.z).padding(.bottom, -2.z)
+        .frame(maxWidth: 920.z)
         .frame(maxWidth: .infinity)
     }
 
@@ -362,12 +362,12 @@ struct ChatAsks: View {
     /// The project's catch-up and its window, one split button: the chevron
     /// only ever changes how far back the summary goes.
     var catchUp: some View {
-        let shape = RoundedRectangle(cornerRadius: B.radius(B.small), style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: B.radius(B.small).z, style: .continuous)
         return HStack(spacing: 0) {
             Button { Task { await model.brief(runId) } } label: { Label("Summary", systemImage: Self.summaryIcon) }
                 .buttonStyle(LButton(.ghost, small: true))
                 .tooltip(Self.summaryHelp)
-            Rectangle().fill(T.line).frame(width: 1, height: 14)
+            Rectangle().fill(T.line).frame(width: 1, height: 14.z)
             MoreMenu(help: "", size: B.small, icon: "chevron.down") {
                 ForEach(Self.windows, id: \.0) { w in
                     Button(w.1) { Task { await model.brief(runId, since: w.0) } }

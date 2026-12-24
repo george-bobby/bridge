@@ -235,7 +235,7 @@ struct ConsolePanel: View {
                 T.panel
                 if let s = console.active {
                     TerminalHost(view: s.view)
-                        .padding(.leading, 12).padding(.top, 6).padding(.bottom, 4)
+                        .padding(.leading, 12.z).padding(.top, 6.z).padding(.bottom, 4.z)
                 }
             }
         }
@@ -247,7 +247,7 @@ struct ConsolePanel: View {
     /// The top edge: drag to resize, double-click to maximize.
     var grip: some View {
         Color.clear
-            .frame(height: 6)
+            .frame(height: 6.z)
             .contentShape(Rectangle())
             .onHover { inside in if inside { NSCursor.resizeUpDown.push() } else { NSCursor.pop() } }
             .gesture(
@@ -263,11 +263,11 @@ struct ConsolePanel: View {
     }
 
     var header: some View {
-        HStack(spacing: 6) {
+        HStack(spacing: 6.z) {
             Text("TERMINAL").font(T.ui(10.5, .semibold)).tracking(0.6).foregroundStyle(T.text2)
-                .padding(.trailing, 6)
+                .padding(.trailing, 6.z)
             ScrollView(.horizontal) {
-                HStack(spacing: 2) {
+                HStack(spacing: 2.z) {
                     ForEach(console.shells) { s in
                         ConsoleTab(shell: s, on: s.id == console.active?.id,
                                    select: { console.select(s.id) }, close: { console.kill(s.id) })
@@ -276,7 +276,7 @@ struct ConsolePanel: View {
                 }
             }
             .scrollIndicators(.never)
-            Spacer(minLength: 8)
+            Spacer(minLength: 8.z)
             IconButton(icon: "plus", help: "New terminal (\(KeyMap.shared.label("new-terminal")))", size: B.small) { console.add(console.folder) }
             IconButton(icon: "trash", help: "Kill terminal", size: B.small) { console.kill() }
             IconButton(icon: console.maximized ? "chevron.down" : "chevron.up", help: console.maximized ? "Restore panel size" : "Maximize panel size", size: B.small) {
@@ -284,8 +284,8 @@ struct ConsolePanel: View {
             }
             IconButton(icon: "xmark", help: "Hide panel (\(KeyMap.shared.label("terminal-panel")))", size: B.small) { console.hide() }
         }
-        .padding(.leading, 14).padding(.trailing, 8)
-        .frame(height: 34)
+        .padding(.leading, 14.z).padding(.trailing, 8.z)
+        .frame(height: 34.z)
     }
 }
 
@@ -297,20 +297,20 @@ struct ConsoleTab: View {
     @StateObject private var hover = Box(false)
 
     var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: "terminal").font(.system(size: 10.5, weight: .medium)).foregroundStyle(on ? T.text : T.text3)
+        HStack(spacing: 6.z) {
+            Image(systemName: "terminal").font(T.ui(10.5, .medium)).foregroundStyle(on ? T.text : T.text3)
             Text(shell.label).font(T.ui(11.5, on ? .medium : .regular)).foregroundStyle(on ? T.text : T.text2).lineLimit(1)
             Button(action: close) {
-                Image(systemName: "xmark").font(.system(size: 8, weight: .bold)).foregroundStyle(T.text3)
-                    .frame(width: 14, height: 14).contentShape(Rectangle())
+                Image(systemName: "xmark").font(T.ui(8, .bold)).foregroundStyle(T.text3)
+                    .frame(width: 14.z, height: 14.z).contentShape(Rectangle())
             }
             .buttonStyle(.plain)
             .opacity(hover.v || on ? 1 : 0)
             .help("Kill terminal")
         }
-        .padding(.leading, 9).padding(.trailing, 5)
-        .frame(height: 24)
-        .background(RoundedRectangle(cornerRadius: 6, style: .continuous).fill(on ? T.selected : hover.v ? T.hover : .clear))
+        .padding(.leading, 9.z).padding(.trailing, 5.z)
+        .frame(height: 24.z)
+        .background(RoundedRectangle(cornerRadius: 6.z, style: .continuous).fill(on ? T.selected : hover.v ? T.hover : .clear))
         .contentShape(Rectangle())
         .onTapGesture(perform: select)
         .hoverBox(hover)

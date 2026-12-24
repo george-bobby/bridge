@@ -130,8 +130,8 @@ struct DetailsPanel: View {
     var body: some View {
         ScrollView {
             content
-                .padding(.horizontal, compact ? 18 : 20)
-                .padding(.vertical, compact ? 14 : 20)
+                .padding(.horizontal, compact ? 18.z : 20.z)
+                .padding(.vertical, compact ? 14.z : 20.z)
         }
         .scrollIndicators(.never)
         .background(T.panel)
@@ -140,11 +140,11 @@ struct DetailsPanel: View {
     @ViewBuilder var content: some View {
         let s = model.sessions.first { $0.id == id }
         if compact {
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 250), spacing: 28, alignment: .top)], alignment: .leading, spacing: 22) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 250.z), spacing: 28.z, alignment: .top)], alignment: .leading, spacing: 22.z) {
                 sections(s)
             }
         } else {
-            VStack(alignment: .leading, spacing: 26) { sections(s) }
+            VStack(alignment: .leading, spacing: 26.z) { sections(s) }
         }
     }
 
@@ -174,7 +174,7 @@ struct PropertyRows: View {
     var body: some View {
         let s = session
         let task = model.taskData(session.id)
-        VStack(alignment: .leading, spacing: 2) {
+        VStack(alignment: .leading, spacing: 2.z) {
             PropRow(label: "Status") { StatusMenu(session: s) }
             PropRow(label: "Project") {
                 Menu {
@@ -214,17 +214,17 @@ struct StatusMenu: View {
         let s = session
         let d = model.statusDisplay(s)
         // Menu labels drop shapes, so the icon and the source tag sit outside.
-        HStack(spacing: 6) {
+        HStack(spacing: 6.z) {
             Group {
                 if model.isLive(s) && !model.isAwaiting(s) { LiveIcon(size: 12) } else { StatusIcon(kind: d.kind, color: d.color, size: 12) }
             }
-            .frame(width: 14)
+            .frame(width: 14.z)
             Menu { StatusItems(session: s) } label: { MenuLabel(text: d.label) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             if !d.source.isEmpty {
                 Text(d.source).font(T.ui(10.5, .medium)).foregroundStyle(T.text3)
-                    .padding(.horizontal, 5).frame(height: 17)
-                    .background(RoundedRectangle(cornerRadius: 4, style: .continuous).stroke(T.line, lineWidth: 1))
+                    .padding(.horizontal, 5.z).frame(height: 17.z)
+                    .background(RoundedRectangle(cornerRadius: 4.z, style: .continuous).stroke(T.line, lineWidth: 1))
             }
         }
         .help(d.source == "Linear" ? "From Linear; pick one to override it" : d.source == "Manual" ? "Set by hand; Automatic follows the work again" : "Pick a status to pin it")
@@ -249,11 +249,11 @@ struct CopyValue: View {
     @StateObject private var copied = Box(false)
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 4.z) {
             Button { copy() } label: {
-                HStack(spacing: 6) {
+                HStack(spacing: 6.z) {
                     Text(shown ?? text).font(T.mono(11)).foregroundStyle(hover.v ? T.text : T.text2).lineLimit(1).truncationMode(.middle)
-                    Image(systemName: copied.v ? "checkmark" : "doc.on.doc").font(.system(size: 10, weight: .medium))
+                    Image(systemName: copied.v ? "checkmark" : "doc.on.doc").font(T.ui(10, .medium))
                         .foregroundStyle(copied.v ? T.green : T.text3)
                         .opacity(hover.v || copied.v ? 1 : 0)
                 }
@@ -263,7 +263,7 @@ struct CopyValue: View {
             .layoutPriority(1)
             if reveal {
                 Button { revealInFinder(text) } label: {
-                    Image(systemName: "folder").font(.system(size: 10, weight: .medium)).foregroundStyle(T.text3)
+                    Image(systemName: "folder").font(T.ui(10, .medium)).foregroundStyle(T.text3)
                 }
                 .buttonStyle(.plain).help("Reveal in Finder").opacity(hover.v ? 1 : 0)
             }
@@ -287,7 +287,7 @@ struct LinkRows: View {
     var body: some View {
         let s = session
         let prs = model.prLinks(s)
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 4.z) {
             ForEach(prs, id: \.self) { url in
                 let pr = model.pr(for: url)
                 LinkRow(icon: "arrow.triangle.pull", tint: pr?.stateTint ?? T.text3, title: "Pull request", detail: prDetail(url, pr, all: prs), url: url, remove: { model.removePR(s, url) })
@@ -309,7 +309,7 @@ struct LinkRows: View {
                 }
             }
             if prs.isEmpty && model.linearLink(s) == nil && s.permalink.isEmpty {
-                Text("No PR, issue or thread yet").font(T.ui(12)).foregroundStyle(T.text3).frame(height: 24)
+                Text("No PR, issue or thread yet").font(T.ui(12)).foregroundStyle(T.text3).frame(height: 24.z)
             }
         }
     }
@@ -362,31 +362,31 @@ struct LinkRow<Trailing: View>: View {
     @StateObject private var copied = Box(false)
 
     var body: some View {
-        HStack(spacing: 9) {
-            Image(systemName: icon).font(.system(size: 11, weight: .medium)).foregroundStyle(tint).frame(width: 14)
+        HStack(spacing: 9.z) {
+            Image(systemName: icon).font(T.ui(11, .medium)).foregroundStyle(tint).frame(width: 14.z)
             Text(title).font(T.ui(12.5)).foregroundStyle(hover.v ? T.text : T.text2).lineLimit(1).layoutPriority(1)
             if !detail.isEmpty { Text(detail).font(T.mono(11)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.tail) }
-            Spacer(minLength: 4)
+            Spacer(minLength: 4.z)
             trailing()
             if let edit { hoverButton("pencil", help: "Edit link", action: edit) }
             if let remove { hoverButton("xmark", help: "Remove link", action: remove) }
             Button { copy() } label: {
-                Image(systemName: copied.v ? "checkmark" : "link").font(.system(size: 10.5, weight: .medium))
+                Image(systemName: copied.v ? "checkmark" : "link").font(T.ui(10.5, .medium))
                     .foregroundStyle(copied.v ? T.green : T.text2)
-                    .frame(width: 22, height: 22)
-                    .background(RoundedRectangle(cornerRadius: 5, style: .continuous).fill(T.selected.opacity(hover.v ? 1 : 0)))
+                    .frame(width: 22.z, height: 22.z)
+                    .background(RoundedRectangle(cornerRadius: 5.z, style: .continuous).fill(T.selected.opacity(hover.v ? 1 : 0)))
             }
             .buttonStyle(Pressable())
             .opacity(hover.v || copied.v ? 1 : 0)
             .help("Copy link")
         }
-        .padding(.leading, 8).padding(.trailing, 4).frame(height: 30)
-        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(hover.v ? T.hover : .clear))
+        .padding(.leading, 8.z).padding(.trailing, 4.z).frame(height: 30.z)
+        .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(hover.v ? T.hover : .clear))
         .contentShape(Rectangle())
         .onTapGesture { if let open { open() } else { openURL(url) } }
         .hoverBox(hover)
         .help(url)
-        .padding(.horizontal, -8)
+        .padding(.horizontal, -8.z)
     }
 
     func hoverButton(_ icon: String, help: String, action: @escaping () -> Void) -> some View {
@@ -421,8 +421,8 @@ struct PRActivitySection: View {
     var body: some View {
         let pr = model.prActivity[url]
         let failed = loading.v ? nil : model.prErrors[url]
-        VStack(alignment: .leading, spacing: 12) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 12.z) {
+            HStack(spacing: 6.z) {
                 Text("Pull request").font(T.ui(11.5, .semibold)).foregroundStyle(T.text3)
                 if urls.count > 1 { picker }
                 Spacer()
@@ -435,9 +435,9 @@ struct PRActivitySection: View {
                 if !pr["reviewers"].array.isEmpty { Reviewers(reviewers: pr["reviewers"].array) }
                 PRConversation(items: pr["conversation"].array)
             } else if failed == nil {
-                VStack(alignment: .leading, spacing: 8) {
-                    RoundedRectangle(cornerRadius: 4).fill(T.raised).frame(height: 12)
-                    RoundedRectangle(cornerRadius: 4).fill(T.raised).frame(width: 160, height: 12)
+                VStack(alignment: .leading, spacing: 8.z) {
+                    RoundedRectangle(cornerRadius: 4.z).fill(T.raised).frame(height: 12.z)
+                    RoundedRectangle(cornerRadius: 4.z).fill(T.raised).frame(width: 160.z, height: 12.z)
                 }
             }
         }
@@ -474,9 +474,9 @@ struct PRSummary: View {
 
     var body: some View {
         let (label, tint) = state
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 6.z) {
             Text(pr["title"].string).font(T.ui(12.5, .medium)).foregroundStyle(T.text).lineLimit(2).fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 6) {
+            HStack(spacing: 6.z) {
                 Chip(text: label, icon: label == "Merged" ? "arrow.triangle.merge" : "arrow.triangle.pull", tint: tint)
                 if pr["mergeable"].string == "CONFLICTING" { Chip(text: "Conflicts", icon: "exclamationmark.triangle", tint: T.orange) }
                 Text(verbatim: "+\(pr["additions"].int)").font(T.mono(11)).foregroundStyle(T.green)
@@ -506,19 +506,19 @@ struct ChecksSummary: View {
         let passed = checks.count - failed.count - pending.count
         let expanded = open.v ?? !failed.isEmpty
         VStack(alignment: .leading, spacing: 0) {
-            HStack(spacing: 8) {
+            HStack(spacing: 8.z) {
                 headIcon(failed: failed.count, pending: pending.count)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(headline(failed: failed.count, pending: pending.count)).font(T.ui(12.5, .medium)).foregroundStyle(T.text)
                     Text(counts(failed: failed.count, pending: pending.count, passed: passed)).font(T.ui(11)).foregroundStyle(T.text3)
                 }
-                Spacer(minLength: 4)
+                Spacer(minLength: 4.z)
                 if !checks.isEmpty {
-                    Image(systemName: "chevron.right").font(.system(size: 9, weight: .bold)).foregroundStyle(T.text3)
+                    Image(systemName: "chevron.right").font(T.ui(9, .bold)).foregroundStyle(T.text3)
                         .rotationEffect(.degrees(expanded ? 90 : 0))
                 }
             }
-            .padding(.horizontal, 10).frame(height: 44)
+            .padding(.horizontal, 10.z).frame(height: 44.z)
             .contentShape(Rectangle())
             .onTapGesture { if !checks.isEmpty { withAnimation(M.snappy) { open.v = !expanded } } }
             if expanded && !checks.isEmpty {
@@ -528,19 +528,19 @@ struct ChecksSummary: View {
                         CheckRow(check: c)
                     }
                 }
-                .padding(.vertical, 4)
+                .padding(.vertical, 4.z)
                 .transition(.opacity)
             }
         }
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(T.raised.opacity(hover.v ? 0.9 : 0.6)))
-        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(failed.isEmpty ? T.line : T.red.opacity(0.3), lineWidth: 1))
-        .clipShape(RoundedRectangle(cornerRadius: 9, style: .continuous))
+        .background(RoundedRectangle(cornerRadius: 9.z, style: .continuous).fill(T.raised.opacity(hover.v ? 0.9 : 0.6)))
+        .overlay(RoundedRectangle(cornerRadius: 9.z, style: .continuous).stroke(failed.isEmpty ? T.line : T.red.opacity(0.3), lineWidth: 1))
+        .clipShape(RoundedRectangle(cornerRadius: 9.z, style: .continuous))
         .hoverBox(hover)
     }
 
     @ViewBuilder func headIcon(failed: Int, pending: Int) -> some View {
         let (icon, tint): (String, Color) = checks.isEmpty ? ("circle.dotted", T.text3) : failed > 0 ? ("xmark.circle.fill", T.red) : pending > 0 ? ("clock.fill", T.yellow) : ("checkmark.circle.fill", T.green)
-        Image(systemName: icon).font(.system(size: 14)).foregroundStyle(tint)
+        Image(systemName: icon).font(T.ui(14)).foregroundStyle(tint)
     }
 
     func headline(failed: Int, pending: Int) -> String {
@@ -558,18 +558,18 @@ struct CheckRow: View {
 
     var body: some View {
         let st = check["state"].string
-        HStack(spacing: 8) {
+        HStack(spacing: 8.z) {
             Image(systemName: st == "fail" ? "xmark.circle.fill" : st == "pending" ? "clock" : "checkmark.circle")
-                .font(.system(size: 11)).foregroundStyle(st == "fail" ? T.red : st == "pending" ? T.yellow : T.text3)
-                .frame(width: 14)
+                .font(T.ui(11)).foregroundStyle(st == "fail" ? T.red : st == "pending" ? T.yellow : T.text3)
+                .frame(width: 14.z)
             Text(check["name"].string).font(T.ui(12)).foregroundStyle(st == "fail" ? T.text : T.text2).lineLimit(1)
             if let w = check["workflow"].nonEmpty { Text(w).font(T.ui(11)).foregroundStyle(T.text3).lineLimit(1) }
-            Spacer(minLength: 4)
+            Spacer(minLength: 4.z)
             if !check["url"].string.isEmpty {
-                Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .semibold)).foregroundStyle(T.text3).opacity(hover.v ? 1 : 0)
+                Image(systemName: "arrow.up.right").font(T.ui(9, .semibold)).foregroundStyle(T.text3).opacity(hover.v ? 1 : 0)
             }
         }
-        .padding(.horizontal, 10).frame(height: 26)
+        .padding(.horizontal, 10.z).frame(height: 26.z)
         .background(hover.v ? T.hover : .clear)
         .contentShape(Rectangle())
         .onTapGesture { openURL(check["url"].string) }
@@ -580,13 +580,13 @@ struct CheckRow: View {
 struct Reviewers: View {
     let reviewers: [JSON]
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 6.z) {
             ForEach(Array(reviewers.enumerated()), id: \.offset) { _, r in
                 let (label, icon, tint) = verdict(r["state"].string)
-                HStack(spacing: 8) {
+                HStack(spacing: 8.z) {
                     Avatar(name: r["author"].string.replacingOccurrences(of: "-", with: " "), size: 18)
                     Text(r["author"].string).font(T.ui(12, .medium)).foregroundStyle(T.text2).lineLimit(1)
-                    Spacer(minLength: 4)
+                    Spacer(minLength: 4.z)
                     Label(label, systemImage: icon).font(T.ui(11.5, .medium)).foregroundStyle(tint).labelStyle(.titleAndIcon)
                 }
             }
@@ -609,7 +609,7 @@ struct PRConversation: View {
 
     var body: some View {
         let shown = all.v ? items : Array(items.suffix(3))
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 8.z) {
             HStack {
                 Text(items.isEmpty ? "No comments yet" : "Activity").font(T.ui(11.5, .medium)).foregroundStyle(T.text3)
                 Spacer()
@@ -629,35 +629,35 @@ struct CommentCard: View {
     @StateObject private var expanded = Box(false)
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 6.z) {
             header
             if let path = item["path"].nonEmpty {
                 Text(verbatim: item["line"].int > 0 ? "\(path):\(item["line"].int)" : path)
                     .font(T.mono(10.5)).foregroundStyle(T.text2).lineLimit(1).truncationMode(.head)
-                    .padding(.horizontal, 6).frame(height: 18)
-                    .background(RoundedRectangle(cornerRadius: 4).fill(T.selected))
+                    .padding(.horizontal, 6.z).frame(height: 18.z)
+                    .background(RoundedRectangle(cornerRadius: 4.z).fill(T.selected))
             }
             Text(inline(item["body"].string)).font(T.ui(12)).foregroundStyle(T.text2)
                 .lineLimit(expanded.v ? nil : 4).fixedSize(horizontal: false, vertical: true)
                 .textSelection(.enabled)
                 .onTapGesture { withAnimation(M.snappy) { expanded.v.toggle() } }
         }
-        .padding(10)
+        .padding(10.z)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(T.raised.opacity(hover.v ? 0.9 : 0.55)))
-        .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(T.lineSoft, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 9.z, style: .continuous).fill(T.raised.opacity(hover.v ? 0.9 : 0.55)))
+        .overlay(RoundedRectangle(cornerRadius: 9.z, style: .continuous).stroke(T.lineSoft, lineWidth: 1))
         .hoverBox(hover)
     }
 
     var header: some View {
         let who = item["author"].string
         let (verb, tint) = verbOf
-        return HStack(spacing: 6) {
+        return HStack(spacing: 6.z) {
             Avatar(name: who.replacingOccurrences(of: "-", with: " "), size: 16)
             Text(who).font(T.ui(11.5, .semibold)).foregroundStyle(T.text).lineLimit(1)
             Text(verb).font(T.ui(11.5)).foregroundStyle(tint).lineLimit(1)
             Text(Fmt.ago(Fmt.iso(item["at"].string))).font(T.ui(11)).foregroundStyle(T.text3)
-            Spacer(minLength: 2)
+            Spacer(minLength: 2.z)
             HStack(spacing: 0) {
                 IconButton(icon: "text.quote", help: "Quote in reply", size: B.mini) {
                     model.quoteIntoComposer("\(who) on the PR\(item["path"].nonEmpty.map { " (\($0))" } ?? ""):\n\(item["body"].string)")
@@ -687,20 +687,20 @@ struct ReportView: View {
     let parsed: JSON
     @StateObject private var more = Box(false)
     @StateObject private var full = Box<CGFloat>(0)
-    private let folded: CGFloat = 140
+    private var folded: CGFloat { 140.z }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 10.z) {
             let tldr = parsed["tldr"].string
             if !tldr.isEmpty {
-                VStack(alignment: .leading, spacing: 4) {
+                VStack(alignment: .leading, spacing: 4.z) {
                     MarkdownText(text: tldr, size: 12.5, color: NT.text2)
                         .fixedSize(horizontal: false, vertical: true)
                         .onGeometryChange(for: CGFloat.self) { $0.size.height } action: { full.v = $0 }
-                        .frame(maxHeight: more.v || full.v <= folded + 8 ? nil : folded, alignment: .top)
+                        .frame(maxHeight: more.v || full.v <= folded + 8.z ? nil : folded, alignment: .top)
                         .clipped()
                         .mask(fade)
-                    if full.v > folded + 8 {
+                    if full.v > folded + 8.z {
                         LinkButton(more.v ? "Show less" : "Show more") { withAnimation(M.snappy) { more.v.toggle() } }
                     }
                 }
@@ -731,28 +731,28 @@ struct Callout: View {
     @StateObject private var hover = Box(false)
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 6) {
-                Image(systemName: icon).font(.system(size: 10, weight: .semibold)).foregroundStyle(tint)
-                    .frame(width: 18, height: 18)
+        VStack(alignment: .leading, spacing: 8.z) {
+            HStack(spacing: 6.z) {
+                Image(systemName: icon).font(T.ui(10, .semibold)).foregroundStyle(tint)
+                    .frame(width: 18.z, height: 18.z)
                     .background(Circle().fill(tint.opacity(0.14)))
                 Text(title).font(T.ui(11.5, .semibold)).foregroundStyle(T.text)
                 Spacer(minLength: 0)
             }
             RichText(markdown: text, size: 12.5, color: NT.text2)
-            HStack(spacing: 6) {
+            HStack(spacing: 6.z) {
                 Button { model.quoteIntoComposer(text) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left").font(T.ui(11.5, .medium)) }
                     .buttonStyle(LButton())
                     .help("Quote this in the composer to answer it")
-                Button { copyToPasteboard(text); model.say("Copied") } label: { Image(systemName: "doc.on.doc").font(.system(size: 11)) }
+                Button { copyToPasteboard(text); model.say("Copied") } label: { Image(systemName: "doc.on.doc").font(T.ui(11)) }
                     .buttonStyle(LButton(square: true))
                     .help("Copy")
             }
-            .padding(.top, 2)
+            .padding(.top, 2.z)
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(hover.v ? T.hover : T.raised.opacity(0.7)))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(T.line, lineWidth: 1))
+        .padding(12.z)
+        .background(RoundedRectangle(cornerRadius: 10.z, style: .continuous).fill(hover.v ? T.hover : T.raised.opacity(0.7)))
+        .overlay(RoundedRectangle(cornerRadius: 10.z, style: .continuous).stroke(T.line, lineWidth: 1))
         .hoverBox(hover)
     }
 }
@@ -780,8 +780,8 @@ struct PropSection<Content: View>: View {
     var accessory: AnyView? = nil
     @ViewBuilder let content: () -> Content
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            HStack(spacing: 6) {
+        VStack(alignment: .leading, spacing: 10.z) {
+            HStack(spacing: 6.z) {
                 Text(title).font(T.ui(11.5, .semibold)).foregroundStyle(T.text3)
                 if let accessory { Spacer(minLength: 0); accessory }
             }
@@ -794,12 +794,12 @@ struct PropRow<Content: View>: View {
     let label: String
     @ViewBuilder let content: () -> Content
     var body: some View {
-        HStack(alignment: .center, spacing: 6) {
-            Text(label).font(T.ui(12.5)).foregroundStyle(T.text3).frame(width: 74, alignment: .leading)
+        HStack(alignment: .center, spacing: 6.z) {
+            Text(label).font(T.ui(12.5)).foregroundStyle(T.text3).frame(width: 74.z, alignment: .leading)
             content().foregroundStyle(T.text)
             Spacer(minLength: 0)
         }
-        .frame(minHeight: 28)
+        .frame(minHeight: 28.z)
     }
 }
 
@@ -820,7 +820,7 @@ struct DetailsDrawer: View {
             if open {
                 Rectangle().fill(T.lineSoft).frame(height: 1)
                 DetailsPanel(id: id, compact: true)
-                    .frame(height: 248)
+                    .frame(height: 248.z)
                     .transition(.move(edge: .bottom).combined(with: .opacity))
             }
         }
@@ -838,28 +838,28 @@ struct DrawerStrip: View {
     @StateObject private var hover = Box(false)
     var body: some View {
         let s = model.sessions.first { $0.id == id }
-        HStack(spacing: 10) {
+        HStack(spacing: 10.z) {
             Text("Details").font(T.ui(12, .semibold)).foregroundStyle(T.text2)
             if let s {
                 let d = model.statusDisplay(s)
-                HStack(spacing: 5) {
+                HStack(spacing: 5.z) {
                     StatusIcon(kind: d.kind, color: d.color, size: 11)
                     Text(d.label).font(T.ui(11.5)).foregroundStyle(T.text2)
                 }
                 if let pr = model.prLinks(s).lazy.compactMap(model.pr(for:)).first {
-                    HStack(spacing: 4) {
-                        Image(systemName: "arrow.triangle.pull").font(.system(size: 9.5, weight: .semibold)).foregroundStyle(T.text3)
+                    HStack(spacing: 4.z) {
+                        Image(systemName: "arrow.triangle.pull").font(T.ui(9.5, .semibold)).foregroundStyle(T.text3)
                         Text(verbatim: "#\(pr.number)").font(T.mono(11)).foregroundStyle(T.text2)
-                        ChecksIcon(pr: pr).font(.system(size: 10.5))
+                        ChecksIcon(pr: pr).font(T.ui(10.5))
                     }
                 }
                 if !s.issueKey.isEmpty && !model.noLinear(s) { Text(s.issueKey).font(T.mono(11)).foregroundStyle(T.text3) }
             }
-            Spacer(minLength: 4)
-            Image(systemName: "chevron.up").font(.system(size: 9.5, weight: .bold)).foregroundStyle(hover.v ? T.text : T.text3)
+            Spacer(minLength: 4.z)
+            Image(systemName: "chevron.up").font(T.ui(9.5, .bold)).foregroundStyle(hover.v ? T.text : T.text3)
                 .rotationEffect(.degrees(open ? 180 : 0))
         }
-        .padding(.horizontal, 14).frame(height: 32)
+        .padding(.horizontal, 14.z).frame(height: 32.z)
         .background(hover.v ? T.hover.opacity(0.6) : Color.clear)
         .contentShape(Rectangle())
         .onTapGesture(perform: toggle)

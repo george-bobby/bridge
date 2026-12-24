@@ -187,13 +187,13 @@ struct OpenInButton: View {
                     Image(nsImage: main.icon).resizable().interpolation(.high)
                         .renderingMode(main.appURL == nil ? .template : .original)
                         .foregroundStyle(T.text2)
-                        .frame(width: 16, height: 16)
-                        .frame(width: 30, height: 28)
+                        .frame(width: 16.z, height: 16.z)
+                        .frame(width: 30.z, height: 28.z)
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(Pressable())
                 .help("Open in \(main.label)")
-                Rectangle().fill(T.line).frame(width: 1, height: 16)
+                Rectangle().fill(T.line).frame(width: 1, height: 16.z)
                 Menu {
                     Section("Open in") {
                         ForEach(targets) { t in
@@ -209,14 +209,14 @@ struct OpenInButton: View {
                         }
                     }
                 } label: {
-                    Image(systemName: "chevron.down").font(.system(size: 9, weight: .bold)).foregroundStyle(T.text3)
-                        .frame(width: 22, height: 28)
+                    Image(systemName: "chevron.down").font(T.ui(9, .bold)).foregroundStyle(T.text3)
+                        .frame(width: 22.z, height: 28.z)
                 }
-                .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 22)
+                .menuStyle(.borderlessButton).menuIndicator(.hidden).frame(width: 22.z)
                 .help("Open in…")
             }
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(hover.v ? T.hover : T.raised.opacity(0.55)))
-            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(T.line, lineWidth: 1))
+            .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(hover.v ? T.hover : T.raised.opacity(0.55)))
+            .overlay(RoundedRectangle(cornerRadius: 7.z, style: .continuous).stroke(T.line, lineWidth: 1))
             .hoverBox(hover)
             .fixedSize()
         }

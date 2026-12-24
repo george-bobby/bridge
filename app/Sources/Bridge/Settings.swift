@@ -50,7 +50,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
     /// What finds the pane itself in ⌘K, beyond its name.
     var words: String {
         switch self {
-        case .general: return "appearance theme sidebar chats notifications alerts banner sound dock mac"
+        case .general: return "appearance theme zoom size bigger smaller sidebar chats notifications alerts banner sound dock mac"
         case .agents: return "installed agents default model permissions thinking new sessions"
         case .projects: return "repositories orchestrator automation relay"
         case .rules: return "house rules common rules instructions every repo"
@@ -131,6 +131,7 @@ struct SettingEntry {
 
     static let all: [SettingEntry] = [
         .init(pane: .general, title: "Theme", words: "appearance theme light dark mode system color", query: "theme"),
+        .init(pane: .general, title: "Zoom", words: "appearance zoom in out actual size bigger smaller larger text font scale percent", query: "zoom"),
         .init(pane: .general, title: "Hide merged chats", words: "hide merged chats sidebar projects pr done", query: "hide merged"),
         .init(pane: .general, title: "Auto-archive merged chats", words: "auto archive merged chats days pr", query: "auto archive"),
         .init(pane: .general, title: "Jump to the latest message when I send", words: "jump latest message send scroll end follow chats transcript", query: "jump latest"),
@@ -189,7 +190,7 @@ struct SettingsView: View {
     var body: some View {
         VStack(spacing: 0) {
             PageHeader(title: "Settings", icon: "gearshape") {
-                SearchField(placeholder: "Search settings", text: $query.v).frame(width: 240)
+                SearchField(placeholder: "Search settings", text: $query.v).frame(width: 240.z)
             }
             HStack(spacing: 0) {
                 nav
@@ -198,8 +199,8 @@ struct SettingsView: View {
                     if fills && !searching { filled } else { ScrollView { content }.scrollIndicators(.never) }
                     if !env.edits.isEmpty {
                         SaveBar(env: env)
-                            .padding(.horizontal, 32).padding(.bottom, 16)
-                            .frame(maxWidth: 760).frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(.horizontal, 32.z).padding(.bottom, 16.z)
+                            .frame(maxWidth: 760.z).frame(maxWidth: .infinity, alignment: .leading)
                             .transition(.opacity)
                     }
                 }
@@ -229,7 +230,7 @@ struct SettingsView: View {
     var nav: some View {
         VStack(alignment: .leading, spacing: 0) {
             ForEach(Array(SettingsPane.groups.enumerated()), id: \.offset) { i, group in
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 2.z) {
                     ForEach(group) { p in
                         SettingsNavItem(pane: p, on: !searching && p == pane) {
                             query.v = ""
@@ -237,20 +238,20 @@ struct SettingsView: View {
                         }
                     }
                 }
-                .padding(.top, i == 0 ? 0 : 12)
+                .padding(.top, i == 0 ? 0 : 12.z)
             }
-            Spacer(minLength: 12)
-            UpdateButton().padding(.bottom, 10)
-            HStack(spacing: 6) {
-                Circle().fill(model.connected ? T.green : T.red).frame(width: 6, height: 6)
+            Spacer(minLength: 12.z)
+            UpdateButton().padding(.bottom, 10.z)
+            HStack(spacing: 6.z) {
+                Circle().fill(model.connected ? T.green : T.red).frame(width: 6.z, height: 6.z)
                 Text(API.base.host.map { "\($0):\(API.base.port ?? 80)" } ?? API.base.absoluteString).font(T.mono(10.5)).foregroundStyle(T.text3).lineLimit(1)
-                Spacer(minLength: 4)
+                Spacer(minLength: 4.z)
                 if !AppModel.version.isEmpty { Text(verbatim: "v\(AppModel.version)").font(T.mono(10.5)).foregroundStyle(T.text3).lineLimit(1) }
             }
-            .padding(.horizontal, 10).padding(.bottom, 4)
+            .padding(.horizontal, 10.z).padding(.bottom, 4.z)
         }
-        .padding(10)
-        .frame(width: 212)
+        .padding(10.z)
+        .frame(width: 212.z)
         .frame(maxHeight: .infinity, alignment: .top)
         .background(T.bg.opacity(0.25))
     }
@@ -259,9 +260,9 @@ struct SettingsView: View {
     /// same inset as a full-page pane, so the title never moves between panes.
     var content: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if model.restartOwed { RestartBanner().padding(.bottom, 24) }
+            if model.restartOwed { RestartBanner().padding(.bottom, 24.z) }
             if searching {
-                Text("Results for “\(query.v.trimmingCharacters(in: .whitespaces))”").font(T.ui(13)).foregroundStyle(T.text3).padding(.bottom, 20)
+                Text("Results for “\(query.v.trimmingCharacters(in: .whitespaces))”").font(T.ui(13)).foregroundStyle(T.text3).padding(.bottom, 20.z)
                 ForEach(SettingsPane.allCases) { p in
                     paneBody(p).environment(\.settingsPrefix, p.label)
                 }
@@ -270,24 +271,24 @@ struct SettingsView: View {
                 paneBody(pane)
             }
         }
-        .padding(.horizontal, 32).padding(.top, 28).padding(.bottom, env.edits.isEmpty ? 8 : 72)
-        .frame(maxWidth: 760, alignment: .leading)
+        .padding(.horizontal, 32.z).padding(.top, 28.z).padding(.bottom, env.edits.isEmpty ? 8.z : 72.z)
+        .frame(maxWidth: 760.z, alignment: .leading)
         .frame(maxWidth: .infinity, alignment: .leading)
         .id(searching ? "search" : pane.rawValue)
     }
 
     var title: some View {
-        Text(pane.label).font(T.ui(20, .semibold)).foregroundStyle(T.text).padding(.bottom, 24)
+        Text(pane.label).font(T.ui(20, .semibold)).foregroundStyle(T.text).padding(.bottom, 24.z)
     }
 
     /// Rules, Skills and Docs: the whole page, below the title.
     var filled: some View {
         VStack(alignment: .leading, spacing: 0) {
-            if model.restartOwed { RestartBanner().padding(.bottom, 24) }
+            if model.restartOwed { RestartBanner().padding(.bottom, 24.z) }
             title
             paneBody(pane).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
-        .padding(.horizontal, 32).padding(.top, 28).padding(.bottom, env.edits.isEmpty ? 20 : 72)
+        .padding(.horizontal, 32.z).padding(.top, 28.z).padding(.bottom, env.edits.isEmpty ? 20.z : 72.z)
         .id(pane.rawValue)
     }
 
@@ -320,14 +321,14 @@ struct SettingsNavItem: View {
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 9) {
-                Image(systemName: pane.icon).font(.system(size: 12.5, weight: .medium)).frame(width: 18)
+            HStack(spacing: 9.z) {
+                Image(systemName: pane.icon).font(T.ui(12.5, .medium)).frame(width: 18.z)
                     .foregroundStyle(on ? T.text : T.text2)
                 Text(pane.label).font(T.ui(13, on ? .medium : .regular)).foregroundStyle(on ? T.text : T.text2)
                 Spacer()
             }
-            .padding(.horizontal, 10).frame(height: 30)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(on ? T.sideSelected : hover.v ? T.sideHover : .clear))
+            .padding(.horizontal, 10.z).frame(height: 30.z)
+            .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(on ? T.sideSelected : hover.v ? T.sideHover : .clear))
             .contentShape(Rectangle())
         }
         .buttonStyle(Pressable())
@@ -342,8 +343,8 @@ struct UpdateButton: View {
 
     var body: some View {
         Button { model.checkForUpdates() } label: {
-            HStack(spacing: 6) {
-                if model.updating || model.updateChecking { ProgressView().controlSize(.mini) } else { Image(systemName: "arrow.down.circle") }
+            HStack(spacing: 6.z) {
+                if model.updating || model.updateChecking { ProgressView().controlSize(.mini.z) } else { Image(systemName: "arrow.down.circle") }
                 Text(model.updating ? model.updateStep : model.updateChecking ? "Checking…" : "Check for updates")
             }
             .frame(maxWidth: .infinity)
@@ -377,17 +378,17 @@ struct SSection<Content: View, Trailing: View>: View {
     var body: some View {
         Group(subviews: content) { rows in
             if !rows.isEmpty {
-                VStack(alignment: .leading, spacing: 10) {
+                VStack(alignment: .leading, spacing: 10.z) {
                     if !title.isEmpty || !detail.isEmpty {
-                        HStack(alignment: .lastTextBaseline, spacing: 8) {
-                            VStack(alignment: .leading, spacing: 2) {
+                        HStack(alignment: .lastTextBaseline, spacing: 8.z) {
+                            VStack(alignment: .leading, spacing: 2.z) {
                                 Text(prefix.isEmpty ? title : "\(prefix) · \(title)").font(T.ui(13, .semibold)).foregroundStyle(T.text)
                                 if !detail.isEmpty { Text(detail).font(T.ui(12)).foregroundStyle(T.text3).fixedSize(horizontal: false, vertical: true) }
                             }
                             Spacer()
                             trailing()
                         }
-                        .padding(.horizontal, 2)
+                        .padding(.horizontal, 2.z)
                     }
                     VStack(spacing: 0) {
                         ForEach(Array(rows.enumerated()), id: \.element.id) { i, row in
@@ -397,7 +398,7 @@ struct SSection<Content: View, Trailing: View>: View {
                     }
                     .card(radius: 10)
                 }
-                .padding(.bottom, 28)
+                .padding(.bottom, 28.z)
             }
         }
     }
@@ -419,12 +420,12 @@ struct SRow<Control: View>: View {
     @ViewBuilder var control: () -> Control
 
     var body: some View {
-        HStack(alignment: .center, spacing: 16) {
+        HStack(alignment: .center, spacing: 16.z) {
             if let icon { icon }
-            VStack(alignment: .leading, spacing: 3) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 3.z) {
+                HStack(spacing: 6.z) {
                     Text(title).font(T.ui(13, .medium)).foregroundStyle(T.text)
-                    if modified { Circle().fill(T.accent).frame(width: 6, height: 6).help("Unsaved") }
+                    if modified { Circle().fill(T.accent).frame(width: 6.z, height: 6.z).help("Unsaved") }
                 }
                 if !detail.isEmpty {
                     Text(detail).font(T.ui(12)).foregroundStyle(T.text3).fixedSize(horizontal: false, vertical: true)
@@ -434,15 +435,15 @@ struct SRow<Control: View>: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             control()
         }
-        .padding(.horizontal, 16).padding(.vertical, 12)
-        .frame(minHeight: 56)
+        .padding(.horizontal, 16.z).padding(.vertical, 12.z)
+        .frame(minHeight: 56.z)
     }
 }
 
 struct SToggle: View {
     @Binding var on: Bool
     var body: some View {
-        Toggle("", isOn: $on).toggleStyle(.switch).controlSize(.small).labelsHidden().tint(T.accent)
+        Toggle("", isOn: $on).toggleStyle(.switch).controlSize(.small.z).labelsHidden().tint(T.accent)
     }
 }
 
@@ -462,13 +463,13 @@ struct SSelect: View {
                 }
             }
         } label: {
-            HStack(spacing: 6) {
+            HStack(spacing: 6.z) {
                 Text(label).font(T.ui(12.5, .medium)).foregroundStyle(T.text).lineLimit(1)
-                Image(systemName: "chevron.up.chevron.down").font(.system(size: 8.5, weight: .bold)).foregroundStyle(T.text3)
+                Image(systemName: "chevron.up.chevron.down").font(T.ui(8.5, .bold)).foregroundStyle(T.text3)
             }
-            .padding(.horizontal, 10).frame(height: 28)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(hover.v ? T.hover : T.raised))
-            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(T.line, lineWidth: 1))
+            .padding(.horizontal, 10.z).frame(height: 28.z)
+            .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(hover.v ? T.hover : T.raised))
+            .overlay(RoundedRectangle(cornerRadius: 7.z, style: .continuous).stroke(T.line, lineWidth: 1))
             .contentShape(Rectangle())
         }
         .menuStyle(.button)
@@ -495,11 +496,11 @@ struct SInput: View {
         .textFieldStyle(.plain)
         .font(mono ? T.mono(12) : T.ui(12.5))
         .focused($focused)
-        .padding(.horizontal, 9)
-        .frame(width: width == .infinity ? nil : width, height: 28)
+        .padding(.horizontal, 9.z)
+        .frame(width: width == .infinity ? nil : width.z, height: 28.z)
         .frame(maxWidth: width == .infinity ? .infinity : nil)
-        .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(T.bg.opacity(0.6)))
-        .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(focused ? T.focus : T.line, lineWidth: 1))
+        .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(T.bg.opacity(0.6)))
+        .overlay(RoundedRectangle(cornerRadius: 7.z, style: .continuous).stroke(focused ? T.focus : T.line, lineWidth: 1))
     }
 }
 
@@ -548,7 +549,7 @@ struct EnvField: View {
     /// Dots until revealed; an unsaved edit stays visible.
     var revealable: some View {
         let open = shown.v || env.edits[key] != nil
-        return HStack(spacing: 6) {
+        return HStack(spacing: 6.z) {
             if open { input } else { Dots() }
             IconButton(icon: open ? "eye.slash" : "eye", help: open ? "Hide the value" : "Show and edit the value", size: B.small) {
                 withAnimation(M.snappy) { shown.v = !open }
@@ -560,26 +561,26 @@ struct EnvField: View {
     @ViewBuilder var secret: some View {
         let set = e["set"].bool
         if masked && set && env.edits[key] == nil && !env.replacing.contains(key) {
-            HStack(spacing: 8) {
+            HStack(spacing: 8.z) {
                 Dots(width: 160)
                 Button("Replace") { withAnimation(M.snappy) { _ = env.replacing.insert(key) } }.buttonStyle(LButton())
-                Button { env.edits[key] = "" } label: { Image(systemName: "trash").font(.system(size: 11)) }
+                Button { env.edits[key] = "" } label: { Image(systemName: "trash").font(T.ui(11)) }
                     .buttonStyle(LButton(.danger, square: true)).help("Remove from .env")
             }
         } else if set && env.edits[key] == "" {
-            HStack(spacing: 8) {
+            HStack(spacing: 8.z) {
                 Chip(text: "Will be removed", tint: T.red)
                 Button("Undo") { env.edits.removeValue(forKey: key) }.buttonStyle(LButton())
             }
         } else if set && !env.replacing.contains(key) {
-            HStack(spacing: 8) {
+            HStack(spacing: 8.z) {
                 Chip(text: "Set", dot: T.green)
                 Button("Replace") { withAnimation(M.snappy) { _ = env.replacing.insert(key) } }.buttonStyle(LButton())
-                Button { env.edits[key] = "" } label: { Image(systemName: "trash").font(.system(size: 11)) }
+                Button { env.edits[key] = "" } label: { Image(systemName: "trash").font(T.ui(11)) }
                     .buttonStyle(LButton(.danger, square: true)).help("Remove from .env")
             }
         } else {
-            HStack(spacing: 8) {
+            HStack(spacing: 8.z) {
                 SInput(placeholder: set ? "Paste the new value" : "Not set", text: Binding(get: { env.edits[key] ?? "" }, set: { v in
                     if v.isEmpty { env.edits.removeValue(forKey: key) } else { env.edits[key] = v }
                 }), secure: true, width: set ? 200 : 260)
@@ -597,10 +598,10 @@ struct Dots: View {
     var body: some View {
         Text(verbatim: "••••••••••")
             .font(T.mono(12)).foregroundStyle(T.text3)
-            .padding(.horizontal, 9)
-            .frame(width: width, height: 28, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(T.bg.opacity(0.6)))
-            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(T.line, lineWidth: 1))
+            .padding(.horizontal, 9.z)
+            .frame(width: width.z, height: 28.z, alignment: .leading)
+            .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(T.bg.opacity(0.6)))
+            .overlay(RoundedRectangle(cornerRadius: 7.z, style: .continuous).stroke(T.line, lineWidth: 1))
             .accessibilityLabel("Hidden value")
     }
 }
@@ -611,8 +612,8 @@ struct SaveBar: View {
     @ObservedObject var env: EnvStore
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "pencil.circle.fill").font(.system(size: 14)).foregroundStyle(T.accent)
+        HStack(spacing: 10.z) {
+            Image(systemName: "pencil.circle.fill").font(T.ui(14)).foregroundStyle(T.accent)
             VStack(alignment: .leading, spacing: 1) {
                 Text(env.edits.count == 1 ? "1 unsaved change" : "\(env.edits.count) unsaved changes").font(T.ui(12.5, .medium)).foregroundStyle(T.text)
                 Text(".env changes apply when the server restarts").font(T.ui(11)).foregroundStyle(T.text3)
@@ -622,7 +623,7 @@ struct SaveBar: View {
             Button("Save") { save(restart: false) }.buttonStyle(LButton())
             Button("Save & restart") { save(restart: true) }.buttonStyle(LButton(.primary)).keyboardShortcut(.defaultAction)
         }
-        .padding(.horizontal, 14).padding(.vertical, 10)
+        .padding(.horizontal, 14.z).padding(.vertical, 10.z)
         .floatingPanel(radius: 12)
     }
 
@@ -642,10 +643,10 @@ struct SaveBar: View {
 struct RestartBanner: View {
     @Environment(AppModel.self) var model
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "arrow.triangle.2.circlepath").font(.system(size: 13, weight: .semibold)).foregroundStyle(T.orange)
-                .frame(width: 28, height: 28).background(Circle().fill(T.orange.opacity(0.14)))
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(spacing: 12.z) {
+            Image(systemName: "arrow.triangle.2.circlepath").font(T.ui(13, .semibold)).foregroundStyle(T.orange)
+                .frame(width: 28.z, height: 28.z).background(Circle().fill(T.orange.opacity(0.14)))
+            VStack(alignment: .leading, spacing: 2.z) {
                 Text("Restart the server to apply your changes").font(T.ui(13, .medium)).foregroundStyle(T.text)
                 Text("\(model.serverStale.joined(separator: " and ")) changed since the server started. It restarts once no chat is mid-turn, and new turns wait for it.").font(T.ui(12)).foregroundStyle(T.text2)
             }
@@ -653,9 +654,9 @@ struct RestartBanner: View {
             Button("Later") { withAnimation(M.snappy) { model.restartLater = model.serverStale } }.buttonStyle(LButton())
             Button("Restart") { Task { await model.restartServer() } }.buttonStyle(LButton(.primary))
         }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(T.orange.opacity(0.07)))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(T.orange.opacity(0.3), lineWidth: 1))
+        .padding(14.z)
+        .background(RoundedRectangle(cornerRadius: 10.z, style: .continuous).fill(T.orange.opacity(0.07)))
+        .overlay(RoundedRectangle(cornerRadius: 10.z, style: .continuous).stroke(T.orange.opacity(0.3), lineWidth: 1))
         .transition(.opacity)
     }
 }
@@ -691,6 +692,12 @@ struct GeneralSettings: View {
                     .init(id: "light", label: "Light", icon: "sun.max"),
                     .init(id: "dark", label: "Dark", icon: "moon"),
                 ], selection: Binding(get: { model.appearance }, set: { v in model.appearance = v }))
+            }
+        }
+        if Prefs.hit(q, "appearance zoom in out actual size bigger smaller larger text font scale percent") {
+            let k = KeyMap.shared
+            SRow(title: "Zoom", detail: "\(k.label("zoom-in")) and \(k.label("zoom-out")) step it, \(k.label("zoom-reset")) goes back to 100%") {
+                SSelect(value: "\(Zoom.shared.percent)", choices: Zoom.steps.map { ("\($0)", "\($0)%") }) { Zoom.shared.set(Int($0) ?? 100) }
             }
         }
     }
@@ -820,7 +827,7 @@ struct AgentSettings: View {
             SSection(title: "Installed agents", detail: "Found on this Mac's PATH") {
                 ForEach(AgentKind.allCases.filter { Prefs.hit(q, $0.label, "agent installed version config settings file edit") }) { a in
                     SRow(title: a.label, icon: AnyView(AgentMark(agent: a, size: 24))) {
-                        HStack(spacing: 12) {
+                        HStack(spacing: 12.z) {
                             if installed(a) {
                                 Button("Config") { Task { await configs.show(a) } }
                                     .buttonStyle(LButton(small: true))
@@ -840,7 +847,7 @@ struct AgentSettings: View {
     @ViewBuilder func agentStatus(_ a: AgentKind) -> some View {
         let j = model.agentCatalog["agents"].array.first { $0["id"].string == a.rawValue }
         if let j, j["installed"].bool {
-            VStack(alignment: .trailing, spacing: 3) {
+            VStack(alignment: .trailing, spacing: 3.z) {
                 Chip(text: "Installed", dot: T.green)
                 // "codex-cli 0.172.0" and "devin 3000.14" as plain numbers, like the others.
                 if let v = j["version"].string.split(separator: " ").last { Text(verbatim: String(v)).font(T.mono(10.5)).foregroundStyle(T.text3).lineLimit(1) }
@@ -915,26 +922,26 @@ struct SourceHeader: View {
     var offText = "Not connected"
 
     var body: some View {
-        HStack(alignment: .center, spacing: 12) {
+        HStack(alignment: .center, spacing: 12.z) {
             NavIcon(icon: kind.icon, size: 15).foregroundStyle(connected ? T.accent : T.text2)
-                .frame(width: 34, height: 34)
-                .background(RoundedRectangle(cornerRadius: 9, style: .continuous).fill(connected ? T.accentSoft : T.raised))
-                .overlay(RoundedRectangle(cornerRadius: 9, style: .continuous).stroke(T.line, lineWidth: connected ? 0 : 1))
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 8) {
+                .frame(width: 34.z, height: 34.z)
+                .background(RoundedRectangle(cornerRadius: 9.z, style: .continuous).fill(connected ? T.accentSoft : T.raised))
+                .overlay(RoundedRectangle(cornerRadius: 9.z, style: .continuous).stroke(T.line, lineWidth: connected ? 0 : 1))
+            VStack(alignment: .leading, spacing: 2.z) {
+                HStack(spacing: 8.z) {
                     Text(title).font(T.ui(15, .semibold)).foregroundStyle(T.text)
                     StatusChip(on: connected, onText: status.isEmpty ? "Connected" : status, offText: offText)
                 }
                 Text(detail).font(T.ui(12)).foregroundStyle(T.text3).fixedSize(horizontal: false, vertical: true)
             }
-            Spacer(minLength: 12)
-            HStack(spacing: 8) {
+            Spacer(minLength: 12.z)
+            HStack(spacing: 8.z) {
                 Text("In sidebar").font(T.ui(12)).foregroundStyle(T.text2)
                 SToggle(on: Binding(get: { model.sourceShown(kind) }, set: { model.setSource(kind, shown: $0) }))
             }
             .help("Show \(kind.label) in the sidebar's Sources, and in ⌘K once it's connected")
         }
-        .padding(.bottom, 12)
+        .padding(.bottom, 12.z)
     }
 }
 
@@ -961,7 +968,7 @@ struct SourceSettings: View {
     var body: some View {
         let shown = Self.groups.filter { Prefs.hit(q, $0.1) }.map(\.0)
         // Connected first, then the rest; each keeps the page's order.
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 8.z) {
             ForEach(shown.filter(connected) + shown.filter { !connected($0) }) { group($0) }
         }
         .animation(M.snappy, value: shown.map(connected))
@@ -1052,7 +1059,7 @@ struct SourceSettings: View {
                 }
                 if !on {
                     SRow(title: "Set up the Slack app", detail: "Create it from the manifest once, install it to yourself, and paste its xoxp- token above") {
-                        HStack(spacing: 8) {
+                        HStack(spacing: 8.z) {
                             Button { openURL("https://api.slack.com/apps?new_app=1") } label: { Label("Create the app", systemImage: "arrow.up.right") }.buttonStyle(LButton())
                             SlackGuideButton()
                         }
@@ -1133,7 +1140,7 @@ struct ProjectSettings: View {
             SSection(title: "Projects", detail: "Default holds sessions outside any repo") {
                 ForEach(model.projects.filter { Prefs.hit(q, $0.name, $0.path, "project projects repository default orchestrator") }) { p in
                     SRow(title: p.name, detail: p.path, icon: AnyView(ProjectBadge(project: p, size: 24))) {
-                        HStack(spacing: 6) {
+                        HStack(spacing: 6.z) {
                             Button("Open") { model.selectProject(p.id) }.buttonStyle(LButton(small: true))
                                 .help("Its latest chat, or its page, with its orchestrator")
                             MoreMenu(size: B.small) { ProjectMenu(project: p) }

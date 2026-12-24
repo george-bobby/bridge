@@ -213,7 +213,7 @@ struct SchedulesView: View {
             LazyVStack(spacing: 0) {
                 ForEach(sorted) { ScheduleRow(s: $0).transition(.opacity) }
             }
-            .padding(.bottom, 14)
+            .padding(.bottom, 14.z)
         }
     }
 }
@@ -224,14 +224,14 @@ struct ScheduleRow: View {
 
     var body: some View {
         HoverRow(height: 56) {
-            HStack(spacing: 12) {
+            HStack(spacing: 12.z) {
                 AgentMark(agent: model.scheduleAgent(s), size: 18).opacity(s.paused || s.done ? 0.5 : 1)
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 3.z) {
                     Text(s.name).font(T.ui(13, .medium)).foregroundStyle(s.paused || s.done ? T.text2 : T.text).lineLimit(1).help(s.prompt)
                     targetLine
                 }
-                Spacer(minLength: 16)
-                VStack(alignment: .trailing, spacing: 3) {
+                Spacer(minLength: 16.z)
+                VStack(alignment: .trailing, spacing: 3.z) {
                     repeatLine
                     status
                 }
@@ -252,8 +252,8 @@ struct ScheduleRow: View {
     }
 
     var targetLine: some View {
-        HStack(spacing: 5) {
-            Image(systemName: s.isChat ? "bubble.left" : "square.and.pencil").font(.system(size: 10, weight: .medium))
+        HStack(spacing: 5.z) {
+            Image(systemName: s.isChat ? "bubble.left" : "square.and.pencil").font(T.ui(10, .medium))
             Text(model.scheduleTarget(s)).lineLimit(1)
         }
         .font(T.ui(12)).foregroundStyle(T.text3)
@@ -422,7 +422,7 @@ struct ScheduleSheetHost: View {
         ZStack(alignment: .top) {
             if let d = store.draft {
                 T.shade.opacity(0.32).ignoresSafeArea().onTapGesture { store.draft = nil }.transition(.opacity)
-                ScheduleSheet(start: d).id(d.key).padding(.top, 96).transition(.opacity)
+                ScheduleSheet(start: d).id(d.key).padding(.top, 96.z).transition(.opacity)
             }
         }
         .allowsHitTesting(store.draft != nil)
@@ -445,7 +445,7 @@ struct ScheduleSheet: View {
         VStack(alignment: .leading, spacing: 0) {
             header
             Hairline()
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: 12.z) {
                 nameRow
                 promptRow
                 if d.v.chat.isEmpty { taskRows }
@@ -454,33 +454,33 @@ struct ScheduleSheet: View {
                 nextRow
                 if !d.v.history.isEmpty { historyRow }
             }
-            .padding(18)
+            .padding(18.z)
             Hairline()
             buttons
         }
-        .frame(width: 520)
+        .frame(width: 520.z)
         .floatingPanel()
         .onKeyPress(.escape) { ScheduleStore.shared.draft = nil; return .handled }
         .task(id: d.v.whenKey) { await preview() }
     }
 
     var header: some View {
-        VStack(alignment: .leading, spacing: 4) {
-            HStack(spacing: 8) {
-                Image(systemName: "clock").font(.system(size: 13, weight: .medium)).foregroundStyle(T.text2)
+        VStack(alignment: .leading, spacing: 4.z) {
+            HStack(spacing: 8.z) {
+                Image(systemName: "clock").font(T.ui(13, .medium)).foregroundStyle(T.text2)
                 Text(d.v.isNew ? "New schedule" : "Edit schedule").font(T.ui(14, .semibold)).foregroundStyle(T.text)
             }
             Text(verbatim: d.v.chat.isEmpty ? "Starts a new task each time it runs" : "Follows up \u{201C}\(model.sessionTitle(d.v.chat))\u{201D}")
                 .font(T.ui(12.5)).foregroundStyle(T.text2).lineLimit(1)
         }
-        .padding(.horizontal, 18).padding(.top, 16).padding(.bottom, 14)
+        .padding(.horizontal, 18.z).padding(.top, 16.z).padding(.bottom, 14.z)
     }
 
     func row<C: View>(_ label: String, top: Bool = false, @ViewBuilder _ content: () -> C) -> some View {
-        HStack(alignment: top ? .top : .center, spacing: 12) {
+        HStack(alignment: top ? .top : .center, spacing: 12.z) {
             Text(label).font(T.ui(12.5)).foregroundStyle(T.text2)
-                .frame(width: 76, alignment: .leading).padding(.top, top ? 8 : 0)
-            content().frame(maxWidth: .infinity, minHeight: 28, alignment: top ? .topLeading : .leading)
+                .frame(width: 76.z, alignment: .leading).padding(.top, top ? 8.z : 0)
+            content().frame(maxWidth: .infinity, minHeight: 28.z, alignment: top ? .topLeading : .leading)
         }
     }
 
@@ -493,27 +493,27 @@ struct ScheduleSheet: View {
             TextEditor(text: $d.v.prompt)
                 .font(T.ui(13)).scrollContentBackground(.hidden).scrollIndicators(.never)
                 .focused($promptFocused)
-                .padding(.horizontal, 5).padding(.vertical, 7)
-                .frame(height: 104)
+                .padding(.horizontal, 5.z).padding(.vertical, 7.z)
+                .frame(height: 104.z)
                 .overlay(alignment: .topLeading) { promptHint }
-                .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(T.raised))
-                .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(promptFocused ? T.focus : T.line, lineWidth: 1))
+                .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(T.raised))
+                .overlay(RoundedRectangle(cornerRadius: 7.z, style: .continuous).stroke(promptFocused ? T.focus : T.line, lineWidth: 1))
         }
     }
 
     @ViewBuilder var promptHint: some View {
         if d.v.prompt.isEmpty {
             Text(model.isOrchestratorRun(d.v.chat) ? "What to ask, or /brief 24h for a Summary" : d.v.chat.isEmpty ? "The task's brief" : "What to send the chat")
-                .font(T.ui(13)).foregroundStyle(T.text3).padding(.horizontal, 10).padding(.vertical, 7).allowsHitTesting(false)
+                .font(T.ui(13)).foregroundStyle(T.text3).padding(.horizontal, 10.z).padding(.vertical, 7.z).allowsHitTesting(false)
         }
     }
 
     // MARK: task
 
     var taskRows: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            row("Project") { HStack(spacing: 4) { projectPicker; workspacePicker } }
-            row("Agent") { HStack(spacing: 4) { agentPicker; if !d.v.agent.isEmpty { modelPicker } } }
+        VStack(alignment: .leading, spacing: 12.z) {
+            row("Project") { HStack(spacing: 4.z) { projectPicker; workspacePicker } }
+            row("Agent") { HStack(spacing: 4.z) { agentPicker; if !d.v.agent.isEmpty { modelPicker } } }
         }
     }
 
@@ -549,7 +549,7 @@ struct ScheduleSheet: View {
     var workspacePicker: some View {
         let choices = [Choice(id: "worktree", title: "New worktree", detail: "A fresh branch in its own folder, each run", icon: "arrow.triangle.branch"), Choice(id: "local", title: "Local checkout", detail: "Every run edits the project's own checkout", icon: "laptopcomputer")]
         return ChoicePicker(text: d.v.workspace == "local" ? "Local checkout" : "New worktree", choices: choices, current: d.v.workspace) { d.v.workspace = $0 } lead: {
-            Image(systemName: d.v.workspace == "local" ? "laptopcomputer" : "arrow.triangle.branch").font(.system(size: 11)).foregroundStyle(d.v.workspace == "local" ? T.orange : T.text2)
+            Image(systemName: d.v.workspace == "local" ? "laptopcomputer" : "arrow.triangle.branch").font(T.ui(11)).foregroundStyle(d.v.workspace == "local" ? T.orange : T.text2)
         }
     }
 
@@ -558,14 +558,14 @@ struct ScheduleSheet: View {
     var repeatRow: some View {
         row("Repeat") {
             ChoicePicker(text: When.kinds.first { $0.id == d.v.kind }?.label ?? "Repeat", choices: When.kinds.map { Choice(id: $0.id, title: $0.label) }, current: d.v.kind) { d.v.kind = $0 } lead: {
-                Image(systemName: d.v.kind == "once" ? "calendar" : "repeat").font(.system(size: 11)).foregroundStyle(T.text2)
+                Image(systemName: d.v.kind == "once" ? "calendar" : "repeat").font(T.ui(11)).foregroundStyle(T.text2)
             }
         }
     }
 
     @ViewBuilder var whenDetail: some View {
         switch d.v.kind {
-        case "once": row("On") { HStack(spacing: 8) { ClockField(date: $d.v.at, day: true); ClockField(date: $d.v.at) } }
+        case "once": row("On") { HStack(spacing: 8.z) { ClockField(date: $d.v.at, day: true); ClockField(date: $d.v.at) } }
         case "weekly": weekly
         case "hours": hours
         case "cron": cron
@@ -574,9 +574,9 @@ struct ScheduleSheet: View {
     }
 
     var weekly: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 12.z) {
             row("On") {
-                HStack(spacing: 4) {
+                HStack(spacing: 4.z) {
                     ForEach(When.week, id: \.self) { day in
                         DayToggle(label: When.dayName(day), on: d.v.days.contains(day)) {
                             if d.v.days.contains(day) { if d.v.days.count > 1 { d.v.days.remove(day) } } else { d.v.days.insert(day) }
@@ -590,7 +590,7 @@ struct ScheduleSheet: View {
 
     var hours: some View {
         row("Every") {
-            HStack(spacing: 8) {
+            HStack(spacing: 8.z) {
                 ChoicePicker(text: d.v.every == 1 ? "1 hour" : "\(d.v.every) hours", choices: When.hourSteps.map { Choice(id: "\($0)", title: $0 == 1 ? "1 hour" : "\($0) hours") }, current: "\(d.v.every)") { d.v.every = Int($0) ?? 2 } lead: { EmptyView() }
                 Text("from").font(T.ui(12.5)).foregroundStyle(T.text2)
                 ClockField(date: $d.v.time)
@@ -600,13 +600,13 @@ struct ScheduleSheet: View {
 
     var cron: some View {
         row("Line", top: true) {
-            VStack(alignment: .leading, spacing: 5) {
+            VStack(alignment: .leading, spacing: 5.z) {
                 TextField("", text: $d.v.cron)
                     .textFieldStyle(.plain).font(T.mono(13))
-                    .padding(.horizontal, 10).frame(height: 32)
-                    .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(T.raised))
-                    .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(T.line, lineWidth: 1))
-                Text("Minute, hour, day of the month, month, day of the week").font(T.ui(11.5)).foregroundStyle(T.text3).padding(.leading, 10)
+                    .padding(.horizontal, 10.z).frame(height: 32.z)
+                    .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(T.raised))
+                    .overlay(RoundedRectangle(cornerRadius: 7.z, style: .continuous).stroke(T.line, lineWidth: 1))
+                Text("Minute, hour, day of the month, month, day of the week").font(T.ui(11.5)).foregroundStyle(T.text3).padding(.leading, 10.z)
             }
         }
     }
@@ -629,21 +629,21 @@ struct ScheduleSheet: View {
 
     var historyRow: some View {
         row("Last runs", top: true) {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 4.z) {
                 ForEach(Array(d.v.history.prefix(4).enumerated()), id: \.offset) { _, e in
-                    HStack(spacing: 10) {
-                        Text(verbatim: When.stamp(e["at"].double / 1000)).foregroundStyle(T.text2).frame(width: 120, alignment: .leading)
+                    HStack(spacing: 10.z) {
+                        Text(verbatim: When.stamp(e["at"].double / 1000)).foregroundStyle(T.text2).frame(width: 120.z, alignment: .leading)
                         Text(When.result(e)).foregroundStyle(e["result"].string == "failed" ? T.orange : T.text3).lineLimit(1)
                     }
                     .font(T.ui(12))
                 }
             }
-            .padding(.top, 8)
+            .padding(.top, 8.z)
         }
     }
 
     var buttons: some View {
-        HStack(spacing: 8) {
+        HStack(spacing: 8.z) {
             if !d.v.isNew {
                 Button("Delete…") {
                     guard let s = ScheduleStore.shared.list.first(where: { $0.id == d.v.id }) else { return }
@@ -659,7 +659,7 @@ struct ScheduleSheet: View {
                 .disabled(busy.v || d.v.prompt.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !problem.v.isEmpty)
                 .help("⌘↩")
         }
-        .padding(.horizontal, 14).padding(.vertical, 12)
+        .padding(.horizontal, 14.z).padding(.vertical, 12.z)
     }
 
     func save() {
@@ -719,16 +719,16 @@ struct ChoicePicker<Lead: View>: View {
                     .buttonStyle(HoverPick())
                 }
             }
-            .padding(5)
+            .padding(5.z)
         }
         .scrollIndicators(.never)
-        .frame(width: 280, height: min(CGFloat(choices.reduce(0) { $0 + ($1.detail.isEmpty ? 33 : 43) }) + 10, 320))
+        .frame(width: 280.z, height: min(CGFloat(choices.reduce(0) { $0 + ($1.detail.isEmpty ? 33 : 43) }) + 10, 320).z)
         .background(T.raised)
     }
 
     @ViewBuilder func mark(_ c: Choice) -> some View {
         if let a = c.agent { AgentMark(agent: a, size: 16) }
-        else if let i = c.icon { Image(systemName: i).font(.system(size: 12)).foregroundStyle(T.text2) }
+        else if let i = c.icon { Image(systemName: i).font(T.ui(12)).foregroundStyle(T.text2) }
     }
 }
 
@@ -743,9 +743,9 @@ struct DayToggle: View {
         Button(action: action) {
             Text(label).font(T.ui(12, .medium))
                 .foregroundStyle(on ? T.text : T.text3)
-                .frame(width: 40, height: B.small)
-                .background(RoundedRectangle(cornerRadius: B.radius(B.small), style: .continuous).fill(on ? T.selected : hover.v ? T.hover : .clear))
-                .overlay(RoundedRectangle(cornerRadius: B.radius(B.small), style: .continuous).stroke(on ? T.line : T.lineSoft, lineWidth: 1))
+                .frame(width: 40.z, height: B.small.z)
+                .background(RoundedRectangle(cornerRadius: B.radius(B.small).z, style: .continuous).fill(on ? T.selected : hover.v ? T.hover : .clear))
+                .overlay(RoundedRectangle(cornerRadius: B.radius(B.small).z, style: .continuous).stroke(on ? T.line : T.lineSoft, lineWidth: 1))
                 .contentShape(Rectangle())
         }
         .buttonStyle(Pressable())
@@ -763,9 +763,9 @@ struct ClockField: View {
     var body: some View {
         DateText(date: $date, day: day)
             .fixedSize()
-            .padding(.horizontal, 6).frame(height: 28)
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(T.raised))
-            .overlay(RoundedRectangle(cornerRadius: 7, style: .continuous).stroke(T.line, lineWidth: 1))
+            .padding(.horizontal, 6.z).frame(height: 28.z)
+            .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(T.raised))
+            .overlay(RoundedRectangle(cornerRadius: 7.z, style: .continuous).stroke(T.line, lineWidth: 1))
     }
 }
 
@@ -783,7 +783,7 @@ private struct DateText: NSViewRepresentable {
         p.drawsBackground = false
         p.datePickerElements = day ? [.yearMonthDay] : [.hourMinute]
         if !day { p.locale = Locale(identifier: "en_GB") }
-        p.font = .systemFont(ofSize: 13)
+        p.font = .systemFont(ofSize: 13.z)
         p.textColor = NT.text
         p.target = context.coordinator
         p.action = #selector(Coordinator.changed(_:))

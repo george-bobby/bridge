@@ -123,9 +123,9 @@ struct SourceSetup: View {
     let kind: SourceKind
     let how: String
     var body: some View {
-        VStack(spacing: 12) {
+        VStack(spacing: 12.z) {
             EmptyState(icon: kind.icon, title: "Connect \(kind.label)", detail: how)
-                .frame(maxHeight: 260)
+                .frame(maxHeight: 260.z)
             OpenSettingsButton(pane: .sources, label: "Add \(kind.key ?? "the key") in Settings")
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -198,7 +198,7 @@ struct VercelView: View {
                     Section {
                         ForEach(projects[name] ?? [], id: \.self) { DeploymentRow(d: $0) }
                     } header: {
-                        GroupHeader(title: name, count: projects[name]?.count, icon: AnyView(Image(systemName: "triangle.fill").font(.system(size: 9)).foregroundStyle(T.text2)))
+                        GroupHeader(title: name, count: projects[name]?.count, icon: AnyView(Image(systemName: "triangle.fill").font(T.ui(9)).foregroundStyle(T.text2)))
                     }
                 }
             }
@@ -220,14 +220,14 @@ struct VercelSSOBar: View {
     let team: JSON
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "lock").font(.system(size: 11.5)).foregroundStyle(T.text3)
+        HStack(spacing: 10.z) {
+            Image(systemName: "lock").font(T.ui(11.5)).foregroundStyle(T.text3)
             Text("\(team["name"].string) needs SSO").font(T.ui(12, .medium)).foregroundStyle(T.text2)
             Text("It enforces SAML, and this login hasn't signed in to it").font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1)
             Spacer()
             LoginButton(login: model.ssoLogin(team), label: "Log in with SSO", small: true)
         }
-        .padding(.horizontal, 20).frame(height: 40)
+        .padding(.horizontal, 20.z).frame(height: 40.z)
         .background(T.raised.opacity(0.55))
         .overlay(alignment: .bottom) { Rectangle().fill(T.line).frame(height: 1) }
     }
@@ -252,7 +252,7 @@ struct VercelTeamPicker: View {
             }
             Button { model.openSettings(.sources, query: "vercel") } label: { Label("Teams in Settings…", systemImage: "gearshape") }
         } label: {
-            PickerChip(text: current?["name"].string ?? "All teams") { Image(systemName: "person.2").font(.system(size: 11, weight: .medium)) }
+            PickerChip(text: current?["name"].string ?? "All teams") { Image(systemName: "person.2").font(T.ui(11, .medium)) }
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
         .help("Show one team's deployments")
@@ -271,11 +271,11 @@ struct DeploymentState: View {
             default: return ("Queued", T.text3)
             }
         }()
-        HStack(spacing: 5) {
-            if state == "building" { PulseDot(color: tint) } else { Circle().fill(tint).frame(width: 7, height: 7) }
+        HStack(spacing: 5.z) {
+            if state == "building" { PulseDot(color: tint) } else { Circle().fill(tint).frame(width: 7.z, height: 7.z) }
             Text(label).font(T.ui(11.5, .medium)).foregroundStyle(tint)
         }
-        .frame(width: 78, alignment: .leading)
+        .frame(width: 78.z, alignment: .leading)
     }
 }
 
@@ -291,23 +291,23 @@ struct DeploymentRow: View {
 
     var body: some View {
         HoverRow(height: 46) {
-            HStack(spacing: 12) {
+            HStack(spacing: 12.z) {
                 DeploymentState(state: d["state"].string)
                 if d["target"].string == "production" { Chip(text: "Production", tint: T.accent) } else { Chip(text: "Preview") }
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 2.z) {
                     Text(d["message"].nonEmpty ?? d["url"].string).font(T.ui(13, .medium)).foregroundStyle(T.text).lineLimit(1)
-                    HStack(spacing: 6) {
+                    HStack(spacing: 6.z) {
                         if !d["branch"].string.isEmpty {
                             Label(d["branch"].string, systemImage: "arrow.triangle.branch").font(T.mono(11)).foregroundStyle(T.text3).lineLimit(1)
                         }
                         Text(URL(string: d["url"].string)?.host ?? "").font(T.mono(11)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.middle)
                     }
                 }
-                Spacer(minLength: 8)
-                if let s = session { Chip(text: s.title, icon: "bubble.left").frame(maxWidth: 200).help("The session on this branch") }
+                Spacer(minLength: 8.z)
+                if let s = session { Chip(text: s.title, icon: "bubble.left").frame(maxWidth: 200.z).help("The session on this branch") }
                 if d["pr"].int > 0 { Chip(text: "#\(d["pr"].int)", icon: "arrow.triangle.pull", mono: true) }
                 if !d["creator"].string.isEmpty { Avatar(name: d["creator"].string, size: 18).help(d["creator"].string) }
-                Text(Fmt.ago(d["createdAt"].double / 1000)).font(T.ui(11.5)).foregroundStyle(T.text3).frame(width: 34, alignment: .trailing)
+                Text(Fmt.ago(d["createdAt"].double / 1000)).font(T.ui(11.5)).foregroundStyle(T.text3).frame(width: 34.z, alignment: .trailing)
             }
         }
         .onTapGesture { open() }
@@ -358,7 +358,7 @@ struct IncidentsView: View {
             Section {
                 ForEach(items, id: \.self) { IncidentRow(i: $0) }
             } header: {
-                GroupHeader(title: title, count: items.count, icon: AnyView(Image(systemName: "flame.fill").font(.system(size: 11)).foregroundStyle(tint)))
+                GroupHeader(title: title, count: items.count, icon: AnyView(Image(systemName: "flame.fill").font(T.ui(11)).foregroundStyle(tint)))
             }
         }
     }
@@ -369,19 +369,19 @@ struct IncidentRow: View {
     var live: Bool { ["live", "triage"].contains(i["category"].string) }
     var body: some View {
         HoverRow(height: i["summary"].string.isEmpty ? 44 : 56) {
-            HStack(spacing: 12) {
-                Text(i["ref"].string).font(T.mono(11.5)).foregroundStyle(T.text3).frame(width: 64, alignment: .leading)
+            HStack(spacing: 12.z) {
+                Text(i["ref"].string).font(T.mono(11.5)).foregroundStyle(T.text3).frame(width: 64.z, alignment: .leading)
                 if !i["severity"].string.isEmpty {
                     Chip(text: i["severity"].string, tint: i["severityRank"].int >= 3 ? T.red : i["severityRank"].int == 2 ? T.orange : T.yellow)
                 }
-                VStack(alignment: .leading, spacing: 2) {
+                VStack(alignment: .leading, spacing: 2.z) {
                     Text(i["name"].string).font(T.ui(13, .medium)).foregroundStyle(T.text).lineLimit(1)
                     if !i["summary"].string.isEmpty { Text(i["summary"].string).font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1) }
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: 8.z)
                 Chip(text: i["status"].string, dot: live ? T.red : nil)
                 if !i["lead"].string.isEmpty { Avatar(name: i["lead"].string, size: 18).help("Lead: \(i["lead"].string)") }
-                Text(Fmt.ago(Fmt.iso(i["createdAt"].string))).font(T.ui(11.5)).foregroundStyle(T.text3).frame(width: 34, alignment: .trailing)
+                Text(Fmt.ago(Fmt.iso(i["createdAt"].string))).font(T.ui(11.5)).foregroundStyle(T.text3).frame(width: 34.z, alignment: .trailing)
             }
         }
         .onTapGesture { openURL(i["url"].string) }
@@ -434,10 +434,10 @@ struct GranolaView: View {
                                 Section {
                                     ForEach(days[day] ?? [], id: \.self) { n in
                                         HoverRow(selected: current == n["id"].string, height: 44) {
-                                            HStack(spacing: 10) {
-                                                Image(systemName: "note.text").font(.system(size: 12)).foregroundStyle(T.green)
+                                            HStack(spacing: 10.z) {
+                                                Image(systemName: "note.text").font(T.ui(12)).foregroundStyle(T.green)
                                                 Text(n["title"].string).font(T.ui(13, .medium)).foregroundStyle(T.text).lineLimit(1)
-                                                Spacer(minLength: 6)
+                                                Spacer(minLength: 6.z)
                                                 Text(Fmt.time(Fmt.iso(n["createdAt"].string))).font(T.ui(11.5)).foregroundStyle(T.text3)
                                             }
                                         }
@@ -447,7 +447,7 @@ struct GranolaView: View {
                             }
                         }
                     }
-                    .frame(width: 380)
+                    .frame(width: 380.z)
                     Rectangle().fill(T.line).frame(width: 1)
                     detail.frame(maxWidth: .infinity, maxHeight: .infinity)
                 }
@@ -461,15 +461,15 @@ struct GranolaView: View {
 
     @ViewBuilder var detail: some View {
         if note.v.isNull {
-            ProgressView().controlSize(.small)
+            ProgressView().controlSize(.small.z)
         } else if let e = note.v["error"].nonEmpty {
             EmptyState(icon: "exclamationmark.triangle", title: "Couldn't load the note", detail: e)
         } else {
             let n = note.v["note"]
             ScrollView {
-                VStack(alignment: .leading, spacing: 14) {
+                VStack(alignment: .leading, spacing: 14.z) {
                     HStack(alignment: .top) {
-                        VStack(alignment: .leading, spacing: 4) {
+                        VStack(alignment: .leading, spacing: 4.z) {
                             Text(n["title"].string).font(T.ui(18, .semibold)).foregroundStyle(T.text)
                             Text(Fmt.day(Fmt.iso(n["createdAt"].string)) + " · " + Fmt.time(Fmt.iso(n["createdAt"].string))).font(T.ui(12)).foregroundStyle(T.text3)
                         }
@@ -479,7 +479,7 @@ struct GranolaView: View {
                         }
                     }
                     if !n["attendees"].array.isEmpty {
-                        HStack(spacing: -4) {
+                        HStack(spacing: -4.z) {
                             ForEach(n["attendees"].array.prefix(8), id: \.self) { a in Avatar(name: a.string, size: 22).overlay(Circle().stroke(T.panel, lineWidth: 2)).help(a.string) }
                         }
                         Text(n["attendees"].array.map(\.string).joined(separator: ", ")).font(T.ui(12)).foregroundStyle(T.text3)
@@ -487,8 +487,8 @@ struct GranolaView: View {
                     Hairline()
                     MarkdownText(text: n["summary"].string, size: 13.5)
                 }
-                .padding(24)
-                .frame(maxWidth: 760, alignment: .leading)
+                .padding(24.z)
+                .frame(maxWidth: 760.z, alignment: .leading)
             }
         }
     }
@@ -555,7 +555,7 @@ struct DatadogView: View {
             Section {
                 ForEach(items, id: \.self) { MonitorRow(m: $0, tint: tint) }
             } header: {
-                GroupHeader(title: title, count: items.count, icon: AnyView(Circle().fill(tint).frame(width: 7, height: 7)))
+                GroupHeader(title: title, count: items.count, icon: AnyView(Circle().fill(tint).frame(width: 7.z, height: 7.z)))
             }
         }
     }
@@ -566,14 +566,14 @@ struct MonitorRow: View {
     let tint: Color
     var body: some View {
         HoverRow(height: 44) {
-            HStack(spacing: 12) {
-                if m["status"].string == "alert" && !m["muted"].bool { PulseDot(color: tint) } else { Circle().fill(tint).frame(width: 7, height: 7) }
+            HStack(spacing: 12.z) {
+                if m["status"].string == "alert" && !m["muted"].bool { PulseDot(color: tint) } else { Circle().fill(tint).frame(width: 7.z, height: 7.z) }
                 if m["priority"].int > 0 { Chip(text: "P\(m["priority"].int)", tint: m["priority"].int <= 2 ? T.red : nil, mono: true) }
                 Text(m["name"].string).font(T.ui(13, .medium)).foregroundStyle(T.text).lineLimit(1)
-                Spacer(minLength: 8)
+                Spacer(minLength: 8.z)
                 ForEach(m["tags"].array.prefix(2), id: \.self) { Chip(text: $0.string, mono: true) }
-                if m["muted"].bool { Image(systemName: "bell.slash").font(.system(size: 11)).foregroundStyle(T.text3).help("Muted") }
-                Text(m["triggeredAt"].double > 0 ? Fmt.ago(m["triggeredAt"].double / 1000) : "").font(T.ui(11.5)).foregroundStyle(T.text3).frame(width: 34, alignment: .trailing)
+                if m["muted"].bool { Image(systemName: "bell.slash").font(T.ui(11)).foregroundStyle(T.text3).help("Muted") }
+                Text(m["triggeredAt"].double > 0 ? Fmt.ago(m["triggeredAt"].double / 1000) : "").font(T.ui(11.5)).foregroundStyle(T.text3).frame(width: 34.z, alignment: .trailing)
             }
         }
         .onTapGesture { openURL(m["url"].string) }
@@ -589,21 +589,21 @@ struct ErrorIssueRow: View {
     let i: JSON
     var body: some View {
         HoverRow(height: 56) {
-            HStack(spacing: 12) {
+            HStack(spacing: 12.z) {
                 Text(verbatim: i["count"].int >= 1000 ? String(format: "%.1fk", Double(i["count"].int) / 1000) : "\(i["count"].int)")
-                    .font(T.mono(11.5, .medium)).foregroundStyle(T.text2).frame(width: 44, alignment: .trailing)
+                    .font(T.mono(11.5, .medium)).foregroundStyle(T.text2).frame(width: 44.z, alignment: .trailing)
                     .help("Errors in the last day")
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack(spacing: 6) {
+                VStack(alignment: .leading, spacing: 2.z) {
+                    HStack(spacing: 6.z) {
                         Text(i["type"].nonEmpty ?? "Error").font(T.ui(13, .semibold)).foregroundStyle(T.text).lineLimit(1)
                         Text(i["message"].string).font(T.ui(13)).foregroundStyle(T.text2).lineLimit(1)
                     }
                     Text(i["where"].string).font(T.mono(11)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.middle)
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: 8.z)
                 if i["state"].string == "acknowledged" { Chip(text: "Acknowledged") }
                 if !i["service"].string.isEmpty { Chip(text: i["service"].string, mono: true) }
-                Text(Fmt.ago(i["lastSeen"].double / 1000)).font(T.ui(11.5)).foregroundStyle(T.text3).frame(width: 34, alignment: .trailing).help("Last seen")
+                Text(Fmt.ago(i["lastSeen"].double / 1000)).font(T.ui(11.5)).foregroundStyle(T.text3).frame(width: 34.z, alignment: .trailing).help("Last seen")
             }
         }
         .onTapGesture { openURL(i["url"].string) }
@@ -648,7 +648,7 @@ struct ModalView: View {
                 .init(id: "apps", label: "Apps", count: feed["apps"].array.count),
                 .init(id: "containers", label: "Containers", count: feed["containers"].array.count, hot: true),
             ], selection: $tab)
-            if tab == "apps" { SearchField(placeholder: "Filter apps", text: $query.v).frame(width: 180) }
+            if tab == "apps" { SearchField(placeholder: "Filter apps", text: $query.v).frame(width: 180.z) }
             IconButton(icon: "arrow.up.right", help: "Open the Modal dashboard") { openURL(feed["dashboard"].string) }
         }
     }
@@ -681,13 +681,13 @@ struct ModalSpend: View {
         return out
     }
     var body: some View {
-        HStack(alignment: .top, spacing: 28) {
+        HStack(alignment: .top, spacing: 28.z) {
             if spend.isNull {
                 Text(feed["errors"]["billing"].nonEmpty.map { "Billing: \($0)" } ?? "No billing data")
                     .font(T.ui(12)).foregroundStyle(T.text3).lineLimit(2)
             }
             ForEach(cells, id: \.0) { c in
-                VStack(alignment: .leading, spacing: 3) {
+                VStack(alignment: .leading, spacing: 3.z) {
                     Text(c.0).font(T.ui(11.5)).foregroundStyle(T.text3)
                     Text(verbatim: c.1).font(T.mono(14, .medium)).foregroundStyle(T.text)
                 }
@@ -695,7 +695,7 @@ struct ModalSpend: View {
             Spacer(minLength: 0)
             gpus
         }
-        .padding(.horizontal, 20).padding(.vertical, 14)
+        .padding(.horizontal, 20.z).padding(.vertical, 14.z)
         .contentShape(Rectangle())
         .onTapGesture { openURL(feed["usage"].string) }
         .help("Open usage in Modal")
@@ -703,9 +703,9 @@ struct ModalSpend: View {
     @ViewBuilder var gpus: some View {
         let g = feed["gpus"].array
         if !g.isEmpty {
-            VStack(alignment: .trailing, spacing: 4) {
+            VStack(alignment: .trailing, spacing: 4.z) {
                 Text("GPU spend today").font(T.ui(11.5)).foregroundStyle(T.text3)
-                HStack(spacing: 2) {
+                HStack(spacing: 2.z) {
                     ForEach(g.prefix(4), id: \.self) { Chip(text: "\($0["type"].string) \(Burn.money($0["cost"].double))", icon: "cpu", mono: true) }
                 }
             }
@@ -725,7 +725,7 @@ struct ModalApps: View {
             EmptyState(icon: "magnifyingglass", title: filtered ? "No app matches" : "No apps")
         } else {
             HStack(spacing: 0) {
-                list.frame(width: 420)
+                list.frame(width: 420.z)
                 Rectangle().fill(T.line).frame(width: 1)
                 ModalAppDetail(app: current).id(current["id"].string).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -762,16 +762,16 @@ struct ModalAppRow: View {
     let selected: Bool
     var body: some View {
         HoverRow(selected: selected, height: 48) {
-            HStack(spacing: 10) {
-                if a["tasks"].int > 0 { PulseDot(color: modalStateTint(a)) } else { Circle().fill(modalStateTint(a)).frame(width: 6, height: 6) }
+            HStack(spacing: 10.z) {
+                if a["tasks"].int > 0 { PulseDot(color: modalStateTint(a)) } else { Circle().fill(modalStateTint(a)).frame(width: 6.z, height: 6.z) }
                 VStack(alignment: .leading, spacing: 1) {
                     Text(a["name"].string).font(T.ui(13, .medium)).foregroundStyle(T.text).lineLimit(1)
                     Text(subtitle).font(T.ui(11)).foregroundStyle(T.text3).lineLimit(1)
                 }
-                Spacer(minLength: 6)
+                Spacer(minLength: 6.z)
                 ForEach(a["gpus"].array.prefix(2), id: \.self) { Chip(text: $0.string, icon: "cpu", mono: true) }
                 Text(verbatim: a["costToday"].isNull ? "" : Burn.money(a["costToday"].double))
-                    .font(T.mono(11.5)).foregroundStyle(T.text2).frame(width: 64, alignment: .trailing).help("Cost today")
+                    .font(T.mono(11.5)).foregroundStyle(T.text2).frame(width: 64.z, alignment: .trailing).help("Cost today")
             }
         }
         .contextMenu {
@@ -798,18 +798,18 @@ struct ModalAppDetail: View {
     var body: some View {
         Group {
             if out.v.isNull {
-                ProgressView().controlSize(.small)
+                ProgressView().controlSize(.small.z)
             } else if let e = out.v["error"].nonEmpty {
                 EmptyState(icon: "exclamationmark.triangle", title: "Couldn't load the app", detail: e)
             } else {
                 ScrollView {
-                    VStack(alignment: .leading, spacing: 16) {
+                    VStack(alignment: .leading, spacing: 16.z) {
                         header
                         functions
                         deploys
                     }
-                    .padding(24)
-                    .frame(maxWidth: 760, alignment: .leading)
+                    .padding(24.z)
+                    .frame(maxWidth: 760.z, alignment: .leading)
                 }
             }
         }
@@ -819,7 +819,7 @@ struct ModalAppDetail: View {
 
     var header: some View {
         HStack(alignment: .top) {
-            VStack(alignment: .leading, spacing: 4) {
+            VStack(alignment: .leading, spacing: 4.z) {
                 Text(d["name"].string).font(T.ui(18, .semibold)).foregroundStyle(T.text)
                 Text(lifecycle).font(T.ui(12)).foregroundStyle(T.text3)
             }
@@ -850,14 +850,14 @@ struct ModalAppDetail: View {
             VStack(alignment: .leading, spacing: 0) {
                 GroupHeader(title: "Deploys", count: h.count)
                 ForEach(h, id: \.self) { v in
-                    HStack(spacing: 10) {
-                        Text(v["version"].string).font(T.mono(11.5, .medium)).foregroundStyle(T.text).frame(width: 44, alignment: .leading)
+                    HStack(spacing: 10.z) {
+                        Text(v["version"].string).font(T.mono(11.5, .medium)).foregroundStyle(T.text).frame(width: 44.z, alignment: .leading)
                         Text(v["by"].string).font(T.ui(12.5)).foregroundStyle(T.text2)
                         if !v["commit"].string.isEmpty { Chip(text: v["commit"].string, mono: true) }
                         Spacer()
                         Text(Fmt.day(v["at"].double / 1000) + " · " + Fmt.time(v["at"].double / 1000)).font(T.ui(11.5)).foregroundStyle(T.text3)
                     }
-                    .padding(.horizontal, 12).frame(height: 30)
+                    .padding(.horizontal, 12.z).frame(height: 30.z)
                 }
             }
         }
@@ -877,13 +877,13 @@ struct ModalFunctionRow: View {
     var s: JSON { f["stats"] }
     var body: some View {
         HoverRow(height: f["webUrl"].string.isEmpty ? 36 : 48) {
-            HStack(spacing: 10) {
-                Image(systemName: f["web"].bool ? "globe" : f["schedule"].string.isEmpty ? "function" : "clock").font(.system(size: 11)).foregroundStyle(T.text3).frame(width: 14)
+            HStack(spacing: 10.z) {
+                Image(systemName: f["web"].bool ? "globe" : f["schedule"].string.isEmpty ? "function" : "clock").font(T.ui(11)).foregroundStyle(T.text3).frame(width: 14.z)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(f["name"].string).font(T.mono(12.5, .medium)).foregroundStyle(T.text).lineLimit(1)
                     if !f["webUrl"].string.isEmpty { Text(f["webUrl"].string).font(T.mono(11)).foregroundStyle(T.accent).lineLimit(1).truncationMode(.middle) }
                 }
-                Spacer(minLength: 6)
+                Spacer(minLength: 6.z)
                 if !f["schedule"].string.isEmpty { Chip(text: f["schedule"].string, mono: true) }
                 ForEach(f["gpus"].array.prefix(2), id: \.self) { Chip(text: $0.string, icon: "cpu", mono: true) }
                 calls
@@ -901,7 +901,7 @@ struct ModalFunctionRow: View {
     @ViewBuilder var calls: some View {
         if !s.isNull {
             let bad = s["failed"].int + s["timedOut"].int + s["containerErrors"].int
-            HStack(spacing: 8) {
+            HStack(spacing: 8.z) {
                 if s["running"].int > 0 { Text(verbatim: "\(s["running"].int) running").foregroundStyle(T.green) }
                 Text(verbatim: "\(Burn.count(s["ok"].int)) ok").foregroundStyle(T.text2)
                 if bad > 0 { Text(verbatim: "\(bad) failed").foregroundStyle(T.red).help("\(s["failed"].int) failed, \(s["timedOut"].int) timed out, \(s["containerErrors"].int) container errors") }
@@ -921,13 +921,13 @@ struct ModalContainers: View {
                 LazyVStack(spacing: 0) {
                     ForEach(items, id: \.self) { c in
                         HoverRow(height: 40) {
-                            HStack(spacing: 10) {
+                            HStack(spacing: 10.z) {
                                 PulseDot(color: T.green)
                                 Text(c["app"].string).font(T.ui(13, .medium)).foregroundStyle(T.text).lineLimit(1)
                                 Chip(text: c["env"].string)
-                                Spacer(minLength: 6)
+                                Spacer(minLength: 6.z)
                                 Text(c["id"].string).font(T.mono(11)).foregroundStyle(T.text3).lineLimit(1)
-                                Text(Fmt.ago(c["startedAt"].double / 1000)).font(T.ui(11.5)).foregroundStyle(T.text3).frame(width: 34, alignment: .trailing).help("Started")
+                                Text(Fmt.ago(c["startedAt"].double / 1000)).font(T.ui(11.5)).foregroundStyle(T.text3).frame(width: 34.z, alignment: .trailing).help("Started")
                             }
                         }
                         .onTapGesture { openURL(c["url"].string) }

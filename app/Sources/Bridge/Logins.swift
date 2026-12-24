@@ -157,33 +157,33 @@ struct LoginState: View {
         let f = model.feed(kind)
         if !f["configured"].bool {
             EmptyState(icon: kind.icon, title: "The \(kind.cli ?? "") CLI isn't installed", detail: "Bridge reads \(kind.label) through it: \(f["install"].string)") {
-                Button("Install") { model.installCLI(kind) }.buttonStyle(LButton(.primary)).padding(.top, 6)
+                Button("Install") { model.installCLI(kind) }.buttonStyle(LButton(.primary)).padding(.top, 6.z)
             }
         } else if f["logins"].array.count > 1 {
             EmptyState(icon: kind.icon, title: "Signed out", detail: "Each login runs in a terminal.") { logins(f) }
         } else {
             let l = kind == .aws && !f["logins"].array.isEmpty ? model.awsLogin(f["profiles"].array.first { $0["loginCommand"] == f["logins"].array[0]["loginCommand"] } ?? .null) : model.cliLogin(kind)
             EmptyState(icon: kind.icon, title: "Signed out", detail: l.login.isEmpty ? f["reason"].string : "\(l.again ? "Log in again" : "Log in") runs \(l.login) in a terminal.") {
-                LoginButton(login: l, primary: true).padding(.top, 6)
+                LoginButton(login: l, primary: true).padding(.top, 6.z)
             }
         }
     }
 
     /// One row per login to run (AWS profiles on different logins).
     func logins(_ f: JSON) -> some View {
-        VStack(spacing: 8) {
+        VStack(spacing: 8.z) {
             ForEach(f["logins"].array, id: \.self) { l in
                 let p = f["profiles"].array.first { $0["loginCommand"] == l["loginCommand"] } ?? .null
-                HStack(spacing: 8) {
+                HStack(spacing: 8.z) {
                     Text(l["profiles"].array.map(\.string).joined(separator: ", ")).font(T.ui(12.5, .medium)).foregroundStyle(T.text2).lineLimit(1)
                     Text(p["kind"].string == "sso" ? "SSO" : "aws login").font(T.ui(12)).foregroundStyle(T.text3)
-                    Spacer(minLength: 12)
+                    Spacer(minLength: 12.z)
                     LoginButton(login: model.awsLogin(p), small: true)
                 }
-                .frame(width: 400)
+                .frame(width: 400.z)
             }
         }
-        .padding(.top, 6)
+        .padding(.top, 6.z)
     }
 }
 
@@ -260,7 +260,7 @@ struct AWSProfiles: View {
         ForEach(model.aws["profiles"].array, id: \.self) { p in
             let name = p["name"].string
             SRow(title: name, detail: detail(p)) {
-                HStack(spacing: 10) {
+                HStack(spacing: 10.z) {
                     if p["watched"].bool && !p["loginCommand"].string.isEmpty { LoginButton(login: model.awsLogin(p), small: true) }
                     SToggle(on: Binding(get: { !hidden.contains(name) }, set: { on in save(name, on) }))
                 }
@@ -296,7 +296,7 @@ struct VercelTeams: View {
         ForEach(model.vercel["teams"].array, id: \.self) { t in
             let id = t["id"].string
             SRow(title: t["name"].string, detail: detail(t)) {
-                HStack(spacing: 10) {
+                HStack(spacing: 10.z) {
                     if t["needsSso"].bool { LoginButton(login: model.ssoLogin(t), label: "Log in with SSO", small: true) }
                     SToggle(on: Binding(get: { !hidden.contains(id) }, set: { on in save(id, on) }))
                 }
@@ -338,7 +338,7 @@ struct AWSRegionsRow: View {
                     .disabled(watched == [r])
                 }
             } label: {
-                PickerChip(text: watched.count > 2 ? "\(watched.count) regions" : watched.joined(separator: ", ")) { Image(systemName: "globe").font(.system(size: 11, weight: .medium)) }
+                PickerChip(text: watched.count > 2 ? "\(watched.count) regions" : watched.joined(separator: ", ")) { Image(systemName: "globe").font(T.ui(11, .medium)) }
             }
             .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
         }

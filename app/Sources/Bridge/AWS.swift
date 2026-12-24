@@ -120,14 +120,14 @@ struct AWSSignedOutBar: View {
     let profile: JSON
 
     var body: some View {
-        HStack(spacing: 10) {
-            Image(systemName: "person.crop.circle.badge.exclamationmark").font(.system(size: 12)).foregroundStyle(T.text3)
+        HStack(spacing: 10.z) {
+            Image(systemName: "person.crop.circle.badge.exclamationmark").font(T.ui(12)).foregroundStyle(T.text3)
             Text("\(profile["name"].string) is signed out").font(T.ui(12, .medium)).foregroundStyle(T.text2)
             Text(profile["kind"].string == "sso" ? "SSO\(profile["sso"].nonEmpty.map { " · \($0)" } ?? "")" : profile["login"].string).font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1)
             Spacer()
             LoginButton(login: model.awsLogin(profile), small: true)
         }
-        .padding(.horizontal, 20).frame(height: 40)
+        .padding(.horizontal, 20.z).frame(height: 40.z)
         .background(T.raised.opacity(0.55))
         .overlay(alignment: .bottom) { Rectangle().fill(T.line).frame(height: 1) }
     }
@@ -153,7 +153,7 @@ struct AWSProfilePicker: View {
             }
             Button { model.openSettings(.sources, query: "aws") } label: { Label("Profiles in Settings…", systemImage: "gearshape") }
         } label: {
-            PickerChip(text: current?["name"].string ?? "All profiles") { Image(systemName: "person.crop.circle").font(.system(size: 11, weight: .medium)) }
+            PickerChip(text: current?["name"].string ?? "All profiles") { Image(systemName: "person.crop.circle").font(T.ui(11, .medium)) }
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
         .help("Show one profile's account")
@@ -177,7 +177,7 @@ struct AWSRegionPicker: View {
             }
             Button { model.openSettings(.sources, query: "aws") } label: { Label("Regions in Settings…", systemImage: "gearshape") }
         } label: {
-            PickerChip(text: current.isEmpty ? "All regions" : current) { Image(systemName: "globe").font(.system(size: 11, weight: .medium)) }
+            PickerChip(text: current.isEmpty ? "All regions" : current) { Image(systemName: "globe").font(T.ui(11, .medium)) }
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
         .help("Show one region")
@@ -212,12 +212,12 @@ struct AWSSummary: View {
     }
 
     var body: some View {
-        HStack(alignment: .top, spacing: 28) {
+        HStack(alignment: .top, spacing: 28.z) {
             ForEach(cells, id: \.service) { c in
                 Button { openURL(AWSLink.service(c.service, regions.first ?? "us-east-1")) } label: {
-                    VStack(alignment: .leading, spacing: 3) {
+                    VStack(alignment: .leading, spacing: 3.z) {
                         Text(c.label).font(T.ui(11.5)).foregroundStyle(T.text3)
-                        HStack(alignment: .firstTextBaseline, spacing: 4) {
+                        HStack(alignment: .firstTextBaseline, spacing: 4.z) {
                             Text(verbatim: c.value).font(T.mono(14, .medium)).foregroundStyle(T.text)
                             if !c.of.isEmpty { Text(verbatim: c.of).font(T.ui(11.5)).foregroundStyle(T.text3) }
                         }
@@ -229,7 +229,7 @@ struct AWSSummary: View {
             }
             Spacer(minLength: 0)
         }
-        .padding(.horizontal, 20).padding(.vertical, 14)
+        .padding(.horizontal, 20.z).padding(.vertical, 14.z)
     }
 }
 
@@ -329,18 +329,18 @@ struct AWSRow: View {
 
     var body: some View {
         HoverRow(height: note.isEmpty ? 46 : 58) {
-            HStack(spacing: 12) {
-                Circle().fill(tint).frame(width: 7, height: 7)
-                VStack(alignment: .leading, spacing: 2) {
+            HStack(spacing: 12.z) {
+                Circle().fill(tint).frame(width: 7.z, height: 7.z)
+                VStack(alignment: .leading, spacing: 2.z) {
                     Text(title).font(T.ui(13, .medium)).foregroundStyle(T.text).lineLimit(1)
                     Text(detail).font(T.mono(11)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.middle)
                     if !note.isEmpty { Text(note).font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1) }
                 }
-                Spacer(minLength: 8)
+                Spacer(minLength: 8.z)
                 if !chip.isEmpty { Chip(text: chip, mono: true) }
                 if !region.isEmpty { Chip(text: region, mono: true) }
                 // Wider than the other feeds' 34: an instance launched weeks ago shows its date.
-                Text(time > 0 ? Fmt.ago(time / 1000) : "").font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1).frame(width: 48, alignment: .trailing)
+                Text(time > 0 ? Fmt.ago(time / 1000) : "").font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1).frame(width: 48.z, alignment: .trailing)
             }
         }
         .onTapGesture { openURL(url) }

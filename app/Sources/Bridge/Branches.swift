@@ -42,10 +42,10 @@ struct WorkspaceBar: View {
     }
 
     var body: some View {
-        HStack(spacing: 4) {
+        HStack(spacing: 4.z) {
             Button { wsOpen.v.toggle() } label: {
                 PickerChip(text: wsLabel, open: wsOpen.v) {
-                    Image(systemName: workspace == "worktree" ? "arrow.triangle.branch" : workspace == "local" ? "laptopcomputer" : "folder").font(.system(size: 11)).foregroundStyle(workspace == "local" ? T.orange : T.text2)
+                    Image(systemName: workspace == "worktree" ? "arrow.triangle.branch" : workspace == "local" ? "laptopcomputer" : "folder").font(T.ui(11)).foregroundStyle(workspace == "local" ? T.orange : T.text2)
                 }
             }
             .buttonStyle(Pressable())
@@ -55,7 +55,7 @@ struct WorkspaceBar: View {
             if workspace == "worktree" {
                 Button { baseOpen.v.toggle() } label: {
                     PickerChip(text: "from \(base.isEmpty ? defaultBranch : base)", open: baseOpen.v) {
-                        Image(systemName: "point.topleft.down.to.point.bottomright.curvepath").font(.system(size: 10.5)).foregroundStyle(T.text3)
+                        Image(systemName: "point.topleft.down.to.point.bottomright.curvepath").font(T.ui(10.5)).foregroundStyle(T.text3)
                     }
                 }
                 .buttonStyle(Pressable())
@@ -64,16 +64,16 @@ struct WorkspaceBar: View {
                 }
                 .transition(.opacity)
             } else if let w = picked {
-                HStack(spacing: 5) {
-                    Image(systemName: "arrow.triangle.branch").font(.system(size: 10.5))
+                HStack(spacing: 5.z) {
+                    Image(systemName: "arrow.triangle.branch").font(T.ui(10.5))
                     Text("on \(w.branch)").font(T.ui(12)).lineLimit(1)
                 }
-                .foregroundStyle(T.text3).padding(.horizontal, 8)
+                .foregroundStyle(T.text3).padding(.horizontal, 8.z)
                 .transition(.opacity)
             }
             if workspace == "local" {
                 Label("Edits your main checkout", systemImage: "exclamationmark.triangle.fill").font(T.ui(11.5)).foregroundStyle(T.orange)
-                    .padding(.leading, 4).transition(.opacity)
+                    .padding(.leading, 4.z).transition(.opacity)
             }
         }
         .animation(M.snappy, value: workspace)
@@ -104,27 +104,27 @@ struct WorkspacePanel: View {
             VStack(spacing: 1) {
                 Button { pick("worktree") } label: {
                     PickRow(title: "New worktree", subtitle: "A fresh branch in its own folder", checked: current == "worktree", height: 46) {
-                        Image(systemName: "arrow.triangle.branch").font(.system(size: 12)).foregroundStyle(T.accent)
+                        Image(systemName: "arrow.triangle.branch").font(T.ui(12)).foregroundStyle(T.accent)
                     } trail: { EmptyView() }
                 }
                 .buttonStyle(HoverPick())
                 if current == "worktree" {
-                    HStack(spacing: 8) {
-                        Text("Branch").font(T.ui(11.5, .medium)).foregroundStyle(T.text3).frame(width: 48, alignment: .leading)
+                    HStack(spacing: 8.z) {
+                        Text("Branch").font(T.ui(11.5, .medium)).foregroundStyle(T.text3).frame(width: 48.z, alignment: .leading)
                         SInput(placeholder: "Named from the brief", text: $branchName, width: .infinity, mono: true)
                     }
-                    .padding(.leading, 40).padding(.trailing, 10).padding(.bottom, 8)
+                    .padding(.leading, 40.z).padding(.trailing, 10.z).padding(.bottom, 8.z)
                 }
                 if let m = main {
                     Button { pick("local") } label: {
                         PickRow(title: "Local checkout", subtitle: "\(tilde(m.path)) · on \(m.branch)", checked: current == "local", height: 46) {
-                            Image(systemName: "laptopcomputer").font(.system(size: 12)).foregroundStyle(T.orange)
+                            Image(systemName: "laptopcomputer").font(T.ui(12)).foregroundStyle(T.orange)
                         } trail: { EmptyView() }
                     }
                     .buttonStyle(HoverPick())
                 }
             }
-            .padding(5)
+            .padding(5.z)
             if !others.isEmpty {
                 Hairline()
                 SectionLabel(text: "Existing worktrees", count: others.count)
@@ -133,20 +133,20 @@ struct WorkspacePanel: View {
                         ForEach(others) { w in
                             Button { pick(w.path) } label: {
                                 PickRow(title: w.name, subtitle: w.branch, mono: true, checked: current == w.path) {
-                                    Image(systemName: "folder").font(.system(size: 12)).foregroundStyle(T.text3)
+                                    Image(systemName: "folder").font(T.ui(12)).foregroundStyle(T.text3)
                                 } trail: { EmptyView() }
                             }
                             .buttonStyle(HoverPick())
                             .help(w.path)
                         }
                     }
-                    .padding(.horizontal, 5).padding(.bottom, 5)
+                    .padding(.horizontal, 5.z).padding(.bottom, 5.z)
                 }
                 .scrollIndicators(.never)
-                .frame(maxHeight: 220)
+                .frame(maxHeight: 220.z)
             }
         }
-        .frame(width: 380)
+        .frame(width: 380.z)
         .background(T.raised)
     }
 
@@ -166,14 +166,14 @@ struct BranchPanel: View {
         let local = hits.filter { !$0.remote }, remote = hits.filter(\.remote)
         let flat = local + remote
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "magnifyingglass").font(.system(size: 12, weight: .medium)).foregroundStyle(T.text3)
+            HStack(spacing: 8.z) {
+                Image(systemName: "magnifyingglass").font(T.ui(12, .medium)).foregroundStyle(T.text3)
                 PickerField(placeholder: "Branch to start from…", text: $query.v,
                             onMove: { d in if !flat.isEmpty { hi.v = (hi.v + d + flat.count) % flat.count } },
                             onSubmit: { if flat.indices.contains(hi.v) { pick(flat[hi.v].name) } })
-                    .frame(height: 20)
+                    .frame(height: 20.z)
             }
-            .padding(.horizontal, 12).frame(height: 40)
+            .padding(.horizontal, 12.z).frame(height: 40.z)
             Hairline()
             ScrollView {
                 LazyVStack(spacing: 1) {
@@ -181,14 +181,14 @@ struct BranchPanel: View {
                     ForEach(Array(local.enumerated()), id: \.element.id) { i, b in row(b, i) }
                     if !remote.isEmpty { SectionLabel(text: "Remote", count: remote.count) }
                     ForEach(Array(remote.enumerated()), id: \.element.id) { i, b in row(b, local.count + i) }
-                    if flat.isEmpty { Text("No branch matches").font(T.ui(12)).foregroundStyle(T.text3).padding(20) }
+                    if flat.isEmpty { Text("No branch matches").font(T.ui(12)).foregroundStyle(T.text3).padding(20.z) }
                 }
-                .padding(5)
+                .padding(5.z)
             }
             .scrollIndicators(.never)
-            .frame(height: min(CGFloat(flat.count) * 41 + 70, 340))
+            .frame(height: min(CGFloat(flat.count) * 41 + 70, 340).z)
         }
-        .frame(width: 400)
+        .frame(width: 400.z)
         .background(T.raised)
         .onAppear { hi.v = flat.firstIndex { $0.name == current } ?? 0 }
         .onChange(of: query.v) { hi.v = 0 }
@@ -197,11 +197,11 @@ struct BranchPanel: View {
     func row(_ b: GitBranch, _ i: Int) -> some View {
         Button { pick(b.name) } label: {
             PickRow(title: b.name, subtitle: [b.subject, b.date > 0 ? Fmt.ago(b.date) : ""].filter { !$0.isEmpty }.joined(separator: " · "), mono: true, checked: b.name == current, highlighted: hi.v == i) {
-                Image(systemName: b.remote ? "cloud" : "arrow.triangle.branch").font(.system(size: 11)).foregroundStyle(b.isDefault ? T.accent : T.text3)
+                Image(systemName: b.remote ? "cloud" : "arrow.triangle.branch").font(T.ui(11)).foregroundStyle(b.isDefault ? T.accent : T.text3)
             } trail: {
-                HStack(spacing: 4) {
+                HStack(spacing: 4.z) {
                     if b.isDefault { Chip(text: "default", tint: T.accent) }
-                    if !b.worktree.isEmpty { Image(systemName: "folder.fill").font(.system(size: 9.5)).foregroundStyle(T.text3).help("Checked out in \(b.worktree)") }
+                    if !b.worktree.isEmpty { Image(systemName: "folder.fill").font(T.ui(9.5)).foregroundStyle(T.text3).help("Checked out in \(b.worktree)") }
                 }
             }
         }
@@ -220,7 +220,7 @@ private struct HoverPickBody<Label: View>: View {
     @StateObject private var hover = Box(false)
     var body: some View {
         label
-            .background(RoundedRectangle(cornerRadius: 7, style: .continuous).fill(hover.v ? T.selected : .clear))
+            .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(hover.v ? T.selected : .clear))
             .hoverBox(hover)
     }
 }

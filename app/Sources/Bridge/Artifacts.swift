@@ -140,10 +140,10 @@ struct ArtifactMark: View {
     var size: CGFloat = 24
 
     var body: some View {
-        Image(systemName: artifact.icon).font(.system(size: size * 0.42, weight: .medium)).foregroundStyle(T.text2)
-            .frame(width: size, height: size)
-            .background(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous).fill(T.selected))
-            .overlay(RoundedRectangle(cornerRadius: size * 0.28, style: .continuous).stroke(T.line, lineWidth: 1))
+        Image(systemName: artifact.icon).font(T.ui(size * 0.42, .medium)).foregroundStyle(T.text2)
+            .frame(width: size.z, height: size.z)
+            .background(RoundedRectangle(cornerRadius: (size * 0.28).z, style: .continuous).fill(T.selected))
+            .overlay(RoundedRectangle(cornerRadius: (size * 0.28).z, style: .continuous).stroke(T.line, lineWidth: 1))
     }
 }
 
@@ -157,23 +157,23 @@ struct ArtifactCard: View {
 
     var body: some View {
         let a = artifact
-        HStack(spacing: 10) {
+        HStack(spacing: 10.z) {
             ArtifactMark(artifact: a)
-            VStack(alignment: .leading, spacing: 2) {
+            VStack(alignment: .leading, spacing: 2.z) {
                 Text(verbatim: "\(a.kindLabel) · \(a.name)").font(T.ui(11.5, .medium)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.middle)
                 Text(a.title).font(T.ui(12.5, .medium)).foregroundStyle(T.text).lineLimit(1)
             }
-            Spacer(minLength: 8)
+            Spacer(minLength: 8.z)
             IconButton(icon: "rectangle.split.2x1", help: "Open beside the chat", size: B.small) { model.openArtifactBeside(runId, a.id) }
-            HStack(spacing: 4) {
+            HStack(spacing: 4.z) {
                 Text("Open").font(T.ui(11.5, .medium))
-                Image(systemName: "arrow.up.right").font(.system(size: 9, weight: .bold))
+                Image(systemName: "arrow.up.right").font(T.ui(9, .bold))
             }
             .foregroundStyle(hover.v ? T.text : T.text3)
         }
-        .padding(.leading, 10).padding(.trailing, 12).padding(.vertical, 8)
-        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(hover.v ? T.hover.opacity(0.6) : T.raised.opacity(0.5)))
-        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).stroke(T.lineSoft, lineWidth: 1))
+        .padding(.leading, 10.z).padding(.trailing, 12.z).padding(.vertical, 8.z)
+        .background(RoundedRectangle(cornerRadius: 8.z, style: .continuous).fill(hover.v ? T.hover.opacity(0.6) : T.raised.opacity(0.5)))
+        .overlay(RoundedRectangle(cornerRadius: 8.z, style: .continuous).stroke(T.lineSoft, lineWidth: 1))
         .contentShape(Rectangle())
         .onTapGesture { model.openArtifact(runId, a.id) }
         .onDrag { NSItemProvider(object: PanePayload.tab(runId, "art-\(a.id)") as NSString) }
@@ -219,13 +219,13 @@ struct ArtifactPane: View {
 
     var toolbar: some View {
         let a = page.artifact
-        return HStack(spacing: 10) {
+        return HStack(spacing: 10.z) {
             ArtifactMark(artifact: a, size: 22)
             VStack(alignment: .leading, spacing: 1) {
                 Text(a.title).font(T.ui(13, .medium)).foregroundStyle(T.text).lineLimit(1)
                 Text(a.name).font(T.mono(11)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.middle)
             }
-            Spacer(minLength: 12)
+            Spacer(minLength: 12.z)
             IconButton(icon: "doc.on.doc", help: a.format == "image" ? "Copy image" : a.format == "pdf" ? "Copy PDF" : "Copy source") { copy(a) }
                 .disabled(page.missing)
             ArtifactShareButton(artifact: a, runId: model.artifactSource(runId, a.id))
@@ -235,7 +235,7 @@ struct ArtifactPane: View {
             IconButton(icon: "folder", help: "Reveal in Finder") { revealInFinder(a.path) }
                 .disabled(page.missing)
         }
-        .padding(.horizontal, 14).frame(height: 48)
+        .padding(.horizontal, 14.z).frame(height: 48.z)
     }
 
     func copy(_ a: Artifact) {

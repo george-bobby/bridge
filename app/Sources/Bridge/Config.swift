@@ -139,12 +139,12 @@ struct AgentConfigEditor: View {
     let agent: AgentKind
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: 12.z) {
             header
             if let j = store.changed { changedBanner(j) }
             CodeEditor(text: $store.text, enabled: !store.loading)
-                .background(T.codeBg, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
-                .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(T.line, lineWidth: 1))
+                .background(T.codeBg, in: RoundedRectangle(cornerRadius: 12.z, style: .continuous))
+                .overlay(RoundedRectangle(cornerRadius: 12.z, style: .continuous).stroke(T.line, lineWidth: 1))
                 .opacity(store.loading ? 0.5 : 1)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             footer
@@ -160,13 +160,13 @@ struct AgentConfigEditor: View {
     }
 
     var header: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 10.z) {
             IconButton(icon: "chevron.left", help: "Back to agents") { leave() }
             AgentMark(agent: agent, size: 22)
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 6) {
+            VStack(alignment: .leading, spacing: 2.z) {
+                HStack(spacing: 6.z) {
                     Text("\(agent.label) config").font(T.ui(14, .semibold)).foregroundStyle(T.text)
-                    if store.dirty { Circle().fill(T.accent).frame(width: 6, height: 6).help("Unsaved") }
+                    if store.dirty { Circle().fill(T.accent).frame(width: 6.z, height: 6.z).help("Unsaved") }
                 }
                 Text(store.shown).font(T.mono(11)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
             }
@@ -182,9 +182,9 @@ struct AgentConfigEditor: View {
     }
 
     func changedBanner(_ j: JSON) -> some View {
-        HStack(spacing: 12) {
-            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 12)).foregroundStyle(T.orange)
-            VStack(alignment: .leading, spacing: 2) {
+        HStack(spacing: 12.z) {
+            Image(systemName: "exclamationmark.triangle.fill").font(T.ui(12)).foregroundStyle(T.orange)
+            VStack(alignment: .leading, spacing: 2.z) {
                 Text("\(store.name) changed on disk while it was open").font(T.ui(12.5, .medium)).foregroundStyle(T.text)
                 Text("Reload shows it as it is now; Keep mine saves yours over it").font(T.ui(11.5)).foregroundStyle(T.text3)
             }
@@ -192,9 +192,9 @@ struct AgentConfigEditor: View {
             Button("Keep mine") { store.keepMine() }.buttonStyle(LButton(small: true))
             Button("Reload") { store.reload() }.buttonStyle(LButton(.primary, small: true))
         }
-        .padding(12)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(T.orange.opacity(0.07)))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(T.orange.opacity(0.3), lineWidth: 1))
+        .padding(12.z)
+        .background(RoundedRectangle(cornerRadius: 10.z, style: .continuous).fill(T.orange.opacity(0.07)))
+        .overlay(RoundedRectangle(cornerRadius: 10.z, style: .continuous).stroke(T.orange.opacity(0.3), lineWidth: 1))
         .transition(.opacity)
     }
 
@@ -224,6 +224,8 @@ struct AgentConfigEditor: View {
 struct CodeEditor: NSViewRepresentable {
     @Binding var text: String
     var enabled = true
+    /// Read here, so a zoom step redraws it with its font at the new size.
+    var font: NSFont { .monospacedSystemFont(ofSize: 12.5 * Zoom.shared.factor, weight: .regular) }
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -236,10 +238,10 @@ struct CodeEditor: NSViewRepresentable {
         tv.isRichText = false
         tv.allowsUndo = true
         tv.drawsBackground = false
-        tv.font = .monospacedSystemFont(ofSize: 12.5, weight: .regular)
+        tv.font = font
         tv.textColor = NT.text
         tv.insertionPointColor = NT.text
-        tv.textContainerInset = NSSize(width: 10, height: 12)
+        tv.textContainerInset = NSSize(width: 10.z, height: 12.z)
         tv.isAutomaticQuoteSubstitutionEnabled = false
         tv.isAutomaticDashSubstitutionEnabled = false
         tv.isAutomaticTextReplacementEnabled = false
@@ -257,6 +259,7 @@ struct CodeEditor: NSViewRepresentable {
         context.coordinator.parent = self
         guard let tv = scroll.documentView as? NSTextView else { return }
         tv.isEditable = enabled
+        if tv.font != font { tv.font = font; tv.textContainerInset = NSSize(width: 10.z, height: 12.z) }
         if tv.string != text { context.coordinator.set(text, in: tv) }
     }
 

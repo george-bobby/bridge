@@ -107,18 +107,24 @@ final class TermStore {
 }
 
 /// The terminal, dressed in the app's palette and monospaced font, and
-/// re-dressed when the appearance flips. It watches the processes it runs:
+/// re-dressed when the appearance or the zoom changes. It watches the processes it runs:
 /// SwiftTerm stops watching one as soon as its pty reads end of file, which
 /// an `exit` usually reaches first, and then never says it ended.
 final class BridgeTerminalView: LocalProcessTerminalView {
     /// The process whose end is reported (`processTerminated`, once); 0 once it ended or was stopped.
     private var current: pid_t = 0
+    private var zoomed: NSObjectProtocol?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         optionAsMetaKey = true
         applyTheme()
+        zoomed = NotificationCenter.default.addObserver(forName: Zoom.changed, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applyTheme() }
+        }
     }
+
+    deinit { zoomed.map(NotificationCenter.default.removeObserver) }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
@@ -176,7 +182,7 @@ final class BridgeTerminalView: LocalProcessTerminalView {
             effectiveAppearance.performAsCurrentDrawingAppearance { out = NSColor(c).usingColorSpace(.sRGB) ?? NSColor(c) }
             return out
         }
-        font = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)
+        font = NSFont.monospacedSystemFont(ofSize: 12.5.z, weight: .regular)
         nativeBackgroundColor = ns(T.panel)
         nativeForegroundColor = ns(T.text)
         caretColor = ns(T.accent)
@@ -231,8 +237,8 @@ struct TerminalPane: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Image(systemName: "terminal").font(.system(size: 11)).foregroundStyle(T.text3)
+            HStack(spacing: 8.z) {
+                Image(systemName: "terminal").font(T.ui(11)).foregroundStyle(T.text3)
                 Text(session.workdir.isEmpty ? "Terminal" : (session.workdir as NSString).abbreviatingWithTildeInPath)
                     .font(T.mono(11.5)).foregroundStyle(T.text2).lineLimit(1).truncationMode(.head)
                 if !session.title.isEmpty {
@@ -244,12 +250,12 @@ struct TerminalPane: View {
                 }
                 IconButton(icon: "arrow.clockwise", help: "Restart the session here") { session.restart() }
             }
-            .padding(.horizontal, 14).frame(height: 40)
+            .padding(.horizontal, 14.z).frame(height: 40.z)
             Hairline()
             ZStack {
                 T.panel
                 TerminalHost(view: session.view)
-                    .padding(.leading, 12).padding(.top, 8).padding(.bottom, 4)
+                    .padding(.leading, 12.z).padding(.top, 8.z).padding(.bottom, 4.z)
                     .opacity(session.state == .running || isExited ? 1 : 0)
                 overlay
             }
@@ -267,7 +273,7 @@ struct TerminalPane: View {
     @ViewBuilder var overlay: some View {
         switch session.state {
         case .loading:
-            ProgressView().controlSize(.small)
+            ProgressView().controlSize(.small.z)
         case .busy:
             notice(icon: "hourglass", title: "A job is running in this chat",
                    detail: "Two processes on one session corrupt it. Stop the job to continue here; the terminal starts when it ends.") {
@@ -280,14 +286,14 @@ struct TerminalPane: View {
         case .exited(let code):
             VStack {
                 Spacer()
-                HStack(spacing: 10) {
+                HStack(spacing: 10.z) {
                     Text(code.map { "Exited with code \($0)" } ?? "Exited").font(T.ui(12)).foregroundStyle(T.text2)
                     Button { session.restart() } label: { Label("Restart", systemImage: "arrow.clockwise") }.buttonStyle(LButton(.primary))
                     Button("Close tab") { model.closeTerminalTab(runId) }.buttonStyle(LButton())
                 }
-                .padding(.horizontal, 14).frame(height: 44)
+                .padding(.horizontal, 14.z).frame(height: 44.z)
                 .floatingPanel()
-                .padding(16)
+                .padding(16.z)
             }
         case .running:
             EmptyView()
@@ -295,11 +301,11 @@ struct TerminalPane: View {
     }
 
     func notice<A: View>(icon: String, title: String, detail: String, @ViewBuilder action: () -> A) -> some View {
-        VStack(spacing: 12) {
-            Image(systemName: icon).font(.system(size: 24, weight: .light)).foregroundStyle(T.text3)
-                .frame(width: 56, height: 56).background(Circle().fill(T.raised.opacity(0.6)))
+        VStack(spacing: 12.z) {
+            Image(systemName: icon).font(T.ui(24, .light)).foregroundStyle(T.text3)
+                .frame(width: 56.z, height: 56.z).background(Circle().fill(T.raised.opacity(0.6)))
             Text(title).font(T.ui(14, .medium)).foregroundStyle(T.text)
-            Text(detail).font(T.ui(12.5)).foregroundStyle(T.text2).multilineTextAlignment(.center).frame(maxWidth: 380)
+            Text(detail).font(T.ui(12.5)).foregroundStyle(T.text2).multilineTextAlignment(.center).frame(maxWidth: 380.z)
             action()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

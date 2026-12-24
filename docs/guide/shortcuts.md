@@ -12,6 +12,7 @@ These are the defaults. Settings › Shortcuts lists every shortcut and lets you
 - `⇧⌘E`: Sessions
 - `⌘[` and `⌘]`: back and forward (also `⌃-` and `⌃⇧-`)
 - `⌘B`: show or hide the sidebar (also `⌃⌘S`)
+- `⌘+` and `⌘-`: zoom in and out (also `⌘=`); `⌘0`: back to 100%
 - `⌘O`: ask the orchestrator of the project you're in
 - `⌥⌘O`: collapse or expand the orchestrator panel
 - `⇧⌘B`: Summary: in a chat, where its work stands; elsewhere, or in the orchestrator's message box, the orchestrator's summary
