@@ -199,8 +199,8 @@ struct SidebarFooter: View {
                 ForEach(providers) { p in
                     if let w = p.tightest { UsageGauge(provider: p, window: w) }
                 }
-                Spacer(minLength: 0)
             }
+            .frame(maxWidth: .infinity, alignment: .leading)
             .padding(.horizontal, 10.z).frame(height: 34.z)
             .background(RoundedRectangle(cornerRadius: 8.z, style: .continuous).fill(usageOpen.v || model.route == .usage ? T.sideSelected : T.sideHover))
             .contentShape(Rectangle())

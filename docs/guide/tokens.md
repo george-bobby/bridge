@@ -5,8 +5,8 @@ Every turn a session takes is paid in tokens: its instructions, the conversation
 ## Plan usage
 
 - The gauge at the bottom of the sidebar shows how much of your plan is used.
-- The Usage page (Go › Usage, or `⌘K`) shows each agent's plan limits, such as Claude's 5-hour and weekly windows, and what Bridge ran on each over the last 7 and 30 days.
-- Bridge reads usage with each agent's own login on your Mac, and never stores or refreshes those logins.
+- The Usage page (Go › Usage, or `⌘K`) shows each agent's plan limits, such as Claude's 5-hour and weekly windows or Devin's monthly ACUs, and what Bridge ran on each over the last 7 and 30 days.
+- Bridge reads usage with each agent's own login on your Mac, and never stores or refreshes those logins. Devin's is what the Devin CLI fetched the last time a Devin session started, the same figure as its `/usage`; its ACUs reset at the start of each month.
 
 ## Spend
 

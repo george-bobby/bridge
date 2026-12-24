@@ -7,7 +7,8 @@
  *            back to the rate limits Codex writes into its own session logs
  *   Cursor   Cursor's dashboard API with the CLI's keychain login (then the
  *            editor's); team plans read the member's spend vs its limit
- *   Devin    no public usage endpoint: ACUs from Devin turns Bridge ran
+ *   Devin    the account status the Devin CLI caches each time it starts
+ *            (~/.cache/devin/cli): the month's ACUs vs its limit, no token
  *
  * Plus, for every agent, what Bridge itself ran on it this week and month:
  * turns and tokens (ACUs for Devin).
@@ -304,8 +305,81 @@ async function cursor() {
 
 /* ---------------------------------------------------------------- Devin */
 
+/** A protobuf message's fields by number (varints as numbers, the rest as
+ *  bytes): just enough of the wire format to read the Devin CLI's cache. */
+function proto(buf) {
+  const bad = () => new Error("unreadable Devin usage cache");
+  const f = {};
+  let i = 0;
+  const varint = () => {
+    let n = 0;
+    for (let s = 1; ; s *= 128) {
+      if (i >= buf.length) throw bad();
+      const b = buf[i++];
+      n += (b & 0x7f) * s;
+      if (b < 0x80) return n;
+    }
+  };
+  while (i < buf.length) {
+    const tag = varint();
+    const wire = tag % 8;
+    let v;
+    if (wire === 0) v = varint();
+    else {
+      const len = wire === 1 ? 8 : wire === 5 ? 4 : wire === 2 ? varint() : -1;
+      if (len < 0 || i + len > buf.length) throw bad();
+      v = buf.subarray(i, (i += len));
+    }
+    (f[Math.floor(tag / 8)] ||= []).push(v);
+  }
+  return f;
+}
+
+/* The Devin CLI saves its account status (GetUserStatus, base64 protobuf) to
+ * ~/.cache/devin/cli/user_status.<identity>.bin each time it starts, the
+ * status its /usage reads: UserStatus { email 7, plan_status 13 {
+ * plan_info 1 { plan_name 2 }, plan_start 2 { seconds 1 }, acu_consumed 19,
+ * acu_limit 20 } }. The limit is monthly (the CLI: "wait for the limit to
+ * reset next month") but the CLI names no reset: the cycle starts on the 1st
+ * at plan_start's time of day, where its cached totals reset and match its
+ * own per-message ACUs. */
+function devinResult(cache, now = Date.now()) {
+  const u = proto(Buffer.from(String(cache.payload || ""), "base64"));
+  const sub = (f, n) => (f[n] && Buffer.isBuffer(f[n][0]) ? proto(f[n][0]) : {});
+  const str = (f, n) => (f[n] && Buffer.isBuffer(f[n][0]) ? f[n][0].toString("utf8") : "");
+  const dbl = (f, n) => (f[n] && Buffer.isBuffer(f[n][0]) && f[n][0].length === 8 ? f[n][0].readDoubleLE(0) : 0);
+  const s = sub(u, 13);
+  const tod = ((Number((sub(s, 2)[1] || [])[0]) || 0) % 86400) * 1000;
+  const first = (t, months) => {
+    const d = new Date(t);
+    return Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + months, 1) + tod;
+  };
+  const start = first(now, 0) <= now ? first(now, 0) : first(now, -1);
+  const end = first(start, 1);
+  const fetched = Number(cache.fetched_at_secs) * 1000 || null;
+  const current = fetched >= start;
+  const used = dbl(s, 19);
+  const limit = dbl(s, 20);
+  const acus = (n) => n.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const windows = [];
+  const details = [];
+  if (!current) details.push({ label: "Plan usage", value: "Devin hasn't run since this cycle began", info: true });
+  if (limit > 0) {
+    windows.push({ id: "acu", label: "Monthly ACUs", short: "mo", usedPct: current ? pct((used / limit) * 100) : null, resetsAt: end, duration: Math.round((end - start) / 1000) });
+    if (current) details.push({ label: "Cycle", value: `${acus(used)} of ${acus(limit)} ACUs` });
+  } else if (current) details.push({ label: "Plan usage", value: `${acus(used)} ACUs this cycle, no limit`, info: true });
+  const plan = str(sub(s, 1), 2); // "Cognition Platform (Enterprise)": the tier, as the others show theirs
+  return { status: "ok", plan: (/\(([^)]+)\)$/.exec(plan) || [, plan])[1], account: str(u, 7), windows, details, fetchedAt: fetched };
+}
+
 async function devin() {
-  return { status: "ok", plan: "", account: "", windows: [], details: [{ label: "Plan usage", value: "Devin doesn't publish plan limits; ACUs below are from turns Bridge ran", info: true }] };
+  const dir = path.join(HOME, ".cache/devin/cli");
+  let cache = null;
+  for (const f of fs.existsSync(dir) ? fs.readdirSync(dir) : []) {
+    const j = /^user_status\.\w+\.bin$/.test(f) && readJson(path.join(dir, f));
+    if (j && j.payload && (!cache || j.fetched_at_secs > cache.fetched_at_secs)) cache = j;
+  }
+  return cache ? devinResult(cache) : unavailable("Devin hasn't checked its plan usage yet: run devin once");
 }
 
 /* ------------------------------------------------------- Bridge's own use */
@@ -345,4 +419,4 @@ async function all({ refresh = false } = {}) {
   return { providers: providers.map((p) => ({ ...p, local: counts[p.id] || null })), at: Date.now() };
 }
 
-module.exports = { all, claudeCreds, claudeResult };
+module.exports = { all, claudeCreds, claudeResult, devin, devinResult };

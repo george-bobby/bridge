@@ -814,7 +814,9 @@ function usage() {
       { id: "cursor", label: "Cursor", status: "ok", plan: "Enterprise", account: "alex@acme.dev", fetchedAt: Date.now(), windows: [
         { id: "spend", label: "Monthly spend", short: "mo", usedPct: 31, resetsAt: h(17 * 24), duration: 2592000 },
       ], details: [{ label: "Spend", value: "$310.40 of $1,000.00" }, { label: "Team", value: "Acme" }], local: local(3, 240_000, 0) },
-      { id: "devin", label: "Devin", status: "ok", plan: "", account: "", fetchedAt: Date.now(), windows: [], details: [{ label: "Plan usage", value: "Devin doesn't publish plan limits; ACUs below are from turns Bridge ran", info: true }], local: local(4, 510_000, 0, 1.8) },
+      { id: "devin", label: "Devin", status: "ok", plan: "Enterprise", account: "alex@acme.dev", fetchedAt: Date.now(), windows: [
+        { id: "acu", label: "Monthly ACUs", short: "mo", usedPct: 25.93, resetsAt: h(7 * 24 + 5), duration: 2678400 },
+      ], details: [{ label: "Cycle", value: "388.97 of 1,500.00 ACUs" }], local: local(4, 510_000, 0, 1.8) },
     ],
   };
 }

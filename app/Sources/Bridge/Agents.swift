@@ -134,7 +134,7 @@ struct UsageGauge: View {
                 AgentMark(agent: provider.agent, size: 7)
             }
             .frame(width: 16.z, height: 16.z)
-            Text(verbatim: "\(Int((window.used ?? 0).rounded()))%").font(T.ui(11, .semibold)).foregroundStyle(window.tone).monospacedDigit()
+            Text(verbatim: "\(Int((window.used ?? 0).rounded()))%").font(T.ui(11, .semibold)).foregroundStyle(window.tone).monospacedDigit().lineLimit(1)
         }
         .help("\(provider.agent.label) · \(window.label) · resets in \(Countdown.until(window.resetsAt))")
     }
@@ -194,7 +194,7 @@ struct UsageCardRow: View {
             if !p.ok {
                 UsageNote(text: p.reason, tone: p.problemTone)
             } else if p.windows.isEmpty {
-                UsageNote(text: p.j["local"]["week"]["acu"].double > 0 ? String(format: "%.2f ACUs this week through Bridge", p.j["local"]["week"]["acu"].double) : (p.notes.first ?? "No plan limits published"), tone: T.text3)
+                UsageNote(text: p.notes.first ?? "No plan limits published", tone: T.text3)
             }
             ForEach(p.windows) { w in
                 HStack(spacing: 10.z) {
