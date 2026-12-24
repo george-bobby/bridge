@@ -1822,9 +1822,10 @@ function wire(child, runId, msgId, kind, gate = null) {
    * that turn (its notice echoed back) or, too late for it, in a turn right
    * after the result. A /loop's scheduled prompts (CronCreate, ScheduleWakeup)
    * fire turns too, but die with the process, which leaves once stdin ends.
-   * Those turns' permission prompts travel on stdin, as a stop_task does: once
-   * it has ended Claude fails a prompt at once ("Tool permission request
-   * failed: AbortError: Stream closed") and a stop never arrives. So stdin is
+   * Those turns' prompts (a permission, AskUserQuestion, ExitPlanMode: all
+   * can_use_tool) travel on stdin, as a stop_task does: once it has ended
+   * Claude fails a prompt at once ("Tool permission request failed:
+   * AbortError: Stream closed") and a stop never arrives. So stdin is
    * kept open while any of them is pending; a turn's result ends it once none
    * is, or 15s after the last one ended with no turn begun (a stopped task
    * starts none). Meanwhile the process is `idle()`: a message goes into it as
