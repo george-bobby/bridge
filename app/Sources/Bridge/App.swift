@@ -34,6 +34,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             if let s = model.boardSessions.first(where: { $0.id == chat }) ?? model.boardSessions.first(where: { $0.worked }) { pages.append(("chat", .session(s.id))) }
             pages.append(("palette", .board))
             pages.append(("import", .home))
+            pages.append(("memory-type", .memory))
             pages += [("archive-dialog", .sessions), ("archive-dirty", .sessions)]
             if let last = pages.first(where: { $0.0 == "chat" }) {
                 pages.append(("collapsed", last.1))
@@ -72,8 +73,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 // The details drawer unfolded in the second of two panes.
                 if name == "split-props", case .session(let id) = route { model.open(id); model.splitRight(); model.toggleDetails(model.panes.last?.id) }
                 if case .session(let id) = route { model.open(id) } else { model.route = route }
-                // Memory's Requests; memory-project: Edit on the newest request, its project's Memories with it open (Default's without one).
-                if name == "memory" { model.memoryTab = "requests" }
+                // Memory's Requests (memory-type: the newest request's type picker open, memory-type-pop.png); memory-project: Edit on the newest request, its project's Memories with it open (Default's without one).
+                if name == "memory" || name == "memory-type" { model.memoryTab = "requests" }
+                if name == "memory-type" || ComposerData.shared.snapshotOpen == "memory-type" { ComposerData.shared.snapshotOpen = name == "memory-type" ? name : "" }
                 if name == "memory-project" { let p = model.memoryProposals.first; model.openMemory(p?["project"].string ?? AppModel.rootId, proposal: p?["name"].string ?? "") }
                 if name == "split" { model.splitRight(); model.splitRight() }
                 if name == "split4" { for _ in 0..<3 { model.splitRight() } }
@@ -179,7 +181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 }
                 if let rep { try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(name).png")) }
                 // A popover is a window of its own.
-                if name == "tokens-mcp" || name == "tasks" {
+                if name == "tokens-mcp" || name == "tasks" || name == "memory-type" {
                     for w in NSApp.windows where w.isVisible && w.frame.width <= 800 {
                         guard let v = w.contentView?.superview ?? w.contentView, v.bounds.width > 200, let r = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { continue }
                         v.cacheDisplay(in: v.bounds, to: r)

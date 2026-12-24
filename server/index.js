@@ -697,6 +697,14 @@ async function handle(req, res) {
         ok(memory.discard(project, body.name));
         proposalsChanged();
       }
+      else if (req.method === "POST" && verb === "/type") {
+        ok(memory.setType(project, body.name, body.type));
+        bus.broadcast("inbox", harness.inbox()); // same time, so the scan sees no change
+      }
+      else if (req.method === "POST" && verb === "/bulk") {
+        ok(memory.bulk(String(body.action || ""), Array.isArray(body.items) ? body.items.slice(0, 500).map((i) => ({ project: String(i?.project || ""), name: String(i?.name || "") })) : []));
+        proposalsChanged();
+      }
       else if (req.method === "POST" && verb === "/delete") ok(memory.remove(project, body.name));
       else sendJson(res, 404, { ok: false, error: `no memory route for ${req.method} ${p}` });
     } catch (e) {

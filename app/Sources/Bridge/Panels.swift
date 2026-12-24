@@ -38,13 +38,14 @@ struct MemoryView: View {
             pick()
         }
         .onChange(of: model.memorySelect) { if loaded { pick() } }
-        .onChange(of: model.memoryProposals) { Task { await reload() } }
+        .onChange(of: model.memoryProposals) { Task { await reload(); reread() } }
     }
 
     var header: some View {
         PageHeader(title: "Memory", subtitle: "Shared by Claude Code, Codex, Cursor and Devin, one memory per project", icon: "book.closed") {
             LinkButton("Rules for every project") { model.openSettings(.rules) }
                 .help("Settings › Rules: the house rules every agent reads, in every project")
+            if model.memoryTab == "requests" && !model.memoryProposals.isEmpty { bulkActions }
             if model.memoryTab == "memories" {
                 projectPicker
                 actions
@@ -58,6 +59,14 @@ struct MemoryView: View {
         .animation(M.snappy, value: model.memoryTab)
     }
 
+    /// Every request at once, each after a confirmation that counts them.
+    @ViewBuilder var bulkActions: some View {
+        Button("Discard all") { model.bulkMemory(approve: false) }.buttonStyle(LButton(.danger))
+        Button("Approve all") { model.bulkMemory(approve: true) }.buttonStyle(LButton())
+            .disabled(model.approvableMemories.isEmpty)
+            .help(model.approvableMemories.isEmpty ? "Every request needs fixing first" : "")
+    }
+
     @ViewBuilder var requests: some View {
         if model.memoryProposals.isEmpty {
             EmptyState(icon: "book.closed", title: "No memory requests", detail: "When an agent proposes something to remember, it lands here for you to approve.") {
@@ -68,7 +77,8 @@ struct MemoryView: View {
         } else {
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    ForEach(model.memoryProposals, id: \.self) { MemoryProposalRow(p: $0).transition(.opacity.combined(with: .move(edge: .trailing))) }
+                    // Keyed by file, so a picked type updates its card in place.
+                    ForEach(model.memoryProposals.map { ("\($0["project"].string)/\($0["name"].string)", $0) }, id: \.0) { MemoryProposalRow(p: $0.1).transition(.opacity.combined(with: .move(edge: .trailing))) }
                 }
                 .padding(.bottom, 14)
             }
@@ -138,13 +148,18 @@ struct MemoryView: View {
                 HStack(spacing: 6) {
                     Text(f["title"].nonEmpty ?? file).font(T.ui(12.5, .medium)).foregroundStyle(T.text).lineLimit(1)
                     if key == "p:" { Chip(text: f["updates"].bool ? "update" : "new") }
-                    if !f["type"].string.isEmpty { Chip(text: f["type"].string) }
+                    if key == "p:" || !f["type"].string.isEmpty { typeChip(f["type"].string) }
                 }
                 Text(f["desc"].nonEmpty ?? file).font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .onTapGesture { open(key + file) }
+    }
+
+    /// Orange when Approve would refuse it: missing, or not one of the four.
+    func typeChip(_ type: String) -> some View {
+        Chip(text: type.isEmpty ? "no type" : type, tint: MemoryType(rawValue: type) == nil ? T.orange : nil)
     }
 
     @ViewBuilder var editor: some View {
@@ -189,6 +204,18 @@ struct MemoryView: View {
         let key = model.memorySelect
         model.memorySelect = ""
         open(key)
+    }
+
+    /// The open proposal changed on disk (its type picked on Requests): an
+    /// unedited buffer takes the new text.
+    func reread() {
+        let key = selected.v
+        guard isProposal, !dirty, !loading.v else { return }
+        Task {
+            guard let f = try? await API.get("/api/memory/file?name=\(API.q(name))&proposed=1&\(q)"), selected.v == key, !dirty else { return }
+            text.v = f["text"].string
+            saved.v = text.v
+        }
     }
 
     /// Asks before throwing away unsaved edits; true when it's fine to move on.
@@ -256,12 +283,16 @@ struct MemoryView: View {
 }
 
 /// A memory an agent proposed: what it says, its project, and anything that
-/// makes it not worth approving as is. Approve keeps it as written; Edit opens
+/// makes it not worth approving as is. Approve keeps it as written, once it has
+/// a description and a type (the picker saves one into the file); Edit opens
 /// it in its project's Memories.
 struct MemoryProposalRow: View {
     @Environment(AppModel.self) var model
     let p: JSON
     @StateObject private var busy = Box(false)
+
+    var type: MemoryType? { MemoryType(rawValue: p["type"].string) }
+    var blocked: Bool { p["desc"].nonEmpty == nil || type == nil }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
@@ -296,7 +327,6 @@ struct MemoryProposalRow: View {
     var chips: some View {
         HStack(spacing: 8) {
             Chip(text: p["updates"].bool ? "Update" : "New memory", icon: "book.closed.fill", tint: T.accent)
-            if let type = p["type"].nonEmpty { Chip(text: type) }
             Text(verbatim: "\(p["projectName"].nonEmpty ?? p["project"].string) · \(p["name"].string)").font(T.ui(12.5, .medium)).foregroundStyle(T.text2).lineLimit(1)
             Spacer()
             Text(Fmt.ago(p["mtime"].double)).font(T.ui(11.5)).foregroundStyle(T.text3)
@@ -307,7 +337,9 @@ struct MemoryProposalRow: View {
         HStack(spacing: 8) {
             Button("Discard") { decide(false) }.buttonStyle(LButton(.danger))
             Button("Approve") { decide(true) }.buttonStyle(LButton(p["problem"].nonEmpty == nil ? .primary : .secondary))
+                .disabled(blocked)
             Spacer()
+            MemoryTypePicker(type: p["type"].string, snapshot: p == model.memoryProposals.first, pick: setType)
             Button { edit() } label: { Label("Edit", systemImage: "pencil") }.buttonStyle(LButton()).help("Edit it first, then approve")
         }
     }
@@ -317,6 +349,170 @@ struct MemoryProposalRow: View {
     func decide(_ approve: Bool) {
         busy.v = true
         Task { await model.decideMemory(p, approve: approve); busy.v = false }
+    }
+
+    func setType(_ t: MemoryType) {
+        busy.v = true
+        Task {
+            await model.act { try await API.post("/api/memory/type", ["project": p["project"].string, "name": p["name"].string, "type": t.rawValue]) }
+            busy.v = false
+        }
+    }
+}
+
+/// The four memory types, as Claude Code's own memory defines them
+/// (`metadata.type`, server/memory.js `TYPES`).
+enum MemoryType: String, CaseIterable {
+    case user, feedback, project, reference
+
+    var label: String { rawValue.prefix(1).uppercased() + rawValue.dropFirst() }
+    var icon: String {
+        switch self {
+        case .user: return "person"
+        case .feedback: return "text.bubble"
+        case .project: return "flag"
+        case .reference: return "link"
+        }
+    }
+    var meaning: String {
+        switch self {
+        case .user: return "Your role, expertise and working preferences"
+        case .feedback: return "Corrections you give and approaches you confirm"
+        case .project: return "Ongoing work, deadlines and decisions not in the code"
+        case .reference: return "Where to find things outside the repo, like a tracker"
+        }
+    }
+}
+
+/// A proposal's type, picked from the four with their meanings. A missing or
+/// unknown one shows in orange until it's picked.
+struct MemoryTypePicker: View {
+    let type: String
+    /// The newest request's: the `memory-type` snapshot page opens it.
+    var snapshot = false
+    let pick: (MemoryType) -> Void
+    @StateObject private var open = Box(false)
+    @ObservedObject private var data = ComposerData.shared
+
+    var body: some View {
+        let known = MemoryType(rawValue: type)
+        Button { open.v.toggle() } label: {
+            PickerChip(text: known?.label ?? (type.isEmpty ? "No type" : type), warn: known == nil, open: open.v) {
+                Image(systemName: known?.icon ?? "questionmark.circle").font(.system(size: 11, weight: .medium)).foregroundStyle(known == nil ? T.orange : T.text3)
+            }
+        }
+        .buttonStyle(Pressable(scale: 0.97))
+        .help(known.map { "\($0.label): \($0.meaning)" } ?? "Pick a type before approving")
+        .popover(isPresented: $open.v, arrowEdge: .bottom) {
+            MemoryTypePanel(current: known) { t in open.v = false; if t != known { pick(t) } } close: { open.v = false }
+        }
+        .onChange(of: data.snapshotOpen) { if snapshot { open.v = data.snapshotOpen == "memory-type" } }
+        .task { if snapshot && data.snapshotOpen == "memory-type" { try? await Task.sleep(nanoseconds: 600_000_000); open.v = true } }
+    }
+}
+
+struct MemoryTypePanel: View {
+    let current: MemoryType?
+    let pick: (MemoryType) -> Void
+    let close: () -> Void
+    @StateObject private var hi = Box(0)
+    @FocusState private var focused: Bool
+
+    var body: some View {
+        let all = MemoryType.allCases
+        VStack(spacing: 1) {
+            ForEach(Array(all.enumerated()), id: \.element) { i, t in
+                Button { pick(t) } label: {
+                    PickRow(title: t.label, subtitle: t.meaning, checked: t == current, highlighted: hi.v == i) {
+                        Image(systemName: t.icon).font(.system(size: 12, weight: .medium)).foregroundStyle(T.text2)
+                    } trail: { EmptyView() }
+                }
+                .buttonStyle(.plain)
+                .onHover { if $0 { hi.v = i } }
+            }
+        }
+        .padding(5)
+        .frame(width: 420)
+        .background(T.raised)
+        .focusable()
+        .focusEffectDisabled()
+        .focused($focused)
+        .onKeyPress(.upArrow) { hi.v = (hi.v + all.count - 1) % all.count; return .handled }
+        .onKeyPress(.downArrow) { hi.v = (hi.v + 1) % all.count; return .handled }
+        .onKeyPress(.return) { pick(all[hi.v]); return .handled }
+        .onKeyPress(.escape) { close(); return .handled }
+        .onAppear { hi.v = current.flatMap { all.firstIndex(of: $0) } ?? 0; DispatchQueue.main.async { focused = true } }
+    }
+}
+
+/// Approve All and Discard All on the sidebar's Memory row. One with nothing
+/// to act on is disabled, with why under its name.
+struct MemoryMenu: View {
+    @Environment(AppModel.self) var model
+
+    var body: some View {
+        let none = model.memoryProposals.isEmpty ? "No memory requests" : nil
+        item("Approve All…", "checkmark.circle", off: none ?? (model.approvableMemories.isEmpty ? "Every request needs fixing first" : nil)) { model.bulkMemory(approve: true) }
+        item("Discard All…", "xmark.circle", off: none) { model.bulkMemory(approve: false) }
+    }
+
+    func item(_ title: String, _ icon: String, off reason: String?, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Label {
+                Text(title)
+                if let reason { Text(reason) }
+            } icon: { Image(systemName: icon) }
+        }
+        .disabled(reason != nil)
+    }
+}
+
+extension AppModel {
+    /// What Approve All approves: every request without a problem.
+    var approvableMemories: [JSON] { memoryProposals.filter { $0["problem"].string.isEmpty } }
+
+    /// Approve All or Discard All, on exactly what the confirmation counted:
+    /// the server acts on those files only, and judges each again.
+    func bulkMemory(approve: Bool) {
+        let items = approve ? approvableMemories : memoryProposals
+        guard !items.isEmpty else { return }
+        let left = approve ? memoryProposals.filter { !$0["problem"].string.isEmpty } : []
+        let names: [String] = items.map { p in "\(AppModel.whose(p)) · \(p["desc"].nonEmpty ?? p["name"].string)" }
+        var detail: String = approve ? "Each goes into its project's memory, which every agent reads." : "No agent will see them. This can't be undone."
+        detail += "\n\n\(AppModel.listed(names))"
+        if !left.isEmpty {
+            let why: [String] = left.map { p in "\(AppModel.whose(p)) · \(p["name"].string): \(p["problem"].string.components(separatedBy: ": ")[0])" }
+            detail += "\n\n\(left.count == 1 ? "1 stays" : "\(left.count) stay") for you to fix first:\n\(AppModel.listed(why))"
+        }
+        let a = NSAlert()
+        a.messageText = "\(approve ? "Approve" : "Discard") \(AppModel.memories(items.count))?"
+        a.informativeText = detail
+        // Wide enough for one line per memory: a short list would get the narrow alert, which wraps them.
+        a.accessoryView = NSView(frame: NSRect(x: 0, y: 0, width: 400, height: 0))
+        a.addButton(withTitle: approve ? "Approve all" : "Discard all")
+        a.addButton(withTitle: "Cancel")
+        a.buttons.first?.hasDestructiveAction = !approve
+        guard a.runModal() == .alertFirstButtonReturn else { return }
+        Task {
+            await act {
+                let out = try await API.post("/api/memory/bulk", ["action": approve ? "approve" : "discard", "items": items.map { ["project": $0["project"].string, "name": $0["name"].string] }])
+                let done = out["done"].int, skipped = out["skipped"].array.count + left.count, gone = out["gone"].int
+                let verb = approve ? "Approved" : "Discarded"
+                var said: String = done > 0 ? "\(verb) \(AppModel.memories(done))" : "Nothing \(verb.lowercased())"
+                if skipped > 0 { said += "; \(skipped) left to fix" }
+                if gone > 0 { said += "; \(gone) already decided" }
+                self.say(said)
+            }
+        }
+    }
+
+    private static func memories(_ n: Int) -> String { n == 1 ? "1 memory" : "\(n) memories" }
+    private static func whose(_ p: JSON) -> String { p["projectName"].nonEmpty ?? p["project"].string }
+
+    /// Five lines at most, each cut to fit the alert, then how many more.
+    private static func listed(_ lines: [String]) -> String {
+        let cut = lines.map { $0.count > 58 ? "\($0.prefix(57))…" : $0 }
+        return (cut.prefix(5) + (cut.count > 5 ? ["and \(cut.count - 5) more"] : [])).joined(separator: "\n")
     }
 }
 
