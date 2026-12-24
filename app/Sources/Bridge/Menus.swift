@@ -428,7 +428,7 @@ struct StartWithMenu: View {
         Button { Task { await model.startIssue(issue) } } label: { Label("Start Session", systemImage: "sparkles") }
         Menu {
             ForEach(AgentKind.allCases.filter { model.installed($0) }) { a in
-                Button { Task { await model.startIssue(issue, agent: a) } } label: { Label(a.label, systemImage: a.symbol) }
+                Button { Task { await model.startIssue(issue, agent: a) } } label: { Label { Text(a.label) } icon: { a.menuImage } }
             }
         } label: { Label("Start Session With", systemImage: "person.crop.circle.badge.plus") }
     }

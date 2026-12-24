@@ -27,10 +27,7 @@ struct SkillAgentMark: View {
     var size: CGFloat = 22
     var body: some View {
         if agent == "shared" {
-            RoundedRectangle(cornerRadius: size * 0.27).fill(T.raised)
-                .overlay(RoundedRectangle(cornerRadius: size * 0.27).stroke(T.line, lineWidth: 1))
-                .overlay(Image(systemName: "person.2.fill").font(.system(size: size * 0.42, weight: .semibold)).foregroundStyle(T.text2))
-                .frame(width: size, height: size)
+            Image(systemName: "person.2.fill").font(.system(size: size * 0.64, weight: .medium)).foregroundStyle(T.text).frame(width: size, height: size)
         } else {
             AgentMark(agent: AgentKind.of(agent), size: size)
         }

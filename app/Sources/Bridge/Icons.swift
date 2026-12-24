@@ -3,11 +3,11 @@ import SwiftUI
 // MARK: - File icons
 
 /// A file-type icon in the spirit of VS Code's icon themes (vscode-icons,
-/// Material Icon Theme): a coloured language badge ("TS", "JS", "PY") or a
-/// tinted symbol, keyed by file name, then extension. Drawn, not bundled:
-/// no asset catalog or SVG resources (the app builds with the Command Line
-/// Tools), and it stays sharp at any size. Brand colours are fixed across
-/// light and dark, the way icon themes are.
+/// Material Icon Theme): a coloured language badge ("TS", "JS", "PY"), a
+/// tinted symbol or an agent's mark, keyed by file name, then extension.
+/// Drawn, not bundled: no asset catalog or SVG resources (the app builds
+/// with the Command Line Tools), and it stays sharp at any size. Brand
+/// colours are fixed across light and dark, the way icon themes are.
 struct FileGlyph: View {
     let name: String
     var folder = false
@@ -29,13 +29,15 @@ struct FileGlyph: View {
                 Image(systemName: symbol)
                     .font(.system(size: size * (folder ? 0.78 : 0.74), weight: .semibold))
                     .foregroundStyle(tint)
+            case .agent(let agent):
+                AgentMark(agent: agent, size: size * 0.8)
             }
         }
         .frame(width: size, height: size)
         .accessibilityHidden(true)
     }
 
-    enum Glyph { case badge(String, Color, Color), symbol(String, Color) }
+    enum Glyph { case badge(String, Color, Color), symbol(String, Color), agent(AgentKind) }
 
     // The palette: VS Code icon themes' language colours.
     static let blue = Color(red: 0.19, green: 0.47, blue: 0.78)
@@ -77,7 +79,7 @@ struct FileGlyph: View {
         ".gitignore": .symbol("arrow.triangle.branch", orange),
         ".gitattributes": .symbol("arrow.triangle.branch", orange),
         ".gitmodules": .symbol("arrow.triangle.branch", orange),
-        "claude.md": .symbol("sparkle", orange),
+        "claude.md": .agent(.claude),
         "agents.md": .symbol("sparkle", purple),
         "memory.md": .symbol("brain", pink),
         "tsconfig.json": .badge("TS", blue, paper),
