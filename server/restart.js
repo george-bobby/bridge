@@ -40,7 +40,7 @@ let sent = "";
 function title(runId) {
   const s = store.runSummary(runId) || {};
   if (s.kind === "orchestrator") return `${(projects.get(s.project || projects.DEFAULT) || {}).name || "Default"} orchestrator`;
-  return String((s.task && s.task.title) || (s.who && s.who !== "Slack thread" ? s.who : s.text) || runId).replace(/\s+/g, " ").slice(0, 80);
+  return String((s.task && s.task.title) || s.title || (s.who && s.who !== "Slack thread" ? s.who : s.text) || runId).replace(/\s+/g, " ").slice(0, 80);
 }
 
 const scripted = () => !!plan && plan.leaseUntil > Date.now();

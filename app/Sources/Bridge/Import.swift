@@ -41,7 +41,6 @@ struct ImportSheet: View {
     @StateObject private var loading = Box(true)
     @StateObject private var sel = Box<String?>(nil)
     @StateObject private var preview = Box(JSON.null)
-    @StateObject private var busy = Box(false)
     /// Only chats that ran in the target project's checkout or its worktrees (opt-in).
     @StateObject private var scoped = Box(false)
     @StateObject private var projectOpen = Box(false)
@@ -115,7 +114,7 @@ struct ImportSheet: View {
                     Image(systemName: "magnifyingglass").font(T.ui(12, .medium)).foregroundStyle(query.v.isEmpty ? T.text3 : T.text2)
                     TextField("", text: $query.v, prompt: Text("Search titles, prompts and folders").foregroundStyle(T.text3))
                         .textFieldStyle(.plain).font(T.ui(13)).focused($focused)
-                        .onSubmit { Task { await importSelected() } }
+                        .onSubmit { importSelected() }
                 }
                 .padding(.horizontal, 10.z).frame(height: 32.z)
                 .background(RoundedRectangle(cornerRadius: 8.z, style: .continuous).fill(T.bg.opacity(0.6)))
@@ -187,7 +186,7 @@ struct ImportSheet: View {
                     ForEach(items) { c in
                         ImportRow(chat: c, selected: c.id == selected?.id)
                             .id(c.id)
-                            .onTapGesture(count: 2) { sel.v = c.id; Task { await importSelected() } }
+                            .onTapGesture(count: 2) { sel.v = c.id; importSelected() }
                             .onTapGesture { sel.v = c.id }
                     }
                 }
@@ -248,16 +247,15 @@ struct ImportSheet: View {
             if let c = selected {
                 Text(!c.runId.isEmpty ? "Already imported" : c.gone ? "Its folder is gone, so it can't carry on" : "Into \(target?.name ?? "Default") · runs in \(c.folder.isEmpty ? "its folder" : c.folder)")
                     .font(T.ui(11.5)).foregroundStyle(c.gone && c.runId.isEmpty ? T.orange : T.text3).lineLimit(1)
-                Button { Task { await importSelected() } } label: {
+                Button { importSelected() } label: {
                     HStack(spacing: 6.z) {
-                        if busy.v { ProgressView().controlSize(.mini.z) }
                         Text(c.runId.isEmpty ? "Import" : "Open session").font(T.ui(12.5, .semibold))
                         Image(systemName: c.runId.isEmpty ? "arrow.down.circle" : "arrow.up.forward").font(T.ui(11, .semibold))
                     }
                 }
                 .buttonStyle(LButton(.primary))
                 .keyboardShortcut(.return, modifiers: .command)
-                .disabled(busy.v || (c.gone && c.runId.isEmpty))
+                .disabled(c.gone && c.runId.isEmpty)
             }
         }
         .padding(.horizontal, 16.z).frame(height: 48.z)
@@ -287,18 +285,26 @@ struct ImportSheet: View {
         if selected?.id == c.id { preview.v = out }
     }
 
-    func importSelected() async {
-        guard let c = selected, !busy.v, !(c.gone && c.runId.isEmpty) else { return }
-        if !c.runId.isEmpty { model.importOpen = false; return model.open(c.runId) }
-        busy.v = true
-        await model.act {
-            let out = try await API.post("/api/history/import", ["agent": c.agent.rawValue, "id": c.chatId, "project": self.model.importProject])
-            if let r = try? await API.get("/api/runs") { self.model.sessions = r["runs"].array.map(Session.init) }
-            self.model.importOpen = false
-            self.model.open(out["taskId"].string)
-            self.model.say(out["existing"].bool ? "Opened the chat you imported before" : "Imported from \(c.agent.product)")
+    func importSelected() {
+        guard let c = selected, !(c.gone && c.runId.isEmpty) else { return }
+        let model = model
+        model.importOpen = false
+        if !c.runId.isEmpty { return model.open(c.runId) }
+        Task { await model.importChat(c) }
+    }
+}
+
+extension AppModel {
+    func importChat(_ c: HistoryChat) async {
+        let (from, project) = (route, importProject)
+        say("Importing from \(c.agent.product)…")
+        await act {
+            let out = try await API.post("/api/history/import", ["agent": c.agent.rawValue, "id": c.chatId, "project": project])
+            if let r = try? await API.get("/api/runs") { self.sessions = r["runs"].array.map(Session.init) }
+            let stay = self.route == from
+            if stay { self.open(out["taskId"].string) }
+            if !out["existing"].bool { self.say("Imported from \(c.agent.product)") } else if stay { self.say("Opened the chat you imported before") }
         }
-        busy.v = false
     }
 }
 

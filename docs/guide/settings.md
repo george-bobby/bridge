@@ -36,7 +36,7 @@ Every agent's skills, yours or a project's, in the agent's own folders: edit one
 
 ## Servers
 
-Every agent's MCP servers, written to the agent's own config so it applies outside Bridge too: add or edit one, turn it on or off (Claude Code's per project, the others' everywhere), and see its status and tools.
+Every agent's MCP servers, written to the agent's own config so it applies outside Bridge too: add or edit one, turn it on or off (Claude Code's per project, the others' everywhere), and see its status and tools. The editor closes as soon as you save; if an agent refuses the server, it opens again as you left it, with the reason.
 
 ## Plugins
 

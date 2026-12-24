@@ -105,18 +105,21 @@ Every worker as a card on a board, or as a list, in four columns:
 
 Cards move on their own as their sessions work, until you drag one; a lock on a card means you placed it, and clicking the lock lets it move on its own again. Filter by project, search, or show archived chats.
 
-Right-click any session (here, in the sidebar or in a pane) for Open, Open to the Side, Open Terminal Tab, Open in (VS Code, Finder, GitHub, Linear, Slack), Pin to Sidebar, Set Status, Move to Project, Schedule (see [Schedules](schedules.md)), Copy (branch name, PR link, issue ID, title, session ID), Stop, Fork Chat and Archive.
+Right-click any session (here, in the sidebar or in a pane) for Open, Open to the Side, Open Terminal Tab, Open in (VS Code, Finder, GitHub, Linear, Slack), Rename, Pin to Sidebar, Set Status, Move to Project, Schedule (see [Schedules](schedules.md)), Copy (branch name, PR link, issue ID, title, session ID), Stop, Fork Chat and Archive.
+
+Rename a chat from that menu, the ⋯ in its header, or by double-clicking its title in the header. The new name shows at once and is what the orchestrator calls it too.
 
 ## Archive
 
 Archive puts a finished chat away: it leaves the sidebar, the board and the orchestrator's view.
 
 - The dialog offers to delete the chat's worktree: on by default, and off with a warning when the worktree has uncommitted or unpushed work. Bridge never deletes a checkout it didn't create.
+- The dialog closes as soon as you choose and the chat leaves the list at once; the worktree is deleted in the background, which can take a while for a big one. If that fails, the chat comes back and Bridge says why.
 - Sessions › Archived (or the project's right-click menu) lists archived chats; Unarchive brings one back.
 - Merged chats leave the sidebar on their own (Hide merged chats), and can archive themselves a few days later (Auto-archive merged chats), both in Settings › General.
 
 ## Import a chat
 
-`⇧⌘I`, or Import a chat on the New task page, lists your agents' chats on this Mac. Pick one and the project to file it under: it becomes a worker that carries on the same agent session, in the folder it ran in.
+`⇧⌘I`, or Import a chat on the New task page, lists your agents' chats on this Mac. Pick one and the project to file it under: it becomes a worker that carries on the same agent session, in the folder it ran in. The list closes at once and the chat opens when it's in, unless you've moved on to another page by then.
 
 Its transcript holds what you and the agent said. What the agent's app added as if you had said it isn't shown as yours: a background task finishing is a quiet line in the agent's reply, a compaction is a line between turns, and context the app injected (reminders, the file open in your editor) is left out.

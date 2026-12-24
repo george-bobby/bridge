@@ -1,7 +1,8 @@
 /**
  * Auto-archive of merged chats (harness.autoArchive), in-process on scratch
  * data with a fixture pulls feed: the wait in days, off, running and
- * hand-unarchived chats left alone.
+ * hand-unarchived chats left alone. Archive and delete on a scratch repo:
+ * the chat leaves the lists before its worktree goes, and comes back on a failure.
  */
 
 const test = require("node:test");
@@ -9,12 +10,14 @@ const assert = require("node:assert");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
+const { execFileSync } = require("child_process");
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bridge-archive-")));
 Object.assign(process.env, { BRIDGE_DATA_DIR: path.join(tmp, "data"), BRIDGE_ENV_FILE: path.join(tmp, "none.env"), BRIDGE_DEMO: "" });
 
 const store = require("../server/store");
 const harness = require("../server/harness");
+const tasks = require("../server/tasks");
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 const DAY = 86400_000;
@@ -56,4 +59,51 @@ test("archives chats whose PR merged at least N days ago, and only those", async
   chat("two-days", `${GH}/1`);
   assert.deepStrictEqual(await harness.autoArchive(pulls, NOW), [], "merged 2 days ago waits for 3");
   assert.deepStrictEqual(await harness.autoArchive({}, NOW), [], "no feed, nothing");
+});
+
+test("archive and delete: the chat leaves at once, the worktree goes after; a failure brings it back as it was", async () => {
+  const repo = path.join(tmp, "repo");
+  const git = (...args) => execFileSync("git", ["-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...args], { cwd: repo, stdio: "pipe" });
+  fs.mkdirSync(repo);
+  git("init", "-q", "-b", "main");
+  git("commit", "-q", "--allow-empty", "-m", "init");
+  const make = (id) => {
+    const worktree = path.join(tmp, `wt-${id}`);
+    git("worktree", "add", "-q", "-b", id, worktree);
+    tasks.writeMeta(id, { kind: "task", title: id, repo, worktree, branch: id, status: "new" });
+    chat(id, "");
+    tasks.addDecision({ taskId: id, kind: "question", text: `Ship ${id}?` });
+    return worktree;
+  };
+  const open = (id) => tasks.openDecisions().some((d) => d.taskId === id);
+  const removing = tasks.removeWorktree;
+  test.after(() => (tasks.removeWorktree = removing));
+
+  // No remote, so its commit counts as unpushed: the dialog's tick sends force.
+  const wt = make("gone");
+  let release;
+  const held = new Promise((r) => (release = r));
+  tasks.removeWorktree = async (o) => (await held, removing(o));
+  const done = harness.archive("gone", true, { deleteWorktree: true, force: true });
+  assert.ok(archived("gone"), "out of the lists before anything is checked or deleted");
+  assert.ok(fs.existsSync(wt) && open("gone"), "worktree and Inbox untouched so far");
+  await assert.rejects(harness.archive("gone", false), /still being deleted/, "no unarchive mid-delete");
+  release();
+  assert.strictEqual((await done).worktree.removed, true);
+  assert.ok(!fs.existsSync(wt) && archived("gone") && !open("gone"));
+
+  // A worktree removal that fails: the chat comes back, its Inbox items open, not marked unarchived by hand.
+  make("stuck");
+  tasks.removeWorktree = async () => {
+    throw new Error("failed to delete 'wt-stuck': Permission denied");
+  };
+  await assert.rejects(harness.archive("stuck", true, { deleteWorktree: true, force: true }), /Permission denied/);
+  assert.ok(!archived("stuck") && open("stuck"));
+  assert.ok(!store.loadRun("stuck").unarchivedAt, "auto-archive still applies to it");
+  assert.strictEqual(tasks.readMeta("stuck").archived, false);
+
+  // Without force, unpushed work refuses the same way.
+  tasks.removeWorktree = removing;
+  await assert.rejects(harness.archive("stuck", true, { deleteWorktree: true }), (e) => e.refused);
+  assert.ok(!archived("stuck") && open("stuck"));
 });
