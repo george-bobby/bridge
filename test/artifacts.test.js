@@ -33,6 +33,8 @@ const ENV = {
   BRIDGE_TICK_MS: "300",
   CLAUDE_CONFIG_DIR: path.join(tmp, "claude-home"),
   BRIDGE_MCP_HOME: path.join(tmp, "home"),
+  // Default's folder, where Explain looks for an /explain skill: none here.
+  DEFAULT_DIR: REPO,
   BRIDGE_URL: URL_,
   BRIDGE_TASK_ID: "",
   GH_TOKEN: "",
@@ -72,8 +74,8 @@ test("which files show: a format by extension, a title from the file, the same f
   assert.match(html.id, /^[0-9a-f]{8}$/);
   assert.equal(artifacts.step(run, { path: write("out/plan.md", "Intro\n\n# Rollout *plan*\n\n## Steps\n") }).title, "Rollout plan");
   assert.equal(artifacts.step(run, { path: write("out/flow.mmd", "---\ntitle: Order flow\n---\nflowchart LR\n  a --> b\n") }).title, "Order flow");
-  const jsx = artifacts.step(run, { path: write("out/region-picker.tsx", "export default () => null\n"), title: "  Pick a <b>region</b> " });
-  assert.deepEqual([jsx.format, jsx.title], ["react", "Pick a region"]);
+  const named = artifacts.step(run, { path: write("out/picker.html", "<title>Picker</title>"), title: "  Pick a <b>region</b> " });
+  assert.deepEqual([named.format, named.title], ["html", "Pick a region"]);
   assert.equal(artifacts.step(run, { path: write("out/shot.PNG", "png") }).format, "image");
   assert.equal(artifacts.step(run, { path: write("out/notes.svg", "<svg/>") }).title, "notes", "no title: the file's name");
 
@@ -89,6 +91,7 @@ test("what never shows: other formats, dotfiles, folders, missing or huge files,
   const refuse = (args, re) => assert.throws(() => artifacts.step(run, args), re);
   refuse({}, /needs a file/);
   refuse({ path: write("out/app.js", "x") }, /can't show app\.js: use \.html/);
+  refuse({ path: write("out/widget.jsx", "export default () => null") }, /React too, from esm\.sh/);
   refuse({ path: write("out/.secret.html", "x") }, /dotfile/);
   refuse({ path: path.join(tmp, "out", "gone.html") }, /no file at/);
   fs.mkdirSync(path.join(tmp, "dir.html"));
@@ -104,7 +107,7 @@ test("what never shows: other formats, dotfiles, folders, missing or huge files,
   refuse({ path: path.join(tmp, "out", "report-link.md") }, /Bridge's own state/);
 });
 
-test("a worker shows a chart: the card lands in its reply, the same file keeps one id, and only a running turn takes one", async () => {
+test("a worker shows a chart: the card lands in its reply, the same file keeps one id, and only a running turn takes one; Explain may draw one too", async () => {
   fs.mkdirSync(REPO, { recursive: true });
   for (const a of [["init", "-q", "-b", "main"], ["config", "user.email", "t@example.com"], ["config", "user.name", "t"], ["config", "commit.gpgsign", "false"]]) execFileSync("git", a, { cwd: REPO });
   fs.writeFileSync(path.join(REPO, "README.md"), "scratch\n");
@@ -136,4 +139,15 @@ test("a worker shows a chart: the card lands in its reply, the same file keeps o
   assert.deepEqual([late.status, late.ok], [409, false]);
   assert.match(late.error, /no turn is running/);
   assert.equal((await api("POST", `/api/runs/${t.taskId}/artifact`, { path: path.join(REPO, "README.txt") })).status, 400);
+
+  // Explain's built-in prompt offers the orchestrator a picture, in its own folder.
+  assert.equal((await api("POST", "/api/explain", { orchestrator: "orchestrator", runId: t.taskId })).runId, "orchestrator");
+  const orch = () => api("GET", "/api/runs/orchestrator").then((r) => r.run);
+  const asked = await waitFor(async () => (await orch()).messages.find((m) => m.role === "user" && /^Explain chat/.test(m.text)), 10000, "the explain message");
+  assert.ok(asked.text.endsWith(`If a diagram or page explains it better than text, also make one: a file in \`${path.join(DATA, "tasks", "orchestrator", "artifacts")}/\`, then \`${path.join(ROOT, "bin", "bridge")} artifact <file>\`.`), asked.text);
+  await waitFor(async () => !(await api("GET", "/api/state")).jobs.running.includes("orchestrator"), 15000, "explain's turn to end");
+  // And an orchestrator's artifact lands in its reply like a worker's.
+  await api("POST", "/api/runs/orchestrator/followup", { text: "Chart it.\nstub:artifact" });
+  const drawn = await waitFor(async () => (await orch()).messages.filter((m) => m.role === "assistant").flatMap((m) => m.steps || []).find((s) => s.kind === "artifact"), 15000, "the orchestrator's card");
+  assert.equal(drawn.path, path.join(fs.realpathSync(DATA), "tasks", "orchestrator", "artifacts", "chart.html"));
 });

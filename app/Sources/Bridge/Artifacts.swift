@@ -1,10 +1,11 @@
 import AppKit
 import SwiftUI
 
-// A worker's artifacts (`bridge artifact <file>`, server/artifacts.js): every
+// A session's artifacts (`bridge artifact <file>`, server/artifacts.js): every
 // `artifact` step in a reply is a card in the transcript; the file opens in a
 // tab of its own (`art-<id>`), rendered in the sandbox (Sandbox.swift) and
-// kept current as the agent edits it.
+// kept current as the agent edits it. An orchestrator's (Explain's) opens in
+// the chat in front, its panel having no tabs.
 
 // MARK: - Data
 
@@ -22,7 +23,6 @@ struct Artifact: Identifiable, Hashable {
     }
 
     var name: String { (path as NSString).lastPathComponent }
-    var textual: Bool { !["image", "pdf"].contains(format) }
 
     var icon: String {
         switch format {
@@ -30,7 +30,6 @@ struct Artifact: Identifiable, Hashable {
         case "svg": return "square.on.circle"
         case "mermaid": return "point.3.connected.trianglepath.dotted"
         case "markdown": return "doc.richtext"
-        case "react": return "atom"
         case "image": return "photo"
         case "pdf": return "doc.text"
         default: return "doc"
@@ -43,7 +42,6 @@ struct Artifact: Identifiable, Hashable {
         case "svg": return "SVG"
         case "mermaid": return "Diagram"
         case "markdown": return "Document"
-        case "react": return "Component"
         case "image": return "Image"
         case "pdf": return "PDF"
         default: return "File"
@@ -64,23 +62,42 @@ extension AppModel {
         return out
     }
 
-    func artifact(_ runId: String, _ id: String) -> Artifact? { artifacts(runId).first { $0.id == id } }
+    /// A chat's artifact, or the panel orchestrator's when it opened there.
+    func artifact(_ runId: String, _ id: String) -> Artifact? {
+        artifacts(runId).first { $0.id == id } ?? (runId == panelRun ? nil : artifacts(panelRun).first { $0.id == id })
+    }
+
+    /// Where a card opens: its chat, or for the orchestrator's the chat in front
+    /// (nil off the chat page: the default browser shows it instead).
+    func artifactHost(_ runId: String) -> String? {
+        guard isOrchestratorRun(runId) else { return runId }
+        guard isChatRoute, panes.indices.contains(focusedPane), !panes[focusedPane].run.isEmpty else { return nil }
+        return panes[focusedPane].run
+    }
 
     func openArtifact(_ runId: String, _ id: String, in pane: String? = nil) {
+        guard let host = artifactHost(runId) else { return openArtifactInBrowser(runId, id) }
         withAnimation(M.snappy) {
-            if !(artifactTabs[runId] ?? []).contains(id) { artifactTabs[runId, default: []].append(id) }
-            showTab("art-\(id)", of: runId, in: pane)
+            if !(artifactTabs[host] ?? []).contains(id) { artifactTabs[host, default: []].append(id) }
+            showTab("art-\(id)", of: host, in: pane)
         }
     }
 
     /// Beside the chat: a pane of its own to the chat's right (or the pane
     /// already showing it); with every pane taken, the last one shows it.
-    func openArtifactBeside(_ runId: String, _ id: String) {
+    func openArtifactBeside(_ source: String, _ id: String) {
+        guard let runId = artifactHost(source) else { return openArtifactInBrowser(source, id) }
         let key = "art-\(id)"
         guard isChatRoute, let at = panes.first(where: { $0.run == runId }) ?? (panes.indices.contains(focusedPane) ? panes[focusedPane] : nil) else { return openArtifact(runId, id) }
         if let j = panes.firstIndex(where: { $0.run == runId && $0.tab == key }) { return focusPane(j) }
         if panes.count >= Self.maxPanes, let last = panes.last { return dropInPane(run: runId, tab: key, at: last.id, edge: .center) }
         dropInPane(run: runId, tab: key, at: at.id, edge: .trailing)
+    }
+
+    func openArtifactInBrowser(_ runId: String, _ id: String) {
+        guard let a = artifact(runId, id), let url = ArtifactDocument.standalone(a) else { return say("The file is gone", bad: true) }
+        guard let browser = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.com")!) else { NSWorkspace.shared.open(url); return }
+        NSWorkspace.shared.open([url], withApplicationAt: browser, configuration: NSWorkspace.OpenConfiguration())
     }
 
     func closeArtifact(_ runId: String, _ id: String) {
@@ -151,7 +168,7 @@ struct ArtifactView: View {
 
     var body: some View {
         if let a = model.artifact(runId, artifactId) {
-            ArtifactPane(page: model.artifactPages.page(runId, a))
+            ArtifactPane(page: model.artifactPages.page(runId, a), runId: runId)
         } else {
             EmptyState(icon: "doc.questionmark", title: "This artifact is gone", detail: "The reply that showed it was retried or cleared.")
         }
@@ -159,7 +176,9 @@ struct ArtifactView: View {
 }
 
 struct ArtifactPane: View {
+    @Environment(AppModel.self) var model
     @ObservedObject var page: ArtifactPage
+    let runId: String
 
     var body: some View {
         VStack(spacing: 0) {
@@ -186,7 +205,11 @@ struct ArtifactPane: View {
             Spacer(minLength: 12)
             IconButton(icon: "doc.on.doc", help: a.format == "image" ? "Copy image" : a.format == "pdf" ? "Copy PDF" : "Copy source") { copy(a) }
                 .disabled(page.missing)
-            IconButton(icon: "safari", help: "Open in default browser") { openInBrowser(a) }
+            ShareLink(item: ArtifactShare(artifact: a), preview: SharePreview(a.title)) { IconFace(icon: "square.and.arrow.up") }
+                .buttonStyle(Pressable(scale: B.press))
+                .help("Share")
+                .disabled(page.missing)
+            IconButton(icon: "safari", help: "Open in default browser") { model.openArtifactInBrowser(runId, a.id) }
                 .disabled(page.missing)
             IconButton(icon: "folder", help: "Reveal in Finder") { revealInFinder(a.path) }
                 .disabled(page.missing)
@@ -204,18 +227,17 @@ struct ArtifactPane: View {
         default: if let text = try? String(contentsOf: url, encoding: .utf8) { pb.setString(text, forType: .string) }
         }
     }
+}
 
-    /// Pages, SVG, images and PDFs open as they are; Mermaid, Markdown and
-    /// React as the same page Bridge renders, written beside Bridge's caches.
-    func openInBrowser(_ a: Artifact) {
-        var target = URL(fileURLWithPath: a.path)
-        if ["mermaid", "markdown", "react"].contains(a.format), let doc = ArtifactDocument.build(a) {
-            let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Bridge/artifacts", isDirectory: true)
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            let file = dir.appendingPathComponent("\(a.id).html")
-            if (try? doc.data.write(to: file)) != nil { target = file }
-        }
-        guard let browser = NSWorkspace.shared.urlForApplication(toOpen: URL(string: "https://example.com")!) else { NSWorkspace.shared.open(target); return }
-        NSWorkspace.shared.open([target], withApplicationAt: browser, configuration: NSWorkspace.OpenConfiguration())
+/// What Share hands the share menu: the same standalone file Open in Browser
+/// opens (`ArtifactDocument.standalone`), written once a service is picked.
+struct ArtifactShare: Transferable {
+    let artifact: Artifact
+
+    static var transferRepresentation: some TransferRepresentation {
+        ProxyRepresentation(exporting: { (s: ArtifactShare) in
+            guard let url = ArtifactDocument.standalone(s.artifact) else { throw CocoaError(.fileNoSuchFile) }
+            return url
+        })
     }
 }

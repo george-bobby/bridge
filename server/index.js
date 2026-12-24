@@ -870,15 +870,14 @@ async function handle(req, res) {
     }
 
     // `bridge artifact <file>`: the file rendered beside the chat, a card in the
-    // reply that showed it (server/artifacts.js). A worker's turn only: the card
-    // lands in the reply streaming now, and an orchestrator's panel has no tabs.
+    // reply streaming now (server/artifacts.js); an orchestrator's (Explain's)
+    // opens beside the chat in front.
     if (req.method === "POST" && verb === "artifact") {
       try {
         const body = JSON.parse((await readBody(req)) || "{}");
         jobs.flushLive(id);
         const run = store.loadRun(id);
         if (!run) return sendJson(res, 404, { ok: false, error: "no such run" });
-        if (run.kind === "orchestrator") throw new Error("artifacts are a worker's: the orchestrator panel has no tabs");
         const step = artifacts.step(run, body);
         if (jobs.addLiveStep(id, step) < 0) return sendJson(res, 409, { ok: false, error: "no turn is running in that chat: an artifact shows in the reply that made it" });
         sendJson(res, 200, { ok: true, ...step });

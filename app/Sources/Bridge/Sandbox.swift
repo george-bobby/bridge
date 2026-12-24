@@ -92,29 +92,22 @@ final class ArtifactScheme: NSObject, WKURLSchemeHandler {
 // MARK: - Documents
 
 /// An artifact's file as the page that shows it: HTML as written plus the CSP
-/// and Bridge's colors; images and SVG centred on the chat's surface; Mermaid,
-/// Markdown and React in a small page that renders them (and re-renders in
-/// place, `__bridge.render`, when the file changes). Self-contained, so Open
-/// in Browser writes the same page.
+/// and Bridge's colors; SVG, images and PDFs as they are; Mermaid and Markdown
+/// in a small page that renders them. Self-contained, so Share and Open in
+/// Browser hand out the same page (`standalone`).
 enum ArtifactDocument {
     /// Pinned, with their hashes: a changed file on the CDN doesn't run.
     static let mermaid = (src: "https://cdn.jsdelivr.net/npm/mermaid@12.4.1/dist/mermaid.min.js", sri: "sha384-z0cuOi4jvuyyFKlaE/uufTDT1IuX+FasUgwIYWcQpTQbzihEruzZs4waB7YMxREO")
     static let marked = (src: "https://cdn.jsdelivr.net/npm/marked@18.4.1/lib/marked.umd.js", sri: "sha384-SJ+I3dJg+sJEce9OVHQmvC9rdBsK1s2PWpTgyRszuNqNkiAqsN0HivO/4vjD7EE9")
-    static let babel = (src: "https://cdn.jsdelivr.net/npm/@babel/standalone@7.29.18/babel.min.js", sri: "sha384-99BKjw+sXZB3AlKSKWjaX4zHo2OWlP2HRaFFZqMcZVFadA35mn4SCPJJ7dPRx1nl")
-    static let react = "19.2.9"
 
     static func build(_ a: Artifact) -> (data: Data, mime: String)? {
         guard let data = FileManager.default.contents(atPath: a.path) else { return nil }
         let text = String(decoding: data, as: UTF8.self)
         switch a.format {
-        case "pdf": return (data, "application/pdf")
+        case "svg", "image", "pdf": return (data, mime(a.path))
         case "html": return (Data(inject(text).utf8), "text/html; charset=utf-8")
-        case "svg", "image":
-            let img = "<img class=\"media\" alt=\"\(escape(a.title))\" src=\"data:\(mime(a.path));base64,\(data.base64EncodedString())\">"
-            return (page(a.title, body: "<main class=\"media\">\(img)</main>"), "text/html; charset=utf-8")
         case "mermaid": return (page(a.title, body: mermaidBody(text)), "text/html; charset=utf-8")
         case "markdown": return (page(a.title, body: markdownBody(text)), "text/html; charset=utf-8")
-        case "react": return (page(a.title, body: reactBody(text)), "text/html; charset=utf-8")
         default: return nil
         }
     }
@@ -154,12 +147,10 @@ enum ArtifactDocument {
             + " :where(html) { background: var(--bg); color: var(--text); font: 14px/1.55 var(--font); -webkit-font-smoothing: antialiased; }"
     }()
 
-    /// The pages Bridge writes itself (Mermaid, Markdown, React, images).
+    /// The pages Bridge writes itself (Mermaid, Markdown).
     static let shell = """
     body { margin: 0; }
     a { color: var(--link); }
-    main.media { min-height: 100vh; box-sizing: border-box; display: flex; align-items: center; justify-content: center; padding: 32px; }
-    img.media { max-width: 100%; max-height: calc(100vh - 64px); }
     .diagram { padding: 32px; overflow-x: auto; text-align: center; }
     .diagram svg { display: inline-block; max-width: none; }
     .md { max-width: 760px; margin: 0 auto; padding: 32px 40px 48px; }
@@ -227,11 +218,10 @@ enum ArtifactDocument {
         <script src="\(mermaid.src)" integrity="\(mermaid.sri)" crossorigin="anonymous"></script>
         <script>
         \(diagramJS)
-        let src = \(js(text));
-        const render = (next) => { src = next; return diagram(src, document.getElementById("out")); };
-        window.__bridge = { render };
-        matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => render(src));
-        render(src);
+        const src = \(js(text));
+        const render = () => diagram(src, document.getElementById("out"));
+        matchMedia("(prefers-color-scheme: dark)").addEventListener("change", render);
+        render();
         </script>
         """
     }
@@ -242,15 +232,14 @@ enum ArtifactDocument {
         <script src="\(marked.src)" integrity="\(marked.sri)" crossorigin="anonymous"></script>
         <script>
         \(diagramJS)
-        let src = \(js(text));
+        const src = \(js(text));
         let loading = null;
         const loadMermaid = () => loading ??= new Promise((done) => {
           const s = Object.assign(document.createElement("script"), { src: \(js(mermaid.src)), integrity: \(js(mermaid.sri)), crossOrigin: "anonymous" });
           s.onload = s.onerror = () => done();
           document.head.append(s);
         });
-        async function render(next) {
-          src = next;
+        async function render() {
           const out = document.getElementById("out");
           if (!window.marked) { out.replaceChildren(note("The Markdown renderer didn't load (offline?): the source."), source(src)); return; }
           out.innerHTML = marked.parse(src, { gfm: true });
@@ -262,50 +251,8 @@ enum ArtifactDocument {
             await diagram(b.textContent, d);
           }
         }
-        window.__bridge = { render };
-        matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => render(src));
-        render(src);
-        </script>
-        """
-    }
-
-    /// A component's default export, JSX and TypeScript compiled in the page;
-    /// packages imported by name come from esm.sh on the same React.
-    static func reactBody(_ text: String) -> String {
-        let deps = "?deps=react@\(react),react-dom@\(react)"
-        let map: [String: String] = ["react": "https://esm.sh/react@\(react)", "react/jsx-runtime": "https://esm.sh/react@\(react)/jsx-runtime",
-                                     "react-dom": "https://esm.sh/react-dom@\(react)\(deps)", "react-dom/client": "https://esm.sh/react-dom@\(react)/client\(deps)"]
-        let imports = String(decoding: (try? JSONSerialization.data(withJSONObject: ["imports": map], options: [.sortedKeys, .withoutEscapingSlashes])) ?? Data(), as: UTF8.self)
-        return """
-        <div id="root"></div>
-        <script src="\(babel.src)" integrity="\(babel.sri)" crossorigin="anonymous"></script>
-        <script type="importmap">\(imports)</script>
-        <script type="module">
-        let src = \(js(text));
-        const show = (e) => { const p = document.getElementById("bridge-error") || document.body.appendChild(Object.assign(document.createElement("pre"), { id: "bridge-error", className: "bridge-error" })); p.textContent = String((e && e.message) || e); p.hidden = !e; };
-        const pinned = new Set(\(js(map.keys.sorted().joined(separator: ","))).split(","));
-        const named = (s) => !/^(https?:|blob:|data:|[./])/.test(s) && !pinned.has(s);
-        const esm = () => ({ visitor: { "ImportDeclaration|ExportNamedDeclaration|ExportAllDeclaration"(p) { const s = p.node.source; if (s && named(s.value)) s.value = "https://esm.sh/" + s.value + \(js(deps)); } } });
-        let React, root, n = 0;
-        async function render(next) {
-          src = next;
-          try {
-            if (!window.Babel) throw new Error("The React compiler didn't load (offline?).");
-            React ??= await import("react");
-            const { createRoot } = await import("react-dom/client");
-            const code = Babel.transform(src, { filename: "artifact.tsx", presets: [["react", { runtime: "automatic" }], ["typescript", { isTSX: true, allExtensions: true }]], plugins: [esm] }).code;
-            const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
-            const mod = await import(url);
-            URL.revokeObjectURL(url);
-            if (typeof mod.default !== "function") throw new Error("Default-export a React component.");
-            class Boundary extends React.Component { constructor(p) { super(p); this.state = { e: null }; } static getDerivedStateFromError(e) { return { e }; } componentDidCatch(e) { show(e); } render() { return this.state.e ? null : this.props.children; } }
-            root ??= createRoot(document.getElementById("root"));
-            show(null);
-            root.render(React.createElement(Boundary, { key: ++n }, React.createElement(mod.default)));
-          } catch (e) { show(e); }
-        }
-        window.__bridge = { render };
-        render(src);
+        matchMedia("(prefers-color-scheme: dark)").addEventListener("change", render);
+        render();
         </script>
         """
     }
@@ -320,8 +267,23 @@ enum ArtifactDocument {
         s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
     }
 
+    /// The file Share and Open in Browser hand out: SVG, images and PDFs as
+    /// they are; HTML, Mermaid and Markdown as the page Bridge renders (its
+    /// colors and CSP in), written beside Bridge's caches. nil if the file is gone.
+    static func standalone(_ a: Artifact) -> URL? {
+        guard FileManager.default.fileExists(atPath: a.path) else { return nil }
+        guard ["html", "mermaid", "markdown"].contains(a.format), let doc = build(a) else { return URL(fileURLWithPath: a.path) }
+        let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Bridge/artifacts/\(a.id)", isDirectory: true)
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let title = a.title.replacingOccurrences(of: "/", with: "-").trimmingCharacters(in: .whitespaces)
+        let name = (title.isEmpty ? (a.name as NSString).deletingPathExtension : title) + ".html"
+        let file = dir.appendingPathComponent(name)
+        return (try? doc.data.write(to: file)) != nil ? file : nil
+    }
+
     static func mime(_ path: String) -> String {
         switch (path as NSString).pathExtension.lowercased() {
+        case "pdf": return "application/pdf"
         case "svg": return "image/svg+xml"
         case "png": return "image/png"
         case "gif": return "image/gif"
@@ -335,8 +297,7 @@ enum ArtifactDocument {
 
 /// One open artifact: its web view, kept on the file as the agent edits it
 /// (a stat every 0.4s while the tab exists; a change counts once two reads
-/// agree, so a half-written file is never shown). Mermaid, Markdown and React
-/// re-render in place; the rest reload where you were scrolled.
+/// agree, so a half-written file is never shown), reloaded where you were scrolled.
 @MainActor
 final class ArtifactPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate {
     /// nil until the rule list is compiled: no page loads without it.
@@ -406,18 +367,7 @@ final class ArtifactPage: NSObject, ObservableObject, WKNavigationDelegate, WKUI
 
     private func refresh() {
         guard stamp != nil else { missing = true; return }
-        if missing { return load() }
-        if ["mermaid", "markdown", "react"].contains(artifact.format), let data = FileManager.default.contents(atPath: artifact.path) {
-            view?.evaluateJavaScript("window.__bridge ? (__bridge.render(\(ArtifactDocument.js(String(decoding: data, as: UTF8.self)))), 1) : 0") { [weak self] out, _ in
-                if (out as? Int) != 1 { self?.reload() }
-            }
-        } else {
-            reload()
-        }
-    }
-
-    private func reload() {
-        guard let view else { return }
+        guard !missing, let view else { return load() }
         view.evaluateJavaScript("[scrollX, scrollY]") { [weak self] out, _ in
             self?.scroll = out as? [Double]
             self?.load()

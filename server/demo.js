@@ -346,33 +346,6 @@ const ARTIFACT_FILES = {
     "- Nothing to fix in production.",
     "- Build the index when `npm run dev` starts, so local searches match.",
   ].join("\n"),
-  "query-length.jsx": [
-    'import { useState } from "react";',
-    "",
-    `const BUCKETS = [${BARS.map(([label, ms], i) => `{ max: ${[10, 20, 40, 60, 1e9][i]}, label: "${label}", p95: ${ms} }`).join(", ")}];`,
-    "",
-    "export default function QueryLength() {",
-    "  const [length, setLength] = useState(48);",
-    "  const bucket = BUCKETS.find((b) => length <= b.max);",
-    "  return (",
-    '    <div style={{ padding: "32px 40px", maxWidth: 560 }}>',
-    '      <h1 style={{ fontSize: 16, fontWeight: 600, margin: "0 0 20px" }}>Search p95 for a query length</h1>',
-    '      <label style={{ display: "flex", justifyContent: "space-between", fontSize: 13, color: "var(--text-2)" }}>',
-    "        <span>Query length</span>",
-    '        <span style={{ color: "var(--text)", fontVariantNumeric: "tabular-nums" }}>{length} characters</span>',
-    "      </label>",
-    '      <input type="range" min="1" max="120" value={length} onChange={(e) => setLength(Number(e.target.value))} style={{ width: "100%", accentColor: "var(--accent)", margin: "12px 0 24px" }} />',
-    '      <div style={{ display: "flex", alignItems: "baseline", gap: 8 }}>',
-    '        <span style={{ fontSize: 24, fontWeight: 600, fontVariantNumeric: "tabular-nums" }}>{bucket.p95} ms</span>',
-    '        <span style={{ fontSize: 13, color: "var(--text-3)" }}>p95 for {bucket.label} characters, last 7 days</span>',
-    "      </div>",
-    '      <div style={{ height: 6, borderRadius: 3, background: "var(--line)", marginTop: 14 }}>',
-    '        <div style={{ width: (bucket.p95 / 2) + "%", height: 6, borderRadius: 3, background: "var(--accent)" }} />',
-    "      </div>",
-    "    </div>",
-    "  );",
-    "}",
-  ].join("\n"),
 };
 
 function run(runId, o) {
@@ -575,7 +548,7 @@ function sessions() {
       text: "Search feels slow for long queries, maybe 2s?",
       action: "acted",
       seen: true,
-      // A chart, a diagram, a write-up and a widget it showed with `bridge artifact`.
+      // A chart, a diagram and a write-up it showed with `bridge artifact`.
       messages: [
         claude(
           5 * DAY - 300,
@@ -598,10 +571,7 @@ function sessions() {
             tool("Write", "artifacts/writeup.md"),
             showArt("writeup.md", "Search latency for long queries", "markdown"),
             art("c4d9e612", "writeup.md", "markdown", "Search latency for long queries", 5 * DAY - 180),
-            tool("Write", "artifacts/query-length.jsx"),
-            showArt("query-length.jsx", "Search p95 for a query length", "react"),
-            art("d07a3b58", "query-length.jsx", "react", "Search p95 for a query length", 5 * DAY - 170),
-            say("71% of searches hit the cache and return in about 12 ms; a miss spends 140 ms in Postgres full-text. The write-up has the numbers, and the widget gives the p95 for any query length."),
+            say("71% of searches hit the cache and return in about 12 ms; a miss spends 140 ms in Postgres full-text. The write-up has the numbers to paste."),
           ],
           { cost: 0.31, ms: 61000, turns: 5, label: "worker" },
         ),

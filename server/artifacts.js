@@ -1,5 +1,5 @@
 /**
- * Artifacts: a file a worker shows rendered beside its chat (`bridge artifact
+ * Artifacts: a file a session shows rendered beside its chat (`bridge artifact
  * <file>`). The file stays where the session wrote it, normally its chat's own
  * folder (`data/tasks/<id>/artifacts/`, outside the repo, so it never lands in a
  * diff); the app reads it, renders it in a sandbox (app Sandbox.swift) and
@@ -23,8 +23,6 @@ const FORMATS = {
   mermaid: "mermaid",
   md: "markdown",
   markdown: "markdown",
-  jsx: "react",
-  tsx: "react",
   png: "image",
   jpg: "image",
   jpeg: "image",
@@ -33,7 +31,7 @@ const FORMATS = {
   pdf: "pdf",
 };
 const MAX_BYTES = 10 * 1024 * 1024;
-const TEXT = new Set(["html", "svg", "mermaid", "markdown", "react"]);
+const TEXT = new Set(["html", "svg", "mermaid", "markdown"]);
 
 /** A chat's own artifacts folder: the one place in data/ a session may write one. */
 const dirOf = (runId) => path.join(tasks.paths(runId).dir, "artifacts");
@@ -78,7 +76,7 @@ function step(run, { path: file, title } = {}) {
   if (!file || typeof file !== "string") throw new Error("artifact needs a file");
   const abs = realOr(path.resolve(file));
   const format = formatOf(abs);
-  if (!format) throw new Error(`can't show ${path.basename(abs)}: use .html, .svg, .mmd, .md, .jsx/.tsx, .png/.jpg/.gif/.webp or .pdf`);
+  if (!format) throw new Error(`can't show ${path.basename(abs)}: use .html (React too, from esm.sh), .svg, .mmd, .md, .png/.jpg/.gif/.webp or .pdf`);
   if (path.basename(abs).startsWith(".")) throw new Error(`${path.basename(abs)} is a dotfile: write the artifact under a plain name`);
   let st;
   try {

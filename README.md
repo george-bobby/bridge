@@ -26,7 +26,7 @@ watch and steer all of it.
 - **A board of sessions** that move on their own: Backlog, In Progress, Needs You, In Review, Done.
 - **Chats like a chat app**: streaming, steer or queue a message mid-turn, a stop button, selectable text, inline diffs, tool output, Allow/Deny cards.
 - **Retry, fork and resume**: send a prompt again, putting back the files it changed if you like (Bridge checkpoints a worker's files every turn), fork a worker's chat from any reply into a worktree of its own, and pick up a turn that failed partway.
-- **Artifacts from every agent**: a chart, diagram, page, doc or React component a worker makes renders beside the chat, sandboxed, and follows its edits.
+- **Artifacts from every agent**: a chart, diagram, page or doc an agent makes renders beside the chat, sandboxed, follows its edits and shares as one file.
 - **Split panes**: chats, diffs, browser and terminal tabs side by side; drag a session or tab onto a pane.
 - **Terminals built in**: a chat's Terminal tab resumes the agent's session; a VS Code-style panel (⌃`) sits under every page.
 - **Task progress**: the agent's to-do list as a ticking `3/10 tasks` pill, plus live subagents and background commands you can open or stop.

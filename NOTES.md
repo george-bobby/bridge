@@ -92,9 +92,12 @@ Bridge renders artifacts itself (checked December 2026):
 
 What every agent can do is write a file and run a command, so that is the
 contract: one file beside the report, `bridge artifact <file>`, and the app
-renders it. HTML is the superset; Mermaid is what Codex and Cursor tell their
-models to use for diagrams; React is claude.ai's and Cursor's interactive
-format. CDN scripts are allowed (as Codex allows the same four) because
+renders it. HTML is the core format, as in claude.ai: charts, diagrams and
+React all fit in one page through CDN scripts; .md and .mmd stay because
+agents write them anyway (Codex and Cursor tell their models to use Mermaid
+for diagrams), and SVG, images and PDFs cost nothing (WebKit shows them as
+they are). A separate React format was cut: it was a compiler shell for what
+an HTML page does. CDN scripts are allowed (as Codex allows the same four) because
 inlining a charting library into every file wastes the agent's tokens, and
 with `connect-src` closed a page can't send anything out; it holds only what
 the agent wrote anyway.

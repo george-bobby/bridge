@@ -16,7 +16,7 @@
  *   bridge relaunch <id> [--note "<text>"]
  *   bridge declare waiting|resumed|phase "<text>"   (task from $BRIDGE_TASK_ID, or --task <id>)
  *   bridge plan set "<item>" "<item>" … | plan add "<item>" | plan start|done|skip <n> | plan clear
- *   bridge artifact <file> [--title "<t>"]   show a file rendered beside your chat; it follows your edits
+ *   bridge artifact <file> [--title "<t>"]   show a file rendered beside your chat (html, svg, mmd, md, image, pdf); it follows your edits
  *   bridge decide <decision-id> "<answer>"    | bridge dismiss <decision-id>
  *   bridge defer <decision-id> YYYY-MM-DD
  *   bridge cleanup <id> [--force]
@@ -119,7 +119,7 @@ const MODES = ["plan", "manual", "acceptEdits", "bypassPermissions"];
 
 /** What `bridge artifact` renders and the sandbox it renders in (the app's Sandbox.swift). */
 const ARTIFACT_RULES = [
-  "Formats: .html (one page), .svg, .mmd (Mermaid), .md (Mermaid fences render), .jsx/.tsx (default-export a React component; import packages by name), .png/.jpg/.gif/.webp, .pdf. One file, data inline.",
+  "Formats: .html (one page; charts, diagrams and React through the CDNs below), .svg, .mmd (Mermaid), .md (Mermaid fences render), .png/.jpg/.gif/.webp, .pdf. One file, data inline.",
   "Sandboxed: scripts, styles and fonts load only from cdn.jsdelivr.net, unpkg.com, cdnjs.cloudflare.com and esm.sh; fetch, XHR and WebSockets are blocked.",
   "Colors that follow light and dark: var(--bg) var(--surface) var(--text) var(--text-2) var(--text-3) var(--line) var(--accent) var(--green) var(--yellow) var(--orange) var(--red) var(--purple); fonts var(--font) var(--mono).",
 ].join("\n");
@@ -263,7 +263,7 @@ async function main() {
       if (!pos[0]) die(`artifact <file> [--title "<t>"]\n${ARTIFACT_RULES}`);
       const out = await call("POST", `/api/runs/${encodeURIComponent(task)}/artifact`, { path: path.resolve(pos[0]), title: typeof flags.title === "string" ? flags.title : "" });
       console.log(`showing "${out.title}" (${out.format}) beside the chat; edits to ${out.path} show live`);
-      if (["html", "react"].includes(out.format)) console.log(ARTIFACT_RULES.split("\n").slice(1).join("\n"));
+      if (out.format === "html") console.log(ARTIFACT_RULES.split("\n").slice(1).join("\n"));
       return;
     }
     case "decide":
