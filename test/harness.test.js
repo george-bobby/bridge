@@ -11,7 +11,7 @@ const assert = require("node:assert");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { spawn, execFileSync, spawnSync } = require("child_process");
+const { spawn, execFile, execFileSync, spawnSync } = require("child_process");
 
 const ROOT = path.join(__dirname, "..");
 const STUB = path.join(__dirname, "stub.js");
@@ -1323,6 +1323,12 @@ test("cleanup refuses unpushed work, removes with --force, keeps the branch", as
   assert.match(refused.err, /unpushed/);
   assert.ok(fs.existsSync(t.worktree));
 
+  // An orchestrator never forces it, through bin/bridge or the route.
+  const orch = (await api("POST", "/api/projects/default/orchestrator", {})).runId;
+  assert.match(cliAs({ BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: orch }, "cleanup", t.taskId, "--force").err, /cleanup --force is the app's/);
+  assert.equal((await api("POST", `/api/tasks/${t.taskId}/cleanup`, { force: true, by: orch })).status, 409, "force is the app's");
+  assert.ok(fs.existsSync(t.worktree), "worktree kept");
+
   const forced = cli("cleanup", t.taskId, "--force");
   assert.equal(forced.code, 0, forced.err);
   assert.ok(!fs.existsSync(t.worktree));
@@ -1713,6 +1719,166 @@ test("bridge move: an orchestrator's, within its scope, through every board colu
   // The default orchestrator sees every project.
   assert.equal(as("orchestrator", defaultOrch, "move", t.taskId, "done").code, 0);
   assert.deepStrictEqual(await card(t.taskId), ["done", false]);
+});
+
+test("an orchestrator writes only in its own project: every bin/bridge write refuses another project's chats and repos (403); Default's reaches every project", async () => {
+  const proj = (await api("GET", "/api/projects")).projects.find((p) => p.path === REPO);
+  const mine = (await api("POST", `/api/projects/${proj.id}/orchestrator`, {})).runId;
+  const wide = (await api("POST", "/api/projects/default/orchestrator", {})).runId;
+  // Another project, and a repo that is in none (so Default's).
+  const other = path.join(tmp, "scope-other");
+  const loose = path.join(tmp, "scope-loose");
+  for (const dir of [other, loose]) {
+    fs.mkdirSync(dir, { recursive: true });
+    git(["init", "-q", "-b", "main"], dir);
+    git(["-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"], dir);
+  }
+  const otherProj = (await api("POST", "/api/projects", { path: other })).project;
+  const far = (await api("POST", `/api/projects/${otherProj.id}/orchestrator`, {})).runId;
+  // bin/bridge as an orchestrator, async: a run of synchronous calls lets the API's keep-alive socket go stale.
+  const as = (id, project, ...args) =>
+    new Promise((resolve) => execFile(process.execPath, [path.join(ROOT, "bin", "bridge"), ...args], { env: { ...ENV, BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: id, BRIDGE_PROJECT: project } }, (e, out, err) => resolve({ code: e ? e.code : 0, out, err })));
+  const summary = async (id) => (await api("GET", "/api/runs")).runs.find((r) => r.runId === id);
+  const taskCount = async () => (await api("GET", "/api/tasks")).tasks.length;
+
+  const t = await spawnTask("scoped worker", "stub:report=needs-input\nstub:question=Which store?");
+  await waitFor(statusIs(t.taskId, "needs-input"), 15000, "report");
+  await waitFor(idle(t.taskId), 10000, "turn over");
+  const d = (await api("GET", "/api/inbox")).decisions.find((x) => x.taskId === t.taskId);
+  const thread = "https://acme.slack.com/archives/C0SCOPE01/p1798000000000100";
+  const html = path.join(tmp, "scope.html");
+  fs.writeFileSync(html, "<!doctype html><title>x</title>\n");
+
+  // Every route bin/bridge writes to (policy.js BRIDGE_WRITES and ORCHESTRATOR_WRITES), on project A's chat or repo.
+  const routes = [
+    ["/api/tasks", { repo: REPO, title: "far spawn", brief: "x", start: false }],
+    ["/api/runs", { url: thread, project: proj.id }],
+    [`/api/runs/${t.taskId}/followup`, { text: "from afar", mode: "steer" }],
+    [`/api/runs/${t.taskId}/agent`, { agent: "codex" }],
+    [`/api/runs/${t.taskId}/artifact`, { path: html }],
+    [`/api/tasks/${t.taskId}/relaunch`, {}],
+    [`/api/tasks/${t.taskId}/declare`, { state: "phase", text: "x" }],
+    [`/api/tasks/${t.taskId}/plan`, { op: "set", args: ["x"] }],
+    [`/api/tasks/${t.taskId}/merge`, {}],
+    [`/api/decisions/${d.id}`, { action: "dismiss" }],
+    [`/api/runs/${t.taskId}/title`, { title: "far" }],
+    [`/api/runs/${t.taskId}/pin`, { pinned: true }],
+    [`/api/runs/${t.taskId}/board`, { column: "done" }],
+    [`/api/runs/${t.taskId}/stop`, {}],
+    [`/api/tasks/${t.taskId}/cleanup`, {}],
+    [`/api/runs/${t.taskId}/archive`, { archived: true }],
+  ];
+  process.env.BRIDGE_DATA_DIR = DATA;
+  const { BRIDGE_WRITES, ORCHESTRATOR_WRITES } = require("../server/policy");
+  for (const re of [...BRIDGE_WRITES, ...ORCHESTRATOR_WRITES]) {
+    const verbs = (/\(([\w|]+)\)\$$/.exec(re.source) || [])[1];
+    for (const v of verbs ? verbs.split("|") : [""]) assert.ok(routes.some(([p]) => re.test(p) && (!v || p.endsWith(`/${v}`))), `${re} ${v}: a bin/bridge write route this test doesn't scope`);
+  }
+
+  const before = await taskCount();
+  for (const [p, body] of routes) {
+    const r = await api("POST", p, { ...body, by: far });
+    assert.equal(r.status, 403, `${p}: ${r.error}`);
+    assert.match(r.error, /outside this orchestrator's \(.+\): only that project's orchestrator/, p);
+  }
+  // Nothing moved: no task or chat made, the worker untouched.
+  assert.equal(await taskCount(), before);
+  assert.ok(!(await summary("1798000000.000100")), "no chat for the thread");
+  const s = await summary(t.taskId);
+  assert.deepStrictEqual([s.task.title, s.board || "", !!s.pinned, !!s.archived, s.agent || "claude"], ["scoped worker", "", false, false, "claude"]);
+  assert.equal((await api("GET", "/api/inbox")).decisions.find((x) => x.id === d.id).state, "open");
+  assert.ok(fs.existsSync(t.worktree));
+
+  // bin/bridge sends the orchestrator's id on every write, so the same holds there.
+  for (const args of [["spawn", "--repo", REPO, "--title", "x", "--brief", "x", "--no-start"], ["followup", t.taskId, "hi"], ["agent", t.taskId, "codex"], ["relaunch", t.taskId], ["declare", "--task", t.taskId, "phase", "x"], ["plan", "--task", t.taskId, "set", "x"], ["artifact", "--task", t.taskId, html], ["decide", d.id, "Redis"], ["defer", d.id, "2099-01-01"], ["dismiss", d.id], ["cleanup", t.taskId], ["merge", t.taskId]]) {
+    const r = await as(far, otherProj.id, ...args);
+    assert.equal(r.code, 1, `${args[0]}: ${r.out}`);
+    assert.match(r.err, /outside this orchestrator's/, args[0]);
+  }
+  // A repo in no project is Default's: a project's orchestrator can't start a worker there.
+  assert.match((await as(mine, proj.id, "spawn", "--repo", loose, "--title", "x", "--brief", "x", "--no-start")).err, /scope-loose is in project default, outside/);
+  assert.match((await as(mine, proj.id, "agent", far, "codex")).err, /another orchestrator/);
+  assert.equal(await taskCount(), before);
+
+  // Inside its project every route works (a 403 nowhere); without --repo it spawns in its own checkout.
+  let r = await as(mine, proj.id, "spawn", "--title", "own repo", "--brief", "x", "--no-start");
+  assert.equal(r.code, 0, r.err);
+  assert.equal(meta(r.out.split(/\s/)[0]).repo, REPO);
+  for (const [p, body] of routes) assert.notEqual((await api("POST", p, { ...body, by: mine })).status, 403, p);
+  assert.equal((await summary("1798000000.000100")).project, proj.id, "the thread's worker is in its project");
+  await waitFor(idle("1798000000.000100"), 15000, "slack worker done");
+  // A thread already worked in project A stays A's; a new one starts in the caller's own project.
+  assert.match((await as(far, otherProj.id, "slack", thread)).err, /outside this orchestrator's/);
+  r = await as(far, otherProj.id, "slack", "https://acme.slack.com/archives/C0SCOPE01/p1798000000000200");
+  assert.equal(r.code, 0, r.err);
+  assert.equal((await summary("1798000000.000200")).project, otherProj.id);
+  await waitFor(idle("1798000000.000200"), 15000, "far slack worker done");
+
+  // The default orchestrator reaches every project, and repos in none.
+  for (const repo of [other, loose]) {
+    r = await as(wide, "default", "spawn", "--repo", repo, "--title", "wide", "--brief", "x", "--no-start");
+    assert.equal(r.code, 0, r.err);
+  }
+  for (const [p, body] of routes) assert.notEqual((await api("POST", p, { ...body, by: wide })).status, 403, p);
+  await waitFor(idle(t.taskId), 15000, "worker idle");
+});
+
+test("a session can't pass as the app: a Codex worker's writes to app-only routes are refused, and an orchestrator's carry its own id whatever it sends", async (t0) => {
+  if (spawnSync("lsof", ["-v"]).error) return t0.skip("lsof isn't installed: server/caller.js can't trace a request to its session here");
+  const proj = (await api("GET", "/api/projects")).projects.find((p) => p.path === REPO);
+  const orch = (await api("POST", `/api/projects/${proj.id}/orchestrator`, {})).runId;
+  const other = path.join(tmp, "caller-other");
+  fs.mkdirSync(other, { recursive: true });
+  git(["init", "-q", "-b", "main"], other);
+  git(["-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"], other);
+  await api("POST", "/api/projects", { path: other });
+  const far = await api("POST", "/api/tasks", { repo: other, title: "far chat", brief: "x", start: false });
+  const mine = await spawnTask("caller target", "x", { start: false });
+  const title = async (id) => (await api("GET", "/api/runs")).runs.find((r) => r.runId === id).task.title;
+  const said = (id) => Object.fromEntries(stubLines(id).filter((l) => l.post).map((l) => [l.post, l.said]));
+  const tasksIn = async (repo) => (await api("GET", "/api/tasks")).tasks.filter((x) => x.worktree && x.worktree.startsWith(repo)).length;
+
+  // A Codex worker (no guard hook) writes to the app's routes from a tool call, as it could under relay's full access.
+  const appOnly = [
+    ["/api/config", { harness: { orchestratorCompactK: 50 } }],
+    [`/api/projects/${proj.id}`, { relay: true }],
+    ["/api/inbox/bulk", { action: "approve", ids: [] }],
+    ["/api/schedules", { name: "x", prompt: "x", when: { every: "day", at: "09:00" } }],
+    ["/api/customize/config/codex", { text: "model = \"x\"\n" }],
+    [`/api/runs/${mine.taskId}/share`, { artifact: "a", to: "gist" }],
+  ];
+  const brief = [...appOnly.map(([p, b]) => `stub:post=${p} ${JSON.stringify(b)}`), `stub:post=/api/runs/${mine.taskId}/title {"title":"from a worker"}`, `stub:post=/api/tasks/${mine.taskId}/plan {"op":"set","args":["from codex"]}`, "stub:report=ready-for-review"].join("\n");
+  const w = await spawnTask("codex caller", brief, { opts: { agent: "codex" } });
+  await waitFor(statusIs(w.taskId, "ready-for-review"), 20000, "codex worker's report");
+  await waitFor(idle(w.taskId), 10000, "codex worker idle");
+  const got = said(w.taskId);
+  for (const [p] of appOnly) assert.match(got[p] || "", /^403 .*is the app's: a session writes only through bin\/bridge/, p);
+  assert.match(got[`/api/runs/${mine.taskId}/title`], /^403 .*is the orchestrator's/);
+  assert.match(got[`/api/tasks/${mine.taskId}/plan`], /^200 /, "bin/bridge's routes still work");
+  // Nothing it asked for happened; the app still can.
+  const state = await api("GET", "/api/state");
+  assert.equal(state.config.harness.orchestratorCompactK, 200);
+  assert.equal(state.meta.projects.find((x) => x.id === proj.id).relay, false);
+  assert.equal(await title(mine.taskId), "caller target");
+  assert.equal((await api("POST", "/api/config", { harness: { orchestratorCompactK: 200 } })).ok, true, "the app's own request passes");
+
+  // An orchestrator's tool call is its own whatever `by` it sends, or none: kept to its project.
+  await api("POST", `/api/runs/${orch}/followup`, {
+    text: [
+      `stub:post=/api/runs/${far.taskId}/title {"title":"no by"}`,
+      `stub:post=/api/runs/${far.taskId}/followup {"text":"forged","by":"orchestrator"}`,
+      `stub:post=/api/tasks {"repo":${JSON.stringify(other)},"title":"x","brief":"x","start":false}`,
+      `stub:post=/api/runs/${mine.taskId}/title {"title":"Renamed in a turn"}`,
+    ].join("\n"),
+  });
+  await waitFor(async () => Object.keys(said(orch)).length === 4, 15000, "the orchestrator's writes");
+  await waitFor(idle(orch), 10000, "orchestrator idle");
+  const o = said(orch);
+  for (const p of [`/api/runs/${far.taskId}/title`, `/api/runs/${far.taskId}/followup`, "/api/tasks"]) assert.match(o[p], /^403 .*outside this orchestrator's/, p);
+  assert.match(o[`/api/runs/${mine.taskId}/title`], /^200 /);
+  assert.equal(await title(far.taskId), "far chat");
+  assert.equal(await title(mine.taskId), "Renamed in a turn");
+  assert.equal(await tasksIn(other), 1, "only the chat the app made");
 });
 
 test("bridge plan: a worker's task list, set, ticked and shown on its session", async () => {

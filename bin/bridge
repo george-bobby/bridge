@@ -47,8 +47,8 @@ function baseUrl() {
   return `http://127.0.0.1:${port || 4319}`;
 }
 
-/** Who's calling: what the orchestrator merges or decides is tagged in the user's Activity. */
-const BY = process.env.BRIDGE_ROLE === "orchestrator" ? "orchestrator" : "";
+/** An orchestrator's chat id, sent as `by` on every write: the server keeps it to its own project's chats and repos. */
+const BY = process.env.BRIDGE_ROLE === "orchestrator" ? process.env.BRIDGE_TASK_ID || "" : "";
 /** Who decides an Inbox item: a session, never the user (the app sends no `by`). */
 const DECIDER = BY || "worker";
 
@@ -167,6 +167,7 @@ async function main() {
         opts,
         mode: flags.mode ? String(flags.mode) : undefined,
         start: !flags["no-start"],
+        by: BY,
       });
       console.log(`${out.taskId}  ${out.state}`);
       console.log(`  branch:   ${out.branch}`);
@@ -181,14 +182,14 @@ async function main() {
     }
     case "agent": {
       if (!pos[0] || !AGENTS.includes(pos[1])) die("agent <id> <claude|codex|cursor|devin> [--model m]");
-      const out = await call("POST", `/api/runs/${encodeURIComponent(pos[0])}/agent`, { agent: pos[1], model: typeof flags.model === "string" ? flags.model : "" });
+      const out = await call("POST", `/api/runs/${encodeURIComponent(pos[0])}/agent`, { agent: pos[1], model: typeof flags.model === "string" ? flags.model : "", by: BY });
       console.log(`${out.queued ? "queued" : "set"}: ${out.agent}${out.model ? ` (${out.model})` : ""} for the next turn`);
       return;
     }
     case "slack": {
       if (!pos[0]) die("slack <thread url>");
       const project = process.env.BRIDGE_PROJECT && process.env.BRIDGE_PROJECT !== "default" ? process.env.BRIDGE_PROJECT : undefined;
-      const out = await call("POST", "/api/runs", { url: pos[0], project });
+      const out = await call("POST", "/api/runs", { url: pos[0], project, by: BY });
       console.log(`${out.runId}  ${out.started ? "started" : out.created ? "created" : "already had a chat"}`);
       return;
     }
@@ -233,13 +234,13 @@ async function main() {
     }
     case "followup": {
       if (!pos[0] || !pos[1]) die('followup <id> "<message>"');
-      const out = await call("POST", `/api/runs/${encodeURIComponent(pos[0])}/followup`, { text: pos.slice(1).join(" "), mode: "queue" });
+      const out = await call("POST", `/api/runs/${encodeURIComponent(pos[0])}/followup`, { text: pos.slice(1).join(" "), mode: "queue", by: BY });
       console.log(out.held ? "queued: delivered once Bridge's server has restarted" : out.queued ? "queued: delivered when the worker's current turn ends" : "sent");
       return;
     }
     case "relaunch": {
       if (!pos[0]) die("relaunch <id>");
-      await call("POST", `/api/tasks/${encodeURIComponent(pos[0])}/relaunch`, { note: flags.note || "" });
+      await call("POST", `/api/tasks/${encodeURIComponent(pos[0])}/relaunch`, { note: flags.note || "", by: BY });
       console.log("relaunched");
       return;
     }
@@ -247,7 +248,7 @@ async function main() {
       const task = flags.task || process.env.BRIDGE_TASK_ID;
       if (!task) die("declare needs $BRIDGE_TASK_ID (set in harness sessions) or --task <id>");
       if (!pos[0]) die('declare waiting|resumed|phase "<text>"');
-      await call("POST", `/api/tasks/${encodeURIComponent(task)}/declare`, { state: pos[0], text: pos.slice(1).join(" ") });
+      await call("POST", `/api/tasks/${encodeURIComponent(task)}/declare`, { state: pos[0], text: pos.slice(1).join(" "), by: BY });
       console.log(`declared ${pos[0]}`);
       return;
     }
@@ -255,7 +256,7 @@ async function main() {
       const task = flags.task || process.env.BRIDGE_TASK_ID;
       if (!task) die("plan needs $BRIDGE_TASK_ID (set in harness sessions) or --task <id>");
       if (!pos[0]) die('plan set "<item>" "<item>" … | add "<item>" | start|done|skip <n> | clear');
-      const out = await call("POST", `/api/tasks/${encodeURIComponent(task)}/plan`, { op: pos[0], args: pos.slice(1) });
+      const out = await call("POST", `/api/tasks/${encodeURIComponent(task)}/plan`, { op: pos[0], args: pos.slice(1), by: BY });
       const mark = { completed: "x", in_progress: ">", cancelled: "-" };
       out.plan.forEach((x, i) => console.log(`${i + 1}. [${mark[x.status] || " "}] ${x.text}`));
       return;
@@ -264,7 +265,7 @@ async function main() {
       const task = flags.task || process.env.BRIDGE_TASK_ID;
       if (!task) die("artifact needs $BRIDGE_TASK_ID (set in harness sessions) or --task <id>");
       if (!pos[0]) die(`artifact <file> [--title "<t>"]\n${ARTIFACT_RULES}`);
-      const out = await call("POST", `/api/runs/${encodeURIComponent(task)}/artifact`, { path: path.resolve(pos[0]), title: typeof flags.title === "string" ? flags.title : "" });
+      const out = await call("POST", `/api/runs/${encodeURIComponent(task)}/artifact`, { path: path.resolve(pos[0]), title: typeof flags.title === "string" ? flags.title : "", by: BY });
       console.log(`showing "${out.title}" (${out.format}) beside the chat; edits to ${out.path} show live`);
       if (out.format === "html") console.log(ARTIFACT_RULES.split("\n").slice(1).join("\n"));
       return;
@@ -286,7 +287,8 @@ async function main() {
     }
     case "cleanup": {
       if (!pos[0]) die("cleanup <id> [--force]");
-      const out = await call("POST", `/api/tasks/${encodeURIComponent(pos[0])}/cleanup`, { force: !!flags.force });
+      if (flags.force && BY) die("cleanup --force is the app's: an orchestrator never deletes unpushed work, so say what's unpushed and leave it");
+      const out = await call("POST", `/api/tasks/${encodeURIComponent(pos[0])}/cleanup`, { force: !!flags.force, by: BY });
       console.log(`${out.removed ? "worktree removed" : out.note || "nothing to remove"}${out.branch ? `; branch ${out.branch} kept` : ""}${out.killed && out.killed.length ? `; stopped pids ${out.killed.join(", ")}` : ""}`);
       return;
     }

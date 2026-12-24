@@ -36,6 +36,9 @@
  *                             show it with `bridge artifact`, twice, as a Bash call
  *   stub:orphan=<seconds>     leave a `sleep` holding stdout open that long
  *                             after the stub itself exits
+ *   stub:post=<path> [json]   POST to Bridge's API from a child process, as a
+ *                             tool's curl would (Codex and Devin too); the
+ *                             answer is logged as `post` and `said`
  *
  * A message written mid-turn steers it, like Claude: during a wait it is read
  * at the wait's end (echoed back with --replay-user-messages, then "Steered:
@@ -187,6 +190,7 @@ async function turn(prompt) {
   if (d.ask) await ask(d.ask);
   if (d.tasks) await tasks();
   if (d.artifact) artifact();
+  posts(d);
   if (d.stream) await stream(Number(d.stream) || 20);
   if (d.edit) fs.writeFileSync("stub-edit.txt", "edited\n");
   if (d.append) fs.appendFileSync("stub-append.txt", `turn ${process.pid}\n`);
@@ -254,6 +258,15 @@ function artifact() {
   const run = (...a) => require("child_process").execFileSync(process.execPath, [bridge, "artifact", ...a], { encoding: "utf8" });
   const said = run(file) + run(file, "--title", "Latency by region");
   out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu-artifact", content: said }] } });
+}
+
+/** stub:post: each write from a child process of the session, the way a shell tool's curl reaches the API; status and body logged. */
+function posts(d) {
+  for (const spec of [].concat(d.post || []).filter((x) => x !== true)) {
+    const [p, ...body] = spec.split(" ");
+    const script = `fetch(process.env.BRIDGE_URL + ${JSON.stringify(p)}, { method: "POST", headers: { "Content-Type": "application/json" }, body: ${JSON.stringify(body.join(" ") || "{}")} }).then(async (r) => console.log(r.status + " " + (await r.text())))`;
+    rpcLog({ post: p, said: require("child_process").execFileSync(process.execPath, ["-e", script], { encoding: "utf8" }).trim() });
+  }
 }
 
 async function tasks() {
@@ -359,6 +372,7 @@ function codex() {
     note("item/started", { item: { type: "agentMessage", id: "m1", text: "" } });
     note("item/agentMessage/delta", { itemId: "m1", delta: "Codex stub " });
     if (d.wait) await sleep(Number([].concat(d.wait)[0]) * 1000);
+    posts(d);
     if (d.report && process.env.BRIDGE_REPORT) writeReport([].concat(d.report)[0], d);
     note("item/agentMessage/delta", { itemId: "m1", delta: "turn done." });
     note("item/completed", { item: { type: "agentMessage", id: "m1", text: "Codex stub turn done." } });
@@ -403,6 +417,7 @@ function devin() {
       return;
     }
     if (d.wait) await sleep(Number([].concat(d.wait)[0]) * 1000);
+    posts(d);
     if (d.report && process.env.BRIDGE_REPORT) writeReport([].concat(d.report)[0], d);
     words("turn done.");
     usage(1500, 30);

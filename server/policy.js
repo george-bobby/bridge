@@ -602,7 +602,8 @@ function serviceWrite(url, { method = "POST", text = null, script = false } = {}
  * The writes a session may make to the dashboard: what bin/bridge sends.
  * Every other write is the app's (Settings, .env, restart, Slack replies,
  * answering an ask), or a session could relax its own policy, post to Slack
- * as you or approve its own tool calls.
+ * as you or approve its own tool calls. Each route keeps an orchestrator's
+ * write to its scope by the `by` it sends (server/roster.js).
  */
 const BRIDGE_WRITES = [
   /^\/api\/tasks$/,
@@ -613,6 +614,18 @@ const BRIDGE_WRITES = [
 ];
 /** Writes only an orchestrator session makes: `bridge archive|unarchive|stop|rename|move`. */
 const ORCHESTRATOR_WRITES = [/^\/api\/runs\/[^/]+\/(archive|stop|title|board|pin)$/];
+
+/**
+ * Why the server refuses a write it traced to a session (server/caller.js), or
+ * "": a session may use bin/bridge's routes (ORCHESTRATOR_WRITES only as an
+ * orchestrator) and `/api/restart` (`npm restart` runs scripts/idle.js);
+ * everything else is the app's, whatever agent the session runs on.
+ */
+function sessionRefusal(p, role) {
+  if (BRIDGE_WRITES.some((re) => re.test(p)) || p === "/api/restart") return "";
+  if (ORCHESTRATOR_WRITES.some((re) => re.test(p))) return role === "orchestrator" ? "" : `${p} is the orchestrator's: ask ${USER} to do it from the app`;
+  return `${p} is the app's: a session writes only through bin/bridge, and ${USER} does the rest in the app`;
+}
 /** The calling session's role (`BRIDGE_ROLE`), set per check(). */
 let role = "";
 
@@ -949,4 +962,4 @@ function check(toolName, toolInput = {}, { policy = loadPolicy(), project = sess
   return null;
 }
 
-module.exports = { check, loadPolicy, pushBranch, DEFAULT_POLICY };
+module.exports = { check, loadPolicy, pushBranch, sessionRefusal, DEFAULT_POLICY, BRIDGE_WRITES, ORCHESTRATOR_WRITES };
