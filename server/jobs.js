@@ -45,7 +45,9 @@
  *
  * With a live stdin the child doesn't exit on its own: it waits for more
  * input. `result` is the signal to close stdin, and that is the only way a
- * job ends cleanly — see `wire()`.
+ * job ends cleanly — see `wire()`. Not while a background command or
+ * subagent still runs: Claude starts a turn of its own once it finishes, and
+ * that turn's permission prompts need stdin like any other.
  */
 
 const { spawn, execFile, execFileSync } = require("child_process");
@@ -1719,6 +1721,26 @@ function wire(child, runId, msgId, kind, gate = null) {
   // Results of a turn held open for a steer, summed into the final one.
   const carry = { text: "", durationMs: 0, turns: 0 };
 
+  /* -- ending stdin ---------------------------------------------------------
+   * Claude outlives its `result` while a background command or subagent runs
+   * (`background_tasks_changed` lists them on every change), then starts a
+   * turn of its own to read them. Its permission prompts and a stop_task need
+   * stdin: once it has ended Claude fails them at once ("Tool permission
+   * request failed: AbortError: Stream closed"). So stdin is kept open until
+   * none runs and a turn's result ends it, or 30s after the last with no turn. */
+  let background = 0;
+  let keptOpen = false;
+  let inTurn = false;
+  const endInput = () => {
+    keptOpen = background > 0;
+    if (keptOpen) return;
+    try {
+      child.stdin.end();
+    } catch {
+      /* already gone; `close` is on its way */
+    }
+  };
+
   let compacted = null;
   function handle(ev) {
     if (ev.type === "control_request" && (ev.request || {}).subtype === "can_use_tool") {
@@ -1742,6 +1764,19 @@ function wire(child, runId, msgId, kind, gate = null) {
       return;
     }
 
+    if (ev.type === "system" && ev.subtype === "background_tasks_changed") {
+      background = Array.isArray(ev.tasks) ? ev.tasks.length : 0;
+      if (!background && keptOpen && !inTurn && owner) {
+        clearTimeout(owner.linger);
+        owner.linger = setTimeout(endInput, 30000);
+        owner.linger.unref();
+      }
+      return;
+    }
+    if (ev.type === "system" && ev.subtype === "init") {
+      inTurn = true;
+      if (keptOpen && owner) clearTimeout(owner.linger);
+    }
     if (ev.type === "system" && ev.subtype === "init" && ev.bridgeAgent && ev.session_id) {
       commit((m, run) => {
         run.agentSessions = { ...(run.agentSessions || {}), [ev.bridgeAgent]: ev.session_id };
@@ -1864,6 +1899,7 @@ function wire(child, runId, msgId, kind, gate = null) {
     }
 
     if (ev.type === "result") {
+      inTurn = false;
       // A steer the session hasn't read yet runs next, in this process: the
       // turn goes on. If it never comes back (a CLI that doesn't echo), the
       // turn ends as usual after a while.
@@ -1875,9 +1911,7 @@ function wire(child, runId, msgId, kind, gate = null) {
         clearTimeout(owner.linger);
         owner.linger = setTimeout(() => {
           owner.live = false;
-          try {
-            child.stdin.end();
-          } catch {}
+          endInput();
         }, 15000);
         owner.linger.unref();
         return;
@@ -1885,16 +1919,12 @@ function wire(child, runId, msgId, kind, gate = null) {
       // The turn is over, but the child is not: with a live stdin it waits for
       // another message forever. Closing stdin (not at spawn: it is how a
       // permission prompt is answered) lets it exit ~1s later, which fires
-      // `close` and finish() below.
+      // `close` and finish() below; kept open while a background task runs.
       if (owner) {
         owner.live = false;
         clearTimeout(owner.linger);
       }
-      try {
-        child.stdin.end();
-      } catch {
-        /* already gone; `close` is on its way */
-      }
+      endInput();
       const failed = ev.subtype && ev.subtype !== "success";
       const jr = running.get(runId);
       if (jr) jr.result = { failed: !!failed, text: String(ev.result || "").slice(-2000), subtype: ev.subtype || "" };

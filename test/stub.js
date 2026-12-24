@@ -32,6 +32,10 @@
  *                             a tool call and its result, a second call's text
  *   stub:tasks                run a subagent (its own tool call) and a background
  *                             command, with the task_* events Claude sends
+ *   stub:background=<seconds> start a background command and end the turn; when
+ *                             it finishes, a turn of its own asks for a ticket
+ *                             write, which fails as Claude's does ("Stream
+ *                             closed") if stdin has ended by then
  *   stub:artifact             write chart.html in the chat's artifacts folder and
  *                             show it with `bridge artifact`, twice, as a Bash call
  *   stub:orphan=<seconds>     leave a `sleep` holding stdout open that long
@@ -74,6 +78,8 @@ if (process.argv.includes("--version")) {
 const out = (o) => process.stdout.write(JSON.stringify(o) + "\n");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let waitingAnswer = null;
+let inputClosed = false;
+let background = null; // stub:background's command, until the turn that reads it is done
 const replay = process.argv.includes("--replay-user-messages");
 let steerBox = null; // messages steered into the wait in progress
 const echo = (content) => replay && out({ type: "user", isReplay: true, message: { role: "user", content } });
@@ -186,6 +192,7 @@ async function turn(prompt) {
   }
   if (d.ask) await ask(d.ask);
   if (d.tasks) await tasks();
+  if (d.background) backgroundTask(Number([].concat(d.background)[0]) || 1);
   if (d.artifact) artifact();
   if (d.stream) await stream(Number(d.stream) || 20);
   if (d.edit) fs.writeFileSync("stub-edit.txt", "edited\n");
@@ -278,6 +285,29 @@ async function tasks() {
   out({ type: "system", subtype: "task_notification", task_id: "bg1", tool_use_id: "tu-bg", status: "completed", output_file: file, summary: "Background command \"Build\" completed (exit code 0)" });
 }
 
+/** Like Claude: the process outlives the turn's result while the command runs, then a turn of its own reads it. */
+function backgroundTask(seconds) {
+  const task = { task_id: "bg2", task_type: "local_bash", description: "Watch CI" };
+  out({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "tu-bg2", name: "Bash", input: { command: "gh pr checks 1 --watch", run_in_background: true } }] } });
+  out({ type: "system", subtype: "task_started", tool_use_id: "tu-bg2", is_backgrounded: true, ...task });
+  out({ type: "system", subtype: "background_tasks_changed", tasks: [task] });
+  out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu-bg2", content: "Command running in background with ID: bg2." }] } });
+  background = sleep(seconds * 1000).then(() => (busy = busy.then(afterBackground)));
+}
+
+async function afterBackground() {
+  out({ type: "system", subtype: "task_notification", task_id: "bg2", tool_use_id: "tu-bg2", status: "completed", summary: 'Background command "Watch CI" completed (exit code 0)' });
+  out({ type: "system", subtype: "background_tasks_changed", tasks: [] });
+  out({ type: "system", subtype: "init", session_id: "stub" });
+  // Claude Code's sendRequest: `if (this.inputClosed) throw new AbortError("Stream closed")`, before anything is written.
+  if (inputClosed) {
+    out({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "tu-late", name: "Bash", input: { command: "gh issue create --title stub" } }] } });
+    out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu-late", is_error: true, content: "Tool permission request failed: AbortError: Stream closed" }] } });
+    say("The ticket write failed: Stream closed.");
+  } else await ask(true);
+  return done("after the background command");
+}
+
 const MCP_STATUS = [
   { name: "stub-tools", status: "connected", config: { type: "stdio", command: "stub-mcp", args: [] }, scope: "user", tools: [{ name: "echo", annotations: { readOnly: true } }] },
   { name: "claude.ai Docs", status: "connected", config: { type: "claudeai-proxy", url: "https://docs.example/mcp", id: "x" }, scope: "claudeai", tools: [{ name: "search", annotations: {} }] },
@@ -305,7 +335,7 @@ function claude() {
       } else if (m.type === "control_request" && m.request && m.request.subtype === "mcp_status") {
         out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response: { mcpServers: MCP_STATUS } } });
       } else if (m.type === "control_request" && m.request && (m.request.subtype === "mcp_toggle" || m.request.subtype === "stop_task")) {
-        if (process.env.STUB_LOG) fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ control: m.request }) + "\n");
+        if (process.env.STUB_LOG) fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ control: m.request, env: { BRIDGE_TASK_ID: process.env.BRIDGE_TASK_ID } }) + "\n");
         out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response: {} } });
       } else if (m.type === "control_response" && waitingAnswer) {
         const r = waitingAnswer;
@@ -319,7 +349,12 @@ function claude() {
       }
     }
   });
-  process.stdin.on("end", () => busy.then(() => process.exit(0)));
+  process.stdin.on("end", () => {
+    inputClosed = true;
+    Promise.resolve(background)
+      .then(() => busy)
+      .then(() => process.exit(0));
+  });
 }
 
 const rpcLog = (o) => process.env.STUB_LOG && fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ ...o, pid: process.pid, env: { BRIDGE_ROLE: process.env.BRIDGE_ROLE, BRIDGE_TASK_ID: process.env.BRIDGE_TASK_ID } }) + "\n");

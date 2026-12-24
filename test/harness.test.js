@@ -990,6 +990,23 @@ test("subagents and background commands become tasks, apart from the parent's st
   assert.equal((await api("GET", `/api/runs/${t.taskId}/tasks/nope/output`)).status, 404);
 });
 
+test("a background command that outlives the turn keeps the session's stdin: it can be stopped, and the turn it starts can still ask", async () => {
+  const t = await spawnTask("outlived", "stub:background=3\nstub:report=ready-for-review");
+  const reply = async () => (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((x) => x.role === "assistant").pop();
+  await waitFor(async () => {
+    const m = await reply();
+    return m.state === "done" && (m.tasks || []).some((x) => x.id === "bg2" && x.status === "running");
+  }, 10000, "the turn's result, its command still running");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/tasks/bg2/stop`)).ok, true);
+  await waitFor(() => stubLines(t.taskId).some((l) => l.control && l.control.subtype === "stop_task" && l.control.task_id === "bg2"), 5000, "stop_task reaching the session");
+  const ask = await waitFor(async () => (await api("GET", `/api/runs/${t.taskId}`)).run.pendingAsk, 10000, "the later turn's ask");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/answer`, { askId: ask.id, behavior: "allow" })).ok, true);
+  await waitFor(idle(t.taskId), 10000, "the session ending after that turn");
+  const steps = JSON.stringify((await reply()).steps);
+  assert.ok(steps.includes("answer: allow"), steps);
+  assert.ok(!steps.includes("Stream closed"), steps);
+});
+
 /** The app's Delta.apply (app/Sources/Bridge/Core.swift), for the test below. */
 function applyDelta(d, run) {
   const m = [...run.messages].reverse().find((x) => x.id === d.msgId);
