@@ -538,10 +538,13 @@ function checkRetries() {
         r.checks++;
       })
       .catch((e) => {
-        // It can't go again (cut since, or busy): what waited for it goes now.
+        // It couldn't go again (busy, or cut since): it's yours, and what waited for it goes now.
+        tasks.appendEvent({ taskId: runId, name: "retry-failed", text: e.message });
+        const text = `${agents.AGENTS[r.agent].label} answers again, but its failed turn couldn't run again (${e.message})`;
+        if (projects.isOrchestrator(runId)) eventLine(runId, "outcome", `**agent-error** · ${text}`);
+        else outcome(runId, "agent-error", { text });
         forget(runId);
         jobs.drain(runId);
-        tasks.appendEvent({ taskId: runId, name: "retry-failed", text: e.message });
       });
   }
 }
@@ -552,7 +555,14 @@ async function again(runId, r) {
   // Nothing to run again: a turn since ended well, or the chat was cleared.
   if (!reply || reply.state !== "error") return void forget(runId);
   const note = `Retried automatically: ${label} answers again${r.why ? ` (it had failed: ${r.why})` : ""}`;
-  if (!(reply.steps || []).length) await retry(runId, { message: reply.id, note });
+  // A turn with no prompt of its own (a relaunch that started the task again) is resumed too.
+  let asWas = !(reply.steps || []).length;
+  try {
+    if (asWas) retryPlan(store.loadRun(runId), reply.id);
+  } catch {
+    asWas = false;
+  }
+  if (asWas) await retry(runId, { message: reply.id, note });
   else await resume(runId, { note });
 }
 

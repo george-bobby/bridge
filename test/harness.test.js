@@ -696,6 +696,19 @@ test("a turn Devin fails shows its words, gets no nudge, and runs again on its o
   assert.ok(stubLines(t.taskId).some((l) => l.prompt && l.prompt.includes("<instructions>")), "a fresh session gets the instructions");
 });
 
+test("a relaunch that fails too, having no prompt of its own, goes again as a relaunch once the agent answers", async (t0) => {
+  t0.after(up);
+  down();
+  const t = await worker("devin down twice", "stub:report=ready-for-review", { agent: "devin", permissionMode: "bypassPermissions" });
+  await waitFor(statusIs(t.taskId, "retrying"), 15000, "retrying");
+  // Resume from the Inbox while it waits: yours goes at once, and fails the same way.
+  assert.equal((await api("POST", `/api/tasks/${t.taskId}/relaunch`, {})).ok, true);
+  await waitFor(async () => (await replies(t.taskId)).filter((m) => m.state === "error").length === 2 && !(await api("GET", "/api/state")).jobs.running.includes(t.taskId), 15000, "the second failure");
+  up();
+  await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "relaunched once Devin answers");
+  assert.ok(!eventsOf(t.taskId).some((e) => e.name === "retry-failed"));
+});
+
 test("a Devin prompt refused mid-session runs again in the same session, sent once", async (t0) => {
   t0.after(up);
   const t = await spawnTask("devin resumes", "stub:report=ready-for-review", { opts: { agent: "devin", permissionMode: "bypassPermissions" } });
