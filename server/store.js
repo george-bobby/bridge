@@ -832,8 +832,37 @@ function parseSlackLink(link) {
   };
 }
 
+// A message's "Copy link", top-level or a reply; a channel's link (no `/p…`) is no thread.
+const SLACK_THREAD = /https:\/\/[\w.-]*slack\.com\/archives\/[A-Z0-9]+\/p\d{16}(?:\?[^\s<>|()[\]"'`]*)?/;
+// An issue's link, with or without its title's slug, a comment's anchor or a query.
+const LINEAR_ISSUE = /https:\/\/linear\.app\/[\w-]+\/issue\/([A-Za-z][A-Za-z0-9]*-\d+)(?:\/([\w-]*))?[^\s<>|()[\]"'`]*/;
+
 /**
- * Open (or create) the chat for a pasted Slack link.
+ * What New task starts a worker on: the first Linear issue link in the text,
+ * else its first Slack thread link (an issue wins: it is the ticket, and
+ * Linear names its branch; the thread is still in the words). `words` is the
+ * whole text when it holds more than the link, as written; `title` its first
+ * line that isn't a link or a file. Null with neither link.
+ */
+function linkIn(text) {
+  const t = String(text || "").trim();
+  const issue = LINEAR_ISSUE.exec(t);
+  const hit = issue || SLACK_THREAD.exec(t);
+  if (!hit) return null;
+  const url = hit[0].replace(/[.,;:!?]+$/, "");
+  const rest = t.replace(url, "").trim();
+  return {
+    kind: issue ? "linear" : "slack",
+    url,
+    ...(issue ? { key: issue[1].toUpperCase(), slug: issue[2] || "" } : {}),
+    words: rest ? t : "",
+    title: require("./tasks").firstLine(rest.replace(/https?:\/\/\S+/g, " ")).replace(/\s+/g, " ").replace(/^[\s.,;:!?()<>|-]+|[\s.,;:!?()<>|-]+$/g, ""),
+  };
+}
+
+/**
+ * Open (or create) the chat for a pasted Slack link: the thread's chat, or a
+ * new one beside it (`<ts>-2`, …) once that one is archived.
  *
  * Nothing is fetched here — this process holds no Slack credentials beyond
  * the user's token. The chat starts as just the link; the caller fills in who
@@ -841,10 +870,13 @@ function parseSlackLink(link) {
  */
 function createFromLink(link) {
   const parsed = parseSlackLink(link);
-  const id = safeId(parsed.threadTs);
-  if (!id) throw new Error("bad thread id in that link");
-  const existing = loadRun(id);
-  if (existing) return { run: existing, created: false };
+  const base = safeId(parsed.threadTs);
+  if (!base) throw new Error("bad thread id in that link");
+  let id = base;
+  for (let n = 2, existing; (existing = loadRun(id)); n++) {
+    if (!existing.archivedAt) return { run: existing, created: false };
+    id = `${base}-${n}`;
+  }
   const run = blankRun(id, {
     channelId: parsed.channelId,
     threadTs: parsed.threadTs,
@@ -889,5 +921,6 @@ module.exports = {
   searchRuns,
   appendMessage,
   parseSlackLink,
+  linkIn,
   createFromLink,
 };

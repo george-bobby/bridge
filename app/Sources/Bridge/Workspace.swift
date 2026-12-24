@@ -460,9 +460,9 @@ struct SlackView: View {
                         Button { model.open(s.id) } label: { Label("Open session", systemImage: "bubble.left.and.text.bubble.right") }.buttonStyle(LButton())
                     } else {
                         Menu {
-                            ForEach(model.projects) { p in Button(p.name) { Task { await model.startSlack(model.slackSelected, project: p.id) } } }
+                            ForEach(model.projects) { p in Button(p.name) { Task { await model.startLink(model.slackSelected, project: p.id) } } }
                         } label: { Label("Start session", systemImage: "play") } primaryAction: {
-                            Task { await model.startSlack(model.slackSelected, project: model.projectFilter) }
+                            Task { await model.startLink(model.slackSelected, project: model.projectFilter) }
                         }
                         .menuStyle(.button).buttonStyle(LButton(.primary)).fixedSize()
                     }

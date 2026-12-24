@@ -9,7 +9,12 @@ Press `⌘N` (or New task in the sidebar), pick the project and describe what yo
 - **Plan with the orchestrator**: it writes the brief, picks the agent and starts the worker.
 - **Start it now**: a worker starts on your text right away. Choose where it works (a new worktree off a base branch, fetched fresh from origin when it has it, named if you like; an existing worktree; or the local checkout, which edits your main checkout), and its agent, model, thinking and permissions.
 
-Paste a Slack thread link instead and the page opens the thread's chat and starts a worker on it (see [Connecting Slack](slack.md)). Closing the page keeps your draft.
+Paste a Slack thread or Linear issue link instead, alone or with instructions before or after it, and one card naming it takes the place of the two choices. Start starts a worker on it right away, with the agent and permissions you pick: it reads the thread or issue, works it the way its project does and reports back, with your instructions in its brief.
+
+- **A Linear issue**: the worker is named after the issue and works on Linear's branch name. With a Slack thread in the text too, it starts on the issue and reads the thread as well.
+- **A Slack thread**: a message's link, top-level or a reply in the thread. A thread that already has a chat opens that chat, and your instructions become its next message; once you archive that chat, the link starts a new one. A channel's link is no thread, so it starts a task like any other text. See [Connecting Slack](slack.md).
+
+Closing the page keeps your draft.
 
 Other ways to start a worker:
 

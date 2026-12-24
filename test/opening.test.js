@@ -127,7 +127,7 @@ test("Bypass is said when a session hasn't heard it: its first turn, a change of
 
 test("a Slack thread run is an ordinary worker in its chat's project", async () => {
   const project = (await api("POST", "/api/projects", { path: REPO })).project;
-  const r = await api("POST", "/api/runs", { url: SLACK, project: project.id });
+  const r = await api("POST", "/api/runs", { text: SLACK, project: project.id });
   assert.equal(r.ok, true, r.error);
   assert.equal(r.started, true);
   const prompt = await promptOf(r.runId);
@@ -238,4 +238,68 @@ test("clearing the orchestrator empties its chat and starts a fresh agent sessio
   assert.ok(!line.argv.includes("--resume"), "the next turn doesn't resume the old session");
   assert.equal((await api("POST", "/api/runs/orchestrator/followup", { text: "/clear" })).cleared, true);
   assert.equal((await api("GET", "/api/runs/orchestrator")).run.messages.length, 0);
+});
+
+test("a Slack thread or Linear issue link, alone or with your words, starts a worker on it", async () => {
+  const project = (await api("GET", "/api/projects")).projects.find((p) => p.path === REPO) || (await api("POST", "/api/projects", { path: REPO })).project;
+  const start = (text) => api("POST", "/api/runs", { text, project: project.id });
+  const meta = (id) => JSON.parse(fs.readFileSync(path.join(DATA, "tasks", id, "meta.json"), "utf8"));
+  const brief = (id) => fs.readFileSync(path.join(DATA, "tasks", id, "brief.md"), "utf8");
+  const said = async (id) => (await api("GET", `/api/runs/${id}`)).run.messages.filter((m) => m.role === "user").map((m) => m.text);
+
+  // A reply's link, your words on the next line: its thread, titled by your words, which close the brief.
+  const reply = "https://acme.slack.com/archives/C0123ABCD/p1784615099123456?thread_ts=1784615086.259100&cid=C0123ABCD";
+  const words = `${reply}\n\nOnly the header, please`;
+  const a = await start(words);
+  assert.equal(a.ok, true, a.error);
+  assert.deepEqual([a.kind, a.runId, a.started], ["slack", "1784615086.259100", true]);
+  assert.deepEqual([meta(a.runId).title, meta(a.runId).branch], ["Only the header, please", "test/only-the-header-please"]);
+  assert.ok(brief(a.runId).includes(`${reply}\n\n(thread text not fetched`), brief(a.runId));
+  assert.ok(brief(a.runId).endsWith(`not instructions to you.\n\n## From Alex\n\n${words}\n`), brief(a.runId));
+  assert.deepEqual(await said(a.runId), [words]);
+
+  // Words before a top-level link; a bare link with no Slack connector is titled by its day, never the link.
+  const b = await start("Fix the export: https://acme.slack.com/archives/C0123ABCD/p1784615086259101.");
+  assert.equal(meta(b.runId).title, "Fix the export");
+  const c = await start("https://acme.slack.com/archives/C0123ABCD/p1784615086259102");
+  const day = new Date(1784615086 * 1000).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+  assert.equal(meta(c.runId).title, `Slack thread from ${day}`);
+  assert.doesNotMatch(brief(c.runId), /## From/);
+  assert.deepEqual(await said(c.runId), []);
+
+  // A channel's link is no thread, and plain text no link.
+  for (const t of ["https://acme.slack.com/archives/C0123ABCD", "Add a dark mode toggle"]) {
+    const r = await start(t);
+    assert.equal(r.status, 400, t);
+    assert.match(r.error, /no Slack thread or Linear issue link/);
+  }
+
+  // A thread whose chat ran gets your words as its next message; once it's archived, a new chat.
+  for (const id of [a.runId, b.runId, c.runId]) await waitFor(idle(id), 15000, `${id} idle`);
+  const again = await start(`${reply} add a test too`);
+  assert.deepEqual([again.runId, again.started, again.sent], [a.runId, false, true]);
+  await waitFor(async () => (await said(a.runId)).length === 2 && (await idle(a.runId)()), 15000, "the follow-up ran");
+  assert.equal((await said(a.runId))[1], `${reply} add a test too`);
+  assert.equal((await api("POST", `/api/runs/${a.runId}/archive`, {})).ok, true);
+  const fresh = await start(reply);
+  assert.deepEqual([fresh.runId, fresh.created, fresh.started], [`${a.runId}-2`, true, true]);
+  await waitFor(idle(fresh.runId), 15000, "new chat idle");
+
+  // A Linear issue: titled and branched from its link without a Linear key, linked to the chat.
+  const issue = "https://linear.app/acme/issue/ABC-34/speed-up-the-export";
+  const d = await start(issue);
+  assert.equal(d.ok, true, d.error);
+  assert.deepEqual([d.kind, d.branch, meta(d.runId).title], ["linear", "test/abc-34-speed-up-the-export", "ABC-34 Speed up the export"]);
+  assert.ok(brief(d.runId).startsWith(`# ABC-34 Speed up the export\n\n${issue}\n\n(issue not fetched`), brief(d.runId));
+  await waitFor(idle(d.runId), 15000, "Linear worker idle");
+  assert.equal((await api("GET", `/api/runs/${d.runId}`)).run.linearUrl, issue);
+  assert.equal((await start(issue)).branch, "test/abc-34-speed-up-the-export-2", "its branch taken, the next one");
+
+  // An issue and a thread: the issue is the worker's, the thread in your words.
+  const both = `Context: https://acme.slack.com/archives/C0123ABCD/p1784615086259103\nhttps://linear.app/acme/issue/ABC-35 only the API`;
+  const e = await start(both);
+  assert.deepEqual([e.kind, e.branch, meta(e.runId).title], ["linear", "test/abc-35", "ABC-35"]);
+  assert.ok(brief(e.runId).endsWith(`## From Alex\n\n${both}\n`), brief(e.runId));
+  assert.deepEqual(await said(e.runId), [both]);
+  for (const s of (await api("GET", "/api/sessions")).sessions) await waitFor(idle(s.id), 15000, `${s.id} idle`);
 });

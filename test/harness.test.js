@@ -2290,7 +2290,7 @@ test("an orchestrator writes only in its own project: every bin/bridge write ref
   // Every route bin/bridge writes to (policy.js BRIDGE_WRITES and ORCHESTRATOR_WRITES), on project A's chat or repo.
   const routes = [
     ["/api/tasks", { repo: REPO, title: "far spawn", brief: "x", start: false }],
-    ["/api/runs", { url: thread, project: proj.id }],
+    ["/api/runs", { text: thread, project: proj.id }],
     [`/api/runs/${t.taskId}/followup`, { text: "from afar", mode: "steer" }],
     [`/api/runs/${t.taskId}/agent`, { agent: "codex" }],
     [`/api/runs/${t.taskId}/artifact`, { path: html }],

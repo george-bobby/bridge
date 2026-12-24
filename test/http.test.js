@@ -86,7 +86,7 @@ test("without an Origin, a browser's Sec-Fetch-Site must be same-origin or none"
 });
 
 test("a body over the cap is refused and the server stays up", async () => {
-  const r = await request("/api/runs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ url: "x".repeat(3e6) }) });
+  const r = await request("/api/runs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: "x".repeat(3e6) }) });
   assert.notStrictEqual(r.status, 200);
   assert.strictEqual((await request("/api/state")).status, 200);
 });

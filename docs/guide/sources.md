@@ -25,6 +25,7 @@ Create a personal API key in Linear (Settings › Security & access › Personal
 
 - The Linear page shows the issues assigned to you, with sub-issues as a tree, as a list or a board, with filters and display options.
 - **Start** on an issue starts a session on it in its own worktree; right-click › Start Session With picks the agent. An issue with a session links to it.
+- Pasting an issue's link on the New task page starts one too, with your instructions beside it (see [Workers and sessions](workers.md)).
 - A project can file its issues under another team, or none at all (Settings › Projects).
 - A session linked to an issue shows the issue's status.
 

@@ -190,7 +190,7 @@ async function main() {
     case "slack": {
       if (!pos[0]) die("slack <thread url>");
       const project = process.env.BRIDGE_PROJECT && process.env.BRIDGE_PROJECT !== "default" ? process.env.BRIDGE_PROJECT : undefined;
-      const out = await call("POST", "/api/runs", { url: pos[0], project, by: BY });
+      const out = await call("POST", "/api/runs", { text: pos[0], project, by: BY });
       console.log(`${out.runId}  ${out.started ? "started" : out.created ? "created" : "already had a chat"}`);
       return;
     }

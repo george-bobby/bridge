@@ -781,10 +781,14 @@ function removeWorktree({ repo, worktree, force }) {
 const PATH_LINE = /^["']?(?:file:\/\/|~\/|\/)\S.*\.[A-Za-z0-9]{1,5}["']?$/;
 const ATTACHED = /^\[(Attached (image|file)|Referenced session)\b.*\]$/;
 const fileLine = (l) => PATH_LINE.test(l) || ATTACHED.test(l);
+/** The first line written: not a file, a bare path or a heading's #s; "" when there is none. */
+function firstLine(text) {
+  return (String(text || "").split("\n").map((l) => l.trim().replace(/^#+\s*/, "")).find((l) => l && !fileLine(l)) || "").slice(0, 80).trim();
+}
 function titleFrom(text) {
+  const pick = firstLine(text);
+  if (pick) return pick;
   const lines = String(text || "").split("\n").map((l) => l.trim().replace(/^#+\s*/, "")).filter(Boolean);
-  const pick = lines.find((l) => !fileLine(l));
-  if (pick) return pick.slice(0, 80).trim();
   if (lines.some((l) => /^\[Attached image/.test(l))) return "Attached image";
   return lines.length ? "Attached file" : "task";
 }
@@ -792,6 +796,7 @@ function titleFrom(text) {
 module.exports = {
   cap,
   firstUrl,
+  firstLine,
   titleFrom,
   DIR,
   paths,

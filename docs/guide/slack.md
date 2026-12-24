@@ -30,6 +30,6 @@ Nothing on Slack starts work on its own: a worker runs only on a thread you hand
 
 ## Workers on threads
 
-Paste a Slack thread link on the New task page, or Start session on a thread, and a worker starts on it in the project you pick: its brief is the thread link and the thread's text, and it works it like any other task, reporting back when it's done.
+Paste a Slack thread link on the New task page, alone or with your instructions, or Start session on a thread, and a worker starts on it in the project you pick: its brief is the thread link, the thread's text and your instructions, and it works it like any other task, reporting back when it's done. The chat is named after the thread's first message; without a token Bridge can't read it, so the chat takes your instructions' first line, or the thread's day, and the worker reads the thread itself.
 
 Workers read threads through Claude Code's own Slack connector, so to have one pick up a later reply, tell it in its chat; your token powers Bridge's own pages and replies.

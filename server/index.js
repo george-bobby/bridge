@@ -115,29 +115,41 @@ const byOf = (body, req) => (req.session ? (projects.isOrchestrator(req.session)
 /* -------------------------------------------------------------- job opts */
 
 /**
- * Open (or create) the chat for a Slack link and start a worker on it unless
- * a job already ran there. Shared by a pasted link and `bridge slack`.
+ * A worker from text holding a Linear issue or Slack thread link (New task,
+ * the Slack page's Start, `bridge slack`; `store.linkIn` picks the link). An
+ * issue gets a new worker; a thread opens its chat, starting a worker unless
+ * a job already ran there, and what you wrote beside the link goes in the
+ * brief, or to a chat that already ran as your next message.
  */
-async function chatFromLink(link, { project, by = "" } = {}) {
-  const { run, created } = store.createFromLink(link);
+async function startFromText(text, { project, opts, by = "" } = {}) {
+  const link = store.linkIn(text);
+  if (!link) throw new Error("no Slack thread or Linear issue link in that: copy a Slack message's link, or a Linear issue's");
+  if (link.kind === "linear") {
+    const out = await harness.spawnLinear(link, { project, opts });
+    return { kind: "linear", runId: out.taskId, created: true, started: true, state: out.state, branch: out.branch };
+  }
+  const { run, created } = store.createFromLink(link.url);
   // A thread that already has a chat is an orchestrator's only inside its scope.
   const why = !created && by && roster.refuse(by, run.runId);
   if (why) throw Object.assign(new Error(why), { status: 403 });
   if (created && project) store.setProject(run.runId, String(project));
   // With the Slack connector on, the chat starts knowing who asked and what.
   if (created && slack.configured()) {
-    const about = await slack.describeThread(store.parseSlackLink(link)).catch(() => null);
+    const about = await slack.describeThread(store.parseSlackLink(link.url)).catch(() => null);
     const fresh0 = about && store.loadRun(run.runId);
     if (fresh0) {
       Object.assign(fresh0, { who: about.who, channel: about.channel, text: about.text, userId: about.userId || "" });
       store.saveRun(fresh0);
     }
   }
-  // One that already ran opens as it is (spawnSlack would refuse it).
+  // One that already ran opens as it is (spawnSlack would refuse it), your words its next message.
   const fresh = store.loadRun(run.runId);
   const started = !jobs.isRunning(run.runId) && !store.hasSession(fresh) && fresh.action !== "running";
-  if (started) await harness.spawnSlack(run.runId);
-  return { runId: run.runId, created, started };
+  if (started) {
+    applyOpts(run.runId, opts);
+    await harness.spawnSlack(run.runId, { words: link.words, title: link.title });
+  } else if (link.words) await harness.followup(run.runId, link.words);
+  return { kind: "slack", runId: run.runId, created, started, sent: !started && !!link.words };
 }
 
 /** Fold a composer's picks into a chat before its job launches. Silent when
@@ -801,17 +813,15 @@ async function handle(req, res) {
     return;
   }
 
-  // --- a chat from a Slack link (pasted, or `bridge slack`) -----------------
-  // A link to a thread that already has a chat opens that chat rather than
-  // minting a second one; a new one gets its worker straight away.
+  // --- a worker from a Slack thread or Linear issue link (startFromText) ----
   if (req.method === "POST" && p === "/api/runs") {
     try {
       const body = JSON.parse((await readBody(req)) || "{}");
-      // An orchestrator's Slack worker starts in its own project.
+      // An orchestrator's Slack or Linear worker starts in its own project.
       const by = byOf(body, req);
       const scope = by ? roster.slackScope(by, body.project) : { project: body.project };
       if (scope.why) return sendJson(res, 403, { ok: false, error: scope.why });
-      const out = await chatFromLink(body.url, { project: scope.project, by });
+      const out = await startFromText(body.text, { project: scope.project, opts: body.opts, by });
       bus.broadcast("runs", { runs: store.listRunSummaries() });
       sendJson(res, 200, { ok: true, ...out });
     } catch (e) {

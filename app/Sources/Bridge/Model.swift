@@ -69,8 +69,12 @@ struct Session: Identifiable, Hashable {
     /// Memoised on its inputs: the board, sidebar and details ask for it per
     /// session on every render, and it's two regex scans.
     var issueKey: String {
+        // A branch names its issue first in its last part (Linear's `<you>/<key>-<slug>`):
+        // `slack-thread-from-dec-23` and `fix-header-2` name none.
+        let last = (branch.split(separator: "/").last.map(String.init) ?? "").uppercased()
+        let named = last.range(of: #"^[A-Z][A-Z0-9]{1,9}-\d+\b"#, options: .regularExpression).map { String(last[$0]) } ?? ""
         // A Linear link you set (or removed) by hand is the only one that counts.
-        let hay = linearSet ? linearUrl : [linearUrl, branch.uppercased(), title, text].joined(separator: " ")
+        let hay = linearSet ? linearUrl : [linearUrl, named, title, text].joined(separator: " ")
         return Memo.string(Memo.issueKeys, hay) {
             if let r = hay.range(of: #"/issue/[A-Za-z][A-Za-z0-9]{1,9}-\d+"#, options: .regularExpression) {
                 return String(hay[r].dropFirst(7)).uppercased()
@@ -1205,21 +1209,27 @@ final class AppModel {
             let d = String(link[r].dropFirst(2))
             ts = d.prefix(10) + "." + d.suffix(6)
         }
-        return ts.isEmpty ? nil : sessions.first { $0.id == ts }
+        guard !ts.isEmpty else { return nil }
+        // Its live chat: one archived leaves room for `<ts>-2`, … (store.createFromLink).
+        let chats = sessions.filter { $0.id == ts || $0.id.hasPrefix("\(ts)-") }
+        return chats.first { !$0.archived } ?? chats.first
     }
 
-    /// A Slack thread link: New task starts a worker on it instead.
-    static func isSlackThread(_ text: String) -> Bool {
-        text.trimmingCharacters(in: .whitespacesAndNewlines).range(of: #"^https://[^/]*slack\.com/archives/"#, options: .regularExpression) != nil
-    }
-
+    /// A worker from text with a Slack thread or Linear issue link in it (New task,
+    /// the Slack page's Start): a thread's chat opens rather than a second one, and
+    /// what you wrote beside the link goes in its brief, or to a chat that already
+    /// ran as your next message (server/index.js `startFromText`).
     @discardableResult
-    func startSlack(_ permalink: String, project: String? = nil) async -> Bool {
+    func startLink(_ text: String, project: String? = nil, opts: [String: Any] = [:]) async -> Bool {
         var ok = false
         await act {
-            var body: [String: Any] = ["url": permalink]
+            var body: [String: Any] = ["text": text]
             if let project { body["project"] = project }
+            if !opts.isEmpty { body["opts"] = opts }
             let out = try await API.post("/api/runs", body)
+            if out["kind"].string == "linear" { self.say("Worker started on \(out["branch"].string)") }
+            else if out["sent"].bool { self.say("Sent to the thread's chat") }
+            else if !out["started"].bool { self.say("This thread already has a chat") }
             self.open(out["runId"].string)
             ok = true
         }
@@ -2238,35 +2248,6 @@ final class AppModel {
 
     // MARK: creating work
 
-    /// The one box work starts from: a Slack thread link opens a chat and
-    /// starts a worker on it; anything else becomes a task, written up either
-    /// by the orchestrator or handed straight to a worker.
-    func create(_ text: String, direct: Bool, project: String?) async -> Bool {
-        let repo = project.flatMap { self.project($0)?.path } ?? ""
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { return false }
-        if Self.isSlackThread(t) { return await startSlack(t, project: project) }
-        var ok = false
-        await act {
-            if direct {
-                var body: [String: Any] = ["brief": t]
-                if !repo.isEmpty { body["repo"] = repo }
-                let out = try await API.post("/api/tasks", body)
-                self.say("Worker started on \(out["branch"].string)")
-                self.open(out["taskId"].string)
-            } else {
-                var orch = self.orchestratorId(project)
-                if !self.sessions.contains(where: { $0.id == orch }), let pid = project {
-                    orch = try await API.post("/api/projects/\(API.q(pid))/orchestrator")["runId"].string
-                }
-                try await API.post("/api/runs/\(API.q(orch))/followup", ["text": t, "mode": "queue"])
-                self.open(orch)
-            }
-            ok = true
-        }
-        return ok
-    }
-
     func askOrchestrator(_ text: String) async {
         await act {
             try await API.post("/api/runs/orchestrator/followup", ["text": text, "mode": "queue"])
@@ -2370,5 +2351,27 @@ final class AppModel {
         guard n != badgeShown else { return }
         badgeShown = n
         NSApp?.dockTile.badgeLabel = n > 0 ? "\(n)" : nil
+    }
+}
+
+/// A Linear issue or Slack thread link in New task's text, found as the server
+/// finds it (store.js `linkIn`): the first issue, else the first thread (a
+/// channel's link is none). `key` is the issue's ("WEB-131"), "" for a thread;
+/// `alone` when the text is only the link.
+struct TaskLink: Equatable {
+    let key: String
+    let alone: Bool
+    var slack: Bool { key.isEmpty }
+
+    static func find(in text: String) -> TaskLink? {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let issue = t.range(of: #"https://linear\.app/[\w-]+/issue/[A-Za-z][A-Za-z0-9]*-\d+(/[\w-]*)?[^\s<>|()\[\]"'`]*"#, options: .regularExpression)
+        guard let r = issue ?? t.range(of: #"https://[\w.-]*slack\.com/archives/[A-Z0-9]+/p\d{16}(\?[^\s<>|()\[\]"'`]*)?"#, options: .regularExpression) else { return nil }
+        let url = String(t[r]).replacingOccurrences(of: #"[.,;:!?]+$"#, with: "", options: .regularExpression)
+        var rest = t
+        if let u = rest.range(of: url) { rest.removeSubrange(u) }
+        let tail = url.components(separatedBy: "/issue/").last ?? ""
+        let key = issue == nil ? "" : tail.range(of: #"^[A-Za-z][A-Za-z0-9]*-\d+"#, options: .regularExpression).map { tail[$0].uppercased() } ?? ""
+        return TaskLink(key: key, alone: rest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 }
