@@ -438,6 +438,9 @@ struct SlackView: View {
     @ViewBuilder var thread: some View {
         if model.slackSelected.isEmpty {
             EmptyState(icon: "bubble.left.and.bubble.right", title: "Pick a thread", detail: "Read it here, reply as yourself, or start a session on it.")
+        } else if model.slackThread.isNull && !model.slackThreadError.isEmpty {
+            LoadError(title: "Couldn't load the thread", message: model.slackThreadError) { model.openThread(model.slackSelected) }
+                .frame(maxWidth: 460).padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else if model.slackThread.isNull {
             ProgressView().controlSize(.small).frame(maxWidth: .infinity, maxHeight: .infinity)
         } else {

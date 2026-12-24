@@ -71,11 +71,13 @@ function pulls() {
 }
 
 /** A PR's activity in `gh pr view --json` shape, run through the same
- *  shaping as the real one (server/changes.js). */
+ *  shaping as the real one (server/changes.js). One it doesn't know fails
+ *  the way gh does: another org's refuses this Mac's IP address. */
 function prActivity(url) {
-  const n = Number((String(url).match(/\/pull\/(\d+)/) || [])[1]);
-  const p = pulls().mine.concat(pulls().review, pulls().merged).find((x) => x.number === n);
-  if (!p) return null;
+  const [, owner, n] = String(url).match(/github\.com\/([^/]+)\/[^/]+\/pull\/(\d+)/) || [];
+  const p = owner === "acme" && pulls().mine.concat(pulls().review, pulls().merged).find((x) => x.number === Number(n));
+  if (!p && owner !== "acme") throw new Error(`GraphQL: Although you appear to have the correct authorization credentials, the \`${owner}\` organization has an IP allow list enabled, and your IP address is not permitted to access this resource. (repository)`);
+  if (!p) throw new Error(`GraphQL: Could not resolve to a PullRequest with the number of ${n}. (repository.pullRequest)`);
   const run = (name, conclusion, workflowName = "CI") => ({ __typename: "CheckRun", name, workflowName, status: conclusion ? "COMPLETED" : "IN_PROGRESS", conclusion: conclusion || "", detailsUrl: `${url}/checks` });
   const fixtures = {
     479: {

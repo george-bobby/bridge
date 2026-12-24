@@ -433,6 +433,7 @@ final class AppModel {
     }
     var slackUnread: Int { mentions.filter { $0.ts > slackSeen && $0.user != slack["userId"].string }.count }
     var slackThread: JSON = .null
+    var slackThreadError = ""
     var slackSelected = ""
     var sessions: [Session] = []
     var inbox: JSON = .null
@@ -528,6 +529,7 @@ final class AppModel {
     }
     /// GET /api/runs/:id/pr, by PR URL: review state, checks, comments.
     var prActivity: [String: JSON] = [:]
+    var prErrors: [String: String] = [:]
 
     func toggleSidebar() { withAnimation(M.snappy) { sidebarHidden.toggle() } }
 
@@ -1002,9 +1004,15 @@ final class AppModel {
     func openThread(_ permalink: String) {
         slackSelected = permalink
         slackThread = .null
+        slackThreadError = ""
         route = .slack
         Task {
-            do { slackThread = try await API.get("/api/slack/thread?url=\(API.q(permalink))") } catch { say(error.localizedDescription, bad: true) }
+            do {
+                let t = try await API.get("/api/slack/thread?url=\(API.q(permalink))")
+                if slackSelected == permalink { slackThread = t }
+            } catch {
+                if slackSelected == permalink { slackThreadError = error.localizedDescription }
+            }
         }
     }
 

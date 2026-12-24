@@ -17,6 +17,7 @@ struct MemoryView: View {
     @StateObject private var text = Box("")
     @StateObject private var saved = Box("")
     @StateObject private var loading = Box(false)
+    @StateObject private var failed = Box("")
     /// The project whose memories are loaded: `model.memoryProject` once any unsaved edits are settled.
     @StateObject private var shown = Box("")
 
@@ -150,6 +151,9 @@ struct MemoryView: View {
     @ViewBuilder var editor: some View {
         if selected.v.isEmpty {
             EmptyState(icon: "book.closed", title: "Pick a memory", detail: "Every agent reads these. Edit one and press ⌘S; approve a proposal to keep it.")
+        } else if !failed.v.isEmpty {
+            LoadError(title: "Couldn't open \(name)", message: failed.v) { read(selected.v) }
+                .padding(18).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         } else {
             TextEditor(text: $text.v)
                 .font(T.mono(12.5))
@@ -217,13 +221,23 @@ struct MemoryView: View {
     func open(_ key: String) {
         guard key != selected.v, leave() else { return }
         selected.v = key
+        read(key)
+    }
+
+    func read(_ key: String) {
         loading.v = true
+        failed.v = ""
         let proposed = key.hasPrefix("p:") ? "&proposed=1" : ""
         Task {
-            guard let f = try? await API.get("/api/memory/file?name=\(API.q(String(key.dropFirst(2))))\(proposed)&\(q)"), selected.v == key else { return }
-            text.v = f["text"].string
-            saved.v = text.v
-            loading.v = false
+            do {
+                let f = try await API.get("/api/memory/file?name=\(API.q(String(key.dropFirst(2))))\(proposed)&\(q)")
+                guard selected.v == key else { return }
+                text.v = f["text"].string
+                saved.v = text.v
+                loading.v = false
+            } catch {
+                if selected.v == key { failed.v = error.localizedDescription }
+            }
         }
     }
 

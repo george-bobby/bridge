@@ -35,6 +35,13 @@ Changes to `.env` (keys and overrides) apply when the server restarts: use **Sav
 - Settings › Agents lists what Bridge finds on your login shell's `PATH`. If an agent is installed elsewhere, add its folder with the `EXTRA_PATH` key in Settings › Advanced.
 - Sign in to the agent's own CLI, for example by running `claude` and logging in. Bridge uses each agent's own login.
 
+## A chat's pull request won't load
+
+The Details panel reads a chat's PR as its project's GitHub account (Settings › Projects), or gh's active one when the project has none, and says why when GitHub refuses:
+
+- **Can't see it**: that account has no access to the repo. Give the project an account that does.
+- **IP allow list**: the organization only accepts requests from addresses it lists. If your allowed route is a `gh` wrapper, put its folder first with the `EXTRA_PATH` key in Settings › Advanced, then restart the server.
+
 ## A worker stopped
 
 A restart waits for running turns, but one you force, one that waited ten minutes, a crash or a reboot can still stop a chat mid-turn. Its turn ends as stopped, keeps everything it streamed, and the chat says "Stopped by a server restart": the session didn't crash. A worker that was busy asks to be resumed in your Inbox: Resume carries on the same session, starting with a check of its git state. With relay on, Bridge resumes it for you and the chat says "Resumed automatically after a restart". Sending any stopped chat a message resumes it too.

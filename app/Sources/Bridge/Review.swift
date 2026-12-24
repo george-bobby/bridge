@@ -14,6 +14,7 @@ struct ChangesView: View {
     @StateObject private var message = Box("")
     @StateObject private var busy = Box("")
     @StateObject private var collapsed = Box(Set<String>())
+    @StateObject private var failed = Box("")
 
     var body: some View {
         let s = status.v
@@ -23,13 +24,16 @@ struct ChangesView: View {
                 Text(s["branch"].nonEmpty ?? "—").font(T.mono(12)).foregroundStyle(T.text2)
                 if s["unpushed"].int > 0 { Chip(text: "\(s["unpushed"].int) unpushed", icon: "arrow.up", tint: T.orange) }
                 if s["behind"].int > 0 { Chip(text: "\(s["behind"].int) behind", icon: "arrow.down", tint: T.accent) }
-                Text(verbatim: "\(s["files"].array.count) changed").font(T.ui(12)).foregroundStyle(T.text3)
+                if !s.isNull { Text(verbatim: "\(s["files"].array.count) changed").font(T.ui(12)).foregroundStyle(T.text3) }
                 Spacer()
                 IconButton(icon: "arrow.clockwise", help: "Refresh") { load() }
             }
             .padding(.horizontal, 16).frame(height: 40)
             Hairline()
-            if !s["repo"].bool && !s.isNull {
+            if s.isNull && !failed.v.isEmpty {
+                LoadError(title: "Couldn't read the changes", message: failed.v) { load() }
+                    .frame(maxWidth: 460).padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if !s["repo"].bool && !s.isNull {
                 EmptyState(icon: "folder.badge.questionmark", title: "Not a git checkout", detail: s["dir"].string)
             } else {
                 // Side by side when there's room; stacked in a narrow split pane.
@@ -100,7 +104,12 @@ struct ChangesView: View {
 
     func load() {
         Task {
-            if let s = try? await API.get("/api/runs/\(API.q(runId))/changes") { status.v = s }
+            do {
+                status.v = try await API.get("/api/runs/\(API.q(runId))/changes")
+                failed.v = ""
+            } catch {
+                failed.v = error.localizedDescription
+            }
             if selected.v.isEmpty, let first = status.v["files"].array.first?["path"].string { open(first) }
         }
     }

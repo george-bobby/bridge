@@ -1,6 +1,7 @@
 /**
  * Source Control for an orchestrator's checkout: ahead/behind, the commit
- * graph, fetch, fast-forward-only pull and sync, against a scratch remote.
+ * graph, fetch, fast-forward-only pull and sync, against a scratch remote;
+ * and the Details panel's PR activity, through a fake gh.
  */
 
 const test = require("node:test");
@@ -9,6 +10,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { execFileSync } = require("child_process");
+const env = require("../server/env");
 const changes = require("../server/changes");
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bridge-changes-")));
@@ -103,4 +105,44 @@ test("diff: an untracked file shows as added, but a linked folder can't lead out
   fs.symlinkSync(path.join(outside, "token.txt"), path.join(dir, "file-link.txt"));
   assert.equal(await changes.diff(dir, "file-link.txt"), "", "nor through a linked file");
   await assert.rejects(changes.diff(dir, "../outside-secrets/token.txt"), /outside the working folder/);
+});
+
+test("PR activity reads as the project's account, and a refusal comes back as one sentence with its fix", async (t) => {
+  const bin = path.join(tmp, "fake-gh");
+  const log = path.join(tmp, "fake-gh.log");
+  fs.mkdirSync(bin, { recursive: true });
+  const view = JSON.stringify({ number: 7, title: "Seven", url: "https://github.com/acme/web/pull/7", state: "OPEN", comments: [], reviews: [], statusCheckRollup: [] });
+  const walled = "GraphQL: Although you appear to have the correct authorization credentials, the `globex` organization has an IP allow list enabled, and your IP address is not permitted to access this resource. (repository)";
+  const script = [
+    "#!/bin/sh",
+    `echo "$GH_TOKEN|$1 $2" >> '${log}'`,
+    'case "$*" in',
+    `  "auth status --json hosts") echo '{"hosts":{"github.com":[{"login":"alex","active":true,"state":"success"},{"login":"alex-work","active":false,"state":"success"}]}}' ;;`,
+    '  "auth token --user alex-work --hostname github.com") echo tok-work ;;',
+    `  *globex*) echo '${walled}' >&2; exit 1 ;;`,
+    '  "pr view https://github.com/acme/web/pull/7 --json "*)',
+    `    if [ "$GH_TOKEN" = tok-work ]; then echo '${view}'; else echo "GraphQL: Could not resolve to a Repository with the name 'acme/web'. (repository)" >&2; exit 1; fi ;;`,
+    "  *) exit 1 ;;",
+    "esac",
+  ];
+  fs.writeFileSync(path.join(bin, "gh"), script.join("\n") + "\n", { mode: 0o755 });
+  const saved = [env.extraPath, process.env.PATH];
+  t.after(() => ([env.extraPath, process.env.PATH] = saved));
+  env.extraPath = bin;
+
+  await assert.rejects(changes.activity("https://github.com/globex/api/pull/12"), (e) => {
+    assert.match(e.message, /^globex allows only listed IP addresses, and this Mac's isn't one\. Put a gh wrapper .* first in Extra PATH \(Settings › Advanced\), then restart the server\.$/);
+    return true;
+  });
+  await assert.rejects(changes.activity("https://github.com/acme/web/pull/7"), /^Error: alex can't see #7 in acme\/web, or it doesn't exist\. In Settings › Projects/);
+  const { pr } = await changes.activity("https://github.com/acme/web/pull/7", { account: { login: "alex-work", host: "github.com" } });
+  assert.deepStrictEqual([pr.number, pr.title], [7, "Seven"]);
+  const calls = fs.readFileSync(log, "utf8");
+  assert.ok(calls.includes("tok-work|pr view"), "read with the project's token");
+  assert.ok(!calls.includes("auth switch"));
+
+  env.extraPath = path.join(tmp, "nothing-here");
+  process.env.PATH = "/nonexistent";
+  await assert.rejects(changes.activity("https://github.com/acme/web/pull/8"), /Bridge can't find gh\. Install it, or add its folder to Extra PATH/);
+  await assert.rejects(changes.activity("https://example.com/acme/web/pull/8"), /isn't a GitHub pull request link/);
 });

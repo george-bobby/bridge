@@ -351,7 +351,7 @@ struct AgentCards: View {
 
     func cards(_ agents: [AgentKind], min: CGFloat? = nil) -> some View {
         ForEach(agents) { a in
-            AgentCard(agent: a, list: store.list(a), checking: store.checking(a), on: store.selected == a.rawValue) {
+            AgentCard(agent: a, list: store.list(a), failed: store.error(a) != nil, checking: store.checking(a), on: store.selected == a.rawValue) {
                 store.selected = a.rawValue
             }
             .frame(minWidth: min)
@@ -362,6 +362,7 @@ struct AgentCards: View {
 struct AgentCard: View {
     let agent: AgentKind
     let list: JSON
+    let failed: Bool
     let checking: Bool
     let on: Bool
     let action: () -> Void
@@ -394,7 +395,9 @@ struct AgentCard: View {
     }
 
     @ViewBuilder func summary(servers: [MCPServer], enabled: Int, bad: Int) -> some View {
-        if list.isNull {
+        if list.isNull && failed {
+            Text("Couldn't load").font(T.ui(11.5)).foregroundStyle(T.orange)
+        } else if list.isNull {
             Text("Loading…").font(T.ui(11.5)).foregroundStyle(T.text3).shimmer()
         } else if !list["installed"].bool {
             Text("Not installed").font(T.ui(11.5)).foregroundStyle(T.text3)
@@ -443,7 +446,7 @@ struct AgentServers: View {
         let groups = ["Yours", "In this project", "From plugins", "claude.ai connectors"]
         VStack(alignment: .leading, spacing: 0) {
             if q.isEmpty, let err = store.error(agent) {
-                MCPLoadError(message: err) { Task { await store.load(agent, refresh: true) } }.padding(.bottom, 28)
+                LoadError(title: "Couldn't load the servers", message: err) { Task { await store.load(agent, refresh: true) } }.padding(.bottom, 28)
             } else if q.isEmpty && l.isNull {
                 ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(40)
             } else if q.isEmpty && !l["installed"].bool {
@@ -563,25 +566,30 @@ struct MCPRow: View {
     }
 }
 
-/// The list couldn't be read: why, and a way to try again.
-struct MCPLoadError: View {
-    var title = "Couldn't load the servers"
+/// A load that failed: what, why, and a way to try again, in place of what
+/// never came. `compact` stacks Retry under the message, for a narrow column
+/// (the Details panel) where a button beside it would squeeze the text.
+struct LoadError: View {
+    let title: String
     let message: String
+    var compact = false
     let retry: () -> Void
 
     var body: some View {
-        HStack(spacing: 12) {
-            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 13)).foregroundStyle(T.orange)
+        let shape = RoundedRectangle(cornerRadius: compact ? 9 : 10, style: .continuous)
+        HStack(alignment: compact ? .firstTextBaseline : .center, spacing: compact ? 8 : 12) {
+            Image(systemName: "exclamationmark.triangle.fill").font(.system(size: compact ? 11.5 : 13)).foregroundStyle(T.orange)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title).font(T.ui(12.5, .medium)).foregroundStyle(T.text)
-                Text(message).font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(3).fixedSize(horizontal: false, vertical: true)
+                Text(message).font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(compact ? nil : 3).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                if compact { Button("Retry", action: retry).buttonStyle(LButton(small: true)).padding(.top, 8) }
             }
             Spacer(minLength: 8)
-            Button("Retry", action: retry).buttonStyle(LButton())
+            if !compact { Button("Retry", action: retry).buttonStyle(LButton()) }
         }
-        .padding(14)
-        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(T.orange.opacity(0.06)))
-        .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).stroke(T.orange.opacity(0.25), lineWidth: 1))
+        .padding(compact ? 12 : 14)
+        .background(shape.fill(T.orange.opacity(0.06)))
+        .overlay(shape.stroke(T.orange.opacity(0.25), lineWidth: 1))
     }
 }
 

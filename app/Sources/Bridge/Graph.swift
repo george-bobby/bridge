@@ -18,12 +18,16 @@ struct SourceControlView: View {
     @StateObject private var busy = Box("")
     @StateObject private var collapsed = Box(Set<String>())
     @StateObject private var error = Box("")
+    @StateObject private var failed = Box("")
 
     var base: String { "/api/runs/\(API.q(runId))" }
 
     var body: some View {
         Group {
-            if !status.v.isNull && !status.v["repo"].bool {
+            if status.v.isNull && !failed.v.isEmpty {
+                LoadError(title: "Couldn't read the checkout", message: failed.v) { load() }
+                    .frame(maxWidth: 460).padding(24).frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else if !status.v.isNull && !status.v["repo"].bool {
                 EmptyState(icon: "folder.badge.questionmark", title: "Not a git checkout", detail: status.v["dir"].string)
             } else {
                 GeometryReader { g in
@@ -161,9 +165,14 @@ struct SourceControlView: View {
     func load() {
         if busy.v.isEmpty { busy.v = "load" }
         Task {
-            async let s = try? API.get("\(base)/changes")
+            async let s = API.get("\(base)/changes")
             async let g = try? API.get("\(base)/graph?limit=120")
-            if let s = await s { status.v = s }
+            do {
+                status.v = try await s
+                failed.v = ""
+            } catch {
+                failed.v = error.localizedDescription
+            }
             if let g = await g { graph.v = g }
             if busy.v == "load" { busy.v = "" }
             if pick.v.isEmpty, let f = status.v["files"].array.first?["path"].string { openFile(f) }

@@ -77,7 +77,7 @@ The info button beside the chat's title (or `⌥⌘I`) shows a worker's Details 
 
 - **Properties**: status (it follows a linked Linear issue unless you set it), project, branch, worktree, and any uncommitted or unpushed work
 - **Links**: every PR (the worker's own and the ones attached to its Linear issue), the Linear issue, the Slack thread, preview deployments and dev servers
-- **Pull request**: its state, checks, reviewers and conversation; with several PRs, pick which one from its header
+- **Pull request**: its state, checks, reviewers and conversation, read as the project's GitHub account; with several PRs, pick which one from its header. When GitHub won't answer, it says why and what to change, with Retry
 - **Tasks**: the agent's to-do list
 - **Report**: the worker's TL;DR in a few sentences, with its questions and requests called out
 - **Next step**: Start a worker on a Slack chat nothing has run on yet

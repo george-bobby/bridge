@@ -12,6 +12,7 @@ final class RulesFile: ObservableObject {
     @Published var home: [String] = []
     @Published var failed: [String] = []
     @Published var loaded = false
+    @Published var loadError = ""
 
     var dirty: Bool { text != saved }
     /// Who reads the rules: every agent from its own files, else Bridge's sessions (and why).
@@ -31,7 +32,10 @@ final class RulesFile: ObservableObject {
         loaded = true
     }
 
-    func load() async { apply(try? await API.get("/api/rules")) }
+    func load() async {
+        loadError = ""
+        do { apply(try await API.get("/api/rules")) } catch { loadError = error.localizedDescription }
+    }
 
     func post(_ body: [String: Any], done: String, _ model: AppModel) {
         let sent = text
@@ -60,11 +64,16 @@ struct RulesSettings: View {
             if Prefs.hit(q, RulesFile.words) {
                 VStack(alignment: .leading, spacing: 10) {
                     header
-                    MarkdownEditor(text: $rules.text, enabled: rules.loaded)
-                        .padding(8)
-                        .opacity(rules.loaded ? 1 : 0.5)
-                        .frame(maxWidth: .infinity, maxHeight: .infinity)
-                        .card(radius: 10)
+                    if !rules.loaded && !rules.loadError.isEmpty {
+                        LoadError(title: "Couldn't load the common rules", message: rules.loadError) { Task { await rules.load() } }
+                            .frame(maxHeight: .infinity, alignment: .top)
+                    } else {
+                        MarkdownEditor(text: $rules.text, enabled: rules.loaded)
+                            .padding(8)
+                            .opacity(rules.loaded ? 1 : 0.5)
+                            .frame(maxWidth: .infinity, maxHeight: .infinity)
+                            .card(radius: 10)
+                    }
                 }
                 // In a search's results the page scrolls: the editor gets a height of its own.
                 .frame(height: q.isEmpty ? nil : 460)

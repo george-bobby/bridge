@@ -127,9 +127,13 @@ extension AppModel {
     var usageProviders: [UsageProvider] { usage["providers"].array.map(UsageProvider.init) }
 
     func loadUsage() async {
-        let u = try? await API.get("/api/usage")
-        if let u { usage = u }
-        feedRead("usage", ok: u != nil)
+        do {
+            usage = try await API.get("/api/usage")
+            errors["usage"] = nil
+        } catch {
+            errors["usage"] = error.localizedDescription
+        }
+        feedRead("usage", ok: errors["usage"] == nil)
     }
 }
 
@@ -267,7 +271,13 @@ struct UsageView: View {
 
     var content: some View {
         VStack(alignment: .leading, spacing: 18) {
-            if model.usageProviders.isEmpty { ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(40) }
+            if model.usageProviders.isEmpty {
+                if let e = model.errors["usage"] {
+                    LoadError(title: "Couldn't read plan usage", message: e) { Task { await model.loadUsage() } }
+                } else {
+                    ProgressView().controlSize(.small).frame(maxWidth: .infinity).padding(40)
+                }
+            }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 360), spacing: 16, alignment: .top)], alignment: .leading, spacing: 16) {
                 ForEach(Array(model.usageProviders.enumerated()), id: \.element.id) { i, p in ProviderCard(provider: p).rise(i) }
             }
