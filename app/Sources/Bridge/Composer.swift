@@ -101,7 +101,7 @@ struct PickerField: NSViewRepresentable {
         f.isBordered = false
         f.drawsBackground = false
         f.focusRingType = .none
-        f.font = .systemFont(ofSize: 13)
+        f.font = .systemFont(ofSize: 13.z)
         f.placeholderString = placeholder
         f.usesSingleLineMode = true
         f.cell?.lineBreakMode = .byTruncatingTail
@@ -113,6 +113,7 @@ struct PickerField: NSViewRepresentable {
     func updateNSView(_ f: NSTextField, context: Context) {
         context.coordinator.parent = self
         if f.stringValue != text { f.stringValue = text }
+        if f.font?.pointSize != 13.z { f.font = .systemFont(ofSize: 13.z) }
         f.placeholderString = placeholder
     }
 

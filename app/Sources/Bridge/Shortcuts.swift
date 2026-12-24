@@ -47,6 +47,8 @@ struct Combo: Hashable {
         guard let c = e.characters(byApplyingModifiers: [])?.lowercased(), c.count == 1,
               !c.unicodeScalars.contains(where: CharacterSet.controlCharacters.contains) else { return nil }
         key = c
+        // ⌘+ is ⇧⌘= on most layouts: named by the + it types, the way menus show it.
+        if m.contains(.shift), e.charactersIgnoringModifiers == "+" { key = "+"; mods.remove(.shift) }
     }
 
     /// Modifiers in macOS's order, then the key: ⌃⌥⇧⌘K.
@@ -124,6 +126,9 @@ struct Hotkey: Identifiable {
         Hotkey("sidebar", "Show or hide the sidebar", "General", ["⌘B", "⌃⌘S"]) { $0.toggleSidebar(); return true },
         Hotkey("back", "Back", "General", ["⌘[", "⌃-"]) { $0.back(); return true },
         Hotkey("forward", "Forward", "General", ["⌘]", "⌃⇧-"]) { $0.forward(); return true },
+        Hotkey("zoom-in", "Zoom in", "General", ["⌘+", "⌘="]) { _ in Zoom.shared.step(1); return true },
+        Hotkey("zoom-out", "Zoom out", "General", ["⌘-"]) { _ in Zoom.shared.step(-1); return true },
+        Hotkey("zoom-reset", "Actual size", "General", ["⌘0"]) { _ in Zoom.shared.set(100); return true },
     ] + navOrder.enumerated().map { i, n in
         Hotkey(navId(n.label), n.label, "Go to", (i < 9 ? ["⌘\(i + 1)"] : []) + (n.route == .sessions ? ["⇧⌘E"] : [])) { $0.navigate(n.route); return true }
     } + [

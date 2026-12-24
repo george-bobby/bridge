@@ -62,6 +62,56 @@ enum Appearance {
     }
 }
 
+/// The app's zoom: ⌘+, ⌘− and ⌘0 (View › Zoom In, Zoom Out, Actual Size)
+/// and Settings › General › Zoom. One factor on every size: numbers in the
+/// code are points at 100%, fonts go through `T.ui`/`T.mono` and every other
+/// size through `.z`, so a body that reads it redraws when it changes
+/// (Observation). AppKit text follows `Zoom.changed`. UserDefaults `zoom`
+/// (percent); `BRIDGE_SNAPSHOT_ZOOM=150` sets it for a run without saving.
+@Observable final class Zoom {
+    static let shared = Zoom()
+    static let steps = [75, 85, 100, 115, 125, 150, 175, 200]
+    static let key = "zoom"
+    static let changed = Notification.Name("bridge.zoom")
+
+    private(set) var percent: Int
+    var factor: CGFloat { CGFloat(percent) / 100 }
+
+    private init() {
+        let run = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_ZOOM"].flatMap { Int($0) }
+        let saved = UserDefaults.standard.object(forKey: Self.key) as? Int
+        percent = [run, saved].compactMap { $0 }.first { Self.steps.contains($0) } ?? 100
+    }
+
+    func set(_ p: Int) {
+        guard Self.steps.contains(p), p != percent else { return }
+        percent = p
+        UserDefaults.standard.set(p, forKey: Self.key)
+        NotificationCenter.default.post(name: Self.changed, object: nil)
+    }
+
+    /// One step in (1) or out (-1), stopping at either end.
+    func step(_ by: Int) {
+        let i = Self.steps.firstIndex(of: percent) ?? Self.steps.firstIndex(of: 100) ?? 0
+        set(Self.steps[min(max(i + by, 0), Self.steps.count - 1)])
+    }
+}
+
+/// A size in points at 100%, at the app's zoom.
+extension Int { var z: CGFloat { CGFloat(self) * Zoom.shared.factor } }
+extension Double { var z: CGFloat { CGFloat(self) * Zoom.shared.factor } }
+extension CGFloat { var z: CGFloat { self * Zoom.shared.factor } }
+
+extension ControlSize {
+    /// A native control's size at the app's zoom: a step smaller below 90%,
+    /// a step larger from 120%, two from 160%.
+    var z: ControlSize {
+        let f = Zoom.shared.factor, all = ControlSize.allCases
+        guard let i = all.firstIndex(of: self) else { return self }
+        return all[min(max(i + (f < 0.9 ? -1 : f < 1.2 ? 0 : f < 1.6 ? 1 : 2), 0), all.count - 1)]
+    }
+}
+
 func hexColor(_ s: String, fallback: Color = T.text3) -> Color {
     let h = s.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
     guard h.count == 6, let v = UInt32(h, radix: 16) else { return fallback }
@@ -92,15 +142,19 @@ enum T {
     static let rim = Color(nsColor: NT.rim)
     static let codeBg = Color(nsColor: NT.codeBg)
 
-    static let lightsInset: CGFloat = 158
+    /// The window's layout, at the current zoom (`B` and every other number
+    /// are points at 100%). A page header clears the traffic lights, which
+    /// never zoom, and the sidebar/back/forward buttons, which do; the gap
+    /// round the content panel stays put with the lights.
+    static var lightsInset: CGFloat { Chrome.buttonsLeft + 74.z }
     static let panelInset: CGFloat = 8
-    static let headerHeight: CGFloat = 44
-    static let sidebarWidth: CGFloat = 264
+    static var headerHeight: CGFloat { 44.z }
+    static var sidebarWidth: CGFloat { 264.z }
     static let sideHover = Color.primary.opacity(0.055)
     static let sideSelected = Color.primary.opacity(0.10)
 
-    static func ui(_ size: CGFloat = 13, _ weight: Font.Weight = .regular) -> Font { .system(size: size, weight: weight) }
-    static func mono(_ size: CGFloat = 12, _ weight: Font.Weight = .regular) -> Font { .system(size: size, weight: weight, design: .monospaced) }
+    static func ui(_ size: CGFloat = 13, _ weight: Font.Weight = .regular) -> Font { .system(size: size.z, weight: weight) }
+    static func mono(_ size: CGFloat = 12, _ weight: Font.Weight = .regular) -> Font { .system(size: size.z, weight: weight, design: .monospaced) }
 }
 
 // MARK: - Status icon (Linear's workflow circles)

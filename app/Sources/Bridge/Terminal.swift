@@ -107,18 +107,24 @@ final class TermStore {
 }
 
 /// The terminal, dressed in the app's palette and monospaced font, and
-/// re-dressed when the appearance flips. It watches the processes it runs:
+/// re-dressed when the appearance or the zoom changes. It watches the processes it runs:
 /// SwiftTerm stops watching one as soon as its pty reads end of file, which
 /// an `exit` usually reaches first, and then never says it ended.
 final class BridgeTerminalView: LocalProcessTerminalView {
     /// The process whose end is reported (`processTerminated`, once); 0 once it ended or was stopped.
     private var current: pid_t = 0
+    private var zoomed: NSObjectProtocol?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
         optionAsMetaKey = true
         applyTheme()
+        zoomed = NotificationCenter.default.addObserver(forName: Zoom.changed, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { self?.applyTheme() }
+        }
     }
+
+    deinit { zoomed.map(NotificationCenter.default.removeObserver) }
 
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
@@ -176,7 +182,7 @@ final class BridgeTerminalView: LocalProcessTerminalView {
             effectiveAppearance.performAsCurrentDrawingAppearance { out = NSColor(c).usingColorSpace(.sRGB) ?? NSColor(c) }
             return out
         }
-        font = NSFont.monospacedSystemFont(ofSize: 12.5, weight: .regular)
+        font = NSFont.monospacedSystemFont(ofSize: 12.5.z, weight: .regular)
         nativeBackgroundColor = ns(T.panel)
         nativeForegroundColor = ns(T.text)
         caretColor = ns(T.accent)

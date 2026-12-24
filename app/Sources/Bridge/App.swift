@@ -313,6 +313,11 @@ struct BridgeCommands: Commands {
             HotkeyItem(model: model, id: "sidebar", title: "Toggle Sidebar", icon: "sidebar.left")
             HotkeyItem(model: model, id: "details", title: "Toggle Details", icon: "sidebar.right")
             Divider()
+            let zoom = Zoom.shared.percent
+            HotkeyItem(model: model, id: "zoom-reset", title: "Actual Size", icon: "1.magnifyingglass").disabled(zoom == 100)
+            HotkeyItem(model: model, id: "zoom-in", title: "Zoom In", icon: "plus.magnifyingglass").disabled(zoom == Zoom.steps.last)
+            HotkeyItem(model: model, id: "zoom-out", title: "Zoom Out", icon: "minus.magnifyingglass").disabled(zoom == Zoom.steps.first)
+            Divider()
         }
         CommandMenu("Go") {
             HotkeyItem(model: model, id: "palette", title: "Command Menu…", icon: "command")

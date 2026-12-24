@@ -131,6 +131,7 @@ struct SettingEntry {
 
     static let all: [SettingEntry] = [
         .init(pane: .general, title: "Theme", words: "appearance theme light dark mode system color", query: "theme"),
+        .init(pane: .general, title: "Zoom", words: "appearance zoom in out actual size bigger smaller larger text font scale percent", query: "zoom"),
         .init(pane: .general, title: "Hide merged chats", words: "appearance hide merged chats sidebar projects pr done", query: "hide merged"),
         .init(pane: .general, title: "Jump to the latest message when I send", words: "jump latest message send scroll end follow chat transcript", query: "jump latest"),
         .init(pane: .general, title: "Keep the Mac awake", words: "keep mac awake sleep idle caffeinate power", query: "awake"),
@@ -677,7 +678,7 @@ struct GeneralSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SSection(title: "Colors") { theme }
+            SSection(title: "Appearance") { theme }
             SSection(title: "Sidebar") { sidebar }
             SSection(title: "Chat") { chat }
             SSection(title: "This Mac") { mac }
@@ -692,6 +693,12 @@ struct GeneralSettings: View {
                     .init(id: "light", label: "Light", icon: "sun.max"),
                     .init(id: "dark", label: "Dark", icon: "moon"),
                 ], selection: Binding(get: { model.appearance }, set: { v in model.appearance = v }))
+            }
+        }
+        if Prefs.hit(q, "appearance zoom in out actual size bigger smaller larger text font scale percent") {
+            let k = KeyMap.shared
+            SRow(title: "Zoom", detail: "\(k.label("zoom-in")) and \(k.label("zoom-out")) step it, \(k.label("zoom-reset")) goes back to 100%") {
+                SSelect(value: "\(Zoom.shared.percent)", choices: Zoom.steps.map { ("\($0)", "\($0)%") }) { Zoom.shared.set(Int($0) ?? 100) }
             }
         }
     }

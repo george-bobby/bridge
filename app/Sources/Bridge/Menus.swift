@@ -11,7 +11,7 @@ enum Chrome {
     /// The vertical center every top-left control shares: the traffic lights
     /// and the sidebar/back/forward buttons. On the standard title-bar line
     /// next to the sidebar; on the page header's line when it's hidden.
-    static let top: CGFloat = 18
+    static var top: CGFloat { 18.z }
     static func center(sidebarHidden: Bool) -> CGFloat { sidebarHidden ? T.panelInset + T.headerHeight / 2 : top }
     static let lightsLeft: CGFloat = 18
     static let buttonsLeft: CGFloat = 84
