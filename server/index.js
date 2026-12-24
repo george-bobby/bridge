@@ -572,7 +572,7 @@ async function handle(req, res) {
     }
   }
 
-  // --- Settings › Skills and Settings › Plugins (server/customize.js) ---
+  // --- Settings › Skills, Settings › Plugins and Settings › Agents › Config (server/customize.js) ---
   if (p === "/api/customize/skills" || p.startsWith("/api/customize/")) {
     const customize = require("./customize");
     try {
@@ -592,6 +592,10 @@ async function handle(req, res) {
       }
       const agentPlugin = req.method === "POST" && p.match(/^\/api\/customize\/plugins\/(claude|codex|devin)$/);
       if (agentPlugin) return ok(await customize.agentPlugin(agentPlugin[1], String(body.action || ""), String(body.id || "")));
+      // Settings › Agents › Config: the app's alone (not in policy.js BRIDGE_WRITES); never logged.
+      const config = p.match(/^\/api\/customize\/config\/(claude|codex|cursor|devin)$/);
+      if (config && req.method === "GET") return ok(customize.readConfig(config[1]));
+      if (config && req.method === "POST") return ok(customize.writeConfig(config[1], { text: body.text, version: String(body.version || ""), force: body.force === true }));
       return sendJson(res, 404, { ok: false, error: `no customize route for ${req.method} ${p}` });
     } catch (e) {
       return sendJson(res, 400, { ok: false, error: String(e.message || e) });

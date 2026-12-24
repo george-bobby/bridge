@@ -991,7 +991,8 @@ function modalApp(id) {
 /* ------------------------------------------------- skills and plugins */
 
 /** A fake home with a few skills, for Settings › Skills (server/customize.js). */
-function seedSkills(h) {
+/** The demo's scratch home (customize.js): skills in every agent's folders, and each agent's config file. */
+function seedHome(h) {
   const skill = (rel, name, desc, body) => {
     const dir = path.join(h, rel, name);
     fs.mkdirSync(dir, { recursive: true });
@@ -1003,6 +1004,21 @@ function seedSkills(h) {
   skill(".agents/skills", "storefront-conventions", "House rules for the storefront repo: naming, tests, analytics events.", "# Storefront conventions\n\n- Events are `noun_verb` in snake case\n- Every checkout change gets an e2e test");
   skill(".codex/skills", "triage", "Sort a bug report into needs-repro, known, or ready to fix.", "# Triage");
   skill(".cursor/skills", "figma-to-code", "Turn a Figma frame into a React component with the design tokens.", "# Figma to code");
+  const file = (rel, text) => {
+    fs.mkdirSync(path.dirname(path.join(h, rel)), { recursive: true });
+    fs.writeFileSync(path.join(h, rel), text, { mode: 0o600 });
+  };
+  const json = (v) => JSON.stringify(v, null, 2) + "\n";
+  file(".claude/settings.json", json({
+    model: "opus",
+    permissions: { allow: ["Bash(npm test:*)", "Bash(git status)", "WebFetch(domain:docs.storefront.dev)"], deny: ["Read(./.env)", "Read(./secrets/**)"] },
+    env: { STOREFRONT_API: "https://api.storefront.dev" },
+    statusLine: { type: "command", command: "~/.claude/statusline.sh" },
+    includeCoAuthoredBy: false,
+  }));
+  file(".codex/config.toml", 'model = "gpt-6.1"\nmodel_reasoning_effort = "high"\napproval_policy = "on-request"\n\n[mcp_servers.github]\ncommand = "npx"\nargs = ["-y", "@modelcontextprotocol/server-github"]\n');
+  file(".cursor/cli-config.json", json({ version: 1, permissions: { allow: ["Shell(npm)", "Shell(git)"], deny: [] }, editor: { vimMode: false } }));
+  file(".config/devin/config.json", '// Devin CLI: model and look\n' + json({ agent: { model: "sonnet" }, theme_mode: "dark", show_path: true }));
 }
 
 function plugins() {
@@ -1313,4 +1329,4 @@ function changelog() {
   };
 }
 
-module.exports = { REPO, terminal, changes, archive, seed, writeSessions, seedSkills, plugins, pulls, linear, ports, stopServer, slack, usage, changelog, agents, prActivity, mcp, git, history, vercel, incidents, granola, granolaNote, datadog, tokens, modal, modalApp, permissions };
+module.exports = { REPO, terminal, changes, archive, seed, writeSessions, seedHome, plugins, pulls, linear, ports, stopServer, slack, usage, changelog, agents, prActivity, mcp, git, history, vercel, incidents, granola, granolaNote, datadog, tokens, modal, modalApp, permissions };
