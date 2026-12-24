@@ -41,6 +41,9 @@
  * Run as `codex exec …` (CODEX_BIN) it is Codex instead: the prompt on
  * stdin, `codex exec --json` events out, one process per turn; it honours
  * stub:wait and stub:report, and its thread id comes back on `resume <id>`.
+ * Run as `devin acp` (DEVIN_BIN) it is Devin: ACP's JSON-RPC on stdio, a
+ * session per process unless `session/load`ed (which replays a line first);
+ * a turn streams its words around stub:wait, and honours stub:report.
  *
  * `/compact` compacts (a compact_boundary event); the initialize handshake
  * answers with a small command and model list; `mcp_status` lists one
@@ -317,5 +320,59 @@ function claude() {
   process.stdin.on("end", () => busy.then(() => process.exit(0)));
 }
 
+/** `devin acp`: ACP on stdio. Each request it gets is logged (`acp`, its params). */
+function devin() {
+  let line = "";
+  let session = "";
+  const log = (o) => process.env.STUB_LOG && fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ ...o, pid: process.pid, env: { BRIDGE_ROLE: process.env.BRIDGE_ROLE, BRIDGE_TASK_ID: process.env.BRIDGE_TASK_ID } }) + "\n");
+  const reply = (id, result) => out({ jsonrpc: "2.0", id, result });
+  const update = (u) => out({ jsonrpc: "2.0", method: "session/update", params: { sessionId: session, update: u } });
+  const words = (text) => update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
+  const usage = (input, output) => update({ sessionUpdate: "usage_update", used: input + output, size: 262144, _meta: { "cognition.ai/inputTokens": input, "cognition.ai/outputTokens": output, "cognition.ai/cachedReadTokens": 1000 } });
+  const modes = { currentModeId: "accept-edits", availableModes: [] };
+  async function prompt(id, text) {
+    log({ prompt: text });
+    const d = /^\[harness\] Relay is on, so/.test(text) ? { report: "ready-for-review" } : directives(briefText(text) + "\n" + text);
+    update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Looking." } });
+    usage(1200, 20);
+    update({ sessionUpdate: "tool_call", toolCallId: "t1", title: "Ran ls", kind: "execute", rawInput: { command: "ls" }, _meta: { "cognition.ai/inferenceToolName": "exec" } });
+    update({ sessionUpdate: "tool_call_update", toolCallId: "t1", status: "completed", content: [{ type: "content", content: { type: "text", text: "a.txt" } }] });
+    words("Devin stub ");
+    if (d.wait) await sleep(Number([].concat(d.wait)[0]) * 1000);
+    if (d.report && process.env.BRIDGE_REPORT) writeReport([].concat(d.report)[0], d);
+    words("turn done.");
+    usage(1500, 30);
+    out({ jsonrpc: "2.0", method: "_cognition.ai/turn_stats", params: { sessionId: session, responseDimensions: [{ uid: "acu", kind: { type: "cumulativeMetric", value: 0.5 } }] } });
+    reply(id, { stopReason: "end_turn" });
+  }
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (c) => {
+    line += c;
+    let i;
+    while ((i = line.indexOf("\n")) >= 0) {
+      let m;
+      try {
+        m = JSON.parse(line.slice(0, i));
+      } catch {}
+      line = line.slice(i + 1);
+      if (!m || !m.method) continue;
+      const p = m.params || {};
+      if (m.method !== "initialize") log({ acp: m.method, params: { ...p, prompt: undefined } });
+      if (m.method === "initialize") reply(m.id, { protocolVersion: 1 });
+      else if (m.method === "session/new") {
+        session = `dv-${process.pid}`;
+        reply(m.id, { sessionId: session, modes, configOptions: [] });
+      } else if (m.method === "session/load") {
+        session = p.sessionId;
+        words("replayed from the last turn");
+        reply(m.id, { modes, configOptions: [] });
+      } else if (m.method === "session/prompt") prompt(m.id, (p.prompt || []).map((b) => b.text).join(""));
+      else reply(m.id, {});
+    }
+  });
+  process.stdin.on("end", () => process.exit(0));
+}
+
 if (process.argv[2] === "exec") codex();
+else if (process.argv[2] === "acp") devin();
 else claude();

@@ -386,6 +386,7 @@ enum Delta {
             if !ok { return nil }
         } else if !d["usage"].isNull, d["done"].isNull {
             m["usage"] = d["usage"]
+            if d["contextWindow"].double > 0 { m["contextWindow"] = d["contextWindow"] }
             msgs[k] = .obj(m)
             r["messages"] = .arr(msgs)
             return .obj(r)

@@ -225,6 +225,7 @@ const claude = (ago, steps, o = {}) => ({
   durationMs: o.ms || 0,
   turns: o.turns || 0,
   usage: { input: 0, output: o.out || 0, cacheRead: o.ctx || 0, cacheWrite: 0, thinking: 0, ...(o.ctx ? { context: o.ctx } : {}) },
+  ...(o.ctx ? { contextWindow: 200000 } : {}),
   workdir: o.workdir || REPO,
   ...(o.tasks ? { tasks: o.tasks } : {}),
 });

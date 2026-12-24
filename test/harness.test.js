@@ -55,8 +55,9 @@ const ENV = {
   BRIDGE_URL: URL_,
   BRIDGE_TASK_ID: "",
   BRIDGE_GH: path.join(tmp, "gh"),
-  // test/stub.js as Codex (`codex exec`).
+  // test/stub.js as Codex (`codex exec`) and Devin (`devin acp`).
   CODEX_BIN: path.join(tmp, "codex"),
+  DEVIN_BIN: path.join(tmp, "devin"),
   // A token in the developer's environment isn't one of the fake gh's accounts.
   GH_TOKEN: "",
 };
@@ -143,7 +144,7 @@ const digest = () => {
 test.before(async () => {
   makeRepo();
   fs.writeFileSync(ENV.BRIDGE_GH, `#!/bin/sh\nexec "${process.execPath}" "${path.join(__dirname, "gh.js")}" "$@"\n`, { mode: 0o755 });
-  fs.writeFileSync(ENV.CODEX_BIN, `#!/bin/sh\nexec "${process.execPath}" "${STUB}" "$@"\n`, { mode: 0o755 });
+  for (const bin of [ENV.CODEX_BIN, ENV.DEVIN_BIN]) fs.writeFileSync(bin, `#!/bin/sh\nexec "${process.execPath}" "${STUB}" "$@"\n`, { mode: 0o755 });
   fs.mkdirSync(DATA, { recursive: true });
   await startServer();
   await api("POST", "/api/projects", { path: REPO });
@@ -530,6 +531,34 @@ test("a Codex chat's next turn resumes its session in the same sandbox: exec's o
   assert.ok(next.indexOf("--add-dir") < next.indexOf("resume"), "so does --add-dir");
   assert.ok(next.includes(path.join(DATA, "tasks", t.taskId)), "its report's folder is writable in the sandbox");
   assert.equal(next[next.indexOf("resume") + 1], `th-${stubLines(t.taskId)[0].pid}`, "the same Codex session");
+});
+
+test("a Devin turn streams over ACP as it runs, and its next turn loads the same session in the chat's mode", async () => {
+  const t = await spawnTask("devin stream", "stub:wait=2\nstub:report=ready-for-review", { opts: { agent: "devin", permissionMode: "acceptEdits" } });
+  const last = async () => (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "assistant").pop();
+  await waitFor(async () => {
+    const m = await last();
+    return m && m.state === "running" && (m.steps || []).some((s) => s.kind === "text" && s.text === "Devin stub ");
+  }, 10000, "its first words, mid-turn");
+  await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "report");
+  await waitFor(idle(t.taskId), 5000, "idle");
+  const m = await last();
+  assert.equal(m.text, "Devin stub turn done.");
+  assert.deepEqual(m.steps.map((s) => `${s.kind}${s.name ? ` ${s.name}` : ""}`), ["thinking", "tool Bash", "text"]);
+  assert.equal(m.usage.context, 1500, "the last model call's prompt, not the turn's sum");
+  assert.equal(m.contextWindow, 262144, "Devin's own window for the model");
+  assert.equal(m.acu, 0.5);
+  const [first] = argvOf(t.taskId);
+  assert.deepEqual(first, ["acp", "--process-model", "in-process"]);
+
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/opts`, { opts: { permissionMode: "plan" } })).ok, true);
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "one more" })).ok, true);
+  await waitFor(() => stubLines(t.taskId).some((l) => l.prompt && l.prompt.includes("one more")), 10000, "the next turn");
+  await waitFor(idle(t.taskId), 10000, "idle");
+  const calls = stubLines(t.taskId).filter((l) => l.acp).map((l) => [l.acp, l.params.sessionId || "", l.params.modeId || ""]);
+  const session = `dv-${stubLines(t.taskId).find((l) => l.argv).pid}`;
+  assert.deepEqual(calls, [["session/new", "", ""], ["session/prompt", session, ""], ["session/load", session, ""], ["session/set_mode", session, "plan"], ["session/prompt", session, ""]]);
+  assert.ok(!(await last()).steps.some((s) => /replayed/.test(s.text || "")), "the loaded session's replay isn't this turn");
 });
 
 test("a usage limit and a dead worker each become an outcome", async () => {
