@@ -112,7 +112,7 @@ test("full access allows once what asks; a session Devin can't open fails the tu
   d.reply({});
   const evs = d.feed({ jsonrpc: "2.0", id: d.last().id, error: { code: -32016, message: "Session not found" } });
   assert.equal(evs.at(-1).subtype, "error");
-  assert.equal(evs.at(-1).result, "Devin session/load: Session not found");
+  assert.equal(evs.at(-1).result, "Session not found");
 
   const f = devin({ permissionMode: "bypassPermissions" });
   f.ad.prompt("Go.");
@@ -208,7 +208,7 @@ test("Codex resumes its thread in the chat's sandbox, a stop ends as stopped, an
   const gone = agents.adapter("codex", { send: (m) => sent.push(m), workdir: "/w", sessionId: "lost", permissionMode: "bypassPermissions" });
   gone.prompt("Go.");
   gone.line(JSON.stringify({ jsonrpc: "2.0", id: last().id, result: {} }));
-  assert.equal(gone.line(JSON.stringify({ jsonrpc: "2.0", id: last().id, error: { code: -32600, message: "thread not found" } })).at(-1).result, "Codex thread/resume: thread not found");
+  assert.equal(gone.line(JSON.stringify({ jsonrpc: "2.0", id: last().id, error: { code: -32600, message: "thread not found" } })).at(-1).result, "thread not found");
 });
 
 test("Cursor streams text and thinking as deltas; one model call's prompt is the window's fill; its 1M models say so in their name", () => {

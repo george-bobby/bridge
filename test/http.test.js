@@ -18,14 +18,17 @@ let server;
 /** Everything the server printed: a config's keys must never show up here. */
 let logged = "";
 
-// A chat from before the server kept seen times (data/seen.json).
-const writeRun = (id, updatedAt) => {
+// A chat from before the server kept seen times (data/seen.json): its run file carried its own `seenAt`.
+const writeRun = (id, updatedAt, seenAt) => {
   fs.mkdirSync(path.join(tmp, "data", "runs"), { recursive: true });
-  fs.writeFileSync(path.join(tmp, "data", "runs", `${id}.json`), JSON.stringify({ runId: id, who: id, createdAt: updatedAt, updatedAt, action: "done", messages: [{ id: "m1", role: "assistant", text: "done", state: "done", ts: updatedAt }] }));
+  fs.writeFileSync(path.join(tmp, "data", "runs", `${id}.json`), JSON.stringify({ runId: id, who: id, createdAt: updatedAt, updatedAt, ...(seenAt ? { seenAt } : {}), action: "done", messages: [{ id: "m1", role: "assistant", text: "done", state: "done", ts: updatedAt }] }));
 };
 
 test.before(async () => {
-  writeRun("earlier", Math.floor(Date.now() / 1000) - 600);
+  const t = Math.floor(Date.now() / 1000);
+  writeRun("earlier", t - 600, t - 500);
+  writeRun("unread", t - 600, t - 700);
+  writeRun("unopened", t - 600);
   server = spawn(process.execPath, [path.join(__dirname, "..", "server")], {
     env: { ...process.env, BRIDGE_DATA_DIR: path.join(tmp, "data"), BRIDGE_PORT: String(PORT), BRIDGE_ENV_FILE: path.join(tmp, "none.env"), BRIDGE_MCP_HOME: path.join(tmp, "home"), CLAUDE_CONFIG_DIR: path.join(tmp, "claude-home"), CLAUDE_BIN: path.join(__dirname, "stub.js"), PORT: "1" },
     stdio: ["ignore", "pipe", "pipe"],
@@ -197,9 +200,11 @@ test("a long chat comes a page at a time: its end with the whole chat's prompts,
   assert.deepStrictEqual([whole.run.messages.length, whole.from, whole.stamp], [80, undefined, undefined], "no `rows`: the whole run, as Paseo reads it");
 });
 
-test("the first boot counts every chat there as seen; one that ends later lights until opened", async () => {
+test("the first boot takes each chat's seen time from its run; one that ends later lights until opened", async () => {
   const unread = async (id) => JSON.parse((await request("/api/runs")).text).runs.find((r) => r.runId === id).unread;
-  assert.strictEqual(await unread("earlier"), false, "no dot for a chat from before seen times");
+  assert.strictEqual(await unread("earlier"), false, "seen after its last update: no dot");
+  assert.strictEqual(await unread("unread"), true, "updated after it was last seen: still unread");
+  assert.strictEqual(await unread("unopened"), true, "never opened: unread, as before seen times");
   assert.ok(JSON.parse(fs.readFileSync(path.join(tmp, "data", "seen.json"), "utf8")).earlier > 0);
   writeRun("later", Math.floor(Date.now() / 1000) + 5);
   assert.strictEqual(await unread("later"), true, "something new since boot");

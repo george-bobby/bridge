@@ -599,6 +599,17 @@ test("a Devin turn streams over ACP as it runs, and its next turn loads the same
   assert.ok(!(await last()).steps.some((s) => /replayed/.test(s.text || "")), "the loaded session's replay isn't this turn");
 });
 
+test("a Devin process that dies mid-turn says why: its error line, not its INFO, and no protocol words", async () => {
+  const t = await spawnTask("devin dies", "stub:exit", { opts: { agent: "devin", permissionMode: "acceptEdits" } });
+  await waitFor(async () => (await api("GET", `/api/runs/${t.taskId}`)).run.messages.some((m) => m.role === "assistant" && m.state === "error"), 15000, "the failed turn");
+  const m = (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((x) => x.role === "assistant").pop();
+  assert.equal(m.text, "Devin stub");
+  assert.match(m.error, /ERROR agent: Permission denied: not on your team's IP allowlist/);
+  assert.doesNotMatch(m.error, /INFO/);
+  await waitFor(idle(t.taskId), 10000, "idle");
+  await api("POST", `/api/runs/${t.taskId}/archive`, {});
+});
+
 test("an interrupted first Devin turn keeps its session: the message sent with the interrupt resumes it", async () => {
   const t = await spawnTask("devin interrupt", "stub:wait=4", { opts: { agent: "devin", permissionMode: "bypassPermissions" } });
   const replies = async () => (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "assistant");

@@ -437,17 +437,6 @@ const SEEN_FILE = path.join(DATA_DIR, "seen.json");
 let seenTimes = null;
 const seenMap = () => (seenTimes = seenTimes || readJson(SEEN_FILE, {}) || {});
 
-/** At boot, when there's no seen file yet: every chat there is counts as
- *  seen as of now, so none lights up for having no time. */
-function seedSeen() {
-  if (fs.existsSync(SEEN_FILE)) return;
-  ensureRunsDir();
-  const at = Math.floor(Date.now() / 1000);
-  seenTimes = {};
-  for (const f of fs.readdirSync(RUNS_DIR)) if (f.endsWith(".json") && !f.includes(".tmp-")) seenTimes[f.slice(0, -5)] = at;
-  writeJson(SEEN_FILE, seenTimes, { compact: true });
-}
-
 /** You've seen this chat up to now: clears its unread dot. Not activity: it
  *  must not reorder the sidebar, and it fires on every chat open and leave.
  *  True when its dot went out; nothing is written when nothing is new. */
@@ -556,10 +545,14 @@ function saveRun(run) {
  */
 function settleInterrupted() {
   ensureRunsDir();
+  // The first boot with seen times takes each chat's from the run file's own
+  // `seenAt` (0 for one never opened), so what was unread stays unread.
+  const seed = fs.existsSync(SEEN_FILE) ? null : {};
   for (const f of fs.readdirSync(RUNS_DIR)) {
     if (!f.endsWith(".json") || f.includes(".tmp-")) continue;
     const run = readJson(path.join(RUNS_DIR, f), null);
     if (!run || !run.runId) continue;
+    if (seed) seed[f.slice(0, -5)] = run.seenAt || 0;
     let dirty = !!run.pendingAsk;
     let stopped = false;
     delete run.pendingAsk;
@@ -593,6 +586,10 @@ function settleInterrupted() {
     }
     if (stopped) appendMessage(run, { role: "event", phase: "restart", text: "Stopped by a server restart (the session didn't crash)" });
     if (dirty) writeRun(run);
+  }
+  if (seed) {
+    seenTimes = seed;
+    writeJson(SEEN_FILE, seed, { compact: true });
   }
 }
 
@@ -870,7 +867,6 @@ module.exports = {
   saveRun,
   setBoard,
   markSeen,
-  seedSeen,
   setPinned,
   setLinks,
   prLinks,

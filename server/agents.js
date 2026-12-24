@@ -273,7 +273,8 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
     resulted = true;
     return [...p.close(), { type: "result", subtype: "success", result: last, duration_ms: Date.now() - started, usage, total_cost_usd: 0, ...(window ? { modelUsage: { [model || "codex"]: { contextWindow: window } } } : {}), ...extra }];
   };
-  const fail = (method, e) => (resulted ? [] : result({ subtype: "error", result: `Codex ${method}: ${e.message || "failed"}` }));
+  // What Codex said, never the protocol method it answered.
+  const fail = (_method, e) => (resulted ? [] : result({ subtype: "error", result: e.message || "Codex failed" }));
 
   // The thread id goes to the chat with the prompt, as Devin's does.
   const go = () => {
@@ -482,6 +483,9 @@ function devinSetting(uid, options) {
  * A permission request is refused, or allowed once in full access: no one can
  * be asked mid-turn, as in Devin's own headless mode.
  */
+/** ACP's stop reasons other than `end_turn`, in words, for a turn that stopped with nothing said. */
+const DEVIN_STOPS = { max_tokens: "Devin stopped at its output limit", max_turn_requests: "Devin stopped at its turn limit", refusal: "Devin refused to go on" };
+
 function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = "" }) {
   const started = Date.now();
   const rpc = client(send);
@@ -508,7 +512,8 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
       { type: "result", subtype: "success", result: said.trim() ? said : before, duration_ms: Date.now() - started, usage, total_cost_usd: 0, acu, ...(window ? { modelUsage: { [model || "devin"]: { contextWindow: window } } } : {}), ...extra },
     ];
   };
-  const fail = (method, e) => (resulted ? [] : result({ subtype: "error", result: `Devin ${method}: ${e.message || "failed"}${typeof e.data === "string" ? ` (${e.data})` : ""}` }));
+  // What Devin said (`message`; `data` when it's more than a kind's name), never the protocol method it answered.
+  const fail = (_method, e) => (resulted ? [] : result({ subtype: "error", result: `${e.message || "Devin failed"}${typeof e.data === "string" && /\s/.test(e.data) ? ` (${e.data})` : ""}` }));
 
   // The session, then its mode, its model and the prompt, one request at a time.
   const opened = (r, e) => {
@@ -537,7 +542,7 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
       const reason = r.stopReason || "end_turn";
       // Devin cancels the turn when Bridge stops it (SIGTERM): the stop says how it ended.
       if (reason === "cancelled") return p.close();
-      return reason === "end_turn" ? result() : result({ subtype: reason, result: said.trim() || before || `Devin stopped: ${reason}` });
+      return reason === "end_turn" ? result() : result({ subtype: reason, result: said.trim() || before || DEVIN_STOPS[reason] || "Devin stopped before the end of the turn" });
     })];
   };
 

@@ -1148,6 +1148,21 @@ function flushLive(runId) {
  * session emits dozens of events a second and each one would otherwise rewrite
  * the whole run file.
  */
+/** Result subtypes (Claude's, and Devin's stop reasons) in words. */
+const FAILURES = {
+  error_max_turns: "Stopped at the turn limit",
+  error_during_execution: "Failed partway through the turn",
+  error_max_budget_usd: "Stopped at the spending limit",
+  max_tokens: "Stopped at the output limit",
+  max_turn_requests: "Stopped at the turn limit",
+  refusal: "The model refused to go on",
+};
+
+/** The red line under a failed turn: an adapter's failure (`error`) says
+ *  what the agent's server wrote on stderr (its warnings and errors), the
+ *  rest what their subtype means; "" leaves the app's own words. */
+const failure = (subtype, stderr) => (subtype === "error" && String(stderr || "").trim().split("\n").slice(-3).join(" ")) || FAILURES[subtype] || "";
+
 function wire(child, runId, msgId, kind, gate = null) {
   let buf = "";
   let pendingWrite = null;
@@ -1920,7 +1935,7 @@ function wire(child, runId, msgId, kind, gate = null) {
         m.turns = (Number(ev.num_turns) || 0) + carry.turns;
         m.usage = kind === "compact" && compacted ? { input: compacted.post, output: 0, cacheRead: 0, cacheWrite: 0, thinking: 0, context: compacted.post } : final;
         if (contextWindow) m.contextWindow = contextWindow;
-        if (failed) m.error = ev.subtype;
+        if (failed) m.error = failure(ev.subtype, stderr);
         if (kind === "task") run.action = failed ? "error" : "acted";
       });
       push({

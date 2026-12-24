@@ -1365,11 +1365,10 @@ function proposalsChanged() {
 // The rules go into your home before any turn starts, so none carries them twice.
 rules.connect();
 
-// A first boot with seen times counts every chat there as read.
-store.seedSeen();
 // Every session died with the last process: settle what it left running
-// before the first render, start what a restart held, then recovery turns
-// lost workers into outcomes, and schedules run what came due meanwhile.
+// before the first render (and, on the first boot with seen times, seed
+// them from each chat's own), start what a restart held, then recovery
+// turns lost workers into outcomes, and schedules run what came due meanwhile.
 store.settleInterrupted();
 jobs.resumeHeld();
 harness.start();
