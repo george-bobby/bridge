@@ -71,6 +71,7 @@ The pickers under the message box set the chat's agent, model, thinking and fast
 
 - `⌘\` splits the page. Drag a session from the sidebar, or a tab, onto a pane; `⌥`-click a session, or choose Open to the Side, to open it in a new pane.
 - Each pane has its own header and tabs. Minimize one to a strip, or close it (`⇧⌘W`).
+- When the window can't give every pane room for a chat (a narrow window, a high zoom), the panes farthest from the one you're in show as strips until there's room; click one to bring it back.
 - A chat's Details sit folded under its pane: the strip shows its status, PR and issue, and a click (or `⌥⌘I`) unfolds them.
 - `⌥⌘←` and `⌥⌘→` move between panes; keys act on the focused one.
 

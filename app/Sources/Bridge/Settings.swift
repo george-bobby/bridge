@@ -521,9 +521,8 @@ struct EnvField: View {
         "LINEAR_API_KEY": "Personal API key",
         "BRIDGE_PORT": "Server port", "LAUNCHD_LABEL": "launchd label",
         "EXTRA_PATH": "Extra PATH", "MCP_READ_PREFIXES": "Read-only MCP prefixes",
-        "VERCEL_TOKEN": "Access token", "VERCEL_TEAM_ID": "Vercel team", "INCIDENT_API_KEY": "API key", "GRANOLA_API_KEY": "API key",
+        "INCIDENT_API_KEY": "API key", "GRANOLA_API_KEY": "API key",
         "DD_API_KEY": "API key", "DD_APP_KEY": "Application key", "DD_SITE": "Site",
-        "MODAL_TOKEN_ID": "Token ID", "MODAL_TOKEN_SECRET": "Token secret",
         "DEFAULT_DIR": "Default folder",
     ]
     static func title(_ key: String) -> String { titles[key] ?? key }

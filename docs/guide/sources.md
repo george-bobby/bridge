@@ -10,12 +10,13 @@ Vercel, Modal and AWS have no key: Bridge reads each one through its own command
 
 ## GitHub
 
-Bridge uses the GitHub CLI's login: run `gh auth login`, then click Check again in Settings › Sources › GitHub.
+Bridge uses the GitHub CLI's login: run `gh auth login`, then press ⇧⌘R (Reload Page Without Cache) in Settings › Sources › GitHub.
 
 The GitHub page lists your open pull requests, the reviews requested from you and what merged in the last 14 days, with their checks and preview deployments.
 
 - **Several accounts**: when `gh` is signed in to more than one account, the page lists the pull requests of all of them, each once, and your own show the avatar of the account that wrote them. The account menu in its header narrows it to one account for as long as the app is open; Settings › Sources › GitHub sets the default (All accounts, or one). An account that can't be read is a note above the list, and the others' pull requests still show.
 - **Per project**: Settings › Projects sets the account a project's workers commit, push and use `gh` as, without switching your active account.
+- **Narrow window**: in a narrow window or at a high zoom, a row drops its dev server, preview and issue chips first, then shows its review as an icon; hover it for the word.
 - **Right-click a PR**: Open in GitHub, Open Session, open its preview or local dev server, or copy its link, branch or reference. On your own open PR, Ask the Orchestrator to Fix CI, Resolve Comments or Fix Conflicts; on someone else's, to Review it.
 
 ## Linear
