@@ -97,3 +97,29 @@ test("half an emoji in a transcript never reaches the app as a lone surrogate", 
     assert.doesNotMatch(r.text, lone, p);
   }
 });
+
+test("a chat fetched with the stamp the app holds answers `same`; opening it never rewrites it", async () => {
+  const dir = path.join(tmp, "data", "runs");
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, "big.json");
+  const now = Math.floor(Date.now() / 1000);
+  const write = (text) => fs.writeFileSync(file, JSON.stringify({ runId: "big", who: "big", createdAt: now, updatedAt: now, messages: [{ id: "m1", role: "assistant", text, state: "done", ts: now }] }));
+  write("first");
+  const get = async (q = "") => JSON.parse((await request(`/api/runs/big${q}`)).text);
+  const full = await get();
+  assert.strictEqual(full.run.messages[0].text, "first");
+  assert.ok(full.stamp, "the answer carries the file's stamp");
+  const same = await get(`?have=${encodeURIComponent(full.stamp)}`);
+  assert.deepStrictEqual([same.same, same.run, typeof same.seq], [true, undefined, "number"]);
+  const before = fs.statSync(file);
+  const origin = { method: "POST", headers: { Origin: `http://127.0.0.1:${PORT}` } };
+  assert.strictEqual((await request("/api/runs/big/seen", origin)).status, 200);
+  assert.strictEqual((await request("/api/runs/big/seen", origin)).status, 200);
+  const after = fs.statSync(file);
+  assert.deepStrictEqual([after.ino, after.mtimeMs], [before.ino, before.mtimeMs], "seen leaves the run file alone");
+  assert.strictEqual((await get(`?have=${encodeURIComponent(full.stamp)}`)).same, true);
+  write("second");
+  const changed = await get(`?have=${encodeURIComponent(full.stamp)}`);
+  assert.strictEqual(changed.run.messages[0].text, "second");
+  assert.notStrictEqual(changed.stamp, full.stamp);
+});

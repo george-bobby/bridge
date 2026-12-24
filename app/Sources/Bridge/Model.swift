@@ -310,6 +310,46 @@ enum Route: Hashable {
 
 // MARK: - App state
 
+/// One chat's loaded run, observed on its own: a token streaming into one
+/// chat, or a chat loaded on hover, redraws only the views showing that chat.
+@MainActor
+@Observable
+final class RunBox {
+    private(set) var run: JSON = .null
+    /// The run file's stamp it was read at: the next fetch's `have`.
+    @ObservationIgnored var stamp = ""
+    /// The bytes it came as, for the cache's budget.
+    @ObservationIgnored var bytes = 0
+    /// Bumped with every new `run`: what the derived values below were read at.
+    @ObservationIgnored private var version = 0
+    @ObservationIgnored private var planAt: (Int, Plan)?
+    @ObservationIgnored private var tasksAt: (Int, [AgentTask])?
+
+    func set(_ run: JSON) {
+        self.run = run
+        version &+= 1
+    }
+
+    /// The agent's task list (Plan.swift), read once per run rather than on
+    /// every render of the pill and the Details section.
+    var plan: Plan {
+        let r = run
+        if let (v, p) = planAt, v == version { return p }
+        let p = Plan.of(r)
+        planAt = (version, p)
+        return p
+    }
+
+    /// Every subagent and background command, oldest first (Tasks.swift).
+    var tasks: [AgentTask] {
+        let r = run
+        if let (v, t) = tasksAt, v == version { return t }
+        let t = r["messages"].array.flatMap { $0["tasks"].array }.map(AgentTask.init)
+        tasksAt = (version, t)
+        return t
+    }
+}
+
 @MainActor
 @Observable
 final class AppModel {
@@ -485,10 +525,16 @@ final class AppModel {
     var loading: Set<String> = []
     var errors: [String: String] = [:]
 
-    var openRun: JSON = .null
-    /// Every loaded run by id: the open one and the ones shown in other panes.
-    var runs: [String: JSON] = [:]
-    func runData(_ id: String) -> JSON { id == openId ? openRun : runs[id] ?? .null }
+    /// Every chat's run by id, each observed on its own (`RunBox`).
+    @ObservationIgnored private var boxes: [String: RunBox] = [:]
+    func box(_ id: String) -> RunBox {
+        if let b = boxes[id] { return b }
+        let b = RunBox()
+        boxes[id] = b
+        return b
+    }
+    func runData(_ id: String) -> JSON { box(id).run }
+    func isLoaded(_ id: String) -> Bool { !(boxes[id]?.run.isNull ?? true) }
     /// Loaded task records (report, worktree) by id: the open one and the
     /// ones whose pane shows its details.
     var taskCache: [String: JSON] = [:]
@@ -1599,38 +1645,58 @@ final class AppModel {
         setRun(id, .obj(r))
     }
 
-    private func setRun(_ id: String, _ run: JSON) {
-        if id == openId { openRun = run }
-        runs[id] = run
-    }
+    private func setRun(_ id: String, _ run: JSON) { box(id).set(run) }
 
-    /// A fetched run (`{run, seq}`), with the deltas that came after it replayed.
+    /// A fetched run (`{run, stamp, seq}`, merged off the main thread), with
+    /// the deltas that came after it replayed; `same` keeps the one held.
     private func adopt(_ id: String, _ r: JSON) {
-        var run = r["run"]
+        let b = box(id)
         let seq = r["seq"].int
-        if var log = deltaLog[id] {
-            log.removeAll { $0["seq"].int <= seq }
-            for d in log { if let next = Delta.apply(d, to: run) { run = next } }
-            deltaLog[id] = log.isEmpty ? nil : log
+        if r["same"].bool {
+            // Dropped from the cache while the answer was on its way: read it whole.
+            guard !b.run.isNull else {
+                Task { await fetchRun(id) }
+                return
+            }
+            // Every delta up to `seq` is in the run held (it was on screen
+            // for them, or the file would have changed).
+            deltaLog[id]?.removeAll { $0["seq"].int <= seq }
+        } else {
+            var run = r["run"]
+            if var log = deltaLog[id] {
+                log.removeAll { $0["seq"].int <= seq }
+                for d in log { if let next = Delta.apply(d, to: run) { run = next } }
+                deltaLog[id] = log.isEmpty ? nil : log
+            }
+            b.stamp = r["stamp"].string
+            b.bytes = r["bytes"].int
+            setRun(id, run)
         }
-        setRun(id, run)
         queues[id] = r["queue"].array
         runOrder.removeAll { $0 == id }
         runOrder.append(id)
         trimRunCache()
     }
 
-    /// Chats opened earlier stay cached so switching back is instant; the
-    /// oldest beyond a few dozen go (never one on screen).
+    /// Chats opened earlier stay loaded so switching back is instant, up to
+    /// a budget of the bytes they came as (a decoded transcript is several
+    /// times that); the least recently opened go first, never one on screen.
     private func trimRunCache() {
-        guard runs.count > 40 else { return }
         let keep = paneRuns.union([openId])
-        for k in runOrder where !keep.contains(k) && runs.count > 30 {
-            runs[k] = nil
+        var total = runOrder.reduce(0) { $0 + (boxes[$1]?.bytes ?? 0) }
+        for k in runOrder where !keep.contains(k) && (total > 64_000_000 || runOrder.count > 40) {
+            guard let b = boxes[k] else { continue }
+            total -= b.bytes
+            // Freed off the main thread: a big transcript is a lot of nodes.
+            let old = b.run
+            DispatchQueue.global(qos: .utility).async { withExtendedLifetime(old) {} }
+            b.set(.null)
+            b.stamp = ""
+            b.bytes = 0
             deltaLog[k] = nil
             taskCache[k] = nil
+            runOrder.removeAll { $0 == k }
         }
-        runOrder.removeAll { runs[$0] == nil }
     }
     @ObservationIgnored private var runOrder: [String] = []
 
@@ -1649,13 +1715,31 @@ final class AppModel {
     }
 
     func fetchRun(_ id: String) async {
-        if let r = try? await API.get("/api/runs/\(API.q(id))") { adopt(id, r) }
+        let b = box(id)
+        if let r = try? await Self.load(id, have: b.run.isNull ? "" : b.stamp, held: b.run) { adopt(id, r) }
+    }
+
+    /// `GET /api/runs/:id`, off the main thread: `have` the stamp of the run
+    /// held, which comes back `same` when the file hasn't changed; a changed
+    /// one keeps the held copy of every message that didn't change, so the
+    /// views comparing them stop at the first pointer, and the duplicates are
+    /// freed here rather than on the main thread.
+    nonisolated static func load(_ id: String, have: String, held: JSON) async throws -> JSON {
+        let (r, bytes) = try await API.fetch("/api/runs/\(API.q(id))" + (have.isEmpty ? "" : "?have=\(API.q(have))"))
+        guard case .obj(var out) = r, !r["same"].bool else { return r }
+        out["bytes"] = .num(Double(bytes))
+        guard case .obj(var run) = r["run"], case .arr(var msgs)? = run["messages"] else { return .obj(out) }
+        let old = held["messages"].array
+        for i in msgs.indices where i < old.count && msgs[i] == old[i] { msgs[i] = old[i] }
+        run["messages"] = .arr(msgs)
+        out["run"] = .obj(run)
+        return .obj(out)
     }
 
     /// Hovering a chat in the sidebar loads it, so the click opens it already
     /// drawn (the cache is refreshed again on open).
     func prefetch(_ id: String) {
-        guard !id.isEmpty, id != openId, runs[id] == nil, !prefetching.contains(id) else { return }
+        guard !id.isEmpty, id != openId, !isLoaded(id), !prefetching.contains(id) else { return }
         prefetching.insert(id)
         Task {
             await fetchRun(id)
@@ -1673,11 +1757,15 @@ final class AppModel {
         route = .session(id)
         guard openId != id else { return }
         openId = id
-        openRun = runs[id] ?? .null
         openTask = taskCache[id] ?? .null
         Task {
             await refreshOpen()
             _ = try? await API.post("/api/runs/\(API.q(id))/seen")
+            // ⌥⌘↑/↓ step to these: loaded before they're asked for.
+            let order = chatOrder
+            if let i = order.firstIndex(of: id) {
+                for j in [i - 1, i + 1] where order.indices.contains(j) { prefetch(order[j]) }
+            }
         }
     }
 
@@ -1685,11 +1773,13 @@ final class AppModel {
     /// chats mid-request must never show one chat's run or report in another.
     func refreshOpen(task: Bool = true) async {
         let id = openId
-        guard !id.isEmpty, let r = try? await API.get("/api/runs/\(API.q(id))"), id == openId else { return }
+        guard !id.isEmpty else { return }
+        let b = box(id)
+        guard let r = try? await Self.load(id, have: b.run.isNull ? "" : b.stamp, held: b.run), id == openId else { return }
         adopt(id, r)
         await refreshPanes()
         guard task else { return }
-        let kind = r["run"]["kind"].string
+        let kind = runData(id)["kind"].string
         guard kind == "task" || kind == "slack" || kind.isEmpty else { return }
         let task = (try? await API.get("/api/tasks/\(API.q(id))")) ?? .null
         if id == openId { openTask = task; taskCache[id] = task }

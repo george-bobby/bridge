@@ -9,7 +9,7 @@ struct ChatView: View {
     let id: String
 
     var session: Session? { model.sessions.first { $0.id == id } }
-    var run: JSON { model.openRun }
+    var run: JSON { model.runData(id) }
 
     var body: some View {
         VStack(spacing: 0) {
@@ -291,14 +291,28 @@ struct LiveBadge: View {
 }
 
 struct Transcript: View {
-    @Environment(AppModel.self) var model
     let run: JSON
     let runId: String
     @StateObject private var holder = NavHolder()
 
     var body: some View {
+        TranscriptScroll(run: run, runId: runId, nav: holder.nav, selection: holder.selection, window: holder.nav.window)
+    }
+}
+
+/// The transcript itself, observing only its window (Messages.swift): a
+/// scroll or a flash never re-renders it.
+private struct TranscriptScroll: View {
+    @Environment(AppModel.self) var model
+    let run: JSON
+    let runId: String
+    let nav: MessageNav
+    let selection: TranscriptSelection
+    @ObservedObject var window: TranscriptWindow
+
+    var body: some View {
         let messages = run["messages"].array
-        let nav = holder.nav, selection = holder.selection
+        let from = window.start(messages)
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 26) {
@@ -316,10 +330,10 @@ struct Transcript: View {
                     }
                     let who = run["who"].string, channel = run["channel"].string
                     let lastTurn = messages.lastIndex { $0["role"].string == "assistant" } ?? -1
-                    ForEach(Array(messages.enumerated()), id: \.offset) { i, m in
+                    ForEach(from..<messages.count, id: \.self) { i in
                         // Equatable: while a reply streams only its own
                         // message re-renders, not every one above it.
-                        MessageView(m: m, who: who, channel: channel, runId: runId, last: i == lastTurn)
+                        MessageView(m: messages[i], who: who, channel: channel, runId: runId, last: i == lastTurn)
                             .equatable()
                             .background(FlashMark(flash: nav.flash, index: i))
                             .transition(.opacity.combined(with: .offset(y: 10)))
@@ -341,6 +355,10 @@ struct Transcript: View {
                 g.contentOffset.y + g.containerSize.height >= g.contentSize.height - 24
             } action: { _, bottom in
                 nav.bottomChanged(bottom)
+            }
+            // Scrolled by hand near the top of what's laid out: lay out more of the chat.
+            .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y < 600 } action: { _, near in
+                nav.topChanged(near)
             }
             // Streaming text, a new step or an ask card: stay at the end if you were there.
             // Shrinking too: rows measured shorter than guessed must not leave the view past the end.
@@ -458,7 +476,14 @@ struct AssistantMessage: View {
                 let steps = m["steps"].array
                 if steps.isEmpty && !m["text"].string.isEmpty { MarkdownText(text: m["text"].string) }
                 let tasks = m["tasks"].array
-                ForEach(Array(steps.enumerated()), id: \.offset) { _, s in StepView(step: s, runId: runId, tasks: tasks).equatable() }
+                if steps.count > 12 {
+                    // A long reply's steps are built as they scroll into view:
+                    // one with a couple of hundred tool calls stalled the
+                    // transcript every time it came on screen.
+                    LazyVStack(alignment: .leading, spacing: 10) { stepViews(steps, tasks) }
+                } else {
+                    stepViews(steps, tasks)
+                }
                 footer(state)
                 if last && (state == "error" || state == "stopped") { TurnRecovery(runId: runId, message: m["id"].string, retry: m["kind"].string != "compact") }
             }
@@ -466,6 +491,10 @@ struct AssistantMessage: View {
         }
         .contentShape(Rectangle())
         .hoverBox(hover)
+    }
+
+    func stepViews(_ steps: [JSON], _ tasks: [JSON]) -> some View {
+        ForEach(Array(steps.enumerated()), id: \.offset) { _, s in StepView(step: s, runId: runId, tasks: tasks).equatable() }
     }
 
     @ViewBuilder func footer(_ state: String) -> some View {

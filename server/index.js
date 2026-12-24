@@ -814,6 +814,14 @@ async function handle(req, res) {
       // Current to the last streamed delta: `seq` tells the app which of the
       // deltas it holds are already in here (see jobs.flushLive).
       const seq = jobs.flushLive(id);
+      // The file's stamp, taken before its bytes: a write in between only
+      // makes the app's next `have` miss. The app holding that stamp
+      // already has this run: it gets `same` instead of megabytes again.
+      const stamp = store.runStamp(id);
+      if (stamp && url.searchParams.get("have") === stamp) {
+        sendJson(res, 200, { same: true, stamp, seq, queue: jobs.queueOf(id) });
+        return;
+      }
       const body = store.runBytes(id);
       if (!body) {
         sendJson(res, 404, { ok: false, error: "no such run" });
@@ -825,7 +833,7 @@ async function handle(req, res) {
       res.writeHead(200, { "Content-Type": "application/json", "Cache-Control": "no-store" });
       res.write('{"run":');
       res.write(body);
-      res.end(`,"seq":${seq},"queue":${json(jobs.queueOf(id))}}`);
+      res.end(`,"stamp":${json(stamp)},"seq":${seq},"queue":${json(jobs.queueOf(id))}}`);
       return;
     }
 
@@ -1151,8 +1159,7 @@ async function handle(req, res) {
 
     // Clears the unread dot (on every chat open and leave).
     if (req.method === "POST" && verb === "seen") {
-      store.markSeen(id);
-      bus.broadcast("runs", { runs: store.listRunSummaries() });
+      if (store.markSeen(id)) bus.broadcast("runs", { runs: store.listRunSummaries() });
       sendJson(res, 200, { ok: true });
       return;
     }

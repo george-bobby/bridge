@@ -64,7 +64,7 @@ extension AppModel {
         if !kept.isEmpty {
             return Plan(items: kept.enumerated().map { i, t in PlanItem(id: "\(i)", text: t["text"].string, status: t["status"].nonEmpty ?? "pending") })
         }
-        return Plan.of(runData(runId))
+        return box(runId).plan
     }
 }
 

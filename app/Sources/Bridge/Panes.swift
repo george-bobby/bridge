@@ -316,7 +316,7 @@ extension AppModel {
     /// reconnect). Loaded panes stay current through streamed deltas and
     /// per-run refreshes, so opening a chat never re-downloads its neighbours.
     func refreshPanes(all: Bool = false) async {
-        let todo = paneRuns.filter { all || runs[$0] == nil }
+        let todo = paneRuns.filter { all || !isLoaded($0) }
         await withTaskGroup(of: Void.self) { g in
             for run in todo { g.addTask { await self.fetchRun(run) } }
         }
@@ -742,21 +742,40 @@ struct PaneContent: View {
         } else if tab.hasPrefix("task-") {
             TaskView(runId: run, taskId: String(tab.dropFirst(5)))
         } else {
-            // Pinned to the pane's width: a composer or card that can't
-            // shrink further must not widen (and off-center) the transcript.
-            GeometryReader { g in
-                VStack(spacing: 0) {
-                    Transcript(run: model.runData(run), runId: run).frame(width: g.size.width)
-                    PlanPill(runId: run).frame(width: g.size.width)
-                    TaskStrip(runId: run).frame(width: g.size.width)
-                    QueueStrip(runId: run).frame(width: g.size.width)
-                    ContextHint(runId: run).frame(width: g.size.width)
-                    OrchestratorAsks(runId: run).frame(width: g.size.width)
-                    Composer(runId: run).frame(width: g.size.width)
-                }
+            // Not a VStack: it asks the transcript's scroll view for its
+            // ideal height first, which makes the lazy stack size its rows.
+            ChatColumn {
+                Transcript(run: model.runData(run), runId: run)
+                PlanPill(runId: run)
+                TaskStrip(runId: run)
+                QueueStrip(runId: run)
+                ContextHint(runId: run)
+                OrchestratorAsks(runId: run)
+                Composer(runId: run)
             }
-            .task(id: run) { if run != model.openId && model.runs[run] == nil { await model.refreshPanes() } }
+            .task(id: run) { if run != model.openId && !model.isLoaded(run) { await model.refreshPanes() } }
         }
+    }
+}
+
+/// A chat pane's column: the strips and composer at the bottom at their own
+/// height, the transcript in what's left, each at the pane's width (a
+/// composer or card that can't shrink further must not widen and off-center
+/// the transcript).
+struct ChatColumn: Layout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        proposal.replacingUnspecifiedDimensions()
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        guard let first = subviews.first else { return }
+        var y = bounds.maxY
+        for s in subviews.dropFirst().reversed() {
+            let h = s.sizeThatFits(ProposedViewSize(width: bounds.width, height: nil)).height
+            y -= h
+            s.place(at: CGPoint(x: bounds.minX, y: y), anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: h))
+        }
+        first.place(at: bounds.origin, anchor: .topLeading, proposal: ProposedViewSize(width: bounds.width, height: max(0, y - bounds.minY)))
     }
 }
 
