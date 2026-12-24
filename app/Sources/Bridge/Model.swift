@@ -324,6 +324,7 @@ final class AppModel {
                 if backStack.count > 60 { backStack.removeFirst() }
                 forwardStack.removeAll()
             }
+            if route == .memory && !travelling { memoryTab = "requests" }
             if route == .board || route == .sessions {
                 sessionsRoute = route
                 UserDefaults.standard.set(route == .board ? "board" : "list", forKey: "sessions.layout")
@@ -648,19 +649,23 @@ final class AppModel {
     /// The Import a chat sheet (Import.swift), and the project it imports into.
     var importOpen = false
     var importProject = AppModel.rootId
-    /// Whose memory the Memory page shows ("" until first opened: then the
-    /// filtered project, the chat page's, else Default's).
+    /// The Memory page's tab: requests (every project's proposals) or
+    /// memories (one project's). Arriving on the page shows requests.
+    var memoryTab = "requests"
+    /// Whose memories the Memory page shows ("" until first opened: then the
+    /// filtered project, else Default's).
     var memoryProject = ""
-    /// A proposal the Memory page opens once it loads (Edit in the Inbox).
+    /// A proposal the Memories tab opens once it loads (Edit on a request).
     var memorySelect = ""
-    func openMemory(_ project: String? = nil, proposal: String = "") {
-        memoryProject = project ?? projectFilter ?? (onChatPage ? panelProject : AppModel.rootId)
+    func openMemory(_ project: String, proposal: String = "") {
+        memoryProject = project
         memorySelect = proposal.isEmpty ? "" : "p:\(proposal)"
         navigate(.memory)
+        memoryTab = "memories"
     }
 
-    /// Approve or discard a proposal from the Inbox; the inbox event that
-    /// follows drops its card.
+    /// Approve or discard a request; the inbox event that follows drops its
+    /// card.
     func decideMemory(_ p: JSON, approve: Bool) async {
         await act {
             try await API.post("/api/memory/\(approve ? "approve" : "discard")", ["project": p["project"].string, "name": p["name"].string])
@@ -755,8 +760,8 @@ final class AppModel {
         // stands, once nothing live says otherwise (a manual move still wins).
         if let issue = linkedIssue(s) { return Column(linear: issue.status) }
         if st == "cleaned" || st == "stopped" { return .done }
-        // Brought in from an agent's own history: nothing has run here yet.
-        if st == "imported" && !isLive(s) { return .backlog }
+        // Brought in from an agent's own history, or forked: nothing has run here yet.
+        if (st == "imported" || st == "forked") && !isLive(s) { return .backlog }
         // The feed looks up every chat's PR, closed ones too, so one missing from
         // it is one no gh account can read (or a feed not loaded yet): stay in
         // review, and past 14 days without a word take it as landed.
@@ -1554,7 +1559,7 @@ final class AppModel {
             }
             if d["taskId"].string == openId { Task { await refreshOpen() } }
         case "memory" where notifyMemory:
-            notify(title: "Memory to review in \(d["projectName"].nonEmpty ?? d["project"].string)", body: d["desc"].nonEmpty ?? d["title"].string, runId: "", inboxTab: "memory", id: "memory-\(d["project"].string)/\(d["name"].string)")
+            notify(title: "Memory to review in \(d["projectName"].nonEmpty ?? d["project"].string)", body: d["desc"].nonEmpty ?? d["title"].string, runId: "", page: "memory", id: "memory-\(d["project"].string)/\(d["name"].string)")
         default: break
         }
         // Only these change what the badge counts.
@@ -1777,17 +1782,25 @@ final class AppModel {
         }
     }
 
-    /// What Status asks.
-    nonisolated static let catchUpPrompt = "What's the status now?"
-
-    /// Status: the one question, sent to the orchestrator (after its turn, if one runs).
-    func catchUp(_ orchestrator: String) async {
-        open(orchestrator)
-        await send(Self.catchUpPrompt, to: orchestrator, mode: .queue)
+    /// The chat Explain reads: the chat page's focused worker, if one is open.
+    var explainTarget: String? {
+        guard isChatRoute, !openId.isEmpty, !isOrchestratorRun(openId) else { return nil }
+        return openId
     }
 
-    /// Summary: the server gathers the catch-up of the last `since` and hands
-    /// it to the orchestrator in one turn.
+    /// Explain: the orchestrator explains `chat` in plain words, through your
+    /// `/explain` skill when it has one (after its turn, if one runs).
+    func explain(orchestrator: String, chat: String) async {
+        await act {
+            let out = try await API.post("/api/explain", ["orchestrator": orchestrator, "runId": chat])
+            self.open(out["runId"].nonEmpty ?? orchestrator)
+            if out["queued"].bool { self.say("Queued: the orchestrator explains it when its current turn ends") }
+            await self.refreshOpen()
+        }
+    }
+
+    /// Summary: the server gathers where things stand and the catch-up of the
+    /// last `since`, and hands it to the orchestrator in one turn.
     func brief(_ orchestrator: String = "orchestrator", since: String = "8h") async {
         await act {
             let out = try await API.post("/api/brief", ["since": since, "orchestrator": orchestrator])
@@ -1818,6 +1831,81 @@ final class AppModel {
         }
         await refreshOpen()
         return ok
+    }
+
+    // MARK: retry, fork, resume
+
+    /// "a.swift, b.js and 3 more": the files a rewind would touch, for its alert.
+    private static func fileList(_ p: JSON) -> String {
+        let names = p["files"].array.prefix(3).map { ($0["path"].string as NSString).lastPathComponent }
+        let more = p["count"].int - names.count
+        return names.joined(separator: ", ") + (more > 0 ? " and \(more) more" : "")
+    }
+
+    /// Redo a prompt (or the prompt behind a reply) from where it was sent.
+    /// Asks only what it has to: whether to put back the files changed since
+    /// (when any did), else whether to drop the later prompts (when any).
+    func retry(_ runId: String, message: String) async {
+        await act {
+            let p = try await API.get("/api/runs/\(API.q(runId))/rewind?message=\(API.q(message))")
+            let later = p["later"].int, count = p["count"].int, commits = p["commits"].int
+            let drops = later > 0 ? " The \(Fmt.plural(later, "later prompt")) and \(later == 1 ? "its reply leave" : "their replies leave") this chat." : ""
+            var revert = false
+            if count > 0 {
+                let a = NSAlert()
+                a.messageText = "Put back the files it changed?"
+                a.informativeText = "Since this prompt, \(Fmt.plural(count, "file")) changed: \(Self.fileList(p)). Reverting puts every one back as it was before it ran, changes you made yourself included.\(commits > 0 ? " The \(Fmt.plural(commits, "commit")) made since stay on the branch." : "")\(drops)"
+                a.addButton(withTitle: "Revert and retry")
+                a.addButton(withTitle: "Keep files and retry")
+                a.addButton(withTitle: "Cancel")
+                let r = a.runModal()
+                guard r != .alertThirdButtonReturn else { return }
+                revert = r == .alertFirstButtonReturn
+            } else if later > 0 {
+                let a = NSAlert()
+                a.messageText = "Retry from here?"
+                a.informativeText = String(drops.dropFirst())
+                a.addButton(withTitle: "Retry")
+                a.addButton(withTitle: "Cancel")
+                guard a.runModal() == .alertFirstButtonReturn else { return }
+            }
+            let out = try await API.post("/api/runs/\(API.q(runId))/retry", ["message": message, "revert": revert])
+            if out["queued"].bool { self.say("Queued: it retries once Bridge's server has restarted") }
+        }
+        await refreshOpen()
+    }
+
+    /// A worker's chat carried on as a new one in its own worktree, from
+    /// `message` (the end when empty). From an earlier point whose files have
+    /// changed since, asks which files the fork starts with.
+    func fork(_ runId: String, message: String = "") async {
+        await act {
+            var files = "now"
+            if !message.isEmpty {
+                let p = try await API.get("/api/runs/\(API.q(runId))/rewind?message=\(API.q(message))&mode=fork")
+                if p["count"].int > 0 {
+                    let a = NSAlert()
+                    a.messageText = "Which files should the fork start with?"
+                    a.informativeText = "Since this point, \(Fmt.plural(p["count"].int, "file")) changed: \(Self.fileList(p)). The fork gets a worktree of its own either way; this chat keeps its files."
+                    a.addButton(withTitle: "As they are now")
+                    a.addButton(withTitle: "As they were then")
+                    a.addButton(withTitle: "Cancel")
+                    let r = a.runModal()
+                    guard r != .alertThirdButtonReturn else { return }
+                    if r == .alertSecondButtonReturn { files = "then" }
+                }
+            }
+            let out = try await API.post("/api/runs/\(API.q(runId))/fork", ["message": message, "files": files])
+            self.open(out["taskId"].string)
+            self.focusComposer += 1
+            self.say(out["branch"].nonEmpty.map { "Forked onto \($0): your next message carries on" } ?? "Forked: your next message carries on")
+        }
+    }
+
+    /// Carry on after a turn that stopped or failed partway.
+    func resume(_ runId: String) async {
+        await act { try await API.post("/api/runs/\(API.q(runId))/resume") }
+        await refreshOpen()
     }
 
     // MARK: creating work
@@ -1927,14 +2015,14 @@ final class AppModel {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
     }
 
-    private func notify(title: String, body: String, runId: String, inboxTab: String = "", id: String = "") {
+    private func notify(title: String, body: String, runId: String, page: String = "", id: String = "") {
         guard canNotify else { return }
         if NSApp.isActive, !runId.isEmpty, openId == runId { return }
         let c = UNMutableNotificationContent()
         c.title = title
         c.body = body
         c.sound = .default
-        c.userInfo = ["runId": runId, "inboxTab": inboxTab]
+        c.userInfo = ["runId": runId, "page": page]
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id.isEmpty ? "ask-\(runId)" : id, content: c, trigger: nil))
     }
 

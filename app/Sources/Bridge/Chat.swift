@@ -315,10 +315,11 @@ struct Transcript: View {
                         }
                     }
                     let who = run["who"].string, channel = run["channel"].string
+                    let lastTurn = messages.lastIndex { $0["role"].string == "assistant" } ?? -1
                     ForEach(Array(messages.enumerated()), id: \.offset) { i, m in
                         // Equatable: while a reply streams only its own
                         // message re-renders, not every one above it.
-                        MessageView(m: m, who: who, channel: channel, runId: runId)
+                        MessageView(m: m, who: who, channel: channel, runId: runId, last: i == lastTurn)
                             .equatable()
                             .background(FlashMark(flash: nav.flash, index: i))
                             .transition(.opacity.combined(with: .offset(y: 10)))
@@ -379,13 +380,15 @@ struct MessageView: View, Equatable {
     let who: String
     let channel: String
     let runId: String
+    /// The chat's latest reply: a failed one offers Retry and Resume.
+    var last = false
 
     var body: some View {
         switch m["role"].string {
-        case "assistant": AssistantMessage(m: m, runId: runId)
+        case "assistant": AssistantMessage(m: m, runId: runId, last: last)
         case "event": EventLine(m: m)
         case "relay", "harness": HarnessMessage(m: m)
-        default: UserMessage(m: m, who: who, channel: channel)
+        default: UserMessage(m: m, who: who, channel: channel, runId: runId)
         }
     }
 }
@@ -407,6 +410,8 @@ struct UserMessage: View {
     let m: JSON
     let who: String
     let channel: String
+    var runId = ""
+    @StateObject private var hover = Box(false)
     var body: some View {
         let role = m["role"].string
         let fromSlack = role == "slack"
@@ -417,19 +422,27 @@ struct UserMessage: View {
             Avatar(name: name, size: 28)
             VStack(alignment: .leading, spacing: 6) {
                 MessageHead(name: name, detail: fromSlack ? (channel.isEmpty ? "Slack" : "in \(channel)") : "", ts: m["ts"].double)
-                    .frame(height: 18)
+                    .frame(maxWidth: .infinity, minHeight: 18, maxHeight: 18, alignment: .leading)
+                    .overlay(alignment: .trailing) {
+                        // A compaction's prompt has nothing to redo.
+                        if hover.v && role == "user" && !m["queued"].bool && !runId.isEmpty && !raw.hasPrefix("/compact") { RewindButtons(runId: runId, message: m["id"].string, retry: true).transition(.opacity) }
+                    }
                 if !text.isEmpty { MarkdownText(text: text) }
                 if !files.isEmpty { MessageFiles(files: files) }
                 if m["queued"].bool { Chip(text: "Queued", icon: "clock") }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .contentShape(Rectangle())
+        .hoverBox(hover)
     }
 }
 
 struct AssistantMessage: View {
     let m: JSON
     let runId: String
+    var last = false
+    @StateObject private var hover = Box(false)
 
     var body: some View {
         let state = m["state"].string
@@ -438,15 +451,21 @@ struct AssistantMessage: View {
             AgentMark(agent: agent)
             VStack(alignment: .leading, spacing: 10) {
                 MessageHead(name: agent.label, detail: m["model"].string, ts: m["ts"].double)
-                    .frame(height: 18)
+                    .frame(maxWidth: .infinity, minHeight: 18, maxHeight: 18, alignment: .leading)
+                    .overlay(alignment: .trailing) {
+                        if hover.v && state != "running" && m["kind"].string != "compact" { RewindButtons(runId: runId, message: m["id"].string, fork: true).transition(.opacity) }
+                    }
                 let steps = m["steps"].array
                 if steps.isEmpty && !m["text"].string.isEmpty { MarkdownText(text: m["text"].string) }
                 let tasks = m["tasks"].array
                 ForEach(Array(steps.enumerated()), id: \.offset) { _, s in StepView(step: s, runId: runId, tasks: tasks).equatable() }
                 footer(state)
+                if last && (state == "error" || state == "stopped") { TurnRecovery(runId: runId, message: m["id"].string, retry: m["kind"].string != "compact") }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
+        .contentShape(Rectangle())
+        .hoverBox(hover)
     }
 
     @ViewBuilder func footer(_ state: String) -> some View {
@@ -472,6 +491,57 @@ struct AssistantMessage: View {
     func duration(_ ms: Double) -> String {
         let s = Int(ms / 1000)
         return s < 60 ? "\(s)s" : "\(s / 60)m \(s % 60)s"
+    }
+}
+
+/// On a hovered message, never while its chat runs: Retry on a prompt (send
+/// it again from where it was sent), Fork from here on a worker's reply (a new
+/// chat that carries on from it, in a worktree of its own).
+struct RewindButtons: View {
+    @Environment(AppModel.self) var model
+    let runId: String
+    let message: String
+    var retry = false
+    var fork = false
+
+    var body: some View {
+        let s = model.sessions.first { $0.id == runId }
+        if let s, !model.isLive(s), retry || s.isTask {
+            HStack(spacing: 2) {
+                if retry {
+                    IconButton(icon: "arrow.counterclockwise", help: "Retry: send this again from here", size: B.small) { Task { await model.retry(runId, message: message) } }
+                }
+                if fork {
+                    IconButton(icon: "arrow.triangle.branch", help: "Fork from here: a new chat that carries on from this reply, in a worktree of its own", size: B.small) { Task { await model.fork(runId, message: message) } }
+                }
+            }
+        }
+    }
+}
+
+/// Under the latest reply when it stopped or failed partway: Retry sends its
+/// prompt again from where it was sent, Resume carries on from where it stopped.
+struct TurnRecovery: View {
+    @Environment(AppModel.self) var model
+    let runId: String
+    let message: String
+    /// Not a compaction's: there's nothing to redo, only to carry on from.
+    var retry = true
+
+    var body: some View {
+        if let s = model.sessions.first(where: { $0.id == runId }), !model.isLive(s) {
+            HStack(spacing: 8) {
+                if retry {
+                    Button { Task { await model.retry(runId, message: message) } } label: { Label("Retry", systemImage: "arrow.counterclockwise") }
+                        .buttonStyle(LButton(small: true))
+                        .help("Send its prompt again from where it was sent")
+                }
+                Button { Task { await model.resume(runId) } } label: { Label("Resume", systemImage: "play") }
+                    .buttonStyle(LButton(small: true))
+                    .help("Carry on from where it stopped, in the same session")
+            }
+            .transition(.opacity)
+        }
     }
 }
 

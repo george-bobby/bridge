@@ -25,7 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// Dev aid: render every page of the window to PNGs, for checking the UI
     /// without screen-recording permission. `BRIDGE_SNAPSHOT_DIR=/tmp/x Bridge`.
     private func snapshots(to dir: String) {
-        let routes: [(String, Route)] = [("home", .home), ("board", .board), ("sessions", .sessions), ("archived", .sessions), ("pulls", .pulls), ("linear", .linear), ("vercel", .vercel), ("incidents", .incidents), ("granola", .granola), ("datadog", .datadog), ("modal", .modal), ("inbox", .inbox), ("inbox-decisions", .inbox), ("inbox-activity", .inbox), ("inbox-memory", .inbox), ("memory", .memory), ("slack", .slack), ("usage", .usage), ("settings", .settings), ("compose", .compose), ("settings-general", .settings), ("settings-agents", .settings), ("settings-rules", .settings), ("settings-servers", .settings), ("settings-skills", .settings), ("skill-edit", .settings), ("settings-plugins", .settings), ("settings-tokens", .settings), ("settings-savers", .settings), ("tokens-mcp", .settings), ("mcp-tools", .settings), ("mcp-add", .settings), ("settings-sources", .settings), ("settings-projects", .settings), ("settings-notifications", .settings), ("settings-connect", .settings), ("connect-qr", .settings), ("settings-shortcuts", .settings), ("settings-advanced", .settings), ("settings-docs", .settings), ("restart", .settings), ("restart-owed", .settings)]
+        let routes: [(String, Route)] = [("home", .home), ("board", .board), ("sessions", .sessions), ("archived", .sessions), ("pulls", .pulls), ("linear", .linear), ("vercel", .vercel), ("incidents", .incidents), ("granola", .granola), ("datadog", .datadog), ("modal", .modal), ("inbox", .inbox), ("inbox-decisions", .inbox), ("inbox-activity", .inbox), ("memory", .memory), ("memory-project", .memory), ("slack", .slack), ("usage", .usage), ("settings", .settings), ("compose", .compose), ("settings-general", .settings), ("settings-agents", .settings), ("settings-rules", .settings), ("settings-servers", .settings), ("settings-skills", .settings), ("skill-edit", .settings), ("settings-plugins", .settings), ("settings-tokens", .settings), ("settings-savers", .settings), ("tokens-mcp", .settings), ("mcp-tools", .settings), ("mcp-add", .settings), ("settings-sources", .settings), ("settings-projects", .settings), ("settings-notifications", .settings), ("settings-connect", .settings), ("connect-qr", .settings), ("settings-shortcuts", .settings), ("settings-advanced", .settings), ("settings-docs", .settings), ("restart", .settings), ("restart-owed", .settings)]
         let browser = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_URL"]
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 8_000_000_000)
@@ -72,6 +72,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 // The details drawer unfolded in the second of two panes.
                 if name == "split-props", case .session(let id) = route { model.open(id); model.splitRight(); model.toggleDetails(model.panes.last?.id) }
                 if case .session(let id) = route { model.open(id) } else { model.route = route }
+                // Memory's Requests; memory-project: Edit on the newest request, its project's Memories with it open (Default's without one).
+                if name == "memory" { model.memoryTab = "requests" }
+                if name == "memory-project" { let p = model.memoryProposals.first; model.openMemory(p?["project"].string ?? AppModel.rootId, proposal: p?["name"].string ?? "") }
                 if name == "split" { model.splitRight(); model.splitRight() }
                 if name == "split4" { for _ in 0..<3 { model.splitRight() } }
                 // Two sessions side by side, the first with its details drawer.
@@ -241,11 +244,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
         let info = response.notification.request.content.userInfo
-        let id = info["runId"] as? String ?? "", tab = info["inboxTab"] as? String ?? ""
+        let id = info["runId"] as? String ?? "", page = info["page"] as? String ?? ""
         Task { @MainActor in
             NSApp.activate(ignoringOtherApps: true)
             NSApp.windows.first { $0.canBecomeMain }?.makeKeyAndOrderFront(nil)
-            if !tab.isEmpty { self.model.openInbox(tab) } else if !id.isEmpty { self.model.open(id) }
+            if page == "memory" { self.model.navigate(.memory); self.model.memoryTab = "requests" } else if !id.isEmpty { self.model.open(id) }
         }
         done()
     }
@@ -279,8 +282,8 @@ let navOrder: [(label: String, icon: String, route: Route)] = [
     ("Home", "house", .home),
     ("Inbox", "tray", .inbox),
     ("Sessions", "rectangle.stack", .sessions),
-] + SourceKind.allCases.map { ($0.label, $0.icon, $0.route) } + [
     ("Memory", "book.closed", .memory),
+] + SourceKind.allCases.map { ($0.label, $0.icon, $0.route) } + [
     ("Usage", "gauge.with.dots.needle.50percent", .usage),
 ]
 
@@ -321,7 +324,6 @@ struct BridgeCommands: Commands {
                 HotkeyItem(model: model, id: "inbox-asks", title: "Asks", icon: "questionmark.bubble")
                 HotkeyItem(model: model, id: "inbox-decisions", title: "Decisions", icon: "checklist")
                 HotkeyItem(model: model, id: "inbox-activity", title: "Activity", icon: "clock")
-                HotkeyItem(model: model, id: "inbox-memory", title: "Memory", icon: "book.closed")
             } label: { Label("Inbox Tabs", systemImage: "tray") }
             Divider()
             HotkeyItem(model: model, id: "back", title: "Back", icon: "chevron.left")
@@ -331,7 +333,7 @@ struct BridgeCommands: Commands {
             Divider()
             HotkeyItem(model: model, id: "orchestrator", title: "Ask the Orchestrator", icon: "sparkles")
             HotkeyItem(model: model, id: "brief", title: "Ask for a Summary", icon: "sparkles.rectangle.stack")
-            HotkeyItem(model: model, id: "catch-up", title: "Ask for the Status", icon: "text.bubble")
+            HotkeyItem(model: model, id: "explain", title: "Explain This Chat", icon: "text.magnifyingglass")
             Divider()
             Button { model.addProject() } label: { Label("Add Project…", systemImage: "folder.badge.plus") }
             HotkeyItem(model: model, id: "refresh", title: "Refresh", icon: "arrow.clockwise")

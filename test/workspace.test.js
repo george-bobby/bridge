@@ -14,7 +14,7 @@ const { spawn, execFileSync } = require("child_process");
 const ROOT = path.join(__dirname, "..");
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bridge-workspace-")));
 const DATA = path.join(tmp, "data");
-const PORT = 48600 + Math.floor(Math.random() * 1000);
+const PORT = 21000 + Math.floor(Math.random() * 1000);
 const URL_ = `http://127.0.0.1:${PORT}`;
 const ENV = {
   ...process.env,

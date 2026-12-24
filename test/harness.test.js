@@ -19,7 +19,7 @@ const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bridge-harnes
 const DATA = path.join(tmp, "data");
 const REPO = path.join(tmp, "repo");
 const ORIGIN = path.join(tmp, "origin.git");
-const PORT = 47000 + Math.floor(Math.random() * 1500);
+const PORT = 25000 + Math.floor(Math.random() * 1000);
 const URL_ = `http://127.0.0.1:${PORT}`;
 
 const git = (args, cwd = REPO) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -426,6 +426,44 @@ test("Summary hands the orchestrator the catch-up in one turn", async () => {
   for (const h of ["## Waiting on you", "## To-dos", "## Workers", "## What happened (last 1h)"]) assert.ok(msg.text.includes(h), h);
   assert.doesNotMatch(msg.text, /Slack, not started/, "nothing watches Slack");
   assert.match(msg.text, /First\?/, "the open question is in it");
+});
+
+test("Summary marks what each live worker is doing", async () => {
+  const t = await spawnTask("busy worker", "stub:wait=5\nstub:report=ready-for-review");
+  await waitFor(async () => (await api("GET", "/api/tasks")).tasks.some((x) => x.id === t.taskId && x.tool === "Bash"), 10000, "worker in a Bash call");
+  await api("POST", "/api/brief", { since: "1h" });
+  const msg = await waitFor(async () => (await api("GET", "/api/runs/orchestrator")).run.messages.findLast((m) => m.role === "relay" && m.text.includes(t.taskId)), 15000, "brief turn");
+  assert.ok(msg.text.includes(`- ${t.taskId} [working, live: Bash] busy worker`), msg.text);
+  assert.match(msg.text, /where each live worker stands/);
+  await waitFor(statusIs(t.taskId, "ready-for-review"), 15000);
+  await waitFor(idle(t.taskId), 5000);
+  await api("POST", `/api/runs/${t.taskId}/archive`, {});
+});
+
+test("Explain asks the orchestrator about one chat: your /explain skill when it loads one, else the built-in five parts", async () => {
+  const t = await spawnTask("explain me", "x", { start: false });
+  const linear = "https://linear.app/o/issue/WEB-7/x";
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/links`, { linear, prs: ["https://github.com/o/r/pull/7"] })).ok, true);
+  assert.equal((await api("POST", "/api/explain", { orchestrator: "orchestrator", runId: "orchestrator" })).status, 400, "an orchestrator isn't explained");
+  assert.equal((await api("POST", "/api/explain", { orchestrator: "orchestrator", runId: "nope" })).status, 400, "no such chat");
+  assert.equal((await api("POST", "/api/explain", { orchestrator: t.taskId, runId: t.taskId })).status, 400, "only an orchestrator explains");
+  const said = (re) => waitFor(async () => (await api("GET", "/api/runs/orchestrator")).run.messages.find((m) => m.role === "user" && re.test(m.text)), 10000, "explain message");
+  assert.equal((await api("POST", "/api/explain", { orchestrator: "orchestrator", runId: t.taskId })).runId, "orchestrator");
+  const plain = await said(new RegExp(`^Explain chat ${t.taskId} \\("explain me"\\) to me in plain language`));
+  assert.ok(plain.text.includes(`bridge read ${t.taskId}\` (${linear})`) && plain.text.includes("5. Open questions"), plain.text);
+  const skill = path.join(ENV.BRIDGE_MCP_HOME, ".claude", "skills", "explain");
+  fs.mkdirSync(skill, { recursive: true });
+  fs.writeFileSync(path.join(skill, "SKILL.md"), "---\nname: explain\n---\nExplain $ARGUMENTS.\n");
+  try {
+    await api("POST", "/api/explain", { orchestrator: "orchestrator", runId: t.taskId });
+    const slash = await said(/^\/explain /);
+    assert.equal(slash.text.split("\n")[0], `/explain ${linear}`, "a slash command stays first");
+    assert.ok(slash.text.includes(`(Bridge: chat ${t.taskId}, "explain me"; \``), slash.text);
+  } finally {
+    fs.rmSync(skill, { recursive: true, force: true });
+  }
+  await waitFor(idle("orchestrator"), 15000, "orchestrator idle");
+  await api("POST", `/api/runs/${t.taskId}/archive`, {});
 });
 
 test("no report: an answer ends quietly; changed code gets one nudge, then idle-without-report", async () => {

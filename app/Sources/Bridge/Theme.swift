@@ -525,10 +525,11 @@ struct ButtonLabel: LabelStyle {
     }
 }
 
-struct EmptyState: View {
+struct EmptyState<Action: View>: View {
     let icon: String
     let title: String
     var detail: String = ""
+    @ViewBuilder var action: () -> Action
     var body: some View {
         VStack(spacing: 10) {
             NavIcon(icon: icon, size: Brand.of(icon) == nil ? 30 : 26, weight: .light).foregroundStyle(T.text3)
@@ -536,9 +537,16 @@ struct EmptyState: View {
                 .background(Circle().fill(T.raised.opacity(0.6)))
             Text(title).font(T.ui(14, .medium)).foregroundStyle(T.text2)
             if !detail.isEmpty { Text(detail).font(T.ui(12)).foregroundStyle(T.text3).multilineTextAlignment(.center).frame(maxWidth: 340) }
+            action()
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(40)
+    }
+}
+
+extension EmptyState where Action == EmptyView {
+    init(icon: String, title: String, detail: String = "") {
+        self.init(icon: icon, title: title, detail: detail) { EmptyView() }
     }
 }
 

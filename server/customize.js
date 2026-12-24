@@ -41,13 +41,22 @@ function home() {
   return h;
 }
 
+// Claude Code's folder: CLAUDE_CONFIG_DIR, unless a scratch or the demo's home is in use.
+const claudeDir = () => (!env.demo && !process.env.BRIDGE_MCP_HOME && process.env.CLAUDE_CONFIG_DIR) || path.join(home(), ".claude");
+
+/** Where Claude Code loads skills and commands for a session in `dir`: [folder, scope], the project's first. */
+const claudeRoots = (dir) => [[path.join(dir, ".claude"), "project"], [claudeDir(), "user"]];
+
+/** A Claude skill or command called `name` that a session in `dir` would load. */
+const hasClaudeCommand = (name, dir) => claudeRoots(dir).some(([root]) => fs.existsSync(path.join(root, "skills", name, "SKILL.md")) || fs.existsSync(path.join(root, "commands", `${name}.md`)));
+
 const LABEL = { claude: "Claude", codex: "Codex", cursor: "Cursor", devin: "Devin", shared: "Shared" };
 
 /** Where each agent reads skills: [agent, scope, dir]. `repo` adds the project ones. */
 function roots(repo = "") {
   const h = home();
   const out = [
-    ["claude", "user", path.join(h, ".claude", "skills")],
+    ["claude", "user", path.join(claudeDir(), "skills")],
     ["codex", "user", path.join(h, ".codex", "skills")],
     ["cursor", "user", path.join(h, ".cursor", "skills")],
     ["devin", "user", path.join(h, ".devin", "skills")],
@@ -411,4 +420,4 @@ async function agentPlugin(agent, action, id) {
   return { ok: true, output: r.out.trim().slice(-2000) };
 }
 
-module.exports = { frontmatter, listSkills, readSkill, writeSkill, createSkill, deleteSkill, claudePlugins, claudePlugin, cursorPlugins, codexPlugins, devinPlugins, parseDevinPlugins, agentPlugin };
+module.exports = { frontmatter, claudeRoots, hasClaudeCommand, listSkills, readSkill, writeSkill, createSkill, deleteSkill, claudePlugins, claudePlugin, cursorPlugins, codexPlugins, devinPlugins, parseDevinPlugins, agentPlugin };

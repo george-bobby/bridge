@@ -21,6 +21,11 @@ const env = { ...process.env, HOME: home };
 for (const k of ["BRIDGE_WRITE_HOME", "BRIDGE_MCP_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "GIT_CONFIG_GLOBAL"]) delete env[k];
 const dir = path.join(__dirname, "..", "test");
 const files = fs.readdirSync(dir).filter((f) => f.endsWith(".test.js")).sort().map((f) => path.join(dir, f));
-const r = spawnSync(process.execPath, ["--test", "--test-concurrency=1", ...process.argv.slice(2), ...files], { env, stdio: "inherit" });
+// Two files at a time: harness.test.js alone takes over half the suite, mostly
+// waiting on its stub agent, and the rest run beside it. Each file that
+// starts a server takes ports from its own range (`grep -n "Math.random() \*"
+// test/` lists them), all between 20000 and 32000: below Linux's and macOS's
+// ephemeral ports, which a `listen(0)` or an outgoing connection takes.
+const r = spawnSync(process.execPath, ["--test", "--test-concurrency=2", ...process.argv.slice(2), ...files], { env, stdio: "inherit" });
 fs.rmSync(home, { recursive: true, force: true });
 process.exit(r.status == null ? 1 : r.status);

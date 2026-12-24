@@ -3,9 +3,11 @@ import SwiftUI
 
 // MARK: - Memory
 
-/// One project's shared memory (`model.memoryProject`): the MEMORY.md index and
-/// topic files every agent reads, plus the proposals agents filed, which become
-/// memories only when approved here. Pick the project in the header.
+/// The shared memory every agent reads, in two tabs in the header
+/// (`model.memoryTab`): Requests, every project's proposals waiting on you,
+/// and Memories, one project's (`model.memoryProject`) MEMORY.md index and
+/// topic files plus its proposals, which become memories only when approved.
+/// Pick that project in the header.
 struct MemoryView: View {
     @Environment(AppModel.self) var model
     @StateObject private var projectOpen = Box(false)
@@ -15,30 +17,69 @@ struct MemoryView: View {
     @StateObject private var text = Box("")
     @StateObject private var saved = Box("")
     @StateObject private var loading = Box(false)
+    /// The project whose memories are loaded: `model.memoryProject` once any unsaved edits are settled.
+    @StateObject private var shown = Box("")
 
     var name: String { String(selected.v.dropFirst(2)) }
     var isProposal: Bool { selected.v.hasPrefix("p:") }
     var dirty: Bool { text.v != saved.v && !selected.v.isEmpty }
+    var loaded: Bool { !shown.v.isEmpty && list.v["project"].string == shown.v }
 
     var body: some View {
         VStack(spacing: 0) {
-            PageHeader(title: "Memory", subtitle: "Shared by Claude Code, Codex, Cursor and Devin in \(model.project(model.memoryProject)?.name ?? "this project")", icon: "book.closed") {
+            header
+            if model.memoryTab == "requests" { requests } else { memories }
+        }
+        .onAppear { if model.project(model.memoryProject) == nil { model.memoryProject = model.projectFilter ?? AppModel.rootId } }
+        .onChange(of: model.memoryProject, initial: true) { follow(model.memoryProject) }
+        .task(id: shown.v) {
+            guard !shown.v.isEmpty else { return }
+            await reload()
+            pick()
+        }
+        .onChange(of: model.memorySelect) { if loaded { pick() } }
+        .onChange(of: model.memoryProposals) { Task { await reload() } }
+    }
+
+    var header: some View {
+        PageHeader(title: "Memory", subtitle: "Shared by Claude Code, Codex, Cursor and Devin, one memory per project", icon: "book.closed") {
+            LinkButton("Rules for every project") { model.openSettings(.rules) }
+                .help("Settings › Rules: the house rules every agent reads, in every project")
+            if model.memoryTab == "memories" {
                 projectPicker
                 actions
                 IconButton(icon: "folder", help: "Reveal in Finder") { if let d = list.v["dir"].nonEmpty { showFolder(d) } }
             }
-            HStack(spacing: 0) {
-                sidebar.frame(width: 300)
-                Rectangle().fill(T.line).frame(width: 1)
-                editor
+            SlidingTabs(tabs: [
+                .init(id: "requests", label: "Requests", count: model.memoryProposals.count),
+                .init(id: "memories", label: "Memories"),
+            ], selection: Binding(get: { model.memoryTab }, set: switchTab))
+        }
+        .animation(M.snappy, value: model.memoryTab)
+    }
+
+    @ViewBuilder var requests: some View {
+        if model.memoryProposals.isEmpty {
+            EmptyState(icon: "book.closed", title: "No memory requests", detail: "When an agent proposes something to remember, it lands here for you to approve.") {
+                Button { projectOpen.v.toggle() } label: { Label("View project", systemImage: "folder") }
+                    .buttonStyle(LButton())
+                    .popover(isPresented: $projectOpen.v, arrowEdge: .bottom) { projectPanel }
+            }
+        } else {
+            ScrollView {
+                LazyVStack(spacing: 0) {
+                    ForEach(model.memoryProposals, id: \.self) { MemoryProposalRow(p: $0).transition(.opacity.combined(with: .move(edge: .trailing))) }
+                }
+                .padding(.bottom, 14)
             }
         }
-        .onAppear { if model.project(model.memoryProject) == nil { model.openMemory() } }
-        .task(id: model.memoryProject) {
-            guard !model.memoryProject.isEmpty else { return }
-            await reload()
-            // Edit from the Inbox: open that proposal once.
-            if !model.memorySelect.isEmpty { let key = model.memorySelect; model.memorySelect = ""; open(key) }
+    }
+
+    var memories: some View {
+        HStack(spacing: 0) {
+            sidebar.frame(width: 300)
+            Rectangle().fill(T.line).frame(width: 1)
+            editor
         }
     }
 
@@ -49,10 +90,13 @@ struct MemoryView: View {
             }
         }
         .buttonStyle(Pressable(scale: 0.97))
-        .popover(isPresented: $projectOpen.v, arrowEdge: .bottom) {
-            ProjectPanel(current: model.memoryProject) { id in projectOpen.v = false; switchProject(id) } add: { projectOpen.v = false; model.addProject() }
-                .environment(model)
-        }
+        .popover(isPresented: $projectOpen.v, arrowEdge: .bottom) { projectPanel }
+    }
+
+    /// Picking a project shows its memories.
+    var projectPanel: some View {
+        ProjectPanel(current: model.memoryProject) { id in projectOpen.v = false; switchProject(id); model.memoryTab = "memories" } add: { projectOpen.v = false; model.addProject() }
+            .environment(model)
     }
 
     @ViewBuilder var actions: some View {
@@ -116,11 +160,35 @@ struct MemoryView: View {
         }
     }
 
-    var q: String { "project=\(API.q(model.memoryProject))" }
+    var q: String { "project=\(API.q(shown.v))" }
 
     func reload() async {
+        let project = shown.v
         let out = (try? await API.get("/api/memory?\(q)")) ?? .null
-        list.v = out.isNull ? .obj(["files": .arr([]), "proposals": .arr([])]) : out
+        guard project == shown.v else { return }
+        list.v = out.isNull ? .obj(["project": .str(project), "files": .arr([]), "proposals": .arr([])]) : out
+    }
+
+    /// Another project picked from outside the page (its menu, Edit on a
+    /// request): unsaved edits ask first, and Keep editing stays where it was.
+    func follow(_ id: String) {
+        guard !id.isEmpty, id != shown.v else { return }
+        if dirty && !confirmDiscard(name) {
+            model.memoryProject = shown.v
+            model.memorySelect = ""
+            return
+        }
+        clear()
+        list.v = .null
+        shown.v = id
+    }
+
+    /// Edit on a request: open that proposal once, after its project's list.
+    func pick() {
+        guard !model.memorySelect.isEmpty else { return }
+        let key = model.memorySelect
+        model.memorySelect = ""
+        open(key)
     }
 
     /// Asks before throwing away unsaved edits; true when it's fine to move on.
@@ -128,10 +196,19 @@ struct MemoryView: View {
 
     func clear() { selected.v = ""; text.v = ""; saved.v = "" }
 
+    /// Leaving Memories with unsaved edits asks first, then reverts them.
+    func switchTab(_ tab: String) {
+        guard tab != model.memoryTab else { return }
+        if model.memoryTab == "memories" {
+            guard leave() else { return }
+            text.v = saved.v
+        }
+        model.memoryTab = tab
+    }
+
     func switchProject(_ id: String) {
         guard id != model.memoryProject, leave() else { return }
         clear()
-        list.v = .null
         model.memoryProject = id
     }
 
@@ -152,7 +229,7 @@ struct MemoryView: View {
 
     func post(_ verb: String, _ extra: [String: String] = [:], done: String, keep: Bool = false) {
         let file = name
-        var body = ["name": file, "project": model.memoryProject]
+        var body = ["name": file, "project": shown.v]
         body.merge(extra) { $1 }
         Task {
             await model.act {
@@ -175,6 +252,71 @@ struct MemoryView: View {
         a.addButton(withTitle: "Delete")
         a.addButton(withTitle: "Cancel")
         if a.runModal() == .alertFirstButtonReturn { post("delete", done: "Deleted") }
+    }
+}
+
+/// A memory an agent proposed: what it says, its project, and anything that
+/// makes it not worth approving as is. Approve keeps it as written; Edit opens
+/// it in its project's Memories.
+struct MemoryProposalRow: View {
+    @Environment(AppModel.self) var model
+    let p: JSON
+    @StateObject private var busy = Box(false)
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            summary
+            controls
+        }
+        .padding(18)
+        .background(RoundedRectangle(cornerRadius: 12, style: .continuous).fill(T.raised.opacity(0.45)))
+        .overlay(RoundedRectangle(cornerRadius: 12, style: .continuous).stroke(T.line, lineWidth: 1))
+        .padding(.horizontal, 20).padding(.top, 14)
+        .disabled(busy.v)
+    }
+
+    var summary: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            chips
+            Text(inline(p["desc"].nonEmpty ?? p["title"].string)).font(T.ui(14, .semibold)).foregroundStyle(T.text)
+                .fixedSize(horizontal: false, vertical: true)
+            if let body = p["body"].nonEmpty {
+                Text(body).font(T.mono(11.5)).foregroundStyle(T.text2).lineLimit(6)
+                    .padding(10).frame(maxWidth: .infinity, alignment: .leading)
+                    .background(RoundedRectangle(cornerRadius: 6).fill(T.panel))
+            }
+            if let issue = p["problem"].nonEmpty { Label(issue, systemImage: "exclamationmark.triangle.fill").font(T.ui(12)).foregroundStyle(T.orange) }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .contentShape(Rectangle())
+        .onTapGesture { edit() }
+        .help("Open it in its project's memories")
+    }
+
+    var chips: some View {
+        HStack(spacing: 8) {
+            Chip(text: p["updates"].bool ? "Update" : "New memory", icon: "book.closed.fill", tint: T.accent)
+            if let type = p["type"].nonEmpty { Chip(text: type) }
+            Text(verbatim: "\(p["projectName"].nonEmpty ?? p["project"].string) · \(p["name"].string)").font(T.ui(12.5, .medium)).foregroundStyle(T.text2).lineLimit(1)
+            Spacer()
+            Text(Fmt.ago(p["mtime"].double)).font(T.ui(11.5)).foregroundStyle(T.text3)
+        }
+    }
+
+    var controls: some View {
+        HStack(spacing: 8) {
+            Button("Discard") { decide(false) }.buttonStyle(LButton(.danger))
+            Button("Approve") { decide(true) }.buttonStyle(LButton(p["problem"].nonEmpty == nil ? .primary : .secondary))
+            Spacer()
+            Button { edit() } label: { Label("Edit", systemImage: "pencil") }.buttonStyle(LButton()).help("Edit it first, then approve")
+        }
+    }
+
+    func edit() { model.openMemory(p["project"].string, proposal: p["name"].string) }
+
+    func decide(_ approve: Bool) {
+        busy.v = true
+        Task { await model.decideMemory(p, approve: approve); busy.v = false }
     }
 }
 
@@ -346,9 +488,11 @@ struct CommandPalette: View {
             PaletteItem(id: "project", icon: sym("folder.badge.plus"), title: "Add a project…") { model.addProject() },
             PaletteItem(id: "refresh", icon: sym("arrow.clockwise"), title: "Refresh", hint: k("refresh")) { Task { await model.refreshAll() } },
             PaletteItem(id: "orchestrator", icon: sym("sparkles", T.purple), title: "Ask the orchestrator", hint: k("orchestrator"), group: "Suggestions", words: "panel composer") { model.showOrchestrator() },
-            PaletteItem(id: "brief", icon: sym("sparkles", T.purple), title: "Ask for a summary", hint: k("brief"), group: "Suggestions", words: "orchestrator summary brief digest catch up last 8 hours") { model.quickAsk(brief: true) },
-            PaletteItem(id: "catch-up", icon: sym("text.bubble"), title: "Ask for the status", hint: k("catch-up"), words: "orchestrator status what's the status now catch up") { model.quickAsk(brief: false) },
+            PaletteItem(id: "brief", icon: sym("sparkles", T.purple), title: "Ask for a summary", hint: k("brief"), group: "Suggestions", words: "orchestrator summary brief digest status now catch up last 8 hours") { model.quickAsk() },
         ]
+        if model.explainTarget != nil {
+            all.append(PaletteItem(id: "explain", icon: sym("text.magnifyingglass"), title: "Explain this chat", hint: k("explain"), words: "orchestrator explain plain words what is it pr fix") { model.quickAsk(explain: true) })
+        }
         all.append(PaletteItem(id: "term-toggle", icon: sym("terminal"), title: "Toggle terminal", hint: k("terminal"), group: "Suggestions") { ConsoleStore.shared.toggle() })
         all.append(PaletteItem(id: "term-new", icon: sym("plus.rectangle"), title: "New terminal", hint: k("new-terminal")) { ConsoleStore.shared.add(model.contextFolder) })
         all.append(PaletteItem(id: "panel", icon: sym("rectangle.bottomthird.inset.filled"), title: "Toggle panel", hint: k("terminal-panel")) { ConsoleStore.shared.togglePanel() })

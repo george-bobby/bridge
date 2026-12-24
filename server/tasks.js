@@ -55,12 +55,15 @@ const paths = (id) => {
   return { dir: d, brief: path.join(d, "brief.md"), meta: path.join(d, "meta.json"), report: path.join(d, "report.md") };
 };
 
-/** `t-261113-1702-fix-login-redirect`: sortable, readable, and a valid runId. */
+/** `t-261113-1702-fix-login-redirect`: sortable, readable, and a valid runId; `-2`, `-3` when a task has it already. */
 function newTaskId(title) {
   const d = new Date();
   const p = (n) => String(n).padStart(2, "0");
   const stamp = `${String(d.getFullYear()).slice(2)}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
-  return `t-${stamp}-${slugify(title) || "task"}`.slice(0, 80);
+  const base = `t-${stamp}-${slugify(title) || "task"}`.slice(0, 76);
+  let id = base;
+  for (let n = 2; fs.existsSync(taskDir(id)); n++) id = `${base}-${n}`;
+  return id;
 }
 
 function slugify(s) {
@@ -501,6 +504,11 @@ async function createWorktree({ repo, branch, from: pick = "", unique = false })
       throw new Error(`no branch called ${picked}`);
     });
   }
+  return { ...(await addWorktree(repo, branch, from, unique)), base, from };
+}
+
+/** The first free `<repo>-worktrees/<name>` (and, `unique`, branch), made on `from`; .worktreeinclude copied in. */
+async function addWorktree(repo, branch, from, unique) {
   const root = worktreeRootFor(repo);
   let dir = "";
   let name = branch;
@@ -514,8 +522,16 @@ async function createWorktree({ repo, branch, from: pick = "", unique = false })
   if (!dir) throw new Error(`no free worktree folder for ${branch} in ${root}`);
   fs.mkdirSync(root, { recursive: true });
   await git(["worktree", "add", "--quiet", "-b", name, dir, from], repo, 120000);
-  const copied = await copyIncludes(repo, dir);
-  return { worktree: dir, branch: name, base, from, copied };
+  return { worktree: dir, branch: name, copied: await copyIncludes(repo, dir) };
+}
+
+/** A fork's worktree: a new branch (`-2`, `-3` when taken) at `commit`, laid out like createWorktree's. */
+async function forkWorktree({ repo, branch, commit }) {
+  if (!repo || !path.isAbsolute(repo) || !fs.existsSync(path.join(repo, ".git"))) throw new Error(`not a git checkout: ${repo}`);
+  await git(["check-ref-format", "--branch", branch], repo);
+  if (!worktreeName(branch)) throw new Error(`bad branch name: ${branch}`);
+  const at = await git(["rev-parse", "--verify", "--quiet", `${commit}^{commit}`], repo);
+  return addWorktree(repo, branch, at, true);
 }
 
 /**
@@ -715,4 +731,5 @@ module.exports = {
   linkedWorktree,
   pidsInside,
   removeWorktree,
+  forkWorktree,
 };

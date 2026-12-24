@@ -61,6 +61,17 @@ a relaunch of the same session (`--resume`, with a note to check git state),
 not a reattach. Sessions surviving a restart (detached from the server) was
 considered and left out.
 
+## Checkpoints
+
+Retry and fork put a worker's files back from git snapshots Bridge takes at
+the start of every turn (`server/checkpoint.js`), not from an agent's own
+checkpointing: Claude Code's covers only its edit tools and only Claude, and
+the others have none. A snapshot goes through a scratch index and a ref under
+`refs/bridge/`, so it never touches the checkout's index, stash or branches,
+and it catches what a shell command or you changed too. The agent's session
+is cut with Claude's `--resume-session-at` on a forked copy; the other agents
+can't cut theirs, so they start over from a briefing.
+
 ## Quirks
 
 - **Long argv kills node on this machine.** Any `node script.js <arg>` with an

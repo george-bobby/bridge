@@ -34,6 +34,15 @@ The transcript streams as the agent works: its replies, the tools it runs with t
 - **Subagents and background commands**: a strip over the message box shows what's still running; open one in its own tab, or stop it.
 - **Moving around**: the stepper at the top right jumps from prompt to prompt and lists them all; `⌥↑` and `⌥↓` do the same (add `⇧` for every message).
 
+### Retry, fork and resume
+
+- **Retry**: hover a prompt you sent and click the arrow to send it again from where it was sent. Everything after it leaves the chat (Bridge asks first when that includes later prompts). If the turn changed files, Bridge asks whether to put them back as they were before it ran, listing them: Revert and retry, or Keep files and retry. It asks nothing when no file changed. Reverting puts back every file changed since, yours included; commits made since stay on the branch.
+- **What it can't put back**: files git ignores and untracked files over 5 MB aren't in the checkpoint, so Retry neither lists nor reverts them.
+- **Fork**: hover a worker's reply and click the branch icon (Fork from here), or right-click the chat › Fork Chat, for a new worker that carries on from that point in a worktree of its own, on a new branch. The original chat and its files stay as they are. A worker in a folder that isn't a git checkout has no worktree to copy: its fork works in the same folder. Forking from an earlier reply whose files have changed since asks which files the fork starts with: as they are now, or as they were then.
+- **Resume**: when the latest turn stopped or failed partway (an error, a crash, a server restart), Retry and Resume sit under it: Retry sends its prompt again, Resume carries on from where it stopped in the same session.
+
+Bridge keeps a checkpoint of a worker's files at the start of every turn (whatever the agent, whatever tool made the change; not ignored files or untracked ones over 5 MB), which is what Retry puts back and Fork starts from. Nothing can be retried or forked while a turn runs.
+
 ### Sending
 
 - `↩` sends and `⇧↩` adds a line.
@@ -85,7 +94,7 @@ Type `exit` (or press `⌃D`) to close a terminal; when the last one closes, the
 
 Every worker as a card on a board (Backlog, In Progress, Needs You, In Review, Done), or as a list. Cards move on their own as their sessions work, until you drag one. Filter by project, search, or show archived chats.
 
-Right-click any session (here, in the sidebar or in a pane) for Open, Open to the Side, Open Terminal Tab, Open in (VS Code, Finder, GitHub, Linear, Slack), Pin to Sidebar, Set Status, Move to Project, Copy (branch name, PR link, issue ID, title, session ID), Stop and Archive.
+Right-click any session (here, in the sidebar or in a pane) for Open, Open to the Side, Open Terminal Tab, Open in (VS Code, Finder, GitHub, Linear, Slack), Pin to Sidebar, Set Status, Move to Project, Copy (branch name, PR link, issue ID, title, session ID), Stop, Fork Chat and Archive.
 
 ## Archive
 

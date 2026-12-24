@@ -11,7 +11,7 @@ const path = require("path");
 const { spawn } = require("child_process");
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bridge-demo-")));
-const PORT = 49700 + Math.floor(Math.random() * 200);
+const PORT = 28000 + Math.floor(Math.random() * 200);
 const URL_ = `http://127.0.0.1:${PORT}`;
 let server;
 

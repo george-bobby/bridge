@@ -9,21 +9,20 @@
  * instructions.
  *
  * Agents never edit it. They write a proposal, a whole topic file, into the
- * folder's `.proposed/`, which nothing loads; it shows in the Inbox's Memory
- * tab (`pending`, `scan`) and you approve or discard it there or on the Memory
- * page. Approving writes the file and its index line together, so the
- * index and the folder can't drift.
+ * folder's `.proposed/`, which nothing loads; it shows on the app's Memory
+ * page and in the browser Inbox's Memory tab (`pending`, `scan`), where you
+ * approve or discard it. Approving writes the file and its index line
+ * together, so the index and the folder can't drift.
  */
 
 const fs = require("fs");
-const os = require("os");
 const path = require("path");
 const env = require("./env");
 const projects = require("./projects");
+const { home, claudeDir, codexDir, ownsHome, putFile, upsertBlock } = require("./home");
 const { writeAtomic } = require("./text");
 
 const ROOT = path.join(env.dataDir, "memory");
-const REPO = path.join(__dirname, "..");
 const PROPOSED = ".proposed";
 const TYPES = ["user", "feedback", "project", "reference"];
 const INDEX_CAP = 25000;
@@ -212,7 +211,7 @@ function problem(meta, body, live) {
   return "";
 }
 
-/** Every project's pending proposals, newest first: the Inbox's Memory tab. */
+/** Every project's pending proposals, newest first: the Memory page's Requests. */
 function pending() {
   const out = [];
   for (const p of projects.withRoot()) {
@@ -277,6 +276,11 @@ function scan() {
 const HOW_TO_PROPOSE = (dir) =>
   `Propose a memory only for a durable fact a future agent here would otherwise get wrong: a user preference or correction, a confirmed non-obvious gotcha, where something outside the repo lives. Not task progress, a guess, or what the repo, its docs or the index already cover. Never edit these files: write the whole topic file (frontmatter \`name\`, a one-sentence \`description\`, \`metadata.type\` user | feedback | project | reference) to \`${path.join(dir, PROPOSED)}/<kebab-name>.md\`; an existing file's name amends it. It's used once approved in Bridge.`;
 
+// Once every agent's home carries the pointer (connect), it says when and
+// how to propose; a session's block keeps only where its proposals go.
+let linked = false;
+const WHERE_TO_PROPOSE = (dir) => `Proposals (see your shared-memory instructions) go to \`${path.join(dir, PROPOSED)}/<kebab-name>.md\`: a one-sentence \`description\`, \`metadata.type\` user | feedback | project | reference.`;
+
 /** What a session is told: the index, capped, and how to propose. The index
  *  is the MEMORY.md the home pointer (`connect`) sends agents to read, so the
  *  block says it's already here. */
@@ -290,34 +294,12 @@ function block(projectId) {
   let index = readIndex(dir).trim();
   if (index.length > INDEX_CAP) index = `${index.slice(0, INDEX_CAP)}\n(index cut short)`;
   const head = `## This project's memory\nIts MEMORY.md, shared by every agent, is below: no need to read it. Topic files are in ${dir}: open one when its line bears on the task.`;
-  return `${head}\n\n${index || "(empty so far)"}\n\n${HOW_TO_PROPOSE(dir)}\n`;
+  return `${head}\n\n${index || "(empty so far)"}\n\n${(linked ? WHERE_TO_PROPOSE : HOW_TO_PROPOSE)(dir)}\n`;
 }
 
 /* -------------------------------------------- agents started elsewhere */
 
-// The agents' own homes. BRIDGE_MCP_HOME is the scratch home tests use, and
-// wins over the agents' own overrides so a test can never reach the real ones.
-const scratch = () => process.env.BRIDGE_MCP_HOME;
-const home = () => scratch() || os.homedir();
-const claudeDir = () => (!scratch() && process.env.CLAUDE_CONFIG_DIR) || path.join(home(), ".claude");
-const codexDir = () => (!scratch() && process.env.CODEX_HOME) || path.join(home(), ".codex");
 const BEGIN = "<!-- bridge:memory -->";
-
-// Your home is written only by a server launched to own it: launchd and
-// `npm run dev` set BRIDGE_WRITE_HOME=1; tests, the demo and a bare
-// `node server` never do. Even then only from the main checkout's own data/,
-// so a worktree's or a /tmp server can't point every agent at its memory.
-// A scratch home (BRIDGE_MCP_HOME) is always fair game.
-function ownsHome() {
-  if (scratch()) return true;
-  if (process.env.BRIDGE_WRITE_HOME !== "1" || env.demo) return false;
-  if (env.dataDir !== path.join(REPO, "data")) return false;
-  try {
-    return fs.statSync(path.join(REPO, ".git")).isDirectory(); // a worktree's .git is a file
-  } catch {
-    return false;
-  }
-}
 const END = "<!-- /bridge:memory -->";
 
 function pointer() {
@@ -334,19 +316,6 @@ function pointer() {
   ].join("\n");
 }
 
-/** Replace Bridge's marked block in a Markdown file, keeping the rest. */
-function upsertBlock(file, body) {
-  let text = "";
-  try {
-    text = fs.readFileSync(file, "utf8");
-  } catch {}
-  const block = `${BEGIN}\n${body}\n${END}`;
-  const at = text.indexOf(BEGIN);
-  const end = text.indexOf(END);
-  const next = at >= 0 && end > at ? text.slice(0, at) + block + text.slice(end + END.length) : `${text.replace(/\s*$/, "")}${text.trim() ? "\n\n" : ""}${block}\n`;
-  if (next !== text) save(file, next);
-}
-
 /**
  * Point every agent at the shared memory, wherever it is started:
  * Claude Code (and Devin, which reads it too) through ~/.claude/CLAUDE.md,
@@ -358,9 +327,11 @@ function upsertBlock(file, body) {
  * costs the pointers, not the caller.
  */
 function connect() {
+  linked = false;
   if (!ownsHome()) return;
   try {
     link();
+    linked = true;
   } catch (e) {
     console.error("memory pointers:", e.message);
   }
@@ -368,15 +339,9 @@ function connect() {
 
 function link() {
   const body = pointer();
-  upsertBlock(path.join(claudeDir(), "CLAUDE.md"), body);
-  upsertBlock(path.join(codexDir(), "AGENTS.md"), body);
-  const rule = `---\ndescription: Shared memory for every project Bridge knows\nalwaysApply: true\n---\n\n${body}\n`;
-  const ruleFile = path.join(home(), ".cursor", "rules", "bridge-memory.mdc");
-  let old = "";
-  try {
-    old = fs.readFileSync(ruleFile, "utf8");
-  } catch {}
-  if (old !== rule) save(ruleFile, rule);
+  upsertBlock(path.join(claudeDir(), "CLAUDE.md"), BEGIN, END, body);
+  upsertBlock(path.join(codexDir(), "AGENTS.md"), BEGIN, END, body);
+  putFile(path.join(home(), ".cursor", "rules", "bridge-memory.mdc"), `---\ndescription: Shared memory for every project Bridge knows\nalwaysApply: true\n---\n\n${body}\n`);
 
   const settings = path.join(claudeDir(), "settings.json");
   let json = {};

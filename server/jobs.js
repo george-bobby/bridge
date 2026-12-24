@@ -65,6 +65,7 @@ const tasks = require("./tasks");
 const memory = require("./memory");
 const roster = require("./roster");
 const commonRules = require("./rules");
+const checkpoint = require("./checkpoint");
 const relay = require("./relay");
 const { json, clip, readJson, writeJson } = require("./text");
 
@@ -88,6 +89,15 @@ const pending = new Map(); // runId -> [{ id, text, label, role, at }]
 const running = new Map(); // runId -> { child, msgId, kind, startedAt, lastEventAt, openTool, asks, ... }
 
 const isRunning = (runId) => running.has(runId);
+
+// Chats a retry is putting back files in: no turn starts there until it's done.
+const reserved = new Set();
+/** Hold `runId` for a rewind; returns the release. */
+function reserve(runId) {
+  if (running.has(runId) || reserved.has(runId)) throw new Error("this chat is busy: stop its turn first");
+  reserved.add(runId);
+  return () => reserved.delete(runId);
+}
 const runningIds = () => [...running.keys()];
 /** What a live job was last seen doing, for `bridge status`. */
 function activity(runId) {
@@ -367,7 +377,7 @@ function identityLine(project) {
 function systemPrompt(run, config) {
   const role = roleOf(run);
   const read = (f) => fs.readFileSync(path.join(ROOT, "prompts", f), "utf8");
-  const house = fill(commonRules.block(), { USER, BRIDGE });
+  const house = commonRules.inHome() ? "" : fill(commonRules.block(), { USER, BRIDGE });
   if (role === "orchestrator") {
     const project = run.project && projects.get(run.project);
     const base = fill(read("orchestrator.md"), {
@@ -439,8 +449,12 @@ function launch(run, { prompt: ask, kind, config, label }) {
   // after. Turns other agents ran never made a Claude session to resume.
   const agentHere = opts.agent || "claude";
   const claudeBefore = (run.messages || []).some((m) => m.role === "assistant" && m.agent === "claude" && (m.state === "done" || m.state === "stopped" || m.turns > 0));
-  const fresh = agentHere === "claude" && (!run.sessionId || !claudeBefore);
-  if (fresh) run.sessionId = crypto.randomUUID();
+  // A retry or a fork carries on from a reply partway through: a copy of the
+  // session that produced it, cut there (harness.rewindSession).
+  // Each try gets its own copy: one that failed before answering may exist.
+  const fork = agentHere === "claude" && run.resumeAt ? run.resumeAt : null;
+  const fresh = !fork && agentHere === "claude" && (!run.sessionId || !claudeBefore);
+  if (fresh || fork) run.sessionId = crypto.randomUUID();
 
   const agent = opts.agent || "claude";
   // Another agent worked here since this one last did: brief it first.
@@ -450,7 +464,7 @@ function launch(run, { prompt: ask, kind, config, label }) {
   if (compacted) delete run.compactBrief;
   const brief = kind === "compact" ? "" : compacted || agents.handoff(run, agent, { meta: tasks.readMeta(run.runId) || {}, report: tasks.readReport(run.runId) });
   if (brief && !compacted) store.appendMessage(run, { role: "event", phase: "handoff", text: `Handed over to **${agents.AGENTS[agent].label}** with a briefing of the session so far` });
-  let prompt = lead(ask, brief);
+  let prompt = lead(lead(ask, brief), fork && kind !== "compact" ? fork.note : "");
   // A chat imported from an agent's own history resumes a session Bridge
   // never set up, and a resumed session keeps the system prompt it started
   // with: its first turn here carries Bridge's instructions inline.
@@ -489,6 +503,8 @@ function launch(run, { prompt: ask, kind, config, label }) {
     state: "running",
     agent,
     model: agent === "claude" ? model : opts.agentModel || "default",
+    // The Claude session this turn runs in: a later retry or fork cuts a copy of it.
+    ...(agent === "claude" ? { session: run.sessionId } : {}),
     workdir,
     // Stamped so the turn footer can say what this particular job ran with —
     // the chat's settings may well have moved on by the time you read it back.
@@ -528,8 +544,7 @@ function launch(run, { prompt: ask, kind, config, label }) {
     // Echoes each user message once the session has read it: how a message
     // steered into the running turn is known to have landed (see steer()).
     "--replay-user-messages",
-    fresh ? "--session-id" : "--resume",
-    run.sessionId,
+    ...(fork ? ["--resume", fork.from, "--fork-session", "--session-id", run.sessionId, "--resume-session-at", fork.at] : [fresh ? "--session-id" : "--resume", run.sessionId]),
   ];
   if (opts.effort) args.push("--effort", opts.effort);
   // The session needs to reach this folder too — bin/bridge lives here.
@@ -553,8 +568,11 @@ function launch(run, { prompt: ask, kind, config, label }) {
     store.appendMessage(run, { role: "event", phase: "harness", text: `instructions not loaded: ${e.message}` });
   }
   if (role !== "orchestrator" && kind !== "compact") tasks.writeMeta(run.runId, { status: "working", lastStartAt: Math.floor(Date.now() / 1000) });
+  // A worker's files as this turn finds them, for a retry or a fork. Taken
+  // while the agent boots: its prompt waits for it (a few hundred ms at most).
+  const gate = role === "orchestrator" || kind === "compact" ? Promise.resolve(null) : checkpointTurn(run.runId, reply.id, workdir);
 
-  if (agent !== "claude") return launchAgent(run, { agent, opts, workdir, reply, prompt, kind, role, sysFile });
+  if (agent !== "claude") return launchAgent(run, { agent, opts, workdir, reply, prompt, kind, role, sysFile, gate });
 
   // A .js agent (the test stub) runs under this node directly: going through
   // `#!/usr/bin/env node` can land on a version-manager shim (mise), and the
@@ -582,10 +600,11 @@ function launch(run, { prompt: ask, kind, config, label }) {
     workdir,
     project: projectOf(run),
     permissionMode: opts.permissionMode,
+    gate,
   });
   events.emit("start", { runId: run.runId, kind, role });
   bus.broadcast("jobs", { running: runningIds(), awaiting: awaitingIds() });
-  wire(child, run.runId, reply.id, kind);
+  wire(child, run.runId, reply.id, kind, gate);
 
   // A broken pipe here is the child having died before it read anything — the
   // 'error'/'close' handlers in wire() own that, and an unhandled EPIPE on the
@@ -595,8 +614,16 @@ function launch(run, { prompt: ask, kind, config, label }) {
   // it answers with the session's command list, which we don't need — but
   // skipping the handshake is not a documented option, so send it.
   writeLine(child, { type: "control_request", request_id: "init", request: { subtype: "initialize", hooks: {} } });
-  writeLine(child, { type: "user", message: { role: "user", content: prompt } });
+  gate.then(() => writeLine(child, { type: "user", message: { role: "user", content: prompt } }));
   return reply;
+}
+
+/** A turn's checkpoint (server/checkpoint.js), or null; never slower than 15s. */
+function checkpointTurn(runId, msgId, dir) {
+  if (!dir || !fs.existsSync(dir)) return Promise.resolve(null);
+  let timer;
+  const late = new Promise((resolve) => (timer = setTimeout(resolve, 15000, null)));
+  return Promise.race([checkpoint.take(dir, runId, msgId), late]).finally(() => clearTimeout(timer));
 }
 
 /**
@@ -641,7 +668,7 @@ function sessionEnv(run, role) {
  * get them at the top of their first prompt instead, followed by a handoff
  * briefing when another agent worked on the session before.
  */
-function launchAgent(run, { agent, opts, workdir, reply, prompt, kind, role, sysFile }) {
+function launchAgent(run, { agent, opts, workdir, reply, prompt, kind, role, sysFile, gate }) {
   const sessions = run.agentSessions || {};
   const sessionId = sessions[agent] || "";
   let instructions = "";
@@ -663,7 +690,11 @@ function launchAgent(run, { agent, opts, workdir, reply, prompt, kind, role, sys
     fs.mkdirSync(path.join(memoryDir, ".proposed"), { recursive: true });
   } catch {}
   const cmd = agents.command(agent, { workdir, sessionId, permissionMode: opts.permissionMode, model: opts.agentModel || "", effort: agent === "codex" && opts.effort && opts.effort !== "max" ? opts.effort : "", promptFile, exportFile, memoryDir, taskDir: dir });
-  const child = spawn(cmd.bin, cmd.args, { cwd: workdir, stdio: ["pipe", "pipe", "pipe"], env: sessionEnv(run, role) });
+  // The prompt goes once the turn's checkpoint is taken: on stdin, or for an
+  // agent that reads it from a file, by holding its start behind a shell that
+  // waits for stdin to close.
+  const [bin, args] = cmd.stdin ? [cmd.bin, cmd.args] : ["/bin/sh", ["-c", 'cat >/dev/null; exec "$0" "$@"', cmd.bin, ...cmd.args]];
+  const child = spawn(bin, args, { cwd: workdir, stdio: ["pipe", "pipe", "pipe"], env: sessionEnv(run, role) });
 
   // The translated stream wire() reads, and a `close` that waits for it: the
   // child can exit before the last translated line has been consumed.
@@ -704,13 +735,12 @@ function launchAgent(run, { agent, opts, workdir, reply, prompt, kind, role, sys
   };
 
   const reportBefore = role === "orchestrator" ? null : tasks.readReport(run.runId);
-  running.set(run.runId, { child, msgId: reply.id, kind, role, agent, startedAt: Date.now(), lastEventAt: Date.now(), openTool: "", asks: new Map(), reportHashBefore: reportBefore ? reportBefore.hash : "", permissionMode: opts.permissionMode });
+  running.set(run.runId, { child, msgId: reply.id, kind, role, agent, startedAt: Date.now(), lastEventAt: Date.now(), openTool: "", asks: new Map(), reportHashBefore: reportBefore ? reportBefore.hash : "", permissionMode: opts.permissionMode, gate });
   events.emit("start", { runId: run.runId, kind, role });
   bus.broadcast("jobs", { running: runningIds(), awaiting: awaitingIds() });
-  wire(proxy, run.runId, reply.id, kind);
+  wire(proxy, run.runId, reply.id, kind, gate);
   child.stdin.on("error", () => {});
-  if (cmd.stdin) child.stdin.end(text);
-  else child.stdin.end();
+  gate.then(() => child.stdin.end(cmd.stdin ? text : ""));
   return reply;
 }
 
@@ -734,7 +764,7 @@ function writeLine(child, obj) {
  * after another, and a message never jumps it.
  */
 function startFollowup(runId, text, { config, label = "follow-up", role = "user", queue = false }) {
-  if (holding || running.has(runId) || (queue && pending.has(runId))) {
+  if (holding || running.has(runId) || reserved.has(runId) || (queue && pending.has(runId))) {
     if (!queue && !holding) throw new Error("a job is already running in this chat");
     const q = pending.get(runId) || [];
     const item = { id: crypto.randomUUID().slice(0, 8), text, label, role, at: Date.now() };
@@ -847,6 +877,7 @@ function takePending(runId) {
  */
 function drain(runId, config = store.readConfig()) {
   if (running.has(runId)) return true;
+  if (reserved.has(runId)) return pending.has(runId);
   // Held for a restart: the queue's next turn runs after it.
   if (holding) return pending.has(runId);
   const next = takePending(runId);
@@ -983,7 +1014,7 @@ const LINEAR = /https:\/\/linear\.app\/[^\s)>\]"'`]+\/issue\/[^\s)>\]"'`]+/;
 
 /** A worker's first turn: read the brief and begin. Null while it's held for a restart. */
 function startTask(runId, { config, note = "" }) {
-  if (running.has(runId)) throw new Error("a job is already running in this chat");
+  if (running.has(runId) || reserved.has(runId)) throw new Error("a job is already running in this chat");
   const run = store.loadRun(runId);
   if (!run) throw new Error("unknown run");
   if (holding) {
@@ -1086,7 +1117,7 @@ function flushLive(runId) {
  * session emits dozens of events a second and each one would otherwise rewrite
  * the whole run file.
  */
-function wire(child, runId, msgId, kind) {
+function wire(child, runId, msgId, kind, gate = null) {
   let buf = "";
   let pendingWrite = null;
   let stderr = "";
@@ -1097,9 +1128,12 @@ function wire(child, runId, msgId, kind) {
    * hands back the pre-write copy and the next flush would drop every step
    * appended since. Hold one object, flush that object.
    */
+  let forking = false;
   let live = (() => {
     const run = store.loadRun(runId);
-    return (run && run.messages.find((m) => m.id === msgId)) || null;
+    const m = (run && run.messages.find((x) => x.id === msgId)) || null;
+    forking = !!(run && run.resumeAt && m && m.agent === "claude");
+    return m;
   })();
 
   // The run as this turn last wrote it, with the file's stamp after that
@@ -1151,6 +1185,8 @@ function wire(child, runId, msgId, kind) {
     if (pendingWrite) flush();
   };
   liveFlush.set(runId, flushPending);
+  // The turn's checkpoint lands on its reply, where a retry or a fork finds it.
+  if (gate) gate.then((cp) => cp && patch((m) => (m.checkpoint = cp)));
   const push = (patchObj) => bus.broadcast("delta", { runId, msgId, seq: ++deltaSeq, ...patchObj });
 
   /* -- state --------------------------------------------------------------
@@ -1617,7 +1653,8 @@ function wire(child, runId, msgId, kind) {
     owner.steer = (text) => {
       const i = addStep({ kind: "steer", text, state: "sent" });
       owner.steers.push({ text, i, read: false });
-      writeLine(child, { type: "user", message: { role: "user", content: text } });
+      // Behind the turn's own prompt, which waits for its checkpoint.
+      (owner.gate || Promise.resolve()).then(() => writeLine(child, { type: "user", message: { role: "user", content: text } }));
     };
   }
   const onEcho = (text) => {
@@ -1687,6 +1724,13 @@ function wire(child, runId, msgId, kind) {
     }
 
     if (ev.type === "assistant" && ev.message && Array.isArray(ev.message.content)) {
+      // Where a later retry or fork can cut the session (--resume-session-at).
+      if (ev.uuid) patch((m) => (m.uuid = ev.uuid));
+      // A forked session exists once it has answered: later turns resume it.
+      if (forking) {
+        forking = false;
+        commit((m, run) => delete run.resumeAt);
+      }
       for (const block of ev.message.content) {
         if (block.type === "tool_use") {
           // Arguments arrive parsed here even when they streamed as fragments,
@@ -2135,15 +2179,17 @@ function terminalCommand(run, config) {
   const argv = ["claude", "--model", modelId(opts), "--settings", sessionSettings(roleOf(run), config)];
   if (opts.effort) argv.push("--effort", opts.effort);
   // No session yet means no job has ever run here — open a fresh one in the
-  // right repo rather than failing on a `--resume` of nothing.
-  if (run.sessionId) argv.push("--resume", run.sessionId);
+  // right repo rather than failing on a `--resume` of nothing. A retry or
+  // fork whose cut copy hasn't run yet has none either.
+  const sid = run.resumeAt ? "" : run.sessionId;
+  if (sid) argv.push("--resume", sid);
 
   const workdir = sessionWorkdir(run);
   // What the guard tells this task's own report from the rest of the data folder by.
   const vars = `BRIDGE_TASK_ID=${shellQuote(run.runId)} BRIDGE_DATA_DIR=${shellQuote(env.dataDir)}`;
   return {
     workdir,
-    resumed: !!run.sessionId,
+    resumed: !!sid,
     command: `cd ${shellQuote(workdir)} && ${vars} ${argv.map(shellQuote).join(" ")}`,
   };
 }
@@ -2188,12 +2234,16 @@ module.exports = {
   steer,
   interrupt,
   systemPrompt,
+  fill,
+  USER,
+  BRIDGE,
   sessionSettings,
   mcpWaitMs,
   startFollowup,
   answerAsk,
   stop,
   isRunning,
+  reserve,
   runningIds,
   awaitingIds,
   pendingPermissions,

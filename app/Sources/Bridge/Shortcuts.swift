@@ -130,7 +130,6 @@ struct Hotkey: Identifiable {
         Hotkey("inbox-asks", "Inbox › Asks", "Go to", ["⌥⌘1"]) { $0.openInbox("asks"); return true },
         Hotkey("inbox-decisions", "Inbox › Decisions", "Go to", ["⌥⌘2"]) { $0.openInbox("decisions"); return true },
         Hotkey("inbox-activity", "Inbox › Activity", "Go to", ["⌥⌘3"]) { $0.openInbox("activity"); return true },
-        Hotkey("inbox-memory", "Inbox › Memory", "Go to", ["⌥⌘4"]) { $0.openInbox("memory"); return true },
 
         Hotkey("prev-chat", "Previous chat", "Chat", ["⌥⌘↑"]) { $0.stepChat(-1); return true },
         Hotkey("next-chat", "Next chat", "Chat", ["⌥⌘↓"]) { $0.stepChat(1); return true },
@@ -191,8 +190,8 @@ struct Hotkey: Identifiable {
             if m.onChatPage { m.togglePanel() } else { m.showOrchestrator(focus: false) }
             return true
         },
-        Hotkey("brief", "Ask for a summary", "Orchestrator", ["⇧⌘B"], note: "Summary: the project's orchestrator briefs you on the last 8 hours") { $0.quickAsk(brief: true); return true },
-        Hotkey("catch-up", "Ask for the status", "Orchestrator", ["⇧⌘U"], note: "Status: asks the project's orchestrator “\(AppModel.catchUpPrompt)”") { $0.quickAsk(brief: false); return true },
+        Hotkey("brief", "Ask for a summary", "Orchestrator", ["⇧⌘B"], note: "Summary: the project's orchestrator briefs you on right now and the last 8 hours") { $0.quickAsk() },
+        Hotkey("explain", "Explain this chat", "Orchestrator", ["⇧⌘U"], note: "On a chat: the project's orchestrator explains it in plain words") { $0.quickAsk(explain: true) },
 
         Hotkey("terminal", "Show or hide the terminal", "Terminal", ["⌃`"], scope: .global) { m in
             m.paletteOpen = false
@@ -336,13 +335,18 @@ extension AppModel {
         return true
     }
 
-    /// Status or Summary from a key or a menu: the project's orchestrator.
-    func quickAsk(brief b: Bool) {
+    /// Summary, or Explain on the focused chat, from a key or a menu: the
+    /// project's orchestrator. Explain with no chat open does nothing.
+    @discardableResult
+    func quickAsk(explain: Bool = false) -> Bool {
+        let chat = explain ? explainTarget : nil
+        if explain, chat == nil { return false }
         let pid = contextProject ?? panelProject, run = orchestratorId(pid)
         Task {
             await ensureOrchestrator(pid)
-            if b { await brief(run) } else { await catchUp(run) }
+            if let chat { await self.explain(orchestrator: run, chat: chat) } else { await brief(run) }
         }
+        return true
     }
 
     func openInbox(_ tab: String) {

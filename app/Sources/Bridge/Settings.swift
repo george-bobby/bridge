@@ -51,7 +51,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         switch self {
         case .general: return "Light or dark, which chats the sidebar keeps, where a chat scrolls when you send, and whether the Mac stays awake."
         case .agents: return "The agents on this Mac, and what a new session starts with."
-        case .rules: return "The house rules every worker and orchestrator follows, in every repo."
+        case .rules: return "The house rules every agent follows, in every repo."
         case .servers: return "Every agent's MCP servers, their status and tools. Changes go into the agent's own config."
         case .skills: return "Every agent's skills: yours, plus the ones in the project you pick. Changes go into the agent's own folders."
         case .plugins: return "Plugins for every agent on this Mac, by agent. Changes go through each agent's own CLI."
@@ -1101,7 +1101,7 @@ struct NotificationSettings: View {
                     SRow(title: "When a worker reports", detail: "Ready for review, blocked, gone or out of usage") { SToggle(on: $m.notifyOutcomes) }
                 }
                 if Prefs.hit(q, "notify memory proposal approve") {
-                    SRow(title: "When an agent proposes a memory", detail: "Once per proposal; it waits in Inbox › Memory for you to approve") { SToggle(on: $m.notifyMemory) }
+                    SRow(title: "When an agent proposes a memory", detail: "Once per proposal; it waits in Memory › Requests for you to approve") { SToggle(on: $m.notifyMemory) }
                 }
                 if Prefs.hit(q, "dock badge count") {
                     SRow(title: "Dock badge", detail: "Count what's waiting on you on the Dock icon") { SToggle(on: $m.showBadge) }

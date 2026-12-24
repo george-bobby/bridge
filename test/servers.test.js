@@ -60,7 +60,7 @@ test("a pid outside the listing, Bridge itself or a nonsense pid is refused and 
 
 test("POST /api/servers/:pid/stop refuses a pid the listing didn't return", async () => {
   const child = await devServer(); // in os.tmpdir(), outside your home folder: never listed
-  const PORT = 48400 + Math.floor(Math.random() * 500);
+  const PORT = 26000 + Math.floor(Math.random() * 400);
   const server = spawn(process.execPath, [path.join(__dirname, "..", "server")], {
     env: { ...process.env, BRIDGE_DATA_DIR: path.join(tmp, "srv"), BRIDGE_PORT: String(PORT), BRIDGE_ENV_FILE: path.join(tmp, "none.env"), CLAUDE_BIN: path.join(__dirname, "stub.js") },
     stdio: "ignore",

@@ -446,6 +446,13 @@ function sessions() {
       age: 2 * DAY,
       text: "Serve product images from the new CDN with responsive sizes.",
       linearUrl: `${LINEAR}/WEB-127`,
+      action: "pending",
+      // A turn a restart cut off: Retry and Resume under it.
+      messages: [
+        user("Serve product images from the new CDN (WEB-127), with responsive `srcset` sizes.", 2 * DAY),
+        claude(2 * DAY - 60, [tool("Read", "src/components/ProductImage.tsx"), tool("Edit", "src/lib/cdn.ts"), say("The loader now builds CDN URLs. Next: `srcset` for the product grid.")], { state: "stopped", ms: 240000, turns: 9, kind: "task" }),
+        event("Stopped by a server restart (the session didn't crash)", 2 * DAY - 300, "restart"),
+      ],
     }),
     run("1732530003.000300", {
       kind: "task",
@@ -566,7 +573,7 @@ function seed(dataDir) {
   seedMemory(path.join(dataDir, "memory", "storefront"));
 }
 
-/** storefront's memory: one topic, and for the Inbox's Memory tab a proposal
+/** storefront's memory: one topic, and for the Memory page's Requests a proposal
  *  worth keeping and one to discard (task progress, no frontmatter). */
 function seedMemory(dir) {
   const topic = (name, desc, type, body) => `---\nname: ${name}\ndescription: ${desc}\nmetadata:\n  type: ${type}\n---\n\n${body}\n`;

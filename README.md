@@ -20,11 +20,12 @@ only where a decision is yours. Each project's orchestrator writes the briefs,
 starts the workers and tells you what came back. The SwiftUI app is where you
 watch and steer all of it.
 
-- **An orchestrator beside every chat**: a panel on the right that follows the chat's project, with its Source Control a click away, **Status** for where things stand and **Summary** for the full catch-up.
+- **An orchestrator beside every chat**: a panel on the right that follows the chat's project, with its Source Control a click away, **Explain** for the chat in front of you and **Summary** for where everything stands.
 - **Relay**: one switch per project runs its workers on their own: Bridge decides what they ask (Slack posts still wait for you), the orchestrator handles their outcomes, and you get one digest.
 - **An Inbox for what's yours**: Asks waiting on you, Decisions you set aside to tick off later, and Activity.
 - **A board of sessions** that move on their own: Backlog, In Progress, Needs You, In Review, Done.
 - **Chats like a chat app**: streaming, steer or queue a message mid-turn, a stop button, selectable text, inline diffs, tool output, Allow/Deny cards.
+- **Retry, fork and resume**: send a prompt again, putting back the files it changed if you like (Bridge checkpoints a worker's files every turn), fork a worker's chat from any reply into a worktree of its own, and pick up a turn that failed partway.
 - **Split panes**: chats, diffs, browser and terminal tabs side by side; drag a session or tab onto a pane.
 - **Terminals built in**: a chat's Terminal tab resumes the agent's session; a VS Code-style panel (⌃`) sits under every page.
 - **Task progress**: the agent's to-do list as a ticking `3/10 tasks` pill, plus live subagents and background commands you can open or stop.
@@ -33,8 +34,8 @@ watch and steer all of it.
 - **Links you can fix**: a session's PRs (its own and its Linear issue's) and Linear issue sit in its Details; add, edit or remove one by hand.
 - **Archive, don't delete**: done chats leave the sidebar and come back from Sessions › Archived; merged ones can archive themselves.
 - **Sources**: GitHub (any of your `gh` accounts), Linear, Slack, Vercel, incident.io, Granola, Datadog and Modal, cross-linked to the sessions working on them, plus each PR's preview deployment.
-- **Projects**: a memory per project shared by every agent (they propose, you approve), its own GitHub account, Linear team and automation, and **Default** for work outside a repo.
-- **Rules**: the house rules every worker and orchestrator follows.
+- **Projects**: a memory per project shared by every agent (they propose, you approve on the Memory page), its own GitHub account, Linear team and automation, and **Default** for work outside a repo.
+- **Rules**: the house rules every agent follows, in Bridge or not.
 - **MCP servers, skills and plugins** for every agent, edited where each agent keeps them.
 - **Lean on tokens**: plan usage at a glance, spend by agent and model, the MCP servers each role loads with their cost per call, and token savers.
 - **You stay in control**: routine writes pass, Slack, Linear and doc writes show you the exact text first, and force-pushes to main, deleting data and admin merges are refused.
@@ -50,7 +51,7 @@ watch and steer all of it.
 | ![Home](docs/screenshots/home.png) **Home**: what's running, what needs you, PRs and issues | ![Inbox](docs/screenshots/inbox.png) **Inbox**: asks waiting on you, decisions to tick off, activity |
 | ![Linear](docs/screenshots/linear.png) **Linear**: your issues with sub-issues as a tree | ![Command menu](docs/screenshots/palette.png) **⌘K**: commands and full-text search |
 | ![Connect](docs/screenshots/connect.png) **On your phone**: scan a code with Paseo and every chat comes with you | ![Vercel](docs/screenshots/vercel.png) **Vercel**: deployments across your teams, opened next to the session on that branch |
-| ![Orchestrator](docs/screenshots/orchestrator.png) **Orchestrator**: one per project, beside every chat, with Status and Summary on its message box | ![Rules](docs/screenshots/rules.png) **Rules**: the house rules every session follows |
+| ![Orchestrator](docs/screenshots/orchestrator.png) **Orchestrator**: one per project, beside every chat, with Explain and Summary on its message box | ![Rules](docs/screenshots/rules.png) **Rules**: the house rules every session follows |
 
 Every screenshot is the built-in demo (`npm run demo`): a fictional team, no real data.
 
