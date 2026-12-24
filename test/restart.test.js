@@ -245,6 +245,21 @@ test("at the bound it goes anyway; a session's own turn isn't waited for; a laps
   await settle();
 });
 
+test("a session only waiting on its background work doesn't hold a restart", async () => {
+  const w = await spawnTask("waiting worker", "stub:background=60");
+  await waitFor(async () => {
+    const r = (await api("GET", `/api/runs/${w.taskId}`)).run;
+    const m = r && r.messages.filter((x) => x.role === "assistant").pop();
+    return m && m.state === "done" && (m.tasks || []).some((x) => x.status === "running");
+  }, 10000, "its turn done, its command running");
+  assert.ok((await api("GET", "/api/state")).jobs.running.includes(w.taskId), "its process is still there");
+  const { plan } = await api("POST", "/api/restart", { hold: true });
+  assert.equal(plan.ready, true, "no turn to wait for");
+  assert.deepEqual(plan.waiting, []);
+  await api("DELETE", "/api/restart");
+  await settle();
+});
+
 test("scripts/idle.js: waits and says on what, --now goes at once, ^C or Cancel calls it off", async () => {
   const w = await spawnTask("brief worker", "stub:wait=2\nstub:report=ready-for-review");
   await waitFor(running(w.taskId), 5000, "running");

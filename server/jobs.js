@@ -116,6 +116,8 @@ function activity(runId) {
  *  indicator without the app having to scan every run summary. */
 const awaitingIds = () =>
   [...running.entries()].filter(([, j]) => j.asks && j.asks.size).map(([id]) => id);
+/** Sessions only waiting on their background work or a /loop (wire's idle): no turn runs. */
+const waitingIds = () => [...running.entries()].filter(([, j]) => j.idle && j.idle()).map(([id]) => id);
 
 /** Tools whose ask is a question or a plan, not an allow/deny on a tool call. */
 const NOT_PERMISSION = new Set(["AskUserQuestion", "ExitPlanMode"]);
@@ -2599,6 +2601,7 @@ module.exports = {
   reserve,
   runningIds,
   awaitingIds,
+  waitingIds,
   pendingPermissions,
   liveAsks,
   resolveWorkdir,
