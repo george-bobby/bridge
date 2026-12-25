@@ -99,6 +99,7 @@ const reserved = new Set();
 // what's queued meanwhile goes after that turn has run again. A start of
 // your own (a retry, a relaunch, an interrupt) goes at once and ends the wait.
 const retrying = new Set();
+let steerSeq = 0; // steers in the order they were sent, across chats and processes
 const awaitAgent = (runId, on) => (on ? retrying.add(runId) : retrying.delete(runId));
 /** Hold `runId` for a rewind; returns the release. */
 function reserve(runId) {
@@ -1862,7 +1863,7 @@ function wire(child, runId, msgId, kind, gate = null) {
   if (owner && owner.live) {
     owner.steer = (text) => {
       const i = addStep({ kind: "steer", text, state: "sent" });
-      owner.steers.push({ text, i, read: false });
+      owner.steers.push({ text, i, read: false, seq: ++steerSeq });
       // Behind the turn's own prompt, which waits for its checkpoint.
       (owner.gate || Promise.resolve()).then(() => (owner.sendSteer ? owner.sendSteer(text) : writeLine(child, { type: "user", message: { role: "user", content: text } })));
     };
@@ -2051,7 +2052,11 @@ function wire(child, runId, msgId, kind, gate = null) {
       if (!s) return;
       s.read = true;
       if (s.i >= 0) steerAt(s, "unread");
-      pending.set(runId, [{ id: crypto.randomUUID().slice(0, 8), text: s.text, label: "follow-up", role: "user", at: Date.now() }, ...(pending.get(runId) || [])]);
+      // Ahead of what was queued, among refused steers in the order they were sent.
+      const q = pending.get(runId) || [];
+      const at = q.findIndex((x) => !x.refused || x.refused > s.seq);
+      q.splice(at < 0 ? q.length : at, 0, { id: crypto.randomUUID().slice(0, 8), text: s.text, label: "follow-up", role: "user", at: Date.now(), refused: s.seq });
+      pending.set(runId, q);
       queueChanged(runId);
       return;
     }

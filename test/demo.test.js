@@ -215,4 +215,9 @@ test("New task's links with words: the connector's thread names its chat, Linear
   assert.equal(issue.ok, true, issue.error);
   assert.equal(meta(issue.runId).title, "WEB-127 Move product images to the new CDN");
   assert.match(brief(issue.runId), /^# WEB-127 Move product images to the new CDN\n\nhttps:\/\/linear\.app\/acme\/issue\/WEB-127\n\nServe product images from the new CDN/);
+  // The same key in another workspace is another issue: named from its link, not from this workspace's.
+  const elsewhere = await start("https://linear.app/globex/issue/WEB-127/rotate-the-keys");
+  assert.equal(elsewhere.ok, true, elsewhere.error);
+  assert.equal(meta(elsewhere.runId).title, "WEB-127 Rotate the keys");
+  assert.match(brief(elsewhere.runId), /issue not fetched/);
 });

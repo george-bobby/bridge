@@ -440,10 +440,11 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
       const bg = kept.length ? [...kept.map(([id, c]) => ({ type: "system", subtype: "task_started", task_id: id, tool_use_id: id, description: c, is_backgrounded: true, task_type: "local_bash" })), bgList()] : [];
       // Bridge stopped it: the stop says how it ended. Its interrupt: an aborted turn.
       if (turn.status === "interrupted") return stopping ? [...bg, ...result({ subtype: "error_during_execution", result: last })] : p.close();
-      const end = [...bg, ...(turn.status === "failed" ? result({ subtype: "error", result: words(turn.error || {}) || trouble || last || "Codex failed" }) : result())];
-      if (!asked) return end;
+      const end = turn.status === "failed" ? result({ subtype: "error", result: words(turn.error || {}) || trouble || last || "Codex failed" }) : result();
+      if (!asked) return [...bg, ...end];
+      // Only the result waits for the steers' answers: the terminals' events go now, in order.
       held = end;
-      return [];
+      return bg;
     }
     return [];
   };
@@ -487,7 +488,8 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
       });
     },
     steer(t) {
-      if (resulted) return [];
+      // Its turn is over (its end may wait on an earlier steer): too late, so the next turn takes it.
+      if (resulted) return [{ type: "system", subtype: "steer_refused", text: t }];
       if (!turnId) {
         early.push(t);
         return [];

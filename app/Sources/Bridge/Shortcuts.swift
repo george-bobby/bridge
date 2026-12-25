@@ -235,10 +235,14 @@ struct Hotkey: Identifiable {
     /// Hotkeys by combo, the panel's first (they win in the terminal panel).
     @ObservationIgnored private var index: [Combo: [Hotkey]]? = nil
 
-    /// Your combos for a hotkey, else its defaults but any you gave another hotkey (yours win).
+    /// Your combos for a hotkey, else its defaults but any you gave another
+    /// hotkey of its scope (yours win; a panel key and an app key may share one).
     func combos(_ id: String) -> [Combo] {
         if let mine = custom[id] { return mine }
-        return (Hotkey.byId[id]?.defaults ?? []).filter { c in !custom.contains { $0.key != id && $0.value.contains(c) } }
+        let panel = Hotkey.byId[id]?.scope == .panel
+        let others = custom.filter { $0.key != id && (Hotkey.byId[$0.key]?.scope == .panel) == panel }
+        let taken = Set(others.values.flatMap { $0 })
+        return (Hotkey.byId[id]?.defaults ?? []).filter { !taken.contains($0) }
     }
     func label(_ id: String) -> String { combos(id).first?.label ?? "" }
     func shortcut(_ id: String) -> KeyboardShortcut? { combos(id).first?.shortcut }

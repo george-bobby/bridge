@@ -859,7 +859,10 @@ async function prepareSlack(runId, { title: hint = "" } = {}) {
  * what the worker does with it.
  */
 async function spawnLinear(link, { project = "", opts = {} } = {}) {
-  const issue = await require("./sources").linearIssue(link.key).catch(() => null);
+  // Only the pasted link's own issue: the key in another workspace than the link's is another issue.
+  const workspace = (u) => (/linear\.app\/([^/]+)\//.exec(String(u || "")) || [])[1] || "";
+  const found = await require("./sources").linearIssue(link.key).catch(() => null);
+  const issue = found && workspace(found.url) === workspace(link.url) ? found : null;
   const slug = link.slug.replace(/-/g, " ");
   const name = (issue && issue.title) || (slug && slug[0].toUpperCase() + slug.slice(1));
   const p = project && projects.get(String(project));

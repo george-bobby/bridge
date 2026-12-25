@@ -1558,15 +1558,18 @@ test("a chat tuned otherwise while its process waits on a terminal queues for a 
   assert.notEqual(first, second);
 });
 
-test("a steer Codex refuses, its turn over first, goes in as the next turn", async () => {
+test("steers Codex refuses, its turn over first, go in as the next turns, in the order sent", async () => {
   const t = await spawnTask("codex late steer", "stub:wait=5\nstub:steerlate", { opts: { agent: "codex" } });
-  await waitFor(() => stubLines(t.taskId).some((l) => l.rpc === "turn/start"), 10000, "the turn running");
+  await waitFor(() => fs.existsSync(ENV.STUB_LOG) && stubLines(t.taskId).some((l) => l.rpc === "turn/start"), 10000, "the turn running");
   assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "one more thing", mode: "steer" })).steered, true);
-  await waitFor(() => stubLines(t.taskId).some((l) => typeof l.prompt === "string" && l.prompt.includes("one more thing")), 15000, "the refused steer sent as a turn");
+  await api("POST", `/api/runs/${t.taskId}/followup`, { text: "and another", mode: "steer" });
+  await waitFor(() => stubLines(t.taskId).some((l) => typeof l.prompt === "string" && l.prompt.includes("and another")), 20000, "the refused steers sent as turns");
   await waitFor(idle(t.taskId), 15000, "idle");
+  const prompts = stubLines(t.taskId).filter((l) => typeof l.prompt === "string").map((l) => l.prompt);
+  assert.ok(prompts.findIndex((p) => p.includes("one more thing")) < prompts.findIndex((p) => p.includes("and another")), prompts.join(" | "));
   const msgs = await messagesOf(t.taskId);
   const replies = msgs.filter((m) => m.role === "assistant");
-  assert.deepEqual(replies.map((m) => m.state), ["done", "done"]);
+  assert.ok(replies.length >= 2 && replies.every((m) => m.state === "done"), JSON.stringify(replies.map((m) => m.state)));
   assert.equal(replies[0].steps.find((x) => x.kind === "steer").state, "unread");
   assert.ok(msgs.some((m) => m.role === "user" && m.text === "one more thing"));
 });
