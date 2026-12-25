@@ -86,7 +86,8 @@ final class MCPStore: ObservableObject {
     @Published var loading: Set<String> = []
     @Published var busy: Set<String> = []
     @Published var tools: [String: JSON] = [:]
-    var unsaved: MCPForm?
+    /// A save an agent refused, by its editor (`MCPSheet.draft`): that editor opens on it.
+    var unsaved: [String: MCPForm] = [:]
     /// Loads that failed outright (the server's unreachable), by list key.
     @Published var errors: [String: String] = [:]
     /// The newest load per key: an older answer landing late is dropped.
@@ -223,6 +224,15 @@ enum MCPSheet: Equatable {
     case add(AgentKind)
     case edit(MCPServer)
     case tools(MCPServer, run: String?)
+
+    /// Which editor a refused save's draft belongs to.
+    var draft: String {
+        switch self {
+        case .add(let a): return "add|\(a.rawValue)"
+        case .edit(let s): return "edit|\(s.id)"
+        case .tools: return ""
+        }
+    }
 }
 
 // MARK: - Shared pieces
@@ -668,7 +678,7 @@ struct MCPEditor: View {
 
     init(sheet: MCPSheet) {
         self.sheet = sheet
-        _form = StateObject(wrappedValue: MCPStore.shared.unsaved ?? MCPForm())
+        _form = StateObject(wrappedValue: MCPStore.shared.unsaved[sheet.draft] ?? MCPForm())
     }
 
     var editing: MCPServer? { if case .edit(let s) = sheet { return s }; return nil }
@@ -687,7 +697,7 @@ struct MCPEditor: View {
         .frame(width: 620.z)
         .floatingPanel()
         .onAppear {
-            if MCPStore.shared.unsaved != nil { MCPStore.shared.unsaved = nil } else if let s = editing { form.fill(s) } else { form.targets = [firstAgent] }
+            if MCPStore.shared.unsaved.removeValue(forKey: sheet.draft) == nil { if let s = editing { form.fill(s) } else { form.targets = [firstAgent] } }
         }
         .onKeyPress(.escape) { model.mcpSheet = nil; return .handled }
     }
@@ -825,8 +835,9 @@ struct MCPEditor: View {
             }
             // A retry after a partial failure only tries the agents still missing it.
             if editing == nil { for a in done { form.targets.remove(a) } }
-            guard model.mcpSheet == nil else { return model.say(form.error, bad: true) }
-            MCPStore.shared.unsaved = form
+            MCPStore.shared.unsaved[sheet.draft] = form
+            // Another editor is open by now: this one opens on the draft next time.
+            guard model.mcpSheet == nil else { return model.say("\(form.error). Open it again to retry: what you entered is kept", bad: true) }
             model.mcpSheet = sheet
         }
     }

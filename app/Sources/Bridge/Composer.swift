@@ -302,6 +302,12 @@ struct ModelItem: Identifiable, Hashable {
 
     /// The window a chat's choice comes to: its largest unless "standard", 0 when it has one.
     func window(_ choice: String) -> Double { windows.count > 1 ? (choice == "standard" ? windows[0] : windows[windows.count - 1]) : 0 }
+    /// The window a chat runs in on this model: on one of its variants by that
+    /// variant's own id (`chosen`), the variant's, whatever the chat's choice says.
+    func runsIn(_ choice: String, chosen: String, ran: Variant) -> String {
+        guard chosen != modelId else { return choice }
+        return windows.count > 1 && ran.window > 0 && ran.window == windows[0] ? "standard" : ""
+    }
 
     /// What a chat's effort, fast mode and window come to on this model, as the
     /// server runs them (agents.js `tune`): the nearest level it offers, fast
@@ -423,7 +429,7 @@ struct AgentModelPicker: View {
         let ran = item?.tuned(effort, fast, window: window, chosen: modelId) ?? .init(id: modelId, effort: effort, fast: fast)
         // Auto shows nothing, even where the model's default level is known; a
         // window shows only when it's the standard one of a model with a larger.
-        let size = window == "standard" ? item?.window(window) ?? 0 : 0
+        let size = item.map { $0.runsIn(window, chosen: modelId, ran: ran) == "standard" ? $0.window("standard") : 0 } ?? 0
         let detail = [Effort.detail(effort.isEmpty && item?.modelId == modelId ? "" : ran.effort, ran.fast), size > 0 ? Fmt.tokens(Int(size)) : ""].filter { !$0.isEmpty }.joined(separator: " · ")
         Button { open.v.toggle() } label: {
             PickerChip(text: model.modelLabel(agent, modelId), detail: compact ? "" : detail, open: open.v) {
@@ -671,6 +677,7 @@ struct ModelTuning: View {
     var pinned: Bool { item.map { $0.modelId != modelId } ?? false }
     var ran: ModelItem.Variant { item?.tuned(effort, fast, window: window, chosen: modelId) ?? .init(id: modelId, effort: effort, fast: fast) }
     var name: String { item?.label ?? modelId }
+    var runsIn: String { item?.runsIn(window, chosen: modelId, ran: ran) ?? window }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -694,7 +701,7 @@ struct ModelTuning: View {
         let has = sizes.count > 1
         let labels = has ? ["": Fmt.tokens(Int(sizes[sizes.count - 1])), "standard": Fmt.tokens(Int(sizes[0]))] : [:]
         return TuningRow(icon: "text.alignleft", title: "Context", tip: has ? windowTip : noWindow, enabled: has) {
-            WindowSegments(labels: labels, selected: has && window == "standard" ? "standard" : "") { set(["window": $0]) }
+            WindowSegments(labels: labels, selected: has && runsIn == "standard" ? "standard" : "") { set(["window": $0]) }
         }
     }
 
@@ -717,7 +724,7 @@ struct ModelTuning: View {
     /// A change, with the rest of what the chat runs at when it leaves a variant's own id.
     func set(_ patch: [String: Any]) {
         guard pinned, let item else { return tune(patch) }
-        tune(["effort": ran.effort, "fast": ran.fast, agent == .claude ? "model" : "agentModel": item.modelId].merging(patch) { $1 })
+        tune(["effort": ran.effort, "fast": ran.fast, "window": runsIn, agent == .claude ? "model" : "agentModel": item.modelId].merging(patch) { $1 })
     }
 
     var autoTip: String {

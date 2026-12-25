@@ -235,7 +235,11 @@ struct Hotkey: Identifiable {
     /// Hotkeys by combo, the panel's first (they win in the terminal panel).
     @ObservationIgnored private var index: [Combo: [Hotkey]]? = nil
 
-    func combos(_ id: String) -> [Combo] { custom[id] ?? Hotkey.byId[id]?.defaults ?? [] }
+    /// Your combos for a hotkey, else its defaults but any you gave another hotkey (yours win).
+    func combos(_ id: String) -> [Combo] {
+        if let mine = custom[id] { return mine }
+        return (Hotkey.byId[id]?.defaults ?? []).filter { c in !custom.contains { $0.key != id && $0.value.contains(c) } }
+    }
     func label(_ id: String) -> String { combos(id).first?.label ?? "" }
     func shortcut(_ id: String) -> KeyboardShortcut? { combos(id).first?.shortcut }
 
