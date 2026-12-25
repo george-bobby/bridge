@@ -959,7 +959,6 @@ function clear(runId) {
   run.agentSessions = {};
   delete run.compactBrief;
   delete run.pendingAsk;
-  retrying.delete(runId);
   if (pending.delete(runId)) queueChanged(runId);
   // A fresh session can start in the project's checkout (harness.ensureOrchestrator).
   const p = run.kind === "orchestrator" && projects.get(run.project);

@@ -522,6 +522,12 @@ function agentFailed(runId, result, { retry }) {
   if (!retry) jobs.drain(runId);
 }
 
+/** An orchestrator's chat started over (`/clear`, the app's Clear): no retry of what it held is left to run. */
+function clear(runId) {
+  jobs.clear(runId);
+  forget(runId);
+}
+
 function eventLine(runId, phase, text) {
   const run = store.loadRun(runId);
   if (!run) return;
@@ -890,7 +896,7 @@ async function followup(id, raw, { mode = "", schedule = "" } = {}) {
   if (text.length > 20000) throw new Error("follow-up too long");
   // `/clear` in an orchestrator wipes its chat instead of reaching the agent.
   if (text === "/clear" && projects.isOrchestrator(id)) {
-    jobs.clear(id);
+    clear(id);
     bus.broadcast("runs", { runs: store.listRunSummaries() });
     return { cleared: true };
   }
@@ -1691,6 +1697,7 @@ function start() {
 
 module.exports = {
   start,
+  clear,
   ensureOrchestrator,
   setProjectAgent,
   importChat,

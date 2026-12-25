@@ -1115,7 +1115,7 @@ async function handle(req, res) {
     if (req.method === "POST" && verb === "clear") {
       if (!projects.isOrchestrator(id)) return sendJson(res, 409, { ok: false, error: "only an orchestrator chat can be cleared" });
       try {
-        jobs.clear(id);
+        harness.clear(id);
         bus.broadcast("runs", { runs: store.listRunSummaries() });
         return sendJson(res, 200, { ok: true });
       } catch (e) {
