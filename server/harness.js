@@ -1653,6 +1653,11 @@ function recover() {
     if (r && r.hash !== m.reportHash) {
       tasks.writeMeta(m.id, { reportHash: r.hash, nudged: false });
       outcome(m.id, "report", { parsed: r.parsed });
+      // It stands instead of the retry the last server waited on: what was held behind that goes now.
+      if (m.status === "retrying") {
+        forget(m.id);
+        jobs.drain(m.id);
+      }
       continue;
     }
     // One a held follow-up already resumed (jobs.resumeHeld) wasn't lost.

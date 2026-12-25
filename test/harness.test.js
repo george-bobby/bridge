@@ -150,8 +150,12 @@ const relayLines = () => {
 };
 
 let anthropic = null;
+let anthropicChecks = 0; // agents.answers' HEADs: is Claude back?
 test.before(async () => {
   anthropic = require("http").createServer((req, res) => {
+    if (req.method === "HEAD") anthropicChecks++;
+    // Down with the stub agents: the check that it's back gets no answer.
+    if (req.method === "HEAD" && fs.existsSync(ENV.STUB_DOWN)) return req.socket.destroy();
     res.writeHead(200, { "Content-Type": "application/json" });
     res.end(req.method === "HEAD" ? undefined : JSON.stringify({ data: [{ id: "claude-opus-stub", display_name: "Opus (stub)", max_input_tokens: 1000000 }] }));
   });
@@ -984,6 +988,10 @@ test("clearing an orchestrator chat that waits on a retry drops the retry: a mes
   await waitFor(async () => (await api("GET", "/api/runs/orchestrator")).run.messages.some((m) => m.phase === "outcome" && /^\*\*agent-error\*\*/.test(m.text) && /Bridge runs the turn again/.test(m.text)), 15000, "the failure said");
   await waitFor(idle("orchestrator"), 5000, "idle");
   assert.equal((await api("POST", "/api/runs/orchestrator/clear")).ok, true);
+  // Claude still down: nothing is left checking whether it's back, to file its failure into the cleared chat.
+  const checks = anthropicChecks;
+  await new Promise((r) => setTimeout(r, 2000));
+  assert.equal(anthropicChecks, checks, "no retry left waiting");
   up();
   assert.notEqual((await api("POST", "/api/runs/orchestrator/followup", { text: "fresh start" })).queued, true, "nothing to wait for");
   await waitFor(async () => (await replies("orchestrator")).at(-1).state === "done" && (await idle("orchestrator")()), 15000, "answered");

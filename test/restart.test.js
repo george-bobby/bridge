@@ -284,6 +284,23 @@ test("a chat retrying a failed turn keeps its held queue behind the retry across
   await settle();
 });
 
+test("a report written while the server was down ends the retry, and what was held behind it goes", async () => {
+  const t = await spawnTask("reported while down", "stub:report=ready-for-review");
+  await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "report");
+  await waitFor(async () => !(await running(t.taskId)()), 5000, "idle");
+  await stopServer();
+  const file = path.join(DATA, "runs", `${t.taskId}.json`);
+  const run = JSON.parse(fs.readFileSync(file, "utf8"));
+  Object.assign(run.messages.filter((m) => m.role === "assistant").pop(), { state: "error", error: "API Error: Connection refused" });
+  fs.writeFileSync(file, JSON.stringify(run));
+  fs.writeFileSync(path.join(DATA, "tasks", t.taskId, "meta.json"), JSON.stringify({ ...meta(t.taskId), status: "retrying" }));
+  fs.writeFileSync(path.join(DATA, "tasks", t.taskId, "report.md"), "---\nstatus: ready-for-review\n---\n## TL;DR\nFinished while Bridge was down.\n");
+  fs.writeFileSync(HELD, JSON.stringify({ queues: { [t.taskId]: [{ id: "q2", text: "after the report", label: "follow-up", role: "user", at: Date.now() }] }, starts: [] }));
+  await startServer();
+  await waitFor(async () => (await runOf(t.taskId)).messages.some((m) => m.role === "user" && m.text === "after the report"), 10000, "the held message, sent");
+  await settle();
+});
+
 test("scripts/idle.js: waits and says on what, --now goes at once, ^C or Cancel calls it off", async () => {
   const w = await spawnTask("brief worker", "stub:wait=2\nstub:report=ready-for-review");
   await waitFor(running(w.taskId), 5000, "running");
