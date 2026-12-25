@@ -442,7 +442,7 @@ struct AgentModelPicker: View {
             }
         }
         .buttonStyle(Pressable())
-        .accessibilityLabel("\(agent.label) · \(model.modelLabel(agent, modelId))")
+        .accessibilityLabel("\(agent.label) · \(model.modelLabel(agent, modelId))\(detail.isEmpty ? "" : " · \(detail)")")
         .help("\(agent.label) · \(model.modelLabel(agent, modelId))\(detail.isEmpty ? "" : " · \(detail)"). \(agent.hint)")
         .popover(isPresented: $open.v, arrowEdge: .top) {
             ModelPanel(agent: agent, modelId: modelId, effort: effort, fast: fast, window: window, pick: { a, m, o in open.v = false; pick(a, m, o) }, tune: tune, close: { open.v = false })
