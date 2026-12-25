@@ -330,7 +330,7 @@ struct StatusItems: View {
         let s = session
         ForEach(Column.allCases) { c in
             Button { Task { await model.move(s.id, to: c) } } label: {
-                Label(c.label, systemImage: s.placed == c ? "checkmark" : c.symbol)
+                Label(c.menuLabel, systemImage: s.placed == c ? "checkmark" : c.symbol)
             }
         }
         Divider()

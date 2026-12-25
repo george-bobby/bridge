@@ -257,6 +257,8 @@ enum Column: String, CaseIterable, Identifiable {
         case .done: return "Done"
         }
     }
+    /// In a menu (Set Status, the Details panel's Status), Title Case.
+    var menuLabel: String { self == .needs ? "Needs You" : label }
     var status: StatusKind {
         switch self {
         case .doing: return .progress

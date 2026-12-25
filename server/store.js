@@ -178,7 +178,7 @@ function sanitizeHarness(patch, base) {
   if (Array.isArray(patch.vercelHidden)) out.vercelHidden = ids(patch.vercelHidden, /^[\w-]{1,64}$/, 50);
   if (Array.isArray(patch.awsHidden)) out.awsHidden = ids(patch.awsHidden, /^[\w.+@-]{1,64}$/, 50);
   if (Array.isArray(patch.awsRegions)) out.awsRegions = ids(patch.awsRegions, /^[a-z]{2}(-gov)?-[a-z]+-\d$/, 6);
-  // Where shared artifact pages go (Settings › General): a Vercel team's slug, "" for your own.
+  // Where shared artifact pages go (Settings › Sources › Vercel): a Vercel team's slug, "" for your own.
   if (patch.artifactTeam != null && /^([a-z0-9][a-z0-9-]{0,63})?$/.test(String(patch.artifactTeam))) out.artifactTeam = String(patch.artifactTeam);
   if (Number.isFinite(Number(patch.mcpWaitSec)) && patch.mcpWaitSec !== "") out.mcpWaitSec = int(patch.mcpWaitSec, 0, 120);
   if (patch.policy && typeof patch.policy === "object") {

@@ -327,7 +327,7 @@ const harnessOf = (config) => (config && config.harness) || store.readConfig().h
 const roleOf = (run) => (run && run.kind === "orchestrator" ? "orchestrator" : "task");
 
 /** Which of your MCP servers a role's sessions load (harness `mcp`, Settings ›
- *  Tokens): "all", "none" or a list of names. Workers are task and Slack chats. */
+ *  Servers): "all", "none" or a list of names. Workers are task and Slack chats. */
 /** A role's MCP servers: its project's own pick (Settings › Projects), else Settings › Servers'. */
 function mcpPolicy(role, config, project = "") {
   const key = role === "orchestrator" ? "orchestrator" : "worker";

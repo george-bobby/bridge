@@ -198,7 +198,6 @@ extension SourceSettings {
     var vercel: some View {
         cliGroup(.vercel, "Deployments of the teams you pick, through the vercel CLI's login; a preview opens next to the session on its branch.") {
             VercelTeams()
-            ArtifactTeamRow()
         }
     }
 
@@ -223,6 +222,7 @@ extension SourceSettings {
             SSection(title: "") {
                 if kind == .aws && f["configured"].bool { AWSProfiles() } else { LoginRow(kind: kind) }
                 if f["signedIn"].bool { extra() }
+                if kind == .vercel { ArtifactTeamRow() }
             }
         }
     }

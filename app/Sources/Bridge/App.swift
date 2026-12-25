@@ -609,6 +609,16 @@ struct SideHeader<Trailing: View>: View {
     }
 
     var body: some View {
+        if let folded {
+            Button { withAnimation(M.snappy) { toggle() } } label: { row }
+                .buttonStyle(Pressable())
+                .help(folded ? "Show \(text)" : "Hide \(text)")
+        } else {
+            row
+        }
+    }
+
+    var row: some View {
         HStack(spacing: 3.z) {
             Text(text).font(T.ui(11.5, .semibold)).foregroundStyle(T.text3)
             if let folded {
@@ -624,11 +634,7 @@ struct SideHeader<Trailing: View>: View {
         .padding(.leading, 10.z).padding(.trailing, 3.z).padding(.top, 15.z).padding(.bottom, 1.z)
         .contentShape(Rectangle())
         .hoverBox(hover)
-        .onTapGesture { if folded != nil { withAnimation(M.snappy) { toggle() } } }
-        .help(folded.map { $0 ? "Show \(text)" : "Hide \(text)" } ?? "")
-        .accessibilityElement(children: .contain)
-        .accessibilityAddTraits(folded == nil ? [.isHeader] : [.isHeader, .isButton])
-        .accessibilityAction { if folded != nil { toggle() } }
+        .accessibilityAddTraits(.isHeader)
     }
 }
 
