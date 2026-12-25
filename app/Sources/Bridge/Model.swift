@@ -14,7 +14,7 @@ struct Session: Identifiable, Hashable {
     var task: JSON { j["task"] }
     var taskStatus: String { task["status"].string }
     var branch: String { task["branch"].string }
-    var title: String { (isTask ? task["title"].nonEmpty : nil) ?? j["who"].nonEmpty ?? "Session" }
+    var title: String { (isTask ? task["title"].nonEmpty : nil) ?? j["title"].nonEmpty ?? j["who"].nonEmpty ?? "Session" }
     var who: String { j["who"].string }
     var channel: String { j["channel"].string }
     var text: String { j["text"].string }
@@ -69,8 +69,12 @@ struct Session: Identifiable, Hashable {
     /// Memoised on its inputs: the board, sidebar and details ask for it per
     /// session on every render, and it's two regex scans.
     var issueKey: String {
+        // A branch names its issue first in its last part (Linear's `<you>/<key>-<slug>`):
+        // `slack-thread-from-dec-23` and `fix-header-2` name none.
+        let last = (branch.split(separator: "/").last.map(String.init) ?? "").uppercased()
+        let named = last.range(of: #"^[A-Z][A-Z0-9]{1,9}-\d+\b"#, options: .regularExpression).map { String(last[$0]) } ?? ""
         // A Linear link you set (or removed) by hand is the only one that counts.
-        let hay = linearSet ? linearUrl : [linearUrl, branch.uppercased(), title, text].joined(separator: " ")
+        let hay = linearSet ? linearUrl : [linearUrl, named, title, text].joined(separator: " ")
         return Memo.string(Memo.issueKeys, hay) {
             if let r = hay.range(of: #"/issue/[A-Za-z][A-Za-z0-9]{1,9}-\d+"#, options: .regularExpression) {
                 return String(hay[r].dropFirst(7)).uppercased()
@@ -277,13 +281,13 @@ enum Lane: Hashable, Identifiable {
     }
 }
 
-let needsStatuses: Set<String> = ["needs-input", "blocked", "worker-gone", "usage-limit", "idle-without-report"]
+let needsStatuses: Set<String> = ["needs-input", "blocked", "worker-gone", "usage-limit", "idle-without-report", "agent-error"]
 let settledStatuses: Set<String> = ["ready-for-review", "pushed-follow-up", "idle", "stopped", "cleaned", "imported", "forked"]
 
 let statusLabels: [String: String] = [
     "ready-for-review": "Ready", "needs-input": "Needs input", "blocked": "Blocked", "pushed-follow-up": "Pushed",
-    "idle-without-report": "No report", "worker-gone": "Lost", "usage-limit": "Usage limit",
-    "working": "Working", "cleaned": "Cleaned up", "stopped": "Stopped", "idle": "Replied",
+    "idle-without-report": "No report", "worker-gone": "Lost", "usage-limit": "Usage limit", "agent-error": "Agent error",
+    "working": "Working", "retrying": "Retrying", "cleaned": "Cleaned up", "stopped": "Stopped", "idle": "Replied",
 ]
 
 // MARK: - Routes
@@ -847,10 +851,14 @@ final class AppModel {
 
     var servers: [DevServer] { ports["servers"].array.map(DevServer.init) }
     /// The Inbox: questions and approvals waiting on you, live permission
-    /// prompts, and the asks you dismissed to decide later (`inbox.todos`).
+    /// prompts, and your to-dos (`inbox.todos`): what only you can do, and
+    /// the asks you dismissed to decide later.
     var asks: [JSON] { inbox["decisions"].array }
     var permissions: [JSON] { inbox["permissions"].array }
-    var decisions: [JSON] { inbox["todos"].array }
+    var todos: [JSON] { inbox["todos"].array }
+    /// The to-dos a session left you (a report's For you, the orchestrator's
+    /// `bridge todo`), not the asks you put off yourself: they count as needing you.
+    var leftForYou: [JSON] { todos.filter { $0["kind"].string == "todo" } }
     /// Memory proposals waiting on approval, in every project, newest first.
     var memoryProposals: [JSON] { inbox["memory"].array }
     /// Sessions waiting on you that no Inbox ask already stands for, so one
@@ -859,7 +867,7 @@ final class AppModel {
         let asked = Set(asks.map { $0["taskId"].string } + permissions.map { $0["runId"].string })
         return boardSessions.filter { column(of: $0) == .needs && !asked.contains($0.id) }
     }
-    var needsCount: Int { needsSessions.count + asks.count + permissions.count }
+    var needsCount: Int { needsSessions.count + asks.count + permissions.count + leftForYou.count }
 
     /// Working right now: live and not waiting on you.
     var runningSessions: [Session] { boardSessions.filter { isLive($0) && column(of: $0) != .needs } }
@@ -896,7 +904,8 @@ final class AppModel {
         let p = pr(for: s.prUrl)
         if let p, !p.open { return .done }
         if isAwaiting(s) || needsStatuses.contains(st) { return .needs }
-        if isLive(s) || st == "working" { return .doing }
+        // Retrying: Bridge runs its failed turn again once the agent answers.
+        if isLive(s) || st == "working" || st == "retrying" { return .doing }
         // A linked Linear issue is the source of truth for where the work
         // stands, once nothing live says otherwise (a manual move still wins).
         if let issue = linkedIssue(s) { return Column(linear: issue.status) }
@@ -1109,6 +1118,33 @@ final class AppModel {
         await act { try await API.post("/api/runs/\(API.q(id))/pin", ["pinned": on]) }
     }
 
+    func renameChat(_ s: Session) {
+        let short = s.title.count > 60 ? String(s.title.prefix(59)) + "…" : s.title
+        guard let typed = askText("Rename \u{201C}\(short)\u{201D}", info: "", value: s.title, button: "Rename") else { return }
+        let name = String(typed.split(whereSeparator: \.isWhitespace).joined(separator: " ").prefix(80))
+        guard !name.isEmpty, name != s.title else { return }
+        retitle(s.id, name)
+        Task {
+            do { try await API.post("/api/runs/\(API.q(s.id))/title", ["title": name]) } catch {
+                retitle(s.id, s.title)
+                say("Couldn't rename \u{201C}\(short)\u{201D}: \(error.localizedDescription)", bad: true)
+            }
+        }
+    }
+
+    private func retitle(_ id: String, _ title: String) {
+        guard let i = sessions.firstIndex(where: { $0.id == id }) else { return }
+        var o = sessions[i].j.object
+        if sessions[i].isTask {
+            var t = sessions[i].task.object
+            t["title"] = .str(title)
+            o["task"] = .obj(t)
+        } else {
+            o["title"] = .str(title)
+        }
+        sessions[i] = Session(j: .obj(o))
+    }
+
     /// `direct` opens it on "Start it now" (a project row's New task button).
     func compose(in projectId: String?, direct: Bool? = nil) {
         composeProject = projectId
@@ -1173,21 +1209,27 @@ final class AppModel {
             let d = String(link[r].dropFirst(2))
             ts = d.prefix(10) + "." + d.suffix(6)
         }
-        return ts.isEmpty ? nil : sessions.first { $0.id == ts }
+        guard !ts.isEmpty else { return nil }
+        // Its live chat: one archived leaves room for `<ts>-2`, … (store.createFromLink).
+        let chats = sessions.filter { $0.id == ts || $0.id.hasPrefix("\(ts)-") }
+        return chats.first { !$0.archived } ?? chats.first
     }
 
-    /// A Slack thread link: New task starts a worker on it instead.
-    static func isSlackThread(_ text: String) -> Bool {
-        text.trimmingCharacters(in: .whitespacesAndNewlines).range(of: #"^https://[^/]*slack\.com/archives/"#, options: .regularExpression) != nil
-    }
-
+    /// A worker from text with a Slack thread or Linear issue link in it (New task,
+    /// the Slack page's Start): a thread's chat opens rather than a second one, and
+    /// what you wrote beside the link goes in its brief, or to a chat that already
+    /// ran as your next message (server/index.js `startFromText`).
     @discardableResult
-    func startSlack(_ permalink: String, project: String? = nil) async -> Bool {
+    func startLink(_ text: String, project: String? = nil, opts: [String: Any] = [:]) async -> Bool {
         var ok = false
         await act {
-            var body: [String: Any] = ["url": permalink]
+            var body: [String: Any] = ["text": text]
             if let project { body["project"] = project }
+            if !opts.isEmpty { body["opts"] = opts }
             let out = try await API.post("/api/runs", body)
+            if out["kind"].string == "linear" { self.say("Worker started on \(out["branch"].string)") }
+            else if out["sent"].bool { self.say("Sent to the thread's chat") }
+            else if !out["started"].bool { self.say("This thread already has a chat") }
             self.open(out["runId"].string)
             ok = true
         }
@@ -1702,11 +1744,18 @@ final class AppModel {
         case "ask" where notifyAsks && (d["notify"].isNull || d["notify"].bool):
             notify(title: "\(d["who"].nonEmpty ?? "A session") needs you", body: d["summary"].nonEmpty ?? "Waiting on your answer", runId: d["runId"].string)
         case "outcome":
-            let st = d["status"].string
+            let st = d["status"].string, todos = d["todos"].array.map(\.string)
+            // A report's new to-dos ride on its notification, or go alone when it sends none (relay on): relay can't do them.
             if notifyOutcomes, d["notify"].isNull || d["notify"].bool, ["needs-input", "blocked", "ready-for-review", "worker-gone", "usage-limit"].contains(st) || d["name"].string != "report" {
-                notify(title: d["title"].nonEmpty ?? d["taskId"].string, body: statusLabels[st] ?? d["name"].string.replacingOccurrences(of: "-", with: " "), runId: d["taskId"].string)
+                let label = statusLabels[st] ?? d["name"].string.replacingOccurrences(of: "-", with: " ")
+                notify(title: d["title"].nonEmpty ?? d["taskId"].string, body: todos.isEmpty ? label : "\(label) · \(Fmt.plural(todos.count, "to-do")) for you: \(todos.joined(separator: "; "))", runId: d["taskId"].string)
+            } else if notifyAsks, !todos.isEmpty {
+                notifyItem(kind: "todo", taskId: d["taskId"].string, title: d["title"].string, texts: todos)
             }
             if d["taskId"].string == openId { Task { await refreshOpen() } }
+        // A new Inbox item no outcome announced: the orchestrator's ask or to-do, a chat's question.
+        case "item" where notifyAsks:
+            notifyItem(kind: d["kind"].string, taskId: d["taskId"].string, title: d["title"].string, texts: d["texts"].array.map(\.string))
         case "memory" where notifyMemory:
             notify(title: "Memory to review in \(d["projectName"].nonEmpty ?? d["project"].string)", body: d["desc"].nonEmpty ?? d["title"].string, runId: "", page: "memory", id: "memory-\(d["project"].string)/\(d["name"].string)")
         default: break
@@ -2032,29 +2081,36 @@ final class AppModel {
 
     /// Archive a chat (its open questions and to-dos are dismissed; the chat
     /// is kept), optionally deleting the worktree Bridge made for it, or bring
-    /// it back. Use `confirmArchive` to archive from the UI.
+    /// it back. Use `confirmArchive` to archive from the UI. The chat moves at
+    /// once and the server's part (deleting a worktree can take minutes) runs
+    /// behind it: only a failure comes back, with the chat put back.
     func setArchived(_ id: String, _ on: Bool, deleteWorktree: Bool = false, force: Bool = false) async {
         let title = sessions.first { $0.id == id }?.title ?? "Session"
         let short = "\u{201C}\(title.count > 40 ? String(title.prefix(39)) + "…" : title)\u{201D}"
-        await act {
-            let out = try await API.post("/api/runs/\(API.q(id))/archive", ["archived": on, "deleteWorktree": deleteWorktree, "force": force])
-            if let i = self.sessions.firstIndex(where: { $0.id == id }) {
-                var o = self.sessions[i].j.object
-                o["archived"] = .bool(on)
-                o["archivedAt"] = .num(on ? Date().timeIntervalSince1970 : 0)
-                withAnimation(M.snappy) { self.sessions[i] = Session(j: .obj(o)) }
-            }
-            if on {
-                // Off the archived chat only; the board stays the board.
-                if case .session(let r) = self.route, r == id { self.navigate(.sessions) }
-                if self.openId == id { self.openId = "" }
-                self.forgetPanes(of: id)
-                let gone = out["worktree"]["removed"].bool ? " and deleted its worktree" : ""
-                self.say("Archived \(short)\(gone). Find it under Sessions › Archived")
-            } else {
-                self.say("Unarchived \(short)")
-            }
+        markArchived(id, on)
+        if on {
+            // Off the archived chat only; the board stays the board.
+            if case .session(let r) = route, r == id { navigate(.sessions) }
+            if openId == id { openId = "" }
+            forgetPanes(of: id)
+            say("Archived \(short)\(deleteWorktree ? "; deleting its worktree" : ""). Find it under Sessions › Archived")
+        } else {
+            say("Unarchived \(short)")
         }
+        do {
+            _ = try await API.request("POST", "/api/runs/\(API.q(id))/archive", ["archived": on, "deleteWorktree": deleteWorktree, "force": force], timeout: 600)
+        } catch {
+            markArchived(id, !on)
+            say("Couldn't \(on ? "archive" : "unarchive") \(short): \(error.localizedDescription)", bad: true)
+        }
+    }
+
+    private func markArchived(_ id: String, _ on: Bool) {
+        guard let i = sessions.firstIndex(where: { $0.id == id }) else { return }
+        var o = sessions[i].j.object
+        o["archived"] = .bool(on)
+        o["archivedAt"] = .num(on ? Date().timeIntervalSince1970 : 0)
+        withAnimation(M.snappy) { sessions[i] = Session(j: .obj(o)) }
     }
 
     /// The chat Explain reads: the chat page's focused worker, if one is open.
@@ -2192,35 +2248,6 @@ final class AppModel {
 
     // MARK: creating work
 
-    /// The one box work starts from: a Slack thread link opens a chat and
-    /// starts a worker on it; anything else becomes a task, written up either
-    /// by the orchestrator or handed straight to a worker.
-    func create(_ text: String, direct: Bool, project: String?) async -> Bool {
-        let repo = project.flatMap { self.project($0)?.path } ?? ""
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !t.isEmpty else { return false }
-        if Self.isSlackThread(t) { return await startSlack(t, project: project) }
-        var ok = false
-        await act {
-            if direct {
-                var body: [String: Any] = ["brief": t]
-                if !repo.isEmpty { body["repo"] = repo }
-                let out = try await API.post("/api/tasks", body)
-                self.say("Worker started on \(out["branch"].string)")
-                self.open(out["taskId"].string)
-            } else {
-                var orch = self.orchestratorId(project)
-                if !self.sessions.contains(where: { $0.id == orch }), let pid = project {
-                    orch = try await API.post("/api/projects/\(API.q(pid))/orchestrator")["runId"].string
-                }
-                try await API.post("/api/runs/\(API.q(orch))/followup", ["text": t, "mode": "queue"])
-                self.open(orch)
-            }
-            ok = true
-        }
-        return ok
-    }
-
     func askOrchestrator(_ text: String) async {
         await act {
             try await API.post("/api/runs/orchestrator/followup", ["text": text, "mode": "queue"])
@@ -2308,6 +2335,15 @@ final class AppModel {
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id.isEmpty ? "ask-\(runId)" : id, content: c, trigger: nil))
     }
 
+    /// One notification for new Inbox items: a question under `ask-<chat>`, which
+    /// Mark All as Read takes back with the rest, or a chat's to-dos.
+    private func notifyItem(kind: String, taskId: String, title: String, texts: [String]) {
+        guard let first = texts.first else { return }
+        let from = title.isEmpty ? "A session" : title
+        let head = kind == "todo" ? (texts.count == 1 ? "To-do from \(from)" : "\(texts.count) to-dos from \(from)") : "\(from) asks you"
+        notify(title: head, body: texts.count == 1 ? first : texts.joined(separator: "\n"), runId: taskId, id: kind == "todo" ? "todo-\(taskId)" : "ask-\(taskId)")
+    }
+
     @ObservationIgnored private var badgeShown: Int? = nil
 
     func updateBadge() {
@@ -2315,5 +2351,27 @@ final class AppModel {
         guard n != badgeShown else { return }
         badgeShown = n
         NSApp?.dockTile.badgeLabel = n > 0 ? "\(n)" : nil
+    }
+}
+
+/// A Linear issue or Slack thread link in New task's text, found as the server
+/// finds it (store.js `linkIn`): the first issue, else the first thread (a
+/// channel's link is none). `key` is the issue's ("WEB-131"), "" for a thread;
+/// `alone` when the text is only the link.
+struct TaskLink: Equatable {
+    let key: String
+    let alone: Bool
+    var slack: Bool { key.isEmpty }
+
+    static func find(in text: String) -> TaskLink? {
+        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let issue = t.range(of: #"https://linear\.app/[\w-]+/issue/[A-Za-z][A-Za-z0-9]*-\d+(/[\w-]*)?[^\s<>|()\[\]"'`]*"#, options: .regularExpression)
+        guard let r = issue ?? t.range(of: #"https://[\w.-]*slack\.com/archives/[A-Z0-9]+/p\d{16}(\?[^\s<>|()\[\]"'`]*)?"#, options: .regularExpression) else { return nil }
+        let url = String(t[r]).replacingOccurrences(of: #"[.,;:!?]+$"#, with: "", options: .regularExpression)
+        var rest = t
+        if let u = rest.range(of: url) { rest.removeSubrange(u) }
+        let tail = url.components(separatedBy: "/issue/").last ?? ""
+        let key = issue == nil ? "" : tail.range(of: #"^[A-Za-z][A-Za-z0-9]*-\d+"#, options: .regularExpression).map { tail[$0].uppercased() } ?? ""
+        return TaskLink(key: key, alone: rest.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
     }
 }

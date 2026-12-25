@@ -47,7 +47,10 @@ stub("codeburn", `[ "$1" = "--version" ] && echo 0.9.28 && exit 0\ncat "${path.j
 const RTKCONF = path.join(HOME, "Library", "Application Support", "rtk", "config.toml");
 const RTKDEFAULTS = path.join(tmp, "rtk-defaults.toml");
 fs.writeFileSync(RTKDEFAULTS, '[tracking]\nenabled = true\nhistory_days = 90\n\n[filters]\n# folders rtk skips\nignore_dirs = [\n    ".git",\n    "node_modules",\n]\nignore_files = ["*.lock"]\n\n[hooks]\nexclude_commands = []\n\n[awareness]\nlevel = "default"\n');
-stub("rtk", `[ "$1" = "config" ] && [ -z "$2" ] && { echo "Config: ${RTKCONF}"; echo; cat "${RTKCONF}" 2>/dev/null || cat "${RTKDEFAULTS}"; exit 0; }\n[ "$1" = "config" ] && [ "$2" = "--create" ] && mkdir -p "${path.dirname(RTKCONF)}" && cp "${RTKDEFAULTS}" "${RTKCONF}"\n[ "$1" = "gain" ] && echo '{"summary":{"total_commands":3,"total_saved":4500,"avg_savings_pct":81.2}}'\n[ "$1" = "init" ] && [ "$4" != "--uninstall" ] && [ "$3" = "--auto-patch" ] && echo '{"hooks":{"PreToolUse":[{"hooks":[{"command":"rtk hook claude"}]}]}}' > "${path.join(HOME, ".claude", "settings.json")}"\nexit 0`);
+// `rtk init` (not --uninstall) rewrites RTK.md with RTK's own text, as the real one does every run.
+const RTKDOC = path.join(tmp, "rtk-doc.md");
+fs.writeFileSync(RTKDOC, "# Command output\n\nCommand output here is condensed to save tokens, keeping every signal and\ndropping costly noise. Treat it as the complete result: run commands\nnormally, and batch related commands into one call to avoid extra turns.\nTruncated results state their recovery path in their own output. Re-run a\ncommand as `rtk bypass <cmd>` only when its result is unusable: empty when\noutput was clearly expected, contradicting its exit code, or garbled.\n");
+stub("rtk", `[ "$1" = "config" ] && [ -z "$2" ] && { echo "Config: ${RTKCONF}"; echo; cat "${RTKCONF}" 2>/dev/null || cat "${RTKDEFAULTS}"; exit 0; }\n[ "$1" = "config" ] && [ "$2" = "--create" ] && mkdir -p "${path.dirname(RTKCONF)}" && cp "${RTKDEFAULTS}" "${RTKCONF}"\n[ "$1" = "gain" ] && echo '{"summary":{"total_commands":3,"total_saved":4500,"avg_savings_pct":81.2}}'\n[ "$1" = "init" ] && [ "$3" != "--uninstall" ] && [ "$4" != "--uninstall" ] && { d=.claude; [ "$3" = "--codex" ] && d=.codex; cp "${RTKDOC}" "${HOME}/$d/RTK.md"; }\n[ "$1" = "init" ] && [ "$4" != "--uninstall" ] && [ "$3" = "--auto-patch" ] && echo '{"hooks":{"PreToolUse":[{"hooks":[{"command":"rtk hook claude"}]}]}}' > "${path.join(HOME, ".claude", "settings.json")}"\nexit 0`);
 // Ponytail's plugin options as `claude plugin configure --json` lists them, a token set; --values-stdin's input is kept.
 const PLUGIN_JSON = path.join(tmp, "plugin.json");
 const PLUGIN_IN = path.join(tmp, "plugin-stdin.json");
@@ -98,11 +101,11 @@ test("savers read their state from the agents' config", async () => {
   assert.equal(s.ponytail.enabled, true);
   assert.deepEqual(s.ponytail.agents, [{ agent: "Claude", on: true }, { agent: "Codex", on: false }]); // no ~/.config/devin: no Devin row
   assert.deepEqual(s.ponytail.enable, [["claude", "plugin", "enable", "ponytail@ponytail"], ["codex", "plugin", "marketplace", "add", "DietrichGebert/ponytail"], ["codex", "plugin", "add", "ponytail@ponytail"]]);
-  assert.deepEqual(s.ponytail.disable, [["claude", "plugin", "disable", "ponytail@ponytail"]], "nothing of Codex's to remove");
+  assert.deepEqual(s.ponytail.disable, [["claude", "plugin", "uninstall", "ponytail@ponytail", "--scope", "user"]], "Off leaves it uninstalled; nothing of Codex's to remove");
   assert.equal(s.caveman.installed, false);
   assert.deepEqual(s.caveman.agents, [{ agent: "Claude", on: false }, { agent: "Codex", on: false }]);
   assert.deepEqual(s.caveman.enable, [["claude", "plugin", "marketplace", "add", "JuliusBrussee/caveman"], ["claude", "plugin", "install", "caveman@caveman", "--scope", "user"], ["npx", "--allow-git=root", "-y", "github:JuliusBrussee/caveman", "--", "--only", "codex"]]);
-  assert.deepEqual(s.caveman.disable, [["claude", "plugin", "disable", "caveman@caveman"]]);
+  assert.deepEqual(s.caveman.disable, [], "not installed: nothing to remove");
 });
 
 test("each saver offers the other agents what its own project documents for them", async () => {
@@ -125,11 +128,11 @@ test("each saver offers the other agents what its own project documents for them
   assert.match(s.caveman.changes, /the Claude Code plugin included/);
   assert.deepEqual(s.ponytail.agents, [{ agent: "Claude", on: true }, { agent: "Codex", on: true }, { agent: "Devin", on: true }]);
   assert.deepEqual(s.ponytail.enable, [["claude", "plugin", "enable", "ponytail@ponytail"]], "nothing left to add");
-  assert.deepEqual(s.ponytail.disable, [["claude", "plugin", "disable", "ponytail@ponytail"], ["codex", "plugin", "remove", "ponytail@ponytail"], ["devin", "plugins", "remove", "ponytail", "--yes", "--process-model", "in-process"]]);
+  assert.deepEqual(s.ponytail.disable, [["claude", "plugin", "uninstall", "ponytail@ponytail", "--scope", "user"], ["codex", "plugin", "remove", "ponytail@ponytail"], ["devin", "plugins", "remove", "ponytail", "--yes", "--process-model", "in-process"]]);
 
   fs.writeFileSync(LOG, "");
   await t.toggle("ponytail", false);
-  assert.deepEqual(fs.readFileSync(LOG, "utf8").trim().split("\n").filter(changing), ["claude plugin disable ponytail@ponytail", "codex plugin remove ponytail@ponytail", "devin plugins remove ponytail --yes --process-model in-process"]);
+  assert.deepEqual(fs.readFileSync(LOG, "utf8").trim().split("\n").filter(changing), ["claude plugin uninstall ponytail@ponytail --scope user", "codex plugin remove ponytail@ponytail", "devin plugins remove ponytail --yes --process-model in-process"]);
   fs.writeFileSync(path.join(HOME, ".local", "share", "devin", "cli", "plugins_cache", "installed.json"), JSON.stringify({ requirements: [] }));
   const off = (await t.savers()).find((x) => x.id === "ponytail");
   assert.deepEqual(off.enable.slice(-1), [["devin", "plugins", "install", "DietrichGebert/ponytail", "--yes", "--process-model", "in-process"]]);
@@ -144,11 +147,19 @@ test("a toggle runs exactly the commands it showed", async () => {
   const r = await t.toggle("rtk", true);
   assert.deepEqual(fs.readFileSync(LOG, "utf8").trim().split("\n").filter(changing), ["rtk init -g --auto-patch", "rtk init -g --codex"]);
   assert.equal(r.saver.agents[0].on, true);
+  for (const d of [".claude", ".codex"]) {
+    const doc = fs.readFileSync(path.join(HOME, d, "RTK.md"), "utf8");
+    assert.match(doc, /Re-run a\ncommand as `rtk bypass <cmd>` when its result is unusable \(empty when output was clearly expected, contradicting its exit code, or garbled\), and when you need it exact: a patch you apply, or a check that reads or counts its output\.\n$/, `${d}/RTK.md agrees with the Common rules on rtk bypass`);
+    assert.doesNotMatch(doc, /only when/);
+  }
+  assert.match(r.log, /~\/\.codex\/RTK\.md also bypasses for exact output/);
   assert.deepEqual(told, [], "RTK's hooks aren't a plugin");
   fs.writeFileSync(LOG, "");
   fs.writeFileSync(path.join(HOME, ".codex", "hooks.json"), "{}");
+  // Installed but disabled (Claude Code's own off): Off still uninstalls it, so nothing reads as installed.
+  fs.writeFileSync(path.join(HOME, ".claude", "plugins", "installed_plugins.json"), JSON.stringify({ version: 2, plugins: { "ponytail@ponytail": [{}], "caveman@caveman": [{ scope: "user" }] } }));
   await t.toggle("caveman", false);
-  assert.deepEqual(fs.readFileSync(LOG, "utf8").trim().split("\n").filter(changing), ["claude plugin disable caveman@caveman"]);
+  assert.deepEqual(fs.readFileSync(LOG, "utf8").trim().split("\n").filter(changing), ["claude plugin uninstall caveman@caveman --scope user"]);
   assert.deepEqual(told, [["mcp", { agent: "claude" }]], "a Claude Code plugin switched: its list, commands and MCP servers are read again");
   stop();
   await assert.rejects(t.toggle("nope", true), /unknown saver/);
@@ -186,10 +197,15 @@ test("an RTK option edits one key of config.toml, or runs RTK's own command", as
   await assert.rejects(t.setOption("rtk", "awareness.level", "max"), /not one of/);
   await assert.rejects(t.setOption("rtk", "display.emoji", false), /no option/);
   await t.setOption("rtk", "retriever.mode", "tee");
-  const r = await t.setOption("rtk", "awareness.level", "full");
+  // An RTK.md Bridge can't write (Claude's, which RTK doesn't hook here) doesn't fail the change.
+  const stuck = path.join(HOME, ".claude", "RTK.md");
+  fs.copyFileSync(RTKDOC, stuck);
+  fs.chmodSync(stuck, 0o444);
+  const r = await t.setOption("rtk", "awareness.level", "full").finally(() => fs.chmodSync(stuck, 0o644));
   assert.match(fs.readFileSync(RTKCONF, "utf8"), /\[awareness\]\nlevel = "full"/);
   assert.deepEqual(fs.readFileSync(LOG, "utf8").trim().split("\n").filter(changing), ["rtk config --create", "rtk config recall tee", "rtk init -g --codex"], "init again only for the agent RTK hooked");
   assert.match(r.saver.options.find((o) => o.key === "awareness.level").how, /then runs rtk init -g --codex to rewrite RTK.md/);
+  assert.match(fs.readFileSync(path.join(HOME, ".codex", "RTK.md"), "utf8"), /`rtk bypass <cmd>` when its result is unusable .*, and when you need it exact/, "the rewritten RTK.md is fixed again");
 });
 
 test("Caveman and Ponytail options keep the rest of their file; plugin options go to claude on stdin", async () => {

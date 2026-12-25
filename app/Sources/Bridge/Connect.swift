@@ -176,7 +176,7 @@ struct ConnectSettings: View {
     }
 
     var browser: some View {
-        SSection(title: "The Inbox in a browser", detail: "Asks, Decisions, Activity, Memory and a message box, on your Wi-Fi") {
+        SSection(title: "The Inbox in a browser", detail: "Asks, To-dos, Activity, Memory and a message box, on your Wi-Fi") {
             if Prefs.hit(q, "browser inbox approvals page web wifi network mobile port message") {
                 SRow(title: "Browser Inbox", detail: pageDetail) { pageSwitch }
             }

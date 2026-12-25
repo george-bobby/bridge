@@ -16,7 +16,7 @@ These are the defaults. Settings › Shortcuts lists every shortcut and lets you
 - `⌘O`: ask the orchestrator of the project you're in
 - `⌥⌘O`: collapse or expand the orchestrator panel
 - `⇧⌘B`: Summary: in a chat, where its work stands; elsewhere, or in the orchestrator's message box, the orchestrator's summary
-- `⌥⌘1`, `⌥⌘2`, `⌥⌘3`: the Inbox's Asks, Decisions and Activity tabs
+- `⌥⌘1`, `⌥⌘2`, `⌥⌘3`: the Inbox's Asks, To-dos and Activity tabs
 - `⌘R`: reload the page you're on, the chats in your panes and the sidebar's counts; what Bridge read in the last minute or so comes back as it was
 - `⇧⌘R`: reload it all straight from the source, past every cache (both are in the View menu)
 - `⌘F`: filter the page; `Esc` clears the filter

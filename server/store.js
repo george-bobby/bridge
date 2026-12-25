@@ -56,9 +56,10 @@ const DEFAULT_JOB_OPTS = {
   // Fast mode, where the model has it: Claude's fastMode, Codex's fast
   // service tier, Cursor's and Devin's fast variants.
   fast: false,
-  // The 1M-context variant, requested by suffixing the model id: `opus[1m]`.
-  // Off by default — it prices differently, so it should be a choice.
-  context1m: false,
+  // The context window: "" the largest the model offers (Claude's 1M,
+  // Codex's long context, Devin's 1M variant), "standard" its standard one
+  // (agents.tune).
+  window: "",
 };
 
 function isDir(p) {
@@ -93,7 +94,7 @@ function sanitizeJobOpts(patch) {
   if (patch.effort != null && EFFORT_LEVELS.includes(String(patch.effort))) {
     out.effort = String(patch.effort);
   }
-  if (patch.context1m != null) out.context1m = Boolean(patch.context1m);
+  if (patch.window != null && ["", "standard"].includes(String(patch.window))) out.window = String(patch.window);
   if (typeof patch.fast === "boolean") out.fast = patch.fast;
   if (patch.agent != null && ["claude", "codex", "cursor", "devin"].includes(String(patch.agent))) out.agent = String(patch.agent);
   if (patch.agentModel != null) {
@@ -134,9 +135,6 @@ function jobOpts(config, run) {
  * mcpWaitSec   how long a resumed Claude turn that loads MCP servers waits for
  *              them before its first request (0 = don't): connecting after it
  *              drops and re-adds their tools, which stays in the context
- * orchestratorCompactK  the orchestrator's auto-compact window in thousands of
- *              tokens (0 = Claude's own): a long-lived chat re-reads its whole
- *              context on every call, so it is summarized well before 1M
  * githubAccount  the gh account the GitHub feed is read as ("" = gh's active one)
  * vercelHidden   Vercel teams the Vercel feed leaves out (team ids; all read by default)
  * awsHidden      AWS profiles the AWS feed leaves out (all read by default)
@@ -145,7 +143,7 @@ function jobOpts(config, run) {
  */
 const DEFAULT_HARNESS = {
   autoArchiveDays: 1, policy: {},
-  mcp: { orchestrator: "none", worker: "all" }, mcpWaitSec: 30, orchestratorCompactK: 200,
+  mcp: { orchestrator: "none", worker: "all" }, mcpWaitSec: 30,
   githubAccount: "", vercelHidden: [], awsHidden: [], awsRegions: [],
   artifactTeam: "",
 };
@@ -183,8 +181,6 @@ function sanitizeHarness(patch, base) {
   // Where shared artifact pages go (Settings › General): a Vercel team's slug, "" for your own.
   if (patch.artifactTeam != null && /^([a-z0-9][a-z0-9-]{0,63})?$/.test(String(patch.artifactTeam))) out.artifactTeam = String(patch.artifactTeam);
   if (Number.isFinite(Number(patch.mcpWaitSec)) && patch.mcpWaitSec !== "") out.mcpWaitSec = int(patch.mcpWaitSec, 0, 120);
-  // Claude takes a window of at least 100k tokens.
-  if (Number.isFinite(Number(patch.orchestratorCompactK)) && patch.orchestratorCompactK !== "") out.orchestratorCompactK = Number(patch.orchestratorCompactK) <= 0 ? 0 : int(patch.orchestratorCompactK, 100, 1000);
   if (patch.policy && typeof patch.policy === "object") {
     for (const k of POLICY_KEYS) if (patch.policy[k] === "ask" || patch.policy[k] === "allow") out.policy[k] = patch.policy[k];
   }
@@ -463,18 +459,27 @@ function setPinned(id, pinned) {
   return !!run.pinned;
 }
 
-/** Archive a chat (out of the sidebar, board and roster) or bring it back. Not activity. */
-function setArchived(id, archived) {
+/** Archive a chat (out of the sidebar, board and roster) or bring it back. Not activity.
+ *  `undo` puts back an archive that failed: not an unarchive by hand. */
+function setArchived(id, archived, { undo = false } = {}) {
   const run = loadRun(id);
   if (!run) throw new Error("no such run");
   if (archived) run.archivedAt = run.archivedAt || Math.floor(Date.now() / 1000);
   else if (run.archivedAt) {
     delete run.archivedAt;
     // Brought back by hand: auto-archive leaves it alone from now on.
-    run.unarchivedAt = Math.floor(Date.now() / 1000);
+    if (!undo) run.unarchivedAt = Math.floor(Date.now() / 1000);
   }
   writeRun(run);
   return !!run.archivedAt;
+}
+
+function setTitle(id, title) {
+  const run = loadRun(id);
+  if (!run) throw new Error("no such run");
+  run.title = title;
+  writeRun(run);
+  return title;
 }
 
 /** Whether any agent has a session for this chat: Claude's id, or another agent's. */
@@ -701,6 +706,7 @@ function summariseRun(run) {
     runId: run.runId,
     kind: run.kind || "slack",
     task,
+    title: run.title || "",
     createdAt: run.createdAt,
     updatedAt: run.updatedAt,
     who: run.who,
@@ -826,8 +832,37 @@ function parseSlackLink(link) {
   };
 }
 
+// A message's "Copy link", top-level or a reply; a channel's link (no `/p…`) is no thread.
+const SLACK_THREAD = /https:\/\/[\w.-]*slack\.com\/archives\/[A-Z0-9]+\/p\d{16}(?:\?[^\s<>|()[\]"'`]*)?/;
+// An issue's link, with or without its title's slug, a comment's anchor or a query.
+const LINEAR_ISSUE = /https:\/\/linear\.app\/[\w-]+\/issue\/([A-Za-z][A-Za-z0-9]*-\d+)(?:\/([\w-]*))?[^\s<>|()[\]"'`]*/;
+
 /**
- * Open (or create) the chat for a pasted Slack link.
+ * What New task starts a worker on: the first Linear issue link in the text,
+ * else its first Slack thread link (an issue wins: it is the ticket, and
+ * Linear names its branch; the thread is still in the words). `words` is the
+ * whole text when it holds more than the link, as written; `title` its first
+ * line that isn't a link or a file. Null with neither link.
+ */
+function linkIn(text) {
+  const t = String(text || "").trim();
+  const issue = LINEAR_ISSUE.exec(t);
+  const hit = issue || SLACK_THREAD.exec(t);
+  if (!hit) return null;
+  const url = hit[0].replace(/[.,;:!?]+$/, "");
+  const rest = t.replace(url, "").trim();
+  return {
+    kind: issue ? "linear" : "slack",
+    url,
+    ...(issue ? { key: issue[1].toUpperCase(), slug: issue[2] || "" } : {}),
+    words: rest ? t : "",
+    title: require("./tasks").firstLine(rest.replace(/https?:\/\/\S+/g, " ")).replace(/\s+/g, " ").replace(/^[\s.,;:!?()<>|-]+|[\s.,;:!?()<>|-]+$/g, ""),
+  };
+}
+
+/**
+ * Open (or create) the chat for a pasted Slack link: the thread's chat, or a
+ * new one beside it (`<ts>-2`, …) once that one is archived.
  *
  * Nothing is fetched here — this process holds no Slack credentials beyond
  * the user's token. The chat starts as just the link; the caller fills in who
@@ -835,10 +870,13 @@ function parseSlackLink(link) {
  */
 function createFromLink(link) {
   const parsed = parseSlackLink(link);
-  const id = safeId(parsed.threadTs);
-  if (!id) throw new Error("bad thread id in that link");
-  const existing = loadRun(id);
-  if (existing) return { run: existing, created: false };
+  const base = safeId(parsed.threadTs);
+  if (!base) throw new Error("bad thread id in that link");
+  let id = base;
+  for (let n = 2, existing; (existing = loadRun(id)); n++) {
+    if (!existing.archivedAt) return { run: existing, created: false };
+    id = `${base}-${n}`;
+  }
   const run = blankRun(id, {
     channelId: parsed.channelId,
     threadTs: parsed.threadTs,
@@ -871,6 +909,7 @@ module.exports = {
   setLinks,
   prLinks,
   setArchived,
+  setTitle,
   setProject,
   hasSession,
   settleInterrupted,
@@ -882,5 +921,6 @@ module.exports = {
   searchRuns,
   appendMessage,
   parseSlackLink,
+  linkIn,
   createFromLink,
 };

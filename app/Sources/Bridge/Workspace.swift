@@ -19,7 +19,7 @@ struct Sidebar: View {
                     SideLabel("Overview")
                     NavItem(icon: "house", label: "Home", route: .home)
                     let unread = model.inboxUnread.count
-                    NavItem(icon: "tray", label: "Inbox", route: .inbox, badge: unread, count: model.asks.count + model.permissions.count, hot: unread > 0)
+                    NavItem(icon: "tray", label: "Inbox", route: .inbox, badge: unread, count: model.asks.count + model.permissions.count + model.leftForYou.count, hot: unread > 0)
                         .contextMenu { InboxMenu() }
                     NavItem(icon: "rectangle.stack", label: "Sessions", route: model.sessionsRoute, also: [.board, .sessions],
                             count: model.boardSessions.filter { model.inFilter($0) && model.column(of: $0) != .done }.count)
@@ -460,9 +460,9 @@ struct SlackView: View {
                         Button { model.open(s.id) } label: { Label("Open session", systemImage: "bubble.left.and.text.bubble.right") }.buttonStyle(LButton())
                     } else {
                         Menu {
-                            ForEach(model.projects) { p in Button(p.name) { Task { await model.startSlack(model.slackSelected, project: p.id) } } }
+                            ForEach(model.projects) { p in Button(p.name) { Task { await model.startLink(model.slackSelected, project: p.id) } } }
                         } label: { Label("Start session", systemImage: "play") } primaryAction: {
-                            Task { await model.startSlack(model.slackSelected, project: model.projectFilter) }
+                            Task { await model.startLink(model.slackSelected, project: model.projectFilter) }
                         }
                         .menuStyle(.button).buttonStyle(LButton(.primary)).fixedSize()
                     }

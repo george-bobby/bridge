@@ -242,7 +242,7 @@ const claude = (ago, steps, o = {}) => ({
   durationMs: o.ms || 0,
   turns: o.turns || 0,
   usage: { input: 0, output: o.out || 0, cacheRead: o.ctx || 0, cacheWrite: 0, thinking: 0, ...(o.ctx ? { context: o.ctx } : {}) },
-  ...(o.ctx ? { contextWindow: 200000 } : {}),
+  ...(o.ctx ? { contextWindow: 1000000 } : {}),
   workdir: o.workdir || REPO,
   ...(o.tasks ? { tasks: o.tasks } : {}),
 });
@@ -655,10 +655,12 @@ function seed(dataDir) {
   }
   fs.writeFileSync(
     path.join(tdir, "t-241125-web-124-apple-pay", "report.md"),
-    "---\nstatus: ready-for-review\npr: https://github.com/acme/storefront/pull/482\n---\n\n## TL;DR\nWEB-124 asked for Apple Pay in the checkout payment step. It now renders Stripe's Payment Request Button behind the `wallets` flag, Apple Pay only, and falls back to the card form when cancelled or unsupported. 23 checkout tests pass, including cancel and 3DS, and it was checked in Safari with a sandbox card. PR #482 is open and waits on a reviewer from payments.\n",
+    "---\nstatus: ready-for-review\npr: https://github.com/acme/storefront/pull/482\n---\n\n## TL;DR\nWEB-124 asked for Apple Pay in the checkout payment step. It now renders Stripe's Payment Request Button behind the `wallets` flag, Apple Pay only, and falls back to the card form when cancelled or unsupported. 23 checkout tests pass, including cancel and 3DS, and it was checked in Safari with a sandbox card. PR #482 is open and waits on a reviewer from payments.\n\n## For you\n- Turn on Apple Pay in the Stripe dashboard (Settings › Payment methods) before #482 ships: the button stays hidden until it is on.\n",
   );
   // One of each kind the Inbox shows: a question with options, an older
-  // one-line question and an approval; two asks you dismissed are the to-dos below.
+  // one-line question, an approval and the orchestrator's own question; two
+  // asks you dismissed and the orchestrator's to-do are the to-dos below (the
+  // Apple Pay report's For-you bullet joins them at boot).
   const ask = (id, taskId, kind, text, ago) => ({ id, key: `${taskId}:${kind}:${id}`, taskId, kind, text, state: "open", createdAt: now() - ago });
   fs.writeFileSync(
     path.join(tdir, "decisions.json"),
@@ -674,6 +676,7 @@ function seed(dataDir) {
       ask("d-demo3", "t-241125-web-131-rate-limit", "action", 'Post in #api-partners: "Search gets a rate limit next week (600 requests a minute per API key). Reply here if that is too low for you."', 1500),
       { ...ask("d-demo4", "t-241125-web-124-apple-pay", "question", "Merge #482 now, or wait for the payments team's review?\nA) Wait for payments (recommended)\nB) Merge now: CI is green", 1500), state: "dismissed" },
       { ...ask("d-demo5", "t-241124-web-127-cdn", "action", "Add `CDN_TOKEN` to `.env` (Cloudflare › My Profile › API Tokens, scope Images:Edit): the image migration can't start without it.", 1000), state: "dismissed" },
+      { ...ask("d-demo6", "orchestrator-storefront", "question", "Fix only the CSV export, or every export, in the CSV thread?\nWhy: the XLSX and PDF exports page their rows the same way, so they drop the last page too.\nA) Every export (recommended)\nB) Only CSV, as the thread asked", 600), from: "orchestrator" },
     ]),
   );
   fs.writeFileSync(
@@ -681,6 +684,7 @@ function seed(dataDir) {
     JSON.stringify([
       { key: "dismissed:d-demo4", text: "Merge #482 now, or wait for the payments team's review?\nA) Wait for payments (recommended)\nB) Merge now: CI is green", taskId: "t-241125-web-124-apple-pay", kind: "question", decisionId: "d-demo4", done: false, createdAt: now() - 1400 },
       { key: "dismissed:d-demo5", text: "Add `CDN_TOKEN` to `.env` (Cloudflare › My Profile › API Tokens, scope Images:Edit): the image migration can't start without it.", taskId: "t-241124-web-127-cdn", kind: "action", decisionId: "d-demo5", done: false, createdAt: now() - 900 },
+      { key: "todo:orchestrator-storefront:demo", text: "Renew the staging TLS certificate before Friday: preview deploys fail once it expires.", taskId: "orchestrator-storefront", kind: "todo", done: false, createdAt: now() - 500 },
     ]),
   );
   fs.writeFileSync(
@@ -827,18 +831,18 @@ const agents = () => [
   {
     id: "claude", label: "Claude", installed: true, version: "2.3.1",
     models: [
-      { id: "opus", label: "Opus 5.5", hint: "For complex work and everyday tasks · → claude-opus-5-5 · 1M context", efforts: ["low", "medium", "high", "xhigh"], fast: true, alias: true, group: "Latest" },
-      { id: "sonnet", label: "Sonnet 5.5", hint: "Most efficient for simpler tasks · → claude-sonnet-5-5 · 1M context", efforts: ["low", "medium", "high", "xhigh", "max"], fast: false, alias: true, group: "Latest" },
+      { id: "opus", label: "Opus 5.5", hint: "For complex work and everyday tasks · → claude-opus-5-5 · 1M context", efforts: ["low", "medium", "high", "xhigh"], fast: true, alias: true, group: "Latest", windows: [200000, 1000000] },
+      { id: "sonnet", label: "Sonnet 5.5", hint: "Most efficient for simpler tasks · → claude-sonnet-5-5 · 1M context", efforts: ["low", "medium", "high", "xhigh", "max"], fast: false, alias: true, group: "Latest", windows: [200000, 1000000] },
       { id: "haiku", label: "Haiku 5.5", hint: "Fastest for quick answers · → claude-haiku-5-5", efforts: ["low", "medium", "high"], fast: false, alias: true, group: "Latest" },
-      { id: "claude-opus-5", label: "Opus 5", hint: "For complex tasks · 1M context", efforts: ["low", "medium", "high", "xhigh", "max"], fast: true, group: "Versions" },
+      { id: "claude-opus-5", label: "Opus 5", hint: "For complex tasks · 1M context", efforts: ["low", "medium", "high", "xhigh", "max"], fast: true, group: "Versions", windows: [200000, 1000000] },
       { id: "claude-haiku-4-5", label: "Haiku 4.5", hint: "claude-haiku-4-5 · 200k context", efforts: [], fast: false, group: "Versions" },
     ],
   },
   {
     id: "codex", label: "Codex", installed: true, version: "codex-cli 0.172.0",
     models: [
-      { id: "gpt-5.3-codex", label: "GPT-5.3 Codex", hint: "Optimised for agentic coding", efforts: ["low", "medium", "high", "xhigh", "max", "ultra"], effort: "medium", fast: true, tier: "priority" },
-      { id: "gpt-5.6-sol", label: "GPT-5.6 Sol", hint: "Previous generation model for coding and everyday work", efforts: ["low", "medium", "high"], effort: "medium", fast: false },
+      { id: "gpt-5.3-codex", label: "GPT-5.3 Codex", hint: "Optimised for agentic coding", efforts: ["low", "medium", "high", "xhigh", "max", "ultra"], effort: "medium", fast: true, tier: "priority", windows: [272000, 872000] },
+      { id: "gpt-5.6-sol", label: "GPT-5.6 Sol", hint: "Previous generation model for coding and everyday work", efforts: ["low", "medium", "high"], effort: "medium", fast: false, windows: [272000, 872000] },
     ],
   },
   {
@@ -857,6 +861,7 @@ const agents = () => [
       { id: "claude-opus-5.5", label: "Claude Opus 5.5", hint: "High cost · 1M context", effort: "medium", efforts: ["low", "medium", "high", "xhigh", "max"], fast: true, variants: variants("claude-opus-5-5", ["low", "medium", "high", "xhigh", "max"], "fast") },
       { id: "gpt-6-sol", label: "GPT-6 Sol", hint: "Med cost · 1M context", effort: "medium", efforts: ["none", "low", "medium", "high", "xhigh", "max"], fast: true, variants: variants("gpt-6-sol", ["none", "low", "medium", "high", "xhigh", "max"], "priority") },
       { id: "kimi-k2.7", label: "Kimi K2.7", hint: "Low cost · 262k context", efforts: [], fast: false, variants: [{ id: "kimi-k2-7", effort: "", fast: false }] },
+      { id: "glm-5.2", label: "GLM-5.2", hint: "Low cost · 1M context", effort: "high", efforts: ["high", "max"], fast: false, windows: [200000, 1000000], variants: ["", "-1m"].flatMap((w) => ["high", "max"].map((e) => ({ id: `glm-5-2${e === "high" ? "" : `-${e}`}${w}`, effort: e, fast: false, window: w ? 1000000 : 200000 }))) },
     ],
   },
 ];
@@ -1342,19 +1347,19 @@ function tokens() {
   const npx = ["npx", "-y", "github:JuliusBrussee/caveman", "--"];
   const commands = {
     rtk: {
-      changes: "On adds RTK's PreToolUse hook to ~/.claude/settings.json, ~/.codex/hooks.json, ~/.cursor/hooks.json and an RTK.md referenced from CLAUDE.md/AGENTS.md (backups as .bak). Off runs RTK's uninstall for each, which removes only its own entries. New sessions pick it up.",
+      changes: "On adds RTK's PreToolUse hook to ~/.claude/settings.json, ~/.codex/hooks.json, ~/.cursor/hooks.json and an RTK.md referenced from CLAUDE.md/AGENTS.md (backups as .bak), whose rtk bypass line Bridge widens to exact output (a patch, a check that counts). Off runs RTK's uninstall for each, which removes only its own entries. New sessions pick it up.",
       enable: [["rtk", "init", "-g", "--auto-patch"], ["rtk", "init", "-g", "--codex"], ["rtk", "init", "-g", "--agent", "cursor", "--auto-patch"]],
       disable: [["rtk", "init", "-g", "--uninstall"], ["rtk", "init", "-g", "--codex", "--uninstall"], ["rtk", "init", "-g", "--agent", "cursor", "--uninstall"]],
     },
     caveman: {
-      changes: "On installs the plugin for Claude Code (user scope) and sets it in enabledPlugins in ~/.claude/settings.json, and runs Caveman's installer for Codex (skills and a SessionStart hook in ~/.codex/hooks.json, which Codex runs once you trust it with /hooks) and Cursor (skills, agents and a sessionStart hook in ~/.cursor/hooks.json). Off disables the Claude Code plugin and leaves it installed. New sessions pick it up.",
+      changes: "On installs the plugin for Claude Code (user scope) and sets it in enabledPlugins in ~/.claude/settings.json, and runs Caveman's installer for Codex (skills and a SessionStart hook in ~/.codex/hooks.json, which Codex runs once you trust it with /hooks) and Cursor (skills, agents and a sessionStart hook in ~/.cursor/hooks.json). Off uninstalls the Claude Code plugin. New sessions pick it up.",
       enable: [["claude", "plugin", "marketplace", "add", "JuliusBrussee/caveman"], ["claude", "plugin", "install", "caveman@caveman", "--scope", "user"], [...npx, "--only", "codex"], [...npx, "--only", "cursor"]],
-      disable: [["claude", "plugin", "disable", "caveman@caveman"]],
+      disable: [["claude", "plugin", "uninstall", "caveman@caveman", "--scope", "user"]],
     },
     ponytail: {
-      changes: "On installs the plugin for Claude Code (user scope) and sets it in enabledPlugins in ~/.claude/settings.json, and adds the Codex plugin (Codex runs its two hooks once you trust them with /hooks) and installs the Devin plugin into your personal plugins (its AGENTS.md is an always-on rule). Off disables the Claude Code plugin and leaves it installed. New sessions pick it up.",
+      changes: "On installs the plugin for Claude Code (user scope) and sets it in enabledPlugins in ~/.claude/settings.json, and adds the Codex plugin (Codex runs its two hooks once you trust them with /hooks) and installs the Devin plugin into your personal plugins (its AGENTS.md is an always-on rule). Off uninstalls the Claude Code plugin, and removes the Codex plugin and removes the Devin plugin. New sessions pick it up.",
       enable: [["claude", "plugin", "marketplace", "add", "DietrichGebert/ponytail"], ["claude", "plugin", "install", "ponytail@ponytail", "--scope", "user"], ["codex", "plugin", "marketplace", "add", "DietrichGebert/ponytail"], ["codex", "plugin", "add", "ponytail@ponytail"], ["devin", "plugins", "install", "DietrichGebert/ponytail", "--yes", "--process-model", "in-process"]],
-      disable: [["claude", "plugin", "disable", "ponytail@ponytail"]],
+      disable: [["claude", "plugin", "uninstall", "ponytail@ponytail", "--scope", "user"], ["codex", "plugin", "remove", "ponytail@ponytail"], ["devin", "plugins", "remove", "ponytail", "--yes", "--process-model", "in-process"]],
     },
   };
   const saver = (id, name, blurb, repo, agents, stats) => ({

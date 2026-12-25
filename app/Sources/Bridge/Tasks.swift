@@ -12,8 +12,11 @@ struct AgentTask: Identifiable, Hashable {
     let j: JSON
     var id: String { j["id"].string }
     var toolUseId: String { j["toolUseId"].string }
-    var isAgent: Bool { j["type"].string != "bash" }
-    var title: String { j["description"].nonEmpty ?? (isAgent ? "Subagent" : command) }
+    /// The server keeps Claude's own kind: `bash` (a background command or a
+    /// Monitor), `agent` (a subagent), or another it names (a workflow).
+    var isAgent: Bool { j["type"].string.contains("agent") }
+    var isCommand: Bool { j["type"].string == "bash" }
+    var title: String { j["description"].nonEmpty ?? (isAgent ? "Subagent" : command.isEmpty ? kindLabel : command) }
     var subagentType: String { j["subagentType"].string }
     var prompt: String { j["prompt"].string }
     var background: Bool { j["background"].bool }
@@ -30,7 +33,8 @@ struct AgentTask: Identifiable, Hashable {
     var steps: [JSON] { j["steps"].array }
 
     var kindLabel: String {
-        if !isAgent { return background ? "Background command" : "Command" }
+        if isCommand { return background ? "Background command" : "Command" }
+        if !isAgent { return j["type"].string == "workflow" ? "Workflow" : "Background task" }
         let t = subagentType.isEmpty || subagentType == "general-purpose" ? "Subagent" : "\(subagentType) subagent"
         return background ? "\(t) · background" : t
     }
@@ -40,7 +44,7 @@ struct AgentTask: Identifiable, Hashable {
     /// A background command that's done (a test run, an `until …; do sleep`
     /// poll): the strip doesn't count it and its list folds it away. Subagents
     /// and anything still running always show.
-    var finishedCommand: Bool { !isAgent && !running }
+    var finishedCommand: Bool { isCommand && !running }
 
     func elapsed(_ now: Date = Date()) -> Double {
         guard startedAt > 0 else { return j["durationMs"].double / 1000 }
@@ -201,10 +205,14 @@ struct TaskStrip: View {
     }
 
     /// "2 subagents · 1 background command running", "1 subagent finished",
-    /// "1 subagent finished · 1 background command running".
+    /// "1 subagent finished · 1 background command running"; a running task
+    /// that's neither (a workflow) is a "background task".
     static func summary(agents: [AgentTask], commands: [AgentTask]) -> String {
-        func n(_ k: Int, _ what: String) -> String { k == 1 ? "1 \(what)" : "\(k) \(what)s" }
-        let a = agents.isEmpty ? "" : n(agents.count, "subagent"), c = commands.isEmpty ? "" : n(commands.count, "background command")
+        func n(_ k: Int, _ what: String) -> String { k == 0 ? "" : k == 1 ? "1 \(what)" : "\(k) \(what)s" }
+        let cmds = commands.filter(\.isCommand).count
+        let a = n(agents.count, "subagent")
+        let kinds: [String] = [n(cmds, "background command"), n(commands.count - cmds, "background task")]
+        let c = kinds.filter { !$0.isEmpty }.joined(separator: " · ")
         if let first = agents.first, !first.running { return c.isEmpty ? "\(a) finished" : "\(a) finished · \(c) running" }
         return [a, c].filter { !$0.isEmpty }.joined(separator: " · ") + " running"
     }
@@ -245,7 +253,7 @@ struct TaskListPanel: View {
         let all = Array(model.agentTasks(runId).reversed())
         let running = all.filter { $0.running && $0.isAgent } + all.filter { $0.running && !$0.isAgent }
         let folded = all.filter(\.finishedCommand)
-        let done = all.filter { $0.isAgent && !$0.running } + (showCommands.v ? folded : [])
+        let done = all.filter { !$0.isCommand && !$0.running } + (showCommands.v ? folded : [])
         VStack(spacing: 0) {
             header(count: running.count + done.count)
             Hairline()
@@ -305,7 +313,7 @@ struct TaskListRow: View {
             VStack(alignment: .leading, spacing: 2.z) {
                 Text(t.title).font(T.ui(12.5, .medium)).foregroundStyle(T.text).lineLimit(1)
                 HStack(spacing: 4.z) {
-                    Text(t.isAgent ? t.kindLabel : t.command).font(t.isAgent ? T.ui(11.5) : T.mono(11)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.middle)
+                    Text(t.isAgent || t.command.isEmpty ? t.kindLabel : t.command).font(t.isAgent || t.command.isEmpty ? T.ui(11.5) : T.mono(11)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.middle)
                     Text("·").foregroundStyle(T.text3)
                     TaskMetrics(task: t)
                 }

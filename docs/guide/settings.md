@@ -16,7 +16,7 @@ Settings opens in the window (`⌘,`, or Settings at the bottom of the sidebar),
 ## Agents
 
 - **Installed agents**: the agents found on your `PATH`, with their versions. **Config** opens an agent's own settings file to edit in Bridge: `~/.claude/settings.json` (Claude Code), `~/.codex/config.toml` (Codex), `~/.cursor/cli-config.json` (Cursor's agent CLI) or `~/.config/devin/config.json` (Devin). **Save** writes it only when it's valid JSON or TOML (Devin's file may have comments), keeps the copy it replaces beside it as `<name>.bridge.bak`, and won't overwrite a change made on disk while it was open: **Reload** shows that change, **Keep mine** saves yours over it. **Reveal in Finder** shows the file.
-- **New sessions start with**: the agent, model, thinking and permissions a new session gets. A project can run on another agent (Settings › Projects). A chat you change in its own pickers keeps its choices.
+- **New sessions start with**: the agent, model, thinking, context window (the largest each model offers, or its standard one) and permissions a new session gets. A project can run on another agent (Settings › Projects). A chat you change in its own pickers keeps its choices.
 
 ## Projects
 
@@ -36,7 +36,7 @@ Every agent's skills, yours or a project's, in the agent's own folders: edit one
 
 ## Servers
 
-Every agent's MCP servers, written to the agent's own config so it applies outside Bridge too: add or edit one, turn it on or off (Claude Code's per project, the others' everywhere), and see its status and tools.
+Every agent's MCP servers, written to the agent's own config so it applies outside Bridge too: add or edit one, turn it on or off (Claude Code's per project, the others' everywhere), and see its status and tools. The editor closes as soon as you save; if an agent refuses the server, it opens again as you left it, with the reason (or, when another editor is open by then, the next time you open that one).
 
 ## Plugins
 

@@ -134,7 +134,7 @@ struct Hotkey: Identifiable {
         Hotkey(navId(n.label), n.label, "Go to", (i < 9 ? ["⌘\(i + 1)"] : []) + (n.route == .sessions ? ["⇧⌘E"] : [])) { $0.navigate(n.route); return true }
     } + [
         Hotkey("inbox-asks", "Inbox › Asks", "Go to", ["⌥⌘1"]) { $0.openInbox("asks"); return true },
-        Hotkey("inbox-decisions", "Inbox › Decisions", "Go to", ["⌥⌘2"]) { $0.openInbox("decisions"); return true },
+        Hotkey("inbox-todos", "Inbox › To-dos", "Go to", ["⌥⌘2"]) { $0.openInbox("todos"); return true },
         Hotkey("inbox-activity", "Inbox › Activity", "Go to", ["⌥⌘3"]) { $0.openInbox("activity"); return true },
 
         Hotkey("prev-chat", "Previous chat", "Chat", ["⌥⌘↑"]) { $0.stepChat(-1); return true },
@@ -235,7 +235,15 @@ struct Hotkey: Identifiable {
     /// Hotkeys by combo, the panel's first (they win in the terminal panel).
     @ObservationIgnored private var index: [Combo: [Hotkey]]? = nil
 
-    func combos(_ id: String) -> [Combo] { custom[id] ?? Hotkey.byId[id]?.defaults ?? [] }
+    /// Your combos for a hotkey, else its defaults but any you gave another
+    /// hotkey of its scope (yours win; a panel key and an app key may share one).
+    func combos(_ id: String) -> [Combo] {
+        if let mine = custom[id] { return mine }
+        let panel = Hotkey.byId[id]?.scope == .panel
+        let others = custom.filter { $0.key != id && (Hotkey.byId[$0.key]?.scope == .panel) == panel }
+        let taken = Set(others.values.flatMap { $0 })
+        return (Hotkey.byId[id]?.defaults ?? []).filter { !taken.contains($0) }
+    }
     func label(_ id: String) -> String { combos(id).first?.label ?? "" }
     func shortcut(_ id: String) -> KeyboardShortcut? { combos(id).first?.shortcut }
 

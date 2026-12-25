@@ -91,8 +91,11 @@ test("demo sessions cover the board, and the pending question survives boot", as
   assert.strictEqual(csv.awaiting, true);
   assert.ok(runs.some((r) => r.kind === "task" && r.task && r.task.status === "ready-for-review"));
   const inbox = await get("/api/inbox");
-  assert.strictEqual(inbox.counts.decisions, 3);
+  assert.strictEqual(inbox.counts.decisions, 4);
   assert.deepEqual(inbox.decisions.find((d) => d.id === "d-demo1").options.map((o) => o.key), ["A", "B", "C"]);
+  assert.deepEqual([inbox.decisions.find((d) => d.id === "d-demo6").title, inbox.todos.find((t) => t.kind === "todo" && t.taskId === "orchestrator-storefront").title], ["Orchestrator · storefront", "Orchestrator · storefront"]);
+  // The Apple Pay report's For-you bullet, caught up at boot through the real path.
+  assert.match(inbox.todos.find((t) => t.taskId === "t-241125-web-124-apple-pay" && t.kind === "todo").text, /Turn on Apple Pay/);
 });
 
 test("demo seeds a schedule of each kind, none due while it runs", async () => {
@@ -196,4 +199,25 @@ test("the Details panel's PR: read from the fixture, or why it couldn't be, as a
   assert.doesNotMatch(walled.error, /GraphQL|Although you appear/, "gh's own words stay on the server");
   assert.match((await pr("https://github.com/acme/storefront/pull/999")).error, /^alex-rivera can't see #999 in acme\/storefront/);
   assert.match((await pr("https://example.com/pull/1")).error, /isn't a GitHub pull request link/);
+});
+
+test("New task's links with words: the connector's thread names its chat, Linear's issue its task", async () => {
+  const start = (text) => fetch(URL_ + "/api/runs", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, project: "storefront" }) }).then((r) => r.json());
+  const brief = (id) => fs.readFileSync(path.join(tmp, "data", "tasks", id, "brief.md"), "utf8");
+  const meta = (id) => JSON.parse(fs.readFileSync(path.join(tmp, "data", "tasks", id, "meta.json"), "utf8"));
+  const words = "https://acme.slack.com/archives/C0DEMO/p1732530006000600 check the sitemap job first";
+  const thread = await start(words);
+  assert.equal(thread.ok, true, thread.error);
+  assert.equal(meta(thread.runId).title, "The nightly sitemap job failed twice this week. @Alex Rivera could it be the new");
+  assert.match(brief(thread.runId), /From Kai Nakamura in #ops:\n\nThe nightly sitemap job failed/);
+  assert.ok(brief(thread.runId).endsWith(`## From Alex Rivera\n\n${words}\n`));
+  const issue = await start("https://linear.app/acme/issue/WEB-127 keep the old URLs");
+  assert.equal(issue.ok, true, issue.error);
+  assert.equal(meta(issue.runId).title, "WEB-127 Move product images to the new CDN");
+  assert.match(brief(issue.runId), /^# WEB-127 Move product images to the new CDN\n\nhttps:\/\/linear\.app\/acme\/issue\/WEB-127\n\nServe product images from the new CDN/);
+  // The same key in another workspace is another issue: named from its link, not from this workspace's.
+  const elsewhere = await start("https://linear.app/globex/issue/WEB-127/rotate-the-keys");
+  assert.equal(elsewhere.ok, true, elsewhere.error);
+  assert.equal(meta(elsewhere.runId).title, "WEB-127 Rotate the keys");
+  assert.match(brief(elsewhere.runId), /issue not fetched/);
 });

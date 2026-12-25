@@ -749,7 +749,7 @@ struct NotificationSettings: View {
         @Bindable var m = model
         SSection(title: "Notifications") {
             if Prefs.hit(q, Self.words, "notify session needs you question ask") {
-                SRow(title: "When a session needs you", detail: "A question, a plan to approve, or a permission card") { SToggle(on: $m.notifyAsks) }
+                SRow(title: "When a session needs you", detail: "A question, a plan to approve, a permission card or a to-do it left you") { SToggle(on: $m.notifyAsks) }
             }
             if Prefs.hit(q, Self.words, "notify worker outcome finished blocked review") {
                 SRow(title: "When a worker reports", detail: "Ready for review, blocked, gone or out of usage") { SToggle(on: $m.notifyOutcomes) }
@@ -883,6 +883,11 @@ struct DefaultsSettings: View {
             if Prefs.hit(q, "default thinking effort reasoning") {
                 SRow(title: "Thinking", detail: "Reasoning effort, where the model supports it") {
                     SSelect(value: model.config["followup"]["effort"].string, choices: ([""] + Effort.levels).map { ($0, Effort.label($0)) }) { save(["effort": $0]) }
+                }
+            }
+            if Prefs.hit(q, "default context window 1m long context") {
+                SRow(title: "Context window", detail: "The largest each model offers, or its standard one") {
+                    SSelect(value: model.config["followup"]["window"].string, choices: [("", "Largest"), ("standard", "Standard")]) { save(["window": $0]) }
                 }
             }
             if Prefs.hit(q, "default permissions permission mode access") {

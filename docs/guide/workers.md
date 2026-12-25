@@ -9,7 +9,12 @@ Press `⌘N` (or New task in the sidebar), pick the project and describe what yo
 - **Plan with the orchestrator**: it writes the brief, picks the agent and starts the worker.
 - **Start it now**: a worker starts on your text right away. Choose where it works (a new worktree off a base branch, fetched fresh from origin when it has it, named if you like; an existing worktree; or the local checkout, which edits your main checkout), and its agent, model, thinking and permissions.
 
-Paste a Slack thread link instead and the page opens the thread's chat and starts a worker on it (see [Connecting Slack](slack.md)). Closing the page keeps your draft.
+Paste a Slack thread or Linear issue link instead, alone or with instructions before or after it, and one card naming it takes the place of the two choices. Start starts a worker on it right away, with the agent and permissions you pick: it reads the thread or issue, works it the way its project does and reports back, with your instructions in its brief.
+
+- **A Linear issue**: the worker is named after the issue and works on Linear's branch name. With a Slack thread in the text too, it starts on the issue and reads the thread as well.
+- **A Slack thread**: a message's link, top-level or a reply in the thread. A thread that already has a chat opens that chat, and your instructions become its next message; once you archive that chat, the link starts a new one. A channel's link is no thread, so it starts a task like any other text. See [Connecting Slack](slack.md).
+
+Closing the page keeps your draft.
 
 Other ways to start a worker:
 
@@ -22,7 +27,8 @@ Other ways to start a worker:
 
 - **Its own worktree**: a folder beside the repository (`<repo>-worktrees/<branch>`), on its own branch named after your GitHub login and the task. A folder that isn't a git checkout, like Default's, is worked in place.
 - **Working a ticket**: a worker handed a Linear issue or Slack thread follows the house rules (Settings › Rules) and its project's memory: check the work isn't already done, find a bug's root cause, plan a large change with you or build a small one, verify it on the running app, open the PR and see it through review and CI.
-- **Its report**: a worker that changes code keeps a short report: its status, a TL;DR, what it changed and verified, open questions and action requests. The report shows in the chat's Details, not as a line in the chat, and its questions and requests land in your Inbox. A worker that only answers a question just answers.
+- **Its report**: a worker that changes code keeps a short report: its status, a TL;DR, what it changed and verified, open questions, action requests and what only you can do. The report shows in the chat's Details, not as a line in the chat, and its questions, requests and to-dos land in your Inbox. A worker that only answers a question just answers.
+- **When its agent fails**: if the agent itself fails a turn (its service refuses this Mac's IP, the network is down, its login ran out, a rate limit), the reply shows the agent's own error and the worker isn't asked for a report. For a failure that passes, the chat says Retrying and Bridge runs the turn again, in the same session, once the agent answers again: checked after 30 seconds, then less often, for about two hours. A message you send meanwhile waits for it; Retry or Resume under the reply goes at once. Anything else, or one that outlasts that, shows Agent error with Resume in your Inbox.
 - **No cap**: every task starts at once, each in its own worktree unless you picked an existing worktree or the local checkout.
 
 ## The chat
@@ -32,7 +38,8 @@ The transcript streams as the agent works, on every agent: its replies and think
 - **Cards**: an approval (Allow or Deny, with the exact command or text), a question with options, or a plan to approve. They wait in your Inbox too.
 - **Explain and Summary**: two buttons over the message box ask the chat itself, as your message (after the current turn, if one runs). Explain (`⇧⌘U`) has it explain itself in plain words: what it is, whether a PR is open, the fix, what users see change and open questions, through your own `/explain` skill when it runs on Claude Code and has one. Summary (`⇧⌘B`) has it say where its work stands: what's done, what's in flight, what waits on you, and its links.
 - **Task progress**: the agent's to-do list as a pill over the message box (`3/10 tasks`); click it for the list.
-- **Subagents and background commands**: a strip over the message box shows what's still running; open one in its own tab, or stop it.
+- **Subagents and background commands**: a strip over the message box shows what's still running; open one in its own tab, or stop it. When one finishes after the agent's reply, Claude Code carries on by itself in a reply of its own, and an approval it needs then is a card like any other. A Codex command left running in a background terminal keeps its session too, for Codex to check in a later turn.
+- **Loops**: `/loop` (or asking Claude Code to check back later) schedules prompts in its session; Bridge keeps the session for them, and each run is a reply of its own until you stop the chat.
 - **Moving around**: the stepper at the top right jumps from prompt to prompt and lists them all; `⌥↑` and `⌥↓` do the same (add `⇧` for every message).
 
 ### Retry, fork and resume
@@ -48,13 +55,14 @@ Bridge keeps a checkpoint of a worker's files at the start of every turn (whatev
 
 - `↩` sends and `⇧↩` adds a line.
 - Pasted and dictated text stays in the message box as text you can read and edit. Only a paste over 200 lines or 20,000 characters, a log or a whole file, becomes a Pasted text chip, which the agent gets as a file to read; click the chip to put it back as text.
-- While a turn runs, `↩` steers it: Claude Code reads your message mid-turn; other agents get it next.
+- While a turn runs, `↩` steers it: Claude Code and Codex read your message mid-turn; other agents get it next.
 - `⌘↩` queues the message as its own turn, after the current one.
-- `⌥↩` interrupts the turn and sends.
+- `⌥↩` interrupts the turn and sends. On Claude Code and Codex it ends only the turn: background commands and subagents keep running.
+- While the agent is only waiting on background work or a loop, every way of sending starts a turn at once.
 - `⌘.`, or the stop square, stops the turn.
 - The arrow beside the send button lists the ways to send for the chat as it is (Send, or Steer, Queue and Interrupt and Send while a turn runs), each with its keys; hover the send button to see the keys too.
 
-The pickers under the message box set the chat's agent, model, thinking and fast mode, and its permissions (see [Inbox and relay](inbox.md)). In the model picker, `↑` and `↓` move through the models and `←` and `→` switch the agent tabs; Thinking and Fast mode at its foot offer only what the chat's model has, and stay set when you switch models. Typing a level or "fast" with a model's name ("opus max fast") picks all three at once. The context meter shows how full the chat's context is, and compacts it (see [Tokens and usage](tokens.md)).
+The pickers under the message box set the chat's agent, model, thinking, fast mode and context window, and its permissions (see [Inbox and relay](inbox.md)). In the model picker, `↑` and `↓` move through the models and `←` and `→` switch the agent tabs; Thinking, Fast mode and Context at its foot offer only what the chat's model has, and stay set when you switch models. Every chat runs in the largest context window its model offers (1M for Claude, Codex's long context, Devin's 1M models); Context switches a chat to the model's standard window where it has two. Typing a level or "fast" with a model's name ("opus max fast") picks all three at once. The context meter shows how full the chat's context is, and compacts it (see [Tokens and usage](tokens.md)).
 
 ## Tabs
 
@@ -105,18 +113,21 @@ Every worker as a card on a board, or as a list, in four columns:
 
 Cards move on their own as their sessions work, until you drag one; a lock on a card means you placed it, and clicking the lock lets it move on its own again. Filter by project, search, or show archived chats.
 
-Right-click any session (here, in the sidebar or in a pane) for Open, Open to the Side, Open Terminal Tab, Open in (VS Code, Finder, GitHub, Linear, Slack), Pin to Sidebar, Set Status, Move to Project, Schedule (see [Schedules](schedules.md)), Copy (branch name, PR link, issue ID, title, session ID), Stop, Fork Chat and Archive.
+Right-click any session (here, in the sidebar or in a pane) for Open, Open to the Side, Open Terminal Tab, Open in (VS Code, Finder, GitHub, Linear, Slack), Rename, Pin to Sidebar, Set Status, Move to Project, Schedule (see [Schedules](schedules.md)), Copy (branch name, PR link, issue ID, title, session ID), Stop, Fork Chat and Archive.
+
+Rename a chat from that menu, the ⋯ in its header, or by double-clicking its title in the header. The new name shows at once and is what the orchestrator calls it too.
 
 ## Archive
 
 Archive puts a finished chat away: it leaves the sidebar, the board and the orchestrator's view.
 
 - The dialog offers to delete the chat's worktree: on by default, and off with a warning when the worktree has uncommitted or unpushed work. Bridge never deletes a checkout it didn't create.
+- The dialog closes as soon as you choose and the chat leaves the list at once; the worktree is deleted in the background, which can take a while for a big one. If that fails, the chat comes back and Bridge says why.
 - Sessions › Archived (or the project's right-click menu) lists archived chats; Unarchive brings one back.
 - Merged chats leave the sidebar on their own (Hide merged chats), and can archive themselves a few days later (Auto-archive merged chats), both in Settings › General.
 
 ## Import a chat
 
-`⇧⌘I`, or Import a chat on the New task page, lists your agents' chats on this Mac. Pick one and the project to file it under: it becomes a worker that carries on the same agent session, in the folder it ran in.
+`⇧⌘I`, or Import a chat on the New task page, lists your agents' chats on this Mac. Pick one and the project to file it under: it becomes a worker that carries on the same agent session, in the folder it ran in. The list closes at once and the chat opens when it's in, unless you've moved on to another page by then.
 
 Its transcript holds what you and the agent said. What the agent's app added as if you had said it isn't shown as yours: a background task finishing is a quiet line in the agent's reply, a compaction is a line between turns, and context the app injected (reminders, the file open in your editor) is left out.

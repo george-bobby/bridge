@@ -10,6 +10,7 @@
  *   stub:action=<text>        (with report) add an action request
  *   stub:note=<text>          (with report) add a line to the summary (same status and asks)
  *   stub:noreport             end the turn without a report
+ *   stub:say=<text>           end the turn saying that ("\n" for a line break; a follow-up's wins)
  *   stub:report-on-nudge      write a ready-for-review report when nudged
  *   stub:edit                 leave an uncommitted file in the worktree (real work to report)
  *   stub:append               add a line to stub-append.txt in the worktree, every turn
@@ -32,20 +33,54 @@
  *                             a tool call and its result, a second call's text
  *   stub:tasks                run a subagent (its own tool call) and a background
  *                             command, with the task_* events Claude sends
+ *   stub:background=<seconds>[,<id>]  (a worker's first turn, or a message that
+ *                             says it) start background command <id> (bg2)
+ *                             before anything else; when it finishes, a turn of
+ *                             its own asks for a ticket write (stub:after=<kind>:
+ *                             a stub:ask kind instead), which fails as Claude's
+ *                             does ("Stream closed") if stdin has ended by then.
+ *                             A message sent while it runs starts a turn at
+ *                             once, during which the command finishes too late
+ *                             for it: the asking turn follows that turn's result
+ *   stub:loop=<seconds>       schedule a one-shot prompt (CronCreate) that fires a
+ *                             turn of its own that many seconds later, unless the
+ *                             process has gone by then (Claude's die with it)
+ *   stub:resume-notice=<id>   before reading the prompt, settle background task
+ *                             <id> as a process left by the last one, in a
+ *                             result of its own (num_turns 0), as resumed
+ *                             Claude does
  *   stub:artifact             write chart.html in the chat's artifacts folder and
  *                             show it with `bridge artifact`, twice, as a Bash call
  *   stub:orphan=<seconds>     leave a `sleep` holding stdout open that long
  *                             after the stub itself exits
+ *   stub:post=<path> [json]   POST to Bridge's API from a child process, as a
+ *                             tool's curl would (Codex and Devin too); the
+ *                             answer is logged as `post` and `said`
  *
  * A message written mid-turn steers it, like Claude: during a wait it is read
  * at the wait's end (echoed back with --replay-user-messages, then "Steered:
  * <text>"); otherwise it runs as a further turn once this one's result is out.
+ * An `interrupt` control request ends a wait at once, as an aborted turn
+ * (error_during_execution); background work runs on. A prompt asked once
+ * stdin has ended fails as Claude's does ("Stream closed").
  *
  * Run as `codex app-server` (CODEX_BIN) it is Codex instead, and as
  * `devin acp` (DEVIN_BIN) Devin: JSON-RPC on stdio, one process per turn, a
  * thread or session per process unless resumed (Devin's load replays a line
  * first); every request is logged (`rpc`, its params, the prompt's text as
  * `prompt`); a turn streams its words around stub:wait and honours stub:report.
+ * Codex's stub:steerlate ends the turn when a steer comes, then refuses it.
+ * Run as `cursor-agent -p … --workspace` (CURSOR_AGENT_BIN) it is Cursor: the
+ * prompt on stdin (logged as `prompt`), one stream-json turn that honours
+ * stub:report. Each answers its model list (`devin models list --format json`,
+ * `codex debug models`, `cursor-agent --list-models`) with a small catalog.
+ *
+ * While the file $STUB_DOWN exists, the agent's service is down, failing the
+ * way the real ones do: Devin's session/new and session/load refuse with its
+ * IP-allowlist error (the file says `prompt`: session/prompt does, before a
+ * word; `gone`: session/load answers "Session not found"), its model list exits 1; Claude ends each turn with its API error
+ * (`bad` in the file: a 400 that trying again won't fix); Cursor exits 1 with
+ * its error on stderr. Removing the file brings it back.
  *
  * `/compact` compacts (a compact_boundary event); the initialize handshake
  * answers with a small command and model list; `mcp_status` lists one
@@ -72,8 +107,21 @@ if (process.argv.includes("--version")) {
 }
 
 const out = (o) => process.stdout.write(JSON.stringify(o) + "\n");
+/** What $STUB_DOWN says while the service is down ("" for the usual way), else null. */
+const down = () => {
+  try {
+    return process.env.STUB_DOWN ? fs.readFileSync(process.env.STUB_DOWN, "utf8").trim() : null;
+  } catch {
+    return null;
+  }
+};
+const ALLOWLIST = "Permission denied: Your IP address (203.0.113.7) is not on your team's IP allowlist. Ask your administrator to add it.";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let waitingAnswer = null;
+let inputClosed = false;
+let abortWait = null; // ends the wait in progress: an interrupt
+let interrupted = false;
+let background = null; // stub:background's command: `over` once it ends, `read` once a turn has read it
 const replay = process.argv.includes("--replay-user-messages");
 let steerBox = null; // messages steered into the wait in progress
 const echo = (content) => replay && out({ type: "user", isReplay: true, message: { role: "user", content } });
@@ -144,9 +192,26 @@ stub
 const say = (text) => out({ type: "assistant", uuid: require("crypto").randomUUID(), message: { role: "assistant", content: [{ type: "text", text }] } });
 const done = (text, extra = {}) => out({ type: "result", subtype: "success", result: text, total_cost_usd: 0, duration_ms: 5, num_turns: 1, usage: {}, ...extra });
 
-async function turn(prompt) {
+// The mode line Bridge puts in front of a turn (jobs.modeLine) isn't the message.
+const message = (text) => String(text).replace(/^You are (in|on) [A-Z ]+:[^\n]*\n\n/, "");
+
+async function turn(said) {
+  const notice = /stub:resume-notice=(\S+)/.exec(said);
+  if (notice) {
+    out({ type: "system", subtype: "task_notification", task_id: notice[1], tool_use_id: "", status: "stopped", output_file: "", summary: "Background shell command didn't finish before the previous session ended" });
+    out({ type: "system", subtype: "init", session_id: "stub" });
+    done("", { num_turns: 0 });
+    await sleep(300);
+  }
   out({ type: "system", subtype: "init", session_id: "stub" });
-  echo(prompt);
+  echo(said);
+  const prompt = message(said);
+  const off = down();
+  if (off !== null) {
+    const text = off === "bad" ? 'API Error: 400 {"type":"invalid_request_error","message":"prompt is malformed"}' : "API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)";
+    out({ type: "assistant", uuid: require("crypto").randomUUID(), error: "server_error", is_api_error_message: true, message: { model: "<synthetic>", role: "assistant", content: [{ type: "text", text }] } });
+    return done(text, { is_error: true, terminal_reason: "api_error", api_error: off === "bad" ? "invalid_request" : "connection_failed" });
+  }
   if (/^\/compact\b/.test(prompt)) {
     out({ type: "system", subtype: "status", status: "compacting" });
     out({ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "manual", pre_tokens: 42000, post_tokens: 6000 } });
@@ -154,7 +219,8 @@ async function turn(prompt) {
   }
   if (/^\[harness\] (\S+ answered|\S+ approved|Relay is on, so|You were interrupted)/.test(prompt)) {
     if (/^\[harness\] \S+ approved/.test(prompt) && /stub:approve\b/.test(prompt)) await ask(true);
-    writeReport("ready-for-review");
+    // An orchestrator has no report.
+    if (process.env.BRIDGE_REPORT) writeReport("ready-for-review");
     say("Applied the answer.");
     return done("ok");
   }
@@ -167,13 +233,21 @@ async function turn(prompt) {
   }
   if (d.exit) process.exit(1);
   if (d.orphan) require("child_process").spawn("sleep", [String([].concat(d.orphan)[0])], { stdio: ["ignore", "inherit", "ignore"], detached: true }).unref();
+  const bg = (/stub:background=(\S+)/.exec(prompt) || [])[1] || (/Read \S+brief\.md/.test(prompt) && d.background && String([].concat(d.background)[0]));
+  if (bg) backgroundTask(Number(bg.split(",")[0]) || 1, bg.split(",")[1] || "bg2", d.after && String([].concat(d.after)[0]));
   if (d.wait) {
     out({ type: "stream_event", event: { type: "message_start" } });
     out({ type: "stream_event", event: { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "tu1", name: "Bash" } } });
     steerBox = [];
-    await sleep(Number([].concat(d.wait)[0]) * 1000);
+    await Promise.race([sleep(Number([].concat(d.wait)[0]) * 1000), new Promise((r) => (abortWait = r))]);
+    abortWait = null;
     const steered = steerBox;
     steerBox = null;
+    if (interrupted) {
+      interrupted = false;
+      out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu1", is_error: true, content: "The user doesn't want to proceed with this tool use." }] } });
+      return done("", { subtype: "error_during_execution", is_error: true });
+    }
     out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu1", content: "ok" }] } });
     for (const t of steered) {
       echo(t);
@@ -186,13 +260,16 @@ async function turn(prompt) {
   }
   if (d.ask) await ask(d.ask);
   if (d.tasks) await tasks();
+  if (d.loop) scheduleOnce(Number([].concat(d.loop)[0]) || 1);
   if (d.artifact) artifact();
+  posts(d);
   if (d.stream) await stream(Number(d.stream) || 20);
   if (d.edit) fs.writeFileSync("stub-edit.txt", "edited\n");
   if (d.append) fs.appendFileSync("stub-append.txt", `turn ${process.pid}\n`);
   if (d.report) writeReport(d.report, d);
-  say("Stub turn done.");
-  return done("stub done");
+  const words = d.say && [].concat(d.say).filter((x) => x !== true).pop();
+  say(words ? words.replace(/\\n/g, "\n") : "Stub turn done.");
+  return done(words ? words.replace(/\\n/g, "\n") : "stub done");
 }
 
 /** One prompt to the dashboard (the kinds stub:ask names; anything else a ticket write), and its answer said back. */
@@ -208,13 +285,19 @@ async function ask(kind) {
     plan: { tool_name: "ExitPlanMode", input: { plan: "1. Add the store." }, requires_user_interaction: true },
   };
   const req = asks[kind] || { tool_name: "Bash", input: { command: "gh issue create --title stub" } };
+  if (inputClosed) {
+    out({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "tu-ask", name: req.tool_name, input: req.input }] } });
+    out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu-ask", is_error: true, content: "Tool permission request failed: AbortError: Stream closed" }] } });
+    return say("The prompt failed: Stream closed.");
+  }
   out({ type: "control_request", request_id: "rq1", request: { subtype: "can_use_tool", tool_use_id: "tu-ask", permission_suggestions: suggestions, ...req } });
   const answer = await new Promise((r) => (waitingAnswer = r));
   // A plan's approval may switch the session's mode (setMode); "always allow" sends rules.
   const updates = answer.updatedPermissions || [];
   const rules = updates.filter((u) => u.type !== "setMode");
   const mode = updates.find((u) => u.type === "setMode");
-  say(`answer: ${answer.behavior}${rules.length ? ` always: ${rules.length}` : ""}${mode ? ` mode: ${mode.mode}` : ""}${answer.message ? ` (${answer.message})` : ""}`);
+  const answers = answer.updatedInput && answer.updatedInput.answers;
+  say(`answer: ${answer.behavior}${rules.length ? ` always: ${rules.length}` : ""}${mode ? ` mode: ${mode.mode}` : ""}${answer.message ? ` (${answer.message})` : ""}${answers ? ` answers: ${JSON.stringify(answers)}` : ""}`);
 }
 
 async function stream(n) {
@@ -256,6 +339,15 @@ function artifact() {
   out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu-artifact", content: said }] } });
 }
 
+/** stub:post: each write from a child process of the session, the way a shell tool's curl reaches the API; status and body logged. */
+function posts(d) {
+  for (const spec of [].concat(d.post || []).filter((x) => x !== true)) {
+    const [p, ...body] = spec.split(" ");
+    const script = `fetch(process.env.BRIDGE_URL + ${JSON.stringify(p)}, { method: "POST", headers: { "Content-Type": "application/json" }, body: ${JSON.stringify(body.join(" ") || "{}")} }).then(async (r) => console.log(r.status + " " + (await r.text())))`;
+    rpcLog({ post: p, said: require("child_process").execFileSync(process.execPath, ["-e", script], { encoding: "utf8" }).trim() });
+  }
+}
+
 async function tasks() {
   const asst = (content, parent) => out({ type: "assistant", parent_tool_use_id: parent || null, message: { role: "assistant", content } });
   const res = (id, content, parent) => out({ type: "user", parent_tool_use_id: parent || null, message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content }] } });
@@ -276,6 +368,61 @@ async function tasks() {
   res("tu-bg", `Command running in background with ID: bg1. Output is being written to: ${file}`);
   out({ type: "system", subtype: "task_updated", task_id: "bg1", patch: { status: "completed", end_time: Date.now() } });
   out({ type: "system", subtype: "task_notification", task_id: "bg1", tool_use_id: "tu-bg", status: "completed", output_file: file, summary: "Background command \"Build\" completed (exit code 0)" });
+}
+
+/** Like Claude: the process outlives the turn's result while the command runs, then a turn of its own reads it. */
+function backgroundTask(seconds, id = "bg2", after = "") {
+  const task = { task_id: id, task_type: "local_bash", description: "Watch CI" };
+  out({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: `tu-${id}`, name: "Bash", input: { command: "gh pr checks 1 --watch", run_in_background: true } }] } });
+  out({ type: "system", subtype: "task_started", tool_use_id: `tu-${id}`, is_backgrounded: true, ...task });
+  out({ type: "system", subtype: "background_tasks_changed", tasks: [task] });
+  out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: `tu-${id}`, content: `Command running in background with ID: ${id}.` }] } });
+  let markRead;
+  background = { id, after, over: false, read: new Promise((r) => (markRead = r)), markRead };
+  background.timer = setTimeout(() => {
+    backgroundEnds();
+    busy = busy.then(afterBackground).then(markRead);
+  }, seconds * 1000);
+}
+
+function backgroundEnds() {
+  clearTimeout(background.timer);
+  background.over = true;
+  out({ type: "system", subtype: "task_notification", task_id: background.id, tool_use_id: `tu-${background.id}`, status: "completed", summary: 'Background command "Watch CI" completed (exit code 0)' });
+  out({ type: "system", subtype: "background_tasks_changed", tasks: [] });
+}
+
+/** A message sent while the command runs: a turn at once, ending with the command still unread. */
+async function steeredTurn(text) {
+  out({ type: "system", subtype: "init", session_id: "stub" });
+  echo(text);
+  backgroundEnds();
+  say(`Steered: ${text}`);
+  done("steered");
+  busy = busy.then(afterBackground).then(background.markRead);
+}
+
+async function afterBackground() {
+  out({ type: "system", subtype: "init", session_id: "stub" });
+  await sleep(300); // the model's call before its tool call
+  await ask(background.after || true);
+  return done("after the background command");
+}
+
+/** A /loop's one-shot prompt (CronCreate): a turn of its own when it fires, if the process is still there. */
+function scheduleOnce(seconds) {
+  const at = Date.now() + seconds * 1000;
+  out({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "tu-cron", name: "CronCreate", input: { cron: "* * * * *", prompt: "check again", recurring: false } }] } });
+  out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu-cron", content: "Scheduled one-shot task c1 (every minute). Session-only (not written to disk, dies when Claude exits). It will fire once then auto-delete." }] }, tool_use_result: { id: "c1", humanSchedule: "every minute", recurring: false, durable: false, nextFireAt: at } });
+  setTimeout(() => {
+    busy = busy.then(async () => {
+      out({ type: "command_lifecycle", command_uuid: "cl1", state: "started", wakeup_source: "schedule_wakeup" });
+      out({ type: "system", subtype: "init", session_id: "stub" });
+      say("Scheduled check ran.");
+      done("scheduled");
+      out({ type: "command_lifecycle", command_uuid: "cl1", state: "completed" });
+    });
+  }, seconds * 1000).unref();
 }
 
 const MCP_STATUS = [
@@ -301,11 +448,18 @@ function claude() {
         continue;
       }
       if (m.type === "control_request" && m.request && m.request.subtype === "initialize") {
-        out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response: { commands: [{ name: "stub-skill", description: "A skill the stub reports (user)", argumentHint: "" }, { name: "compact", description: "Clear conversation history but keep a summary in context", argumentHint: "" }], models: [{ value: "default", displayName: "Default" }, { value: "opus", resolvedModel: "claude-opus-stub", displayName: "Opus", description: "Stub opus", supportedEffortLevels: ["low", "high"] }] } } });
+        out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response: { commands: [{ name: "stub-skill", description: "A skill the stub reports (user)", argumentHint: "" }, { name: "compact", description: "Clear conversation history but keep a summary in context", argumentHint: "" }], models: [{ value: "default", displayName: "Default" }, { value: "opus", resolvedModel: "claude-opus-stub", displayName: "Opus", description: "Stub opus", supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"], supportsFastMode: true }, { value: "sonnet", displayName: "Sonnet" }, { value: "haiku", displayName: "Haiku" }] } } });
       } else if (m.type === "control_request" && m.request && m.request.subtype === "mcp_status") {
         out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response: { mcpServers: MCP_STATUS } } });
+      } else if (m.type === "control_request" && m.request && m.request.subtype === "interrupt") {
+        if (process.env.STUB_LOG) fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ control: m.request, env: { BRIDGE_TASK_ID: process.env.BRIDGE_TASK_ID } }) + "\n");
+        out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response: { still_queued: [] } } });
+        if (abortWait) {
+          interrupted = true;
+          abortWait();
+        }
       } else if (m.type === "control_request" && m.request && (m.request.subtype === "mcp_toggle" || m.request.subtype === "stop_task")) {
-        if (process.env.STUB_LOG) fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ control: m.request }) + "\n");
+        if (process.env.STUB_LOG) fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ control: m.request, env: { BRIDGE_TASK_ID: process.env.BRIDGE_TASK_ID } }) + "\n");
         out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response: {} } });
       } else if (m.type === "control_response" && waitingAnswer) {
         const r = waitingAnswer;
@@ -315,16 +469,25 @@ function claude() {
         const content = typeof m.message.content === "string" ? m.message.content : JSON.stringify(m.message.content);
         if (process.env.STUB_LOG) fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ prompt: content, pid: process.pid, env: { BRIDGE_ROLE: process.env.BRIDGE_ROLE, BRIDGE_TASK_ID: process.env.BRIDGE_TASK_ID } }) + "\n");
         if (steerBox) steerBox.push(content);
+        else if (background && !background.over) busy = busy.then(() => steeredTurn(content));
         else busy = busy.then(() => turn(content));
       }
     }
   });
-  process.stdin.on("end", () => busy.then(() => process.exit(0)));
+  process.stdin.on("end", () => {
+    inputClosed = true;
+    Promise.resolve(background && background.read)
+      .then(() => busy)
+      .then(() => process.exit(0));
+  });
 }
 
 const rpcLog = (o) => process.env.STUB_LOG && fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ ...o, pid: process.pid, env: { BRIDGE_ROLE: process.env.BRIDGE_ROLE, BRIDGE_TASK_ID: process.env.BRIDGE_TASK_ID } }) + "\n");
 const rpcReply = (id, result) => out({ jsonrpc: "2.0", id, result });
-const turnDirectives = (text) => (/^\[harness\] Relay is on, so/.test(text) ? { report: "ready-for-review" } : directives(briefText(text) + "\n" + text));
+const turnDirectives = (said) => {
+  const text = message(said);
+  return /^\[harness\] Relay is on, so/.test(text) ? { report: "ready-for-review" } : directives(briefText(text) + "\n" + text);
+};
 
 /** JSON-RPC requests on stdin, each logged before `handle` gets it. */
 function rpcServer(handle) {
@@ -352,26 +515,71 @@ let dying = false;
 /** `codex app-server`: a thread per process unless resumed. */
 function codex() {
   let thread = "";
-  const note = (method, params) => out({ jsonrpc: "2.0", method, params: { threadId: thread, turnId: "tu", ...params } });
-  async function turn(text) {
+  let turns = 0;
+  let steers = null; // turn/steer input for the turn in flight
+  let abort = null;
+  let stopped = false;
+  let terminal = false;
+  let late = false; // stub:steerlate: the turn ends before the steer is answered, which is refused
+  const note = (method, params) => out({ jsonrpc: "2.0", method, params: { threadId: thread, turnId: `tu${turns}`, ...params } });
+  async function turn(text, id) {
     rpcLog({ prompt: text });
     const d = turnDirectives(text);
+    late = !!d.steerlate;
     note("item/started", { item: { type: "agentMessage", id: "m1", text: "" } });
     note("item/agentMessage/delta", { itemId: "m1", delta: "Codex stub " });
-    if (d.wait) await sleep(Number([].concat(d.wait)[0]) * 1000);
+    // stub:bgterm=<seconds>: a command left running in a background terminal, its end reported after the turn.
+    if (d.bgterm && !terminal) {
+      terminal = true;
+      const cmd = { type: "commandExecution", id: "ex1", command: "sleep 4", status: "inProgress" };
+      note("item/started", { item: cmd });
+      setTimeout(() => note("item/completed", { item: { ...cmd, status: "completed", exitCode: 0, aggregatedOutput: "bg-finished" } }), Number([].concat(d.bgterm)[0]) * 1000);
+    }
+    if (d.wait) await Promise.race([sleep(Number([].concat(d.wait)[0]) * 1000), new Promise((r) => (abort = r))]);
+    abort = null;
+    posts(d);
+    const steered = steers || [];
+    steers = null;
+    if (stopped) {
+      stopped = false;
+      return note("turn/completed", { turn: { id, status: "interrupted" } });
+    }
+    steered.forEach((t, i) => note("item/completed", { item: { type: "agentMessage", id: `s${i}`, text: `Steered: ${t}` } }));
     if (d.report && process.env.BRIDGE_REPORT) writeReport([].concat(d.report)[0], d);
     note("item/agentMessage/delta", { itemId: "m1", delta: "turn done." });
     note("item/completed", { item: { type: "agentMessage", id: "m1", text: "Codex stub turn done." } });
     note("thread/tokenUsage/updated", { tokenUsage: { total: { totalTokens: 15 }, last: { totalTokens: 15, inputTokens: 10, cachedInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 5, reasoningOutputTokens: 0 }, modelContextWindow: 258400 } });
-    note("turn/completed", { turn: { id: "tu", status: "completed" } });
+    note("turn/completed", { turn: { id, status: "completed" } });
   }
   rpcServer((m, p) => {
     if (m.method === "initialize") return rpcReply(m.id, { userAgent: "stub" });
     if (m.method === "thread/start") thread = `th-${process.pid}`;
     if (m.method === "thread/resume") thread = p.threadId;
+    if (m.method === "turn/steer") {
+      const refuse = () => out({ jsonrpc: "2.0", id: m.id, error: { code: -32600, message: "no active turn" } });
+      if (!steers) return refuse();
+      if (late) {
+        late = false;
+        steers = null;
+        if (abort) abort();
+        return setTimeout(refuse, 100);
+      }
+      steers.push((p.input || []).map((b) => b.text).join(""));
+      return rpcReply(m.id, { turnId: p.expectedTurnId });
+    }
+    if (m.method === "turn/interrupt") {
+      rpcReply(m.id, {});
+      if (abort) {
+        stopped = true;
+        abort();
+      }
+      return;
+    }
     if (m.method !== "turn/start") return rpcReply(m.id, { thread: { id: thread } });
-    rpcReply(m.id, { turn: { id: "tu", status: "inProgress" } });
-    turn((p.input || []).map((b) => b.text).join(""));
+    const id = `tu${++turns}`;
+    steers = [];
+    rpcReply(m.id, { turn: { id, status: "inProgress" } });
+    turn((p.input || []).map((b) => b.text).join(""), id);
   });
 }
 
@@ -403,15 +611,23 @@ function devin() {
       return;
     }
     if (d.wait) await sleep(Number([].concat(d.wait)[0]) * 1000);
+    posts(d);
     if (d.report && process.env.BRIDGE_REPORT) writeReport([].concat(d.report)[0], d);
     words("turn done.");
     usage(1500, 30);
     out({ jsonrpc: "2.0", method: "_cognition.ai/turn_stats", params: { sessionId: session, responseDimensions: [{ uid: "acu", kind: { type: "cumulativeMetric", value: 0.5 } }] } });
     rpcReply(id, { stopReason: "end_turn" });
   }
+  const refuse = (id, code, message, data) => out({ jsonrpc: "2.0", id, error: { code, message, ...(data ? { data } : {}) } });
   rpcServer((m, p) => {
+    const off = down();
     if (m.method === "initialize") rpcReply(m.id, { protocolVersion: 1 });
-    else if (m.method === "session/new") {
+    else if (off === "gone" && m.method === "session/load") refuse(m.id, -32016, "Session not found", { "cognition.ai/errorKind": "session_not_found", "cognition.ai/retryable": false });
+    else if (off !== null && off !== "prompt" && off !== "gone" && (m.method === "session/new" || m.method === "session/load")) refuse(m.id, -32000, `Authentication failed: that API key was rejected by the Windsurf API server: ${ALLOWLIST}`);
+    else if (off === "prompt" && m.method === "session/prompt") {
+      rpcLog({ prompt: (p.prompt || []).map((b) => b.text).join("") });
+      refuse(m.id, -32022, ALLOWLIST);
+    } else if (m.method === "session/new") {
       session = `dv-${process.pid}`;
       rpcReply(m.id, { sessionId: session, modes, configOptions: [] });
     } else if (m.method === "session/load") {
@@ -423,6 +639,48 @@ function devin() {
   });
 }
 
-if (process.argv[2] === "app-server") codex();
-else if (process.argv[2] === "acp") devin();
+/** `cursor-agent -p --output-format stream-json …`: the prompt on stdin, one turn. */
+function cursor() {
+  let prompt = "";
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (c) => (prompt += c));
+  process.stdin.on("end", () => {
+    rpcLog({ prompt });
+    if (down() !== null) {
+      process.stderr.write("Error: [unavailable] connect ECONNREFUSED 127.0.0.1:9\n");
+      process.exit(1);
+    }
+    const d = turnDirectives(prompt);
+    const model = process.argv.includes("--model") ? process.argv[process.argv.indexOf("--model") + 1] : "Auto";
+    out({ type: "system", subtype: "init", session_id: `cu-${process.pid}`, model });
+    if (d.report && process.env.BRIDGE_REPORT) writeReport([].concat(d.report)[0], d);
+    out({ type: "assistant", model_call_id: "mc1", message: { role: "assistant", content: [{ type: "text", text: "Cursor stub turn done." }] } });
+    out({ type: "result", subtype: "success", is_error: false, result: "Cursor stub turn done.", duration_ms: 5, usage: { inputTokens: 10, outputTokens: 5 } });
+  });
+}
+
+/** Each agent's model list, small. */
+const MODELS = {
+  devin: {
+    families: [
+      { slug: "swe-2.1", family_uid: "swe-2-1", family_label: "SWE-2.1", variants: [{ model_uid: "swe-2-1", label: "SWE-2.1" }, { model_uid: "swe-2-1-max", label: "SWE-2.1 Max" }] },
+      { slug: "glm-5.2", family_uid: "glm-5.2", family_label: "GLM-5.2", variants: [{ model_uid: "glm-5-2", label: "GLM-5.2 High", max_context_tokens: 200000 }, { model_uid: "glm-5-2-1m", label: "GLM-5.2 High 1M", max_context_tokens: 1000000 }] },
+    ],
+  },
+  codex: { models: ["gpt-5", "gpt-6-luna"].map((slug) => ({ slug, display_name: slug, supported_reasoning_levels: ["low", "medium", "high", "max", "ultra"].map((effort) => ({ effort })), service_tiers: [{ id: "priority", name: "Fast" }], context_window: 272000, max_context_window: 872000 })) },
+  cursor: "auto - Auto\nclaude-opus-5-5-medium - Claude Opus 5.5 (default)\nclaude-opus-5-5-max - Claude Opus 5.5 Max\n",
+};
+
+const argv = process.argv.slice(2);
+if (argv[0] === "models" && argv[1] === "list") {
+  if (down() !== null) {
+    process.stderr.write(`Error: ${ALLOWLIST}\n`);
+    process.exit(1);
+  }
+  process.stdout.write(JSON.stringify(MODELS.devin));
+} else if (argv[0] === "debug" && argv[1] === "models") process.stdout.write(JSON.stringify(MODELS.codex));
+else if (argv.includes("--list-models")) process.stdout.write(down() !== null ? "" : MODELS.cursor);
+else if (argv[0] === "app-server") codex();
+else if (argv[0] === "acp") devin();
+else if (argv.includes("--workspace")) cursor();
 else claude();

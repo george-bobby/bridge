@@ -260,11 +260,12 @@ struct PickerChip<Lead: View>: View {
 // MARK: - Agent + model picker
 
 struct ModelItem: Identifiable, Hashable {
-    /// How Cursor or Devin runs one effort and speed of a model: an id of its own.
+    /// How Cursor or Devin runs one effort, speed and window of a model: an id of its own.
     struct Variant: Hashable {
         let id: String
         let effort: String
         let fast: Bool
+        var window = 0.0
     }
     let agent: AgentKind
     let modelId: String
@@ -277,6 +278,8 @@ struct ModelItem: Identifiable, Hashable {
     var fast = false
     var variants: [Variant] = []
     var group = ""
+    /// Its context windows, standard then largest, when it runs in more than one.
+    var windows: [Double] = []
     var id: String { agent.rawValue + "/" + modelId }
 
     init(agent: AgentKind, modelId: String, label: String, hint: String, efforts: [String]?, fast: Bool = false) {
@@ -292,15 +295,25 @@ struct ModelItem: Identifiable, Hashable {
         self.init(agent: agent, modelId: m["id"].string, label: m["label"].nonEmpty ?? m["id"].string, hint: m["hint"].nonEmpty ?? m["id"].string,
                   efforts: m["efforts"].isNull ? nil : m["efforts"].array.map(\.string), fast: m["fast"].bool)
         effort = m["effort"].string
-        variants = m["variants"].array.map { Variant(id: $0["id"].string, effort: $0["effort"].string, fast: $0["fast"].bool) }
+        variants = m["variants"].array.map { Variant(id: $0["id"].string, effort: $0["effort"].string, fast: $0["fast"].bool, window: $0["window"].double) }
         group = m["group"].string
+        windows = m["windows"].array.map(\.double)
     }
 
-    /// What a chat's effort and fast mode come to on this model, as the server
-    /// runs them (agents.js `tune`): the nearest level it offers, fast only where
-    /// it has it, on Cursor and Devin the variant that runs them. A chat on one
-    /// of its variants by that variant's own id (`chosen`) runs it as it is.
-    func tuned(_ effort: String, _ fast: Bool, chosen: String) -> Variant {
+    /// The window a chat's choice comes to: its largest unless "standard", 0 when it has one.
+    func window(_ choice: String) -> Double { windows.count > 1 ? (choice == "standard" ? windows[0] : windows[windows.count - 1]) : 0 }
+    /// The window a chat runs in on this model: on one of its variants by that
+    /// variant's own id (`chosen`), the variant's, whatever the chat's choice says.
+    func runsIn(_ choice: String, chosen: String, ran: Variant) -> String {
+        guard chosen != modelId else { return choice }
+        return windows.count > 1 && ran.window > 0 && ran.window == windows[0] ? "standard" : ""
+    }
+
+    /// What a chat's effort, fast mode and window come to on this model, as the
+    /// server runs them (agents.js `tune`): the nearest level it offers, fast
+    /// only where it has it, on Cursor and Devin the variant that runs them. A
+    /// chat on one of its variants by that variant's own id (`chosen`) runs it as it is.
+    func tuned(_ effort: String, _ fast: Bool, window choice: String = "", chosen: String) -> Variant {
         guard !variants.isEmpty else {
             // A Claude alias listed without levels: what `--effort` takes.
             guard let offered = efforts ?? (agent == .claude ? Effort.levels : nil) else { return Variant(id: modelId, effort: effort, fast: fast && self.fast) }
@@ -309,11 +322,12 @@ struct ModelItem: Identifiable, Hashable {
         if chosen != modelId, let own = variants.first(where: { $0.id == chosen }) { return own }
         let e = Effort.clamp(effort, efforts ?? [])
         let want = e.isEmpty ? self.effort : e
+        let size = window(choice)
         func at(_ f: Bool) -> Variant? {
-            variants.first { $0.fast == f && $0.effort == want } ?? (e.isEmpty ? variants.first { $0.fast == f && $0.effort.isEmpty } : nil)
+            variants.first { $0.fast == f && $0.effort == want && (size == 0 || $0.window == size) } ?? (e.isEmpty ? variants.first { $0.fast == f && $0.effort.isEmpty && (size == 0 || $0.window == size) } : nil)
         }
         if fast && self.fast, let v = at(true) { return v }
-        return (e.isEmpty ? nil : at(false)) ?? Variant(id: modelId, effort: self.effort, fast: false)
+        return (e.isEmpty && size == 0 ? nil : at(false)) ?? Variant(id: modelId, effort: self.effort, fast: false)
     }
 
     /// What its row's tooltip says it offers.
@@ -399,6 +413,8 @@ struct AgentModelPicker: View {
     let modelId: String
     let effort: String
     let fast: Bool
+    /// "" its largest context window, "standard" its standard one.
+    let window: String
     /// An agent and model, with the opts a search named along with it ("opus max fast").
     let pick: (AgentKind, String, [String: Any]) -> Void
     /// Effort or fast mode changed: the opts to set.
@@ -410,9 +426,11 @@ struct AgentModelPicker: View {
 
     var body: some View {
         let item = model.modelItem(agent, modelId)
-        let ran = item?.tuned(effort, fast, chosen: modelId) ?? .init(id: modelId, effort: effort, fast: fast)
-        // Auto shows nothing, even where the model's default level is known.
-        let detail = Effort.detail(effort.isEmpty && item?.modelId == modelId ? "" : ran.effort, ran.fast)
+        let ran = item?.tuned(effort, fast, window: window, chosen: modelId) ?? .init(id: modelId, effort: effort, fast: fast)
+        // Auto shows nothing, even where the model's default level is known; a
+        // window shows only when it's the standard one of a model with a larger.
+        let size = item.map { $0.runsIn(window, chosen: modelId, ran: ran) == "standard" ? $0.window("standard") : 0 } ?? 0
+        let detail = [Effort.detail(effort.isEmpty && item?.modelId == modelId ? "" : ran.effort, ran.fast), size > 0 ? Fmt.tokens(Int(size)) : ""].filter { !$0.isEmpty }.joined(separator: " · ")
         Button { open.v.toggle() } label: {
             PickerChip(text: model.modelLabel(agent, modelId), detail: compact ? "" : detail, open: open.v) {
                 HStack(spacing: 4.z) {
@@ -424,7 +442,7 @@ struct AgentModelPicker: View {
         .buttonStyle(Pressable())
         .help("\(agent.label) · \(model.modelLabel(agent, modelId))\(detail.isEmpty ? "" : " · \(detail)"). \(agent.hint)")
         .popover(isPresented: $open.v, arrowEdge: .top) {
-            ModelPanel(agent: agent, modelId: modelId, effort: effort, fast: fast, pick: { a, m, o in open.v = false; pick(a, m, o) }, tune: tune, close: { open.v = false })
+            ModelPanel(agent: agent, modelId: modelId, effort: effort, fast: fast, window: window, pick: { a, m, o in open.v = false; pick(a, m, o) }, tune: tune, close: { open.v = false })
                 .environment(model)
         }
         .onChange(of: data.snapshotOpen) { if data.snapshotOpen.hasPrefix("model") { open.v = true } else if open.v && !data.snapshotOpen.isEmpty { open.v = false } }
@@ -437,6 +455,7 @@ struct ModelPanel: View {
     let modelId: String
     let effort: String
     let fast: Bool
+    let window: String
     let pick: (AgentKind, String, [String: Any]) -> Void
     let tune: ([String: Any]) -> Void
     let close: () -> Void
@@ -526,7 +545,7 @@ struct ModelPanel: View {
             Hairline()
             list(entries, items)
             Hairline()
-            ModelTuning(item: model.modelItem(agent, modelId), agent: agent, modelId: modelId, effort: effort, fast: fast, tune: tune)
+            ModelTuning(item: model.modelItem(agent, modelId), agent: agent, modelId: modelId, effort: effort, fast: fast, window: window, tune: tune)
             Hairline()
             KeyHints(hints: [("↑↓", "model"), ("←→", "agent"), ("↩", "select"), ("esc", "close")])
                 .padding(.horizontal, 12.z).frame(height: 32.z)
@@ -643,20 +662,22 @@ struct ModelPanel: View {
     func choose(_ m: ModelItem) { pick(m.agent, m.modelId, intent.opts) }
 }
 
-/// The panel's foot: how hard the model in use thinks and whether it runs in
-/// fast mode, offering only what that model has.
+/// The panel's foot: how hard the model in use thinks, whether it runs in
+/// fast mode and in which context window, offering only what that model has.
 struct ModelTuning: View {
     let item: ModelItem?
     let agent: AgentKind
     let modelId: String
     let effort: String
     let fast: Bool
+    let window: String
     let tune: ([String: Any]) -> Void
 
     /// On one of its variants by that variant's own id: a change moves the chat to the model's row.
     var pinned: Bool { item.map { $0.modelId != modelId } ?? false }
-    var ran: ModelItem.Variant { item?.tuned(effort, fast, chosen: modelId) ?? .init(id: modelId, effort: effort, fast: fast) }
+    var ran: ModelItem.Variant { item?.tuned(effort, fast, window: window, chosen: modelId) ?? .init(id: modelId, effort: effort, fast: fast) }
     var name: String { item?.label ?? modelId }
+    var runsIn: String { item?.runsIn(window, chosen: modelId, ran: ran) ?? window }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -669,8 +690,19 @@ struct ModelTuning: View {
             .padding(.horizontal, 12.z).padding(.top, 10.z).padding(.bottom, 2.z)
             effortRow
             fastRow
+            windowRow
         }
         .padding(.bottom, 4.z)
+    }
+
+    /// Its context windows, largest first (the default): only where it has more than one.
+    var windowRow: some View {
+        let sizes = item?.windows ?? []
+        let has = sizes.count > 1
+        let labels = has ? ["": Fmt.tokens(Int(sizes[sizes.count - 1])), "standard": Fmt.tokens(Int(sizes[0]))] : [:]
+        return TuningRow(icon: "text.alignleft", title: "Context", tip: has ? windowTip : noWindow, enabled: has) {
+            WindowSegments(labels: labels, selected: has && runsIn == "standard" ? "standard" : "") { set(["window": $0]) }
+        }
     }
 
     var effortRow: some View {
@@ -692,7 +724,7 @@ struct ModelTuning: View {
     /// A change, with the rest of what the chat runs at when it leaves a variant's own id.
     func set(_ patch: [String: Any]) {
         guard pinned, let item else { return tune(patch) }
-        tune(["effort": ran.effort, "fast": ran.fast, agent == .claude ? "model" : "agentModel": item.modelId].merging(patch) { $1 })
+        tune(["effort": ran.effort, "fast": ran.fast, "window": runsIn, agent == .claude ? "model" : "agentModel": item.modelId].merging(patch) { $1 })
     }
 
     var autoTip: String {
@@ -714,6 +746,18 @@ struct ModelTuning: View {
         }
     }
     var noEffort: String { item?.modelId.isEmpty ?? false ? "Pick a model to set how hard it thinks" : "\(name) has no thinking levels" }
+    var windowTip: String {
+        switch agent {
+        case .claude: return "The largest is Claude Code's 1M window (the model id's [1m]); the standard one compacts the session before 200k"
+        case .codex: return "Codex's long context (model_context_window) or its standard window"
+        case .cursor, .devin: return "\(agent.label) runs \(ran.id.isEmpty ? name : ran.id)"
+        }
+    }
+    var noWindow: String {
+        if item == nil { return "Loading models…" }
+        if item?.modelId.isEmpty ?? false { return "Pick a model to choose its context window" }
+        return "\(name) runs in one context window"
+    }
     var noFast: String {
         if item == nil { return "Loading models…" }
         if item?.modelId.isEmpty ?? false { return "Pick a model to use fast mode" }
@@ -740,6 +784,31 @@ struct TuningRow<Control: View>: View {
         .padding(.horizontal, 12.z).frame(height: 34.z)
         .contentShape(Rectangle())
         .tooltip(tip)
+    }
+}
+
+/// A model's two context windows as one segmented control, largest ("") first.
+struct WindowSegments: View {
+    let labels: [String: String]
+    let selected: String
+    let pick: (String) -> Void
+
+    var body: some View {
+        HStack(spacing: 2.z) {
+            ForEach(["", "standard"], id: \.self) { w in
+                let on = selected == w
+                Button { pick(w) } label: {
+                    Text(labels[w] ?? (w.isEmpty ? "Largest" : "Standard")).font(T.ui(11.5, .medium))
+                        .foregroundStyle(on ? T.text : T.text3)
+                        .padding(.horizontal, 8.z).frame(height: 22.z)
+                        .background(RoundedRectangle(cornerRadius: 5.z, style: .continuous).fill(on ? T.selected : .clear))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        }
+        .padding(2.z)
+        .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(T.panel))
     }
 }
 
@@ -819,7 +888,7 @@ enum AccessMode: String, CaseIterable, Identifiable {
         case (.claude, .plan): return "Reads and plans, changes nothing. Ends by asking you to approve its plan, then builds it."
         case (.claude, .manual): return "Asks you before every tool call it isn't already allowed to make."
         case (.claude, .acceptEdits): return "Edits files freely. Shell commands still come to you as Allow / Deny cards."
-        case (.claude, .bypassPermissions): return "Runs everything without asking. Bridge's guard still holds outward writes (Slack, PRs, Linear) for you."
+        case (.claude, .bypassPermissions): return "Runs everything without asking, outward writes too (Slack, PRs, Linear): the agent's own judgment decides."
         case (.codex, .plan): return "Read-only sandbox: reads and runs read-only commands, writes nothing."
         case (.codex, .manual), (.codex, .acceptEdits): return "Workspace-write sandbox: edits inside the folder, no network. Codex doesn't stop to ask in headless runs."
         case (.codex, .bypassPermissions): return "No sandbox and no approvals. Bridge's guard doesn't apply to Codex."
@@ -1563,23 +1632,32 @@ struct TriggerMenu: View {
 // MARK: - New task page
 
 extension AppModel {
-    /// The New task page's create: like `create(_:direct:project:)`, plus the
-    /// worker's job options and workspace for a worker started directly.
+    /// The New task page's create: a Slack thread or Linear issue link (with
+    /// whatever you wrote beside it) starts a worker on it; anything else is
+    /// written up by the orchestrator or handed straight to a worker with its
+    /// job options and workspace.
     func createTask(_ text: String, direct: Bool, project: String?, opts: [String: Any], workspace: [String: Any] = [:]) async -> Bool {
         let repo = project.flatMap { self.project($0)?.path } ?? ""
         let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !t.isEmpty else { return false }
-        if !direct || Self.isSlackThread(t) {
-            return await create(t, direct: direct, project: project)
-        }
+        if TaskLink.find(in: t) != nil { return await startLink(t, project: project, opts: opts) }
         var ok = false
         await act {
-            var body: [String: Any] = ["brief": t, "opts": opts]
-            if !repo.isEmpty { body["repo"] = repo }
-            body.merge(workspace) { $1 }
-            let out = try await API.post("/api/tasks", body)
-            self.say("Worker started on \(out["branch"].string)")
-            self.open(out["taskId"].string)
+            if direct {
+                var body: [String: Any] = ["brief": t, "opts": opts]
+                if !repo.isEmpty { body["repo"] = repo }
+                body.merge(workspace) { $1 }
+                let out = try await API.post("/api/tasks", body)
+                self.say("Worker started on \(out["branch"].string)")
+                self.open(out["taskId"].string)
+            } else {
+                var orch = self.orchestratorId(project)
+                if !self.sessions.contains(where: { $0.id == orch }), let pid = project {
+                    orch = try await API.post("/api/projects/\(API.q(pid))/orchestrator")["runId"].string
+                }
+                try await API.post("/api/runs/\(API.q(orch))/followup", ["text": t, "mode": "queue"])
+                self.open(orch)
+            }
             ok = true
         }
         return ok
@@ -1602,6 +1680,7 @@ struct ComposePage: View {
     @StateObject private var modelId = Box("")
     @StateObject private var effort = Box("")
     @StateObject private var fast = Box(false)
+    @StateObject private var window = Box("")
     @StateObject private var mode = Box("bypassPermissions")
     @StateObject private var projectOpen = Box(false)
     @StateObject private var git = Box<JSON>(.null)
@@ -1614,7 +1693,10 @@ struct ComposePage: View {
     var popoverShown: Bool { NSApp.windows.contains { $0.isVisible && String(describing: type(of: $0)).contains("Popover") } }
     var gitQuery: String { project.v.isEmpty ? "" : "?project=\(API.q(project.v))" }
 
-    var isSlack: Bool { AppModel.isSlackThread(text.v) }
+    /// A Slack thread or Linear issue link in the text: one card starts a worker on it.
+    var link: TaskLink? { TaskLink.find(in: text.v) }
+    /// The page starts a worker now (a link, or Start it now) rather than asking the orchestrator.
+    var starts: Bool { direct.v || link != nil }
 
     /// The project's agent, with Settings' model when it's the same agent (else that agent's default).
     func projectAgent() {
@@ -1646,7 +1728,7 @@ struct ComposePage: View {
             .scrollIndicators(.never)
         }
         .animation(M.snappy, value: direct.v)
-        .animation(M.snappy, value: isSlack)
+        .animation(M.snappy, value: link?.key)
         .onAppear {
             focused = true
             text.v = model.composeText
@@ -1658,6 +1740,7 @@ struct ComposePage: View {
             projectAgent()
             effort.v = d["effort"].string
             fast.v = d["fast"].bool
+            window.v = d["window"].string
             mode.v = d["permissionMode"].nonEmpty ?? "bypassPermissions"
         }
         .onChange(of: project.v) { if !agentPicked.v { projectAgent() } }
@@ -1669,7 +1752,11 @@ struct ComposePage: View {
             project.v = model.composeProject ?? model.projectFilter ?? AppModel.rootId
             if let d = model.composeAsk.direct { direct.v = d }
         }
-        .onChange(of: data.snapshotOpen) { if data.snapshotOpen.hasPrefix("compose-") { direct.v = true } }
+        .onChange(of: data.snapshotOpen) {
+            if data.snapshotOpen.hasPrefix("compose-") { direct.v = true }
+            if data.snapshotOpen == "compose-slack" { text.v = "https://acme.slack.com/archives/C02/p1732530002000200\n\nOnly the API: leave the search page as it is." }
+            if data.snapshotOpen == "compose-linear" { text.v = "https://linear.app/acme/issue/WEB-131" }
+        }
         .task(id: project.v) {
             // A new project: back to a fresh worktree right away, then its own branches.
             withAnimation(M.snappy) {
@@ -1689,12 +1776,12 @@ struct ComposePage: View {
     var card: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-            if direct.v && !isSlack && !git.v.isNull {
+            if direct.v && link == nil && !git.v.isNull {
                 WorkspaceBar(git: git.v, workspace: $workspace.v, base: $base.v, branchName: $branchName.v)
                     .padding(.horizontal, 8.z).padding(.top, 2.z).padding(.bottom, 2.z)
                     .transition(.opacity)
             }
-            PromptEditor(text: $text.v, placeholder: "Describe what you want built, or paste a Slack thread link…  @ files · # sessions · / skills",
+            PromptEditor(text: $text.v, placeholder: "Describe what you want built, or paste a Slack or Linear link…  @ files · # sessions · / skills",
                          source: .project(project.v), fontSize: 15, minHeight: 96, maxHeight: 280, menuAbove: false,
                          focused: $focused) { a in withAnimation(M.snappy) { items.v.append(a) } }
                 .padding(.horizontal, 14.z).padding(.top, 4.z)
@@ -1745,8 +1832,10 @@ struct ComposePage: View {
     }
 
     @ViewBuilder var modes: some View {
-        if isSlack {
-            ModeCard(icon: "number", tint: T.slack, title: "Slack thread", detail: "A worker reads the thread and does the work", on: true) {}
+        if let l = link {
+            let noun = l.slack ? "thread" : "issue"
+            ModeCard(icon: l.slack ? "number" : "circle.lefthalf.filled", tint: l.slack ? T.slack : T.accent, title: l.slack ? "Slack thread" : "Linear issue \(l.key)",
+                     detail: l.alone && items.v.isEmpty ? "A worker reads the \(noun), does the work and reports back" : "A worker reads the \(noun) and does the work with your instructions", on: true) {}
                 .transition(.opacity)
         } else {
             HStack(spacing: 10.z) {
@@ -1763,13 +1852,13 @@ struct ComposePage: View {
         HStack(spacing: 4.z) {
             Button { withAnimation(M.snappy) { items.v += Attachment.pick() } } label: { ComposerChip(icon: "paperclip", text: "") }
                 .buttonStyle(.plain).help("Attach images or files")
-            if direct.v && !isSlack {
+            if starts {
                 let a = AgentKind.of(agent.v)
-                AgentModelPicker(agent: a, modelId: modelId.v, effort: effort.v, fast: fast.v,
+                AgentModelPicker(agent: a, modelId: modelId.v, effort: effort.v, fast: fast.v, window: window.v,
                                  pick: { na, m, o in agent.v = na.rawValue; modelId.v = m; agentPicked.v = true; tune(o) }, tune: tune)
                 AccessPicker(agent: a, mode: mode.v) { mode.v = $0 }
                     .transition(.opacity)
-            } else if !isSlack {
+            } else {
                 HStack(spacing: 6.z) {
                     AgentMark(agent: model.defaultAgent(project: project.v), size: 14)
                     Text("The orchestrator chooses the agent").font(T.ui(11.5)).foregroundStyle(T.text3)
@@ -1782,13 +1871,14 @@ struct ComposePage: View {
             Button { submit() } label: {
                 HStack(spacing: 6.z) {
                     if busy.v { ProgressView().controlSize(.mini.z) }
-                    Text(isSlack || direct.v ? "Start" : "Send to orchestrator")
+                    Text(busy.v ? (starts ? "Starting…" : "Sending…") : starts ? "Start" : "Send to orchestrator")
                     Image(systemName: "arrow.up").font(T.ui(10, .bold))
                 }
             }
             .buttonStyle(LButton(.primary))
             .keyboardShortcut(.return, modifiers: .command)
             .disabled(busy.v || empty)
+            .help(empty ? "Describe the task first, or paste a Slack or Linear link" : "")
         }
         .padding(.horizontal, 12.z).padding(.vertical, 10.z)
         .background(T.panel.opacity(0.35))
@@ -1798,6 +1888,7 @@ struct ComposePage: View {
     func tune(_ o: [String: Any]) {
         if let e = o["effort"] as? String { effort.v = e }
         if let f = o["fast"] as? Bool { fast.v = f }
+        if let w = o["window"] as? String { window.v = w }
         if let m = (o["model"] ?? o["agentModel"]) as? String { modelId.v = m }
     }
 
@@ -1812,7 +1903,7 @@ struct ComposePage: View {
         guard !full.isEmpty else { return }
         busy.v = true
         let isClaude = agent.v == "claude"
-        var opts: [String: Any] = ["agent": agent.v, "permissionMode": mode.v, "effort": effort.v, "fast": fast.v]
+        var opts: [String: Any] = ["agent": agent.v, "permissionMode": mode.v, "effort": effort.v, "fast": fast.v, "window": window.v]
         opts[isClaude ? "model" : "agentModel"] = modelId.v
         if isClaude && modelId.v.isEmpty { opts.removeValue(forKey: "model") }
         var ws: [String: Any] = ["workspace": workspace.v]
@@ -1986,7 +2077,7 @@ enum ComposerSnapshots {
             model.composeOpen = true
             try? await Task.sleep(nanoseconds: 2_000_000_000)
             shoot(dir, "compose")
-            for name in ["compose-direct", "compose-workspace", "compose-base"] {
+            for name in ["compose-direct", "compose-workspace", "compose-base", "compose-slack", "compose-linear"] {
                 data.snapshotOpen = name
                 try? await Task.sleep(nanoseconds: 1_800_000_000)
                 shoot(dir, name)

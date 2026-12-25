@@ -30,13 +30,13 @@ const NAMES = Object.keys(AGENTS);
 /** Command line for one turn. Cursor takes the prompt on stdin (briefings
  *  run long, and a long argv is fragile); Codex and Devin (`rpc`) run a
  *  protocol server on stdio, and the session, its permissions, model and the
- *  prompt go over it (`appServer`, `acp`). `model` comes from `tune`. */
-function command(agent, { workdir, sessionId, permissionMode, model }) {
+ *  prompt go over it (`appServer`, `acp`). `model` and `window` come from `tune`. */
+function command(agent, { workdir, sessionId, permissionMode, model, window = 0 }) {
   const full = permissionMode === "bypassPermissions";
   const bin = AGENTS[agent].bin();
   // Codex's app server streams each message as it is written; `exec --json`
-  // only hands one over whole.
-  if (agent === "codex") return { bin, args: ["app-server"], rpc: true };
+  // only hands one over whole. Its window is a config value of the process.
+  if (agent === "codex") return { bin, args: ["app-server", ...(window ? ["-c", `model_context_window=${window}`] : [])], rpc: true };
   if (agent === "cursor") {
     // --approve-mcps: headless, an unapproved server is silently skipped, so
     // the servers enabled in Settings › Servers would never load. Not when
@@ -130,8 +130,27 @@ function client(send) {
   };
 }
 
+/** What a JSON-RPC error says, never the protocol method it answered: its
+ *  message, and a detail its data carries as words (not just a kind's name). */
+function rpcWords(e) {
+  const d = (e && e.data) || "";
+  const more = [typeof d === "string" ? d : "", d.message, d.details, d.detail].find((x) => typeof x === "string" && /\s/.test(x)) || "";
+  const msg = String((e && e.message) || "").trim();
+  return [msg, more && !msg.includes(more) ? more : ""].filter(Boolean).join(": ") || "failed";
+}
+
+/** The last lines an agent wrote to stderr, without a log line's time, level and source. */
+function lastWords(stderr) {
+  const lines = String(stderr || "")
+    .split("\n")
+    .map((l) => l.replace(/^\S*\d{4}-\d\d-\d\dT\S+\s+(?:WARN|ERROR)\s+(?:[\w:{}=.-]+:\s+)?/, "").trim())
+    .filter(Boolean);
+  return clipText(lines.slice(-3).join(" "), 600, "…");
+}
+
 /** A translator for one turn: `line(json)` returns Claude-shaped events,
- *  `end()` returns whatever closes the turn. Codex's (`appServer`) and
+ *  `end(stderr)` returns whatever closes the turn (a turn that ends without
+ *  its answer fails in the agent's last words on stderr). Codex's (`appServer`) and
  *  Devin's (`acp`) also answer back through `opts.send` and start with
  *  `prompt(text)`. */
 function adapter(agent, opts = {}) {
@@ -218,8 +237,9 @@ function cursor() {
       }
       return line(ev);
     },
-    end() {
-      return resulted ? [] : result({ subtype: "error", result: "Cursor ended without finishing the turn" });
+    /** Cursor exits with its error on stderr and nothing on stdout (offline, signed out). */
+    end(stderr = "") {
+      return resulted ? [] : result({ subtype: "error", result: lastWords(stderr) || "Cursor ended without finishing the turn" });
     },
   };
 }
@@ -252,9 +272,17 @@ function codexSandbox(permissionMode, writable) {
  *   thread/tokenUsage/updated                        one model call: its prompt and
  *                                                    Codex's window for the model
  *   turn/completed                                   the result
+ *
+ * A command still running when its turn completes is a background terminal:
+ * Codex keeps it in the thread for later turns to poll, and reports its end
+ * as a late item/completed. It goes to jobs.js as Claude's background command
+ * (task_started, background_tasks_changed, task_notification), so the process
+ * is kept for it and a message goes into it as the next turn (`prompt` again).
+ * `steer` is turn/steer into the running turn, echoed back once taken;
+ * `interrupt` is turn/interrupt, which ends the turn as an aborted result.
  */
 function appServer({ send, workdir = "", sessionId = "", permissionMode = "", model = "", effort = "", tier = "", memoryDir = "", taskDir = "" }) {
-  const started = Date.now();
+  let started = Date.now();
   const full = permissionMode === "bypassPermissions";
   const rpc = client(send);
   const p = partial();
@@ -265,23 +293,65 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
   let last = "";
   let window = 0;
   let counted = "";
+  let trouble = ""; // what Codex last said went wrong (its `error` notices while it retries)
+  let turnId = "";
+  let stopping = false; // Bridge's turn/interrupt: the turn ends as an aborted result
+  let early = []; // steers sent before turn/start answered with the turn's id
+  let asked = 0; // steers Codex hasn't answered yet
+  let held = null; // the turn's end, held until they're answered
   const usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0 };
   const deltas = new Set(); // items whose text streamed
   const opened = new Set(); // tool items already shown
+  const running = new Map(); // command items in flight: id -> command
+  const terminals = new Map(); // background terminals: id -> command
+  const bgList = () => ({ type: "system", subtype: "background_tasks_changed", tasks: [...terminals].map(([id, c]) => ({ task_id: id, task_type: "local_bash", description: c })) });
 
   const result = (extra = {}) => {
     resulted = true;
     return [...p.close(), { type: "result", subtype: "success", result: last, duration_ms: Date.now() - started, usage, total_cost_usd: 0, ...(window ? { modelUsage: { [model || "codex"]: { contextWindow: window } } } : {}), ...extra }];
   };
-  // What Codex said, never the protocol method it answered.
-  const fail = (_method, e) => (resulted ? [] : result({ subtype: "error", result: e.message || "Codex failed" }));
+  const fail = (e) => (resulted ? [] : result({ subtype: "error", result: rpcWords(e) }));
+  const words = (er) => [er.message, er.additionalDetails].filter(Boolean).join(": ");
 
   // The thread id goes to the chat with the prompt, as Devin's does.
   const go = () => {
     live = true;
     const sandboxPolicy = codexSandbox(permissionMode, [memoryDir, taskDir].filter(Boolean));
     const params = { threadId: thread, input: [{ type: "text", text, text_elements: [] }], cwd: workdir, approvalPolicy: "never", sandboxPolicy, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(tier ? { serviceTier: tier } : {}) };
-    return [{ type: "system", subtype: "init", session_id: thread, bridgeAgent: "codex" }, ...rpc.request("turn/start", params, (_, e) => (e ? fail("turn/start", e) : []))];
+    return [
+      { type: "system", subtype: "init", session_id: thread, bridgeAgent: "codex" },
+      ...rpc.request("turn/start", params, (r, e) => {
+        if (e) return fail(e);
+        turnId = (r.turn || {}).id || turnId;
+        const waiting = early;
+        early = [];
+        return waiting.flatMap(steer);
+      }),
+    ];
+  };
+  // A steer Codex refuses (its turn ended first) is said before the turn's
+  // end, so jobs sends it as the next turn instead of waiting for its echo.
+  const steer = (t) => {
+    asked++;
+    return rpc.request("turn/steer", { threadId: thread, expectedTurnId: turnId, input: [{ type: "text", text: t, text_elements: [] }] }, (_, e) => {
+      asked--;
+      const out = e ? [{ type: "system", subtype: "steer_refused", text: t }] : [{ type: "user", message: { role: "user", content: t } }];
+      const end = !asked && held ? held : [];
+      if (end.length) held = null;
+      return [...out, ...end];
+    });
+  };
+  /** A further turn in this process: its own counters, the same thread. */
+  const next = () => {
+    turnId = "";
+    started = Date.now();
+    resulted = false;
+    last = "";
+    counted = "";
+    trouble = "";
+    stopping = false;
+    Object.assign(usage, { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0 });
+    deltas.clear();
   };
 
   /** A tool item as Claude's tool_use, or null for one that isn't a tool. */
@@ -300,6 +370,13 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
   };
 
   const item = (it, done) => {
+    if (it.type === "commandExecution") done ? running.delete(it.id) : running.set(it.id, unwrapShell(it.command));
+    // A background terminal's end, after its turn: Claude's task notification.
+    if (done && terminals.has(it.id)) {
+      terminals.delete(it.id);
+      const [body, failed] = output(it);
+      return [toolResult(it.id, body, failed), { type: "system", subtype: "task_notification", task_id: it.id, tool_use_id: it.id, status: failed ? "failed" : "completed", summary: `Background command finished${it.exitCode != null ? ` (exit code ${it.exitCode})` : ""}` }, bgList()];
+    }
     if (it.type === "agentMessage") {
       if (!done) return [];
       if (it.text) last = it.text;
@@ -347,11 +424,27 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
       window = Number(t.modelContextWindow) || window;
       return p.usage(one, window);
     }
+    if (method === "error") {
+      trouble = words(q.error || {}) || trouble;
+      return [];
+    }
+    if (method === "turn/started") {
+      turnId = (q.turn || {}).id || turnId;
+      return [];
+    }
     if (method === "turn/completed") {
       const turn = q.turn || {};
-      // Bridge stopped it: the stop says how it ended.
-      if (turn.status === "interrupted") return p.close();
-      return turn.status === "failed" ? result({ subtype: "error", result: (turn.error && turn.error.message) || last || "Codex failed" }) : result();
+      // What still runs is a background terminal, listed before the result so the process is kept for it.
+      const kept = [...running].filter(([id]) => !terminals.has(id));
+      for (const [id, c] of kept) terminals.set(id, c);
+      const bg = kept.length ? [...kept.map(([id, c]) => ({ type: "system", subtype: "task_started", task_id: id, tool_use_id: id, description: c, is_backgrounded: true, task_type: "local_bash" })), bgList()] : [];
+      // Bridge stopped it: the stop says how it ended. Its interrupt: an aborted turn.
+      if (turn.status === "interrupted") return stopping ? [...bg, ...result({ subtype: "error_during_execution", result: last })] : p.close();
+      const end = turn.status === "failed" ? result({ subtype: "error", result: words(turn.error || {}) || trouble || last || "Codex failed" }) : result();
+      if (!asked) return [...bg, ...end];
+      // Only the result waits for the steers' answers: the terminals' events go now, in order.
+      held = end;
+      return bg;
     }
     return [];
   };
@@ -372,24 +465,48 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
         else send({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "Method not found" } });
         return [];
       }
-      if (!live || resulted) return [];
+      if (!live) return [];
+      // After its result, only a background terminal's end still counts.
+      if (resulted) return m.method === "item/completed" && terminals.has(((m.params || {}).item || {}).id) ? item(m.params.item, true) : [];
       return notified(m.method, m.params || {});
     },
     prompt(t) {
       text = t;
+      if (live) {
+        next();
+        return go();
+      }
       rpc.request("initialize", { clientInfo: { name: "bridge", title: "Bridge", version: "1" }, capabilities: { experimentalApi: false, requestAttestation: false } }, (r, e) => {
-        if (e) return fail("initialize", e);
+        if (e) return fail(e);
         send({ jsonrpc: "2.0", method: "initialized" });
-        if (thread) return rpc.request("thread/resume", { threadId: thread, cwd: workdir, excludeTurns: true }, (_, e2) => (e2 ? fail("thread/resume", e2) : go()));
+        if (thread) return rpc.request("thread/resume", { threadId: thread, cwd: workdir, excludeTurns: true }, (_, e2) => (e2 ? fail(e2) : go()));
         return rpc.request("thread/start", { cwd: workdir, approvalPolicy: "never", ...(model ? { model } : {}) }, (r2, e2) => {
-          if (e2) return fail("thread/start", e2);
+          if (e2) return fail(e2);
           thread = (r2.thread || {}).id || "";
           return go();
         });
       });
     },
-    end() {
-      return resulted ? [] : result({ subtype: "error", result: last || "Codex ended without finishing the turn" });
+    steer(t) {
+      // Its turn is over (its end may wait on an earlier steer): too late, so the next turn takes it.
+      if (resulted) return [{ type: "system", subtype: "steer_refused", text: t }];
+      if (!turnId) {
+        early.push(t);
+        return [];
+      }
+      return steer(t);
+    },
+    interrupt() {
+      if (!turnId || resulted) return false;
+      stopping = true;
+      rpc.request("turn/interrupt", { threadId: thread, turnId }, () => []);
+      return true;
+    },
+    end(stderr = "") {
+      if (held) return held.splice(0);
+      if (resulted) return [];
+      const why = trouble || lastWords(stderr) || "Codex ended without finishing the turn";
+      return result({ subtype: "error", result: last || why, ...(last ? { error: why } : {}) });
     },
   };
 }
@@ -452,10 +569,11 @@ const SPEED_WORDS = { lightning: "ultrafast", priority: "fast" };
 function devinSetting(uid, options) {
   const opt = (id) => options.find((o) => o.id === id) || {};
   const values = (id) => (opt(id).options || []).map((x) => x.value);
-  const family = values("model")
-    .map((v) => ({ v, base: v.replace(/-[^-]+$/, "") }))
-    .filter(({ v, base }) => uid === v || uid === base || uid.startsWith(`${base}-`))
-    .sort((a, b) => b.base.length - a.base.length)[0];
+  const listed = values("model").map((v) => ({ v, base: v.replace(/-[^-]+$/, "") }));
+  // The value itself when Devin lists it: `glm-5-2` isn't `glm-5-2-1m`'s family.
+  const family =
+    listed.find(({ v }) => v === uid) ||
+    listed.filter(({ base }) => uid === base || uid.startsWith(`${base}-`)).sort((a, b) => b.base.length - a.base.length)[0];
   if (!family) return null;
   if (opt("model").currentValue !== family.v) return { configId: "model", value: family.v };
   const words = uid.slice(family.base.length + 1).split("-").filter(Boolean);
@@ -512,17 +630,23 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
       { type: "result", subtype: "success", result: said.trim() ? said : before, duration_ms: Date.now() - started, usage, total_cost_usd: 0, acu, ...(window ? { modelUsage: { [model || "devin"]: { contextWindow: window } } } : {}), ...extra },
     ];
   };
-  // What Devin said (`message`; `data` when it's more than a kind's name), never the protocol method it answered.
-  const fail = (_method, e) => (resulted ? [] : result({ subtype: "error", result: `${e.message || "Devin failed"}${typeof e.data === "string" && /\s/.test(e.data) ? ` (${e.data})` : ""}` }));
+  // Devin's own words (an IP allowlist, a login, the network), and whether it says trying again can help.
+  // `lost`: the session is gone from Devin's store, so resuming it can never work.
+  const fail = (e) => {
+    if (resulted) return [];
+    const data = e.data && typeof e.data === "object" ? e.data : {};
+    const again = data["cognition.ai/retryable"];
+    return result({ subtype: "error", result: rpcWords(e), ...(typeof again === "boolean" ? { retryable: again } : {}), ...(data["cognition.ai/errorKind"] === "session_not_found" ? { lost: true } : {}) });
+  };
 
   // The session, then its mode, its model and the prompt, one request at a time.
   const opened = (r, e) => {
-    if (e) return fail(sid ? "session/load" : "session/new", e);
+    if (e) return fail(e);
     sid = sid || r.sessionId;
     const mode = DEVIN_MODES[permissionMode] || "ask";
     const options = r.configOptions || [];
     if ((r.modes || {}).currentModeId === mode) return configure(options);
-    return call("session/set_mode", { sessionId: sid, modeId: mode }, (_, e2) => (e2 ? fail("session/set_mode", e2) : configure(options)));
+    return call("session/set_mode", { sessionId: sid, modeId: mode }, (_, e2) => (e2 ? fail(e2) : configure(options)));
   };
   const configure = (options) => {
     const next = model && tries++ < 4 && devinSetting(model, options);
@@ -538,7 +662,7 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
     live = true;
     const init = { type: "system", subtype: "init", session_id: sid, bridgeAgent: "devin", ...(model ? { model } : {}) };
     return [init, ...call("session/prompt", { sessionId: sid, prompt: [{ type: "text", text }] }, (r, e) => {
-      if (e) return fail("session/prompt", e);
+      if (e) return fail(e);
       const reason = r.stopReason || "end_turn";
       // Devin cancels the turn when Bridge stops it (SIGTERM): the stop says how it ended.
       if (reason === "cancelled") return p.close();
@@ -649,11 +773,14 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
     /** The turn's prompt, once its checkpoint is taken: the session opens now. */
     prompt(t) {
       text = t;
-      call("initialize", { protocolVersion: 1, clientCapabilities: {} }, (r, e) => (e ? fail("initialize", e) : call(sid ? "session/load" : "session/new", { ...(sid ? { sessionId: sid } : {}), cwd: workdir, mcpServers: [] }, opened)));
+      call("initialize", { protocolVersion: 1, clientCapabilities: {} }, (r, e) => (e ? fail(e) : call(sid ? "session/load" : "session/new", { ...(sid ? { sessionId: sid } : {}), cwd: workdir, mcpServers: [] }, opened)));
     },
     /** The child closed its stdout before the turn's answer. */
-    end() {
-      return resulted ? [] : result({ subtype: "error", result: said.trim() || before || "Devin ended without finishing the turn" });
+    end(stderr = "") {
+      if (resulted) return [];
+      const why = lastWords(stderr) || "Devin ended without finishing the turn";
+      const words = said.trim() || before;
+      return result({ subtype: "error", result: words || why, ...(words ? { error: why } : {}) });
     },
   };
 }
@@ -843,7 +970,8 @@ function claudeProbe(dir, { refresh = false } = {}) {
 }
 
 /** Every model the Anthropic API lists for Claude Code's login (or an API
- *  key): the versions the CLI's own menu leaves out. */
+ *  key), at Claude Code's base URL: the versions the CLI's own menu leaves
+ *  out, and each one's window (`max_input_tokens`). */
 async function anthropicModels() {
   const headers = { "anthropic-version": "2023-06-01" };
   if (process.env.ANTHROPIC_API_KEY) headers["x-api-key"] = process.env.ANTHROPIC_API_KEY;
@@ -854,7 +982,8 @@ async function anthropicModels() {
     headers["anthropic-beta"] = "oauth-2025-04-20";
   }
   try {
-    const res = await fetch("https://api.anthropic.com/v1/models?limit=1000", { headers, signal: AbortSignal.timeout(10_000) });
+    const base = String(process.env.ANTHROPIC_BASE_URL || "https://api.anthropic.com").replace(/\/+$/, "");
+    const res = await fetch(`${base}/v1/models?limit=1000`, { headers, signal: AbortSignal.timeout(10_000) });
     if (!res.ok) return [];
     const j = await res.json();
     return Array.isArray(j.data) ? j.data : [];
@@ -901,7 +1030,8 @@ const LABEL_EFFORTS = [
 ];
 
 /** A variant id's effort and speed, and `base`, the rest of it: the model.
- *  A fusion keeps its sidekick in `base`, whose speed follows the lead's. */
+ *  A fusion keeps its sidekick in `base`, whose speed follows the lead's.
+ *  A `1m` (Devin's `glm-5-2-1m`) is the model's long window, not another model. */
 function splitVariant(id, prefix = "") {
   let own = id;
   if (prefix && id === prefix) own = "";
@@ -909,6 +1039,7 @@ function splitVariant(id, prefix = "") {
   else prefix = "";
   const [head, ...side] = own.split("-sidekick-");
   const t = head ? head.split("-") : [];
+  if (t[t.length - 1] === "1m") t.pop();
   const fast = SPEEDS.has(t[t.length - 1]);
   if (fast) t.pop();
   let effort = "";
@@ -939,10 +1070,11 @@ function labelParts(label) {
 }
 
 /**
- * Variants (`{ id, label, prefix }`) grouped into one entry per model: `def`,
- * the variant it runs as by default (Devin's is the first it lists; Cursor's
- * the one whose label names no effort), the levels it offers, whether any
- * variant is fast, and every variant's effort and speed for `tune`.
+ * Variants (`{ id, label, prefix, window }`) grouped into one entry per model:
+ * `def`, the variant it runs as by default (Devin's is the first it lists;
+ * Cursor's the one whose label names no effort), the levels it offers,
+ * whether any variant is fast, its `windows` when its variants run in more
+ * than one (smallest first), and every variant's effort, speed and window for `tune`.
  */
 function collapse(list, { firstIsDefault = false } = {}) {
   const groups = new Map();
@@ -958,58 +1090,84 @@ function collapse(list, { firstIsDefault = false } = {}) {
     if (vs.some((v) => v.effort) && !vs.some((v) => v.effort === "medium")) for (const v of vs) v.effort = v.effort || "medium";
     const slow = vs.filter((v) => !v.fast);
     const def = (!firstIsDefault && (slow.find((v) => v.stock) || slow.find((v) => v.effort === "medium"))) || slow[0] || vs[0];
+    // A long window is one well past the standard (Devin lists 262,000 and 262,144 for one model).
+    const sizes = vs.map((v) => v.window || 0).filter(Boolean);
+    const windows = sizes.length && Math.max(...sizes) >= 1.5 * Math.min(...sizes) ? [Math.min(...sizes), Math.max(...sizes)] : null;
     return {
       def,
       efforts: [...new Set(vs.map((v) => v.effort).filter(Boolean))].sort(byLevel),
       fast: vs.some((v) => v.fast),
-      variants: vs.map((v) => ({ id: v.id, effort: v.effort, fast: v.fast })),
+      ...(windows ? { windows } : {}),
+      variants: vs.map((v) => ({ id: v.id, effort: v.effort, fast: v.fast, ...(windows ? { window: v.window || 0 } : {}) })),
     };
   });
 }
 
-/** The variant of a collapsed row for an effort and speed: the asked level
- *  (or the nearest it has) at the asked speed, else at standard speed. */
-function pickVariant(row, effort, fast) {
+/** A row's window for a chat's choice: its largest unless "standard", 0 when it has one. */
+const windowOf = (row, window) => {
+  const sizes = (row && row.windows) || [];
+  return sizes.length > 1 ? (window === "standard" ? sizes[0] : sizes[sizes.length - 1]) : 0;
+};
+
+/** The variant of a collapsed row for an effort, speed and window: the asked
+ *  level (or the nearest it has) at the asked speed, else at standard speed. */
+function pickVariant(row, effort, fast, window = "") {
   const e = clampEffort(effort, row.efforts);
   const want = e || row.effort || "";
-  const at = (f) => row.variants.find((v) => v.fast === f && v.effort === want) || (!e && row.variants.find((v) => v.fast === f && !v.effort));
+  const size = windowOf(row, window);
+  const fits = (v) => !size || v.window === size;
+  const at = (f) => row.variants.find((v) => v.fast === f && v.effort === want && fits(v)) || (!e && row.variants.find((v) => v.fast === f && !v.effort && fits(v)));
   const quick = fast && row.fast && at(true);
   if (quick) return quick;
-  return (e && at(false)) || { id: row.id, effort: row.effort || "", fast: false };
+  return ((e || size) && at(false)) || { id: row.id, effort: row.effort || "", fast: false };
 }
 
 /**
- * What a chat's model, effort and fast mode come to on its agent's command
- * line, from the catalog as last fetched (the app fetches it as it connects;
- * a turn never waits for one). The effort is the level the model offers
- * nearest to the one asked; fast holds only where the model has it; on
- * Cursor and Devin both pick the model id of that variant, and a variant
- * named by its own id runs as it is. A model the catalog doesn't list keeps
- * what was asked (Claude and Codex skip a fast mode their model lacks).
- * Returns `{ model, effort, fast, tier }`, `tier` being Codex's service tier.
+ * What a chat's model, effort, fast mode and context window come to on its
+ * agent's command line, from the catalog as last fetched (the app fetches it
+ * as it connects; a turn never waits for one). The effort is the level the
+ * model offers nearest to the one asked; fast holds only where the model has
+ * it; the window is the largest the model offers unless the chat picks its
+ * standard one (`window: "standard"`); on Cursor and Devin all three pick the
+ * model id of that variant, and a variant named by its own id runs as it is.
+ * A model the catalog doesn't list keeps what was asked (Claude and Codex
+ * skip a fast mode their model lacks) and runs in its agent's own window.
+ * Returns `{ model, effort, fast, tier, window }`, `tier` being Codex's
+ * service tier, `window` the tokens chosen (0: the agent's own), and for
+ * Claude's standard window `compact`, where it compacts (`autoCompactWindow`).
  */
-function tune(agent, { model = "", effort = "", fast = false } = {}) {
+function tune(agent, { model = "", effort = "", fast = false, window = "" } = {}) {
   const rows = ((catalogCache && catalogCache.data.agents.find((a) => a.id === agent)) || {}).models || [];
   const bare = String(model || "").replace(/\[[^\]]*\]$/, "");
   const row = bare ? rows.find((m) => m.id === bare) || rows.find((m) => (m.variants || []).some((v) => v.id === bare)) : null;
   if (agent === "cursor" || agent === "devin") {
-    if (!row || !row.variants) return { model, effort: "", fast: false, tier: "" };
-    const v = row.id === bare ? pickVariant(row, effort, fast) : row.variants.find((x) => x.id === bare);
-    return { model: v.id, effort: v.effort, fast: v.fast, tier: "" };
+    if (!row || !row.variants) return { model, effort: "", fast: false, tier: "", window: 0 };
+    const v = row.id === bare ? pickVariant(row, effort, fast, window) : row.variants.find((x) => x.id === bare);
+    return { model: v.id, effort: v.effort, fast: v.fast, tier: "", window: v.window || 0 };
   }
   if (!row) {
     // Codex's own default model could be any it lists: what they all offer.
     if (agent === "codex" && !bare && rows.length) {
       const quick = !!fast && rows.every((m) => m.fast);
-      return { model, effort: clampEffort(effort, EFFORTS.filter((e) => rows.every((m) => (m.efforts || []).includes(e)))), fast: quick, tier: quick ? rows[0].tier : "" };
+      const big = window === "standard" || !rows.every((m) => m.windows) ? 0 : Math.min(...rows.map((m) => m.windows[m.windows.length - 1]));
+      return { model, effort: clampEffort(effort, EFFORTS.filter((e) => rows.every((m) => (m.efforts || []).includes(e)))), fast: quick, tier: quick ? rows[0].tier : "", window: big };
     }
-    return { model, effort: agent === "claude" ? clampEffort(effort, CLAUDE_EFFORTS) : effort, fast: !!fast, tier: fast && agent === "codex" ? "priority" : "" };
+    return { model, effort: agent === "claude" ? clampEffort(effort, CLAUDE_EFFORTS) : effort, fast: !!fast, tier: fast && agent === "codex" ? "priority" : "", window: 0 };
   }
   const quick = !!fast && !!row.fast;
   // A Claude alias listed without levels (the probe failed): what `--effort` takes.
   const offered = row.efforts || (agent === "claude" ? CLAUDE_EFFORTS : null);
-  return { model, effort: offered ? clampEffort(effort, offered) : effort, fast: quick, tier: quick ? row.tier || "" : "" };
+  const size = windowOf(row, window);
+  const out = { model, effort: offered ? clampEffort(effort, offered) : effort, fast: quick, tier: quick ? row.tier || "" : "", window: size };
+  // Claude's 1M window is a suffix on the model id (a no-op where it's already
+  // Claude Code's own); its standard window compacts the session before 200k.
+  if (agent === "claude" && size) return { ...out, model: window === "standard" || model !== bare ? model : `${bare}[1m]`, ...(window === "standard" ? { compact: size } : {}) };
+  return out;
 }
+
+/** A Claude model's windows from the models API: its 1M one (Claude Code's
+ *  `[1m]`) beside the standard 200k, when it has one; else none to choose. */
+const claudeWindows = (a) => (a && a.max_input_tokens >= 1_000_000 ? [200_000, a.max_input_tokens] : null);
 
 async function claudeModels() {
   const [probe, api] = await Promise.all([claudeProbe(require("./projects").rootDir()), anthropicModels()]);
@@ -1023,6 +1181,7 @@ async function claudeModels() {
     const alias = !/^claude-/.test(m.value);
     const a = apiById.get(m.resolvedModel || m.value);
     const ctx = a ? tokensLabel(a.max_input_tokens) : "";
+    const windows = claudeWindows(a);
     out.push({
       id: m.value,
       label: m.displayName || m.value,
@@ -1032,13 +1191,15 @@ async function claudeModels() {
       alias,
       resolves: m.resolvedModel || "",
       group: alias ? "Latest" : "Versions",
+      ...(windows ? { windows } : {}),
     });
   }
   for (const a of api) {
     if (seen.has(a.id)) continue;
     seen.add(a.id);
     const efforts = Object.keys((a.capabilities && a.capabilities.effort) || {}).filter((k) => k !== "supported" && a.capabilities.effort[k] && a.capabilities.effort[k].supported);
-    out.push({ id: a.id, label: a.display_name || a.id, hint: [a.id, tokensLabel(a.max_input_tokens), a.lifecycle && a.lifecycle !== "active" ? a.lifecycle : ""].filter(Boolean).join(" · "), efforts, fast: false, group: "Versions", deprecated: a.lifecycle === "deprecated" });
+    const windows = claudeWindows(a);
+    out.push({ id: a.id, label: a.display_name || a.id, hint: [a.id, tokensLabel(a.max_input_tokens), a.lifecycle && a.lifecycle !== "active" ? a.lifecycle : ""].filter(Boolean).join(" · "), efforts, fast: false, group: "Versions", deprecated: a.lifecycle === "deprecated", ...(windows ? { windows } : {}) });
   }
   if (!out.some((m) => m.alias)) out.unshift(...CLAUDE_MODELS.map((m) => ({ ...m, fast: false, group: "Latest" })));
   return out;
@@ -1054,6 +1215,8 @@ async function models(agent) {
         .map((m) => {
           const tiers = m.service_tiers || [];
           const tier = tiers.find((t) => /fast/i.test(`${t.name} ${t.id}`)) || tiers[0];
+          // Its standard window, and the long one `model_context_window` raises it to.
+          const long = Number(m.max_context_window) > Number(m.context_window) && Number(m.context_window) > 0;
           return {
             id: m.slug,
             label: m.display_name || m.slug,
@@ -1062,6 +1225,7 @@ async function models(agent) {
             effort: m.default_reasoning_level || "",
             fast: !!tier,
             tier: tier ? tier.id : "",
+            ...(long ? { windows: [Number(m.context_window), Number(m.max_context_window)] } : {}),
           };
         });
     } catch {
@@ -1083,14 +1247,14 @@ async function models(agent) {
     try {
       const rows = JSON.parse(out).families.flatMap((f) => {
         const prefix = String(f.family_uid || f.slug).replace(/\./g, "-");
-        const own = collapse((f.variants || []).map((v) => ({ id: v.model_uid, label: v.label || v.model_uid, prefix, v })), { firstIsDefault: true });
+        const own = collapse((f.variants || []).map((v) => ({ id: v.model_uid, label: v.label || v.model_uid, prefix, v, window: Number(v.max_context_tokens) || 0 })), { firstIsDefault: true });
         return own.map(({ def, ...row }) => {
           // The family's own name runs its default variant (`--model swe-2.1`).
           const main = def.base === prefix;
           return {
             id: main ? f.slug : def.id,
             label: main ? f.family_label || f.slug : def.plain,
-            hint: [def.v.cost_tier, tokensLabel(def.v.max_context_tokens), def.v.is_new ? "new" : "", def.v.is_beta ? "beta" : ""].filter(Boolean).join(" · ") || def.id,
+            hint: [def.v.cost_tier, tokensLabel((row.windows || []).slice(-1)[0] || def.v.max_context_tokens), def.v.is_new ? "new" : "", def.v.is_beta ? "beta" : ""].filter(Boolean).join(" · ") || def.id,
             // A family that is many models (Fusion's pairs) gets a heading, at the end.
             group: own.length > 8 ? f.family_label || f.slug : "",
             effort: def.effort,
@@ -1104,6 +1268,56 @@ async function models(agent) {
     }
   }
   return [];
+}
+
+/* -------------------------------------------------------- agent errors */
+
+// Failures that pass on their own: the network or a proxy, an IP allowlist, a
+// login, the API's rate limits and overloads, a server error. Anything else (a
+// bad request, a session or model that isn't there) would fail the same way again.
+const TRANSIENT = /network|connect|ECONN|ENOTFOUND|ETIMEDOUT|EAI_AGAIN|socket|timed? ?out|unavailable|overloaded|rate[ -]?limit|too many requests|\b(?:429|5\d\d)\b|allow ?list|permission denied|authenticat|unauthori[sz]ed|\blog ?in\b|expired|disconnected|temporar|try again|server error|stopped arriving|went to sleep|no response/i;
+
+/** Whether a failed turn (`jobs` `result`: `error`, else `text`) is worth running
+ *  again once its agent answers: what the agent says (Devin's `retryable`), else its words. */
+const transient = ({ text = "", error = "", retryable } = {}) => (typeof retryable === "boolean" ? retryable : TRANSIENT.test(error || text));
+
+/**
+ * Whether an agent's service answers now, checked before a failed turn runs
+ * again: the model list Devin and Cursor fetch (it fails as their turns do,
+ * the IP allowlist included), Anthropic's API (Claude Code's base URL) for
+ * Claude. Codex waits out the network itself, so it has no check.
+ */
+async function answers(agent) {
+  if (agent === "devin") return (await sh(AGENTS.devin.bin(), ["models", "list", "--format", "json"])) !== null;
+  if (agent === "cursor") return (await sh(AGENTS.cursor.bin(), ["--list-models"])) !== null;
+  if (agent === "claude") {
+    const base = String(process.env.ANTHROPIC_BASE_URL || "https://api.anthropic.com").replace(/\/+$/, "");
+    return fetch(`${base}/v1/models`, { method: "HEAD", signal: AbortSignal.timeout(10_000) }).then(
+      () => true,
+      () => false,
+    );
+  }
+  return true;
+}
+
+/**
+ * `id` when `agent` lists it (a model's id or one of its variants'), else an
+ * error naming the ones it does: a model it doesn't know would run as its
+ * default instead (Devin's `--model` falls back without a word). An id the
+ * cached catalog lacks is looked for in the agent's own list, asked now.
+ */
+async function checkModel(agent, id) {
+  const label = AGENTS[agent].label;
+  const bare = String(id).replace(/\[[^\]]*\]$/, "");
+  const known = (list) => list.some((m) => m.id === bare || (m.variants || []).some((v) => v.id === bare));
+  const data = env.demo ? { agents: require("./demo").agents() } : catalogCache && Date.now() - catalogCache.at < 30 * 60_000 ? catalogCache.data : null;
+  let list = data ? (data.agents.find((a) => a.id === agent) || {}).models || [] : [];
+  if (!known(list) && !env.demo) list = (await sh(AGENTS[agent].bin(), ["--version"], 10000)) ? await models(agent) : [];
+  if (known(list)) return id;
+  if (!list.length) throw new Error(`${label} lists no models here, so "${id}" can't be checked: is it installed and signed in?`);
+  // A family of many models (Devin's Fusion pairs) is named once, by one of its ids.
+  const families = [...new Set(list.filter((m) => m.group).map((m) => m.group))].map((g) => `${list.filter((m) => m.group === g).length} ${g} models such as ${list.find((m) => m.group === g).id}`);
+  throw new Error(`${label} has no model "${id}". Its models: ${[list.filter((m) => !m.group).map((m) => m.id).join(", "), ...families].filter(Boolean).join("; and ")}`);
 }
 
 let catalogCache = null;
@@ -1121,4 +1335,4 @@ async function catalog({ refresh = false } = {}) {
   return catalogCache.data;
 }
 
-module.exports = { AGENTS, EFFORTS, command, tune, adapter, handoff, briefing, catalog, claudeProbe, forgetProbes };
+module.exports = { AGENTS, EFFORTS, command, tune, adapter, handoff, briefing, catalog, claudeProbe, forgetProbes, transient, answers, checkModel };

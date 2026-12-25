@@ -41,7 +41,6 @@ struct ArchiveSheet: View {
     @Environment(AppModel.self) var model
     let ask: ArchiveAsk
     @StateObject private var delete = Box(true)
-    @StateObject private var busy = Box(false)
 
     var deleting: Bool { ask.owned && delete.v }
 
@@ -106,16 +105,13 @@ struct ArchiveSheet: View {
             Spacer()
             Button("Cancel") { model.archiveAsk = nil }.buttonStyle(LButton())
             Button(deleting ? "Archive and delete" : "Archive") {
-                busy.v = true
-                Task {
-                    await model.setArchived(ask.id, true, deleteWorktree: deleting, force: deleting && ask.risky)
-                    busy.v = false
-                    model.archiveAsk = nil
-                }
+                let (model, id, wipe, force) = (model, ask.id, deleting, deleting && ask.risky)
+                model.archiveAsk = nil
+                Task { await model.setArchived(id, true, deleteWorktree: wipe, force: force) }
             }
             .buttonStyle(LButton(deleting && ask.risky ? .danger : .primary))
             .keyboardShortcut(.defaultAction)
-            .disabled(!ask.loaded || busy.v)
+            .disabled(!ask.loaded)
         }
         .padding(.horizontal, 14.z).padding(.vertical, 12.z)
     }

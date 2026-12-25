@@ -83,14 +83,12 @@ test("a server's cost per call is its tool names, ~1.9 characters a token", () =
   assert.ok(Math.abs(toolTokens("acme-mcp", Array.from({ length: 2147 }, (_, i) => ({ name: `linear_prepare_save_issue_${i}`.slice(0, 27) }))) - 49000) < 3000);
 });
 
-test("the orchestrator compacts at a 200k window; workers keep Claude's own", () => {
-  assert.equal(settings("orchestrator").autoCompactWindow, 200000);
-  assert.equal(settings("task").autoCompactWindow, undefined);
-  store.writeConfig({ harness: { orchestratorCompactK: 50 } });
-  assert.equal(settings("orchestrator").autoCompactWindow, 100000, "Claude's minimum");
-  store.writeConfig({ harness: { orchestratorCompactK: 0 } });
-  assert.equal(settings("orchestrator").autoCompactWindow, undefined);
-  store.writeConfig({ harness: { orchestratorCompactK: 200 } });
+test("every chat, the orchestrator too, runs in its model's largest window; one on its standard window compacts at it", () => {
+  for (const role of ["orchestrator", "task"]) {
+    assert.equal(settings(role).autoCompactWindow, undefined, role);
+    assert.equal(JSON.parse(jobs.sessionSettings(role, store.readConfig(), "", { compact: 200000 })).autoCompactWindow, 200000, role);
+  }
+  assert.equal(store.readConfig().followup.window, "", "the largest by default");
 });
 
 test("only a resumed turn that loads MCP servers waits for them", () => {
@@ -154,7 +152,7 @@ test("what Bridge adds to every call stays small", () => {
   const orch = real(jobs.systemPrompt({ runId: "orchestrator", kind: "orchestrator" }, config));
   assert.ok(!/bridge-context-/.test(worker + orch), "no scratch path left in what's measured");
   assert.ok(worker.length < 6950, `worker system prompt: ${worker.length} chars`);
-  assert.ok(orch.length < 8900, `orchestrator system prompt (no sessions yet): ${orch.length} chars`);
+  assert.ok(orch.length < 8700, `orchestrator system prompt (no sessions yet): ${orch.length} chars`);
   // The memory index is delivered once: Bridge's prompt says it's already here.
   assert.match(worker, /## This project's memory\nIts MEMORY\.md, shared by every agent, is below: no need to read it\./);
 });

@@ -78,3 +78,46 @@ test("a task's title skips a pasted file path in front of the ask", () => {
   assert.strictEqual(tasks.titleFrom("[Attached image, read it with your file tool: /tmp/pasted-ab12.png]"), "Attached image");
   assert.strictEqual(tasks.titleFrom("/tmp/notes.txt"), "Attached file");
 });
+
+test("what a chat's last reply asks you: a section handed to you, else a last paragraph that asks", () => {
+  const { asking, parseAsk } = require("../server/tasks");
+  // Seen in real chats: a label before a list, a heading over one, a label with its ask inline.
+  assert.equal(asking("Calibration is restored.\n\n**Decisions for you:**\n1. Update #39 from main?\n2. Add the change to #39, or a new PR?\n\nThe test chats are kept."), "Decisions for you\n1. Update #39 from main?\n2. Add the change to #39, or a new PR?");
+  assert.equal(asking("## Decisions for you\n1. **Ticket:** move it?\n\n2. **Findings:** post them?\n\nThe worktree is x.\n\n## Notes\nwhy?"), "Decisions for you\n1. **Ticket:** move it?\n\n2. **Findings:** post them?\n\nThe worktree is x.");
+  assert.equal(asking("Done.\n\nStill waiting on you: the bypass question.\n\nNothing else."), "Still waiting on you: the bypass question.");
+  assert.equal(asking("**Decision for you:** merge #66 now? I would.\n\nCI is green."), "Decision for you: merge #66 now? I would.");
+  // A last paragraph with a question in it, one line however it wraps; a list keeps its lines.
+  assert.equal(asking("Merged.\n\nWant me to tag a\nrelease?"), "Want me to tag a release?");
+  assert.equal(parseAsk(asking("Two things need you:\n- Ship **it**?\n- Or wait?")).question, "Two things need you:");
+  // Asking nothing: statements, code, quotes, a question earlier on.
+  for (const none of ["All done. Let me know if you want more.", "```\nwhy?\n```\nDone.", "> did you mean X?\nYes, done.", "Why did it fail? A stale cache.\n\nFixed it.", "Open questions are tracked in the report.", ""]) assert.equal(asking(none), "", none);
+});
+
+test("a bullet that only says there's nothing files nothing: in Open questions, action requests and For you", () => {
+  const { asking, nothing } = require("../server/tasks");
+  // Seen: "- None left." under Open questions filed an Inbox question that read "None left.".
+  const r = parseReport(`## Open questions
+- None left.
+- **None** for now.
+- None of the tests cover pagination: should I add one?
+
+## Action requests
+- N/A
+- None. Pushing was not requested.
+
+## For you
+- Nothing.
+- None yet (the review is still open).
+- No open questions.
+- Nothing else changes, but rotate the token.
+`);
+  assert.deepEqual(r.questions, ["None of the tests cover pagination: should I add one?"]);
+  assert.deepEqual(r.actions, []);
+  assert.deepEqual(r.yours, ["Nothing else changes, but rotate the token."]);
+  for (const none of ["None", "None left.", "Nothing yet", "n/a", "No action requests.", "-", "(none)", "None: the token is already set."]) assert.ok(nothing(none), none);
+  for (const real of ["None of them pass", "Nothing works without the token: add it?", "No-op the old route?", "No blockers: should I enable the production flag?"]) assert.ok(!nothing(real), real);
+  // A chat's section that only says so asks nothing either; its last paragraph still can.
+  assert.equal(asking("Done.\n\n## Open questions\n- None left."), "");
+  assert.equal(asking("Done.\n\nOpen questions: none.\n\nWant me to merge?"), "Want me to merge?");
+  assert.equal(asking("## Open questions\n- None left.\n- Ship it?"), "Open questions\n- None left.\n- Ship it?");
+});

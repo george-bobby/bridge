@@ -20,7 +20,8 @@ Each project's orchestrator is a chat that runs the project's work. Tell it what
 - It doesn't edit code or run long jobs: those go to a worker, so you never wait on the orchestrator.
 - It never posts to Slack or edits a ticket on its own initiative.
 - Asked to, it renames, stops or archives its chats, or moves them between the Sessions board's columns (Pinned, Progress, Needs You, Done, or back to where they'd land on their own).
-- A project's orchestrator sees that project's chats; Default's sees every chat.
+- A question it has for you, or something only you can do, goes in your Inbox as well as its reply, so you can't miss it. Answering there sends your answer back to its chat.
+- A project's orchestrator sees that project's chats and acts only on them: it starts workers only in its own project, and messages, stops, archives or merges only its own project's chats. Its workers can still read and edit other repos when their task needs it. Default's orchestrator sees and acts on every chat.
 
 ### The panel
 
@@ -76,4 +77,4 @@ Below them, its Automation:
 - **Rebase before every push** (on): onto `origin/main`; when off, only to resolve conflicts.
 - **Take small decisions** (off): go with the recommended option instead of asking; costly calls still ask.
 
-Whatever you turn on, Slack messages, Linear issues and new threads stay drafts for you to approve.
+Outside Bypass permissions, whatever you turn on, Slack messages, Linear issues and new threads stay drafts for you to approve.

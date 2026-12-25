@@ -148,7 +148,8 @@ test("a browser with a strict cookie jar stays paired: it pairs at mac.local, fo
 });
 
 test("a permission card is answered from the page, with the CSRF token, and logged in Activity", async () => {
-  const t = await api("POST", "/api/tasks", { repo: REPO, title: "ticket write", brief: "stub:ask\nstub:report=ready-for-review" });
+  // Outside Bypass: on it nothing waits for a card.
+  const t = await api("POST", "/api/tasks", { repo: REPO, title: "ticket write", brief: "stub:ask\nstub:report=ready-for-review", mode: "acceptEdits" });
   assert.equal(t.ok, true, t.error);
   const html = await waitFor(async () => {
     const r = await page("/m", { cookie });
@@ -202,8 +203,8 @@ for (const bad of ["70000", "0"]) test(`a port the listener can't take (${bad}) 
   }
 });
 
-test("Decisions: an ask dismissed or put off from Asks leaves it; a dismissed one is ticked off from Decisions", async () => {
-  const t = await api("POST", "/api/tasks", { repo: REPO, title: "two asks", brief: "stub:report=needs-input\nstub:question=Cache it?\\nA) Yes\\nB) No\nstub:action=Post the changelog" });
+test("To-dos: an ask dismissed or put off from Asks leaves it; a report's For-you bullet and the dismissed ask are ticked off from To-dos", async () => {
+  const t = await api("POST", "/api/tasks", { repo: REPO, title: "two asks", brief: "stub:report=needs-input\nstub:question=Cache it?\\nA) Yes\\nB) No\nstub:action=Post the changelog\nstub:you=Add CACHE_TOKEN to .env" });
   const html = await waitFor(async () => {
     const r = await page("/m", { cookie });
     return r.text.includes("Cache it?") && r.text.includes("Post the changelog") && r.text;
@@ -214,15 +215,19 @@ test("Decisions: an ask dismissed or put off from Asks leaves it; a dismissed on
   const a = inbox.find((d) => d.kind === "action").id;
   assert.ok(ids.includes(q) && ids.includes(a));
   const csrfv = field(html, "csrf");
-  assert.equal((await page("/m/decide", { method: "POST", cookie, form: { csrf: csrfv, id: q, action: "dismiss" } })).headers.location, "/m?said=Dismissed%20to%20Decisions");
+  assert.equal((await page("/m/decide", { method: "POST", cookie, form: { csrf: csrfv, id: q, action: "dismiss" } })).headers.location, "/m?said=Moved%20to%20To-dos");
   assert.equal((await page("/m/decide", { method: "POST", cookie, form: { csrf: csrfv, id: a, action: "defer" } })).headers.location, "/m?said=It%20comes%20back%20tomorrow");
   assert.ok(!(await api("GET", "/api/inbox")).decisions.some((d) => d.id === q || d.id === a), "both left Asks");
-  const dec = await page("/m/decisions", { cookie });
-  assert.match(dec.text, /Cache it\?/);
-  assert.match(dec.text, /<span class="count quiet">1<\/span>/, "the tab counts it");
-  const r = await page("/m/done", { method: "POST", cookie, form: { csrf: field(dec.text, "csrf"), key: field(dec.text, "key"), back: "/m/decisions" } });
-  assert.equal(r.headers.location, "/m/decisions?said=Ticked%20off");
-  assert.equal((await api("GET", "/api/inbox")).todos.length, 0);
+  let list = await page("/m/todos", { cookie });
+  assert.match(list.text, /Cache it\?/);
+  assert.match(list.text, /<span class="chip green">To-do<\/span>[\s\S]*Add CACHE_TOKEN to \.env/, "the report's For-you bullet");
+  assert.match(list.text, /<span class="count quiet">2<\/span>/, "the tab counts both");
+  for (const left of [1, 0]) {
+    const r = await page("/m/done", { method: "POST", cookie, form: { csrf: field(list.text, "csrf"), key: field(list.text, "key"), back: "/m/todos" } });
+    assert.equal(r.headers.location, "/m/todos?said=Ticked%20off");
+    assert.equal((await api("GET", "/api/inbox")).todos.length, left);
+    list = await page("/m/todos", { cookie });
+  }
 });
 
 test("Memory: a proposal is approved as edited here; one that can't be approved keeps its edits", async () => {

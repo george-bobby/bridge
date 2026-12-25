@@ -86,6 +86,8 @@ final class MCPStore: ObservableObject {
     @Published var loading: Set<String> = []
     @Published var busy: Set<String> = []
     @Published var tools: [String: JSON] = [:]
+    /// A save an agent refused, by its editor (`MCPSheet.draft`): that editor opens on it.
+    var unsaved: [String: MCPForm] = [:]
     /// Loads that failed outright (the server's unreachable), by list key.
     @Published var errors: [String: String] = [:]
     /// The newest load per key: an older answer landing late is dropped.
@@ -222,6 +224,15 @@ enum MCPSheet: Equatable {
     case add(AgentKind)
     case edit(MCPServer)
     case tools(MCPServer, run: String?)
+
+    /// Which editor a refused save's draft belongs to.
+    var draft: String {
+        switch self {
+        case .add(let a): return "add|\(a.rawValue)"
+        case .edit(let s): return "edit|\(s.id)"
+        case .tools: return ""
+        }
+    }
 }
 
 // MARK: - Shared pieces
@@ -612,7 +623,6 @@ final class MCPForm: ObservableObject {
     @Published var bearerEnv = ""
     @Published var targets: Set<AgentKind> = []
     @Published var error = ""
-    @Published var saving = false
 
     func fill(_ s: MCPServer) {
         name = s.name
@@ -664,7 +674,12 @@ final class MCPForm: ObservableObject {
 struct MCPEditor: View {
     @Environment(AppModel.self) var model
     let sheet: MCPSheet
-    @StateObject private var form = MCPForm()
+    @StateObject private var form: MCPForm
+
+    init(sheet: MCPSheet) {
+        self.sheet = sheet
+        _form = StateObject(wrappedValue: MCPStore.shared.unsaved[sheet.draft] ?? MCPForm())
+    }
 
     var editing: MCPServer? { if case .edit(let s) = sheet { return s }; return nil }
     var firstAgent: AgentKind { if case .add(let a) = sheet { return a }; return editing?.agent ?? .claude }
@@ -682,7 +697,7 @@ struct MCPEditor: View {
         .frame(width: 620.z)
         .floatingPanel()
         .onAppear {
-            if let s = editing { form.fill(s) } else { form.targets = [firstAgent] }
+            if MCPStore.shared.unsaved.removeValue(forKey: sheet.draft) == nil { if let s = editing { form.fill(s) } else { form.targets = [firstAgent] } }
         }
         .onKeyPress(.escape) { model.mcpSheet = nil; return .handled }
     }
@@ -784,14 +799,11 @@ struct MCPEditor: View {
             Spacer()
             Button("Cancel") { model.mcpSheet = nil }.buttonStyle(LButton())
             Button { save() } label: {
-                HStack(spacing: 6.z) {
-                    if form.saving { ProgressView().controlSize(.mini.z) }
-                    Text(editing == nil ? (form.targets.count > 1 ? "Add to \(form.targets.count) agents" : "Add server") : "Save")
-                }
+                Text(editing == nil ? (form.targets.count > 1 ? "Add to \(form.targets.count) agents" : "Add server") : "Save")
             }
             .buttonStyle(LButton(.primary))
             .keyboardShortcut(.return, modifiers: .command)
-            .disabled(form.saving || form.name.trimmingCharacters(in: .whitespaces).isEmpty || (form.type == "stdio" ? form.command.isEmpty : form.url.isEmpty))
+            .disabled(form.name.trimmingCharacters(in: .whitespaces).isEmpty || (form.type == "stdio" ? form.command.isEmpty : form.url.isEmpty))
         }
         .padding(.horizontal, 16.z).padding(.vertical, 12.z)
         .background(T.panel.opacity(0.35))
@@ -800,12 +812,13 @@ struct MCPEditor: View {
 
     func save() {
         if form.type == "stdio" { form.splitCommand() }
-        form.saving = true
         form.error = ""
         let name = form.name.trimmingCharacters(in: .whitespaces)
-        let targets = AgentKind.allCases.filter { form.targets.contains($0) }
+        let picked = form.targets
+        let targets = AgentKind.allCases.filter { picked.contains($0) }
         let original = editing?.name ?? ""
-        let body = form.body
+        let (model, form, sheet, editing, body) = (model, form, sheet, editing, form.body)
+        model.mcpSheet = nil
         Task {
             var done: [AgentKind] = []
             for a in targets {
@@ -817,13 +830,15 @@ struct MCPEditor: View {
                 }
             }
             for a in done { await MCPStore.shared.load(a) }
-            // A retry after a partial failure only tries the agents still missing it.
-            if !form.error.isEmpty, editing == nil { for a in done { form.targets.remove(a) } }
-            form.saving = false
-            if form.error.isEmpty {
-                model.say(editing != nil ? "Saved \(name)" : "Added \(name) to \(done.map(\.label).joined(separator: ", "))")
-                model.mcpSheet = nil
+            guard !form.error.isEmpty else {
+                return model.say(editing != nil ? "Saved \(name)" : "Added \(name) to \(done.map(\.label).joined(separator: ", "))")
             }
+            // A retry after a partial failure only tries the agents still missing it.
+            if editing == nil { for a in done { form.targets.remove(a) } }
+            MCPStore.shared.unsaved[sheet.draft] = form
+            // Another editor is open by now: this one opens on the draft next time.
+            guard model.mcpSheet == nil else { return model.say("\(form.error). Open it again to retry: what you entered is kept", bad: true) }
+            model.mcpSheet = sheet
         }
     }
 }

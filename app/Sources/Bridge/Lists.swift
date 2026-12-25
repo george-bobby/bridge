@@ -241,7 +241,7 @@ struct SessionRow: View {
 
 /// Every session's right-click menu (sidebar, board, lists, panes, the chat's
 /// and the orchestrator panel's ⋯): open, then where else it opens, its
-/// state, copy, and archive or clear last.
+/// name and state, copy, and archive or clear last.
 struct SessionMenu: View {
     @Environment(AppModel.self) var model
     let session: Session
@@ -269,6 +269,7 @@ struct SessionMenu: View {
         // An orchestrator isn't on the board or in the pinned list, and its project is its own.
         if !s.isOrchestrator {
             Section {
+                Button { model.renameChat(s) } label: { Label("Rename…", systemImage: "pencil") }
                 if !ownHeader {
                     Button { Task { await model.setPinned(s.id, !s.pinned) } } label: {
                         Label(s.pinned ? "Unpin from Sidebar" : "Pin to Sidebar", systemImage: s.pinned ? "star.slash" : "star")
@@ -446,6 +447,9 @@ struct HomeView: View {
                         ForEach(model.asks.prefix(4), id: \.self) { d in
                             AskRow(icon: d["kind"].string == "action" ? "hand.raised" : "questionmark.bubble", title: d["title"].nonEmpty ?? d["taskId"].string, text: d["text"].string)
                         }
+                        ForEach(model.leftForYou.prefix(4), id: \.self) { t in
+                            AskRow(icon: "checklist", title: t["title"].nonEmpty ?? t["taskId"].string, text: t["text"].string, tab: "todos")
+                        }
                         ForEach(model.needsSessions.prefix(6)) { SessionRow(session: $0) }
                     }
                     if !live.isEmpty {
@@ -506,6 +510,7 @@ private struct AskRow: View {
     let icon: String
     let title: String
     let text: String
+    var tab = "asks"
 
     var body: some View {
         HoverRow {
@@ -516,7 +521,7 @@ private struct AskRow: View {
                 Spacer()
             }
         }
-        .onTapGesture { model.openInbox("asks") }
+        .onTapGesture { model.openInbox(tab) }
     }
 }
 

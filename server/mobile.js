@@ -2,7 +2,7 @@
  * The browser Inbox: a listener of its own, off until Settings › Connect
  * turns it on, serving a few small pages to any browser on your network, as a simple
  * browser interface. It is the Inbox in five tabs: Asks (permission
- * cards, live questions and plans, the Inbox's asks), Decisions, Activity,
+ * cards, live questions and plans, the Inbox's asks), To-dos, Activity,
  * Memory, and Chats, where a message box reaches any project's orchestrator
  * or any chat. All of it plain HTML forms.
  *
@@ -313,7 +313,7 @@ function readForm(req) {
 }
 
 /** Where a form goes back to: one of these pages, never elsewhere. */
-const backTo = (v) => (/^\/m(\/(decisions|activity|memory|chats)|\/chat\/[A-Za-z0-9._-]{1,80})?$/.test(String(v || "")) ? String(v) : "/m");
+const backTo = (v) => (/^\/m(\/(todos|activity|memory|chats)|\/chat\/[A-Za-z0-9._-]{1,80})?$/.test(String(v || "")) ? String(v) : "/m");
 
 /** What each POST does; it returns what the page says next (and where, when it isn't `back`). */
 const ACTIONS = { "/m/answer": answer, "/m/decide": decide, "/m/done": done, "/m/memory": memoryAct, "/m/send": message };
@@ -373,7 +373,7 @@ async function handle(req, res) {
     }
   }
   if (p === "/m/events") return stream(req, res, who.device);
-  const pages = { "/m": asksPage, "/m/decisions": decisionsPage, "/m/activity": activityPage, "/m/memory": memoryPage, "/m/chats": chatsPage };
+  const pages = { "/m": asksPage, "/m/todos": todosPage, "/m/activity": activityPage, "/m/memory": memoryPage, "/m/chats": chatsPage };
   if (pages[p]) return pages[p](res, who, url);
   if (p === "/m/memory/edit") return memoryEditPage(res, who, url.searchParams.get("project"), url.searchParams.get("name"), { url });
   const chat = /^\/m\/chat\/([A-Za-z0-9._-]{1,80})$/.exec(p);
@@ -447,7 +447,7 @@ function tomorrow() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-/** An Inbox ask: answer it (an option, words, an approval, Resume), put it off to tomorrow, or dismiss it to Decisions. */
+/** An Inbox ask: answer it (an option, words, an approval, Resume), put it off to tomorrow, or dismiss it to To-dos. */
 async function decide(form, device) {
   const id = String(form.get("id") || "");
   const d = /^[A-Za-z0-9-]+$/.test(id) ? tasks.openDecisions().find((x) => x.id === id) : null;
@@ -461,7 +461,7 @@ async function decide(form, device) {
   const q = `"${clip(tasks.parseAsk(d.text).question, 100, "…")}"`;
   if (action === "dismiss") {
     record(d.taskId, device, `dismissed ${q}`);
-    return "Dismissed to Decisions";
+    return "Moved to To-dos";
   }
   if (action === "defer") {
     record(d.taskId, device, `put off ${q} until tomorrow`);
@@ -472,7 +472,7 @@ async function decide(form, device) {
   return out[1];
 }
 
-/** A dismissed ask, ticked off: it's decided. */
+/** A to-do ticked off: done, or decided. */
 function done(form, device) {
   const key = String(form.get("key") || "");
   const t = tasks.todos().find((x) => x.key === key && !x.done);
@@ -542,7 +542,7 @@ function box() {
   const ib = harness.inbox();
   const live = jobs.liveAsks().filter((a) => a.tool === "AskUserQuestion" || a.tool === "ExitPlanMode");
   const asks = [...ib.permissions, ...live].map((a) => ({ ...a, title: a.title && !projects.isOrchestrator(a.runId) ? a.title : titleFor(a.runId) })).sort((x, y) => x.askedAt - y.askedAt);
-  const counts = { asks: asks.length + ib.decisions.length, decisions: ib.todos.length, memory: ib.memory.length };
+  const counts = { asks: asks.length + ib.decisions.length, todos: ib.todos.length, memory: ib.memory.length };
   const stamp = sha(JSON.stringify([asks.map((a) => a.askId), ib.decisions.map((d) => [d.id, d.text]), ib.todos.map((t) => t.key), ib.memory.map((m) => [m.project, m.name, m.mtime])])).slice(0, 12);
   return { asks, decisions: ib.decisions, todos: ib.todos, memory: ib.memory, counts, stamp };
 }
@@ -701,7 +701,7 @@ function decisionCard(d, ctx) {
       : d.kind === "resume"
         ? button("Resume", { name: "action", value: "answer", tone: "primary" })
         : button("Send", { name: "action", value: "answer", tone: options.length ? "" : "primary" });
-  const later = `${button("Remind me tomorrow", { name: "action", value: "defer", tone: "small" })}${d.kind === "action" ? "" : button("Dismiss to Decisions", { name: "action", value: "dismiss", tone: "small" })}`;
+  const later = `${button("Remind me tomorrow", { name: "action", value: "defer", tone: "small" })}${d.kind === "action" ? "" : button("Move to To-dos", { name: "action", value: "dismiss", tone: "small" })}`;
   return `<section class="card">${top(label, tone, d.title, d.taskId, d.createdAt)}
 <h2>${esc(d.question || d.text)}</h2>${d.detail ? `<p class="muted pre">${esc(d.detail)}</p>` : ""}<p class="hint">${esc(hint)}</p>
 ${form(ctx, "/m/decide", { id: d.id }, `${picks}${note(placeholder)}<div class="row">${main}</div><div class="row sub">${later}${openChat(ctx.chat ? "" : d.taskId)}</div>`)}</section>`;
@@ -709,12 +709,12 @@ ${form(ctx, "/m/decide", { id: d.id }, `${picks}${note(placeholder)}<div class="
 
 const askCard = (a, ctx) => (a.tool === "AskUserQuestion" ? questionCard(a, ctx) : a.tool === "ExitPlanMode" ? planCard(a, ctx) : permissionCard(a, ctx));
 
-/** A dismissed ask on Decisions (Inbox.swift DecisionRow): tick it off once it's decided. */
+/** A to-do (Inbox.swift TodoRow): something only you can do, or an ask you dismissed; tick it off once it's done or decided. */
 function todoCard(t, ctx) {
-  const kind = t.kind === "action" ? ["Approval", "orange"] : ["Question", "blue"];
+  const kind = t.kind === "todo" ? ["To-do", "green"] : t.kind === "action" ? ["Approval", "orange"] : ["Question", "blue"];
   return `<section class="card">${top(kind[0], kind[1], t.title ? `From ${t.title}` : "", t.taskId, t.createdAt)}
 <h2>${esc(t.question || t.text)}</h2>${t.detail ? `<p class="muted pre">${esc(t.detail)}</p>` : ""}
-${form(ctx, "/m/done", { key: t.key }, `<div class="row">${t.taskId ? `<a class="btn" href="/m/chat/${esc(t.taskId)}">Open chat</a>` : ""}${button("Mark decided", { tone: "primary" })}</div>`)}</section>`;
+${form(ctx, "/m/done", { key: t.key }, `<div class="row">${t.taskId ? `<a class="btn" href="/m/chat/${esc(t.taskId)}">Open chat</a>` : ""}${button("Mark done", { tone: "primary" })}</div>`)}</section>`;
 }
 
 /** A memory an agent proposed (Inbox.swift MemoryProposalRow): approve it as written, edit it first, or discard it. */
@@ -834,7 +834,7 @@ const JS = `(function () {
 
 const TABS = [
   ["asks", "/m", "Asks"],
-  ["decisions", "/m/decisions", "Decisions"],
+  ["todos", "/m/todos", "To-dos"],
   ["activity", "/m/activity", "Activity"],
   ["memory", "/m/memory", "Memory"],
   ["chats", "/m/chats", "Chats"],
@@ -886,11 +886,11 @@ function asksPage(res, who, url) {
   page(res, { title: ib.counts.asks ? `${ib.counts.asks} waiting` : "Asks", body, who, ib, tab: "asks", url });
 }
 
-function decisionsPage(res, who, url) {
+function todosPage(res, who, url) {
   const ib = box();
-  const ctx = { token: who.token, back: "/m/decisions" };
-  const body = lead("Asks you dismissed, to come back to. Mark one decided once it is; tap its title to open its chat.") + (ib.todos.length ? ib.todos.map((t) => todoCard(t, ctx)).join("\n") : empty("No decisions left", "Dismiss an ask to decide it later: it waits here until you tick it off."));
-  page(res, { title: "Decisions", body, who, ib, tab: "decisions", url });
+  const ctx = { token: who.token, back: "/m/todos" };
+  const body = lead("What only you can do, and asks you dismissed to come back to. Mark one done once it is; tap its title to open its chat.") + (ib.todos.length ? ib.todos.map((t) => todoCard(t, ctx)).join("\n") : empty("Nothing to do", "What a session leaves you to do, and asks you dismiss, wait here until you tick them off."));
+  page(res, { title: "To-dos", body, who, ib, tab: "todos", url });
 }
 
 const SINCE = ["3h", "8h", "24h", "3d"];
@@ -935,7 +935,7 @@ ${form(ctx, "/m/memory", { project: p.id, name, seen: sha(current).slice(0, 16) 
   page(res, { title: "Edit memory", body, who, ib, tab: "memory", url, self: `/m/memory/edit?project=${encodeURIComponent(p.id)}&name=${encodeURIComponent(name)}`, status });
 }
 
-const STATUS_TONE = { working: "blue", "ready-for-review": "green", "needs-input": "orange", blocked: "orange", "worker-gone": "orange", "usage-limit": "orange", "idle-without-report": "orange" };
+const STATUS_TONE = { working: "blue", "ready-for-review": "green", "needs-input": "orange", blocked: "orange", "worker-gone": "orange", "usage-limit": "orange", "idle-without-report": "orange", "agent-error": "orange", retrying: "blue" };
 
 /** Every project's orchestrator (made on its first message), Default first. */
 const orchestrators = () => projects.withRoot().map((p) => ({ id: projects.orchestratorId(p.id), name: p.name, run: store.runSummary(projects.orchestratorId(p.id)) }));

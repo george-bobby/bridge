@@ -22,7 +22,7 @@ watch and steer all of it.
 
 - **An orchestrator beside every chat**: a panel on the right that follows the chat's project, with its Source Control a click away, **Explain** for the chat in front of you and **Summary** for where everything stands.
 - **Relay**: one switch per project runs its workers on their own: Bridge decides what they ask (Slack posts still wait for you), the orchestrator handles their outcomes, and what relay settles shows in Inbox › Activity without asking for you.
-- **An Inbox for what's yours**: Asks waiting on you, Decisions you set aside to tick off later, and Activity; right-click it to mark all read, approve routine prompts or deny all at once.
+- **An Inbox for what's yours**: Asks waiting on you, To-dos a session left you or you set aside, and Activity, so nothing waits on you only in a chat; right-click it to mark all read, approve routine prompts or deny all at once.
 - **A board of sessions** that move on their own, or where you or the orchestrator put them: Pinned, Progress, Needs You, Done.
 - **Chats like a chat app**: streaming, steer or queue a message mid-turn, a stop button, selectable text, inline diffs, tool output, Allow/Deny cards.
 - **Every agent, tuned per chat**: its model, thinking level and fast mode in one picker, each agent streaming live with a context meter on the model's real window.
@@ -41,7 +41,7 @@ watch and steer all of it.
 - **Rules**: the house rules every agent follows, in Bridge or not.
 - **MCP servers, skills and plugins** for every agent, edited where each agent keeps them.
 - **Lean on tokens**: plan usage at a glance, spend by agent and model, the MCP servers each role and project loads with their cost per call, and token savers.
-- **You stay in control**: routine writes pass, Slack, Linear and doc writes show you the exact text first, and force-pushes to main, deleting data and admin merges are refused.
+- **You set the leash**: on Bypass permissions (the default) the agent's own judgment decides, outward writes included; in the other modes Slack, Linear and doc writes, merges and destructive git wait for your OK on the exact call.
 - **Yours to tune**: light or dark, zoom from 75% to 200% (⌘+ ⌘− ⌘0), keyboard shortcuts you can change, and the user guide and changelog in the app (Settings › Docs).
 - **On your phone**: every orchestrator and worker as a chat in the [Paseo](https://paseo.sh) app, paired with a QR code from Settings › Connect, or the Inbox and a message box in any browser on your Wi-Fi.
 - **Local**: a zero-dependency Node server on `127.0.0.1`, plain files for state. No account, no cloud.

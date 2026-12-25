@@ -173,3 +173,14 @@ test("an orchestrator runs on its project's agent; other chats keep their own pi
   assert.equal(store.jobOpts(config, null).agent, "claude", "Settings' default is unchanged");
   fs.rmSync(path.join(process.env.BRIDGE_DATA_DIR, "default.json"));
 });
+
+test("New task's text: the issue or thread link it starts a worker on, and your words beside it", () => {
+  const { linkIn } = require("../server/store");
+  const slack = "https://acme.slack.com/archives/C0123ABCD/p1784615099123456?thread_ts=1784615086.259100&cid=C0123ABCD";
+  const issue = "https://linear.app/acme/issue/web-131/rate-limit-search#comment-1";
+  assert.deepEqual(linkIn(slack), { kind: "slack", url: slack, words: "", title: "" });
+  assert.deepEqual(linkIn(`Only the header: ${slack}.`), { kind: "slack", url: slack, words: `Only the header: ${slack}.`, title: "Only the header" });
+  assert.deepEqual(linkIn(`${issue}\n\nsee ${slack}`), { kind: "linear", url: issue, key: "WEB-131", slug: "rate-limit-search", words: `${issue}\n\nsee ${slack}`, title: "see" });
+  assert.equal(linkIn(`${slack}\n\n[Attached image, read it with your file tool: /tmp/a.png]`).title, "", "a file is no title");
+  for (const none of ["https://acme.slack.com/archives/C0123ABCD", "https://linear.app/acme/project/checkout", "fix the header", ""]) assert.equal(linkIn(none), null, none);
+});

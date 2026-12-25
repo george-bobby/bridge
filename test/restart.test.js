@@ -38,6 +38,8 @@ const ENV = {
   BRIDGE_GH: path.join(tmp, "no-gh"),
   GH_TOKEN: "",
   STUB_LOG: path.join(tmp, "stub.log"),
+  // Anthropic's API never answers here, so a retry waiting on Claude waits.
+  ANTHROPIC_BASE_URL: "http://127.0.0.1:9",
 };
 
 const git = (args, cwd = REPO) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
@@ -242,6 +244,60 @@ test("at the bound it goes anyway; a session's own turn isn't waited for; a laps
   await waitFor(statusIs(lapsed.taskId, "ready-for-review"), 20000, "released when the lease lapsed");
   assert.equal((await api("GET", "/api/restart")).plan, null);
   assert.equal(fs.existsSync(HELD), false);
+  await settle();
+});
+
+test("a session only waiting on its background work doesn't hold a restart", async () => {
+  const w = await spawnTask("waiting worker", "stub:background=60");
+  await waitFor(async () => {
+    const r = (await api("GET", `/api/runs/${w.taskId}`)).run;
+    const m = r && r.messages.filter((x) => x.role === "assistant").pop();
+    return m && m.state === "done" && (m.tasks || []).some((x) => x.status === "running");
+  }, 10000, "its turn done, its command running");
+  assert.ok((await api("GET", "/api/state")).jobs.running.includes(w.taskId), "its process is still there");
+  const { plan } = await api("POST", "/api/restart", { hold: true });
+  assert.equal(plan.ready, true, "no turn to wait for");
+  assert.deepEqual(plan.waiting, []);
+  await api("DELETE", "/api/restart");
+  await settle();
+});
+
+test("a chat retrying a failed turn keeps its held queue behind the retry across a restart", async () => {
+  const t = await spawnTask("retrying worker", "stub:report=ready-for-review");
+  await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "report");
+  await waitFor(async () => !(await running(t.taskId)()), 5000, "idle");
+  await stopServer();
+  // As the last server left it: its turn failed, Bridge waits to run it again, and a message waits behind that.
+  const file = path.join(DATA, "runs", `${t.taskId}.json`);
+  const run = JSON.parse(fs.readFileSync(file, "utf8"));
+  Object.assign(run.messages.filter((m) => m.role === "assistant").pop(), { state: "error", error: "API Error: Connection refused" });
+  fs.writeFileSync(file, JSON.stringify(run));
+  fs.writeFileSync(path.join(DATA, "tasks", t.taskId, "meta.json"), JSON.stringify({ ...meta(t.taskId), status: "retrying" }));
+  fs.writeFileSync(HELD, JSON.stringify({ queues: { [t.taskId]: [{ id: "q1", text: "after the retry", label: "follow-up", role: "user", at: Date.now() }] }, starts: [] }));
+  await startServer();
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.equal(await running(t.taskId)(), false, "the queue waits for the retry");
+  assert.deepEqual((await api("GET", `/api/runs/${t.taskId}`)).queue.map((q) => q.text), ["after the retry"]);
+  // Your own send goes at once.
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/queue/q1/send`)).ok, true);
+  await waitFor(async () => (await runOf(t.taskId)).messages.some((m) => m.role === "user" && m.text === "after the retry"), 10000, "sent");
+  await settle();
+});
+
+test("a report written while the server was down ends the retry, and what was held behind it goes", async () => {
+  const t = await spawnTask("reported while down", "stub:report=ready-for-review");
+  await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "report");
+  await waitFor(async () => !(await running(t.taskId)()), 5000, "idle");
+  await stopServer();
+  const file = path.join(DATA, "runs", `${t.taskId}.json`);
+  const run = JSON.parse(fs.readFileSync(file, "utf8"));
+  Object.assign(run.messages.filter((m) => m.role === "assistant").pop(), { state: "error", error: "API Error: Connection refused" });
+  fs.writeFileSync(file, JSON.stringify(run));
+  fs.writeFileSync(path.join(DATA, "tasks", t.taskId, "meta.json"), JSON.stringify({ ...meta(t.taskId), status: "retrying" }));
+  fs.writeFileSync(path.join(DATA, "tasks", t.taskId, "report.md"), "---\nstatus: ready-for-review\n---\n## TL;DR\nFinished while Bridge was down.\n");
+  fs.writeFileSync(HELD, JSON.stringify({ queues: { [t.taskId]: [{ id: "q2", text: "after the report", label: "follow-up", role: "user", at: Date.now() }] }, starts: [] }));
+  await startServer();
+  await waitFor(async () => (await runOf(t.taskId)).messages.some((m) => m.role === "user" && m.text === "after the report"), 10000, "the held message, sent");
   await settle();
 });
 

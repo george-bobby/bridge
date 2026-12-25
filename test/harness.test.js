@@ -11,7 +11,7 @@ const assert = require("node:assert");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { spawn, execFileSync, spawnSync } = require("child_process");
+const { spawn, execFile, execFileSync, spawnSync } = require("child_process");
 
 const ROOT = path.join(__dirname, "..");
 const STUB = path.join(__dirname, "stub.js");
@@ -55,9 +55,16 @@ const ENV = {
   BRIDGE_URL: URL_,
   BRIDGE_TASK_ID: "",
   BRIDGE_GH: path.join(tmp, "gh"),
-  // test/stub.js as Codex (`codex app-server`) and Devin (`devin acp`).
+  // test/stub.js as Codex (`codex app-server`), Devin (`devin acp`) and Cursor.
   CODEX_BIN: path.join(tmp, "codex"),
   DEVIN_BIN: path.join(tmp, "devin"),
+  CURSOR_AGENT_BIN: path.join(tmp, "cursor-agent"),
+  // While this file exists the stub agents' service is down (test/stub.js).
+  STUB_DOWN: path.join(tmp, "down"),
+  // Anthropic's API at Claude Code's base URL: a fake one (test.before) that lists
+  // the stub's opus in a 1M window and answers the check that it's back (agents.answers).
+  ANTHROPIC_BASE_URL: `http://127.0.0.1:${PORT + 1}`,
+  ANTHROPIC_API_KEY: "test-key",
   // A token in the developer's environment isn't one of the fake gh's accounts.
   GH_TOKEN: "",
 };
@@ -142,10 +149,20 @@ const relayLines = () => {
   }
 };
 
+let anthropic = null;
+let anthropicChecks = 0; // agents.answers' HEADs: is Claude back?
 test.before(async () => {
+  anthropic = require("http").createServer((req, res) => {
+    if (req.method === "HEAD") anthropicChecks++;
+    // Down with the stub agents: the check that it's back gets no answer.
+    if (req.method === "HEAD" && fs.existsSync(ENV.STUB_DOWN)) return req.socket.destroy();
+    res.writeHead(200, { "Content-Type": "application/json" });
+    res.end(req.method === "HEAD" ? undefined : JSON.stringify({ data: [{ id: "claude-opus-stub", display_name: "Opus (stub)", max_input_tokens: 1000000 }] }));
+  });
+  await new Promise((r) => anthropic.listen(PORT + 1, "127.0.0.1", r));
   makeRepo();
   fs.writeFileSync(ENV.BRIDGE_GH, `#!/bin/sh\nexec "${process.execPath}" "${path.join(__dirname, "gh.js")}" "$@"\n`, { mode: 0o755 });
-  for (const bin of [ENV.CODEX_BIN, ENV.DEVIN_BIN]) fs.writeFileSync(bin, `#!/bin/sh\nexec "${process.execPath}" "${STUB}" "$@"\n`, { mode: 0o755 });
+  for (const bin of [ENV.CODEX_BIN, ENV.DEVIN_BIN, ENV.CURSOR_AGENT_BIN]) fs.writeFileSync(bin, `#!/bin/sh\nexec "${process.execPath}" "${STUB}" "$@"\n`, { mode: 0o755 });
   fs.mkdirSync(DATA, { recursive: true });
   await startServer();
   await api("POST", "/api/projects", { path: REPO });
@@ -153,6 +170,7 @@ test.before(async () => {
 });
 test.after(async () => {
   await stopServer();
+  anthropic.close();
   if (!process.env.BRIDGE_TEST_KEEP) fs.rmSync(tmp, { recursive: true, force: true });
 });
 
@@ -348,7 +366,7 @@ test("needs-input → decision → answer goes back to the worker → ready", as
   assert.ok(!(await api("GET", "/api/inbox")).decisions.some((x) => x.id === d.id), "decision closed");
 });
 
-test("a report's options reach the Inbox; For you stays in the report", async () => {
+test("a report's options reach the Inbox; its For-you bullet is a to-do", async () => {
   const t = await spawnTask("needs a token", "stub:report=needs-input\nstub:you=Add FOO_TOKEN to .env\nstub:question=Which region?\\nA) EU (recommended)\\nB) US");
   await waitFor(statusIs(t.taskId, "needs-input"), 15000, "needs-input");
   const inbox = await api("GET", "/api/inbox");
@@ -356,12 +374,13 @@ test("a report's options reach the Inbox; For you stays in the report", async ()
   assert.deepEqual(mine.map((x) => x.kind), ["question"], "no fallback question on top of the real one");
   assert.equal(mine[0].question, "Which region?");
   assert.deepEqual(mine[0].options.map((o) => [o.key, o.recommended]), [["A", true], ["B", false]]);
-  assert.ok(!inbox.todos.some((x) => x.taskId === t.taskId), "no automatic to-dos: For you stays in the report");
-  // A report that needs you and asks nothing still files one item.
+  assert.deepEqual(inbox.todos.filter((x) => x.taskId === t.taskId).map((x) => [x.kind, x.text, x.title]), [["todo", "Add FOO_TOKEN to .env", "needs a token"]]);
+  // A report that needs you and asks nothing still files one item, besides its to-do: an answer reaches the worker, a tick doesn't.
   const only = await spawnTask("only you", "stub:report=blocked\nstub:you=Add BAR_TOKEN to .env");
   await waitFor(statusIs(only.taskId, "blocked"), 15000, "blocked");
-  const items = (await api("GET", "/api/inbox")).decisions.filter((x) => x.taskId === only.taskId);
-  assert.deepEqual(items.map((x) => x.text), ["blocked: Stub worker finished with blocked."]);
+  const after = await api("GET", "/api/inbox");
+  assert.deepEqual(after.decisions.filter((x) => x.taskId === only.taskId).map((x) => x.text), ["blocked: Stub worker finished with blocked."]);
+  assert.deepEqual(after.todos.filter((x) => x.taskId === only.taskId).map((x) => x.text), ["Add BAR_TOKEN to .env"]);
 });
 
 test("an ask you dismiss becomes a to-do; a rewritten report files nothing twice; what you closed stays closed", async () => {
@@ -410,13 +429,189 @@ test("defer hides a decision until its day; a session's dismissal is no to-do", 
   const d = (await api("GET", "/api/inbox")).decisions.find((x) => x.taskId === u.taskId);
   assert.equal(cliAs({ BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: "orchestrator" }, "dismiss", d.id).code, 0);
   assert.ok(!(await api("GET", "/api/inbox")).todos.some((x) => x.taskId === u.taskId), "only what you dismiss becomes a to-do");
-  assert.equal(cli("todo", "add", "merge-42", "Merge PR 42").code, 2, "sessions add no to-dos");
+  const worker = cliAs({ BRIDGE_TASK_ID: u.taskId }, "todo", "Merge PR 42");
+  assert.deepEqual([worker.code, /orchestrator's: put it in your report/.test(worker.err)], [1, true], "a worker's to-dos go in its report");
 
   const c = cli("status", "--since", "1h");
   assert.equal(c.code, 0, c.err);
   assert.match(c.out, /Waiting on you/);
   assert.match(c.out, /First\?/);
   assert.doesNotMatch(c.out, /Second\?/);
+});
+
+/** The dashboard's broadcasts from now on (what the app hears and notifies from), as { name, data }. */
+async function listen() {
+  const seen = [];
+  const ctl = new AbortController();
+  const res = await fetch(`${URL_}/api/events`, { signal: ctl.signal });
+  (async () => {
+    const dec = new TextDecoder();
+    let buf = "";
+    for await (const chunk of res.body) {
+      buf += dec.decode(chunk, { stream: true });
+      for (let i; (i = buf.indexOf("\n\n")) >= 0; buf = buf.slice(i + 2)) {
+        const frame = buf.slice(0, i);
+        const name = /^event: (.+)$/m.exec(frame);
+        const data = /^data: (.+)$/m.exec(frame);
+        if (name && data) seen.push({ name: name[1], data: JSON.parse(data[1]) });
+      }
+    }
+  })().catch(() => {});
+  return { seen, stop: () => ctl.abort() };
+}
+
+test("a report whose sections only say there's nothing files no ask and no to-do", async () => {
+  const t = await spawnTask("nothing left", "stub:report=ready-for-review\nstub:question=None left.\nstub:action=N/A\nstub:you=Nothing yet.");
+  await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "reported");
+  await waitFor(idle(t.taskId), 5000, "idle");
+  assert.match(fs.readFileSync(path.join(DATA, "tasks", t.taskId, "report.md"), "utf8"), /## Open questions\n- None left\.\n[\s\S]*## For you\n- Nothing yet\./, "the report says so");
+  const inbox = await api("GET", "/api/inbox");
+  assert.deepEqual([...inbox.decisions, ...inbox.todos].filter((x) => x.taskId === t.taskId), []);
+});
+
+test("a report's For-you bullets are to-dos in step with its rewrites, each announced once", async () => {
+  const bus = await listen();
+  try {
+    const t = await spawnTask("for you", "stub:noreport");
+    await waitFor(idle(t.taskId), 15000, "idle");
+    const report = async (...yours) => {
+      const hash = meta(t.taskId).reportHash;
+      assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: ["stub:report=ready-for-review", ...yours.map((y) => `stub:you=${y}`)].join("\n") })).ok, true);
+      await waitFor(() => meta(t.taskId).reportHash !== hash, 15000, "report rewritten");
+      await waitFor(idle(t.taskId), 5000, "idle");
+      return (await api("GET", "/api/inbox")).todos.filter((x) => x.taskId === t.taskId);
+    };
+    const first = await report("Rotate the token", "Close the sign-in tabs", "Restart the app");
+    assert.deepEqual(first.map((x) => [x.kind, x.text]), [["todo", "Rotate the token"], ["todo", "Close the sign-in tabs"], ["todo", "Restart the app"]]);
+    assert.equal((await api("POST", "/api/todos/done", { key: first[2].key })).ok, true);
+    const second = await report("rotate  the TOKEN", "Restart the app", "Add the key");
+    assert.deepEqual(second.map((x) => [x.key, x.text]), [[first[0].key, "Rotate the token"], [second[1].key, "Add the key"]], "kept as it was, however spaced; dropped and ticked ones gone; one new");
+    const third = await report("Close the sign-in tabs");
+    assert.deepEqual(third.map((x) => x.text), ["Close the sign-in tabs"], "a bullet the report had dropped comes back");
+    const file = JSON.parse(fs.readFileSync(path.join(DATA, "tasks", "todos.json"), "utf8")).filter((x) => x.taskId === t.taskId);
+    assert.deepEqual(file.filter((x) => x.dropped).map((x) => x.text), ["Rotate the token", "Close the sign-in tabs", "Add the key"]);
+    assert.equal(file.find((x) => x.text === "Restart the app").dropped, undefined, "ticked off, not dropped");
+    const told = bus.seen.filter((e) => e.name === "outcome" && e.data.taskId === t.taskId).map((e) => e.data.todos);
+    assert.deepEqual(told, [["Rotate the token", "Close the sign-in tabs", "Restart the app"], ["Add the key"], ["Close the sign-in tabs"]], "each new to-do in one outcome's notification, once");
+    // A bullet longer than a to-do keeps is still the same one when the rest of the report changes.
+    const long = `Rotate ${"every key ".repeat(420)}`.trim();
+    const [kept] = (await report(long)).filter((x) => x.text.startsWith("Rotate every key"));
+    assert.ok(kept.text.length < long.length, "stored cut");
+    assert.deepEqual((await report(long, "Restart the app")).filter((x) => x.text.startsWith("Rotate every key")).map((x) => x.key), [kept.key]);
+    const longs = JSON.parse(fs.readFileSync(path.join(DATA, "tasks", "todos.json"), "utf8")).filter((x) => x.taskId === t.taskId && x.text.startsWith("Rotate every key"));
+    assert.equal(longs.length, 1, "not dropped and filed again");
+  } finally {
+    bus.stop();
+  }
+});
+
+test("the orchestrator's asks and to-dos reach the Inbox; only you answer them, back into its chat", async () => {
+  const bus = await listen();
+  const orch = { BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: "orchestrator" };
+  try {
+    const a = cliAs(orch, "ask", "Ship the export fix on Friday?", "Friday (recommended)", "Monday, after QA", "--why", "QA is out on Thursday");
+    assert.equal(a.code, 0, a.err);
+    const id = /^(d-\S+) asked/.exec(a.out)[1];
+    let d = (await api("GET", "/api/inbox")).decisions.find((x) => x.id === id);
+    assert.deepEqual([d.taskId, d.from, d.title, d.question, d.detail], ["orchestrator", "orchestrator", "Orchestrator", "Ship the export fix on Friday?", "QA is out on Thursday"]);
+    assert.deepEqual(d.options.map((o) => [o.key, o.label, o.recommended]), [["A", "Friday", true], ["B", "Monday, after QA", false]]);
+    assert.match(cliAs(orch, "ask", "Ship the export fix on Friday?", "Friday (recommended)", "Monday, after QA", "--why", "QA is out on Thursday").out, /already asked/);
+    const todo = cliAs(orch, "todo", "Renew the staging certificate");
+    assert.equal(todo.code, 0, todo.err);
+    assert.match(cliAs(orch, "todo", "Renew  the staging certificate").out, /already a to-do/);
+    const td = (await api("GET", "/api/inbox")).todos.find((x) => x.taskId === "orchestrator");
+    assert.deepEqual([td.kind, td.text, td.title], ["todo", "Renew the staging certificate", "Orchestrator"]);
+    const items = () => bus.seen.filter((e) => e.name === "item" && e.data.taskId === "orchestrator").map((e) => [e.data.kind, e.data.texts]);
+    await waitFor(() => items().length >= 2, 3000, "announced");
+    assert.deepEqual(items(), [["question", ["Ship the export fix on Friday?"]], ["todo", ["Renew the staging certificate"]]], "each announced once");
+
+    // A worker files neither: bin/bridge, the server and (policy.test.js) the guard refuse it.
+    const w = await spawnTask("not an orchestrator", "stub:noreport");
+    assert.equal(cliAs({ BRIDGE_TASK_ID: w.taskId }, "ask", "Ship it?").code, 1);
+    for (const [route, body] of [["/api/inbox/ask", { question: "Ship it?" }], ["/api/inbox/todo", { text: "Do it" }]]) {
+      assert.equal((await api("POST", route, { ...body, by: w.taskId })).status, 403, `${route} as a worker`);
+      assert.equal((await api("POST", route, body)).status, 403, `${route} as nobody`);
+    }
+    // No session answers it, relay on or not; the orchestrator may only withdraw its own.
+    await relay(true);
+    try {
+      for (const [session, args] of [[orch, ["decide", id, "A) Friday"]], [orch, ["defer", id, "2099-01-01"]], [{ BRIDGE_TASK_ID: w.taskId }, ["decide", id, "A) Friday"]], [{ BRIDGE_TASK_ID: w.taskId }, ["dismiss", id]]]) {
+        const r = cliAs(session, ...args);
+        assert.deepEqual([r.code, /Alex's to answer, in the Inbox/.test(r.err)], [1, true], args.join(" "));
+      }
+      await new Promise((res) => setTimeout(res, 500));
+      d = (await api("GET", "/api/inbox")).decisions.find((x) => x.id === id);
+      assert.equal(d.state, "open", "relay leaves it for you");
+    } finally {
+      await relay(false);
+    }
+    // Your pick goes back to the orchestrator's chat.
+    assert.equal((await api("POST", `/api/decisions/${id}`, { action: "answer", answer: "A) Friday" })).ok, true);
+    const said = await waitFor(async () => ((await api("GET", "/api/runs/orchestrator")).run.messages || []).find((m) => m.role === "harness" && m.text.includes("A) Friday")), 10000, "the answer in its chat");
+    assert.match(said.text, /^\[harness\] Alex answered in the Inbox:\n"""\nShip the export fix on Friday\?/);
+    assert.doesNotMatch(said.text, /update your report/);
+    await waitFor(idle("orchestrator"), 10000, "its turn ends");
+    const withdraw = cliAs(orch, "ask", "Keep the old route?");
+    const wid = /^(d-\S+) asked/.exec(withdraw.out)[1];
+    assert.equal(cliAs(orch, "dismiss", wid).code, 0, "withdrawn: you answered in its chat");
+    assert.ok(!(await api("GET", "/api/inbox")).todos.some((x) => x.decisionId === wid), "a session's dismissal is no to-do");
+    assert.equal((await api("POST", "/api/todos/done", { key: td.key })).ok, true);
+  } finally {
+    bus.stop();
+  }
+});
+
+test("an ask you deferred is still the one ask: the orchestrator asking again files nothing new", async () => {
+  const ask = () => api("POST", "/api/inbox/ask", { by: "orchestrator", question: "Rename the export button?" });
+  const first = await ask();
+  assert.equal(first.duplicate, false);
+  assert.equal((await api("POST", `/api/decisions/${first.decision.id}`, { action: "defer", answer: "2099-01-01" })).ok, true);
+  const again = await ask();
+  assert.deepEqual([again.duplicate, again.decision.id], [true, first.decision.id]);
+  assert.equal((await api("POST", `/api/decisions/${first.decision.id}`, { action: "dismiss" })).ok, true);
+  assert.equal((await api("POST", "/api/todos/done", { key: `dismissed:${first.decision.id}` })).ok, true);
+});
+
+test("a chat without a report that ends its turn asking you shows as needing you, until it moves on", async () => {
+  const bus = await listen();
+  try {
+    // A worker has a report for that: its question in chat files nothing.
+    const w = await spawnTask("worker asks", "stub:noreport\nstub:say=Should I keep going?");
+    await waitFor(statusIs(w.taskId, "idle"), 15000, "idle");
+    await waitFor(idle(w.taskId), 5000);
+    assert.ok(!(await api("GET", "/api/inbox")).decisions.some((x) => x.taskId === w.taskId));
+
+    // An imported chat does.
+    const t = await spawnTask("imported", "stub:noreport");
+    await waitFor(idle(t.taskId), 15000, "idle");
+    const file = path.join(DATA, "tasks", t.taskId, "meta.json");
+    fs.writeFileSync(file, JSON.stringify({ ...meta(t.taskId), imported: { agent: "claude", id: "x" } }));
+    const turn = async (text, status) => {
+      assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text })).ok, true);
+      await waitFor(statusIs(t.taskId, status), 15000, status);
+      await waitFor(idle(t.taskId), 5000);
+      return (await api("GET", "/api/inbox")).decisions.filter((x) => x.taskId === t.taskId);
+    };
+    const asks = await turn("stub:say=Done: the export keeps its last page.\\n\\nDecisions for you:\\n1. Merge it now?\\n2. Backport it to v2?\\n\\nThe branch is pushed.", "needs-input");
+    assert.deepEqual(asks.map((x) => [x.from, x.question, x.detail]), [["chat", "Decisions for you", "1. Merge it now?\n2. Backport it to v2?"]]);
+    assert.ok((await api("GET", "/api/runs")).runs.find((r) => r.runId === t.taskId).task.status === "needs-input", "on the board as needing you");
+    const r = cliAs({ BRIDGE_TASK_ID: t.taskId }, "decide", asks[0].id, "yes");
+    assert.equal(r.code, 1, "a session doesn't answer it");
+    const items = bus.seen.filter((e) => e.name === "item" && e.data.taskId === t.taskId);
+    assert.deepEqual(items.map((e) => [e.data.kind, e.data.title, e.data.texts]), [["question", "imported", ["Decisions for you"]]], "announced once");
+
+    // Your answer goes back as its next message; that turn supersedes nothing else.
+    assert.equal((await api("POST", `/api/decisions/${asks[0].id}`, { action: "answer", answer: "Merge it, no backport" })).ok, true);
+    await waitFor(async () => (await api("GET", `/api/runs/${t.taskId}`)).run.messages.some((m) => m.role === "harness" && /answered in the Inbox:[\s\S]*Merge it, no backport$/.test(m.text)), 10000, "the answer in the chat");
+    await waitFor(idle(t.taskId), 10000);
+    // A last paragraph that asks; then a turn you start some other way moves it on.
+    const next = await turn("stub:say=Merged.\\n\\nWant me to tag a release?", "needs-input");
+    assert.deepEqual(next.map((x) => x.question), ["Want me to tag a release?"]);
+    const done = await turn("stub:say=Here is the changelog.", "ready-for-review");
+    assert.deepEqual(done, [], "its next turn superseded the ask; this one asks nothing");
+  } finally {
+    bus.stop();
+  }
 });
 
 test("Summary hands the orchestrator the catch-up in one turn", async () => {
@@ -606,8 +801,7 @@ test("a Devin process that dies mid-turn says why: its error line, not its INFO,
   await waitFor(idle(t.taskId), 10000, "idle");
   const m = (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((x) => x.role === "assistant").pop();
   assert.equal(m.text, "Devin stub");
-  assert.match(m.error, /ERROR agent: Permission denied: not on your team's IP allowlist/);
-  assert.doesNotMatch(m.error, /INFO/);
+  assert.equal(m.error, "Permission denied: not on your team's IP allowlist", "its words, without the log line's time, level and source");
   await api("POST", `/api/runs/${t.taskId}/archive`, {});
 });
 
@@ -626,7 +820,8 @@ test("an interrupted first Devin turn keeps its session: the message sent with t
 });
 
 test("a chat's thinking level and fast mode reach the agent: Claude's --effort and fastMode, Codex's turn/start", async () => {
-  // No catalog fetched here: Claude gets the nearest level its --effort takes, Codex the one asked.
+  // Fetched or not (a model check fetches it), the stub's catalog changes nothing here: Claude
+  // gets the nearest level its --effort takes, which its opus offers, Codex the one asked.
   const c = await spawnTask("tuned claude", "stub:report=ready-for-review", { opts: { effort: "ultra", fast: true } });
   await waitFor(statusIs(c.taskId, "ready-for-review"), 15000, "report");
   const [claude] = argvOf(c.taskId);
@@ -656,6 +851,245 @@ test("a usage limit and a dead worker each become an outcome", async () => {
   assert.ok((await api("GET", "/api/inbox")).decisions.some((d) => d.taskId === g.taskId && d.kind === "resume"));
 });
 
+/** The stub agents' service down (`how`: test/stub.js › STUB_DOWN), or back up. */
+const down = (how = "") => fs.writeFileSync(ENV.STUB_DOWN, how);
+const up = () => fs.rmSync(ENV.STUB_DOWN, { force: true });
+const eventsOf = (id) => fs.readFileSync(path.join(DATA, "tasks", "events.log"), "utf8").trim().split("\n").map(JSON.parse).filter((e) => e.taskId === id);
+/** A worker whose checkout has work to report, started now: one the harness would nudge. */
+async function worker(title, brief, opts) {
+  const t = await spawnTask(title, brief, { start: false, opts });
+  fs.writeFileSync(path.join(t.worktree, "work.txt"), "done\n");
+  assert.equal((await api("POST", `/api/tasks/${t.taskId}/relaunch`, {})).ok, true);
+  return t;
+}
+
+test("a turn Devin fails shows its words, gets no nudge, and runs again on its own once Devin answers", async (t0) => {
+  t0.after(up);
+  down();
+  const t = await worker("devin down", "stub:report=ready-for-review", { agent: "devin", permissionMode: "bypassPermissions" });
+  await waitFor(statusIs(t.taskId, "retrying"), 15000, "retrying");
+  const [failed] = await replies(t.taskId);
+  assert.equal(failed.state, "error");
+  assert.match(failed.text, /^Authentication failed: that API key was rejected by the Windsurf API server: Permission denied: Your IP address \(203\.0\.113\.7\) is not on your team's IP allowlist/, "Devin's own words, not \"returned nothing\"");
+  const run = (await api("GET", `/api/runs/${t.taskId}`)).run;
+  assert.ok(run.messages.some((m) => m.phase === "outcome" && /^\*\*agent-error\*\* · Devin failed: Authentication failed.*Bridge runs the turn again once Devin answers$/.test(m.text)));
+  assert.ok(!eventsOf(t.taskId).some((e) => e.name === "nudged"), "no nudge for a report");
+  assert.ok(!stubLines(t.taskId).some((l) => l.prompt && l.prompt.includes("haven't written")));
+  assert.ok(!(await api("GET", "/api/inbox")).decisions.some((d) => d.taskId === t.taskId), "nothing for you while Bridge is on it");
+  assert.ok(!run.agentSessions.devin, "no session to resume: Devin never opened one");
+
+  up();
+  await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "the turn again, once Devin answers");
+  const after = (await api("GET", `/api/runs/${t.taskId}`)).run;
+  assert.deepEqual(after.messages.filter((m) => m.role === "assistant").map((m) => m.state), ["done"], "the failed try is gone with its prompt");
+  assert.ok(after.messages.some((m) => /^Retried automatically: Devin answers again \(it had failed: Authentication failed/.test(m.text || "")));
+  assert.ok(stubLines(t.taskId).some((l) => l.prompt && l.prompt.includes("<instructions>")), "a fresh session gets the instructions");
+});
+
+test("a relaunch that fails too, having no prompt of its own, goes again as a relaunch once the agent answers", async (t0) => {
+  t0.after(up);
+  down();
+  const t = await worker("devin down twice", "stub:report=ready-for-review", { agent: "devin", permissionMode: "bypassPermissions" });
+  await waitFor(statusIs(t.taskId, "retrying"), 15000, "retrying");
+  // Resume from the Inbox while it waits: yours goes at once, and fails the same way.
+  assert.equal((await api("POST", `/api/tasks/${t.taskId}/relaunch`, {})).ok, true);
+  await waitFor(async () => (await replies(t.taskId)).filter((m) => m.state === "error").length === 2 && !(await api("GET", "/api/state")).jobs.running.includes(t.taskId), 15000, "the second failure");
+  up();
+  await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "relaunched once Devin answers");
+  assert.ok(!eventsOf(t.taskId).some((e) => e.name === "retry-failed"));
+});
+
+test("a Devin prompt refused mid-session runs again in the same session, sent once", async (t0) => {
+  t0.after(up);
+  const t = await spawnTask("devin resumes", "stub:report=ready-for-review", { opts: { agent: "devin", permissionMode: "bypassPermissions" } });
+  await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "report");
+  await waitFor(idle(t.taskId), 5000, "idle");
+  const session = `dv-${stubLines(t.taskId).find((l) => l.argv).pid}`;
+  down("prompt");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "one more thing" })).ok, true);
+  await waitFor(statusIs(t.taskId, "retrying"), 15000, "retrying");
+  assert.equal((await replies(t.taskId)).at(-1).text, "Permission denied: Your IP address (203.0.113.7) is not on your team's IP allowlist. Ask your administrator to add it.");
+  up();
+  await waitFor(async () => (await replies(t.taskId)).at(-1).state === "done" && (await replies(t.taskId)).length === 2, 15000, "the turn again");
+  const calls = stubLines(t.taskId).filter((l) => l.rpc === "session/new" || l.rpc === "session/load").map((l) => [l.rpc, l.params.sessionId || ""]);
+  assert.deepEqual(calls, [["session/new", ""], ["session/load", session], ["session/load", session]], "the same session, not a fresh one from a briefing");
+  const run = (await api("GET", `/api/runs/${t.taskId}`)).run;
+  assert.equal(run.messages.filter((m) => m.role === "user" && m.text === "one more thing").length, 1, "the prompt shows once");
+  assert.equal(run.agentSessions.devin, session);
+});
+
+test("a Devin session Devin no longer has is yours, and the next turn starts a fresh one from a briefing", async (t0) => {
+  t0.after(up);
+  const t = await spawnTask("devin lost", "stub:report=ready-for-review", { opts: { agent: "devin", permissionMode: "bypassPermissions" } });
+  await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "report");
+  await waitFor(idle(t.taskId), 5000, "idle");
+  down("gone");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "carry on" })).ok, true);
+  await waitFor(statusIs(t.taskId, "agent-error"), 15000, "agent-error: waiting won't bring it back");
+  const run = (await api("GET", `/api/runs/${t.taskId}`)).run;
+  assert.equal((await replies(t.taskId)).at(-1).text, "Session not found");
+  assert.equal(run.agentSessions.devin, "", "forgotten");
+  assert.ok((await api("GET", "/api/inbox")).decisions.some((d) => d.taskId === t.taskId && d.kind === "resume"));
+  up();
+  assert.equal((await api("POST", `/api/tasks/${t.taskId}/relaunch`, {})).ok, true);
+  await waitFor(async () => (await replies(t.taskId)).at(-1).state === "done", 15000, "resumed");
+  const last = stubLines(t.taskId).filter((l) => l.rpc === "session/new" || l.rpc === "session/load").at(-1);
+  assert.equal(last.rpc, "session/new", "a new session, not the lost one");
+  const prompt = stubLines(t.taskId).filter((l) => l.prompt).at(-1).prompt;
+  assert.ok(prompt.includes("<instructions>") && prompt.includes("# Your earlier session is gone: carry on from this summary"), "with the instructions and a briefing");
+});
+
+test("Claude's API errors fail the turn in its words: one that passes is retried, a bad request is yours, and neither is nudged", async (t0) => {
+  t0.after(up);
+  down();
+  const t = await worker("claude offline", "stub:report=ready-for-review");
+  await waitFor(statusIs(t.taskId, "retrying"), 15000, "retrying");
+  const [failed] = await replies(t.taskId);
+  assert.deepEqual([failed.state, failed.text], ["error", "API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED)"]);
+  up();
+  await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "retried once its API answers");
+
+  down("bad");
+  const b = await worker("claude bad request", "stub:report=ready-for-review");
+  await waitFor(statusIs(b.taskId, "agent-error"), 15000, "agent-error");
+  assert.match((await replies(b.taskId))[0].text, /^API Error: 400/);
+  assert.ok(!eventsOf(b.taskId).some((e) => e.name === "nudged"), "no nudge");
+  const d = (await api("GET", "/api/inbox")).decisions.find((x) => x.taskId === b.taskId);
+  assert.equal(d.kind, "resume");
+  assert.match(d.text, /^agent-error: Claude failed: API Error: 400/);
+});
+
+test("an orchestrator's turn its agent fails goes again once the agent answers, ahead of what's queued", async (t0) => {
+  t0.after(up);
+  await waitFor(idle("orchestrator"), 15000, "orchestrator idle");
+  // What earlier tests left in the Default orchestrator's chat isn't this test's.
+  const from = (await api("GET", "/api/runs/orchestrator")).run.messages.length;
+  const orch = async () => (await api("GET", "/api/runs/orchestrator")).run.messages.slice(from);
+  down();
+  assert.equal((await api("POST", "/api/runs/orchestrator/followup", { text: "where are we" })).ok, true);
+  await waitFor(async () => (await orch()).some((m) => m.phase === "outcome" && m.text === "**agent-error** · Claude failed: API Error: Connection refused — a firewall or proxy may be blocking it (ECONNREFUSED). Bridge runs the turn again once Claude answers"), 15000, "the failure said");
+  assert.deepEqual((await replies("orchestrator")).at(-1).steps, [], "Claude's API error message isn't a step: the turn did nothing");
+  assert.equal((await api("POST", "/api/runs/orchestrator/followup", { text: "and then this" })).queued, true, "a message sent meanwhile waits for the retry");
+  up();
+  await waitFor(async () => (await orch()).filter((m) => m.role === "assistant" && m.state === "done").length >= 2 && (await idle("orchestrator")()), 15000, "the turn again, then the queued one");
+  const ms = await orch();
+  const at = (re) => ms.findIndex((m) => re.test(m.text || ""));
+  assert.ok(at(/^Retried automatically: Claude answers again/) >= 0);
+  assert.ok(at(/^where are we$/) < at(/^and then this$/), "the retried prompt first");
+  assert.equal(ms.filter((m) => m.text === "where are we").length, 1);
+  assert.ok(!ms.some((m) => m.role === "assistant" && m.state === "error"), "the failed try is gone with its prompt");
+});
+
+test("clearing an orchestrator chat that waits on a retry drops the retry: a message sent after goes at once", async (t0) => {
+  t0.after(up);
+  await waitFor(idle("orchestrator"), 15000, "orchestrator idle");
+  down();
+  assert.equal((await api("POST", "/api/runs/orchestrator/followup", { text: "where are we now" })).ok, true);
+  await waitFor(async () => (await api("GET", "/api/runs/orchestrator")).run.messages.some((m) => m.phase === "outcome" && /^\*\*agent-error\*\*/.test(m.text) && /Bridge runs the turn again/.test(m.text)), 15000, "the failure said");
+  await waitFor(idle("orchestrator"), 5000, "idle");
+  assert.equal((await api("POST", "/api/runs/orchestrator/clear")).ok, true);
+  // Claude still down: nothing is left checking whether it's back, to file its failure into the cleared chat.
+  const checks = anthropicChecks;
+  await new Promise((r) => setTimeout(r, 2000));
+  assert.equal(anthropicChecks, checks, "no retry left waiting");
+  up();
+  assert.notEqual((await api("POST", "/api/runs/orchestrator/followup", { text: "fresh start" })).queued, true, "nothing to wait for");
+  await waitFor(async () => (await replies("orchestrator")).at(-1).state === "done" && (await idle("orchestrator")()), 15000, "answered");
+  const ms = (await api("GET", "/api/runs/orchestrator")).run.messages;
+  assert.ok(!ms.some((m) => /^Retried automatically/.test(m.text || "")), "the cleared turn isn't run again");
+});
+
+test("a failed turn that leaves a new report ends the retry: the report stands", async (t0) => {
+  t0.after(up);
+  down();
+  const t = await worker("report while down", "stub:report=ready-for-review");
+  await waitFor(statusIs(t.taskId, "retrying"), 15000, "retrying");
+  fs.writeFileSync(path.join(DATA, "tasks", t.taskId, "report.md"), "---\nstatus: ready-for-review\n---\n## TL;DR\nDone by hand.\n");
+  assert.equal((await api("POST", `/api/tasks/${t.taskId}/relaunch`, {})).ok, true);
+  await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "the report stands");
+  await waitFor(idle(t.taskId), 5000, "idle");
+  const turns = argvOf(t.taskId).length;
+  up();
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.equal(argvOf(t.taskId).length, turns, "no retry after the report");
+});
+
+test("Cursor that dies offline fails in its stderr's words, and is retried once it lists its models again", async (t0) => {
+  t0.after(up);
+  down();
+  const t = await spawnTask("cursor offline", "stub:report=ready-for-review", { opts: { agent: "cursor", permissionMode: "bypassPermissions" } });
+  await waitFor(statusIs(t.taskId, "retrying"), 15000, "retrying");
+  assert.equal((await replies(t.taskId))[0].text, "Error: [unavailable] connect ECONNREFUSED 127.0.0.1:9");
+  up();
+  await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "the turn again");
+});
+
+test("spawn pins a worker to the model named for its agent, every turn on, and refuses one the agent doesn't list", async () => {
+  const spawned = (r) => r.out.split(/\s+/)[0];
+  const devin = cliAs({ BRIDGE_ROLE: "orchestrator" }, "spawn", "--repo", REPO, "--title", "on swe max", "--brief", "stub:report=ready-for-review", "--agent", "devin", "--agent-model", "swe-2-1-max", "--mode", "bypassPermissions");
+  assert.equal(devin.code, 0, devin.err);
+  const dv = spawned(devin);
+  await waitFor(statusIs(dv, "ready-for-review"), 15000, "report");
+  await waitFor(idle(dv), 5000, "idle");
+  assert.equal((await api("POST", `/api/runs/${dv}/followup`, { text: "again" })).ok, true);
+  await waitFor(() => argvOf(dv).length === 2, 10000, "the next turn");
+  await waitFor(idle(dv), 10000, "idle");
+  for (const a of argvOf(dv)) assert.equal(a[a.indexOf("--model") + 1], "swe-2-1-max");
+
+  const codex = cliAs({ BRIDGE_ROLE: "orchestrator" }, "spawn", "--repo", REPO, "--title", "on luna", "--brief", "stub:report=ready-for-review", "--agent", "codex", "--agent-model", "gpt-6-luna");
+  assert.equal(codex.code, 0, codex.err);
+  const cx = spawned(codex);
+  await waitFor(statusIs(cx, "ready-for-review"), 15000, "report");
+  assert.deepEqual(stubLines(cx).filter((l) => l.rpc === "thread/start" || l.rpc === "turn/start").map((l) => l.params.model), ["gpt-6-luna", "gpt-6-luna"]);
+
+  const cursor = cliAs({ BRIDGE_ROLE: "orchestrator" }, "spawn", "--repo", REPO, "--title", "on opus max", "--brief", "stub:report=ready-for-review", "--agent", "cursor", "--agent-model", "claude-opus-5-5-max");
+  assert.equal(cursor.code, 0, cursor.err);
+  const cu = spawned(cursor);
+  await waitFor(statusIs(cu, "ready-for-review"), 15000, "report");
+  const [cuArgv] = argvOf(cu);
+  assert.equal(cuArgv[cuArgv.indexOf("--model") + 1], "claude-opus-5-5-max");
+
+  // No --agent: the project's, Claude here, gets the model (it used to go to the other agents' slot).
+  const claude = cliAs({ BRIDGE_ROLE: "orchestrator" }, "spawn", "--repo", REPO, "--title", "on opus", "--brief", "stub:report=ready-for-review", "--agent-model", "opus");
+  assert.equal(claude.code, 0, claude.err);
+  const cl = spawned(claude);
+  await waitFor(statusIs(cl, "ready-for-review"), 15000, "report");
+  const [clArgv] = argvOf(cl);
+  assert.equal(clArgv[clArgv.indexOf("--model") + 1], "opus");
+  assert.equal((await api("GET", `/api/runs/${cl}`)).run.opts.model, "opus");
+
+  const before = fs.readdirSync(path.join(DATA, "tasks")).length;
+  const wrong = cliAs({ BRIDGE_ROLE: "orchestrator" }, "spawn", "--repo", REPO, "--title", "on a typo", "--brief", "x", "--agent", "devin", "--agent-model", "swe-9");
+  assert.equal(wrong.code, 1);
+  assert.equal(wrong.err.trim(), 'bridge: Devin has no model "swe-9". Its models: swe-2.1, glm-5.2');
+  assert.equal(fs.readdirSync(path.join(DATA, "tasks")).length, before, "nothing made for it");
+  const switched = cliAs({ BRIDGE_ROLE: "orchestrator" }, "agent", dv, "codex", "--model", "gpt-9");
+  assert.equal(switched.code, 1);
+  assert.match(switched.err, /Codex has no model "gpt-9". Its models: gpt-5, gpt-6-luna/);
+  assert.equal((await api("GET", `/api/runs/${dv}`)).run.opts.agent, "devin", "a refused switch changes nothing");
+  for (const id of [dv, cx, cu, cl]) await api("POST", `/api/runs/${id}/archive`, {});
+});
+
+test("every chat runs in its model's largest window (Claude's [1m], Codex's long context, Devin's 1M variant) unless it picks the standard one", async () => {
+  await api("GET", "/api/agents"); // the catalog, as the app fetches it when it connects
+  const big = await spawnTask("claude in 1M", "stub:report=ready-for-review");
+  const small = await spawnTask("claude in 200k", "stub:report=ready-for-review", { opts: { window: "standard" } });
+  const codex = await spawnTask("codex long", "stub:report=ready-for-review", { opts: { agent: "codex", agentModel: "gpt-5" } });
+  const devin = await spawnTask("devin 1M", "stub:report=ready-for-review", { opts: { agent: "devin", agentModel: "glm-5.2", permissionMode: "bypassPermissions" } });
+  for (const t of [big, small, codex, devin]) await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, t.taskId);
+  const flag = (argv, f) => argv[argv.indexOf(f) + 1];
+  const [b] = argvOf(big.taskId);
+  assert.equal(flag(b, "--model"), "opus[1m]", "Claude Code's 1M window: the model API lists the stub's opus at 1M");
+  assert.equal(JSON.parse(flag(b, "--settings")).autoCompactWindow, undefined);
+  const [s] = argvOf(small.taskId);
+  assert.equal(flag(s, "--model"), "opus");
+  assert.equal(JSON.parse(flag(s, "--settings")).autoCompactWindow, 200000, "the standard window compacts before 200k");
+  assert.equal((await replies(small.taskId)).at(-1).contextWindow, 200000, "and the meter reads 200k");
+  assert.deepEqual(argvOf(codex.taskId)[0], ["app-server", "-c", "model_context_window=872000"]);
+  assert.equal(flag(argvOf(devin.taskId)[0], "--model"), "glm-5-2-1m");
+  for (const t of [big, small, codex, devin]) await api("POST", `/api/runs/${t.taskId}/archive`, {});
+});
+
 test("a stop you ask for ends the turn as stopped, not as an error", async () => {
   const t = await spawnTask("stoppy", "stub:wait=30");
   await waitFor(async () => (await api("GET", "/api/state")).jobs.running.includes(t.taskId), 10000, "running");
@@ -682,7 +1116,7 @@ test("bridge spawn --repo resolves a relative path from where it's run", async (
 });
 
 test("a permission ask reaches the dashboard and the answer reaches the worker", async () => {
-  const t = await spawnTask("asky", "stub:ask\nstub:report=ready-for-review");
+  const t = await spawnTask("asky", "stub:ask\nstub:report=ready-for-review", { mode: "acceptEdits" });
   const ask = await waitFor(async () => {
     const r = (await api("GET", `/api/runs/${t.taskId}`)).run;
     return r && r.pendingAsk;
@@ -693,10 +1127,10 @@ test("a permission ask reaches the dashboard and the answer reaches the worker",
 });
 
 test("a permission prompt is an Inbox item until answered; always allow sends the agent's rules", async () => {
-  const t = await spawnTask("permy", "stub:ask=suggest\nstub:report=ready-for-review");
+  const t = await spawnTask("permy", "stub:ask=suggest\nstub:report=ready-for-review", { mode: "acceptEdits" });
   const item = await waitFor(async () => (await api("GET", "/api/inbox")).permissions.find((p) => p.runId === t.taskId), 10000, "inbox item");
   assert.equal(item.tool, "Bash");
-  assert.equal(item.command, "gh issue create --title stub", "a ticket write waits for you, even on full access");
+  assert.equal(item.command, "gh issue create --title stub", "a ticket write waits for you outside Bypass");
   assert.equal(item.always, true);
   assert.ok(item.title, "it names the chat");
   assert.ok((await api("GET", "/api/inbox")).counts.permissions >= 1);
@@ -752,11 +1186,10 @@ test("relay decides every prompt its workers raise, the ones you start too; off,
   await waitFor(statusIs(slack.taskId, "ready-for-review"), 15000, "slack report");
   assert.equal(logged().length, before + entries.length, "your OK on a Slack post isn't relay's to log");
 
-  // Relay off, on full access (the default): Claude Code's own prompts are answered, quietly; a ticket write and a question wait.
+  // Relay off, outside Bypass: a write you approve in the Inbox still shows you its exact payload. On Bypass (the default) every prompt but a question is answered, quietly.
   await relay(false);
   const quiet = logged().length;
-  // A write you approve in the Inbox still shows you its exact payload.
-  const w = await spawnTask("approve", "stub:report=needs-input\nstub:action=File the ticket stub:approve");
+  const w = await spawnTask("approve", "stub:report=needs-input\nstub:action=File the ticket stub:approve", { mode: "acceptEdits" });
   const action = await waitFor(async () => (await api("GET", "/api/inbox")).decisions.find((d) => d.taskId === w.taskId && d.kind === "action"), 15000, "action request");
   await waitFor(idle(w.taskId), 5000, "idle");
   assert.equal((await api("POST", `/api/decisions/${action.id}`, { action: "answer" })).ok, true);
@@ -766,12 +1199,12 @@ test("relay decides every prompt its workers raise, the ones you start too; off,
   await answered(w.taskId, /answer: allow"/);
   const ok = await spawnTask("bypass routine", "stub:ask=routine\nstub:report=ready-for-review");
   await answered(ok.taskId, /answer: allow"/);
-  const rm = await spawnTask("bypass rm", "stub:ask=rm\nstub:report=ready-for-review");
-  await answered(rm.taskId, /answer: deny \(Dangerous rm operation[^)]*Bridge: deleting data is a hard limit even with full access/);
-  const ticket = await spawnTask("bypass ticket", "stub:ask\nstub:report=ready-for-review");
-  const item = await waitFor(async () => (await api("GET", "/api/inbox")).permissions.find((p) => p.runId === ticket.taskId), 10000, "the ticket write waits");
-  assert.equal((await api("POST", `/api/runs/${ticket.taskId}/answer`, { askId: item.askId, behavior: "allow" })).ok, true);
-  await waitFor(statusIs(ticket.taskId, "ready-for-review"), 15000);
+  for (const kind of ["rm", "", "slack"]) {
+    const t = await spawnTask(`bypass ${kind || "ticket"}`, `stub:ask${kind ? `=${kind}` : ""}\nstub:report=ready-for-review`);
+    await answered(t.taskId, /answer: allow"/);
+    await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, `bypass ${kind || "ticket"} report`);
+    assert.ok(!(await api("GET", "/api/inbox")).permissions.some((p) => p.runId === t.taskId), `bypass ${kind || "ticket"}: nothing waits for you`);
+  }
   const question = await spawnTask("your question", "stub:ask=question\nstub:report=ready-for-review");
   await waitFor(async () => (await api("GET", `/api/runs/${question.taskId}`)).run.pendingAsk, 10000, "a question waits for you");
   await api("POST", `/api/runs/${question.taskId}/stop`);
@@ -899,7 +1332,7 @@ test("relay off: a plan you approve builds in your default mode, this turn and t
   assert.equal(await modeOf(back.taskId), "plan", "nothing approved, nothing switched");
 });
 
-test("Codex under relay: full access to build in; plan is its read-only sandbox, approved at the turn's end and resumed in full access; a steer queues; an agent switch moves the mode", async (t0) => {
+test("Codex under relay: full access to build in; plan is its read-only sandbox, approved at the turn's end and resumed in full access; a steer goes in through turn/steer; an agent switch moves the mode", async (t0) => {
   await relay(true);
   t0.after(() => relay(false));
   // Bridge can't decide Codex's prompts, and its accept-edits sandbox can't commit, push or write the report.
@@ -933,15 +1366,17 @@ test("Codex under relay: full access to build in; plan is its read-only sandbox,
   assert.equal(steps.find((s) => s.name === "ExitPlanMode").ask.state, "allowed");
   assert.equal(await modeOf(mid.taskId), "bypassPermissions");
 
-  // Codex's turn is one process with its prompt closed: a steer waits for the next turn.
+  // Codex takes a steer into the running turn (turn/steer), in the same process.
   const s = await spawnTask("codex steer", "stub:wait=2", { opts: { agent: "codex" } });
   await waitFor(async () => (await api("GET", "/api/state")).jobs.running.includes(s.taskId), 5000, "running");
   const r = await api("POST", `/api/runs/${s.taskId}/followup`, { text: "and the empty case", mode: "steer" });
-  assert.equal(r.steered, false);
-  assert.equal(r.queued, true);
-  await waitFor(() => stubLines(s.taskId).some((l) => l.prompt === "and the empty case"), 15000, "sent as the next turn");
-  assert.equal(argvOf(s.taskId).length, 2);
+  assert.equal(r.steered, true);
   await waitFor(idle(s.taskId), 10000, "idle");
+  assert.ok(stubLines(s.taskId).some((l) => l.rpc === "turn/steer"));
+  assert.equal(argvOf(s.taskId).length, 1);
+  const steered = (await messagesOf(s.taskId)).filter((m) => m.role === "assistant").pop();
+  assert.equal(steered.steps.find((x) => x.kind === "steer").state, "read");
+  assert.ok(steered.steps.some((x) => x.kind === "text" && x.text.includes("Steered: and the empty case")));
 });
 
 test("the GitHub feed as every gh account or one: ?account, Settings' default, unknown logins refused", async () => {
@@ -988,6 +1423,207 @@ test("subagents and background commands become tasks, apart from the parent's st
   assert.equal(out.text, "building...\ndone\n");
   assert.equal((await api("POST", `/api/runs/${t.taskId}/tasks/bg1/stop`)).status, 409, "a finished task can't be stopped");
   assert.equal((await api("GET", `/api/runs/${t.taskId}/tasks/nope/output`)).status, 404);
+});
+
+test("a background command that outlives the turn keeps the session's stdin: it can be stopped, and the turn it starts can still ask", async () => {
+  // Outside Bypass, so the ticket write its later turn makes asks you (on Bypass nothing would).
+  const t = await spawnTask("outlived", "stub:background=3\nstub:report=ready-for-review", { mode: "acceptEdits" });
+  const reply = async () => (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((x) => x.role === "assistant").pop();
+  await waitFor(async () => {
+    const m = await reply();
+    return m.state === "done" && (m.tasks || []).some((x) => x.id === "bg2" && x.status === "running");
+  }, 10000, "the turn's result, its command still running");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/tasks/bg2/stop`)).ok, true);
+  await waitFor(() => stubLines(t.taskId).some((l) => l.control && l.control.subtype === "stop_task" && l.control.task_id === "bg2"), 5000, "stop_task reaching the session");
+  const ask = await waitFor(async () => (await api("GET", `/api/runs/${t.taskId}`)).run.pendingAsk, 10000, "the later turn's ask");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/answer`, { askId: ask.id, behavior: "allow" })).ok, true);
+  await waitFor(idle(t.taskId), 10000, "the session ending after that turn");
+  const steps = JSON.stringify((await reply()).steps);
+  assert.ok(steps.includes("answer: allow"), steps);
+  assert.ok(!steps.includes("Stream closed"), steps);
+});
+
+/** A chat's messages, and the one stub process (argv line) its turns ran in. */
+const messagesOf = async (id) => (await api("GET", `/api/runs/${id}`)).run.messages;
+const resultOut = (id) => async () => {
+  const m = (await messagesOf(id)).filter((x) => x.role === "assistant")[0];
+  return m.state === "done" && (m.tasks || []).some((x) => x.id === "bg2" && x.status === "running");
+};
+
+test("a message sent while the session only waits on its background command is a turn of its own at once; the command ending in it is read by Claude's next turn, which can still ask", async () => {
+  const t = await spawnTask("steer-wait", "stub:background=60\nstub:report=ready-for-review", { mode: "acceptEdits" });
+  await waitFor(resultOut(t.taskId), 10000, "the turn's result, its command still running");
+  const r = await api("POST", `/api/runs/${t.taskId}/followup`, { text: "is it merged yet?", mode: "steer" });
+  assert.equal(r.started, true, "the waiting session takes the message now, not the queue");
+  const ask = await waitFor(async () => (await api("GET", `/api/runs/${t.taskId}`)).run.pendingAsk, 10000, "the ask of the turn that reads the command");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/answer`, { askId: ask.id, behavior: "allow" })).ok, true);
+  await waitFor(idle(t.taskId), 10000, "the session ending after that turn");
+  const msgs = await messagesOf(t.taskId);
+  const u = msgs.findIndex((m) => m.role === "user" && m.text === "is it merged yet?");
+  assert.ok(u > 0, "the message is its own, in the transcript");
+  const [mine, own] = [msgs[u + 1], msgs[u + 2]];
+  assert.equal(mine.role, "assistant");
+  assert.equal(mine.state, "done");
+  assert.ok(mine.steps.some((s) => s.kind === "text" && /^Steered: [\s\S]*is it merged yet\?$/.test(s.text)), JSON.stringify(mine.steps));
+  assert.equal(own.role, "assistant");
+  assert.equal(own.label, "background", "the turn Claude started by itself has a reply of its own");
+  assert.equal(own.state, "done");
+  assert.ok(JSON.stringify(own.steps).includes("answer: allow"));
+  assert.ok(!JSON.stringify(msgs).includes("Stream closed"));
+  const holders = msgs.filter((m) => (m.tasks || []).some((x) => x.id === "bg2"));
+  assert.equal(holders.length, 1, "one record, on the reply that started the command");
+  assert.equal(holders[0].tasks.find((x) => x.id === "bg2").status, "completed");
+  assert.equal(argvOf(t.taskId).length, 1, "every turn ran in the one process");
+});
+
+test("a waiting session takes one message at a time: the next one sent before its turn starts queues behind it", async () => {
+  const t = await spawnTask("two at once", "stub:background=60\nstub:report=ready-for-review", { mode: "acceptEdits" });
+  await waitFor(resultOut(t.taskId), 10000, "the turn's result, its command still running");
+  const [a, b] = await Promise.all([api("POST", `/api/runs/${t.taskId}/followup`, { text: "first" }), api("POST", `/api/runs/${t.taskId}/followup`, { text: "second" })]);
+  assert.ok(a.message && !a.queued, "the first goes in");
+  assert.equal(b.queued, true, "the second waits for the first's turn");
+  await waitFor(async () => (await messagesOf(t.taskId)).filter((m) => m.role === "assistant").length >= 3, 15000, "both answered");
+  await api("POST", `/api/runs/${t.taskId}/stop`);
+  await waitFor(idle(t.taskId), 10000, "stopped");
+  const replies = (await messagesOf(t.taskId)).filter((m) => m.role === "assistant");
+  assert.ok(!replies.some((m) => m.state === "running"), JSON.stringify(replies.map((m) => m.state)));
+});
+
+test("queue and interrupt-and-send while background work runs: the message goes in at the turn's end, or now, in the same process, and the work runs on", async () => {
+  const q = await spawnTask("queue-wait", "stub:background=60\nstub:wait=3\nstub:report=ready-for-review", { mode: "acceptEdits" });
+  await waitFor(async () => (await messagesOf(q.taskId)).some((m) => (m.tasks || []).some((x) => x.id === "bg2")), 10000, "the command started");
+  const r = await api("POST", `/api/runs/${q.taskId}/followup`, { text: "after this turn", mode: "queue" });
+  assert.equal(r.queued, true, "mid-turn, a queued message waits for the turn");
+  const ask = await waitFor(async () => (await api("GET", `/api/runs/${q.taskId}`)).run.pendingAsk, 15000, "the ask after the queued message's turn");
+  await api("POST", `/api/runs/${q.taskId}/answer`, { askId: ask.id, behavior: "allow" });
+  await waitFor(idle(q.taskId), 10000, "the session ending");
+  let msgs = await messagesOf(q.taskId);
+  assert.equal(msgs.filter((m) => m.role === "assistant")[0].state, "done", "the turn it waited for ended first");
+  const u = msgs.findIndex((m) => m.role === "user" && m.text === "after this turn");
+  assert.ok(u > 0 && msgs[u + 1].role === "assistant" && JSON.stringify(msgs[u + 1].steps).includes("Steered:"), "its own turn, before the command's");
+  assert.equal(argvOf(q.taskId).length, 1, "taken by the same process, not after it");
+
+  const i = await spawnTask("interrupt-wait", "stub:background=60\nstub:wait=30\nstub:report=ready-for-review", { mode: "acceptEdits" });
+  await waitFor(async () => (await messagesOf(i.taskId)).some((m) => (m.tasks || []).some((x) => x.id === "bg2")), 10000, "the command started");
+  assert.equal((await api("POST", `/api/runs/${i.taskId}/followup`, { text: "do this instead", mode: "interrupt" })).interrupted, true);
+  const ask2 = await waitFor(async () => (await api("GET", `/api/runs/${i.taskId}`)).run.pendingAsk, 15000, "the ask after the interrupt's message");
+  assert.ok(stubLines(i.taskId).some((l) => l.control && l.control.subtype === "interrupt" && l.control.spare_background_tasks === true), "an interrupt, not a kill");
+  await api("POST", `/api/runs/${i.taskId}/answer`, { askId: ask2.id, behavior: "allow" });
+  await waitFor(idle(i.taskId), 10000, "the session ending");
+  msgs = await messagesOf(i.taskId);
+  const first = msgs.filter((m) => m.role === "assistant")[0];
+  assert.equal(first.state, "stopped", "the interrupted turn ends as stopped");
+  assert.equal(first.error, undefined);
+  assert.equal(first.tasks.find((x) => x.id === "bg2").status, "completed", "its background command ran on");
+  assert.ok(msgs.some((m) => m.role === "user" && m.text === "do this instead"));
+  assert.equal(argvOf(i.taskId).length, 1);
+});
+
+test("a Codex background terminal keeps its app server: a message goes into it as the next turn, and the terminal's end is reported", async () => {
+  const t = await spawnTask("codex terminal", "stub:bgterm=4", { opts: { agent: "codex" } });
+  await waitFor(async () => {
+    const m = (await messagesOf(t.taskId)).find((x) => x.role === "assistant");
+    return m && m.state === "done" && (m.tasks || []).some((x) => x.id === "ex1" && x.status === "running" && x.type === "bash" && x.background);
+  }, 10000, "the turn done, its terminal running");
+  assert.ok((await api("GET", "/api/state")).jobs.running.includes(t.taskId), "the app server stays for its terminal");
+  const r = await api("POST", `/api/runs/${t.taskId}/followup`, { text: "and then?" });
+  assert.ok(r.message && !r.queued, "a message goes into it, not the queue");
+  await waitFor(idle(t.taskId), 15000, "the app server gone once the terminal ended");
+  const msgs = await messagesOf(t.taskId);
+  const u = msgs.findIndex((m) => m.role === "user" && m.text === "and then?");
+  assert.ok(u > 0 && msgs[u + 1].role === "assistant" && msgs[u + 1].state === "done");
+  const holders = msgs.filter((m) => (m.tasks || []).some((x) => x.id === "ex1"));
+  assert.equal(holders.length, 1);
+  assert.equal(holders[0].tasks.find((x) => x.id === "ex1").status, "completed");
+  assert.equal(argvOf(t.taskId).length, 1, "both turns in one app server");
+  assert.equal(stubLines(t.taskId).filter((l) => l.rpc === "turn/start").length, 2);
+  const prompts = stubLines(t.taskId).filter((l) => typeof l.prompt === "string").map((l) => l.prompt);
+  assert.match(prompts[0], /BYPASS/);
+  assert.doesNotMatch(prompts[1], /BYPASS/, "the session already heard it's on Bypass");
+});
+
+test("a chat tuned otherwise while its process waits on a terminal queues for a new process", async () => {
+  await api("GET", "/api/agents"); // the catalog its windows come from, as the app's picker loads it
+  const t = await spawnTask("codex retuned", "stub:bgterm=3", { opts: { agent: "codex", agentModel: "gpt-6-luna" } });
+  await waitFor(async () => {
+    const m = (await messagesOf(t.taskId)).find((x) => x.role === "assistant");
+    return m && m.state === "done" && (m.tasks || []).some((x) => x.id === "ex1" && x.status === "running");
+  }, 10000, "the turn done, its terminal running");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/opts`, { opts: { window: "standard" } })).ok, true);
+  const r = await api("POST", `/api/runs/${t.taskId}/followup`, { text: "in the standard window" });
+  assert.equal(r.queued, true, "not into the process launched on the largest window");
+  await waitFor(() => argvOf(t.taskId).length === 2, 15000, "a new app server for it");
+  await waitFor(idle(t.taskId), 15000, "idle");
+  const [first, second] = argvOf(t.taskId).map((a) => a.find((x) => /^model_context_window=/.test(x)));
+  assert.notEqual(first, second);
+});
+
+test("steers Codex refuses, its turn over first, go in as the next turns, in the order sent", async () => {
+  const t = await spawnTask("codex late steer", "stub:wait=5\nstub:steerlate", { opts: { agent: "codex" } });
+  await waitFor(() => fs.existsSync(ENV.STUB_LOG) && stubLines(t.taskId).some((l) => l.rpc === "turn/start"), 10000, "the turn running");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "one more thing", mode: "steer" })).steered, true);
+  await api("POST", `/api/runs/${t.taskId}/followup`, { text: "and another", mode: "steer" });
+  await waitFor(() => stubLines(t.taskId).some((l) => typeof l.prompt === "string" && l.prompt.includes("and another")), 20000, "the refused steers sent as turns");
+  await waitFor(idle(t.taskId), 15000, "idle");
+  const prompts = stubLines(t.taskId).filter((l) => typeof l.prompt === "string").map((l) => l.prompt);
+  assert.ok(prompts.findIndex((p) => p.includes("one more thing")) < prompts.findIndex((p) => p.includes("and another")), prompts.join(" | "));
+  const msgs = await messagesOf(t.taskId);
+  const replies = msgs.filter((m) => m.role === "assistant");
+  assert.ok(replies.length >= 2 && replies.every((m) => m.state === "done"), JSON.stringify(replies.map((m) => m.state)));
+  assert.equal(replies[0].steps.find((x) => x.kind === "steer").state, "unread");
+  assert.ok(msgs.some((m) => m.role === "user" && m.text === "one more thing"));
+});
+
+test("resumed, Claude settles what the last process left before reading the prompt: no stray task, and the turn can still ask", async () => {
+  const t = await spawnTask("resume-left", "stub:background=60", { mode: "acceptEdits" });
+  await waitFor(resultOut(t.taskId), 10000, "the command running");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/stop`)).ok, true);
+  await waitFor(idle(t.taskId), 10000, "stopped");
+  assert.equal((await messagesOf(t.taskId)).find((m) => (m.tasks || []).length).tasks.find((x) => x.id === "bg2").status, "stopped");
+  await api("POST", `/api/runs/${t.taskId}/followup`, { text: "stub:resume-notice=bg2\nstub:ask" });
+  const ask = await waitFor(async () => (await api("GET", `/api/runs/${t.taskId}`)).run.pendingAsk, 10000, "the turn's ask, stdin still open");
+  await api("POST", `/api/runs/${t.taskId}/answer`, { askId: ask.id, behavior: "allow" });
+  await waitFor(idle(t.taskId), 10000, "done");
+  const msgs = await messagesOf(t.taskId);
+  const holders = msgs.filter((m) => (m.tasks || []).some((x) => x.id === "bg2"));
+  assert.equal(holders.length, 1, "no second record (an unnamed Subagent) on the new reply");
+  assert.match(holders[0].tasks.find((x) => x.id === "bg2").summary || "", /previous session ended/);
+  const last = msgs.filter((m) => m.role === "assistant").pop();
+  assert.equal(last.state, "done");
+  assert.ok(JSON.stringify(last.steps).includes("answer: allow"));
+});
+
+test("AskUserQuestion and ExitPlanMode reach you while a background command runs, before the turn's result and after it, in a resumed session too", async () => {
+  const t = await spawnTask("asks-bg", "stub:background=60");
+  await waitFor(resultOut(t.taskId), 10000, "the command running");
+  await api("POST", `/api/runs/${t.taskId}/stop`);
+  await waitFor(idle(t.taskId), 10000, "stopped");
+  // Resumed (Claude settles the last process's task first), the turn starts a command, then asks: before its result.
+  await api("POST", `/api/runs/${t.taskId}/followup`, { text: "stub:resume-notice=bg2\nstub:background=2,bg3\nstub:ask=question\nstub:after=plan" });
+  const pending = (tool) => waitFor(async () => {
+    const a = (await api("GET", `/api/runs/${t.taskId}`)).run.pendingAsk;
+    return a && a.tool === tool && a;
+  }, 10000, `${tool} waiting for you`);
+  const q = await pending("AskUserQuestion");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/answer`, { askId: q.id, behavior: "allow", answers: { "Which store?": "Postgres" } })).ok, true);
+  // After the result the command ends, and the turn Claude starts by itself asks for a plan's approval.
+  const p = await pending("ExitPlanMode");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/answer`, { askId: p.id, behavior: "allow" })).ok, true);
+  await waitFor(idle(t.taskId), 10000, "done");
+  const said = JSON.stringify(await messagesOf(t.taskId));
+  assert.match(said, /answer: allow answers: \{\\"Which store\?\\":\\"Postgres\\"\}/);
+  assert.equal((said.match(/answer: allow/g) || []).length, 2);
+  assert.ok(!said.includes("Stream closed"), said);
+});
+
+test("a /loop's scheduled prompt fires in the same process: stdin stays open for it, and it gets a reply of its own", async () => {
+  const t = await spawnTask("looped", "stub:loop=3\nstub:report=ready-for-review");
+  await waitFor(async () => (await messagesOf(t.taskId)).filter((m) => m.role === "assistant").length >= 2, 15000, "the scheduled turn");
+  await waitFor(idle(t.taskId), 10000, "the session ending once nothing is scheduled");
+  const replies = (await messagesOf(t.taskId)).filter((m) => m.role === "assistant");
+  assert.equal(replies[1].label, "scheduled");
+  assert.ok(replies[1].steps.some((s) => s.text === "Scheduled check ran."));
+  assert.equal(argvOf(t.taskId).length, 1);
 });
 
 /** The app's Delta.apply (app/Sources/Bridge/Core.swift), for the test below. */
@@ -1323,6 +1959,12 @@ test("cleanup refuses unpushed work, removes with --force, keeps the branch", as
   assert.match(refused.err, /unpushed/);
   assert.ok(fs.existsSync(t.worktree));
 
+  // An orchestrator never forces it, through bin/bridge or the route.
+  const orch = (await api("POST", "/api/projects/default/orchestrator", {})).runId;
+  assert.match(cliAs({ BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: orch }, "cleanup", t.taskId, "--force").err, /cleanup --force is the app's/);
+  assert.equal((await api("POST", `/api/tasks/${t.taskId}/cleanup`, { force: true, by: orch })).status, 409, "force is the app's");
+  assert.ok(fs.existsSync(t.worktree), "worktree kept");
+
   const forced = cli("cleanup", t.taskId, "--force");
   assert.equal(forced.code, 0, forced.err);
   assert.ok(!fs.existsSync(t.worktree));
@@ -1641,6 +2283,13 @@ test("bridge archive|unarchive|stop|rename: an orchestrator's, within its scope;
   assert.equal((await summary(t.taskId)).task.title, "Renamed by orchestrator");
   assert.equal(as("orchestrator", defaultOrch, "rename", t.taskId, "Renamed again").code, 0);
   assert.equal((await summary(t.taskId)).task.title, "Renamed again");
+  // The app renames any chat but an orchestrator: one that isn't a task keeps its name on the run.
+  const now = Math.floor(Date.now() / 1000);
+  fs.writeFileSync(path.join(DATA, "runs", "thread-chat.json"), JSON.stringify({ runId: "thread-chat", who: "Jordan Lee", text: "Export drops a row", createdAt: now, updatedAt: now, opts: {}, messages: [] }));
+  assert.equal((await api("POST", "/api/runs/thread-chat/title", { title: "  CSV   export " })).title, "CSV export");
+  assert.equal((await summary("thread-chat")).title, "CSV export");
+  assert.equal((await api("GET", "/api/sessions")).sessions.find((x) => x.id === "thread-chat").title, "CSV export", "the roster's name too");
+  assert.match((await api("POST", `/api/runs/${orchId}/title`, { title: "Mine" })).error, /project's name/);
 
   // Archive with --delete-worktree refuses on uncommitted work (no force from an orchestrator).
   fs.writeFileSync(path.join(t.worktree, "wip.txt"), "wip\n");
@@ -1713,6 +2362,188 @@ test("bridge move: an orchestrator's, within its scope, through every board colu
   // The default orchestrator sees every project.
   assert.equal(as("orchestrator", defaultOrch, "move", t.taskId, "done").code, 0);
   assert.deepStrictEqual(await card(t.taskId), ["done", false]);
+});
+
+test("an orchestrator writes only in its own project: every bin/bridge write refuses another project's chats and repos (403); Default's reaches every project", async () => {
+  const proj = (await api("GET", "/api/projects")).projects.find((p) => p.path === REPO);
+  const mine = (await api("POST", `/api/projects/${proj.id}/orchestrator`, {})).runId;
+  const wide = (await api("POST", "/api/projects/default/orchestrator", {})).runId;
+  // Another project, and a repo that is in none (so Default's).
+  const other = path.join(tmp, "scope-other");
+  const loose = path.join(tmp, "scope-loose");
+  for (const dir of [other, loose]) {
+    fs.mkdirSync(dir, { recursive: true });
+    git(["init", "-q", "-b", "main"], dir);
+    git(["-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"], dir);
+  }
+  const otherProj = (await api("POST", "/api/projects", { path: other })).project;
+  const far = (await api("POST", `/api/projects/${otherProj.id}/orchestrator`, {})).runId;
+  // bin/bridge as an orchestrator, async: a run of synchronous calls lets the API's keep-alive socket go stale.
+  const as = (id, project, ...args) =>
+    new Promise((resolve) => execFile(process.execPath, [path.join(ROOT, "bin", "bridge"), ...args], { env: { ...ENV, BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: id, BRIDGE_PROJECT: project } }, (e, out, err) => resolve({ code: e ? e.code : 0, out, err })));
+  const summary = async (id) => (await api("GET", "/api/runs")).runs.find((r) => r.runId === id);
+  const taskCount = async () => (await api("GET", "/api/tasks")).tasks.length;
+
+  const t = await spawnTask("scoped worker", "stub:report=needs-input\nstub:question=Which store?");
+  await waitFor(statusIs(t.taskId, "needs-input"), 15000, "report");
+  await waitFor(idle(t.taskId), 10000, "turn over");
+  const d = (await api("GET", "/api/inbox")).decisions.find((x) => x.taskId === t.taskId);
+  const thread = "https://acme.slack.com/archives/C0SCOPE01/p1798000000000100";
+  const html = path.join(tmp, "scope.html");
+  fs.writeFileSync(html, "<!doctype html><title>x</title>\n");
+
+  // Every route bin/bridge writes to (policy.js BRIDGE_WRITES and ORCHESTRATOR_WRITES), on project A's chat or repo.
+  const routes = [
+    ["/api/tasks", { repo: REPO, title: "far spawn", brief: "x", start: false }],
+    ["/api/runs", { text: thread, project: proj.id }],
+    [`/api/runs/${t.taskId}/followup`, { text: "from afar", mode: "steer" }],
+    [`/api/runs/${t.taskId}/agent`, { agent: "codex" }],
+    [`/api/runs/${t.taskId}/artifact`, { path: html }],
+    [`/api/tasks/${t.taskId}/relaunch`, {}],
+    [`/api/tasks/${t.taskId}/declare`, { state: "phase", text: "x" }],
+    [`/api/tasks/${t.taskId}/plan`, { op: "set", args: ["x"] }],
+    [`/api/tasks/${t.taskId}/merge`, {}],
+    [`/api/decisions/${d.id}`, { action: "dismiss" }],
+    [`/api/runs/${t.taskId}/title`, { title: "far" }],
+    [`/api/runs/${t.taskId}/pin`, { pinned: true }],
+    [`/api/runs/${t.taskId}/board`, { column: "done" }],
+    [`/api/runs/${t.taskId}/stop`, {}],
+    [`/api/tasks/${t.taskId}/cleanup`, {}],
+    [`/api/runs/${t.taskId}/archive`, { archived: true }],
+  ];
+  // Routes that act only on the orchestrator's own chat: `by` must be an orchestrator's.
+  const own = [
+    ["/api/inbox/ask", { question: "far ask" }],
+    ["/api/inbox/todo", { text: "far todo" }],
+  ];
+  process.env.BRIDGE_DATA_DIR = DATA;
+  const { BRIDGE_WRITES, ORCHESTRATOR_WRITES } = require("../server/policy");
+  for (const re of [...BRIDGE_WRITES, ...ORCHESTRATOR_WRITES]) {
+    const verbs = (/\(([\w|]+)\)\$$/.exec(re.source) || [])[1];
+    for (const v of verbs ? verbs.split("|") : [""]) assert.ok([...routes, ...own].some(([p]) => re.test(p) && (!v || p.endsWith(`/${v}`))), `${re} ${v}: a bin/bridge write route this test doesn't scope`);
+  }
+  for (const [p, body] of own) {
+    const r = await api("POST", p, { ...body, by: t.taskId });
+    assert.equal(r.status, 403, `${p}: ${r.error}`);
+    assert.match(r.error, /only an orchestrator/, p);
+  }
+
+  const before = await taskCount();
+  for (const [p, body] of routes) {
+    const r = await api("POST", p, { ...body, by: far });
+    assert.equal(r.status, 403, `${p}: ${r.error}`);
+    assert.match(r.error, /outside this orchestrator's \(.+\): only that project's orchestrator/, p);
+  }
+  // Nothing moved: no task or chat made, the worker untouched.
+  assert.equal(await taskCount(), before);
+  assert.ok(!(await summary("1798000000.000100")), "no chat for the thread");
+  const s = await summary(t.taskId);
+  assert.deepStrictEqual([s.task.title, s.board || "", !!s.pinned, !!s.archived, s.agent || "claude"], ["scoped worker", "", false, false, "claude"]);
+  assert.equal((await api("GET", "/api/inbox")).decisions.find((x) => x.id === d.id).state, "open");
+  assert.ok(fs.existsSync(t.worktree));
+
+  // bin/bridge sends the orchestrator's id on every write, so the same holds there.
+  for (const args of [["spawn", "--repo", REPO, "--title", "x", "--brief", "x", "--no-start"], ["followup", t.taskId, "hi"], ["agent", t.taskId, "codex"], ["relaunch", t.taskId], ["declare", "--task", t.taskId, "phase", "x"], ["plan", "--task", t.taskId, "set", "x"], ["artifact", "--task", t.taskId, html], ["decide", d.id, "Redis"], ["defer", d.id, "2099-01-01"], ["dismiss", d.id], ["cleanup", t.taskId], ["merge", t.taskId]]) {
+    const r = await as(far, otherProj.id, ...args);
+    assert.equal(r.code, 1, `${args[0]}: ${r.out}`);
+    assert.match(r.err, /outside this orchestrator's/, args[0]);
+  }
+  // A repo in no project is Default's: a project's orchestrator can't start a worker there.
+  assert.match((await as(mine, proj.id, "spawn", "--repo", loose, "--title", "x", "--brief", "x", "--no-start")).err, /scope-loose is in project default, outside/);
+  assert.match((await as(mine, proj.id, "agent", far, "codex")).err, /another orchestrator/);
+  assert.equal(await taskCount(), before);
+
+  // Inside its project every route works (a 403 nowhere); without --repo it spawns in its own checkout.
+  let r = await as(mine, proj.id, "spawn", "--title", "own repo", "--brief", "x", "--no-start");
+  assert.equal(r.code, 0, r.err);
+  assert.equal(meta(r.out.split(/\s/)[0]).repo, REPO);
+  for (const [p, body] of routes) assert.notEqual((await api("POST", p, { ...body, by: mine })).status, 403, p);
+  assert.equal((await summary("1798000000.000100")).project, proj.id, "the thread's worker is in its project");
+  await waitFor(idle("1798000000.000100"), 15000, "slack worker done");
+  // A thread already worked in project A stays A's; a new one starts in the caller's own project.
+  assert.match((await as(far, otherProj.id, "slack", thread)).err, /outside this orchestrator's/);
+  r = await as(far, otherProj.id, "slack", "https://acme.slack.com/archives/C0SCOPE01/p1798000000000200");
+  assert.equal(r.code, 0, r.err);
+  assert.equal((await summary("1798000000.000200")).project, otherProj.id);
+  await waitFor(idle("1798000000.000200"), 15000, "far slack worker done");
+
+  // The default orchestrator reaches every project, and repos in none.
+  for (const repo of [other, loose]) {
+    r = await as(wide, "default", "spawn", "--repo", repo, "--title", "wide", "--brief", "x", "--no-start");
+    assert.equal(r.code, 0, r.err);
+  }
+  for (const [p, body] of routes) assert.notEqual((await api("POST", p, { ...body, by: wide })).status, 403, p);
+  await waitFor(idle(t.taskId), 15000, "worker idle");
+});
+
+test("a session can't pass as the app: a Codex worker's writes to app-only routes are refused, and an orchestrator's carry its own id whatever it sends", async (t0) => {
+  if (spawnSync("lsof", ["-v"]).error) return t0.skip("lsof isn't installed: server/caller.js can't trace a request to its session here");
+  const proj = (await api("GET", "/api/projects")).projects.find((p) => p.path === REPO);
+  const orch = (await api("POST", `/api/projects/${proj.id}/orchestrator`, {})).runId;
+  const other = path.join(tmp, "caller-other");
+  fs.mkdirSync(other, { recursive: true });
+  git(["init", "-q", "-b", "main"], other);
+  git(["-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"], other);
+  await api("POST", "/api/projects", { path: other });
+  const far = await api("POST", "/api/tasks", { repo: other, title: "far chat", brief: "x", start: false });
+  const mine = await spawnTask("caller target", "x", { start: false });
+  const title = async (id) => (await api("GET", "/api/runs")).runs.find((r) => r.runId === id).task.title;
+  const said = (id) => Object.fromEntries(stubLines(id).filter((l) => l.post).map((l) => [l.post, l.said]));
+  const tasksIn = async (repo) => (await api("GET", "/api/tasks")).tasks.filter((x) => x.worktree && x.worktree.startsWith(repo)).length;
+
+  // A Codex worker (no guard hook) writes to the app's routes from a tool call, as it could under relay's full access.
+  const appOnly = [
+    ["/api/config", { harness: { mcpWaitSec: 50 } }],
+    [`/api/projects/${proj.id}`, { relay: true }],
+    ["/api/inbox/bulk", { action: "approve", ids: [] }],
+    ["/api/schedules", { name: "x", prompt: "x", when: { every: "day", at: "09:00" } }],
+    ["/api/customize/config/codex", { text: "model = \"x\"\n" }],
+    [`/api/runs/${mine.taskId}/share`, { artifact: "a", to: "gist" }],
+  ];
+  // Open routes that still say who sent them: an orchestrator's ask is yours to answer, and only the app forces a cleanup.
+  const ask = (await api("POST", "/api/inbox/ask", { by: orch, question: "Keep the old route?" })).decision;
+  const dirty = await spawnTask("caller dirty", "x", { start: false });
+  fs.writeFileSync(path.join(dirty.worktree, "wip.txt"), "unsaved\n");
+  const attributed = [`stub:post=/api/decisions/${ask.id} {"action":"answer","answer":"yes"}`, `stub:post=/api/tasks/${dirty.taskId}/cleanup {"force":true}`];
+  const brief = [...appOnly.map(([p, b]) => `stub:post=${p} ${JSON.stringify(b)}`), ...attributed, `stub:post=/api/runs/${mine.taskId}/title {"title":"from a worker"}`, `stub:post=/api/tasks/${mine.taskId}/plan {"op":"set","args":["from codex"]}`, "stub:report=ready-for-review"].join("\n");
+  const w = await spawnTask("codex caller", brief, { opts: { agent: "codex" } });
+  await waitFor(statusIs(w.taskId, "ready-for-review"), 20000, "codex worker's report");
+  await waitFor(idle(w.taskId), 10000, "codex worker idle");
+  const got = said(w.taskId);
+  for (const [p] of appOnly) assert.match(got[p] || "", /^403 .*is the app's: a session writes only through bin\/bridge/, p);
+  assert.match(got[`/api/runs/${mine.taskId}/title`], /^403 .*is the orchestrator's/);
+  assert.match(got[`/api/decisions/${ask.id}`], /^403 .*Alex's to answer, in the Inbox/);
+  assert.match(got[`/api/tasks/${dirty.taskId}/cleanup`], /^409 /, "a worker's force is no force");
+  assert.ok(fs.existsSync(dirty.worktree));
+  assert.equal((await api("GET", "/api/inbox")).decisions.find((x) => x.id === ask.id).state, "open");
+  assert.match(got[`/api/tasks/${mine.taskId}/plan`], /^200 /, "bin/bridge's routes still work");
+  // Nothing it asked for happened; the app still can.
+  const state = await api("GET", "/api/state");
+  assert.equal(state.config.harness.mcpWaitSec, 30);
+  assert.equal(state.meta.projects.find((x) => x.id === proj.id).relay, false);
+  assert.equal(await title(mine.taskId), "caller target");
+  assert.equal((await api("POST", "/api/config", { harness: { mcpWaitSec: 30 } })).ok, true, "the app's own request passes");
+
+  // An orchestrator's tool call is its own whatever `by` it sends, or none: kept to its project.
+  await api("POST", `/api/runs/${orch}/followup`, {
+    text: [
+      `stub:post=/api/runs/${far.taskId}/title {"title":"no by"}`,
+      `stub:post=/api/runs/${far.taskId}/followup {"text":"forged","by":"orchestrator"}`,
+      `stub:post=/api/tasks {"repo":${JSON.stringify(other)},"title":"x","brief":"x","start":false}`,
+      `stub:post=/api/runs/${mine.taskId}/title {"title":"Renamed in a turn"}`,
+    ].join("\n"),
+  });
+  await waitFor(async () => Object.keys(said(orch)).length === 4, 15000, "the orchestrator's writes");
+  await waitFor(idle(orch), 10000, "orchestrator idle");
+  const o = said(orch);
+  for (const p of [`/api/runs/${far.taskId}/title`, `/api/runs/${far.taskId}/followup`, "/api/tasks"]) assert.match(o[p], /^403 .*outside this orchestrator's/, p);
+  assert.match(o[`/api/runs/${mine.taskId}/title`], /^200 /);
+  assert.equal(await title(far.taskId), "far chat");
+  assert.equal(await title(mine.taskId), "Renamed in a turn");
+  assert.equal(await tasksIn(other), 1, "only the chat the app made");
+  // The app still can: its dismissal files a to-do, ticked off here.
+  assert.equal((await api("POST", `/api/decisions/${ask.id}`, { action: "dismiss" })).ok, true);
+  assert.equal((await api("POST", "/api/todos/done", { key: `dismissed:${ask.id}` })).ok, true);
 });
 
 test("bridge plan: a worker's task list, set, ticked and shown on its session", async () => {

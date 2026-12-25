@@ -13,13 +13,14 @@
  * Off, nothing goes to the orchestrator and every prompt waits for you. The
  * orchestrator chat itself is yours either way.
  *
- * Hard limits hold either way: nothing here ever allows a Slack write, a
+ * Relay's hard limits hold either way: it never allows a Slack write, a
  * force-push to main, deleting data, an --admin merge or a merge on red CI.
  *
- * A session on "Bypass permissions" (the hook's `permission_mode`) has full
- * access either way: its routine writes pass, the destructive hard limits are
- * refused with a reason, and Slack, Linear and doc writes ask with the exact
- * payload.
+ * A session on "Bypass permissions" (the hook's `permission_mode`) is held
+ * back by nothing here, relay or not: every write passes, Slack, Linear,
+ * docs, merges and deletes included, and the agent's own judgment decides.
+ * Only the guard's rails (secrets, kills) and Bridge's own API and state
+ * still refuse it, outside this file.
  */
 
 const { clip } = require("./text");
@@ -36,7 +37,7 @@ const covers = (meta, project) => !!(meta && project && project.relay === true);
  */
 const working = (agent = "claude") => (agent === "claude" ? "acceptEdits" : "bypassPermissions");
 
-/** Policy categories that write as you: Slack and the other chat writes (chat), Linear and issues (tickets), docs. They always ask: relay allows tickets and docs with the exact payload logged; a chat write always waits for you, on its card. */
+/** Policy categories that write as you: Slack and the other chat writes (chat), Linear and issues (tickets), docs. Outside Bypass they always ask: relay allows tickets and docs with the exact payload logged; a chat write always waits for you, on its card. */
 const HARD = new Set(["chat", "tickets", "docs"]);
 const MAIN = /^(main|master|trunk|develop|production|release)$/;
 
@@ -48,27 +49,27 @@ const MAIN = /^(main|master|trunk|develop|production|release)$/;
  *
  *                hard limit  Slack/Linear/docs  gh pr merge  the rest
  *   relay off    ask         ask                ask          ask
- *   + bypass     deny        ask                pass         pass
- *   relay on     deny        ask                deny         pass on bypass, else ask
+ *   relay on     deny        ask                deny         ask
+ *   bypass       pass        pass               pass         pass
  *
  * With relay on, the remaining asks are Bridge's (live(), from jobs.onAsk),
  * which allows them (Linear and doc writes with their exact payload logged),
  * except Slack and the other chat writes, which wait for you.
  */
 function gate(on, { category, hard = "", bypass = false } = {}) {
-  if (hard) return on || bypass ? "deny" : "ask";
+  if (bypass) return "allow";
+  if (hard) return on ? "deny" : "ask";
   if (HARD.has(category)) return "ask";
-  if (on && category === "prMerge") return "deny";
-  return bypass ? "allow" : "ask";
+  return on && category === "prMerge" ? "deny" : "ask";
 }
 
-/** Why gate() refused a call, for the model to act on: a hard limit, else a merge with relay on. `what` is the call, `relay` whether relay covers the chat. */
-function denyReason(user = "the user", { hard = "", what = "this call", relay = false } = {}) {
-  const limit = relay ? "a hard limit while relay is on" : "a hard limit even with full access";
+/** Why gate() refused a call (only relay refuses), for the model to act on: a hard limit, else a merge. `what` is the call. */
+function denyReason(user = "the user", { hard = "", what = "this call" } = {}) {
+  const limit = "a hard limit while relay is on";
   const later = `or list it under Action requests for ${user}`;
   if (hard === "main") return `${what} can force-push to main or master (or a branch Bridge can't tell), ${limit}. Push to your own branch by name (\`git push --force-with-lease origin <branch>\`), ${later}.`;
   if (hard === "deletes") return `${what} deletes data, ${limit}. Keep it (commit or stash first, use a new branch or a fresh worktree), ${later}.`;
-  if (hard === "admin") return `${what} merges past required checks (--admin), ${limit}. Merge without --admin once CI is green${relay ? " (`bridge merge <task-id>`)" : ""}.`;
+  if (hard === "admin") return `${what} merges past required checks (--admin), ${limit}. Merge without --admin once CI is green (\`bridge merge <task-id>\`).`;
   return "Relay is on: merge with `bridge merge <task-id>` instead; it merges only when CI is green.";
 }
 
@@ -144,14 +145,15 @@ function routine({ tool, input = {}, verdict = null, requiresUser = false, reaso
  *   reason        Claude Code's reason for asking (its own prompts)
  *   detail        the call in one line, for the log
  *
- * Relay off waits for you unless the turn has full access, which answers
- * Claude Code's own prompts (they still come for an rm it can't check). Relay
- * on decides everything but a Slack write, which waits for you on its card in
- * every mode: routine calls and Linear and doc writes are allowed (the writes
- * logged with their exact payload), a plan is approved (jobs.js then switches
- * the session to its working mode), hard limits are refused with the reason,
- * and a question with no recommended option goes back to the agent to settle
- * and report.
+ * A turn on Bypass permissions is held back by nothing: the guard asks
+ * nothing there, and whatever Claude Code itself still asks (an rm it can't
+ * check) goes ahead, but for a question or plan only a person can answer.
+ * Otherwise relay off waits for you. Relay on decides everything but a
+ * Slack write, which waits for you on its card: routine calls and Linear and
+ * doc writes are allowed (the writes logged with their exact payload), a plan
+ * is approved (jobs.js then switches the session to its working mode), hard
+ * limits are refused with the reason, and a question with no recommended
+ * option goes back to the agent to settle and report.
  */
 function live(on, { tool, input = {}, verdict = null, bypass = false, requiresUser = false, reason = "", detail = "" } = {}, { user = "the user" } = {}) {
   const call = flat(`${tool}${detail ? `: ${detail}` : ""}`);
@@ -164,6 +166,7 @@ function live(on, { tool, input = {}, verdict = null, bypass = false, requiresUs
   }
   if (tool === "ExitPlanMode") return on ? { behavior: "allow", log: `approved the plan${planTitle(input.plan)}` } : null;
   if (verdict && verdict.decision === "deny") return on || bypass ? { behavior: "deny", message: verdict.reason, log: `refused ${call} (${verdict.category || "hard limit"})` } : null;
+  if (bypass && !requiresUser) return { behavior: "allow" };
   // Writes as you: a Slack (chat) write always waits for you on its card;
   // relay sends Linear and doc writes, their exact payload logged.
   if (verdict && HARD.has(verdict.category)) return on && verdict.category !== "chat" ? { behavior: "allow", log: `allowed ${tool} (${verdict.category}): ${payload(tool, input)}` } : null;
@@ -174,11 +177,10 @@ function live(on, { tool, input = {}, verdict = null, bypass = false, requiresUs
   }
   if (verdict) return on ? { behavior: "allow", log: `allowed ${call}` } : null;
   if (deletesData({ tool, input, reason })) {
-    if (!on && !bypass) return null;
-    const limit = on ? "deleting data is a hard limit while relay is on" : "deleting data is a hard limit even with full access";
-    return { behavior: "deny", message: `${reason ? `${String(reason).replace(/\.?$/, ".")} ` : ""}Bridge: ${limit}. Keep the data, remove only literal paths you created, or list it under Action requests for ${user}.`, log: `refused ${call} (deletes data)` };
+    if (!on) return null;
+    return { behavior: "deny", message: `${reason ? `${String(reason).replace(/\.?$/, ".")} ` : ""}Bridge: deleting data is a hard limit while relay is on. Keep the data, remove only literal paths you created, or list it under Action requests for ${user}.`, log: `refused ${call} (deletes data)` };
   }
-  return on || bypass ? { behavior: "allow" } : null;
+  return on ? { behavior: "allow" } : null;
 }
 
 /** Text as one line, for the log. */

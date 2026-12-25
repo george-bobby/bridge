@@ -25,6 +25,9 @@ const harness = require("./harness");
 const tasks = require("./tasks");
 const sources = require("./sources");
 const projects = require("./projects");
+const roster = require("./roster");
+const caller = require("./caller");
+const policy = require("./policy");
 const identity = require("./identity");
 const accounts = require("./accounts");
 const dotenv = require("./dotenv");
@@ -101,29 +104,52 @@ function sameOrigin(req) {
   return !site || site === "same-origin" || site === "none";
 }
 
+/**
+ * The orchestrator a write comes from, whose scope the route checks
+ * (server/roster.js): the session it was traced to (`req.session`, see
+ * handle()) whatever `by` it sent, else the chat id bin/bridge sends as `by`;
+ * "" for the app and for workers.
+ */
+const byOf = (body, req) => (req.session ? (projects.isOrchestrator(req.session) ? req.session : "") : body && body.by ? store.safeId(String(body.by)) || "-" : "");
+
 /* -------------------------------------------------------------- job opts */
 
 /**
- * Open (or create) the chat for a Slack link and start a worker on it unless
- * a job already ran there. Shared by a pasted link and `bridge slack`.
+ * A worker from text holding a Linear issue or Slack thread link (New task,
+ * the Slack page's Start, `bridge slack`; `store.linkIn` picks the link). An
+ * issue gets a new worker; a thread opens its chat, starting a worker unless
+ * a job already ran there, and what you wrote beside the link goes in the
+ * brief, or to a chat that already ran as your next message.
  */
-async function chatFromLink(link, { project } = {}) {
-  const { run, created } = store.createFromLink(link);
+async function startFromText(text, { project, opts, by = "" } = {}) {
+  const link = store.linkIn(text);
+  if (!link) throw new Error("no Slack thread or Linear issue link in that: copy a Slack message's link, or a Linear issue's");
+  if (link.kind === "linear") {
+    const out = await harness.spawnLinear(link, { project, opts });
+    return { kind: "linear", runId: out.taskId, created: true, started: true, state: out.state, branch: out.branch };
+  }
+  const { run, created } = store.createFromLink(link.url);
+  // A thread that already has a chat is an orchestrator's only inside its scope.
+  const why = !created && by && roster.refuse(by, run.runId);
+  if (why) throw Object.assign(new Error(why), { status: 403 });
   if (created && project) store.setProject(run.runId, String(project));
   // With the Slack connector on, the chat starts knowing who asked and what.
   if (created && slack.configured()) {
-    const about = await slack.describeThread(store.parseSlackLink(link)).catch(() => null);
+    const about = await slack.describeThread(store.parseSlackLink(link.url)).catch(() => null);
     const fresh0 = about && store.loadRun(run.runId);
     if (fresh0) {
       Object.assign(fresh0, { who: about.who, channel: about.channel, text: about.text, userId: about.userId || "" });
       store.saveRun(fresh0);
     }
   }
-  // One that already ran opens as it is (spawnSlack would refuse it).
+  // One that already ran opens as it is (spawnSlack would refuse it), your words its next message.
   const fresh = store.loadRun(run.runId);
   const started = !jobs.isRunning(run.runId) && !store.hasSession(fresh) && fresh.action !== "running";
-  if (started) await harness.spawnSlack(run.runId);
-  return { runId: run.runId, created, started };
+  if (started) {
+    applyOpts(run.runId, opts);
+    await harness.spawnSlack(run.runId, { words: link.words, title: link.title });
+  } else if (link.words) await harness.followup(run.runId, link.words);
+  return { kind: "slack", runId: run.runId, created, started, sent: !started && !!link.words };
 }
 
 /** Fold a composer's picks into a chat before its job launches. Silent when
@@ -222,6 +248,21 @@ async function handle(req, res) {
     return;
   }
 
+  // Sessions run as you and can reach this port, so their word isn't taken: a
+  // write traced to one (server/caller.js) may use only bin/bridge's routes,
+  // and an orchestrator's carries its own id as `by` (byOf). On a route every
+  // session may use, only an orchestrator's id changes anything, so the app's
+  // messages pay for the lookup only while an orchestrator's turn runs; but a
+  // decision (yours alone when an orchestrator asked it) and a cleanup (whose
+  // `force` is the app's) always say which session sent them.
+  const open = !policy.sessionRefusal(p, "task");
+  const attributed = /^\/api\/(decisions\/[^/]+|tasks\/[^/]+\/cleanup)$/.test(p);
+  if (req.method !== "GET" && req.method !== "HEAD" && (!open || attributed || jobs.runningIds().some(projects.isOrchestrator))) {
+    req.session = await caller.of(req, jobs.sessionPids());
+    const why = req.session && policy.sessionRefusal(p, projects.isOrchestrator(req.session) ? "orchestrator" : "task");
+    if (why) return sendJson(res, 403, { ok: false, error: why });
+  }
+
   // --- live stream ---------------------------------------------------------
   if (req.method === "GET" && p === "/api/events") {
     bus.subscribe(req, res);
@@ -237,7 +278,6 @@ async function handle(req, res) {
   // ?orchestrator=<run id> scopes it like that orchestrator's roster;
   // ?project=<id> to one project; neither = every project.
   if (req.method === "GET" && p === "/api/sessions") {
-    const roster = require("./roster");
     const orch = store.loadRun(store.safeId(url.searchParams.get("orchestrator") || "") || "-");
     const project = String(url.searchParams.get("project") || "");
     const view = orch && orch.kind === "orchestrator" ? roster.forOrchestrator(orch, { isRunning: jobs.isRunning }) : { sessions: roster.list({ project, all: !project, isRunning: jobs.isRunning }), scope: project ? `project ${project}` : "all projects" };
@@ -246,17 +286,28 @@ async function handle(req, res) {
 
   // --- the harness ---------------------------------------------------------
   // What bin/bridge and the Inbox talk to. Same origin rules as every other route.
-  if (p === "/api/tasks" || p.startsWith("/api/tasks/") || p === "/api/inbox" || p === "/api/inbox/bulk" || p === "/api/catchup" || p.startsWith("/api/decisions/") || p.startsWith("/api/todos") || p === "/api/brief" || p === "/api/explain") {
+  if (p === "/api/tasks" || p.startsWith("/api/tasks/") || p === "/api/inbox" || p.startsWith("/api/inbox/") || p === "/api/catchup" || p.startsWith("/api/decisions/") || p.startsWith("/api/todos") || p === "/api/brief" || p === "/api/explain") {
     try {
       const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
       const ok = (extra) => sendJson(res, 200, { ok: true, ...extra });
+      const forbid = (why) => sendJson(res, 403, { ok: false, error: why });
+      const by = byOf(body, req);
 
       if (req.method === "GET" && p === "/api/tasks") return ok({ tasks: harness.status(), working: harness.workingCount(), harness: store.readConfig().harness });
       if (req.method === "POST" && p === "/api/tasks") {
-        return ok(await harness.spawnTask({ repo: body.repo, title: body.title, brief: body.brief, branch: body.branch, base: body.base, workspace: body.workspace, opts: body.opts, mode: body.mode, start: body.start !== false }));
+        // An orchestrator's worker starts in its own project (its checkout when no repo is named).
+        const scope = by ? roster.spawnScope(by, body.repo) : { repo: body.repo };
+        if (scope.why) return forbid(scope.why);
+        return ok(await harness.spawnTask({ repo: scope.repo, title: body.title, brief: body.brief, branch: body.branch, base: body.base, workspace: body.workspace, opts: body.opts, model: body.model, mode: body.mode, start: body.start !== false }));
       }
       if (req.method === "GET" && p === "/api/inbox") return ok(harness.inbox());
       if (req.method === "POST" && p === "/api/inbox/bulk") return ok(await harness.bulk(String(body.action || ""), Array.isArray(body.ids) ? body.ids.slice(0, 500) : []));
+      // The orchestrator's own asks and to-dos for you (`bridge ask|todo`), filed under its own chat (`by`).
+      if (req.method === "POST" && p === "/api/inbox/ask") {
+        const options = Array.isArray(body.options) ? body.options.map(String) : [];
+        return ok(harness.ask({ by, question: String(body.question || ""), why: String(body.why || ""), options }));
+      }
+      if (req.method === "POST" && p === "/api/inbox/todo") return ok(harness.todo({ by, text: String(body.text || "") }));
       if (req.method === "GET" && p === "/api/catchup") return ok(harness.catchup(url.searchParams.get("since") || "8h"));
       if (req.method === "POST" && p === "/api/brief") return ok(await harness.brief({ since: String(body.since || "8h"), orchestrator: String(body.orchestrator || ""), runId: String(body.runId || "") }));
       if (req.method === "POST" && p === "/api/explain") return ok(await harness.explain({ orchestrator: String(body.orchestrator || ""), runId: String(body.runId || "") }));
@@ -267,9 +318,12 @@ async function handle(req, res) {
       }
       const dm = p.match(/^\/api\/decisions\/([A-Za-z0-9-]+)$/);
       if (req.method === "POST" && dm) {
-        // bin/bridge says which session decided; the app sends no `by`.
-        const by = ["orchestrator", "worker"].includes(body.by) ? body.by : "";
-        const out = await harness.decide(dm[1], { answer: String(body.answer || "").slice(0, 8000), action: body.action || "answer", by });
+        // bin/bridge says which session decided (an orchestrator's chat id, or "worker"); the app sends no `by`.
+        // Its own chat's are its own asks, which harness.decide lets it only withdraw.
+        const d = projects.isOrchestrator(by) && tasks.decisions().find((x) => x.id === dm[1]);
+        const why = d && roster.refuse(by, d.taskId, { self: true });
+        if (why) return forbid(why);
+        const out = await harness.decide(dm[1], { answer: String(body.answer || "").slice(0, 8000), action: body.action || "answer", by: projects.isOrchestrator(by) ? "orchestrator" : req.session || body.by === "worker" ? "worker" : "" });
         bus.broadcast("inbox", harness.inbox());
         return ok({ decision: out });
       }
@@ -278,6 +332,8 @@ async function handle(req, res) {
         const id = store.safeId(decodeURIComponent(tm[1]));
         if (!id || !tasks.exists(id)) return sendJson(res, 404, { ok: false, error: "no such task" });
         const verb = tm[2];
+        const why = req.method === "POST" && by && roster.refuse(by, id);
+        if (why) return forbid(why);
         if (req.method === "GET" && !verb) {
           const pth = tasks.paths(id);
           const read = (f) => {
@@ -305,12 +361,13 @@ async function handle(req, res) {
           await harness.relaunch(id, String(body.note || "").slice(0, 2000));
           return ok({});
         }
-        if (req.method === "POST" && verb === "cleanup") return ok(await harness.cleanup(id, { force: !!body.force }));
-        if (req.method === "POST" && verb === "merge") return ok(await harness.merge(id, { by: body.by === "orchestrator" ? "orchestrator" : "" }));
+        // Like archive's, `force` (deleting unpushed work) is never taken from a session.
+        if (req.method === "POST" && verb === "cleanup") return ok(await harness.cleanup(id, { force: !!body.force && !by && !req.session }));
+        if (req.method === "POST" && verb === "merge") return ok(await harness.merge(id, { by: by ? "orchestrator" : "" }));
       }
       return sendJson(res, 404, { ok: false, error: `no harness route for ${req.method} ${p}` });
     } catch (e) {
-      return sendJson(res, e.refused ? 409 : 400, { ok: false, error: String(e.message || e) });
+      return sendJson(res, e.refused ? 409 : e.forbidden ? 403 : 400, { ok: false, error: String(e.message || e) });
     }
   }
 
@@ -760,17 +817,19 @@ async function handle(req, res) {
     return;
   }
 
-  // --- a chat from a Slack link (pasted, or `bridge slack`) -----------------
-  // A link to a thread that already has a chat opens that chat rather than
-  // minting a second one; a new one gets its worker straight away.
+  // --- a worker from a Slack thread or Linear issue link (startFromText) ----
   if (req.method === "POST" && p === "/api/runs") {
     try {
       const body = JSON.parse((await readBody(req)) || "{}");
-      const out = await chatFromLink(body.url, { project: body.project });
+      // An orchestrator's Slack or Linear worker starts in its own project.
+      const by = byOf(body, req);
+      const scope = by ? roster.slackScope(by, body.project) : { project: body.project };
+      if (scope.why) return sendJson(res, 403, { ok: false, error: scope.why });
+      const out = await startFromText(body.text, { project: scope.project, opts: body.opts, by });
       bus.broadcast("runs", { runs: store.listRunSummaries() });
       sendJson(res, 200, { ok: true, ...out });
     } catch (e) {
-      sendJson(res, 400, { ok: false, error: String(e.message || e) });
+      sendJson(res, e.status || 400, { ok: false, error: String(e.message || e) });
     }
     return;
   }
@@ -852,6 +911,9 @@ async function handle(req, res) {
       sendJson(res, 400, { ok: false, error: "bad run id" });
       return;
     }
+    // A write from an orchestrator (`bin/bridge`, body `by`: its chat id) may
+    // only touch chats in its scope; `self` lets it write its own (agent, artifact).
+    const outOfScope = (body, opts) => (byOf(body, req) ? roster.refuse(byOf(body, req), id, opts) : "");
 
     if (req.method === "GET" && !verb) {
       // Current to the last streamed delta: `seq` tells the app which of the
@@ -914,6 +976,8 @@ async function handle(req, res) {
     if (req.method === "POST" && verb === "followup") {
       try {
         const body = JSON.parse((await readBody(req)) || "{}");
+        const why = outOfScope(body);
+        if (why) return sendJson(res, 403, { ok: false, error: why });
         const text = String(body.text || "").trim();
         if (!text) throw new Error("empty follow-up");
         if (text.length > 20000) throw new Error("follow-up too long");
@@ -933,6 +997,8 @@ async function handle(req, res) {
     if (req.method === "POST" && verb === "artifact") {
       try {
         const body = JSON.parse((await readBody(req)) || "{}");
+        const why = outOfScope(body, { self: true });
+        if (why) return sendJson(res, 403, { ok: false, error: why });
         jobs.flushLive(id);
         const run = store.loadRun(id);
         if (!run) return sendJson(res, 404, { ok: false, error: "no such run" });
@@ -960,8 +1026,12 @@ async function handle(req, res) {
     if (req.method === "POST" && verb === "agent") {
       try {
         const body = JSON.parse((await readBody(req)) || "{}");
-        const clean = store.sanitizeJobOpts({ agent: body.agent, agentModel: body.model == null ? "" : body.model });
+        const why = outOfScope(body, { self: true });
+        if (why) return sendJson(res, 403, { ok: false, error: why });
+        const clean = store.sanitizeJobOpts({ agent: body.agent });
         if (!clean.agent) throw new Error("agent is claude, codex, cursor or devin");
+        // A model the agent doesn't list is refused, never run as its default.
+        clean.agentModel = body.model ? await require("./agents").checkModel(clean.agent, String(body.model)) : "";
         const run = store.loadRun(id);
         if (!run) throw new Error("unknown run");
         if (run.kind === "orchestrator") {
@@ -1045,7 +1115,7 @@ async function handle(req, res) {
     if (req.method === "POST" && verb === "clear") {
       if (!projects.isOrchestrator(id)) return sendJson(res, 409, { ok: false, error: "only an orchestrator chat can be cleared" });
       try {
-        jobs.clear(id);
+        harness.clear(id);
         bus.broadcast("runs", { runs: store.listRunSummaries() });
         return sendJson(res, 200, { ok: true });
       } catch (e) {
@@ -1096,7 +1166,7 @@ async function handle(req, res) {
         const run = store.loadRun(id);
         if (!run) throw new Error("no such run");
         const meta = tasks.exists(id) ? tasks.readMeta(id) || {} : {};
-        const title = meta.title || run.who || id;
+        const title = meta.title || run.title || run.who || id;
         const transcript = path.join(store.PATHS.runs, `${id}.json`);
         const text = require("./agents").briefing(run, {
           meta,
@@ -1117,10 +1187,6 @@ async function handle(req, res) {
       }
     }
 
-    // Stop, archive, rename, pin and board moves also come from an orchestrator
-    // (`bin/bridge`, body `by`: its chat id), which may only touch chats in its scope.
-    const outOfScope = (body) => (body && body.by ? require("./roster").refuse(store.safeId(String(body.by)) || "-", id) : "");
-
     if (req.method === "POST" && verb === "stop") {
       let body = {};
       try {
@@ -1132,7 +1198,8 @@ async function handle(req, res) {
       return;
     }
 
-    // A task chat's title (the sidebar's name for it).
+    // A chat's title (the sidebar's name for it): a task's in its meta, any
+    // other's on the run; an orchestrator goes by its project's name.
     if (req.method === "POST" && verb === "title") {
       try {
         const body = JSON.parse((await readBody(req)) || "{}");
@@ -1140,8 +1207,11 @@ async function handle(req, res) {
         if (why) return sendJson(res, 403, { ok: false, error: why });
         const title = String(body.title || "").replace(/\s+/g, " ").trim().slice(0, 80);
         if (!title) throw new Error("a title can't be empty");
-        if (!tasks.exists(id)) throw new Error(`only a task chat can be renamed: ${id}`);
-        tasks.writeMeta(id, { title });
+        const chat = store.runSummary(id);
+        if (!chat) throw new Error(`no such chat: ${id}`);
+        if (chat.kind === "orchestrator" || projects.isOrchestrator(id)) throw new Error("an orchestrator goes by its project's name");
+        if (chat.kind === "task" && tasks.exists(id)) tasks.writeMeta(id, { title });
+        else store.setTitle(id, title);
         bus.broadcast("runs", { runs: store.listRunSummaries() });
         sendJson(res, 200, { ok: true, title });
       } catch (e) {
@@ -1283,7 +1353,7 @@ async function handle(req, res) {
           sendJson(res, 409, { ok: false, error: "stop the running job first" });
           return;
         }
-        sendJson(res, 200, { ok: true, ...(await harness.archive(id, on, { deleteWorktree: !!body.deleteWorktree, force: !!body.force && !body.by })) });
+        sendJson(res, 200, { ok: true, ...(await harness.archive(id, on, { deleteWorktree: !!body.deleteWorktree, force: !!body.force && !byOf(body, req) && !req.session })) });
       } catch (e) {
         sendJson(res, e.refused ? 409 : 400, { ok: false, error: String(e.message || e), ...(e.refused ? { refused: true } : {}) });
       }
