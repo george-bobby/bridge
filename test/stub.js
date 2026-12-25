@@ -69,6 +69,7 @@
  * thread or session per process unless resumed (Devin's load replays a line
  * first); every request is logged (`rpc`, its params, the prompt's text as
  * `prompt`); a turn streams its words around stub:wait and honours stub:report.
+ * Codex's stub:steerlate ends the turn when a steer comes, then refuses it.
  * Run as `cursor-agent -p … --workspace` (CURSOR_AGENT_BIN) it is Cursor: the
  * prompt on stdin (logged as `prompt`), one stream-json turn that honours
  * stub:report. Each answers its model list (`devin models list --format json`,
@@ -519,10 +520,12 @@ function codex() {
   let abort = null;
   let stopped = false;
   let terminal = false;
+  let late = false; // stub:steerlate: the turn ends before the steer is answered, which is refused
   const note = (method, params) => out({ jsonrpc: "2.0", method, params: { threadId: thread, turnId: `tu${turns}`, ...params } });
   async function turn(text, id) {
     rpcLog({ prompt: text });
     const d = turnDirectives(text);
+    late = !!d.steerlate;
     note("item/started", { item: { type: "agentMessage", id: "m1", text: "" } });
     note("item/agentMessage/delta", { itemId: "m1", delta: "Codex stub " });
     // stub:bgterm=<seconds>: a command left running in a background terminal, its end reported after the turn.
@@ -553,7 +556,14 @@ function codex() {
     if (m.method === "thread/start") thread = `th-${process.pid}`;
     if (m.method === "thread/resume") thread = p.threadId;
     if (m.method === "turn/steer") {
-      if (!steers) return out({ jsonrpc: "2.0", id: m.id, error: { code: -32600, message: "no active turn" } });
+      const refuse = () => out({ jsonrpc: "2.0", id: m.id, error: { code: -32600, message: "no active turn" } });
+      if (!steers) return refuse();
+      if (late) {
+        late = false;
+        steers = null;
+        if (abort) abort();
+        return setTimeout(refuse, 100);
+      }
       steers.push((p.input || []).map((b) => b.text).join(""));
       return rpcReply(m.id, { turnId: p.expectedTurnId });
     }

@@ -272,6 +272,8 @@ function permissionArgs(mode, after = "") {
  *  the spawned job and the "open in terminal" command go through here, or the
  *  terminal you hand the session to is a different session. */
 const claudeTune = (opts) => agents.tune("claude", { model: opts.model || "opus", effort: opts.effort, fast: opts.fast, window: opts.window });
+/** The model, effort, fast mode and window `agent` runs for a chat's options (agents.tune). */
+const tuneOf = (agent, opts) => (agent === "claude" ? claudeTune(opts) : agents.tune(agent, { model: opts.agentModel || "", effort: opts.effort, fast: opts.fast, window: opts.window }));
 
 /** What the session is allowed to do, in the second person, so the prompt and
  *  the argv can never drift apart. With relay on (`on`) Bridge decides every
@@ -486,7 +488,7 @@ function launch(run, { prompt: ask, kind, config, label }) {
 
   const agent = opts.agent || "claude";
   // The model, effort, fast mode and window as this agent runs them (agents.tune).
-  const tuned = agent === "claude" ? claudeTune(opts) : agents.tune(agent, { model: opts.agentModel || "", effort: opts.effort, fast: opts.fast, window: opts.window });
+  const tuned = tuneOf(agent, opts);
   // Another agent worked here since this one last did: brief it first.
   // A session compacted without a native /compact restarts its agent with
   // the summary taken at compaction instead.
@@ -634,8 +636,8 @@ function launch(run, { prompt: ask, kind, config, label }) {
     gate,
     // Where its standard window compacts: the window the meter reads.
     compact: tuned.compact || 0,
-    // The `--model` it runs (its window too): a chat moved to another can't take a turn in it.
-    model: tuned.model,
+    // What it was launched with: a chat tuned otherwise since can't take a turn in it.
+    tuning: JSON.stringify(tuned),
     // A further turn into this process (jobs.wire deliver), and an interrupt
     // that ends only the turn: its background tasks run on (perTaskStopAffordance).
     sendTurn: (text) => writeLine(child, { type: "user", message: { role: "user", content: text } }),
@@ -810,6 +812,7 @@ function launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, ro
     agent,
     // This turn opens the agent's session (a failed one that never got a word in is forgotten).
     fresh: !sessionId,
+    tuning: JSON.stringify(tuned),
     startedAt: Date.now(),
     lastEventAt: Date.now(),
     openTool: "",
@@ -956,6 +959,7 @@ function clear(runId) {
   run.agentSessions = {};
   delete run.compactBrief;
   delete run.pendingAsk;
+  retrying.delete(runId);
   if (pending.delete(runId)) queueChanged(runId);
   // A fresh session can start in the project's checkout (harness.ensureOrchestrator).
   const p = run.kind === "orchestrator" && projects.get(run.project);
@@ -1080,6 +1084,8 @@ function resumeHeld(config = store.readConfig()) {
     pending.set(runId, q);
     queueChanged(runId);
     chats.push(runId);
+    // A chat still retrying a failed turn keeps its queue behind the retry, which harness.recover arms.
+    if ((tasks.readMeta(runId) || {}).status === "retrying") retrying.add(runId);
   }
   release(Array.isArray(h.starts) ? h.starts.filter((s) => s && store.safeId(s.runId)) : [], chats, config);
 }
@@ -1980,16 +1986,20 @@ function wire(child, runId, msgId, kind, gate = null) {
   let woke = ""; // why Claude's next turn of its own starts
   if (owner) {
     owner.idle = () => keptOpen && !inTurn && !owner.stopped && !child.stdin.writableEnded;
-    /** Idle, and the chat still runs as this process started: another agent, mode or model needs a new one. */
+    /** Idle, and the chat still runs as this process started: another agent, mode, model, effort, speed or window needs a new one. */
     owner.canTake = (config) => {
       if (!owner.idle() || !owner.sendTurn || !live) return false;
       const run = current();
       const opts = run ? store.jobOpts(config || store.readConfig(), run) : {};
-      return !!run && (opts.agent || "claude") === (owner.agent || "claude") && opts.permissionMode === owner.permissionMode && (!!owner.agent || claudeTune(opts).model === owner.model);
+      return !!run && (opts.agent || "claude") === (owner.agent || "claude") && opts.permissionMode === owner.permissionMode && JSON.stringify(tuneOf(owner.agent || "claude", opts)) === owner.tuning;
     };
     /** A message into this idle process, as a turn of its own: null when it can't take it. */
     owner.deliver = ({ text, role = "user", label = "follow-up", schedule = "", config }) => {
       if (!owner.canTake(config)) return null;
+      // Taken now, not at its init: the next message queues behind it, a
+      // restart waits for it, and no linger ends stdin before it's sent.
+      inTurn = true;
+      clearTimeout(owner.linger);
       flush();
       const run = current();
       const opts = store.jobOpts(config || store.readConfig(), run);
@@ -2036,6 +2046,16 @@ function wire(child, runId, msgId, kind, gate = null) {
       return;
     }
 
+    // A steer Codex refused, its turn over first: not read, so it goes in as the next turn.
+    if (ev.type === "system" && ev.subtype === "steer_refused") {
+      const s = owner && (owner.steers || []).find((x) => !x.read && x.text === ev.text);
+      if (!s) return;
+      s.read = true;
+      if (s.i >= 0) steerAt(s, "unread");
+      pending.set(runId, [{ id: crypto.randomUUID().slice(0, 8), text: s.text, label: "follow-up", role: "user", at: Date.now() }, ...(pending.get(runId) || [])]);
+      queueChanged(runId);
+      return;
+    }
     if (ev.type === "system" && ev.subtype === "background_tasks_changed") {
       const now = new Set((Array.isArray(ev.tasks) ? ev.tasks : []).map((t) => t.task_id));
       // One that ends is unread until a turn reads it: this one, or one Claude

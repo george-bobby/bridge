@@ -155,14 +155,17 @@ function firstUrl(v) {
  * A bullet that only says there's nothing to list: "None", "None left.",
  * "Nothing yet", "N/A", "No open questions", "None. (an aside)". A real item
  * that starts with one of those words ("None of the tests cover it: add
- * one?") is kept.
+ * one?", "No blockers: should I ship it?") is kept.
  */
 const NOTHING = new RegExp(
   String.raw`^(?:(?:none|nothing|n\/a)(?:\s+(?:left|yet|remaining|open|pending|outstanding|needed|required|else|here|now|for now|so far|at the moment|for you|from me|to do|to decide|to report))?` +
     String.raw`|no (?:open |more |further |new )?(?:questions?|asks?|action requests?|actions?|requests?|to-?dos?|decisions?|blockers?)(?:\s+(?:left|yet|remaining|for now|open|pending))?|-|\(none\))(?:$|[.!]$|[.:,;!]\s|\s+\()`,
   "i"
 );
-const nothing = (b) => NOTHING.test(String(b || "").replace(/[*_`]/g, "").replace(/\s+/g, " ").trim());
+const nothing = (b) => {
+  const t = String(b || "").replace(/[*_`]/g, "").replace(/\s+/g, " ").trim();
+  return NOTHING.test(t) && !/\?\)?$/.test(t);
+};
 
 /**
  * Parse the report contract.
@@ -335,7 +338,7 @@ function addDecision({ taskId, kind, text, key, fromReport = false, from = "" })
   const k = key || `${taskId}:${kind}:${hash(askText(text))}`;
   const dup = fromReport
     ? all.find((d) => sameAsk(d, taskId, kind, text) && d.state !== "superseded")
-    : all.find((d) => d.key === k && d.state === "open");
+    : all.find((d) => d.key === k && openDecision(d));
   if (dup) return { decision: dup, duplicate: true };
   const d = {
     id: `d-${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
@@ -426,18 +429,19 @@ const todoKey = (taskId, text) => `todo:${taskId}:${hash(askText(text))}`;
  */
 function reportTodos(taskId, texts) {
   const all = todos();
-  const want = new Map(texts.map((t) => [askText(t), t]));
+  // Matched by key, which the whole text makes: a long bullet's stored text is cut.
+  const want = new Map(texts.map((t) => [todoKey(taskId, t), t]));
   const mine = all.filter((t) => t.taskId === taskId && t.kind === "todo" && !t.dropped);
   let changed = false;
   for (const t of mine) {
-    if (t.done || want.has(askText(t.text))) continue;
+    if (t.done || want.has(t.key)) continue;
     Object.assign(t, { done: true, dropped: true, doneAt: now() });
     changed = true;
   }
   const created = [];
-  for (const [k, text] of want) {
-    if (mine.some((t) => askText(t.text) === k)) continue;
-    const t = { key: todoKey(taskId, text), text: String(text).slice(0, 4000), taskId, kind: "todo", done: false, createdAt: now() };
+  for (const [key, text] of want) {
+    if (mine.some((t) => t.key === key)) continue;
+    const t = { key, text: String(text).slice(0, 4000), taskId, kind: "todo", done: false, createdAt: now() };
     all.push(t);
     created.push(t);
   }

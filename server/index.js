@@ -252,9 +252,12 @@ async function handle(req, res) {
   // write traced to one (server/caller.js) may use only bin/bridge's routes,
   // and an orchestrator's carries its own id as `by` (byOf). On a route every
   // session may use, only an orchestrator's id changes anything, so the app's
-  // messages pay for the lookup only while an orchestrator's turn runs.
+  // messages pay for the lookup only while an orchestrator's turn runs; but a
+  // decision (yours alone when an orchestrator asked it) and a cleanup (whose
+  // `force` is the app's) always say which session sent them.
   const open = !policy.sessionRefusal(p, "task");
-  if (req.method !== "GET" && req.method !== "HEAD" && (!open || jobs.runningIds().some(projects.isOrchestrator))) {
+  const attributed = /^\/api\/(decisions\/[^/]+|tasks\/[^/]+\/cleanup)$/.test(p);
+  if (req.method !== "GET" && req.method !== "HEAD" && (!open || attributed || jobs.runningIds().some(projects.isOrchestrator))) {
     req.session = await caller.of(req, jobs.sessionPids());
     const why = req.session && policy.sessionRefusal(p, projects.isOrchestrator(req.session) ? "orchestrator" : "task");
     if (why) return sendJson(res, 403, { ok: false, error: why });
@@ -358,8 +361,8 @@ async function handle(req, res) {
           await harness.relaunch(id, String(body.note || "").slice(0, 2000));
           return ok({});
         }
-        // Like archive's, `force` (deleting unpushed work) is never taken from an orchestrator.
-        if (req.method === "POST" && verb === "cleanup") return ok(await harness.cleanup(id, { force: !!body.force && !by }));
+        // Like archive's, `force` (deleting unpushed work) is never taken from a session.
+        if (req.method === "POST" && verb === "cleanup") return ok(await harness.cleanup(id, { force: !!body.force && !by && !req.session }));
         if (req.method === "POST" && verb === "merge") return ok(await harness.merge(id, { by: by ? "orchestrator" : "" }));
       }
       return sendJson(res, 404, { ok: false, error: `no harness route for ${req.method} ${p}` });
@@ -1350,7 +1353,7 @@ async function handle(req, res) {
           sendJson(res, 409, { ok: false, error: "stop the running job first" });
           return;
         }
-        sendJson(res, 200, { ok: true, ...(await harness.archive(id, on, { deleteWorktree: !!body.deleteWorktree, force: !!body.force && !body.by })) });
+        sendJson(res, 200, { ok: true, ...(await harness.archive(id, on, { deleteWorktree: !!body.deleteWorktree, force: !!body.force && !byOf(body, req) && !req.session })) });
       } catch (e) {
         sendJson(res, e.refused ? 409 : 400, { ok: false, error: String(e.message || e), ...(e.refused ? { refused: true } : {}) });
       }

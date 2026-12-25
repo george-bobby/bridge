@@ -472,7 +472,7 @@ test("a report's For-you bullets are to-dos in step with its rewrites, each anno
     await waitFor(idle(t.taskId), 15000, "idle");
     const report = async (...yours) => {
       const hash = meta(t.taskId).reportHash;
-      assert.equal(cli("followup", t.taskId, ["stub:report=ready-for-review", ...yours.map((y) => `stub:you=${y}`)].join("\n")).code, 0);
+      assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: ["stub:report=ready-for-review", ...yours.map((y) => `stub:you=${y}`)].join("\n") })).ok, true);
       await waitFor(() => meta(t.taskId).reportHash !== hash, 15000, "report rewritten");
       await waitFor(idle(t.taskId), 5000, "idle");
       return (await api("GET", "/api/inbox")).todos.filter((x) => x.taskId === t.taskId);
@@ -489,6 +489,13 @@ test("a report's For-you bullets are to-dos in step with its rewrites, each anno
     assert.equal(file.find((x) => x.text === "Restart the app").dropped, undefined, "ticked off, not dropped");
     const told = bus.seen.filter((e) => e.name === "outcome" && e.data.taskId === t.taskId).map((e) => e.data.todos);
     assert.deepEqual(told, [["Rotate the token", "Close the sign-in tabs", "Restart the app"], ["Add the key"], ["Close the sign-in tabs"]], "each new to-do in one outcome's notification, once");
+    // A bullet longer than a to-do keeps is still the same one when the rest of the report changes.
+    const long = `Rotate ${"every key ".repeat(420)}`.trim();
+    const [kept] = (await report(long)).filter((x) => x.text.startsWith("Rotate every key"));
+    assert.ok(kept.text.length < long.length, "stored cut");
+    assert.deepEqual((await report(long, "Restart the app")).filter((x) => x.text.startsWith("Rotate every key")).map((x) => x.key), [kept.key]);
+    const longs = JSON.parse(fs.readFileSync(path.join(DATA, "tasks", "todos.json"), "utf8")).filter((x) => x.taskId === t.taskId && x.text.startsWith("Rotate every key"));
+    assert.equal(longs.length, 1, "not dropped and filed again");
   } finally {
     bus.stop();
   }
@@ -548,6 +555,17 @@ test("the orchestrator's asks and to-dos reach the Inbox; only you answer them, 
   } finally {
     bus.stop();
   }
+});
+
+test("an ask you deferred is still the one ask: the orchestrator asking again files nothing new", async () => {
+  const ask = () => api("POST", "/api/inbox/ask", { by: "orchestrator", question: "Rename the export button?" });
+  const first = await ask();
+  assert.equal(first.duplicate, false);
+  assert.equal((await api("POST", `/api/decisions/${first.decision.id}`, { action: "defer", answer: "2099-01-01" })).ok, true);
+  const again = await ask();
+  assert.deepEqual([again.duplicate, again.decision.id], [true, first.decision.id]);
+  assert.equal((await api("POST", `/api/decisions/${first.decision.id}`, { action: "dismiss" })).ok, true);
+  assert.equal((await api("POST", "/api/todos/done", { key: `dismissed:${first.decision.id}` })).ok, true);
 });
 
 test("a chat without a report that ends its turn asking you shows as needing you, until it moves on", async () => {
@@ -956,6 +974,36 @@ test("an orchestrator's turn its agent fails goes again once the agent answers, 
   assert.ok(at(/^where are we$/) < at(/^and then this$/), "the retried prompt first");
   assert.equal(ms.filter((m) => m.text === "where are we").length, 1);
   assert.ok(!ms.some((m) => m.role === "assistant" && m.state === "error"), "the failed try is gone with its prompt");
+});
+
+test("clearing an orchestrator chat that waits on a retry drops the retry: a message sent after goes at once", async (t0) => {
+  t0.after(up);
+  await waitFor(idle("orchestrator"), 15000, "orchestrator idle");
+  down();
+  assert.equal((await api("POST", "/api/runs/orchestrator/followup", { text: "where are we now" })).ok, true);
+  await waitFor(async () => (await api("GET", "/api/runs/orchestrator")).run.messages.some((m) => m.phase === "outcome" && /^\*\*agent-error\*\*/.test(m.text) && /Bridge runs the turn again/.test(m.text)), 15000, "the failure said");
+  await waitFor(idle("orchestrator"), 5000, "idle");
+  assert.equal((await api("POST", "/api/runs/orchestrator/clear")).ok, true);
+  up();
+  assert.notEqual((await api("POST", "/api/runs/orchestrator/followup", { text: "fresh start" })).queued, true, "nothing to wait for");
+  await waitFor(async () => (await replies("orchestrator")).at(-1).state === "done" && (await idle("orchestrator")()), 15000, "answered");
+  const ms = (await api("GET", "/api/runs/orchestrator")).run.messages;
+  assert.ok(!ms.some((m) => /^Retried automatically/.test(m.text || "")), "the cleared turn isn't run again");
+});
+
+test("a failed turn that leaves a new report ends the retry: the report stands", async (t0) => {
+  t0.after(up);
+  down();
+  const t = await worker("report while down", "stub:report=ready-for-review");
+  await waitFor(statusIs(t.taskId, "retrying"), 15000, "retrying");
+  fs.writeFileSync(path.join(DATA, "tasks", t.taskId, "report.md"), "---\nstatus: ready-for-review\n---\n## TL;DR\nDone by hand.\n");
+  assert.equal((await api("POST", `/api/tasks/${t.taskId}/relaunch`, {})).ok, true);
+  await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "the report stands");
+  await waitFor(idle(t.taskId), 5000, "idle");
+  const turns = argvOf(t.taskId).length;
+  up();
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.equal(argvOf(t.taskId).length, turns, "no retry after the report");
 });
 
 test("Cursor that dies offline fails in its stderr's words, and is retried once it lists its models again", async (t0) => {
@@ -1420,6 +1468,19 @@ test("a message sent while the session only waits on its background command is a
   assert.equal(argvOf(t.taskId).length, 1, "every turn ran in the one process");
 });
 
+test("a waiting session takes one message at a time: the next one sent before its turn starts queues behind it", async () => {
+  const t = await spawnTask("two at once", "stub:background=60\nstub:report=ready-for-review", { mode: "acceptEdits" });
+  await waitFor(resultOut(t.taskId), 10000, "the turn's result, its command still running");
+  const [a, b] = await Promise.all([api("POST", `/api/runs/${t.taskId}/followup`, { text: "first" }), api("POST", `/api/runs/${t.taskId}/followup`, { text: "second" })]);
+  assert.ok(a.message && !a.queued, "the first goes in");
+  assert.equal(b.queued, true, "the second waits for the first's turn");
+  await waitFor(async () => (await messagesOf(t.taskId)).filter((m) => m.role === "assistant").length >= 3, 15000, "both answered");
+  await api("POST", `/api/runs/${t.taskId}/stop`);
+  await waitFor(idle(t.taskId), 10000, "stopped");
+  const replies = (await messagesOf(t.taskId)).filter((m) => m.role === "assistant");
+  assert.ok(!replies.some((m) => m.state === "running"), JSON.stringify(replies.map((m) => m.state)));
+});
+
 test("queue and interrupt-and-send while background work runs: the message goes in at the turn's end, or now, in the same process, and the work runs on", async () => {
   const q = await spawnTask("queue-wait", "stub:background=60\nstub:wait=3\nstub:report=ready-for-review", { mode: "acceptEdits" });
   await waitFor(async () => (await messagesOf(q.taskId)).some((m) => (m.tasks || []).some((x) => x.id === "bg2")), 10000, "the command started");
@@ -1471,6 +1532,35 @@ test("a Codex background terminal keeps its app server: a message goes into it a
   const prompts = stubLines(t.taskId).filter((l) => typeof l.prompt === "string").map((l) => l.prompt);
   assert.match(prompts[0], /BYPASS/);
   assert.doesNotMatch(prompts[1], /BYPASS/, "the session already heard it's on Bypass");
+});
+
+test("a chat tuned otherwise while its process waits on a terminal queues for a new process", async () => {
+  await api("GET", "/api/agents"); // the catalog its windows come from, as the app's picker loads it
+  const t = await spawnTask("codex retuned", "stub:bgterm=3", { opts: { agent: "codex", agentModel: "gpt-6-luna" } });
+  await waitFor(async () => {
+    const m = (await messagesOf(t.taskId)).find((x) => x.role === "assistant");
+    return m && m.state === "done" && (m.tasks || []).some((x) => x.id === "ex1" && x.status === "running");
+  }, 10000, "the turn done, its terminal running");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/opts`, { opts: { window: "standard" } })).ok, true);
+  const r = await api("POST", `/api/runs/${t.taskId}/followup`, { text: "in the standard window" });
+  assert.equal(r.queued, true, "not into the process launched on the largest window");
+  await waitFor(() => argvOf(t.taskId).length === 2, 15000, "a new app server for it");
+  await waitFor(idle(t.taskId), 15000, "idle");
+  const [first, second] = argvOf(t.taskId).map((a) => a.find((x) => /^model_context_window=/.test(x)));
+  assert.notEqual(first, second);
+});
+
+test("a steer Codex refuses, its turn over first, goes in as the next turn", async () => {
+  const t = await spawnTask("codex late steer", "stub:wait=5\nstub:steerlate", { opts: { agent: "codex" } });
+  await waitFor(() => stubLines(t.taskId).some((l) => l.rpc === "turn/start"), 10000, "the turn running");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "one more thing", mode: "steer" })).steered, true);
+  await waitFor(() => stubLines(t.taskId).some((l) => typeof l.prompt === "string" && l.prompt.includes("one more thing")), 15000, "the refused steer sent as a turn");
+  await waitFor(idle(t.taskId), 15000, "idle");
+  const msgs = await messagesOf(t.taskId);
+  const replies = msgs.filter((m) => m.role === "assistant");
+  assert.deepEqual(replies.map((m) => m.state), ["done", "done"]);
+  assert.equal(replies[0].steps.find((x) => x.kind === "steer").state, "unread");
+  assert.ok(msgs.some((m) => m.role === "user" && m.text === "one more thing"));
 });
 
 test("resumed, Claude settles what the last process left before reading the prompt: no stray task, and the turn can still ask", async () => {
@@ -2399,13 +2489,22 @@ test("a session can't pass as the app: a Codex worker's writes to app-only route
     ["/api/customize/config/codex", { text: "model = \"x\"\n" }],
     [`/api/runs/${mine.taskId}/share`, { artifact: "a", to: "gist" }],
   ];
-  const brief = [...appOnly.map(([p, b]) => `stub:post=${p} ${JSON.stringify(b)}`), `stub:post=/api/runs/${mine.taskId}/title {"title":"from a worker"}`, `stub:post=/api/tasks/${mine.taskId}/plan {"op":"set","args":["from codex"]}`, "stub:report=ready-for-review"].join("\n");
+  // Open routes that still say who sent them: an orchestrator's ask is yours to answer, and only the app forces a cleanup.
+  const ask = (await api("POST", "/api/inbox/ask", { by: orch, question: "Keep the old route?" })).decision;
+  const dirty = await spawnTask("caller dirty", "x", { start: false });
+  fs.writeFileSync(path.join(dirty.worktree, "wip.txt"), "unsaved\n");
+  const attributed = [`stub:post=/api/decisions/${ask.id} {"action":"answer","answer":"yes"}`, `stub:post=/api/tasks/${dirty.taskId}/cleanup {"force":true}`];
+  const brief = [...appOnly.map(([p, b]) => `stub:post=${p} ${JSON.stringify(b)}`), ...attributed, `stub:post=/api/runs/${mine.taskId}/title {"title":"from a worker"}`, `stub:post=/api/tasks/${mine.taskId}/plan {"op":"set","args":["from codex"]}`, "stub:report=ready-for-review"].join("\n");
   const w = await spawnTask("codex caller", brief, { opts: { agent: "codex" } });
   await waitFor(statusIs(w.taskId, "ready-for-review"), 20000, "codex worker's report");
   await waitFor(idle(w.taskId), 10000, "codex worker idle");
   const got = said(w.taskId);
   for (const [p] of appOnly) assert.match(got[p] || "", /^403 .*is the app's: a session writes only through bin\/bridge/, p);
   assert.match(got[`/api/runs/${mine.taskId}/title`], /^403 .*is the orchestrator's/);
+  assert.match(got[`/api/decisions/${ask.id}`], /^403 .*Alex's to answer, in the Inbox/);
+  assert.match(got[`/api/tasks/${dirty.taskId}/cleanup`], /^409 /, "a worker's force is no force");
+  assert.ok(fs.existsSync(dirty.worktree));
+  assert.equal((await api("GET", "/api/inbox")).decisions.find((x) => x.id === ask.id).state, "open");
   assert.match(got[`/api/tasks/${mine.taskId}/plan`], /^200 /, "bin/bridge's routes still work");
   // Nothing it asked for happened; the app still can.
   const state = await api("GET", "/api/state");
@@ -2431,6 +2530,9 @@ test("a session can't pass as the app: a Codex worker's writes to app-only route
   assert.equal(await title(far.taskId), "far chat");
   assert.equal(await title(mine.taskId), "Renamed in a turn");
   assert.equal(await tasksIn(other), 1, "only the chat the app made");
+  // The app still can: its dismissal files a to-do, ticked off here.
+  assert.equal((await api("POST", `/api/decisions/${ask.id}`, { action: "dismiss" })).ok, true);
+  assert.equal((await api("POST", "/api/todos/done", { key: `dismissed:${ask.id}` })).ok, true);
 });
 
 test("bridge plan: a worker's task list, set, ticked and shown on its session", async () => {

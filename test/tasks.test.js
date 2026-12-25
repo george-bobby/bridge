@@ -115,7 +115,7 @@ test("a bullet that only says there's nothing files nothing: in Open questions, 
   assert.deepEqual(r.actions, []);
   assert.deepEqual(r.yours, ["Nothing else changes, but rotate the token."]);
   for (const none of ["None", "None left.", "Nothing yet", "n/a", "No action requests.", "-", "(none)", "None: the token is already set."]) assert.ok(nothing(none), none);
-  for (const real of ["None of them pass", "Nothing works without the token: add it?", "No-op the old route?"]) assert.ok(!nothing(real), real);
+  for (const real of ["None of them pass", "Nothing works without the token: add it?", "No-op the old route?", "No blockers: should I enable the production flag?"]) assert.ok(!nothing(real), real);
   // A chat's section that only says so asks nothing either; its last paragraph still can.
   assert.equal(asking("Done.\n\n## Open questions\n- None left."), "");
   assert.equal(asking("Done.\n\nOpen questions: none.\n\nWant me to merge?"), "Want me to merge?");

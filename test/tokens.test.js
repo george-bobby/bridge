@@ -197,7 +197,11 @@ test("an RTK option edits one key of config.toml, or runs RTK's own command", as
   await assert.rejects(t.setOption("rtk", "awareness.level", "max"), /not one of/);
   await assert.rejects(t.setOption("rtk", "display.emoji", false), /no option/);
   await t.setOption("rtk", "retriever.mode", "tee");
-  const r = await t.setOption("rtk", "awareness.level", "full");
+  // An RTK.md Bridge can't write (Claude's, which RTK doesn't hook here) doesn't fail the change.
+  const stuck = path.join(HOME, ".claude", "RTK.md");
+  fs.copyFileSync(RTKDOC, stuck);
+  fs.chmodSync(stuck, 0o444);
+  const r = await t.setOption("rtk", "awareness.level", "full").finally(() => fs.chmodSync(stuck, 0o644));
   assert.match(fs.readFileSync(RTKCONF, "utf8"), /\[awareness\]\nlevel = "full"/);
   assert.deepEqual(fs.readFileSync(LOG, "utf8").trim().split("\n").filter(changing), ["rtk config --create", "rtk config recall tee", "rtk init -g --codex"], "init again only for the agent RTK hooked");
   assert.match(r.saver.options.find((o) => o.key === "awareness.level").how, /then runs rtk init -g --codex to rewrite RTK.md/);

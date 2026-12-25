@@ -297,6 +297,8 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
   let turnId = "";
   let stopping = false; // Bridge's turn/interrupt: the turn ends as an aborted result
   let early = []; // steers sent before turn/start answered with the turn's id
+  let asked = 0; // steers Codex hasn't answered yet
+  let held = null; // the turn's end, held until they're answered
   const usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0 };
   const deltas = new Set(); // items whose text streamed
   const opened = new Set(); // tool items already shown
@@ -327,7 +329,18 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
       }),
     ];
   };
-  const steer = (t) => rpc.request("turn/steer", { threadId: thread, expectedTurnId: turnId, input: [{ type: "text", text: t, text_elements: [] }] }, (_, e) => (e ? [] : [{ type: "user", message: { role: "user", content: t } }]));
+  // A steer Codex refuses (its turn ended first) is said before the turn's
+  // end, so jobs sends it as the next turn instead of waiting for its echo.
+  const steer = (t) => {
+    asked++;
+    return rpc.request("turn/steer", { threadId: thread, expectedTurnId: turnId, input: [{ type: "text", text: t, text_elements: [] }] }, (_, e) => {
+      asked--;
+      const out = e ? [{ type: "system", subtype: "steer_refused", text: t }] : [{ type: "user", message: { role: "user", content: t } }];
+      const end = !asked && held ? held : [];
+      if (end.length) held = null;
+      return [...out, ...end];
+    });
+  };
   /** A further turn in this process: its own counters, the same thread. */
   const next = () => {
     turnId = "";
@@ -427,7 +440,10 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
       const bg = kept.length ? [...kept.map(([id, c]) => ({ type: "system", subtype: "task_started", task_id: id, tool_use_id: id, description: c, is_backgrounded: true, task_type: "local_bash" })), bgList()] : [];
       // Bridge stopped it: the stop says how it ended. Its interrupt: an aborted turn.
       if (turn.status === "interrupted") return stopping ? [...bg, ...result({ subtype: "error_during_execution", result: last })] : p.close();
-      return [...bg, ...(turn.status === "failed" ? result({ subtype: "error", result: words(turn.error || {}) || trouble || last || "Codex failed" }) : result())];
+      const end = [...bg, ...(turn.status === "failed" ? result({ subtype: "error", result: words(turn.error || {}) || trouble || last || "Codex failed" }) : result())];
+      if (!asked) return end;
+      held = end;
+      return [];
     }
     return [];
   };
@@ -485,6 +501,7 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
       return true;
     },
     end(stderr = "") {
+      if (held) return held.splice(0);
       if (resulted) return [];
       const why = trouble || lastWords(stderr) || "Codex ended without finishing the turn";
       return result({ subtype: "error", result: last || why, ...(last ? { error: why } : {}) });
@@ -550,10 +567,11 @@ const SPEED_WORDS = { lightning: "ultrafast", priority: "fast" };
 function devinSetting(uid, options) {
   const opt = (id) => options.find((o) => o.id === id) || {};
   const values = (id) => (opt(id).options || []).map((x) => x.value);
-  const family = values("model")
-    .map((v) => ({ v, base: v.replace(/-[^-]+$/, "") }))
-    .filter(({ v, base }) => uid === v || uid === base || uid.startsWith(`${base}-`))
-    .sort((a, b) => b.base.length - a.base.length)[0];
+  const listed = values("model").map((v) => ({ v, base: v.replace(/-[^-]+$/, "") }));
+  // The value itself when Devin lists it: `glm-5-2` isn't `glm-5-2-1m`'s family.
+  const family =
+    listed.find(({ v }) => v === uid) ||
+    listed.filter(({ base }) => uid === base || uid.startsWith(`${base}-`)).sort((a, b) => b.base.length - a.base.length)[0];
   if (!family) return null;
   if (opt("model").currentValue !== family.v) return { configId: "model", value: family.v };
   const words = uid.slice(family.base.length + 1).split("-").filter(Boolean);

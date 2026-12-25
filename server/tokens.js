@@ -394,8 +394,13 @@ function rtkDocFix() {
     const text = readText(file);
     const fixed = text.replace(/(`rtk (?:bypass|proxy) <cmd>`) only when its result is unusable:\s*([^.]*?)\./, (_, cmd, why) => `${cmd} when its result is unusable (${why.replace(/\s+/g, " ")}), and when you need it exact: a patch you apply, or a check that reads or counts its output.`);
     if (fixed === text) continue;
-    fs.writeFileSync(file, fixed);
-    log.push(`Bridge: ${tilde(file)} also bypasses for exact output`);
+    // One file Bridge can't write (an agent RTK no longer hooks) doesn't stop the other's.
+    try {
+      fs.writeFileSync(file, fixed);
+      log.push(`Bridge: ${tilde(file)} also bypasses for exact output`);
+    } catch (e) {
+      log.push(`Bridge: couldn't update ${tilde(file)} (${e.code || e.message})`);
+    }
   }
   return log;
 }

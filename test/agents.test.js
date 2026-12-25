@@ -76,6 +76,17 @@ test("a new Devin session streams its reply and steps as they come, one model ca
   assert.deepEqual(d.ad.end(), [], "nothing more once the turn has its result");
 });
 
+test("a loaded Devin session moves to the model named when Devin lists it, before a longer one of its family", () => {
+  const d = devin({ sessionId: "s1", permissionMode: "bypassPermissions", model: "glm-5-2" });
+  d.ad.prompt("Go on.");
+  d.reply({ protocolVersion: 1 });
+  const glm = (current) => [{ id: "mode", currentValue: "bypass", options: [] }, { id: "model", currentValue: current, options: ["glm-5-2", "glm-5-2-1m"].map((value) => ({ value })) }];
+  d.reply({ modes: modes("bypass"), configOptions: glm("glm-5-2-1m") });
+  assert.deepEqual(d.last().params, { sessionId: "s1", configId: "model", value: "glm-5-2" }, "the standard window, not the 1M one it ran in");
+  d.reply({ configOptions: glm("glm-5-2") });
+  assert.equal(d.last().method, "session/prompt");
+});
+
 test("a resumed Devin session skips its replay, takes the chat's mode and model, and refuses what would ask", () => {
   const d = devin({ sessionId: "s1", permissionMode: "plan", model: "claude-opus-5-5-max-fast" });
   d.ad.prompt("Plan it.");

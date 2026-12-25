@@ -424,6 +424,8 @@ async function onJobEnd(e) {
   // A failure that passes on its own: the turn goes again once the agent
   // answers, ahead of what's queued. A report it wrote first stands instead.
   if (passes && !(r && r.hash !== meta.reportHash)) return agentFailed(runId, result, { retry: true });
+  // A new report stands instead: no retry is left to run the turn again.
+  if (failed && r && r.hash !== meta.reportHash) forget(runId);
 
   // A queued follow-up goes in before judging this turn: the worker is about
   // to get another turn, and it will report at the end of that one.
@@ -568,7 +570,10 @@ function checkRetries() {
 async function again(runId, r) {
   const { label, reply } = failedAgent(runId);
   // Nothing to run again: a turn since ended well, or the chat was cleared.
-  if (!reply || reply.state !== "error") return void forget(runId);
+  if (!reply || reply.state !== "error") {
+    forget(runId);
+    return void jobs.drain(runId);
+  }
   const note = `Retried automatically: ${label} answers again${r.why ? ` (it had failed: ${r.why})` : ""}`;
   // A turn with no prompt of its own (a relaunch that started the task again) is resumed too.
   let asWas = !(reply.steps || []).length;
