@@ -21,10 +21,10 @@ struct ChangesView: View {
         VStack(spacing: 0) {
             HStack(spacing: 8.z) {
                 Image(systemName: "arrow.triangle.branch").foregroundStyle(T.text3)
-                Text(s["branch"].nonEmpty ?? "—").font(T.mono(12)).foregroundStyle(T.text2)
-                if s["unpushed"].int > 0 { Chip(text: "\(s["unpushed"].int) unpushed", icon: "arrow.up", tint: T.orange) }
-                if s["behind"].int > 0 { Chip(text: "\(s["behind"].int) behind", icon: "arrow.down", tint: T.accent) }
-                if !s.isNull { Text(verbatim: "\(s["files"].array.count) changed").font(T.ui(12)).foregroundStyle(T.text3) }
+                Text(s["branch"].nonEmpty ?? "—").font(T.mono(12)).foregroundStyle(T.text2).lineLimit(1).truncationMode(.middle).layoutPriority(1).help(s["branch"].string)
+                if s["unpushed"].int > 0 { Chip(text: "\(s["unpushed"].int) unpushed", icon: "arrow.up", tint: T.orange).fixedSize() }
+                if s["behind"].int > 0 { Chip(text: "\(s["behind"].int) behind", icon: "arrow.down", tint: T.accent).fixedSize() }
+                if !s.isNull { Text(verbatim: "\(s["files"].array.count) changed").font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1) }
                 Spacer()
             }
             .padding(.horizontal, 16.z).frame(height: 40.z)
@@ -44,8 +44,8 @@ struct ChangesView: View {
                         }
                     } else {
                         VSplitView {
-                            files.frame(minHeight: 200.z, idealHeight: min(g.size.height * 0.45, 380.z), maxHeight: .infinity)
-                            diffView.frame(maxWidth: .infinity, minHeight: 160.z, maxHeight: .infinity)
+                            files.frame(width: g.size.width).frame(minHeight: 200.z, idealHeight: min(g.size.height * 0.45, 380.z), maxHeight: .infinity)
+                            diffView.frame(width: g.size.width).frame(minHeight: 160.z, maxHeight: .infinity)
                         }
                     }
                 }

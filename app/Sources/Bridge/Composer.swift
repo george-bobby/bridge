@@ -421,6 +421,8 @@ struct AgentModelPicker: View {
     let tune: ([String: Any]) -> Void
     /// A narrow composer: the model without its effort.
     var compact = false
+    /// The narrowest: the agent's mark alone, the model in the tooltip.
+    var bare = false
     @StateObject private var open = Box(false)
     @ObservedObject private var data = ComposerData.shared
 
@@ -432,7 +434,7 @@ struct AgentModelPicker: View {
         let size = item.map { $0.runsIn(window, chosen: modelId, ran: ran) == "standard" ? $0.window("standard") : 0 } ?? 0
         let detail = [Effort.detail(effort.isEmpty && item?.modelId == modelId ? "" : ran.effort, ran.fast), size > 0 ? Fmt.tokens(Int(size)) : ""].filter { !$0.isEmpty }.joined(separator: " · ")
         Button { open.v.toggle() } label: {
-            PickerChip(text: model.modelLabel(agent, modelId), detail: compact ? "" : detail, open: open.v) {
+            PickerChip(text: bare ? "" : model.modelLabel(agent, modelId), detail: compact ? "" : detail, open: open.v) {
                 HStack(spacing: 4.z) {
                     AgentMark(agent: agent, size: 15)
                     if agent != .claude { Image(systemName: "shield.slash").font(T.ui(9.5)).foregroundStyle(T.orange) }
@@ -1809,7 +1811,7 @@ struct ComposePage: View {
         HStack(spacing: 8.z) {
             Button { projectOpen.v.toggle() } label: {
                 PickerChip(text: model.project(project.v)?.name ?? "Project", open: projectOpen.v) {
-                    Image(systemName: "square.stack.3d.up").font(T.ui(11)).foregroundStyle(T.accent)
+                    if let p = model.project(project.v) { ProjectBadge(project: p, size: 14) }
                 }
             }
             .buttonStyle(Pressable())

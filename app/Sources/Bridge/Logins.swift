@@ -198,6 +198,7 @@ extension SourceSettings {
     var vercel: some View {
         cliGroup(.vercel, "Deployments of the teams you pick, through the vercel CLI's login; a preview opens next to the session on its branch.") {
             VercelTeams()
+            ArtifactTeamRow()
         }
     }
 
@@ -331,6 +332,7 @@ struct AWSRegionsRow: View {
     var feed: JSON { model.aws }
     var watched: [String] { feed["regions"].array.map(\.string) }
     var picked: [String] { model.config["harness"]["awsRegions"].array.map(\.string) }
+    @StateObject private var hover = Box(false)
 
     var body: some View {
         SRow(title: "Regions", detail: picked.isEmpty ? "What the AWS page reads; now each profile's own region" : "What the AWS page reads, for every profile") {
@@ -343,9 +345,9 @@ struct AWSRegionsRow: View {
                     .disabled(watched == [r])
                 }
             } label: {
-                PickerChip(text: watched.count > 2 ? "\(watched.count) regions" : watched.joined(separator: ", ")) { Image(systemName: "globe").font(T.ui(11, .medium)) }
+                SelectFace(text: watched.count > 2 ? "\(watched.count) regions" : watched.joined(separator: ", "), hover: hover.v) { Image(systemName: "globe").font(T.ui(11, .medium)) }
             }
-            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().hoverBox(hover)
         }
     }
 

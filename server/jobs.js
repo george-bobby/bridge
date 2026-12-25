@@ -328,7 +328,7 @@ const roleOf = (run) => (run && run.kind === "orchestrator" ? "orchestrator" : "
 
 /** Which of your MCP servers a role's sessions load (harness `mcp`, Settings ›
  *  Tokens): "all", "none" or a list of names. Workers are task and Slack chats. */
-/** A role's MCP servers: its project's own pick (Settings › Projects), else Settings › Tokens'. */
+/** A role's MCP servers: its project's own pick (Settings › Projects), else Settings › Servers'. */
 function mcpPolicy(role, config, project = "") {
   const key = role === "orchestrator" ? "orchestrator" : "worker";
   const own = ((project && projects.get(project)) || {}).mcp || {};
@@ -466,7 +466,7 @@ function rosterRows(run) {
 const lead = (prompt, note) => (!note ? prompt : /^\/[\w:.-]+/.test(prompt) ? `${prompt}\n\n${note}` : `${note}\n\n${prompt}`);
 
 /** The orchestrator's line for MCP servers it doesn't load. */
-const MCP_OFF = "MCP tools are off in this chat (Settings › Tokens): hand anything that needs one (Slack, Linear, Datadog, a browser) to a worker.";
+const MCP_OFF = "MCP tools are off in this chat (Settings › Servers): hand anything that needs one (Slack, Linear, Datadog, a browser) to a worker.";
 const mcpLabel = (p) => (p === "none" ? "none" : p === "all" || !Array.isArray(p) ? "all of yours" : p.join(", ") || "none");
 
 /* ------------------------------------------------------------------ launch */

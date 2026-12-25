@@ -210,7 +210,7 @@ test("spawn → worker in its own worktree → report → relayed, main checkout
   const o = (await api("GET", `/api/runs/${orchId}`)).run;
   assert.equal(o.kind, "orchestrator");
 
-  // MCP servers per role (Settings › Tokens): workers load yours, the orchestrator none.
+  // MCP servers per role (Settings › Servers): workers load yours, the orchestrator none.
   const settingsOf = (id) => JSON.parse(((l) => l.argv[l.argv.indexOf("--settings") + 1])(fs.readFileSync(ENV.STUB_LOG, "utf8").trim().split("\n").map(JSON.parse).filter((l) => l.argv && l.env.BRIDGE_TASK_ID === id).pop()));
   assert.equal(settingsOf(t.taskId).allowedMcpServers, undefined, "a worker keeps every server");
   await waitFor(async () => fs.readFileSync(ENV.STUB_LOG, "utf8").includes(`"BRIDGE_TASK_ID":"${orchId}"`), 10000, "orchestrator launched");

@@ -126,7 +126,7 @@ function jobOpts(config, run) {
  * autoArchiveDays  archive a chat once its PR has been merged this many days (0 = off)
  * policy       per-category overrides of server/policy.js (ask | allow)
  * mcp          which of your MCP servers each role's Claude sessions load:
- *              "all", "none" or a list of server names (Settings › Tokens).
+ *              "all", "none" or a list of server names (Settings › Servers).
  *              Every loaded server's tool names ride along on each API call,
  *              so the orchestrator, which delegates, loads none by default
  *

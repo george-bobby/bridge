@@ -248,7 +248,7 @@ struct SessionMenu: View {
     /// In the chat's own ⋯ menu: no Open, Open to the Side or terminal (the
     /// tab strip's + has it), and no Stop (the composer's stop square, ⌘.).
     var inChat = false
-    /// The single chat's header shows the pin star, Open in and Unarchive;
+    /// The single chat's header shows the pin, Open in and Unarchive;
     /// a split pane's ⋯ is their only home.
     var ownHeader: Bool { inChat && !model.isSplit }
 
@@ -272,7 +272,7 @@ struct SessionMenu: View {
                 Button { model.renameChat(s) } label: { Label("Rename…", systemImage: "pencil") }
                 if !ownHeader {
                     Button { Task { await model.setPinned(s.id, !s.pinned) } } label: {
-                        Label(s.pinned ? "Unpin from Sidebar" : "Pin to Sidebar", systemImage: s.pinned ? "star.slash" : "star")
+                        Label(s.pinned ? "Unpin from Sidebar" : "Pin to Sidebar", systemImage: s.pinned ? "pin.slash" : "pin")
                     }
                 }
                 Menu { StatusItems(session: s) } label: { Label("Set Status", systemImage: model.column(of: s).symbol) }
@@ -457,12 +457,12 @@ struct HomeView: View {
                     }
                     HStack(alignment: .top, spacing: 18.z) {
                         let prs = model.openPulls.filter(\.needsAttention) + model.reviewPulls
-                        Card(title: "Pull requests", count: prs.count, icon: AnyView(Image(systemName: "arrow.triangle.pull").font(T.ui(11)).foregroundStyle(T.text2)), more: ("All", { model.route = .pulls })) {
+                        Card(title: "Pull requests", count: prs.count, icon: AnyView(NavIcon(icon: SourceKind.github.icon, size: 12).foregroundStyle(T.text2)), more: ("All", { model.route = .pulls })) {
                             if prs.isEmpty { CardEmpty(text: model.loading.contains("pulls") ? "Loading…" : "Nothing failing or waiting on your review.") }
                             ForEach(prs.prefix(7)) { CompactPR(pr: $0) }
                         }
                         let issues = model.issues.filter { $0.stateType == "started" || $0.stateType == "unstarted" }.sorted { ($0.status == .progress ? 0 : 1, $0.priority == 0 ? 9 : $0.priority) < ($1.status == .progress ? 0 : 1, $1.priority == 0 ? 9 : $1.priority) }
-                        Card(title: "Linear", count: issues.count, icon: AnyView(StatusIcon(kind: .progress, size: 13)), more: ("All", { model.route = .linear })) {
+                        Card(title: "Linear", count: issues.count, icon: AnyView(NavIcon(icon: SourceKind.linear.icon, size: 12).foregroundStyle(T.text2)), more: ("All", { model.route = .linear })) {
                             if issues.isEmpty { CardEmpty(text: model.loading.contains("linear") ? "Loading…" : "Nothing in progress or to do.") }
                             ForEach(issues.prefix(7)) { CompactIssue(issue: $0) }
                         }
@@ -499,6 +499,7 @@ struct HomeView: View {
             Stat(value: model.pulls.isNull ? "–" : "\(model.reviewPulls.count)", label: "Reviews for you") { model.route = .pulls }
             Stat(value: model.linear.isNull ? "–" : "\(model.issues.filter { $0.stateType == "started" }.count)", label: "Issues in progress", last: true) { model.route = .linear }
         }
+        .fixedSize(horizontal: false, vertical: true)
         .card()
     }
 }
@@ -542,7 +543,7 @@ struct Stat: View {
                 if !sub.isEmpty { Text(sub).font(T.ui(11)).foregroundStyle(T.text3) }
             }
             .padding(.horizontal, 20.z).padding(.vertical, 18.z)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             .background(hover.v ? T.hover.opacity(0.6) : .clear)
             .overlay(alignment: .trailing) { if !last { Rectangle().fill(T.line).frame(width: 1) } }
             .contentShape(Rectangle())
@@ -667,14 +668,14 @@ struct BoardView: View {
     var columns: [Lane: [Session]] { Dictionary(grouping: shown) { model.lane(of: $0) } }
 }
 
-/// A board column's icon: Linear's circle for a state, the pin's star for Pinned.
+/// A board column's icon: Linear's circle for a state, a pin for Pinned.
 struct LaneIcon: View {
     let lane: Lane
     var size: CGFloat = 13
 
     var body: some View {
         switch lane {
-        case .pinned: Image(systemName: "star.fill").font(T.ui(size * 0.9)).foregroundStyle(T.yellow).frame(width: size.z, height: size.z)
+        case .pinned: Image(systemName: "pin.fill").font(T.ui(size * 0.9)).foregroundStyle(T.text2).frame(width: size.z, height: size.z)
         case .state(let c): StatusIcon(kind: c.status, size: size)
         }
     }

@@ -169,8 +169,8 @@ struct ConnectSettings: View {
             if Prefs.hit(q, "bridge plugin paseo install reload chats mirror") {
                 SRow(title: "Bridge plugin", detail: pluginDetail) { pluginStatus }
             }
-            if Prefs.hit(q, "relay end-to-end encrypted connection remote network") {
-                SRow(title: "Relay", detail: "End-to-end encrypted: Paseo can't read your code or chats") { relayStatus }
+            if Prefs.hit(q, "encrypted relay end-to-end connection remote network phone") {
+                SRow(title: "Encrypted relay", detail: "How your phone reaches this Mac: Paseo can't read your code or chats") { relayStatus }
             }
         }
     }

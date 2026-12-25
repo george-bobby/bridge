@@ -8,7 +8,6 @@ Settings opens in the window (`⌘,`, or Settings at the bottom of the sidebar),
 - **Zoom**: the size of everything in the window, text and controls, from 75% to 200%; 100% by default. `⌘+`, `⌘-` and `⌘0` change it too (View › Zoom In, Zoom Out, Actual Size).
 - **Hide merged chats**: on by default. Merged chats leave their project in the sidebar; Sessions and `⌘K` still list them, and pinned ones stay pinned.
 - **Auto-archive merged chats**: archive a chat once its PR has been merged for the days you pick (up to 14), or Off. Its worktree stays.
-- **Share artifact pages to**: the Vercel team an artifact's Share publishes pages, SVG, images and PDFs to (your own by default); Markdown and Mermaid go up as a secret gist. See [Artifacts](artifacts.md).
 - **Jump to the latest message when I send**: off by default, so sending keeps your place and the chat follows the reply only if you were already at the end.
 - **Notifications**: the macOS notifications Bridge sends: when a session needs you, when a worker reports, when an agent proposes a memory, and the Dock badge. **System Settings** beside the title opens their banner style and sound.
 - **Keep the Mac awake**: so sessions keep working while you're away from it.
@@ -20,7 +19,7 @@ Settings opens in the window (`⌘,`, or Settings at the bottom of the sidebar),
 
 ## Projects
 
-Every project, Add project, then the settings of the project you pick: its agent, GitHub account, Linear team and MCP servers, and its Automation (relay, and what its workers do without asking). See [Projects and orchestrators](projects.md).
+Every project, Add project, then the settings of the project you pick: its agent, GitHub account, Linear team and MCP servers, and its Automation (relay, and what its workers do without asking). Each setting it doesn't pick itself reads Default, with what that is. See [Projects and orchestrators](projects.md).
 
 ## Rules
 
@@ -36,7 +35,7 @@ Every agent's skills, yours or a project's, in the agent's own folders: edit one
 
 ## Servers
 
-Every agent's MCP servers, written to the agent's own config so it applies outside Bridge too: add or edit one, turn it on or off (Claude Code's per project, the others' everywhere), and see its status and tools. The editor closes as soon as you save; if an agent refuses the server, it opens again as you left it, with the reason (or, when another editor is open by then, the next time you open that one).
+First, which of Claude's MCP servers Bridge's orchestrators and workers load (a project can pick its own in Projects), with what each choice costs a call. Then every agent's MCP servers, written to the agent's own config so it applies outside Bridge too: add or edit one, turn it on or off (Claude Code's per project, the others' everywhere), and see its status and tools. The editor closes as soon as you save; if an agent refuses the server, it opens again as you left it, with the reason (or, when another editor is open by then, the next time you open that one).
 
 ## Plugins
 
@@ -44,7 +43,7 @@ Each agent's plugins, through its own CLI: install, enable, disable and remove C
 
 ## Tokens
 
-Spend, and the MCP servers the orchestrator and workers load. See [Tokens and usage](tokens.md).
+What the agents on this Mac spent. See [Tokens and usage](tokens.md).
 
 ## Savers
 
@@ -52,11 +51,11 @@ The token savers (RTK, Caveman, Ponytail): switch each on for your agents, and s
 
 ## Sources
 
-GitHub, Linear, Slack, Vercel, incident.io, Granola, Datadog, Modal and AWS, connected ones first: connect each one and choose which show in the sidebar. Vercel, Modal and AWS log in through their command-line tool (Log in, Log in again); Vercel picks its teams, AWS its profiles and regions; a Vercel team that needs SSO and each AWS profile have their own Log in. See [Sources](sources.md) and [Connecting Slack](slack.md).
+GitHub, Linear, Slack, Vercel, incident.io, Granola, Datadog, Modal and AWS, connected ones first: connect each one and choose which show in the sidebar. Vercel, Modal and AWS log in through their command-line tool (Log in, Log in again); Vercel picks its teams and **Share artifact pages to**, the team an artifact's Share publishes pages, SVG, images and PDFs to (Markdown and Mermaid go up as a secret gist; see [Artifacts](artifacts.md)); AWS picks its profiles and regions; a Vercel team that needs SSO and each AWS profile have their own Log in. See [Sources](sources.md) and [Connecting Slack](slack.md).
 
 ## Connect
 
-Bridge on your phone through Paseo: pair a phone with a QR code (the pairing dialog links the Paseo app), and set up Bridge's own Paseo host on this Mac, with its plugin and relay. See [Bridge on your phone](phone.md).
+Bridge on your phone through Paseo: pair a phone with a QR code (the pairing dialog links the Paseo app), and set up Bridge's own Paseo host on this Mac, with its plugin and its encrypted relay. See [Bridge on your phone](phone.md).
 
 Below it, the browser Inbox for any browser on your Wi-Fi: turn it on, see its address, show a pairing code, and revoke a paired browser. See [The Inbox in a browser](mobile.md).
 

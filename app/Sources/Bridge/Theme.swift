@@ -114,10 +114,26 @@ extension ControlSize {
     }
 }
 
+/// A service's own colour (a Linear state or label), or `fallback` in an
+/// appearance it's too faint in: Linear's Todo grey is near-white, unreadable
+/// on the light panel. Faint is under 2:1 contrast against the panel.
 func hexColor(_ s: String, fallback: Color = T.text3) -> Color {
     let h = s.trimmingCharacters(in: CharacterSet(charactersIn: "#"))
     guard h.count == 6, let v = UInt32(h, radix: 16) else { return fallback }
-    return Color(.sRGB, red: Double((v >> 16) & 0xFF) / 255, green: Double((v >> 8) & 0xFF) / 255, blue: Double(v & 0xFF) / 255)
+    let ink = NSColor(srgbRed: CGFloat((v >> 16) & 0xFF) / 255, green: CGFloat((v >> 8) & 0xFF) / 255, blue: CGFloat(v & 0xFF) / 255, alpha: 1)
+    let lum = luminance(ink), other = NSColor(fallback)
+    return Color(nsColor: NSColor(name: nil) { a in
+        var p: CGFloat = 0
+        a.performAsCurrentDrawingAppearance { p = luminance(NT.panel) }
+        return (max(lum, p) + 0.05) / (min(lum, p) + 0.05) < 2 ? other : ink
+    })
+}
+
+/// WCAG relative luminance of an sRGB colour.
+private func luminance(_ c: NSColor) -> CGFloat {
+    let c = c.usingColorSpace(.sRGB) ?? c
+    let lin = { (x: CGFloat) in x <= 0.04045 ? x / 12.92 : pow((x + 0.055) / 1.055, 2.4) }
+    return 0.2126 * lin(c.redComponent) + 0.7152 * lin(c.greenComponent) + 0.0722 * lin(c.blueComponent)
 }
 
 enum T {

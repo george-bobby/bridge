@@ -16,7 +16,7 @@ Bridge doesn't show a cost per session: your plan usage is the budget to watch.
 
 ## MCP servers in Bridge sessions
 
-A session sends the tool names of every MCP server it loads with every call, so a server with hundreds of tools can cost thousands of tokens a call. Settings › Tokens sets which servers Bridge's own sessions load, and shows what each choice costs a call:
+A session sends the tool names of every MCP server it loads with every call, so a server with hundreds of tools can cost thousands of tokens a call. The top of Settings › Servers sets which servers Bridge's own sessions load, and shows what each choice costs a call:
 
 - **Orchestrator**: none by default. It delegates, so work that needs a server goes to a worker.
 - **Workers**: all by default.

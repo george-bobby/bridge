@@ -148,7 +148,7 @@ struct MemoryView: View {
             VStack(alignment: .leading, spacing: 2.z) {
                 HStack(spacing: 6.z) {
                     Text(f["title"].nonEmpty ?? file).font(T.ui(12.5, .medium)).foregroundStyle(T.text).lineLimit(1)
-                    if key == "p:" { Chip(text: f["updates"].bool ? "update" : "new") }
+                    if key == "p:" { Chip(text: f["updates"].bool ? "Update" : "New") }
                     if key == "p:" || !f["type"].string.isEmpty { typeChip(f["type"].string) }
                 }
                 Text(f["desc"].nonEmpty ?? file).font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1)
@@ -160,7 +160,7 @@ struct MemoryView: View {
 
     /// Orange when Approve would refuse it: missing, or not one of the four.
     func typeChip(_ type: String) -> some View {
-        Chip(text: type.isEmpty ? "no type" : type, tint: MemoryType(rawValue: type) == nil ? T.orange : nil)
+        Chip(text: MemoryType(rawValue: type)?.label ?? (type.isEmpty ? "No type" : type), tint: MemoryType(rawValue: type) == nil ? T.orange : nil)
     }
 
     @ViewBuilder var editor: some View {
@@ -692,7 +692,7 @@ struct CommandPalette: View {
         func k(_ id: String) -> String { KeyMap.shared.label(id) }
         var all: [PaletteItem] = [
             PaletteItem(id: "new", icon: sym("square.and.pencil"), title: "New task", hint: k("new-task"), group: "Suggestions") { model.compose(in: model.contextProject) },
-            PaletteItem(id: "import", icon: sym("square.and.arrow.down.on.square"), title: "Import chat", hint: k("import"), group: "Suggestions", words: "claude code codex cursor devin history") { model.openImport() },
+            PaletteItem(id: "import", icon: sym("square.and.arrow.down.on.square"), title: "Import a chat", hint: k("import"), group: "Suggestions", words: "claude code codex cursor devin history") { model.openImport() },
             PaletteItem(id: "project", icon: sym("folder.badge.plus"), title: "Add a project…") { model.addProject() },
             PaletteItem(id: "reload", icon: sym("arrow.clockwise"), title: "Reload page", hint: k("reload"), words: "refresh") { Task { await model.reload(fresh: false) } },
             PaletteItem(id: "reload-fresh", icon: sym("arrow.triangle.2.circlepath"), title: "Reload page without cache", hint: k("reload-fresh"), words: "refresh hard force cache") { Task { await model.reload(fresh: true) } },
@@ -726,7 +726,7 @@ struct CommandPalette: View {
             all.append(PaletteItem(id: "split", icon: sym("rectangle.split.2x1"), title: "Split right", hint: k("split")) { model.splitRight() })
             all.append(PaletteItem(id: "details", icon: sym("sidebar.right"), title: "Toggle details", hint: k("details")) { model.toggleDetails() })
             if let s = model.sessions.first(where: { $0.id == id }) {
-                all.append(PaletteItem(id: "pin", icon: sym(s.pinned ? "star.slash" : "star"), title: s.pinned ? "Unpin from sidebar" : "Pin to sidebar") { Task { await model.setPinned(id, !s.pinned) } })
+                all.append(PaletteItem(id: "pin", icon: sym(s.pinned ? "pin.slash" : "pin"), title: s.pinned ? "Unpin from sidebar" : "Pin to sidebar") { Task { await model.setPinned(id, !s.pinned) } })
                 if model.isLive(s) {
                     all.insert(PaletteItem(id: "stop", icon: sym("stop.circle", T.red), title: "Stop the running turn", hint: k("stop"), group: "Suggestions") { Task { await model.stop(id) } }, at: 0)
                 }
@@ -776,7 +776,7 @@ struct CommandPalette: View {
             all.append(PaletteItem(id: "set-\(p.rawValue)", icon: sym(p.icon), title: "\(p.label) settings", group: "Settings", words: p.words) { model.openSettings(p) })
         }
         for i in model.issues where model.sourceLive(.linear) && i.active {
-            all.append(PaletteItem(id: "i-\(i.key)", icon: AnyView(StatusIcon(kind: i.status, color: hexColor(i.stateColor), size: 13)), title: i.title, detail: i.key, group: "Issues") { openURL(i.url) })
+            all.append(PaletteItem(id: "i-\(i.key)", icon: AnyView(StatusIcon(kind: i.status, color: hexColor(i.stateColor, fallback: i.status.color), size: 13)), title: i.title, detail: i.key, group: "Issues") { openURL(i.url) })
         }
         let order = Dictionary(uniqueKeysWithValues: Self.groups.enumerated().map { ($1, $0) })
         func sorted(_ xs: [PaletteItem]) -> [PaletteItem] {

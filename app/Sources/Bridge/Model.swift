@@ -253,7 +253,7 @@ enum Column: String, CaseIterable, Identifiable {
     var label: String {
         switch self {
         case .doing: return "Progress"
-        case .needs: return "Needs You"
+        case .needs: return "Needs you"
         case .done: return "Done"
         }
     }
@@ -695,7 +695,7 @@ final class AppModel {
     // MARK: chat order, drafts, browser tabs
 
     /// A project's chats in three groups, newest first within each: waiting on
-    /// you (an ask, or the board's Needs You), then in progress, then done (a
+    /// you (an ask, or the board's Needs you), then in progress, then done (a
     /// PR up, answered, stopped, cleaned up) at the bottom. Merged ones
     /// leave it while `hideMerged` is on; Sessions and ⌘K still list them.
     func sidebarSessions(in projectId: String) -> [Session] {
