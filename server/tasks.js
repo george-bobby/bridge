@@ -173,10 +173,39 @@ const nothing = (b) => {
  * relay: …", "Decided: …", "Relay picked A for …"), not a question: its
  * first line starts so and doesn't end asking. It asks nothing of you.
  */
-const SETTLED = /^\(?(?:settled|decided|resolved|answered)\b|^relay\s+(?:picked|took|chose|answered|settled|decided)\b/i;
+const SETTLED = /^\(?(?:settled|decided|resolved|answered)\b|^relay\s+(?:picked|took|chose|answered|settled|decided)\b|^(?:(?:a |one |small |minor )+)?decisions? (?:taken|made)\b/i;
 const settled = (b) => {
   const first = String(b || "").split("\n")[0].replace(/[*_`]/g, "").trim();
   return SETTLED.test(first) && !/\?\)?$/.test(first);
+};
+
+/**
+ * Whether an Open questions bullet asks something still open, so it's an
+ * Inbox question: it asks (its first line has a "?", or it offers lettered
+ * options), it doesn't record a decision (`settled`), no option is already
+ * taken ("A) Keep them out (taken)", "(chosen)", "(done)") and the worker
+ * hasn't said it went ahead ("I went with A"). A statement ("The scroll
+ * warnings stay as they are."), a choice already made files nothing.
+ */
+const OPTION = /^(?:[-*]\s+)?\(?[A-H][).:]\s+/;
+const TAKEN = /\((?:[^)]*[,;:]\s*)?(?:taken|chosen|picked|done|decided|settled|applied|went with[^)]*)\s*\)/i;
+const WENT = /\b(?:I|we)(?: already)? (?:went with|took|picked|chose|have gone with)\b/i;
+function asksOpen(b) {
+  if (settled(b)) return false;
+  const lines = String(b || "").split("\n").map((l) => l.trim()).filter(Boolean);
+  const options = lines.slice(1).filter((l) => OPTION.test(l));
+  if (!/\?/.test(lines[0] || "") && !options.length) return false;
+  return !options.some((l) => TAKEN.test(l)) && !WENT.test(lines[0] || "");
+}
+
+/** A section's text before its first bullet: "None open. Relay settled both:" says what follows asks nothing. */
+const lead = (s) => {
+  const out = [];
+  for (const l of String(s || "").split("\n")) {
+    if (/^\s{0,3}(?:[-*]|\d+[.)])\s+/.test(l)) break;
+    if (l.trim()) out.push(l.trim());
+  }
+  return out.join(" ");
 };
 
 /**
@@ -259,7 +288,8 @@ function parseReport(text) {
     status,
     fields,
     tldr: pick("tldr", "tl;dr", "tl dr") || (sections._lead || "").trim().split("\n\n")[0] || "",
-    questions: bullets(pick("open questions", "questions")).filter((b) => !settled(b)),
+    // Only what's still open: a "None…" lead-in's bullets, statements and decisions already taken file nothing.
+    questions: nothing(lead(pick("open questions", "questions"))) ? [] : bullets(pick("open questions", "questions")).filter(asksOpen),
     actions: bullets(pick("action requests", "actions")),
     yours: bullets(pick("for you")).filter((b) => !forOthers(b)),
     notes: [...bullets(pick("notes")), ...bullets(pick("for you")).filter(forOthers)],
