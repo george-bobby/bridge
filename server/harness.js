@@ -1241,7 +1241,7 @@ function ask({ by, question, why = "", options = [] }) {
   const taskId = orchestratorOf(by);
   const q = one(question, 500);
   if (!q) throw new Error("an ask needs a question");
-  const opts = options.map((o) => one(o, 300)).filter(Boolean).slice(0, 8);
+  const opts = options.map((o) => one(o, 300).replace(/^\(?[A-H][).:]\s+/, "")).filter(Boolean).slice(0, 8);
   const text = [q, why && `Why: ${one(why, 1000)}`, ...opts.map((o, i) => `${"ABCDEFGH"[i]}) ${o}`)].filter(Boolean).join("\n");
   const r = tasks.addDecision({ taskId, kind: "question", text, from: "orchestrator" });
   if (!r.duplicate) {

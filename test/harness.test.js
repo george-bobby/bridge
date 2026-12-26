@@ -515,7 +515,7 @@ test("the orchestrator's asks and to-dos reach the Inbox; only you answer them, 
     let d = (await api("GET", "/api/inbox")).decisions.find((x) => x.id === id);
     assert.deepEqual([d.taskId, d.from, d.title, d.question, d.detail], ["orchestrator", "orchestrator", "Orchestrator", "Ship the export fix on Friday?", "QA is out on Thursday"]);
     assert.deepEqual(d.options.map((o) => [o.key, o.label, o.recommended]), [["A", "Friday", true], ["B", "Monday, after QA", false]]);
-    assert.match(cliAs(orch, "ask", "Ship the export fix on Friday?", "Friday (recommended)", "Monday, after QA", "--why", "QA is out on Thursday").out, /already asked/);
+    assert.match(cliAs(orch, "ask", "Ship the export fix on Friday?", "A) Friday (recommended)", "B) Monday, after QA", "--why", "QA is out on Thursday").out, /already asked/, "options it lettered itself aren't lettered twice");
     const todo = cliAs(orch, "todo", "Renew the staging certificate");
     assert.equal(todo.code, 0, todo.err);
     assert.match(cliAs(orch, "todo", "Renew  the staging certificate").out, /already a to-do/);
