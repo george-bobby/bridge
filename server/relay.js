@@ -98,7 +98,14 @@ const DESTROYS = /\b(?:delet|eras|wip(?:e|ing)\b|purg|prun|trash|truncat|overwri
 const DATA = /\b(?:files?|folders?|director(?:y|ies)|data|cop(?:y|ies)|backups?|chats?|transcripts?|history|branch(?:es)?|commits?|tags?|gists?|pages?|posts?|comments?|messages?|e-?mails?|release notes|titles?|bodies|descriptions?|tables?|databases?|columns?|rows?|records?|exports?|worktrees?|repos?|repositor(?:y|ies)|channel)\b|\b\d+(?:\.\d+)?\s?[KMGT]B\b|(?:^|[\s(`'"])(?:~\/|\/Users\/|data\/)|#[a-z][\w-]+/i;
 // An option that keeps things as they are ("Keep …", "Leave them") destroys nothing, whatever it goes on to say.
 const KEEPS = /^\s*(?:keep|leave|don'?t|do not|no\b|skip|not now|wait|hold off)/i;
-const destroys = (line) => !KEEPS.test(line) && DESTROYS.test(line) && DATA.test(line);
+const destroys = (line) => {
+  const s = String(line || "");
+  if (!DESTROYS.test(s) || !DATA.test(s)) return false;
+  // "Keep the newest backup and delete the older files" goes on to destroy.
+  return !KEEPS.test(s) || DESTROYS.test(s.split(/[;,]|\b(?:and|then|but|plus)\b/i).slice(1).join(" "));
+};
+// A bare yes to a question ("Delete the old exports?" "Yes (recommended)") does what the question says.
+const AFFIRMS = /^\s*(?:yes|yep|yeah|ok(?:ay)?|sure|do it|go ahead|proceed|confirm(?:ed)?|please do|agreed|approve[sd]?)\b/i;
 
 /**
  * A question only you answer, whatever relay's switch, so it's in Needs you
@@ -114,8 +121,10 @@ function yours(ask, { user = "the user" } = {}) {
   const opts = (ask.options || []).map((o) => `${o.label || ""} ${o.description || ""}`);
   const rec = (ask.options || []).map((o, i) => (o.recommended || marked(o.label) !== null ? opts[i] : null)).filter((x) => x !== null);
   const picks = rec.length ? rec : opts.length ? opts : [String(ask.question || "")];
-  if (picks.some(destroys)) return true;
-  const who = [...new Set([user, String(user).split(/\s+/)[0], "the user"].filter(Boolean))].map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+  if (picks.some((p) => destroys(p) || (AFFIRMS.test(p) && destroys(ask.question)))) return true;
+  // The fallback "the user" is a phrase, not a name: "the" is no first name.
+  const first = user && user !== "the user" ? String(user).split(/\s+/)[0] : "";
+  const who = [...new Set([user, first, "the user"].filter(Boolean))].map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
   const call = new RegExp(String.raw`\b(?:leaves?|left|leaving)\b[^.\n]{0,60}\bto (?:${who}|you)\b|\b(?:${who})(?:'s| alone)? (?:own )?(?:call|decision|choice)\b|\b(?:${who}) (?:alone )?(?:must|has to|should|needs to|gets to) (?:decide|choose|say|answer)\b|\bfor (?:${who}|you) to (?:decide|choose|say|answer)\b|\bup to (?:${who}|you)\b|\bonly (?:${who}|you) (?:can|should|may) (?:decide|choose|say|answer)\b|\byour (?:own )?(?:call|decision)\b`, "i");
   return [ask.question, ...String(ask.detail || "").split("\n"), ...opts].some((l) => call.test(String(l)));
 }

@@ -104,6 +104,10 @@ test("a project's settings keep every summary warm; its folder doesn't", () => {
     fs.writeFileSync(projects.FILE, JSON.stringify([{ id: "other", name: "Renamed", path: tmp, relay: true, agent: "codex" }]));
     store.listRunSummaries();
     assert.equal(reads, 0, "a rename, relay or agent moves no chat");
+    fs.writeFileSync(projects.FILE, JSON.stringify([{ id: "other", name: "Renamed", path: tmp, relay: true, agent: "codex", linear: "none" }]));
+    store.listRunSummaries();
+    assert.ok(reads > 0, "Linear switched off can: it decides the issue key");
+    reads = 0;
     fs.writeFileSync(projects.FILE, JSON.stringify([{ id: "other", name: "Renamed", path: path.join(tmp, "elsewhere") }]));
     store.listRunSummaries();
     assert.ok(reads > 0, "a new folder can");

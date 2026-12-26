@@ -176,7 +176,9 @@ const nothing = (b) => {
 const SETTLED = /^\(?(?:settled|decided|resolved|answered)\b|^relay\s+(?:picked|took|chose|answered|settled|decided)\b|^(?:(?:a |one |small |minor )+)?decisions? (?:taken|made)\b/i;
 const settled = (b) => {
   const first = String(b || "").split("\n")[0].replace(/[*_`]/g, "").trim();
-  return SETTLED.test(first) && !/\?\)?$/.test(first);
+  const m = SETTLED.exec(first);
+  // "Decided to keep the route; should I also drop v0? This blocks release." still asks.
+  return !!m && !/\?/.test(first.slice(m.index + m[0].length));
 };
 
 /**
@@ -195,7 +197,9 @@ function asksOpen(b) {
   const lines = String(b || "").split("\n").map((l) => l.trim()).filter(Boolean);
   const options = lines.slice(1).filter((l) => OPTION.test(l));
   if (!/\?/.test(lines[0] || "") && !options.length) return false;
-  return !options.some((l) => TAKEN.test(l)) && !WENT.test(lines[0] || "");
+  // "I went with A." took it; "I picked CSV for the first export; should the rest use JSON?" asks on.
+  const went = WENT.exec(lines[0] || "");
+  return !options.some((l) => TAKEN.test(l)) && !(went && !/\?/.test(lines[0].slice(went.index + went[0].length)));
 }
 
 /** A section's text before its first bullet: "None open. Relay settled both:" says what follows asks nothing. */
@@ -214,7 +218,7 @@ const lead = (s) => {
  * "When #142 lands, this branch needs a rebase", "Left for other areas: …",
  * "Tell me when #142 merges"): it's one of the report's Notes, never your to-do.
  */
-const FOR_OTHERS = /^(?:notes?|fyi)\b|^for (?:the )?(?:orchestrator|combining worker|next worker|other workers?)\b|^left for (?:other|another|later|the next)\b|^(?:the|a|another|each|any)\s+(?:[\w-]+\s+)?workers?\b|^the orchestrator\b|^(?:tell|ping|send|message|notify|remind) me\b|\bthis (?:branch|pr|worktree) (?:needs|should|must|will need|has to)\b|\((?:for|to) the (?:orchestrator|combining worker)\)/i;
+const FOR_OTHERS = /^(?:notes?|fyi)\b|^for (?:the )?(?:orchestrator|combining worker|next worker|other workers?)\b|^left for (?:other|another|later|the next)\b|^(?:the|a|another|each|any)\s+(?:[\w-]+\s+)?workers?\b|^the orchestrator\b|^(?:tell|ping|send|message|notify|remind) me\b|^(?:(?:when|once|after|before|until|if)\b[^,]*,\s*)?this (?:branch|pr|worktree) (?:needs|should|must|will need|has to)\b|\((?:for|to) the (?:orchestrator|combining worker)\)/i;
 const forOthers = (b) => FOR_OTHERS.test(String(b || "").split("\n")[0].replace(/[*_`]/g, "").trim());
 
 /**

@@ -23,6 +23,8 @@ const ROOT = path.join(__dirname, "..");
 
 const TTL = 60_000;
 const cache = new Map();
+/** Answers a newer read overtook: they still answer their callers, but status.js never takes them. */
+const overtaken = new WeakSet();
 
 function cached(key, load, { refresh = false, ttl = TTL } = {}) {
   const c = cache.get(key) || {};
@@ -34,6 +36,7 @@ function cached(key, load, { refresh = false, ttl = TTL } = {}) {
   const inflight = load()
     .then((data) => {
       if (current()) cache.set(key, { at: Date.now(), data });
+      else if (data && typeof data === "object") overtaken.add(data);
       return data;
     })
     .catch((e) => {
@@ -1051,7 +1054,7 @@ const changelog = ({ refresh = false, root = ROOT } = {}) => cached(`changelog:$
 
 const demo = env.demo ? require("./demo") : null;
 // Every pulls and Linear read is handed to status.js as it lands: a chat's status and PRs follow it.
-const { seen } = require("./status");
+const seen = (name, p) => require("./status").seen(name, p, (data) => !overtaken.has(data));
 
 /** The demo's feed, as the real one reads it: both its accounts, or one, plus the other's PRs the demo's chats link to. */
 async function demoPulls({ account = "" } = {}) {

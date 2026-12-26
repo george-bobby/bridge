@@ -96,6 +96,12 @@ test("relay never answers a question that deletes, rewrites or publishes your da
   for (const why of ["the brief leaves the naming to Alex", "Alex's call", "it's your call", "up to Alex Rivera", "Only Alex can decide"]) {
     assert.equal(relay.autoAnswer(true, "question", parseAsk(`Rename the flag?\nWhy: ${why}.\nA) Yes (recommended)\nB) No`), user), null, why);
   }
+  // A keep that goes on to delete, and a bare yes to a question that deletes, are yours too.
+  assert.equal(relay.yours(parseAsk("What about the backups?\nA) Keep the newest backup and delete the older files (recommended, saves space)\nB) Keep all backups"), user), true);
+  assert.equal(relay.yours(parseAsk("Delete the old export files?\nA) Yes (recommended, frees space)\nB) No"), user), true);
+  assert.equal(relay.yours(parseAsk("Keep the backups?\nA) Yes, keep all backups (recommended)\nB) No"), user), false, "a yes that keeps");
+  // With no name configured, "the user" is the only alias: "the" is no first name.
+  assert.equal(relay.yours(parseAsk("Should the call retry on timeouts?\nA) Yes (recommended)\nB) No")), false);
   // A safe pick stays relay's: keeping things is no delete, and code isn't your data.
   assert.equal(relay.autoAnswer(true, "question", parseAsk("Should the old Devin turns be corrected?\nA) Leave them to age out (recommended, clean cutover)\nB) A one-off rewrite of those messages in data/runs"), user), "A) Leave them to age out (clean cutover)");
   assert.equal(relay.autoAnswer(true, "question", parseAsk("Should the 0.3 s crossfade stay?\nA) Keep it (recommended)\nB) Drop it for chat-to-chat switches"), user), "A) Keep it");

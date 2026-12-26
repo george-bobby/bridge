@@ -77,6 +77,19 @@ test("only a Done chat goes: never a pinned one, one asking you, or one whose Li
   status.feed("linear", { issues: [] });
 });
 
+test("only its own PR merging archives a chat, not one it shows for its Linear issue", async () => {
+  store.writeConfig({ harness: { autoArchiveDays: 1 } });
+  const status = require("../server/status");
+  const issuePr = { ...merged(4, 5 * DAY), issueKey: "WEB-8" };
+  status.feed("pulls", { login: "", mine: [], review: [], merged: [issuePr], closed: [] });
+  store.saveRun({ ...store.blankRun("issue-only"), kind: "task", messages: [{ id: "m1", role: "assistant", text: "done", state: "done" }], action: "acted", linearUrl: "https://linear.app/acme/issue/WEB-8" });
+  assert.equal(store.runSummary("issue-only").prUrl, `${GH}/4`, "it shows the issue's PR");
+  assert.equal(store.runSummary("issue-only").status, "done");
+  assert.deepStrictEqual(await harness.autoArchive({ merged: [issuePr] }, NOW), []);
+  assert.ok(!archived("issue-only"));
+  status.feed("pulls", { login: "", mine: [], review: [], merged: [], closed: [] });
+});
+
 test("archive and delete: the chat leaves at once, the worktree goes after; a failure brings it back as it was", async () => {
   const repo = path.join(tmp, "repo");
   const git = (...args) => execFileSync("git", ["-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...args], { cwd: repo, stdio: "pipe" });

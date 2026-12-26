@@ -118,6 +118,14 @@ None open. Relay settled both with the recommended option:
 `);
   assert.deepEqual(r.questions.map((q) => q.split("\n")[0]), ["Should ticking off a to-do offer an Undo?", "Is anything left on RLS-14506? My recommendation is no.", "Which name for the tab:"], "only the open ones");
   assert.deepEqual(parseReport("## Open questions\nNone open. The orchestrator answered the four questions:\n- Keep the old route? Yes.\n").questions, [], "a None lead-in settles its bullets, questions or not");
+  // A decision taken that goes on to ask is still a question.
+  const on = parseReport(`## Open questions
+- Decided to keep the route; should I also drop v0? This blocks release.
+- I picked CSV for the first export; should the next ones use JSON?
+  A) Yes
+  B) No, CSV too
+`);
+  assert.deepEqual(on.questions.map((q) => q.split("\n")[0]), ["Decided to keep the route; should I also drop v0? This blocks release.", "I picked CSV for the first export; should the next ones use JSON?"]);
 });
 
 test("a For-you bullet that's a note for the orchestrator or another worker is one of the report's Notes, never a to-do", () => {
@@ -128,11 +136,12 @@ test("a For-you bullet that's a note for the orchestrator or another worker is o
 - Left for other areas: the transcript logs a layout warning in Chat.swift.
 - Tell me when #142 has merged, so I can start phase 2.
 - Once this merges, discard the pending memory proposal bridge-ask-options.md.
+- Add \`CDN_TOKEN\` to .env; this branch needs it to connect.
 
 ## Notes
 - The performance worker touches the same function.
 `);
-  assert.deepEqual(r.yours, ["Add `CDN_TOKEN` to .env.", "Once this merges, discard the pending memory proposal bridge-ask-options.md."]);
+  assert.deepEqual(r.yours, ["Add `CDN_TOKEN` to .env.", "Once this merges, discard the pending memory proposal bridge-ask-options.md.", "Add `CDN_TOKEN` to .env; this branch needs it to connect."], "an action of yours says why the branch needs it, and stays yours");
   assert.deepEqual(r.notes, [
     "The performance worker touches the same function.",
     "The combining worker should know that commit de44e1e changes server/store.js's summary cache.",

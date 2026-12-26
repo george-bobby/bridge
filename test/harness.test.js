@@ -2235,12 +2235,15 @@ test("relay leaves you a question that deletes, rewrites or publishes your data,
   t0.after(() => relay(false));
   const orch = `orchestrator-${project.id}`;
   await waitFor(idle(orch), 15000, "orchestrator idle");
+  const bus = await listen();
   const w = await spawnTask("relay data", "stub:report=needs-input\nstub:question=Which copies on disk should be deleted?\\nWhy: the brief leaves deleting them to Alex.\\nA) Delete the 59 export files (51 MB) (recommended)\\nB) Keep everything\nstub:question=Rename the flag?\\nWhy: Alex's call.\\nA) Yes (recommended)\\nB) No");
   const mine = await waitFor(async () => {
     const d = (await api("GET", "/api/inbox")).decisions.filter((x) => x.taskId === w.taskId);
     return d.length === 2 && d;
   }, 15000, "both in Needs you");
   assert.ok(mine.every((d) => d.state === "open" && !d.pick && !d.heldBy), "not answered, not held, not Answer All's");
+  await waitFor(() => bus.seen.some((e) => e.name === "item" && e.data.taskId === w.taskId && e.data.kind === "question" && e.data.texts.length === 2), 5000, "announced as new, relay on");
+  bus.stop();
   const relayed = await waitFor(async () => ((await api("GET", `/api/runs/${orch}`)).run || { messages: [] }).messages.find((m) => m.role === "relay" && m.text.includes(w.taskId)), 10000, "relayed");
   assert.equal((relayed.text.match(/Alex's own call: leave it to them/g) || []).length, 2, relayed.text);
   await waitFor(idle(orch), 15000, "orchestrator idle");

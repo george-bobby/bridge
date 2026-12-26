@@ -166,7 +166,7 @@ function read() {
 
 const write = (all) => writeJson(FILE, all);
 
-const folders = () => read().map((p) => `${p.id}\t${p.path}`).join("\n");
+const folders = () => read().map((p) => `${p.id}\t${p.path}\t${p.linear === "none" ? "off" : ""}`).join("\n");
 
 const withAuto = (p) => ({ ...p, auto: automation(p.auto), relay: p.relay === true, agent: p.agent || "", mcp: p.mcp || {} });
 

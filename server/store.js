@@ -629,8 +629,8 @@ function listRunSummaries() {
  * Summaries, cached by what's on disk. A `runs` broadcast goes out a dozen
  * times a turn and must never parse every transcript (megabytes each) on the
  * event loop. A summary changes only when its run file, its task's meta.json
- * or a project's folder does (a project's settings move no chat), so a stat of
- * each and the project folders say whether to re-read; any writer (this module,
+ * or a project's folder or Linear switch does (its issue key; a project's other
+ * settings move no chat), so a stat of each and the project folders say whether to re-read; any writer (this module,
  * imports, a hand edit) changes the stamp.
  */
 const summaryCache = new Map();

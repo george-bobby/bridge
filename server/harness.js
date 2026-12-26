@@ -212,6 +212,9 @@ function outcome(taskId, name, info = {}) {
   if (on && relayOutcome(taskId, name, { status, text: resumes && info.resumed ? info.resumed : text, title, parsed, decisions: created, auto, mine })) {
     tasks.holdDecisions(created.filter((d) => d.kind === "question" && !auto.has(d.id) && !mine.has(d.id)).map((d) => d.id), orchestratorFor(taskId));
   }
+  // Relay on, the outcome notifies nobody; a question only you answer is in Needs you now, so it's announced as new.
+  const yoursNow = created.filter((d) => mine.has(d.id));
+  if (on && yoursNow.length) announce(taskId, "question", yoursNow.map((d) => tasks.parseAsk(d.text).question));
   for (const [id, answer] of auto) {
     decide(id, { answer, by: "auto" })
       .then(() => log(`answered "${one(tasks.parseAsk(created.find((d) => d.id === id).text).question, 100)}" with ${answer}`, { taskId }))
@@ -1594,6 +1597,8 @@ async function autoArchive(pulls, nowMs = Date.now()) {
     if (!at || nowMs - at < days * 86400_000 || jobs.isRunning(s.runId)) continue;
     const run = store.loadRun(s.runId);
     if (!run || run.unarchivedAt) continue;
+    // Only its own PR counts: one it shows for its Linear issue isn't its work landing.
+    if (!store.prLinks(run, tasks.readMeta(s.runId)).some((u) => norm(u) === norm(s.prUrl))) continue;
     try {
       // No deleteWorktree: auto-archive leaves the worktree on disk.
       await archive(s.runId, true);
@@ -1688,7 +1693,8 @@ function inbox() {
   // Memory proposals waiting on approval, in every project.
   const memory = require("./memory").pending();
   // Turns that stopped moving (Inbox › Stuck); `relay`: its orchestrator has it.
-  const stalled = (env.demo ? require("./demo").stuck() : stuck.list()).map((s) => ({ ...s, title: t(s.runId) }));
+  // `relay` only while relay still covers the chat: switched off, the turn is yours again.
+  const stalled = (env.demo ? require("./demo").stuck() : stuck.list().map((s) => ({ ...s, relay: s.relay && covered(s.runId) }))).map((s) => ({ ...s, title: t(s.runId) }));
   return {
     decisions,
     relaying,

@@ -85,7 +85,7 @@ Every cache has a lifetime and the events that drop it. A lifetime that spares a
 | `me`, `users`, `channels` (slack.js) | who the token is; user and channel names | 10 min; a day | `/api/slack/status?refresh=1`; expired names pruned |
 | `cache` (files.js) | the `@` picker's files per folder | 20 s | expired ones pruned |
 | `listed` (history.js) | Import's summary of each agent history file (Claude Code, Codex, Cursor) | keyed by the file's size and mtime (a Cursor chat's database and its `-wal`) | a change to the file; files no longer listed are dropped |
-| `indexCache`, `summaryCache` (store.js) | each run's index and summary | keyed by inode, size and mtime (and each project's id and folder: a project's settings move no chat) | any write; deleted runs pruned |
+| `indexCache`, `summaryCache` (store.js) | each run's index and summary | keyed by inode, size and mtime (and each project's id, folder and Linear switch, which decides its chats' issue keys: its other settings move no chat) | any write; deleted runs pruned |
 | data/identity.json (identity.js) | GitHub, Slack and Linear identity, PATH | until resolved again | boot, Settings saves, `POST /api/identity/refresh` (⇧⌘R on Settings) |
 | `outputFiles` (index.js) | a task's output file | for good (it never moves) | cleared past 1000 |
 

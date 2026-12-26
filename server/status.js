@@ -129,7 +129,7 @@ function apply(s, own) {
 }
 
 /** Every chat's status and PRs, to tell whether a feed moved any. */
-const stamp = () => JSON.stringify(require("./store").listRunSummaries().map((s) => [s.runId, s.status, s.statusFrom, s.linearState, s.prUrls]));
+const stamp = () => JSON.stringify(require("./store").listRunSummaries().map((s) => [s.runId, s.status, s.statusFrom, s.statusAuto, s.linearState, s.prUrls]));
 
 /**
  * A pulls or Linear feed the server just read. A read of every account
@@ -160,10 +160,10 @@ function feed(name, data) {
   if (stamp() !== before) require("./bus").broadcast("runs", { runs: require("./store").listRunSummaries() });
 }
 
-/** A pulls or Linear read, handed here as it lands; what it resolves to is unchanged. */
-const seen = (name, p) => p.then((data) => {
+/** A pulls or Linear read, handed here as it lands (`fresh`: not one a newer read overtook); what it resolves to is unchanged. */
+const seen = (name, p, fresh = () => true) => p.then((data) => {
   try {
-    feed(name, data);
+    if (fresh(data)) feed(name, data);
   } catch (err) {
     console.error(`status: the ${name} feed:`, err.message);
   }

@@ -279,3 +279,15 @@ test("relay on: the orchestrator gets the outcome, the tab shows it handled by r
   await api("POST", `/api/runs/${busy}/stop`, {});
   await api("POST", `/api/projects/${project.id}`, { relay: false });
 });
+
+test("relay switched off: a stuck turn it had is yours again, and counts", async () => {
+  const project = (await api("GET", "/api/projects")).projects.find((p) => p.path === REPO);
+  await api("POST", `/api/projects/${project.id}`, { relay: true });
+  const id = await task("frozen, relay then off", "stub:hang=60");
+  assert.equal((await waitFor(listed(id), 15000, "the turn to show as stuck")).relay, true);
+  await api("POST", `/api/projects/${project.id}`, { relay: false });
+  const s = (await inbox()).find((x) => x.runId === id);
+  assert.deepEqual([s.relay, (await api("GET", "/api/inbox")).counts.stuck], [false, 1]);
+  await api("POST", `/api/runs/${id}/stop`, {});
+  await waitFor(idle(id), 15000, "stopped");
+});
