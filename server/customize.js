@@ -208,9 +208,10 @@ const skillsChanged = (agent) => {
 /** To the Trash (recoverable), or just the link for a symlinked skill. */
 function deleteSkill(p, repo) {
   const { dir, root } = checkPath(p, repo);
-  skillsChanged(root.agent);
+  // Told only once it's gone: a failed delete changed nothing any session loads.
   if (fs.lstatSync(dir).isSymbolicLink()) {
     fs.unlinkSync(dir);
+    skillsChanged(root.agent);
     return { removed: dir, trashed: "", link: true };
   }
   const trash = path.join(home(), ".Trash");
@@ -218,6 +219,7 @@ function deleteSkill(p, repo) {
   let to = path.join(trash, path.basename(dir));
   if (fs.existsSync(to)) to = `${to} ${new Date().toISOString().replace(/[:.]/g, "-")}`;
   fs.renameSync(dir, to);
+  skillsChanged(root.agent);
   return { removed: dir, trashed: to, link: false };
 }
 

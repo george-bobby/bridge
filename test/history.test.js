@@ -180,4 +180,15 @@ test("listAsync reads again only the history files that changed since the last l
   const all = await history.listAsync({});
   assert.deepStrictEqual(all.counts, first.counts);
   fs.writeFileSync(file, text);
+  // A file it couldn't read is read again next time, not kept as "no chat".
+  const locked = path.join(path.dirname(file), "55555555-5555-4555-8555-555555555555.jsonl");
+  fs.writeFileSync(locked, JSON.stringify({ type: "user", cwd: home, timestamp: "2026-11-21T10:00:00Z", message: { role: "user", content: "Rotate the staging keys" } }) + "\n");
+  fs.chmodSync(locked, 0o000);
+  try {
+    assert.ok(!(await history.listAsync({})).chats.some((c) => c.id === "55555555-5555-4555-8555-555555555555"), "unreadable: not listed");
+    fs.chmodSync(locked, 0o644);
+    assert.ok((await history.listAsync({})).chats.some((c) => c.id === "55555555-5555-4555-8555-555555555555"), "readable again, same stamp: listed");
+  } finally {
+    fs.rmSync(locked, { force: true });
+  }
 });

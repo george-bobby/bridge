@@ -103,7 +103,7 @@ async function shareModels() {
   const own = path.join(os.homedir(), ".paseo");
   const config = readJson(path.join(own, "config.json"));
   const dir = config && (modelsDir(config) || path.join(own, "models", "local-speech"));
-  if (dir && dir !== modelsDir(readJson(path.join(home(), "config.json")))) await run(["daemon", "config", "set", "providers.local.modelsDir", dir, "--string"]);
+  if (dir && dir !== modelsDir(readJson(path.join(home(), "config.json")))) await must(["daemon", "config", "set", "providers.local.modelsDir", dir, "--string"], "point its speech models at your own Paseo's");
 }
 
 /**
@@ -165,6 +165,8 @@ async function pair({ relay = false } = {}) {
 function boot() {
   if (env.demo || !configured() || !cli()) return;
   shareModels()
+    // Not fatal at boot: the host still starts, on its own models folder.
+    .catch((e) => console.error(`paseo: ${e.message}`))
     .then(() => run(["daemon", "start", "--json"], { timeout: 120000 }))
     .then((out) => {
       if (!out.ok) console.error(`paseo: Bridge's host didn't start: ${out.err.split("\n")[0]}`);

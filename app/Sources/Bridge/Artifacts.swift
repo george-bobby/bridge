@@ -154,9 +154,12 @@ extension AppModel {
         NSWorkspace.shared.open([url], withApplicationAt: browser, configuration: NSWorkspace.OpenConfiguration())
     }
 
-    /// Where artifacts can be shared and this chat's shared links (server/share.js), kept per chat.
-    func loadShareTargets(_ runId: String, refresh: Bool = false) async {
-        if let j = try? await API.get("/api/share/targets?run=\(API.q(runId))\(refresh ? "&refresh=1" : "")") { shareTargets[runId] = j }
+    /// Where artifacts can be shared and this chat's shared links (server/share.js), kept per chat; false when they couldn't be read.
+    @discardableResult
+    func loadShareTargets(_ runId: String, refresh: Bool = false) async -> Bool {
+        guard let j = try? await API.get("/api/share/targets?run=\(API.q(runId))\(refresh ? "&refresh=1" : "")") else { return false }
+        shareTargets[runId] = j
+        return true
     }
 
     /// Publishes it (a gist, or a page on Vercel; `to` nil for its kind's
@@ -174,7 +177,11 @@ extension AppModel {
             say(out["updated"].bool ? "Updated, link copied: \(url)" : "Shared, link copied: \(url)")
             await loadShareTargets(runId)
         } catch let e as APIError where !e.body["team"].isNull {
-            await loadShareTargets(runId)
+            // Asked again only about a team read just now: a failed read would only offer the refused one again.
+            guard await loadShareTargets(runId) else {
+                say("Couldn't read your Vercel teams again, so nothing was shared: \(e.localizedDescription)", bad: true)
+                return false
+            }
             return true
         } catch {
             say(error.localizedDescription, bad: true)

@@ -28,6 +28,9 @@ const AGENTS = ["claude", "codex", "cursor", "devin"];
 
 /* ------------------------------------------------------------------ files */
 
+/** Set by a read that failed (a file it couldn't open, a database still locked): what it made isn't kept (`cached`). */
+let readFailed = false;
+
 function readHead(file, bytes) {
   let fd;
   try {
@@ -36,6 +39,7 @@ function readHead(file, bytes) {
     const n = fs.readSync(fd, buf, 0, bytes, 0);
     return buf.subarray(0, n).toString("utf8");
   } catch {
+    readFailed = true;
     return "";
   } finally {
     if (fd !== undefined) fs.closeSync(fd);
@@ -51,6 +55,7 @@ function readTail(file, bytes, size) {
     const n = fs.readSync(fd, buf, 0, buf.length, start);
     return buf.subarray(0, n).toString("utf8");
   } catch {
+    readFailed = true;
     return "";
   } finally {
     if (fd !== undefined) fs.closeSync(fd);
@@ -114,6 +119,7 @@ function query(db, sql, params = []) {
     conn.exec("PRAGMA busy_timeout = 1000");
     return conn.prepare(sql).all(...params);
   } catch {
+    readFailed = true;
     return [];
   } finally {
     try {
@@ -713,8 +719,14 @@ function stampOf(file) {
  */
 function cached(cache, key, stamp, make) {
   const hit = cache && cache.old.get(key);
-  const value = hit && hit.stamp === stamp ? hit.value : make();
-  if (cache) cache.next.set(key, { stamp, value });
+  if (hit && hit.stamp === stamp) {
+    cache.next.set(key, hit);
+    return hit.value;
+  }
+  readFailed = false;
+  const value = make();
+  // A read that failed is tried again on the next list, never kept as the file's summary.
+  if (cache && !readFailed) cache.next.set(key, { stamp, value });
   return value;
 }
 

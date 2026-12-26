@@ -200,6 +200,23 @@ test("automatic updates skip an agent whose own settings turn them off", async (
   assert.equal(read("codex.log"), "update\n");
 });
 
+test("an automatic update waiting on a turn is called off when the agent's own settings turn updates off meanwhile", async () => {
+  put("codex", "0.172.0");
+  fs.rmSync(path.join(HOME, ".codex", "config.toml"), { force: true });
+  fs.rmSync(path.join(V, "codex.log"), { force: true });
+  await up.check("codex");
+  jobs.live = ["codex"];
+  up.request("codex", { auto: true });
+  assert.equal(row("codex").state, "waiting");
+  fs.writeFileSync(path.join(HOME, ".codex", "config.toml"), "check_for_update_on_startup = false\n");
+  jobs.live = [];
+  up.tick();
+  assert.equal(row("codex").state, "");
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal(read("codex.log"), "", "not installed");
+  fs.rmSync(path.join(HOME, ".codex", "config.toml"), { force: true });
+});
+
 test("Devin's own daemon is restarted after its update only when it holds no sessions", async () => {
   devinLatest = "3000.15";
   put("daemon", "devin daemon 3000.14+ff41 running (pid 52662), 2 sessions loaded");

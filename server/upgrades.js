@@ -150,13 +150,29 @@ function install(id) {
 /** A command's answer, never thrown; stdin is closed, so a question can't hang it. */
 function sh(bin, args, { timeout = CHECK_MS, extra = {} } = {}) {
   return new Promise((resolve) => {
+    let hard = null;
+    let settled = false;
+    const end = (r) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(hard);
+      resolve(r);
+    };
     try {
       const child = execFile(bin, args, { timeout, maxBuffer: 16e6, cwd: os.homedir(), env: env.childEnv(extra) }, (err, stdout, stderr) =>
-        resolve({ ok: !err, timedOut: !!(err && err.killed), stdout: String(stdout || ""), stderr: String(stderr || ""), error: err ? err.message : "" }),
+        end({ ok: !err, timedOut: !!(err && err.killed), stdout: String(stdout || ""), stderr: String(stderr || ""), error: err ? err.message : "" }),
       );
       child.stdin.end();
+      // The timeout only sends SIGTERM: one that ignores it is killed, so an update never holds its agent's turns for good.
+      hard = setTimeout(() => {
+        try {
+          child.kill("SIGKILL");
+        } catch {}
+        end({ ok: false, timedOut: true, stdout: "", stderr: "", error: "killed: it ignored its timeout" });
+      }, timeout + 5000);
+      hard.unref();
     } catch (e) {
-      resolve({ ok: false, stdout: "", stderr: "", error: e.message });
+      end({ ok: false, stdout: "", stderr: "", error: e.message });
     }
   });
 }
@@ -368,7 +384,8 @@ async function checkOne(id) {
     Object.assign(r, { error: String(e.message || e).slice(0, 240), failed: "check" });
   }
   r.checkedAt = Date.now();
-  r.state = want.has(id) ? "waiting" : "";
+  // A restart that started meanwhile keeps its own state.
+  if (r.state === "checking") r.state = want.has(id) ? "waiting" : "";
   save();
   announce();
 }
@@ -413,7 +430,9 @@ function pump() {
 function tick() {
   const live = new Set(jobs().liveAgents());
   for (const [id, auto] of [...want]) {
-    if (auto && !autoOn()) {
+    // An automatic one goes only while Bridge's switch and the agent's own settings still allow it.
+    const no = auto ? optOut(id) : {};
+    if (auto && (!autoOn() || no.off || no.manual)) {
       want.delete(id);
       rows.get(id).state = "";
       announce();
@@ -499,6 +518,13 @@ async function restart(id) {
         resumed++;
       } catch (e) {
         console.log(`[upgrades] ${label} restart: ${x.runId} not resumed: ${e.message}`);
+        // Said in its chat too: the restart's count says how many went on, this says which didn't.
+        const run = store.loadRun(x.runId);
+        if (run) {
+          const msg = store.appendMessage(run, { role: "event", phase: "restart", text: `Not resumed after restarting ${label} (${e.message}): resume it from here` });
+          store.saveRun(run);
+          bus.broadcast("message", { runId: x.runId, message: msg });
+        }
       }
     }
   } finally {

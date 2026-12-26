@@ -558,12 +558,18 @@ async function toggle(id, on) {
   const s = (await savers()).find((x) => x.id === id);
   if (!s) throw new Error(`unknown saver: ${id}`);
   const log = [];
-  for (const c of on ? s.enable : s.disable) log.push(await run(c));
-  if (id === "rtk" && on) log.push(...rtkDocFix());
-  // Caveman and Ponytail are Claude Code plugins: Settings › Plugins and the slash commands read them again.
-  if (id !== "rtk") require("./customize").claudeChanged("token savers");
-  // Hooks and plugins load at an agent's start: its processes from before run without the change.
-  for (const a of s.agents || []) require("./upgrades").changed(String(a.agent).toLowerCase(), "token savers");
+  try {
+    for (const c of on ? s.enable : s.disable) log.push(await run(c));
+    if (id === "rtk" && on) log.push(...rtkDocFix());
+  } finally {
+    // Told even when a later command failed: what the earlier ones changed is loaded only at an agent's next start.
+    if (log.length) {
+      // Caveman and Ponytail are Claude Code plugins: Settings › Plugins and the slash commands read them again.
+      if (id !== "rtk") require("./customize").claudeChanged("token savers");
+      // Hooks and plugins load at an agent's start: its processes from before run without the change.
+      for (const a of s.agents || []) require("./upgrades").changed(String(a.agent).toLowerCase(), "token savers");
+    }
+  }
   return { saver: (await savers()).find((x) => x.id === id), log: log.join("\n\n").slice(-4000) };
 }
 

@@ -1035,6 +1035,11 @@ function drain(runId, config = store.readConfig()) {
     return true;
   } catch (e) {
     tasks.appendEvent({ taskId: runId, name: "followup-failed", text: e.message });
+    // Never lost while its chat is there: it stays first in the queue, for the next drain or for you to edit.
+    if (store.runSummary(runId)) {
+      pending.set(runId, [next, ...(pending.get(runId) || [])]);
+      queueChanged(runId);
+    }
     return false;
   }
 }
