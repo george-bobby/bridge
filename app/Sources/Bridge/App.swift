@@ -252,6 +252,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     private func walkthroughShots(_ dir: String, chat: Route?) async {
         let w = Walkthrough.shared
         let chatId: String? = { if case .session(let s) = chat { return s } else { return nil } }()
+        // An open New task page hands its draft to `composeText` only as it leaves: leave it first.
+        model.route = .home
+        try? await Task.sleep(nanoseconds: 500_000_000)
         let compose = model.composeText
         func write(_ name: String) async {
             try? (await windowShot())?.0.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
