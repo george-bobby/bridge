@@ -790,7 +790,7 @@ struct NotificationSettings: View {
                 SRow(title: "When an agent proposes a memory", detail: "Once per proposal; it waits in Memory › Requests") { SToggle(on: $m.notifyMemory) }
             }
             if Prefs.hit(q, Self.words, "dock badge count") {
-                SRow(title: "Dock badge", detail: "Counts what's waiting on you") { SToggle(on: $m.showBadge) }
+                SRow(title: "Dock badge", detail: "Counts what needs you") { SToggle(on: $m.showBadge) }
             }
         } trailing: {
             Button { openURL("x-apple.systempreferences:com.apple.Notifications-Settings.extension") } label: { Label("System Settings", systemImage: "arrow.up.right") }

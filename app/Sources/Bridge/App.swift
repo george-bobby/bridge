@@ -432,7 +432,7 @@ struct BridgeCommands: Commands {
                 HotkeyItem(model: model, id: Hotkey.navId(item.label), title: item.label, icon: item.icon)
             }
             Menu {
-                HotkeyItem(model: model, id: "inbox-asks", title: "Asks", icon: "questionmark.bubble")
+                HotkeyItem(model: model, id: "inbox-asks", title: "Needs You", icon: "questionmark.bubble")
                 HotkeyItem(model: model, id: "inbox-todos", title: "To-dos", icon: "checklist")
                 HotkeyItem(model: model, id: "inbox-activity", title: "Activity", icon: "clock")
             } label: { Label("Inbox Tabs", systemImage: "tray") }

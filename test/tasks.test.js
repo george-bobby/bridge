@@ -69,6 +69,17 @@ test("asks carry their options; old one-line asks still read", () => {
   assert.deepEqual(old.options, []);
 });
 
+test("an Open questions bullet that records a decision asks nothing; a real question that starts the same way does", () => {
+  const r = parseReport(`## Open questions
+- Settled by relay: the ten imported chats stay as they are, and each answer's two copies are left alone.
+- **Decided:** keep the old route for one release.
+- Relay picked A for the schedule sheet.
+- Decided to keep the route; should I also drop v0?
+- Resolve the conflict now or after #142?
+`);
+  assert.deepEqual(r.questions, ["Decided to keep the route; should I also drop v0?", "Resolve the conflict now or after #142?"]);
+});
+
 test("a task's title skips a pasted file path in front of the ask", () => {
   const tasks = require("../server/tasks");
   assert.strictEqual(tasks.titleFrom("/Users/me/Downloads/CleanShot 2026-11-27 at 12.54.57 AM.png\n\nLet me reorder projects"), "Let me reorder projects");

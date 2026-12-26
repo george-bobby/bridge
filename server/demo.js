@@ -657,10 +657,15 @@ function seed(dataDir) {
     path.join(tdir, "t-241125-web-124-apple-pay", "report.md"),
     "---\nstatus: ready-for-review\npr: https://github.com/acme/storefront/pull/482\n---\n\n## TL;DR\nWEB-124 asked for Apple Pay in the checkout payment step. It now renders Stripe's Payment Request Button behind the `wallets` flag, Apple Pay only, and falls back to the card form when cancelled or unsupported. 23 checkout tests pass, including cancel and 3DS, and it was checked in Safari with a sandbox card. PR #482 is open and waits on a reviewer from payments.\n\n## For you\n- Turn on Apple Pay in the Stripe dashboard (Settings › Payment methods) before #482 ships: the button stays hidden until it is on.\n",
   );
+  // The rate-limit report's asks, as its Details panel shows them: two open for you, one you answered, one you dismissed, and an approval.
+  fs.writeFileSync(
+    path.join(tdir, "t-241125-web-131-rate-limit", "report.md"),
+    "---\nstatus: needs-input\npr: https://github.com/acme/storefront/pull/479\n---\n\n## TL;DR\nWEB-131 asked for a rate limit on `/api/search`, which scrapers are hammering. A token bucket in Redis now limits it, and over the limit it answers 429 with Retry-After. Two choices wait on you before #479 ships: what the limit counts by, and whether the old route stays.\n\n## Open questions\n- Should search limits apply per API key or per IP?\n  Why: B2B customers share one office IP, so a per-IP limit throttles a whole company; anonymous scrapers have no key at all.\n  A) Per API key, 600 requests a minute (recommended)\n  B) Per IP, 120 requests a minute\n  C) Both: per key, plus a per-IP ceiling for anonymous traffic\n- Keep the old `/search/v1` route for one more release? Recommended: yes, two partners still call it.\n- Over the limit, answer 429 at once or queue the request for a second?\n  A) 429 with Retry-After (recommended)\n  B) Queue it for up to a second\n- Count cached responses against the limit?\n  A) Yes\n  B) No\n\n## Action requests\n- Post in #api-partners: \"Search gets a rate limit next week (600 requests a minute per API key). Reply here if that is too low for you.\"\n",
+  );
   // One of each kind the Inbox shows: a question with options, an older
   // one-line question, an approval and the orchestrator's own question; two
-  // asks you dismissed and the orchestrator's to-do are the to-dos below (the
-  // Apple Pay report's For-you bullet joins them at boot).
+  // asks you moved to To-dos and the orchestrator's to-do are the to-dos below
+  // (the Apple Pay report's For-you bullet joins them at boot).
   const ask = (id, taskId, kind, text, ago) => ({ id, key: `${taskId}:${kind}:${id}`, taskId, kind, text, state: "open", createdAt: now() - ago });
   fs.writeFileSync(
     path.join(tdir, "decisions.json"),
@@ -674,8 +679,10 @@ function seed(dataDir) {
       ),
       ask("d-demo2", "t-241125-web-131-rate-limit", "question", "Keep the old `/search/v1` route for one more release? Recommended: yes, two partners still call it.", 4700),
       ask("d-demo3", "t-241125-web-131-rate-limit", "action", 'Post in #api-partners: "Search gets a rate limit next week (600 requests a minute per API key). Reply here if that is too low for you."', 1500),
-      { ...ask("d-demo4", "t-241125-web-124-apple-pay", "question", "Merge #482 now, or wait for the payments team's review?\nA) Wait for payments (recommended)\nB) Merge now: CI is green", 1500), state: "dismissed" },
-      { ...ask("d-demo5", "t-241124-web-127-cdn", "action", "Add `CDN_TOKEN` to `.env` (Cloudflare › My Profile › API Tokens, scope Images:Edit): the image migration can't start without it.", 1000), state: "dismissed" },
+      { ...ask("d-demo4", "t-241125-web-124-apple-pay", "question", "Merge #482 now, or wait for the payments team's review?\nA) Wait for payments (recommended)\nB) Merge now: CI is green", 1500), state: "dismissed", toTodos: true },
+      { ...ask("d-demo5", "t-241124-web-127-cdn", "action", "Add `CDN_TOKEN` to `.env` (Cloudflare › My Profile › API Tokens, scope Images:Edit): the image migration can't start without it.", 1000), state: "dismissed", toTodos: true },
+      { ...ask("d-demo7", "t-241125-web-131-rate-limit", "question", "Over the limit, answer 429 at once or queue the request for a second?\nA) 429 with Retry-After (recommended)\nB) Queue it for up to a second", 4600), state: "answered", answer: "A) 429 with Retry-After" },
+      { ...ask("d-demo8", "t-241125-web-131-rate-limit", "question", "Count cached responses against the limit?\nA) Yes\nB) No", 4600), state: "dismissed" },
       { ...ask("d-demo6", "orchestrator-storefront", "question", "Fix only the CSV export, or every export, in the CSV thread?\nWhy: the XLSX and PDF exports page their rows the same way, so they drop the last page too.\nA) Every export (recommended)\nB) Only CSV, as the thread asked", 600), from: "orchestrator" },
     ]),
   );

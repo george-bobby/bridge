@@ -10,7 +10,7 @@
  *   bridge usage                              compact plan usage for every agent
  *   bridge agent <id> <agent> [--model m]     switch that chat on its next turn
  *   bridge slack <slack thread url>           start a worker on a Slack thread
- *   bridge status [--since 3h] [--json]       decisions waiting, the user's to-dos, every task; --since adds what happened
+ *   bridge status [--since 3h] [--json]       decisions waiting (and relay's to settle), the user's to-dos, every task; --since adds what happened
  *   bridge sessions [--project <id> | --all] [--json]   every chat (an orchestrator sees its own scope)
  *   bridge read <id>                          any chat: briefing, report, recent turns, transcript path
  *   bridge followup <id> "<message>"          queued if the worker is mid-turn
@@ -201,6 +201,10 @@ async function main() {
       console.log(`${tasks.working} working`);
       console.log("\n== Waiting on you ==");
       printDecisions(out.decisions);
+      if ((out.relaying || []).length) {
+        console.log("\n== Relay's to settle: decide them, or they reach the Inbox when your turn ends ==");
+        printDecisions(out.relaying);
+      }
       if (out.todos.length) {
         console.log("\n== To-dos ==");
         for (const t of out.todos) console.log(`${t.key}  ${String(t.text).split("\n")[0]}  (${ago(t.createdAt)})`);

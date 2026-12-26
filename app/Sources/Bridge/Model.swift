@@ -852,10 +852,12 @@ final class AppModel {
     var archivedSessions: [Session] { sessions.filter { $0.archived }.sorted { $0.archivedAt > $1.archivedAt } }
 
     var servers: [DevServer] { ports["servers"].array.map(DevServer.init) }
-    /// The Inbox: questions and approvals waiting on you, live permission
-    /// prompts, and your to-dos (`inbox.todos`): what only you can do, and
-    /// the asks you dismissed to decide later.
+    /// The Inbox: Needs you's questions, approvals and stopped workers, live
+    /// permission prompts, and your to-dos (`inbox.todos`): what only you can
+    /// do, and the asks you moved there to decide later. `relaying`: report
+    /// questions the orchestrator is settling, never yours to count.
     var asks: [JSON] { inbox["decisions"].array }
+    var relaying: [JSON] { inbox["relaying"].array }
     var permissions: [JSON] { inbox["permissions"].array }
     var todos: [JSON] { inbox["todos"].array }
     /// The to-dos a session left you (a report's For you, the orchestrator's
@@ -864,12 +866,13 @@ final class AppModel {
     /// Memory proposals waiting on approval, in every project, newest first.
     var memoryProposals: [JSON] { inbox["memory"].array }
     /// Sessions waiting on you that no Inbox ask already stands for, so one
-    /// wait is counted once.
+    /// wait is counted once; one relay is answering for you waits on relay.
     var needsSessions: [Session] {
-        let asked = Set(asks.map { $0["taskId"].string } + permissions.map { $0["runId"].string })
+        let asked = Set((asks + relaying).map { $0["taskId"].string } + permissions.map { $0["runId"].string })
         return boardSessions.filter { column(of: $0) == .needs && !asked.contains($0.id) }
     }
-    var needsCount: Int { needsSessions.count + asks.count + permissions.count + leftForYou.count }
+    /// What needs you: Home's card, the Dock badge, the menu-bar dot. To-dos aren't blockers: they count on their own tab.
+    var needsCount: Int { needsSessions.count + asks.count + permissions.count }
 
     /// Working right now: live and not waiting on you.
     var runningSessions: [Session] { boardSessions.filter { isLive($0) && column(of: $0) != .needs } }
@@ -1717,7 +1720,13 @@ final class AppModel {
         case "jobs":
             let r = Set(d["running"].array.map(\.string)), a = Set(d["awaiting"].array.map(\.string))
             if r != running || a != awaiting { running = r; awaiting = a }
-        case "inbox": withAnimation(M.snappy) { inbox = d }
+        case "inbox":
+            let was = Self.askKeys(inbox)
+            withAnimation(M.snappy) { inbox = d }
+            // A chat on screen whose report asks moved (settled, released, dismissed) reads its cards again.
+            for id in Set(was.symmetricDifference(Self.askKeys(d)).map { String($0.split(separator: " ")[0]) }) {
+                if id == openId { scheduleRefresh(id, task: true) } else if paneRuns.contains(id) { Task { await loadTask(id) } }
+            }
         case "projects": projects = d["projects"].array.map(Project.init)
         // A feed the server read again after its own write (a PR it opened, pushed to or merged).
         case "feed":
@@ -2282,6 +2291,11 @@ final class AppModel {
     }
 
     // MARK: inbox + settings
+
+    /// Each open ask as "<chat> <id> <who has it>", to see which chats' asks moved.
+    private static func askKeys(_ inbox: JSON) -> Set<String> {
+        Set(inbox["decisions"].array.map { "\($0["taskId"].string) \($0["id"].string) you" } + inbox["relaying"].array.map { "\($0["taskId"].string) \($0["id"].string) relay" })
+    }
 
     func decide(_ id: String, action: String, answer: String = "") async {
         await act { try await API.post("/api/decisions/\(API.q(id))", ["action": action, "answer": answer]) }

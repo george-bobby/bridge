@@ -4,9 +4,11 @@ import UserNotifications
 
 // MARK: - Inbox
 
-/// What waits on you, in three tabs in the header: Asks (questions and
-/// approvals your sessions wait on), To-dos (what only you can do, and asks
-/// you dismissed, to tick off later) and Activity.
+/// What waits on you, in three tabs in the header: Needs you (what a chat
+/// can't go on without and relay can't take: questions, approvals, stopped
+/// workers, permission prompts), To-dos (what only you can do, and asks you
+/// moved there, to tick off later) and Activity (what happened without you:
+/// relay's decisions, reports, resumes), which never counts.
 struct InboxView: View {
     @Environment(AppModel.self) var model
     @StateObject private var activity = Box(JSON.null)
@@ -26,7 +28,7 @@ struct InboxView: View {
         .onReload { _ in if model.inboxTab == "activity" { load() } }
     }
 
-    /// Asks on screen are read: the sidebar's badge goes quiet.
+    /// Needs you on screen is read: the sidebar's badge goes quiet.
     func read() { if model.inboxTab == "asks" && NSApp.isActive { model.markInboxRead() } }
 
     var header: some View {
@@ -37,7 +39,7 @@ struct InboxView: View {
                     .onChange(of: since.v) { load() }
             }
             SlidingTabs(tabs: [
-                .init(id: "asks", label: "Asks", count: model.asks.count + model.permissions.count, hot: true),
+                .init(id: "asks", label: "Needs you", count: model.asks.count + model.permissions.count, hot: true),
                 .init(id: "todos", label: "To-dos", count: model.todos.count),
                 .init(id: "activity", label: "Activity"),
             ], selection: $m.inboxTab)
@@ -50,7 +52,7 @@ struct InboxView: View {
     @ViewBuilder var content: some View {
         switch model.inboxTab {
         case "asks":
-            if model.asks.isEmpty && model.permissions.isEmpty { EmptyState(icon: "checkmark.circle", title: "You're all caught up") }
+            if model.asks.isEmpty && model.permissions.isEmpty { EmptyState(icon: "checkmark.circle", title: "Nothing needs you") }
             ForEach(model.permissions, id: \.self) { PermissionRow(p: $0).transition(.opacity) }
             ForEach(model.asks, id: \.self) { InboxAskRow(d: $0).transition(.opacity).tourAnchor("inbox.ask") }
         case "todos":
@@ -93,7 +95,8 @@ private struct AskStyle {
 }
 
 /// One ask: the question, why it matters, its options as buttons. Click the
-/// top of the card to open the chat it came from.
+/// top of the card to open the chat it came from; × dismisses it (an
+/// approval's Decline does).
 struct InboxAskRow: View {
     @Environment(AppModel.self) var model
     let d: JSON
@@ -122,7 +125,8 @@ struct InboxAskRow: View {
                 Chip(text: style.label, icon: style.icon, tint: style.tint)
                 Text(d["title"].nonEmpty ?? d["taskId"].string).font(T.ui(12.5, .medium)).foregroundStyle(T.text2).lineLimit(1)
                 Spacer()
-                Text(Fmt.ago(d["createdAt"].double)).font(T.ui(11.5)).foregroundStyle(T.text3)
+                Text(Fmt.ago(model.arrived(d))).font(T.ui(11.5)).foregroundStyle(T.text3)
+                if kind != "action" { IconButton(icon: "xmark", help: "Dismiss", size: B.small) { submit("dismiss") } }
             }
             Text(inline(d["question"].nonEmpty ?? d["text"].string)).font(T.ui(14, .semibold)).foregroundStyle(T.text)
                 .fixedSize(horizontal: false, vertical: true)
@@ -162,9 +166,9 @@ struct InboxAskRow: View {
                 Button(style.verb) { submit("answer", typed) }.buttonStyle(LButton(.primary)).help(style.help)
             }
             Button { model.open(d["taskId"].string) } label: { Label("Open session", systemImage: "arrow.up.right") }.buttonStyle(LButton())
-            MoreMenu(help: "Later, or move it to To-dos") {
+            MoreMenu(help: kind == "resume" ? "Later" : "Later, or move it to To-dos") {
                 Button("Remind Me Tomorrow") { submit("defer", tomorrow()) }
-                Button("Move to To-dos") { submit("dismiss") }
+                if kind != "resume" { Button("Move to To-dos") { submit("todo") } }
             }
         }
     }
@@ -249,7 +253,7 @@ struct PermissionRow: View {
 }
 
 /// A to-do: something only you can do (a report's For you, the orchestrator's
-/// `bridge todo`), or an ask you dismissed to decide later. The circle ticks
+/// `bridge todo`), or an ask you moved here to decide later. The circle ticks
 /// it off once it's done; the row opens its chat.
 struct TodoRow: View {
     @Environment(AppModel.self) var model
@@ -375,7 +379,7 @@ extension AppModel {
         return max(at, due.timeIntervalSince1970)
     }
 
-    /// Asks and prompts that came in since you last looked at Asks or marked them read: the sidebar's badge.
+    /// Asks and prompts that came in since you last looked at Needs you or marked them read: the sidebar's badge.
     var inboxUnread: [JSON] { (permissions + asks).filter { arrived($0) > inboxSeen } }
     /// What Approve All allows: Claude Code's own prompts, for calls the guard lets through (the server's `routine`).
     var routinePrompts: [JSON] { permissions.filter { $0["routine"].bool } }
@@ -387,7 +391,7 @@ extension AppModel {
     var recommendable: [JSON] { asks.filter { $0["pick"].nonEmpty != nil } }
 
     /// Moves the read line past every ask in the Inbox and takes back their
-    /// delivered notifications. Nothing is answered: they stay in Asks.
+    /// delivered notifications. Nothing is answered: they stay in Needs you.
     func markInboxRead(say: Bool = false) {
         let new = inboxUnread
         guard let last = new.map(arrived).max() else { return }
@@ -454,7 +458,7 @@ extension AppModel {
             return "\(n == 1 ? "It runs" : "Each runs") once, as Allow does.\n\n\(list)" + (held == 0 ? "" : "\n\n\(held == 1 ? "1 approval stays" : "\(held) approvals stay") for you to review one by one: Slack, Linear and doc writes, merges and deletions.")
         case .deny:
             let declines = items.contains { $0["askId"].string.isEmpty }
-            return "\(n == 1 ? "Its session hears no and carries on without it." : "Their sessions hear no and carry on without them.")\(declines ? " A declined action request moves to To-dos." : "")\n\n\(list)"
+            return "\(n == 1 ? "Its session hears no and carries on without it." : "Their sessions hear no and carry on without them.")\(declines ? " A declined action request is gone: the write isn't made." : "")\n\n\(list)"
         case .recommended:
             let open = asks.filter { $0["kind"].string == "question" }.count - n
             return "\(n == 1 ? "It goes" : "Each goes") back as if you picked it.\n\n\(list)" + (open == 0 ? "" : "\n\n\(open == 1 ? "1 question has" : "\(open) questions have") no recommended option and stays.")

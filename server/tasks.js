@@ -22,6 +22,7 @@ const { execFile } = require("child_process");
 const env = require("./env");
 const { safeId } = require("./store");
 const { readJson, writeAtomic, writeJson } = require("./text");
+const { marked } = require("./relay");
 
 const DIR = path.join(env.dataDir, "tasks");
 const FILES = {
@@ -168,6 +169,17 @@ const nothing = (b) => {
 };
 
 /**
+ * An Open questions bullet that records what's already decided ("Settled by
+ * relay: …", "Decided: …", "Relay picked A for …"), not a question: its
+ * first line starts so and doesn't end asking. It asks nothing of you.
+ */
+const SETTLED = /^\(?(?:settled|decided|resolved|answered)\b|^relay\s+(?:picked|took|chose|answered|settled|decided)\b/i;
+const settled = (b) => {
+  const first = String(b || "").split("\n")[0].replace(/[*_`]/g, "").trim();
+  return SETTLED.test(first) && !/\?\)?$/.test(first);
+};
+
+/**
  * Parse the report contract.
  *
  *   ---
@@ -237,7 +249,7 @@ function parseReport(text) {
     status,
     fields,
     tldr: pick("tldr", "tl;dr", "tl dr") || (sections._lead || "").trim().split("\n\n")[0] || "",
-    questions: bullets(pick("open questions", "questions")),
+    questions: bullets(pick("open questions", "questions")).filter((b) => !settled(b)),
     actions: bullets(pick("action requests", "actions")),
     yours: bullets(pick("for you")),
     sections,
@@ -246,7 +258,7 @@ function parseReport(text) {
 
 /**
  * One ask, split for the Inbox. The first line is the question; `A) …` lines
- * (or `- A) …`) are options, one may end in "(recommended)"; the rest is
+ * (or `- A) …`) are options, one may be marked recommended (relay.marked); the rest is
  * context. A one-line ask is just a question.
  */
 function parseAsk(text) {
@@ -257,8 +269,8 @@ function parseAsk(text) {
   for (const line of lines) {
     const o = /^(?:[-*]\s+)?\(?([A-H])[).:]\s+(.+)$/.exec(line);
     if (o) {
-      const rec = /\s*[(\[]\s*recommended\s*[)\]]\s*|\s*[-–:]\s*recommended\s*$/i;
-      options.push({ key: o[1], label: o[2].replace(rec, " ").trim(), recommended: rec.test(o[2]) });
+      const label = marked(o[2]);
+      options.push({ key: o[1], label: label === null ? o[2].trim() : label, recommended: label !== null });
     } else detail.push(line.replace(/^(why|context):\s*/i, ""));
   }
   return { question, detail: detail.join("\n"), options };
@@ -319,6 +331,11 @@ function asking(text) {
  *   from: (none)       a worker's report, or Bridge (resume)
  *         orchestrator `bridge ask`: yours alone to answer, never relay's
  *         chat         a chat without a report (imported, plain) ended its turn asking you
+ *   heldBy             the orchestrator relay sent a report's question to: it
+ *                      settles it, out of Needs you, until its turn ends
+ *   state: open | deferred | answered | dismissed | superseded; `toTodos`: you
+ *                      moved it to your to-dos; `by`: who settled it (auto,
+ *                      orchestrator, worker; none: you)
  */
 function decisions() {
   return readJson(FILES.decisions, []);
@@ -368,6 +385,29 @@ function updateDecision(id, patch) {
 function openDecisions() {
   const today = new Date().toISOString().slice(0, 10);
   return decisions().filter((d) => d.state === "open" || (d.state === "deferred" && (!d.deferUntil || d.deferUntil <= today)));
+}
+
+/** Relay's report questions, held for the orchestrator `by` until its turn ends. */
+function holdDecisions(ids, by) {
+  if (!ids.length) return;
+  const all = decisions();
+  for (const d of all) if (ids.includes(d.id)) d.heldBy = by;
+  writeJson(FILES.decisions, all);
+}
+
+/**
+ * What `by` held and left open or deferred (no `by`: every held one) is
+ * yours now: `askedAt`, when it reached you, is now. Returns those.
+ */
+function releaseDecisions(by) {
+  const all = decisions();
+  const out = all.filter((d) => d.heldBy && (!by || d.heldBy === by) && openDecision(d));
+  for (const d of out) {
+    delete d.heldBy;
+    d.askedAt = now();
+  }
+  if (out.length) writeJson(FILES.decisions, all);
+  return out;
 }
 
 /** Close every open decision of a task, e.g. once it reports again. */
@@ -821,6 +861,8 @@ module.exports = {
   decisions,
   addDecision,
   updateDecision,
+  holdDecisions,
+  releaseDecisions,
   openDecisions,
   closeTaskDecisions,
   todos,
