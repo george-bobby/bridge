@@ -48,10 +48,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             // The CSV chat's table, hovered: Copy table and Copy as image.
             if let csv = model.sessions.first(where: { $0.id.contains("1732530001") }) { pages.append(("table", .session(csv.id))) }
             // The demo search chat's artifacts (or BRIDGE_SNAPSHOT_CHAT's): its cards, each format in its tab, one beside the chat,
-            // one edited while open; `artifact-<format>` (svg, image, pdf) and `artifact-explain` (the panel orchestrator's latest,
-            // opened from its card into this chat) when BRIDGE_SNAPSHOT_PAGES asks.
+            // one edited while open; `artifact-<format>` (svg, image, pdf), `artifact-explain` (the panel orchestrator's latest,
+            // opened from its card into this chat), `artifact-sidebar` (each of its rows in the sidebar's Artifacts clicked in turn, from
+            // another chat) and `artifact-arrives` (a real stub turn shows a new one while the chat is open) when BRIDGE_SNAPSHOT_PAGES asks.
             if let s = model.sessions.first(where: { $0.id == chat }) ?? model.sessions.first(where: { $0.id.contains("1732530004") }) {
-                let asked = (ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_PAGES"] ?? "").split(separator: ",").map(String.init).filter { ["artifact-svg", "artifact-image", "artifact-pdf", "artifact-explain"].contains($0) }
+                let asked = (ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_PAGES"] ?? "").split(separator: ",").map(String.init).filter { ["artifact-svg", "artifact-image", "artifact-pdf", "artifact-explain", "artifact-sidebar", "artifact-arrives"].contains($0) }
                 pages += (["artifact-card", "artifact", "artifact-mermaid", "artifact-markdown", "artifact-split", "artifact-edit"] + asked).map { ($0, .session(s.id)) }
             }
             if let o = model.sessions.filter(\.isOrchestrator).max(by: { $0.j["messages"].int < $1.j["messages"].int }) { pages += [("project", .project(o.project)), ("git", .git(o.project))] }
@@ -179,6 +180,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     try? await Task.sleep(nanoseconds: 1_500_000_000)
                     if name == "artifact-card" { model.messageNavs[id]?.toEnd(); wait = 1_200_000_000 }
                     if name == "artifact-explain", let a = model.artifacts(model.panelRun).last { model.openArtifact(model.panelRun, a.id); try? await Task.sleep(nanoseconds: 5_000_000_000) }
+                    // Every row of its group clicked in turn, from another chat in front: one pane, on this chat, the last one's tab selected.
+                    if name == "artifact-sidebar", let s = model.sessions.first(where: { $0.id == id }) {
+                        if let other = model.boardSessions.first(where: { $0.id != id && $0.worked }) { model.open(other.id) } else { model.route = .home }
+                        try? await Task.sleep(nanoseconds: 1_000_000_000)
+                        for a in s.artifacts { model.showArtifact(id, a.id); try? await Task.sleep(nanoseconds: 400_000_000) }
+                        try? await Task.sleep(nanoseconds: 5_000_000_000)
+                    }
+                    if name == "artifact-arrives" {
+                        _ = await model.send("Chart it.\nstub:artifact", to: id)
+                        for _ in 0..<100 where !model.panes.contains(where: { $0.tab.hasPrefix("art-") }) { try? await Task.sleep(nanoseconds: 200_000_000) }
+                        try? await Task.sleep(nanoseconds: 3_000_000_000)
+                    }
                     let format = ["artifact", "artifact-split", "artifact-edit"].contains(name) ? "html" : String(name.dropFirst(9))
                     if name != "artifact-card", name != "artifact-explain", let a = model.artifacts(id).first(where: { $0.format == format }) {
                         if name == "artifact-split" { model.openArtifactBeside(id, a.id) } else { model.openArtifact(id, a.id) }

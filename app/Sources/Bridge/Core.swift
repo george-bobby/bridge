@@ -120,6 +120,8 @@ final class JSONRef {
 
 struct APIError: LocalizedError {
     let message: String
+    /// The answer it came with: a refusal's details (Share's `team`), else null.
+    var body: JSON = .null
     var errorDescription: String? { message }
 }
 
@@ -166,7 +168,7 @@ enum API {
             throw APIError(message: status >= 400 ? "HTTP \(status)" : "The server sent something that isn't Bridge's API (is another app on port \(port)?)")
         }
         if status >= 400 || json["ok"] == .bool(false) {
-            throw APIError(message: json["error"].nonEmpty ?? "HTTP \(status)")
+            throw APIError(message: json["error"].nonEmpty ?? "HTTP \(status)", body: json)
         }
         return (json, data.count)
     }

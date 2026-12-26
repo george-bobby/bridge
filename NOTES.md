@@ -119,6 +119,14 @@ inlining a charting library into every file wastes the agent's tokens, and
 with `connect-src` closed a page can't send anything out; it holds only what
 the agent wrote anyway.
 
+Only workers make them. An orchestrator's reply sits in the panel, which has
+no tabs, so its picture could only open in whichever chat was in front, and
+drawing is work that keeps you waiting on the one chat meant to answer fast:
+the server refuses its `bridge artifact`, and it asks a worker. A new artifact
+opens beside its chat by itself when that chat is on screen, which is what
+`bridge artifact` tells the agent; otherwise its card and the sidebar's
+Artifacts hold it, so it never covers a pane you're using.
+
 Sharing picks the host by what GitHub renders: Markdown and Mermaid as a
 secret gist (a gist shows HTML as source), everything else as a static page on
 Vercel, where you can share any time. One project per team, `bridge-artifacts`,

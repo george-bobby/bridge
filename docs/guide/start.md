@@ -49,7 +49,7 @@ Settings › Agents lists the agents Bridge finds on your `PATH`, with their ver
 
 ## Find your way around
 
-- **Sidebar**: New task, Search, Home, Inbox, Sessions, Schedules, Memory, the sources you connected, pinned chats, your projects with their chats, and Settings. A click on Sources' or Pinned's label folds it, as a project's chevron folds its chats; folded, Sources keeps a red dot while one of them has something failing or waiting on you. The gauge at the bottom is your plan usage.
+- **Sidebar**: New task, Search, Home, Inbox, Sessions, Schedules, Memory, the sources you connected, pinned chats, artifacts under the chat that made them, your projects with their chats, and Settings. A click on the Sources, Pinned or Artifacts label folds it, as a project's chevron folds its chats; folded, Sources keeps a red dot while one of them has something failing or waiting on you. The gauge at the bottom is your plan usage.
 - **Home**: what needs you, what's running, pull requests that are failing or waiting on your review, your Linear issues and the dev servers running on your Mac.
 - **Inbox**: questions and approvals waiting on you. See [Inbox and relay](inbox.md).
 - **Sessions**: every worker as a card on a board, or as a list.

@@ -334,7 +334,14 @@ function artifact() {
   fs.writeFileSync(file, "<!doctype html><title>Checkout latency</title><p>p95 by region</p>\n");
   out({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "tu-artifact", name: "Bash", input: { command: `bridge artifact ${file}` } }] } });
   const bridge = require("path").join(__dirname, "..", "bin", "bridge");
-  const run = (...a) => require("child_process").execFileSync(process.execPath, [bridge, "artifact", ...a], { encoding: "utf8" });
+  // A refusal (an orchestrator's) is the call's result, as a shell tool reports it.
+  const run = (...a) => {
+    try {
+      return require("child_process").execFileSync(process.execPath, [bridge, "artifact", ...a], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+    } catch (e) {
+      return String(e.stderr || e.message);
+    }
+  };
   const said = run(file) + run(file, "--title", "Latency by region");
   out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu-artifact", content: said }] } });
 }

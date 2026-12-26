@@ -56,7 +56,8 @@ Never invent the answer.
 A long job can keep a visible task list (your to-do tool, or `{{BRIDGE}} plan set "<step>" ...`).
 When a chart, diagram or page shows {{USER}} something (or explains it) better
 than text, write one file in `{{ARTIFACTS}}/` (not the repo) and run
-`{{BRIDGE}} artifact <file>`: it opens beside the chat and follows your edits.
+`{{BRIDGE}} artifact <file>`: a card in your reply opens it beside the chat, and it
+follows your edits.
 
 ## Where you are
 

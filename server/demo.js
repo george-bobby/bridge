@@ -300,7 +300,7 @@ let seenIds = new Set();
 const SEARCH = "1732530004.000400";
 const artifactPath = (name) => path.join(demoDir, "tasks", SEARCH, "artifacts", name);
 const art = (id, name, format, title, ago) => ({ kind: "artifact", id, path: artifactPath(name), format, title, ts: now() - ago });
-const showArt = (name, title, format) => tool("Bash", `bridge artifact artifacts/${name}`, `showing "${title}" (${format}) beside the chat; edits to ${artifactPath(name)} show live`);
+const showArt = (name, title, format) => tool("Bash", `bridge artifact artifacts/${name}`, `showing "${title}" (${format}): a card in your reply and a row under Artifacts in the sidebar open it beside the chat (it opens there now if the chat is on screen); edits to ${artifactPath(name)} show live`);
 const BARS = [["1–10", 92], ["11–20", 118], ["21–40", 151], ["41–60", 176], ["61+", 183]];
 const ARTIFACT_FILES = {
   "latency.html": [

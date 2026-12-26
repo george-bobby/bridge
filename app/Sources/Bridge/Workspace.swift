@@ -5,7 +5,7 @@ import SwiftUI
 
 struct Sidebar: View {
     @Environment(AppModel.self) var model
-    /// The groups folded shut ("sources", "pinned"); projects keep their own.
+    /// The groups folded shut ("sources", "pinned", "artifacts"); projects keep their own.
     @AppStorage("sidebar.folded") private var foldedRaw = ""
 
     var body: some View {
@@ -31,6 +31,7 @@ struct Sidebar: View {
 
                     sourcesGroup
                     pinnedGroup
+                    SidebarArtifacts(folded: folded.contains("artifacts"), toggle: { fold("artifacts") })
 
                     SideHeader("Projects") {
                         IconButton(icon: "plus", help: "Add a project", size: B.small) { model.addProject() }

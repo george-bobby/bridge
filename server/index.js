@@ -912,7 +912,7 @@ async function handle(req, res) {
       return;
     }
     // A write from an orchestrator (`bin/bridge`, body `by`: its chat id) may
-    // only touch chats in its scope; `self` lets it write its own (agent, artifact).
+    // only touch chats in its scope; `self` lets it write its own (agent).
     const outOfScope = (body, opts) => (byOf(body, req) ? roster.refuse(byOf(body, req), id, opts) : "");
 
     if (req.method === "GET" && !verb) {
@@ -992,13 +992,13 @@ async function handle(req, res) {
     }
 
     // `bridge artifact <file>`: the file rendered beside the chat, a card in the
-    // reply streaming now (server/artifacts.js); an orchestrator's (Explain's)
-    // opens beside the chat in front.
+    // reply streaming now (server/artifacts.js). A worker's alone: an
+    // orchestrator's chat takes none, and an orchestrator makes none (traced or
+    // by its `by`), so a picture it wants is a worker's to draw.
     if (req.method === "POST" && verb === "artifact") {
       try {
         const body = JSON.parse((await readBody(req)) || "{}");
-        const why = outOfScope(body, { self: true });
-        if (why) return sendJson(res, 403, { ok: false, error: why });
+        if (projects.isOrchestrator(id) || projects.isOrchestrator(byOf(body, req))) return sendJson(res, 403, { ok: false, error: "orchestrators don't make artifacts: answer in text, or ask a worker to make one (followup, or spawn)" });
         jobs.flushLive(id);
         const run = store.loadRun(id);
         if (!run) return sendJson(res, 404, { ok: false, error: "no such run" });
@@ -1016,9 +1016,9 @@ async function handle(req, res) {
     if (req.method === "POST" && verb === "share") {
       try {
         const body = JSON.parse((await readBody(req)) || "{}");
-        sendJson(res, 200, { ok: true, ...(await require("./share").publish(id, String(body.artifact || ""), { to: String(body.to || ""), file: String(body.file || "") })) });
+        sendJson(res, 200, { ok: true, ...(await require("./share").publish(id, String(body.artifact || ""), { to: String(body.to || ""), team: typeof body.team === "string" ? body.team : null, file: String(body.file || "") })) });
       } catch (e) {
-        sendJson(res, 400, { ok: false, error: String(e.message || e), ...(e.needsSso ? { needsSso: true } : {}) });
+        sendJson(res, 400, { ok: false, error: String(e.message || e), ...(e.needsSso ? { needsSso: true } : {}), ...(e.team !== undefined ? { team: e.team } : {}) });
       }
       return;
     }

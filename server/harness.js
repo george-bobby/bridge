@@ -1634,7 +1634,7 @@ async function explain({ orchestrator = "", runId = "" } = {}) {
   const title = one(titleOf(id), 80);
   const text = skill
     ? `/explain ${[link, `(Bridge: chat ${id}, "${title}"; \`${jobs.BRIDGE} read ${id}\` has its transcript.)`].filter(Boolean).join("\n")}`
-    : `Explain chat ${id} ("${title}") to me in plain language; read it with \`${jobs.BRIDGE} read ${id}\`${link ? ` (${link})` : ""}. ${EXPLAIN} If a diagram or page explains it better than text, also make one: a file in \`${require("./artifacts").dirOf(orchestrator)}/\`, then \`${jobs.BRIDGE} artifact <file>\`.`;
+    : `Explain chat ${id} ("${title}") to me in plain language; read it with \`${jobs.BRIDGE} read ${id}\`${link ? ` (${link})` : ""}. ${EXPLAIN}`;
   const out = jobs.startFollowup(orchestrator, text, { config, role: "user", label: "explain", queue: true });
   return { runId: orchestrator, queued: !!(out && out.queued) };
 }
