@@ -66,6 +66,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             let feeds = (model.vercel, model.modal, model.aws)
             let chatRoute = pages.first { $0.0 == "chat" }?.1
             let inFull = model.toolsInFull
+            let artifactsOpen = UserDefaults.standard.bool(forKey: Sidebar.artifactsKey)
             if let only = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_PAGES"]?.split(separator: ",").map(String.init) {
                 // Every walkthrough's steps, only when asked for by name.
                 if only.contains("walkthrough") { pages.append(("walkthrough", .home)) }
@@ -89,6 +90,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 if name.hasPrefix("split") || name.hasPrefix("messages") || name.hasPrefix("panel") || name.hasPrefix("artifact") || name.hasPrefix("tools") || name == "tasks", case .session(let id) = route { model.panes = [Pane(run: id)]; model.focusedPane = 0 }
                 let full = name == "tools-full" ? true : name.hasPrefix("tools") ? false : inFull
                 if model.toolsInFull != full { model.toolsInFull = full }
+                // The sidebar's Artifacts open only for the page that clicks its rows.
+                let open = name == "artifact-sidebar" || artifactsOpen
+                if UserDefaults.standard.bool(forKey: Sidebar.artifactsKey) != open { UserDefaults.standard.set(open, forKey: Sidebar.artifactsKey) }
                 // A fresh transcript, so the first fold to appear opens.
                 if name == "tools-open" { model.route = .home; try? await Task.sleep(nanoseconds: 300_000_000); ToolFold.snapshotOpen = true }
                 // The details drawer unfolded in the second of two panes.
@@ -244,6 +248,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             model.panelCollapsed = folded
             model.panelShare = share
             if model.toolsInFull != inFull { model.toolsInFull = inFull }
+            UserDefaults.standard.set(artifactsOpen, forKey: Sidebar.artifactsKey)
             // The sidebar's usage popover lives in its own window: render it directly.
             let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             let card = ImageRenderer(content: UsageCard(providers: model.usageProviders) {}.background(T.raised).environment(\.colorScheme, dark ? .dark : .light))

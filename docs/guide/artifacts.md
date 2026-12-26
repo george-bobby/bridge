@@ -17,7 +17,7 @@ Say what you want to see: "chart the p95 by region", "draw how a request flows t
 
 ## In the sidebar
 
-Under Artifacts, between Pinned and your projects, every chat that made one is listed by its title, newest first, with its artifacts under it. Click an artifact to open it as a tab of its chat, in the pane you're looking at, or in the one already showing that chat's artifacts: a click never adds a pane. Click the chat's title to go back to the chat. The group folds like Pinned, showing how many artifacts it holds. Archived chats leave it, and come back when you unarchive them.
+Under Artifacts, between Pinned and your projects, every chat that made one is listed by its title, newest first, with its artifacts under it. Click an artifact to open it as a tab of its chat, in the pane you're looking at, or in the one already showing that chat's artifacts: a click never adds a pane. Click the chat's title to go back to the chat. The group starts folded, showing how many artifacts it holds, so your projects stay in view: click Artifacts to open it, and it stays open until you fold it again. Archived chats leave it, and come back when you unarchive them.
 
 ## What it can show
 
