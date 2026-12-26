@@ -81,7 +81,7 @@ test("an Open questions bullet that records a decision asks nothing; a real ques
   assert.deepEqual(r.questions, ["Decided to keep the route; should I also drop v0?", "Resolve the conflict now or after #142?"]);
 });
 
-test("only what's still open is a question: a None lead-in's bullets, statements and decisions already taken file nothing (George's Inbox, Dec 26)", () => {
+test("only what's still open is a question: a None lead-in's bullets, statements and decisions already taken file nothing", () => {
   // t-261226-173404's report: a "None open." lead-in, then two bullets saying what relay settled.
   const perf = parseReport(`## Open questions
 None open. Relay settled both with the recommended option:
