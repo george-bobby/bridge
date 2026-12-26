@@ -16,6 +16,8 @@
  *   usage-limit          the agent hit a usage limit
  *   agent-error          the agent failed the turn (its API, a login, the network):
  *                        status `retrying` while Bridge waits for it to answer again
+ *   stuck                a turn stopped moving (server/stuck.js): still running, so
+ *                        only an event, Inbox › Stuck and a notification or relay
  *
  * Each outcome goes to events.log, the task's chat, the Inbox (decisions and
  * to-dos), a notification when it needs you, and, for a worker relay covers
@@ -40,12 +42,13 @@ const projects = require("./projects");
 const relay = require("./relay");
 const checkpoint = require("./checkpoint");
 const agents = require("./agents");
+const stuck = require("./stuck");
 
 const ROOT = path.join(__dirname, "..");
 const ORCH = "orchestrator";
 const USER = env.slackUserName;
 const now = () => Math.floor(Date.now() / 1000);
-// The watcher's tick: auto-archive and agent-error retries (agentFailed) run on it.
+// The watcher's tick: auto-archive, agent-error retries (agentFailed) and the stuck watch run on it.
 const TICK = Number(process.env.BRIDGE_TICK_MS) || 30000;
 
 const cfg = () => store.readConfig().harness;
@@ -423,6 +426,7 @@ const RATE = /rate[ -]?limit|too many requests/i;
 
 async function onJobEnd(e) {
   const { runId, role, why, result, stderr, reportHashBefore, mode } = e;
+  if (stuck.ended(runId)) bus.broadcast("inbox", inbox());
   // Stopped to restart its agent: server/upgrades.js resumes it in its own session.
   if (e.restarting) return;
   const failed = !!(result && result.failed);
@@ -699,6 +703,63 @@ function approvePlan(taskId) {
   }
 }
 
+/* ----------------------------------------------------------------- stuck */
+
+/** When Devin last wrote to a turn's session, by its own store: the stuck watch's second witness. */
+const devinSeen = (t) => (t.agent === "devin" && t.session ? require("./history").devinActivity(t.session) : 0);
+
+/** The tick's look for turns that stopped moving (server/stuck.js). */
+function checkStuck() {
+  const { raised, changed } = stuck.step(jobs.turns(), Date.now(), devinSeen);
+  for (const runId of raised) raiseStuck(runId);
+  if (changed || raised.length) bus.broadcast("inbox", inbox());
+}
+
+/**
+ * A turn newly stuck, once: an event in Activity and one notification (the
+ * app's `stuck`) or, for a worker relay covers, an OUTCOME to its
+ * orchestrator instead, which can `bridge relaunch` it (unstick). Its turn
+ * still runs, so nothing else changes: no status, chat line or Inbox ask.
+ */
+function raiseStuck(runId) {
+  const s = stuck.get(runId);
+  if (!s) return;
+  const title = titleOf(runId);
+  const on = covered(runId);
+  tasks.appendEvent({ taskId: runId, name: "stuck", text: s.text });
+  if (on) {
+    stuck.relayed(runId);
+    send(orchestratorFor(runId), relayText(runId, "stuck", { status: (tasks.readMeta(runId) || {}).status || "working", text: s.text, title }));
+  }
+  bus.broadcast("stuck", { taskId: runId, title, kind: s.kind, text: s.text, notify: !on });
+}
+
+/**
+ * Resume a stuck turn (Inbox › Stuck's Resume, the orchestrator's `bridge
+ * relaunch`): stopped, then picked up in the same session, the note ahead of
+ * whatever waited behind it (jobs.interrupt).
+ */
+function unstick(runId, { note = "", by = "" } = {}) {
+  const s = stuck.get(runId);
+  if (!s || !jobs.isRunning(runId)) throw new Error("that chat isn't stuck");
+  const who = by === "orchestrator" ? "the orchestrator" : USER;
+  const where = worker(tasks.readMeta(runId)) ? ": check the worktree's git status and your report, then continue toward the definition of done" : "";
+  const poll = s.kind === "long" ? " If you were waiting on something (CI, a review), don't poll: say where it stands and end the turn." : "";
+  stuck.resumed(runId);
+  const out = jobs.interrupt(runId, `[harness] Your last turn was stuck (${s.text}), so ${who} stopped it. Pick up where you left off${where}.${poll}${note ? ` ${note}` : ""}`, { config: store.readConfig(), role: "harness", label: "resume" });
+  if (by === "orchestrator" && covered(runId)) log("stopped a stuck turn and resumed it", { taskId: runId, by });
+  else tasks.appendEvent({ taskId: runId, name: "resumed", text: `${who} stopped the stuck turn and resumed it` });
+  bus.broadcast("inbox", inbox());
+  return out;
+}
+
+/** Leave a stuck turn running (Dismiss): it isn't listed again until it ends. */
+function dismissStuck(runId) {
+  if (!stuck.dismiss(runId)) throw new Error("that chat isn't stuck");
+  bus.broadcast("inbox", inbox());
+  return { dismissed: true };
+}
+
 /* -------------------------------------------------------------- capacity */
 
 // No cap on parallel workers: every task starts right away. A declared wait doesn't count.
@@ -955,7 +1016,8 @@ async function followup(id, raw, { mode = "", schedule = "" } = {}) {
 
 /* -------------------------------------------------------------- relaunch */
 
-async function relaunch(taskId, note = "", { event = true } = {}) {
+async function relaunch(taskId, note = "", { event = true, by = "" } = {}) {
+  if (jobs.isRunning(taskId) && stuck.get(taskId)) return unstick(taskId, { note, by });
   if (jobs.isRunning(taskId)) throw new Error("that worker is running; send a follow-up instead");
   const run = store.loadRun(taskId);
   if (!run) throw new Error("unknown task");
@@ -1168,6 +1230,7 @@ async function fork(runId, { message = "", files = "now" } = {}) {
 
 /** Carry on after a turn that stopped or failed partway: a worker relaunches, any other chat gets a nudge to pick up. `note`: why, when Bridge does it. */
 async function resume(runId, { note = "" } = {}) {
+  if (jobs.isRunning(runId) && stuck.get(runId)) return unstick(runId, { note });
   if (jobs.isRunning(runId)) throw new Error("it's already running");
   // Yours (or Bridge's own retry): it goes now, not behind a wait for the agent.
   jobs.awaitAgent(runId, false);
@@ -1624,13 +1687,16 @@ function inbox() {
   const permissions = (env.demo ? require("./demo").permissions() : jobs.pendingPermissions()).map((p) => ({ ...p, title: p.title || t(p.runId) }));
   // Memory proposals waiting on approval, in every project.
   const memory = require("./memory").pending();
+  // Turns that stopped moving (Inbox › Stuck); `relay`: its orchestrator has it.
+  const stalled = (env.demo ? require("./demo").stuck() : stuck.list()).map((s) => ({ ...s, title: t(s.runId) }));
   return {
     decisions,
     relaying,
     todos,
     permissions,
     memory,
-    counts: { decisions: decisions.length, todos: todos.length, permissions: permissions.length, memory: memory.length },
+    stuck: stalled,
+    counts: { decisions: decisions.length, todos: todos.length, permissions: permissions.length, memory: memory.length, stuck: stalled.filter((s) => !s.relay).length },
   };
 }
 
@@ -1772,6 +1838,7 @@ function start() {
   let archivedAt = 0;
   setInterval(() => {
     checkRetries();
+    checkStuck();
     // Merged PRs move slowly: look every ten minutes, off the feed's cache.
     if (cfg().autoArchiveDays && Date.now() - archivedAt > 600_000) {
       archivedAt = Date.now();
@@ -1800,6 +1867,7 @@ module.exports = {
   retry,
   fork,
   resume,
+  dismissStuck,
   declare,
   decide,
   ask,

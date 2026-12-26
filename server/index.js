@@ -308,6 +308,8 @@ async function handle(req, res) {
         return ok(harness.ask({ by, question: String(body.question || ""), why: String(body.why || ""), options }));
       }
       if (req.method === "POST" && p === "/api/inbox/todo") return ok(harness.todo({ by, text: String(body.text || "") }));
+      // Inbox › Stuck's Dismiss (the app's; Resume is the chat's resume route, Stop its stop).
+      if (req.method === "POST" && p === "/api/inbox/stuck" && body.action === "dismiss") return ok(harness.dismissStuck(store.safeId(String(body.runId || "")) || "-"));
       if (req.method === "GET" && p === "/api/catchup") return ok(harness.catchup(url.searchParams.get("since") || "8h"));
       if (req.method === "POST" && p === "/api/brief") return ok(await harness.brief({ since: String(body.since || "8h"), orchestrator: String(body.orchestrator || ""), runId: String(body.runId || "") }));
       if (req.method === "POST" && p === "/api/explain") return ok(await harness.explain({ orchestrator: String(body.orchestrator || ""), runId: String(body.runId || "") }));
@@ -367,7 +369,8 @@ async function handle(req, res) {
         if (req.method === "POST" && verb === "declare") return ok({ meta: harness.declare(id, String(body.state || ""), String(body.text || "").slice(0, 300)) });
         if (req.method === "POST" && verb === "plan") return ok({ plan: harness.plan(id, String(body.op || ""), Array.isArray(body.args) ? body.args : []) });
         if (req.method === "POST" && verb === "relaunch") {
-          await harness.relaunch(id, String(body.note || "").slice(0, 2000));
+          // A stuck worker's running turn is stopped and resumed (harness.unstick).
+          await harness.relaunch(id, String(body.note || "").slice(0, 2000), { by: projects.isOrchestrator(by) ? "orchestrator" : "" });
           return ok({});
         }
         // Like archive's, `force` (deleting unpushed work) is never taken from a session.
@@ -1175,7 +1178,7 @@ async function handle(req, res) {
             ? await harness.retry(id, { message: String(body.message || ""), revert: body.revert === true })
             : verb === "fork"
               ? await harness.fork(id, { message: String(body.message || ""), files: body.files === "then" ? "then" : "now" })
-              : await harness.resume(id);
+              : await harness.resume(id, { note: String(body.note || "").slice(0, 2000) });
         bus.broadcast("runs", { runs: store.listRunSummaries() });
         return sendJson(res, 200, { ok: true, ...out, message: undefined });
       } catch (e) {

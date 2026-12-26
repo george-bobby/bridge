@@ -26,7 +26,7 @@ struct Sidebar: View {
                     SideHeader("Overview")
                     NavItem(icon: "house", label: "Home", route: .home)
                     let unread = model.inboxUnread.count
-                    NavItem(icon: "tray", label: "Inbox", route: .inbox, badge: unread, count: model.asks.count + model.permissions.count + model.leftForYou.count, hot: unread > 0)
+                    NavItem(icon: "tray", label: "Inbox", route: .inbox, badge: unread, count: model.asks.count + model.permissions.count + model.leftForYou.count + model.stuckForYou.count, hot: unread > 0)
                         .contextMenu { InboxMenu() }
                         .tourAnchor("side.inbox")
                     NavItem(icon: "rectangle.stack", label: "Sessions", route: model.sessionsRoute, also: [.board, .sessions],

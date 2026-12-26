@@ -121,6 +121,25 @@ function activity(runId) {
     awaiting: !!(j.asks && j.asks.size),
   };
 }
+/** Every turn running now, as the stuck watch reads it (server/stuck.js): its
+ *  last event, open tool calls and last one, whether it waits on you or only
+ *  on its background work, and what's queued behind it. */
+const turns = () =>
+  [...running].map(([runId, j]) => ({
+    runId,
+    msgId: j.msgId,
+    role: j.role,
+    agent: j.agent || "claude",
+    session: j.session || "",
+    lastEventAt: j.lastEventAt,
+    calls: j.calls ? j.calls.size : 0,
+    tool: j.openTool || "",
+    last: j.lastTool ? j.lastTool() : null,
+    awaiting: !!(j.asks && j.asks.size),
+    idle: !!(j.idle && j.idle()),
+    stopping: !!(j.stopped || j.interrupting),
+    queued: (pending.get(runId) || []).map(({ id, at }) => ({ id, at })),
+  }));
 /** Chats with a session sitting blocked on a question. Drives the top-bar
  *  indicator without the app having to scan every run summary. */
 const isAwaiting = (runId) => !!(running.has(runId) && running.get(runId).asks && running.get(runId).asks.size);
@@ -818,6 +837,8 @@ function launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, ro
     agent,
     // This turn opens the agent's session (a failed one that never got a word in is forgotten).
     fresh: !sessionId,
+    // The agent's session id, once known (a new one's comes with its init): Devin's store is read by it (server/stuck.js).
+    session: sessionId,
     tuning: JSON.stringify(tuned),
     startedAt: Date.now(),
     lastEventAt: Date.now(),
@@ -1164,15 +1185,15 @@ function steer(runId, text, { config }) {
  * starts it (server/harness.js drains on a stop); the rest of the queue waits
  * its turn. With nothing running it is a plain send.
  */
-function interrupt(runId, text, { config, id = "" }) {
+function interrupt(runId, text, { config, id = "", role = "user", label = "follow-up" }) {
   const job = running.get(runId);
   if (!job) {
     if (id) editQueued(runId, id, null);
-    const out = startFollowup(runId, text, { config });
+    const out = startFollowup(runId, text, { config, role, label });
     return out && out.queued ? { interrupted: false, queued: true, id: out.id } : { interrupted: false, started: true };
   }
   const q = (pending.get(runId) || []).filter((m) => m.id !== id);
-  q.unshift({ id: crypto.randomUUID().slice(0, 8), text, label: "follow-up", role: "user", at: Date.now() });
+  q.unshift({ id: crypto.randomUUID().slice(0, 8), text, label, role, at: Date.now() });
   pending.set(runId, q);
   queueChanged(runId);
   // Only waiting on its background work: nothing to interrupt.
@@ -1637,6 +1658,7 @@ function wire(child, runId, msgId, kind, gate = null) {
         step = { kind: "tool", name: cb.name || "tool", detail: "", id: cb.id || "" };
         const j = running.get(runId);
         if (j) j.openTool = cb.name || "tool";
+        if (j && j.calls && cb.id) j.calls.add(cb.id);
       }
       if (!step) return;
       const i = addStep(step);
@@ -1889,6 +1911,16 @@ function wire(child, runId, msgId, kind, gate = null) {
   // with only a runId — can reach this closure's `patch`/`push`/`child`.
   const owner = running.get(runId);
   if (owner) owner.settle = settle;
+  // The tool calls this turn has open (a result closes one), and the last one
+  // it made: whether its silence is a tool still running (server/stuck.js).
+  if (owner) {
+    owner.calls = new Set();
+    owner.lastTool = () => {
+      const steps = (live && live.steps) || [];
+      for (let i = steps.length - 1; i >= 0; i--) if (steps[i].kind === "tool") return { name: steps[i].name, detail: steps[i].detail || "" };
+      return null;
+    };
+  }
 
   /* -- steering -------------------------------------------------------------
    * A message written to the live stdin mid-turn is read at the session's
@@ -2004,6 +2036,7 @@ function wire(child, runId, msgId, kind, gate = null) {
     if (owner) {
       owner.msgId = id;
       owner.openTool = "";
+      owner.calls.clear();
       owner.steers = [];
     }
     if (cp)
@@ -2136,6 +2169,7 @@ function wire(child, runId, msgId, kind, gate = null) {
       }
     }
     if (ev.type === "system" && ev.subtype === "init" && ev.bridgeAgent && ev.session_id) {
+      if (owner) owner.session = ev.session_id;
       commit((m, run) => {
         run.agentSessions = { ...(run.agentSessions || {}), [ev.bridgeAgent]: ev.session_id };
       });
@@ -2202,6 +2236,7 @@ function wire(child, runId, msgId, kind, gate = null) {
             if (i >= 0 && block.id) toolStep.set(block.id, i);
             const j = running.get(runId);
             if (j) j.openTool = block.name || "tool";
+            if (j && j.calls && block.id) j.calls.add(block.id);
           }
           continue;
         }
@@ -2236,6 +2271,7 @@ function wire(child, runId, msgId, kind, gate = null) {
       if (j) j.openTool = "";
       for (const block of ev.message.content) {
         if (block.type !== "tool_result") continue;
+        if (j && j.calls) j.calls.delete(block.tool_use_id);
         const i = toolStep.get(block.tool_use_id);
         if (i === undefined) continue;
         const body = resultText(block.content);
@@ -2271,6 +2307,7 @@ function wire(child, runId, msgId, kind, gate = null) {
 
     if (ev.type === "result") {
       inTurn = false;
+      if (owner) owner.calls.clear();
       // Claude, resumed, settles what the last process left unfinished (a
       // stopped background task) in a result of its own before it reads this
       // turn's prompt: no turn ended, and ending stdin here would fail the
@@ -2711,6 +2748,7 @@ module.exports = {
   compact,
   events,
   activity,
+  turns,
   startTask,
   drain,
   startMode,

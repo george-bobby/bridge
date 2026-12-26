@@ -13,13 +13,15 @@ enum InboxTab: String, CaseIterable {
     case asks
     /// What only you can do, and asks you moved there, to tick off later.
     case todos
+    /// Turns still running that stopped moving (Stuck.swift); relay's count for no one.
+    case stuck
     /// What happened without you: relay's decisions, reports, resumes. Never counts.
     case activity
 
-    var title: String { [.asks: "Needs you", .todos: "To-dos", .activity: "Activity"][self]! }
+    var title: String { [.asks: "Needs you", .todos: "To-dos", .stuck: "Stuck", .activity: "Activity"][self]! }
     /// The Go menu's Title Case.
     var menuTitle: String { self == .asks ? "Needs You" : title }
-    var icon: String { [.asks: "questionmark.bubble", .todos: "checklist", .activity: "clock"][self]! }
+    var icon: String { [.asks: "questionmark.bubble", .todos: "checklist", .stuck: "pause.circle", .activity: "clock"][self]! }
     var hotkey: String { "inbox-\(rawValue)" }
 
     /// Its header tab: the count it shows, hot when what it counts needs you.
@@ -27,6 +29,7 @@ enum InboxTab: String, CaseIterable {
         switch self {
         case .asks: return .init(id: rawValue, label: title, count: model.asks.count + model.permissions.count, hot: true)
         case .todos: return .init(id: rawValue, label: title, count: model.todos.count)
+        case .stuck: return .init(id: rawValue, label: title, count: model.stuckForYou.count, hot: true)
         case .activity: return .init(id: rawValue, label: title)
         }
     }
@@ -78,6 +81,10 @@ struct InboxView: View {
         case "todos":
             if model.todos.isEmpty { EmptyState(icon: "checklist", title: "Nothing to do") }
             ForEach(model.todos, id: \.self) { TodoRow(t: $0).transition(.opacity) }
+        case "stuck":
+            if model.stuck.isEmpty { EmptyState(icon: "play.circle", title: "Nothing stuck") }
+            // By chat: its words change every minute, and a note being typed stays.
+            ForEach(model.stuck, id: \.["runId"].string) { StuckRow(s: $0).transition(.opacity) }
         default:
             let ev = Array(activity.v["events"].array.reversed())
             if ev.isEmpty { EmptyState(icon: "clock", title: "Nothing in the last \(since.v)") }

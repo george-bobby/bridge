@@ -17,6 +17,10 @@
  *   stub:edit                 leave an uncommitted file in the worktree (real work to report)
  *   stub:append               add a line to stub-append.txt in the worktree, every turn
  *   stub:wait=<seconds>       open a Bash call, go silent, then end
+ *   stub:hang=<seconds>       run a Bash call that comes back, then go silent with
+ *                             nothing open (a frozen turn), then end
+ *   stub:poll=<seconds>       a short Bash call every 200ms for that long (a turn
+ *                             polling CI in a loop), then end
  *   stub:limit                end with a usage-limit error (after any wait)
  *   stub:exit                 die without a result
  *   stub:ask                  ask to run a ticket write (the guard's kind of prompt,
@@ -225,7 +229,7 @@ async function turn(said) {
     out({ type: "system", subtype: "compact_boundary", compact_metadata: { trigger: "manual", pre_tokens: 42000, post_tokens: 6000 } });
     return done("", { num_turns: 0 });
   }
-  if (/^\[harness\] (\S+ answered|\S+ approved|Relay is on, so|You were interrupted)/.test(prompt)) {
+  if (/^\[harness\] (\S+ answered|\S+ approved|Relay is on, so|You were interrupted|Your last turn was stuck)/.test(prompt)) {
     if (/^\[harness\] \S+ approved/.test(prompt) && /stub:approve\b/.test(prompt)) await ask(true);
     // An orchestrator has no report.
     const b = directives(briefText(prompt));
@@ -262,6 +266,26 @@ async function turn(said) {
       echo(t);
       say(`Steered: ${t}`);
     }
+  }
+  // A wait that comes back, or a loop of short ones: an interrupt ends either at once, as an aborted turn.
+  const spell = async (id, ms, command) => {
+    out({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id, name: "Bash", input: { command } }] } });
+    await Promise.race([sleep(ms), new Promise((r) => (abortWait = r))]);
+    abortWait = null;
+    out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: id, content: "pending" }] } });
+  };
+  if (d.hang) {
+    await spell("th1", 50, "gh pr checks 1");
+    await Promise.race([sleep(Number([].concat(d.hang)[0]) * 1000), new Promise((r) => (abortWait = r))]);
+    abortWait = null;
+  }
+  if (d.poll) {
+    const end = Date.now() + Number([].concat(d.poll)[0]) * 1000;
+    for (let i = 1; Date.now() < end && !interrupted; i++) await spell(`tp${i}`, 200, "sleep 590; gh pr checks 1");
+  }
+  if (interrupted) {
+    interrupted = false;
+    return done("", { subtype: "error_during_execution", is_error: true });
   }
   if (d.limit) {
     say("You've hit your usage limit. Resets at 5pm.");
@@ -502,7 +526,7 @@ const rpcLog = (o) => process.env.STUB_LOG && fs.appendFileSync(process.env.STUB
 const rpcReply = (id, result) => out({ jsonrpc: "2.0", id, result });
 const turnDirectives = (said) => {
   const text = message(said);
-  return /^\[harness\] Relay is on, so/.test(text) ? { report: "ready-for-review" } : directives(briefText(text) + "\n" + text);
+  return /^\[harness\] (Relay is on, so|Your last turn was stuck)/.test(text) ? { report: "ready-for-review" } : directives(briefText(text) + "\n" + text);
 };
 
 /** A request of the agent's own to the client (an approval, a question); resolves with the answer. */

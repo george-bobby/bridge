@@ -638,6 +638,12 @@ function devinSummaries() {
   return out;
 }
 
+/** When Devin last wrote to a session, by its own store (ms; 0 when unknown): the stuck watch's second witness (server/stuck.js). */
+function devinActivity(id) {
+  const r = query(devinDb(), "select last_activity_at from sessions where id = ?", [id])[0];
+  return r ? secs(r.last_activity_at) * 1000 : 0;
+}
+
 function devinRead(id) {
   const s = query(devinDb(), "select id, working_directory, model, main_chain_id from sessions where id = ?", [id])[0];
   if (!s) throw new Error("no such Devin session");
@@ -797,4 +803,4 @@ if (!isMainThread && workerData && workerData.fn) {
   }
 }
 
-module.exports = { list, read, listAsync, readAsync, known, tidy, AGENTS, cleanPrompt, isNoise, readPrompt };
+module.exports = { list, read, listAsync, readAsync, known, tidy, AGENTS, cleanPrompt, isNoise, readPrompt, devinActivity };

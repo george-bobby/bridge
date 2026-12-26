@@ -14,7 +14,7 @@
  *   bridge sessions [--project <id> | --all] [--json]   every chat (an orchestrator sees its own scope)
  *   bridge read <id>                          any chat: briefing, report, recent turns, transcript path
  *   bridge followup <id> "<message>"          queued if the worker is mid-turn
- *   bridge relaunch <id> [--note "<text>"]
+ *   bridge relaunch <id> [--note "<text>"]   resume a lost worker; a stuck one (Inbox › Stuck) has its turn stopped first
  *   bridge declare waiting|resumed|phase "<text>"   (task from $BRIDGE_TASK_ID, or --task <id>)
  *   bridge plan set "<item>" "<item>" … | plan add "<item>" | plan start|done|skip <n> | plan clear
  *   bridge artifact <file> [--title "<t>"]   (workers only) show a file rendered beside your chat (html, svg, mmd, md, image, pdf); it follows your edits
