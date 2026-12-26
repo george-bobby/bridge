@@ -286,6 +286,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             if let s = chatId { model.drafts[s] = draft }
         }
         model.route = .home
+        // After New task (the last tour without a chat) has handed its text over on leaving.
+        try? await Task.sleep(nanoseconds: 500_000_000)
         model.composeText = compose
     }
 
