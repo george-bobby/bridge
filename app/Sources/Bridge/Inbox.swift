@@ -375,9 +375,9 @@ extension AppModel {
 
     /// Asks and prompts that came in since you last looked at Asks or marked them read: the sidebar's badge.
     var inboxUnread: [JSON] { (permissions + asks).filter { arrived($0) > inboxSeen } }
-    /// What Approve All allows: Claude Code's own prompts, for calls the guard lets through (the server's `routine`).
+    /// What Approve All allows: routine prompts, no outward or destructive write (the server's `routine`).
     var routinePrompts: [JSON] { permissions.filter { $0["routine"].bool } }
-    /// What Approve All leaves for you, one by one: the guard's exact-payload prompts, deletions, every action request.
+    /// What Approve All leaves for you, one by one: outward and destructive writes, deletions, every action request.
     var heldApprovals: [JSON] { permissions.filter { !$0["routine"].bool } + asks.filter { $0["kind"].string == "action" } }
     /// What Deny All declines: every prompt and action request.
     var deniable: [JSON] { permissions + asks.filter { $0["kind"].string == "action" } }

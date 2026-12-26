@@ -18,10 +18,10 @@ enum AgentKind: String, CaseIterable, Identifiable {
     var color: Color { self == .claude ? Color(red: 0xD9 / 255, green: 0x77 / 255, blue: 0x57 / 255) : T.text }
     var hint: String {
         switch self {
-        case .claude: return "Claude Code. Outside Bypass, Bridge's guard puts risky writes to you as Allow/Deny cards."
-        case .codex: return "OpenAI Codex CLI. Uses its own sandbox and approvals; Bridge's guard doesn't apply."
-        case .cursor: return "Cursor's agent CLI. Uses its own permissions; Bridge's guard doesn't apply."
-        case .devin: return "Devin CLI. Uses its own permission modes; Bridge's guard doesn't apply."
+        case .claude: return "Claude Code, in its own permission modes. Bridge's guard only refuses printing secrets, killing by pattern and writes to Bridge."
+        case .codex: return "OpenAI Codex CLI. Uses its own sandbox and approvals, which come to you; Bridge's guard doesn't apply."
+        case .cursor: return "Cursor's agent CLI. Uses its own permissions and asks nobody headless; Bridge's guard doesn't apply."
+        case .devin: return "Devin CLI. Uses its own permission modes, which come to you; Bridge's guard doesn't apply."
         }
     }
     static func of(_ s: String) -> AgentKind { AgentKind(rawValue: s) ?? .claude }

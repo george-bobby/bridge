@@ -846,8 +846,8 @@ struct EffortSegments: View {
 // MARK: - Access mode
 
 /// The four permission modes, and what each means for the agent at hand:
-/// Claude runs them through Bridge's permission prompts; the other CLIs map
-/// them onto their own flags (server/agents.js `command`).
+/// each runs as the agent's own mode (server/agents.js `command`), and what
+/// the agent asks comes to you as its card; Bridge adds no asks of its own.
 enum AccessMode: String, CaseIterable, Identifiable {
     case plan, manual, acceptEdits, bypassPermissions
     var id: String { rawValue }
@@ -890,18 +890,19 @@ enum AccessMode: String, CaseIterable, Identifiable {
         switch (a, self) {
         case (.claude, .plan): return "Reads and plans, changes nothing. Ends by asking you to approve its plan, then builds it."
         case (.claude, .manual): return "Asks you before every tool call it isn't already allowed to make."
-        case (.claude, .acceptEdits): return "Edits files freely. Shell commands still come to you as Allow / Deny cards."
+        case (.claude, .acceptEdits): return "Edits files freely. Other tool calls it isn't already allowed to make come to you as Allow / Deny cards."
         case (.claude, .bypassPermissions): return "Runs everything without asking, outward writes too (Slack, PRs, Linear): the agent's own judgment decides."
-        case (.codex, .plan): return "Read-only sandbox: reads and runs read-only commands, writes nothing."
-        case (.codex, .manual), (.codex, .acceptEdits): return "Workspace-write sandbox: edits inside the folder, no network. Codex doesn't stop to ask in headless runs."
+        case (.codex, .plan): return "Codex's plan mode, read-only: asks what it needs, then asks you to approve its plan and builds it."
+        case (.codex, .manual): return "Read-only sandbox: asks you before it edits a file or runs anything that needs more."
+        case (.codex, .acceptEdits): return "Workspace-write sandbox: edits and runs commands in the folder, asks you before the network or anything outside it."
         case (.codex, .bypassPermissions): return "No sandbox and no approvals. Bridge's guard doesn't apply to Codex."
         case (.cursor, .plan): return "Cursor's plan mode: analyses and proposes, no edits."
         case (.cursor, .manual): return "Without --force: Cursor refuses commands it isn't allowed to run."
         case (.cursor, .acceptEdits): return "--force: edits and runs commands (Cursor has no edits-only mode)."
         case (.cursor, .bypassPermissions): return "--force: everything runs unless explicitly denied."
-        case (.devin, .plan): return "Devin's plan mode: reads and plans, no edits."
+        case (.devin, .plan): return "Devin's plan mode: reads and plans, then asks you to approve its plan and builds it."
         case (.devin, .manual): return "Ask mode: reads and answers; it has no tools that change anything."
-        case (.devin, .acceptEdits): return "Code mode: edits in the folder run; commands that would ask are refused headless."
+        case (.devin, .acceptEdits): return "Code mode: edits in the folder run; commands and the rest come to you as Allow / Deny cards."
         case (.devin, .bypassPermissions): return "Bypass mode: every tool runs without asking. Bridge's guard doesn't apply to Devin."
         }
     }
@@ -910,9 +911,10 @@ enum AccessMode: String, CaseIterable, Identifiable {
         switch (a, self) {
         case (.claude, .bypassPermissions): return "--dangerously-skip-permissions"
         case (.claude, _): return "--permission-mode \(rawValue)"
-        case (.codex, .plan): return "sandbox read-only"
+        case (.codex, .plan): return "plan mode, sandbox read-only, approvals on-request"
+        case (.codex, .manual): return "sandbox read-only, approvals on-request"
+        case (.codex, .acceptEdits): return "sandbox workspace-write, approvals on-request"
         case (.codex, .bypassPermissions): return "sandbox danger-full-access"
-        case (.codex, _): return "sandbox workspace-write"
         case (.cursor, .plan): return "--mode plan"
         case (.cursor, .manual): return "no --force"
         case (.cursor, _): return "--force"

@@ -70,6 +70,12 @@
  * first); every request is logged (`rpc`, its params, the prompt's text as
  * `prompt`); a turn streams its words around stub:wait and honours stub:report.
  * Codex's stub:steerlate ends the turn when a steer comes, then refuses it.
+ * Each asks as its own CLI does, waiting for the answer (logged as `answered`):
+ * stub:codexask=command|edit|input (a command outside its sandbox, a file
+ * change, a request_user_input question), and in a turn whose collaboration
+ * mode is plan Codex proposes a plan (a `plan` item) and writes no report;
+ * stub:devinask (a command), and in its plan mode Devin asks to leave it with
+ * its plan, building on (and reporting) only once that's allowed.
  * Run as `cursor-agent -p … --workspace` (CURSOR_AGENT_BIN) it is Cursor: the
  * prompt on stdin (logged as `prompt`), one stream-json turn that honours
  * stub:report. Each answers its model list (`devin models list --format json`,
@@ -489,7 +495,15 @@ const turnDirectives = (said) => {
   return /^\[harness\] Relay is on, so/.test(text) ? { report: "ready-for-review" } : directives(briefText(text) + "\n" + text);
 };
 
-/** JSON-RPC requests on stdin, each logged before `handle` gets it. */
+/** A request of the agent's own to the client (an approval, a question); resolves with the answer. */
+let asked = 0;
+const replies = new Map();
+function askClient(method, params, id = asked++) {
+  out({ jsonrpc: "2.0", id, method, params });
+  return new Promise((r) => replies.set(id, r));
+}
+
+/** JSON-RPC requests on stdin, each logged before `handle` gets it; answers to askClient resolve it. */
 function rpcServer(handle) {
   let line = "";
   process.stdin.setEncoding("utf8");
@@ -502,6 +516,11 @@ function rpcServer(handle) {
         m = JSON.parse(line.slice(0, i));
       } catch {}
       line = line.slice(i + 1);
+      if (m && !m.method && replies.has(m.id)) {
+        replies.get(m.id)(m.result || m.error);
+        replies.delete(m.id);
+        continue;
+      }
       if (!m || !m.method || m.id == null) continue;
       if (m.method !== "initialize") rpcLog({ rpc: m.method, params: { ...m.params, prompt: undefined, input: undefined } });
       handle(m, m.params || {});
@@ -522,9 +541,10 @@ function codex() {
   let terminal = false;
   let late = false; // stub:steerlate: the turn ends before the steer is answered, which is refused
   const note = (method, params) => out({ jsonrpc: "2.0", method, params: { threadId: thread, turnId: `tu${turns}`, ...params } });
-  async function turn(text, id) {
+  async function turn(text, id, params = {}) {
     rpcLog({ prompt: text });
     const d = turnDirectives(text);
+    const planning = (params.collaborationMode || {}).mode === "plan";
     late = !!d.steerlate;
     note("item/started", { item: { type: "agentMessage", id: "m1", text: "" } });
     note("item/agentMessage/delta", { itemId: "m1", delta: "Codex stub " });
@@ -545,7 +565,31 @@ function codex() {
       return note("turn/completed", { turn: { id, status: "interrupted" } });
     }
     steered.forEach((t, i) => note("item/completed", { item: { type: "agentMessage", id: `s${i}`, text: `Steered: ${t}` } }));
-    if (d.report && process.env.BRIDGE_REPORT) writeReport([].concat(d.report)[0], d);
+    // A plan's build (Codex's own words for it) asks nothing the plan turn asked.
+    for (const kind of text === "Implement the plan." ? [] : [].concat(d.codexask || [])) {
+      if (kind === "command") {
+        const item = { type: "commandExecution", id: `ex-${turns}`, command: "/bin/zsh -lc 'git push origin feat'", status: "inProgress" };
+        note("item/started", { item });
+        const r = await askClient("item/commandExecution/requestApproval", { threadId: thread, turnId: id, itemId: item.id, command: item.command, reason: "Pushing needs the network." });
+        rpcLog({ answered: r });
+        note("item/completed", { item: { ...item, status: r.decision === "accept" ? "completed" : "declined", exitCode: r.decision === "accept" ? 0 : null, aggregatedOutput: "" } });
+      }
+      if (kind === "edit") {
+        const item = { type: "fileChange", id: `fc-${turns}`, changes: [{ path: `${process.cwd()}/notes.md`, kind: { type: "add" }, diff: "hi\n" }], status: "inProgress" };
+        note("item/started", { item });
+        const r = await askClient("item/fileChange/requestApproval", { threadId: thread, turnId: id, itemId: item.id, reason: null });
+        rpcLog({ answered: r });
+        note("item/completed", { item: { ...item, status: r.decision === "accept" ? "completed" : "declined" } });
+      }
+      if (kind === "input") {
+        const r = await askClient("item/tool/requestUserInput", { threadId: thread, turnId: id, itemId: `ui-${turns}`, isBlocking: true, questions: [{ id: "store", header: "Store", question: "Which store?", options: [{ label: "SQLite (Recommended)", description: "One file." }, { label: "Postgres", description: "A server." }] }] });
+        rpcLog({ answered: r });
+      }
+    }
+    if (planning) {
+      note("item/started", { item: { type: "plan", id: `pl-${turns}`, text: "" } });
+      note("item/completed", { item: { type: "plan", id: `pl-${turns}`, text: "# Add the store\n\n1. Add the store." } });
+    } else if (d.report && process.env.BRIDGE_REPORT) writeReport([].concat(d.report)[0], d);
     note("item/agentMessage/delta", { itemId: "m1", delta: "turn done." });
     note("item/completed", { item: { type: "agentMessage", id: "m1", text: "Codex stub turn done." } });
     note("thread/tokenUsage/updated", { tokenUsage: { total: { totalTokens: 15 }, last: { totalTokens: 15, inputTokens: 10, cachedInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 5, reasoningOutputTokens: 0 }, modelContextWindow: 258400 } });
@@ -579,7 +623,7 @@ function codex() {
     const id = `tu${++turns}`;
     steers = [];
     rpcReply(m.id, { turn: { id, status: "inProgress" } });
-    turn((p.input || []).map((b) => b.text).join(""), id);
+    turn((p.input || []).map((b) => b.text).join(""), id, p);
   });
 }
 
@@ -590,9 +634,30 @@ function devin() {
   const words = (text) => update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text } });
   const usage = (input, output) => update({ sessionUpdate: "usage_update", used: input + output, size: 262144, _meta: { "cognition.ai/inputTokens": input, "cognition.ai/outputTokens": output, "cognition.ai/cachedReadTokens": 1000 } });
   const modes = { currentModeId: "accept-edits", availableModes: [] };
+  const exec = (toolCallId, command) => update({ sessionUpdate: "tool_call", toolCallId, title: `Ran ${command}`, kind: "execute", rawInput: { command }, _meta: { "cognition.ai/inferenceToolName": "exec" } });
   async function prompt(id, text) {
     rpcLog({ prompt: text });
     const d = turnDirectives(text);
+    // Its plan mode: it asks to leave it with its plan, and builds only once allowed.
+    if (modes.currentModeId === "plan") {
+      update({ sessionUpdate: "tool_call", toolCallId: "xp1", title: "Exit plan mode", kind: "switch_mode", rawInput: { plan: "1. Add the store." }, _meta: { "cognition.ai/inferenceToolName": "exit_plan_mode", "cognition.ai/isExitPlan": true } });
+      const r = await askClient("session/request_permission", { sessionId: session, toolCall: { toolCallId: "xp1" }, options: [{ optionId: "plan_accept_edits", name: "Yes, implement plan and accept edits", kind: "allow_once" }, { optionId: "plan_bypass", name: "Yes, implement plan and bypass permissions", kind: "allow_once" }, { optionId: "reject_once", name: "No, plan needs changes", kind: "reject_once" }] }, `perm-${Date.now()}`);
+      rpcLog({ answered: r });
+      const picked = ((r || {}).outcome || {}).optionId || "";
+      if (!picked.startsWith("plan_")) {
+        update({ sessionUpdate: "tool_call_update", toolCallId: "xp1", status: "failed", content: [{ type: "content", content: { type: "text", text: "Tool execution was rejected: User rejected this tool call" } }], _meta: { "cognition.ai/inferenceToolName": "exit_plan_mode", "cognition.ai/rejected": true } });
+        words("Plan ready.");
+        return rpcReply(id, { stopReason: "end_turn" });
+      }
+      modes.currentModeId = picked === "plan_bypass" ? "bypass" : "accept-edits";
+      update({ sessionUpdate: "tool_call_update", toolCallId: "xp1", status: "completed", _meta: { "cognition.ai/inferenceToolName": "exit_plan_mode" } });
+    }
+    if (d.devinask) {
+      exec("t9", "git push origin feat");
+      const r = await askClient("session/request_permission", { sessionId: session, toolCall: { toolCallId: "t9", _meta: { "cognition.ai/editableCommand": "git push origin feat" } }, options: [{ optionId: "allow_once", name: "Allow", kind: "allow_once" }, { optionId: "allow_session", name: "Yes, allow for this session", kind: "allow_always" }, { optionId: "reject_once", name: "Reject", kind: "reject_once" }] }, `perm-${Date.now()}`);
+      rpcLog({ answered: r });
+      update({ sessionUpdate: "tool_call_update", toolCallId: "t9", status: ((r || {}).outcome || {}).optionId === "allow_once" ? "completed" : "failed", content: [] });
+    }
     update({ sessionUpdate: "agent_thought_chunk", content: { type: "text", text: "Looking." } });
     usage(1200, 20);
     update({ sessionUpdate: "tool_call", toolCallId: "t1", title: "Ran ls", kind: "execute", rawInput: { command: "ls" }, _meta: { "cognition.ai/inferenceToolName": "exec" } });
@@ -635,7 +700,10 @@ function devin() {
       words("replayed from the last turn");
       rpcReply(m.id, { modes, configOptions: [] });
     } else if (m.method === "session/prompt") prompt(m.id, (p.prompt || []).map((b) => b.text).join(""));
-    else rpcReply(m.id, {});
+    else {
+      if (m.method === "session/set_mode") modes.currentModeId = p.modeId;
+      rpcReply(m.id, {});
+    }
   });
 }
 

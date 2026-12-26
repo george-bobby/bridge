@@ -30,12 +30,13 @@ report.md, system.md}` and `data/tasks/{decisions.json, todos.json, events.log}`
   worker's, following the repo's CLAUDE.md.
 - **Permissions**: Bypass permissions, where Bridge holds nothing back: the
   user found approvals on a full-access chat were friction, and wants the
-  agent's own judgment there, outward writes included. Only the guard's rails
-  (secrets, kills) and Bridge's own API and state still refuse it, since a
-  session must not loosen its guard. In the other modes the hard limits (a
-  force-push that can reach main, deleting data, an `--admin` merge) ask, and
-  a Slack, Linear or doc write waits for you on its exact payload. What relay
-  decides instead, and why: docs/dev/harness.md › Outcomes.
+  agent's own judgment there, outward writes included. Every mode behaves as
+  the agent's own (Claude Code's, Codex's presets and plan mode, Devin's
+  modes): Bridge adds no ask of its own in any mode, and what the agent
+  itself asks reaches you as its card. Only the guard's rails (secrets,
+  kills, an `rm -r` of a home) and Bridge's own API and state still refuse
+  a session, in every mode, since a session must not loosen its guard. What
+  relay decides instead of you, and why: docs/dev/harness.md › Outcomes.
 - **Capacity**: no worker cap and no lock on shared resources (ports, DBs):
   every task starts right away in its own worktree.
 - **Secrets**: workers copy env files by name and never print them; the guard
@@ -156,16 +157,25 @@ running on Saturday or yesterday's landing just before today's.
   leaves `data/tasks/<id>/system.md` to inspect), and `.js` agent binaries are
   run as `node <file>` instead of through `#!/usr/bin/env node`, which
   resolves to a mise shim.
-- **A hook's `ask` reaches the server even under full access.** A
-  `PreToolUse` hook returning `permissionDecision: "ask"` produces a
-  `can_use_tool` control request on stdio despite
-  `--dangerously-skip-permissions`, and `deny` blocks the call with the reason
-  shown to the model. The write policy rests on this. The hook's payload
-  carries the session's `permission_mode` (`bypassPermissions` under the skip
-  flag), which is how the guard knows a session has full access. Claude Code
-  still asks on its own, even then, for an rm whose target it can't resolve
-  (a `$(...)`, an empty variable); Bridge allows those on Bypass and, with
-  relay on in the other modes, refuses them with its reason.
+- **A hook's `deny` holds in every mode.** A `PreToolUse` hook returning
+  `permissionDecision: "deny"` blocks the call with the reason shown to the
+  model, `--dangerously-skip-permissions` included; the guard rests on this.
+  A hook's `ask` would raise a prompt even under full access, which is why
+  the guard never returns one: an ask Bridge adds is a mode that no longer
+  behaves as Claude Code's own. Claude Code still asks on its own, even on
+  full access, for an rm whose target it can't resolve (a `$(...)`, an empty
+  variable); Bridge allows those on Bypass and, with relay on in the other
+  modes, refuses them with its reason.
+- **Codex's and Devin's own prompts reach the app as Claude's do.** Codex's
+  app server asks over JSON-RPC (`item/commandExecution/requestApproval`,
+  `item/fileChange/requestApproval`, `item/tool/requestUserInput`) once its
+  approvals aren't `never`, and Devin's ACP sends `session/request_permission`
+  (leaving plan mode too, with `plan_bypass` / `plan_accept_edits` options);
+  the adapters hand each to jobs.js as a `can_use_tool` control request and
+  answer in the agent's protocol. Codex's plan mode is its `plan`
+  collaboration mode (experimental API); its app asks "Implement this plan?"
+  itself, so Bridge does at the plan turn's end. Devin's ACP lists no Normal
+  mode, so Ask before acting runs as its read-only Ask.
 - **Reports are written loosely.** Workers write `pr: none (...)` and bullets
   like "None. (aside)": the parser takes only URLs as PRs and a leading "None"
   as none.

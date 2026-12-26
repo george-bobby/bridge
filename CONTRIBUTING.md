@@ -43,7 +43,7 @@ CI runs the same checks on every pull request: [AGENTS.md](AGENTS.md) says which
 - **The server stays dependency-free.** Node's standard library only; no `npm install`.
 - **The app builds with the Command Line Tools alone.** That rules out SwiftUI's `@State` (its macro plugin ships only with Xcode): keep view state in `@StateObject private var x = Box(value)`. Use `Text(verbatim:)` for interpolated numbers.
 - **Follow the design system.** Colors, type, icons, rows and buttons come from `Theme.swift`; don't add one-off colors or sizes.
-- **Safety rails are not optional.** Anything that writes outside the repo (Slack, Linear, GitHub issues, merges, destructive git) goes through the guard in `hooks/guard.js` and asks with the exact payload. Never log or return secrets: AGENTS.md › Security lists the ones that stay in the server.
+- **Safety rails are not optional.** The guard in `hooks/guard.js` refuses printing secrets, killing by pattern and a session's writes to Bridge's own API and data, in every mode; it never asks, so each permission mode stays the agent's own. Never log or return secrets: AGENTS.md › Security lists the ones that stay in the server.
 - **No personal data in the repo.** Paths, workspace ids and names belong in `.env` (documented in `.env.example`), never in code or templates.
 - **The rest is in [AGENTS.md](AGENTS.md)**: every house rule, plus an index of the per-area reference in `docs/dev/` (read the one your change touches) and of the user guide in `docs/guide/`.
 

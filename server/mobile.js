@@ -651,7 +651,7 @@ function form(ctx, action, fields, inner) {
 }
 
 function permissionCard(p, ctx) {
-  const hint = p.always ? "Allow runs it once; Always allow also trusts the rules the agent proposed for calls like it." : "This call is gated by the harness policy; Allow runs it once.";
+  const hint = p.always ? "Allow runs it once; Always allow also trusts the rules the agent proposed for calls like it." : "Allow runs it once.";
   const buttons = [button("Deny", { name: "behavior", value: "deny", tone: "danger" }), p.always ? button("Always allow", { name: "behavior", value: "always" }) : "", button("Allow", { name: "behavior", value: "allow", tone: "primary" })].join("");
   return `<section class="card hot">${top("Permission", "orange", p.title, p.runId, p.askedAt)}
 <h2>Allow ${esc(p.display || p.tool)}?</h2><pre>${esc(p.command || p.summary)}</pre>

@@ -78,14 +78,13 @@ test("questions: only relay takes the single recommended option", () => {
   assert.equal(relay.pick("question", { options: [] }), null);
 });
 
-test("Approve All in the Inbox takes only Claude Code's own prompts, never a write you approve on its exact payload", () => {
+test("Approve All in the Inbox takes only routine prompts, never an outward write the policy sorts", () => {
   const ask = (category) => ({ decision: "ask", category, reason: "x" });
   assert.equal(relay.routine({ tool: "Bash", input: { command: "npm test" } }), true);
   assert.equal(relay.routine({ tool: "Edit", input: { file_path: "a.js" } }), true);
   for (const category of ["chat", "tickets", "docs", "prMerge", "otherWrites", "destructiveGit"]) {
     assert.equal(relay.routine({ tool: "Bash", input: { command: "x" }, verdict: ask(category) }), false, category);
   }
-  assert.equal(relay.routine({ tool: "mcp__slack__slack_send_message", reason: "mcp__slack__slack_send_message is an outward chat write: it needs Ada's OK on this exact call (harness write policy)." }), false, "the guard's ask, even if the server read it differently");
   assert.equal(relay.routine({ tool: "Bash", input: { command: 'rm -rf "$(mktemp -d)/x"' }, reason: "Dangerous rm operation on statically-unresolvable target" }), false, "a deletion");
   assert.equal(relay.routine({ tool: "Bash", input: { command: "git reset --hard HEAD~1" } }), false);
   assert.equal(relay.routine({ tool: "AskUserQuestion", input: { questions: [] } }), false, "a question isn't an approval");

@@ -642,10 +642,11 @@ async function hasWork(meta) {
 
 /**
  * A plan-mode turn of a worker relay covers ended still in plan mode: its
- * plan is in its last reply (Codex, Cursor and Devin have no live approval;
- * Claude's comes as ExitPlanMode, approved mid-turn in jobs.js). Bridge
- * approves it: the chat goes to its working mode and builds. False when it
- * isn't relay's to approve, or the chat left plan mode meanwhile.
+ * plan is in its last reply (Cursor has no live approval, and a Claude,
+ * Codex or Devin turn may end without proposing one; a proposed plan comes
+ * as ExitPlanMode, approved mid-turn in jobs.js). Bridge approves it: the
+ * chat goes to its working mode and builds. False when it isn't relay's to
+ * approve, or the chat left plan mode meanwhile.
  */
 function approvePlan(taskId) {
   const run = store.loadRun(taskId);
@@ -1201,7 +1202,7 @@ function plan(taskId, op, args = []) {
 /**
  * Answer a decision. A question's answer goes back to its worker as a
  * follow-up in your words; "do it" on an action sends the worker to make
- * the call, which the guard then puts to you as an exact-payload approval.
+ * the call, which its own mode may still put to you.
  * `by`: "orchestrator" or "worker" from bin/bridge, "auto" from relay, ""
  * from the app, where dismissing an ask moves it to your to-dos.
  */
@@ -1281,7 +1282,7 @@ async function settle(d, { answer, action, by }) {
   const msg = d.from
     ? `[harness] ${USER} answered in the Inbox:\n"""\n${d.text}\n"""\nAnswer, in ${USER}'s words: ${answer}`
     : d.kind === "action"
-      ? `[harness] ${USER} approved your action request:\n"""\n${d.text}\n"""\n${answer ? `${USER} adds: ${answer}\n` : ""}Make exactly this write now (the harness will show ${USER} the exact payload once more), then update your report.`
+      ? `[harness] ${USER} approved your action request:\n"""\n${d.text}\n"""\n${answer ? `${USER} adds: ${answer}\n` : ""}Make exactly this write now, then update your report.`
       : relayed
         ? `[harness] Relay is on, so ${by === "auto" ? "Bridge took the recommended option for" : "the orchestrator answered"} your open question:\n"""\n${d.text}\n"""\nAnswer: ${answer}\n\nContinue, then update your report.`
         : `[harness] ${USER} answered your open question:\n"""\n${d.text}\n"""\nAnswer, in ${USER}'s words: ${answer}\n\nContinue, then update your report.`;
@@ -1297,9 +1298,9 @@ async function settle(d, { answer, action, by }) {
  * The Inbox's bulk actions (its sidebar row's menu and the page's ⋯), on
  * exactly the items you confirmed: `ids` are decision ids and live prompts'
  * askIds, each judged again here, and nothing that arrived since is touched.
- *   approve      allows Claude Code's own prompts once (`routine`); a write
- *                the guard puts to you on its exact payload, a deletion and
- *                every action request stay for you, one by one
+ *   approve      allows routine prompts once (`routine`); an outward or
+ *                destructive write, a deletion and every action request
+ *                stay for you, one by one
  *   deny         denies every live prompt and declines every action request
  *                (to your Decisions, as Decline does)
  *   recommended  answers each report question that has one recommended

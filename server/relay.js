@@ -9,18 +9,19 @@
  * which answers and merges, and Bridge decides every prompt they raise (live)
  * but a Slack write, and logs each decision in Inbox › Activity: plans are
  * approved and built, Linear and doc writes go out with their exact payload
- * logged, hard limits are refused with a reason the worker acts on.
+ * logged, hard limits are refused with a reason the worker acts on. The
+ * prompts are the agent's own (its mode's): Bridge's guard never asks, so
+ * relay answers only what the agent itself would have asked you.
  * Off, nothing goes to the orchestrator and every prompt waits for you. The
  * orchestrator chat itself is yours either way.
  *
  * Relay's hard limits hold either way: it never allows a Slack write, a
  * force-push to main, deleting data, an --admin merge or a merge on red CI.
  *
- * A session on "Bypass permissions" (the hook's `permission_mode`) is held
- * back by nothing here, relay or not: every write passes, Slack, Linear,
- * docs, merges and deletes included, and the agent's own judgment decides.
- * Only the guard's rails (secrets, kills) and Bridge's own API and state
- * still refuse it, outside this file.
+ * A session on "Bypass permissions" is held back by nothing here, relay or
+ * not: every write passes, Slack, Linear, docs, merges and deletes included,
+ * and the agent's own judgment decides. Only the guard's rails (secrets,
+ * kills) and Bridge's own API and state still refuse it, outside this file.
  */
 
 const { clip } = require("./text");
@@ -31,9 +32,10 @@ const covers = (meta, project) => !!(meta && project && project.relay === true);
 /**
  * The mode relay's workers build in. Claude's is accept-edits: edits pass and
  * every other prompt comes to Bridge (live), which decides it. Codex, Cursor
- * and Devin never ask Bridge mid-turn, and the sandboxes of Codex's and
- * Devin's accept-edits can't commit, push or write the report: theirs is full
- * access (Cursor's accept-edits already ran it with --force, as full access does).
+ * and Devin build in full access: Cursor asks nobody headless (its
+ * accept-edits already runs --force, as full access does), and Codex's and
+ * Devin's accept-edits ask for every push and most commands, which relay
+ * would only wave through.
  */
 const working = (agent = "claude") => (agent === "claude" ? "acceptEdits" : "bypassPermissions");
 
@@ -42,10 +44,12 @@ const HARD = new Set(["chat", "tickets", "docs"]);
 const MAIN = /^(main|master|trunk|develop|production|release)$/;
 
 /**
- * The guard's `ask`, adjusted for relay and the session's permission mode:
- * "ask" | "deny" | "allow". `hard` names a destructive hard limit: "main" (a
- * force-push that can reach main or master, or a branch the guard can't
- * tell), "deletes" (deleting data) or "admin" (a merge past required checks).
+ * A policy category's `ask` (server/policy.js gate), adjusted for relay and
+ * the session's permission mode: "ask" | "deny" | "allow". It decides a
+ * prompt the agent raised (live), never raises one. `hard` names a
+ * destructive hard limit: "main" (a force-push that can reach main or
+ * master, or a branch Bridge can't tell), "deletes" (deleting data) or
+ * "admin" (a merge past required checks).
  *
  *                hard limit  Slack/Linear/docs  gh pr merge  the rest
  *   relay off    ask         ask                ask          ask
@@ -119,13 +123,13 @@ function deletesData({ tool, input = {}, reason = "" } = {}) {
 
 /**
  * Whether the Inbox's Approve All may allow a live prompt left to you: only
- * Claude Code's own prompt for a call the guard lets through. Never a call
- * the guard puts to you on its exact payload (Slack, Linear and doc writes,
- * merges, destructive git, other outward writes), a deletion, a question or
- * plan, or a prompt only a person can answer.
+ * a routine call (no policy verdict). Never one the policy sorts as an
+ * outward or destructive write (Slack, Linear and doc writes, merges,
+ * destructive git, other outward writes), a deletion, a question or plan, or
+ * a prompt only a person can answer.
  */
 function routine({ tool, input = {}, verdict = null, requiresUser = false, reason = "" } = {}) {
-  if (tool === "AskUserQuestion" || tool === "ExitPlanMode" || verdict || requiresUser || /\(harness write policy\)/.test(String(reason))) return false;
+  if (tool === "AskUserQuestion" || tool === "ExitPlanMode" || verdict || requiresUser) return false;
   return !deletesData({ tool, input, reason });
 }
 
@@ -133,21 +137,21 @@ function routine({ tool, input = {}, verdict = null, requiresUser = false, reaso
  * What Bridge answers a live prompt with on its own, or null to leave it to
  * you: { behavior: "allow", answers?, log? } or { behavior: "deny", message, log }.
  * `log` is one line for Activity, kept as it is: a write's exact payload. A
- * prompt of Claude Code's own that relay allows has none: full access runs the
- * same call without asking, and the chat shows it.
+ * routine call that relay allows has none: full access runs the same call
+ * without asking, and the chat shows it. Every prompt is the agent's own
+ * (Claude Code's, Codex's or Devin's, by its mode): the guard never asks.
  *
  *   on            relay covers the chat
- *   verdict       the guard's verdict on the call, checked again by the server
- *                 with the session's context (null: the guard lets it through,
- *                 so the prompt is Claude Code's own)
+ *   verdict       the policy's verdict on the call, with the session's
+ *                 context (null: a routine call)
  *   bypass        the turn runs on "Bypass permissions"
- *   requiresUser  Claude Code says only a person can answer it
- *   reason        Claude Code's reason for asking (its own prompts)
+ *   requiresUser  the agent says only a person can answer it
+ *   reason        the agent's reason for asking
  *   detail        the call in one line, for the log
  *
- * A turn on Bypass permissions is held back by nothing: the guard asks
- * nothing there, and whatever Claude Code itself still asks (an rm it can't
- * check) goes ahead, but for a question or plan only a person can answer.
+ * A turn on Bypass permissions is held back by nothing: whatever the agent
+ * itself still asks (an rm Claude Code can't check) goes ahead, but for a
+ * question or plan only a person can answer.
  * Otherwise relay off waits for you. Relay on decides everything but a
  * Slack write, which waits for you on its card: routine calls and Linear and
  * doc writes are allowed (the writes logged with their exact payload), a plan
