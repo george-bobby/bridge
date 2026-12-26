@@ -150,7 +150,7 @@ enum When {
         let day = ds.count == 7 ? "Every day" : days(ds)
         if f[1] == "*" { return ds.count == 7 ? "Every hour at :\(String(format: "%02d", m))" : "\(day), every hour at :\(String(format: "%02d", m))" }
         let hs = f[1].split(separator: ",").compactMap { Int($0) }
-        guard hs.count == f[1].split(separator: ",").count, hs.allSatisfy({ (0..<24).contains($0) }) else { return nil }
+        guard !hs.isEmpty, hs.count == f[1].split(separator: ",").count, hs.allSatisfy({ (0..<24).contains($0) }) else { return nil }
         let times = hs.sorted().map { clock(String(format: "%02d:%02d", $0, m)) }
         return "\(day) at \(times.count > 1 ? times.dropLast().joined(separator: ", ") + " and " + times.last! : times[0])"
     }

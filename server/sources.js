@@ -309,6 +309,10 @@ async function addLinked(feed, tokens, refresh = false) {
   // Left alone a while only when every account answered and none could see it.
   for (const u of ask) if (!failed.has(normPr(u))) unseen.set(normPr(u), now);
   for (const pr of found) (pr.state === "OPEN" ? feed.mine : pr.state === "MERGED" ? feed.merged : feed.closed).push(pr);
+  if (found.length) {
+    feed.mine.sort(newest("updatedAt"));
+    feed.merged.sort(newest("mergedAt"));
+  }
 }
 
 // `?account=*`: every account gh is logged in to, which is also the default.
@@ -354,10 +358,12 @@ function mergeFeeds(feeds) {
         out[k].push(p);
       }
     }
-    out[k].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+    out[k].sort(newest(k === "merged" ? "mergedAt" : "updatedAt"));
   }
   return out;
 }
+
+const newest = (key) => (a, b) => (Date.parse(b[key] || b.updatedAt) || 0) - (Date.parse(a[key] || a.updatedAt) || 0);
 
 /**
  * `reads`' searches in parallel, each cached per account, merged, then the

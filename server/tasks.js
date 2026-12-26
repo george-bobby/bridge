@@ -259,7 +259,7 @@ function parseAsk(text) {
     if (o) {
       const rec = /\s*[(\[]\s*recommended\s*[)\]]\s*|\s*[-–:]\s*recommended\s*$/i;
       options.push({ key: o[1], label: o[2].replace(rec, " ").trim(), recommended: rec.test(o[2]) });
-    } else detail.push(line.replace(/^(why|context):\s*/i, ""));
+    } else detail.push(line.replace(/^(?:why|context):\s*(\S?)/i, (_, c) => c.toUpperCase()));
   }
   return { question, detail: detail.join("\n"), options };
 }
@@ -414,6 +414,17 @@ function doneTodo(key) {
   if (!t) throw new Error(`no open to-do: ${key}`);
   t.done = true;
   t.doneAt = now();
+  writeJson(FILES.todos, all);
+  return t;
+}
+
+function reopenTodo(key) {
+  const all = todos();
+  if (all.some((x) => x.key === key && !x.done)) throw new Error(`already open: ${key}`);
+  const t = all.filter((x) => x.key === key && x.done && !x.dropped && !x.dismissed).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0))[0];
+  if (!t) throw new Error(`no ticked-off to-do: ${key}`);
+  t.done = false;
+  delete t.doneAt;
   writeJson(FILES.todos, all);
   return t;
 }
@@ -828,6 +839,7 @@ module.exports = {
   todoKey,
   reportTodos,
   doneTodo,
+  reopenTodo,
   closeTaskTodos,
   appendEvent,
   readEvents,

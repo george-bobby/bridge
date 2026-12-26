@@ -868,7 +868,10 @@ struct AgentSettings: View {
                     SRow(title: a.label, icon: AnyView(AgentMark(agent: a, size: 24))) {
                         HStack(spacing: 12.z) {
                             if installed(a) {
-                                Button("Config") { Task { await configs.show(a) } }
+                                Button("Config") {
+                                    model.openSettings(.agents)
+                                    Task { await configs.show(a) }
+                                }
                                     .buttonStyle(LButton(small: true))
                                     .help("Open \(a.label)'s own settings file to edit it")
                             }

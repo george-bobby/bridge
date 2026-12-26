@@ -287,7 +287,7 @@ enum Fmt {
 
     static func tokens(_ n: Int) -> String {
         let short = { (v: Double, u: String) in (v >= 100 || v.rounded() == v ? String(format: "%.0f", v) : String(format: "%.1f", v)) + u }
-        return n >= 1_000_000 ? short(Double(n) / 1_000_000, "M") : n >= 1000 ? short(Double(n) / 1000, "k") : "\(n)"
+        return n >= 1_000_000_000 ? short(Double(n) / 1_000_000_000, "B") : n >= 1_000_000 ? short(Double(n) / 1_000_000, "M") : n >= 1000 ? short(Double(n) / 1000, "k") : "\(n)"
     }
 
     /// "Today", "Yesterday", else "Mon, Nov 24".

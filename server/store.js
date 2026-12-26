@@ -609,7 +609,7 @@ function listRunSummaries() {
   ensureRunsDir();
   const out = [];
   const seen = new Set();
-  const projectsStamp = stampOf(require("./projects").FILE);
+  const projectsStamp = require("./projects").folders();
   for (const f of fs.readdirSync(RUNS_DIR)) {
     if (!f.endsWith(".json") || f.includes(".tmp-")) continue;
     seen.add(f);
@@ -626,8 +626,9 @@ function listRunSummaries() {
  * Summaries, cached by what's on disk. A `runs` broadcast goes out a dozen
  * times a turn and must never parse every transcript (megabytes each) on the
  * event loop. A summary changes only when its run file, its task's meta.json
- * or the project list does, so a stat of each says whether to re-read; any
- * writer (this module, imports, a hand edit) changes the stamp.
+ * or a project's folder does (a project's settings move no chat), so a stat of
+ * each and the project folders say whether to re-read; any writer (this module,
+ * imports, a hand edit) changes the stamp.
  */
 const summaryCache = new Map();
 
@@ -640,7 +641,7 @@ function stampOf(file) {
   }
 }
 
-function summaryStamp(f, projectsStamp = stampOf(require("./projects").FILE)) {
+function summaryStamp(f, projectsStamp = require("./projects").folders()) {
   const runStamp = stampOf(path.join(RUNS_DIR, f));
   return runStamp && `${runStamp}|${stampOf(path.join(DATA_DIR, "tasks", f.slice(0, -5), "meta.json"))}|${projectsStamp}`;
 }

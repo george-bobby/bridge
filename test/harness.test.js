@@ -379,7 +379,7 @@ test("a report's options reach the Inbox; its For-you bullet is a to-do", async 
   const only = await spawnTask("only you", "stub:report=blocked\nstub:you=Add BAR_TOKEN to .env");
   await waitFor(statusIs(only.taskId, "blocked"), 15000, "blocked");
   const after = await api("GET", "/api/inbox");
-  assert.deepEqual(after.decisions.filter((x) => x.taskId === only.taskId).map((x) => x.text), ["blocked: Stub worker finished with blocked."]);
+  assert.deepEqual(after.decisions.filter((x) => x.taskId === only.taskId).map((x) => [x.text, x.question]), [["blocked: Stub worker finished with blocked.", "Stub worker finished with blocked."]], "shown without its status");
   assert.deepEqual(after.todos.filter((x) => x.taskId === only.taskId).map((x) => x.text), ["Add BAR_TOKEN to .env"]);
 });
 
@@ -402,6 +402,10 @@ test("an ask you dismiss becomes a to-do; a rewritten report files nothing twice
   assert.equal((await api("GET", "/api/inbox")).todos.filter((x) => x.decisionId === q.id).length, 1, "dismissing twice files one to-do");
   for (const x of todos) assert.equal((await api("POST", "/api/todos/done", { key: x.key })).ok, true);
   assert.equal((await api("POST", "/api/todos/done", { key: todos[0].key })).status, 400, "ticked off once");
+  assert.equal((await api("POST", "/api/todos/undo", { key: todos[0].key })).ok, true);
+  assert.deepEqual((await api("GET", "/api/inbox")).todos.filter((x) => x.taskId === t.taskId).map((x) => x.key), [todos[0].key], "Undo puts back the one you ticked");
+  assert.equal((await api("POST", "/api/todos/undo", { key: todos[0].key })).status, 400, "an open one has nothing to undo");
+  assert.equal((await api("POST", "/api/todos/done", { key: todos[0].key })).ok, true);
   const hash = meta(t.taskId).reportHash;
   // Same asks, new report bytes (the status line changes).
   assert.equal(cli("followup", t.taskId, "stub:report=blocked").code, 0);
@@ -515,7 +519,7 @@ test("the orchestrator's asks and to-dos reach the Inbox; only you answer them, 
     let d = (await api("GET", "/api/inbox")).decisions.find((x) => x.id === id);
     assert.deepEqual([d.taskId, d.from, d.title, d.question, d.detail], ["orchestrator", "orchestrator", "Orchestrator", "Ship the export fix on Friday?", "QA is out on Thursday"]);
     assert.deepEqual(d.options.map((o) => [o.key, o.label, o.recommended]), [["A", "Friday", true], ["B", "Monday, after QA", false]]);
-    assert.match(cliAs(orch, "ask", "Ship the export fix on Friday?", "Friday (recommended)", "Monday, after QA", "--why", "QA is out on Thursday").out, /already asked/);
+    assert.match(cliAs(orch, "ask", "Ship the export fix on Friday?", "A) Friday (recommended)", "B) Monday, after QA", "--why", "QA is out on Thursday").out, /already asked/, "options it lettered itself aren't lettered twice");
     const todo = cliAs(orch, "todo", "Renew the staging certificate");
     assert.equal(todo.code, 0, todo.err);
     assert.match(cliAs(orch, "todo", "Renew  the staging certificate").out, /already a to-do/);

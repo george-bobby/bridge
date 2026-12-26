@@ -78,12 +78,11 @@ enum Countdown {
         return d > 0 ? "\(d)d \(h)h" : h > 0 ? "\(h)h \(m)m" : "\(max(m, 1))m"
     }
 
-    private static let dayClock: DateFormatter = { let f = DateFormatter(); f.dateFormat = "EEE h:mm a"; return f }()
-    private static let shortClock: DateFormatter = { let f = DateFormatter(); f.dateFormat = "h:mm a"; return f }()
+    private static let dayClock: DateFormatter = { let f = DateFormatter(); f.dateFormat = "EEE HH:mm"; return f }()
 
     static func clock(_ t: Double) -> String {
         let date = Date(timeIntervalSince1970: t)
-        return (date.timeIntervalSinceNow > 86400 ? dayClock : shortClock).string(from: date)
+        return Calendar.current.isDateInToday(date) ? Fmt.time(t) : dayClock.string(from: date)
     }
 }
 
@@ -486,7 +485,7 @@ struct LocalStat: View {
                 Text("·").foregroundStyle(T.text3)
                 Text(verbatim: "\(Fmt.tokens(b["tokens"].int)) tokens")
             }
-            if acu || room { Text(String(format: "%.2f ACUs", b["acu"].double)).opacity(acu ? 1 : 0) }
+            if acu || room { Text(verbatim: "\(b["acu"].double.formatted(.number.precision(.fractionLength(2)))) ACUs").opacity(acu ? 1 : 0) }
         }
         .font(T.ui(12, .medium)).foregroundStyle(T.text2).monospacedDigit().lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)

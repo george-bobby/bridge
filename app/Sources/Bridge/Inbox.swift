@@ -257,12 +257,12 @@ struct TodoRow: View {
     var body: some View {
         HoverRow(height: 50) {
             HStack(spacing: 12.z) {
-                Button { Task { await model.tickOff(t["key"].string) } } label: {
+                Button { Task { await model.tickOff(t) } } label: {
                     Image(systemName: "circle").font(T.ui(14)).foregroundStyle(T.text3)
                 }
-                .buttonStyle(.plain).help("Tick it off: it's done")
+                .buttonStyle(.plain).help("Tick it off: it's done").accessibilityLabel("Mark done")
                 VStack(alignment: .leading, spacing: 2.z) {
-                    Text(inline(t["text"].string)).font(T.ui(13)).foregroundStyle(T.text).lineLimit(2)
+                    Text(inline(t["question"].nonEmpty ?? t["text"].string)).font(T.ui(13)).foregroundStyle(T.text).lineLimit(2)
                     if let title = t["title"].nonEmpty { Text("From \(title)").font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1) }
                 }
                 Spacer()
@@ -274,7 +274,7 @@ struct TodoRow: View {
         .contextMenu {
             if let id = t["taskId"].nonEmpty { Button { model.open(id) } label: { Label("Open Session", systemImage: "bubble.left.and.text.bubble.right") } }
             Divider()
-            Button { Task { await model.tickOff(t["key"].string) } } label: { Label("Mark Done", systemImage: "checkmark.circle") }
+            Button { Task { await model.tickOff(t) } } label: { Label("Mark Done", systemImage: "checkmark.circle") }
         }
     }
 }

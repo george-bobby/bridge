@@ -67,7 +67,7 @@ struct Tour {
             TourStep(anchor: "side.memory", title: "Memory", text: "What agents learn about each project. None of it is used until you approve it."),
             TourStep(anchor: "side.projects", title: "Projects", text: "Your repositories and their chats. Click one to open it beside its orchestrator, the chat that plans its work and starts workers."),
             TourStep(anchor: "home.stats", title: "Home", text: "What's running, what needs you, your pull requests and issues. Click a number to open its page."),
-            TourStep(anchor: "side.settings", title: "Settings", text: "Agents, rules, sources and keys. General › Walkthroughs brings these tours back."),
+            TourStep(anchor: "side.settings", title: "Settings", text: "Agents, rules, sources and keys. General › Help › Restart walkthroughs brings these tours back."),
         ])
     }
 

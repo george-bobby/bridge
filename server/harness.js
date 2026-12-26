@@ -407,7 +407,7 @@ async function onJobEnd(e) {
 
   if (why === "stopped") {
     tasks.writeMeta(runId, { status: "stopped" });
-    tasks.appendEvent({ taskId: runId, name: "stopped", text: "stopped from the dashboard" });
+    tasks.appendEvent({ taskId: runId, name: "stopped", text: "its turn was stopped before it finished" });
     bus.broadcast("inbox", inbox());
     // A stop with a message behind it (interrupt and send) starts that next.
     jobs.drain(runId);
@@ -1242,7 +1242,7 @@ function ask({ by, question, why = "", options = [] }) {
   const taskId = orchestratorOf(by);
   const q = one(question, 500);
   if (!q) throw new Error("an ask needs a question");
-  const opts = options.map((o) => one(o, 300)).filter(Boolean).slice(0, 8);
+  const opts = options.map((o) => one(o, 300).replace(/^\(?[A-H][).:]\s+/, "")).filter(Boolean).slice(0, 8);
   const text = [q, why && `Why: ${one(why, 1000)}`, ...opts.map((o, i) => `${"ABCDEFGH"[i]}) ${o}`)].filter(Boolean).join("\n");
   const r = tasks.addDecision({ taskId, kind: "question", text, from: "orchestrator" });
   if (!r.duplicate) {
@@ -1534,6 +1534,13 @@ function status() {
   });
 }
 
+const OUTCOME_LEAD = new RegExp(`^(?:${[...NEEDS_YOU].join("|")}):\\s+(?=\\S)`);
+function shownAsk(text) {
+  const ask = tasks.parseAsk(text);
+  const q = ask.question.replace(OUTCOME_LEAD, "");
+  return { ...ask, question: q === ask.question ? q : q[0].toUpperCase() + q.slice(1) };
+}
+
 function inbox() {
   const titles = new Map();
   const t = (id) => {
@@ -1542,10 +1549,10 @@ function inbox() {
   };
   // `pick`: the answer Answer All with Recommended sends, for a question with one recommended option.
   const decisions = tasks.openDecisions().map((d) => {
-    const ask = tasks.parseAsk(d.text);
+    const ask = shownAsk(d.text);
     return { ...d, ...ask, pick: relay.pick(d.kind, ask) || "", title: t(d.taskId) };
   });
-  const todos = tasks.todos().filter((x) => !x.done).map((x) => ({ ...x, ...tasks.parseAsk(x.text), title: x.taskId ? t(x.taskId) : "" }));
+  const todos = tasks.todos().filter((x) => !x.done).map((x) => ({ ...x, ...shownAsk(x.text), title: x.taskId ? t(x.taskId) : "" }));
   // Allow/deny prompts live sessions are blocked on, answered with POST /api/runs/:id/answer.
   const permissions = (env.demo ? require("./demo").permissions() : jobs.pendingPermissions()).map((p) => ({ ...p, title: p.title || t(p.runId) }));
   // Memory proposals waiting on approval, in every project.
