@@ -73,9 +73,9 @@ struct Tour {
 
     @MainActor static var sessions: Tour {
         Tour(id: "sessions", steps: [
-            TourStep(anchor: "sessions.lanes", title: "Sessions", text: "Each chat sits where its work stands: Needs you, Progress or Done, with Pinned first. Bridge moves them as the work moves."),
+            TourStep(anchor: "sessions.lanes", title: "Sessions", text: "Each chat sits where its work stands: Needs you, In Progress, In Review or Done, with Pinned first. Bridge moves them as the work moves."),
             TourStep(anchor: "sessions.card", title: "A session", text: "Its latest message, pull request and checks. Click to open it; right-click to rename, pin, set its status, schedule or archive it."),
-            TourStep(anchor: "sessions.board", title: "Place a card", text: "Drag a card to another column to place it yourself. The lock on it lets it follow its session again."),
+            TourStep(anchor: "sessions.board", title: "Place a card", text: "Drag a card to another column to set its status yourself. The lock on it lets it follow its work again."),
             TourStep(anchor: "sessions.layout", title: "Board or list", text: "Switch how the page shows them. Bridge keeps your pick."),
             TourStep(anchor: "sessions.search", title: "Filter", text: "Type to filter by title, issue or branch (⌘F)."),
             TourStep(anchor: "sessions.archived", title: "Archived", text: "The chats you archived. Open one to read it or bring it back."),
@@ -130,6 +130,7 @@ struct Tour {
     @MainActor static var chat: Tour {
         Tour(id: "chat", steps: [
             TourStep(anchor: "chat.details", title: "A chat", text: "One session's conversation. This button opens its details: status, links, pull request activity and its report\(keys("details")). Double-click the title to rename it."),
+            TourStep(anchor: "chat.fold", title: "Tool calls", text: "A run of commands, reads and searches folds into one line that counts them. Click it to see each step; Settings › General › Show tool calls in full shows them all."),
             TourStep(anchor: "chat.tabs", title: "Tabs", text: "Changes shows what the session changed in its worktree. + opens a terminal or a browser beside the chat."),
             TourStep(anchor: "chat.composer", title: "Reply", text: "Write to the session here. Paste or drop images and files; @ adds a file, # a session, / a skill."),
             TourStep(anchor: "chat.model", title: "Agent and model", text: "Who answers next, and how hard it thinks. Switching agents mid-chat hands the work over with a briefing."),

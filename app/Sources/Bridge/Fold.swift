@@ -135,6 +135,7 @@ enum StepGroup: Identifiable, Equatable {
 
 /// A reply's (or a subagent's) steps: folded, or each in full.
 struct StepList: View {
+    @Environment(AppModel.self) var model
     let steps: [JSON]
     var tasks: [JSON] = []
     let runId: String
@@ -158,7 +159,7 @@ struct StepList: View {
         ForEach(groups) { g in
             switch g {
             case .one(let i): StepView(step: steps[i], runId: runId, tasks: tasks, live: live, closedEdits: !full).equatable()
-            case .fold(let r): ToolFold(steps: Array(steps[r]), runId: runId, tasks: tasks, live: live).equatable()
+            case .fold(let r): ToolFold(steps: Array(steps[r]), runId: runId, tasks: tasks, live: live).equatable().tourAnchor(Tour.chat("chat.fold", run: runId, model))
             }
         }
     }
