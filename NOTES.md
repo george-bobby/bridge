@@ -63,6 +63,21 @@ asking you gets one Inbox question, read off its last reply by a heuristic
 (`tasks.asking`). Workers aren't read that way: their report is the contract,
 and guessing at their prose would file their questions twice.
 
+## Stuck turns
+
+A turn can stop moving without ending: Devin's ACP session froze after a tool
+came back "Tool rejected" and nothing came for 95 minutes; another froze at
+the start of a turn for 70; a worker polled CodeRabbit in `sleep 590` loops for
+hours and never reported; messages queued behind them waited all that time.
+No outcome fires, since the turn hasn't ended, so the harness's tick looks
+(`server/stuck.js`). Silence counts only when no tool call is open, else an
+hour: a tool's own runtime (tests, a CI wait) streams nothing for Claude. The
+lines come from Devin's own store of two months of turns, not guesses, and
+only time awake counts, since a laptop asleep overnight makes every turn look
+frozen at once. A stuck turn isn't an outcome or an ask: the turn may yet move,
+so Bridge only says so (one event and notification, or the orchestrator under
+relay) and leaves Resume, Stop or Dismiss to whoever has it.
+
 ## Recovery
 
 Workers are children of the server and die with it, so a restart waits for

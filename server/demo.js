@@ -1577,6 +1577,18 @@ function permissions() {
   ];
 }
 
+/**
+ * Two stuck turns for Inbox › Stuck, in stuck.list's shape: one gone quiet
+ * after a tool came back, and one in mobile (relay on) polling for hours,
+ * which its orchestrator has. Demo has no running jobs, so harness.inbox reads these.
+ */
+function stuck() {
+  return [
+    { runId: "t-241124-web-127-cdn", kind: "quiet", text: "No output for 34 min since Bash (npm run migrate:images -- --dry-run) came back", since: now() - 2040, at: now() - 840, agent: "devin", queued: 1, relay: false },
+    { runId: "1732530007.000700", kind: "long", text: "Running for 3 h 12 min, now in Bash (sleep 590; gh pr checks 512)", since: now() - 11520, at: now() - 720, agent: "claude", queued: 0, relay: true },
+  ];
+}
+
 /** The Terminal tab: a real chat resumes its agent there; the demo only says
  *  so, rather than starting the real Claude Code in your home folder. */
 function terminal(id) {
@@ -1604,4 +1616,4 @@ function changelog() {
   };
 }
 
-module.exports = { REPO, terminal, changes, archive, seed, writeSessions, seedHome, plugins, pulls, linear, ports, stopServer, slack, usage, changelog, agents, prActivity, mcp, git, history, vercel, incidents, granola, granolaNote, datadog, tokens, modal, modalApp, aws, permissions };
+module.exports = { REPO, terminal, changes, archive, seed, writeSessions, seedHome, plugins, pulls, linear, ports, stopServer, slack, usage, changelog, agents, prActivity, mcp, git, history, vercel, incidents, granola, granolaNote, datadog, tokens, modal, modalApp, aws, permissions, stuck };

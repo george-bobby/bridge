@@ -447,6 +447,9 @@ struct HomeView: View {
                         ForEach(model.asks.prefix(4), id: \.self) { d in
                             AskRow(icon: d["kind"].string == "action" ? "hand.raised" : d["kind"].string == "resume" ? "arrow.clockwise" : "questionmark.bubble", title: d["title"].nonEmpty ?? d["taskId"].string, text: d["text"].string)
                         }
+                        ForEach(model.stuckForYou.prefix(4), id: \.self) { s in
+                            AskRow(icon: "pause.circle", title: s["title"].nonEmpty ?? s["runId"].string, text: s["text"].string, tab: .stuck)
+                        }
                         ForEach(model.needsSessions.prefix(6)) { SessionRow(session: $0) }
                     }
                     if !live.isEmpty {
@@ -503,12 +506,13 @@ struct HomeView: View {
 }
 
 /// One Inbox ask on Home: what it is, whose it is, and a line of it; a click
-/// opens Needs you to answer it.
+/// opens Needs you to answer it (a stuck turn: Stuck).
 private struct AskRow: View {
     @Environment(AppModel.self) var model
     let icon: String
     let title: String
     let text: String
+    var tab = InboxTab.asks
 
     var body: some View {
         HoverRow {
@@ -519,7 +523,7 @@ private struct AskRow: View {
                 Spacer()
             }
         }
-        .onTapGesture { model.openInbox("asks") }
+        .onTapGesture { model.openInbox(tab.rawValue) }
     }
 }
 

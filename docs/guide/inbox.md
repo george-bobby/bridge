@@ -6,6 +6,7 @@ The Inbox holds what Bridge's sessions need from you, and everything they leave 
 
 - **Needs you**: what a chat can't go on without and relay can't take for you: a question, an approval, a permission card, or a worker that stopped and waits for Resume. Home's Needs you card and the board's Needs you column show the same.
 - **To-dos**: things only you can do, which a session left for you, and asks you moved there, kept so you can tick them off later. They don't block a chat, so they don't count in Needs you or the Dock badge.
+- **Stuck**: sessions whose turn is still running but has stopped moving, with what fixes it (below).
 - **Activity**: what happened without you, newest first, over the last 3 hours to 3 days: what relay handled, reports landing, workers resumed. It never counts or badges.
 
 Click any ask or activity row to open its chat. Notes agents propose for a project's memory wait on the Memory page instead: see [Projects and orchestrators](projects.md).
@@ -46,6 +47,23 @@ Right-click Inbox in the sidebar, or click ⋯ in the Inbox's header:
 - **Answer All with Recommended**: answers each question that has a recommended option with that option, as if you picked it. Questions without one stay.
 
 Each menu item shows how many asks it acts on. One with nothing to act on is greyed out, with why under its name. All but Mark All as Read ask first, listing what they act on and what they leave, and act only on what they listed: an ask that arrives meanwhile waits for you. A plan waiting in a chat is never approved in bulk: open the chat to review it.
+
+## Stuck sessions
+
+Bridge checks every running turn every 30 seconds and lists one in Stuck when:
+
+- **No output**: its agent has said nothing for 20 minutes with no command running, or for an hour with one still running.
+- **Running long**: the turn has run for 3 hours.
+- **Messages waiting**: a message has waited an hour behind the turn.
+
+A test run or a CI wait that finishes within the hour isn't stuck, and time your Mac spends asleep doesn't count. For a Devin session, Bridge also checks Devin's own record of the session before calling it stuck. Each stuck turn notifies you once, and Activity keeps a line for it.
+
+- **Open**: go to its chat.
+- **Resume**: stop the turn and carry on in the same session, with an optional note. The session is told its last turn was stuck; messages that waited behind it follow.
+- **Stop**: stop the turn, as the chat's stop button does.
+- **×** dismisses it: the turn keeps running, and Bridge doesn't list that turn again.
+
+With relay on, a stuck worker goes to the orchestrator instead of notifying you: it can resume the worker itself, and Stuck marks it With relay until it does. You can still act on it yourself.
 
 ## Permissions
 
@@ -88,4 +106,4 @@ Relay covers every worker in the project, the ones you start yourself too; the o
 
 ## Notifications
 
-Settings › General › Notifications picks the macOS notifications Bridge sends: when a session needs you (a card, the orchestrator's question or to-do, a chat that ends asking you), when a worker reports (with the to-dos its report leaves you; with relay on, those to-dos still notify you, under "when a session needs you"), when something new reaches you on Slack, when an agent proposes a memory (once per note; clicking it opens the Memory page's Requests), and the Dock badge. Each item notifies once, when it arrives. The Dock badge counts what needs you (questions, approvals, permission cards, stopped workers and chats waiting on you), until you deal with each; to-dos don't count. Banner style and sound are set in System Settings › Notifications. Notifications need the installed app (`npm run app`).
+Settings › General › Notifications picks the macOS notifications Bridge sends: when a session needs you (a card, the orchestrator's question or to-do, a chat that ends asking you, a session that's stuck), when a worker reports (with the to-dos its report leaves you; with relay on, those to-dos still notify you, under "when a session needs you"), when something new reaches you on Slack, when an agent proposes a memory (once per note; clicking it opens the Memory page's Requests), and the Dock badge. Each item notifies once, when it arrives. The Dock badge counts what needs you (questions, approvals, permission cards, stopped workers, stuck sessions no orchestrator has and chats waiting on you), until you deal with each; to-dos don't count. Banner style and sound are set in System Settings › Notifications. Notifications need the installed app (`npm run app`).
