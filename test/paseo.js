@@ -30,7 +30,13 @@ if (has("daemon", "config", "set")) {
   fs.mkdirSync(homeDir, { recursive: true });
   const cfg = path.join(homeDir, "config.json");
   const c = fs.existsSync(cfg) ? JSON.parse(fs.readFileSync(cfg, "utf8")) : {};
-  c[a[3]] = a[4];
+  const keys = a[3].split(".");
+  const parent = keys.slice(0, -1).reduce((o, k) => (o[k] ||= {}), c);
+  let value = a[4];
+  try {
+    if (!a.includes("--string")) value = JSON.parse(a[4]);
+  } catch {}
+  parent[keys.at(-1)] = value;
   fs.writeFileSync(cfg, JSON.stringify(c));
   if (a[3] === "daemon.relay.enabled") state.relay = a[4] === "true";
   save();

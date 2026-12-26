@@ -90,6 +90,20 @@ and it catches what a shell command or you changed too. The agent's session
 is cut with Claude's `--resume-session-at` on a forked copy; the other agents
 can't cut theirs, so they start over from a briefing.
 
+## Transcripts
+
+A chat's run file (`data/runs/<id>.json`) is what the app shows and pages,
+not a second copy of the conversation: a tool result is its first 900
+characters, a call's input its first 4,000, and an imported chat keeps no
+more. The whole conversation stays in the agent's own history; a run file
+comes to about 1% of its Devin session's rows in `sessions.db` and 5% of a
+Claude Code session's `.jsonl` (December 2026). Bridge doesn't show a chat
+from those instead: Claude Code deletes a transcript left unused for
+`cleanupPeriodDays` (30 by default), which would blank the chat, and none of
+them holds Bridge's own lines (events, asks, checkpoints, usage). The old
+Devin adapter's `--export` wrote a session twice more (the task's
+`devin-export.json` and Devin's `transcripts/`); the ACP adapter writes neither.
+
 ## Artifacts
 
 None of the agents' own artifact features reaches a session Bridge runs, so
