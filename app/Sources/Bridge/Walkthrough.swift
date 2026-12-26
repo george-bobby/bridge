@@ -73,7 +73,7 @@ struct Tour {
 
     @MainActor static var sessions: Tour {
         Tour(id: "sessions", steps: [
-            TourStep(anchor: "sessions.lanes", title: "Sessions", text: "Each chat sits where its work stands: Needs You, Progress or Done, with Pinned first. Bridge moves them as the work moves."),
+            TourStep(anchor: "sessions.lanes", title: "Sessions", text: "Each chat sits where its work stands: Needs you, Progress or Done, with Pinned first. Bridge moves them as the work moves."),
             TourStep(anchor: "sessions.card", title: "A session", text: "Its latest message, pull request and checks. Click to open it; right-click to rename, pin, set its status, schedule or archive it."),
             TourStep(anchor: "sessions.board", title: "Place a card", text: "Drag a card to another column to place it yourself. The lock on it lets it follow its session again."),
             TourStep(anchor: "sessions.layout", title: "Board or list", text: "Switch how the page shows them. Bridge keeps your pick."),
