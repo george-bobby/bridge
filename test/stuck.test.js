@@ -1,0 +1,281 @@
+/**
+ * Stuck turns (server/stuck.js): the watch's judgment on a fake clock, then
+ * end to end against a real server and the stub agent, every threshold scaled
+ * down by BRIDGE_TICK_MS: a frozen turn lands in Inbox › Stuck and Resume
+ * picks it up in the same session; a quiet Devin turn is checked against its
+ * own session store; a message waiting behind a polling turn; relay hands one
+ * to the orchestrator, whose `bridge relaunch` resumes it.
+ */
+
+const test = require("node:test");
+const assert = require("node:assert");
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+const { spawn, spawnSync, execFileSync } = require("child_process");
+
+const ROOT = path.join(__dirname, "..");
+const STUB = path.join(__dirname, "stub.js");
+const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bridge-stuck-")));
+const DATA = path.join(tmp, "data");
+const REPO = path.join(tmp, "repo");
+const HOME = path.join(tmp, "home");
+const PORT = 27000 + Math.floor(Math.random() * 500);
+const URL_ = `http://127.0.0.1:${PORT}`;
+
+const stuck = require("../server/stuck");
+
+/* ------------------------------------------------------------ the watch */
+
+const MIN = stuck.MIN;
+let clock = Date.parse("2026-12-26T12:00:00Z");
+const turn = (o = {}) => ({ runId: "r", msgId: "m1", agent: "claude", session: "", lastEventAt: 0, calls: 0, tool: "", last: { name: "Bash", detail: "gh pr checks 143" }, awaiting: false, idle: false, stopping: false, queued: [], ...o });
+/** Ticks of 30s until `ms` has passed, each with the turns `at(now)` gives; the runs raised. */
+function run(ms, at, witness) {
+  const raised = [];
+  for (const end = clock + ms; clock < end; ) {
+    clock += MIN / 2;
+    raised.push(...stuck.step([].concat(at(clock)), clock, witness).raised);
+  }
+  return raised;
+}
+const fresh = () => stuck.step([], (clock += MIN / 2));
+const shown = (id) => stuck.list().find((s) => s.runId === id);
+
+test("quiet: 20 minutes without an event and nothing open, raised once, listed while it holds", () => {
+  fresh();
+  const t0 = clock;
+  assert.deepEqual(run(19 * MIN, () => turn({ runId: "q", lastEventAt: t0 })), []);
+  assert.equal(shown("q"), undefined);
+  assert.deepEqual(run(MIN, () => turn({ runId: "q", lastEventAt: t0 })), ["q"]);
+  assert.deepEqual(shown("q") && [shown("q").kind, shown("q").text, shown("q").since], ["quiet", "No output for 20 min since Bash (gh pr checks 143) came back", Math.floor(t0 / 1000)]);
+  assert.deepEqual(run(5 * MIN, () => turn({ runId: "q", lastEventAt: t0 })), [], "raised once per turn");
+  assert.equal(shown("q").text, "No output for 25 min since Bash (gh pr checks 143) came back", "its words move with it");
+  // It moves again: off the list; quiet again later: back, without a second raise.
+  const t1 = clock + MIN / 2;
+  assert.deepEqual(run(MIN, () => turn({ runId: "q", lastEventAt: t1 })), []);
+  assert.equal(shown("q"), undefined);
+  assert.deepEqual(run(20 * MIN, () => turn({ runId: "q", lastEventAt: t1 })), []);
+  assert.equal(shown("q").kind, "quiet");
+  // The next turn is a new one.
+  assert.deepEqual(run(21 * MIN, () => turn({ runId: "q", msgId: "m2", lastEventAt: t1 })), ["q"]);
+  assert.equal(stuck.ended("q"), true);
+  assert.equal(shown("q"), undefined);
+});
+
+test("a tool call open gets an hour; a turn waiting on you, on its background work or being stopped never counts", () => {
+  fresh();
+  const t0 = clock;
+  assert.deepEqual(run(59 * MIN, () => turn({ runId: "tool", lastEventAt: t0, calls: 1, tool: "Bash" })), []);
+  assert.deepEqual(run(MIN, () => turn({ runId: "tool", lastEventAt: t0, calls: 1, tool: "Bash" })), ["tool"]);
+  assert.equal(shown("tool").text, "No output for 1 h, Bash (gh pr checks 143) still running");
+  for (const busy of ["awaiting", "idle", "stopping"]) {
+    fresh();
+    const t1 = clock;
+    assert.deepEqual(run(4 * 60 * MIN, () => turn({ runId: busy, lastEventAt: t1, queued: [{ id: "x", at: t1 }], [busy]: true })), [], busy);
+    // Nor does that time count once it goes on.
+    assert.deepEqual(run(19 * MIN, () => turn({ runId: busy, lastEventAt: t1, queued: [{ id: "x", at: t1 }] })), [], busy);
+    assert.deepEqual(run(MIN, () => turn({ runId: busy, lastEventAt: t1, queued: [{ id: "x", at: t1 }] })), [busy]);
+    assert.equal(shown(busy).kind, "quiet");
+  }
+});
+
+test("time asleep doesn't count: a Mac that slept overnight wakes up to no stuck turns", () => {
+  fresh();
+  const t0 = clock;
+  assert.deepEqual(run(10 * MIN, () => turn({ runId: "nap", lastEventAt: t0 })), []);
+  clock += 10 * 60 * MIN;
+  assert.deepEqual(stuck.step([turn({ runId: "nap", lastEventAt: t0 })], clock).raised, [], "the wake's tick adds two ticks at most");
+  assert.deepEqual(run(8 * MIN, () => turn({ runId: "nap", lastEventAt: t0 })), []);
+  assert.deepEqual(run(MIN, () => turn({ runId: "nap", lastEventAt: t0 })), ["nap"]);
+  // Since: when it last moved, on the wall clock.
+  assert.equal(shown("nap").since, Math.floor(t0 / 1000));
+});
+
+test("long: a turn still moving after 3 hours; queue: a message waiting an hour behind it", () => {
+  fresh();
+  assert.deepEqual(run(179 * MIN, (now) => turn({ runId: "spin", lastEventAt: now, calls: 1, tool: "Bash" })), []);
+  assert.deepEqual(run(MIN, (now) => turn({ runId: "spin", lastEventAt: now, calls: 1, tool: "Bash" })), ["spin"]);
+  assert.deepEqual([shown("spin").kind, shown("spin").text], ["long", "Running for 3 h, now in Bash (gh pr checks 143)"]);
+  fresh();
+  const at = clock;
+  const line = (now) => turn({ runId: "line", lastEventAt: now, queued: [{ id: "a", at }, { id: "b", at: at + 20 * MIN }].filter((q) => q.at < now) });
+  assert.deepEqual(run(59 * MIN, line), []);
+  assert.deepEqual(run(MIN, line), ["line"]);
+  assert.deepEqual([shown("line").kind, shown("line").text], ["queue", "2 messages have waited 1 h behind this turn"]);
+  // The one waiting longest goes in: the other hasn't waited an hour.
+  assert.deepEqual(run(MIN, (now) => turn({ runId: "line", lastEventAt: now, queued: [{ id: "b", at: at + 20 * MIN }] })), []);
+  assert.equal(shown("line"), undefined);
+  assert.equal(stuck.span(3 * 60 * MIN + 10 * MIN), "3 h 10 min");
+});
+
+test("Devin's own store is a second witness: a session it wrote to meanwhile isn't stuck yet", () => {
+  fresh();
+  const t0 = clock;
+  let seen = t0 + 10 * MIN;
+  const devin = () => turn({ runId: "dv", agent: "devin", session: "wiry-referee", lastEventAt: t0 });
+  assert.deepEqual(run(20 * MIN, devin, () => seen), [], "Devin wrote to it 10 minutes ago");
+  assert.deepEqual(run(10 * MIN, devin, () => seen), ["dv"], "20 minutes after Devin's own last word");
+  const at = new Date(seen).toTimeString().slice(0, 5);
+  assert.equal(shown("dv").text, `No output for 20 min since Bash (gh pr checks 143) came back; Devin's own session last moved at ${at}`);
+  seen = 0;
+});
+
+test("dismissed or resumed: off the list until the turn ends", () => {
+  fresh();
+  const t0 = clock;
+  run(21 * MIN, () => [turn({ runId: "d1", lastEventAt: t0 }), turn({ runId: "d2", lastEventAt: t0 })]);
+  assert.ok(shown("d1") && shown("d2"));
+  assert.equal(stuck.dismiss("d1"), true);
+  stuck.resumed("d2");
+  assert.deepEqual([shown("d1"), shown("d2"), stuck.get("d1")], [undefined, undefined, null]);
+  assert.equal(stuck.dismiss("d1"), false);
+  assert.deepEqual(run(30 * MIN, () => [turn({ runId: "d1", lastEventAt: t0 })]), []);
+  assert.equal(shown("d1"), undefined);
+});
+
+/* ---------------------------------------------------- against a server */
+
+const ENV = {
+  ...process.env,
+  BRIDGE_DATA_DIR: DATA,
+  CLAUDE_BIN: STUB,
+  DEVIN_BIN: path.join(tmp, "devin"),
+  BRIDGE_PORT: String(PORT),
+  BRIDGE_ENV_FILE: path.join(tmp, "none.env"),
+  SLACK_USER_NAME: "Alex",
+  BRANCH_PREFIX: "test",
+  // A minute is 100ms: quiet at 2s (6s with a tool open), a queue at 6s.
+  BRIDGE_TICK_MS: "50",
+  STUB_LOG: path.join(tmp, "stub.log"),
+  CLAUDE_CONFIG_DIR: path.join(tmp, "claude-home"),
+  BRIDGE_MCP_HOME: HOME,
+  // Devin's session store, read where its CLI keeps it.
+  BRIDGE_HISTORY_HOME: HOME,
+  BRIDGE_URL: URL_,
+  BRIDGE_TASK_ID: "",
+  GH_TOKEN: "",
+};
+
+let server = null;
+async function api(method, p, body) {
+  const r = await fetch(URL_ + p, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
+  return { status: r.status, ...(await r.json().catch(() => ({}))) };
+}
+async function waitFor(fn, ms = 15000, what = "condition") {
+  const end = Date.now() + ms;
+  while (Date.now() < end) {
+    const v = await fn();
+    if (v) return v;
+    await new Promise((r) => setTimeout(r, 100));
+  }
+  throw new Error(`timed out waiting for ${what}`);
+}
+const inbox = async () => (await api("GET", "/api/inbox")).stuck || [];
+const listed = (id) => async () => (await inbox()).find((s) => s.runId === id);
+const events = (id) => fs.readFileSync(path.join(DATA, "tasks", "events.log"), "utf8").trim().split("\n").map(JSON.parse).filter((e) => e.taskId === id);
+const messages = async (id) => (await api("GET", `/api/runs/${id}`)).run.messages;
+const idle = (id) => async () => !(await api("GET", "/api/state")).jobs.running.includes(id);
+const task = async (title, brief, opts = {}) => {
+  const r = await api("POST", "/api/tasks", { repo: REPO, title, brief, opts });
+  assert.equal(r.ok, true, r.error);
+  return r.taskId;
+};
+
+test.before(async () => {
+  fs.mkdirSync(REPO, { recursive: true });
+  for (const a of [["init", "-q", "-b", "main"], ["config", "user.email", "t@example.com"], ["config", "user.name", "t"], ["config", "commit.gpgsign", "false"]]) execFileSync("git", a, { cwd: REPO });
+  fs.writeFileSync(path.join(REPO, "README.md"), "scratch\n");
+  execFileSync("git", ["add", "."], { cwd: REPO });
+  execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: REPO });
+  fs.writeFileSync(ENV.DEVIN_BIN, `#!/bin/sh\nexec "${process.execPath}" "${STUB}" "$@"\n`, { mode: 0o755 });
+  server = spawn(process.execPath, [path.join(ROOT, "server")], { env: ENV, stdio: ["ignore", "pipe", "pipe"] });
+  server.stderr.on("data", (d) => process.env.BRIDGE_TEST_VERBOSE && process.stderr.write(d));
+  await waitFor(async () => (await fetch(`${URL_}/api/state`).then((r) => r.ok).catch(() => false)), 10000, "server up");
+  await api("POST", "/api/projects", { path: REPO });
+});
+
+test.after(async () => {
+  if (server) await new Promise((r) => (server.on("exit", r), server.kill("SIGTERM")));
+  fs.rmSync(tmp, { recursive: true, force: true });
+});
+
+test("a frozen turn shows in Inbox › Stuck, and Resume stops it and picks up in the same session", async () => {
+  const id = await task("frozen", "stub:hang=60");
+  const s = await waitFor(listed(id), 15000, "the turn to show as stuck");
+  assert.equal(s.kind, "quiet");
+  assert.match(s.text, /^No output for \d+ min since Bash \(gh pr checks 1\) came back$/);
+  assert.deepEqual([s.title, s.relay, (await api("GET", "/api/inbox")).counts.stuck], ["frozen", false, 1]);
+  assert.equal(events(id).filter((e) => e.name === "stuck").length, 1, "one event per stuck turn");
+
+  // A chat that isn't stuck can't be dismissed.
+  assert.equal((await api("POST", "/api/inbox/stuck", { runId: "t-nope", action: "dismiss" })).status, 400);
+  assert.equal((await api("POST", `/api/runs/${id}/resume`, { note: "The checks passed." })).ok, true);
+  assert.equal((await inbox()).length, 0, "off the list at once");
+  await waitFor(idle(id), 15000, "the resumed turn to end");
+  const prompts = (await messages(id)).filter((m) => m.role === "harness").map((m) => m.text);
+  assert.match(prompts.pop(), /^\[harness\] Your last turn was stuck \(No output for \d+ min since Bash \(gh pr checks 1\) came back\), so Alex stopped it\. Pick up where you left off: check the worktree's git status and your report, then continue toward the definition of done\. The checks passed\.$/);
+  const procs = fs.readFileSync(ENV.STUB_LOG, "utf8").trim().split("\n").map(JSON.parse).filter((l) => l.argv && l.env.BRIDGE_TASK_ID === id);
+  assert.equal(procs.length, 1, "Claude's interrupt ends only the turn: the same process takes the next");
+  assert.deepEqual(events(id).filter((e) => e.name === "resumed").map((e) => e.text), ["Alex stopped the stuck turn and resumed it"]);
+});
+
+test("a quiet Devin turn reads Devin's own store; Stop ends it", async () => {
+  const id = await task("devin frozen", "stub:wait=60", { agent: "devin", permissionMode: "bypassPermissions" });
+  const session = await waitFor(async () => ((await api("GET", `/api/runs/${id}`)).run.agentSessions || {}).devin, 10000, "Devin's session id");
+  const later = Math.floor(Date.now() / 1000) + 2;
+  const db = path.join(HOME, ".local", "share", "devin", "cli", "sessions.db");
+  fs.mkdirSync(path.dirname(db), { recursive: true });
+  const { DatabaseSync } = require("node:sqlite");
+  const conn = new DatabaseSync(db);
+  conn.exec("create table sessions (id text primary key, last_activity_at integer not null)");
+  conn.prepare("insert into sessions values (?, ?)").run(session, later);
+  conn.close();
+  const s = await waitFor(listed(id), 20000, "the Devin turn to show as stuck");
+  assert.ok(Date.now() / 1000 >= later + 1.5, "not before Devin's own last word was 2 minutes old");
+  assert.match(s.text, new RegExp(`^No output for \\d+ min since \\w+ \\(ls\\) came back; Devin's own session last moved at ${new Date(later * 1000).toTimeString().slice(0, 5)}$`));
+  assert.equal(s.agent, "devin");
+  assert.equal((await api("POST", `/api/runs/${id}/stop`, {})).ok, true);
+  await waitFor(async () => !(await listed(id)()), 10000, "Stop to take it off the list");
+});
+
+test("a message waiting behind a polling turn; Dismiss leaves the turn running", async () => {
+  const id = await task("poller", "stub:poll=30");
+  await waitFor(async () => (await messages(id)).some((m) => (m.steps || []).some((x) => x.name === "Bash")), 10000, "the poll to start");
+  assert.equal((await api("POST", `/api/runs/${id}/followup`, { text: "Stop polling and report." })).queued, true);
+  const s = await waitFor(listed(id), 15000, "the queue to show as stuck");
+  assert.deepEqual([s.kind, s.text.replace(/\d+ (h|min)( \d+ min)?/, "N")], ["queue", "A message has waited N behind this turn"]);
+  assert.equal((await api("POST", "/api/inbox/stuck", { runId: id, action: "dismiss" })).ok, true);
+  assert.equal(await listed(id)(), undefined);
+  assert.equal((await api("GET", "/api/state")).jobs.running.includes(id), true, "still running");
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.equal(await listed(id)(), undefined, "not back for this turn");
+  assert.match((await api("POST", `/api/runs/${id}/resume`, {})).error, /already running/);
+  await api("POST", `/api/runs/${id}/stop`, {});
+  await waitFor(idle(id), 10000, "the stop");
+});
+
+test("relay on: the orchestrator gets the outcome, the tab shows it handled by relay, and its `bridge relaunch` resumes it", async () => {
+  const project = (await api("GET", "/api/projects")).projects.find((p) => p.path === REPO);
+  assert.equal((await api("POST", `/api/projects/${project.id}`, { relay: true })).project.relay, true);
+  const id = await task("frozen under relay", "stub:hang=60");
+  const s = await waitFor(listed(id), 15000, "the turn to show as stuck");
+  assert.deepEqual([s.relay, (await api("GET", "/api/inbox")).counts.stuck], [true, 0], JSON.stringify(await inbox()));
+  const orch = `orchestrator-${project.id}`;
+  const told = await waitFor(async () => ((await api("GET", `/api/runs/${orch}`)).run || { messages: [] }).messages.find((m) => m.role === "relay" && m.text.includes(`OUTCOME stuck · task ${id}`)), 10000, "the orchestrator's outcome");
+  assert.match(told.text, /status: working\nNo output for \d+ min since Bash \(gh pr checks 1\) came back$/);
+  // A worker that isn't stuck can't be relaunched mid-turn.
+  const busy = await task("busy", "stub:wait=30");
+  await waitFor(async () => (await api("GET", "/api/state")).jobs.running.includes(busy), 10000, "the busy worker");
+  const cli = (...args) => spawnSync(process.execPath, [path.join(ROOT, "bin", "bridge"), ...args], { env: { ...ENV, BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: orch }, encoding: "utf8" });
+  assert.match(cli("relaunch", busy).stderr, /running; send a follow-up instead/);
+  const r = cli("relaunch", id, "--note", "Carry on from the checks.");
+  assert.equal(r.status, 0, r.stderr);
+  await waitFor(idle(id), 15000, "the resumed turn to end");
+  const last = (await messages(id)).filter((m) => m.role === "harness").pop().text;
+  assert.match(last, /so the orchestrator stopped it\. Pick up where you left off: .*definition of done\. Carry on from the checks\.$/);
+  const relayed = events(id).filter((e) => e.name === "relay").map((e) => e.text);
+  assert.deepEqual(relayed, ["the orchestrator stopped a stuck turn and resumed it"]);
+  await api("POST", `/api/runs/${busy}/stop`, {});
+  await api("POST", `/api/projects/${project.id}`, { relay: false });
+});

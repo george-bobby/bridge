@@ -865,6 +865,10 @@ final class AppModel {
     var leftForYou: [JSON] { todos.filter { $0["kind"].string == "todo" } }
     /// Memory proposals waiting on approval, in every project, newest first.
     var memoryProposals: [JSON] { inbox["memory"].array }
+    /// Turns still running that stopped moving (Inbox › Stuck), and those of
+    /// them no orchestrator was told of (relay off): they count as needing you.
+    var stuck: [JSON] { inbox["stuck"].array }
+    var stuckForYou: [JSON] { stuck.filter { !$0["relay"].bool } }
     /// Sessions waiting on you that no Inbox ask already stands for, so one
     /// wait is counted once; one relay is answering for you waits on relay.
     var needsSessions: [Session] {
@@ -872,7 +876,8 @@ final class AppModel {
         return boardSessions.filter { column(of: $0) == .needs && !asked.contains($0.id) }
     }
     /// What needs you: Home's card, the Dock badge, the menu-bar dot. To-dos aren't blockers: they count on their own tab.
-    var needsCount: Int { needsSessions.count + asks.count + permissions.count }
+    /// A stuck turn no orchestrator has is: its chat goes nowhere until someone resumes it.
+    var needsCount: Int { needsSessions.count + asks.count + permissions.count + stuckForYou.count }
 
     /// Working right now: live and not waiting on you.
     var runningSessions: [Session] { boardSessions.filter { isLive($0) && column(of: $0) != .needs } }
@@ -1764,6 +1769,9 @@ final class AppModel {
                 notifyItem(kind: "todo", taskId: d["taskId"].string, title: d["title"].string, texts: todos)
             }
             if d["taskId"].string == openId { Task { await refreshOpen() } }
+        // A turn that stopped moving, once; relay's goes to its orchestrator instead.
+        case "stuck" where notifyAsks && (d["notify"].isNull || d["notify"].bool):
+            notify(title: "\(d["title"].nonEmpty ?? "A session") is stuck", body: d["text"].string, runId: d["taskId"].string, id: "stuck-\(d["taskId"].string)")
         // A new Inbox item no outcome announced: the orchestrator's ask or to-do, a chat's question.
         case "item" where notifyAsks:
             notifyItem(kind: d["kind"].string, taskId: d["taskId"].string, title: d["title"].string, texts: d["texts"].array.map(\.string))
@@ -2251,10 +2259,16 @@ final class AppModel {
         }
     }
 
-    /// Carry on after a turn that stopped or failed partway.
-    func resume(_ runId: String) async {
-        await act { try await API.post("/api/runs/\(API.q(runId))/resume") }
+    /// Carry on after a turn that stopped or failed partway, or a stuck one
+    /// still running (Inbox › Stuck: it's stopped first), with an optional note.
+    func resume(_ runId: String, note: String = "") async {
+        await act { try await API.post("/api/runs/\(API.q(runId))/resume", note.isEmpty ? [:] : ["note": note]) }
         await refreshOpen()
+    }
+
+    /// Leave a stuck turn running: Inbox › Stuck doesn't list it again.
+    func dismissStuck(_ runId: String) async {
+        await act { try await API.post("/api/inbox/stuck", ["runId": runId, "action": "dismiss"]) }
     }
 
     // MARK: creating work

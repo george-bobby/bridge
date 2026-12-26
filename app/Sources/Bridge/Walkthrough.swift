@@ -100,7 +100,7 @@ struct Tour {
 
     @MainActor static var inbox: Tour {
         Tour(id: "inbox", steps: [
-            TourStep(anchor: "inbox.tabs", title: "Inbox", text: "Needs you is what a chat waits on and relay can't take: questions, approvals, permissions. To-dos are what only you can do and the asks you set aside; Activity shows what happened without you."),
+            TourStep(anchor: "inbox.tabs", title: "Inbox", text: "Needs you is what a chat waits on and relay can't take: questions, approvals, permissions. To-dos are what only you can do and the asks you set aside. Stuck lists sessions whose turn stopped moving; Activity shows what happened without you."),
             TourStep(anchor: "inbox.ask", title: "An ask", text: "Answer it here and the session carries on: pick an option, write your own, or approve or decline. × dismisses it; its ⋯ reminds you tomorrow or moves it to To-dos."),
             TourStep(anchor: "inbox.more", title: "All at once", text: "Mark everything read, approve or deny every approval, or answer each question with its recommended option. Each one asks first."),
             TourStep(anchor: "side.inbox", title: "The badge", text: "Counts what came into Needs you since you looked. Settings › General sets which notifications Bridge sends."),
