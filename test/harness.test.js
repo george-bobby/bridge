@@ -2151,6 +2151,31 @@ test("relay: one switch per project; Bridge takes the recommended option, the or
   }
 });
 
+test("relay leaves you a question that deletes, rewrites or publishes your data, or that's your own call: in Needs you at once, and the orchestrator can't answer it", async (t0) => {
+  const project = await relay(true);
+  t0.after(() => relay(false));
+  const orch = `orchestrator-${project.id}`;
+  await waitFor(idle(orch), 15000, "orchestrator idle");
+  const w = await spawnTask("relay data", "stub:report=needs-input\nstub:question=Which copies on disk should be deleted?\\nWhy: the brief leaves deleting them to Alex.\\nA) Delete the 59 export files (51 MB) (recommended)\\nB) Keep everything\nstub:question=Rename the flag?\\nWhy: Alex's call.\\nA) Yes (recommended)\\nB) No");
+  const mine = await waitFor(async () => {
+    const d = (await api("GET", "/api/inbox")).decisions.filter((x) => x.taskId === w.taskId);
+    return d.length === 2 && d;
+  }, 15000, "both in Needs you");
+  assert.ok(mine.every((d) => d.state === "open" && !d.pick && !d.heldBy), "not answered, not held, not Answer All's");
+  const relayed = await waitFor(async () => ((await api("GET", `/api/runs/${orch}`)).run || { messages: [] }).messages.find((m) => m.role === "relay" && m.text.includes(w.taskId)), 10000, "relayed");
+  assert.equal((relayed.text.match(/Alex's own call: leave it to them/g) || []).length, 2, relayed.text);
+  await waitFor(idle(orch), 15000, "orchestrator idle");
+  assert.deepEqual((await api("GET", "/api/inbox")).decisions.filter((x) => x.taskId === w.taskId).map((x) => x.id).sort(), mine.map((x) => x.id).sort(), "its turn over, they're still yours");
+  const del = mine.find((d) => d.text.startsWith("Which copies"));
+  const r = cliAs({ BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: orch }, "decide", del.id, "A) Delete the 59 export files (51 MB)");
+  assert.equal(r.code, 1);
+  assert.match(r.err, /Alex's own call/);
+  assert.ok(!relayLines().some((e) => e.taskId === w.taskId), "relay decided nothing of it");
+  assert.equal((await api("POST", `/api/decisions/${del.id}`, { answer: "B) Keep everything" })).ok, true, "you answer it");
+  await waitFor(idle(w.taskId), 15000, "worker idle");
+  await waitFor(idle(orch), 15000, "orchestrator idle");
+});
+
 test("a report rewritten with nothing new isn't relayed again; a new status is", async (t0) => {
   await relay(true);
   t0.after(() => relay(false));
