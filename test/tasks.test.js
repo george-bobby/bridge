@@ -64,6 +64,7 @@ test("asks carry their options; old one-line asks still read", () => {
     { key: "B", label: "Per IP", recommended: false },
   ]);
   assert.deepEqual(parseAsk(r.questions[1]).options.map((o) => [o.key, o.recommended]), [["A", false], ["B", true]]);
+  assert.equal(parseAsk("Ship it?\nWhy: the release is Friday.\nA) Yes").detail, "The release is Friday.", "a sentence, without its label");
   const old = parseAsk("Build Option A? Recommended: yes, steps 1 to 3.");
   assert.equal(old.question, "Build Option A? Recommended: yes, steps 1 to 3.");
   assert.deepEqual(old.options, []);

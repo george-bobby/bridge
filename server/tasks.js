@@ -259,7 +259,7 @@ function parseAsk(text) {
     if (o) {
       const rec = /\s*[(\[]\s*recommended\s*[)\]]\s*|\s*[-–:]\s*recommended\s*$/i;
       options.push({ key: o[1], label: o[2].replace(rec, " ").trim(), recommended: rec.test(o[2]) });
-    } else detail.push(line.replace(/^(why|context):\s*/i, ""));
+    } else detail.push(line.replace(/^(?:why|context):\s*(\S?)/i, (_, c) => c.toUpperCase()));
   }
   return { question, detail: detail.join("\n"), options };
 }

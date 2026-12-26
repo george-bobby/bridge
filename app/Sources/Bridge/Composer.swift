@@ -1181,7 +1181,7 @@ struct ContextHint: View {
             HStack(spacing: 8.z) {
                 Image(systemName: "gauge.with.dots.needle.67percent").font(T.ui(11, .medium)).foregroundStyle(T.orange)
                 Text(verbatim: "Each call in this chat re-reads \(Fmt.tokens(Int(used))) tokens. For unrelated work, start a new task.")
-                    .font(T.ui(11.5)).foregroundStyle(T.text2).lineLimit(2)
+                    .font(T.ui(11.5)).foregroundStyle(T.text2).lineLimit(3)
                 Spacer(minLength: 0)
                 LinkButton("Compact") { Task { await model.compact(runId) } }
                 if !model.isOrchestratorRun(runId) { LinkButton("New task") { model.compose(in: model.contextProject) } }
