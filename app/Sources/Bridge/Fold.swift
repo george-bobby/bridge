@@ -159,7 +159,10 @@ struct StepList: View {
         ForEach(groups) { g in
             switch g {
             case .one(let i): StepView(step: steps[i], runId: runId, tasks: tasks, live: live, closedEdits: !full).equatable()
-            case .fold(let r): ToolFold(steps: Array(steps[r]), runId: runId, tasks: tasks, live: live).equatable().tourAnchor(Tour.chat("chat.fold", run: runId, model))
+            case .fold(let r):
+                let fold = ToolFold(steps: Array(steps[r]), runId: runId, tasks: tasks, live: live).equatable()
+                // Only while the chat tour points at a fold: no per-fold anchor, nor a read of the open chat, otherwise.
+                if Walkthrough.shared.anchors.contains("chat.fold") { fold.tourAnchor(Tour.chat("chat.fold", run: runId, model)) } else { fold }
             }
         }
     }
