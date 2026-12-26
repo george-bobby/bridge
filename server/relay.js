@@ -14,7 +14,9 @@
  * orchestrator chat itself is yours either way.
  *
  * Relay's hard limits hold either way: it never allows a Slack write, a
- * force-push to main, deleting data, an --admin merge or a merge on red CI.
+ * force-push to main, deleting data, an --admin merge or a merge on red CI,
+ * and never answers a question that deletes, rewrites or publishes your data
+ * or that a session says is your own call (`yours`): that one waits for you.
  *
  * A session on "Bypass permissions" (the hook's `permission_mode`) is held
  * back by nothing here, relay or not: every write passes, Slack, Linear,
@@ -87,6 +89,33 @@ function marked(label) {
   return edge.test(s) ? s.replace(edge, "").trim() : null;
 }
 
+// Deleting, rewriting or publishing your data: a verb that does it and what it does it to, on one line.
+const DESTROYS = /\b(?:delet|eras|wip(?:e|ing)\b|purg|prun|trash|truncat|overwrit|rewrit|backfill|force[- ]push|publish|upload|make (?:it |them )?public)|\b(?:remov|discard|trim|drop)\w*\b[^\n]{0,60}\b(?:files?|folders?|data|copies|backups?|branch(?:es)?|commits?|history|tables?|databases?|transcripts?|exports?|(?<![\w-])chats?(?![\w-])|worktrees?)\b|\b(?:post|send|email)(?:s|ed|ing)?\b[^\n]{0,40}\b(?:to|in|on) (?:#|slack|the channel|linear|github|twitter|x\.com|the team|customers|partners)|\brm\s+-\w*[rf]/i;
+const DATA = /\b(?:files?|folders?|director(?:y|ies)|data|cop(?:y|ies)|backups?|chats?|transcripts?|history|branch(?:es)?|commits?|tags?|gists?|pages?|posts?|comments?|messages?|e-?mails?|release notes|titles?|bodies|descriptions?|tables?|databases?|columns?|rows?|records?|exports?|worktrees?|repos?|repositor(?:y|ies)|channel)\b|\b\d+(?:\.\d+)?\s?[KMGT]B\b|(?:^|[\s(`'"])(?:~\/|\/Users\/|data\/)|#[a-z][\w-]+/i;
+// An option that keeps things as they are ("Keep …", "Leave them") destroys nothing, whatever it goes on to say.
+const KEEPS = /^\s*(?:keep|leave|don'?t|do not|no\b|skip|not now|wait|hold off)/i;
+const destroys = (line) => !KEEPS.test(line) && DESTROYS.test(line) && DATA.test(line);
+
+/**
+ * A question only you answer, whatever relay's switch, so it's in Needs you
+ * at once and never waits on the orchestrator: one whose pick would delete,
+ * rewrite or publish your data (its recommended option does, or with none
+ * recommended any option, or the question itself when it has none), or one
+ * the session says is your own call ("the brief leaves deleting them to
+ * George", "your call"). Relay never takes its recommended option, nor does
+ * the Inbox's Answer All. `ask`: a parsed ask ({question, detail, options})
+ * or a live question ({question, options: [{label, description}]}).
+ */
+function yours(ask, { user = "the user" } = {}) {
+  const opts = (ask.options || []).map((o) => `${o.label || ""} ${o.description || ""}`);
+  const rec = (ask.options || []).map((o, i) => (o.recommended || marked(o.label) !== null ? opts[i] : null)).filter((x) => x !== null);
+  const picks = rec.length ? rec : opts.length ? opts : [String(ask.question || "")];
+  if (picks.some(destroys)) return true;
+  const who = [...new Set([user, String(user).split(/\s+/)[0], "the user"].filter(Boolean))].map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+  const call = new RegExp(String.raw`\b(?:leaves?|left|leaving)\b[^.\n]{0,60}\bto (?:${who}|you)\b|\b(?:${who})(?:'s| alone)? (?:own )?(?:call|decision|choice)\b|\b(?:${who}) (?:alone )?(?:must|has to|should|needs to|gets to) (?:decide|choose|say|answer)\b|\bfor (?:${who}|you) to (?:decide|choose|say|answer)\b|\bup to (?:${who}|you)\b|\bonly (?:${who}|you) (?:can|should|may) (?:decide|choose|say|answer)\b|\byour (?:own )?(?:call|decision)\b`, "i");
+  return [ask.question, ...String(ask.detail || "").split("\n"), ...opts].some((l) => call.test(String(l)));
+}
+
 /** The recommended option of a parsed ask ({options}), or null. */
 function recommended(ask) {
   const opts = (ask && ask.options) || [];
@@ -94,24 +123,24 @@ function recommended(ask) {
   return rec.length === 1 ? rec[0] : null;
 }
 
-/** A report question's recommended option as its answer ("B) label"), or null: what relay and the Inbox's Answer All with Recommended send. */
-function pick(kind, ask) {
-  const r = kind === "question" && recommended(ask);
+/** A report question's recommended option as its answer ("B) label"), or null (none, or it's `yours`): what relay and the Inbox's Answer All with Recommended send. */
+function pick(kind, ask, opts) {
+  const r = kind === "question" && !yours(ask, opts) && recommended(ask);
   return r ? `${r.key}) ${r.label}` : null;
 }
 
 /** Whether Bridge answers a report's question itself, and with what ("B) label"). */
-const autoAnswer = (on, kind, ask) => (on ? pick(kind, ask) : null);
+const autoAnswer = (on, kind, ask, opts) => (on ? pick(kind, ask, opts) : null);
 
 /**
  * A live AskUserQuestion: answers for every question when each has exactly one
- * option labelled "(Recommended)", else null. Shape: { [question]: label }.
+ * option labelled "(Recommended)" and none is `yours`, else null. Shape: { [question]: label }.
  */
-function autoQuestions(on, questions) {
+function autoQuestions(on, questions, opts) {
   if (!on || !Array.isArray(questions) || !questions.length) return null;
   const out = {};
   for (const q of questions) {
-    if (q.multiSelect) return null;
+    if (q.multiSelect || yours(q, opts)) return null;
     const rec = (q.options || []).filter((o) => marked(o.label) !== null);
     if (rec.length !== 1) return null;
     out[String(q.question || "")] = String(rec[0].label);
@@ -172,9 +201,10 @@ function routine({ tool, input = {}, verdict = null, requiresUser = false, reaso
 function live(on, { tool, input = {}, verdict = null, bypass = false, requiresUser = false, reason = "", detail = "" } = {}, { user = "the user" } = {}) {
   const call = flat(`${tool}${detail ? `: ${detail}` : ""}`);
   if (tool === "AskUserQuestion") {
-    const answers = autoQuestions(on, input.questions);
+    const answers = autoQuestions(on, input.questions, { user });
     if (answers) return { behavior: "allow", answers, log: flat(`answered "${Object.values(answers).join("; ")}"`) };
-    if (!on) return null;
+    // One that deletes, rewrites or publishes your data, or is your own call, waits for you on its card.
+    if (!on || (input.questions || []).some((q) => yours(q, { user }))) return null;
     const q = flat(((input.questions || [])[0] || {}).question || "a question");
     return { behavior: "deny", message: "Relay is on, so nobody answers questions live in this chat. Decide it yourself (take the option you'd recommend), carry on, and list the question with your pick under Open questions in your report.", log: `left "${q}" to the agent to decide and report` };
   }
@@ -241,4 +271,4 @@ function line(on, { user = "the user" } = {}) {
     : `Relay is off: workers' outcomes go to ${user}'s Inbox, not to you.`;
 }
 
-module.exports = { covers, working, gate, denyReason, marked, pick, autoAnswer, autoQuestions, live, routine, deletesData, ciGreen, mergeRefusal, line };
+module.exports = { covers, working, gate, denyReason, marked, yours, pick, autoAnswer, autoQuestions, live, routine, deletesData, ciGreen, mergeRefusal, line };

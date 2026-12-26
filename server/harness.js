@@ -195,17 +195,20 @@ function outcome(taskId, name, info = {}) {
 
   // Bridge takes a question's recommended option; the orchestrator settles
   // the rest, which are relay's (held, never in Needs you) until its turn
-  // ends (`release`). Both before the Inbox hears of them.
+  // ends (`release`). Both before the Inbox hears of them. One that deletes,
+  // rewrites or publishes your data, or is your own call (`relay.yours`), is
+  // neither's: it's in Needs you at once.
   const auto = new Map();
+  const mine = new Set(created.filter((d) => d.kind === "question" && relay.yours(tasks.parseAsk(d.text), { user: USER })).map((d) => d.id));
   for (const d of created) {
-    const answer = relay.autoAnswer(on, d.kind, tasks.parseAsk(d.text));
+    const answer = relay.autoAnswer(on, d.kind, tasks.parseAsk(d.text), { user: USER });
     if (answer) auto.set(d.id, answer);
   }
   const left = tasks.openDecisions().filter((d) => d.taskId === taskId && !auto.has(d.id));
   const needsYou =
     !info.retry && !resumes && (NEEDS_YOU.has(name) || (parsed && (parsed.actions.length > 0 || parsed.yours.length > 0)) || (NEEDS_YOU.has(status) && (left.length > 0 || !auto.size)));
-  if (on && relayOutcome(taskId, name, { status, text: resumes && info.resumed ? info.resumed : text, title, parsed, decisions: created, auto })) {
-    tasks.holdDecisions(created.filter((d) => d.kind === "question" && !auto.has(d.id)).map((d) => d.id), orchestratorFor(taskId));
+  if (on && relayOutcome(taskId, name, { status, text: resumes && info.resumed ? info.resumed : text, title, parsed, decisions: created, auto, mine })) {
+    tasks.holdDecisions(created.filter((d) => d.kind === "question" && !auto.has(d.id) && !mine.has(d.id)).map((d) => d.id), orchestratorFor(taskId));
   }
   for (const [id, answer] of auto) {
     decide(id, { answer, by: "auto" })
@@ -244,7 +247,7 @@ async function autoRecover(taskId, { restart = false } = {}) {
 
 /* ----------------------------------------------------------------- relay */
 
-function relayText(taskId, name, { status, text, title, parsed, decisions, auto }) {
+function relayText(taskId, name, { status, text, title, parsed, decisions, auto, mine }) {
   const lines = [`[harness] OUTCOME ${name} · task ${taskId} · "${title}"`, `status: ${status}`, text];
   if (parsed) {
     if (/^https?:\/\//.test(parsed.fields.pr || "")) lines.push(`PR: ${parsed.fields.pr}`);
@@ -254,7 +257,7 @@ function relayText(taskId, name, { status, text, title, parsed, decisions, auto 
     // Its Notes are for you and the other workers: never in the Inbox, so they're here.
     if ((parsed.notes || []).length) lines.push("notes:", ...parsed.notes.map((n) => `- ${one(n, 300)}`));
   }
-  if (decisions && decisions.length) lines.push(`Inbox: ${decisions.map((d) => `${d.id} (${d.kind}${auto && auto.has(d.id) ? `, Bridge answered ${auto.get(d.id)}` : ""})`).join(", ")}`);
+  if (decisions && decisions.length) lines.push(`Inbox: ${decisions.map((d) => `${d.id} (${d.kind}${auto && auto.has(d.id) ? `, Bridge answered ${auto.get(d.id)}` : mine && mine.has(d.id) ? `, ${USER}'s own call: leave it to them` : ""})`).join(", ")}`);
   // How to relay, and where the report is, are in the orchestrator's prompt.
   return lines.join("\n");
 }
@@ -1244,6 +1247,10 @@ async function decide(id, { answer = "", action = "answer", by = "" } = {}) {
   if (action === "todo" && (by || !["question", "action"].includes(d.kind))) throw Object.assign(new Error(`only ${USER} moves a question or approval to their to-dos`), { forbidden: true });
   // Settled stays settled: a dismissed ask is never answered after all.
   if (d.state !== "open" && d.state !== "deferred") throw Object.assign(new Error(`${id} is already ${d.state}`), { refused: true });
+  // Relay never answers one that deletes, rewrites or publishes your data, or is your own call: you do, in the Inbox.
+  if ((by === "auto" || by === "orchestrator") && !["dismiss", "defer"].includes(action) && d.kind === "question" && covered(d.taskId) && relay.yours(tasks.parseAsk(d.text), { user: USER })) {
+    throw Object.assign(new Error(`${id} is ${USER}'s own call (it deletes, rewrites or publishes their data, or the worker says so): ${USER} answers it in the Inbox`), { forbidden: true });
+  }
   const rec = await settle(d, { answer, action, by });
   // Move to To-dos: the ask closes and waits in your to-dos, to tick off later. A plain dismiss just closes it.
   if (action === "todo") tasks.addTodo({ key: `dismissed:${d.id}`, text: d.text, taskId: d.taskId, kind: d.kind, decisionId: d.id });
@@ -1360,7 +1367,7 @@ async function bulk(action, ids = []) {
     else await run("prompts", () => jobs.answerAsk(p.runId, p.askId, { behavior: action === "approve" ? "allow" : "deny" }));
   }
   for (const d of asks) {
-    const answer = action === "recommended" && relay.pick(d.kind, tasks.parseAsk(d.text));
+    const answer = action === "recommended" && relay.pick(d.kind, tasks.parseAsk(d.text), { user: USER });
     if (action === "deny" ? d.kind !== "action" : !answer) out.skipped++;
     else await run("asks", () => decide(d.id, answer ? { answer } : { action: "dismiss" }));
   }
@@ -1594,7 +1601,7 @@ function inbox() {
   // `pick`: the answer Answer All with Recommended sends, for a question with one recommended option.
   const open = tasks.openDecisions().map((d) => {
     const ask = tasks.parseAsk(d.text);
-    return { ...d, ...ask, pick: relay.pick(d.kind, ask) || "", title: t(d.taskId) };
+    return { ...d, ...ask, pick: relay.pick(d.kind, ask, { user: USER }) || "", title: t(d.taskId) };
   });
   // Needs you: what waits on you. `relaying`: report questions the orchestrator is settling (held while relay is on).
   const decisions = open.filter((d) => !held(d));
