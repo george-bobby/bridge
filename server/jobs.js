@@ -857,12 +857,13 @@ function writeLine(child, obj) {
 function startFollowup(runId, text, { config, label = "follow-up", role = "user", queue = false, schedule = "" }) {
   if (!queue) retrying.delete(runId);
   const job = running.get(runId);
-  if (job && job.deliver && !holding && !retrying.has(runId) && !(queue && pending.has(runId))) {
+  const wait = waits(runId, config);
+  if (job && job.deliver && !wait && !retrying.has(runId) && !(queue && pending.has(runId))) {
     const reply = job.deliver({ text, role, label, schedule, config });
     if (reply) return reply;
   }
-  if (holding || running.has(runId) || reserved.has(runId) || retrying.has(runId) || (queue && pending.has(runId))) {
-    if (!queue && !holding) throw new Error("a job is already running in this chat");
+  if (wait || running.has(runId) || reserved.has(runId) || retrying.has(runId) || (queue && pending.has(runId))) {
+    if (!queue && !wait) throw new Error("a job is already running in this chat");
     const q = pending.get(runId) || [];
     const item = { id: crypto.randomUUID().slice(0, 8), text, label, role, at: Date.now(), ...(schedule ? { schedule } : {}) };
     q.push(item);
@@ -909,6 +910,7 @@ function compact(runId, { config, instructions = "" }) {
   delete run.modeSaid;
   if (agent === "claude" && last === "claude" && run.sessionId) {
     if (holding) throw new Error("Bridge's server restarts once no turn is running: compact after that");
+    if (paused.has("claude")) throw new Error("Claude is updating: compact once it's done");
     const userMsg = store.appendMessage(run, { role: "user", text: `/compact${extra ? ` ${extra}` : ""}` });
     bus.broadcast("message", { runId, message: userMsg });
     return { native: true, message: launch(run, { kind: "compact", label: "compact", config, prompt: `/compact${extra ? ` ${extra}` : ""}` }) };
@@ -994,8 +996,8 @@ function drain(runId, config = store.readConfig()) {
   const job = running.get(runId);
   if (job && !(job.canTake && job.canTake(config))) return true;
   if (reserved.has(runId) || retrying.has(runId)) return pending.has(runId);
-  // Held for a restart: the queue's next turn runs after it.
-  if (holding) return pending.has(runId);
+  // Held for a restart or its agent's update: the queue's next turn runs after it.
+  if (waits(runId, config)) return pending.has(runId);
   const next = takePending(runId);
   if (!next) return false;
   try {
@@ -1046,8 +1048,37 @@ const HELD = path.join(env.dataDir, "held.json");
 const held = () => holding;
 const heldCount = () => heldStarts.size + [...pending.values()].reduce((n, q) => n + q.length, 0);
 
+/**
+ * An agent whose binary an update is replacing (server/upgrades.js): for
+ * those seconds its new turns wait the same way, and go once it's in place.
+ * Turns already running keep the binary they started with.
+ */
+const paused = new Set();
+const agentOf = (runId, config) => {
+  const run = store.loadRun(runId);
+  return run ? store.jobOpts(config || store.readConfig(), run).agent || "claude" : "";
+};
+/** A new turn in this chat waits: for a restart, or for its agent's update. */
+const waits = (runId, config) => holding || (paused.size > 0 && paused.has(agentOf(runId, config)));
+/** The agents with a live process here: a turn, or one kept open for its background work. */
+const liveAgents = () => [...running.values()].map((j) => j.agent || "claude");
+
+function pause(agent, on, config) {
+  if (on) {
+    paused.add(agent);
+    return;
+  }
+  if (!paused.delete(agent) || holding) return;
+  config = config || store.readConfig();
+  const starts = [...heldStarts].filter(([runId]) => !waits(runId, config)).map(([runId, note]) => ({ runId, note }));
+  for (const st of starts) heldStarts.delete(st.runId);
+  if (paused.size) saveHeld();
+  else fs.rmSync(HELD, { force: true });
+  release(starts, [...pending.keys()], config);
+}
+
 function saveHeld() {
-  if (!holding) return;
+  if (!holding && !paused.size) return;
   const queues = Object.fromEntries([...pending].filter(([, q]) => q.length));
   writeJson(HELD, { at: Date.now(), queues, starts: [...heldStarts].map(([runId, note]) => ({ runId, note })) });
 }
@@ -1156,15 +1187,16 @@ function interrupt(runId, text, { config, id = "" }) {
 
 const LINEAR = /https:\/\/linear\.app\/[^\s)>\]"'`]+\/issue\/[^\s)>\]"'`]+/;
 
-/** A worker's first turn: read the brief and begin. Null while it's held for a restart. */
+/** A worker's first turn: read the brief and begin. Null while it's held for a restart or its agent's update. */
 function startTask(runId, { config, note = "" }) {
   if (running.has(runId) || reserved.has(runId)) throw new Error("a job is already running in this chat");
   retrying.delete(runId);
   const run = store.loadRun(runId);
   if (!run) throw new Error("unknown run");
-  if (holding) {
+  if (waits(runId, config)) {
     if (!heldStarts.has(runId)) {
-      const msg = store.appendMessage(run, { role: "event", phase: "restart", text: "Starts once Bridge's server has restarted" });
+      const agent = holding ? "" : agentOf(runId, config);
+      const msg = store.appendMessage(run, { role: "event", phase: "restart", text: agent ? `Starts once ${agents.AGENTS[agent].label}'s update is in place` : "Starts once Bridge's server has restarted" });
       store.saveRun(run);
       bus.broadcast("message", { runId, message: msg });
     }
@@ -2673,6 +2705,8 @@ module.exports = {
   scheduleBusy,
   hold,
   held,
+  pause,
+  liveAgents,
   killAll,
   heldCount,
   resumeHeld,

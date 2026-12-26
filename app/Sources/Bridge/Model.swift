@@ -1724,6 +1724,7 @@ final class AppModel {
             let f = d["name"].string
             if Self.pollEvery[f] != nil, f != "slack", f != "usage" { Task { await load(f) } }
         case "mcp": MCPStore.shared.changed(d["agent"].string, live: paneRuns.union([openId]))
+        case "upgrades": if UpgradeStore.shared.changed(d) { Task { await loadAgents(refresh: true) } }
         case "identity": identity = d
         case "mobile": ConnectStore.shared.changed(d)
         case "schedules": ScheduleStore.shared.changed(d)

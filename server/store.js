@@ -140,12 +140,13 @@ function jobOpts(config, run) {
  * awsHidden      AWS profiles the AWS feed leaves out (all read by default)
  * awsRegions     regions the AWS feed reads ([] = each profile's own)
  * artifactTeam   the Vercel team shared artifact pages go to ("" = your own)
+ * agentUpdates   install the agents' updates without asking (server/upgrades.js)
  */
 const DEFAULT_HARNESS = {
   autoArchiveDays: 1, policy: {},
   mcp: { orchestrator: "none", worker: "all" }, mcpWaitSec: 30,
   githubAccount: "", vercelHidden: [], awsHidden: [], awsRegions: [],
-  artifactTeam: "",
+  artifactTeam: "", agentUpdates: true,
 };
 const MCP_ROLES = ["orchestrator", "worker"];
 
@@ -181,6 +182,8 @@ function sanitizeHarness(patch, base) {
   // Where shared artifact pages go (Settings › Sources › Vercel): a Vercel team's slug, "" for your own.
   if (patch.artifactTeam != null && /^([a-z0-9][a-z0-9-]{0,63})?$/.test(String(patch.artifactTeam))) out.artifactTeam = String(patch.artifactTeam);
   if (Number.isFinite(Number(patch.mcpWaitSec)) && patch.mcpWaitSec !== "") out.mcpWaitSec = int(patch.mcpWaitSec, 0, 120);
+  // Settings › Agents › Update automatically (server/upgrades.js).
+  if (patch.agentUpdates != null) out.agentUpdates = Boolean(patch.agentUpdates);
   if (patch.policy && typeof patch.policy === "object") {
     for (const k of POLICY_KEYS) if (patch.policy[k] === "ask" || patch.policy[k] === "allow") out.policy[k] = patch.policy[k];
   }

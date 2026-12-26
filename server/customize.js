@@ -639,4 +639,4 @@ function writeConfig(agent, { text, version = "" } = {}) {
   return { saved: true, version: configVersion(text), backup: cur.text != null ? tilde(backup) : "" };
 }
 
-module.exports = { frontmatter, claudeRoots, hasClaudeCommand, listSkills, readSkill, writeSkill, createSkill, deleteSkill, claudePlugins, claudePlugin, claudeChanged, cursorPlugins, codexPlugins, devinPlugins, parseDevinPlugins, agentPlugin, configFile, checkConfig, readConfig, writeConfig };
+module.exports = { frontmatter, claudeRoots, hasClaudeCommand, listSkills, readSkill, writeSkill, createSkill, deleteSkill, claudePlugins, claudePlugin, claudeChanged, cursorPlugins, codexPlugins, devinPlugins, parseDevinPlugins, agentPlugin, configFile, checkConfig, readConfig, writeConfig, blankComments };
