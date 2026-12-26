@@ -333,7 +333,8 @@ private struct TranscriptScroll: View {
         let run = box.run, lo = box.from
         let messages = run["messages"].array
         let total = lo + messages.count
-        let from = window.start(box)
+        let full = model.toolsInFull
+        let from = window.start(box, full: full)
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 26.z) {
@@ -351,7 +352,7 @@ private struct TranscriptScroll: View {
                     ForEach(from..<total, id: \.self) { i in
                         // Equatable: while a reply streams only its own
                         // message re-renders, not every one above it.
-                        MessageView(m: messages[i - lo], who: who, channel: channel, runId: runId, last: i == lastTurn)
+                        MessageView(m: messages[i - lo], who: who, channel: channel, runId: runId, last: i == lastTurn, full: full)
                             .equatable()
                             .background(FlashMark(flash: nav.flash, index: i))
                     }
@@ -422,10 +423,12 @@ struct MessageView: View, Equatable {
     let runId: String
     /// The chat's latest reply: a failed one offers Retry and Resume.
     var last = false
+    /// Settings › General › Show tool calls in full (Fold.swift).
+    var full = false
 
     var body: some View {
         switch m["role"].string {
-        case "assistant": AssistantMessage(m: m, runId: runId, last: last)
+        case "assistant": AssistantMessage(m: m, runId: runId, last: last, full: full)
         case "event": EventLine(m: m)
         case "relay", "harness": HarnessMessage(m: m)
         default: UserMessage(m: m, who: who, channel: channel, runId: runId)
@@ -491,6 +494,7 @@ struct AssistantMessage: View {
     let m: JSON
     let runId: String
     var last = false
+    var full = false
     @StateObject private var hover = Box(false)
 
     var body: some View {
@@ -506,15 +510,7 @@ struct AssistantMessage: View {
                     }
                 let steps = m["steps"].array
                 if steps.isEmpty && !m["text"].string.isEmpty { MarkdownText(text: m["text"].string) }
-                let tasks = m["tasks"].array
-                if steps.count > 12 {
-                    // A long reply's steps are built as they scroll into view:
-                    // one with a couple of hundred tool calls stalled the
-                    // transcript every time it came on screen.
-                    LazyVStack(alignment: .leading, spacing: 10.z) { stepViews(steps, tasks, live: state == "running") }
-                } else {
-                    stepViews(steps, tasks, live: state == "running")
-                }
+                StepList(steps: steps, tasks: m["tasks"].array, runId: runId, live: state == "running", full: full)
                 footer(state, steps: steps)
                 if last && (state == "error" || state == "stopped") { TurnRecovery(runId: runId, message: m["id"].string, retry: m["kind"].string != "compact") }
             }
@@ -522,10 +518,6 @@ struct AssistantMessage: View {
         }
         .contentShape(Rectangle())
         .hoverBox(hover)
-    }
-
-    func stepViews(_ steps: [JSON], _ tasks: [JSON], live: Bool) -> some View {
-        ForEach(Array(steps.enumerated()), id: \.offset) { _, s in StepView(step: s, runId: runId, tasks: tasks, live: live).equatable() }
     }
 
     @ViewBuilder func footer(_ state: String, steps: [JSON]) -> some View {
@@ -641,6 +633,8 @@ struct StepView: View, Equatable {
     var tasks: [JSON] = []
     /// Its turn is still running: a tool call without a result is in flight.
     var live = false
+    /// An edit's diff waits for a click (its tool calls are folded).
+    var closedEdits = false
 
     /// The task this tool call started, if it started one.
     var task: AgentTask? {
@@ -663,7 +657,7 @@ struct StepView: View, Equatable {
             ArtifactCard(artifact: Artifact(step), runId: runId)
         case "tool":
             VStack(alignment: .leading, spacing: 8.z) {
-                if let t = task { TaskCard(task: t, runId: runId) } else { ToolView(step: step, live: live) }
+                if let t = task { TaskCard(task: t, runId: runId) } else { ToolView(step: step, live: live, closed: closedEdits) }
                 if !step["ask"].isNull { AskCard(ask: step["ask"], runId: runId) }
             }
         default:
@@ -710,9 +704,15 @@ struct ToolView: View {
     /// Its turn is still running.
     var live = false
     @StateObject private var open = Box(false)
-    /// Edits show their diff until you fold it.
-    @StateObject private var folded = Box(false)
+    /// Edits show their diff until you fold it, or (`closed`) once you open it.
+    @StateObject private var folded: Box<Bool>
     @StateObject private var hover = Box(false)
+
+    init(step: JSON, live: Bool = false, closed: Bool = false) {
+        self.step = step
+        self.live = live
+        _folded = StateObject(wrappedValue: Box(closed))
+    }
 
     var body: some View {
         let name = step["name"].string

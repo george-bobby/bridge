@@ -196,6 +196,11 @@ test("a long chat comes a page at a time: its end with the whole chat's prompts,
   const jump = JSON.parse((await request(`/api/runs/long?before=${page.run.messages[0].id}&count=${page.from}`)).text);
   assert.deepStrictEqual([jump.from, jump.messages.length], [0, page.from]);
   assert.strictEqual(JSON.parse((await request("/api/runs/long?before=nope&rows=20")).text).gone, true);
+  // Tool calls fold in the app, so a page counts a run of them as one row.
+  const busy = Array.from({ length: 30 }, (_, i) => ({ id: `b${i}`, role: "assistant", state: "done", ts: now + i, steps: [...Array.from({ length: 10 }, (_, k) => (k % 2 ? { kind: "tool", name: "Bash", detail: "ls", ok: true } : { kind: "thinking", text: "next" })), { kind: "text", text: `reply ${i}` }] }));
+  fs.writeFileSync(path.join(dir, "busy.json"), JSON.stringify({ runId: "busy", who: "busy", createdAt: now, updatedAt: now, messages: busy }));
+  const folded = JSON.parse((await request("/api/runs/busy?rows=20")).text);
+  assert.strictEqual(folded.run.messages.length, 7, "three rows a reply (itself, its fold, its words), not twelve");
   const whole = JSON.parse((await request("/api/runs/long")).text);
   assert.deepStrictEqual([whole.run.messages.length, whole.from, whole.stamp], [80, undefined, undefined], "no `rows`: the whole run, as Paseo reads it");
 });

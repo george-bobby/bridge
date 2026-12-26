@@ -647,6 +647,11 @@ final class AppModel {
     var jumpOnSend = UserDefaults.standard.bool(forKey: "chat.jumpOnSend") {
         didSet { UserDefaults.standard.set(jumpOnSend, forKey: "chat.jumpOnSend") }
     }
+    /// Settings › General › Show tool calls in full: off, a run of tool calls
+    /// folds into one line (`ToolFold`, Fold.swift).
+    var toolsInFull = UserDefaults.standard.bool(forKey: "chat.toolsInFull") {
+        didSet { UserDefaults.standard.set(toolsInFull, forKey: "chat.toolsInFull") }
+    }
     /// Settings › General › Keep the Mac awake (`Awake`).
     var keepAwake = UserDefaults.standard.bool(forKey: "mac.keepAwake") {
         didSet { UserDefaults.standard.set(keepAwake, forKey: "mac.keepAwake"); Awake.set(keepAwake) }
@@ -1960,7 +1965,7 @@ final class AppModel {
     func dropOlder(_ id: String) {
         guard let b = boxes[id], case .obj(var run) = b.run else { return }
         let msgs = b.messages
-        let k = TranscriptWindow.start(msgs, before: msgs.count)
+        let k = TranscriptWindow.start(msgs, before: msgs.count, full: toolsInFull)
         guard k > 0 else { return }
         let old = Array(msgs[..<k])
         DispatchQueue.global(qos: .utility).async { withExtendedLifetime(old) {} }
