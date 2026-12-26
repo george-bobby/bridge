@@ -1,0 +1,181 @@
+/**
+ * Stuck turns (Inbox › Stuck): a chat whose turn has stopped moving, looked
+ * for on the harness's tick (every 30s, so well within the hour):
+ *
+ *   quiet   no event from its agent for 20 min with no tool call open, or
+ *           60 min with one open: in two months of turns the longest silence
+ *           between a tool's result and the model's next word was 7 min, and
+ *           the longest tool call 45 min (a test run or CI wait ends sooner)
+ *   long    the turn has run 3 h (the longest healthy one ran 2.7 h)
+ *   queue   a message has waited 1 h behind it
+ *
+ * Only time awake counts: each tick adds at most two ticks, so a Mac that
+ * slept overnight wakes up to no stuck turns. A turn waiting on you (a card),
+ * a process only waiting on its background work and a stop under way are not
+ * stuck. Activity is read from the agent's live events (jobs `lastEventAt`:
+ * any line Claude Code, or Codex's, Cursor's or Devin's adapter, emits); a
+ * quiet Devin turn is checked against Devin's own session store too
+ * (`last_activity_at`, read-only, `witness`): one Devin wrote to meanwhile
+ * isn't stuck.
+ *
+ * One per turn: raised once (the harness files the event, one notification
+ * or, for a worker relay covers, an OUTCOME to its orchestrator), listed while
+ * it holds, and left alone once dismissed or resumed, until the turn ends.
+ */
+
+const TICK = Number(process.env.BRIDGE_TICK_MS) || 30000;
+// A minute at the 30s tick: tests scale every threshold down with BRIDGE_TICK_MS.
+const MIN = TICK * 2;
+const QUIET = 20 * MIN;
+const QUIET_TOOL = 60 * MIN;
+const LONG = 180 * MIN;
+const QUEUE = 60 * MIN;
+
+const watch = new Map(); // runId -> what this turn has done since it was first seen
+let lastTick = 0;
+
+/** 25 min, 1 h, 3 h 10 min. */
+function span(ms) {
+  const m = Math.max(1, Math.round(ms / MIN));
+  if (m < 60) return `${m} min`;
+  const h = Math.floor(m / 60);
+  return m % 60 ? `${h} h ${m % 60} min` : `${h} h`;
+}
+const clock = (ms) => new Date(ms).toTimeString().slice(0, 5);
+
+/** Why a turn is stuck, or null. */
+function judge(t, w) {
+  if (t.awaiting || t.idle || t.stopping) return null;
+  if (w.quiet >= (t.calls ? QUIET_TOOL : QUIET)) return { kind: "quiet", ms: w.quiet };
+  if (w.turn >= LONG) return { kind: "long", ms: w.turn };
+  const waited = Math.max(0, ...w.waits.values());
+  if (waited >= QUEUE) return { kind: "queue", ms: waited };
+  return null;
+}
+
+/**
+ * One look at every running turn (`turns`: jobs.turns()). `witness(t)`: when
+ * Devin last wrote to the turn's session, by its own store (ms, 0 unknown).
+ * Answers the runs newly stuck, and whether the list changed.
+ */
+function step(turns, now = Date.now(), witness = () => 0) {
+  const dt = lastTick ? Math.max(0, Math.min(now - lastTick, 2 * TICK)) : 0;
+  lastTick = now;
+  const raised = [];
+  let changed = false;
+  const live = new Set(turns.map((t) => t.runId));
+  for (const [id, w] of watch) {
+    if (live.has(id)) continue;
+    watch.delete(id);
+    changed = changed || shown(w);
+  }
+  for (const t of turns) {
+    let w = watch.get(t.runId);
+    if (!w || w.msgId !== t.msgId) {
+      changed = changed || (!!w && shown(w));
+      watch.set(t.runId, (w = { msgId: t.msgId, event: t.lastEventAt, quiet: 0, turn: 0, waits: new Map(), startedAt: now, why: null }));
+    }
+    const busy = t.awaiting || t.idle || t.stopping;
+    if (t.lastEventAt !== w.event) {
+      w.event = t.lastEventAt;
+      w.quiet = Math.max(0, Math.min(dt, now - t.lastEventAt));
+    } else if (!busy) w.quiet += dt;
+    if (!busy) w.turn += dt;
+    const queued = new Set(t.queued.map((q) => q.id));
+    for (const id of w.waits.keys()) if (!queued.has(id)) w.waits.delete(id);
+    for (const q of t.queued) {
+      const had = w.waits.get(q.id);
+      w.waits.set(q.id, had === undefined ? Math.max(0, Math.min(dt, now - q.at)) : had + (busy ? 0 : dt));
+    }
+    w.tool = t.tool;
+    w.last = t.last;
+    w.calls = t.calls;
+    w.agent = t.agent;
+    w.queued = t.queued.length;
+    w.queuedAt = Math.min(now, ...t.queued.map((q) => q.at));
+    let why = judge(t, w);
+    // Devin moved on its own record since its last event here: not stuck yet.
+    if (why && why.kind === "quiet" && t.agent === "devin") {
+      const seen = witness(t);
+      if (seen) w.devinAt = seen;
+      if (seen > t.lastEventAt + 1000) {
+        w.quiet = Math.min(w.quiet, Math.max(0, now - seen));
+        why = judge(t, w);
+      }
+    }
+    w.why = why;
+    if (why && !w.raisedAt && !w.dismissed && !w.resumed) {
+      w.raisedAt = now;
+      raised.push(t.runId);
+    }
+    // Listed or not, and its words: each minute it stays stuck reads anew.
+    const said = shown(w) ? words(w) : "";
+    if (said !== (w.said || "")) changed = true;
+    w.said = said;
+  }
+  return { raised, changed };
+}
+
+const shown = (w) => !!w.why && !w.dismissed && !w.resumed;
+
+/** What a stuck turn is doing, in words: "No output for 25 min since Bash came back". */
+function words(w) {
+  const { kind, ms } = w.why;
+  const detail = w.last && String(w.last.detail || "").replace(/\s+/g, " ").trim();
+  const last = w.last ? `${w.last.name}${detail ? ` (${detail.length > 60 ? `${detail.slice(0, 59)}…` : detail})` : ""}` : "";
+  if (kind === "long") return `Running for ${span(ms)}${last ? `, ${w.calls ? "now in" : "last"} ${last}` : ""}`;
+  if (kind === "queue") return `${w.queued === 1 ? "A message has" : `${w.queued} messages have`} waited ${span(ms)} behind this turn`;
+  const lead = `No output for ${span(ms)}`;
+  const where = w.calls && last ? `, ${last} still running` : last ? ` since ${last} came back` : " since the turn started";
+  return `${lead}${where}${w.agent === "devin" && w.devinAt ? `; Devin's own session last moved at ${clock(w.devinAt)}` : ""}`;
+}
+
+/** When it stopped moving, as a wall-clock time (ms). */
+function since(w) {
+  return w.why.kind === "quiet" ? w.event : w.why.kind === "long" ? w.startedAt : w.queuedAt;
+}
+
+/** The stuck turns to show: `relay` once its orchestrator has been told. */
+function list() {
+  const out = [];
+  for (const [runId, w] of watch) {
+    if (!shown(w)) continue;
+    out.push({ runId, turn: w.msgId, kind: w.why.kind, text: words(w), since: Math.floor(since(w) / 1000), at: Math.floor(w.raisedAt / 1000), agent: w.agent, queued: w.queued, relay: !!w.relay });
+  }
+  return out.sort((a, b) => a.at - b.at);
+}
+
+/** A chat's stuck turn, if it shows (`turn`: the reply it is, when the caller names one; another turn is no match). */
+function get(runId, turn = "") {
+  const w = watch.get(runId);
+  return w && shown(w) && (!turn || w.msgId === turn) ? { runId, turn: w.msgId, kind: w.why.kind, text: words(w), relay: !!w.relay } : null;
+}
+
+/** Its orchestrator was told (relay covers it): the tab shows it handled by relay. */
+function relayed(runId) {
+  const w = watch.get(runId);
+  if (w) w.relay = true;
+}
+
+/** Leave it be (Dismiss): not listed again until the turn ends. False when it isn't stuck (or `turn` isn't the one that is). */
+function dismiss(runId, turn = "") {
+  const w = watch.get(runId);
+  if (!w || !shown(w) || (turn && w.msgId !== turn)) return false;
+  w.dismissed = true;
+  return true;
+}
+
+/** Its turn is being stopped and resumed: off the list now. */
+function resumed(runId) {
+  const w = watch.get(runId);
+  if (w) w.resumed = true;
+}
+
+/** The turn ended: true when it was listed. */
+function ended(runId) {
+  const w = watch.get(runId);
+  watch.delete(runId);
+  return !!w && shown(w);
+}
+
+module.exports = { step, list, get, relayed, dismiss, resumed, ended, span, QUIET, QUIET_TOOL, LONG, QUEUE, MIN };

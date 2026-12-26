@@ -64,9 +64,91 @@ test("asks carry their options; old one-line asks still read", () => {
     { key: "B", label: "Per IP", recommended: false },
   ]);
   assert.deepEqual(parseAsk(r.questions[1]).options.map((o) => [o.key, o.recommended]), [["A", false], ["B", true]]);
+  assert.equal(parseAsk("Ship it?\nWhy: the release is Friday.\nA) Yes").detail, "The release is Friday.", "a sentence, without its label");
   const old = parseAsk("Build Option A? Recommended: yes, steps 1 to 3.");
   assert.equal(old.question, "Build Option A? Recommended: yes, steps 1 to 3.");
   assert.deepEqual(old.options, []);
+});
+
+test("an Open questions bullet that records a decision asks nothing; a real question that starts the same way does", () => {
+  const r = parseReport(`## Open questions
+- Settled by relay: the ten imported chats stay as they are, and each answer's two copies are left alone.
+- **Decided:** keep the old route for one release.
+- Relay picked A for the schedule sheet.
+- Decided to keep the route; should I also drop v0?
+- Resolve the conflict now or after #142?
+`);
+  assert.deepEqual(r.questions, ["Decided to keep the route; should I also drop v0?", "Resolve the conflict now or after #142?"]);
+});
+
+test("only what's still open is a question: a None lead-in's bullets, statements and decisions already taken file nothing", () => {
+  // t-261226-173404's report: a "None open." lead-in, then two bullets saying what relay settled.
+  const perf = parseReport(`## Open questions
+None open. Relay settled both with the recommended option:
+- The scroll warnings stay as they are. The note about them never reached this session, so I worked from the log: I fixed the popover's duplicate-id warning. "<OnScrollGeometryChange Modifier> tried to update multiple times per frame" shows 9 to 16 times per 8 chat switches before and after, and it's harmless (SwiftUI drops a repeated callback inside one frame). Removing any one of the transcript's four scroll watchers doesn't silence them, and coalescing the end-following scroll gained no speed and removed none, so it was reverted.
+- The end-following coalescing and the lazy parsing of Claude history stay out, because neither measured faster.
+
+## For you
+- Nothing.
+`);
+  assert.deepEqual(perf.questions, []);
+  // Earlier the same day, each of these filed an Inbox question.
+  const r = parseReport(`## Open questions
+- Small decision taken: I dropped the end-following coalescing, and the lazy parsing of Claude history, once the numbers showed no gain.
+  Why: the brief says to change only what measures slow.
+  A) Keep them out (taken)
+- Settled by relay: the ten chats already imported stay as they are (only new imports keep the shorter preview), and each assistant answer's two copies inside a message (2.0 MB) are left alone, with no follow-up.
+- None left.
+- The end-following coalescing and the lazy parsing of Claude history stay out, because neither measured faster.
+- Should Update automatically be on by default?
+  Why: you asked for automatic updates, but they replace binaries under Bridge's sessions.
+  A) On (taken)
+  B) Off until you turn it on
+- Should the old Devin turns that main's adapter recorded be left to age out? I went with A.
+  A) Let them age out, with no code or data change
+  B) Rewrite them once in data/runs
+- Should ticking off a to-do offer an Undo?
+  Why: one click on the circle closes it for good, with no toast, and nothing lists closed to-dos.
+  A) Yes: a toast with Undo, and a route that reopens it (recommended)
+  B) No, leave it as it is
+- Is anything left on RLS-14506? My recommendation is no.
+- Which name for the tab:
+  A) Stuck
+  B) Stalled
+`);
+  assert.deepEqual(r.questions.map((q) => q.split("\n")[0]), ["Should ticking off a to-do offer an Undo?", "Is anything left on RLS-14506? My recommendation is no.", "Which name for the tab:"], "only the open ones");
+  assert.deepEqual(parseReport("## Open questions\nNone open. The orchestrator answered the four questions:\n- Keep the old route? Yes.\n").questions, [], "a None lead-in settles its bullets, questions or not");
+  // A decision taken that goes on to ask is still a question.
+  const on = parseReport(`## Open questions
+- Decided to keep the route; should I also drop v0? This blocks release.
+- I picked CSV for the first export; should the next ones use JSON?
+  A) Yes
+  B) No, CSV too
+`);
+  assert.deepEqual(on.questions.map((q) => q.split("\n")[0]), ["Decided to keep the route; should I also drop v0? This blocks release.", "I picked CSV for the first export; should the next ones use JSON?"]);
+});
+
+test("a For-you bullet that's a note for the orchestrator or another worker is one of the report's Notes, never a to-do", () => {
+  const r = parseReport(`## For you
+- Add \`CDN_TOKEN\` to .env.
+- The combining worker should know that commit de44e1e changes server/store.js's summary cache.
+- When #142 lands on main, this branch needs a rebase onto it.
+- Left for other areas: the transcript logs a layout warning in Chat.swift.
+- Tell me when #142 has merged, so I can start phase 2.
+- Once this merges, discard the pending memory proposal bridge-ask-options.md.
+- Add \`CDN_TOKEN\` to .env; this branch needs it to connect.
+
+## Notes
+- The performance worker touches the same function.
+`);
+  assert.deepEqual(r.yours, ["Add `CDN_TOKEN` to .env.", "Once this merges, discard the pending memory proposal bridge-ask-options.md.", "Add `CDN_TOKEN` to .env; this branch needs it to connect."], "an action of yours says why the branch needs it, and stays yours");
+  assert.deepEqual(r.notes, [
+    "The performance worker touches the same function.",
+    "The combining worker should know that commit de44e1e changes server/store.js's summary cache.",
+    "When #142 lands on main, this branch needs a rebase onto it.",
+    "Left for other areas: the transcript logs a layout warning in Chat.swift.",
+    "Tell me when #142 has merged, so I can start phase 2.",
+  ]);
 });
 
 test("a task's title skips a pasted file path in front of the ask", () => {

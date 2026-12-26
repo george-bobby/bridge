@@ -91,11 +91,36 @@ test("a task's meta.json and the project list refresh the summary on their own",
   assert.equal(store.listRunSummaries()[0].project, "other");
 });
 
-test("board and pin moves show at once", () => {
-  store.setBoard("big", "done");
+test("a project's settings keep every summary warm; its folder doesn't", () => {
+  const original = fs.readFileSync;
+  let reads = 0;
+  fs.readFileSync = function (p, ...rest) {
+    if (String(p).startsWith(store.PATHS.runs + path.sep)) reads++;
+    return original.call(this, p, ...rest);
+  };
+  try {
+    store.listRunSummaries();
+    reads = 0;
+    fs.writeFileSync(projects.FILE, JSON.stringify([{ id: "other", name: "Renamed", path: tmp, relay: true, agent: "codex" }]));
+    store.listRunSummaries();
+    assert.equal(reads, 0, "a rename, relay or agent moves no chat");
+    fs.writeFileSync(projects.FILE, JSON.stringify([{ id: "other", name: "Renamed", path: tmp, relay: true, agent: "codex", linear: "none" }]));
+    store.listRunSummaries();
+    assert.ok(reads > 0, "Linear switched off can: it decides the issue key");
+    reads = 0;
+    fs.writeFileSync(projects.FILE, JSON.stringify([{ id: "other", name: "Renamed", path: path.join(tmp, "elsewhere") }]));
+    store.listRunSummaries();
+    assert.ok(reads > 0, "a new folder can");
+  } finally {
+    fs.readFileSync = original;
+  }
+});
+
+test("a picked status and a pin show at once", () => {
+  store.setStatus("big", "review");
   store.setPinned("big", true);
   const s = store.listRunSummaries()[0];
-  assert.equal(s.board, "done");
+  assert.deepEqual([s.pick, s.status, s.statusFrom], ["review", "review", "manual"]);
   assert.equal(s.pinned, true);
 });
 

@@ -22,8 +22,8 @@ watch and steer all of it.
 
 - **An orchestrator beside every chat**: a panel on the right that follows the chat's project, with its Source Control a click away, **Explain** for the chat in front of you and **Summary** for where everything stands.
 - **Relay**: one switch per project runs its workers on their own: Bridge decides what they ask (Slack posts still wait for you), the orchestrator handles their outcomes, and what relay settles shows in Inbox › Activity without asking for you.
-- **An Inbox for what's yours**: Asks waiting on you, To-dos a session left you or you set aside, and Activity, so nothing waits on you only in a chat; right-click it to mark all read, approve routine prompts or deny all at once.
-- **A board of sessions** that move on their own, or where you or the orchestrator put them: Pinned, Progress, Needs you, Done.
+- **An Inbox for what's yours**: what Needs you before a chat can go on, To-dos a session left you or you set aside, sessions Stuck mid-turn (silent 20 minutes, running 3 hours, or a message waiting an hour), one Resume away, and Activity for what happened without you, so nothing waits on you only in a chat; right-click it to mark all read, approve routine prompts or deny all at once.
+- **A board of sessions** that move on their own, in Linear's words and in step with a linked issue, or where you or the orchestrator put them: Pinned, Needs you, In Progress, In Review, Done.
 - **Chats like a chat app**: streaming, steer or queue a message mid-turn, a stop button, selectable text, inline diffs, tool output, Allow/Deny cards.
 - **Every agent, tuned per chat**: its model, thinking level and fast mode in one picker, each agent streaming live with a context meter on the model's real window.
 - **Retry, fork and resume**: send a prompt again, putting back the files it changed if you like (Bridge checkpoints a worker's files every turn), fork a worker's chat from any reply into a worktree of its own, and pick up a turn that failed partway.
@@ -41,7 +41,7 @@ watch and steer all of it.
 - **Rules**: the house rules every agent follows, in Bridge or not.
 - **MCP servers, skills and plugins** for every agent, edited where each agent keeps them.
 - **Lean on tokens**: plan usage at a glance, spend by agent and model, the MCP servers each role and project loads with their cost per call, and token savers.
-- **You set the leash**: on Bypass permissions (the default) the agent's own judgment decides, outward writes included; in the other modes Slack, Linear and doc writes, merges and destructive git wait for your OK on the exact call.
+- **You set the leash**: each permission mode is the agent's own, from Bypass permissions (the default), where its judgment decides, outward writes included, to Plan mode; whatever the agent asks comes to you as a card.
 - **Yours to tune**: light or dark, zoom from 75% to 200% (⌘+ ⌘− ⌘0), keyboard shortcuts you can change, and the user guide and changelog in the app (Settings › Docs).
 - **On your phone**: every orchestrator and worker as a chat in the [Paseo](https://paseo.sh) app, paired with a QR code from Settings › Connect, or the Inbox and a message box in any browser on your Wi-Fi.
 - **Local**: a zero-dependency Node server on `127.0.0.1`, plain files for state. No account, no cloud.
@@ -51,7 +51,7 @@ watch and steer all of it.
 | | |
 | --- | --- |
 | ![Session](docs/screenshots/chat.png) **Session**: the transcript, task progress, PR activity and the worker's report | ![Import a chat](docs/screenshots/import.png) **Import a chat** from any agent's history |
-| ![Home](docs/screenshots/home.png) **Home**: what's running, what needs you, PRs and issues | ![Inbox](docs/screenshots/inbox.png) **Inbox**: asks waiting on you, to-dos to tick off, activity |
+| ![Home](docs/screenshots/home.png) **Home**: what's running, what needs you, PRs and issues | ![Inbox](docs/screenshots/inbox.png) **Inbox**: what needs you, to-dos to tick off, activity |
 | ![Linear](docs/screenshots/linear.png) **Linear**: your issues with sub-issues as a tree | ![Command menu](docs/screenshots/palette.png) **⌘K**: commands and full-text search |
 | ![Connect](docs/screenshots/connect.png) **On your phone**: scan a code with Paseo and every chat comes with you | ![Vercel](docs/screenshots/vercel.png) **Vercel**: deployments across your teams, opened next to the session on that branch |
 | ![Orchestrator](docs/screenshots/orchestrator.png) **Orchestrator**: one per project, beside every chat, with Explain and Summary on its message box | ![Rules](docs/screenshots/rules.png) **Rules**: the house rules every session follows |

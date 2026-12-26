@@ -126,7 +126,7 @@ test("a code pairs once; five wrong tries void it; the file keeps only a hash", 
   const stored = fs.readFileSync(path.join(DATA, "mobile.json"), "utf8");
   assert.ok(!stored.includes(cookie.split("=")[1]), "no token on disk");
   assert.ok(!JSON.stringify(s).includes(cookie.split("=")[1]), "nor in the API");
-  assert.match(unesc((await page("/m", { cookie })).text), /You're all caught up/);
+  assert.match(unesc((await page("/m", { cookie })).text), /Nothing needs you/);
 });
 
 // A strict WebKit cookie jar (WebKit bug 228261): a cookie with any SameSite is never sent to a host whose
@@ -140,7 +140,7 @@ test("a browser with a strict cookie jar stays paired: it pairs at mac.local, fo
   const jar = strictJar(String(r.headers["set-cookie"]));
   assert.ok(jar, "the jar keeps the cookie for this host");
   const next = await page(r.headers.location, { cookie: jar, headers: host });
-  assert.match(unesc(next.text), /You're all caught up/, "the page after pairing is the Inbox, not the code again");
+  assert.match(unesc(next.text), /Nothing needs you/, "the page after pairing is the Inbox, not the code again");
   assert.ok(!/name="code"/.test(next.text));
   assert.equal(strictJar(String(next.headers["set-cookie"])), jar, "and each page re-sends it as the jar keeps it");
   const dev = (await api("GET", "/api/mobile")).devices.at(-1);
@@ -203,23 +203,27 @@ for (const bad of ["70000", "0"]) test(`a port the listener can't take (${bad}) 
   }
 });
 
-test("To-dos: an ask dismissed or put off from Asks leaves it; a report's For-you bullet and the dismissed ask are ticked off from To-dos", async () => {
-  const t = await api("POST", "/api/tasks", { repo: REPO, title: "two asks", brief: "stub:report=needs-input\nstub:question=Cache it?\\nA) Yes\\nB) No\nstub:action=Post the changelog\nstub:you=Add CACHE_TOKEN to .env" });
+test("To-dos: an ask moved to To-dos, put off or dismissed leaves Needs you; a report's For-you bullet and the moved ask are ticked off from To-dos", async () => {
+  const t = await api("POST", "/api/tasks", { repo: REPO, title: "two asks", brief: "stub:report=needs-input\nstub:question=Cache it?\\nA) Yes\\nB) No\nstub:question=Rename it?\nstub:action=Post the changelog\nstub:you=Add CACHE_TOKEN to .env" });
   const html = await waitFor(async () => {
     const r = await page("/m", { cookie });
-    return r.text.includes("Cache it?") && r.text.includes("Post the changelog") && r.text;
-  }, 10000, "both asks");
+    return r.text.includes("Cache it?") && r.text.includes("Rename it?") && r.text.includes("Post the changelog") && r.text;
+  }, 10000, "the asks");
   const ids = [...html.matchAll(/name="id" value="([^"]+)"/g)].map((m) => m[1]);
   const inbox = (await api("GET", "/api/inbox")).decisions.filter((d) => d.taskId === t.taskId);
-  const q = inbox.find((d) => d.kind === "question").id;
+  const q = inbox.find((d) => d.text.startsWith("Cache it?")).id;
+  const gone = inbox.find((d) => d.text.startsWith("Rename it?")).id;
   const a = inbox.find((d) => d.kind === "action").id;
-  assert.ok(ids.includes(q) && ids.includes(a));
+  assert.ok(ids.includes(q) && ids.includes(a) && ids.includes(gone));
+  assert.match(html, /value="todo"[^>]*>Move to To-dos<[\s\S]*value="dismiss"[^>]*>Dismiss</, "a question offers both");
   const csrfv = field(html, "csrf");
-  assert.equal((await page("/m/decide", { method: "POST", cookie, form: { csrf: csrfv, id: q, action: "dismiss" } })).headers.location, "/m?said=Moved%20to%20To-dos");
+  assert.equal((await page("/m/decide", { method: "POST", cookie, form: { csrf: csrfv, id: q, action: "todo" } })).headers.location, "/m?said=Moved%20to%20To-dos");
+  assert.equal((await page("/m/decide", { method: "POST", cookie, form: { csrf: csrfv, id: gone, action: "dismiss" } })).headers.location, "/m?said=Dismissed");
   assert.equal((await page("/m/decide", { method: "POST", cookie, form: { csrf: csrfv, id: a, action: "defer" } })).headers.location, "/m?said=It%20comes%20back%20tomorrow");
-  assert.ok(!(await api("GET", "/api/inbox")).decisions.some((d) => d.id === q || d.id === a), "both left Asks");
+  assert.ok(!(await api("GET", "/api/inbox")).decisions.some((d) => [q, a, gone].includes(d.id)), "all three left Needs you");
   let list = await page("/m/todos", { cookie });
   assert.match(list.text, /Cache it\?/);
+  assert.doesNotMatch(list.text, /Rename it\?/, "a dismissed ask is gone, not a to-do");
   assert.match(list.text, /<span class="chip green">To-do<\/span>[\s\S]*Add CACHE_TOKEN to \.env/, "the report's For-you bullet");
   assert.match(list.text, /<span class="count quiet">2<\/span>/, "the tab counts both");
   for (const left of [1, 0]) {

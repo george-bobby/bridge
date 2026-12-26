@@ -300,7 +300,7 @@ let seenIds = new Set();
 const SEARCH = "1732530004.000400";
 const artifactPath = (name) => path.join(demoDir, "tasks", SEARCH, "artifacts", name);
 const art = (id, name, format, title, ago) => ({ kind: "artifact", id, path: artifactPath(name), format, title, ts: now() - ago });
-const showArt = (name, title, format) => tool("Bash", `bridge artifact artifacts/${name}`, `showing "${title}" (${format}) beside the chat; edits to ${artifactPath(name)} show live`);
+const showArt = (name, title, format) => tool("Bash", `bridge artifact artifacts/${name}`, `showing "${title}" (${format}): a card in your reply and a row under Artifacts in the sidebar open it beside the chat (it opens there now if the chat is on screen); edits to ${artifactPath(name)} show live`);
 const BARS = [["1–10", 92], ["11–20", 118], ["21–40", 151], ["41–60", 176], ["61+", 183]];
 const ARTIFACT_FILES = {
   "latency.html": [
@@ -387,7 +387,7 @@ function run(runId, o) {
     sessionId: o.messages && o.messages.length ? `demo-${runId}` : null,
     opts: o.opts || {},
     messages: o.messages || [],
-    ...(o.board ? { board: { column: o.board, at: Date.now() } } : {}),
+    ...(o.pick ? { pick: { status: o.pick, at: Date.now() } } : {}),
     ...(o.project ? { project: o.project } : {}),
     ...(o.pinned ? { pinned: true } : {}),
     ...(o.pendingAsk ? { pendingAsk: o.pendingAsk } : {}),
@@ -468,11 +468,19 @@ function sessions() {
       action: "running",
       messages: [
         { id: id(), role: "slack", who: "Maya Chen", text: "EU customers are seeing prices without VAT on the cart page, but checkout charges the VAT-inclusive total.", ts: now() - 1500 },
-        claude(1400, [tool("Bash", "rg -n 'formatPrice\\(' src/cart", "src/cart/LineItem.tsx:22\nsrc/cart/Summary.tsx:40"), tool("Edit", "src/cart/LineItem.tsx"), say("Cart line items call `formatPrice(net)`; switching them to the VAT-inclusive helper the checkout already uses.")], {
-          kind: "task",
-          label: "worker",
-          state: "running",
-        }),
+        claude(
+          1400,
+          [
+            tool("Bash", "rg -n 'formatPrice\\(' src/cart", "src/cart/LineItem.tsx:22\nsrc/cart/Summary.tsx:40"),
+            tool("Edit", "src/cart/LineItem.tsx"),
+            say("Cart line items call `formatPrice(net)`; switching them to the VAT-inclusive helper the checkout already uses."),
+            // Still running: its row stays under the fold before it.
+            think("The summary row sums the line items, so it should pick the VAT up by itself. Checking before I run the cart tests.", 160),
+            tool("Read", "src/cart/Summary.tsx", "const total = items.reduce((sum, i) => sum + i.price, 0);"),
+            { kind: "tool", name: "Bash", detail: "pnpm test cart", id: "tu-demo-vat-test", raw: JSON.stringify({ command: "pnpm test cart" }) },
+          ],
+          { kind: "task", label: "worker", state: "running" },
+        ),
       ],
     }),
     run("t-241125-web-124-apple-pay", {
@@ -533,7 +541,28 @@ function sessions() {
       action: "acted",
       messages: [
         user("Rate-limit `/api/search` (WEB-131). Scrapers are hammering it.", 6 * 3600),
-        claude(6 * 3600 - 60, [tool("Read", "src/api/search.ts"), tool("Edit", "src/api/middleware/rateLimit.ts"), say("Token bucket in Redis, 60 req/min. One open question in the report: limit per API key or per IP?")], { cost: 2.38, ms: 410000, turns: 22, ctx: 142000 }),
+        // A worker's long run: two folds around its edit, a failed test it moved
+        // past (counted on the fold's line), a failed check it ended on (its own row).
+        claude(
+          6 * 3600 - 60,
+          [
+            think("A per-IP limit would also throttle B2B customers behind shared NAT, so the bucket should key on the API key when there is one.", 640),
+            tool("Bash", "git fetch origin && git rebase origin/main", "Successfully rebased and updated refs/heads/alex/web-131-rate-limit."),
+            tool("Read", "src/api/search.ts", "export async function search(req: Request) {\n  const q = parseQuery(req);\n  return db.products.search(q);\n}"),
+            tool("Grep", "rateLimit src/", "src/api/__tests__/search.test.ts:12"),
+            tool("Read", "src/api/middleware/index.ts", "export { cors } from './cors';\nexport { auth } from './auth';"),
+            think("No limiter yet, only the test that expects one. Redis is already here for sessions, so a token bucket there adds nothing new.", 210),
+            tool("Bash", "pnpm test api", "FAIL  src/api/__tests__/search.test.ts\n  ● search › rejects the 61st request in a minute\n    expected 429, received 200\n\nTests: 1 failed, 23 passed, 24 total", false),
+            tool("Read", "src/lib/redis.ts", "export const redis = createClient({ url: process.env.REDIS_URL });"),
+            { ...tool("Edit", "src/api/middleware/rateLimit.ts", "ok"), raw: JSON.stringify({ file_path: "src/api/middleware/rateLimit.ts", old_string: "", new_string: "export const rateLimit = bucket({ perMinute: 60, key: (req) => req.apiKey ?? req.ip });" }) },
+            tool("Bash", "pnpm test api", "PASS  src/api/__tests__/search.test.ts (24 tests)\n\nTests: 24 passed, 24 total"),
+            tool("WebFetch", "https://redis.io/docs/latest/commands/incr/", "INCR key: increments the number stored at key by one."),
+            tool("Bash", "pnpm lint src/api", "0 problems"),
+            tool("Bash", "gh pr checks 479", "lint     pass\nunit     pass\npreview  pending", false),
+            say("Token bucket in Redis, 60 req/min. One open question in the report: limit per API key or per IP?"),
+          ],
+          { cost: 2.38, ms: 410000, turns: 22, ctx: 142000 },
+        ),
       ],
     }),
     run("t-241124-web-127-cdn", {
@@ -609,6 +638,8 @@ function sessions() {
       action: "acted",
       project: "mobile",
       prUrl: "",
+      // Placed by hand: you want it on a device before it's done.
+      pick: "review",
       messages: [claude(7000, [tool("Bash", "grep -rn 'UIScene' ios/App", "ios/App/SceneDelegate.swift:18"), say("4.12 calls a scene API that only exists on iOS 18. Guarded it with `#available(iOS 18, *)`; build passes on the iOS 17 simulator.")], { cost: 1.73, ms: 300000, turns: 15, kind: "task", label: "worker", workdir: "/Users/you/Development/mobile" })],
     }),
     run("1732530005.000500", {
@@ -657,10 +688,15 @@ function seed(dataDir) {
     path.join(tdir, "t-241125-web-124-apple-pay", "report.md"),
     "---\nstatus: ready-for-review\npr: https://github.com/acme/storefront/pull/482\n---\n\n## TL;DR\nWEB-124 asked for Apple Pay in the checkout payment step. It now renders Stripe's Payment Request Button behind the `wallets` flag, Apple Pay only, and falls back to the card form when cancelled or unsupported. 23 checkout tests pass, including cancel and 3DS, and it was checked in Safari with a sandbox card. PR #482 is open and waits on a reviewer from payments.\n\n## For you\n- Turn on Apple Pay in the Stripe dashboard (Settings › Payment methods) before #482 ships: the button stays hidden until it is on.\n",
   );
+  // The rate-limit report's asks, as its Details panel shows them: two open for you, one you answered, one you dismissed, and an approval.
+  fs.writeFileSync(
+    path.join(tdir, "t-241125-web-131-rate-limit", "report.md"),
+    "---\nstatus: needs-input\npr: https://github.com/acme/storefront/pull/479\n---\n\n## TL;DR\nWEB-131 asked for a rate limit on `/api/search`, which scrapers are hammering. A token bucket in Redis now limits it, and over the limit it answers 429 with Retry-After. Two choices wait on you before #479 ships: what the limit counts by, and whether the old route stays.\n\n## Open questions\n- Should search limits apply per API key or per IP?\n  Why: B2B customers share one office IP, so a per-IP limit throttles a whole company; anonymous scrapers have no key at all.\n  A) Per API key, 600 requests a minute (recommended)\n  B) Per IP, 120 requests a minute\n  C) Both: per key, plus a per-IP ceiling for anonymous traffic\n- Keep the old `/search/v1` route for one more release? Recommended: yes, two partners still call it.\n- Over the limit, answer 429 at once or queue the request for a second?\n  A) 429 with Retry-After (recommended)\n  B) Queue it for up to a second\n- Count cached responses against the limit?\n  A) Yes\n  B) No\n\n## Action requests\n- Post in #api-partners: \"Search gets a rate limit next week (600 requests a minute per API key). Reply here if that is too low for you.\"\n",
+  );
   // One of each kind the Inbox shows: a question with options, an older
   // one-line question, an approval and the orchestrator's own question; two
-  // asks you dismissed and the orchestrator's to-do are the to-dos below (the
-  // Apple Pay report's For-you bullet joins them at boot).
+  // asks you moved to To-dos and the orchestrator's to-do are the to-dos below
+  // (the Apple Pay report's For-you bullet joins them at boot).
   const ask = (id, taskId, kind, text, ago) => ({ id, key: `${taskId}:${kind}:${id}`, taskId, kind, text, state: "open", createdAt: now() - ago });
   fs.writeFileSync(
     path.join(tdir, "decisions.json"),
@@ -674,8 +710,10 @@ function seed(dataDir) {
       ),
       ask("d-demo2", "t-241125-web-131-rate-limit", "question", "Keep the old `/search/v1` route for one more release? Recommended: yes, two partners still call it.", 4700),
       ask("d-demo3", "t-241125-web-131-rate-limit", "action", 'Post in #api-partners: "Search gets a rate limit next week (600 requests a minute per API key). Reply here if that is too low for you."', 1500),
-      { ...ask("d-demo4", "t-241125-web-124-apple-pay", "question", "Merge #482 now, or wait for the payments team's review?\nA) Wait for payments (recommended)\nB) Merge now: CI is green", 1500), state: "dismissed" },
-      { ...ask("d-demo5", "t-241124-web-127-cdn", "action", "Add `CDN_TOKEN` to `.env` (Cloudflare › My Profile › API Tokens, scope Images:Edit): the image migration can't start without it.", 1000), state: "dismissed" },
+      { ...ask("d-demo4", "t-241125-web-124-apple-pay", "question", "Merge #482 now, or wait for the payments team's review?\nA) Wait for payments (recommended)\nB) Merge now: CI is green", 1500), state: "dismissed", toTodos: true },
+      { ...ask("d-demo5", "t-241124-web-127-cdn", "action", "Add `CDN_TOKEN` to `.env` (Cloudflare › My Profile › API Tokens, scope Images:Edit): the image migration can't start without it.", 1000), state: "dismissed", toTodos: true },
+      { ...ask("d-demo7", "t-241125-web-131-rate-limit", "question", "Over the limit, answer 429 at once or queue the request for a second?\nA) 429 with Retry-After (recommended)\nB) Queue it for up to a second", 4600), state: "answered", answer: "A) 429 with Retry-After" },
+      { ...ask("d-demo8", "t-241125-web-131-rate-limit", "question", "Count cached responses against the limit?\nA) Yes\nB) No", 4600), state: "dismissed" },
       { ...ask("d-demo6", "orchestrator-storefront", "question", "Fix only the CSV export, or every export, in the CSV thread?\nWhy: the XLSX and PDF exports page their rows the same way, so they drop the last page too.\nA) Every export (recommended)\nB) Only CSV, as the thread asked", 600), from: "orchestrator" },
     ]),
   );
@@ -865,6 +903,49 @@ const agents = () => [
     ],
   },
 ];
+
+// Settings › Agents' updates (server/upgrades.js): one waiting on npm's week, one done on its own, one to put in,
+// and Devin with a chat from before its MCP servers changed.
+const demoUpgrades = (() => {
+  const now = Date.now();
+  const row = (id, label, o) => ({ id, label, installed: true, via: "", kind: "vendor", note: "", manual: "", latest: o.version, target: o.version, newer: false, waits: null, checkedAt: now - 4 * 60_000, state: "", live: 0, error: "", failed: "", updated: null, daemon: "", restarted: null, stale: null, ...o });
+  return {
+    on: true,
+    checkedAt: now - 4 * 60_000,
+    agents: [
+      row("claude", "Claude", { version: "2.3.1", via: "npm", kind: "npm", latest: "2.3.6", target: "2.3.4", newer: true, waits: { version: "2.3.6", at: now + 3 * 24 * 3600_000 } }),
+      row("codex", "Codex", { version: "0.172.0", updated: { from: "0.171.2", to: "0.172.0", at: now - 2 * 3600_000, auto: true } }),
+      row("cursor", "Cursor", { version: "2026.11.22", latest: "2026.11.29", target: "2026.11.29", newer: true }),
+      row("devin", "Devin", { version: "3000.14", stale: { what: ["MCP servers"], chats: 1 } }),
+    ],
+  };
+})();
+
+/** The demo's update rows; "install" plays one out (updating, then the new version a few
+ *  seconds later), "restart" too (restarting, then restarted with its chat resumed). */
+function upgrades(action, agent) {
+  if (action === "restart") {
+    const r = demoUpgrades.agents.find((a) => a.id === agent);
+    if (r) {
+      const n = r.stale ? r.stale.chats : 0;
+      r.state = "restarting";
+      setTimeout(() => {
+        Object.assign(r, { state: "", stale: null, restarted: { at: Date.now(), stopped: n, resumed: n } });
+        require("./bus").broadcast("upgrades", demoUpgrades);
+      }, 4000).unref();
+    }
+    return demoUpgrades;
+  }
+  if (action !== "install") return demoUpgrades;
+  for (const r of demoUpgrades.agents.filter((a) => a.newer && (!agent || a.id === agent))) {
+    r.state = "updating";
+    setTimeout(() => {
+      Object.assign(r, { state: "", updated: { from: r.version, to: r.target, at: Date.now(), auto: false }, version: r.target, newer: false });
+      require("./bus").broadcast("upgrades", demoUpgrades);
+    }, 4000).unref();
+  }
+  return demoUpgrades;
+}
 
 /* ---------------------------------------------------------------- MCP */
 
@@ -1560,13 +1641,25 @@ function permissions() {
       tool: "Bash",
       display: "Bash",
       description: "Force-push the rebased branch",
-      reason: "git push --force is a destructive git command: it needs your OK on this exact call (harness write policy).",
+      reason: "",
       command: "git push --force origin alex/web-124-apple-pay",
       summary: "Bash: git push --force origin alex/web-124-apple-pay",
       askedAt: now() - 720,
       always: false,
       routine: false,
     },
+  ];
+}
+
+/**
+ * Two stuck turns for Inbox › Stuck, in stuck.list's shape: one gone quiet
+ * after a tool came back, and one in mobile (relay on) polling for hours,
+ * which its orchestrator has. Demo has no running jobs, so harness.inbox reads these.
+ */
+function stuck() {
+  return [
+    { runId: "t-241124-web-127-cdn", kind: "quiet", text: "No output for 34 min since Bash (npm run migrate:images -- --dry-run) came back", since: now() - 2040, at: now() - 840, agent: "devin", queued: 1, relay: false },
+    { runId: "1732530007.000700", kind: "long", text: "Running for 3 h 12 min, now in Bash (sleep 590; gh pr checks 512)", since: now() - 11520, at: now() - 720, agent: "claude", queued: 0, relay: true },
   ];
 }
 
@@ -1597,4 +1690,4 @@ function changelog() {
   };
 }
 
-module.exports = { REPO, terminal, changes, archive, seed, writeSessions, seedHome, plugins, pulls, linear, ports, stopServer, slack, usage, changelog, agents, prActivity, mcp, git, history, vercel, incidents, granola, granolaNote, datadog, tokens, modal, modalApp, aws, permissions };
+module.exports = { REPO, terminal, changes, archive, seed, writeSessions, seedHome, plugins, pulls, linear, ports, stopServer, slack, usage, changelog, agents, upgrades, prActivity, mcp, git, history, vercel, incidents, granola, granolaNote, datadog, tokens, modal, modalApp, aws, permissions, stuck };

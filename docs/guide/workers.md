@@ -27,14 +27,15 @@ Other ways to start a worker:
 
 - **Its own worktree**: a folder beside the repository (`<repo>-worktrees/<branch>`), on its own branch named after your GitHub login and the task. A folder that isn't a git checkout, like Default's, is worked in place.
 - **Working a ticket**: a worker handed a Linear issue or Slack thread follows the house rules (Settings › Rules) and its project's memory: check the work isn't already done, find a bug's root cause, plan a large change with you or build a small one, verify it on the running app, open the PR and see it through review and CI.
-- **Its report**: a worker that changes code keeps a short report: its status, a TL;DR, what it changed and verified, open questions, action requests and what only you can do. The report shows in the chat's Details, not as a line in the chat, and its questions, requests and to-dos land in your Inbox. A worker that only answers a question just answers.
+- **Its report**: a worker that changes code keeps a short report: its status, a TL;DR, what it changed and verified, open questions, action requests and what only you can do. The report shows in the chat's Details, not as a line in the chat, each question and request saying where it stands (open, with relay, answered by relay or by you, dismissed), and what's still yours lands in your Inbox. A worker that only answers a question just answers.
 - **When its agent fails**: if the agent itself fails a turn (its service refuses this Mac's IP, the network is down, its login ran out, a rate limit), the reply shows the agent's own error and the worker isn't asked for a report. For a failure that passes, the chat says Retrying and Bridge runs the turn again, in the same session, once the agent answers again: checked after 30 seconds, then less often, for about two hours. A message you send meanwhile waits for it; Retry or Resume under the reply goes at once. Anything else, or one that outlasts that, shows Agent error with Resume in your Inbox.
 - **No cap**: every task starts at once, each in its own worktree unless you picked an existing worktree or the local checkout.
 
 ## The chat
 
-The transcript streams as the agent works, on every agent: its replies and thinking as they are written, the tools it runs with their output, and inline diffs. "Working…" shows only while nothing is streaming; a tool still running has a live mark on its row. Select any text, across paragraphs, lists and code, and two icons appear by it: Quote in reply adds the selection to that chat's reply as a quote, ready for you to write under it (or press `⌘L`), and Copy copies it. Hover a table for Copy table (its Markdown, with tab-separated cells for spreadsheets) and Copy as image.
+The transcript streams as the agent works, on every agent: its replies and thinking as they are written, the tools it runs with their output, and its edits with their diffs. "Working…" shows only while nothing is streaming; a tool still running has a live mark on its row. Select any text, across paragraphs, lists and code, and two icons appear by it: Quote in reply adds the selection to that chat's reply as a quote, ready for you to write under it (or press `⌘L`), and Copy copies it. Hover a table for Copy table (its Markdown, with tab-separated cells for spreadsheets) and Copy as image.
 
+- **Tool calls**: a run of the agent's commands, reads, searches and thoughts folds into one quiet line that counts them, such as "Ran 12 commands, read 5 files, 1 failed"; click it to see each step. Between the folds you always see its edits (click one for its diff), a call still running, a failed call it stopped on, subagents, approvals, questions, plans and artifacts. **Show tool calls in full** in Settings › General shows every step instead.
 - **Cards**: an approval (Allow or Deny, with the exact command or text), a question with options, or a plan to approve. They wait in your Inbox too.
 - **Explain and Summary**: two buttons over the message box ask the chat itself, as your message (after the current turn, if one runs). Explain (`⇧⌘U`) has it explain itself in plain words: what it is, whether a PR is open, the fix, what users see change and open questions, through your own `/explain` skill when it runs on Claude Code and has one. Summary (`⇧⌘B`) has it say where its work stands: what's done, what's in flight, what waits on you, and its links.
 - **Task progress**: the agent's to-do list as a pill over the message box (`3/10 tasks`); click it for the list.
@@ -87,9 +88,9 @@ The pickers under the message box set the chat's agent, model, thinking, fast mo
 
 The info button beside the chat's title (or `⌥⌘I`) shows a worker's Details beside its chat:
 
-- **Properties**: status (it follows a linked Linear issue unless you set it), project, branch, worktree, and any uncommitted or unpushed work
-- **Links**: every PR (the worker's own and the ones attached to its Linear issue), the Linear issue, the Slack thread, preview deployments and dev servers
-- **Pull request**: its state, checks, reviewers and conversation, read as the project's GitHub account; with several PRs, pick which one from its header. When GitHub won't answer, it says why and what to change, with Retry
+- **Properties**: its status, as the sidebar and the board show it (tagged Linear when its issue decides it, Manual when you set it), project, branch, worktree, and any uncommitted or unpushed work
+- **Links**: every PR (the worker's own, yours that name its Linear issue and the ones attached to the issue; the sidebar and the board show the same ones), the Linear issue, the Slack thread, preview deployments and dev servers
+- **Pull request**: its state, checks, reviewers and conversation, read as the project's GitHub account; with several PRs, pick which one from its header. The checks show as one line ("1 check failing"); click it for the list, which stays open for that chat. When GitHub won't answer, it says why and what to change, with Retry
 - **Tasks**: the agent's to-do list
 - **Report**: the worker's TL;DR in a few sentences, with its questions and requests called out
 - **Next step**: Start a worker on a Slack chat nothing has run on yet
@@ -104,14 +105,15 @@ Type `exit` (or press `⌃D`) to close a terminal; when the last one closes, the
 
 ## The Sessions page
 
-Every worker as a card on a board, or as a list, in four columns:
+Every worker as a card on a board, or as a list. Each chat has one status, the same on the board, in the list, the sidebar, Home, ⌘K and its Details, in Linear's words:
 
-- **Pinned**: the chats you pinned, whatever they're doing; each card's icon still shows where it stands. Drag a card in to pin it to the sidebar, or out to unpin it.
-- **Progress**: working now, or its Linear issue is still open.
-- **Needs you**: waiting on your answer, or blocked.
-- **Done**: nothing left for it to do: a PR up or merged, an answer given, stopped, or imported and not run yet.
+- **Pinned**: the chats you pinned, such as a schedule's chat or one you keep for context. It isn't a status: each card's icon still shows its status, and a pinned chat stays pinned when it's done and is never archived on its own. Drag a card in to pin it to the sidebar, or out to unpin it.
+- **Needs you**: waiting on your answer, or blocked. A chat whose questions relay is settling for you waits on relay instead, so it shows where its work stands (In Progress, or In Review with an open PR) until relay answers or leaves one to you.
+- **In Progress**: working now, a draft PR, or its Linear issue is still open (Todo, Backlog and Triage count as open).
+- **In Review**: its PR is open for review, or its Linear issue is in review.
+- **Done**: the work landed (its PR merged or closed, its Linear issue done), or there's nothing left for it to do: an answer given, stopped, or imported and not run yet.
 
-Cards move on their own as their sessions work, until you drag one; a lock on a card means you placed it, and clicking the lock lets it move on its own again. Filter by project, search, or show archived chats.
+A chat linked to a Linear issue follows the issue, except while it's working or waiting on you. Cards move on their own as their sessions work, until you drag one or pick a status from Set Status or the Details panel. A lock on a card means you set its status; click the lock, or pick Automatic (Follow Linear on a linked chat), to let it follow its work again. A status you pick stays in Bridge: it never moves the Linear issue. Filter by project, search, or show archived chats.
 
 Right-click any session (here, in the sidebar or in a pane) for Open, Open to the Side, Open Terminal Tab, Open in (VS Code, Finder, GitHub, Linear, Slack), Rename, Pin to Sidebar, Set Status, Move to Project, Schedule (see [Schedules](schedules.md)), Copy (branch name, PR link, issue ID, title, session ID), Stop, Fork Chat and Archive.
 

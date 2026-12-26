@@ -36,12 +36,13 @@
  *     absent from a headless session's toolset otherwise. A plan-mode run can
  *     now hand you a plan and wait, and you approve it into a build.
  *
- * Those prompts reach you unless Bridge answers them itself (onAsk,
- * server/relay.js live()): a worker relay covers leaves none waiting. Under
- * `bypassPermissions` the guard holds nothing back, so only questions, plan
- * approvals and Claude Code's own checks (an rm it can't resolve) route here;
- * Bridge allows the last itself, so a full-access job stops only when it
- * genuinely needs an answer.
+ * Those prompts are the agent's own (the guard only ever denies) and reach
+ * you unless Bridge answers them itself (onAsk, server/relay.js live()): a
+ * worker relay covers leaves none waiting. Under `bypassPermissions` only
+ * questions, plan approvals and Claude Code's own checks (an rm it can't
+ * resolve) route here; Bridge allows the last itself, so a full-access job
+ * stops only when it genuinely needs an answer. Codex and Devin raise theirs
+ * through their adapters (server/agents.js), as the same control request.
  *
  * With a live stdin the child doesn't exit on its own: it waits for more
  * input. `result` is the signal to close stdin, and that is the only way a
@@ -120,10 +121,35 @@ function activity(runId) {
     awaiting: !!(j.asks && j.asks.size),
   };
 }
+/** Every turn running now, as the stuck watch reads it (server/stuck.js): its
+ *  last event, open tool calls and last one, whether it waits on you or only
+ *  on its background work, and what's queued behind it. */
+const turns = () =>
+  [...running].map(([runId, j]) => ({
+    runId,
+    msgId: j.msgId,
+    role: j.role,
+    agent: j.agent || "claude",
+    session: j.session || "",
+    lastEventAt: j.lastEventAt,
+    calls: j.calls ? j.calls.size : 0,
+    tool: j.openTool || "",
+    last: j.lastTool ? j.lastTool() : null,
+    awaiting: !!(j.asks && j.asks.size),
+    idle: !!(j.idle && j.idle()),
+    stopping: !!(j.stopped || j.interrupting),
+    queued: (pending.get(runId) || []).map(({ id, at }) => ({ id, at })),
+  }));
 /** Chats with a session sitting blocked on a question. Drives the top-bar
  *  indicator without the app having to scan every run summary. */
-const awaitingIds = () =>
-  [...running.entries()].filter(([, j]) => j.asks && j.asks.size).map(([id]) => id);
+const isAwaiting = (runId) => !!(running.has(runId) && running.get(runId).asks && running.get(runId).asks.size);
+const awaitingIds = () => runningIds().filter(isAwaiting);
+require("./status").use({ isRunning, isAwaiting });
+/** A turn started: the app's live chats, and their statuses (server/status.js) with them. */
+function announceStart() {
+  bus.broadcast("jobs", { running: runningIds(), awaiting: awaitingIds() });
+  bus.broadcast("runs", { runs: store.listRunSummaries() });
+}
 /** Sessions only waiting on their background work or a /loop (wire's idle): no turn runs. */
 const waitingIds = () => [...running.entries()].filter(([, j]) => j.idle && j.idle()).map(([id]) => id);
 
@@ -133,8 +159,8 @@ const NOT_PERMISSION = new Set(["AskUserQuestion", "ExitPlanMode"]);
 /**
  * Every allow/deny prompt a live session is blocked on, oldest first: the
  * Inbox's Approval items. `always` is offered only when the agent sent
- * permission suggestions (Claude Code's own prompts); the guard's hard-gate
- * asks come without any, so they are allowed once at a time. `routine`: the
+ * permission suggestions (Claude Code's own prompts); Codex's and Devin's
+ * come without any, so they are allowed once at a time. `routine`: the
  * Inbox's Approve All may allow it (relay.routine).
  */
 function pendingPermissions() {
@@ -164,11 +190,12 @@ function commandOf(input) {
 }
 
 /**
- * The guard's verdict on a prompted call, reached as the session's own guard
- * would: its role, project (auto-merge), folder (the branch a push reaches),
- * relay and full access. null when the guard lets it through.
+ * The policy's verdict on a prompted call (policy.check): a protection's
+ * deny, or the outward or destructive category relay and Approve All go by,
+ * with the session's role, project (auto-merge), folder (the branch a push
+ * reaches), relay and full access. null for a routine call.
  */
-function guardVerdict(runId, job, tool, input, { project, on, bypass }) {
+function policyVerdict(runId, job, tool, input, { project, on, bypass }) {
   const dir = job.workdir || "";
   return require("./policy").check(tool, input, {
     task: runId,
@@ -276,27 +303,25 @@ const claudeTune = (opts) => agents.tune("claude", { model: opts.model || "opus"
 /** The model, effort, fast mode and window `agent` runs for a chat's options (agents.tune). */
 const tuneOf = (agent, opts) => (agent === "claude" ? claudeTune(opts) : agents.tune(agent, { model: opts.agentModel || "", effort: opts.effort, fast: opts.fast, window: opts.window }));
 
-/** What the session is allowed to do, in the second person, so the prompt and
- *  the argv can never drift apart. With relay on (`on`) Bridge decides every
- *  prompt as it comes: nothing to wait for, so only plan mode and Bypass are
- *  said (the Common rules' drafts step aside on Bypass). */
-function permissionRule(mode, on = false) {
+/** Who answers the session, in the second person: whatever its agent's own
+ *  mode asks goes to you at the dashboard. It adds no rule of its own: the
+ *  mode itself (agents.command, permissionArgs) decides what runs. With relay
+ *  on (`on`) Bridge decides every prompt as it comes: nothing to wait for, so
+ *  only plan mode and Bypass are said (the Common rules' drafts step aside on
+ *  Bypass). Cursor asks nobody headless, so its narrower modes say nothing. */
+function permissionRule(mode, on = false, agent = "claude") {
   if (mode === "bypassPermissions") return `You are on BYPASS PERMISSIONS: nothing waits for ${USER}'s OK, outward writes included; your own judgment decides.`;
   if (mode === "plan") {
-    return `You are in PLAN MODE: you can read anything, but you cannot edit files or run commands until a plan is approved. Investigate, then present a concrete plan (with ExitPlanMode where you have it, else as your final message). ${on ? "Relay is on, so Bridge approves it" : `${USER} is at the dashboard and will approve or reject it`}: once approved you continue straight into the work, so write the plan as something you are about to do.`;
+    return `You are in PLAN MODE: read and investigate, but change nothing (no edits, nothing with effects) until a plan is approved. Present a concrete plan (ExitPlanMode where you have it, else your final message). ${on ? "Relay is on, so Bridge approves it" : `${USER} approves or rejects it at the dashboard`}: once approved you build it straight away, so write the plan as something you are about to do.`;
   }
-  if (on) return "";
-  if (mode === "manual") {
-    return `You are in MANUAL MODE: every tool call is put to ${USER} at the dashboard for approval before it runs. Expect to wait between steps, and do not treat a denial as a reason to give up — read the message attached to it, since it usually says what to do instead.`;
-  }
-  if (mode === "acceptEdits") {
-    return `You are in EDIT MODE: file edits are pre-approved. Shell commands are not — each one is put to ${USER} at the dashboard, so use Bash deliberately rather than exploratively, and expect to wait.`;
-  }
+  if (on || agent === "cursor") return "";
+  if (mode === "manual") return `You are in MANUAL MODE: whatever your mode doesn't already allow is put to ${USER} at the dashboard before it runs. Expect to wait between steps; a denial's message usually says what to do instead.`;
+  if (mode === "acceptEdits") return `You are in EDIT MODE: file edits are pre-approved; whatever else your mode doesn't already allow is put to ${USER} at the dashboard before it runs.`;
   return "";
 }
 
-/** A chat's permission rule (relay covers it or not). */
-const ruleFor = (run, opts) => permissionRule(opts.permissionMode, covered(run.runId, projectOf(run)));
+/** A chat's permission rule (relay covers it or not, its agent). */
+const ruleFor = (run, opts) => permissionRule(opts.permissionMode, covered(run.runId, projectOf(run)), opts.agent || "claude");
 
 /**
  * The mode line a turn carries: the narrower modes' rules every turn (a
@@ -379,13 +404,13 @@ function automationBlock(project) {
   const lines = [
     a.review && "- Review: after opening the PR, run the repo's review flow (the `/review` skill where installed, else a careful self-review of the diff), fix what it finds and push.",
     a.resolve && "- Resolve: work every review thread on your PR: fix the real ones, reply briefly to all (like the `/resolve` skill).",
-    a.merge && "- Merge: when CI on the PR's latest head is green and it is mergeable, merge it yourself with `gh pr merge <n> --merge` (this overrides the merge rail above). Never `--admin`, never with a red or pending check.",
+    a.merge && "- Merge: when CI on the PR's latest head is green and it is mergeable, merge it yourself with `gh pr merge <n> --merge`. Never `--admin`, never with a red or pending check.",
     a.decide && "- Small decisions: take your recommended option and list it under Open questions instead of asking; still ask for anything costly to reverse.",
     !a.rebase && "- Rebase: optional in this project; rebase onto `origin/main` only to resolve conflicts.",
   ].filter(Boolean);
   if (!lines.length) return "";
   const outward = project && project.linear === "none" ? "Slack or new threads" : "Slack, Linear or new threads";
-  return `## This project's automation\n\n${lines.join("\n")}\n- None of this extends to ${outward} anywhere: those stay drafts for {{USER}}.\n`;
+  return `## This project's automation\n\n${lines.join("\n")}\n- Outside Bypass, none of this extends to ${outward} anywhere: those stay drafts for {{USER}}.\n`;
 }
 
 /** One line for a project's GitHub account and Linear team, or "". A "none"
@@ -645,7 +670,7 @@ function launch(run, { prompt: ask, kind, config, label }) {
     interruptTurn: () => writeLine(child, { type: "control_request", request_id: `interrupt-${Date.now().toString(36)}`, request: { subtype: "interrupt", spare_background_tasks: true } }),
   });
   events.emit("start", { runId: run.runId, kind, role });
-  bus.broadcast("jobs", { running: runningIds(), awaiting: awaitingIds() });
+  announceStart();
   wire(child, run.runId, reply.id, kind, gate);
 
   // A broken pipe here is the child having died before it read anything — the
@@ -691,10 +716,9 @@ function sessionEnv(run, role) {
     // The project's GitHub account: commit identity, gh and https pushes on its token.
     ...accounts.sessionEnv(project && project.github),
     // What bin/bridge and the guard hook key on. BRIDGE_GUARD marks the
-    // session as Bridge-gated: outward writes carry the exact payload to you.
+    // session as one Bridge launched, under its guard.
     BRIDGE_ROLE: role,
     BRIDGE_TASK_ID: run.runId,
-    // The guard reads this project's automation settings (auto-merge) per call.
     BRIDGE_PROJECT: projectOf(run),
     BRIDGE_REPORT: role === "orchestrator" ? "" : tasks.paths(run.runId).report,
     BRIDGE_GUARD: "1",
@@ -813,6 +837,8 @@ function launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, ro
     agent,
     // This turn opens the agent's session (a failed one that never got a word in is forgotten).
     fresh: !sessionId,
+    // The agent's session id, once known (a new one's comes with its init): Devin's store is read by it (server/stuck.js).
+    session: sessionId,
     tuning: JSON.stringify(tuned),
     startedAt: Date.now(),
     lastEventAt: Date.now(),
@@ -822,10 +848,14 @@ function launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, ro
     permissionMode: opts.permissionMode,
     gate,
     workdir,
+    // Where relay and an approved plan's working mode look for its project (onAsk, settle).
+    project: projectOf(run),
     ...(codex ? { live: true, steers: [], sendSteer: (t) => emit(ad.steer(t)), sendTurn: (t) => emit(ad.prompt(t) || []), interruptTurn: () => ad.interrupt() } : {}),
+    // What it asks comes as a can_use_tool control request; the answer goes back in its protocol (settle).
+    ...(ad.answer ? { answer: (id, response, to) => emit(ad.answer(id, response, to) || []) } : {}),
   });
   events.emit("start", { runId: run.runId, kind, role });
-  bus.broadcast("jobs", { running: runningIds(), awaiting: awaitingIds() });
+  announceStart();
   wire(proxy, run.runId, reply.id, kind, gate);
   child.stdin.on("error", () => {});
   // The prompt goes once the turn's checkpoint is taken: all of stdin, or over the protocol.
@@ -857,12 +887,13 @@ function writeLine(child, obj) {
 function startFollowup(runId, text, { config, label = "follow-up", role = "user", queue = false, schedule = "" }) {
   if (!queue) retrying.delete(runId);
   const job = running.get(runId);
-  if (job && job.deliver && !holding && !retrying.has(runId) && !(queue && pending.has(runId))) {
+  const wait = waits(runId, config);
+  if (job && job.deliver && !wait && !retrying.has(runId) && !(queue && pending.has(runId))) {
     const reply = job.deliver({ text, role, label, schedule, config });
     if (reply) return reply;
   }
-  if (holding || running.has(runId) || reserved.has(runId) || retrying.has(runId) || (queue && pending.has(runId))) {
-    if (!queue && !holding) throw new Error("a job is already running in this chat");
+  if (wait || running.has(runId) || reserved.has(runId) || retrying.has(runId) || (queue && pending.has(runId))) {
+    if (!queue && !wait) throw new Error("a job is already running in this chat");
     const q = pending.get(runId) || [];
     const item = { id: crypto.randomUUID().slice(0, 8), text, label, role, at: Date.now(), ...(schedule ? { schedule } : {}) };
     q.push(item);
@@ -909,6 +940,7 @@ function compact(runId, { config, instructions = "" }) {
   delete run.modeSaid;
   if (agent === "claude" && last === "claude" && run.sessionId) {
     if (holding) throw new Error("Bridge's server restarts once no turn is running: compact after that");
+    if (paused.has("claude")) throw new Error("Claude is updating: compact once it's done");
     const userMsg = store.appendMessage(run, { role: "user", text: `/compact${extra ? ` ${extra}` : ""}` });
     bus.broadcast("message", { runId, message: userMsg });
     return { native: true, message: launch(run, { kind: "compact", label: "compact", config, prompt: `/compact${extra ? ` ${extra}` : ""}` }) };
@@ -994,8 +1026,8 @@ function drain(runId, config = store.readConfig()) {
   const job = running.get(runId);
   if (job && !(job.canTake && job.canTake(config))) return true;
   if (reserved.has(runId) || retrying.has(runId)) return pending.has(runId);
-  // Held for a restart: the queue's next turn runs after it.
-  if (holding) return pending.has(runId);
+  // Held for a restart or its agent's update: the queue's next turn runs after it.
+  if (waits(runId, config)) return pending.has(runId);
   const next = takePending(runId);
   if (!next) return false;
   try {
@@ -1003,6 +1035,11 @@ function drain(runId, config = store.readConfig()) {
     return true;
   } catch (e) {
     tasks.appendEvent({ taskId: runId, name: "followup-failed", text: e.message });
+    // Never lost while its chat is there: it stays first in the queue, for the next drain or for you to edit.
+    if (store.runSummary(runId)) {
+      pending.set(runId, [next, ...(pending.get(runId) || [])]);
+      queueChanged(runId);
+    }
     return false;
   }
 }
@@ -1046,8 +1083,39 @@ const HELD = path.join(env.dataDir, "held.json");
 const held = () => holding;
 const heldCount = () => heldStarts.size + [...pending.values()].reduce((n, q) => n + q.length, 0);
 
+/**
+ * An agent whose binary an update is replacing (server/upgrades.js): for
+ * those seconds its new turns wait the same way, and go once it's in place.
+ * Turns already running keep the binary they started with.
+ */
+const paused = new Set();
+const agentOf = (runId, config) => {
+  const run = store.loadRun(runId);
+  return run ? store.jobOpts(config || store.readConfig(), run).agent || "claude" : "";
+};
+/** A new turn in this chat waits: for a restart, or for its agent's update. */
+const waits = (runId, config) => holding || (paused.size > 0 && paused.has(agentOf(runId, config)));
+/** The agents with a live process here: a turn, or one kept open for its background work. */
+const liveAgents = () => [...running.values()].map((j) => j.agent || "claude");
+/** `agent`'s live processes: whether each is mid-turn (not only waiting on its background work), and since when. */
+const live = (agent) => [...running].filter(([, j]) => (j.agent || "claude") === agent).map(([runId, j]) => ({ runId, inTurn: !(j.idle && j.idle()), startedAt: j.startedAt }));
+
+function pause(agent, on, config) {
+  if (on) {
+    paused.add(agent);
+    return;
+  }
+  if (!paused.delete(agent) || holding) return;
+  config = config || store.readConfig();
+  const starts = [...heldStarts].filter(([runId]) => !waits(runId, config)).map(([runId, note]) => ({ runId, note }));
+  for (const st of starts) heldStarts.delete(st.runId);
+  if (paused.size) saveHeld();
+  else fs.rmSync(HELD, { force: true });
+  release(starts, [...pending.keys()], config);
+}
+
 function saveHeld() {
-  if (!holding) return;
+  if (!holding && !paused.size) return;
   const queues = Object.fromEntries([...pending].filter(([, q]) => q.length));
   writeJson(HELD, { at: Date.now(), queues, starts: [...heldStarts].map(([runId, note]) => ({ runId, note })) });
 }
@@ -1122,15 +1190,15 @@ function steer(runId, text, { config }) {
  * starts it (server/harness.js drains on a stop); the rest of the queue waits
  * its turn. With nothing running it is a plain send.
  */
-function interrupt(runId, text, { config, id = "" }) {
+function interrupt(runId, text, { config, id = "", role = "user", label = "follow-up" }) {
   const job = running.get(runId);
   if (!job) {
     if (id) editQueued(runId, id, null);
-    const out = startFollowup(runId, text, { config });
+    const out = startFollowup(runId, text, { config, role, label });
     return out && out.queued ? { interrupted: false, queued: true, id: out.id } : { interrupted: false, started: true };
   }
   const q = (pending.get(runId) || []).filter((m) => m.id !== id);
-  q.unshift({ id: crypto.randomUUID().slice(0, 8), text, label: "follow-up", role: "user", at: Date.now() });
+  q.unshift({ id: crypto.randomUUID().slice(0, 8), text, label, role, at: Date.now() });
   pending.set(runId, q);
   queueChanged(runId);
   // Only waiting on its background work: nothing to interrupt.
@@ -1156,15 +1224,16 @@ function interrupt(runId, text, { config, id = "" }) {
 
 const LINEAR = /https:\/\/linear\.app\/[^\s)>\]"'`]+\/issue\/[^\s)>\]"'`]+/;
 
-/** A worker's first turn: read the brief and begin. Null while it's held for a restart. */
+/** A worker's first turn: read the brief and begin. Null while it's held for a restart or its agent's update. */
 function startTask(runId, { config, note = "" }) {
   if (running.has(runId) || reserved.has(runId)) throw new Error("a job is already running in this chat");
   retrying.delete(runId);
   const run = store.loadRun(runId);
   if (!run) throw new Error("unknown run");
-  if (holding) {
+  if (waits(runId, config)) {
     if (!heldStarts.has(runId)) {
-      const msg = store.appendMessage(run, { role: "event", phase: "restart", text: "Starts once Bridge's server has restarted" });
+      const agent = holding ? "" : agentOf(runId, config);
+      const msg = store.appendMessage(run, { role: "event", phase: "restart", text: agent ? `Starts once ${agents.AGENTS[agent].label}'s update is in place` : "Starts once Bridge's server has restarted" });
       store.saveRun(run);
       bus.broadcast("message", { runId, message: msg });
     }
@@ -1594,6 +1663,7 @@ function wire(child, runId, msgId, kind, gate = null) {
         step = { kind: "tool", name: cb.name || "tool", detail: "", id: cb.id || "" };
         const j = running.get(runId);
         if (j) j.openTool = cb.name || "tool";
+        if (j && j.calls && cb.id) j.calls.add(cb.id);
       }
       if (!step) return;
       const i = addStep(step);
@@ -1697,7 +1767,9 @@ function wire(child, runId, msgId, kind, gate = null) {
     const input = req.input || {};
     const tool = String(req.tool_name || "tool");
     const detail = describeTool({ name: tool, input });
-    const askId = `${msgId}-${req.tool_use_id || ev.request_id}`;
+    // One per tool call, or per request when a call asks more than once (Codex's subcommand approvals).
+    const first = `${msgId}-${req.tool_use_id || ev.request_id}`;
+    const askId = job.asks.has(first) ? `${first}-${ev.request_id}` : first;
 
     // The step this belongs to, or a fresh one: the partial stream normally
     // opens the tool block a beat before the request arrives, but a session
@@ -1708,7 +1780,7 @@ function wire(child, runId, msgId, kind, gate = null) {
       i = addStep({ kind: "tool", name: tool, detail, id: req.tool_use_id || "" });
       if (i >= 0 && req.tool_use_id) toolStep.set(req.tool_use_id, i);
     }
-    if (i < 0) return; // step cap reached — see CAP.steps
+    // Past the step cap (CAP.steps) it has no transcript row, but it still waits on an answer: the Inbox has it.
 
     const ask = {
       id: askId,
@@ -1733,24 +1805,25 @@ function wire(child, runId, msgId, kind, gate = null) {
 
     job.asks.set(askId, { requestId: ev.request_id, input, stepIndex: i, tool, ask });
 
-    patch(() => {
-      const step = stepAt(i);
-      if (step) step.ask = ask;
-    });
-    push({ blockAsk: { i, ask } });
+    if (i >= 0) {
+      patch(() => {
+        const step = stepAt(i);
+        if (step) step.ask = ask;
+      });
+      push({ blockAsk: { i, ask } });
+    }
 
     // Bridge answers what it can itself (server/relay.js live()): a worker
-    // relay covers leaves nothing waiting, and a turn on full access gets
-    // Claude Code's own prompts answered. The guard's verdict is reached again
-    // here with the session's context, so a call the guard gates (a Slack
-    // post) is never taken for one of Claude's own prompts.
+    // relay covers leaves nothing waiting, and a turn on full access gets the
+    // agent's own prompts answered. The policy sorts the call with the
+    // session's context, so relay holds a Slack post for you and the Inbox's
+    // Approve All never takes an outward write.
     const project = job.project ? projects.get(job.project) : null;
     const on = covered(runId, job.project);
     const bypass = job.permissionMode === "bypassPermissions";
-    const verdict = NOT_PERMISSION.has(tool) ? null : guardVerdict(runId, job, tool, input, { project, on, bypass });
+    const verdict = NOT_PERMISSION.has(tool) ? null : policyVerdict(runId, job, tool, input, { project, on, bypass });
     job.asks.get(askId).routine = relay.routine({ tool, input, verdict, requiresUser: ask.requiresUser, reason: ask.reason });
-    const own = /\(harness write policy\)/.test(ask.reason) ? "" : ask.reason;
-    const auto = relay.live(on, { tool, input, verdict, bypass, requiresUser: ask.requiresUser, reason: own, detail }, { user: USER });
+    const auto = relay.live(on, { tool, input, verdict, bypass, requiresUser: ask.requiresUser, reason: ask.reason, detail }, { user: USER });
     if (auto) {
       // Answered within the tick: nothing for a reload to find, nobody to tell
       // (an accept-edits worker under relay raises one per shell command).
@@ -1803,20 +1876,28 @@ function wire(child, runId, msgId, kind, gate = null) {
     // A plan approved in a plan-mode chat (by you, or by Bridge with relay on)
     // builds in the chat's working mode, this turn and the next: Claude Code
     // would otherwise drop to its own "default" and ask for every edit.
-    const mode = allow && entry.tool === "ExitPlanMode" && owner && owner.permissionMode === "plan" ? workingMode(runId, owner.project) : "";
+    const mode = allow && entry.tool === "ExitPlanMode" && owner && owner.permissionMode === "plan" ? workingMode(runId, owner.project, owner.agent || "claude") : "";
     if (mode) response.updatedPermissions = [...(response.updatedPermissions || []), { type: "setMode", mode: mode === "manual" ? "default" : mode, destination: "session" }];
 
-    writeLine(child, {
-      type: "control_response",
-      response: { subtype: "success", request_id: entry.requestId, response },
-    });
+    // Codex and Devin take it in their own protocol (agents.js answer), with
+    // the mode an approved plan builds in.
+    if (owner && owner.answer) {
+      owner.answer(entry.requestId, response, mode);
+      // Their protocols take a refusal without its words: what you wrote goes to the agent as the next message, ahead of the queue.
+      if (!allow && message) {
+        pending.set(runId, [{ id: crypto.randomUUID().slice(0, 8), text: String(message), label: "follow-up", role: "user", at: Date.now() }, ...(pending.get(runId) || [])]);
+        queueChanged(runId);
+      }
+    } else writeLine(child, { type: "control_response", response: { subtype: "success", request_id: entry.requestId, response } });
 
     const i = entry.stepIndex;
     const state = allow ? "allowed" : "denied";
     const answer = answers ? Object.values(answers).join("; ") : message || "";
+    // Codex can ask twice about one call: the step's card is the latest request's, and only its answer settles it.
+    const shown = !!(stepAt(i) && stepAt(i).ask && stepAt(i).ask.id === askId);
     patch(() => {
       const step = stepAt(i);
-      if (step && step.ask) {
+      if (shown && step && step.ask) {
         step.ask.state = state;
         step.ask.answer = answer;
         step.ask.decidedAt = Math.floor(Date.now() / 1000);
@@ -1834,7 +1915,7 @@ function wire(child, runId, msgId, kind, gate = null) {
       owner.permissionMode = mode;
       bus.broadcast("run-updated", { runId });
     }
-    push({ blockAskState: { i, state, answer } });
+    if (shown) push({ blockAskState: { i, state, answer } });
     bus.broadcast("jobs", { running: runningIds(), awaiting: awaitingIds() });
     if (entry.auto) return;
     bus.broadcast("runs", { runs: store.listRunSummaries() });
@@ -1845,6 +1926,16 @@ function wire(child, runId, msgId, kind, gate = null) {
   // with only a runId — can reach this closure's `patch`/`push`/`child`.
   const owner = running.get(runId);
   if (owner) owner.settle = settle;
+  // The tool calls this turn has open (a result closes one), and the last one
+  // it made: whether its silence is a tool still running (server/stuck.js).
+  if (owner) {
+    owner.calls = new Set();
+    owner.lastTool = () => {
+      const steps = (live && live.steps) || [];
+      for (let i = steps.length - 1; i >= 0; i--) if (steps[i].kind === "tool") return { name: steps[i].name, detail: steps[i].detail || "" };
+      return null;
+    };
+  }
 
   /* -- steering -------------------------------------------------------------
    * A message written to the live stdin mid-turn is read at the session's
@@ -1960,6 +2051,7 @@ function wire(child, runId, msgId, kind, gate = null) {
     if (owner) {
       owner.msgId = id;
       owner.openTool = "";
+      owner.calls.clear();
       owner.steers = [];
     }
     if (cp)
@@ -2017,7 +2109,7 @@ function wire(child, runId, msgId, kind, gate = null) {
       if (owner.role !== "orchestrator") tasks.writeMeta(runId, { status: "working", lastStartAt: Math.floor(Date.now() / 1000) });
       const said = lead(text, rule);
       (cp || Promise.resolve()).then(() => owner.sendTurn(said));
-      bus.broadcast("jobs", { running: runningIds(), awaiting: awaitingIds() });
+      announceStart();
       return reply;
     };
   }
@@ -2092,6 +2184,7 @@ function wire(child, runId, msgId, kind, gate = null) {
       }
     }
     if (ev.type === "system" && ev.subtype === "init" && ev.bridgeAgent && ev.session_id) {
+      if (owner) owner.session = ev.session_id;
       commit((m, run) => {
         run.agentSessions = { ...(run.agentSessions || {}), [ev.bridgeAgent]: ev.session_id };
       });
@@ -2158,6 +2251,7 @@ function wire(child, runId, msgId, kind, gate = null) {
             if (i >= 0 && block.id) toolStep.set(block.id, i);
             const j = running.get(runId);
             if (j) j.openTool = block.name || "tool";
+            if (j && j.calls && block.id) j.calls.add(block.id);
           }
           continue;
         }
@@ -2192,6 +2286,7 @@ function wire(child, runId, msgId, kind, gate = null) {
       if (j) j.openTool = "";
       for (const block of ev.message.content) {
         if (block.type !== "tool_result") continue;
+        if (j && j.calls) j.calls.delete(block.tool_use_id);
         const i = toolStep.get(block.tool_use_id);
         if (i === undefined) continue;
         const body = resultText(block.content);
@@ -2227,6 +2322,7 @@ function wire(child, runId, msgId, kind, gate = null) {
 
     if (ev.type === "result") {
       inTurn = false;
+      if (owner) owner.calls.clear();
       // Claude, resumed, settles what the last process left unfinished (a
       // stopped background task) in a result of its own before it reads this
       // turn's prompt: no turn ended, and ending stdin here would fail the
@@ -2335,6 +2431,8 @@ function wire(child, runId, msgId, kind, gate = null) {
       bus.broadcast("run-updated", { runId });
       // A queued message goes into this process now, not after its background work.
       if (keptOpen && pending.has(runId)) setImmediate(() => drain(runId));
+      // Kept open with nothing queued, its turns are over: what relay held for an orchestrator can't wait for the process to exit.
+      else if (keptOpen && owner && owner.role === "orchestrator") setImmediate(() => events.emit("idle", { runId, role: owner.role }));
     }
   }
 
@@ -2357,6 +2455,7 @@ function wire(child, runId, msgId, kind, gate = null) {
         result: job.result || null,
         stderr: stderr.slice(-2000),
         startedAt: job.startedAt,
+        restarting: !!job.restarting,
         reportHashBefore: job.reportHashBefore,
         // The mode the turn ended in: plan, unless its plan was approved mid-turn.
         mode: job.permissionMode || "",
@@ -2521,7 +2620,7 @@ function stopTask(runId, taskId) {
   return writeLine(job.child, { type: "control_request", request_id: `stop-${taskId}-${Date.now().toString(36)}`, request: { subtype: "stop_task", task_id: taskId } });
 }
 
-function stop(runId, { keepQueue = false } = {}) {
+function stop(runId, { keepQueue = false, restart = false } = {}) {
   // Messages queued behind this turn would start the next one the moment it
   // ends; an interrupt keeps them, its own message first.
   if (!keepQueue && pending.delete(runId)) queueChanged(runId);
@@ -2529,6 +2628,8 @@ function stop(runId, { keepQueue = false } = {}) {
   const job = running.get(runId);
   if (!job) return settleStopped(runId);
   job.stopped = true;
+  // Stopped to restart its agent (server/upgrades.js), which resumes it: no "stopped" outcome.
+  job.restarting = restart;
   job.child.kill("SIGTERM");
   // SIGTERM is usually enough; a wedged session gets 3s then the hammer.
   setTimeout(() => {
@@ -2664,6 +2765,7 @@ module.exports = {
   compact,
   events,
   activity,
+  turns,
   startTask,
   drain,
   startMode,
@@ -2673,6 +2775,9 @@ module.exports = {
   scheduleBusy,
   hold,
   held,
+  pause,
+  liveAgents,
+  live,
   killAll,
   heldCount,
   resumeHeld,

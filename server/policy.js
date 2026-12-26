@@ -1,34 +1,28 @@
 /**
- * The write policy and safety rails, as one pure function.
+ * The safety rails and the write policy, as pure functions.
  *
- *   check(toolName, toolInput) -> null | { decision: "deny" | "ask", reason, category }
+ *   guard(toolName, toolInput) -> null | { decision: "deny", reason, category: "safety" }
+ *   check(toolName, toolInput, ctx) -> null | { decision: "deny" | "ask", reason, category }
  *
- * Called by hooks/guard.js before every tool call in every session the
- * harness launches, and by the tests. Pure apart from reading the policy
- * overrides in data/config.json, so the same answer comes back from the hook,
- * the test suite and the dashboard's Settings preview.
- *
- * Two families of rule:
+ * guard() is what hooks/guard.js refuses before every tool call of every
+ * Claude session the harness launches, in every mode, Bypass included. It is
+ * only the protections, never an ask, so a session's permission mode behaves
+ * as Claude Code's own does with nothing added on top:
  *
  *  1. Safety rails: never right, so `deny` with the safe alternative in the
  *     reason. Kill by pattern / process group, env dumps, process listings
  *     that print argv (tokens live there), reading .env files, `rm -rf` of a
  *     home or root.
+ *  2. Bridge's own API and data folder: a session writes there only what
+ *     bin/bridge sends (BRIDGE_WRITES, checkStateWrite), so it can't relax
+ *     its own guard or answer its own prompts.
  *
- *  2. Destructive git and outward writes: right only with the user's OK on the
- *     exact call, so `ask`. The dashboard renders an `ask` as an Allow/Deny
- *     card with the full payload, which makes the card the "OK on the exact
- *     text" the harness requires. Each outward category can be relaxed to
- *     `allow` in config (`harness.policy`); the defaults are below. Relay and
- *     the session's permission mode then adjust an `ask` (server/relay.js
- *     gate): on "Bypass permissions" nothing in this family holds a call back,
- *     Slack, Linear, docs, merges and deletes included; a worker relay covers
- *     has its hard limits (force-push to main, deleting data, an --admin
- *     merge) refused.
- *
- * Bridge's own API and data folder are refused in every mode, Bypass too:
- * a session writes there only what bin/bridge sends (BRIDGE_WRITES,
- * checkStateWrite), so it can't relax its own guard.
+ * check() also sorts destructive git and outward writes into categories, for
+ * whoever answers a prompt the agent itself raised: relay (server/relay.js
+ * live: Slack waits for you, the hard limits are refused) and the Inbox's
+ * Approve All, which never takes one. Each category can be relaxed to
+ * `allow` in config (`harness.policy`); the defaults are below. On "Bypass
+ * permissions" none of them holds a call back (relay.gate).
  *
  * A known service's API (Slack, Linear, Notion, Google, GitHub) is judged by
  * the same categories whether it's called through its CLI, an MCP tool, curl
@@ -97,10 +91,13 @@ const deny = (reason, category = "safety") => ({ decision: "deny", reason, categ
 
 /**
  * An outward or destructive call: `ask` per the policy, then adjusted for
- * relay (`policy.relay`) and Bypass (`policy.bypass`, which lets it pass). `hard` names a
- * destructive hard limit: "main", "deletes" or "admin" (server/relay.js).
+ * relay (`policy.relay`) and Bypass (`policy.bypass`, which lets it pass).
+ * `hard` names a destructive hard limit: "main", "deletes" or "admin"
+ * (server/relay.js). Nothing for the guard (`policy.protect`): it holds back
+ * only the protections.
  */
 function gate(category, what, policy, { hard = "" } = {}) {
+  if (policy.protect) return null;
   // A category relaxed to allow passes, except a hard limit inside it (deleting
   // a PR comment); destructive git relaxed to allow is that very choice.
   if (policy[category] !== "ask" && (!hard || category === "destructiveGit")) return null;
@@ -110,7 +107,7 @@ function gate(category, what, policy, { hard = "" } = {}) {
   return {
     decision: "ask",
     category,
-    reason: `${what} is ${CATEGORY_LABEL[category]}: it needs ${USER}'s OK on this exact call (harness write policy).`,
+    reason: `${what} is ${CATEGORY_LABEL[category]}.`,
   };
 }
 
@@ -279,7 +276,7 @@ function checkPs(t) {
 
 const ENVFILE = /(^|\/)\.env(\.(?!example$|sample$|template$)[^/\s]+)?$/;
 
-function checkBash(cmd, policy, own = NOT_OWN, branchAt = NO_BRANCH) {
+function checkBash(cmd, policy, branchAt = NO_BRANCH) {
   const c = String(cmd || "").replace(/\\\r?\n/g, " ");
 
   // Anything piping into kill, or killing whatever a substitution printed.
@@ -317,12 +314,12 @@ function checkBash(cmd, policy, own = NOT_OWN, branchAt = NO_BRANCH) {
     if (["bash", "sh", "zsh", "dash", "ksh"].includes(base)) {
       const k = t.findIndex((a, i) => i > 0 && /^-[a-z]*c[a-z]*$/.test(a));
       if (k > 0 && t[k + 1]) {
-        const v = checkBash(t[k + 1], policy, own, branchAt);
+        const v = checkBash(t[k + 1], policy, branchAt);
         if (v) return v;
       }
     }
     if (base === "eval" && t.length > 1) {
-      const v = checkBash(t.slice(1).join(" "), policy, own, branchAt);
+      const v = checkBash(t.slice(1).join(" "), policy, branchAt);
       if (v) return v;
     }
     if (base === "env" && (t.length === 1 || t.slice(1).every((a) => a.startsWith("-") || ASSIGN.test(a)))) {
@@ -367,11 +364,11 @@ function checkBash(cmd, policy, own = NOT_OWN, branchAt = NO_BRANCH) {
     }
     if (HTTP_TOOLS.includes(base)) {
       httpSegs.push(seg);
-      const v = checkHttp(t.map((x) => expand(x, vars)), policy, own, expand(seg, vars));
+      const v = checkHttp(t.map((x) => expand(x, vars)), policy, expand(seg, vars));
       if (v) return v;
     }
   }
-  return checkLoopScript(c, httpSegs, policy, own);
+  return checkLoopScript(c, httpSegs, policy);
 }
 
 const HTTP_TOOLS = ["curl", "wget", "http", "https", "xh"];
@@ -634,8 +631,8 @@ const BRIDGE_WRITES = [
   /^\/api\/runs\/[^/]+\/(followup|agent|artifact)$/,
   /^\/api\/decisions\/[^/]+$/,
 ];
-/** Writes only an orchestrator session makes: `bridge archive|unarchive|stop|rename|move`, and `bridge ask|todo` into your Inbox. */
-const ORCHESTRATOR_WRITES = [/^\/api\/runs\/[^/]+\/(archive|stop|title|board|pin)$/, /^\/api\/inbox\/(ask|todo)$/];
+/** Writes only an orchestrator session makes: `bridge archive|unarchive|stop|rename|move`, `bridge ask|todo` into your Inbox, and `bridge todo --done` ticking one off. */
+const ORCHESTRATOR_WRITES = [/^\/api\/runs\/[^/]+\/(archive|stop|title|status|pin)$/, /^\/api\/inbox\/(ask|todo)$/, /^\/api\/todos\/done$/];
 
 /**
  * Why the server refuses a write it traced to a session (server/caller.js), or
@@ -711,25 +708,23 @@ function mobileTarget(a) {
 
 /**
  * A write to a server on this machine. Bridge's own API: only what bin/bridge
- * sends. Another local server's API asks (it may be a daemon that acts
- * outward), unless the session's own checkout runs it (`own(port)`, from the
- * guard): a scratch Bridge or dev server the session started to test with.
+ * sends. Another local server's API is an outward write (it may be a daemon
+ * that acts outward).
  */
-function loopWrite(target, what, policy, own = NOT_OWN, hard = "") {
+function loopWrite(target, what, policy, hard = "") {
   if (target.port === MOBILE) return deny(`${what} writes to Bridge's browser Inbox. Only ${USER} answers or sends there; a session's writes go through bin/bridge.`);
   if (BRIDGE_WRITES.some((re) => re.test(target.path))) return null;
   if (role === "orchestrator" && ORCHESTRATOR_WRITES.some((re) => re.test(target.path))) return null;
   if (target.bridge) {
     return deny(`${what} writes to Bridge's own API (${target.path}). Only the app changes settings, .env, Slack replies or answers; a session's writes go through bin/bridge.`);
   }
-  if (!target.path.startsWith("/api/") || (target.port && own(target.port))) return null;
+  if (!target.path.startsWith("/api/")) return null;
   return gate("otherWrites", what, policy, { hard });
 }
 
-const NOT_OWN = () => false;
 const NO_BRANCH = () => "";
 
-function checkHttp(t, policy, own, seg = "") {
+function checkHttp(t, policy, seg = "") {
   const base = path.basename(t[0]);
   const args = t.slice(1);
   let method = "";
@@ -767,7 +762,7 @@ function checkHttp(t, policy, own, seg = "") {
   return strictest(
     urls.map((u) => {
       const target = loopTarget(u) || mobileTarget(u);
-      if (target) return loopWrite(target, what, policy, own, hard);
+      if (target) return loopWrite(target, what, policy, hard);
       // A known service's API, judged like its CLI and MCP tools.
       const v = serviceWrite(u, { method: verb, text: fromFile ? null : seg }, what, policy);
       if (v !== undefined) return v;
@@ -785,7 +780,7 @@ const strictest = (vs) => vs.find((v) => v && v.decision === "deny") || vs.find(
  * known service's API (Slack, Linear, Notion, Google, GitHub), where no curl
  * shows the method. Other outward calls from a script aren't judged here.
  */
-function checkLoopScript(c, httpSegs, policy, own) {
+function checkLoopScript(c, httpSegs, policy) {
   for (const s of segments(c)) {
     const t = tokens(s);
     const base = t.length ? path.basename(t[0]) : "";
@@ -810,7 +805,7 @@ function checkLoopScript(c, httpSegs, policy, own) {
     }
     const what = `a script writing to ${m[0]}`.slice(0, 140);
     const target = loopTarget(m[0]) || mobileTarget(m[0]);
-    verdicts.push(target ? loopWrite(target, what, policy, own, verb === "DELETE" ? "deletes" : "") : serviceWrite(m[0], { method: verb, text: c, script: true }, what, policy));
+    verdicts.push(target ? loopWrite(target, what, policy, verb === "DELETE" ? "deletes" : "") : serviceWrite(m[0], { method: verb, text: c, script: true }, what, policy));
   }
   return strictest(verdicts);
 }
@@ -994,18 +989,18 @@ function sessionRelay(project, task) {
 }
 
 /**
- * `ownServer(port)`: whether a local port is served from the session's own
- * checkout (the guard looks it up with lsof); without it every other local
- * API write asks. `bypass`: the session runs on "Bypass permissions" (the
- * hook's `permission_mode`), so no write is held back (server/relay.js gate).
- * `relay`: relay covers the session, read from its project and task.
+ * What a call is, for whoever answers it: a protection's deny, or an outward
+ * or destructive call's category. `bypass`: the session runs on "Bypass
+ * permissions", so no write is held back (server/relay.js gate). `relay`:
+ * relay covers the session, read from its project and task. `protect`: only
+ * the protections (guard()).
  */
-function check(toolName, toolInput = {}, { policy = loadPolicy(), project = sessionProject(), auto = (project && project.auto) || {}, role: who = process.env.BRIDGE_ROLE || "", task = process.env.BRIDGE_TASK_ID || "", relay: on = sessionRelay(project, task), ownServer = NOT_OWN, branchAt = NO_BRANCH, bypass = false } = {}) {
+function check(toolName, toolInput = {}, { policy = loadPolicy(), project = sessionProject(), auto = (project && project.auto) || {}, role: who = process.env.BRIDGE_ROLE || "", task = process.env.BRIDGE_TASK_ID || "", relay: on = sessionRelay(project, task), branchAt = NO_BRANCH, bypass = false, protect = false } = {}) {
   role = who;
-  policy = { ...policy, autoMerge: !!(auto && auto.merge), relay: !!on, bypass: !!bypass };
+  policy = { ...policy, autoMerge: !!(auto && auto.merge), relay: !!on, bypass: !!bypass, protect: !!protect };
   const name = String(toolName || "");
   const input = toolInput || {};
-  if (name === "Bash") return checkBash(input.command, policy, ownServer, branchAt);
+  if (name === "Bash") return checkBash(input.command, policy, branchAt);
   if (name === "Read" || name === "Grep" || name === "NotebookRead") {
     const p = String(input.file_path || input.path || "");
     if (ENVFILE.test(p)) return deny(`reading ${path.basename(p)} prints secret values. Check key names only, never values.`);
@@ -1018,4 +1013,13 @@ function check(toolName, toolInput = {}, { policy = loadPolicy(), project = sess
   return null;
 }
 
-module.exports = { check, loadPolicy, pushBranch, sessionRefusal, DEFAULT_POLICY, BRIDGE_WRITES, ORCHESTRATOR_WRITES };
+/**
+ * What the guard hook refuses before a tool call runs, in every mode: the
+ * rails (printing secrets, killing by pattern, `rm -r` of a home or root)
+ * and Bridge's own API and data folder. null for everything else, which the
+ * session's own permission mode decides. Reads no config, projects or meta:
+ * none of that changes a protection.
+ */
+const guard = (toolName, toolInput = {}) => check(toolName, toolInput, { policy: DEFAULT_POLICY, project: null, relay: false, protect: true });
+
+module.exports = { check, guard, loadPolicy, pushBranch, sessionRefusal, DEFAULT_POLICY, BRIDGE_WRITES, ORCHESTRATOR_WRITES };

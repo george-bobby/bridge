@@ -140,12 +140,13 @@ function jobOpts(config, run) {
  * awsHidden      AWS profiles the AWS feed leaves out (all read by default)
  * awsRegions     regions the AWS feed reads ([] = each profile's own)
  * artifactTeam   the Vercel team shared artifact pages go to ("" = your own)
+ * agentUpdates   install the agents' updates without asking (server/upgrades.js)
  */
 const DEFAULT_HARNESS = {
   autoArchiveDays: 1, policy: {},
   mcp: { orchestrator: "none", worker: "all" }, mcpWaitSec: 30,
   githubAccount: "", vercelHidden: [], awsHidden: [], awsRegions: [],
-  artifactTeam: "",
+  artifactTeam: "", agentUpdates: true,
 };
 const MCP_ROLES = ["orchestrator", "worker"];
 
@@ -181,6 +182,8 @@ function sanitizeHarness(patch, base) {
   // Where shared artifact pages go (Settings › Sources › Vercel): a Vercel team's slug, "" for your own.
   if (patch.artifactTeam != null && /^([a-z0-9][a-z0-9-]{0,63})?$/.test(String(patch.artifactTeam))) out.artifactTeam = String(patch.artifactTeam);
   if (Number.isFinite(Number(patch.mcpWaitSec)) && patch.mcpWaitSec !== "") out.mcpWaitSec = int(patch.mcpWaitSec, 0, 120);
+  // Settings › Agents › Update automatically (server/upgrades.js).
+  if (patch.agentUpdates != null) out.agentUpdates = Boolean(patch.agentUpdates);
   if (patch.policy && typeof patch.policy === "object") {
     for (const k of POLICY_KEYS) if (patch.policy[k] === "ask" || patch.policy[k] === "allow") out.policy[k] = patch.policy[k];
   }
@@ -407,20 +410,19 @@ function runBytes(id) {
   return body.includes("\\ud") || body.includes("\\uD") ? Buffer.from(wellFormed(body.toString("utf8"))) : body;
 }
 
-const BOARD_COLUMNS = ["doing", "needs", "done"];
-
-/** Put a chat in a board column by hand ("" hands it back to automatic placement).
- *  Written without saveRun's updatedAt bump: moving a card isn't activity,
- *  and must not light the unread dot or reorder the sidebar. */
-function setBoard(id, column) {
+/** Pick a chat's status by hand (status.js STATUSES; "" hands it back to
+ *  Automatic): a drag on the board, Properties › Status, `bridge move`.
+ *  Written without saveRun's updatedAt bump: it isn't activity, and must not
+ *  light the unread dot or reorder the sidebar. */
+function setStatus(id, status) {
   const run = loadRun(id);
   if (!run) throw new Error("no such run");
-  const col = String(column || "");
-  if (col && !BOARD_COLUMNS.includes(col)) throw new Error(`unknown column: ${col}`);
-  if (col) run.board = { column: col, at: Date.now() };
-  else delete run.board;
+  const pick = String(status || "");
+  if (pick && !require("./status").STATUSES.includes(pick)) throw new Error(`unknown status: ${pick}`);
+  if (pick) run.pick = { status: pick, at: Date.now() };
+  else delete run.pick;
   writeRun(run);
-  return run.board || null;
+  return pick;
 }
 
 /**
@@ -610,7 +612,7 @@ function listRunSummaries() {
   ensureRunsDir();
   const out = [];
   const seen = new Set();
-  const projectsStamp = stampOf(require("./projects").FILE);
+  const projectsStamp = require("./projects").folders();
   for (const f of fs.readdirSync(RUNS_DIR)) {
     if (!f.endsWith(".json") || f.includes(".tmp-")) continue;
     seen.add(f);
@@ -627,8 +629,9 @@ function listRunSummaries() {
  * Summaries, cached by what's on disk. A `runs` broadcast goes out a dozen
  * times a turn and must never parse every transcript (megabytes each) on the
  * event loop. A summary changes only when its run file, its task's meta.json
- * or the project list does, so a stat of each says whether to re-read; any
- * writer (this module, imports, a hand edit) changes the stamp.
+ * or a project's folder or Linear switch does (its issue key; a project's other
+ * settings move no chat), so a stat of each and the project folders say whether to re-read; any writer (this module,
+ * imports, a hand edit) changes the stamp.
  */
 const summaryCache = new Map();
 
@@ -641,7 +644,7 @@ function stampOf(file) {
   }
 }
 
-function summaryStamp(f, projectsStamp = stampOf(require("./projects").FILE)) {
+function summaryStamp(f, projectsStamp = require("./projects").folders()) {
   const runStamp = stampOf(path.join(RUNS_DIR, f));
   return runStamp && `${runStamp}|${stampOf(path.join(DATA_DIR, "tasks", f.slice(0, -5), "meta.json"))}|${projectsStamp}`;
 }
@@ -655,8 +658,11 @@ function summaryEntry(f, projectsStamp) {
   return remember(f, stamp, readJson(path.join(RUNS_DIR, f), null));
 }
 
+/** The cache keeps the chat's own PRs apart: status.js adds its issue's on every read. */
 function remember(f, stamp, run) {
-  const entry = { stamp, summary: run && run.runId ? summariseRun(run) : null };
+  const summary = run && run.runId ? summariseRun(run) : null;
+  if (summary) summary.issueKey = require("./status").issueKey(summary);
+  const entry = { stamp, summary, own: summary ? summary.prUrls : [] };
   summaryCache.set(f, entry);
   return entry;
 }
@@ -672,7 +678,7 @@ function cachedSummary(f, projectsStamp) {
   const hit = summaryEntry(f, projectsStamp);
   if (!hit || !hit.summary) return null;
   hit.summary.unread = unreadOf(hit);
-  return hit.summary;
+  return require("./status").apply(hit.summary, hit.own);
 }
 
 /** One chat's summary (its title, who and text) without parsing its transcript again. */
@@ -717,12 +723,13 @@ function summariseRun(run) {
     // Has a job actually *run* against this thread? Drives the sidebar's Start
     // button.
     worked: hasWorked(run),
-    // One URL per PR, however it was linked: the sidebar and auto-archive match it against the feed.
+    // Its own PRs, one URL each however it was linked; status.js adds its issue's.
     prUrl: prLinks(run, meta)[0] || "",
     prUrls: prLinks(run, meta),
     linearUrl: run.links && typeof run.links.linear === "string" ? run.links.linear : run.linearUrl,
     links: run.links || {},
-    board: run.board ? run.board.column : "",
+    // The status you picked by hand; status.js turns it into `status`.
+    pick: (run.pick && run.pick.status) || "",
     pinned: !!run.pinned,
     archived: !!run.archivedAt,
     archivedAt: run.archivedAt || 0,
@@ -741,7 +748,15 @@ function summariseRun(run) {
     askedFor: (run.pendingAsk && run.pendingAsk.summary) || "",
     live,
     lastText: said ? String(said.text).slice(0, 160) : "",
+    // Every artifact it showed (`bridge artifact`), once each with its latest card's title: the sidebar's Artifacts.
+    artifacts: artifactsOf(messages),
   };
+}
+
+function artifactsOf(messages) {
+  const byId = new Map();
+  for (const m of messages) for (const s of (m && m.steps) || []) if (s && s.kind === "artifact" && s.id) byId.set(s.id, { id: s.id, path: s.path, format: s.format, title: s.title, ts: s.ts || 0 });
+  return [...byId.values()];
 }
 
 /** Every chat whose transcript mentions `q`, newest first, with the line it
@@ -903,7 +918,7 @@ module.exports = {
   loadRun,
   runBytes,
   saveRun,
-  setBoard,
+  setStatus,
   markSeen,
   setPinned,
   setLinks,

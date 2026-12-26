@@ -193,20 +193,25 @@ function createSkill({ agent = "claude", scope = "user", name, description = "",
   const desc = String(description || "").replace(/\s+/g, " ").trim() || `What ${folder} does, and when to use it.`;
   const text = `---\nname: ${folder}\ndescription: ${desc}\n---\n\n# ${String(name).trim()}\n\nInstructions for the agent go here.\n`;
   fs.writeFileSync(path.join(dir, "SKILL.md"), text);
-  skillsChanged();
+  skillsChanged(root.agent);
   return { dir, file: path.join(dir, "SKILL.md") };
 }
 
 /** Claude's slash-command list (agents.claudeProbe, kept ten minutes) names
  *  skills with their descriptions: a change here reads it again. */
-const skillsChanged = () => require("./agents").forgetProbes();
+const skillsChanged = (agent) => {
+  require("./agents").forgetProbes();
+  // A skill added or removed: the agent's processes from before don't list it.
+  if (agent) require("./upgrades").changed(agent, "skills");
+};
 
 /** To the Trash (recoverable), or just the link for a symlinked skill. */
 function deleteSkill(p, repo) {
-  const { dir } = checkPath(p, repo);
-  skillsChanged();
+  const { dir, root } = checkPath(p, repo);
+  // Told only once it's gone: a failed delete changed nothing any session loads.
   if (fs.lstatSync(dir).isSymbolicLink()) {
     fs.unlinkSync(dir);
+    skillsChanged(root.agent);
     return { removed: dir, trashed: "", link: true };
   }
   const trash = path.join(home(), ".Trash");
@@ -214,6 +219,7 @@ function deleteSkill(p, repo) {
   let to = path.join(trash, path.basename(dir));
   if (fs.existsSync(to)) to = `${to} ${new Date().toISOString().replace(/[:.]/g, "-")}`;
   fs.renameSync(dir, to);
+  skillsChanged(root.agent);
   return { removed: dir, trashed: to, link: false };
 }
 
@@ -231,10 +237,10 @@ const CATALOG_TTL = 10 * 60_000;
 
 /** A Claude Code plugin was installed, removed or switched (here or by a token
  *  saver): its list, the MCP servers it adds and its slash commands are read again. */
-function claudeChanged() {
+function claudeChanged(why = "plugins") {
   catalog = null;
   skillsChanged();
-  require("./mcp").invalidate("claude");
+  require("./mcp").invalidate("claude", why);
 }
 
 function shapeInstalled(p) {
@@ -438,6 +444,7 @@ async function agentPlugin(agent, action, id) {
   const r = await sh(args[0], args[1], 120000);
   if (agent === "devin") devinListed = null;
   if (!r.ok) throw new Error(r.err.split("\n").filter(Boolean).slice(-1)[0] || `${agent} plugin remove failed`);
+  require("./upgrades").changed(agent, "plugins");
   return { ok: true, output: r.out.trim().slice(-2000) };
 }
 
@@ -634,9 +641,9 @@ function writeConfig(agent, { text, version = "" } = {}) {
   if (cur.text != null) writeAtomic(backup, cur.text, { mode: cur.mode });
   writeAtomic(real, text, { mode: cur.mode ?? 0o600 });
   // Plugins, MCP servers and skills live in these files: read them again.
-  if (agent === "claude") claudeChanged();
-  else require("./mcp").invalidate(agent);
+  if (agent === "claude") claudeChanged("settings file");
+  else require("./mcp").invalidate(agent, "settings file");
   return { saved: true, version: configVersion(text), backup: cur.text != null ? tilde(backup) : "" };
 }
 
-module.exports = { frontmatter, claudeRoots, hasClaudeCommand, listSkills, readSkill, writeSkill, createSkill, deleteSkill, claudePlugins, claudePlugin, claudeChanged, cursorPlugins, codexPlugins, devinPlugins, parseDevinPlugins, agentPlugin, configFile, checkConfig, readConfig, writeConfig };
+module.exports = { frontmatter, claudeRoots, hasClaudeCommand, listSkills, readSkill, writeSkill, createSkill, deleteSkill, claudePlugins, claudePlugin, claudeChanged, cursorPlugins, codexPlugins, devinPlugins, parseDevinPlugins, agentPlugin, configFile, checkConfig, readConfig, writeConfig, blankComments };

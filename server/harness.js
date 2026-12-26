@@ -16,6 +16,8 @@
  *   usage-limit          the agent hit a usage limit
  *   agent-error          the agent failed the turn (its API, a login, the network):
  *                        status `retrying` while Bridge waits for it to answer again
+ *   stuck                a turn stopped moving (server/stuck.js): still running, so
+ *                        only an event, Inbox › Stuck and a notification or relay
  *
  * Each outcome goes to events.log, the task's chat, the Inbox (decisions and
  * to-dos), a notification when it needs you, and, for a worker relay covers
@@ -40,12 +42,13 @@ const projects = require("./projects");
 const relay = require("./relay");
 const checkpoint = require("./checkpoint");
 const agents = require("./agents");
+const stuck = require("./stuck");
 
 const ROOT = path.join(__dirname, "..");
 const ORCH = "orchestrator";
 const USER = env.slackUserName;
 const now = () => Math.floor(Date.now() / 1000);
-// The watcher's tick: auto-archive and agent-error retries (agentFailed) run on it.
+// The watcher's tick: auto-archive, agent-error retries (agentFailed) and the stuck watch run on it.
 const TICK = Number(process.env.BRIDGE_TICK_MS) || 30000;
 
 const cfg = () => store.readConfig().harness;
@@ -154,14 +157,19 @@ function outcome(taskId, name, info = {}) {
   tasks.writeMeta(taskId, { status, lastOutcome: name, lastOutcomeAt: now() });
   tasks.appendEvent({ taskId, name, status, text });
 
+  // Relay takes what it can (server/relay.js), and the outcome goes to the
+  // orchestrator instead of notifying you. A lost worker it relaunches itself
+  // leaves you nothing to resume: only the relaunch's line in Activity.
+  const on = !info.retry && covered(taskId);
+  const resumes = on && recovers(taskId, name);
+
   // The Inbox. One ask is one item: a rewritten report keeps what it still
   // asks (answered or dismissed ones stay closed) and drops what it no longer does.
   const created = [];
   let todos = [];
   if (name === "report" && parsed) {
+    // Only what it asks you: a blocked or needs-input report with no open question files none for its TL;DR (a worker waiting on others isn't waiting on you).
     const asks = [...parsed.questions.map((t) => ["question", t]), ...parsed.actions.map((t) => ["action", t])];
-    // A report that needs you and asks nothing still files one item: its answer reaches the worker, a ticked to-do doesn't.
-    if ((status === "needs-input" || status === "blocked") && !asks.length) asks.push(["question", `${status}: ${parsed.tldr || "see the report"}`]);
     // Its For-you bullets are your to-dos, in step with the report: relay can't do them, so they never go to the orchestrator alone.
     todos = tasks.reportTodos(taskId, parsed.yours);
     const still = new Set(asks.map(([k, t]) => `${k}:${tasks.askText(t)}`));
@@ -174,7 +182,7 @@ function outcome(taskId, name, info = {}) {
     if (/^https?:\/\//.test(parsed.fields.pr || "")) tasks.writeMeta(taskId, { prUrl: parsed.fields.pr });
   } else if (NEEDS_YOU.has(name) && !info.retry) {
     tasks.closeTaskDecisions(taskId, ["resume"]);
-    created.push(tasks.addDecision({ taskId, kind: "resume", text: `${name}: ${text}` }).decision);
+    if (!resumes) created.push(tasks.addDecision({ taskId, kind: "resume", text: `${name}: ${text}` }).decision);
   }
 
   // The chat, for what the worker didn't say itself: a report is already its
@@ -187,30 +195,35 @@ function outcome(taskId, name, info = {}) {
     bus.broadcast("message", { runId: taskId, message: msg });
   }
 
-  // Relay takes a question's recommended option (server/relay.js), and the
-  // outcome goes to the orchestrator instead of notifying you.
-  const on = !info.retry && covered(taskId);
+  // Bridge takes a question's recommended option; the orchestrator settles
+  // the rest, which are relay's (held, never in Needs you) until its turn
+  // ends (`release`). Both before the Inbox hears of them. One that deletes,
+  // rewrites or publishes your data, or is your own call (`relay.yours`), is
+  // neither's: it's in Needs you at once.
   const auto = new Map();
+  const mine = new Set(created.filter((d) => d.kind === "question" && relay.yours(tasks.parseAsk(d.text), { user: USER })).map((d) => d.id));
   for (const d of created) {
-    const answer = relay.autoAnswer(on, d.kind, tasks.parseAsk(d.text));
+    const answer = relay.autoAnswer(on, d.kind, tasks.parseAsk(d.text), { user: USER });
     if (answer) auto.set(d.id, answer);
   }
   const left = tasks.openDecisions().filter((d) => d.taskId === taskId && !auto.has(d.id));
   const needsYou =
-    !info.retry && (NEEDS_YOU.has(name) || (parsed && (parsed.actions.length > 0 || parsed.yours.length > 0)) || (NEEDS_YOU.has(status) && (left.length > 0 || !auto.size)));
-  // `todos`: the new to-dos' text, which the app says in this outcome's notification, or on their own when it sends none (relay on).
-  bus.broadcast("outcome", { taskId, name, status, text, title, needsYou, notify: !on && !info.retry, todos: todos.map((t) => one(t.text, 300)) });
-  bus.broadcast("inbox", inbox());
-  bus.broadcast("runs", { runs: store.listRunSummaries() });
-
-  const resumes = on && recovers(taskId, name);
-  // Resumed now, its Resume item closes at once: the orchestrator hears neither.
-  if (on) relayOutcome(taskId, name, { status, text: resumes && info.resumed ? info.resumed : text, title, parsed, decisions: resumes ? [] : created, auto });
+    !info.retry && !resumes && (NEEDS_YOU.has(name) || (parsed && (parsed.actions.length > 0 || parsed.yours.length > 0)) || (NEEDS_YOU.has(status) && (left.length > 0 || !auto.size)));
+  if (on && relayOutcome(taskId, name, { status, text: resumes && info.resumed ? info.resumed : text, title, parsed, decisions: created, auto, mine })) {
+    tasks.holdDecisions(created.filter((d) => d.kind === "question" && !auto.has(d.id) && !mine.has(d.id)).map((d) => d.id), orchestratorFor(taskId));
+  }
+  // Relay on, the outcome notifies nobody; a question only you answer is in Needs you now, so it's announced as new.
+  const yoursNow = created.filter((d) => mine.has(d.id));
+  if (on && yoursNow.length) announce(taskId, "question", yoursNow.map((d) => tasks.parseAsk(d.text).question));
   for (const [id, answer] of auto) {
     decide(id, { answer, by: "auto" })
       .then(() => log(`answered "${one(tasks.parseAsk(created.find((d) => d.id === id).text).question, 100)}" with ${answer}`, { taskId }))
       .catch((e) => tasks.appendEvent({ taskId, name: "auto-answer-failed", text: e.message }));
   }
+  // `todos`: the new to-dos' text, which the app says in this outcome's notification, or on their own when it sends none (relay on).
+  bus.broadcast("outcome", { taskId, name, status, text, title, needsYou, notify: !on && !info.retry, todos: todos.map((t) => one(t.text, 300)) });
+  bus.broadcast("inbox", inbox());
+  bus.broadcast("runs", { runs: store.listRunSummaries() });
   if (name === "report") tasks.writeMeta(taskId, { autoRecoveries: 0 });
   else if (resumes) autoRecover(taskId, { restart: !!info.restart }).catch((e) => tasks.appendEvent({ taskId, name: "auto-recover-failed", text: e.message }));
 }
@@ -239,43 +252,67 @@ async function autoRecover(taskId, { restart = false } = {}) {
 
 /* ----------------------------------------------------------------- relay */
 
-function relayText(taskId, name, { status, text, title, parsed, decisions, auto }) {
+function relayText(taskId, name, { status, text, title, parsed, decisions, auto, mine }) {
   const lines = [`[harness] OUTCOME ${name} · task ${taskId} · "${title}"`, `status: ${status}`, text];
   if (parsed) {
     if (/^https?:\/\//.test(parsed.fields.pr || "")) lines.push(`PR: ${parsed.fields.pr}`);
     if (parsed.questions.length) lines.push(`open questions: ${parsed.questions.length}`);
     if (parsed.actions.length) lines.push(`action requests: ${parsed.actions.length}`);
     if (parsed.yours.length) lines.push(`for ${USER} to do: ${parsed.yours.length} (to-dos in the Inbox)`);
+    // Its Notes are for you and the other workers: never in the Inbox, so they're here.
+    if ((parsed.notes || []).length) lines.push("notes:", ...parsed.notes.map((n) => `- ${one(n, 300)}`));
   }
-  if (decisions && decisions.length) lines.push(`Inbox: ${decisions.map((d) => `${d.id} (${d.kind}${auto && auto.has(d.id) ? `, Bridge answered ${auto.get(d.id)}` : ""})`).join(", ")}`);
+  if (decisions && decisions.length) lines.push(`Inbox: ${decisions.map((d) => `${d.id} (${d.kind}${auto && auto.has(d.id) ? `, Bridge answered ${auto.get(d.id)}` : mine && mine.has(d.id) ? `, ${USER}'s own call: leave it to them` : ""})`).join(", ")}`);
   // How to relay, and where the report is, are in the orchestrator's prompt.
   return lines.join("\n");
 }
 
-/** An outcome of a worker relay covers, as a turn in its project's orchestrator. */
+/** An outcome of a worker relay covers, as a turn in its project's orchestrator; true once it's sent. */
 function relayOutcome(taskId, name, info) {
   // A report rewritten with the same status, TL;DR and asks says nothing new,
   // and relaying it is a whole orchestrator turn (its instructions and roster
   // included) for a no-op.
   const key = relayKey(name, info);
-  if ((tasks.readMeta(taskId) || {}).lastRelay === key) return;
+  if ((tasks.readMeta(taskId) || {}).lastRelay === key) return false;
   tasks.writeMeta(taskId, { lastRelay: key });
-  send(orchestratorFor(taskId), relayText(taskId, name, info));
+  return send(orchestratorFor(taskId), relayText(taskId, name, info));
+}
+
+/**
+ * The orchestrator `orch` has run its relay turns and nothing is left in its
+ * queue, or its project's relay went off (none: a restart ended every turn):
+ * the report questions relay held for it and it left open are yours now, in
+ * Needs you as new, each announced and logged.
+ */
+function release(orch) {
+  const left = tasks.releaseDecisions(orch);
+  if (!left.length) return;
+  const byTask = new Map();
+  for (const d of left) {
+    const q = one(tasks.parseAsk(d.text).question, 300);
+    byTask.set(d.taskId, [...(byTask.get(d.taskId) || []), q]);
+    log(`left "${one(q, 100)}" for you`, { taskId: d.taskId });
+  }
+  for (const [taskId, qs] of byTask) announce(taskId, "question", qs);
+  bus.broadcast("inbox", inbox());
+  bus.broadcast("runs", { runs: store.listRunSummaries() });
 }
 
 /** What a relay says, minus Inbox ids (new on every report even when the asks are the same). */
 function relayKey(name, { status, text, parsed }) {
   const p = parsed || { fields: {}, questions: [], actions: [], yours: [] };
-  const raw = [name, status, text, p.fields.pr || "", p.questions.join("\n"), p.actions.join("\n"), (p.yours || []).join("\n")].join("\u0001");
+  const raw = [name, status, text, p.fields.pr || "", p.questions.join("\n"), p.actions.join("\n"), (p.yours || []).join("\n"), (p.notes || []).join("\n")].join("\u0001");
   return crypto.createHash("sha1").update(raw).digest("hex").slice(0, 16);
 }
 
-/** A turn in an orchestrator chat from Bridge, queued behind one already running. */
+/** A turn in an orchestrator chat from Bridge, queued behind one already running; false when it couldn't go. */
 function send(orch, text) {
   try {
     jobs.startFollowup(orch, text, { config: store.readConfig(), role: "relay", label: "relay", queue: true });
+    return true;
   } catch (e) {
     tasks.appendEvent({ taskId: ORCH, name: "relay-failed", text: e.message });
+    return false;
   }
 }
 
@@ -392,6 +429,9 @@ const RATE = /rate[ -]?limit|too many requests/i;
 
 async function onJobEnd(e) {
   const { runId, role, why, result, stderr, reportHashBefore, mode } = e;
+  if (stuck.ended(runId)) bus.broadcast("inbox", inbox());
+  // Stopped to restart its agent: server/upgrades.js resumes it in its own session.
+  if (e.restarting) return;
   const failed = !!(result && result.failed);
   // A turn that ended well, or one you stopped, ends any retry waiting here.
   if (!failed || why === "stopped") forget(runId);
@@ -400,14 +440,15 @@ async function onJobEnd(e) {
   if (role === "orchestrator" || e.kind === "compact") {
     // Its failed turn goes again once its agent answers, ahead of what's queued.
     if (role === "orchestrator" && passes) return agentFailed(runId, result, { retry: true });
-    jobs.drain(runId);
+    // Nothing queued behind it, so every relay turn has run: what relay held for it and it left is yours.
+    if (!jobs.drain(runId) && role === "orchestrator") release(runId);
     return;
   }
   const meta = tasks.readMeta(runId) || {};
 
   if (why === "stopped") {
     tasks.writeMeta(runId, { status: "stopped" });
-    tasks.appendEvent({ taskId: runId, name: "stopped", text: "stopped from the dashboard" });
+    tasks.appendEvent({ taskId: runId, name: "stopped", text: "its turn was stopped before it finished" });
     bus.broadcast("inbox", inbox());
     // A stop with a message behind it (interrupt and send) starts that next.
     jobs.drain(runId);
@@ -642,10 +683,11 @@ async function hasWork(meta) {
 
 /**
  * A plan-mode turn of a worker relay covers ended still in plan mode: its
- * plan is in its last reply (Codex, Cursor and Devin have no live approval;
- * Claude's comes as ExitPlanMode, approved mid-turn in jobs.js). Bridge
- * approves it: the chat goes to its working mode and builds. False when it
- * isn't relay's to approve, or the chat left plan mode meanwhile.
+ * plan is in its last reply (Cursor has no live approval, and a Claude,
+ * Codex or Devin turn may end without proposing one; a proposed plan comes
+ * as ExitPlanMode, approved mid-turn in jobs.js). Bridge approves it: the
+ * chat goes to its working mode and builds. False when it isn't relay's to
+ * approve, or the chat left plan mode meanwhile.
  */
 function approvePlan(taskId) {
   const run = store.loadRun(taskId);
@@ -662,6 +704,63 @@ function approvePlan(taskId) {
     tasks.appendEvent({ taskId, name: "followup-failed", text: e.message });
     return false;
   }
+}
+
+/* ----------------------------------------------------------------- stuck */
+
+/** When Devin last wrote to a turn's session, by its own store: the stuck watch's second witness. */
+const devinSeen = (t) => (t.agent === "devin" && t.session ? require("./history").devinActivity(t.session) : 0);
+
+/** The tick's look for turns that stopped moving (server/stuck.js). */
+function checkStuck() {
+  const { raised, changed } = stuck.step(jobs.turns(), Date.now(), devinSeen);
+  for (const runId of raised) raiseStuck(runId);
+  if (changed || raised.length) bus.broadcast("inbox", inbox());
+}
+
+/**
+ * A turn newly stuck, once: an event in Activity and one notification (the
+ * app's `stuck`) or, for a worker relay covers, an OUTCOME to its
+ * orchestrator instead, which can `bridge relaunch` it (unstick). Its turn
+ * still runs, so nothing else changes: no status, chat line or Inbox ask.
+ */
+function raiseStuck(runId) {
+  const s = stuck.get(runId);
+  if (!s) return;
+  const title = titleOf(runId);
+  const on = covered(runId);
+  tasks.appendEvent({ taskId: runId, name: "stuck", text: s.text });
+  if (on) {
+    stuck.relayed(runId);
+    send(orchestratorFor(runId), relayText(runId, "stuck", { status: (tasks.readMeta(runId) || {}).status || "working", text: s.text, title }));
+  }
+  bus.broadcast("stuck", { taskId: runId, title, kind: s.kind, text: s.text, notify: !on });
+}
+
+/**
+ * Resume a stuck turn (Inbox › Stuck's Resume, the orchestrator's `bridge
+ * relaunch`): stopped, then picked up in the same session, the note ahead of
+ * whatever waited behind it (jobs.interrupt).
+ */
+function unstick(runId, { note = "", by = "" } = {}) {
+  const s = stuck.get(runId);
+  if (!s || !jobs.isRunning(runId)) throw new Error("that chat isn't stuck");
+  const who = by === "orchestrator" ? "the orchestrator" : USER;
+  const where = worker(tasks.readMeta(runId)) ? ": check the worktree's git status and your report, then continue toward the definition of done" : "";
+  const poll = s.kind === "long" ? " If you were waiting on something (CI, a review), don't poll: say where it stands and end the turn." : "";
+  stuck.resumed(runId);
+  const out = jobs.interrupt(runId, `[harness] Your last turn was stuck (${s.text}), so ${who} stopped it. Pick up where you left off${where}.${poll}${note ? ` ${note}` : ""}`, { config: store.readConfig(), role: "harness", label: "resume" });
+  if (by === "orchestrator" && covered(runId)) log("stopped a stuck turn and resumed it", { taskId: runId, by });
+  else tasks.appendEvent({ taskId: runId, name: "resumed", text: `${who} stopped the stuck turn and resumed it` });
+  bus.broadcast("inbox", inbox());
+  return out;
+}
+
+/** Leave a stuck turn running (Dismiss): it isn't listed again until it ends. */
+function dismissStuck(runId, turn = "") {
+  if (!stuck.dismiss(runId, turn)) throw new Error("that chat isn't stuck");
+  bus.broadcast("inbox", inbox());
+  return { dismissed: true };
 }
 
 /* -------------------------------------------------------------- capacity */
@@ -729,7 +828,8 @@ async function spawnTask({ repo, title, brief, branch, unique = false, base = ""
   tasks.appendEvent({ taskId: id, name: "spawned", text: `${t} · ${wt.branch} in ${wt.worktree}${wt.copied ? ` · ${wt.copied} file(s) from .worktreeinclude` : ""}` });
 
   // Held: a restart is waiting for the running turns, and the next server starts it.
-  const state = !start ? "created" : jobs.startTask(id, { config: store.readConfig() }) ? "started" : "held";
+  // One waiting seconds for its agent's update to be in place counts as started.
+  const state = !start ? "created" : jobs.startTask(id, { config: store.readConfig() }) || !jobs.held() ? "started" : "held";
   bus.broadcast("runs", { runs: store.listRunSummaries() });
   bus.broadcast("inbox", inbox());
   return { taskId: id, state, worktree: wt.worktree, branch: wt.branch, brief: p.brief };
@@ -804,7 +904,7 @@ async function spawnSlack(runId, { words = "", title = "" } = {}) {
     store.saveRun(run);
   }
   run = store.loadRun(runId);
-  const state = jobs.startTask(runId, { config: store.readConfig() }) ? "started" : "held";
+  const state = jobs.startTask(runId, { config: store.readConfig() }) || !jobs.held() ? "started" : "held";
   bus.broadcast("runs", { runs: store.listRunSummaries() });
   return { taskId: runId, state, worktree: (run.opts || {}).workdir || "" };
 }
@@ -919,7 +1019,8 @@ async function followup(id, raw, { mode = "", schedule = "" } = {}) {
 
 /* -------------------------------------------------------------- relaunch */
 
-async function relaunch(taskId, note = "", { event = true } = {}) {
+async function relaunch(taskId, note = "", { event = true, by = "" } = {}) {
+  if (jobs.isRunning(taskId) && stuck.get(taskId)) return unstick(taskId, { note, by });
   if (jobs.isRunning(taskId)) throw new Error("that worker is running; send a follow-up instead");
   const run = store.loadRun(taskId);
   if (!run) throw new Error("unknown task");
@@ -1131,7 +1232,10 @@ async function fork(runId, { message = "", files = "now" } = {}) {
 }
 
 /** Carry on after a turn that stopped or failed partway: a worker relaunches, any other chat gets a nudge to pick up. `note`: why, when Bridge does it. */
-async function resume(runId, { note = "" } = {}) {
+async function resume(runId, { note = "", turn = "" } = {}) {
+  // From a Stuck card: only the turn it showed, never one that started since.
+  if (turn && !(jobs.isRunning(runId) && stuck.get(runId, turn))) throw new Error("that stuck turn already ended");
+  if (jobs.isRunning(runId) && stuck.get(runId)) return unstick(runId, { note });
   if (jobs.isRunning(runId)) throw new Error("it's already running");
   // Yours (or Bridge's own retry): it goes now, not behind a wait for the agent.
   jobs.awaitAgent(runId, false);
@@ -1201,9 +1305,10 @@ function plan(taskId, op, args = []) {
 /**
  * Answer a decision. A question's answer goes back to its worker as a
  * follow-up in your words; "do it" on an action sends the worker to make
- * the call, which the guard then puts to you as an exact-payload approval.
+ * the call, which its own mode may still put to you.
  * `by`: "orchestrator" or "worker" from bin/bridge, "auto" from relay, ""
- * from the app, where dismissing an ask moves it to your to-dos.
+ * from the app, whose `todo` (Move to To-dos) closes it into your to-dos;
+ * `dismiss` only closes it.
  */
 async function decide(id, { answer = "", action = "answer", by = "" } = {}) {
   const d = tasks.decisions().find((x) => x.id === id);
@@ -1211,15 +1316,23 @@ async function decide(id, { answer = "", action = "answer", by = "" } = {}) {
   // The orchestrator's asks and a chat's own are yours: no session answers
   // them, and the orchestrator only withdraws its own (you answered in its chat).
   if (by && d.from && !(action === "dismiss" && by === "orchestrator" && d.from === "orchestrator")) throw Object.assign(new Error(`${id} is ${USER}'s to answer, in the Inbox`), { forbidden: true });
-  const rec = await settle(d, { answer, action, by });
-  // An ask you dismiss moves to your to-dos, to tick off later.
-  if (!by && action === "dismiss" && ["question", "action"].includes(d.kind) && (d.state === "open" || d.state === "deferred")) {
-    tasks.addTodo({ key: `dismissed:${d.id}`, text: d.text, taskId: d.taskId, kind: d.kind, decisionId: d.id });
+  if (action === "todo" && (by || !["question", "action"].includes(d.kind))) throw Object.assign(new Error(`only ${USER} moves a question or approval to their to-dos`), { forbidden: true });
+  // Settled stays settled: a dismissed ask is never answered after all.
+  if (d.state !== "open" && d.state !== "deferred") throw Object.assign(new Error(`${id} is already ${d.state}`), { refused: true });
+  // Relay never answers one that deletes, rewrites or publishes your data, or is your own call: you do, in the Inbox.
+  if ((by === "auto" || by === "orchestrator") && !["dismiss", "defer"].includes(action) && d.kind === "question" && covered(d.taskId) && relay.yours(tasks.parseAsk(d.text), { user: USER })) {
+    throw Object.assign(new Error(`${id} is ${USER}'s own call (it deletes, rewrites or publishes their data, or the worker says so): ${USER} answers it in the Inbox`), { forbidden: true });
   }
-  // What the orchestrator settles for a worker relay covers goes in Activity.
-  if (by === "orchestrator" && covered(d.taskId)) {
+  const rec = await settle(d, { answer, action, by });
+  // Move to To-dos: the ask closes and waits in your to-dos, to tick off later. A plain dismiss just closes it.
+  if (action === "todo") tasks.addTodo({ key: `dismissed:${d.id}`, text: d.text, taskId: d.taskId, kind: d.kind, decisionId: d.id });
+  // What the orchestrator settles goes in Activity: a relay line for a worker relay covers; else its
+  // answers are `decided` lines (settle), and a dismissal or deferral it makes for you is logged here.
+  if (by === "orchestrator") {
     const q = `"${one(tasks.parseAsk(d.text).question, 100)}"`;
-    log(action === "dismiss" ? `dismissed ${q}` : action === "defer" ? `deferred ${q} to ${answer}` : `answered ${q}${answer ? ` with ${one(answer, 120)}` : ""}`, { taskId: d.taskId, by });
+    const did = action === "dismiss" ? `dismissed ${q}` : action === "defer" ? `deferred ${q} to ${answer}` : `answered ${q}${answer ? ` with ${one(answer, 120)}` : ""}`;
+    if (covered(d.taskId)) log(did, { taskId: d.taskId, by });
+    else if (action === "dismiss" || action === "defer") tasks.appendEvent({ taskId: d.taskId, name: action === "dismiss" ? "dismissed" : "deferred", text: `the orchestrator ${did}` });
   }
   return rec;
 }
@@ -1241,7 +1354,7 @@ function ask({ by, question, why = "", options = [] }) {
   const taskId = orchestratorOf(by);
   const q = one(question, 500);
   if (!q) throw new Error("an ask needs a question");
-  const opts = options.map((o) => one(o, 300)).filter(Boolean).slice(0, 8);
+  const opts = options.map((o) => one(o, 300).replace(/^\(?[A-H][).:]\s+/, "")).filter(Boolean).slice(0, 8);
   const text = [q, why && `Why: ${one(why, 1000)}`, ...opts.map((o, i) => `${"ABCDEFGH"[i]}) ${o}`)].filter(Boolean).join("\n");
   const r = tasks.addDecision({ taskId, kind: "question", text, from: "orchestrator" });
   if (!r.duplicate) {
@@ -1268,7 +1381,7 @@ function todo({ by, text }) {
 
 async function settle(d, { answer, action, by }) {
   const id = d.id;
-  if (action === "dismiss") return tasks.updateDecision(id, { state: "dismissed" });
+  if (action === "dismiss" || action === "todo") return tasks.updateDecision(id, { state: "dismissed", ...(action === "todo" ? { toTodos: true } : {}), ...(by ? { by } : {}) });
   if (action === "defer") {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(answer)) throw new Error("defer takes a date: YYYY-MM-DD");
     return tasks.updateDecision(id, { state: "deferred", deferUntil: answer });
@@ -1281,7 +1394,7 @@ async function settle(d, { answer, action, by }) {
   const msg = d.from
     ? `[harness] ${USER} answered in the Inbox:\n"""\n${d.text}\n"""\nAnswer, in ${USER}'s words: ${answer}`
     : d.kind === "action"
-      ? `[harness] ${USER} approved your action request:\n"""\n${d.text}\n"""\n${answer ? `${USER} adds: ${answer}\n` : ""}Make exactly this write now (the harness will show ${USER} the exact payload once more), then update your report.`
+      ? `[harness] ${USER} approved your action request:\n"""\n${d.text}\n"""\n${answer ? `${USER} adds: ${answer}\n` : ""}Make exactly this write now, then update your report.`
       : relayed
         ? `[harness] Relay is on, so ${by === "auto" ? "Bridge took the recommended option for" : "the orchestrator answered"} your open question:\n"""\n${d.text}\n"""\nAnswer: ${answer}\n\nContinue, then update your report.`
         : `[harness] ${USER} answered your open question:\n"""\n${d.text}\n"""\nAnswer, in ${USER}'s words: ${answer}\n\nContinue, then update your report.`;
@@ -1297,11 +1410,11 @@ async function settle(d, { answer, action, by }) {
  * The Inbox's bulk actions (its sidebar row's menu and the page's ⋯), on
  * exactly the items you confirmed: `ids` are decision ids and live prompts'
  * askIds, each judged again here, and nothing that arrived since is touched.
- *   approve      allows Claude Code's own prompts once (`routine`); a write
- *                the guard puts to you on its exact payload, a deletion and
- *                every action request stay for you, one by one
+ *   approve      allows routine prompts once (`routine`); an outward or
+ *                destructive write, a deletion and every action request
+ *                stay for you, one by one
  *   deny         denies every live prompt and declines every action request
- *                (to your Decisions, as Decline does)
+ *                (dismissed, as Decline does)
  *   recommended  answers each report question that has one recommended
  *                option with it (`pick`), as relay does
  * Counts what it did: `prompts` and `asks` acted on, `skipped` (not this
@@ -1326,7 +1439,7 @@ async function bulk(action, ids = []) {
     else await run("prompts", () => jobs.answerAsk(p.runId, p.askId, { behavior: action === "approve" ? "allow" : "deny" }));
   }
   for (const d of asks) {
-    const answer = action === "recommended" && relay.pick(d.kind, tasks.parseAsk(d.text));
+    const answer = action === "recommended" && relay.pick(d.kind, tasks.parseAsk(d.text), { user: USER });
     if (action === "deny" ? d.kind !== "action" : !answer) out.skipped++;
     else await run("asks", () => decide(d.id, answer ? { answer } : { action: "dismiss" }));
   }
@@ -1467,8 +1580,10 @@ async function archive(id, on = true, { deleteWorktree = false, force = false } 
 /**
  * Settings › Sessions "Auto-archive merged chats": archive a chat once its PR
  * has been merged for `autoArchiveDays` (0 = off). Takes the pulls feed
- * (sources.pulls()); a chat that is running or was unarchived by hand is left
- * alone. Worktrees stay on disk. Returns the ids it archived.
+ * (sources.pulls()); only a Done chat goes (server/status.js: never one
+ * running, asking you or whose Linear issue is still open), never a pinned
+ * one, nor one unarchived by hand. Worktrees stay on disk. Returns the ids it
+ * archived.
  */
 async function autoArchive(pulls, nowMs = Date.now()) {
   const days = cfg().autoArchiveDays;
@@ -1479,11 +1594,13 @@ async function autoArchive(pulls, nowMs = Date.now()) {
   if (!mergedAt.size) return [];
   const done = [];
   for (const s of store.listRunSummaries()) {
-    if (s.archived || s.kind === "orchestrator" || projects.isOrchestrator(s.runId) || !s.prUrl) continue;
+    if (s.archived || s.pinned || s.status !== "done" || s.kind === "orchestrator" || projects.isOrchestrator(s.runId) || !s.prUrl) continue;
     const at = mergedAt.get(norm(s.prUrl));
     if (!at || nowMs - at < days * 86400_000 || jobs.isRunning(s.runId)) continue;
     const run = store.loadRun(s.runId);
     if (!run || run.unarchivedAt) continue;
+    // Only its own PR counts: one it shows for its Linear issue isn't its work landing.
+    if (!store.prLinks(run, tasks.readMeta(s.runId)).some((u) => norm(u) === norm(s.prUrl))) continue;
     try {
       // No deleteWorktree: auto-archive leaves the worktree on disk.
       await archive(s.runId, true);
@@ -1531,6 +1648,33 @@ function status() {
   });
 }
 
+const OUTCOME_LEAD = new RegExp(`^(?:${[...NEEDS_YOU].join("|")}):\\s+(?=\\S)`);
+function shownAsk(text) {
+  const ask = tasks.parseAsk(text);
+  const q = ask.question.replace(OUTCOME_LEAD, "");
+  return { ...ask, question: q === ask.question ? q : q[0].toUpperCase() + q.slice(1) };
+}
+
+/** A question relay holds for its orchestrator, while relay still covers its chat. */
+const held = (d) => !!d.heldBy && covered(d.taskId);
+
+/**
+ * A report's questions and action requests as the Inbox has them, in the
+ * report's order (`GET /api/tasks/:id`, the Details panel's cards): each its
+ * latest decision's id, state, answer and who settled it (`by`; `relay` when
+ * relay held it or answered it, `held` while it still does), or null.
+ */
+function reportAsks(taskId, parsed) {
+  const mine = tasks.decisions().filter((d) => d.taskId === taskId && !d.from);
+  const find = (kind, text) => {
+    const d = mine.findLast((x) => x.kind === kind && tasks.askText(x.text) === tasks.askText(String(text).slice(0, 4000)));
+    if (!d) return null;
+    const open = d.state === "open" || d.state === "deferred";
+    return { id: d.id, state: d.state, answer: d.answer || "", by: d.by || "", relay: d.by === "auto" || (d.by === "orchestrator" && !!d.heldBy) || (open && held(d)), held: open && held(d), toTodos: !!d.toTodos };
+  };
+  return { questions: (parsed.questions || []).map((q) => find("question", q)), actions: (parsed.actions || []).map((a) => find("action", a)) };
+}
+
 function inbox() {
   const titles = new Map();
   const t = (id) => {
@@ -1538,21 +1682,29 @@ function inbox() {
     return titles.get(id);
   };
   // `pick`: the answer Answer All with Recommended sends, for a question with one recommended option.
-  const decisions = tasks.openDecisions().map((d) => {
-    const ask = tasks.parseAsk(d.text);
-    return { ...d, ...ask, pick: relay.pick(d.kind, ask) || "", title: t(d.taskId) };
+  const open = tasks.openDecisions().map((d) => {
+    const ask = shownAsk(d.text);
+    return { ...d, ...ask, pick: relay.pick(d.kind, ask, { user: USER }) || "", title: t(d.taskId) };
   });
-  const todos = tasks.todos().filter((x) => !x.done).map((x) => ({ ...x, ...tasks.parseAsk(x.text), title: x.taskId ? t(x.taskId) : "" }));
+  // Needs you: what waits on you. `relaying`: report questions the orchestrator is settling (held while relay is on).
+  const decisions = open.filter((d) => !held(d));
+  const relaying = open.filter(held);
+  const todos = tasks.todos().filter((x) => !x.done).map((x) => ({ ...x, ...shownAsk(x.text), title: x.taskId ? t(x.taskId) : "" }));
   // Allow/deny prompts live sessions are blocked on, answered with POST /api/runs/:id/answer.
   const permissions = (env.demo ? require("./demo").permissions() : jobs.pendingPermissions()).map((p) => ({ ...p, title: p.title || t(p.runId) }));
   // Memory proposals waiting on approval, in every project.
   const memory = require("./memory").pending();
+  // Turns that stopped moving (Inbox › Stuck); `relay`: its orchestrator has it.
+  // `relay` only while relay still covers the chat: switched off, the turn is yours again.
+  const stalled = (env.demo ? require("./demo").stuck() : stuck.list().map((s) => ({ ...s, relay: s.relay && covered(s.runId) }))).map((s) => ({ ...s, title: t(s.runId) }));
   return {
     decisions,
+    relaying,
     todos,
     permissions,
     memory,
-    counts: { decisions: decisions.length, todos: todos.length, permissions: permissions.length, memory: memory.length },
+    stuck: stalled,
+    counts: { decisions: decisions.length, todos: todos.length, permissions: permissions.length, memory: memory.length, stuck: stalled.filter((s) => !s.relay).length },
   };
 }
 
@@ -1634,7 +1786,7 @@ async function explain({ orchestrator = "", runId = "" } = {}) {
   const title = one(titleOf(id), 80);
   const text = skill
     ? `/explain ${[link, `(Bridge: chat ${id}, "${title}"; \`${jobs.BRIDGE} read ${id}\` has its transcript.)`].filter(Boolean).join("\n")}`
-    : `Explain chat ${id} ("${title}") to me in plain language; read it with \`${jobs.BRIDGE} read ${id}\`${link ? ` (${link})` : ""}. ${EXPLAIN} If a diagram or page explains it better than text, also make one: a file in \`${require("./artifacts").dirOf(orchestrator)}/\`, then \`${jobs.BRIDGE} artifact <file>\`.`;
+    : `Explain chat ${id} ("${title}") to me in plain language; read it with \`${jobs.BRIDGE} read ${id}\`${link ? ` (${link})` : ""}. ${EXPLAIN}`;
   const out = jobs.startFollowup(orchestrator, text, { config, role: "user", label: "explain", queue: true });
   return { runId: orchestrator, queued: !!(out && out.queued) };
 }
@@ -1650,6 +1802,8 @@ const RESTARTED = "stopped by a server restart (the session didn't crash)";
  */
 function recover() {
   ensureOrchestrator();
+  // No orchestrator turn survived the restart: what relay held is yours.
+  release();
   for (const m of tasks.list()) {
     if (m.status === "cleaned" || m.archived) continue;
     const r = tasks.readReport(m.id);
@@ -1681,6 +1835,8 @@ function start() {
   started = true;
   fs.mkdirSync(tasks.DIR, { recursive: true });
   jobs.events.on("end", (e) => onJobEnd(e).catch((err) => console.error("harness: job end handling failed:", err)));
+  // An orchestrator done with its turns but kept open for background work: what relay held for it is yours now.
+  jobs.events.on("idle", (e) => e.role === "orchestrator" && release(e.runId));
   jobs.events.on("start", (e) => e.role !== "orchestrator" && e.kind !== "compact" && settleChatAsks(e.runId));
   // A live prompt relay took on its own (jobs.onAsk) goes in Activity.
   jobs.events.on("auto", (e) => {
@@ -1692,6 +1848,7 @@ function start() {
   let archivedAt = 0;
   setInterval(() => {
     checkRetries();
+    checkStuck();
     // Merged PRs move slowly: look every ten minutes, off the feed's cache.
     if (cfg().autoArchiveDays && Date.now() - archivedAt > 600_000) {
       archivedAt = Date.now();
@@ -1720,6 +1877,7 @@ module.exports = {
   retry,
   fork,
   resume,
+  dismissStuck,
   declare,
   decide,
   ask,
@@ -1731,6 +1889,8 @@ module.exports = {
   worktreeState,
   status,
   inbox,
+  reportAsks,
+  release,
   titleOf,
   catchup,
   brief,

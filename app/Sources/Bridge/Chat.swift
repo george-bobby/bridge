@@ -335,7 +335,8 @@ private struct TranscriptScroll: View {
         let run = box.run, lo = box.from
         let messages = run["messages"].array
         let total = lo + messages.count
-        let from = window.start(box)
+        let full = model.toolsInFull
+        let from = window.start(box, full: full)
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 26.z) {
@@ -353,7 +354,7 @@ private struct TranscriptScroll: View {
                     ForEach(from..<total, id: \.self) { i in
                         // Equatable: while a reply streams only its own
                         // message re-renders, not every one above it.
-                        MessageView(m: messages[i - lo], who: who, channel: channel, runId: runId, last: i == lastTurn)
+                        MessageView(m: messages[i - lo], who: who, channel: channel, runId: runId, last: i == lastTurn, full: full)
                             .equatable()
                             .background(FlashMark(flash: nav.flash, index: i))
                     }
@@ -424,10 +425,12 @@ struct MessageView: View, Equatable {
     let runId: String
     /// The chat's latest reply: a failed one offers Retry and Resume.
     var last = false
+    /// Settings › General › Show tool calls in full (Fold.swift).
+    var full = false
 
     var body: some View {
         switch m["role"].string {
-        case "assistant": AssistantMessage(m: m, runId: runId, last: last)
+        case "assistant": AssistantMessage(m: m, runId: runId, last: last, full: full)
         case "event": EventLine(m: m)
         case "relay", "harness": HarnessMessage(m: m)
         default: UserMessage(m: m, who: who, channel: channel, runId: runId)
@@ -493,6 +496,7 @@ struct AssistantMessage: View {
     let m: JSON
     let runId: String
     var last = false
+    var full = false
     @StateObject private var hover = Box(false)
 
     var body: some View {
@@ -508,15 +512,7 @@ struct AssistantMessage: View {
                     }
                 let steps = m["steps"].array
                 if steps.isEmpty && !m["text"].string.isEmpty { MarkdownText(text: m["text"].string) }
-                let tasks = m["tasks"].array
-                if steps.count > 12 {
-                    // A long reply's steps are built as they scroll into view:
-                    // one with a couple of hundred tool calls stalled the
-                    // transcript every time it came on screen.
-                    LazyVStack(alignment: .leading, spacing: 10.z) { stepViews(steps, tasks, live: state == "running") }
-                } else {
-                    stepViews(steps, tasks, live: state == "running")
-                }
+                StepList(steps: steps, tasks: m["tasks"].array, runId: runId, live: state == "running", full: full)
                 footer(state, steps: steps)
                 if last && (state == "error" || state == "stopped") { TurnRecovery(runId: runId, message: m["id"].string, retry: m["kind"].string != "compact") }
             }
@@ -524,10 +520,6 @@ struct AssistantMessage: View {
         }
         .contentShape(Rectangle())
         .hoverBox(hover)
-    }
-
-    func stepViews(_ steps: [JSON], _ tasks: [JSON], live: Bool) -> some View {
-        ForEach(Array(steps.enumerated()), id: \.offset) { _, s in StepView(step: s, runId: runId, tasks: tasks, live: live).equatable() }
     }
 
     @ViewBuilder func footer(_ state: String, steps: [JSON]) -> some View {
@@ -643,6 +635,8 @@ struct StepView: View, Equatable {
     var tasks: [JSON] = []
     /// Its turn is still running: a tool call without a result is in flight.
     var live = false
+    /// An edit's diff waits for a click (its tool calls are folded), unless it waits on your approval.
+    var closedEdits = false
 
     /// The task this tool call started, if it started one.
     var task: AgentTask? {
@@ -665,7 +659,7 @@ struct StepView: View, Equatable {
             ArtifactCard(artifact: Artifact(step), runId: runId)
         case "tool":
             VStack(alignment: .leading, spacing: 8.z) {
-                if let t = task { TaskCard(task: t, runId: runId) } else { ToolView(step: step, live: live) }
+                if let t = task { TaskCard(task: t, runId: runId) } else { ToolView(step: step, live: live, closed: closedEdits && step["ask"]["state"].string != "pending") }
                 if !step["ask"].isNull { AskCard(ask: step["ask"], runId: runId) }
             }
         default:
@@ -712,9 +706,15 @@ struct ToolView: View {
     /// Its turn is still running.
     var live = false
     @StateObject private var open = Box(false)
-    /// Edits show their diff until you fold it.
-    @StateObject private var folded = Box(false)
+    /// Edits show their diff until you fold it, or (`closed`) once you open it.
+    @StateObject private var folded: Box<Bool>
     @StateObject private var hover = Box(false)
+
+    init(step: JSON, live: Bool = false, closed: Bool = false) {
+        self.step = step
+        self.live = live
+        _folded = StateObject(wrappedValue: Box(closed))
+    }
 
     var body: some View {
         let name = step["name"].string
@@ -835,11 +835,13 @@ struct EventLine: View {
 
 struct HarnessMessage: View {
     let m: JSON
+    /// What relay settled for the session (an answer, an approved plan) reads as relay's.
+    var relay: Bool { m["text"].string.hasPrefix("[harness] Relay is on") }
     var body: some View {
         VStack(alignment: .leading, spacing: 6.z) {
             HStack(spacing: 6.z) {
-                Image(systemName: "arrow.triangle.turn.up.right.diamond").font(T.ui(10.5))
-                Text("Bridge").font(T.ui(11.5, .medium))
+                Image(systemName: relay ? "arrow.triangle.swap" : "arrow.triangle.turn.up.right.diamond").font(T.ui(10.5))
+                Text(relay ? "Relay" : "Bridge").font(T.ui(11.5, .medium))
                 Spacer()
                 Text(Fmt.clock(m["ts"].double)).font(T.ui(11))
             }
@@ -1006,6 +1008,7 @@ struct Composer: View {
     @StateObject private var sending = Box(false)
     @StateObject private var dropping = Box(false)
     @StateObject private var barWidth = Box<CGFloat>(800)
+    @StateObject private var fit = ChipFit()
     @FocusState private var focused: Bool
 
     /// The one gap between the bar's controls, every one `B.regular` tall.
@@ -1082,19 +1085,14 @@ struct Composer: View {
     /// Inset 8pt, so the paperclip sits on the editor's text edge.
     var toolbar: some View {
         let agent = model.agentFor(runId)
+        let labels = chipLabels(agent)
         return HStack(spacing: Self.gap) {
             // A narrow split pane drops the chips' labels first, then scrolls
             // them rather than overflowing.
-            ViewThatFits(in: .horizontal) {
-                toolbarChips(agent, compact: false)
-                toolbarChips(agent, compact: false, access: true)
-                toolbarChips(agent, compact: true)
-                toolbarChips(agent, compact: true, bare: true)
-                ScrollView(.horizontal, showsIndicators: false) { toolbarChips(agent, compact: true, bare: true) }
-                    .scrollBounceBehavior(.basedOnSize)
-                    // Fades out under the trailing controls instead of a hard cut.
-                    .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.9), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
-            }
+            chips(agent, labels)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { fit.slot = $0; ChipFit.slots[runId == model.panelRun] = $0 }
+                .layoutPriority(1)
             Spacer(minLength: 0)
             if barWidth.v == 0 || barWidth.v >= 250.z { ContextButton(runId: runId, run: model.runData(runId), agent: agent, live: live, compact: barWidth.v > 0 && barWidth.v < 360.z) }
             if barWidth.v > 620.z && !(live && trimmedEmpty && items.isEmpty) { Text(keyHint).font(T.ui(11)).foregroundStyle(T.text3).fixedSize() }
@@ -1103,6 +1101,46 @@ struct Composer: View {
         }
         .padding(8.z)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth.v = $0 }
+    }
+
+    /// The labels the chips show, which are all their widths depend on.
+    func chipLabels(_ agent: AgentKind) -> ChipLabels {
+        let m = AgentModelPicker.labels(model, agent, value(agent == .claude ? "model" : "agentModel").string, effort: value("effort").string, fast: value("fast").bool, window: value("window").string)
+        return ChipLabels(agent: agent, model: m.label, detail: m.detail, access: AccessMode.of(value("permissionMode").string), zoom: Zoom.shared.factor)
+    }
+
+    /// The first of the chips' forms that fits, as `ViewThatFits` picks it.
+    /// It built and measured all five on every layout of the chat, a quarter
+    /// of what opening one cost; each form's width is measured once per
+    /// labels instead (`ChipFit`), and only the one that fits is built.
+    @ViewBuilder func chips(_ agent: AgentKind, _ labels: ChipLabels) -> some View {
+        if let widths = ChipFit.widths[labels] {
+            let slot = fit.slot > 0 ? fit.slot : ChipFit.slots[runId == model.panelRun] ?? 0
+            chipForm(agent, widths.firstIndex { $0 <= slot + 0.01 } ?? widths.count)
+        } else {
+            ViewThatFits(in: .horizontal) {
+                chipForm(agent, 0)
+                chipForm(agent, 1)
+                chipForm(agent, 2)
+                chipForm(agent, 3)
+                chipForm(agent, 4)
+            }
+            .background(alignment: .leading) { ChipMeasure(labels: labels, fit: fit).id(labels) }
+        }
+    }
+
+    @ViewBuilder func chipForm(_ agent: AgentKind, _ form: Int) -> some View {
+        switch form {
+        case 0: toolbarChips(agent, compact: false)
+        case 1: toolbarChips(agent, compact: false, access: true)
+        case 2: toolbarChips(agent, compact: true)
+        case 3: toolbarChips(agent, compact: true, bare: true)
+        default:
+            ScrollView(.horizontal, showsIndicators: false) { toolbarChips(agent, compact: true, bare: true) }
+                .scrollBounceBehavior(.basedOnSize)
+                // Fades out under the trailing controls instead of a hard cut.
+                .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.9), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
+        }
     }
 
     /// `access`: the access chip's label goes first, the model's effort and fast mode after,
@@ -1208,6 +1246,63 @@ struct Composer: View {
         remove(a)
         text.v = Attachment.inline(a, after: text.v)
         focused = true
+    }
+}
+
+/// What the composer's chips show: their forms' widths depend on nothing else.
+struct ChipLabels: Hashable {
+    let agent: AgentKind
+    let model: String
+    let detail: String
+    let access: AccessMode
+    let zoom: CGFloat
+}
+
+/// The width the composer's chips have, and each of their forms' widths
+/// (`Composer.chipForm`, the scrolling one aside) for the labels they show.
+@MainActor final class ChipFit: ObservableObject {
+    static var widths: [ChipLabels: [CGFloat]] = [:]
+    /// The last width the chat's and the panel's chips had: a new composer's
+    /// first guess, so opening a chat doesn't build a form it then swaps out.
+    static var slots: [Bool: CGFloat] = [:]
+    @Published var slot: CGFloat = 0
+    /// Bumped once a form's widths are in, to draw it.
+    @Published var measured = 0
+}
+
+/// The chips' four fixed forms as bare labels, out of sight, measured once.
+struct ChipMeasure: View {
+    let labels: ChipLabels
+    let fit: ChipFit
+    @StateObject private var seen = Box<[Int: CGFloat]>([:])
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            ForEach(0..<4, id: \.self) { form in
+                row(form)
+                    .fixedSize()
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { record(form, $0) }
+            }
+        }
+        .hidden()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    func row(_ form: Int) -> some View {
+        HStack(spacing: Composer.gap) {
+            ComposerChip(icon: "paperclip", text: "")
+            AgentModelPicker.chip(labels.agent, label: form == 3 ? "" : labels.model, detail: form >= 2 ? "" : labels.detail)
+            AccessPicker.chip(labels.access, compact: form >= 1)
+        }
+    }
+
+    func record(_ form: Int, _ w: CGFloat) {
+        seen.v[form] = w
+        guard seen.v.count == 4, ChipFit.widths[labels] == nil else { return }
+        if ChipFit.widths.count > 64 { ChipFit.widths.removeAll() }
+        ChipFit.widths[labels] = (0..<4).map { seen.v[$0] ?? .infinity }
+        fit.measured += 1
     }
 }
 

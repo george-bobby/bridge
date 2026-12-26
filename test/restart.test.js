@@ -212,7 +212,10 @@ test("asked by the app, the server exits once ready; forced, it cuts the turn of
   const relayed = await waitFor(async () => (await runOf(orch) || { messages: [] }).messages.find((m) => m.role === "relay" && m.text.includes(long.taskId)), 10000, "relayed");
   assert.match(relayed.text, /OUTCOME worker-gone/);
   assert.match(relayed.text, /stopped by a server restart \(the session didn't crash\); relay resumed it automatically/);
-  assert.doesNotMatch(relayed.text, /Inbox:/, "its Resume item closed as it resumed");
+  assert.doesNotMatch(relayed.text, /Inbox:/, "nothing for the Inbox");
+  const file = path.join(DATA, "tasks", "decisions.json");
+  const all = fs.existsSync(file) ? JSON.parse(fs.readFileSync(file, "utf8")) : [];
+  assert.ok(!all.some((d) => d.taskId === long.taskId && d.kind === "resume"), "relay resumed it: no Resume item, even for a moment");
   await api("POST", `/api/projects/${project.id}`, { relay: false });
   await settle();
 });

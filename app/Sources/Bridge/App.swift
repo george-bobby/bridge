@@ -25,7 +25,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// Dev aid: render every page of the window to PNGs, for checking the UI
     /// without screen-recording permission. `BRIDGE_SNAPSHOT_DIR=/tmp/x Bridge`.
     private func snapshots(to dir: String) {
-        let routes: [(String, Route)] = [("home", .home), ("board", .board), ("sessions", .sessions), ("archived", .sessions), ("pulls", .pulls), ("linear", .linear), ("vercel", .vercel), ("incidents", .incidents), ("granola", .granola), ("datadog", .datadog), ("modal", .modal), ("aws", .aws), ("inbox", .inbox), ("inbox-todos", .inbox), ("inbox-activity", .inbox), ("memory", .memory), ("memory-project", .memory), ("schedules", .schedules), ("schedule-edit", .schedules), ("schedule-new", .schedules), ("slack", .slack), ("usage", .usage), ("settings", .settings), ("compose", .compose), ("settings-general", .settings), ("settings-agents", .settings), ("agent-config", .settings), ("agent-config-error", .settings), ("agent-config-changed", .settings), ("settings-rules", .settings), ("settings-servers", .settings), ("settings-skills", .settings), ("skill-edit", .settings), ("settings-plugins", .settings), ("settings-tokens", .settings), ("settings-savers", .settings), ("servers-mcp", .settings), ("mcp-tools", .settings), ("mcp-add", .settings), ("settings-sources", .settings), ("settings-projects", .settings), ("settings-connect", .settings), ("connect-qr", .settings), ("settings-shortcuts", .settings), ("settings-advanced", .settings), ("settings-docs", .settings), ("restart", .settings), ("restart-owed", .settings)]
+        var list: [(String, Route)] = [("home", .home), ("board", .board), ("sessions", .sessions), ("archived", .sessions), ("pulls", .pulls), ("linear", .linear), ("vercel", .vercel), ("incidents", .incidents), ("granola", .granola), ("datadog", .datadog), ("modal", .modal), ("aws", .aws), ("inbox", .inbox)]
+        // Inbox tabs: `inbox` (the first), `inbox-<tab>` for each after it.
+        list += InboxTab.allCases.dropFirst().map { ("inbox-\($0.rawValue)", .inbox) }
+        list += [("memory", .memory), ("memory-project", .memory), ("schedules", .schedules), ("schedule-edit", .schedules), ("schedule-new", .schedules), ("slack", .slack), ("usage", .usage), ("settings", .settings), ("compose", .compose), ("settings-general", .settings), ("settings-agents", .settings), ("agents-updating", .settings), ("agents-restarting", .settings), ("agent-config", .settings), ("agent-config-error", .settings), ("agent-config-changed", .settings), ("settings-rules", .settings), ("settings-servers", .settings), ("settings-skills", .settings), ("skill-edit", .settings), ("settings-plugins", .settings), ("settings-tokens", .settings), ("settings-savers", .settings), ("servers-mcp", .settings), ("mcp-tools", .settings), ("mcp-add", .settings), ("settings-sources", .settings), ("settings-projects", .settings), ("settings-connect", .settings), ("connect-qr", .settings), ("settings-shortcuts", .settings), ("settings-advanced", .settings), ("settings-docs", .settings), ("restart", .settings), ("restart-owed", .settings)]
+        let routes = list
         let browser = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_URL"]
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 8_000_000_000)
@@ -47,11 +51,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             if let last = pages.first(where: { $0.0 == "chat" }) { pages.append(("changes", last.1)) }
             // The CSV chat's table, hovered: Copy table and Copy as image.
             if let csv = model.sessions.first(where: { $0.id.contains("1732530001") }) { pages.append(("table", .session(csv.id))) }
+            // Tool calls folded: the rate-limit chat's long run, one of its folds opened, every step in full; the VAT chat's call still running.
+            if let s = model.sessions.first(where: { $0.id.contains("web-131") }) { pages += ["tools", "tools-open", "tools-full"].map { ($0, .session(s.id)) } }
+            if let s = model.sessions.first(where: { $0.id.contains("1732530002") }) { pages.append(("tools-live", .session(s.id))) }
             // The demo search chat's artifacts (or BRIDGE_SNAPSHOT_CHAT's): its cards, each format in its tab, one beside the chat,
-            // one edited while open; `artifact-<format>` (svg, image, pdf) and `artifact-explain` (the panel orchestrator's latest,
-            // opened from its card into this chat) when BRIDGE_SNAPSHOT_PAGES asks.
+            // one edited while open; `artifact-<format>` (svg, image, pdf), `artifact-explain` (the panel orchestrator's latest,
+            // opened from its card into this chat), `artifact-sidebar` (each of its rows in the sidebar's Artifacts clicked in turn, from
+            // another chat) and `artifact-arrives` (a real stub turn shows a new one while the chat is open) when BRIDGE_SNAPSHOT_PAGES asks.
             if let s = model.sessions.first(where: { $0.id == chat }) ?? model.sessions.first(where: { $0.id.contains("1732530004") }) {
-                let asked = (ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_PAGES"] ?? "").split(separator: ",").map(String.init).filter { ["artifact-svg", "artifact-image", "artifact-pdf", "artifact-explain"].contains($0) }
+                let asked = (ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_PAGES"] ?? "").split(separator: ",").map(String.init).filter { ["artifact-svg", "artifact-image", "artifact-pdf", "artifact-explain", "artifact-sidebar", "artifact-arrives"].contains($0) }
                 pages += (["artifact-card", "artifact", "artifact-mermaid", "artifact-markdown", "artifact-split", "artifact-edit"] + asked).map { ($0, .session(s.id)) }
             }
             if let o = model.sessions.filter(\.isOrchestrator).max(by: { $0.j["messages"].int < $1.j["messages"].int }) { pages += [("project", .project(o.project)), ("git", .git(o.project))] }
@@ -61,6 +69,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             let restart = model.restart
             let feeds = (model.vercel, model.modal, model.aws)
             let chatRoute = pages.first { $0.0 == "chat" }?.1
+            let inFull = model.toolsInFull
+            let artifactsOpen = UserDefaults.standard.bool(forKey: Sidebar.artifactsKey)
             if let only = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_PAGES"]?.split(separator: ",").map(String.init) {
                 // Every walkthrough's steps, only when asked for by name.
                 if only.contains("walkthrough") { pages.append(("walkthrough", .home)) }
@@ -81,7 +91,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 if name == "preview", case .session(let id) = route, let s = model.sessions.first(where: { $0.id == id }), let p = model.previews(for: s).first {
                     model.openPreview(p.url, run: id); model.openPreview(p.url, run: id)   // twice: the second reuses the tab
                 }
-                if name.hasPrefix("split") || name.hasPrefix("messages") || name.hasPrefix("panel") || name.hasPrefix("artifact") || name == "tasks", case .session(let id) = route { model.panes = [Pane(run: id)]; model.focusedPane = 0 }
+                if name.hasPrefix("split") || name.hasPrefix("messages") || name.hasPrefix("panel") || name.hasPrefix("artifact") || name.hasPrefix("tools") || name == "tasks", case .session(let id) = route { model.panes = [Pane(run: id)]; model.focusedPane = 0 }
+                let full = name == "tools-full" ? true : name.hasPrefix("tools") ? false : inFull
+                if model.toolsInFull != full { model.toolsInFull = full }
+                // The sidebar's Artifacts open only for the page that clicks its rows.
+                let open = name == "artifact-sidebar" || artifactsOpen
+                if UserDefaults.standard.bool(forKey: Sidebar.artifactsKey) != open { UserDefaults.standard.set(open, forKey: Sidebar.artifactsKey) }
+                // A fresh transcript, so the first fold to appear opens.
+                if name == "tools-open" { model.route = .home; try? await Task.sleep(nanoseconds: 300_000_000); ToolFold.snapshotOpen = true }
                 // The details drawer unfolded in the second of two panes.
                 if name == "split-props", case .session(let id) = route { model.open(id); model.splitRight(); model.toggleDetails(model.panes.last?.id) }
                 if case .session(let id) = route { model.open(id) } else { model.route = route }
@@ -141,6 +158,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 if name == "servers-mcp" || ComposerData.shared.snapshotOpen == "mcp-worker" { ComposerData.shared.snapshotOpen = name == "servers-mcp" ? "mcp-worker" : "" }
                 // Settings › Agents with Claude's config open in its editor (Config.swift `snapshot`).
                 if name.hasPrefix("agent-config") { model.settingsPane = "agents"; Task { await AgentConfigStore.shared.snapshot(name, model) } } else if AgentConfigStore.shared.open != nil { AgentConfigStore.shared.close() }
+                // Settings › Agents with Claude's update under way (the demo plays one out, demo.upgrades): only on the demo, never a real install.
+                if name == "agents-updating" { model.settingsPane = "agents"; if model.demoServer { Task { await UpgradeStore.shared.install(.claude) } } }
+                // Settings › Agents with Devin restarting for the chat that predates its MCP change (demo.upgrades): only on the demo, never real sessions.
+                if name == "agents-restarting" { model.settingsPane = "agents"; if model.demoServer { Task { await UpgradeStore.shared.restart(.devin) } } }
                 // Settings › Skills with a skill open in its editor.
                 if name == "skill-edit" { model.settingsPane = "skills"; model.editSkill = "" }
                 model.mcpSheet = name == "mcp-add" ? .add(.claude) : nil
@@ -183,6 +204,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     try? await Task.sleep(nanoseconds: 1_500_000_000)
                     if name == "artifact-card" { model.messageNavs[id]?.toEnd(); wait = 1_200_000_000 }
                     if name == "artifact-explain", let a = model.artifacts(model.panelRun).last { model.openArtifact(model.panelRun, a.id); try? await Task.sleep(nanoseconds: 5_000_000_000) }
+                    // Every row of its group clicked in turn, from another chat in front: one pane, on this chat, the last one's tab selected.
+                    if name == "artifact-sidebar", let s = model.sessions.first(where: { $0.id == id }) {
+                        if let other = model.boardSessions.first(where: { $0.id != id && $0.worked }) { model.open(other.id) } else { model.route = .home }
+                        try? await Task.sleep(nanoseconds: 1_000_000_000)
+                        for a in s.artifacts { model.showArtifact(id, a.id); try? await Task.sleep(nanoseconds: 400_000_000) }
+                        try? await Task.sleep(nanoseconds: 5_000_000_000)
+                    }
+                    if name == "artifact-arrives" {
+                        _ = await model.send("Chart it.\nstub:artifact", to: id)
+                        for _ in 0..<100 where !model.panes.contains(where: { $0.tab.hasPrefix("art-") }) { try? await Task.sleep(nanoseconds: 200_000_000) }
+                        try? await Task.sleep(nanoseconds: 3_000_000_000)
+                    }
                     let format = ["artifact", "artifact-split", "artifact-edit"].contains(name) ? "html" : String(name.dropFirst(9))
                     if name != "artifact-card", name != "artifact-explain", let a = model.artifacts(id).first(where: { $0.format == format }) {
                         if name == "artifact-split" { model.openArtifactBeside(id, a.id) } else { model.openArtifact(id, a.id) }
@@ -201,7 +234,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 // Written only once it does, so the check never sees an early
                 // blank file.
                 var rep: NSBitmapImageRep?
-                let transcript = name == "chat" || name == "artifact-card"
+                let transcript = name == "chat" || name == "artifact-card" || name.hasPrefix("tools")
                 for _ in 0..<(transcript ? 20 : 1) {
                     guard let (capture, view) = await windowShot() else { break }
                     rep = capture
@@ -222,6 +255,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             model.sidebarHidden = hidden
             model.panelCollapsed = folded
             model.panelShare = share
+            if model.toolsInFull != inFull { model.toolsInFull = inFull }
+            UserDefaults.standard.set(artifactsOpen, forKey: Sidebar.artifactsKey)
             // The sidebar's usage popover lives in its own window: render it directly.
             let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             let card = ImageRenderer(content: UsageCard(providers: model.usageProviders) {}.background(T.raised).environment(\.colorScheme, dark ? .dark : .light))
@@ -432,9 +467,7 @@ struct BridgeCommands: Commands {
                 HotkeyItem(model: model, id: Hotkey.navId(item.label), title: item.label, icon: item.icon)
             }
             Menu {
-                HotkeyItem(model: model, id: "inbox-asks", title: "Asks", icon: "questionmark.bubble")
-                HotkeyItem(model: model, id: "inbox-todos", title: "To-dos", icon: "checklist")
-                HotkeyItem(model: model, id: "inbox-activity", title: "Activity", icon: "clock")
+                ForEach(InboxTab.allCases, id: \.self) { t in HotkeyItem(model: model, id: t.hotkey, title: t.menuTitle, icon: t.icon) }
             } label: { Label("Inbox Tabs", systemImage: "tray") }
             Divider()
             HotkeyItem(model: model, id: "back", title: "Back", icon: "chevron.left")
@@ -868,18 +901,17 @@ struct PRMetaLine: View {
     }
 }
 
-/// A session's status in Linear's vocabulary; live ones spin.
+/// A session's status (`Session.status`) as Linear draws it; live ones spin.
 struct SessionIcon: View {
     @Environment(AppModel.self) var model
     let session: Session
     var size: CGFloat = 14
 
     var body: some View {
-        let col = model.column(of: session)
         if model.isLive(session) && !model.isAwaiting(session) {
             LiveIcon(size: size)
         } else {
-            StatusIcon(kind: col.status, size: size)
+            StatusIcon(kind: session.status.kind, size: size)
         }
     }
 }
@@ -1039,6 +1071,11 @@ final class LayerIconView: NSView {
 
 // MARK: - Toast
 
+struct ToastAction {
+    let label: String
+    let run: () -> Void
+}
+
 struct ToastView: View {
     @Environment(AppModel.self) var model
     var body: some View {
@@ -1048,6 +1085,13 @@ struct ToastView: View {
                     Image(systemName: model.toastBad ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                         .foregroundStyle(model.toastBad ? T.red : T.green)
                     Text(t).font(T.ui(12.5)).foregroundStyle(T.text).lineLimit(2)
+                    if let a = model.toastAction {
+                        LinkButton(a.label) {
+                            model.toast = nil
+                            model.toastAction = nil
+                            a.run()
+                        }
+                    }
                 }
                 .padding(.horizontal, 14.z).padding(.vertical, 9.z)
                 .background(.regularMaterial, in: Capsule())
@@ -1077,7 +1121,7 @@ struct MenuBarPanel: View {
             }
             .padding(12.z)
             Hairline()
-            let needs = model.boardSessions.filter { model.column(of: $0) == .needs }
+            let needs = model.boardSessions.filter { $0.status == .needs }
             let live = model.runningSessions
             if needs.isEmpty && live.isEmpty {
                 Text("Nothing running, nothing waiting.").font(T.ui(12)).foregroundStyle(T.text3).padding(12.z)

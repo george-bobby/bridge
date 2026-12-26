@@ -1,7 +1,7 @@
 /**
  * Auto-archive of merged chats (harness.autoArchive), in-process on scratch
- * data with a fixture pulls feed: the wait in days, off, running and
- * hand-unarchived chats left alone. Archive and delete on a scratch repo:
+ * data with a fixture pulls feed: the wait in days, off, running, pinned,
+ * asking, still-open and hand-unarchived chats left alone. Archive and delete on a scratch repo:
  * the chat leaves the lists before its worktree goes, and comes back on a failure.
  */
 
@@ -59,6 +59,35 @@ test("archives chats whose PR merged at least N days ago, and only those", async
   chat("two-days", `${GH}/1`);
   assert.deepStrictEqual(await harness.autoArchive(pulls, NOW), [], "merged 2 days ago waits for 3");
   assert.deepStrictEqual(await harness.autoArchive({}, NOW), [], "no feed, nothing");
+});
+
+test("only a Done chat goes: never a pinned one, one asking you, or one whose Linear issue is still open", async () => {
+  store.writeConfig({ harness: { autoArchiveDays: 1 } });
+  const status = require("../server/status");
+  status.feed("linear", { issues: [{ key: "WEB-5", state: "In Review", stateType: "started", prs: [] }] });
+  chat("pinned", `${GH}/3`);
+  store.setPinned("pinned", true);
+  chat("asking", `${GH}/3`);
+  store.saveRun({ ...store.loadRun("asking"), pendingAsk: { id: "a1", summary: "Ship it?" } });
+  store.saveRun({ ...store.blankRun("linked"), kind: "task", prUrl: `${GH}/3`, linearUrl: "https://linear.app/acme/issue/WEB-5" });
+  chat("done", `${GH}/3`);
+  // two-days, from the test above, is due at one day too.
+  assert.deepStrictEqual((await harness.autoArchive(pulls, NOW)).sort(), ["done", "two-days"]);
+  for (const id of ["pinned", "asking", "linked"]) assert.ok(!archived(id), `${id} kept`);
+  status.feed("linear", { issues: [] });
+});
+
+test("only its own PR merging archives a chat, not one it shows for its Linear issue", async () => {
+  store.writeConfig({ harness: { autoArchiveDays: 1 } });
+  const status = require("../server/status");
+  const issuePr = { ...merged(4, 5 * DAY), issueKey: "WEB-8" };
+  status.feed("pulls", { login: "", mine: [], review: [], merged: [issuePr], closed: [] });
+  store.saveRun({ ...store.blankRun("issue-only"), kind: "task", messages: [{ id: "m1", role: "assistant", text: "done", state: "done" }], action: "acted", linearUrl: "https://linear.app/acme/issue/WEB-8" });
+  assert.equal(store.runSummary("issue-only").prUrl, `${GH}/4`, "it shows the issue's PR");
+  assert.equal(store.runSummary("issue-only").status, "done");
+  assert.deepStrictEqual(await harness.autoArchive({ merged: [issuePr] }, NOW), []);
+  assert.ok(!archived("issue-only"));
+  status.feed("pulls", { login: "", mine: [], review: [], merged: [], closed: [] });
 });
 
 test("archive and delete: the chat leaves at once, the worktree goes after; a failure brings it back as it was", async () => {

@@ -15,7 +15,7 @@ A native macOS command center for coding agents: a zero-dependency Node server (
 ## House rules
 
 - Clean cutover: no compat shims for old data, config or names; delete what's superseded
-- No personal data in the repo: paths, workspace ids and names live in `.env` (documented in `.env.example`); fixtures and screenshots come from the demo's fictional team, never real data. The README stays short: features as one-liners, the screenshots it uses and nothing else
+- No personal data in the repo: paths, workspace ids and names live in `.env` (documented in `.env.example`); fixtures and screenshots come from the demo's fictional team, never real data. Commit messages, PR titles and bodies and review replies ship too (squash merges keep a branch's commit messages, the app's Changelog shows merged PRs): no employer, its orgs, repos or teams, no teammates, and "the user" for the user's name. The README stays short: features as one-liners, the screenshots it uses and nothing else
 - Env vars are `BRIDGE_*`. Sessions get `BRIDGE_URL`, `BRIDGE_ROLE`, `BRIDGE_TASK_ID`, `BRIDGE_PROJECT`, `BRIDGE_REPORT`, `BRIDGE_GUARD`, `BRIDGE_DATA_DIR` (`sessionEnv` in jobs.js); the server also reads `BRIDGE_PORT`, `BRIDGE_MOBILE_PORT`, `BRIDGE_ENV_FILE`, `BRIDGE_WRITE_HOME`; tests use the knob `BRIDGE_TICK_MS` and the scratch homes and fakes `BRIDGE_MCP_HOME`, `BRIDGE_HISTORY_HOME`, `BRIDGE_GH`, `BRIDGE_MODAL`, `BRIDGE_VERCEL`, `BRIDGE_AWS`, `BRIDGE_PASEO`; the app reads `BRIDGE_SNAPSHOT_*`, `BRIDGE_APPEARANCE`
 - `bin/bridge` is the agents' tool, not a user CLI; prompts take its path as `{{BRIDGE}}`
 - What Bridge adds to a session is paid on every API call: terse prompts, each rule said once (`test/context.test.js` pins the sizes)
@@ -52,6 +52,6 @@ Read the one your task touches before you start:
 - `docs/dev/server.md`: `server/` internals: projects and Default, stop/restart/archive/clear/compact, streaming, JSON, changes and Source Control, files, worktrees, the Paseo plugin (`paseo/`) and Settings › Connect
 - `docs/dev/harness.md`: what a session is told and what comes back: `prompts/`, context budget, Common rules, worker openings, memory, roster, `bin/bridge`, Inbox, relay
 - `docs/dev/sources.md`: feeds and connections: Vercel, incident.io, Granola, Datadog, Modal, AWS, CLI logins, previews, the Slack connector, the changelog, dev servers, identity
-- `docs/dev/agents.md`: per-agent pieces: adapters, Claude's models and subagents, plan usage, MCP servers, skills, plugins, token savers, config files, import, task list, Open in
+- `docs/dev/agents.md`: per-agent pieces: adapters, Claude's models and subagents, plan usage, MCP servers, skills, plugins, token savers, config files, updates and restarts, import, task list, Open in
 - `docs/guide/`: the user guide, which the app shows as Settings › Docs (`index.json` orders the pages; plain Markdown with each paragraph or list item on one line, no tables or HTML, pages linked by file name); a change users can see updates the page it touches. `docs/manifest.json` is the Slack app manifest its Slack page links to
 - `NOTES.md`: why the harness works the way it does

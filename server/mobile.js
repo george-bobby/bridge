@@ -1,7 +1,7 @@
 /**
  * The browser Inbox: a listener of its own, off until Settings › Connect
  * turns it on, serving a few small pages to any browser on your network, as a simple
- * browser interface. It is the Inbox in five tabs: Asks (permission
+ * browser interface. It is the Inbox in five tabs: Needs you (permission
  * cards, live questions and plans, the Inbox's asks), To-dos, Activity,
  * Memory, and Chats, where a message box reaches any project's orchestrator
  * or any chat. All of it plain HTML forms.
@@ -38,6 +38,7 @@ const env = require("./env");
 const store = require("./store");
 const jobs = require("./jobs");
 const tasks = require("./tasks");
+const { LABELS } = require("./status");
 const harness = require("./harness");
 const memory = require("./memory");
 const projects = require("./projects");
@@ -447,21 +448,25 @@ function tomorrow() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-/** An Inbox ask: answer it (an option, words, an approval, Resume), put it off to tomorrow, or dismiss it to To-dos. */
+/** An Inbox ask: answer it (an option, words, an approval, Resume), put it off to tomorrow, move it to To-dos, or dismiss it. */
 async function decide(form, device) {
   const id = String(form.get("id") || "");
   const d = /^[A-Za-z0-9-]+$/.test(id) ? tasks.openDecisions().find((x) => x.id === id) : null;
   if (!d) throw new Error("That one was already answered.");
-  const action = ["dismiss", "defer"].includes(form.get("action")) ? form.get("action") : "answer";
+  const action = ["dismiss", "defer", "todo"].includes(form.get("action")) ? form.get("action") : "answer";
   const pick = String(form.get("pick") || "").trim();
   const note = String(form.get("note") || "").trim();
-  const said = action === "defer" ? tomorrow() : action === "dismiss" ? "" : pick && note ? `${pick}\n${note}` : pick || note;
+  const said = action === "defer" ? tomorrow() : action !== "answer" ? "" : pick && note ? `${pick}\n${note}` : pick || note;
   await harness.decide(id, { answer: said.slice(0, 8000), action });
   bus.broadcast("inbox", harness.inbox());
   const q = `"${clip(tasks.parseAsk(d.text).question, 100, "…")}"`;
-  if (action === "dismiss") {
-    record(d.taskId, device, `dismissed ${q}`);
+  if (action === "todo") {
+    record(d.taskId, device, `moved ${q} to To-dos`);
     return "Moved to To-dos";
+  }
+  if (action === "dismiss") {
+    record(d.taskId, device, `${d.kind === "action" ? "declined" : "dismissed"} ${q}`);
+    return d.kind === "action" ? "Declined" : "Dismissed";
   }
   if (action === "defer") {
     record(d.taskId, device, `put off ${q} until tomorrow`);
@@ -537,7 +542,7 @@ function titleFor(id) {
   return p ? `${p.name}'s orchestrator` : harness.titleOf(id);
 }
 
-/** The Inbox as the Mac shows it, plus live questions and plans in Asks; `stamp` changes when any of it does. */
+/** The Inbox as the Mac shows it, plus live questions and plans in Needs you; `stamp` changes when any of it does. */
 function box() {
   const ib = harness.inbox();
   const live = jobs.liveAsks().filter((a) => a.tool === "AskUserQuestion" || a.tool === "ExitPlanMode");
@@ -547,12 +552,14 @@ function box() {
   return { asks, decisions: ib.decisions, todos: ib.todos, memory: ib.memory, counts, stamp };
 }
 
+/** Every worker, with its status as the app shows it (server/status.js) as `chatStatus`. */
 const workers = () =>
   harness
     .status()
     .filter((t) => t.status !== "cleaned")
+    .map((t) => ({ ...t, chatStatus: (store.runSummary(t.id) || {}).status || "" }))
     .sort((a, b) => b.live - a.live || (b.updatedAt || 0) - (a.updatedAt || 0));
-const workersStamp = (list = workers()) => sha(JSON.stringify(list.map((t) => [t.id, t.title, t.status, t.live, t.awaiting, t.tldr, t.pr]))).slice(0, 12);
+const workersStamp = (list = workers()) => sha(JSON.stringify(list.map((t) => [t.id, t.title, t.chatStatus, t.live, t.tldr, t.pr]))).slice(0, 12);
 /** The event log's size and time: Activity's stamp. */
 function eventsStamp() {
   try {
@@ -594,8 +601,17 @@ function stream(req, res, device) {
 
 const STAMPS = ["inbox", "workers", "events"];
 
+/** Each chat's status as the last `runs` event had it: one that moves reloads its open chat page too. */
+const statuses = new Map();
+
 /** Every bus event (bus.listen): the ones that move the Inbox, the workers or a chat, coalesced. */
 function changed(event, data) {
+  if (event === "runs" && data && Array.isArray(data.runs)) {
+    for (const r of data.runs) {
+      if (streams.size && statuses.has(r.runId) && statuses.get(r.runId) !== r.status) chats.add(String(r.runId));
+      statuses.set(r.runId, r.status);
+    }
+  }
   if (!streams.size) return;
   if ((event === "message" || event === "run-updated") && data && data.runId) chats.add(String(data.runId));
   else if (!["inbox", "ask", "jobs", "runs", "outcome", "mobile"].includes(event)) return;
@@ -651,7 +667,7 @@ function form(ctx, action, fields, inner) {
 }
 
 function permissionCard(p, ctx) {
-  const hint = p.always ? "Allow runs it once; Always allow also trusts the rules the agent proposed for calls like it." : "This call is gated by the harness policy; Allow runs it once.";
+  const hint = p.always ? "Allow runs it once; Always allow also trusts the rules the agent proposed for calls like it." : "Allow runs it once.";
   const buttons = [button("Deny", { name: "behavior", value: "deny", tone: "danger" }), p.always ? button("Always allow", { name: "behavior", value: "always" }) : "", button("Allow", { name: "behavior", value: "allow", tone: "primary" })].join("");
   return `<section class="card hot">${top("Permission", "orange", p.title, p.runId, p.askedAt)}
 <h2>Allow ${esc(p.display || p.tool)}?</h2><pre>${esc(p.command || p.summary)}</pre>
@@ -701,7 +717,8 @@ function decisionCard(d, ctx) {
       : d.kind === "resume"
         ? button("Resume", { name: "action", value: "answer", tone: "primary" })
         : button("Send", { name: "action", value: "answer", tone: options.length ? "" : "primary" });
-  const later = `${button("Remind me tomorrow", { name: "action", value: "defer", tone: "small" })}${d.kind === "action" ? "" : button("Move to To-dos", { name: "action", value: "dismiss", tone: "small" })}`;
+  // Decline is an approval's dismiss; a stopped session has nothing to keep in To-dos.
+  const later = `${button("Remind me tomorrow", { name: "action", value: "defer", tone: "small" })}${d.kind === "resume" ? "" : button("Move to To-dos", { name: "action", value: "todo", tone: "small" })}${d.kind === "action" ? "" : button("Dismiss", { name: "action", value: "dismiss", tone: "small" })}`;
   return `<section class="card">${top(label, tone, d.title, d.taskId, d.createdAt)}
 <h2>${esc(d.question || d.text)}</h2>${d.detail ? `<p class="muted pre">${esc(d.detail)}</p>` : ""}<p class="hint">${esc(hint)}</p>
 ${form(ctx, "/m/decide", { id: d.id }, `${picks}${note(placeholder)}<div class="row">${main}</div><div class="row sub">${later}${openChat(ctx.chat ? "" : d.taskId)}</div>`)}</section>`;
@@ -709,7 +726,7 @@ ${form(ctx, "/m/decide", { id: d.id }, `${picks}${note(placeholder)}<div class="
 
 const askCard = (a, ctx) => (a.tool === "AskUserQuestion" ? questionCard(a, ctx) : a.tool === "ExitPlanMode" ? planCard(a, ctx) : permissionCard(a, ctx));
 
-/** A to-do (Inbox.swift TodoRow): something only you can do, or an ask you dismissed; tick it off once it's done or decided. */
+/** A to-do (Inbox.swift TodoRow): something only you can do, or an ask you moved here; tick it off once it's done or decided. */
 function todoCard(t, ctx) {
   const kind = t.kind === "todo" ? ["To-do", "green"] : t.kind === "action" ? ["Approval", "orange"] : ["Question", "blue"];
   return `<section class="card">${top(kind[0], kind[1], t.title ? `From ${t.title}` : "", t.taskId, t.createdAt)}
@@ -833,7 +850,7 @@ const JS = `(function () {
 })();`;
 
 const TABS = [
-  ["asks", "/m", "Asks"],
+  ["asks", "/m", "Needs you"],
   ["todos", "/m/todos", "To-dos"],
   ["activity", "/m/activity", "Activity"],
   ["memory", "/m/memory", "Memory"],
@@ -882,14 +899,14 @@ function asksPage(res, who, url) {
   const ib = box();
   const ctx = { token: who.token, back: "/m" };
   const cards = [...ib.asks.map((a) => askCard(a, ctx)), ...ib.decisions.map((d) => decisionCard(d, ctx))];
-  const body = lead("Questions and approvals your sessions are waiting on. Answer here, or tap a card's title to open its chat.") + (cards.length ? cards.join("\n") : empty("You're all caught up", "When a session needs an answer or your OK, it lands here."));
-  page(res, { title: ib.counts.asks ? `${ib.counts.asks} waiting` : "Asks", body, who, ib, tab: "asks", url });
+  const body = lead("What a chat can't go on without: questions and approvals relay can't take. Answer here, or tap a card's title to open its chat.") + (cards.length ? cards.join("\n") : empty("Nothing needs you", "When a chat can't go on without your answer or your OK, it lands here."));
+  page(res, { title: ib.counts.asks ? `${ib.counts.asks} need you` : "Needs you", body, who, ib, tab: "asks", url });
 }
 
 function todosPage(res, who, url) {
   const ib = box();
   const ctx = { token: who.token, back: "/m/todos" };
-  const body = lead("What only you can do, and asks you dismissed to come back to. Mark one done once it is; tap its title to open its chat.") + (ib.todos.length ? ib.todos.map((t) => todoCard(t, ctx)).join("\n") : empty("Nothing to do", "What a session leaves you to do, and asks you dismiss, wait here until you tick them off."));
+  const body = lead("What only you can do, and asks you moved here to come back to. Mark one done once it is; tap its title to open its chat.") + (ib.todos.length ? ib.todos.map((t) => todoCard(t, ctx)).join("\n") : empty("Nothing to do", "What a session leaves you to do, and asks you move here, wait until you tick them off."));
   page(res, { title: "To-dos", body, who, ib, tab: "todos", url });
 }
 
@@ -935,7 +952,9 @@ ${form(ctx, "/m/memory", { project: p.id, name, seen: sha(current).slice(0, 16) 
   page(res, { title: "Edit memory", body, who, ib, tab: "memory", url, self: `/m/memory/edit?project=${encodeURIComponent(p.id)}&name=${encodeURIComponent(name)}`, status });
 }
 
-const STATUS_TONE = { working: "blue", "ready-for-review": "green", "needs-input": "orange", blocked: "orange", "worker-gone": "orange", "usage-limit": "orange", "idle-without-report": "orange", "agent-error": "orange", retrying: "blue" };
+/** A chat's status as the app shows it: its words and its colour. */
+const STATUS_TONE = { needs: "orange", progress: "yellow", review: "green", done: "blue" };
+const statusChip = (status) => (LABELS[status] ? chip(LABELS[status], STATUS_TONE[status]) : "");
 
 /** Every project's orchestrator (made on its first message), Default first. */
 const orchestrators = () => projects.withRoot().map((p) => ({ id: projects.orchestratorId(p.id), name: p.name, run: store.runSummary(projects.orchestratorId(p.id)) }));
@@ -955,7 +974,7 @@ function chatsPage(res, who, url, draft = {}) {
     return o.run ? `<a class="card" href="/m/chat/${esc(o.id)}">${inner}</a>` : `<div class="card">${inner}</div>`;
   });
   const rows = list.map(
-    (t) => `<a class="card" href="/m/chat/${esc(t.id)}"><div class="top">${chip(t.live ? "working" : t.status || "idle", t.live ? "blue" : STATUS_TONE[t.status] || "")}${t.awaiting ? ` ${chip("waiting on you", "orange")}` : ""}<span class="title">${esc(t.title)}</span><span class="ago">${esc(ago(t.updatedAt))}</span></div>
+    (t) => `<a class="card" href="/m/chat/${esc(t.id)}"><div class="top">${statusChip(t.chatStatus)}<span class="title">${esc(t.title)}</span><span class="ago">${esc(ago(t.updatedAt))}</span></div>
 ${t.tldr ? `<p class="muted">${esc(t.tldr)}${t.tldr.length >= 300 ? "…" : ""}</p>` : ""}${t.pr ? `<p class="hint">${esc(t.pr)}</p>` : ""}</a>`,
   );
   const body = `${compose}<h3>Orchestrators</h3>${orchRows.join("\n")}<h3>Workers</h3>${rows.length ? rows.join("\n") : empty("No workers", "Tasks you or an orchestrator start show up here.")}`;
@@ -984,7 +1003,7 @@ function chatPage(res, who, url, id, draft = {}) {
   const report = isTask ? tasks.readReport(id) : null;
   const pr = [report && report.parsed.fields.pr, meta.prUrl].find((u) => /^https?:\/\//.test(u || "")) || "";
   const live = jobs.isRunning(id);
-  const status = live ? chip("working", "blue") : meta.status ? chip(meta.status, STATUS_TONE[meta.status] || "") : "";
+  const status = projects.isOrchestrator(id) ? (live ? chip("working", "blue") : "") : statusChip((store.runSummary(id) || {}).status);
   const title = titleFor(id);
   const head = `<h1>${esc(title)}</h1><p>${status}${pr ? ` <a href="${esc(pr)}">Open the PR</a>` : ""}</p>${report && report.parsed.tldr ? `<p class="muted">${esc(report.parsed.tldr)}</p>` : ""}`;
   const turns = run.messages.filter((m) => m.text || m.role === "assistant").slice(-15).map(turn).join("\n");

@@ -30,12 +30,13 @@ report.md, system.md}` and `data/tasks/{decisions.json, todos.json, events.log}`
   worker's, following the repo's CLAUDE.md.
 - **Permissions**: Bypass permissions, where Bridge holds nothing back: the
   user found approvals on a full-access chat were friction, and wants the
-  agent's own judgment there, outward writes included. Only the guard's rails
-  (secrets, kills) and Bridge's own API and state still refuse it, since a
-  session must not loosen its guard. In the other modes the hard limits (a
-  force-push that can reach main, deleting data, an `--admin` merge) ask, and
-  a Slack, Linear or doc write waits for you on its exact payload. What relay
-  decides instead, and why: docs/dev/harness.md › Outcomes.
+  agent's own judgment there, outward writes included. Every mode behaves as
+  the agent's own (Claude Code's, Codex's presets and plan mode, Devin's
+  modes): Bridge adds no ask of its own in any mode, and what the agent
+  itself asks reaches you as its card. Only the guard's rails (secrets,
+  kills, an `rm -r` of a home) and Bridge's own API and state still refuse
+  a session, in every mode, since a session must not loosen its guard. What
+  relay decides instead of you, and why: docs/dev/harness.md › Outcomes.
 - **Capacity**: no worker cap and no lock on shared resources (ports, DBs):
   every task starts right away in its own worktree.
 - **Secrets**: workers copy env files by name and never print them; the guard
@@ -63,6 +64,21 @@ asking you gets one Inbox question, read off its last reply by a heuristic
 (`tasks.asking`). Workers aren't read that way: their report is the contract,
 and guessing at their prose would file their questions twice.
 
+## Stuck turns
+
+A turn can stop moving without ending: Devin's ACP session froze after a tool
+came back "Tool rejected" and nothing came for 95 minutes; another froze at
+the start of a turn for 70; a worker polled CodeRabbit in `sleep 590` loops for
+hours and never reported; messages queued behind them waited all that time.
+No outcome fires, since the turn hasn't ended, so the harness's tick looks
+(`server/stuck.js`). Silence counts only when no tool call is open, else an
+hour: a tool's own runtime (tests, a CI wait) streams nothing for Claude. The
+lines come from Devin's own store of two months of turns, not guesses, and
+only time awake counts, since a laptop asleep overnight makes every turn look
+frozen at once. A stuck turn isn't an outcome or an ask: the turn may yet move,
+so Bridge only says so (one event and notification, or the orchestrator under
+relay) and leaves Resume, Stop or Dismiss to whoever has it.
+
 ## Recovery
 
 Workers are children of the server and die with it, so a restart waits for
@@ -88,6 +104,20 @@ the others have none. A snapshot goes through a scratch index and a ref under
 and it catches what a shell command or you changed too. The agent's session
 is cut with Claude's `--resume-session-at` on a forked copy; the other agents
 can't cut theirs, so they start over from a briefing.
+
+## Transcripts
+
+A chat's run file (`data/runs/<id>.json`) is what the app shows and pages,
+not a second copy of the conversation: a tool result is its first 900
+characters, a call's input its first 4,000, and an imported chat keeps no
+more. The whole conversation stays in the agent's own history; a run file
+comes to about 1% of its Devin session's rows in `sessions.db` and 5% of a
+Claude Code session's `.jsonl` (December 2026). Bridge doesn't show a chat
+from those instead: Claude Code deletes a transcript left unused for
+`cleanupPeriodDays` (30 by default), which would blank the chat, and none of
+them holds Bridge's own lines (events, asks, checkpoints, usage). The old
+Devin adapter's `--export` wrote a session twice more (the task's
+`devin-export.json` and Devin's `transcripts/`); the ACP adapter writes neither.
 
 ## Artifacts
 
@@ -119,12 +149,20 @@ inlining a charting library into every file wastes the agent's tokens, and
 with `connect-src` closed a page can't send anything out; it holds only what
 the agent wrote anyway.
 
+Only workers make them. An orchestrator's reply sits in the panel, which has
+no tabs, so its picture could only open in whichever chat was in front, and
+drawing is work that keeps you waiting on the one chat meant to answer fast:
+the server refuses its `bridge artifact`, and it asks a worker. A new artifact
+opens beside its chat by itself when that chat is on screen, which is what
+`bridge artifact` tells the agent; otherwise its card and the sidebar's
+Artifacts hold it, so it never covers a pane you're using.
+
 Sharing picks the host by what GitHub renders: Markdown and Mermaid as a
 secret gist (a gist shows HTML as source), everything else as a static page on
 Vercel, where you can share any time. One project per team, `bridge-artifacts`,
 holds every shared page under an unguessable path of its production domain,
 rather than a project per artifact cluttering a company team; the team's
-Vercel Authentication (Mercor's Enterprise teams protect all deployments) is
+Vercel Authentication (an Enterprise team can protect every deployment) is
 turned off for that project alone. Nothing is published unless you click.
 
 ## Schedules
@@ -156,16 +194,25 @@ running on Saturday or yesterday's landing just before today's.
   leaves `data/tasks/<id>/system.md` to inspect), and `.js` agent binaries are
   run as `node <file>` instead of through `#!/usr/bin/env node`, which
   resolves to a mise shim.
-- **A hook's `ask` reaches the server even under full access.** A
-  `PreToolUse` hook returning `permissionDecision: "ask"` produces a
-  `can_use_tool` control request on stdio despite
-  `--dangerously-skip-permissions`, and `deny` blocks the call with the reason
-  shown to the model. The write policy rests on this. The hook's payload
-  carries the session's `permission_mode` (`bypassPermissions` under the skip
-  flag), which is how the guard knows a session has full access. Claude Code
-  still asks on its own, even then, for an rm whose target it can't resolve
-  (a `$(...)`, an empty variable); Bridge allows those on Bypass and, with
-  relay on in the other modes, refuses them with its reason.
+- **A hook's `deny` holds in every mode.** A `PreToolUse` hook returning
+  `permissionDecision: "deny"` blocks the call with the reason shown to the
+  model, `--dangerously-skip-permissions` included; the guard rests on this.
+  A hook's `ask` would raise a prompt even under full access, which is why
+  the guard never returns one: an ask Bridge adds is a mode that no longer
+  behaves as Claude Code's own. Claude Code still asks on its own, even on
+  full access, for an rm whose target it can't resolve (a `$(...)`, an empty
+  variable); Bridge allows those on Bypass and, with relay on in the other
+  modes, refuses them with its reason.
+- **Codex's and Devin's own prompts reach the app as Claude's do.** Codex's
+  app server asks over JSON-RPC (`item/commandExecution/requestApproval`,
+  `item/fileChange/requestApproval`, `item/tool/requestUserInput`) once its
+  approvals aren't `never`, and Devin's ACP sends `session/request_permission`
+  (leaving plan mode too, with `plan_bypass` / `plan_accept_edits` options);
+  the adapters hand each to jobs.js as a `can_use_tool` control request and
+  answer in the agent's protocol. Codex's plan mode is its `plan`
+  collaboration mode (experimental API); its app asks "Implement this plan?"
+  itself, so Bridge does at the plan turn's end. Devin's ACP lists no Normal
+  mode, so Ask before acting runs as its read-only Ask.
 - **Reports are written loosely.** Workers write `pr: none (...)` and bullets
   like "None. (aside)": the parser takes only URLs as PRs and a leading "None"
   as none.

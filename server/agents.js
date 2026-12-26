@@ -67,9 +67,13 @@ const TOOL = {
   globToolCall: "Glob",
   lsToolCall: "LS",
   todoToolCall: "TodoWrite",
+  updateTodosToolCall: "TodoWrite",
   webSearchToolCall: "WebSearch",
   fetchToolCall: "WebFetch",
 };
+
+/** Cursor's to-dos as TodoWrite's: its `TODO_STATUS_IN_PROGRESS` is `in_progress`. */
+const cursorTodos = (args) => ({ ...args, todos: (Array.isArray(args.todos) ? args.todos : []).map((t) => ({ ...t, status: String((t && t.status) || "").replace(/^TODO_STATUS_/, "").toLowerCase() })) });
 
 const toolUse = (id, name, input) => ({ type: "assistant", message: { content: [{ type: "tool_use", id, name, input }] } });
 const toolResult = (id, content, isError) => ({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: String(content || "").slice(0, 20000), is_error: !!isError }] } });
@@ -203,7 +207,7 @@ function cursor() {
       const [key, call] = Object.entries(ev.tool_call || {})[0] || ["tool", {}];
       const name = TOOL[key] || key.replace(/ToolCall$/, "");
       const args = call.args || {};
-      const input = name === "Bash" ? { command: args.command } : args.path ? { file_path: args.path, ...args } : args;
+      const input = name === "Bash" ? { command: args.command } : name === "TodoWrite" ? cursorTodos(args) : args.path ? { file_path: args.path, ...args } : args;
       if (ev.subtype === "started") {
         tools++;
         streamed = "";
@@ -250,15 +254,29 @@ const cursorWindow = (label) => (!label ? 0 : /\b1M\b/.test(label) ? 1_000_000 :
 
 /* ---------------------------------------------- Codex over its app server */
 
-/** Bridge's permission modes as Codex sandboxes. It never asks (approvals
- *  `never`, as `codex exec`): what the sandbox refuses fails. */
-function codexSandbox(permissionMode, writable) {
-  if (permissionMode === "bypassPermissions") return { type: "dangerFullAccess" };
-  if (permissionMode === "plan") return { type: "readOnly", networkAccess: false };
+/**
+ * Bridge's permission modes as Codex's own presets (its /approvals): manual
+ * is Read Only (it asks before editing or running anything with effects),
+ * accept-edits is Auto (edits and commands in the workspace, it asks to go
+ * further: the network, a push, outside its roots), full access is Full
+ * Access (no sandbox, it never asks). Plan is Codex's own plan mode (the
+ * turn's `collaborationMode`) in the Read Only preset. What it asks reaches
+ * Bridge as a can_use_tool control request (appServer).
+ */
+function codexAccess(permissionMode, writable) {
+  if (permissionMode === "bypassPermissions") return { sandboxPolicy: { type: "dangerFullAccess" }, approvalPolicy: "never" };
+  if (permissionMode !== "acceptEdits") return { sandboxPolicy: { type: "readOnly", networkAccess: false }, approvalPolicy: "on-request" };
   // The shared memory and the task folder sit outside the worktree: memory
   // proposals and the report must be writable.
-  return { type: "workspaceWrite", writableRoots: writable, networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false };
+  return { sandboxPolicy: { type: "workspaceWrite", writableRoots: writable, networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false }, approvalPolicy: "on-request" };
 }
+
+/** A can_use_tool control request, as Claude Code sends one: what jobs.onAsk turns into a card. */
+const canUse = (id, tool, input, { toolUseId = "", reason = "", user = false } = {}) => ({
+  type: "control_request",
+  request_id: id,
+  request: { subtype: "can_use_tool", tool_name: tool, input, ...(toolUseId ? { tool_use_id: toolUseId } : {}), ...(reason ? { decision_reason: reason } : {}), ...(user ? { requires_user_interaction: true } : {}) },
+});
 
 /**
  * One Codex turn over its app server (`codex app-server`, JSON-RPC on stdio:
@@ -280,10 +298,18 @@ function codexSandbox(permissionMode, writable) {
  * is kept for it and a message goes into it as the next turn (`prompt` again).
  * `steer` is turn/steer into the running turn, echoed back once taken;
  * `interrupt` is turn/interrupt, which ends the turn as an aborted result.
+ *
+ * What Codex asks goes to Bridge as Claude Code's can_use_tool (`answer`
+ * takes the reply): a command it wants to run outside its sandbox (Bash), a
+ * file change (Edit), its request_user_input questions (AskUserQuestion),
+ * and the plan its plan mode proposes (ExitPlanMode, asked when the plan
+ * turn ends, as Codex's own "Implement this plan?"). An approved plan builds
+ * in the same process and reply: a further turn in the mode it was approved
+ * into, out of plan mode, with Codex's own "Implement the plan.".
  */
 function appServer({ send, workdir = "", sessionId = "", permissionMode = "", model = "", effort = "", tier = "", memoryDir = "", taskDir = "" }) {
   let started = Date.now();
-  const full = permissionMode === "bypassPermissions";
+  let mode = permissionMode;
   const rpc = client(send);
   const p = partial();
   let thread = sessionId;
@@ -299,6 +325,14 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
   let early = []; // steers sent before turn/start answered with the turn's id
   let asked = 0; // steers Codex hasn't answered yet
   let held = null; // the turn's end, held until they're answered
+  let planMode = false; // the thread is in Codex's plan mode (its last turn's collaboration mode)
+  let plan = null; // the plan this turn proposed: { id, text }
+  let approving = ""; // the plan's ask, waiting for an answer: the turn's end waits with it
+  let threadModel = ""; // the model and effort Codex runs the thread on, for a collaboration mode's settings
+  let threadEffort = null;
+  let asks = 0;
+  const waiting = new Map(); // our ask id -> { rpc, kind, ids }
+  const files = new Map(); // file change items: id -> paths
   const usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0 };
   const deltas = new Set(); // items whose text streamed
   const opened = new Set(); // tool items already shown
@@ -313,13 +347,22 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
   const fail = (e) => (resulted ? [] : result({ subtype: "error", result: rpcWords(e) }));
   const words = (er) => [er.message, er.additionalDetails].filter(Boolean).join(": ");
 
-  // The thread id goes to the chat with the prompt, as Devin's does.
-  const go = () => {
+  // Plan mode is a collaboration mode of the thread: said for a plan turn, and
+  // once to leave it (it lasts); otherwise none, so a thread never in plan
+  // mode gets no mode instructions at all.
+  const collaboration = () => {
+    const planning = mode === "plan";
+    if (!planning && !planMode) return {};
+    planMode = planning;
+    return { collaborationMode: { mode: planning ? "plan" : "default", settings: { model: model || threadModel, reasoning_effort: effort || threadEffort, developer_instructions: null } } };
+  };
+  // The thread id goes to the chat with the prompt, as Devin's does; a plan's
+  // build, in the same reply, says nothing new.
+  const go = (again = false) => {
     live = true;
-    const sandboxPolicy = codexSandbox(permissionMode, [memoryDir, taskDir].filter(Boolean));
-    const params = { threadId: thread, input: [{ type: "text", text, text_elements: [] }], cwd: workdir, approvalPolicy: "never", sandboxPolicy, ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(tier ? { serviceTier: tier } : {}) };
+    const params = { threadId: thread, input: [{ type: "text", text, text_elements: [] }], cwd: workdir, ...codexAccess(mode, [memoryDir, taskDir].filter(Boolean)), ...collaboration(), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(tier ? { serviceTier: tier } : {}) };
     return [
-      { type: "system", subtype: "init", session_id: thread, bridgeAgent: "codex" },
+      ...(again ? [] : [{ type: "system", subtype: "init", session_id: thread, bridgeAgent: "codex" }]),
       ...rpc.request("turn/start", params, (r, e) => {
         if (e) return fail(e);
         turnId = (r.turn || {}).id || turnId;
@@ -341,17 +384,46 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
       return [...out, ...end];
     });
   };
-  /** A further turn in this process: its own counters, the same thread. */
-  const next = () => {
+  /** A further turn in this process, the same thread: its own counters, or a plan's build that adds to the reply's. */
+  const next = (build = false) => {
     turnId = "";
-    started = Date.now();
     resulted = false;
-    last = "";
-    counted = "";
     trouble = "";
     stopping = false;
+    plan = null;
+    if (build) return;
+    started = Date.now();
+    last = "";
+    counted = "";
     Object.assign(usage, { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0 });
     deltas.clear();
+  };
+
+  /** One of Codex's server requests as a control request for Bridge, or null for one it doesn't ask about. */
+  const ask = (m) => {
+    const q = m.params || {};
+    const id = `codex-${++asks}`;
+    if (m.method === "item/commandExecution/requestApproval") {
+      waiting.set(id, { rpc: m.id, kind: "approval" });
+      return canUse(id, "Bash", { command: unwrapShell(q.command) }, { toolUseId: q.itemId, reason: q.reason });
+    }
+    if (m.method === "item/fileChange/requestApproval") {
+      waiting.set(id, { rpc: m.id, kind: "approval" });
+      return canUse(id, "Edit", { file_path: (files.get(q.itemId) || []).join(", ") }, { toolUseId: q.itemId, reason: q.reason });
+    }
+    if (m.method === "item/tool/requestUserInput") {
+      const qs = q.questions || [];
+      waiting.set(id, { rpc: m.id, kind: "input", ids: qs.map((x) => [x.question, x.id]) });
+      const questions = qs.map((x) => ({ question: x.question, header: x.header || "", options: (x.options || []).map((o) => ({ label: o.label, description: o.description || "" })), multiSelect: false }));
+      return canUse(id, "AskUserQuestion", { questions }, { toolUseId: q.itemId, user: true });
+    }
+    return null;
+  };
+  /** The turn's end in plan mode, with a plan: ask to build it, and wait. */
+  const proposed = () => {
+    approving = `codex-${++asks}`;
+    waiting.set(approving, { kind: "plan", item: plan.id });
+    return [...p.close(), toolUse(plan.id, "ExitPlanMode", { plan: plan.text }), canUse(approving, "ExitPlanMode", { plan: plan.text }, { toolUseId: plan.id, user: true })];
   };
 
   /** A tool item as Claude's tool_use, or null for one that isn't a tool. */
@@ -376,6 +448,15 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
       terminals.delete(it.id);
       const [body, failed] = output(it);
       return [toolResult(it.id, body, failed), { type: "system", subtype: "task_notification", task_id: it.id, tool_use_id: it.id, status: failed ? "failed" : "completed", summary: `Background command finished${it.exitCode != null ? ` (exit code ${it.exitCode})` : ""}` }, bgList()];
+    }
+    if (it.type === "fileChange") files.set(it.id, (it.changes || []).map((c) => c.path));
+    // Plan mode's proposed plan: Bridge asks to build it when the turn ends.
+    if (it.type === "plan") {
+      if (done && it.text) {
+        plan = { id: it.id, text: it.text };
+        last = it.text;
+      }
+      return [];
     }
     if (it.type === "agentMessage") {
       if (!done) return [];
@@ -440,6 +521,8 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
       const bg = kept.length ? [...kept.map(([id, c]) => ({ type: "system", subtype: "task_started", task_id: id, tool_use_id: id, description: c, is_backgrounded: true, task_type: "local_bash" })), bgList()] : [];
       // Bridge stopped it: the stop says how it ended. Its interrupt: an aborted turn.
       if (turn.status === "interrupted") return stopping ? [...bg, ...result({ subtype: "error_during_execution", result: last })] : p.close();
+      // A plan proposed: its build waits for the answer (answer), and so does the reply's end.
+      if (turn.status !== "failed" && plan && mode === "plan" && !asked) return [...bg, ...proposed()];
       const end = turn.status === "failed" ? result({ subtype: "error", result: words(turn.error || {}) || trouble || last || "Codex failed" }) : result();
       if (!asked) return [...bg, ...end];
       // Only the result waits for the steers' answers: the terminals' events go now, in order.
@@ -458,11 +541,11 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
         return [];
       }
       if (m.id != null && !m.method) return rpc.answered(m);
-      // It asks only what its sandbox refuses, which approvals `never` rules out;
-      // full access allows it, the rest refuses.
+      // What it asks goes to Bridge, as Claude Code's prompts do.
       if (m.id != null) {
-        if (/requestApproval$/.test(m.method)) send({ jsonrpc: "2.0", id: m.id, result: { decision: full ? "accept" : "decline" } });
-        else send({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "Method not found" } });
+        const c = ask(m);
+        if (c) return [...p.close(), c];
+        send({ jsonrpc: "2.0", id: m.id, error: { code: -32601, message: "Method not found" } });
         return [];
       }
       if (!live) return [];
@@ -476,13 +559,20 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
         next();
         return go();
       }
-      rpc.request("initialize", { clientInfo: { name: "bridge", title: "Bridge", version: "1" }, capabilities: { experimentalApi: false, requestAttestation: false } }, (r, e) => {
+      // The experimental API carries plan mode and request_user_input.
+      rpc.request("initialize", { clientInfo: { name: "bridge", title: "Bridge", version: "1" }, capabilities: { experimentalApi: true, requestAttestation: false } }, (r, e) => {
         if (e) return fail(e);
         send({ jsonrpc: "2.0", method: "initialized" });
-        if (thread) return rpc.request("thread/resume", { threadId: thread, cwd: workdir, excludeTurns: true }, (_, e2) => (e2 ? fail(e2) : go()));
-        return rpc.request("thread/start", { cwd: workdir, approvalPolicy: "never", ...(model ? { model } : {}) }, (r2, e2) => {
+        const opened = (r2) => {
+          threadModel = r2.model || threadModel;
+          threadEffort = r2.reasoningEffort || threadEffort;
+          planMode = ((r2.collaborationMode || {}).mode || "") === "plan";
+        };
+        if (thread) return rpc.request("thread/resume", { threadId: thread, cwd: workdir, excludeTurns: true }, (r2, e2) => (e2 ? fail(e2) : (opened(r2), go())));
+        return rpc.request("thread/start", { cwd: workdir, approvalPolicy: codexAccess(mode).approvalPolicy, ...(model ? { model } : {}) }, (r2, e2) => {
           if (e2) return fail(e2);
           thread = (r2.thread || {}).id || "";
+          opened(r2);
           return go();
         });
       });
@@ -497,15 +587,42 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
       return steer(t);
     },
     interrupt() {
-      if (!turnId || resulted) return false;
+      // A plan waiting for its answer has no turn running: the stop ends it.
+      if (!turnId || resulted || approving) return false;
       stopping = true;
       rpc.request("turn/interrupt", { threadId: thread, turnId }, () => []);
       return true;
     },
+    /**
+     * Bridge's answer to one of the control requests above, Claude's shape
+     * ({ behavior, message, updatedInput }); `to` is the mode an approved plan
+     * builds in. A declined question gets no answers: Codex carries on with
+     * its own pick.
+     */
+    answer(id, response = {}, to = "") {
+      const w = waiting.get(id);
+      if (!w) return [];
+      waiting.delete(id);
+      const allow = response.behavior === "allow";
+      if (w.kind === "approval") send({ jsonrpc: "2.0", id: w.rpc, result: { decision: allow ? "accept" : "decline" } });
+      if (w.kind === "input") {
+        const given = (allow && (response.updatedInput || {}).answers) || {};
+        const answers = Object.fromEntries(w.ids.filter(([q]) => given[q]).map(([q, qid]) => [qid, { answers: [String(given[q])] }]));
+        send({ jsonrpc: "2.0", id: w.rpc, result: { answers } });
+      }
+      if (w.kind !== "plan") return [];
+      approving = "";
+      if (!allow) return [toolResult(w.item, response.message || "Plan not approved", true), ...result()];
+      mode = to && to !== "plan" ? to : "acceptEdits";
+      next(true);
+      text = "Implement the plan.";
+      return [toolResult(w.item, "Plan approved: building it", false), ...go(true)];
+    },
     end(stderr = "") {
       if (held) return held.splice(0);
       if (resulted) return [];
-      const why = trouble || lastWords(stderr) || "Codex ended without finishing the turn";
+      // Gone while its plan waited for you: a stop you asked for never gets here, so this is a failure, with its reason.
+      const why = trouble || lastWords(stderr) || (approving ? "Codex exited while its plan waited for your answer" : "Codex ended without finishing the turn");
       return result({ subtype: "error", result: last || why, ...(last ? { error: why } : {}) });
     },
   };
@@ -514,9 +631,10 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
 /* ------------------------------------------------------- Devin over ACP */
 
 // Bridge's permission modes as Devin's session modes. Plan is Devin's own: it
-// writes a plan and asks to leave plan mode, which is refused, so the turn
-// ends on the plan (relay approves it then: docs/dev/harness.md). Manual is
-// Ask, read-only, since no one can be asked mid-turn.
+// writes a plan and asks to leave plan mode, which comes to you (or relay) as
+// ExitPlanMode; approved, it builds on in the mode it was approved into.
+// Manual is Ask (it reads and answers): over ACP Devin has no mode that asks
+// before every edit, and its Code mode edits without asking.
 const DEVIN_MODES = { plan: "plan", manual: "ask", acceptEdits: "accept-edits", bypassPermissions: "bypass" };
 
 // Devin's tools under Claude Code's names, so the transcript, the task list and
@@ -598,8 +716,10 @@ function devinSetting(uid, options) {
  *   a subagent's tool calls                     its task (task_started, parent_tool_use_id)
  *   _cognition.ai/turn_stats                    the turn's ACUs, its subagents' included
  *
- * A permission request is refused, or allowed once in full access: no one can
- * be asked mid-turn, as in Devin's own headless mode.
+ * A permission request goes to Bridge as Claude Code's can_use_tool (`answer`
+ * takes the reply): the tool call it is about, leaving plan mode as
+ * ExitPlanMode with its plan. Allowed once at a time, never a rule that
+ * outlives the turn.
  */
 /** ACP's stop reasons other than `end_turn`, in words, for a turn that stopped with nothing said. */
 const DEVIN_STOPS = { max_tokens: "Devin stopped at its output limit", max_turn_requests: "Devin stopped at its turn limit", refusal: "Devin refused to go on" };
@@ -622,6 +742,9 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
   let before = ""; // the last stretch of text before that, if the turn ends on a tool
   const tools = new Map(); // tool call id -> { u, name, input }
   const subagents = new Map(); // subagent id -> the run_subagent call that started it
+  let asks = 0;
+  const waiting = new Map(); // our ask id -> { rpc, options, plan }
+  const refused = new Map(); // a plan sent back: its tool call id -> why
 
   const result = (extra = {}) => {
     resulted = true;
@@ -732,9 +855,10 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
         }
         if (u.status === "completed" || u.status === "failed") {
           tools.delete(u.toolCallId);
-          // Leaving plan mode, refused on purpose: the plan is done, not failed.
-          const held = tool.name === "ExitPlanMode" && meta["cognition.ai/rejected"];
-          out.push(toolResult(u.toolCallId, held ? "Plan ready for review" : devinOutput(tool.u.content), u.status === "failed" && !held));
+          // A plan sent back is done, not failed: the reason it went back says what next.
+          const back = tool.name === "ExitPlanMode" && meta["cognition.ai/rejected"];
+          out.push(toolResult(u.toolCallId, back ? refused.get(u.toolCallId) || "Plan not approved" : devinOutput(tool.u.content), u.status === "failed" && !back));
+          refused.delete(u.toolCallId);
         }
         return out;
       }
@@ -753,9 +877,15 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
       }
       if (m.id != null && !m.method) return rpc.answered(m);
       if (m.method === "session/request_permission") {
-        const pick = ((m.params || {}).options || []).find((o) => o.kind === (permissionMode === "bypassPermissions" ? "allow_once" : "reject_once"));
-        send({ jsonrpc: "2.0", id: m.id, result: { outcome: pick ? { outcome: "selected", optionId: pick.optionId } : { outcome: "cancelled" } } });
-        return [];
+        const q = m.params || {};
+        const call = q.toolCall || {};
+        const t = tools.get(call.toolCallId);
+        const command = (call._meta || {})["cognition.ai/editableCommand"];
+        const name = t ? t.name : command ? "Bash" : "tool";
+        const input = t ? t.input : command ? { command } : { title: call.title || "" };
+        const id = `devin-${++asks}`;
+        waiting.set(id, { rpc: m.id, options: q.options || [], plan: name === "ExitPlanMode", call: call.toolCallId });
+        return [...p.close(), canUse(id, name, input, { toolUseId: t ? call.toolCallId : "", user: name === "ExitPlanMode" })];
       }
       // Files and terminals: Bridge never offers them, so Devin never needs to ask.
       if (m.id != null) {
@@ -774,6 +904,23 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
     prompt(t) {
       text = t;
       call("initialize", { protocolVersion: 1, clientCapabilities: {} }, (r, e) => (e ? fail(e) : call(sid ? "session/load" : "session/new", { ...(sid ? { sessionId: sid } : {}), cwd: workdir, mcpServers: [] }, opened)));
+    },
+    /**
+     * Bridge's answer to a permission request (Claude's shape, { behavior,
+     * message }): allowed once or rejected once. A plan approved leaves plan
+     * mode into `to`, the mode it builds in: bypass, else accept-edits (Devin
+     * offers no other).
+     */
+    answer(id, response = {}, to = "") {
+      const w = waiting.get(id);
+      if (!w) return [];
+      waiting.delete(id);
+      const allow = response.behavior === "allow";
+      const want = w.plan && allow ? (to === "bypassPermissions" ? "plan_bypass" : "plan_accept_edits") : "";
+      const pick = w.options.find((o) => o.optionId === want) || w.options.find((o) => o.kind === (allow ? "allow_once" : "reject_once"));
+      if (w.plan && !allow) refused.set(w.call, response.message || "Plan not approved");
+      send({ jsonrpc: "2.0", id: w.rpc, result: { outcome: pick ? { outcome: "selected", optionId: pick.optionId } : { outcome: "cancelled" } } });
+      return [];
     },
     /** The child closed its stdout before the turn's answer. */
     end(stderr = "") {

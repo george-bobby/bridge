@@ -7,6 +7,9 @@ struct Sidebar: View {
     @Environment(AppModel.self) var model
     /// The groups folded shut ("sources", "pinned"); projects keep their own.
     @AppStorage("sidebar.folded") private var foldedRaw = ""
+    /// Artifacts starts folded, so its rows never push Projects out of view, until you open it.
+    @AppStorage(Sidebar.artifactsKey) private var artifactsOpen = false
+    static let artifactsKey = "sidebar.artifactsOpen"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -23,11 +26,11 @@ struct Sidebar: View {
                     SideHeader("Overview")
                     NavItem(icon: "house", label: "Home", route: .home)
                     let unread = model.inboxUnread.count
-                    NavItem(icon: "tray", label: "Inbox", route: .inbox, badge: unread, count: model.asks.count + model.permissions.count + model.leftForYou.count, hot: unread > 0)
+                    NavItem(icon: "tray", label: "Inbox", route: .inbox, badge: unread, count: model.asks.count + model.permissions.count + model.leftForYou.count + model.stuckForYou.count, hot: unread > 0)
                         .contextMenu { InboxMenu() }
                         .tourAnchor("side.inbox")
                     NavItem(icon: "rectangle.stack", label: "Sessions", route: model.sessionsRoute, also: [.board, .sessions],
-                            count: model.boardSessions.filter { model.inFilter($0) && model.column(of: $0) != .done }.count)
+                            count: model.boardSessions.filter { model.inFilter($0) && $0.status != .done }.count)
                         .tourAnchor("side.sessions")
                     NavItem(icon: "clock", label: "Schedules", route: .schedules)
                         .tourAnchor("side.schedules")
@@ -37,6 +40,7 @@ struct Sidebar: View {
 
                     sourcesGroup
                     pinnedGroup
+                    SidebarArtifacts(folded: !artifactsOpen, toggle: { artifactsOpen.toggle() })
 
                     SideHeader("Projects") {
                         IconButton(icon: "plus", help: "Add a project", size: B.small) { model.addProject() }

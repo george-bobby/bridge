@@ -23,6 +23,8 @@ const ROOT = path.join(__dirname, "..");
 
 const TTL = 60_000;
 const cache = new Map();
+/** Answers a newer read overtook: they still answer their callers, but status.js never takes them. */
+const overtaken = new WeakSet();
 
 function cached(key, load, { refresh = false, ttl = TTL } = {}) {
   const c = cache.get(key) || {};
@@ -34,6 +36,7 @@ function cached(key, load, { refresh = false, ttl = TTL } = {}) {
   const inflight = load()
     .then((data) => {
       if (current()) cache.set(key, { at: Date.now(), data });
+      else if (data && typeof data === "object") overtaken.add(data);
       return data;
     })
     .catch((e) => {
@@ -309,6 +312,10 @@ async function addLinked(feed, tokens, refresh = false) {
   // Left alone a while only when every account answered and none could see it.
   for (const u of ask) if (!failed.has(normPr(u))) unseen.set(normPr(u), now);
   for (const pr of found) (pr.state === "OPEN" ? feed.mine : pr.state === "MERGED" ? feed.merged : feed.closed).push(pr);
+  if (found.length) {
+    feed.mine.sort(newest("updatedAt"));
+    feed.merged.sort(newest("mergedAt"));
+  }
 }
 
 // `?account=*`: every account gh is logged in to, which is also the default.
@@ -354,10 +361,12 @@ function mergeFeeds(feeds) {
         out[k].push(p);
       }
     }
-    out[k].sort((a, b) => Date.parse(b.updatedAt) - Date.parse(a.updatedAt));
+    out[k].sort(newest(k === "merged" ? "mergedAt" : "updatedAt"));
   }
   return out;
 }
+
+const newest = (key) => (a, b) => (Date.parse(b[key] || b.updatedAt) || 0) - (Date.parse(a[key] || a.updatedAt) || 0);
 
 /**
  * `reads`' searches in parallel, each cached per account, merged, then the
@@ -1044,6 +1053,8 @@ async function loadChangelog(root) {
 const changelog = ({ refresh = false, root = ROOT } = {}) => cached(`changelog:${root}`, () => loadChangelog(root), { refresh, ttl: CHANGELOG_TTL });
 
 const demo = env.demo ? require("./demo") : null;
+// Every pulls and Linear read is handed to status.js as it lands: a chat's status and PRs follow it.
+const seen = (name, p) => require("./status").seen(name, p, (data) => !overtaken.has(data));
 
 /** The demo's feed, as the real one reads it: both its accounts, or one, plus the other's PRs the demo's chats link to. */
 async function demoPulls({ account = "" } = {}) {
@@ -1060,16 +1071,16 @@ async function demoPulls({ account = "" } = {}) {
 }
 
 module.exports = demo
-  ? { pulls: demoPulls, changelog: async () => demo.changelog(), linear: async () => demo.linear(), linearIssue: async (key) => demo.linear().issues.find((i) => i.key === key) || null, ports: async () => demo.ports(), vercel: async () => demo.vercel(), incidents: async () => demo.incidents(), granola: async () => demo.granola(), datadog: async () => demo.datadog(), modal: async () => demo.modal(), aws: async () => demo.aws(), granolaNote, modalApp, stopServer: async (pid) => demo.stopServer(pid), stopListed, prChanged }
+  ? { pulls: (o) => seen("pulls", demoPulls(o)), changelog: async () => demo.changelog(), linear: async () => seen("linear", Promise.resolve(demo.linear())), linearIssue: async (key) => demo.linear().issues.find((i) => i.key === key) || null, ports: async () => demo.ports(), vercel: async () => demo.vercel(), incidents: async () => demo.incidents(), granola: async () => demo.granola(), datadog: async () => demo.datadog(), modal: async () => demo.modal(), aws: async () => demo.aws(), granolaNote, modalApp, stopServer: async (pid) => demo.stopServer(pid), stopListed, prChanged }
   : {
   prChanged,
   // Two lsof runs a load: a few seconds' reuse covers a page and the Details panel asking together.
   ports: (o) => cached("ports", loadPorts, { ttl: 5000, ...o }),
   stopServer,
   stopListed,
-  pulls: (o) => pullsFor(o),
+  pulls: (o) => seen("pulls", pullsFor(o)),
   changelog,
-  linear: (o) => cached("linear", loadLinear, o),
+  linear: (o) => seen("linear", cached("linear", loadLinear, o)),
   linearIssue,
   vercel: (o) => {
     const hidden = vercelHidden();
