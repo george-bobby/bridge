@@ -134,6 +134,11 @@ test("Settings › Agents › Config: read, save what parses, refuse the rest, k
   assert.strictEqual(body(await post({ text: '{ "model": "haiku" }\n', version: stale.version })).saved, true, "saved over what's there now, once the app keeps its own");
 
   assert.strictEqual(body(await request("/api/customize/config/codex")).format, "toml");
+  // Settings › Agents' updates: every agent's row; an agent Bridge doesn't run is a 404.
+  const ups = body(await request("/api/agents/upgrades"));
+  assert.deepStrictEqual([ups.ok, ups.on, ups.agents.map((a) => a.id)], [true, true, ["claude", "codex", "cursor", "devin"]]);
+  assert.strictEqual((await request("/api/agents/upgrades/install", { method: "POST", headers: { "Content-Type": "application/json" }, body: '{"agent":"vim"}' })).status, 404);
+  assert.strictEqual((await request("/api/agents/upgrades/restart", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).status, 404, "a restart names its agent");
   assert.strictEqual((await request("/api/customize/config/shared")).status, 404);
   assert.ok(!logged.includes("sk-live"), "nothing of the file reaches the server's log");
 });

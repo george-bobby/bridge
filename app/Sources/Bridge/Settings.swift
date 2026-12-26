@@ -66,8 +66,6 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .docs: return "user guide help changelog"
         }
     }
-    /// The sub-nav's groups, a gap between each.
-    static let groups: [[SettingsPane]] = [[.general, .agents, .projects], [.rules, .skills, .servers, .plugins], [.tokens, .savers], [.sources, .connect], [.shortcuts, .advanced, .docs]]
     /// Fills the page (its own columns and scrolling) rather than a column of cards.
     var fills: Bool { self == .rules || self == .skills || self == .docs }
 }
@@ -143,6 +141,8 @@ struct SettingEntry {
         .init(pane: .general, title: "Keep the Mac awake", words: "keep mac awake sleep idle caffeinate power", query: "awake"),
         .init(pane: .general, title: "Walkthroughs", words: GeneralSettings.walkthroughWords, query: "walkthroughs"),
         .init(pane: .agents, title: "Installed agents", words: "agent installed version claude codex cursor devin", query: "agent installed"),
+        .init(pane: .agents, title: "Agent updates", words: "agent update upgrade check latest version automatically claude codex cursor devin", query: "update automatically"),
+        .init(pane: .agents, title: "Restart an agent", words: "restart reload agent sessions mcp servers plugins skills claude codex cursor devin", query: "restart"),
         .init(pane: .agents, title: "Agent config files", words: "agent config settings file edit json toml settings.json config.toml claude codex cursor devin", query: "agent config"),
         .init(pane: .agents, title: "Default agent", words: "default agent new sessions", query: "default agent"),
         .init(pane: .agents, title: "Default model", words: "default model new sessions", query: "default model"),
@@ -232,16 +232,13 @@ struct SettingsView: View {
 
     var nav: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(SettingsPane.groups.enumerated()), id: \.offset) { i, group in
-                VStack(alignment: .leading, spacing: 2.z) {
-                    ForEach(group) { p in
-                        SettingsNavItem(pane: p, on: !searching && p == pane) {
-                            query.v = ""
-                            model.settingsPane = p.rawValue
-                        }
+            VStack(alignment: .leading, spacing: 2.z) {
+                ForEach(SettingsPane.allCases) { p in
+                    SettingsNavItem(pane: p, on: !searching && p == pane) {
+                        query.v = ""
+                        model.settingsPane = p.rawValue
                     }
                 }
-                .padding(.top, i == 0 ? 0 : 12.z)
             }
             Spacer(minLength: 12.z)
             UpdateButton().padding(.bottom, 10.z)
@@ -264,6 +261,7 @@ struct SettingsView: View {
     var content: some View {
         VStack(alignment: .leading, spacing: 0) {
             if model.restartOwed { RestartBanner().padding(.bottom, 24.z) }
+            if !searching, Self.loads.contains(pane) { AgentRestartBanner() }
             if searching {
                 Text("Results for “\(query.v.trimmingCharacters(in: .whitespaces))”").font(T.ui(13)).foregroundStyle(T.text3).padding(.bottom, 20.z)
                 ForEach(SettingsPane.allCases) { p in
@@ -284,10 +282,14 @@ struct SettingsView: View {
         Text(pane.label).font(T.ui(20, .semibold)).foregroundStyle(T.text).padding(.bottom, 24.z)
     }
 
+    /// Panes that change what an agent loads at start: they say which agents need a restart for it.
+    static let loads: Set<SettingsPane> = [.servers, .skills, .plugins, .savers]
+
     /// Rules, Skills and Docs: the whole page, below the title.
     var filled: some View {
         VStack(alignment: .leading, spacing: 0) {
             if model.restartOwed { RestartBanner().padding(.bottom, 24.z) }
+            if Self.loads.contains(pane) { AgentRestartBanner() }
             title
             paneBody(pane).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -417,6 +419,8 @@ extension SSection where Trailing == EmptyView {
 struct SRow<Control: View>: View {
     let title: String
     var detail = ""
+    /// The detail's color when it says something went wrong.
+    var tint: Color? = nil
     var key = ""
     var modified = false
     var icon: AnyView? = nil
@@ -431,7 +435,7 @@ struct SRow<Control: View>: View {
                     if modified { Circle().fill(T.accent).frame(width: 6.z, height: 6.z).help("Unsaved") }
                 }
                 if !detail.isEmpty {
-                    Text(detail).font(T.ui(12)).foregroundStyle(T.text3).fixedSize(horizontal: false, vertical: true)
+                    Text(detail).font(T.ui(12)).foregroundStyle(tint ?? T.text3).fixedSize(horizontal: false, vertical: true)
                 }
                 if !key.isEmpty { Text(key).font(T.mono(10.5)).foregroundStyle(T.text3.opacity(0.85)).textSelection(.enabled) }
             }
@@ -855,6 +859,7 @@ struct ArtifactTeamRow: View {
 struct AgentSettings: View {
     @Environment(AppModel.self) var model
     @ObservedObject private var configs = AgentConfigStore.shared
+    @ObservedObject private var upgrades = UpgradeStore.shared
     let q: String
 
     var body: some View {
@@ -863,38 +868,52 @@ struct AgentSettings: View {
 
     var list: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SSection(title: "Installed agents", detail: "Found on this Mac's PATH") {
-                ForEach(AgentKind.allCases.filter { Prefs.hit(q, $0.label, "agent installed version config settings file edit") }) { a in
-                    SRow(title: a.label, icon: AnyView(AgentMark(agent: a, size: 24))) {
-                        HStack(spacing: 12.z) {
-                            if installed(a) {
-                                Button("Config") {
-                                    model.openSettings(.agents)
-                                    Task { await configs.show(a) }
-                                }
-                                    .buttonStyle(LButton(small: true))
-                                    .help("Open \(a.label)'s own settings file to edit it")
-                            }
-                            agentStatus(a)
-                        }
-                    }
+            SSection(title: "Installed agents", detail: headerDetail) {
+                ForEach(AgentKind.allCases.filter { Prefs.hit(q, $0.label, "agent installed version config settings file edit update upgrade check latest restart reload mcp plugins skills") }) { a in
+                    agentRow(a)
                 }
+                if Prefs.hit(q, "update automatically auto upgrade agents latest version") { AutoUpdateRow() }
+            } trailing: {
+                if q.isEmpty { UpgradeAllButtons() }
             }
+            .task { await upgrades.load() }
             DefaultsSettings(q: q)
+        }
+    }
+
+    var headerDetail: String {
+        let at = upgrades.data["checkedAt"].double / 1000
+        return at > 0 ? "Found on this Mac's PATH · checked \(Fmt.since(at))" : "Found on this Mac's PATH"
+    }
+
+    func agentRow(_ a: AgentKind) -> some View {
+        let r = upgrades.row(a), bad = UpgradeLine.failure(r), due = UpgradeLine.stale(r)
+        return SRow(title: a.label, detail: installed(a) ? bad ?? due ?? UpgradeLine.text(r, version: version(a)) : "", tint: bad != nil ? T.red : due != nil ? T.orange : nil, icon: AnyView(AgentMark(agent: a, size: 24))) {
+            HStack(spacing: 8.z) {
+                if installed(a) {
+                    UpgradeButton(agent: a)
+                    AgentRestartButton(agent: a)
+                    Button("Config") {
+                        model.openSettings(.agents)
+                        Task { await configs.show(a) }
+                    }
+                        .buttonStyle(LButton(small: true))
+                        .help("Open \(a.label)'s own settings file to edit it")
+                } else { agentStatus(a) }
+            }
         }
     }
 
     func installed(_ a: AgentKind) -> Bool { model.agentCatalog["agents"].array.first { $0["id"].string == a.rawValue }?["installed"].bool ?? false }
 
+    /// The version the last check read, else the catalog's: "codex-cli 0.172.0" and "devin 3000.14" as plain numbers, like the others.
+    func version(_ a: AgentKind) -> String {
+        upgrades.row(a)["version"].nonEmpty ?? model.agentCatalog["agents"].array.first { $0["id"].string == a.rawValue }?["version"].string.split(separator: " ").last.map(String.init) ?? ""
+    }
+
     @ViewBuilder func agentStatus(_ a: AgentKind) -> some View {
         let j = model.agentCatalog["agents"].array.first { $0["id"].string == a.rawValue }
-        if let j, j["installed"].bool {
-            VStack(alignment: .trailing, spacing: 3.z) {
-                Chip(text: "Installed", dot: T.green)
-                // "codex-cli 0.172.0" and "devin 3000.14" as plain numbers, like the others.
-                if let v = j["version"].string.split(separator: " ").last { Text(verbatim: String(v)).font(T.mono(10.5)).foregroundStyle(T.text3).lineLimit(1) }
-            }
-        } else if j == nil, !model.agentCatalogError.isEmpty {
+        if j == nil, !model.agentCatalogError.isEmpty {
             Chip(text: "Couldn't check", dot: T.red).help(model.agentCatalogError)
         } else if j == nil {
             Chip(text: "Checking…")

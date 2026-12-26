@@ -392,6 +392,8 @@ const RATE = /rate[ -]?limit|too many requests/i;
 
 async function onJobEnd(e) {
   const { runId, role, why, result, stderr, reportHashBefore, mode } = e;
+  // Stopped to restart its agent: server/upgrades.js resumes it in its own session.
+  if (e.restarting) return;
   const failed = !!(result && result.failed);
   // A turn that ended well, or one you stopped, ends any retry waiting here.
   if (!failed || why === "stopped") forget(runId);
@@ -730,7 +732,8 @@ async function spawnTask({ repo, title, brief, branch, unique = false, base = ""
   tasks.appendEvent({ taskId: id, name: "spawned", text: `${t} · ${wt.branch} in ${wt.worktree}${wt.copied ? ` · ${wt.copied} file(s) from .worktreeinclude` : ""}` });
 
   // Held: a restart is waiting for the running turns, and the next server starts it.
-  const state = !start ? "created" : jobs.startTask(id, { config: store.readConfig() }) ? "started" : "held";
+  // One waiting seconds for its agent's update to be in place counts as started.
+  const state = !start ? "created" : jobs.startTask(id, { config: store.readConfig() }) || !jobs.held() ? "started" : "held";
   bus.broadcast("runs", { runs: store.listRunSummaries() });
   bus.broadcast("inbox", inbox());
   return { taskId: id, state, worktree: wt.worktree, branch: wt.branch, brief: p.brief };
@@ -805,7 +808,7 @@ async function spawnSlack(runId, { words = "", title = "" } = {}) {
     store.saveRun(run);
   }
   run = store.loadRun(runId);
-  const state = jobs.startTask(runId, { config: store.readConfig() }) ? "started" : "held";
+  const state = jobs.startTask(runId, { config: store.readConfig() }) || !jobs.held() ? "started" : "held";
   bus.broadcast("runs", { runs: store.listRunSummaries() });
   return { taskId: runId, state, worktree: (run.opts || {}).workdir || "" };
 }

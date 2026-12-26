@@ -897,6 +897,49 @@ const agents = () => [
   },
 ];
 
+// Settings › Agents' updates (server/upgrades.js): one waiting on npm's week, one done on its own, one to put in,
+// and Devin with a chat from before its MCP servers changed.
+const demoUpgrades = (() => {
+  const now = Date.now();
+  const row = (id, label, o) => ({ id, label, installed: true, via: "", kind: "vendor", note: "", manual: "", latest: o.version, target: o.version, newer: false, waits: null, checkedAt: now - 4 * 60_000, state: "", live: 0, error: "", failed: "", updated: null, daemon: "", restarted: null, stale: null, ...o });
+  return {
+    on: true,
+    checkedAt: now - 4 * 60_000,
+    agents: [
+      row("claude", "Claude", { version: "2.3.1", via: "npm", kind: "npm", latest: "2.3.6", target: "2.3.4", newer: true, waits: { version: "2.3.6", at: now + 3 * 24 * 3600_000 } }),
+      row("codex", "Codex", { version: "0.172.0", updated: { from: "0.171.2", to: "0.172.0", at: now - 2 * 3600_000, auto: true } }),
+      row("cursor", "Cursor", { version: "2026.11.22", latest: "2026.11.29", target: "2026.11.29", newer: true }),
+      row("devin", "Devin", { version: "3000.14", stale: { what: ["MCP servers"], chats: 1 } }),
+    ],
+  };
+})();
+
+/** The demo's update rows; "install" plays one out (updating, then the new version a few
+ *  seconds later), "restart" too (restarting, then restarted with its chat resumed). */
+function upgrades(action, agent) {
+  if (action === "restart") {
+    const r = demoUpgrades.agents.find((a) => a.id === agent);
+    if (r) {
+      const n = r.stale ? r.stale.chats : 0;
+      r.state = "restarting";
+      setTimeout(() => {
+        Object.assign(r, { state: "", stale: null, restarted: { at: Date.now(), stopped: n, resumed: n } });
+        require("./bus").broadcast("upgrades", demoUpgrades);
+      }, 4000).unref();
+    }
+    return demoUpgrades;
+  }
+  if (action !== "install") return demoUpgrades;
+  for (const r of demoUpgrades.agents.filter((a) => a.newer && (!agent || a.id === agent))) {
+    r.state = "updating";
+    setTimeout(() => {
+      Object.assign(r, { state: "", updated: { from: r.version, to: r.target, at: Date.now(), auto: false }, version: r.target, newer: false });
+      require("./bus").broadcast("upgrades", demoUpgrades);
+    }, 4000).unref();
+  }
+  return demoUpgrades;
+}
+
 /* ---------------------------------------------------------------- MCP */
 
 const mcpTool = (name, description, o = {}) => ({ name, title: "", description, readOnly: !!o.ro, destructive: !!o.danger, params: (o.params || []).map(([n, type, required, d]) => ({ name: n, type, required, description: d || "" })) });
@@ -1628,4 +1671,4 @@ function changelog() {
   };
 }
 
-module.exports = { REPO, terminal, changes, archive, seed, writeSessions, seedHome, plugins, pulls, linear, ports, stopServer, slack, usage, changelog, agents, prActivity, mcp, git, history, vercel, incidents, granola, granolaNote, datadog, tokens, modal, modalApp, aws, permissions };
+module.exports = { REPO, terminal, changes, archive, seed, writeSessions, seedHome, plugins, pulls, linear, ports, stopServer, slack, usage, changelog, agents, upgrades, prActivity, mcp, git, history, vercel, incidents, granola, granolaNote, datadog, tokens, modal, modalApp, aws, permissions };

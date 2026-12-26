@@ -458,6 +458,29 @@ async function handle(req, res) {
     return sendJson(res, 200, { ok: true, ...(await require("./agents").catalog({ refresh: url.searchParams.get("refresh") === "1" })) });
   }
 
+  // --- their updates (Settings › Agents, server/upgrades.js): the app's alone, never a session's ---
+  if (p === "/api/agents/upgrades" || p.startsWith("/api/agents/upgrades/")) {
+    const upgrades = require("./upgrades");
+    try {
+      if (req.method === "GET" && p === "/api/agents/upgrades") return sendJson(res, 200, { ok: true, ...upgrades.view() });
+      if (req.method === "POST" && (p === "/api/agents/upgrades/check" || p === "/api/agents/upgrades/install")) {
+        const body = JSON.parse((await readBody(req)) || "{}");
+        const agent = String(body.agent || "");
+        if (agent && !["claude", "codex", "cursor", "devin"].includes(agent)) return sendJson(res, 404, { ok: false, error: `no agent "${agent.slice(0, 40)}"` });
+        return sendJson(res, 200, { ok: true, ...(p.endsWith("/check") ? await upgrades.check(agent) : upgrades.request(agent)) });
+      }
+      // One agent's chats load what it reads at start again; the others' are left alone.
+      if (req.method === "POST" && p === "/api/agents/upgrades/restart") {
+        const agent = String(JSON.parse((await readBody(req)) || "{}").agent || "");
+        if (!["claude", "codex", "cursor", "devin"].includes(agent)) return sendJson(res, 404, { ok: false, error: `no agent "${agent.slice(0, 40)}"` });
+        return sendJson(res, 200, { ok: true, ...(await upgrades.restart(agent)) });
+      }
+      return sendJson(res, 404, { ok: false, error: `no upgrades route for ${req.method} ${p}` });
+    } catch (e) {
+      return sendJson(res, 400, { ok: false, error: String(e.message || e) });
+    }
+  }
+
   // --- plan usage for Claude, Codex, Cursor and Devin (status bar, Usage page) ---
   if (req.method === "GET" && p === "/api/usage") {
     try {
@@ -1444,6 +1467,7 @@ store.settleInterrupted();
 jobs.resumeHeld();
 harness.start();
 require("./schedules").start();
+require("./upgrades").start();
 setInterval(pollFiles, 1500).unref();
 pollFiles();
 
