@@ -387,7 +387,7 @@ function run(runId, o) {
     sessionId: o.messages && o.messages.length ? `demo-${runId}` : null,
     opts: o.opts || {},
     messages: o.messages || [],
-    ...(o.board ? { board: { column: o.board, at: Date.now() } } : {}),
+    ...(o.pick ? { pick: { status: o.pick, at: Date.now() } } : {}),
     ...(o.project ? { project: o.project } : {}),
     ...(o.pinned ? { pinned: true } : {}),
     ...(o.pendingAsk ? { pendingAsk: o.pendingAsk } : {}),
@@ -609,6 +609,8 @@ function sessions() {
       action: "acted",
       project: "mobile",
       prUrl: "",
+      // Placed by hand: you want it on a device before it's done.
+      pick: "review",
       messages: [claude(7000, [tool("Bash", "grep -rn 'UIScene' ios/App", "ios/App/SceneDelegate.swift:18"), say("4.12 calls a scene API that only exists on iOS 18. Guarded it with `#available(iOS 18, *)`; build passes on the iOS 17 simulator.")], { cost: 1.73, ms: 300000, turns: 15, kind: "task", label: "worker", workdir: "/Users/you/Development/mobile" })],
     }),
     run("1732530005.000500", {

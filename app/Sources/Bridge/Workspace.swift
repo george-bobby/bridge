@@ -27,7 +27,7 @@ struct Sidebar: View {
                         .contextMenu { InboxMenu() }
                         .tourAnchor("side.inbox")
                     NavItem(icon: "rectangle.stack", label: "Sessions", route: model.sessionsRoute, also: [.board, .sessions],
-                            count: model.boardSessions.filter { model.inFilter($0) && model.column(of: $0) != .done }.count)
+                            count: model.boardSessions.filter { model.inFilter($0) && $0.status != .done }.count)
                         .tourAnchor("side.sessions")
                     NavItem(icon: "clock", label: "Schedules", route: .schedules)
                         .tourAnchor("side.schedules")

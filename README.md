@@ -23,7 +23,7 @@ watch and steer all of it.
 - **An orchestrator beside every chat**: a panel on the right that follows the chat's project, with its Source Control a click away, **Explain** for the chat in front of you and **Summary** for where everything stands.
 - **Relay**: one switch per project runs its workers on their own: Bridge decides what they ask (Slack posts still wait for you), the orchestrator handles their outcomes, and what relay settles shows in Inbox › Activity without asking for you.
 - **An Inbox for what's yours**: Asks waiting on you, To-dos a session left you or you set aside, and Activity, so nothing waits on you only in a chat; right-click it to mark all read, approve routine prompts or deny all at once.
-- **A board of sessions** that move on their own, or where you or the orchestrator put them: Pinned, Progress, Needs you, Done.
+- **A board of sessions** that move on their own, in Linear's words and in step with a linked issue, or where you or the orchestrator put them: Pinned, Needs you, In Progress, In Review, Done.
 - **Chats like a chat app**: streaming, steer or queue a message mid-turn, a stop button, selectable text, inline diffs, tool output, Allow/Deny cards.
 - **Every agent, tuned per chat**: its model, thinking level and fast mode in one picker, each agent streaming live with a context meter on the model's real window.
 - **Retry, fork and resume**: send a prompt again, putting back the files it changed if you like (Bridge checkpoints a worker's files every turn), fork a worker's chat from any reply into a worktree of its own, and pick up a turn that failed partway.

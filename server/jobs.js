@@ -122,8 +122,14 @@ function activity(runId) {
 }
 /** Chats with a session sitting blocked on a question. Drives the top-bar
  *  indicator without the app having to scan every run summary. */
-const awaitingIds = () =>
-  [...running.entries()].filter(([, j]) => j.asks && j.asks.size).map(([id]) => id);
+const isAwaiting = (runId) => !!(running.has(runId) && running.get(runId).asks && running.get(runId).asks.size);
+const awaitingIds = () => runningIds().filter(isAwaiting);
+require("./status").use({ isRunning, isAwaiting });
+/** A turn started: the app's live chats, and their statuses (server/status.js) with them. */
+function announceStart() {
+  bus.broadcast("jobs", { running: runningIds(), awaiting: awaitingIds() });
+  bus.broadcast("runs", { runs: store.listRunSummaries() });
+}
 /** Sessions only waiting on their background work or a /loop (wire's idle): no turn runs. */
 const waitingIds = () => [...running.entries()].filter(([, j]) => j.idle && j.idle()).map(([id]) => id);
 
@@ -645,7 +651,7 @@ function launch(run, { prompt: ask, kind, config, label }) {
     interruptTurn: () => writeLine(child, { type: "control_request", request_id: `interrupt-${Date.now().toString(36)}`, request: { subtype: "interrupt", spare_background_tasks: true } }),
   });
   events.emit("start", { runId: run.runId, kind, role });
-  bus.broadcast("jobs", { running: runningIds(), awaiting: awaitingIds() });
+  announceStart();
   wire(child, run.runId, reply.id, kind, gate);
 
   // A broken pipe here is the child having died before it read anything — the
@@ -825,7 +831,7 @@ function launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, ro
     ...(codex ? { live: true, steers: [], sendSteer: (t) => emit(ad.steer(t)), sendTurn: (t) => emit(ad.prompt(t) || []), interruptTurn: () => ad.interrupt() } : {}),
   });
   events.emit("start", { runId: run.runId, kind, role });
-  bus.broadcast("jobs", { running: runningIds(), awaiting: awaitingIds() });
+  announceStart();
   wire(proxy, run.runId, reply.id, kind, gate);
   child.stdin.on("error", () => {});
   // The prompt goes once the turn's checkpoint is taken: all of stdin, or over the protocol.
@@ -2017,7 +2023,7 @@ function wire(child, runId, msgId, kind, gate = null) {
       if (owner.role !== "orchestrator") tasks.writeMeta(runId, { status: "working", lastStartAt: Math.floor(Date.now() / 1000) });
       const said = lead(text, rule);
       (cp || Promise.resolve()).then(() => owner.sendTurn(said));
-      bus.broadcast("jobs", { running: runningIds(), awaiting: awaitingIds() });
+      announceStart();
       return reply;
     };
   }

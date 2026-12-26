@@ -38,6 +38,7 @@ const env = require("./env");
 const store = require("./store");
 const jobs = require("./jobs");
 const tasks = require("./tasks");
+const { LABELS } = require("./status");
 const harness = require("./harness");
 const memory = require("./memory");
 const projects = require("./projects");
@@ -547,12 +548,14 @@ function box() {
   return { asks, decisions: ib.decisions, todos: ib.todos, memory: ib.memory, counts, stamp };
 }
 
+/** Every worker, with its status as the app shows it (server/status.js) as `chatStatus`. */
 const workers = () =>
   harness
     .status()
     .filter((t) => t.status !== "cleaned")
+    .map((t) => ({ ...t, chatStatus: (store.runSummary(t.id) || {}).status || "" }))
     .sort((a, b) => b.live - a.live || (b.updatedAt || 0) - (a.updatedAt || 0));
-const workersStamp = (list = workers()) => sha(JSON.stringify(list.map((t) => [t.id, t.title, t.status, t.live, t.awaiting, t.tldr, t.pr]))).slice(0, 12);
+const workersStamp = (list = workers()) => sha(JSON.stringify(list.map((t) => [t.id, t.title, t.chatStatus, t.live, t.tldr, t.pr]))).slice(0, 12);
 /** The event log's size and time: Activity's stamp. */
 function eventsStamp() {
   try {
@@ -935,7 +938,9 @@ ${form(ctx, "/m/memory", { project: p.id, name, seen: sha(current).slice(0, 16) 
   page(res, { title: "Edit memory", body, who, ib, tab: "memory", url, self: `/m/memory/edit?project=${encodeURIComponent(p.id)}&name=${encodeURIComponent(name)}`, status });
 }
 
-const STATUS_TONE = { working: "blue", "ready-for-review": "green", "needs-input": "orange", blocked: "orange", "worker-gone": "orange", "usage-limit": "orange", "idle-without-report": "orange", "agent-error": "orange", retrying: "blue" };
+/** A chat's status as the app shows it: its words and its colour. */
+const STATUS_TONE = { needs: "orange", progress: "yellow", review: "green", done: "blue" };
+const statusChip = (status) => (LABELS[status] ? chip(LABELS[status], STATUS_TONE[status]) : "");
 
 /** Every project's orchestrator (made on its first message), Default first. */
 const orchestrators = () => projects.withRoot().map((p) => ({ id: projects.orchestratorId(p.id), name: p.name, run: store.runSummary(projects.orchestratorId(p.id)) }));
@@ -955,7 +960,7 @@ function chatsPage(res, who, url, draft = {}) {
     return o.run ? `<a class="card" href="/m/chat/${esc(o.id)}">${inner}</a>` : `<div class="card">${inner}</div>`;
   });
   const rows = list.map(
-    (t) => `<a class="card" href="/m/chat/${esc(t.id)}"><div class="top">${chip(t.live ? "working" : t.status || "idle", t.live ? "blue" : STATUS_TONE[t.status] || "")}${t.awaiting ? ` ${chip("waiting on you", "orange")}` : ""}<span class="title">${esc(t.title)}</span><span class="ago">${esc(ago(t.updatedAt))}</span></div>
+    (t) => `<a class="card" href="/m/chat/${esc(t.id)}"><div class="top">${statusChip(t.chatStatus)}<span class="title">${esc(t.title)}</span><span class="ago">${esc(ago(t.updatedAt))}</span></div>
 ${t.tldr ? `<p class="muted">${esc(t.tldr)}${t.tldr.length >= 300 ? "…" : ""}</p>` : ""}${t.pr ? `<p class="hint">${esc(t.pr)}</p>` : ""}</a>`,
   );
   const body = `${compose}<h3>Orchestrators</h3>${orchRows.join("\n")}<h3>Workers</h3>${rows.length ? rows.join("\n") : empty("No workers", "Tasks you or an orchestrator start show up here.")}`;
@@ -984,7 +989,7 @@ function chatPage(res, who, url, id, draft = {}) {
   const report = isTask ? tasks.readReport(id) : null;
   const pr = [report && report.parsed.fields.pr, meta.prUrl].find((u) => /^https?:\/\//.test(u || "")) || "";
   const live = jobs.isRunning(id);
-  const status = live ? chip("working", "blue") : meta.status ? chip(meta.status, STATUS_TONE[meta.status] || "") : "";
+  const status = projects.isOrchestrator(id) ? (live ? chip("working", "blue") : "") : statusChip((store.runSummary(id) || {}).status);
   const title = titleFor(id);
   const head = `<h1>${esc(title)}</h1><p>${status}${pr ? ` <a href="${esc(pr)}">Open the PR</a>` : ""}</p>${report && report.parsed.tldr ? `<p class="muted">${esc(report.parsed.tldr)}</p>` : ""}`;
   const turns = run.messages.filter((m) => m.text || m.role === "assistant").slice(-15).map(turn).join("\n");

@@ -1467,8 +1467,10 @@ async function archive(id, on = true, { deleteWorktree = false, force = false } 
 /**
  * Settings › Sessions "Auto-archive merged chats": archive a chat once its PR
  * has been merged for `autoArchiveDays` (0 = off). Takes the pulls feed
- * (sources.pulls()); a chat that is running or was unarchived by hand is left
- * alone. Worktrees stay on disk. Returns the ids it archived.
+ * (sources.pulls()); only a Done chat goes (server/status.js: never one
+ * running, asking you or whose Linear issue is still open), never a pinned
+ * one, nor one unarchived by hand. Worktrees stay on disk. Returns the ids it
+ * archived.
  */
 async function autoArchive(pulls, nowMs = Date.now()) {
   const days = cfg().autoArchiveDays;
@@ -1479,7 +1481,7 @@ async function autoArchive(pulls, nowMs = Date.now()) {
   if (!mergedAt.size) return [];
   const done = [];
   for (const s of store.listRunSummaries()) {
-    if (s.archived || s.kind === "orchestrator" || projects.isOrchestrator(s.runId) || !s.prUrl) continue;
+    if (s.archived || s.pinned || s.status !== "done" || s.kind === "orchestrator" || projects.isOrchestrator(s.runId) || !s.prUrl) continue;
     const at = mergedAt.get(norm(s.prUrl));
     if (!at || nowMs - at < days * 86400_000 || jobs.isRunning(s.runId)) continue;
     const run = store.loadRun(s.runId);

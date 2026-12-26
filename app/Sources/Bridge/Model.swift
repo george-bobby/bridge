@@ -22,14 +22,23 @@ struct Session: Identifiable, Hashable {
     var action: String { j["action"].string }
     var prUrl: String { j["prUrl"].string }
     var linearUrl: String { j["linearUrl"].string }
-    /// Every PR the server knows it for (its own, its task's, the ones you added; minus the ones you hid).
+    /// Every PR it links, its own first, then its Linear issue's (server/status.js), less the ones you removed.
     var prUrls: [String] { j["prUrls"].array.map(\.string) }
     /// The links you set by hand: `prs`, `hidden`, and `linear` ("" removed; absent follows the work).
     var links: JSON { j["links"] }
     var linearSet: Bool { !links["linear"].isNull }
     var permalink: String { j["permalink"].string }
-    /// The column you moved it to by hand; nil follows its session.
-    var placed: Column? { Column(rawValue: j["board"].string) }
+    /// Where it stands, decided once by the server (server/status.js) and
+    /// read everywhere: the sidebar, the board, the list, Home, ⌘K, Properties.
+    var status: ChatStatus { ChatStatus(rawValue: j["status"].string) ?? .done }
+    /// The status you picked by hand; nil follows its work.
+    var pick: ChatStatus? { ChatStatus(rawValue: j["pick"].string) }
+    /// What Automatic (or Follow Linear) would give.
+    var statusAuto: ChatStatus { ChatStatus(rawValue: j["statusAuto"].string) ?? status }
+    /// Its status came from its Linear issue.
+    var fromLinear: Bool { j["statusFrom"].string == "linear" }
+    /// Linear's own name for its issue's state ("In Review", "Code Review"), when the feed has the issue.
+    var linearState: String { j["linearState"].string }
     var pinned: Bool { j["pinned"].bool }
     var archived: Bool { j["archived"].bool }
     var archivedAt: Double { j["archivedAt"].double }
@@ -65,24 +74,9 @@ struct Session: Identifiable, Hashable {
         }
     }
 
-    /// The Linear key this session is about: its ticket link, branch or title.
-    /// Memoised on its inputs: the board, sidebar and details ask for it per
-    /// session on every render, and it's two regex scans.
-    var issueKey: String {
-        // A branch names its issue first in its last part (Linear's `<you>/<key>-<slug>`):
-        // `slack-thread-from-dec-23` and `fix-header-2` name none.
-        let last = (branch.split(separator: "/").last.map(String.init) ?? "").uppercased()
-        let named = last.range(of: #"^[A-Z][A-Z0-9]{1,9}-\d+\b"#, options: .regularExpression).map { String(last[$0]) } ?? ""
-        // A Linear link you set (or removed) by hand is the only one that counts.
-        let hay = linearSet ? linearUrl : [linearUrl, named, title, text].joined(separator: " ")
-        return Memo.string(Memo.issueKeys, hay) {
-            if let r = hay.range(of: #"/issue/[A-Za-z][A-Za-z0-9]{1,9}-\d+"#, options: .regularExpression) {
-                return String(hay[r].dropFirst(7)).uppercased()
-            }
-            if let r = hay.range(of: #"\b[A-Z][A-Z0-9]{1,9}-\d+\b"#, options: .regularExpression) { return String(hay[r]) }
-            return ""
-        }
-    }
+    /// The Linear key this session is about (server/status.js: a link you set,
+    /// its own link, its branch, title or first message); "" in a project off Linear.
+    var issueKey: String { j["issueKey"].string }
 
     /// Slack mrkdwn to plain text: `<url|label>` to label, `<@U123>` dropped.
     /// Five regex passes, memoised: every sidebar row and card calls it per render.
@@ -100,7 +94,6 @@ struct Session: Identifiable, Hashable {
 /// Small string-to-string caches for derived text that's pure in its input.
 enum Memo {
     static let plain = make()
-    static let issueKeys = make()
     static let urls = make()
 
     private static func make() -> NSCache<NSString, NSString> {
@@ -236,55 +229,48 @@ struct DevServer: Identifiable, Hashable {
     var folder: String { cwd.split(separator: "/").suffix(3).joined(separator: "/") }
 }
 
-// MARK: - Board columns
+// MARK: - Statuses
 
-/// Where a session's work stands: what Set Status sets, and the board's
-/// columns after Pinned.
-enum Column: String, CaseIterable, Identifiable {
-    case doing, needs, done
+/// Where a chat stands, in Linear's words (Needs you is Bridge's own), in the
+/// order the board, the list and the sidebar show them after Pinned. The
+/// server decides it (server/status.js `STATUSES`); this only names it.
+enum ChatStatus: String, CaseIterable, Identifiable {
+    case needs, progress, review, done
     var id: String { rawValue }
-    init(linear kind: StatusKind) {
-        switch kind {
-        case .triage, .backlog, .todo, .progress: self = .doing
-        case .review, .done, .canceled: self = .done
-        case .attention: self = .needs
-        }
-    }
     var label: String {
         switch self {
-        case .doing: return "Progress"
         case .needs: return "Needs you"
+        case .progress: return "In Progress"
+        case .review: return "In Review"
         case .done: return "Done"
         }
     }
     /// In a menu (Set Status, the Details panel's Status), Title Case.
     var menuLabel: String { self == .needs ? "Needs You" : label }
-    var status: StatusKind {
+    var kind: StatusKind {
         switch self {
-        case .doing: return .progress
         case .needs: return .attention
+        case .progress: return .progress
+        case .review: return .review
         case .done: return .done
         }
     }
 }
 
-/// The board's columns, left to right: your pinned chats (the sidebar's
-/// Pinned), then each state for the rest.
+/// The board's columns and the list's groups: your pinned chats (the
+/// sidebar's Pinned), then each status for the rest.
 enum Lane: Hashable, Identifiable {
     case pinned
-    case state(Column)
-    static let all: [Lane] = [.pinned] + Column.allCases.map { .state($0) }
+    case status(ChatStatus)
+    static let all: [Lane] = [.pinned] + ChatStatus.allCases.map { .status($0) }
     var id: String { label }
     var label: String {
         switch self {
         case .pinned: return "Pinned"
-        case .state(let c): return c.label
+        case .status(let c): return c.label
         }
     }
 }
-
-let needsStatuses: Set<String> = ["needs-input", "blocked", "worker-gone", "usage-limit", "idle-without-report", "agent-error"]
-let settledStatuses: Set<String> = ["ready-for-review", "pushed-follow-up", "idle", "stopped", "cleaned", "imported", "forked"]
 
 let statusLabels: [String: String] = [
     "ready-for-review": "Ready", "needs-input": "Needs input", "blocked": "Blocked", "pushed-follow-up": "Pushed",
@@ -696,10 +682,10 @@ final class AppModel {
 
     // MARK: chat order, drafts, browser tabs
 
-    /// A project's chats in three groups, newest first within each: waiting on
-    /// you (an ask, or the board's Needs you), then in progress, then done (a
-    /// PR up, answered, stopped, cleaned up) at the bottom. Merged ones
-    /// leave it while `hideMerged` is on; Sessions and ⌘K still list them.
+    /// A project's chats grouped by status in the board's order, newest first
+    /// within each: Needs you (an ask beats anything), In Progress, In Review,
+    /// then Done at the bottom. Merged ones leave it while `hideMerged` is on;
+    /// Sessions and ⌘K still list them.
     func sidebarSessions(in projectId: String) -> [Session] {
         sessions(in: projectId).filter { !$0.pinned && !(hideMerged && isMerged($0)) }
             .map { ($0, attentionRank($0)) }
@@ -707,14 +693,9 @@ final class AppModel {
             .map(\.0)
     }
 
-    /// 0 needs you, 1 pending, 2 done. A live ask beats a merged PR.
+    /// Its place in the board's order (`ChatStatus.allCases`); a live ask is first whatever its status.
     func attentionRank(_ s: Session) -> Int {
-        if isAwaiting(s) { return 0 }
-        switch column(of: s) {
-        case .needs: return 0
-        case .done: return 2
-        default: return 1
-        }
+        isAwaiting(s) ? 0 : ChatStatus.allCases.firstIndex(of: s.status) ?? 0
     }
 
     /// Worker chats in sidebar order (orchestrators live in the panel, not here).
@@ -867,12 +848,12 @@ final class AppModel {
     /// wait is counted once.
     var needsSessions: [Session] {
         let asked = Set(asks.map { $0["taskId"].string } + permissions.map { $0["runId"].string })
-        return boardSessions.filter { column(of: $0) == .needs && !asked.contains($0.id) }
+        return boardSessions.filter { $0.status == .needs && !asked.contains($0.id) }
     }
     var needsCount: Int { needsSessions.count + asks.count + permissions.count + leftForYou.count }
 
     /// Working right now: live and not waiting on you.
-    var runningSessions: [Session] { boardSessions.filter { isLive($0) && column(of: $0) != .needs } }
+    var runningSessions: [Session] { boardSessions.filter { isLive($0) && $0.status != .needs } }
     var liveCount: Int { runningSessions.count }
 
     func isLive(_ s: Session) -> Bool { running.contains(s.id) || s.action == "running" || s.j["live"].bool }
@@ -882,7 +863,7 @@ final class AppModel {
     /// since. A PR no gh account can read counts as landed after 14 days, as
     /// on the board.
     func isMerged(_ s: Session) -> Bool {
-        guard !s.prUrl.isEmpty, !isLive(s), !isAwaiting(s), column(of: s) == .done else { return false }
+        guard !s.prUrl.isEmpty, !isLive(s), !isAwaiting(s), s.status == .done else { return false }
         if let p = pr(for: s.prUrl) { return p.state == "MERGED" }
         return Date().timeIntervalSince1970 - s.updatedAt > 14 * 86400
     }
@@ -901,28 +882,9 @@ final class AppModel {
         return pullsByURL[norm(url)]
     }
 
-    func autoColumn(_ s: Session) -> Column {
-        let st = s.taskStatus
-        let p = pr(for: s.prUrl)
-        if let p, !p.open { return .done }
-        if isAwaiting(s) || needsStatuses.contains(st) { return .needs }
-        // Retrying: Bridge runs its failed turn again once the agent answers.
-        if isLive(s) || st == "working" || st == "retrying" { return .doing }
-        // A linked Linear issue is the source of truth for where the work
-        // stands, once nothing live says otherwise (a manual move still wins).
-        if let issue = linkedIssue(s) { return Column(linear: issue.status) }
-        // Nothing left for it to do: a PR up, an answer ("idle": it replied
-        // without code to report), stopped or cleaned up, or nothing has run
-        // here yet (brought in from an agent's own history, forked, empty).
-        if !s.prUrl.isEmpty || settledStatuses.contains(st) || s.action == "acted" || s.action == "error" || !s.worked || s.j["messages"].int == 0 { return .done }
-        return .needs
-    }
-
-    func column(of s: Session) -> Column { s.placed ?? autoColumn(s) }
-
-    /// Its board column: Pinned whatever its state (its icon still shows it),
-    /// else its state's.
-    func lane(of s: Session) -> Lane { s.pinned ? .pinned : .state(column(of: s)) }
+    /// Its board column: Pinned whatever its status (its icon still shows it),
+    /// else its status's.
+    func lane(of s: Session) -> Lane { s.pinned ? .pinned : .status(s.status) }
 
     // MARK: projects
 
@@ -2053,18 +2015,23 @@ final class AppModel {
         await refreshOpen()
     }
 
+    /// Pick a chat's status by hand, or nil for Automatic (`POST
+    /// /api/runs/:id/status`): a drag, Properties › Status, Set Status.
+    /// Shown at once; the runs broadcast brings the server's answer.
     /// `unpin`: dragged out of Pinned, which the same write undoes, so the
     /// card moves once.
-    func move(_ id: String, to column: Column?, unpin: Bool = false) async {
+    func move(_ id: String, to status: ChatStatus?, unpin: Bool = false) async {
         if let i = sessions.firstIndex(where: { $0.id == id }) {
             var o = sessions[i].j.object
-            o["board"] = .str(column?.rawValue ?? "")
+            o["pick"] = .str(status?.rawValue ?? "")
+            o["status"] = .str((status ?? sessions[i].statusAuto).rawValue)
+            if status != nil { o["statusFrom"] = .str("manual") }
             if unpin { o["pinned"] = .bool(false) }
             withAnimation(M.snappy) { sessions[i] = Session(j: .obj(o)) }
         }
-        var body: [String: Any] = ["column": column?.rawValue ?? ""]
+        var body: [String: Any] = ["status": status?.rawValue ?? ""]
         if unpin { body["pinned"] = false }
-        await act { try await API.post("/api/runs/\(API.q(id))/board", body) }
+        await act { try await API.post("/api/runs/\(API.q(id))/status", body) }
     }
 
     func stop(_ id: String) async { await act { try await API.post("/api/runs/\(API.q(id))/stop") } }

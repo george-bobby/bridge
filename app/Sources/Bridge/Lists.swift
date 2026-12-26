@@ -275,7 +275,7 @@ struct SessionMenu: View {
                         Label(s.pinned ? "Unpin from Sidebar" : "Pin to Sidebar", systemImage: s.pinned ? "pin.slash" : "pin")
                     }
                 }
-                Menu { StatusItems(session: s) } label: { Label("Set Status", systemImage: model.column(of: s).symbol) }
+                Menu { StatusItems(session: s) } label: { Label("Set Status", systemImage: s.status.symbol) }
                 if model.projects.count > 1 {
                     Menu {
                         ForEach(model.projects) { p in
@@ -320,22 +320,23 @@ struct SessionMenu: View {
     }
 }
 
-/// The board's columns, then Automatic (Follow Linear when an issue is linked):
-/// the session menu's Set Status and the details panel's Status.
+/// Every status, then Automatic (Follow Linear when its issue decides it),
+/// naming what that gives: the session menu's Set Status and the details
+/// panel's Status. A pick stays in Bridge: it never moves the Linear issue.
 struct StatusItems: View {
     @Environment(AppModel.self) var model
     let session: Session
 
     var body: some View {
         let s = session
-        ForEach(Column.allCases) { c in
+        ForEach(ChatStatus.allCases) { c in
             Button { Task { await model.move(s.id, to: c) } } label: {
-                Label(c.menuLabel, systemImage: s.placed == c ? "checkmark" : c.symbol)
+                Label(c.menuLabel, systemImage: s.pick == c ? "checkmark" : c.symbol)
             }
         }
         Divider()
         Button { Task { await model.move(s.id, to: nil) } } label: {
-            Label(model.linkedIssue(s).map { "Follow Linear (\($0.state))" } ?? "Automatic", systemImage: s.placed == nil ? "checkmark" : "arrow.uturn.backward")
+            Label(s.linearState.isEmpty ? "Automatic (\(s.statusAuto.menuLabel))" : "Follow Linear (\(s.linearState))", systemImage: s.pick == nil ? "checkmark" : "arrow.uturn.backward")
         }
     }
 }
@@ -681,7 +682,7 @@ struct LaneIcon: View {
     var body: some View {
         switch lane {
         case .pinned: Image(systemName: "pin.fill").font(T.ui(size * 0.9)).foregroundStyle(T.text2).frame(width: size.z, height: size.z)
-        case .state(let c): StatusIcon(kind: c.status, size: size)
+        case .status(let c): StatusIcon(kind: c.kind, size: size)
         }
     }
 }
@@ -704,7 +705,7 @@ struct BoardColumn: View {
             .padding(.horizontal, 12.z).frame(height: 42.z)
             ScrollView {
                 LazyVStack(spacing: 8.z) {
-                    let shown = lane == .state(.done) && !showAll.v ? Array(sessions.prefix(30)) : sessions
+                    let shown = lane == .status(.done) && !showAll.v ? Array(sessions.prefix(30)) : sessions
                     ForEach(shown) { s in
                         BoardCard(session: s).transition(.opacity)
                             .tourAnchor("sessions.card")
@@ -731,8 +732,8 @@ struct BoardColumn: View {
                 switch lane {
                 // The sidebar's pin: one concept, two places.
                 case .pinned: if !s.pinned { await model.setPinned(id, true) }
-                // Dropping where it would land on its own hands it back to its session.
-                case .state(let c): await model.move(id, to: model.autoColumn(s) == c ? nil : c, unpin: s.pinned)
+                // Dropping where it would land on its own hands it back to its work.
+                case .status(let c): await model.move(id, to: s.statusAuto == c ? nil : c, unpin: s.pinned)
                 }
             }
             return true
@@ -753,11 +754,11 @@ struct BoardCard: View {
                 if !session.issueKey.isEmpty && !model.noLinear(session) && !session.title.hasPrefix(session.issueKey) { Text(session.issueKey).font(T.mono(11)).foregroundStyle(T.text3).fixedSize() }
                 ProjectChip(session: session).lineLimit(1)
                 Spacer(minLength: 4.z)
-                if session.placed != nil && !session.pinned {
+                if session.pick != nil {
                     Button { Task { await model.move(session.id, to: nil) } } label: {
                         Image(systemName: "lock.fill").font(T.ui(9)).foregroundStyle(T.text3)
                     }
-                    .buttonStyle(.plain).help("You placed this card. Click to let it follow its session again.")
+                    .buttonStyle(.plain).help("You set its status. Click to let it follow its work again.")
                 }
                 Text(Fmt.ago(session.updatedAt)).font(T.ui(11)).foregroundStyle(T.text3).fixedSize()
             }
@@ -858,8 +859,8 @@ struct SessionsView: View {
         return VStack(spacing: 0) {
             ScrollView {
                 LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
-                    // Pinned first, as in the sidebar, then what's waiting on you.
-                    ForEach([Lane.pinned, .state(.needs), .state(.doing), .state(.done)]) { l in
+                    // The board's order: Pinned first, as in the sidebar, then what's waiting on you.
+                    ForEach(Lane.all) { l in
                         let rows = all.filter { model.lane(of: $0) == l }
                         if !rows.isEmpty {
                             Section {
