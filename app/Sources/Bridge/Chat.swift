@@ -633,7 +633,7 @@ struct StepView: View, Equatable {
     var tasks: [JSON] = []
     /// Its turn is still running: a tool call without a result is in flight.
     var live = false
-    /// An edit's diff waits for a click (its tool calls are folded).
+    /// An edit's diff waits for a click (its tool calls are folded), unless it waits on your approval.
     var closedEdits = false
 
     /// The task this tool call started, if it started one.
@@ -657,7 +657,7 @@ struct StepView: View, Equatable {
             ArtifactCard(artifact: Artifact(step), runId: runId)
         case "tool":
             VStack(alignment: .leading, spacing: 8.z) {
-                if let t = task { TaskCard(task: t, runId: runId) } else { ToolView(step: step, live: live, closed: closedEdits) }
+                if let t = task { TaskCard(task: t, runId: runId) } else { ToolView(step: step, live: live, closed: closedEdits && step["ask"]["state"].string != "pending") }
                 if !step["ask"].isNull { AskCard(ask: step["ask"], runId: runId) }
             }
         default:
