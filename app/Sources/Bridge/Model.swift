@@ -824,6 +824,8 @@ final class AppModel {
     var toast: String? = nil
     var toastBad = false
     var toastAction: ToastAction? = nil
+    /// Each `say`, so a toast's timer clears only its own toast, not a newer one with the same words.
+    @ObservationIgnored private var toastN = 0
 
     private let events = EventStream()
     private var refreshPending = false
@@ -2327,9 +2329,11 @@ final class AppModel {
         toast = text
         toastBad = bad
         toastAction = action
+        toastN += 1
+        let n = toastN
         Task {
             try? await Task.sleep(nanoseconds: action == nil ? 3_200_000_000 : 8_000_000_000)
-            if toast == text { toast = nil; toastAction = nil }
+            if toastN == n { toast = nil; toastAction = nil }
         }
     }
 

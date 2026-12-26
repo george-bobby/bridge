@@ -24,7 +24,7 @@ extension AppModel {
 
     /// Where the Status row says its status came from: your pick, its Linear
     /// issue, or nothing to say (its own work).
-    func statusSource(_ s: Session) -> String { s.pick != nil ? "Manual" : s.fromLinear ? "Linear" : "" }
+    func statusSource(_ s: Session) -> String { s.j["statusFrom"].string == "manual" ? "Manual" : s.fromLinear ? "Linear" : "" }
 
     func loadPRActivity(_ runId: String, url: String, refresh: Bool = false) async {
         guard !url.isEmpty else { return }

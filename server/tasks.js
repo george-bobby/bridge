@@ -530,8 +530,9 @@ function reportTodos(taskId, texts) {
   const mine = all.filter((t) => t.taskId === taskId && t.kind === "todo" && !t.dropped);
   let changed = false;
   for (const t of mine) {
-    if (t.done || want.has(t.key)) continue;
-    Object.assign(t, { done: true, dropped: true, doneAt: now() });
+    if (want.has(t.key)) continue;
+    // Ticked off already, it stays as it was, marked dropped so Undo can't bring it back.
+    Object.assign(t, t.done ? { dropped: true } : { done: true, dropped: true, doneAt: now() });
     changed = true;
   }
   const created = [];
@@ -549,15 +550,19 @@ function reportTodos(taskId, texts) {
 function closeTaskTodos(taskId) {
   const all = todos();
   let n = 0;
+  let closed = false;
   for (const t of all) {
-    if (t.taskId === taskId && !t.done) {
+    if (t.taskId !== taskId || t.dismissed) continue;
+    // One ticked off already is closed too, so Undo can't reopen it on an archived chat.
+    if (!t.done) {
       t.done = true;
-      t.dismissed = true;
       t.doneAt = now();
       n++;
     }
+    t.dismissed = true;
+    closed = true;
   }
-  if (n) writeJson(FILES.todos, all);
+  if (closed) writeJson(FILES.todos, all);
   return n;
 }
 
