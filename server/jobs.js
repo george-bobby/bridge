@@ -1700,7 +1700,9 @@ function wire(child, runId, msgId, kind, gate = null) {
     const input = req.input || {};
     const tool = String(req.tool_name || "tool");
     const detail = describeTool({ name: tool, input });
-    const askId = `${msgId}-${req.tool_use_id || ev.request_id}`;
+    // One per tool call, or per request when a call asks more than once (Codex's subcommand approvals).
+    const first = `${msgId}-${req.tool_use_id || ev.request_id}`;
+    const askId = job.asks.has(first) ? `${first}-${ev.request_id}` : first;
 
     // The step this belongs to, or a fresh one: the partial stream normally
     // opens the tool block a beat before the request arrives, but a session
