@@ -29,7 +29,7 @@ A rewritten report keeps the asks and to-dos it still lists and drops the rest. 
 - **Resume** a stopped worker, with an optional note.
 - **⋯**: Remind me tomorrow, or Move to To-dos. The ask waits in To-dos until you tick it off.
 
-Your answer goes to the session as written, and its next turn picks it up. A to-do you tick off is done: the session isn't told.
+Your answer goes to the session as written, and its next turn picks it up. A to-do you tick off is done: the session isn't told. Ticked one off by mistake? **Undo** in the message that says it's done puts it back.
 
 ## All at once
 

@@ -311,8 +311,8 @@ async function handle(req, res) {
       if (req.method === "GET" && p === "/api/catchup") return ok(harness.catchup(url.searchParams.get("since") || "8h"));
       if (req.method === "POST" && p === "/api/brief") return ok(await harness.brief({ since: String(body.since || "8h"), orchestrator: String(body.orchestrator || ""), runId: String(body.runId || "") }));
       if (req.method === "POST" && p === "/api/explain") return ok(await harness.explain({ orchestrator: String(body.orchestrator || ""), runId: String(body.runId || "") }));
-      if (req.method === "POST" && p === "/api/todos/done") {
-        const out = tasks.doneTodo(String(body.key || ""));
+      if (req.method === "POST" && (p === "/api/todos/done" || p === "/api/todos/undo")) {
+        const out = (p === "/api/todos/done" ? tasks.doneTodo : tasks.reopenTodo)(String(body.key || ""));
         bus.broadcast("inbox", harness.inbox());
         return ok({ todo: out });
       }

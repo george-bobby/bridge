@@ -402,6 +402,10 @@ test("an ask you dismiss becomes a to-do; a rewritten report files nothing twice
   assert.equal((await api("GET", "/api/inbox")).todos.filter((x) => x.decisionId === q.id).length, 1, "dismissing twice files one to-do");
   for (const x of todos) assert.equal((await api("POST", "/api/todos/done", { key: x.key })).ok, true);
   assert.equal((await api("POST", "/api/todos/done", { key: todos[0].key })).status, 400, "ticked off once");
+  assert.equal((await api("POST", "/api/todos/undo", { key: todos[0].key })).ok, true);
+  assert.deepEqual((await api("GET", "/api/inbox")).todos.filter((x) => x.taskId === t.taskId).map((x) => x.key), [todos[0].key], "Undo puts back the one you ticked");
+  assert.equal((await api("POST", "/api/todos/undo", { key: todos[0].key })).status, 400, "an open one has nothing to undo");
+  assert.equal((await api("POST", "/api/todos/done", { key: todos[0].key })).ok, true);
   const hash = meta(t.taskId).reportHash;
   // Same asks, new report bytes (the status line changes).
   assert.equal(cli("followup", t.taskId, "stub:report=blocked").code, 0);

@@ -418,6 +418,17 @@ function doneTodo(key) {
   return t;
 }
 
+function reopenTodo(key) {
+  const all = todos();
+  if (all.some((x) => x.key === key && !x.done)) throw new Error(`already open: ${key}`);
+  const t = all.filter((x) => x.key === key && x.done && !x.dropped && !x.dismissed).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0))[0];
+  if (!t) throw new Error(`no ticked-off to-do: ${key}`);
+  t.done = false;
+  delete t.doneAt;
+  writeJson(FILES.todos, all);
+  return t;
+}
+
 /** A `kind: todo` to-do's key: one per chat and text, however it's spaced. */
 const todoKey = (taskId, text) => `todo:${taskId}:${hash(askText(text))}`;
 
@@ -828,6 +839,7 @@ module.exports = {
   todoKey,
   reportTodos,
   doneTodo,
+  reopenTodo,
   closeTaskTodos,
   appendEvent,
   readEvents,

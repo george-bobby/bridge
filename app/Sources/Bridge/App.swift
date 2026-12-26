@@ -1039,6 +1039,11 @@ final class LayerIconView: NSView {
 
 // MARK: - Toast
 
+struct ToastAction {
+    let label: String
+    let run: () -> Void
+}
+
 struct ToastView: View {
     @Environment(AppModel.self) var model
     var body: some View {
@@ -1048,6 +1053,13 @@ struct ToastView: View {
                     Image(systemName: model.toastBad ? "exclamationmark.triangle.fill" : "checkmark.circle.fill")
                         .foregroundStyle(model.toastBad ? T.red : T.green)
                     Text(t).font(T.ui(12.5)).foregroundStyle(T.text).lineLimit(2)
+                    if let a = model.toastAction {
+                        LinkButton(a.label) {
+                            model.toast = nil
+                            model.toastAction = nil
+                            a.run()
+                        }
+                    }
                 }
                 .padding(.horizontal, 14.z).padding(.vertical, 9.z)
                 .background(.regularMaterial, in: Capsule())

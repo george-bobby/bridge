@@ -122,7 +122,7 @@ test("Bridge's own API: a session writes only what bin/bridge sends; reads pass"
     assert.equal(verdict(`curl -X POST ${at(p)} -d '{}'`), "pass", p);
   }
   // Your to-dos are the asks you dismissed: only the app ticks them off.
-  for (const p of ["/api/todos", "/api/todos/done", "/api/mode", "/api/log"]) assert.equal(verdict(`curl -X POST ${at(p)} -d '{}'`), "deny", p);
+  for (const p of ["/api/todos", "/api/todos/done", "/api/todos/undo", "/api/mode", "/api/log"]) assert.equal(verdict(`curl -X POST ${at(p)} -d '{}'`), "deny", p);
   for (const p of ["/api/config", "/api/env", "/api/state"]) assert.equal(verdict(`curl -s ${at(p)}`), "pass", `GET ${p}`);
   assert.equal(verdict(`${path.join(__dirname, "..", "bin", "bridge")} spawn --repo . --title x --brief "POST the form"`), "pass");
   assert.equal(verdict(`nc -z localhost ${port}`), "pass");
@@ -169,7 +169,7 @@ test("archive, stop, rename, move, ask and todo (bridge archive|unarchive|stop|r
   }
   assert.equal(as("orchestrator", "/api/runs/t-1/answer"), "deny", "the rest of the API stays the app's");
   assert.equal(as("orchestrator", "/api/runs/t-1/project"), "deny", "pin's route neighbour stays the app's");
-  for (const p of ["/api/inbox/bulk", "/api/todos/done"]) assert.equal(as("orchestrator", p), "deny", `${p}: the Inbox's own actions stay the app's`);
+  for (const p of ["/api/inbox/bulk", "/api/todos/done", "/api/todos/undo"]) assert.equal(as("orchestrator", p), "deny", `${p}: the Inbox's own actions stay the app's`);
 });
 
 test("bypass false positives: curl flag values, variables, the session's own local server", () => {

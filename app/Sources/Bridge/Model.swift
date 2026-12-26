@@ -837,6 +837,7 @@ final class AppModel {
     var composeAsk: (n: Int, direct: Bool?) = (0, nil)
     var toast: String? = nil
     var toastBad = false
+    var toastAction: ToastAction? = nil
 
     private let events = EventStream()
     private var refreshPending = false
@@ -2287,7 +2288,18 @@ final class AppModel {
         await act { try await API.post("/api/decisions/\(API.q(id))", ["action": action, "answer": answer]) }
     }
 
-    func tickOff(_ key: String) async { await act { try await API.post("/api/todos/done", ["key": key]) } }
+    func tickOff(_ t: JSON) async {
+        let key = t["key"].string, text = (t["question"].nonEmpty ?? t["text"].string).replacingOccurrences(of: "\n", with: " ").replacingOccurrences(of: "`", with: "")
+        let short = "\u{201C}\(text.count > 48 ? String(text.prefix(47)) + "…" : text)\u{201D}"
+        do {
+            try await API.post("/api/todos/done", ["key": key])
+            say("Done: \(short)", action: ToastAction(label: "Undo") { [weak self] in
+                Task { await self?.act { try await API.post("/api/todos/undo", ["key": key]) } }
+            })
+        } catch {
+            say(error.localizedDescription, bad: true)
+        }
+    }
 
 
     /// False when the server refused it (said in a toast).
@@ -2308,12 +2320,13 @@ final class AppModel {
         do { try await work() } catch { say(error.localizedDescription, bad: true) }
     }
 
-    func say(_ text: String, bad: Bool = false) {
+    func say(_ text: String, bad: Bool = false, action: ToastAction? = nil) {
         toast = text
         toastBad = bad
+        toastAction = action
         Task {
-            try? await Task.sleep(nanoseconds: 3_200_000_000)
-            if toast == text { toast = nil }
+            try? await Task.sleep(nanoseconds: action == nil ? 3_200_000_000 : 8_000_000_000)
+            if toast == text { toast = nil; toastAction = nil }
         }
     }
 
