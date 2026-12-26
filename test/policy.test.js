@@ -286,24 +286,24 @@ test("mcp: a gateway's or connector's reads pass in every mode; its writes keep 
   const at = (n, o = P) => (check(n, {}, o) || { decision: "pass", category: "" });
   // Each read raised a ticket, chat or doc card on Bypass: namespaced (`linear__…`), camelCase, or a verb the service rule didn't know.
   for (const n of [
-    "mcp__mercor-internal__linear__RetrieveEntities",
-    "mcp__mercor-internal__linear__ExtractImages",
-    "mcp__mercor-internal__linear__ListIssues",
-    "mcp__mercor-internal__linear__GetCurrentUser",
-    "mcp__mercor-internal__linear__DescribeEntityTypes",
-    "mcp__mercor-internal__linear__AggregateProjects",
-    "mcp__mercor-internal__linear__QueryIssueActivity",
-    "mcp__mercor-internal__linear__CheckTriageResponsibility",
-    "mcp__mercor-internal__linear__SuggestIssueProperties",
-    "mcp__mercor-internal__linear__ViewImage",
-    "mcp__mercor-internal__linear__ReadFile",
+    "mcp__acme-gateway__linear__RetrieveEntities",
+    "mcp__acme-gateway__linear__ExtractImages",
+    "mcp__acme-gateway__linear__ListIssues",
+    "mcp__acme-gateway__linear__GetCurrentUser",
+    "mcp__acme-gateway__linear__DescribeEntityTypes",
+    "mcp__acme-gateway__linear__AggregateProjects",
+    "mcp__acme-gateway__linear__QueryIssueActivity",
+    "mcp__acme-gateway__linear__CheckTriageResponsibility",
+    "mcp__acme-gateway__linear__SuggestIssueProperties",
+    "mcp__acme-gateway__linear__ViewImage",
+    "mcp__acme-gateway__linear__ReadFile",
     "mcp__claude_ai_Linear__RetrieveEntities",
-    "mcp__mercor-internal__github__list_issues",
-    "mcp__mercor-internal__github__issue_read",
-    "mcp__mercor-internal__github__search_issues",
-    "mcp__mercor-internal__slack__slack_read_thread",
-    "mcp__mercor-internal__notion__notion-fetch",
-    "mcp__mercor-internal__notion__notion-connector-search",
+    "mcp__acme-gateway__github__list_issues",
+    "mcp__acme-gateway__github__issue_read",
+    "mcp__acme-gateway__github__search_issues",
+    "mcp__acme-gateway__slack__slack_read_thread",
+    "mcp__acme-gateway__notion__notion-fetch",
+    "mcp__acme-gateway__notion__notion-connector-search",
     "mcp__claude_ai_Notion__notion-calendar-list-events",
     "mcp__claude_ai_Notion__notion-wait-session",
     "mcp__claude_ai_Gmail__search_threads",
@@ -311,20 +311,20 @@ test("mcp: a gateway's or connector's reads pass in every mode; its writes keep 
     "mcp__claude_ai_Google_Calendar__suggest_time",
     "mcp__claude_ai_Google_Drive__read_file_content",
     "mcp__claude_ai_Google_Sheets__get_values",
-    "mcp__mercor-internal__google-workspace__google_workspace_gmail_schema",
+    "mcp__acme-gateway__google-workspace__google_workspace_gmail_schema",
   ]) {
     assert.equal(at(n, B).decision, "pass", n);
   }
   // Outside full access too, a namespaced read is a read; a name that creates under a read verb isn't.
-  for (const n of ["mcp__mercor-internal__datadog-mcp__aggregate_events", "mcp__mercor-internal__vercel__get_runtime_errors", "mcp__mercor-internal__linear__GetPullRequestDiff"]) assert.equal(at(n).decision, "pass", n);
-  for (const n of ["mcp__mercor-internal__vercel__get_or_create_drive", "mcp__mercor-internal__vercel__get_access_to_vercel_url", "mcp__mercor-internal__datadog-mcp__upsert_datadog_dashboard", "mcp__mercor-internal__incident-io__postmortem_create"]) {
+  for (const n of ["mcp__acme-gateway__datadog-mcp__aggregate_events", "mcp__acme-gateway__vercel__get_runtime_errors", "mcp__acme-gateway__linear__GetPullRequestDiff"]) assert.equal(at(n).decision, "pass", n);
+  for (const n of ["mcp__acme-gateway__vercel__get_or_create_drive", "mcp__acme-gateway__vercel__get_access_to_vercel_url", "mcp__acme-gateway__datadog-mcp__upsert_datadog_dashboard", "mcp__acme-gateway__incident-io__postmortem_create"]) {
     assert.equal(at(n).decision, "ask", n);
   }
   // The same services' writes ask outside Bypass, by their category, whatever server carries them; on Bypass they pass.
   const writes = {
-    tickets: ["mcp__mercor-internal__linear__CreateIssue", "mcp__mercor-internal__linear__UpdateIssue", "mcp__mercor-internal__linear__PostComment", "mcp__mercor-internal__linear__SetReminder", "mcp__mercor-internal__linear__MergePullRequest", "mcp__claude_ai_Linear__CreateIssue", "mcp__claude_ai_Linear__PostComment", "mcp__linear__save_issue", "mcp__mercor-internal__github__issue_write", "mcp__mercor-internal__github__add_issue_comment", "mcp__mercor-internal__github__sub_issue_write"],
-    chat: ["mcp__mercor-internal__slack__slack_send_message", "mcp__mercor-internal__slack__slack_update_message", "mcp__claude_ai_Slack__slack_create_list", "mcp__claude_ai_Slack__slack_add_list_record", "mcp__claude_ai_Linear__CreateProjectSlackChannel", "mcp__claude_ai_Gmail__send_message", "mcp__claude_ai_Gmail__reply", "mcp__claude_ai_Gmail__forward"],
-    docs: ["mcp__mercor-internal__notion__notion-create-pages", "mcp__claude_ai_Notion__notion-calendar-create-events", "mcp__claude_ai_Notion__notion-calendar-cancel-events", "mcp__claude_ai_Notion__notion-send-message-to-session", "mcp__claude_ai_Google_Calendar__create_event", "mcp__claude_ai_Google_Drive__share_file", "mcp__claude_ai_Google_Sheets__update_values", "mcp__claude_ai_Google_Docs__update_doc"],
+    tickets: ["mcp__acme-gateway__linear__CreateIssue", "mcp__acme-gateway__linear__UpdateIssue", "mcp__acme-gateway__linear__PostComment", "mcp__acme-gateway__linear__SetReminder", "mcp__acme-gateway__linear__MergePullRequest", "mcp__claude_ai_Linear__CreateIssue", "mcp__claude_ai_Linear__PostComment", "mcp__linear__save_issue", "mcp__acme-gateway__github__issue_write", "mcp__acme-gateway__github__add_issue_comment", "mcp__acme-gateway__github__sub_issue_write"],
+    chat: ["mcp__acme-gateway__slack__slack_send_message", "mcp__acme-gateway__slack__slack_update_message", "mcp__claude_ai_Slack__slack_create_list", "mcp__claude_ai_Slack__slack_add_list_record", "mcp__claude_ai_Linear__CreateProjectSlackChannel", "mcp__claude_ai_Gmail__send_message", "mcp__claude_ai_Gmail__reply", "mcp__claude_ai_Gmail__forward"],
+    docs: ["mcp__acme-gateway__notion__notion-create-pages", "mcp__claude_ai_Notion__notion-calendar-create-events", "mcp__claude_ai_Notion__notion-calendar-cancel-events", "mcp__claude_ai_Notion__notion-send-message-to-session", "mcp__claude_ai_Google_Calendar__create_event", "mcp__claude_ai_Google_Drive__share_file", "mcp__claude_ai_Google_Sheets__update_values", "mcp__claude_ai_Google_Docs__update_doc"],
   };
   for (const [category, names] of Object.entries(writes)) {
     for (const n of names) {
@@ -333,10 +333,10 @@ test("mcp: a gateway's or connector's reads pass in every mode; its writes keep 
     }
   }
   // A camelCase delete is a delete: a hard limit relay refuses.
-  for (const n of ["mcp__mercor-internal__linear__DeleteIssue", "mcp__claude_ai_Linear__DeleteAttachment", "mcp__claude_ai_Notion__notion-delete-pages"]) assert.equal(at(n, { ...P, relay: true }).decision, "deny", n);
+  for (const n of ["mcp__acme-gateway__linear__DeleteIssue", "mcp__claude_ai_Linear__DeleteAttachment", "mcp__claude_ai_Notion__notion-delete-pages"]) assert.equal(at(n, { ...P, relay: true }).decision, "deny", n);
   // GitHub through a gateway: merging is a merge, the PR workflow passes, drafts are still not sent.
-  assert.equal(at("mcp__mercor-internal__github__merge_pull_request").category, "prMerge");
-  for (const n of ["mcp__mercor-internal__github__create_pull_request", "mcp__mercor-internal__linear__UpsertProjectUpdateDraft", "mcp__claude_ai_Gmail__create_draft"]) assert.equal(at(n).decision, "pass", n);
+  assert.equal(at("mcp__acme-gateway__github__merge_pull_request").category, "prMerge");
+  for (const n of ["mcp__acme-gateway__github__create_pull_request", "mcp__acme-gateway__linear__UpsertProjectUpdateDraft", "mcp__claude_ai_Gmail__create_draft"]) assert.equal(at(n).decision, "pass", n);
 });
 
 test("GitHub: a GraphQL query reads, mutations sort into their categories", () => {

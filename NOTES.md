@@ -124,7 +124,7 @@ secret gist (a gist shows HTML as source), everything else as a static page on
 Vercel, where you can share any time. One project per team, `bridge-artifacts`,
 holds every shared page under an unguessable path of its production domain,
 rather than a project per artifact cluttering a company team; the team's
-Vercel Authentication (Mercor's Enterprise teams protect all deployments) is
+Vercel Authentication (an Enterprise team can protect every deployment) is
 turned off for that project alone. Nothing is published unless you click.
 
 ## Schedules
