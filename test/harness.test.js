@@ -2421,10 +2421,11 @@ test("an orchestrator writes only in its own project: every bin/bridge write ref
   const summary = async (id) => (await api("GET", "/api/runs")).runs.find((r) => r.runId === id);
   const taskCount = async () => (await api("GET", "/api/tasks")).tasks.length;
 
-  const t = await spawnTask("scoped worker", "stub:report=needs-input\nstub:question=Which store?");
+  const t = await spawnTask("scoped worker", "stub:report=needs-input\nstub:question=Which store?\nstub:you=Rotate the scoped key");
   await waitFor(statusIs(t.taskId, "needs-input"), 15000, "report");
   await waitFor(idle(t.taskId), 10000, "turn over");
   const d = (await api("GET", "/api/inbox")).decisions.find((x) => x.taskId === t.taskId);
+  const todoKey = (await api("GET", "/api/inbox")).todos.find((x) => x.taskId === t.taskId).key;
   const thread = "https://acme.slack.com/archives/C0SCOPE01/p1798000000000100";
   const html = path.join(tmp, "scope.html");
   fs.writeFileSync(html, "<!doctype html><title>x</title>\n");
@@ -2441,6 +2442,7 @@ test("an orchestrator writes only in its own project: every bin/bridge write ref
     [`/api/tasks/${t.taskId}/plan`, { op: "set", args: ["x"] }],
     [`/api/tasks/${t.taskId}/merge`, {}],
     [`/api/decisions/${d.id}`, { action: "dismiss" }],
+    ["/api/todos/done", { key: todoKey }],
     [`/api/runs/${t.taskId}/title`, { title: "far" }],
     [`/api/runs/${t.taskId}/pin`, { pinned: true }],
     [`/api/runs/${t.taskId}/board`, { column: "done" }],
@@ -2477,10 +2479,12 @@ test("an orchestrator writes only in its own project: every bin/bridge write ref
   const s = await summary(t.taskId);
   assert.deepStrictEqual([s.task.title, s.board || "", !!s.pinned, !!s.archived, s.agent || "claude"], ["scoped worker", "", false, false, "claude"]);
   assert.equal((await api("GET", "/api/inbox")).decisions.find((x) => x.id === d.id).state, "open");
+  assert.ok((await api("GET", "/api/inbox")).todos.some((x) => x.key === todoKey), "the to-do still open");
+  assert.equal((await api("POST", "/api/todos/done", { key: todoKey, by: t.taskId })).status, 403, "a worker's id is no orchestrator's");
   assert.ok(fs.existsSync(t.worktree));
 
   // bin/bridge sends the orchestrator's id on every write, so the same holds there.
-  for (const args of [["spawn", "--repo", REPO, "--title", "x", "--brief", "x", "--no-start"], ["followup", t.taskId, "hi"], ["agent", t.taskId, "codex"], ["relaunch", t.taskId], ["declare", "--task", t.taskId, "phase", "x"], ["plan", "--task", t.taskId, "set", "x"], ["artifact", "--task", t.taskId, html], ["decide", d.id, "Redis"], ["defer", d.id, "2099-01-01"], ["dismiss", d.id], ["cleanup", t.taskId], ["merge", t.taskId]]) {
+  for (const args of [["spawn", "--repo", REPO, "--title", "x", "--brief", "x", "--no-start"], ["followup", t.taskId, "hi"], ["agent", t.taskId, "codex"], ["relaunch", t.taskId], ["declare", "--task", t.taskId, "phase", "x"], ["plan", "--task", t.taskId, "set", "x"], ["artifact", "--task", t.taskId, html], ["decide", d.id, "Redis"], ["defer", d.id, "2099-01-01"], ["dismiss", d.id], ["todo", "--done", todoKey], ["cleanup", t.taskId], ["merge", t.taskId]]) {
     const r = await as(far, otherProj.id, ...args);
     assert.equal(r.code, 1, `${args[0]}: ${r.out}`);
     assert.match(r.err, /outside this orchestrator's/, args[0]);
@@ -2495,6 +2499,15 @@ test("an orchestrator writes only in its own project: every bin/bridge write ref
   assert.equal(r.code, 0, r.err);
   assert.equal(meta(r.out.split(/\s/)[0]).repo, REPO);
   for (const [p, body] of routes) assert.notEqual((await api("POST", p, { ...body, by: mine })).status, 403, p);
+  // What it closed in your Inbox is in Activity, relay off as much as on.
+  const closed = (await api("GET", "/api/catchup?since=1h")).events.filter((e) => e.taskId === t.taskId && ["ticked-off", "dismissed"].includes(e.name)).map((e) => e.text);
+  assert.deepEqual(closed, ['the orchestrator dismissed "Which store?"', 'the orchestrator ticked off "Rotate the scoped key"']);
+  assert.ok(!(await api("GET", "/api/inbox")).todos.some((x) => x.key === todoKey), "ticked off in scope");
+  // bin/bridge: its own chat's to-do too (`bridge todo`, then `todo --done` with the key it printed).
+  const filed = (await as(mine, proj.id, "todo", "Check the staging deploy")).out.trim().split(": ").pop();
+  r = await as(mine, proj.id, "todo", "--done", filed);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(r.out.trim(), `ticked off: ${filed}`);
   assert.equal((await summary("1798000000.000100")).project, proj.id, "the thread's worker is in its project");
   await waitFor(idle("1798000000.000100"), 15000, "slack worker done");
   // A thread already worked in project A stays A's; a new one starts in the caller's own project.
@@ -2539,16 +2552,19 @@ test("a session can't pass as the app: a Codex worker's writes to app-only route
   ];
   // Open routes that still say who sent them: an orchestrator's ask is yours to answer, and only the app forces a cleanup.
   const ask = (await api("POST", "/api/inbox/ask", { by: orch, question: "Keep the old route?" })).decision;
+  const todo = (await api("POST", "/api/inbox/todo", { by: orch, text: "Renew the staging certificate" })).todo;
   const dirty = await spawnTask("caller dirty", "x", { start: false });
   fs.writeFileSync(path.join(dirty.worktree, "wip.txt"), "unsaved\n");
   const attributed = [`stub:post=/api/decisions/${ask.id} {"action":"answer","answer":"yes"}`, `stub:post=/api/tasks/${dirty.taskId}/cleanup {"force":true}`];
-  const brief = [...appOnly.map(([p, b]) => `stub:post=${p} ${JSON.stringify(b)}`), ...attributed, `stub:post=/api/runs/${mine.taskId}/title {"title":"from a worker"}`, `stub:post=/api/tasks/${mine.taskId}/plan {"op":"set","args":["from codex"]}`, "stub:report=ready-for-review"].join("\n");
+  const brief = [...appOnly.map(([p, b]) => `stub:post=${p} ${JSON.stringify(b)}`), ...attributed, `stub:post=/api/runs/${mine.taskId}/title {"title":"from a worker"}`, `stub:post=/api/todos/done ${JSON.stringify({ key: todo.key })}`, `stub:post=/api/tasks/${mine.taskId}/plan {"op":"set","args":["from codex"]}`, "stub:report=ready-for-review"].join("\n");
   const w = await spawnTask("codex caller", brief, { opts: { agent: "codex" } });
   await waitFor(statusIs(w.taskId, "ready-for-review"), 20000, "codex worker's report");
   await waitFor(idle(w.taskId), 10000, "codex worker idle");
   const got = said(w.taskId);
   for (const [p] of appOnly) assert.match(got[p] || "", /^403 .*is the app's: a session writes only through bin\/bridge/, p);
   assert.match(got[`/api/runs/${mine.taskId}/title`], /^403 .*is the orchestrator's/);
+  assert.match(got["/api/todos/done"], /^403 .*is the orchestrator's/, "a worker ticks off nothing");
+  assert.ok((await api("GET", "/api/inbox")).todos.some((x) => x.key === todo.key), "the to-do still open");
   assert.match(got[`/api/decisions/${ask.id}`], /^403 .*Alex's to answer, in the Inbox/);
   assert.match(got[`/api/tasks/${dirty.taskId}/cleanup`], /^409 /, "a worker's force is no force");
   assert.ok(fs.existsSync(dirty.worktree));

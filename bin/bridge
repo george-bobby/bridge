@@ -21,6 +21,7 @@
  *   bridge decide <decision-id> "<answer>"    | bridge dismiss <decision-id>
  *   bridge ask "<question>" ["<option>" …] [--why "<context>"]   (orchestrator only) a question in the user's Inbox; the answer comes back to your chat
  *   bridge todo "<text>"                      (orchestrator only) something only the user can do, as an Inbox to-do
+ *   bridge todo --done <key>                  (orchestrator only) tick one off that's done or misfiled, in your scope (keys: status)
  *   bridge defer <decision-id> YYYY-MM-DD
  *   bridge cleanup <id> [--force]
  *   bridge archive <id> [--delete-worktree] | bridge unarchive <id>   (orchestrator only, like stop, rename and move)
@@ -301,8 +302,13 @@ async function main() {
     case "todo": {
       // What the orchestrator leaves the user goes in the Inbox, never only in its reply; a worker's goes in its report.
       if (process.env.BRIDGE_ROLE !== "orchestrator" || !process.env.BRIDGE_TASK_ID) die(`${cmd} is the orchestrator's: put it in your report (Open questions, For you)`);
-      if (!pos[0]) die(cmd === "ask" ? 'ask "<question>" ["<option>" …] [--why "<context>"]' : 'todo "<text>"');
       const by = process.env.BRIDGE_TASK_ID;
+      if (cmd === "todo" && flags.done !== undefined) {
+        if (typeof flags.done !== "string") die("todo --done <key>   (each to-do's key is in `bridge status`)");
+        const out = await call("POST", "/api/todos/done", { key: flags.done, by });
+        return console.log(`ticked off: ${out.todo.key}`);
+      }
+      if (!pos[0]) die(cmd === "ask" ? 'ask "<question>" ["<option>" …] [--why "<context>"]' : 'todo "<text>" | todo --done <key>');
       if (cmd === "todo") {
         const out = await call("POST", "/api/inbox/todo", { by, text: pos.join(" ") });
         return console.log(`${out.duplicate ? "already a to-do" : "to-do filed"}: ${out.todo.key}`);

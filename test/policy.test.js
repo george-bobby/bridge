@@ -159,17 +159,17 @@ test("the browser Inbox's port is never a session's to write to, on this Mac or 
   assert.equal(verdict("curl -X POST http://192.168.1.20:3000/api/x -d x"), "ask", "another port on the network is an outward write as before");
 });
 
-test("archive, stop, rename, move, ask and todo (bridge archive|unarchive|stop|rename|move|ask|todo) are an orchestrator's writes only", () => {
+test("archive, stop, rename, move, ask, todo and ticking one off (bridge archive|unarchive|stop|rename|move|ask|todo [--done]) are an orchestrator's writes only", () => {
   const port = require("../server/env").port;
   const as = (role, p) => (check("Bash", { command: `curl -X POST http://127.0.0.1:${port}${p} -d '{}'` }, { ...P, role }) || { decision: "pass" }).decision;
-  for (const p of ["/api/runs/t-1/archive", "/api/runs/t-1/stop", "/api/runs/t-1/title", "/api/runs/t-1/board", "/api/runs/t-1/pin", "/api/inbox/ask", "/api/inbox/todo"]) {
+  for (const p of ["/api/runs/t-1/archive", "/api/runs/t-1/stop", "/api/runs/t-1/title", "/api/runs/t-1/board", "/api/runs/t-1/pin", "/api/inbox/ask", "/api/inbox/todo", "/api/todos/done"]) {
     assert.equal(as("orchestrator", p), "pass", `orchestrator ${p}`);
     assert.equal(as("task", p), "deny", `worker ${p}`);
     assert.equal(as("", p), "deny", `no role ${p}`);
   }
   assert.equal(as("orchestrator", "/api/runs/t-1/answer"), "deny", "the rest of the API stays the app's");
   assert.equal(as("orchestrator", "/api/runs/t-1/project"), "deny", "pin's route neighbour stays the app's");
-  for (const p of ["/api/inbox/bulk", "/api/todos/done"]) assert.equal(as("orchestrator", p), "deny", `${p}: the Inbox's own actions stay the app's`);
+  assert.equal(as("orchestrator", "/api/inbox/bulk"), "deny", "the Inbox's bulk actions stay the app's");
 });
 
 test("bypass false positives: curl flag values, variables, the session's own local server", () => {
