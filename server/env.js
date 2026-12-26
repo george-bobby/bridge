@@ -146,8 +146,8 @@ env.childPath = () => `${env.extraPath}:${process.env.PATH || "/usr/bin:/bin"}`;
 
 /** `gh` as your login shell finds it: the shell's PATH
  *  (`shellPath`, from server/identity.js) in its own order first, so a
- *  wrapper you put ahead of Homebrew's runs here too (mercor-proxy's shim,
- *  through an org's IP allow list), then the children's PATH; EXTRA_PATH
+ *  wrapper you put ahead of Homebrew's runs here too (a proxy's shim that
+ *  takes gh through an org's IP allow list), then the children's PATH; EXTRA_PATH
  *  needs no reordering for it. */
 const ghFound = new Map();
 env.ghBin = () => {

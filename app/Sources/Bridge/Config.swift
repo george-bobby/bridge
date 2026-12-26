@@ -36,6 +36,17 @@ final class AgentConfigStore: ObservableObject {
     func route(_ a: AgentKind) -> String { "/api/customize/config/\(a.rawValue)" }
 
     func show(_ a: AgentKind) async {
+        if dirty, let cur = open {
+            guard cur != a, confirmDiscard("\(cur.label)'s config") else { return }
+        }
+        // Another agent's file: nothing of the last one's is kept, so a failed read can be tried again.
+        if open != a {
+            text = ""
+            saved = ""
+            version = ""
+            path = ""
+            changed = nil
+        }
         open = a
         loading = true
         error = ""

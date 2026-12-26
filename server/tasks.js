@@ -22,6 +22,7 @@ const { execFile } = require("child_process");
 const env = require("./env");
 const { safeId } = require("./store");
 const { readJson, writeAtomic, writeJson } = require("./text");
+const { marked } = require("./relay");
 
 const DIR = path.join(env.dataDir, "tasks");
 const FILES = {
@@ -168,6 +169,59 @@ const nothing = (b) => {
 };
 
 /**
+ * An Open questions bullet that records what's already decided ("Settled by
+ * relay: …", "Decided: …", "Relay picked A for …"), not a question: its
+ * first line starts so and doesn't end asking. It asks nothing of you.
+ */
+const SETTLED = /^\(?(?:settled|decided|resolved|answered)\b|^relay\s+(?:picked|took|chose|answered|settled|decided)\b|^(?:(?:a |one |small |minor )+)?decisions? (?:taken|made)\b/i;
+const settled = (b) => {
+  const first = String(b || "").split("\n")[0].replace(/[*_`]/g, "").trim();
+  const m = SETTLED.exec(first);
+  // "Decided to keep the route; should I also drop v0? This blocks release." still asks.
+  return !!m && !/\?/.test(first.slice(m.index + m[0].length));
+};
+
+/**
+ * Whether an Open questions bullet asks something still open, so it's an
+ * Inbox question: it asks (its first line has a "?", or it offers lettered
+ * options), it doesn't record a decision (`settled`), no option is already
+ * taken ("A) Keep them out (taken)", "(chosen)", "(done)") and the worker
+ * hasn't said it went ahead ("I went with A"). A statement ("The scroll
+ * warnings stay as they are."), a choice already made files nothing.
+ */
+const OPTION = /^(?:[-*]\s+)?\(?[A-H][).:]\s+/;
+const TAKEN = /\((?:[^)]*[,;:]\s*)?(?:taken|chosen|picked|done|decided|settled|applied|went with[^)]*)\s*\)/i;
+const WENT = /\b(?:I|we)(?: already)? (?:went with|took|picked|chose|have gone with)\b/i;
+function asksOpen(b) {
+  if (settled(b)) return false;
+  const lines = String(b || "").split("\n").map((l) => l.trim()).filter(Boolean);
+  const options = lines.slice(1).filter((l) => OPTION.test(l));
+  if (!/\?/.test(lines[0] || "") && !options.length) return false;
+  // "I went with A." took it; "I picked CSV for the first export; should the rest use JSON?" asks on.
+  const went = WENT.exec(lines[0] || "");
+  return !options.some((l) => TAKEN.test(l)) && !(went && !/\?/.test(lines[0].slice(went.index + went[0].length)));
+}
+
+/** A section's text before its first bullet: "None open. Relay settled both:" says what follows asks nothing. */
+const lead = (s) => {
+  const out = [];
+  for (const l of String(s || "").split("\n")) {
+    if (/^\s{0,3}(?:[-*]|\d+[.)])\s+/.test(l)) break;
+    if (l.trim()) out.push(l.trim());
+  }
+  return out.join(" ");
+};
+
+/**
+ * A For-you bullet that is a note for the orchestrator or another worker,
+ * not something only you can do ("The combining worker should know …",
+ * "When #142 lands, this branch needs a rebase", "Left for other areas: …",
+ * "Tell me when #142 merges"): it's one of the report's Notes, never your to-do.
+ */
+const FOR_OTHERS = /^(?:notes?|fyi)\b|^for (?:the )?(?:orchestrator|combining worker|next worker|other workers?)\b|^left for (?:other|another|later|the next)\b|^(?:the|a|another|each|any)\s+(?:[\w-]+\s+)?workers?\b|^the orchestrator\b|^(?:tell|ping|send|message|notify|remind) me\b|^(?:(?:when|once|after|before|until|if)\b[^,]*,\s*)?this (?:branch|pr|worktree) (?:needs|should|must|will need|has to)\b|\((?:for|to) the (?:orchestrator|combining worker)\)/i;
+const forOthers = (b) => FOR_OTHERS.test(String(b || "").split("\n")[0].replace(/[*_`]/g, "").trim());
+
+/**
  * Parse the report contract.
  *
  *   ---
@@ -179,6 +233,7 @@ const nothing = (b) => {
  *   ## Open questions      one bullet per question (see parseAsk for options)
  *   ## Action requests     one bullet per outward write wanted
  *   ## For you             one bullet per thing only the user can do
+ *   ## Notes               what the orchestrator or another worker should know (never a to-do)
  *   ## Proposed commit/PR text
  *
  * Lenient on purpose: a report a worker got slightly wrong is still a report,
@@ -237,16 +292,18 @@ function parseReport(text) {
     status,
     fields,
     tldr: pick("tldr", "tl;dr", "tl dr") || (sections._lead || "").trim().split("\n\n")[0] || "",
-    questions: bullets(pick("open questions", "questions")),
+    // Only what's still open: a "None…" lead-in's bullets, statements and decisions already taken file nothing.
+    questions: nothing(lead(pick("open questions", "questions"))) ? [] : bullets(pick("open questions", "questions")).filter(asksOpen),
     actions: bullets(pick("action requests", "actions")),
-    yours: bullets(pick("for you")),
+    yours: bullets(pick("for you")).filter((b) => !forOthers(b)),
+    notes: [...bullets(pick("notes")), ...bullets(pick("for you")).filter(forOthers)],
     sections,
   };
 }
 
 /**
  * One ask, split for the Inbox. The first line is the question; `A) …` lines
- * (or `- A) …`) are options, one may end in "(recommended)"; the rest is
+ * (or `- A) …`) are options, one may be marked recommended (relay.marked); the rest is
  * context. A one-line ask is just a question.
  */
 function parseAsk(text) {
@@ -257,9 +314,9 @@ function parseAsk(text) {
   for (const line of lines) {
     const o = /^(?:[-*]\s+)?\(?([A-H])[).:]\s+(.+)$/.exec(line);
     if (o) {
-      const rec = /\s*[(\[]\s*recommended\s*[)\]]\s*|\s*[-–:]\s*recommended\s*$/i;
-      options.push({ key: o[1], label: o[2].replace(rec, " ").trim(), recommended: rec.test(o[2]) });
-    } else detail.push(line.replace(/^(why|context):\s*/i, ""));
+      const label = marked(o[2]);
+      options.push({ key: o[1], label: label === null ? o[2].trim() : label, recommended: label !== null });
+    } else detail.push(line.replace(/^(?:why|context):\s*(\S?)/i, (_, c) => c.toUpperCase()));
   }
   return { question, detail: detail.join("\n"), options };
 }
@@ -319,6 +376,11 @@ function asking(text) {
  *   from: (none)       a worker's report, or Bridge (resume)
  *         orchestrator `bridge ask`: yours alone to answer, never relay's
  *         chat         a chat without a report (imported, plain) ended its turn asking you
+ *   heldBy             the orchestrator relay sent a report's question to: it
+ *                      settles it, out of Needs you, until its turn ends
+ *   state: open | deferred | answered | dismissed | superseded; `toTodos`: you
+ *                      moved it to your to-dos; `by`: who settled it (auto,
+ *                      orchestrator, worker; none: you)
  */
 function decisions() {
   return readJson(FILES.decisions, []);
@@ -370,6 +432,29 @@ function openDecisions() {
   return decisions().filter((d) => d.state === "open" || (d.state === "deferred" && (!d.deferUntil || d.deferUntil <= today)));
 }
 
+/** Relay's report questions, held for the orchestrator `by` until its turn ends. */
+function holdDecisions(ids, by) {
+  if (!ids.length) return;
+  const all = decisions();
+  for (const d of all) if (ids.includes(d.id)) d.heldBy = by;
+  writeJson(FILES.decisions, all);
+}
+
+/**
+ * What `by` held and left open or deferred (no `by`: every held one) is
+ * yours now: `askedAt`, when it reached you, is now. Returns those.
+ */
+function releaseDecisions(by) {
+  const all = decisions();
+  const out = all.filter((d) => d.heldBy && (!by || d.heldBy === by) && openDecision(d));
+  for (const d of out) {
+    delete d.heldBy;
+    d.askedAt = now();
+  }
+  if (out.length) writeJson(FILES.decisions, all);
+  return out;
+}
+
 /** Close every open decision of a task, e.g. once it reports again. */
 function closeTaskDecisions(taskId, kinds, state = "superseded", keep = () => false) {
   const all = decisions();
@@ -418,6 +503,17 @@ function doneTodo(key) {
   return t;
 }
 
+function reopenTodo(key) {
+  const all = todos();
+  if (all.some((x) => x.key === key && !x.done)) throw new Error(`already open: ${key}`);
+  const t = all.filter((x) => x.key === key && x.done && !x.dropped && !x.obsolete && !x.dismissed).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0))[0];
+  if (!t) throw new Error(`no ticked-off to-do: ${key}`);
+  t.done = false;
+  delete t.doneAt;
+  writeJson(FILES.todos, all);
+  return t;
+}
+
 /** A `kind: todo` to-do's key: one per chat and text, however it's spaced. */
 const todoKey = (taskId, text) => `todo:${taskId}:${hash(askText(text))}`;
 
@@ -434,6 +530,12 @@ function reportTodos(taskId, texts) {
   const mine = all.filter((t) => t.taskId === taskId && t.kind === "todo" && !t.dropped);
   let changed = false;
   for (const t of mine) {
+    // Ticked off already, it stays ticked off; while its report no longer lists it (`obsolete`), Undo can't bring it back.
+    if (t.done && !!t.obsolete === want.has(t.key)) {
+      if (want.has(t.key)) delete t.obsolete;
+      else t.obsolete = true;
+      changed = true;
+    }
     if (t.done || want.has(t.key)) continue;
     Object.assign(t, { done: true, dropped: true, doneAt: now() });
     changed = true;
@@ -453,15 +555,19 @@ function reportTodos(taskId, texts) {
 function closeTaskTodos(taskId) {
   const all = todos();
   let n = 0;
+  let closed = false;
   for (const t of all) {
-    if (t.taskId === taskId && !t.done) {
+    if (t.taskId !== taskId || t.dismissed) continue;
+    // One ticked off already is closed too, so Undo can't reopen it on an archived chat.
+    if (!t.done) {
       t.done = true;
-      t.dismissed = true;
       t.doneAt = now();
       n++;
     }
+    t.dismissed = true;
+    closed = true;
   }
-  if (n) writeJson(FILES.todos, all);
+  if (closed) writeJson(FILES.todos, all);
   return n;
 }
 
@@ -821,6 +927,8 @@ module.exports = {
   decisions,
   addDecision,
   updateDecision,
+  holdDecisions,
+  releaseDecisions,
   openDecisions,
   closeTaskDecisions,
   todos,
@@ -828,6 +936,7 @@ module.exports = {
   todoKey,
   reportTodos,
   doneTodo,
+  reopenTodo,
   closeTaskTodos,
   appendEvent,
   readEvents,

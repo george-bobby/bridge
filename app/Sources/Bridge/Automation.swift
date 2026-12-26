@@ -3,7 +3,7 @@ import SwiftUI
 /// Settings › Projects, below the list: one project's settings (picked in the
 /// first section's header), then its Automation, how far its workers go on
 /// their own (`agent`, `auto` on /api/projects). The server renders the enabled ones into
-/// each worker's prompt; auto-merge also relaxes the guard's merge gate.
+/// each worker's prompt; auto-merge also makes a merge routine to relay.
 struct ProjectAutomation: View {
     @Environment(AppModel.self) var model
     let q: String

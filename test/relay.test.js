@@ -78,14 +78,62 @@ test("questions: only relay takes the single recommended option", () => {
   assert.equal(relay.pick("question", { options: [] }), null);
 });
 
-test("Approve All in the Inbox takes only Claude Code's own prompts, never a write you approve on its exact payload", () => {
+test("relay never answers a question that deletes, rewrites or publishes your data, or that's your own call", () => {
+  const { parseAsk } = require("../server/tasks");
+  const user = { user: "Alex Rivera" };
+  // The near miss: a delete, recommended, that the worker itself says is the user's.
+  const del = parseAsk("Which of the copies already on disk should be deleted?\nWhy: the code stops new copies; these are what's left (about 730 MB), and the brief leaves deleting them to Alex.\nA) Delete `data/tasks/*/devin-export.json` (51.3 MB) and `data/paseo/models` (631 MB) (recommended)\nB) Keep everything");
+  assert.equal(relay.yours(del, user), true);
+  assert.equal(relay.autoAnswer(true, "question", del, user), null);
+  assert.equal(relay.pick("question", del, user), null, "nor Answer All with Recommended");
+  // A recommended pick that deletes, rewrites or publishes data is enough on its own.
+  for (const opt of ["Delete the 31 leftover `alex/*` branches on origin", "Rewrite the trace lines in the 24 PR titles and bodies", "Publish the report as a public gist", "Post the summary in #general", "Drop the `pedagym_golden` databases"]) {
+    assert.equal(relay.autoAnswer(true, "question", parseAsk(`What now?\nA) ${opt} (recommended)\nB) Leave it`), user), null, opt);
+  }
+  // With none recommended, any such option makes it yours: the orchestrator doesn't settle it either.
+  assert.equal(relay.yours(parseAsk("Trim the old chats?\nA) Leave them\nB) Trim the ten imported chats once at boot"), user), true);
+  // Marked as the user's own call, whatever it's about.
+  for (const why of ["the brief leaves the naming to Alex", "Alex's call", "it's your call", "up to Alex Rivera", "Only Alex can decide"]) {
+    assert.equal(relay.autoAnswer(true, "question", parseAsk(`Rename the flag?\nWhy: ${why}.\nA) Yes (recommended)\nB) No`), user), null, why);
+  }
+  // A keep that goes on to delete, and a bare yes to a question that deletes, are yours too.
+  assert.equal(relay.yours(parseAsk("What about the backups?\nA) Keep the newest backup and delete the older files (recommended, saves space)\nB) Keep all backups"), user), true);
+  assert.equal(relay.yours(parseAsk("Delete the old export files?\nA) Yes (recommended, frees space)\nB) No"), user), true);
+  assert.equal(relay.yours(parseAsk("Keep the backups?\nA) Yes, keep all backups (recommended)\nB) No"), user), false, "a yes that keeps");
+  // With no name configured, "the user" is the only alias: "the" is no first name.
+  assert.equal(relay.yours(parseAsk("Should the call retry on timeouts?\nA) Yes (recommended)\nB) No")), false);
+  // A safe pick stays relay's: keeping things is no delete, and code isn't your data.
+  assert.equal(relay.autoAnswer(true, "question", parseAsk("Should the old Devin turns be corrected?\nA) Leave them to age out (recommended, clean cutover)\nB) A one-off rewrite of those messages in data/runs"), user), "A) Leave them to age out (clean cutover)");
+  assert.equal(relay.autoAnswer(true, "question", parseAsk("Should the 0.3 s crossfade stay?\nA) Keep it (recommended)\nB) Drop it for chat-to-chat switches"), user), "A) Keep it");
+  assert.equal(relay.autoAnswer(true, "question", parseAsk("Remove the unused helper?\nA) Remove it from utils.ts (recommended)\nB) Keep it"), user), "A) Remove it from utils.ts");
+  // Live, the same question waits for you on its card, relay or not, instead of going back to the agent to decide.
+  const live = [{ question: "Delete the old exports?", options: [{ label: "Delete the 59 export files (Recommended)" }, { label: "Keep them" }] }];
+  assert.equal(relay.autoQuestions(true, live, user), null);
+  assert.equal(relay.live(true, { tool: "AskUserQuestion", input: { questions: live } }, user), null);
+});
+
+test("an option reads as recommended however a session marks it", () => {
+  const { marked } = relay;
+  assert.equal(marked("Per IP (recommended)"), "Per IP");
+  assert.equal(marked("Per IP [Recommended]"), "Per IP");
+  assert.equal(marked("Leave them to age out (recommended, clean cutover)"), "Leave them to age out (clean cutover)", "a reason stays in brackets");
+  assert.equal(marked("Wait (Recommended: QA is out) for now"), "Wait (QA is out) for now");
+  assert.equal(marked("Per IP - recommended"), "Per IP");
+  assert.equal(marked("Recommended: per IP"), "per IP");
+  for (const no of ["Per IP", "Per IP (not recommended)", "Per IP: not recommended", "Ask what's recommended here"]) assert.equal(marked(no), null, no);
+  const { parseAsk } = require("../server/tasks");
+  const ask = parseAsk("Should the old Devin turns on Usage be corrected?\nA) Leave them to age out (recommended, clean cutover)\nB) A one-off rewrite of those messages");
+  assert.equal(relay.autoAnswer(true, "question", ask), "A) Leave them to age out (clean cutover)");
+  assert.deepEqual(relay.autoQuestions(true, [{ question: "Which store?", options: [{ label: "Redis (Recommended, faster)" }, { label: "Postgres" }] }]), { "Which store?": "Redis (Recommended, faster)" }, "a live answer keeps the label as written");
+});
+
+test("Approve All in the Inbox takes only routine prompts, never an outward write the policy sorts", () => {
   const ask = (category) => ({ decision: "ask", category, reason: "x" });
   assert.equal(relay.routine({ tool: "Bash", input: { command: "npm test" } }), true);
   assert.equal(relay.routine({ tool: "Edit", input: { file_path: "a.js" } }), true);
   for (const category of ["chat", "tickets", "docs", "prMerge", "otherWrites", "destructiveGit"]) {
     assert.equal(relay.routine({ tool: "Bash", input: { command: "x" }, verdict: ask(category) }), false, category);
   }
-  assert.equal(relay.routine({ tool: "mcp__slack__slack_send_message", reason: "mcp__slack__slack_send_message is an outward chat write: it needs Ada's OK on this exact call (harness write policy)." }), false, "the guard's ask, even if the server read it differently");
   assert.equal(relay.routine({ tool: "Bash", input: { command: 'rm -rf "$(mktemp -d)/x"' }, reason: "Dangerous rm operation on statically-unresolvable target" }), false, "a deletion");
   assert.equal(relay.routine({ tool: "Bash", input: { command: "git reset --hard HEAD~1" } }), false);
   assert.equal(relay.routine({ tool: "AskUserQuestion", input: { questions: [] } }), false, "a question isn't an approval");

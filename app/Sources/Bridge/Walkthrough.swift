@@ -61,21 +61,21 @@ struct Tour {
             TourStep(anchor: nil, title: "Welcome to Bridge", text: "Bridge runs Claude Code, Codex, Cursor and Devin on your tasks, each in its own git worktree. Here's where things are."),
             TourStep(anchor: "side.new", title: "New task", text: "Describe the work, or paste a Slack or Linear link. The orchestrator plans it, or a session starts on it right away\(keys("new-task"))."),
             TourStep(anchor: "side.search", title: "Search", text: "Find any chat, pull request, issue, setting or command\(keys("palette"))."),
-            TourStep(anchor: "side.inbox", title: "Inbox", text: "Questions and approvals your sessions are waiting on, and the to-dos only you can do. Answer one and its session carries on."),
+            TourStep(anchor: "side.inbox", title: "Inbox", text: "What needs you before a chat can go on, and the to-dos only you can do. Answer one and its session carries on."),
             TourStep(anchor: "side.sessions", title: "Sessions", text: "Every chat on a board or in a list, sorted by what needs you."),
             TourStep(anchor: "side.schedules", title: "Schedules", text: "Tasks that start on their own, once or on a repeat."),
             TourStep(anchor: "side.memory", title: "Memory", text: "What agents learn about each project. None of it is used until you approve it."),
             TourStep(anchor: "side.projects", title: "Projects", text: "Your repositories and their chats. Click one to open it beside its orchestrator, the chat that plans its work and starts workers."),
             TourStep(anchor: "home.stats", title: "Home", text: "What's running, what needs you, your pull requests and issues. Click a number to open its page."),
-            TourStep(anchor: "side.settings", title: "Settings", text: "Agents, rules, sources and keys. General › Walkthroughs brings these tours back."),
+            TourStep(anchor: "side.settings", title: "Settings", text: "Agents, rules, sources and keys. General › Help › Restart walkthroughs brings these tours back."),
         ])
     }
 
     @MainActor static var sessions: Tour {
         Tour(id: "sessions", steps: [
-            TourStep(anchor: "sessions.lanes", title: "Sessions", text: "Each chat sits where its work stands: Needs you, Progress or Done, with Pinned first. Bridge moves them as the work moves."),
+            TourStep(anchor: "sessions.lanes", title: "Sessions", text: "Each chat sits where its work stands: Needs you, In Progress, In Review or Done, with Pinned first. Bridge moves them as the work moves."),
             TourStep(anchor: "sessions.card", title: "A session", text: "Its latest message, pull request and checks. Click to open it; right-click to rename, pin, set its status, schedule or archive it."),
-            TourStep(anchor: "sessions.board", title: "Place a card", text: "Drag a card to another column to place it yourself. The lock on it lets it follow its session again."),
+            TourStep(anchor: "sessions.board", title: "Place a card", text: "Drag a card to another column to set its status yourself. The lock on it lets it follow its work again."),
             TourStep(anchor: "sessions.layout", title: "Board or list", text: "Switch how the page shows them. Bridge keeps your pick."),
             TourStep(anchor: "sessions.search", title: "Filter", text: "Type to filter by title, issue or branch (⌘F)."),
             TourStep(anchor: "sessions.archived", title: "Archived", text: "The chats you archived. Open one to read it or bring it back."),
@@ -100,10 +100,10 @@ struct Tour {
 
     @MainActor static var inbox: Tour {
         Tour(id: "inbox", steps: [
-            TourStep(anchor: "inbox.tabs", title: "Inbox", text: "Asks are the questions, plans and permissions your sessions wait on. To-dos are what only you can do and the asks you set aside; Activity shows what happened."),
-            TourStep(anchor: "inbox.ask", title: "An ask", text: "Answer it here and the session carries on: pick an option, write your own, or approve or decline. Its ⋯ reminds you tomorrow or moves it to To-dos."),
+            TourStep(anchor: "inbox.tabs", title: "Inbox", text: "Needs you is what a chat waits on and relay can't take: questions, approvals, permissions. To-dos are what only you can do and the asks you set aside. Stuck lists sessions whose turn stopped moving; Activity shows what happened without you."),
+            TourStep(anchor: "inbox.ask", title: "An ask", text: "Answer it here and the session carries on: pick an option, write your own, or approve or decline. × dismisses it; its ⋯ reminds you tomorrow or moves it to To-dos."),
             TourStep(anchor: "inbox.more", title: "All at once", text: "Mark everything read, approve or deny every approval, or answer each question with its recommended option. Each one asks first."),
-            TourStep(anchor: "side.inbox", title: "The badge", text: "Counts the asks you haven't seen. Settings › General sets which notifications Bridge sends."),
+            TourStep(anchor: "side.inbox", title: "The badge", text: "Counts what came into Needs you since you looked. Settings › General sets which notifications Bridge sends."),
         ])
     }
 
@@ -130,6 +130,7 @@ struct Tour {
     @MainActor static var chat: Tour {
         Tour(id: "chat", steps: [
             TourStep(anchor: "chat.details", title: "A chat", text: "One session's conversation. This button opens its details: status, links, pull request activity and its report\(keys("details")). Double-click the title to rename it."),
+            TourStep(anchor: "chat.fold", title: "Tool calls", text: "A run of commands, reads and searches folds into one line that counts them. Click it to see each step; Settings › General › Show tool calls in full shows them all."),
             TourStep(anchor: "chat.tabs", title: "Tabs", text: "Changes shows what the session changed in its worktree. + opens a terminal or a browser beside the chat."),
             TourStep(anchor: "chat.composer", title: "Reply", text: "Write to the session here. Paste or drop images and files; @ adds a file, # a session, / a skill."),
             TourStep(anchor: "chat.model", title: "Agent and model", text: "Who answers next, and how hard it thinks. Switching agents mid-chat hands the work over with a briefing."),

@@ -194,7 +194,7 @@ function snapshot() {
   return {
     config,
     jobs: { running: jobs.runningIds(), awaiting: jobs.awaitingIds() },
-    meta: { workdir: jobs.resolveWorkdir(), root: ROOT, head: HEAD, projects: projects.withRoot() },
+    meta: { workdir: jobs.resolveWorkdir(), root: ROOT, head: HEAD, projects: projects.withRoot(), demo: !!env.demo },
     restart: restart.view(),
   };
 }
@@ -308,11 +308,20 @@ async function handle(req, res) {
         return ok(harness.ask({ by, question: String(body.question || ""), why: String(body.why || ""), options }));
       }
       if (req.method === "POST" && p === "/api/inbox/todo") return ok(harness.todo({ by, text: String(body.text || "") }));
+      // Inbox › Stuck's Dismiss (the app's; Resume is the chat's resume route, Stop its stop).
+      if (req.method === "POST" && p === "/api/inbox/stuck" && body.action === "dismiss") return ok(harness.dismissStuck(store.safeId(String(body.runId || "")) || "-", String(body.turn || "")));
       if (req.method === "GET" && p === "/api/catchup") return ok(harness.catchup(url.searchParams.get("since") || "8h"));
       if (req.method === "POST" && p === "/api/brief") return ok(await harness.brief({ since: String(body.since || "8h"), orchestrator: String(body.orchestrator || ""), runId: String(body.runId || "") }));
       if (req.method === "POST" && p === "/api/explain") return ok(await harness.explain({ orchestrator: String(body.orchestrator || ""), runId: String(body.runId || "") }));
-      if (req.method === "POST" && p === "/api/todos/done") {
-        const out = tasks.doneTodo(String(body.key || ""));
+      if (req.method === "POST" && (p === "/api/todos/done" || p === "/api/todos/undo")) {
+        // The app ticks off any and takes one back (Undo); an orchestrator (`bridge todo --done`) ticks off only its own project's, logged in Activity.
+        const key = String(body.key || "");
+        const done = p === "/api/todos/done";
+        const t = done && by && tasks.todos().find((x) => x.key === key && !x.done);
+        const why = t && roster.refuse(by, t.taskId, { self: true });
+        if (why) return forbid(why);
+        const out = (done ? tasks.doneTodo : tasks.reopenTodo)(key);
+        if (done && by) tasks.appendEvent({ taskId: out.taskId, name: "ticked-off", text: `the orchestrator ticked off "${String(out.text).replace(/\s+/g, " ").trim().slice(0, 160)}"` });
         bus.broadcast("inbox", harness.inbox());
         return ok({ todo: out });
       }
@@ -350,6 +359,8 @@ async function handle(req, res) {
             brief: read(pth.brief),
             report: report ? report.text : "",
             parsed: report ? { ...report.parsed, sections: undefined } : null,
+            // Each of its questions and action requests as the Inbox has it: open, with relay, answered (by whom) or dismissed.
+            asks: report ? harness.reportAsks(id, report.parsed) : null,
             paths: pth,
             worktree: meta.worktree && meta.status !== "cleaned" ? await tasks.inspectWorktree(meta.worktree) : null,
             live: jobs.isRunning(id),
@@ -358,7 +369,8 @@ async function handle(req, res) {
         if (req.method === "POST" && verb === "declare") return ok({ meta: harness.declare(id, String(body.state || ""), String(body.text || "").slice(0, 300)) });
         if (req.method === "POST" && verb === "plan") return ok({ plan: harness.plan(id, String(body.op || ""), Array.isArray(body.args) ? body.args : []) });
         if (req.method === "POST" && verb === "relaunch") {
-          await harness.relaunch(id, String(body.note || "").slice(0, 2000));
+          // A stuck worker's running turn is stopped and resumed (harness.unstick).
+          await harness.relaunch(id, String(body.note || "").slice(0, 2000), { by: projects.isOrchestrator(by) ? "orchestrator" : "" });
           return ok({});
         }
         // Like archive's, `force` (deleting unpushed work) is never taken from a session.
@@ -456,6 +468,29 @@ async function handle(req, res) {
   if (req.method === "GET" && p === "/api/agents") {
     if (env.demo) return sendJson(res, 200, { ok: true, agents: require("./demo").agents() });
     return sendJson(res, 200, { ok: true, ...(await require("./agents").catalog({ refresh: url.searchParams.get("refresh") === "1" })) });
+  }
+
+  // --- their updates (Settings › Agents, server/upgrades.js): the app's alone, never a session's ---
+  if (p === "/api/agents/upgrades" || p.startsWith("/api/agents/upgrades/")) {
+    const upgrades = require("./upgrades");
+    try {
+      if (req.method === "GET" && p === "/api/agents/upgrades") return sendJson(res, 200, { ok: true, ...upgrades.view() });
+      if (req.method === "POST" && (p === "/api/agents/upgrades/check" || p === "/api/agents/upgrades/install")) {
+        const body = JSON.parse((await readBody(req)) || "{}");
+        const agent = String(body.agent || "");
+        if (agent && !["claude", "codex", "cursor", "devin"].includes(agent)) return sendJson(res, 404, { ok: false, error: `no agent "${agent.slice(0, 40)}"` });
+        return sendJson(res, 200, { ok: true, ...(p.endsWith("/check") ? await upgrades.check(agent) : upgrades.request(agent)) });
+      }
+      // One agent's chats load what it reads at start again; the others' are left alone.
+      if (req.method === "POST" && p === "/api/agents/upgrades/restart") {
+        const agent = String(JSON.parse((await readBody(req)) || "{}").agent || "");
+        if (!["claude", "codex", "cursor", "devin"].includes(agent)) return sendJson(res, 404, { ok: false, error: `no agent "${agent.slice(0, 40)}"` });
+        return sendJson(res, 200, { ok: true, ...(await upgrades.restart(agent)) });
+      }
+      return sendJson(res, 404, { ok: false, error: `no upgrades route for ${req.method} ${p}` });
+    } catch (e) {
+      return sendJson(res, 400, { ok: false, error: String(e.message || e) });
+    }
   }
 
   // --- plan usage for Claude, Codex, Cursor and Devin (status bar, Usage page) ---
@@ -704,8 +739,11 @@ async function handle(req, res) {
         if (rest.mcp !== undefined) projects.checkMcp(rest.mcp);
         harness.setProjectAgent(m[1], agent);
         out = { project: Object.keys(rest).length ? projects.update(m[1], await projectIdentity(rest)) : projects.get(m[1]) };
-      } else if (m && req.method === "POST") out = { project: projects.update(m[1], await projectIdentity(body)) };
-      else if (m && req.method === "DELETE") out = (projects.remove(m[1]), {});
+      } else if (m && req.method === "POST") {
+        out = { project: projects.update(m[1], await projectIdentity(body)) };
+        // Relay off: what it held for the project's orchestrator is yours now.
+        if (body.relay === false) harness.release(projects.orchestratorId(m[1]));
+      } else if (m && req.method === "DELETE") out = (projects.remove(m[1]), {});
       else return sendJson(res, 404, { ok: false, error: `no project route for ${req.method} ${p}` });
       if (req.method !== "GET") {
         memory.connect();
@@ -912,7 +950,7 @@ async function handle(req, res) {
       return;
     }
     // A write from an orchestrator (`bin/bridge`, body `by`: its chat id) may
-    // only touch chats in its scope; `self` lets it write its own (agent, artifact).
+    // only touch chats in its scope; `self` lets it write its own (agent).
     const outOfScope = (body, opts) => (byOf(body, req) ? roster.refuse(byOf(body, req), id, opts) : "");
 
     if (req.method === "GET" && !verb) {
@@ -992,13 +1030,13 @@ async function handle(req, res) {
     }
 
     // `bridge artifact <file>`: the file rendered beside the chat, a card in the
-    // reply streaming now (server/artifacts.js); an orchestrator's (Explain's)
-    // opens beside the chat in front.
+    // reply streaming now (server/artifacts.js). A worker's alone: an
+    // orchestrator's chat takes none, and an orchestrator makes none (traced or
+    // by its `by`), so a picture it wants is a worker's to draw.
     if (req.method === "POST" && verb === "artifact") {
       try {
         const body = JSON.parse((await readBody(req)) || "{}");
-        const why = outOfScope(body, { self: true });
-        if (why) return sendJson(res, 403, { ok: false, error: why });
+        if (projects.isOrchestrator(id) || projects.isOrchestrator(byOf(body, req))) return sendJson(res, 403, { ok: false, error: "orchestrators don't make artifacts: answer in text, or ask a worker to make one (followup, or spawn)" });
         jobs.flushLive(id);
         const run = store.loadRun(id);
         if (!run) return sendJson(res, 404, { ok: false, error: "no such run" });
@@ -1016,9 +1054,9 @@ async function handle(req, res) {
     if (req.method === "POST" && verb === "share") {
       try {
         const body = JSON.parse((await readBody(req)) || "{}");
-        sendJson(res, 200, { ok: true, ...(await require("./share").publish(id, String(body.artifact || ""), { to: String(body.to || ""), file: String(body.file || "") })) });
+        sendJson(res, 200, { ok: true, ...(await require("./share").publish(id, String(body.artifact || ""), { to: String(body.to || ""), team: typeof body.team === "string" ? body.team : null, file: String(body.file || "") })) });
       } catch (e) {
-        sendJson(res, 400, { ok: false, error: String(e.message || e), ...(e.needsSso ? { needsSso: true } : {}) });
+        sendJson(res, 400, { ok: false, error: String(e.message || e), ...(e.needsSso ? { needsSso: true } : {}), ...(e.team !== undefined ? { team: e.team } : {}) });
       }
       return;
     }
@@ -1140,7 +1178,7 @@ async function handle(req, res) {
             ? await harness.retry(id, { message: String(body.message || ""), revert: body.revert === true })
             : verb === "fork"
               ? await harness.fork(id, { message: String(body.message || ""), files: body.files === "then" ? "then" : "now" })
-              : await harness.resume(id);
+              : await harness.resume(id, { note: String(body.note || "").slice(0, 2000), turn: String(body.turn || "") });
         bus.broadcast("runs", { runs: store.listRunSummaries() });
         return sendJson(res, 200, { ok: true, ...out, message: undefined });
       } catch (e) {
@@ -1194,6 +1232,9 @@ async function handle(req, res) {
       } catch {}
       const why = outOfScope(body);
       if (why) return sendJson(res, 403, { ok: false, error: why });
+      // From a Stuck card: only the turn it showed, never one that started since.
+      const live = body.turn ? jobs.turns().find((t) => t.runId === id) : null;
+      if (body.turn && (!live || live.msgId !== String(body.turn))) return sendJson(res, 409, { ok: false, error: "that stuck turn already ended" });
       sendJson(res, 200, { ok: true, stopped: jobs.stop(id) });
       return;
     }
@@ -1302,17 +1343,18 @@ async function handle(req, res) {
       return;
     }
 
-    // The board column you dragged this chat to ("" = automatic); dragged out
-    // of Pinned, `pinned: false` unpins it in the same move.
-    if (req.method === "POST" && verb === "board") {
+    // The status you picked for this chat (status.js; "" = Automatic): a drag,
+    // Properties › Status or `bridge move`. Dragged out of Pinned,
+    // `pinned: false` unpins it in the same write.
+    if (req.method === "POST" && verb === "status") {
       try {
         const body = JSON.parse((await readBody(req)) || "{}");
         const why = outOfScope(body);
         if (why) return sendJson(res, 403, { ok: false, error: why });
-        const board = store.setBoard(id, body.column);
+        const pick = store.setStatus(id, body.status);
         if (body.pinned === false) store.setPinned(id, false);
         bus.broadcast("runs", { runs: store.listRunSummaries() });
-        sendJson(res, 200, { ok: true, board });
+        sendJson(res, 200, { ok: true, pick, status: (store.runSummary(id) || {}).status || "" });
       } catch (e) {
         sendJson(res, 400, { ok: false, error: String(e.message || e) });
       }
@@ -1443,6 +1485,7 @@ store.settleInterrupted();
 jobs.resumeHeld();
 harness.start();
 require("./schedules").start();
+require("./upgrades").start();
 setInterval(pollFiles, 1500).unref();
 pollFiles();
 

@@ -18,10 +18,10 @@ enum AgentKind: String, CaseIterable, Identifiable {
     var color: Color { self == .claude ? Color(red: 0xD9 / 255, green: 0x77 / 255, blue: 0x57 / 255) : T.text }
     var hint: String {
         switch self {
-        case .claude: return "Claude Code. Outside Bypass, Bridge's guard puts risky writes to you as Allow/Deny cards."
-        case .codex: return "OpenAI Codex CLI. Uses its own sandbox and approvals; Bridge's guard doesn't apply."
-        case .cursor: return "Cursor's agent CLI. Uses its own permissions; Bridge's guard doesn't apply."
-        case .devin: return "Devin CLI. Uses its own permission modes; Bridge's guard doesn't apply."
+        case .claude: return "Claude Code, in its own permission modes. Bridge's guard only refuses printing secrets, killing by pattern and writes to Bridge."
+        case .codex: return "OpenAI Codex CLI. Uses its own sandbox and approvals, which come to you; Bridge's guard doesn't apply."
+        case .cursor: return "Cursor's agent CLI. Uses its own permissions and asks nobody headless; Bridge's guard doesn't apply."
+        case .devin: return "Devin CLI. Uses its own permission modes, which come to you; Bridge's guard doesn't apply."
         }
     }
     static func of(_ s: String) -> AgentKind { AgentKind(rawValue: s) ?? .claude }
@@ -78,12 +78,11 @@ enum Countdown {
         return d > 0 ? "\(d)d \(h)h" : h > 0 ? "\(h)h \(m)m" : "\(max(m, 1))m"
     }
 
-    private static let dayClock: DateFormatter = { let f = DateFormatter(); f.dateFormat = "EEE h:mm a"; return f }()
-    private static let shortClock: DateFormatter = { let f = DateFormatter(); f.dateFormat = "h:mm a"; return f }()
+    private static let dayClock: DateFormatter = { let f = DateFormatter(); f.dateFormat = "EEE HH:mm"; return f }()
 
     static func clock(_ t: Double) -> String {
         let date = Date(timeIntervalSince1970: t)
-        return (date.timeIntervalSinceNow > 86400 ? dayClock : shortClock).string(from: date)
+        return Calendar.current.isDateInToday(date) ? Fmt.time(t) : dayClock.string(from: date)
     }
 }
 
@@ -486,7 +485,7 @@ struct LocalStat: View {
                 Text("·").foregroundStyle(T.text3)
                 Text(verbatim: "\(Fmt.tokens(b["tokens"].int)) tokens")
             }
-            if acu || room { Text(String(format: "%.2f ACUs", b["acu"].double)).opacity(acu ? 1 : 0) }
+            if acu || room { Text(verbatim: "\(b["acu"].double.formatted(.number.precision(.fractionLength(2)))) ACUs").opacity(acu ? 1 : 0) }
         }
         .font(T.ui(12, .medium)).foregroundStyle(T.text2).monospacedDigit().lineLimit(1)
         .frame(maxWidth: .infinity, alignment: .leading)

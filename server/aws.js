@@ -52,7 +52,7 @@ const link = {
   alarm: (r, name) => `${host(r)}/cloudwatch/home?region=${r}#alarmsV2:alarm/${encodeURIComponent(name)}`,
 };
 
-/** "AdministratorAccess" and "george" from an assumed-role ARN; the user from an IAM one. */
+/** "AdministratorAccess" and "alex" from an assumed-role ARN; the user from an IAM one. */
 function who(arn) {
   const role = String(arn).match(/:assumed-role\/([^/]+)\/(.+)$/);
   if (role) return { role: role[1].replace(/^AWSReservedSSO_/, "").replace(/_[0-9a-f]{16}$/, ""), session: role[2] };

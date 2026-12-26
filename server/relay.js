@@ -9,18 +9,21 @@
  * which answers and merges, and Bridge decides every prompt they raise (live)
  * but a Slack write, and logs each decision in Inbox › Activity: plans are
  * approved and built, Linear and doc writes go out with their exact payload
- * logged, hard limits are refused with a reason the worker acts on.
+ * logged, hard limits are refused with a reason the worker acts on. The
+ * prompts are the agent's own (its mode's): Bridge's guard never asks, so
+ * relay answers only what the agent itself would have asked you.
  * Off, nothing goes to the orchestrator and every prompt waits for you. The
  * orchestrator chat itself is yours either way.
  *
  * Relay's hard limits hold either way: it never allows a Slack write, a
- * force-push to main, deleting data, an --admin merge or a merge on red CI.
+ * force-push to main, deleting data, an --admin merge or a merge on red CI,
+ * and never answers a question that deletes, rewrites or publishes your data
+ * or that a session says is your own call (`yours`): that one waits for you.
  *
- * A session on "Bypass permissions" (the hook's `permission_mode`) is held
- * back by nothing here, relay or not: every write passes, Slack, Linear,
- * docs, merges and deletes included, and the agent's own judgment decides.
- * Only the guard's rails (secrets, kills) and Bridge's own API and state
- * still refuse it, outside this file.
+ * A session on "Bypass permissions" is held back by nothing here, relay or
+ * not: every write passes, Slack, Linear, docs, merges and deletes included,
+ * and the agent's own judgment decides. Only the guard's rails (secrets,
+ * kills) and Bridge's own API and state still refuse it, outside this file.
  */
 
 const { clip } = require("./text");
@@ -31,9 +34,10 @@ const covers = (meta, project) => !!(meta && project && project.relay === true);
 /**
  * The mode relay's workers build in. Claude's is accept-edits: edits pass and
  * every other prompt comes to Bridge (live), which decides it. Codex, Cursor
- * and Devin never ask Bridge mid-turn, and the sandboxes of Codex's and
- * Devin's accept-edits can't commit, push or write the report: theirs is full
- * access (Cursor's accept-edits already ran it with --force, as full access does).
+ * and Devin build in full access: Cursor asks nobody headless (its
+ * accept-edits already runs --force, as full access does), and Codex's and
+ * Devin's accept-edits ask for every push and most commands, which relay
+ * would only wave through.
  */
 const working = (agent = "claude") => (agent === "claude" ? "acceptEdits" : "bypassPermissions");
 
@@ -42,10 +46,12 @@ const HARD = new Set(["chat", "tickets", "docs"]);
 const MAIN = /^(main|master|trunk|develop|production|release)$/;
 
 /**
- * The guard's `ask`, adjusted for relay and the session's permission mode:
- * "ask" | "deny" | "allow". `hard` names a destructive hard limit: "main" (a
- * force-push that can reach main or master, or a branch the guard can't
- * tell), "deletes" (deleting data) or "admin" (a merge past required checks).
+ * A policy category's `ask` (server/policy.js gate), adjusted for relay and
+ * the session's permission mode: "ask" | "deny" | "allow". It decides a
+ * prompt the agent raised (live), never raises one. `hard` names a
+ * destructive hard limit: "main" (a force-push that can reach main or
+ * master, or a branch Bridge can't tell), "deletes" (deleting data) or
+ * "admin" (a merge past required checks).
  *
  *                hard limit  Slack/Linear/docs  gh pr merge  the rest
  *   relay off    ask         ask                ask          ask
@@ -73,6 +79,56 @@ function denyReason(user = "the user", { hard = "", what = "this call" } = {}) {
   return "Relay is on: merge with `bridge merge <task-id>` instead; it merges only when CI is green.";
 }
 
+/**
+ * An option marked recommended, however a session wrote it: "(recommended)",
+ * "[Recommended]", "(recommended, clean cutover)", "(recommended: …)", a
+ * trailing "- recommended" or a leading "Recommended:". Its label without the
+ * mark (a reason kept in brackets), or null when it isn't marked.
+ */
+function marked(label) {
+  const s = String(label || "");
+  const group = /\s*[(\[]\s*recommended\b\s*[,;:.–—-]?\s*([^)\]]*?)\s*[)\]]/i.exec(s);
+  if (group) return `${s.slice(0, group.index)}${group[1] ? ` (${group[1]})` : ""} ${s.slice(group.index + group[0].length)}`.replace(/\s+/g, " ").trim();
+  const edge = /\s*[-–—:]\s*recommended\.?\s*$|^\s*recommended\s*[:–—-]\s*/i;
+  return edge.test(s) ? s.replace(edge, "").trim() : null;
+}
+
+// Deleting, rewriting or publishing your data: a verb that does it and what it does it to, on one line.
+const DESTROYS = /\b(?:delet|eras|wip(?:e|ing)\b|purg|prun|trash|truncat|overwrit|rewrit|backfill|force[- ]push|publish|upload|make (?:it |them )?public)|\b(?:remov|discard|trim|drop)\w*\b[^\n]{0,60}\b(?:files?|folders?|data|copies|backups?|branch(?:es)?|commits?|history|tables?|databases?|transcripts?|exports?|(?<![\w-])chats?(?![\w-])|worktrees?)\b|\b(?:post|send|email)(?:s|ed|ing)?\b[^\n]{0,40}\b(?:to|in|on) (?:#|slack|the channel|linear|github|twitter|x\.com|the team|customers|partners)|\brm\s+-\w*[rf]/i;
+const DATA = /\b(?:files?|folders?|director(?:y|ies)|data|cop(?:y|ies)|backups?|chats?|transcripts?|history|branch(?:es)?|commits?|tags?|gists?|pages?|posts?|comments?|messages?|e-?mails?|release notes|titles?|bodies|descriptions?|tables?|databases?|columns?|rows?|records?|exports?|worktrees?|repos?|repositor(?:y|ies)|channel)\b|\b\d+(?:\.\d+)?\s?[KMGT]B\b|(?:^|[\s(`'"])(?:~\/|\/Users\/|data\/)|#[a-z][\w-]+/i;
+// An option that keeps things as they are ("Keep …", "Leave them") destroys nothing, whatever it goes on to say.
+const KEEPS = /^\s*(?:keep|leave|don'?t|do not|no\b|skip|not now|wait|hold off)/i;
+const destroys = (line) => {
+  const s = String(line || "");
+  if (!DESTROYS.test(s) || !DATA.test(s)) return false;
+  // "Keep the newest backup and delete the older files" goes on to destroy.
+  return !KEEPS.test(s) || DESTROYS.test(s.split(/[;,]|\b(?:and|then|but|plus)\b/i).slice(1).join(" "));
+};
+// A bare yes to a question ("Delete the old exports?" "Yes (recommended)") does what the question says.
+const AFFIRMS = /^\s*(?:yes|yep|yeah|ok(?:ay)?|sure|do it|go ahead|proceed|confirm(?:ed)?|please do|agreed|approve[sd]?)\b/i;
+
+/**
+ * A question only you answer, whatever relay's switch, so it's in Needs you
+ * at once and never waits on the orchestrator: one whose pick would delete,
+ * rewrite or publish your data (its recommended option does, or with none
+ * recommended any option, or the question itself when it has none), or one
+ * the session says is your own call ("the brief leaves deleting them to
+ * you", "your call"). Relay never takes its recommended option, nor does
+ * the Inbox's Answer All. `ask`: a parsed ask ({question, detail, options})
+ * or a live question ({question, options: [{label, description}]}).
+ */
+function yours(ask, { user = "the user" } = {}) {
+  const opts = (ask.options || []).map((o) => `${o.label || ""} ${o.description || ""}`);
+  const rec = (ask.options || []).map((o, i) => (o.recommended || marked(o.label) !== null ? opts[i] : null)).filter((x) => x !== null);
+  const picks = rec.length ? rec : opts.length ? opts : [String(ask.question || "")];
+  if (picks.some((p) => destroys(p) || (AFFIRMS.test(p) && destroys(ask.question)))) return true;
+  // The fallback "the user" is a phrase, not a name: "the" is no first name.
+  const first = user && user !== "the user" ? String(user).split(/\s+/)[0] : "";
+  const who = [...new Set([user, first, "the user"].filter(Boolean))].map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+  const call = new RegExp(String.raw`\b(?:leaves?|left|leaving)\b[^.\n]{0,60}\bto (?:${who}|you)\b|\b(?:${who})(?:'s| alone)? (?:own )?(?:call|decision|choice)\b|\b(?:${who}) (?:alone )?(?:must|has to|should|needs to|gets to) (?:decide|choose|say|answer)\b|\bfor (?:${who}|you) to (?:decide|choose|say|answer)\b|\bup to (?:${who}|you)\b|\bonly (?:${who}|you) (?:can|should|may) (?:decide|choose|say|answer)\b|\byour (?:own )?(?:call|decision)\b`, "i");
+  return [ask.question, ...String(ask.detail || "").split("\n"), ...opts].some((l) => call.test(String(l)));
+}
+
 /** The recommended option of a parsed ask ({options}), or null. */
 function recommended(ask) {
   const opts = (ask && ask.options) || [];
@@ -80,25 +136,25 @@ function recommended(ask) {
   return rec.length === 1 ? rec[0] : null;
 }
 
-/** A report question's recommended option as its answer ("B) label"), or null: what relay and the Inbox's Answer All with Recommended send. */
-function pick(kind, ask) {
-  const r = kind === "question" && recommended(ask);
+/** A report question's recommended option as its answer ("B) label"), or null (none, or it's `yours`): what relay and the Inbox's Answer All with Recommended send. */
+function pick(kind, ask, opts) {
+  const r = kind === "question" && !yours(ask, opts) && recommended(ask);
   return r ? `${r.key}) ${r.label}` : null;
 }
 
 /** Whether Bridge answers a report's question itself, and with what ("B) label"). */
-const autoAnswer = (on, kind, ask) => (on ? pick(kind, ask) : null);
+const autoAnswer = (on, kind, ask, opts) => (on ? pick(kind, ask, opts) : null);
 
 /**
  * A live AskUserQuestion: answers for every question when each has exactly one
- * option labelled "(Recommended)", else null. Shape: { [question]: label }.
+ * option labelled "(Recommended)" and none is `yours`, else null. Shape: { [question]: label }.
  */
-function autoQuestions(on, questions) {
+function autoQuestions(on, questions, opts) {
   if (!on || !Array.isArray(questions) || !questions.length) return null;
   const out = {};
   for (const q of questions) {
-    if (q.multiSelect) return null;
-    const rec = (q.options || []).filter((o) => /\(recommended\)/i.test(String(o.label || "")));
+    if (q.multiSelect || yours(q, opts)) return null;
+    const rec = (q.options || []).filter((o) => marked(o.label) !== null);
     if (rec.length !== 1) return null;
     out[String(q.question || "")] = String(rec[0].label);
   }
@@ -119,13 +175,13 @@ function deletesData({ tool, input = {}, reason = "" } = {}) {
 
 /**
  * Whether the Inbox's Approve All may allow a live prompt left to you: only
- * Claude Code's own prompt for a call the guard lets through. Never a call
- * the guard puts to you on its exact payload (Slack, Linear and doc writes,
- * merges, destructive git, other outward writes), a deletion, a question or
- * plan, or a prompt only a person can answer.
+ * a routine call (no policy verdict). Never one the policy sorts as an
+ * outward or destructive write (Slack, Linear and doc writes, merges,
+ * destructive git, other outward writes), a deletion, a question or plan, or
+ * a prompt only a person can answer.
  */
 function routine({ tool, input = {}, verdict = null, requiresUser = false, reason = "" } = {}) {
-  if (tool === "AskUserQuestion" || tool === "ExitPlanMode" || verdict || requiresUser || /\(harness write policy\)/.test(String(reason))) return false;
+  if (tool === "AskUserQuestion" || tool === "ExitPlanMode" || verdict || requiresUser) return false;
   return !deletesData({ tool, input, reason });
 }
 
@@ -133,21 +189,21 @@ function routine({ tool, input = {}, verdict = null, requiresUser = false, reaso
  * What Bridge answers a live prompt with on its own, or null to leave it to
  * you: { behavior: "allow", answers?, log? } or { behavior: "deny", message, log }.
  * `log` is one line for Activity, kept as it is: a write's exact payload. A
- * prompt of Claude Code's own that relay allows has none: full access runs the
- * same call without asking, and the chat shows it.
+ * routine call that relay allows has none: full access runs the same call
+ * without asking, and the chat shows it. Every prompt is the agent's own
+ * (Claude Code's, Codex's or Devin's, by its mode): the guard never asks.
  *
  *   on            relay covers the chat
- *   verdict       the guard's verdict on the call, checked again by the server
- *                 with the session's context (null: the guard lets it through,
- *                 so the prompt is Claude Code's own)
+ *   verdict       the policy's verdict on the call, with the session's
+ *                 context (null: a routine call)
  *   bypass        the turn runs on "Bypass permissions"
- *   requiresUser  Claude Code says only a person can answer it
- *   reason        Claude Code's reason for asking (its own prompts)
+ *   requiresUser  the agent says only a person can answer it
+ *   reason        the agent's reason for asking
  *   detail        the call in one line, for the log
  *
- * A turn on Bypass permissions is held back by nothing: the guard asks
- * nothing there, and whatever Claude Code itself still asks (an rm it can't
- * check) goes ahead, but for a question or plan only a person can answer.
+ * A turn on Bypass permissions is held back by nothing: whatever the agent
+ * itself still asks (an rm Claude Code can't check) goes ahead, but for a
+ * question or plan only a person can answer.
  * Otherwise relay off waits for you. Relay on decides everything but a
  * Slack write, which waits for you on its card: routine calls and Linear and
  * doc writes are allowed (the writes logged with their exact payload), a plan
@@ -158,9 +214,10 @@ function routine({ tool, input = {}, verdict = null, requiresUser = false, reaso
 function live(on, { tool, input = {}, verdict = null, bypass = false, requiresUser = false, reason = "", detail = "" } = {}, { user = "the user" } = {}) {
   const call = flat(`${tool}${detail ? `: ${detail}` : ""}`);
   if (tool === "AskUserQuestion") {
-    const answers = autoQuestions(on, input.questions);
+    const answers = autoQuestions(on, input.questions, { user });
     if (answers) return { behavior: "allow", answers, log: flat(`answered "${Object.values(answers).join("; ")}"`) };
-    if (!on) return null;
+    // One that deletes, rewrites or publishes your data, or is your own call, waits for you on its card.
+    if (!on || (input.questions || []).some((q) => yours(q, { user }))) return null;
     const q = flat(((input.questions || [])[0] || {}).question || "a question");
     return { behavior: "deny", message: "Relay is on, so nobody answers questions live in this chat. Decide it yourself (take the option you'd recommend), carry on, and list the question with your pick under Open questions in your report.", log: `left "${q}" to the agent to decide and report` };
   }
@@ -227,4 +284,4 @@ function line(on, { user = "the user" } = {}) {
     : `Relay is off: workers' outcomes go to ${user}'s Inbox, not to you.`;
 }
 
-module.exports = { covers, working, gate, denyReason, pick, autoAnswer, autoQuestions, live, routine, deletesData, ciGreen, mergeRefusal, line };
+module.exports = { covers, working, gate, denyReason, marked, yours, pick, autoAnswer, autoQuestions, live, routine, deletesData, ciGreen, mergeRefusal, line };

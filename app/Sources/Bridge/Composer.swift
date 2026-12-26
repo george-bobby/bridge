@@ -426,24 +426,34 @@ struct AgentModelPicker: View {
     @StateObject private var open = Box(false)
     @ObservedObject private var data = ComposerData.shared
 
-    var body: some View {
+    /// The chip's model name and its detail: effort, fast mode, a standard window.
+    static func labels(_ model: AppModel, _ agent: AgentKind, _ modelId: String, effort: String, fast: Bool, window: String) -> (label: String, detail: String) {
         let item = model.modelItem(agent, modelId)
         let ran = item?.tuned(effort, fast, window: window, chosen: modelId) ?? .init(id: modelId, effort: effort, fast: fast)
         // Auto shows nothing, even where the model's default level is known; a
         // window shows only when it's the standard one of a model with a larger.
         let size = item.map { $0.runsIn(window, chosen: modelId, ran: ran) == "standard" ? $0.window("standard") : 0 } ?? 0
         let detail = [Effort.detail(effort.isEmpty && item?.modelId == modelId ? "" : ran.effort, ran.fast), size > 0 ? Fmt.tokens(Int(size)) : ""].filter { !$0.isEmpty }.joined(separator: " · ")
-        Button { open.v.toggle() } label: {
-            PickerChip(text: bare ? "" : model.modelLabel(agent, modelId), detail: compact ? "" : detail, open: open.v) {
-                HStack(spacing: 4.z) {
-                    AgentMark(agent: agent, size: 15)
-                    if agent != .claude { Image(systemName: "shield.slash").font(T.ui(9.5)).foregroundStyle(T.orange) }
-                }
+        return (model.modelLabel(agent, modelId), detail)
+    }
+
+    static func chip(_ agent: AgentKind, label: String, detail: String, open: Bool = false) -> some View {
+        PickerChip(text: label, detail: detail, open: open) {
+            HStack(spacing: 4.z) {
+                AgentMark(agent: agent, size: 15)
+                if agent != .claude { Image(systemName: "shield.slash").font(T.ui(9.5)).foregroundStyle(T.orange) }
             }
         }
+    }
+
+    var body: some View {
+        let (label, detail) = Self.labels(model, agent, modelId, effort: effort, fast: fast, window: window)
+        Button { open.v.toggle() } label: {
+            Self.chip(agent, label: bare ? "" : label, detail: compact ? "" : detail, open: open.v)
+        }
         .buttonStyle(Pressable())
-        .accessibilityLabel("\(agent.label) · \(model.modelLabel(agent, modelId))\(detail.isEmpty ? "" : " · \(detail)")")
-        .help("\(agent.label) · \(model.modelLabel(agent, modelId))\(detail.isEmpty ? "" : " · \(detail)"). \(agent.hint)")
+        .accessibilityLabel("\(agent.label) · \(label)\(detail.isEmpty ? "" : " · \(detail)")")
+        .help("\(agent.label) · \(label)\(detail.isEmpty ? "" : " · \(detail)"). \(agent.hint)")
         .popover(isPresented: $open.v, arrowEdge: .top) {
             ModelPanel(agent: agent, modelId: modelId, effort: effort, fast: fast, window: window, pick: { a, m, o in open.v = false; pick(a, m, o) }, tune: tune, close: { open.v = false })
                 .environment(model)
@@ -518,6 +528,10 @@ struct ModelPanel: View {
                 entries.append(.header(a.label, a, hits.count))
                 for m in hits.prefix(q.isEmpty ? 8 : 40) { entries.append(.item(items.count, m)); items.append(m) }
             } else {
+                // Each group once, in the order its first model comes: a list
+                // that interleaved them headed a group twice, two rows with one id.
+                let groups = hits.reduce(into: [String]()) { if !$0.contains($1.group) { $0.append($1.group) } }
+                if q.isEmpty { hits = groups.flatMap { g in hits.filter { $0.group == g } } }
                 var group = "\u{0}"
                 for m in hits {
                     if q.isEmpty && m.group != group && !m.group.isEmpty { entries.append(.header(m.group, nil, nil)) }
@@ -846,8 +860,8 @@ struct EffortSegments: View {
 // MARK: - Access mode
 
 /// The four permission modes, and what each means for the agent at hand:
-/// Claude runs them through Bridge's permission prompts; the other CLIs map
-/// them onto their own flags (server/agents.js `command`).
+/// each runs as the agent's own mode (server/agents.js `command`), and what
+/// the agent asks comes to you as its card; Bridge adds no asks of its own.
 enum AccessMode: String, CaseIterable, Identifiable {
     case plan, manual, acceptEdits, bypassPermissions
     var id: String { rawValue }
@@ -890,18 +904,19 @@ enum AccessMode: String, CaseIterable, Identifiable {
         switch (a, self) {
         case (.claude, .plan): return "Reads and plans, changes nothing. Ends by asking you to approve its plan, then builds it."
         case (.claude, .manual): return "Asks you before every tool call it isn't already allowed to make."
-        case (.claude, .acceptEdits): return "Edits files freely. Shell commands still come to you as Allow / Deny cards."
+        case (.claude, .acceptEdits): return "Edits files freely. Other tool calls it isn't already allowed to make come to you as Allow / Deny cards."
         case (.claude, .bypassPermissions): return "Runs everything without asking, outward writes too (Slack, PRs, Linear): the agent's own judgment decides."
-        case (.codex, .plan): return "Read-only sandbox: reads and runs read-only commands, writes nothing."
-        case (.codex, .manual), (.codex, .acceptEdits): return "Workspace-write sandbox: edits inside the folder, no network. Codex doesn't stop to ask in headless runs."
+        case (.codex, .plan): return "Codex's plan mode, read-only: asks what it needs, then asks you to approve its plan and builds it."
+        case (.codex, .manual): return "Read-only sandbox: asks you before it edits a file or runs anything that needs more."
+        case (.codex, .acceptEdits): return "Workspace-write sandbox: edits and runs commands in the folder, asks you before the network or anything outside it."
         case (.codex, .bypassPermissions): return "No sandbox and no approvals. Bridge's guard doesn't apply to Codex."
         case (.cursor, .plan): return "Cursor's plan mode: analyses and proposes, no edits."
         case (.cursor, .manual): return "Without --force: Cursor refuses commands it isn't allowed to run."
         case (.cursor, .acceptEdits): return "--force: edits and runs commands (Cursor has no edits-only mode)."
         case (.cursor, .bypassPermissions): return "--force: everything runs unless explicitly denied."
-        case (.devin, .plan): return "Devin's plan mode: reads and plans, no edits."
+        case (.devin, .plan): return "Devin's plan mode: reads and plans, then asks you to approve its plan and builds it."
         case (.devin, .manual): return "Ask mode: reads and answers; it has no tools that change anything."
-        case (.devin, .acceptEdits): return "Code mode: edits in the folder run; commands that would ask are refused headless."
+        case (.devin, .acceptEdits): return "Code mode: edits in the folder run; commands and the rest come to you as Allow / Deny cards."
         case (.devin, .bypassPermissions): return "Bypass mode: every tool runs without asking. Bridge's guard doesn't apply to Devin."
         }
     }
@@ -910,9 +925,10 @@ enum AccessMode: String, CaseIterable, Identifiable {
         switch (a, self) {
         case (.claude, .bypassPermissions): return "--dangerously-skip-permissions"
         case (.claude, _): return "--permission-mode \(rawValue)"
-        case (.codex, .plan): return "sandbox read-only"
+        case (.codex, .plan): return "plan mode, read-only, approvals on-request"
+        case (.codex, .manual): return "sandbox read-only, approvals on-request"
+        case (.codex, .acceptEdits): return "sandbox workspace-write, approvals on-request"
         case (.codex, .bypassPermissions): return "sandbox danger-full-access"
-        case (.codex, _): return "sandbox workspace-write"
         case (.cursor, .plan): return "--mode plan"
         case (.cursor, .manual): return "no --force"
         case (.cursor, _): return "--force"
@@ -933,13 +949,15 @@ struct AccessPicker: View {
     @StateObject private var open = Box(false)
     @ObservedObject private var data = ComposerData.shared
 
+    static func chip(_ m: AccessMode, compact: Bool, open: Bool = false) -> some View {
+        PickerChip(text: compact ? "" : m.short, warn: m == .bypassPermissions, open: open) {
+            Image(systemName: m.icon).font(T.ui(11, .medium)).foregroundStyle(m == .bypassPermissions ? T.orange : m.tint)
+        }
+    }
+
     var body: some View {
         let m = AccessMode.of(mode)
-        Button { open.v.toggle() } label: {
-            PickerChip(text: compact ? "" : m.short, warn: m == .bypassPermissions, open: open.v) {
-                Image(systemName: m.icon).font(T.ui(11, .medium)).foregroundStyle(m == .bypassPermissions ? T.orange : m.tint)
-            }
-        }
+        Button { open.v.toggle() } label: { Self.chip(m, compact: compact, open: open.v) }
         .buttonStyle(Pressable())
         .help("\(m.label): \(m.detail(agent))")
         .popover(isPresented: $open.v, arrowEdge: .top) {
@@ -1181,7 +1199,7 @@ struct ContextHint: View {
             HStack(spacing: 8.z) {
                 Image(systemName: "gauge.with.dots.needle.67percent").font(T.ui(11, .medium)).foregroundStyle(T.orange)
                 Text(verbatim: "Each call in this chat re-reads \(Fmt.tokens(Int(used))) tokens. For unrelated work, start a new task.")
-                    .font(T.ui(11.5)).foregroundStyle(T.text2).lineLimit(2)
+                    .font(T.ui(11.5)).foregroundStyle(T.text2).lineLimit(3)
                 Spacer(minLength: 0)
                 LinkButton("Compact") { Task { await model.compact(runId) } }
                 if !model.isOrchestratorRun(runId) { LinkButton("New task") { model.compose(in: model.contextProject) } }
@@ -1514,7 +1532,7 @@ struct PromptEditor: View {
             let key = s.issueKey
             let tag = key.isEmpty ? String(s.title.lowercased().replacingOccurrences(of: #"[^a-z0-9]+"#, with: "-", options: .regularExpression).trimmingCharacters(in: CharacterSet(charactersIn: "-")).prefix(32)) : key
             let agent = s.isOrchestrator ? model.defaultAgent(project: s.project) : AgentKind.of(s.j["agent"].nonEmpty ?? model.defaultAgent(project: s.project).rawValue)
-            let bits = [key, s.isOrchestrator ? "Orchestrator" : model.column(of: s).label, model.project(s.project)?.name ?? "", Fmt.ago(s.updatedAt)].filter { !$0.isEmpty }
+            let bits = [key, s.isOrchestrator ? "Orchestrator" : s.status.label, model.project(s.project)?.name ?? "", Fmt.ago(s.updatedAt)].filter { !$0.isEmpty }
             return TriggerItem(id: s.id, lead: .session(s), title: s.title, subtitle: bits.joined(separator: " · "), trailing: agent.rawValue, insert: "#\(tag.isEmpty ? s.id : tag) ", session: s)
         }
     }

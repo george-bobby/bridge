@@ -222,8 +222,9 @@ struct WheelWatch: NSViewRepresentable {
 /// Past what the chat's `RunBox` holds, it has the model load an older page
 /// first. The stepper and the Prompts list still cover the whole chat.
 @MainActor final class TranscriptWindow: ObservableObject {
-    /// About how many rows (a message, or one of a reply's steps) the end
-    /// of a chat lays out, each widening adds and a page holds.
+    /// About how many rows (a message, or a step or fold of a reply's, as
+    /// drawn: `rows`) the end of a chat lays out, each widening adds and a
+    /// page holds.
     static let budget = 60
     /// The first message laid out (its index in the chat); nil until the
     /// chat has messages.
@@ -236,24 +237,32 @@ struct WheelWatch: NSViewRepresentable {
     var unload: (() -> Void)?
     private var widened = Date.distantPast
     private var loading = false
+    /// Show tool calls in full, as the rows were counted.
+    private var full = false
+
+    /// The rows a message draws: itself and its steps, a fold as one unless
+    /// every step shows (`full`).
+    static func rows(_ m: JSON, full: Bool) -> Int { 1 + (full ? m["steps"].array.count : StepGroup.of(m).count) }
 
     /// Where a stretch of about `budget` rows ending before `end` starts.
-    static func start(_ messages: [JSON], before end: Int) -> Int {
+    static func start(_ messages: [JSON], before end: Int, full: Bool) -> Int {
         var i = min(end, messages.count), rows = 0
         while i > 0 && rows < budget {
             i -= 1
-            rows += 1 + messages[i]["steps"].array.count
+            rows += Self.rows(messages[i], full: full)
         }
         return i
     }
 
     /// The first message to lay out, read as the transcript renders (not
     /// published: it only records what that render shows). The end again
-    /// when what it laid out isn't loaded any more.
-    func start(_ box: RunBox) -> Int {
+    /// when what it laid out isn't loaded any more, or the rows count
+    /// differently (Show tool calls in full flipped).
+    func start(_ box: RunBox, full: Bool) -> Int {
         self.box = box
+        if full != self.full { self.full = full; from = nil }
         if let f = from, f >= box.from, f < box.total { return f }
-        let f = box.from + Self.start(box.messages, before: box.messages.count)
+        let f = box.from + Self.start(box.messages, before: box.messages.count, full: full)
         from = box.total == 0 ? nil : f
         return f
     }
@@ -276,7 +285,7 @@ struct WheelWatch: NSViewRepresentable {
     func older() {
         guard let f = from, let b = box, f > 0, widened.timeIntervalSinceNow < -0.3, !loading else { return }
         if f > b.from {
-            widen(to: b.from + Self.start(b.messages, before: f - b.from))
+            widen(to: b.from + Self.start(b.messages, before: f - b.from, full: full))
             ensureAbove()
             return
         }
@@ -286,7 +295,7 @@ struct WheelWatch: NSViewRepresentable {
             await load(nil)
             guard let self else { return }
             self.loading = false
-            if let f = self.from, let b = self.box, f > b.from { self.widen(to: b.from + Self.start(b.messages, before: f - b.from)) }
+            if let f = self.from, let b = self.box, f > b.from { self.widen(to: b.from + Self.start(b.messages, before: f - b.from, full: self.full)) }
         }
     }
 
@@ -294,8 +303,12 @@ struct WheelWatch: NSViewRepresentable {
     /// laid out, the next page fetched in the background when there's less.
     func ensureAbove() {
         guard let f = from, let b = box, b.from > 0, !loading, let load else { return }
-        let above = b.messages.prefix(max(0, f - b.from)).reduce(0) { $0 + 1 + $1["steps"].array.count }
-        guard above < Self.budget else { return }
+        // Counted from the top of what's laid out up, only as far as a window's worth.
+        var above = 0
+        for m in b.messages.prefix(max(0, f - b.from)).reversed() {
+            above += Self.rows(m, full: full)
+            if above >= Self.budget { return }
+        }
         loading = true
         Task { @MainActor [weak self] in
             await load(nil)
@@ -307,7 +320,7 @@ struct WheelWatch: NSViewRepresentable {
     /// would all be sized on the way. True when that changed what's laid out.
     func toTail() -> Bool {
         guard let f = from, let b = box else { return false }
-        let tail = b.from + Self.start(b.messages, before: b.messages.count)
+        let tail = b.from + Self.start(b.messages, before: b.messages.count, full: full)
         guard f < tail else { return false }
         objectWillChange.send()
         from = tail

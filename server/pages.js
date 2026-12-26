@@ -6,7 +6,7 @@
  * sending all of it on every open made the app's download, decode and memory
  * grow with the chat. Each run file gets an index instead, built once per
  * version of the file (its stamp): where each message's bytes are, how many
- * rows it lays out (itself and its steps), and the few things the app needs
+ * rows it lays out (`rowsOf`), and the few things the app needs
  * from the whole chat: the prompts (for the stepper and the Prompts list),
  * the to-do calls the task list replays and the subagent and background task
  * records. A page is then the run's own fields plus a slice of the file's
@@ -26,6 +26,8 @@ const { json, wellFormed, clip } = require("./text");
 const ROWS = 60;
 const PLAN_TOOLS = new Set(["TodoWrite", "todo_write", "update_plan"]);
 const PROMPT_TEXT = 200;
+// The calls the app never folds: edits, subagents, questions and plans.
+const SHOWN_TOOLS = new Set(["Edit", "MultiEdit", "Write", "NotebookEdit", "Delete", "Task", "Agent", "task", "AskUserQuestion", "ExitPlanMode", "EnterPlanMode", "askQuestion", "createPlan"]);
 
 const cache = new Map(); // runId -> index, latest used last
 const CACHE_MAX = 40;
@@ -77,6 +79,43 @@ function spans(buf) {
     }
   }
   return null;
+}
+
+/**
+ * The rows a message lays out with its tool calls folded, as the app's
+ * `StepGroup.of` (Fold.swift) draws them: itself, each step that stays in
+ * view, and each run of the rest that folds (two rows or more, a tool call
+ * among them). What a running turn adds (its live call) is left out.
+ */
+function rowsOf(m) {
+  const steps = Array.isArray(m.steps) ? m.steps.filter(Boolean) : [];
+  const held = new Set((Array.isArray(m.tasks) ? m.tasks : []).filter((t) => t && (t.type !== "bash" || t.status === "running")).map((t) => t.toolUseId).filter(Boolean));
+  // A failed call stays in view unless another call came after it before the agent's next words.
+  const movedPast = new Array(steps.length).fill(false);
+  for (let i = steps.length - 1, after = false; i >= 0; i--) {
+    if (steps[i].kind === "tool") [movedPast[i], after] = [after, true];
+    else if (steps[i].kind === "text" && steps[i].text) after = false;
+  }
+  let rows = 1;
+  let run = 0;
+  let tools = 0;
+  const close = () => {
+    rows += run >= 2 && tools ? 1 : run;
+    run = tools = 0;
+  };
+  steps.forEach((s, i) => {
+    const tool = s.kind === "tool";
+    const fold = s.kind === "note" || (s.kind === "thinking" && s.text) || (tool && !SHOWN_TOOLS.has(s.name) && !(s.ask && s.ask.state === "pending") && !held.has(s.id) && (s.ok !== false || movedPast[i]));
+    if (fold) {
+      run++;
+      if (tool) tools++;
+    } else if (tool || ["steer", "artifact"].includes(s.kind) || (s.kind === "text" && s.text)) {
+      close();
+      rows++;
+    }
+  });
+  close();
+  return rows;
 }
 
 /** The to-do calls a replay of the task list needs: from the last that
@@ -136,7 +175,7 @@ function indexOf(id, fd) {
     } catch {}
     const steps = Array.isArray(m.steps) ? m.steps : [];
     ids[i] = String(m.id || "");
-    rows[i] = 1 + steps.length;
+    rows[i] = rowsOf(m);
     if (!["assistant", "event", "relay", "harness"].includes(m.role)) prompts.push({ i, id: ids[i], ts: m.ts || 0, text: clip(String(m.text || ""), PROMPT_TEXT) });
     for (const step of steps) if (step && step.kind === "tool" && PLAN_TOOLS.has(step.name) && step.raw) calls.push({ i, raw: String(step.raw) });
     for (const t of Array.isArray(m.tasks) ? m.tasks : []) tasks.push({ i, task: t });
@@ -217,4 +256,4 @@ function before(id, msgId, { rows = ROWS, count = 0 } = {}) {
   });
 }
 
-module.exports = { ROWS, spans, tail, before };
+module.exports = { ROWS, spans, rowsOf, tail, before };

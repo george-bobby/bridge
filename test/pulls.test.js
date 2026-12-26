@@ -73,7 +73,7 @@ test("a chat's PR the searches miss carries its real state, looked up in one bat
   const feed = await sources.pulls({ account: "alex", refresh: true });
   assert.equal(feed.login, "alex");
   assert.deepEqual(urls(feed.mine), [`${A}/web/pull/1`, `${A}/web/pull/10`]);
-  assert.deepEqual(urls(feed.merged).sort(), [`${A}/private/pull/9`, `${A}/web/pull/2`, `${A}/web/pull/7`]);
+  assert.deepEqual(urls(feed.merged), [`${A}/web/pull/7`, `${A}/web/pull/2`, `${A}/private/pull/9`], "newest merge first, the searched and the linked together");
   assert.deepEqual(urls(feed.closed), [`${A}/web/pull/8`]);
   assert.deepEqual(feed.totals, { mine: 1, review: 1, merged: 71 }, "how many each search found, past its page");
 

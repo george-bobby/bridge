@@ -497,6 +497,7 @@ struct TaskHeader: View {
 
 /// A subagent: what it was asked, every step it took, what it reported.
 struct AgentTaskBody: View {
+    @Environment(AppModel.self) var model
     let task: AgentTask
     let runId: String
     @StateObject private var promptOpen = Box(false)
@@ -510,7 +511,7 @@ struct AgentTaskBody: View {
                 if t.steps.isEmpty {
                     Text(t.running ? "Waiting for its first step…" : "It reported without using any tools.").font(T.ui(12)).foregroundStyle(T.text3)
                 }
-                ForEach(Array(t.steps.enumerated()), id: \.offset) { _, s in StepView(step: s, runId: runId) }
+                StepList(steps: t.steps, runId: runId, live: t.running, full: model.toolsInFull)
                 if t.j["stepsTruncated"].bool { Text("Later steps weren't kept").font(T.ui(11.5)).foregroundStyle(T.text3) }
                 if t.running {
                     HStack(spacing: 7.z) { LiveIcon(size: 11); Text(t.activity.isEmpty ? "Working…" : t.activity).font(T.ui(12)).foregroundStyle(T.text3) }

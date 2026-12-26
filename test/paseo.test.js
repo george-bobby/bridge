@@ -19,6 +19,7 @@ Object.assign(process.env, {
   BRIDGE_ENV_FILE: path.join(tmp, "none.env"),
   BRIDGE_PORT: "4400",
   BRIDGE_DEMO: "",
+  HOME: path.join(tmp, "home"),
   FAKE_PASEO_STATE: path.join(tmp, "state.json"),
   FAKE_PASEO_LOG: path.join(tmp, "log"),
   PASEO_AGENT_ID: "the-agent-this-server-was-started-from",
@@ -41,7 +42,7 @@ test("setup makes Bridge's host, installs the plugin there and takes it out of y
   fs.writeFileSync(process.env.FAKE_PASEO_STATE, JSON.stringify({ own: { running: true, relay: true, plugin: "/somewhere/paseo", agents: [{ id: "a1", provider: "bridge/claude" }, { id: "a2", provider: "claude/opus" }] } }));
   const s = await paseo.setup();
   assert.deepEqual([s.host.running, s.relay, s.plugin], [true, true, { state: "running", error: "", here: true }]);
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(HOME, "config.json"), "utf8")), { "daemon.listen": "127.0.0.1:6768", "daemon.relay.enabled": "true", pluginsEnabled: "true" });
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(HOME, "config.json"), "utf8")), { daemon: { listen: "127.0.0.1:6768", relay: { enabled: true } }, pluginsEnabled: true }, "no Paseo of your own: the host keeps its own speech models");
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(HOME, "plugin-settings", "bridge", "connection.json"), "utf8")).values, { url: "http://127.0.0.1:4400" }, "the plugin is told Bridge's port");
   assert.deepEqual(calls().map((c) => `${c.home}: ${c.args.join(" ")}`).filter((c) => !c.includes("config set")), [
     "bridge: daemon start --json",
@@ -57,6 +58,25 @@ test("a second setup only starts the host and reloads the plugin", async () => {
   fs.writeFileSync(process.env.FAKE_PASEO_LOG, "");
   await paseo.setup();
   assert.deepEqual(calls().map((c) => `${c.home}: ${c.args.join(" ")}`), ["bridge: daemon start --json", "bridge: plugin reload bridge"]);
+});
+
+test("with your own Paseo, Bridge's host reads its speech models instead of downloading its own", async () => {
+  const own = path.join(process.env.HOME, ".paseo");
+  const models = () => (JSON.parse(fs.readFileSync(path.join(HOME, "config.json"), "utf8")).providers || {}).local;
+  const sets = () => calls().filter((c) => c.args[1] === "config").map((c) => `${c.home}: ${c.args.join(" ")}`);
+  fs.mkdirSync(own, { recursive: true });
+  fs.writeFileSync(path.join(own, "config.json"), JSON.stringify({ version: 1 }));
+  fs.writeFileSync(process.env.FAKE_PASEO_LOG, "");
+  await paseo.setup();
+  assert.deepEqual(sets(), [`bridge: daemon config set providers.local.modelsDir ${path.join(own, "models", "local-speech")} --string`]);
+  assert.deepEqual(models(), { modelsDir: path.join(own, "models", "local-speech") });
+  fs.writeFileSync(process.env.FAKE_PASEO_LOG, "");
+  await paseo.setup();
+  assert.deepEqual(sets(), [], "set once");
+  fs.writeFileSync(path.join(own, "config.json"), JSON.stringify({ version: 1, providers: { local: { modelsDir: "/Volumes/Models/speech" } } }));
+  await paseo.setup();
+  assert.deepEqual(models(), { modelsDir: "/Volumes/Models/speech" }, "wherever your own Paseo keeps them");
+  fs.rmSync(own, { recursive: true, force: true });
 });
 
 test("pairing goes through Bridge's host", async () => {

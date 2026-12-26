@@ -135,3 +135,60 @@ test("tidy: a chat imported before these rules reads as one imported now", () =>
   assert.strictEqual(messages[5].text, "Imported from **Claude Code**");
   assert.strictEqual(history.tidy(messages), false, "once is enough");
 });
+
+test("an import keeps a live chat's preview of each tool result; the whole of it stays in the agent's history", () => {
+  const id = "44444444-4444-4444-8444-444444444444";
+  const dir = path.join(home, ".claude", "projects", "-long");
+  const out = Array.from({ length: 300 }, (_, i) => `row ${i}: ${"x".repeat(40)}`).join("\n");
+  const line = (o) => JSON.stringify({ cwd: home, timestamp: "2026-11-20T10:00:00Z", ...o });
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, `${id}.jsonl`),
+    [
+      line({ type: "user", message: { role: "user", content: "Dump the table" } }),
+      line({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "tl", name: "Bash", input: { command: "cat table.csv" } }] } }),
+      line({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tl", content: out }] } }),
+    ].join("\n") + "\n",
+  );
+  try {
+    const step = history.read("claude", id).messages[1].steps[0];
+    assert.strictEqual(step.result.length, 900, "what jobs.js keeps of a live chat's result");
+    assert.ok(step.result.startsWith("row 0: ") && step.result.endsWith("…"));
+    assert.strictEqual(step.resultLines, 300, "the line count is the whole result's");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("listAsync reads again only the history files that changed since the last list", async () => {
+  const first = await history.listAsync({});
+  const claude = first.chats.find((c) => c.agent === "claude");
+  assert.ok(!("cache" in first), "the cache stays in the server");
+  // The same size and time: taken as unchanged, so the old summary stands.
+  const file = path.join(home, ".claude", "projects", claude.cwd.replace(/[/.]/g, "-"), `${claude.id}.jsonl`);
+  const text = fs.readFileSync(file, "utf8");
+  const st = fs.statSync(file);
+  fs.writeFileSync(file, text.replace("Fix the CSV export", "Fix the CSV exporT"));
+  fs.utimesSync(file, st.atime, st.mtime);
+  assert.strictEqual((await history.listAsync({})).chats.find((c) => c.agent === "claude").title, "Fix the CSV export", "not read again");
+  assert.strictEqual(history.list({}).chats.find((c) => c.agent === "claude").title, "Fix the CSV exporT", "a list without the cache reads it");
+  // Changed: read again.
+  fs.writeFileSync(file, text.replace("Fix the CSV export", "Fix the CSV export now"));
+  assert.strictEqual((await history.listAsync({})).chats.find((c) => c.agent === "claude").title, "Fix the CSV export now");
+  // A scan of one agent keeps the others' entries.
+  await history.listAsync({ agents: ["claude"] });
+  const all = await history.listAsync({});
+  assert.deepStrictEqual(all.counts, first.counts);
+  fs.writeFileSync(file, text);
+  // A file it couldn't read is read again next time, not kept as "no chat".
+  const locked = path.join(path.dirname(file), "55555555-5555-4555-8555-555555555555.jsonl");
+  fs.writeFileSync(locked, JSON.stringify({ type: "user", cwd: home, timestamp: "2026-11-21T10:00:00Z", message: { role: "user", content: "Rotate the staging keys" } }) + "\n");
+  fs.chmodSync(locked, 0o000);
+  try {
+    assert.ok(!(await history.listAsync({})).chats.some((c) => c.id === "55555555-5555-4555-8555-555555555555"), "unreadable: not listed");
+    fs.chmodSync(locked, 0o644);
+    assert.ok((await history.listAsync({})).chats.some((c) => c.id === "55555555-5555-4555-8555-555555555555"), "readable again, same stamp: listed");
+  } finally {
+    fs.rmSync(locked, { force: true });
+  }
+});

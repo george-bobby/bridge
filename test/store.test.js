@@ -100,6 +100,30 @@ test("the Inbox files are capped by dropping closed items, never an open one", (
   assert.ok(tasks.decisions().length <= 500 && tasks.todos().length <= 500);
 });
 
+test("Undo reopens the to-do you ticked off, never one a report dropped or an archive closed", () => {
+  tasks.addTodo({ key: "todo:t-undo:a", text: "Rotate the token", taskId: "t-undo", kind: "todo" });
+  tasks.doneTodo("todo:t-undo:a");
+  assert.equal(tasks.reopenTodo("todo:t-undo:a").done, false);
+  assert.ok(tasks.todos().some((t) => t.key === "todo:t-undo:a" && !t.done), "open again");
+  assert.throws(() => tasks.reopenTodo("todo:t-undo:a"), /already open/);
+  tasks.reportTodos("t-undo", []);
+  assert.throws(() => tasks.reopenTodo("todo:t-undo:a"), /no ticked-off to-do/, "dropped by its report");
+  tasks.addTodo({ key: "todo:t-undo:b", text: "Sign in again", taskId: "t-undo", kind: "todo" });
+  tasks.closeTaskTodos("t-undo");
+  assert.throws(() => tasks.reopenTodo("todo:t-undo:b"), /no ticked-off to-do/, "closed with its chat");
+  // Ticked off first, then its report dropped it or its chat was archived: Undo still can't bring it back.
+  tasks.reportTodos("t-undo2", ["Rotate the token"]);
+  const key = tasks.todoKey("t-undo2", "Rotate the token");
+  tasks.doneTodo(key);
+  tasks.reportTodos("t-undo2", []);
+  assert.throws(() => tasks.reopenTodo(key), /no ticked-off to-do/, "ticked off, then dropped");
+  tasks.reportTodos("t-undo3", ["Sign in again"]);
+  const key3 = tasks.todoKey("t-undo3", "Sign in again");
+  tasks.doneTodo(key3);
+  tasks.closeTaskTodos("t-undo3");
+  assert.throws(() => tasks.reopenTodo(key3), /no ticked-off to-do/, "ticked off, then archived");
+});
+
 test("moving a chat that ran on another agent keeps its folder, like a Claude one", () => {
   const store = require("../server/store");
   const projects = require("../server/projects");

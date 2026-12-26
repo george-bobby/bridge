@@ -404,11 +404,13 @@ struct FilterChip: View {
 
 // MARK: - Menu helpers
 
-extension Column {
+extension ChatStatus {
+    /// Menus draw symbols only: the nearest to each status's circle.
     var symbol: String {
         switch self {
-        case .doing: return "circle.lefthalf.filled"
         case .needs: return "exclamationmark.circle"
+        case .progress: return "circle.lefthalf.filled"
+        case .review: return "eye.circle"
         case .done: return "checkmark.circle"
         }
     }

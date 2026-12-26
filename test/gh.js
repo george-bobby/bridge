@@ -21,8 +21,8 @@ const FEEDS = {
   "alex-work": { mine: [[`${GH}/tools/pull/3`, "OPEN", 10]], review: [[`${GH}/web/pull/12`, "OPEN", 20, "sam"], [`${GH}/web/pull/1`, "OPEN", 30, "alex"]], merged: [] },
 };
 const PRS = {
-  [`${GH}/web/pull/7`]: { state: "MERGED", visible: ["alex", "alex-work"], author: "alex" },
-  [`${GH}/private/pull/9`]: { state: "MERGED", visible: ["alex-work"], author: "alex-work" },
+  [`${GH}/web/pull/7`]: { state: "MERGED", visible: ["alex", "alex-work"], author: "alex", merged: DAY },
+  [`${GH}/private/pull/9`]: { state: "MERGED", visible: ["alex-work"], author: "alex-work", merged: 3 * DAY },
   [`${GH}/web/pull/8`]: { state: "CLOSED", visible: ["alex", "alex-work"], author: "alex" },
   [`${GH}/web/pull/10`]: { state: "OPEN", visible: ["alex", "alex-work"], author: "alex-work" },
 };
@@ -40,7 +40,7 @@ const REPOS = {
     ],
   },
 };
-const node = (url, state, author, ago = 2 * DAY) => ({
+const node = (url, state, author, ago = 2 * DAY, merged = 2 * DAY) => ({
   number: Number(url.split("/").pop()),
   title: `PR ${url.split("/").pop()}`,
   url,
@@ -48,7 +48,7 @@ const node = (url, state, author, ago = 2 * DAY) => ({
   isDraft: false,
   createdAt: at(5 * DAY),
   updatedAt: at(ago),
-  mergedAt: state === "MERGED" ? at(2 * DAY) : null,
+  mergedAt: state === "MERGED" ? at(merged) : null,
   repository: { nameWithOwner: url.split("/").slice(3, 5).join("/") },
   author: { login: author, avatarUrl: "" },
 });
@@ -101,7 +101,7 @@ if (has("auth", "status")) {
     const data = {};
     urls.forEach((u, i) => {
       const p = PRS[u];
-      data[`p${i}`] = p && p.visible.includes(me) ? node(u, p.state, p.author) : null;
+      data[`p${i}`] = p && p.visible.includes(me) ? node(u, p.state, p.author, 2 * DAY, p.merged) : null;
     });
     process.stdout.write(JSON.stringify({ data }));
   } else {

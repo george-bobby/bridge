@@ -12,11 +12,10 @@ const path = require("path");
 const store = require("./store");
 const tasks = require("./tasks");
 const projects = require("./projects");
+const { LABELS } = require("./status");
 
 const MAX = 150;
 const PROMPT_MAX = 40; // rows in the system prompt; `bridge sessions` lists up to MAX
-
-const keyOf = (s) => ((/\/issue\/([A-Z][A-Z0-9]*-\d+)/.exec(s.linearUrl || "") || /\b([A-Z][A-Z0-9]*-\d+)\b/.exec((s.task && s.task.title) || s.who || "") || [])[1] || "");
 
 /** Sessions visible to `orchestratorRunId`, newest first. */
 function list({ project = "", all = false, self = "", isRunning = () => false } = {}) {
@@ -33,6 +32,8 @@ function list({ project = "", all = false, self = "", isRunning = () => false } 
         kind: s.kind,
         project: s.project || "",
         status: t.status || s.action || "",
+        // Where it stands on the Sessions board (server/status.js), what `bridge move` sets.
+        sessionStatus: (s.kind !== "orchestrator" && LABELS[s.status]) || "",
         phase: t.phase || "",
         live: isRunning(s.runId) || !!s.live,
         awaiting: !!s.awaiting,
@@ -40,7 +41,7 @@ function list({ project = "", all = false, self = "", isRunning = () => false } 
         branch: t.branch || "",
         worktree: t.worktree || s.workdir || "",
         pr: s.prUrl || "",
-        linearKey: keyOf(s),
+        linearKey: s.issueKey || "",
         linearUrl: s.linearUrl || "",
         slack: s.permalink || "",
         report: report ? p.report : "",
@@ -73,7 +74,7 @@ function markdown(sessions, { scope = "all projects", bridge = "bridge", compact
 
 /** A session in `bridge sessions`. */
 function fullRow(s) {
-  const state = [s.kind, s.status, s.live ? (s.awaiting ? "LIVE, asking" : "LIVE") : "idle", s.agent, s.project && `project ${s.project}`, `updated ${when(s.updatedAt)}`].filter(Boolean).join(" · ");
+  const state = [s.kind, s.sessionStatus, s.status, s.live ? (s.awaiting ? "LIVE, asking" : "LIVE") : "idle", s.agent, s.project && `project ${s.project}`, `updated ${when(s.updatedAt)}`].filter(Boolean).join(" · ");
   const links = [s.branch && `branch \`${s.branch}\``, s.pr && `PR ${s.pr}`, (s.linearKey || s.linearUrl) && `Linear ${[s.linearKey, s.linearUrl].filter(Boolean).join(" ")}`, s.slack && `Slack ${s.slack}`, s.report && `report${s.reportStatus ? ` ${s.reportStatus}` : ""}`].filter(Boolean).join(" · ");
   return `- \`${s.id}\` **${s.title}** (${state})${links ? ` ${links}` : ""}`;
 }
@@ -129,7 +130,7 @@ const outside = (what, project, orch) => `${what} is in project ${project || pro
  * Why orchestrator `by` may not act on chat `id` (every bin/bridge write that
  * names a chat), or "" when it may: the chat must be in its scope (its
  * project, or any for the default one), never another orchestrator, and
- * itself only where `self` allows (its own artifact, agent or asks).
+ * itself only where `self` allows (its own agent or asks).
  */
 function refuse(by, id, { self = false } = {}) {
   const o = orchestrator(by);

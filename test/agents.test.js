@@ -87,7 +87,7 @@ test("a loaded Devin session moves to the model named when Devin lists it, befor
   assert.equal(d.last().method, "session/prompt");
 });
 
-test("a resumed Devin session skips its replay, takes the chat's mode and model, and refuses what would ask", () => {
+test("a resumed Devin session skips its replay, takes the chat's mode and model, and asks you to leave plan mode", () => {
   const d = devin({ sessionId: "s1", permissionMode: "plan", model: "claude-opus-5-5-max-fast" });
   d.ad.prompt("Plan it.");
   d.reply({ protocolVersion: 1 });
@@ -105,19 +105,31 @@ test("a resumed Devin session skips its replay, takes the chat's mode and model,
   d.reply({ configOptions: options("claude-opus-5-5-medium", "max", "fast") });
   assert.equal(d.last().method, "session/prompt");
 
-  // Leaving plan mode asks: refused, so the turn ends on the plan.
-  d.feed(d.update({ sessionUpdate: "tool_call", toolCallId: "x1", title: "Exit plan mode", kind: "switch_mode", rawInput: { plan: "Cache the search." } }, { "cognition.ai/inferenceToolName": "exit_plan_mode" }));
-  d.feed({ jsonrpc: "2.0", id: 7, method: "session/request_permission", params: { sessionId: "s1", options: [{ optionId: "plan_bypass", kind: "allow_once" }, { optionId: "reject_once", kind: "reject_once" }] } });
-  assert.deepEqual(d.sent.at(-1), { jsonrpc: "2.0", id: 7, result: { outcome: { outcome: "selected", optionId: "reject_once" } } });
+  // Leaving plan mode asks you (Devin's request, recorded): ExitPlanMode with its plan; sent back, the turn ends on the plan.
+  const planOptions = [{ optionId: "plan_accept_edits", name: "Yes, implement plan and accept edits", kind: "allow_once" }, { optionId: "plan_bypass", name: "Yes, implement plan and bypass permissions", kind: "allow_once" }, { optionId: "reject_once", name: "No, plan needs changes", kind: "reject_once" }];
+  d.feed(d.update({ sessionUpdate: "tool_call", toolCallId: "x1", title: "Exit plan mode", kind: "switch_mode", rawInput: { plan: "Cache the search." } }, { "cognition.ai/inferenceToolName": "exit_plan_mode", "cognition.ai/isExitPlan": true }));
+  const ask = d.feed({ jsonrpc: "2.0", id: "d105f723", method: "session/request_permission", params: { sessionId: "s1", toolCall: { toolCallId: "x1" }, options: planOptions } }).at(-1);
+  assert.deepEqual(ask.request, { subtype: "can_use_tool", tool_name: "ExitPlanMode", input: { plan: "Cache the search." }, tool_use_id: "x1", requires_user_interaction: true });
+  assert.equal(d.sent.filter((m) => m.id === "d105f723").length, 0, "nothing answered until you do");
+  assert.deepEqual(d.ad.answer(ask.request_id, { behavior: "deny", message: "Cache the results too." }), []);
+  assert.deepEqual(d.sent.at(-1), { jsonrpc: "2.0", id: "d105f723", result: { outcome: { outcome: "selected", optionId: "reject_once" } } });
+  assert.deepEqual(d.ad.answer(ask.request_id, { behavior: "allow" }), [], "answered once");
   const evs = d.feed(d.update({ sessionUpdate: "tool_call_update", toolCallId: "x1", status: "failed", content: [{ type: "content", content: { type: "text", text: "Tool execution was rejected" } }] }, { "cognition.ai/rejected": true }));
-  assert.deepEqual(evs[0].message.content[0], { type: "tool_result", tool_use_id: "x1", content: "Plan ready for review", is_error: false });
+  assert.deepEqual(evs[0].message.content[0], { type: "tool_result", tool_use_id: "x1", content: "Cache the results too.", is_error: false }, "sent back with your words, not failed");
+  // Approved, it leaves plan mode into the mode it builds in: bypass, else accept-edits.
+  for (const [to, option] of [["bypassPermissions", "plan_bypass"], ["acceptEdits", "plan_accept_edits"], ["manual", "plan_accept_edits"]]) {
+    d.feed(d.update({ sessionUpdate: "tool_call", toolCallId: `x-${to}`, title: "Exit plan mode", kind: "switch_mode", rawInput: { plan: "Cache the search." } }, { "cognition.ai/inferenceToolName": "exit_plan_mode" }));
+    const again = d.feed({ jsonrpc: "2.0", id: `p-${to}`, method: "session/request_permission", params: { sessionId: "s1", toolCall: { toolCallId: `x-${to}` }, options: planOptions } }).at(-1);
+    d.ad.answer(again.request_id, { behavior: "allow" }, to);
+    assert.equal(d.sent.at(-1).result.outcome.optionId, option, to);
+  }
   d.feed({ jsonrpc: "2.0", id: 8, method: "fs/read_text_file", params: {} });
   assert.equal(d.sent.at(-1).error.code, -32601, "files and terminals were never offered");
   const result = d.reply({ stopReason: "end_turn" }).at(-1);
   assert.equal(result.acu, 0, "the replayed turn's ACUs aren't this one's");
 });
 
-test("full access allows once what asks; a session Devin can't open fails the turn with its reason", () => {
+test("what Devin asks goes to Bridge and is allowed once; a session Devin can't open fails the turn with its reason", () => {
   const d = devin({ sessionId: "gone", permissionMode: "bypassPermissions" });
   d.ad.prompt("Go.");
   d.reply({});
@@ -134,8 +146,17 @@ test("full access allows once what asks; a session Devin can't open fails the tu
   assert.deepEqual(f.last().params, { sessionId: "s2", modeId: "bypass" });
   assert.deepEqual(f.reply({}), [{ type: "system", subtype: "init", session_id: "s2", bridgeAgent: "devin" }], "it goes with the prompt, before any reply");
   assert.equal(f.last().method, "session/prompt");
-  f.feed({ jsonrpc: "2.0", id: 9, method: "session/request_permission", params: { options: [{ optionId: "allow_always", kind: "allow_always" }, { optionId: "allow_once", kind: "allow_once" }, { optionId: "reject_once", kind: "reject_once" }] } });
+  // Recorded from Devin's Code mode: a command it would run, then its permission request.
+  f.feed(f.update({ sessionUpdate: "tool_call", toolCallId: "tb1", title: "Ran echo", kind: "execute", rawInput: { command: "echo hi > out.txt" } }, { "cognition.ai/inferenceToolName": "exec" }));
+  const perm = f.feed({ jsonrpc: "2.0", id: 9, method: "session/request_permission", params: { sessionId: "s2", toolCall: { toolCallId: "tb1", _meta: { "cognition.ai/editableCommand": "echo hi > out.txt", "cognition.ai/permissionRule": "Write(/w)" } }, options: [{ optionId: "allow_once", name: "Allow", kind: "allow_once" }, { optionId: "allow_session", kind: "allow_always" }, { optionId: "allow_always", kind: "allow_always" }, { optionId: "switch_bypass", kind: "allow_always" }, { optionId: "reject_once", kind: "reject_once" }] } }).at(-1);
+  assert.deepEqual(perm.request, { subtype: "can_use_tool", tool_name: "Bash", input: { command: "echo hi > out.txt" }, tool_use_id: "tb1" }, "the call it's about, as Claude's prompt");
+  f.ad.answer(perm.request_id, { behavior: "allow" });
   assert.equal(f.sent.at(-1).result.outcome.optionId, "allow_once", "never a rule that outlives the turn");
+  // A subagent's call isn't in the turn's steps: its command still says what it is.
+  const sub = f.feed({ jsonrpc: "2.0", id: 10, method: "session/request_permission", params: { toolCall: { toolCallId: "sub1", _meta: { "cognition.ai/editableCommand": "npm test" } }, options: [{ optionId: "allow_once", kind: "allow_once" }, { optionId: "reject_once", kind: "reject_once" }] } }).at(-1);
+  assert.deepEqual([sub.request.tool_name, sub.request.input, sub.request.tool_use_id], ["Bash", { command: "npm test" }, undefined]);
+  f.ad.answer(sub.request_id, { behavior: "deny", message: "No." });
+  assert.equal(f.sent.at(-1).result.outcome.optionId, "reject_once");
   f.feed(f.update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Work" } }));
   const stopped = f.reply({ stopReason: "cancelled" });
   assert.deepEqual(stopped.map((e) => e.event && e.event.type), ["content_block_stop"], "a turn Bridge stopped ends as its stop says, not as an error");
@@ -206,12 +227,14 @@ test("Codex over its app server: the reply streams as deltas, each call's prompt
   assert.equal(last().method, "initialize");
   reply({ userAgent: "codex" });
   assert.equal(sent.at(-2).method, "initialized");
-  assert.deepEqual(last().params, { cwd: "/w", approvalPolicy: "never", model: "gpt-6-luna" }, "thread/start");
-  const opened = reply({ thread: { id: "th1" } });
+  assert.deepEqual(last().params, { cwd: "/w", approvalPolicy: "on-request", model: "gpt-6-luna" }, "thread/start");
+  assert.equal(sent[0].params.capabilities.experimentalApi, true, "plan mode and its questions are experimental");
+  const opened = reply({ thread: { id: "th1" }, model: "gpt-6-luna" });
   assert.deepEqual(opened[0], { type: "system", subtype: "init", session_id: "th1", bridgeAgent: "codex" }, "the thread id goes to the chat with the prompt");
   assert.equal(last().method, "turn/start");
   assert.deepEqual(last().params.sandboxPolicy, { type: "workspaceWrite", writableRoots: ["/mem", "/task"], networkAccess: false, excludeTmpdirEnvVar: false, excludeSlashTmp: false }, "accept-edits: the folder, the memory and the report");
-  assert.deepEqual([last().params.approvalPolicy, last().params.model, last().params.effort], ["never", "gpt-6-luna", "low"]);
+  assert.deepEqual([last().params.approvalPolicy, last().params.model, last().params.effort], ["on-request", "gpt-6-luna", "low"], "Codex's own Auto: it asks to go further");
+  assert.equal(last().params.collaborationMode, undefined, "never in plan mode: no mode instructions");
   assert.deepEqual(reply({ turn: { id: "tu1", status: "inProgress" } }), []);
 
   const cmd = { type: "commandExecution", id: "exec-1", command: "/bin/zsh -lc 'cat a.txt b.txt'", status: "inProgress", aggregatedOutput: null, exitCode: null };
@@ -237,25 +260,102 @@ test("Codex over its app server: the reply streams as deltas, each call's prompt
   assert.deepEqual(Object.values(result.modelUsage), [{ contextWindow: 258400 }]);
 });
 
-test("Codex resumes its thread in the chat's sandbox, a stop ends as stopped, and what would ask is declined", () => {
-  const sent = [];
-  const ad = agents.adapter("codex", { send: (m) => sent.push(m), workdir: "/w", sessionId: "th9", permissionMode: "plan" });
-  const feed = (m) => ad.line(JSON.stringify(m));
-  const last = () => sent.filter((m) => m.method && m.id != null).at(-1);
-  ad.prompt("Plan it.");
-  feed({ jsonrpc: "2.0", id: last().id, result: {} });
-  assert.deepEqual([last().method, last().params], ["thread/resume", { threadId: "th9", cwd: "/w", excludeTurns: true }]);
-  feed({ jsonrpc: "2.0", id: last().id, result: { thread: { id: "th9" } } });
-  assert.deepEqual(last().params.sandboxPolicy, { type: "readOnly", networkAccess: false });
-  feed({ jsonrpc: "2.0", id: 50, method: "item/commandExecution/requestApproval", params: {} });
-  assert.deepEqual(sent.at(-1), { jsonrpc: "2.0", id: 50, result: { decision: "decline" } });
-  feed({ jsonrpc: "2.0", method: "item/agentMessage/delta", params: { itemId: "m1", delta: "Half" } });
-  assert.deepEqual(feed({ jsonrpc: "2.0", method: "turn/completed", params: { turn: { status: "interrupted" } } }).map((e) => e.event.type), ["content_block_stop"], "no result: the stop says how it ended");
+test("Codex resumes its thread in its own plan mode, what it asks goes to Bridge, and its plan approved builds in the same reply", () => {
+  const codex = (opts) => {
+    const sent = [];
+    const ad = agents.adapter("codex", { send: (m) => sent.push(m), workdir: "/w", ...opts });
+    const feed = (...msgs) => msgs.flatMap((m) => ad.line(JSON.stringify(m)));
+    const last = () => sent.filter((m) => m.method && m.id != null).at(-1);
+    const reply = (result) => feed({ jsonrpc: "2.0", id: last().id, result });
+    const note = (method, params) => ({ jsonrpc: "2.0", method, params: { threadId: "th9", turnId: "tu1", ...params } });
+    return { ad, sent, feed, last, reply, note };
+  };
+  const c = codex({ sessionId: "th9", permissionMode: "plan" });
+  c.ad.prompt("Plan it.");
+  c.reply({});
+  assert.deepEqual([c.last().method, c.last().params], ["thread/resume", { threadId: "th9", cwd: "/w", excludeTurns: true }]);
+  assert.deepEqual(c.reply({ thread: { id: "th9" }, model: "gpt-6-luna", reasoningEffort: "medium", collaborationMode: { mode: "default" } }).map((e) => e.subtype), ["init"]);
+  const start = c.last().params;
+  assert.deepEqual([start.sandboxPolicy, start.approvalPolicy], [{ type: "readOnly", networkAccess: false }, "on-request"], "Codex's Read Only preset");
+  assert.deepEqual(start.collaborationMode, { mode: "plan", settings: { model: "gpt-6-luna", reasoning_effort: "medium", developer_instructions: null } }, "Codex's own plan mode, on the thread's model");
+  c.reply({ turn: { id: "tu1", status: "inProgress" } });
 
-  const gone = agents.adapter("codex", { send: (m) => sent.push(m), workdir: "/w", sessionId: "lost", permissionMode: "bypassPermissions" });
-  gone.prompt("Go.");
-  gone.line(JSON.stringify({ jsonrpc: "2.0", id: last().id, result: {} }));
-  assert.equal(gone.line(JSON.stringify({ jsonrpc: "2.0", id: last().id, error: { code: -32600, message: "thread not found" } })).at(-1).result, "thread not found", "Codex's own words");
+  // A command it wants to run outside its sandbox (recorded; Codex numbers its requests from 0).
+  c.feed(c.note("item/started", { item: { type: "commandExecution", id: "ex1", command: "/bin/zsh -lc 'gh pr view 7'", status: "inProgress" } }));
+  const cmd = c.feed({ method: "item/commandExecution/requestApproval", id: 0, params: { kind: "command", threadId: "th9", turnId: "tu1", itemId: "ex1", reason: "May I read the PR over the network?", command: "/bin/zsh -lc 'gh pr view 7'", availableDecisions: ["accept", "cancel"] } }).at(-1);
+  assert.deepEqual(cmd.request, { subtype: "can_use_tool", tool_name: "Bash", input: { command: "gh pr view 7" }, tool_use_id: "ex1", decision_reason: "May I read the PR over the network?" });
+  assert.ok(!c.sent.some((m) => m.id === 0 && m.result), "it waits for the answer");
+  c.ad.answer(cmd.request_id, { behavior: "allow", updatedInput: cmd.request.input });
+  assert.deepEqual(c.sent.at(-1), { jsonrpc: "2.0", id: 0, result: { decision: "accept" } });
+  // Its question (request_user_input) as AskUserQuestion; the answer goes back by question id.
+  const q = c.feed({ method: "item/tool/requestUserInput", id: 1, params: { threadId: "th9", turnId: "tu1", itemId: "ui1", isBlocking: true, questions: [{ id: "store", header: "Store", question: "Which store?", options: [{ label: "SQLite (Recommended)", description: "One file." }, { label: "Postgres", description: "A server." }] }] } }).at(-1);
+  assert.deepEqual(q.request.input, { questions: [{ question: "Which store?", header: "Store", options: [{ label: "SQLite (Recommended)", description: "One file." }, { label: "Postgres", description: "A server." }], multiSelect: false }] });
+  assert.equal(q.request.requires_user_interaction, true);
+  c.ad.answer(q.request_id, { behavior: "allow", updatedInput: { ...q.request.input, answers: { "Which store?": "SQLite (Recommended)" } } });
+  assert.deepEqual(c.sent.at(-1), { jsonrpc: "2.0", id: 1, result: { answers: { store: { answers: ["SQLite (Recommended)"] } } } });
+
+  // Its plan, proposed as the turn ends: Bridge asks to build it, and the reply waits.
+  assert.deepEqual(c.feed(c.note("item/started", { item: { type: "plan", id: "pl1", text: "" } }), c.note("item/plan/delta", { itemId: "pl1", delta: "# Add" }), c.note("item/completed", { item: { type: "plan", id: "pl1", text: "# Add the store\n\n1. Add it." } })), []);
+  const asked = c.feed(c.note("turn/completed", { turn: { id: "tu1", status: "completed" } }));
+  assert.ok(!asked.some((e) => e.type === "result"), "no result while the plan waits");
+  assert.deepEqual(asked.find((e) => e.type === "assistant").message.content[0], { type: "tool_use", id: "pl1", name: "ExitPlanMode", input: { plan: "# Add the store\n\n1. Add it." } });
+  const plan = asked.at(-1);
+  assert.deepEqual(plan.request, { subtype: "can_use_tool", tool_name: "ExitPlanMode", input: { plan: "# Add the store\n\n1. Add it." }, tool_use_id: "pl1", requires_user_interaction: true });
+  assert.equal(c.ad.interrupt(), false, "nothing runs to interrupt: a stop ends it");
+  // Approved into accept-edits: the build is a further turn, out of plan mode, in the same reply.
+  const build = c.ad.answer(plan.request_id, { behavior: "allow" }, "acceptEdits");
+  assert.deepEqual(build.map((e) => e.type), ["user"], "the plan's result, and no new session");
+  assert.deepEqual(build[0].message.content[0], { type: "tool_result", tool_use_id: "pl1", content: "Plan approved: building it", is_error: false });
+  const next = c.last().params;
+  assert.equal(c.last().method, "turn/start");
+  assert.deepEqual(next.input, [{ type: "text", text: "Implement the plan.", text_elements: [] }], "Codex's own words for it");
+  assert.deepEqual([next.sandboxPolicy.type, next.approvalPolicy, next.collaborationMode.mode], ["workspaceWrite", "on-request", "default"]);
+  c.reply({ turn: { id: "tu2", status: "inProgress" } });
+  c.feed(c.note("item/completed", { item: { type: "agentMessage", id: "m2", text: "Built it." } }));
+  const done = c.feed(c.note("turn/completed", { turn: { id: "tu2", status: "completed" } })).at(-1);
+  assert.deepEqual([done.type, done.result], ["result", "Built it."]);
+
+  // Sent back: the reply ends on the plan, your words its result.
+  const back = codex({ sessionId: "th8", permissionMode: "plan", model: "gpt-5" });
+  back.ad.prompt("Plan it.");
+  back.reply({});
+  back.reply({ thread: { id: "th8" } });
+  back.reply({ turn: { id: "tu1", status: "inProgress" } });
+  back.feed(back.note("item/completed", { item: { type: "plan", id: "pl1", text: "1. Add it." } }));
+  const p2 = back.feed(back.note("turn/completed", { turn: { id: "tu1", status: "completed" } })).at(-1);
+  const sentBack = back.ad.answer(p2.request_id, { behavior: "deny", message: "Cache it too." });
+  assert.deepEqual(sentBack[0].message.content[0], { type: "tool_result", tool_use_id: "pl1", content: "Cache it too.", is_error: true });
+  assert.deepEqual([sentBack.at(-1).type, sentBack.at(-1).result], ["result", "1. Add it."]);
+  // A plan-mode turn without a plan (a question answered) just ends.
+  const qa = codex({ sessionId: "th7", permissionMode: "plan" });
+  qa.ad.prompt("What does it do?");
+  qa.reply({});
+  qa.reply({ thread: { id: "th7" }, model: "gpt-5" });
+  qa.reply({ turn: { id: "tu1", status: "inProgress" } });
+  qa.feed(qa.note("item/completed", { item: { type: "agentMessage", id: "m1", text: "It caches." } }));
+  assert.equal(qa.feed(qa.note("turn/completed", { turn: { id: "tu1", status: "completed" } })).at(-1).type, "result");
+
+  // Ask before acting is Read Only too, out of plan mode: a file change asks, with its paths.
+  const m = codex({ sessionId: "th6", permissionMode: "manual" });
+  m.ad.prompt("Write it.");
+  m.reply({});
+  m.reply({ thread: { id: "th6" }, model: "gpt-5", collaborationMode: { mode: "plan" } });
+  assert.deepEqual([m.last().params.sandboxPolicy.type, m.last().params.approvalPolicy, m.last().params.collaborationMode.mode], ["readOnly", "on-request", "default"], "a thread left in plan mode is taken out of it");
+  m.reply({ turn: { id: "tu1", status: "inProgress" } });
+  m.feed(m.note("item/started", { item: { type: "fileChange", id: "fc1", changes: [{ path: "/w/notes.md", kind: { type: "add" } }], status: "inProgress" } }));
+  const edit = m.feed({ method: "item/fileChange/requestApproval", id: 0, params: { threadId: "th6", turnId: "tu1", itemId: "fc1", reason: null, grantRoot: null } }).at(-1);
+  assert.deepEqual([edit.request.tool_name, edit.request.input, edit.request.tool_use_id], ["Edit", { file_path: "/w/notes.md" }, "fc1"]);
+  m.ad.answer(edit.request_id, { behavior: "deny", message: "Not yet." });
+  assert.deepEqual(m.sent.at(-1), { jsonrpc: "2.0", id: 0, result: { decision: "decline" } });
+  m.feed({ jsonrpc: "2.0", method: "item/agentMessage/delta", params: { itemId: "m1", delta: "Half" } });
+  assert.deepEqual(m.feed({ jsonrpc: "2.0", method: "turn/completed", params: { turn: { status: "interrupted" } } }).map((e) => e.event.type), ["content_block_stop"], "no result: the stop says how it ended");
+  m.feed({ jsonrpc: "2.0", id: 9, method: "mcpServer/elicitation/request", params: {} });
+  assert.equal(m.sent.at(-1).error.code, -32601, "what it doesn't ask about is refused as before");
+
+  const gone = codex({ sessionId: "lost", permissionMode: "bypassPermissions" });
+  gone.ad.prompt("Go.");
+  gone.reply({});
+  assert.equal(gone.feed({ jsonrpc: "2.0", id: gone.last().id, error: { code: -32600, message: "thread not found" } }).at(-1).result, "thread not found", "Codex's own words");
 });
 
 test("Codex's failed turn says why in its words: the turn's error, else what it last retried on, else its stderr", () => {
@@ -311,6 +411,22 @@ test("Cursor streams text and thinking as deltas; one model call's prompt is the
   const many = run("Composer 2.5", true).at(-1);
   assert.equal(many.context, undefined, "with tools the sum spans several calls");
   assert.deepEqual(Object.values(many.modelUsage), [{ contextWindow: 200000 }]);
+});
+
+test("Cursor's to-dos (updateTodos, TODO_STATUS_*) reach the task list as TodoWrite's", () => {
+  const ad = agents.adapter("cursor");
+  // Recorded: what cursor-agent sends for its to-do tool now.
+  const todos = [
+    { id: "1", content: "Fix the exhaustive switch", status: "TODO_STATUS_IN_PROGRESS", createdAt: "1795836077477", dependencies: [] },
+    { id: "2", content: "Rebase and push", status: "TODO_STATUS_PENDING" },
+    { id: "3", content: "Old idea", status: "TODO_STATUS_CANCELLED" },
+    { id: "4", content: "Read the CI log", status: "TODO_STATUS_COMPLETED" },
+  ];
+  const out = ad.line(JSON.stringify({ type: "tool_call", subtype: "started", call_id: "td1", tool_call: { updateTodosToolCall: { args: { todos, merge: true } } } }));
+  const use = out.flatMap((e) => (e.message && e.message.content) || []).find((c) => c.type === "tool_use");
+  assert.equal(use.name, "TodoWrite");
+  assert.equal(use.input.merge, true, "Cursor updates its list by id");
+  assert.deepEqual(use.input.todos.map((t) => [t.id, t.content, t.status]), [["1", "Fix the exhaustive switch", "in_progress"], ["2", "Rebase and push", "pending"], ["3", "Old idea", "cancelled"], ["4", "Read the CI log", "completed"]]);
 });
 
 test("Codex and Devin run protocol servers; Cursor streams partial output", () => {

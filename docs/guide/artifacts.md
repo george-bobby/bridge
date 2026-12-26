@@ -1,18 +1,23 @@
 # Artifacts
 
-Ask an agent to show you something and it makes an artifact: a chart, a diagram, a page or a document, rendered beside the chat instead of described in it. Every agent can make one (Claude Code, Codex, Cursor and Devin), because Bridge renders it, not the agent.
+Ask a worker to show you something and it makes an artifact: a chart, a diagram, a page or a document, rendered beside the chat instead of described in it. Every agent can make one (Claude Code, Codex, Cursor and Devin), because Bridge renders it, not the agent. The orchestrator doesn't make them: it answers in text, or asks a worker to draw one.
 
 ## Asking for one
 
-Say what you want to see: "chart the p95 by region", "draw how a request flows through the server", "write it up as a doc". A worker also makes one on its own when a diagram or page explains something better than text, and so does Explain on the orchestrator's message box. The file goes in the chat's own folder, next to its report, so it never lands in your repo's changes.
+Say what you want to see: "chart the p95 by region", "draw how a request flows through the server", "write it up as a doc". A worker also makes one on its own when a diagram or page explains something better than text. The file goes in the chat's own folder, next to its report, so it never lands in your repo's changes.
 
 ## In the chat
 
-- **The card**: where the agent showed it, a card names it and its file. Click it to open the artifact in a tab of its own; the split icon opens it beside the chat. You can also drag the card onto the edge of a pane. An artifact from Explain opens in the chat you're looking at.
+- **Beside the chat**: a new artifact opens beside its chat by itself while you have that chat open, next to the chat or in place of the artifact already beside it. It never covers another pane: with every pane in use, it waits in its card and the sidebar.
+- **The card**: where the agent showed it, a card names it and its file. Click it to open the artifact in a tab of its own; the split icon opens it beside the chat. You can also drag the card onto the edge of a pane. One the orchestrator made before it stopped making them opens in the chat you're looking at.
 - **The tab**: the artifact rendered, with Copy (its source, or the image), Share, Open in default browser and Reveal in Finder. A closed one comes back from the + menu by the tabs, under Artifacts.
-- **Share**: one click publishes it and puts the link on your clipboard. A Markdown or Mermaid artifact goes up as a secret gist on gh's active account, where GitHub renders it. A page, SVG, image or PDF goes to Vercel, to the team you pick in Settings › Sources › Vercel (your own by default), or another one from the menu beside the button. The first share to a team asks first: it creates Bridge's own `bridge-artifacts` project there and turns Vercel's login check off for it, so the link opens for anyone. Anyone with the link can see it, and the menu says so. Sharing again after an edit updates the same link. Nothing leaves your Mac until you click Share: an artifact stays local while the agent makes and edits it. A team that needs SAML SSO shows Needs SSO until you sign in to it (Settings › Sources › Vercel).
+- **Share**: one click publishes it and puts the link on your clipboard. A Markdown or Mermaid artifact goes up as a secret gist on gh's active account, where GitHub renders it. A page, SVG, image or PDF goes to Vercel, to the team you pick in Settings › Sources › Vercel (your own by default), or another one from the menu beside the button. The first share to a team asks first: it creates Bridge's own `bridge-artifacts` project there and turns Vercel's login check off for it, so the link opens for anyone. If your default team changed after the tab opened (you picked another or switched Vercel accounts), Share asks again, naming the new team, before anything goes up. Anyone with the link can see it, and the menu says so. Sharing again after an edit updates the same link. Nothing leaves your Mac until you click Share: an artifact stays local while the agent makes and edits it. A team that needs SAML SSO shows Needs SSO until you sign in to it (Settings › Sources › Vercel).
 - **Live**: when the agent edits the file, the tab reloads within a second, where you were scrolled.
 - **Light and dark**: artifacts get Bridge's colors, so pages that use them switch with the app.
+
+## In the sidebar
+
+Under Artifacts, between Pinned and your projects, every chat that made one is listed by its title, newest first, with its artifacts under it. Click an artifact to open it as a tab of its chat, in the pane you're looking at, or in the one already showing that chat's artifacts: a click never adds a pane. Click the chat's title to go back to the chat. The group starts folded, showing how many artifacts it holds, so your projects stay in view: click Artifacts to open it, and it stays open until you fold it again. Archived chats leave it, and come back when you unarchive them.
 
 ## What it can show
 
