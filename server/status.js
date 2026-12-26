@@ -75,6 +75,16 @@ function prList(own, key, issue, links) {
   return out;
 }
 
+/**
+ * Every ask it has open is a report question relay holds for its orchestrator
+ * (harness `held`, the Inbox's `relaying`): it waits on relay, not on you.
+ */
+function withRelay(s) {
+  if (!require("./relay").covers(s.task, require("./projects").get(s.project))) return false;
+  const open = require("./tasks").openDecisions().filter((d) => d.taskId === s.runId);
+  return open.length > 0 && open.every((d) => d.heldBy);
+}
+
 /** What Automatic gives: the first rule that holds. `from` names Linear when it decided. */
 function automatic(s, issue) {
   const st = (s.task && s.task.status) || "";
@@ -84,10 +94,13 @@ function automatic(s, issue) {
   if (s.live || jobs.isRunning(s.runId) || st === "working" || st === "retrying") return { status: "progress", from: "" };
   // Landed: a report that asked you something is out of date once the work is in.
   if (issue ? fromLinear(issue) === "done" : pr && pr.state !== "OPEN") return { status: "done", from: issue ? "linear" : "" };
-  if (NEEDS.has(st)) return { status: "needs", from: "" };
+  const relaying = NEEDS.has(st) && withRelay(s);
+  if (NEEDS.has(st) && !relaying) return { status: "needs", from: "" };
   if (issue) return { status: fromLinear(issue), from: "linear" };
   // A draft is still being worked on, as Linear's GitHub automation reads one.
   if (pr) return { status: pr.draft ? "progress" : "review", from: "" };
+  // Its questions are relay's: the work goes on once the orchestrator answers.
+  if (relaying) return { status: "progress", from: "" };
   // A PR no account can read, or nothing left for it to do.
   if (s.prUrl || SETTLED.has(st) || s.action === "acted" || s.action === "error" || !s.worked || !s.messages) return { status: "done", from: "" };
   return { status: "needs", from: "" };

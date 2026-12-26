@@ -289,6 +289,7 @@ function release(orch) {
   }
   for (const [taskId, qs] of byTask) announce(taskId, "question", qs);
   bus.broadcast("inbox", inbox());
+  bus.broadcast("runs", { runs: store.listRunSummaries() });
 }
 
 /** What a relay says, minus Inbox ids (new on every report even when the asks are the same). */

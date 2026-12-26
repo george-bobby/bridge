@@ -108,7 +108,7 @@ Type `exit` (or press `⌃D`) to close a terminal; when the last one closes, the
 Every worker as a card on a board, or as a list. Each chat has one status, the same on the board, in the list, the sidebar, Home, ⌘K and its Details, in Linear's words:
 
 - **Pinned**: the chats you pinned, such as a schedule's chat or one you keep for context. It isn't a status: each card's icon still shows its status, and a pinned chat stays pinned when it's done and is never archived on its own. Drag a card in to pin it to the sidebar, or out to unpin it.
-- **Needs you**: waiting on your answer, or blocked.
+- **Needs you**: waiting on your answer, or blocked. A chat whose questions relay is settling for you waits on relay instead, so it shows where its work stands (In Progress, or In Review with an open PR) until relay answers or leaves one to you.
 - **In Progress**: working now, a draft PR, or its Linear issue is still open (Todo, Backlog and Triage count as open).
 - **In Review**: its PR is open for review, or its Linear issue is in review.
 - **Done**: the work landed (its PR merged or closed, its Linear issue done), or there's nothing left for it to do: an answer given, stopped, or imported and not run yet.

@@ -116,6 +116,31 @@ test("the rules in order: archived, your pick, asking, running, landed, needs yo
   assert.equal(store.runSummary("in-review").linearState, "In Review", "Linear's own name rides along");
 });
 
+test("a chat whose every open ask is a question relay holds waits on relay, not on you", () => {
+  feeds({ pulls: [pr(30)] });
+  const is = (s, want, why) => assert.equal(s().status, want, why);
+  projects.update(projects.DEFAULT, { relay: true });
+  const asked = chat("relay-asked", { meta: { status: "needs-input" } });
+  const q = tasks.addDecision({ taskId: "relay-asked", kind: "question", text: "Per key or per IP?\nA) Per key\nB) Per IP", fromReport: true }).decision;
+  is(asked, "needs", "not held yet: the Inbox has it");
+  tasks.holdDecisions([q.id], "orchestrator");
+  is(asked, "progress", "the orchestrator settles it, and the work goes on once it does");
+  const withPr = chat("relay-pr", { prUrl: `${GH}/30`, meta: { status: "needs-input" } });
+  tasks.holdDecisions([tasks.addDecision({ taskId: "relay-pr", kind: "question", text: "Rename the flag?", fromReport: true }).decision.id], "orchestrator");
+  is(withPr, "review", "its open PR decides, as for any chat not waiting on you");
+  const other = tasks.addDecision({ taskId: "relay-asked", kind: "question", text: "Keep the old route?", fromReport: true }).decision;
+  is(asked, "needs", "one ask relay doesn't hold is yours");
+  tasks.updateDecision(other.id, { state: "dismissed" });
+  is(asked, "progress");
+  projects.update(projects.DEFAULT, { relay: false });
+  is(asked, "needs", "relay off: what it held is yours");
+  projects.update(projects.DEFAULT, { relay: true });
+  tasks.releaseDecisions("orchestrator");
+  is(asked, "needs", "released, it's in Needs you");
+  is(chat("relay-blocked", { meta: { status: "blocked" } }), "needs", "nothing open at all is still a report that needs you");
+  projects.update(projects.DEFAULT, { relay: false });
+});
+
 test("a feed that moves a chat's status tells the app; one that moves nothing stays quiet", () => {
   const bus = require("../server/bus");
   const heard = [];
