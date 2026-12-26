@@ -381,10 +381,12 @@ test("a report's options reach the Inbox; its For-you bullet is a to-do", async 
   const after = await api("GET", "/api/inbox");
   assert.deepEqual(after.decisions.filter((x) => x.taskId === only.taskId), [], "the to-do is what you do");
   assert.deepEqual(after.todos.filter((x) => x.taskId === only.taskId).map((x) => x.text), ["Add BAR_TOKEN to .env"]);
-  // One that leaves you nothing at all still files one item: an answer reaches the worker.
+  // One that asks nothing at all (a worker waiting on other branches says blocked) files nothing: its TL;DR is no question.
   const bare = await spawnTask("nothing left", "stub:report=blocked");
   await waitFor(statusIs(bare.taskId, "blocked"), 15000, "blocked");
-  assert.deepEqual((await api("GET", "/api/inbox")).decisions.filter((x) => x.taskId === bare.taskId).map((x) => x.text), ["blocked: Stub worker finished with blocked."]);
+  await waitFor(idle(bare.taskId), 5000, "idle");
+  const after2 = await api("GET", "/api/inbox");
+  assert.deepEqual([after2.decisions.filter((x) => x.taskId === bare.taskId), after2.todos.filter((x) => x.taskId === bare.taskId)], [[], []]);
 });
 
 test("an ask you move to To-dos becomes a to-do, one you dismiss or decline is gone; a rewritten report files nothing twice; what you closed stays closed", async () => {

@@ -165,9 +165,8 @@ function outcome(taskId, name, info = {}) {
   const created = [];
   let todos = [];
   if (name === "report" && parsed) {
+    // Only what it asks you: a blocked or needs-input report with no open question files none for its TL;DR (a worker waiting on others isn't waiting on you).
     const asks = [...parsed.questions.map((t) => ["question", t]), ...parsed.actions.map((t) => ["action", t])];
-    // A report that needs you and leaves you nothing (no ask, no to-do) still files one item: its answer reaches the worker.
-    if ((status === "needs-input" || status === "blocked") && !asks.length && !parsed.yours.length) asks.push(["question", `${status}: ${parsed.tldr || "see the report"}`]);
     // Its For-you bullets are your to-dos, in step with the report: relay can't do them, so they never go to the orchestrator alone.
     todos = tasks.reportTodos(taskId, parsed.yours);
     const still = new Set(asks.map(([k, t]) => `${k}:${tasks.askText(t)}`));

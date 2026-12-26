@@ -80,6 +80,45 @@ test("an Open questions bullet that records a decision asks nothing; a real ques
   assert.deepEqual(r.questions, ["Decided to keep the route; should I also drop v0?", "Resolve the conflict now or after #142?"]);
 });
 
+test("only what's still open is a question: a None lead-in's bullets, statements and decisions already taken file nothing (George's Inbox, Dec 26)", () => {
+  // t-261226-173404's report: a "None open." lead-in, then two bullets saying what relay settled.
+  const perf = parseReport(`## Open questions
+None open. Relay settled both with the recommended option:
+- The scroll warnings stay as they are. The note about them never reached this session, so I worked from the log: I fixed the popover's duplicate-id warning. "<OnScrollGeometryChange Modifier> tried to update multiple times per frame" shows 9 to 16 times per 8 chat switches before and after, and it's harmless (SwiftUI drops a repeated callback inside one frame). Removing any one of the transcript's four scroll watchers doesn't silence them, and coalescing the end-following scroll gained no speed and removed none, so it was reverted.
+- The end-following coalescing and the lazy parsing of Claude history stay out, because neither measured faster.
+
+## For you
+- Nothing.
+`);
+  assert.deepEqual(perf.questions, []);
+  // Earlier the same day, each of these filed an Inbox question.
+  const r = parseReport(`## Open questions
+- Small decision taken: I dropped the end-following coalescing, and the lazy parsing of Claude history, once the numbers showed no gain.
+  Why: the brief says to change only what measures slow.
+  A) Keep them out (taken)
+- Settled by relay: the ten chats already imported stay as they are (only new imports keep the shorter preview), and each assistant answer's two copies inside a message (2.0 MB) are left alone, with no follow-up.
+- None left.
+- The end-following coalescing and the lazy parsing of Claude history stay out, because neither measured faster.
+- Should Update automatically be on by default?
+  Why: you asked for automatic updates, but they replace binaries under Bridge's sessions.
+  A) On (taken)
+  B) Off until you turn it on
+- Should the old Devin turns that main's adapter recorded be left to age out? I went with A.
+  A) Let them age out, with no code or data change
+  B) Rewrite them once in data/runs
+- Should ticking off a to-do offer an Undo?
+  Why: one click on the circle closes it for good, with no toast, and nothing lists closed to-dos.
+  A) Yes: a toast with Undo, and a route that reopens it (recommended)
+  B) No, leave it as it is
+- Is anything left on RLS-14506? My recommendation is no.
+- Which name for the tab:
+  A) Stuck
+  B) Stalled
+`);
+  assert.deepEqual(r.questions.map((q) => q.split("\n")[0]), ["Should ticking off a to-do offer an Undo?", "Is anything left on RLS-14506? My recommendation is no.", "Which name for the tab:"], "only the open ones");
+  assert.deepEqual(parseReport("## Open questions\nNone open. The orchestrator answered the four questions:\n- Keep the old route? Yes.\n").questions, [], "a None lead-in settles its bullets, questions or not");
+});
+
 test("a For-you bullet that's a note for the orchestrator or another worker is one of the report's Notes, never a to-do", () => {
   const r = parseReport(`## For you
 - Add \`CDN_TOKEN\` to .env.

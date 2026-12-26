@@ -18,7 +18,7 @@ Click any ask or activity row to open its chat. Notes agents propose for a proje
 - **Live cards**: a session waiting on an approval, a question or a plan shows the card in its chat and in Needs you.
 - **Stopped workers**: a worker cut off before it finished, for example by a restart, asks to be resumed. With relay on, Bridge resumes a lost worker itself, so it shows only in Activity.
 
-A report that says it needs you but asks nothing and leaves no to-do still files one question, so your answer reaches the worker. One that leaves you a to-do files just the to-do. A line under Open questions that only records a decision ("Settled by relay: …", "Decided: …") isn't an ask.
+Only what a report still asks is an ask: a question (it asks something, or offers options) with no option already taken. A statement, a decision the worker already took ("Small decision taken: …", an option marked "(taken)", "I went with A", "Settled by relay: …") and the lines under a "None open." lead-in file nothing. A report that says blocked or needs-input but asks you nothing files nothing either: a worker waiting on other workers isn't waiting on you.
 
 A rewritten report keeps the asks and to-dos it still lists and drops the rest. An ask you've answered or dismissed, or a to-do you've ticked off, doesn't come back.
 

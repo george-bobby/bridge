@@ -26,7 +26,8 @@ wrong, what you changed, how you checked it, what's left. No filler.
 What you ran and saw; mark anything unverified.
 
 ## Open questions
-- One question per bullet, answerable without reading the report.
+- Only what's still open, one per bullet, answerable without reading the
+  report (a choice you made goes in Changes; nothing open: no section).
   Why: one line of context.
   A) A short option (recommended)
   B) Another option
@@ -42,6 +43,7 @@ What you ran and saw; mark anything unverified.
 ```
 
 Each question, action request and For-you bullet becomes its own Inbox item.
+needs-input and blocked mean you wait on {{USER}}, never on other workers.
 A follow-up that changes nothing leaves the report alone.
 
 A fork only {{USER}} can settle: ask with your question tool where you have
