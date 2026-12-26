@@ -757,8 +757,8 @@ function unstick(runId, { note = "", by = "" } = {}) {
 }
 
 /** Leave a stuck turn running (Dismiss): it isn't listed again until it ends. */
-function dismissStuck(runId) {
-  if (!stuck.dismiss(runId)) throw new Error("that chat isn't stuck");
+function dismissStuck(runId, turn = "") {
+  if (!stuck.dismiss(runId, turn)) throw new Error("that chat isn't stuck");
   bus.broadcast("inbox", inbox());
   return { dismissed: true };
 }
@@ -1232,7 +1232,9 @@ async function fork(runId, { message = "", files = "now" } = {}) {
 }
 
 /** Carry on after a turn that stopped or failed partway: a worker relaunches, any other chat gets a nudge to pick up. `note`: why, when Bridge does it. */
-async function resume(runId, { note = "" } = {}) {
+async function resume(runId, { note = "", turn = "" } = {}) {
+  // From a Stuck card: only the turn it showed, never one that started since.
+  if (turn && !(jobs.isRunning(runId) && stuck.get(runId, turn))) throw new Error("that stuck turn already ended");
   if (jobs.isRunning(runId) && stuck.get(runId)) return unstick(runId, { note });
   if (jobs.isRunning(runId)) throw new Error("it's already running");
   // Yours (or Bridge's own retry): it goes now, not behind a wait for the agent.
@@ -1833,6 +1835,8 @@ function start() {
   started = true;
   fs.mkdirSync(tasks.DIR, { recursive: true });
   jobs.events.on("end", (e) => onJobEnd(e).catch((err) => console.error("harness: job end handling failed:", err)));
+  // An orchestrator done with its turns but kept open for background work: what relay held for it is yours now.
+  jobs.events.on("idle", (e) => e.role === "orchestrator" && release(e.runId));
   jobs.events.on("start", (e) => e.role !== "orchestrator" && e.kind !== "compact" && settleChatAsks(e.runId));
   // A live prompt relay took on its own (jobs.onAsk) goes in Activity.
   jobs.events.on("auto", (e) => {

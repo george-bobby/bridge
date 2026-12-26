@@ -2063,6 +2063,8 @@ final class AppModel {
     }
 
     func stop(_ id: String) async { await act { try await API.post("/api/runs/\(API.q(id))/stop") } }
+    /// A Stuck card's Stop: only the turn it showed (`turn`, its reply's id); one that started since is left running.
+    func stop(_ id: String, turn: String) async { await act { try await API.post("/api/runs/\(API.q(id))/stop", ["turn": turn]) } }
     func start(_ id: String) async { await act { try await API.post("/api/runs/\(API.q(id))/start") } }
 
     /// Every Archive goes through the dialog: it asks the server what the
@@ -2239,14 +2241,17 @@ final class AppModel {
 
     /// Carry on after a turn that stopped or failed partway, or a stuck one
     /// still running (Inbox › Stuck: it's stopped first), with an optional note.
-    func resume(_ runId: String, note: String = "") async {
-        await act { try await API.post("/api/runs/\(API.q(runId))/resume", note.isEmpty ? [:] : ["note": note]) }
+    func resume(_ runId: String, note: String = "", turn: String = "") async {
+        var body: [String: Any] = [:]
+        if !note.isEmpty { body["note"] = note }
+        if !turn.isEmpty { body["turn"] = turn }
+        await act { try await API.post("/api/runs/\(API.q(runId))/resume", body) }
         await refreshOpen()
     }
 
     /// Leave a stuck turn running: Inbox › Stuck doesn't list it again.
-    func dismissStuck(_ runId: String) async {
-        await act { try await API.post("/api/inbox/stuck", ["runId": runId, "action": "dismiss"]) }
+    func dismissStuck(_ runId: String, turn: String) async {
+        await act { try await API.post("/api/inbox/stuck", ["runId": runId, "action": "dismiss", "turn": turn]) }
     }
 
     // MARK: creating work

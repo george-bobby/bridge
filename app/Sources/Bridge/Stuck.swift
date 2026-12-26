@@ -28,6 +28,8 @@ struct StuckRow: View {
     @StateObject private var busy = Box(false)
 
     var id: String { s["runId"].string }
+    /// The reply that's stuck: Resume, Stop and × act on it alone, never on a turn that started since.
+    var turn: String { s["turn"].string }
     var relay: Bool { s["relay"].bool }
     private var style: StuckStyle { StuckStyle(s["kind"].string) }
 
@@ -51,7 +53,7 @@ struct StuckRow: View {
                 Text(s["title"].nonEmpty ?? id).font(T.ui(12.5, .medium)).foregroundStyle(T.text2).lineLimit(1)
                 Spacer()
                 Text(Fmt.ago(s["at"].double)).font(T.ui(11.5)).foregroundStyle(T.text3).help("When Bridge found it stuck")
-                IconButton(icon: "xmark", help: "Dismiss: it keeps running, and isn't listed again", size: B.small) { run { await model.dismissStuck(id) } }
+                IconButton(icon: "xmark", help: "Dismiss: it keeps running, and isn't listed again", size: B.small) { run { await model.dismissStuck(id, turn: turn) } }
             }
             Text(s["text"].string).font(T.ui(14, .semibold)).foregroundStyle(T.text)
                 .fixedSize(horizontal: false, vertical: true)
@@ -69,14 +71,14 @@ struct StuckRow: View {
         HStack(spacing: 8.z) {
             LField(placeholder: "Note for the session (optional)", text: $note.v) { resume() }
             Button("Resume") { resume() }.buttonStyle(LButton(relay ? .secondary : .primary)).help("Stop this turn and carry on in the same session")
-            Button("Stop") { run { await model.stop(id) } }.buttonStyle(LButton()).help("Stop the turn")
+            Button("Stop") { run { await model.stop(id, turn: turn) } }.buttonStyle(LButton()).help("Stop the turn")
             Button { model.open(id) } label: { Label("Open session", systemImage: "arrow.up.right") }.buttonStyle(LButton())
         }
     }
 
     func resume() {
         let n = note.v.trimmingCharacters(in: .whitespacesAndNewlines)
-        run { await model.resume(id, note: n) }
+        run { await model.resume(id, note: n, turn: turn) }
     }
 
     func run(_ work: @escaping () async -> Void) {

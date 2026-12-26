@@ -140,15 +140,15 @@ function list() {
   const out = [];
   for (const [runId, w] of watch) {
     if (!shown(w)) continue;
-    out.push({ runId, kind: w.why.kind, text: words(w), since: Math.floor(since(w) / 1000), at: Math.floor(w.raisedAt / 1000), agent: w.agent, queued: w.queued, relay: !!w.relay });
+    out.push({ runId, turn: w.msgId, kind: w.why.kind, text: words(w), since: Math.floor(since(w) / 1000), at: Math.floor(w.raisedAt / 1000), agent: w.agent, queued: w.queued, relay: !!w.relay });
   }
   return out.sort((a, b) => a.at - b.at);
 }
 
-/** A chat's stuck turn, if it shows. */
-function get(runId) {
+/** A chat's stuck turn, if it shows (`turn`: the reply it is, when the caller names one; another turn is no match). */
+function get(runId, turn = "") {
   const w = watch.get(runId);
-  return w && shown(w) ? { runId, kind: w.why.kind, text: words(w), relay: !!w.relay } : null;
+  return w && shown(w) && (!turn || w.msgId === turn) ? { runId, turn: w.msgId, kind: w.why.kind, text: words(w), relay: !!w.relay } : null;
 }
 
 /** Its orchestrator was told (relay covers it): the tab shows it handled by relay. */
@@ -157,10 +157,10 @@ function relayed(runId) {
   if (w) w.relay = true;
 }
 
-/** Leave it be (Dismiss): not listed again until the turn ends. False when it isn't stuck. */
-function dismiss(runId) {
+/** Leave it be (Dismiss): not listed again until the turn ends. False when it isn't stuck (or `turn` isn't the one that is). */
+function dismiss(runId, turn = "") {
   const w = watch.get(runId);
-  if (!w || !shown(w)) return false;
+  if (!w || !shown(w) || (turn && w.msgId !== turn)) return false;
   w.dismissed = true;
   return true;
 }

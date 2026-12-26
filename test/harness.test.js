@@ -831,8 +831,12 @@ test("Codex asks as its own modes do, and you answer: Read Only asks before a fi
   assert.equal(edit.tool, "Edit");
   assert.equal((await api("POST", `/api/runs/${manual.taskId}/answer`, { askId: edit.id, behavior: "deny", message: "not yet" })).ok, true);
   assert.deepEqual(await answered(manual.taskId), { decision: "decline" });
-  await waitFor(statusIs(manual.taskId, "ready-for-review"), 15000, "report");
-  assert.deepEqual(turnStarts(manual.taskId), [["readOnly", "on-request", ""]]);
+  // Codex's decline carries no words: what you wrote reaches it as the next turn.
+  await waitFor(() => turnStarts(manual.taskId).length === 2, 15000, "your words as the next turn");
+  assert.deepEqual(turnStarts(manual.taskId), [["readOnly", "on-request", ""], ["readOnly", "on-request", ""]]);
+  assert.match(stubLines(manual.taskId).filter((l) => l.prompt).pop().prompt, /(^|\n)not yet$/);
+  await api("POST", `/api/runs/${manual.taskId}/stop`, {});
+  await waitFor(idle(manual.taskId), 15000, "idle");
 
   // Plan mode, relay off: its question, then its plan, wait for you; approved, it builds in your default mode in the same reply.
   const plan = await spawnTask("codex plans", "stub:codexask=input\nstub:report=ready-for-review", { opts: { agent: "codex", permissionMode: "plan" } });
@@ -863,9 +867,13 @@ test("Devin's permission requests come to you as its own prompts", async () => {
   const card = (await api("GET", "/api/inbox")).permissions.find((p) => p.runId === t.taskId);
   assert.deepEqual([card.tool, card.command], ["Bash", "git push origin feat"]);
   assert.equal((await api("POST", `/api/runs/${t.taskId}/answer`, { askId: ask.id, behavior: "deny", message: "no" })).ok, true);
-  await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "report");
+  await waitFor(() => stubLines(t.taskId).some((l) => l.answered), 15000, "answered");
   assert.equal(stubLines(t.taskId).find((l) => l.answered).answered.outcome.optionId, "reject_once");
-  const steps = (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "assistant").pop().steps;
+  await waitFor(() => stubLines(t.taskId).filter((l) => l.prompt).length === 2, 15000, "your words as the next prompt");
+  assert.match(stubLines(t.taskId).filter((l) => l.prompt).pop().prompt, /(^|\n)no$/);
+  await api("POST", `/api/runs/${t.taskId}/stop`, {});
+  await waitFor(idle(t.taskId), 15000, "idle");
+  const steps = (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "assistant")[0].steps;
   assert.equal(steps.find((s) => s.name === "Bash" && s.ask).ask.state, "denied", "on the step it asked about");
 });
 
@@ -2256,6 +2264,23 @@ test("relay leaves you a question that deletes, rewrites or publishes your data,
   assert.equal((await api("POST", `/api/decisions/${del.id}`, { answer: "B) Keep everything" })).ok, true, "you answer it");
   await waitFor(idle(w.taskId), 15000, "worker idle");
   await waitFor(idle(orch), 15000, "orchestrator idle");
+});
+
+test("an orchestrator kept open for background work leaves you what relay held once its turns are done, not when the process exits", async (t0) => {
+  const project = await relay(true);
+  t0.after(() => relay(false));
+  const orch = (await api("POST", `/api/projects/${project.id}/orchestrator`, {})).runId;
+  await waitFor(idle(orch), 15000, "orchestrator idle");
+  assert.equal((await api("POST", `/api/runs/${orch}/followup`, { text: "stub:background=40" })).ok, true);
+  const w = await spawnTask("held, orchestrator in the background", "stub:report=needs-input\nstub:question=Keep the beta flag?");
+  const left = await waitFor(async () => (await api("GET", "/api/inbox")).decisions.find((d) => d.taskId === w.taskId), 20000, "released at the relay turn's end");
+  assert.ok(!left.heldBy && left.askedAt);
+  assert.ok(relayLines().some((e) => e.taskId === w.taskId && e.text === 'left "Keep the beta flag?" for you'), "held, then left for you");
+  assert.equal((await api("GET", "/api/state")).jobs.running.includes(orch), true, "its process still runs its background work");
+  await api("POST", `/api/runs/${orch}/stop`, {});
+  await waitFor(idle(orch), 15000, "orchestrator stopped");
+  await api("POST", `/api/decisions/${left.id}`, { action: "dismiss" });
+  await waitFor(idle(w.taskId), 15000, "worker idle");
 });
 
 test("a report rewritten with nothing new isn't relayed again; a new status is", async (t0) => {

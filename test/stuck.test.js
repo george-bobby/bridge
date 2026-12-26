@@ -210,7 +210,14 @@ test("a frozen turn shows in Inbox › Stuck, and Resume stops it and picks up i
 
   // A chat that isn't stuck can't be dismissed.
   assert.equal((await api("POST", "/api/inbox/stuck", { runId: "t-nope", action: "dismiss" })).status, 400);
-  assert.equal((await api("POST", `/api/runs/${id}/resume`, { note: "The checks passed." })).ok, true);
+  // A card acts on the turn it showed: one that started since is never stopped, resumed or dismissed from it.
+  assert.ok(s.turn, "the stuck reply's id");
+  assert.equal((await api("POST", `/api/runs/${id}/stop`, { turn: "m-older" })).status, 409);
+  assert.equal((await api("POST", `/api/runs/${id}/resume`, { turn: "m-older" })).status, 409);
+  assert.equal((await api("POST", "/api/inbox/stuck", { runId: id, action: "dismiss", turn: "m-older" })).status, 400);
+  assert.equal((await api("GET", "/api/state")).jobs.running.includes(id), true, "still running, still listed");
+  assert.ok(await listed(id)());
+  assert.equal((await api("POST", `/api/runs/${id}/resume`, { note: "The checks passed.", turn: s.turn })).ok, true);
   assert.equal((await inbox()).length, 0, "off the list at once");
   await waitFor(idle(id), 15000, "the resumed turn to end");
   const prompts = (await messages(id)).filter((m) => m.role === "harness").map((m) => m.text);

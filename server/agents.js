@@ -621,8 +621,8 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
     end(stderr = "") {
       if (held) return held.splice(0);
       if (resulted) return [];
-      if (approving) return result();
-      const why = trouble || lastWords(stderr) || "Codex ended without finishing the turn";
+      // Gone while its plan waited for you: a stop you asked for never gets here, so this is a failure, with its reason.
+      const why = trouble || lastWords(stderr) || (approving ? "Codex exited while its plan waited for your answer" : "Codex ended without finishing the turn");
       return result({ subtype: "error", result: last || why, ...(last ? { error: why } : {}) });
     },
   };

@@ -1775,7 +1775,7 @@ function wire(child, runId, msgId, kind, gate = null) {
       i = addStep({ kind: "tool", name: tool, detail, id: req.tool_use_id || "" });
       if (i >= 0 && req.tool_use_id) toolStep.set(req.tool_use_id, i);
     }
-    if (i < 0) return; // step cap reached — see CAP.steps
+    // Past the step cap (CAP.steps) it has no transcript row, but it still waits on an answer: the Inbox has it.
 
     const ask = {
       id: askId,
@@ -1800,11 +1800,13 @@ function wire(child, runId, msgId, kind, gate = null) {
 
     job.asks.set(askId, { requestId: ev.request_id, input, stepIndex: i, tool, ask });
 
-    patch(() => {
-      const step = stepAt(i);
-      if (step) step.ask = ask;
-    });
-    push({ blockAsk: { i, ask } });
+    if (i >= 0) {
+      patch(() => {
+        const step = stepAt(i);
+        if (step) step.ask = ask;
+      });
+      push({ blockAsk: { i, ask } });
+    }
 
     // Bridge answers what it can itself (server/relay.js live()): a worker
     // relay covers leaves nothing waiting, and a turn on full access gets the
@@ -1874,15 +1876,23 @@ function wire(child, runId, msgId, kind, gate = null) {
 
     // Codex and Devin take it in their own protocol (agents.js answer), with
     // the mode an approved plan builds in.
-    if (owner && owner.answer) owner.answer(entry.requestId, response, mode);
-    else writeLine(child, { type: "control_response", response: { subtype: "success", request_id: entry.requestId, response } });
+    if (owner && owner.answer) {
+      owner.answer(entry.requestId, response, mode);
+      // Their protocols take a refusal without its words: what you wrote goes to the agent as the next message, ahead of the queue.
+      if (!allow && message) {
+        pending.set(runId, [{ id: crypto.randomUUID().slice(0, 8), text: String(message), label: "follow-up", role: "user", at: Date.now() }, ...(pending.get(runId) || [])]);
+        queueChanged(runId);
+      }
+    } else writeLine(child, { type: "control_response", response: { subtype: "success", request_id: entry.requestId, response } });
 
     const i = entry.stepIndex;
     const state = allow ? "allowed" : "denied";
     const answer = answers ? Object.values(answers).join("; ") : message || "";
+    // Codex can ask twice about one call: the step's card is the latest request's, and only its answer settles it.
+    const shown = !!(stepAt(i) && stepAt(i).ask && stepAt(i).ask.id === askId);
     patch(() => {
       const step = stepAt(i);
-      if (step && step.ask) {
+      if (shown && step && step.ask) {
         step.ask.state = state;
         step.ask.answer = answer;
         step.ask.decidedAt = Math.floor(Date.now() / 1000);
@@ -1900,7 +1910,7 @@ function wire(child, runId, msgId, kind, gate = null) {
       owner.permissionMode = mode;
       bus.broadcast("run-updated", { runId });
     }
-    push({ blockAskState: { i, state, answer } });
+    if (shown) push({ blockAskState: { i, state, answer } });
     bus.broadcast("jobs", { running: runningIds(), awaiting: awaitingIds() });
     if (entry.auto) return;
     bus.broadcast("runs", { runs: store.listRunSummaries() });
@@ -2416,6 +2426,8 @@ function wire(child, runId, msgId, kind, gate = null) {
       bus.broadcast("run-updated", { runId });
       // A queued message goes into this process now, not after its background work.
       if (keptOpen && pending.has(runId)) setImmediate(() => drain(runId));
+      // Kept open with nothing queued, its turns are over: what relay held for an orchestrator can't wait for the process to exit.
+      else if (keptOpen && owner && owner.role === "orchestrator") setImmediate(() => events.emit("idle", { runId, role: owner.role }));
     }
   }
 

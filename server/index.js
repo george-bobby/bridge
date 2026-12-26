@@ -309,7 +309,7 @@ async function handle(req, res) {
       }
       if (req.method === "POST" && p === "/api/inbox/todo") return ok(harness.todo({ by, text: String(body.text || "") }));
       // Inbox › Stuck's Dismiss (the app's; Resume is the chat's resume route, Stop its stop).
-      if (req.method === "POST" && p === "/api/inbox/stuck" && body.action === "dismiss") return ok(harness.dismissStuck(store.safeId(String(body.runId || "")) || "-"));
+      if (req.method === "POST" && p === "/api/inbox/stuck" && body.action === "dismiss") return ok(harness.dismissStuck(store.safeId(String(body.runId || "")) || "-", String(body.turn || "")));
       if (req.method === "GET" && p === "/api/catchup") return ok(harness.catchup(url.searchParams.get("since") || "8h"));
       if (req.method === "POST" && p === "/api/brief") return ok(await harness.brief({ since: String(body.since || "8h"), orchestrator: String(body.orchestrator || ""), runId: String(body.runId || "") }));
       if (req.method === "POST" && p === "/api/explain") return ok(await harness.explain({ orchestrator: String(body.orchestrator || ""), runId: String(body.runId || "") }));
@@ -1178,7 +1178,7 @@ async function handle(req, res) {
             ? await harness.retry(id, { message: String(body.message || ""), revert: body.revert === true })
             : verb === "fork"
               ? await harness.fork(id, { message: String(body.message || ""), files: body.files === "then" ? "then" : "now" })
-              : await harness.resume(id, { note: String(body.note || "").slice(0, 2000) });
+              : await harness.resume(id, { note: String(body.note || "").slice(0, 2000), turn: String(body.turn || "") });
         bus.broadcast("runs", { runs: store.listRunSummaries() });
         return sendJson(res, 200, { ok: true, ...out, message: undefined });
       } catch (e) {
@@ -1232,6 +1232,9 @@ async function handle(req, res) {
       } catch {}
       const why = outOfScope(body);
       if (why) return sendJson(res, 403, { ok: false, error: why });
+      // From a Stuck card: only the turn it showed, never one that started since.
+      const live = body.turn ? jobs.turns().find((t) => t.runId === id) : null;
+      if (body.turn && (!live || live.msgId !== String(body.turn))) return sendJson(res, 409, { ok: false, error: "that stuck turn already ended" });
       sendJson(res, 200, { ok: true, stopped: jobs.stop(id) });
       return;
     }
