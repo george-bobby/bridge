@@ -468,11 +468,19 @@ function sessions() {
       action: "running",
       messages: [
         { id: id(), role: "slack", who: "Maya Chen", text: "EU customers are seeing prices without VAT on the cart page, but checkout charges the VAT-inclusive total.", ts: now() - 1500 },
-        claude(1400, [tool("Bash", "rg -n 'formatPrice\\(' src/cart", "src/cart/LineItem.tsx:22\nsrc/cart/Summary.tsx:40"), tool("Edit", "src/cart/LineItem.tsx"), say("Cart line items call `formatPrice(net)`; switching them to the VAT-inclusive helper the checkout already uses.")], {
-          kind: "task",
-          label: "worker",
-          state: "running",
-        }),
+        claude(
+          1400,
+          [
+            tool("Bash", "rg -n 'formatPrice\\(' src/cart", "src/cart/LineItem.tsx:22\nsrc/cart/Summary.tsx:40"),
+            tool("Edit", "src/cart/LineItem.tsx"),
+            say("Cart line items call `formatPrice(net)`; switching them to the VAT-inclusive helper the checkout already uses."),
+            // Still running: its row stays under the fold before it.
+            think("The summary row sums the line items, so it should pick the VAT up by itself. Checking before I run the cart tests.", 160),
+            tool("Read", "src/cart/Summary.tsx", "const total = items.reduce((sum, i) => sum + i.price, 0);"),
+            { kind: "tool", name: "Bash", detail: "pnpm test cart", id: "tu-demo-vat-test", raw: JSON.stringify({ command: "pnpm test cart" }) },
+          ],
+          { kind: "task", label: "worker", state: "running" },
+        ),
       ],
     }),
     run("t-241125-web-124-apple-pay", {
@@ -533,7 +541,28 @@ function sessions() {
       action: "acted",
       messages: [
         user("Rate-limit `/api/search` (WEB-131). Scrapers are hammering it.", 6 * 3600),
-        claude(6 * 3600 - 60, [tool("Read", "src/api/search.ts"), tool("Edit", "src/api/middleware/rateLimit.ts"), say("Token bucket in Redis, 60 req/min. One open question in the report: limit per API key or per IP?")], { cost: 2.38, ms: 410000, turns: 22, ctx: 142000 }),
+        // A worker's long run: two folds around its edit, a failed test it moved
+        // past (counted on the fold's line), a failed check it ended on (its own row).
+        claude(
+          6 * 3600 - 60,
+          [
+            think("A per-IP limit would also throttle B2B customers behind shared NAT, so the bucket should key on the API key when there is one.", 640),
+            tool("Bash", "git fetch origin && git rebase origin/main", "Successfully rebased and updated refs/heads/alex/web-131-rate-limit."),
+            tool("Read", "src/api/search.ts", "export async function search(req: Request) {\n  const q = parseQuery(req);\n  return db.products.search(q);\n}"),
+            tool("Grep", "rateLimit src/", "src/api/__tests__/search.test.ts:12"),
+            tool("Read", "src/api/middleware/index.ts", "export { cors } from './cors';\nexport { auth } from './auth';"),
+            think("No limiter yet, only the test that expects one. Redis is already here for sessions, so a token bucket there adds nothing new.", 210),
+            tool("Bash", "pnpm test api", "FAIL  src/api/__tests__/search.test.ts\n  ● search › rejects the 61st request in a minute\n    expected 429, received 200\n\nTests: 1 failed, 23 passed, 24 total", false),
+            tool("Read", "src/lib/redis.ts", "export const redis = createClient({ url: process.env.REDIS_URL });"),
+            { ...tool("Edit", "src/api/middleware/rateLimit.ts", "ok"), raw: JSON.stringify({ file_path: "src/api/middleware/rateLimit.ts", old_string: "", new_string: "export const rateLimit = bucket({ perMinute: 60, key: (req) => req.apiKey ?? req.ip });" }) },
+            tool("Bash", "pnpm test api", "PASS  src/api/__tests__/search.test.ts (24 tests)\n\nTests: 24 passed, 24 total"),
+            tool("WebFetch", "https://redis.io/docs/latest/commands/incr/", "INCR key: increments the number stored at key by one."),
+            tool("Bash", "pnpm lint src/api", "0 problems"),
+            tool("Bash", "gh pr checks 479", "lint     pass\nunit     pass\npreview  pending", false),
+            say("Token bucket in Redis, 60 req/min. One open question in the report: limit per API key or per IP?"),
+          ],
+          { cost: 2.38, ms: 410000, turns: 22, ctx: 142000 },
+        ),
       ],
     }),
     run("t-241124-web-127-cdn", {

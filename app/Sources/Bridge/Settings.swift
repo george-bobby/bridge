@@ -135,6 +135,7 @@ struct SettingEntry {
         .init(pane: .general, title: "Hide merged chats", words: "hide merged chats sidebar projects pr done", query: "hide merged"),
         .init(pane: .general, title: "Auto-archive merged chats", words: "auto archive merged chats days pr", query: "auto archive"),
         .init(pane: .general, title: "Jump to the latest message when I send", words: "jump latest message send scroll end follow chats transcript", query: "jump latest"),
+        .init(pane: .general, title: "Show tool calls in full", words: GeneralSettings.toolWords, query: "tool calls"),
         .init(pane: .general, title: "When a session needs you", words: "notifications notify session needs you question ask", query: "notify ask"),
         .init(pane: .general, title: "When a worker reports", words: "notifications notify worker outcome finished blocked review", query: "notify worker"),
         .init(pane: .general, title: "When an agent proposes a memory", words: "notifications notify memory proposal approve", query: "notify memory"),
@@ -753,7 +754,13 @@ struct GeneralSettings: View {
                 SToggle(on: Binding(get: { model.jumpOnSend }, set: { v in model.jumpOnSend = v }))
             }
         }
+        if Prefs.hit(q, Self.toolWords) {
+            SRow(title: "Show tool calls in full", detail: "Off, a run of tool calls folds into one line") {
+                SToggle(on: Binding(get: { model.toolsInFull }, set: { v in model.toolsInFull = v }))
+            }
+        }
     }
+    static let toolWords = "show tool calls in full fold folded steps commands bash read thinking thought expand collapse chats transcript"
 
     /// Off, then days up to the server's cap of 14, with a value set some other way kept in its place.
     static func archiveChoices(_ days: Int) -> [(String, String)] {

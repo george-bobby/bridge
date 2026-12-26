@@ -67,9 +67,13 @@ const TOOL = {
   globToolCall: "Glob",
   lsToolCall: "LS",
   todoToolCall: "TodoWrite",
+  updateTodosToolCall: "TodoWrite",
   webSearchToolCall: "WebSearch",
   fetchToolCall: "WebFetch",
 };
+
+/** Cursor's to-dos as TodoWrite's: its `TODO_STATUS_IN_PROGRESS` is `in_progress`. */
+const cursorTodos = (args) => ({ ...args, todos: (Array.isArray(args.todos) ? args.todos : []).map((t) => ({ ...t, status: String((t && t.status) || "").replace(/^TODO_STATUS_/, "").toLowerCase() })) });
 
 const toolUse = (id, name, input) => ({ type: "assistant", message: { content: [{ type: "tool_use", id, name, input }] } });
 const toolResult = (id, content, isError) => ({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: String(content || "").slice(0, 20000), is_error: !!isError }] } });
@@ -203,7 +207,7 @@ function cursor() {
       const [key, call] = Object.entries(ev.tool_call || {})[0] || ["tool", {}];
       const name = TOOL[key] || key.replace(/ToolCall$/, "");
       const args = call.args || {};
-      const input = name === "Bash" ? { command: args.command } : args.path ? { file_path: args.path, ...args } : args;
+      const input = name === "Bash" ? { command: args.command } : name === "TodoWrite" ? cursorTodos(args) : args.path ? { file_path: args.path, ...args } : args;
       if (ev.subtype === "started") {
         tools++;
         streamed = "";

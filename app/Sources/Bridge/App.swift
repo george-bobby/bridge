@@ -47,6 +47,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             if let last = pages.first(where: { $0.0 == "chat" }) { pages.append(("changes", last.1)) }
             // The CSV chat's table, hovered: Copy table and Copy as image.
             if let csv = model.sessions.first(where: { $0.id.contains("1732530001") }) { pages.append(("table", .session(csv.id))) }
+            // Tool calls folded: the rate-limit chat's long run, one of its folds opened, every step in full; the VAT chat's call still running.
+            if let s = model.sessions.first(where: { $0.id.contains("web-131") }) { pages += ["tools", "tools-open", "tools-full"].map { ($0, .session(s.id)) } }
+            if let s = model.sessions.first(where: { $0.id.contains("1732530002") }) { pages.append(("tools-live", .session(s.id))) }
             // The demo search chat's artifacts (or BRIDGE_SNAPSHOT_CHAT's): its cards, each format in its tab, one beside the chat,
             // one edited while open; `artifact-<format>` (svg, image, pdf) and `artifact-explain` (the panel orchestrator's latest,
             // opened from its card into this chat) when BRIDGE_SNAPSHOT_PAGES asks.
@@ -61,6 +64,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             let restart = model.restart
             let feeds = (model.vercel, model.modal, model.aws)
             let chatRoute = pages.first { $0.0 == "chat" }?.1
+            let inFull = model.toolsInFull
             if let only = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_PAGES"]?.split(separator: ",").map(String.init) {
                 // Every walkthrough's steps, only when asked for by name.
                 if only.contains("walkthrough") { pages.append(("walkthrough", .home)) }
@@ -81,7 +85,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 if name == "preview", case .session(let id) = route, let s = model.sessions.first(where: { $0.id == id }), let p = model.previews(for: s).first {
                     model.openPreview(p.url, run: id); model.openPreview(p.url, run: id)   // twice: the second reuses the tab
                 }
-                if name.hasPrefix("split") || name.hasPrefix("messages") || name.hasPrefix("panel") || name.hasPrefix("artifact") || name == "tasks", case .session(let id) = route { model.panes = [Pane(run: id)]; model.focusedPane = 0 }
+                if name.hasPrefix("split") || name.hasPrefix("messages") || name.hasPrefix("panel") || name.hasPrefix("artifact") || name.hasPrefix("tools") || name == "tasks", case .session(let id) = route { model.panes = [Pane(run: id)]; model.focusedPane = 0 }
+                let full = name == "tools-full" ? true : name.hasPrefix("tools") ? false : inFull
+                if model.toolsInFull != full { model.toolsInFull = full }
+                // A fresh transcript, so the first fold to appear opens.
+                if name == "tools-open" { model.route = .home; try? await Task.sleep(nanoseconds: 300_000_000); ToolFold.snapshotOpen = true }
                 // The details drawer unfolded in the second of two panes.
                 if name == "split-props", case .session(let id) = route { model.open(id); model.splitRight(); model.toggleDetails(model.panes.last?.id) }
                 if case .session(let id) = route { model.open(id) } else { model.route = route }
@@ -201,7 +209,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 // Written only once it does, so the check never sees an early
                 // blank file.
                 var rep: NSBitmapImageRep?
-                let transcript = name == "chat" || name == "artifact-card"
+                let transcript = name == "chat" || name == "artifact-card" || name.hasPrefix("tools")
                 for _ in 0..<(transcript ? 20 : 1) {
                     guard let (capture, view) = await windowShot() else { break }
                     rep = capture
@@ -222,6 +230,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             model.sidebarHidden = hidden
             model.panelCollapsed = folded
             model.panelShare = share
+            if model.toolsInFull != inFull { model.toolsInFull = inFull }
             // The sidebar's usage popover lives in its own window: render it directly.
             let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             let card = ImageRenderer(content: UsageCard(providers: model.usageProviders) {}.background(T.raised).environment(\.colorScheme, dark ? .dark : .light))
