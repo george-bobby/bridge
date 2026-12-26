@@ -503,14 +503,14 @@ async function restart(id) {
     }
   } finally {
     j.pause(id, false);
+    changes.delete(id);
+    Object.assign(r, { state: want.has(id) ? "waiting" : "", restarted: { at: Date.now(), stopped: live.length, resumed } });
+    console.log(`[upgrades] ${label} restarted: ${live.length} stopped, ${resumed} resumed`);
+    save();
+    announce();
+    // An update that waited for this agent's turns can go now.
+    pump();
   }
-  changes.delete(id);
-  Object.assign(r, { state: want.has(id) ? "waiting" : "", restarted: { at: Date.now(), stopped: live.length, resumed } });
-  console.log(`[upgrades] ${label} restarted: ${live.length} stopped, ${resumed} resumed`);
-  save();
-  announce();
-  // An update that waited for this agent's turns can go now.
-  pump();
   return view();
 }
 
