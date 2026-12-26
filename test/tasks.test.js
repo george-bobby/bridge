@@ -80,6 +80,28 @@ test("an Open questions bullet that records a decision asks nothing; a real ques
   assert.deepEqual(r.questions, ["Decided to keep the route; should I also drop v0?", "Resolve the conflict now or after #142?"]);
 });
 
+test("a For-you bullet that's a note for the orchestrator or another worker is one of the report's Notes, never a to-do", () => {
+  const r = parseReport(`## For you
+- Add \`CDN_TOKEN\` to .env.
+- The combining worker should know that commit de44e1e changes server/store.js's summary cache.
+- When #142 lands on main, this branch needs a rebase onto it.
+- Left for other areas: the transcript logs a layout warning in Chat.swift.
+- Tell me when #142 has merged, so I can start phase 2.
+- Once this merges, discard the pending memory proposal bridge-ask-options.md.
+
+## Notes
+- The performance worker touches the same function.
+`);
+  assert.deepEqual(r.yours, ["Add `CDN_TOKEN` to .env.", "Once this merges, discard the pending memory proposal bridge-ask-options.md."]);
+  assert.deepEqual(r.notes, [
+    "The performance worker touches the same function.",
+    "The combining worker should know that commit de44e1e changes server/store.js's summary cache.",
+    "When #142 lands on main, this branch needs a rebase onto it.",
+    "Left for other areas: the transcript logs a layout warning in Chat.swift.",
+    "Tell me when #142 has merged, so I can start phase 2.",
+  ]);
+});
+
 test("a task's title skips a pasted file path in front of the ask", () => {
   const tasks = require("../server/tasks");
   assert.strictEqual(tasks.titleFrom("/Users/me/Downloads/CleanShot 2026-11-27 at 12.54.57 AM.png\n\nLet me reorder projects"), "Let me reorder projects");

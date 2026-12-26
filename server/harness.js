@@ -251,6 +251,8 @@ function relayText(taskId, name, { status, text, title, parsed, decisions, auto 
     if (parsed.questions.length) lines.push(`open questions: ${parsed.questions.length}`);
     if (parsed.actions.length) lines.push(`action requests: ${parsed.actions.length}`);
     if (parsed.yours.length) lines.push(`for ${USER} to do: ${parsed.yours.length} (to-dos in the Inbox)`);
+    // Its Notes are for you and the other workers: never in the Inbox, so they're here.
+    if ((parsed.notes || []).length) lines.push("notes:", ...parsed.notes.map((n) => `- ${one(n, 300)}`));
   }
   if (decisions && decisions.length) lines.push(`Inbox: ${decisions.map((d) => `${d.id} (${d.kind}${auto && auto.has(d.id) ? `, Bridge answered ${auto.get(d.id)}` : ""})`).join(", ")}`);
   // How to relay, and where the report is, are in the orchestrator's prompt.
@@ -290,7 +292,7 @@ function release(orch) {
 /** What a relay says, minus Inbox ids (new on every report even when the asks are the same). */
 function relayKey(name, { status, text, parsed }) {
   const p = parsed || { fields: {}, questions: [], actions: [], yours: [] };
-  const raw = [name, status, text, p.fields.pr || "", p.questions.join("\n"), p.actions.join("\n"), (p.yours || []).join("\n")].join("\u0001");
+  const raw = [name, status, text, p.fields.pr || "", p.questions.join("\n"), p.actions.join("\n"), (p.yours || []).join("\n"), (p.notes || []).join("\n")].join("\u0001");
   return crypto.createHash("sha1").update(raw).digest("hex").slice(0, 16);
 }
 
