@@ -1006,6 +1006,7 @@ struct Composer: View {
     @StateObject private var sending = Box(false)
     @StateObject private var dropping = Box(false)
     @StateObject private var barWidth = Box<CGFloat>(800)
+    @StateObject private var fit = ChipFit()
     @FocusState private var focused: Bool
 
     /// The one gap between the bar's controls, every one `B.regular` tall.
@@ -1082,19 +1083,14 @@ struct Composer: View {
     /// Inset 8pt, so the paperclip sits on the editor's text edge.
     var toolbar: some View {
         let agent = model.agentFor(runId)
+        let labels = chipLabels(agent)
         return HStack(spacing: Self.gap) {
             // A narrow split pane drops the chips' labels first, then scrolls
             // them rather than overflowing.
-            ViewThatFits(in: .horizontal) {
-                toolbarChips(agent, compact: false)
-                toolbarChips(agent, compact: false, access: true)
-                toolbarChips(agent, compact: true)
-                toolbarChips(agent, compact: true, bare: true)
-                ScrollView(.horizontal, showsIndicators: false) { toolbarChips(agent, compact: true, bare: true) }
-                    .scrollBounceBehavior(.basedOnSize)
-                    // Fades out under the trailing controls instead of a hard cut.
-                    .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.9), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
-            }
+            chips(agent, labels)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { fit.slot = $0; ChipFit.slots[runId == model.panelRun] = $0 }
+                .layoutPriority(1)
             Spacer(minLength: 0)
             if barWidth.v == 0 || barWidth.v >= 250.z { ContextButton(runId: runId, run: model.runData(runId), agent: agent, live: live, compact: barWidth.v > 0 && barWidth.v < 360.z) }
             if barWidth.v > 620.z && !(live && trimmedEmpty && items.isEmpty) { Text(keyHint).font(T.ui(11)).foregroundStyle(T.text3).fixedSize() }
@@ -1103,6 +1099,46 @@ struct Composer: View {
         }
         .padding(8.z)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth.v = $0 }
+    }
+
+    /// The labels the chips show, which are all their widths depend on.
+    func chipLabels(_ agent: AgentKind) -> ChipLabels {
+        let m = AgentModelPicker.labels(model, agent, value(agent == .claude ? "model" : "agentModel").string, effort: value("effort").string, fast: value("fast").bool, window: value("window").string)
+        return ChipLabels(agent: agent, model: m.label, detail: m.detail, access: AccessMode.of(value("permissionMode").string), zoom: Zoom.shared.factor)
+    }
+
+    /// The first of the chips' forms that fits, as `ViewThatFits` picks it.
+    /// It built and measured all five on every layout of the chat, a quarter
+    /// of what opening one cost; each form's width is measured once per
+    /// labels instead (`ChipFit`), and only the one that fits is built.
+    @ViewBuilder func chips(_ agent: AgentKind, _ labels: ChipLabels) -> some View {
+        if let widths = ChipFit.widths[labels] {
+            let slot = fit.slot > 0 ? fit.slot : ChipFit.slots[runId == model.panelRun] ?? 0
+            chipForm(agent, widths.firstIndex { $0 <= slot + 0.01 } ?? widths.count)
+        } else {
+            ViewThatFits(in: .horizontal) {
+                chipForm(agent, 0)
+                chipForm(agent, 1)
+                chipForm(agent, 2)
+                chipForm(agent, 3)
+                chipForm(agent, 4)
+            }
+            .background(alignment: .leading) { ChipMeasure(labels: labels, fit: fit).id(labels) }
+        }
+    }
+
+    @ViewBuilder func chipForm(_ agent: AgentKind, _ form: Int) -> some View {
+        switch form {
+        case 0: toolbarChips(agent, compact: false)
+        case 1: toolbarChips(agent, compact: false, access: true)
+        case 2: toolbarChips(agent, compact: true)
+        case 3: toolbarChips(agent, compact: true, bare: true)
+        default:
+            ScrollView(.horizontal, showsIndicators: false) { toolbarChips(agent, compact: true, bare: true) }
+                .scrollBounceBehavior(.basedOnSize)
+                // Fades out under the trailing controls instead of a hard cut.
+                .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.9), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
+        }
     }
 
     /// `access`: the access chip's label goes first, the model's effort and fast mode after,
@@ -1208,6 +1244,63 @@ struct Composer: View {
         remove(a)
         text.v = Attachment.inline(a, after: text.v)
         focused = true
+    }
+}
+
+/// What the composer's chips show: their forms' widths depend on nothing else.
+struct ChipLabels: Hashable {
+    let agent: AgentKind
+    let model: String
+    let detail: String
+    let access: AccessMode
+    let zoom: CGFloat
+}
+
+/// The width the composer's chips have, and each of their forms' widths
+/// (`Composer.chipForm`, the scrolling one aside) for the labels they show.
+@MainActor final class ChipFit: ObservableObject {
+    static var widths: [ChipLabels: [CGFloat]] = [:]
+    /// The last width the chat's and the panel's chips had: a new composer's
+    /// first guess, so opening a chat doesn't build a form it then swaps out.
+    static var slots: [Bool: CGFloat] = [:]
+    @Published var slot: CGFloat = 0
+    /// Bumped once a form's widths are in, to draw it.
+    @Published var measured = 0
+}
+
+/// The chips' four fixed forms as bare labels, out of sight, measured once.
+struct ChipMeasure: View {
+    let labels: ChipLabels
+    let fit: ChipFit
+    @StateObject private var seen = Box<[Int: CGFloat]>([:])
+
+    var body: some View {
+        ZStack(alignment: .leading) {
+            ForEach(0..<4, id: \.self) { form in
+                row(form)
+                    .fixedSize()
+                    .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { record(form, $0) }
+            }
+        }
+        .hidden()
+        .allowsHitTesting(false)
+        .accessibilityHidden(true)
+    }
+
+    func row(_ form: Int) -> some View {
+        HStack(spacing: Composer.gap) {
+            ComposerChip(icon: "paperclip", text: "")
+            AgentModelPicker.chip(labels.agent, label: form == 3 ? "" : labels.model, detail: form >= 2 ? "" : labels.detail)
+            AccessPicker.chip(labels.access, compact: form >= 1)
+        }
+    }
+
+    func record(_ form: Int, _ w: CGFloat) {
+        seen.v[form] = w
+        guard seen.v.count == 4, ChipFit.widths[labels] == nil else { return }
+        if ChipFit.widths.count > 64 { ChipFit.widths.removeAll() }
+        ChipFit.widths[labels] = (0..<4).map { seen.v[$0] ?? .infinity }
+        fit.measured += 1
     }
 }
 

@@ -84,6 +84,7 @@ Every cache has a lifetime and the events that drop it. A lifetime that spares a
 | `cache` (usage.js) | plan usage per agent | 4 min (Claude's endpoint 429s) | `?refresh=1`, except during a 429's back-off |
 | `me`, `users`, `channels` (slack.js) | who the token is; user and channel names | 10 min; a day | `/api/slack/status?refresh=1`; expired names pruned |
 | `cache` (files.js) | the `@` picker's files per folder | 20 s | expired ones pruned |
+| `listed` (history.js) | Import's summary of each agent history file (Claude Code, Codex, Cursor) | keyed by the file's size and mtime (a Cursor chat's database and its `-wal`) | a change to the file; files no longer listed are dropped |
 | `indexCache`, `summaryCache` (store.js) | each run's index and summary | keyed by inode, size and mtime (and each project's id and folder: a project's settings move no chat) | any write; deleted runs pruned |
 | data/identity.json (identity.js) | GitHub, Slack and Linear identity, PATH | until resolved again | boot, Settings saves, `POST /api/identity/refresh` (⇧⌘R on Settings) |
 | `outputFiles` (index.js) | a task's output file | for good (it never moves) | cleared past 1000 |
@@ -98,7 +99,7 @@ Every cache has a lifetime and the events that drop it. A lifetime that spares a
 | `agentCatalog`, `commands` | the composers' agents and models; a chat's `/` commands | read on connect; on a chat switch | ⌘R, ⇧⌘R |
 | `MCPStore` (Servers.swift) | servers and tools per agent | until an `mcp` event | the `mcp` event, ⌘R and ⇧⌘R on Settings › Servers |
 | pages' own state | Settings panes, Docs, Inbox Activity, Memory, Source Control, Changes, Import, a Granola note, a Modal app, task output | while on screen | `.onReload` on ⌘R and ⇧⌘R |
-| `RichCache`, `JSON.parseMemo`, `Memo`, `Fmt.isoMemo`, `Attachment.splitCache`, `Thumbs` | rendered Markdown, parsed JSON, derived strings, dates, a message's files, image thumbnails | keyed by their input: 12M characters, 4000, 5000, 20,000, 400 entries, NSCache | never stale while their input holds |
+| `RichCache`, `JSON.parseMemo`, `Memo`, `Fmt.isoMemo`, `Attachment.splitCache`, `Thumbs`, `ChipFit.widths` (Chat.swift) | rendered Markdown, parsed JSON, derived strings, dates, a message's files, image thumbnails, the composer chips' widths per labels | keyed by their input: 12M characters, 4000, 5000, 20,000, 400 entries, NSCache, 64 label sets | never stale while their input holds |
 | `OpenPlaces.remotes` (Open.swift) | a folder's `origin` web URL | the app session | a relaunch |
 
 ## Paseo (Bridge on your phone)
