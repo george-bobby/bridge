@@ -125,8 +125,7 @@ struct ProjectAutomation: View {
     }
 
     func githubChoices(_ p: Project) -> [(String, String)] {
-        let active = accounts.v.first { $0["active"].bool && $0["host"].string == "github.com" }?["login"].nonEmpty.map { "@\($0)" } ?? "gh's active account"
-        var out: [(String, String)] = [("", "Default (\(active))")]
+        var out: [(String, String)] = [("", "Default (gh's active account)")]
         for a in accounts.v { out.append((a["login"].string, a["login"].string)) }
         let cur = p.j["github"]["login"].string
         if !cur.isEmpty && !out.contains(where: { $0.0 == cur }) { out.append((cur, cur)) }

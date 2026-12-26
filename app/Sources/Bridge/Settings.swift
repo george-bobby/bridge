@@ -802,7 +802,6 @@ struct ArtifactTeamRow: View {
             } label: { SelectFace(text: name.isEmpty ? (info["vercel"]["error"].string.isEmpty ? "Loading" : "Vercel isn't signed in") : name, hover: hover.v) }
                 .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().hoverBox(hover)
                 .task { await model.loadShareTargets("") }
-                .onChange(of: model.feed(.vercel)["signedIn"].bool) { _, on in if on { Task { await model.loadShareTargets("", refresh: true) } } }
         }
     }
 
