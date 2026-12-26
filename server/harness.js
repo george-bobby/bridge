@@ -1531,6 +1531,13 @@ function status() {
   });
 }
 
+const OUTCOME_LEAD = new RegExp(`^(?:${[...NEEDS_YOU].join("|")}):\\s+(?=\\S)`);
+function shownAsk(text) {
+  const ask = tasks.parseAsk(text);
+  const q = ask.question.replace(OUTCOME_LEAD, "");
+  return { ...ask, question: q === ask.question ? q : q[0].toUpperCase() + q.slice(1) };
+}
+
 function inbox() {
   const titles = new Map();
   const t = (id) => {
@@ -1539,10 +1546,10 @@ function inbox() {
   };
   // `pick`: the answer Answer All with Recommended sends, for a question with one recommended option.
   const decisions = tasks.openDecisions().map((d) => {
-    const ask = tasks.parseAsk(d.text);
+    const ask = shownAsk(d.text);
     return { ...d, ...ask, pick: relay.pick(d.kind, ask) || "", title: t(d.taskId) };
   });
-  const todos = tasks.todos().filter((x) => !x.done).map((x) => ({ ...x, ...tasks.parseAsk(x.text), title: x.taskId ? t(x.taskId) : "" }));
+  const todos = tasks.todos().filter((x) => !x.done).map((x) => ({ ...x, ...shownAsk(x.text), title: x.taskId ? t(x.taskId) : "" }));
   // Allow/deny prompts live sessions are blocked on, answered with POST /api/runs/:id/answer.
   const permissions = (env.demo ? require("./demo").permissions() : jobs.pendingPermissions()).map((p) => ({ ...p, title: p.title || t(p.runId) }));
   // Memory proposals waiting on approval, in every project.

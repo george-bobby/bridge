@@ -445,7 +445,7 @@ struct HomeView: View {
                                    text: "Allow \(p["display"].nonEmpty ?? p["tool"].string)? `\(p["command"].nonEmpty ?? p["summary"].string)`")
                         }
                         ForEach(model.asks.prefix(4), id: \.self) { d in
-                            AskRow(icon: d["kind"].string == "action" ? "hand.raised" : "questionmark.bubble", title: d["title"].nonEmpty ?? d["taskId"].string, text: d["text"].string)
+                            AskRow(icon: ["action": "hand.raised", "resume": "arrow.clockwise"][d["kind"].string] ?? "questionmark.bubble", title: d["title"].nonEmpty ?? d["taskId"].string, text: d["question"].nonEmpty ?? d["text"].string)
                         }
                         ForEach(model.leftForYou.prefix(4), id: \.self) { t in
                             AskRow(icon: "checklist", title: t["title"].nonEmpty ?? t["taskId"].string, text: t["text"].string, tab: "todos")

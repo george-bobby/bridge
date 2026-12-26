@@ -262,7 +262,7 @@ struct TodoRow: View {
                 }
                 .buttonStyle(.plain).help("Tick it off: it's done")
                 VStack(alignment: .leading, spacing: 2.z) {
-                    Text(inline(t["text"].string)).font(T.ui(13)).foregroundStyle(T.text).lineLimit(2)
+                    Text(inline(t["question"].nonEmpty ?? t["text"].string)).font(T.ui(13)).foregroundStyle(T.text).lineLimit(2)
                     if let title = t["title"].nonEmpty { Text("From \(title)").font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1) }
                 }
                 Spacer()

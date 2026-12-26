@@ -166,6 +166,8 @@ function read() {
 
 const write = (all) => writeJson(FILE, all);
 
+const folders = () => read().map((p) => `${p.id}\t${p.path}`).join("\n");
+
 const withAuto = (p) => ({ ...p, auto: automation(p.auto), relay: p.relay === true, agent: p.agent || "", mcp: p.mcp || {} });
 
 /** Default first, then every project: what the sidebar and pickers show. */
@@ -238,4 +240,4 @@ function of(run, meta = {}) {
 const orchestratorId = (projectId) => (!projectId || projectId === DEFAULT ? "orchestrator" : `orchestrator-${projectId}`);
 const isOrchestrator = (runId) => runId === "orchestrator" || String(runId || "").startsWith("orchestrator-");
 
-module.exports = { withRoot, get, add, update, remove, of, rootDir, automation, DEFAULT, orchestratorId, isOrchestrator, FILE, checkMcp };
+module.exports = { withRoot, get, add, update, remove, of, folders, rootDir, automation, DEFAULT, orchestratorId, isOrchestrator, FILE, checkMcp };

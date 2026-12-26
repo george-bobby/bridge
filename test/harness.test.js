@@ -379,7 +379,7 @@ test("a report's options reach the Inbox; its For-you bullet is a to-do", async 
   const only = await spawnTask("only you", "stub:report=blocked\nstub:you=Add BAR_TOKEN to .env");
   await waitFor(statusIs(only.taskId, "blocked"), 15000, "blocked");
   const after = await api("GET", "/api/inbox");
-  assert.deepEqual(after.decisions.filter((x) => x.taskId === only.taskId).map((x) => x.text), ["blocked: Stub worker finished with blocked."]);
+  assert.deepEqual(after.decisions.filter((x) => x.taskId === only.taskId).map((x) => [x.text, x.question]), [["blocked: Stub worker finished with blocked.", "Stub worker finished with blocked."]], "shown without its status");
   assert.deepEqual(after.todos.filter((x) => x.taskId === only.taskId).map((x) => x.text), ["Add BAR_TOKEN to .env"]);
 });
 

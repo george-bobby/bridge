@@ -36,6 +36,9 @@ final class AgentConfigStore: ObservableObject {
     func route(_ a: AgentKind) -> String { "/api/customize/config/\(a.rawValue)" }
 
     func show(_ a: AgentKind) async {
+        if dirty, let cur = open {
+            guard cur != a, confirmDiscard("\(cur.label)'s config") else { return }
+        }
         open = a
         loading = true
         error = ""
