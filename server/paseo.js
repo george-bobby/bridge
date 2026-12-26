@@ -13,9 +13,11 @@
 
 const { execFile } = require("child_process");
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 
 const env = require("./env");
+const { readJson } = require("./text");
 
 const ID = "bridge";
 const PLUGIN = path.join(__dirname, "..", "paseo");
@@ -26,6 +28,7 @@ const BUNDLED = "/Applications/Paseo.app/Contents/Resources/bin/paseo";
 
 const home = () => path.join(env.dataDir, "paseo");
 const configured = () => fs.existsSync(path.join(home(), "config.json"));
+const modelsDir = (config) => String((((config || {}).providers || {}).local || {}).modelsDir || "");
 
 function cli() {
   if (process.env.BRIDGE_PASEO) return fs.existsSync(process.env.BRIDGE_PASEO) ? process.env.BRIDGE_PASEO : "";
@@ -95,12 +98,20 @@ async function status() {
   };
 }
 
+/** Bridge's host on your own Paseo's speech models (~/.paseo's), not a download of its own (over 600 MB); without your own Paseo it keeps its own. */
+async function shareModels() {
+  const own = path.join(os.homedir(), ".paseo");
+  const config = readJson(path.join(own, "config.json"));
+  const dir = config && (modelsDir(config) || path.join(own, "models", "local-speech"));
+  if (dir && dir !== modelsDir(readJson(path.join(home(), "config.json")))) await run(["daemon", "config", "set", "providers.local.modelsDir", dir, "--string"]);
+}
+
 /**
  * Set up (or repair) Bridge's host: its config (port 6768, relay and plugins
- * on), Bridge's address for the plugin, the daemon started, and the plugin
- * installed from this checkout (reloaded when it already is; one installed
- * from another folder is swapped). The plugin leaves your own Paseo, with the
- * agents it made there.
+ * on, your own Paseo's speech models), Bridge's address for the plugin, the
+ * daemon started, and the plugin installed from this checkout (reloaded when
+ * it already is; one installed from another folder is swapped). The plugin
+ * leaves your own Paseo, with the agents it made there.
  */
 async function setup() {
   if (env.demo) return status();
@@ -111,6 +122,7 @@ async function setup() {
     await must(["daemon", "config", "set", "daemon.relay.enabled", "true"], "turn the relay on");
     await must(["daemon", "config", "set", "pluginsEnabled", "true"], "turn plugins on");
   }
+  await shareModels();
   if (env.port !== DEFAULT_PORT) {
     const dir = path.join(home(), "plugin-settings", ID);
     fs.mkdirSync(dir, { recursive: true });
@@ -152,9 +164,11 @@ async function pair({ relay = false } = {}) {
 /** At server start: bring Bridge's host up once it's set up. */
 function boot() {
   if (env.demo || !configured() || !cli()) return;
-  run(["daemon", "start", "--json"], { timeout: 120000 }).then((out) => {
-    if (!out.ok) console.error(`paseo: Bridge's host didn't start: ${out.err.split("\n")[0]}`);
-  });
+  shareModels()
+    .then(() => run(["daemon", "start", "--json"], { timeout: 120000 }))
+    .then((out) => {
+      if (!out.ok) console.error(`paseo: Bridge's host didn't start: ${out.err.split("\n")[0]}`);
+    });
 }
 
 module.exports = { status, setup, pair, boot, PLUGIN, PORT };

@@ -135,3 +135,27 @@ test("tidy: a chat imported before these rules reads as one imported now", () =>
   assert.strictEqual(messages[5].text, "Imported from **Claude Code**");
   assert.strictEqual(history.tidy(messages), false, "once is enough");
 });
+
+test("an import keeps a live chat's preview of each tool result; the whole of it stays in the agent's history", () => {
+  const id = "44444444-4444-4444-8444-444444444444";
+  const dir = path.join(home, ".claude", "projects", "-long");
+  const out = Array.from({ length: 300 }, (_, i) => `row ${i}: ${"x".repeat(40)}`).join("\n");
+  const line = (o) => JSON.stringify({ cwd: home, timestamp: "2026-11-20T10:00:00Z", ...o });
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(
+    path.join(dir, `${id}.jsonl`),
+    [
+      line({ type: "user", message: { role: "user", content: "Dump the table" } }),
+      line({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "tl", name: "Bash", input: { command: "cat table.csv" } }] } }),
+      line({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tl", content: out }] } }),
+    ].join("\n") + "\n",
+  );
+  try {
+    const step = history.read("claude", id).messages[1].steps[0];
+    assert.strictEqual(step.result.length, 900, "what jobs.js keeps of a live chat's result");
+    assert.ok(step.result.startsWith("row 0: ") && step.result.endsWith("…"));
+    assert.strictEqual(step.resultLines, 300, "the line count is the whole result's");
+  } finally {
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});

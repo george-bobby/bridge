@@ -22,7 +22,7 @@ const HOME = () => process.env.BRIDGE_HISTORY_HOME || os.homedir();
 const LIST_MAX = 400;
 const MSG_MAX = 600;
 const STEPS_MAX = 200;
-const RESULT_MAX = 6000;
+const RESULT_MAX = 900;
 
 const AGENTS = ["claude", "codex", "cursor", "devin"];
 
@@ -277,10 +277,10 @@ function transcript(agent, model, workdir) {
     result(id, value, ok = true) {
       const s = tools.get(id);
       if (!s) return;
-      const body = clip(resultText(value), RESULT_MAX);
-      s.result = body;
+      const body = resultText(value).trim();
+      s.result = clip(body, RESULT_MAX);
       s.ok = ok;
-      s.resultLines = body.trim() ? body.trim().split("\n").length : 0;
+      s.resultLines = body ? body.split("\n").length : 0;
     },
     done() {
       endTurn();
