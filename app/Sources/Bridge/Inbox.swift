@@ -41,7 +41,9 @@ struct InboxView: View {
                 .init(id: "todos", label: "To-dos", count: model.todos.count),
                 .init(id: "activity", label: "Activity"),
             ], selection: $m.inboxTab)
+            .tourAnchor("inbox.tabs")
             MoreMenu(help: "Mark all as read, or act on every ask at once") { InboxMenu() }
+                .tourAnchor("inbox.more")
         }
     }
 
@@ -50,7 +52,7 @@ struct InboxView: View {
         case "asks":
             if model.asks.isEmpty && model.permissions.isEmpty { EmptyState(icon: "checkmark.circle", title: "You're all caught up") }
             ForEach(model.permissions, id: \.self) { PermissionRow(p: $0).transition(.opacity) }
-            ForEach(model.asks, id: \.self) { InboxAskRow(d: $0).transition(.opacity) }
+            ForEach(model.asks, id: \.self) { InboxAskRow(d: $0).transition(.opacity).tourAnchor("inbox.ask") }
         case "todos":
             if model.todos.isEmpty { EmptyState(icon: "checklist", title: "Nothing to do") }
             ForEach(model.todos, id: \.self) { TodoRow(t: $0).transition(.opacity) }

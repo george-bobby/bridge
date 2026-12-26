@@ -27,7 +27,7 @@ struct ChatPage: View {
                         .transition(.move(edge: .trailing).combined(with: .opacity))
                 } else {
                     PanelDivider(total: g.size.width)
-                    OrchestratorPanel().frame(width: w)
+                    OrchestratorPanel().frame(width: w).tourAnchor("chat.panel")
                         .transition(.move(edge: .trailing).combined(with: .opacity))
                 }
             }
@@ -118,7 +118,7 @@ struct PanelHeader: View {
         HStack(spacing: 8.z) {
             OrchestratorProjectPicker(projectId: projectId)
             GitButton(projectId: projectId, compact: compact)
-            RelaySwitch(projectId: projectId, compact: compact)
+            RelaySwitch(projectId: projectId, compact: compact).tourAnchor("chat.relay")
         }
     }
 }
@@ -339,13 +339,16 @@ struct ChatAsks: View {
         if orchestrator || !panelShown {
             HStack(spacing: 6.z) {
                 Spacer(minLength: 0)
-                if orchestrator {
-                    aboutChat
-                    catchUp
-                } else {
-                    ownExplain
-                    ownSummary
+                HStack(spacing: 6.z) {
+                    if orchestrator {
+                        aboutChat
+                        catchUp
+                    } else {
+                        ownExplain
+                        ownSummary
+                    }
                 }
+                .tourAnchor("chat.asks")
             }
             // In line with the composer's frame (inset 32, 12 in a narrow pane; 8 above it).
             .padding(.horizontal, narrow ? 12.z : 32.z).padding(.top, 6.z).padding(.bottom, -2.z)

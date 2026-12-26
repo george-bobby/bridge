@@ -402,7 +402,8 @@ extension AppModel {
         guard let model, let view = e.window?.contentView else { return }
         dragCount = NSPasteboard(name: .drag).changeCount
         watchDrag()
-        guard case .session = model.route, model.isSplit, !model.paletteOpen, !model.composeOpen else { return }
+        // Under a walkthrough's scrim a click focuses nothing (Walkthrough.swift).
+        guard case .session = model.route, model.isSplit, !model.paletteOpen, !model.composeOpen, Walkthrough.shared.tour == nil else { return }
         let p = CGPoint(x: e.locationInWindow.x, y: view.bounds.height - e.locationInWindow.y)
         // A minimized strip expands from its own controls, not any click.
         if let hit = frames.first(where: { $0.value.contains(p) })?.key, let j = model.pane(hit), j != model.focusedPane, !model.panes[j].collapsed {
@@ -782,7 +783,7 @@ struct PaneContent: View {
                 QueueStrip(runId: run)
                 ContextHint(runId: run)
                 ChatAsks(runId: run)
-                Composer(runId: run)
+                Composer(runId: run).tourAnchor(Tour.chat("chat.composer", run: run, model))
             }
             .task(id: run) { if run != model.openId && !model.isLoaded(run) { await model.refreshPanes() } }
         }

@@ -60,7 +60,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             let share = model.panelShare
             let restart = model.restart
             let feeds = (model.vercel, model.modal, model.aws)
+            let chatRoute = pages.first { $0.0 == "chat" }?.1
             if let only = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_PAGES"]?.split(separator: ",").map(String.init) {
+                // Every walkthrough's steps, only when asked for by name.
+                if only.contains("walkthrough") { pages.append(("walkthrough", .home)) }
                 pages = pages.filter { only.contains($0.0) }
             }
             for (name, route) in pages {
@@ -151,6 +154,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     try? await Task.sleep(nanoseconds: 1_500_000_000)
                     ComposerData.shared.snapshotOpen = "tasks"
                 } else if ComposerData.shared.snapshotOpen == "tasks" { ComposerData.shared.snapshotOpen = "none" }
+                if name == "walkthrough" { await walkthroughShots(dir, chat: chatRoute); continue }
                 var wait: UInt64 = 2_500_000_000
                 // A long chat stepped back six prompts, caught mid-flash;
                 // split: the long chat beside another, stepped in its pane.
@@ -199,13 +203,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 var rep: NSBitmapImageRep?
                 let transcript = name == "chat" || name == "artifact-card"
                 for _ in 0..<(transcript ? 20 : 1) {
-                    guard let content = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil && $0.frame.width > 800 })?.contentView,
-                          let view = content.superview ?? Optional(content),
-                          let capture = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width * 2), pixelsHigh: Int(view.bounds.height * 2), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { break }
+                    guard let (capture, view) = await windowShot() else { break }
                     rep = capture
-                    capture.size = view.bounds.size
-                    view.cacheDisplay(in: view.bounds, to: capture)
-                    await WebShot.paint(view, onto: capture)
                     if !transcript || transcriptFilled(view) { break }
                     if case .session(let id) = route { model.messageNavs[id]?.toEnd() }
                     try? await Task.sleep(nanoseconds: 500_000_000)
@@ -233,6 +232,63 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 try? png.write(to: URL(fileURLWithPath: "\(dir)/usage-popover.png"))
             }
         }
+    }
+
+    /// The main window as a 2x bitmap, web views painted in.
+    private func windowShot() async -> (NSBitmapImageRep, NSView)? {
+        guard let content = NSApp.windows.first(where: { $0.isVisible && $0.contentView != nil && $0.frame.width > 800 })?.contentView,
+              let view = content.superview ?? Optional(content),
+              let capture = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: Int(view.bounds.width * 2), pixelsHigh: Int(view.bounds.height * 2), bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true, isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0) else { return nil }
+        capture.size = view.bounds.size
+        view.cacheDisplay(in: view.bounds, to: capture)
+        await WebShot.paint(view, onto: capture)
+        return (capture, view)
+    }
+
+    /// Snapshot page `walkthrough`: every tour on its page, a PNG per step it
+    /// shows (`walkthrough-<tour>-<n>.png`) and one after its Try it
+    /// (`walkthrough-<tour>-try.png`). Nothing is saved as seen (snapshot runs
+    /// never save it), and what Try it filled in is put back.
+    private func walkthroughShots(_ dir: String, chat: Route?) async {
+        let w = Walkthrough.shared
+        let chatId: String? = { if case .session(let s) = chat { return s } else { return nil } }()
+        // An open New task page hands its draft to `composeText` only as it leaves: leave it first.
+        model.route = .home
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        let compose = model.composeText
+        func write(_ name: String) async {
+            try? (await windowShot())?.0.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(name).png"))
+        }
+        let tours: [(String, Route?)] = [("home", .home), ("sessions", .board), ("schedules", .schedules), ("inbox", .inbox), ("memory", .memory), ("compose", .compose), ("chat", chat)]
+        for (id, route) in tours {
+            guard let route else { continue }
+            if case .session(let s) = route { model.panes = [Pane(run: s)]; model.focusedPane = 0; model.open(s) } else { model.route = route }
+            model.inboxTab = "asks"
+            model.memoryTab = "requests"
+            try? await Task.sleep(nanoseconds: 3_000_000_000)
+            w.start(id)
+            try? await Task.sleep(nanoseconds: 1_000_000_000)
+            var n = 1
+            while w.tour != nil {
+                await write("walkthrough-\(id)-\(n)")
+                if w.isLast { break }
+                w.next(model)
+                n += 1
+                try? await Task.sleep(nanoseconds: 500_000_000)
+            }
+            let tries = w.tour?.tryIt != nil
+            let draft = chatId.flatMap { model.drafts[$0] }
+            w.next(model)
+            guard tries else { continue }
+            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            await write("walkthrough-\(id)-try")
+            ScheduleStore.shared.draft = nil
+            if let s = chatId { model.drafts[s] = draft }
+        }
+        model.route = .home
+        // After New task (the last tour without a chat) has handed its text over on leaving.
+        try? await Task.sleep(nanoseconds: 500_000_000)
+        model.composeText = compose
     }
 
     /// The first table in the window, scrolled into view and hovered.
@@ -457,6 +513,7 @@ struct RootView: View {
         .overlay { ScheduleSheetHost() }
         .overlay(alignment: .bottom) { ToastView() }
         .overlay { if !model.connected && !model.everConnected { ConnectingView().transition(.opacity) } }
+        .modifier(WalkthroughHost())
         .animation(M.snappy, value: model.paletteOpen)
         .animation(M.snappy, value: model.importOpen)
         .animation(M.snappy, value: model.mcpSheet)

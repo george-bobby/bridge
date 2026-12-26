@@ -223,6 +223,7 @@ struct SchedulesView: View {
         VStack(spacing: 0) {
             PageHeader(title: "Schedules", subtitle: store.list.isEmpty ? "" : "\(store.list.count)", icon: "clock") {
                 IconButton(icon: "plus", help: "New schedule: a task that starts on its own") { store.new(project: model.contextProject ?? AppModel.rootId) }
+                    .tourAnchor("schedules.new")
             }
             if store.list.isEmpty { empty } else { rows }
         }
@@ -239,7 +240,7 @@ struct SchedulesView: View {
     var rows: some View {
         ScrollView {
             LazyVStack(spacing: 0) {
-                ForEach(sorted) { ScheduleRow(s: $0).transition(.opacity) }
+                ForEach(sorted) { ScheduleRow(s: $0).transition(.opacity).tourAnchor("schedules.row") }
             }
             .padding(.bottom, 14.z)
         }
@@ -264,6 +265,7 @@ struct ScheduleRow: View {
                     status
                 }
                 MoreMenu(help: "More", size: B.small) { ScheduleItems(s: s) }
+                    .tourAnchor("schedules.more")
             }
         }
         .onTapGesture { ScheduleStore.shared.edit(s) }

@@ -16,18 +16,24 @@ struct Sidebar: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 2.z) {
                     ActionRow(icon: "square.and.pencil", label: "New task", keys: KeyMap.shared.label("new-task"), on: model.route == .compose) { model.compose(in: model.contextProject) }
+                        .tourAnchor("side.new")
                     ActionRow(icon: "magnifyingglass", label: "Search", keys: KeyMap.shared.label("palette")) { model.paletteOpen = true }
+                        .tourAnchor("side.search")
 
                     SideHeader("Overview")
                     NavItem(icon: "house", label: "Home", route: .home)
                     let unread = model.inboxUnread.count
                     NavItem(icon: "tray", label: "Inbox", route: .inbox, badge: unread, count: model.asks.count + model.permissions.count + model.leftForYou.count, hot: unread > 0)
                         .contextMenu { InboxMenu() }
+                        .tourAnchor("side.inbox")
                     NavItem(icon: "rectangle.stack", label: "Sessions", route: model.sessionsRoute, also: [.board, .sessions],
                             count: model.boardSessions.filter { model.inFilter($0) && model.column(of: $0) != .done }.count)
+                        .tourAnchor("side.sessions")
                     NavItem(icon: "clock", label: "Schedules", route: .schedules)
+                        .tourAnchor("side.schedules")
                     NavItem(icon: "book.closed", label: "Memory", route: .memory, count: model.memoryProposals.count)
                         .contextMenu { MemoryMenu() }
+                        .tourAnchor("side.memory")
 
                     sourcesGroup
                     pinnedGroup
@@ -35,6 +41,7 @@ struct Sidebar: View {
                     SideHeader("Projects") {
                         IconButton(icon: "plus", help: "Add a project", size: B.small) { model.addProject() }
                     }
+                    .tourAnchor("side.projects")
                     ForEach(model.projects) { p in ProjectSection(project: p) }
                 }
                 .padding(.horizontal, 10.z)
@@ -49,6 +56,7 @@ struct Sidebar: View {
             NavItem(icon: "gearshape", label: "Settings", route: .settings)
                 .overlay(alignment: .trailing) { ServerStatus().padding(.trailing, 10.z).allowsHitTesting(false) }
                 .help(model.connected ? "\(model.liveCount) running · the server at \(API.base.host ?? "localhost"):\(String(API.base.port ?? 80))" : "Offline: the server isn't answering")
+                .tourAnchor("side.settings")
                 .padding(.horizontal, 10.z).padding(.top, 6.z)
             SidebarFooter()
         }

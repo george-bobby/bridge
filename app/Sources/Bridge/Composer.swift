@@ -1732,6 +1732,7 @@ struct ComposePage: View {
         }
         .animation(M.snappy, value: direct.v)
         .animation(M.snappy, value: link?.key)
+        .modifier(TourFill(text: $text.v, focused: $focused))
         .onAppear {
             focused = true
             text.v = model.composeText
@@ -1787,6 +1788,7 @@ struct ComposePage: View {
             PromptEditor(text: $text.v, placeholder: "Describe what you want built, or paste a Slack or Linear link…  @ files · # sessions · / skills",
                          source: .project(project.v), fontSize: 15, minHeight: 96, maxHeight: 280, menuAbove: false,
                          focused: $focused) { a in withAnimation(M.snappy) { items.v.append(a) } }
+                .tourAnchor("compose.editor")
                 .padding(.horizontal, 14.z).padding(.top, 4.z)
             if !items.v.isEmpty {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -1817,6 +1819,7 @@ struct ComposePage: View {
             }
             .buttonStyle(Pressable())
             .help(model.project(project.v)?.path ?? "Project")
+            .tourAnchor("compose.project")
             .popover(isPresented: $projectOpen.v, arrowEdge: .bottom) {
                 ProjectPanel(current: project.v) { id in projectOpen.v = false; project.v = id } add: { projectOpen.v = false; model.addProject() }
                     .environment(model)
@@ -1830,6 +1833,7 @@ struct ComposePage: View {
             }
             .buttonStyle(Pressable())
             .help("Import a chat into \(model.project(project.v)?.name ?? "this project") (\(KeyMap.shared.label("import")))")
+            .tourAnchor("compose.import")
         }
         .padding(.horizontal, 16.z).padding(.top, 12.z).padding(.bottom, 4.z)
     }
@@ -1847,6 +1851,7 @@ struct ComposePage: View {
                 ModeCard(icon: "hammer", tint: T.green, title: "Start it now",
                          detail: "A session starts on this text right away", on: direct.v) { direct.v = true }
             }
+            .tourAnchor("compose.modes")
             .transition(.opacity)
         }
     }
@@ -1882,6 +1887,7 @@ struct ComposePage: View {
             .keyboardShortcut(.return, modifiers: .command)
             .disabled(busy.v || empty)
             .help(empty ? "Describe the task first, or paste a Slack or Linear link" : "")
+            .tourAnchor("compose.send")
         }
         .padding(.horizontal, 12.z).padding(.vertical, 10.z)
         .background(T.panel.opacity(0.35))
