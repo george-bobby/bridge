@@ -86,7 +86,7 @@ struct ProjectAutomation: View {
         }
     }
 
-    /// The MCP servers its orchestrator and workers load (Claude sessions), over Settings › Tokens'.
+    /// The MCP servers its orchestrator and workers load (Claude sessions), over Settings › Servers'.
     @ViewBuilder func mcpRows(_ p: Project) -> some View {
         if Prefs.hit(q, "project settings mcp servers tools tokens orchestrator workers") {
             ForEach(MCPRolesSection.roles, id: \.id) { r in mcpRow(p, r.id, title: r.id == "orchestrator" ? "Orchestrator's MCP servers" : "Workers' MCP servers") }
@@ -125,7 +125,7 @@ struct ProjectAutomation: View {
     }
 
     func githubChoices(_ p: Project) -> [(String, String)] {
-        var out: [(String, String)] = [("", "gh's active account")]
+        var out: [(String, String)] = [("", "Default (gh's active account)")]
         for a in accounts.v { out.append((a["login"].string, a["login"].string)) }
         let cur = p.j["github"]["login"].string
         if !cur.isEmpty && !out.contains(where: { $0.0 == cur }) { out.append((cur, cur)) }
@@ -133,7 +133,7 @@ struct ProjectAutomation: View {
     }
 
     func linearChoices(_ p: Project) -> [(String, String)] {
-        var out: [(String, String)] = [("", "Same as Sources › Linear"), ("none", "None (no Linear tickets)")]
+        var out: [(String, String)] = [("", "Default (any team)"), ("none", "None (no Linear tickets)")]
         for t in model.identity["linear"]["teams"].array { out.append((t["key"].string, "\(t["name"].string) · \(t["key"].string)")) }
         let cur = p.j["linear"].string
         if !cur.isEmpty && !out.contains(where: { $0.0 == cur }) { out.append((cur, cur)) }

@@ -5,6 +5,8 @@ import SwiftUI
 
 struct Sidebar: View {
     @Environment(AppModel.self) var model
+    /// The groups folded shut ("sources", "pinned"); projects keep their own.
+    @AppStorage("sidebar.folded") private var foldedRaw = ""
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -16,7 +18,7 @@ struct Sidebar: View {
                     ActionRow(icon: "square.and.pencil", label: "New task", keys: KeyMap.shared.label("new-task"), on: model.route == .compose) { model.compose(in: model.contextProject) }
                     ActionRow(icon: "magnifyingglass", label: "Search", keys: KeyMap.shared.label("palette")) { model.paletteOpen = true }
 
-                    SideLabel("Overview")
+                    SideHeader("Overview")
                     NavItem(icon: "house", label: "Home", route: .home)
                     let unread = model.inboxUnread.count
                     NavItem(icon: "tray", label: "Inbox", route: .inbox, badge: unread, count: model.asks.count + model.permissions.count + model.leftForYou.count, hot: unread > 0)
@@ -27,22 +29,11 @@ struct Sidebar: View {
                     NavItem(icon: "book.closed", label: "Memory", route: .memory, count: model.memoryProposals.count)
                         .contextMenu { MemoryMenu() }
 
-                    let sources = SourceKind.allCases.filter(model.sourceShown)
-                    if !sources.isEmpty {
-                        SideLabel("Sources")
-                        ForEach(sources) { k in sourceItem(k).transition(.opacity) }
-                    }
+                    sourcesGroup
+                    pinnedGroup
 
-                    let pinned = model.boardSessions.filter(\.pinned).sorted { $0.updatedAt > $1.updatedAt }
-                    if !pinned.isEmpty {
-                        SideLabel("Pinned")
-                        ForEach(pinned) { s in SessionNavItem(session: s).transition(.opacity) }
-                    }
-
-                    HStack(spacing: 0) {
-                        SideLabel("Projects")
-                        Spacer()
-                        IconButton(icon: "plus", help: "Add a project") { model.addProject() }.padding(.top, 12.z)
+                    SideHeader("Projects") {
+                        IconButton(icon: "plus", help: "Add a project", size: B.small) { model.addProject() }
                     }
                     ForEach(model.projects) { p in ProjectSection(project: p) }
                 }
@@ -64,6 +55,40 @@ struct Sidebar: View {
         .animation(M.snappy, value: model.restartPlan == nil)
     }
 
+    var folded: Set<String> { Set(foldedRaw.split(separator: ",").map(String.init)) }
+
+    func fold(_ id: String) {
+        var set = folded
+        if set.contains(id) { set.remove(id) } else { set.insert(id) }
+        foldedRaw = set.sorted().joined(separator: ",")
+    }
+
+    /// Folded, a dot says one of the hidden sources has something hot.
+    @ViewBuilder var sourcesGroup: some View {
+        let sources = SourceKind.allCases.filter(model.sourceShown)
+        if !sources.isEmpty {
+            let shut = folded.contains("sources")
+            SideHeader("Sources", folded: shut, toggle: { fold("sources") }) {
+                if shut && sources.contains(where: { !model.signedOut($0) && sourceHot($0) }) {
+                    Circle().fill(T.red).frame(width: 5.z, height: 5.z).padding(.trailing, 7.z)
+                }
+            }
+            if !shut { ForEach(sources) { k in sourceItem(k).transition(.opacity) } }
+        }
+    }
+
+    /// Folded, it says how many chats it holds, as a folded project does.
+    @ViewBuilder var pinnedGroup: some View {
+        let pinned = model.boardSessions.filter(\.pinned).sorted { $0.updatedAt > $1.updatedAt }
+        if !pinned.isEmpty {
+            let shut = folded.contains("pinned")
+            SideHeader("Pinned", folded: shut, toggle: { fold("pinned") }) {
+                if shut { Text(verbatim: "\(pinned.count)").font(T.ui(11.5)).foregroundStyle(T.text3).padding(.trailing, 7.z) }
+            }
+            if !shut { ForEach(pinned) { s in SessionNavItem(session: s).transition(.opacity) } }
+        }
+    }
+
     /// A source's row: what needs you as the badge, what's open as the count;
     /// "Signed out" in place of both when its CLI login ended.
     @ViewBuilder func sourceItem(_ k: SourceKind) -> some View {
@@ -74,27 +99,40 @@ struct Sidebar: View {
         }
     }
 
+    /// What lights a source's row: something failing or waiting on you there.
+    func sourceHot(_ k: SourceKind) -> Bool {
+        switch k {
+        case .slack: return model.slackUnread > 0
+        case .github: return model.openPulls.contains(where: \.needsAttention)
+        case .vercel: return model.vercelDeployments.prefix(10).contains { $0["state"].string == "failed" }
+        case .incidents: return !model.liveIncidents.isEmpty
+        case .datadog: return !model.alertingMonitors.isEmpty
+        case .aws: return !model.awsAlarms.isEmpty
+        case .linear, .modal, .granola: return false
+        }
+    }
+
     @ViewBuilder func liveItem(_ k: SourceKind) -> some View {
+        let hot = sourceHot(k)
         switch k {
         case .slack:
-            NavItem(icon: k.icon, label: k.label, route: k.route, badge: model.slackUnread, count: model.mentions.filter { model.session(forPermalink: $0.permalink) == nil }.count, hot: model.slackUnread > 0)
+            NavItem(icon: k.icon, label: k.label, route: k.route, badge: model.slackUnread, count: model.mentions.filter { model.session(forPermalink: $0.permalink) == nil }.count, hot: hot)
         case .github:
-            NavItem(icon: k.icon, label: k.label, route: k.route, count: model.openPulls.count, hot: model.openPulls.contains(where: \.needsAttention))
+            NavItem(icon: k.icon, label: k.label, route: k.route, count: model.openPulls.count, hot: hot)
         case .linear:
             NavItem(icon: k.icon, label: k.label, route: k.route, count: model.issues.filter(\.active).count)
         case .vercel:
             let building = model.vercelDeployments.filter { $0["state"].string == "building" }.count
-            let failed = model.vercelDeployments.prefix(10).contains { $0["state"].string == "failed" }
-            NavItem(icon: k.icon, label: k.label, route: k.route, count: building, hot: failed)
+            NavItem(icon: k.icon, label: k.label, route: k.route, count: building, hot: hot)
         case .incidents:
-            NavItem(icon: k.icon, label: k.label, route: k.route, badge: model.liveIncidents.count, hot: !model.liveIncidents.isEmpty)
+            NavItem(icon: k.icon, label: k.label, route: k.route, badge: model.liveIncidents.count, hot: hot)
         case .datadog:
-            NavItem(icon: k.icon, label: k.label, route: k.route, badge: model.alertingMonitors.count, count: model.datadog["issues"].array.count, hot: !model.alertingMonitors.isEmpty)
+            NavItem(icon: k.icon, label: k.label, route: k.route, badge: model.alertingMonitors.count, count: model.datadog["issues"].array.count, hot: hot)
         case .modal:
             NavItem(icon: k.icon, label: k.label, route: k.route, count: model.modal["containers"].array.count)
         case .aws:
             let running = model.aws["counts"].object.values.flatMap { $0.object.values }.reduce(0) { $0 + $1["running"].int }
-            NavItem(icon: k.icon, label: k.label, route: k.route, badge: model.awsAlarms.count, count: running, hot: !model.awsAlarms.isEmpty)
+            NavItem(icon: k.icon, label: k.label, route: k.route, badge: model.awsAlarms.count, count: running, hot: hot)
         case .granola:
             NavItem(icon: k.icon, label: k.label, route: k.route, count: model.granolaNotes.filter { Calendar.current.isDateInToday(Date(timeIntervalSince1970: Fmt.iso($0["createdAt"].string))) }.count)
         }

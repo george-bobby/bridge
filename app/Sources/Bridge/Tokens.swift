@@ -2,8 +2,9 @@ import SwiftUI
 import AppKit
 
 // Settings › Tokens: what the agents on this Mac spent (CodeBurn reads their
-// local session logs and prices them) and which MCP servers Bridge's sessions
-// load (harness `mcp`). The token savers are Settings › Savers (Savers.swift).
+// local session logs and prices them). Which MCP servers Bridge's sessions
+// load (harness `mcp`) is the top of Settings › Servers, drawn from here. The
+// token savers are Settings › Savers (Savers.swift).
 // Server: server/tokens.js, server/jobs.js.
 
 struct TokensSettings: View {
@@ -12,7 +13,6 @@ struct TokensSettings: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             SpendSection(q: q)
-            MCPRolesSection(q: q)
         }
     }
 }
@@ -95,7 +95,7 @@ struct MCPRolesSection: View {
 }
 
 /// The chip and its panel: All, None, or only the servers you tick; for a
-/// project, also Same as Settings › Tokens (`inherited`, followed while `follow` is set and `follows`).
+/// project, also Same as Settings › Servers (`inherited`, followed while `follow` is set and `follows`).
 struct MCPPickButton: View {
     let role: String
     let pick: MCPPick
@@ -106,15 +106,17 @@ struct MCPPickButton: View {
     var follow: (() -> Void)? = nil
     let save: (MCPPick) -> Void
     @StateObject private var open = Box(false)
+    @StateObject private var hover = Box(false)
     @ObservedObject private var data = ComposerData.shared
 
     static func approx(_ n: Int) -> String { n >= 1000 ? "~\(Int((Double(n) / 1000).rounded()))k" : "~\(n)" }
 
     var body: some View {
         Button { open.v.toggle() } label: {
-            PickerChip(text: follows ? "Default (\(inherited?.label ?? "All"))" : pick.label, open: open.v) { Image(systemName: "puzzlepiece.extension").font(T.ui(11, .medium)).foregroundStyle(T.text3) }
+            SelectFace(text: follows ? "Default (\(inherited?.label ?? "All"))" : pick.label, hover: hover.v, open: open.v) { Image(systemName: "puzzlepiece.extension").font(T.ui(11, .medium)) }
         }
         .buttonStyle(Pressable())
+        .hoverBox(hover)
         .popover(isPresented: $open.v, arrowEdge: .bottom) { panel }
         .onChange(of: data.snapshotOpen) { open.v = data.snapshotOpen == "mcp-\(role)" }
         .task { if data.snapshotOpen == "mcp-\(role)" { try? await Task.sleep(nanoseconds: 600_000_000); open.v = true } }
@@ -123,7 +125,7 @@ struct MCPPickButton: View {
     var panel: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let follow {
-                choice("Same as Settings › Tokens", inherited?.label ?? "All", follows) { follow() }
+                choice("Same as Settings › Servers", inherited?.label ?? "All", follows) { follow() }
                 Hairline()
             }
             choice("All servers", "Whatever Claude loads for you", !follows && pick == .all) { save(.all) }

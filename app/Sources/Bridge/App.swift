@@ -25,7 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// Dev aid: render every page of the window to PNGs, for checking the UI
     /// without screen-recording permission. `BRIDGE_SNAPSHOT_DIR=/tmp/x Bridge`.
     private func snapshots(to dir: String) {
-        let routes: [(String, Route)] = [("home", .home), ("board", .board), ("sessions", .sessions), ("archived", .sessions), ("pulls", .pulls), ("linear", .linear), ("vercel", .vercel), ("incidents", .incidents), ("granola", .granola), ("datadog", .datadog), ("modal", .modal), ("aws", .aws), ("inbox", .inbox), ("inbox-todos", .inbox), ("inbox-activity", .inbox), ("memory", .memory), ("memory-project", .memory), ("schedules", .schedules), ("schedule-edit", .schedules), ("schedule-new", .schedules), ("slack", .slack), ("usage", .usage), ("settings", .settings), ("compose", .compose), ("settings-general", .settings), ("settings-agents", .settings), ("agent-config", .settings), ("agent-config-error", .settings), ("agent-config-changed", .settings), ("settings-rules", .settings), ("settings-servers", .settings), ("settings-skills", .settings), ("skill-edit", .settings), ("settings-plugins", .settings), ("settings-tokens", .settings), ("settings-savers", .settings), ("tokens-mcp", .settings), ("mcp-tools", .settings), ("mcp-add", .settings), ("settings-sources", .settings), ("settings-projects", .settings), ("settings-connect", .settings), ("connect-qr", .settings), ("settings-shortcuts", .settings), ("settings-advanced", .settings), ("settings-docs", .settings), ("restart", .settings), ("restart-owed", .settings)]
+        let routes: [(String, Route)] = [("home", .home), ("board", .board), ("sessions", .sessions), ("archived", .sessions), ("pulls", .pulls), ("linear", .linear), ("vercel", .vercel), ("incidents", .incidents), ("granola", .granola), ("datadog", .datadog), ("modal", .modal), ("aws", .aws), ("inbox", .inbox), ("inbox-todos", .inbox), ("inbox-activity", .inbox), ("memory", .memory), ("memory-project", .memory), ("schedules", .schedules), ("schedule-edit", .schedules), ("schedule-new", .schedules), ("slack", .slack), ("usage", .usage), ("settings", .settings), ("compose", .compose), ("settings-general", .settings), ("settings-agents", .settings), ("agent-config", .settings), ("agent-config-error", .settings), ("agent-config-changed", .settings), ("settings-rules", .settings), ("settings-servers", .settings), ("settings-skills", .settings), ("skill-edit", .settings), ("settings-plugins", .settings), ("settings-tokens", .settings), ("settings-savers", .settings), ("servers-mcp", .settings), ("mcp-tools", .settings), ("mcp-add", .settings), ("settings-sources", .settings), ("settings-projects", .settings), ("settings-connect", .settings), ("connect-qr", .settings), ("settings-shortcuts", .settings), ("settings-advanced", .settings), ("settings-docs", .settings), ("restart", .settings), ("restart-owed", .settings)]
         let browser = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_URL"]
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 8_000_000_000)
@@ -133,9 +133,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 model.snapshotLogins(name, feeds)
                 if name == "sources-out" || name == "sources-sso" { model.settingsPane = "sources" }
                 if name == "mcp-tools" || name == "mcp-add" { model.settingsPane = "servers" }
-                // Settings › Tokens with the Workers' MCP picker open.
-                if name == "tokens-mcp" { model.settingsPane = "tokens" }
-                if name == "tokens-mcp" || ComposerData.shared.snapshotOpen == "mcp-worker" { ComposerData.shared.snapshotOpen = name == "tokens-mcp" ? "mcp-worker" : "" }
+                // Settings › Servers with the Workers' MCP picker open.
+                if name == "servers-mcp" { model.settingsPane = "servers" }
+                if name == "servers-mcp" || ComposerData.shared.snapshotOpen == "mcp-worker" { ComposerData.shared.snapshotOpen = name == "servers-mcp" ? "mcp-worker" : "" }
                 // Settings › Agents with Claude's config open in its editor (Config.swift `snapshot`).
                 if name.hasPrefix("agent-config") { model.settingsPane = "agents"; Task { await AgentConfigStore.shared.snapshot(name, model) } } else if AgentConfigStore.shared.open != nil { AgentConfigStore.shared.close() }
                 // Settings › Skills with a skill open in its editor.
@@ -212,7 +212,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 }
                 if let rep { try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(name).png")) }
                 // A popover is a window of its own.
-                if name == "tokens-mcp" || name == "tasks" || name == "memory-type" {
+                if name == "servers-mcp" || name == "tasks" || name == "memory-type" {
                     for w in NSApp.windows where w.isVisible && w.frame.width <= 800 {
                         guard let v = w.contentView?.superview ?? w.contentView, v.bounds.width > 200, let r = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { continue }
                         v.cacheDisplay(in: v.bounds, to: r)
@@ -590,13 +590,56 @@ struct BridgeMark: Shape {
 
 // MARK: - Sidebar
 
-struct SideLabel: View {
+/// A sidebar group's label, with what sits at its end (Projects' +). One that
+/// folds (Sources, Pinned) does it as a project does: a click on the label,
+/// its chevron shown on hover and while it's folded.
+struct SideHeader<Trailing: View>: View {
     let text: String
-    init(_ text: String) { self.text = text }
-    var body: some View {
-        Text(text).font(T.ui(11.5, .semibold)).foregroundStyle(T.text3)
-            .padding(.horizontal, 10.z).padding(.top, 20.z).padding(.bottom, 6.z)
+    /// nil: the group doesn't fold.
+    var folded: Bool?
+    var toggle: () -> Void
+    @ViewBuilder var trailing: () -> Trailing
+    @StateObject private var hover = Box(false)
+
+    init(_ text: String, folded: Bool? = nil, toggle: @escaping () -> Void = {}, @ViewBuilder trailing: @escaping () -> Trailing) {
+        self.text = text
+        self.folded = folded
+        self.toggle = toggle
+        self.trailing = trailing
     }
+
+    var body: some View {
+        if let folded {
+            Button { withAnimation(M.snappy) { toggle() } } label: { row }
+                .buttonStyle(Pressable())
+                .help(folded ? "Show \(text)" : "Hide \(text)")
+        } else {
+            row
+        }
+    }
+
+    var row: some View {
+        HStack(spacing: 3.z) {
+            Text(text).font(T.ui(11.5, .semibold)).foregroundStyle(T.text3)
+            if let folded {
+                Image(systemName: "chevron.right").font(T.ui(8, .bold)).foregroundStyle(T.text3)
+                    .rotationEffect(.degrees(folded ? 0 : 90))
+                    .frame(width: 16.z, height: 20.z)
+                    .opacity(folded || hover.v ? 1 : 0)
+            }
+            Spacer(minLength: 4.z)
+            trailing()
+        }
+        .frame(minHeight: 24.z)
+        .padding(.leading, 10.z).padding(.trailing, 3.z).padding(.top, 15.z).padding(.bottom, 1.z)
+        .contentShape(Rectangle())
+        .hoverBox(hover)
+        .accessibilityAddTraits(.isHeader)
+    }
+}
+
+extension SideHeader where Trailing == EmptyView {
+    init(_ text: String) { self.init(text) { EmptyView() } }
 }
 
 struct NavItem: View {

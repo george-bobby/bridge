@@ -112,7 +112,7 @@ struct ChatView: View {
                         .help("This chat is archived")
                 }
                 OpenInButton(session: s)
-                IconButton(icon: s.pinned ? "star.fill" : "star", help: s.pinned ? "Unpin from sidebar" : "Pin to sidebar") { Task { await model.setPinned(s.id, !s.pinned) } }
+                IconButton(icon: s.pinned ? "pin.fill" : "pin", help: s.pinned ? "Unpin from sidebar" : "Pin to sidebar") { Task { await model.setPinned(s.id, !s.pinned) } }
                 MoreMenu {
                     if !s.permalink.isEmpty { Button { model.openThread(s.permalink) } label: { Label("Read the Slack Thread", systemImage: "number") } }
                     SessionMenu(session: s, inChat: true)
@@ -1087,13 +1087,14 @@ struct Composer: View {
                 toolbarChips(agent, compact: false)
                 toolbarChips(agent, compact: false, access: true)
                 toolbarChips(agent, compact: true)
-                ScrollView(.horizontal, showsIndicators: false) { toolbarChips(agent, compact: true) }
+                toolbarChips(agent, compact: true, bare: true)
+                ScrollView(.horizontal, showsIndicators: false) { toolbarChips(agent, compact: true, bare: true) }
                     .scrollBounceBehavior(.basedOnSize)
                     // Fades out under the trailing controls instead of a hard cut.
                     .mask(LinearGradient(stops: [.init(color: .black, location: 0), .init(color: .black, location: 0.9), .init(color: .clear, location: 1)], startPoint: .leading, endPoint: .trailing))
             }
             Spacer(minLength: 0)
-            ContextButton(runId: runId, run: model.runData(runId), agent: agent, live: live, compact: barWidth.v > 0 && barWidth.v < 360.z)
+            if barWidth.v == 0 || barWidth.v >= 250.z { ContextButton(runId: runId, run: model.runData(runId), agent: agent, live: live, compact: barWidth.v > 0 && barWidth.v < 360.z) }
             if barWidth.v > 620.z && !(live && trimmedEmpty && items.isEmpty) { Text(keyHint).font(T.ui(11)).foregroundStyle(T.text3).fixedSize() }
             if live { stopButton }
             if !live || !trimmedEmpty || !items.isEmpty { sendButton }
@@ -1102,13 +1103,14 @@ struct Composer: View {
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth.v = $0 }
     }
 
-    /// `access`: the access chip's label goes first, the model's effort and fast mode after.
-    func toolbarChips(_ agent: AgentKind, compact: Bool, access: Bool? = nil) -> some View {
+    /// `access`: the access chip's label goes first, the model's effort and fast mode after,
+    /// then (`bare`) the model's name, leaving the agent's mark.
+    func toolbarChips(_ agent: AgentKind, compact: Bool, access: Bool? = nil, bare: Bool = false) -> some View {
         HStack(spacing: Self.gap) {
             Button { Attachment.pick().forEach { add($0) } } label: { ComposerChip(icon: "paperclip", text: "") }
                 .buttonStyle(.plain).help("Attach images or files (or paste / drop them here)")
             AgentModelPicker(agent: agent, modelId: value(agent == .claude ? "model" : "agentModel").string, effort: value("effort").string, fast: value("fast").bool, window: value("window").string,
-                             pick: { a, m, o in pickModel(a, m, was: agent, with: o) }, tune: { o in Task { await model.setOpts(runId, o) } }, compact: compact)
+                             pick: { a, m, o in pickModel(a, m, was: agent, with: o) }, tune: { o in Task { await model.setOpts(runId, o) } }, compact: compact, bare: bare)
             AccessPicker(agent: agent, mode: value("permissionMode").string, compact: access ?? compact) { m in Task { await model.setOpts(runId, ["permissionMode": m]) } }
         }
     }

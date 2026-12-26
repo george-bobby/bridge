@@ -72,7 +72,7 @@ Notifications need the installed app (`npm run app`). Allow them in System Setti
 
 ## A chat is slow or expensive
 
-A long chat sends its whole context with every call. Compact it from its context meter, check which MCP servers its sessions load (Settings › Tokens), and start a new task for unrelated work. See [Tokens and usage](tokens.md).
+A long chat sends its whole context with every call. Compact it from its context meter, check which MCP servers its sessions load (Settings › Servers), and start a new task for unrelated work. See [Tokens and usage](tokens.md).
 
 ## Reporting a bug
 

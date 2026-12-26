@@ -55,9 +55,9 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .projects: return "repositories orchestrator automation relay"
         case .rules: return "house rules common rules instructions every repo"
         case .skills: return "agent skills skill.md folders"
-        case .servers: return "mcp servers tools status config"
+        case .servers: return "mcp servers tools status config bridge sessions orchestrator workers"
         case .plugins: return "agent plugins marketplace install"
-        case .tokens: return "spend cost codeburn mcp servers bridge sessions"
+        case .tokens: return "spend cost codeburn"
         case .savers: return "token savers rtk caveman ponytail options"
         case .sources: return "connections github linear slack vercel incident.io granola datadog modal keys sidebar"
         case .connect: return "phone paseo pair qr browser inbox wifi"
@@ -150,7 +150,7 @@ struct SettingEntry {
         .init(pane: .projects, title: "Relay", words: "relay orchestrator outcomes approvals activity workers automation", query: "relay"),
         .init(pane: .projects, title: "Automation", words: "automation auto merge review resolve rebase decide workers", query: "automation"),
         .init(pane: .rules, title: "Common rules", words: "common rules house rules instructions prompt worktree rebase branch pr ticket linear capture markdown edit", query: "common rules"),
-        .init(pane: .tokens, title: "MCP servers in Bridge sessions", words: "mcp servers tools tokens bridge sessions orchestrator workers", query: "mcp servers"),
+        .init(pane: .servers, title: "MCP servers in Bridge sessions", words: "mcp servers tools tokens bridge sessions orchestrator workers", query: "mcp servers"),
         .init(pane: .savers, title: "Token savers", words: "token savers reduce rtk caveman ponytail", query: "token savers"),
         .init(pane: .savers, title: "RTK options", words: "token savers options rtk awareness recall exclude commands telemetry tracking ignore limits grep", query: "rtk"),
         .init(pane: .savers, title: "Caveman options", words: "token savers options caveman mode ultracave megacave reinforce", query: "caveman"),
@@ -160,6 +160,7 @@ struct SettingEntry {
         .init(pane: .sources, title: "Linear", words: "linear issues api key team tickets", query: "linear"),
         .init(pane: .sources, title: "Slack", words: "slack token mentions threads", query: "slack"),
         .init(pane: .sources, title: "Vercel", words: "vercel deployments cli login teams", query: "vercel"),
+        .init(pane: .sources, title: "Share artifact pages to", words: "share artifact publish vercel team page gist link", query: "share artifact"),
         .init(pane: .sources, title: "incident.io", words: "incident.io incidents api key", query: "incidents"),
         .init(pane: .sources, title: "Granola", words: "granola meeting notes api key", query: "granola"),
         .init(pane: .sources, title: "Datadog", words: "datadog monitors errors error tracking api application key site", query: "datadog"),
@@ -462,22 +463,39 @@ struct SSelect: View {
                     if c.0 == value { Label(c.1, systemImage: "checkmark") } else { Text(c.1) }
                 }
             }
-        } label: {
-            HStack(spacing: 6.z) {
-                Text(label).font(T.ui(12.5, .medium)).foregroundStyle(T.text).lineLimit(1)
-                Image(systemName: "chevron.up.chevron.down").font(T.ui(8.5, .bold)).foregroundStyle(T.text3)
-            }
-            .padding(.horizontal, 10.z).frame(height: 28.z)
-            .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(hover.v ? T.hover : T.raised))
-            .overlay(RoundedRectangle(cornerRadius: 7.z, style: .continuous).stroke(T.line, lineWidth: 1))
-            .contentShape(Rectangle())
-        }
+        } label: { SelectFace(text: label, hover: hover.v) }
         .menuStyle(.button)
         .buttonStyle(.plain)
         .menuIndicator(.hidden)
         .fixedSize()
         .hoverBox(hover)
     }
+}
+
+/// Every Settings picker's face, a menu's or a popover's: its value in a
+/// bordered box with the up-down chevrons, an icon before it where one helps.
+/// The control around it owns the hover (`.hoverBox` on the Menu or Button).
+struct SelectFace<Lead: View>: View {
+    let text: String
+    var hover = false
+    var open = false
+    @ViewBuilder var lead: () -> Lead
+
+    var body: some View {
+        HStack(spacing: 6.z) {
+            lead().foregroundStyle(T.text3)
+            Text(text).font(T.ui(12.5, .medium)).foregroundStyle(T.text).lineLimit(1)
+            Image(systemName: "chevron.up.chevron.down").font(T.ui(8.5, .bold)).foregroundStyle(T.text3)
+        }
+        .padding(.horizontal, 10.z).frame(height: 28.z)
+        .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(open ? T.selected : hover ? T.hover : T.raised))
+        .overlay(RoundedRectangle(cornerRadius: 7.z, style: .continuous).stroke(T.line, lineWidth: 1))
+        .contentShape(Rectangle())
+    }
+}
+
+extension SelectFace where Lead == EmptyView {
+    init(text: String, hover: Bool = false, open: Bool = false) { self.init(text: text, hover: hover, open: open) { EmptyView() } }
 }
 
 /// A bordered text input with Linear's focus ring; secure for secrets.
@@ -715,7 +733,6 @@ struct GeneralSettings: View {
                 }
             }
         }
-        if Prefs.hit(q, "share artifact publish vercel team page gist") { ArtifactTeamRow() }
         if Prefs.hit(q, "jump latest message send scroll end follow chats transcript") {
             SRow(title: "Jump to the latest message when I send", detail: "Off, sending keeps your place") {
                 SToggle(on: Binding(get: { model.jumpOnSend }, set: { v in model.jumpOnSend = v }))
@@ -772,6 +789,7 @@ struct NotificationSettings: View {
 /// a Vercel team the CLI's login sees; Markdown and Mermaid go to a gist.
 struct ArtifactTeamRow: View {
     @Environment(AppModel.self) var model
+    @StateObject private var hover = Box(false)
 
     var body: some View {
         let info = model.shareTargets[""] ?? .null, team = info["vercel"]["team"].string
@@ -781,8 +799,8 @@ struct ArtifactTeamRow: View {
                 ForEach(info["vercel"]["teams"].array, id: \.self) { t in
                     Button { pick(t["slug"].string) } label: { if t["slug"].string == team { Label(t["name"].string, systemImage: "checkmark") } else { Text(t["name"].string) } }
                 }
-            } label: { PickerChip(text: name.isEmpty ? (info["vercel"]["error"].string.isEmpty ? "Loading" : "Vercel isn't signed in") : name) { EmptyView() } }
-                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+            } label: { SelectFace(text: name.isEmpty ? (info["vercel"]["error"].string.isEmpty ? "Loading" : "Vercel isn't signed in") : name, hover: hover.v) }
+                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().hoverBox(hover)
                 .task { await model.loadShareTargets("") }
         }
     }
@@ -961,7 +979,7 @@ struct SourceSettings: View {
         (.github, "github pull requests gh login checks default account accounts"),
         (.linear, "linear issues api key team tickets"),
         (.slack, "slack token mentions threads"),
-        (.vercel, "vercel deployments cli login teams"),
+        (.vercel, "vercel deployments cli login teams share artifact publish page gist"),
         (.incidents, "incident.io incidents api key"),
         (.granola, "granola meeting notes api key only my private shared public"),
         (.datadog, "datadog monitors errors error tracking api application key site"),
@@ -1151,7 +1169,7 @@ struct ProjectSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
-            SSection(title: "Projects", detail: "Default holds sessions outside any repo") {
+            SSection(title: "All projects", detail: "Default holds sessions outside any repo") {
                 ForEach(model.projects.filter { Prefs.hit(q, $0.name, $0.path, "project projects repository default orchestrator") }) { p in
                     SRow(title: p.name, detail: p.path, icon: AnyView(ProjectBadge(project: p, size: 24))) {
                         HStack(spacing: 6.z) {

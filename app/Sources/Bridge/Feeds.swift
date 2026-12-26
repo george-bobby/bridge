@@ -356,7 +356,7 @@ struct IncidentsView: View {
     @ViewBuilder func group(_ title: String, _ items: [JSON], tint: Color) -> some View {
         if !items.isEmpty {
             Section {
-                ForEach(items, id: \.self) { IncidentRow(i: $0) }
+                ForEach(items, id: \.self) { IncidentRow(i: $0, group: title) }
             } header: {
                 GroupHeader(title: title, count: items.count, icon: AnyView(Image(systemName: "flame.fill").font(T.ui(11)).foregroundStyle(tint)))
             }
@@ -366,6 +366,8 @@ struct IncidentsView: View {
 
 struct IncidentRow: View {
     let i: JSON
+    /// Its group's title: a status that only repeats it isn't shown.
+    var group = ""
     var live: Bool { ["live", "triage"].contains(i["category"].string) }
     var body: some View {
         HoverRow(height: i["summary"].string.isEmpty ? 44 : 56) {
@@ -379,7 +381,7 @@ struct IncidentRow: View {
                     if !i["summary"].string.isEmpty { Text(i["summary"].string).font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1) }
                 }
                 Spacer(minLength: 8.z)
-                Chip(text: i["status"].string, dot: live ? T.red : nil)
+                if i["status"].string.caseInsensitiveCompare(group) != .orderedSame { Chip(text: i["status"].string, dot: live ? T.red : nil) }
                 if !i["lead"].string.isEmpty { Avatar(name: i["lead"].string, size: 18).help("Lead: \(i["lead"].string)") }
                 Text(Fmt.ago(Fmt.iso(i["createdAt"].string))).font(T.ui(11.5)).foregroundStyle(T.text3).frame(width: 34.z, alignment: .trailing)
             }
@@ -646,7 +648,7 @@ struct ModalView: View {
         if feed["signedIn"].bool {
             SlidingTabs(tabs: [
                 .init(id: "apps", label: "Apps", count: feed["apps"].array.count),
-                .init(id: "containers", label: "Containers", count: feed["containers"].array.count, hot: true),
+                .init(id: "containers", label: "Containers", count: feed["containers"].array.count),
             ], selection: $tab)
             if tab == "apps" { SearchField(placeholder: "Filter apps", text: $query.v).frame(width: 180.z) }
             IconButton(icon: "arrow.up.right", help: "Open the Modal dashboard") { openURL(feed["dashboard"].string) }

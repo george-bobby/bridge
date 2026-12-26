@@ -45,20 +45,20 @@ test("MCP servers per role: the orchestrator loads none, workers all of yours, a
   store.writeConfig({ harness: { mcp: { orchestrator: "none", worker: "all" } } });
 });
 
-test("a project's own MCP servers win over Settings › Tokens for its sessions; null goes back", () => {
+test("a project's own MCP servers win over Settings › Servers for its sessions; null goes back", () => {
   const projects = require("../server/projects");
   const repo = path.join(tmp, "acme");
   fs.mkdirSync(path.join(repo, ".git"), { recursive: true });
   const id = projects.add({ path: repo, name: "acme" }).id;
   const withProject = (role, project) => JSON.parse(jobs.sessionSettings(role, store.readConfig(), project));
-  assert.deepEqual(projects.get(id).mcp, {}, "none of its own: Settings › Tokens'");
+  assert.deepEqual(projects.get(id).mcp, {}, "none of its own: Settings › Servers'");
   assert.deepEqual(Object.keys(withProject("task", id)), ["hooks"]);
 
   projects.update(id, { mcp: { worker: ["chrome-devtools", "chrome-devtools"], orchestrator: "none" } });
   assert.deepEqual(projects.get(id).mcp, { worker: ["chrome-devtools"], orchestrator: "none" });
   assert.deepEqual(withProject("task", id).allowedMcpServers, [{ serverName: "chrome-devtools" }]);
   assert.equal(jobs.mcpWaitMs("orchestrator", store.readConfig(), id), 0);
-  assert.deepEqual(Object.keys(settings("task")), ["hooks"], "other projects keep Settings › Tokens'");
+  assert.deepEqual(Object.keys(settings("task")), ["hooks"], "other projects keep Settings › Servers'");
 
   projects.update(id, { mcp: { worker: null } });
   assert.deepEqual(projects.get(id).mcp, { orchestrator: "none" });

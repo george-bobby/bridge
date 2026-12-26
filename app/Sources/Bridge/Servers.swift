@@ -304,6 +304,7 @@ struct MCPSettings: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
+            MCPRolesSection(q: q)
             if q.isEmpty {
                 AgentCards(store: store)
                     .padding(.bottom, 24.z)

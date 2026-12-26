@@ -126,7 +126,7 @@ function jobOpts(config, run) {
  * autoArchiveDays  archive a chat once its PR has been merged this many days (0 = off)
  * policy       per-category overrides of server/policy.js (ask | allow)
  * mcp          which of your MCP servers each role's Claude sessions load:
- *              "all", "none" or a list of server names (Settings › Tokens).
+ *              "all", "none" or a list of server names (Settings › Servers).
  *              Every loaded server's tool names ride along on each API call,
  *              so the orchestrator, which delegates, loads none by default
  *
@@ -178,7 +178,7 @@ function sanitizeHarness(patch, base) {
   if (Array.isArray(patch.vercelHidden)) out.vercelHidden = ids(patch.vercelHidden, /^[\w-]{1,64}$/, 50);
   if (Array.isArray(patch.awsHidden)) out.awsHidden = ids(patch.awsHidden, /^[\w.+@-]{1,64}$/, 50);
   if (Array.isArray(patch.awsRegions)) out.awsRegions = ids(patch.awsRegions, /^[a-z]{2}(-gov)?-[a-z]+-\d$/, 6);
-  // Where shared artifact pages go (Settings › General): a Vercel team's slug, "" for your own.
+  // Where shared artifact pages go (Settings › Sources › Vercel): a Vercel team's slug, "" for your own.
   if (patch.artifactTeam != null && /^([a-z0-9][a-z0-9-]{0,63})?$/.test(String(patch.artifactTeam))) out.artifactTeam = String(patch.artifactTeam);
   if (Number.isFinite(Number(patch.mcpWaitSec)) && patch.mcpWaitSec !== "") out.mcpWaitSec = int(patch.mcpWaitSec, 0, 120);
   if (patch.policy && typeof patch.policy === "object") {

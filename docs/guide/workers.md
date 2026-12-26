@@ -108,7 +108,7 @@ Every worker as a card on a board, or as a list, in four columns:
 
 - **Pinned**: the chats you pinned, whatever they're doing; each card's icon still shows where it stands. Drag a card in to pin it to the sidebar, or out to unpin it.
 - **Progress**: working now, or its Linear issue is still open.
-- **Needs You**: waiting on your answer, or blocked.
+- **Needs you**: waiting on your answer, or blocked.
 - **Done**: nothing left for it to do: a PR up or merged, an answer given, stopped, or imported and not run yet.
 
 Cards move on their own as their sessions work, until you drag one; a lock on a card means you placed it, and clicking the lock lets it move on its own again. Filter by project, search, or show archived chats.

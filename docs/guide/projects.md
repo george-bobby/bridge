@@ -19,7 +19,7 @@ Each project's orchestrator is a chat that runs the project's work. Tell it what
 - It answers quick questions itself (where something is, what a task did, what's waiting), reading the code when it needs to.
 - It doesn't edit code or run long jobs: those go to a worker, so you never wait on the orchestrator.
 - It never posts to Slack or edits a ticket on its own initiative.
-- Asked to, it renames, stops or archives its chats, or moves them between the Sessions board's columns (Pinned, Progress, Needs You, Done, or back to where they'd land on their own).
+- Asked to, it renames, stops or archives its chats, or moves them between the Sessions board's columns (Pinned, Progress, Needs you, Done, or back to where they'd land on their own).
 - A question it has for you, or something only you can do, goes in your Inbox as well as its reply, so you can't miss it. Answering there sends your answer back to its chat.
 - A project's orchestrator sees that project's chats and acts only on them: it starts workers only in its own project, and messages, stops, archives or merges only its own project's chats. Its workers can still read and edit other repos when their task needs it. Default's orchestrator sees and acts on every chat.
 
@@ -66,7 +66,7 @@ Settings › Projects lists every project. Pick one in the Project settings head
 - **Agent** (Default: the one in Settings › Agents): the agent the project's orchestrator and its new workers run on, so they always match. A worker started with another agent (New task's picker, `--agent`) keeps that one, and changing this never moves a worker mid-task. Picking an agent in the orchestrator's own composer changes this setting too; the orchestrator switches on its next turn with a handoff briefing.
 - **GitHub account**: workers in the project commit, push and use `gh` as this account. Your active `gh` account doesn't change.
 - **Linear team**: the team for the project's issues and branch names. None takes the project off Linear entirely: no tickets, and every Linear step drops out of its workers' and orchestrator's prompts.
-- **Orchestrator's MCP servers** and **Workers' MCP servers** (Default: Settings › Tokens): which MCP servers the project's Claude sessions load. Each one's tool names ride on every call, so load only what the project uses; the row shows what the choice costs a call.
+- **Orchestrator's MCP servers** and **Workers' MCP servers** (Default: Settings › Servers): which MCP servers the project's Claude sessions load. Each one's tool names ride on every call, so load only what the project uses; the row shows what the choice costs a call.
 
 Below them, its Automation:
 

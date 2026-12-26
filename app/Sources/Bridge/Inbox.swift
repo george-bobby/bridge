@@ -83,7 +83,7 @@ private struct AskStyle {
             help = "Carry on where it stopped"
             placeholder = "Note for the session (optional)"
         default:
-            (label, icon, tint, verb) = ("Question", "questionmark.circle.fill", T.accent, options ? "Send" : "Answer")
+            (label, icon, tint, verb) = ("Question", "questionmark.circle.fill", T.accent, "Answer")
             help = ""
             placeholder = options ? "Or write your own answer" : "Your answer"
         }
@@ -281,27 +281,41 @@ struct ActivityRow: View {
     @Environment(AppModel.self) var model
     let e: JSON
 
+    /// The event's text in words: a report's status as its label, code as code.
+    var text: String {
+        let t = e["text"].string
+        guard let colon = t.range(of: ": "), let label = statusLabels[String(t[..<colon.lowerBound])] else { return t }
+        return label + t[colon.lowerBound...]
+    }
+
     var line: AttributedString {
-        let text = e["text"].string
         guard let id = e["taskId"].nonEmpty, model.sessions.contains(where: { $0.id == id }) else { return run(text, T.text2) }
         let name = model.sessionTitle(id)
         let rest = text.hasPrefix("\(name) · ") ? String(text.dropFirst(name.count + 3)) : text
-        return run(name, T.text, .medium) + run(" · ", T.text3) + run(rest, T.text2)
+        var lead = AttributedString(name)
+        lead.font = T.ui(12.5, .medium)
+        lead.foregroundColor = T.text
+        return lead + run(" · ", T.text3) + run(rest, T.text2)
     }
 
-    func run(_ s: String, _ color: Color, _ weight: Font.Weight = .regular) -> AttributedString {
-        var a = AttributedString(s)
-        a.font = T.ui(12.5, weight)
+    func run(_ s: String, _ color: Color) -> AttributedString {
+        var a = inline(s)
         a.foregroundColor = color
         return a
+    }
+
+    /// "auto-answer-failed" as "Auto answer failed".
+    var kind: String {
+        let w = e["name"].string.replacingOccurrences(of: "-", with: " ")
+        return w.prefix(1).uppercased() + w.dropFirst()
     }
 
     var body: some View {
         HoverRow(height: 34) {
             HStack(spacing: 10.z) {
                 Text(Fmt.clock(e["at"].double)).font(T.ui(11.5)).foregroundStyle(T.text3).frame(width: 90.z, alignment: .leading)
-                Chip(text: e["name"].string).frame(minWidth: 96.z, alignment: .leading)
-                Text(line).lineLimit(1).help(e["text"].string)
+                Chip(text: kind).frame(minWidth: 96.z, alignment: .leading)
+                Text(line).font(T.ui(12.5)).lineLimit(1).help(e["text"].string)
                 Spacer()
             }
         }
