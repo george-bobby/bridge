@@ -312,7 +312,13 @@ async function handle(req, res) {
       if (req.method === "POST" && p === "/api/brief") return ok(await harness.brief({ since: String(body.since || "8h"), orchestrator: String(body.orchestrator || ""), runId: String(body.runId || "") }));
       if (req.method === "POST" && p === "/api/explain") return ok(await harness.explain({ orchestrator: String(body.orchestrator || ""), runId: String(body.runId || "") }));
       if (req.method === "POST" && p === "/api/todos/done") {
-        const out = tasks.doneTodo(String(body.key || ""));
+        // The app ticks off any; an orchestrator (`bridge todo --done`) only its own project's, logged in Activity.
+        const key = String(body.key || "");
+        const t = by && tasks.todos().find((x) => x.key === key && !x.done);
+        const why = t && roster.refuse(by, t.taskId, { self: true });
+        if (why) return forbid(why);
+        const out = tasks.doneTodo(key);
+        if (by) tasks.appendEvent({ taskId: out.taskId, name: "ticked-off", text: `the orchestrator ticked off "${String(out.text).replace(/\s+/g, " ").trim().slice(0, 160)}"` });
         bus.broadcast("inbox", harness.inbox());
         return ok({ todo: out });
       }

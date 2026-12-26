@@ -1247,10 +1247,13 @@ async function decide(id, { answer = "", action = "answer", by = "" } = {}) {
   const rec = await settle(d, { answer, action, by });
   // Move to To-dos: the ask closes and waits in your to-dos, to tick off later. A plain dismiss just closes it.
   if (action === "todo") tasks.addTodo({ key: `dismissed:${d.id}`, text: d.text, taskId: d.taskId, kind: d.kind, decisionId: d.id });
-  // What the orchestrator settles for a worker relay covers goes in Activity.
-  if (by === "orchestrator" && covered(d.taskId)) {
+  // What the orchestrator settles goes in Activity: a relay line for a worker relay covers; else its
+  // answers are `decided` lines (settle), and a dismissal or deferral it makes for you is logged here.
+  if (by === "orchestrator") {
     const q = `"${one(tasks.parseAsk(d.text).question, 100)}"`;
-    log(action === "dismiss" ? `dismissed ${q}` : action === "defer" ? `deferred ${q} to ${answer}` : `answered ${q}${answer ? ` with ${one(answer, 120)}` : ""}`, { taskId: d.taskId, by });
+    const did = action === "dismiss" ? `dismissed ${q}` : action === "defer" ? `deferred ${q} to ${answer}` : `answered ${q}${answer ? ` with ${one(answer, 120)}` : ""}`;
+    if (covered(d.taskId)) log(did, { taskId: d.taskId, by });
+    else if (action === "dismiss" || action === "defer") tasks.appendEvent({ taskId: d.taskId, name: action === "dismiss" ? "dismissed" : "deferred", text: `the orchestrator ${did}` });
   }
   return rec;
 }
