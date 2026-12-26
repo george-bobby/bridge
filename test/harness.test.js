@@ -375,15 +375,21 @@ test("a report's options reach the Inbox; its For-you bullet is a to-do", async 
   assert.equal(mine[0].question, "Which region?");
   assert.deepEqual(mine[0].options.map((o) => [o.key, o.recommended]), [["A", true], ["B", false]]);
   assert.deepEqual(inbox.todos.filter((x) => x.taskId === t.taskId).map((x) => [x.kind, x.text, x.title]), [["todo", "Add FOO_TOKEN to .env", "needs a token"]]);
-  // A report that needs you and asks nothing still files one item, besides its to-do: an answer reaches the worker, a tick doesn't.
+  // A report that needs you and leaves you only a to-do files that to-do: no question on top of it.
   const only = await spawnTask("only you", "stub:report=blocked\nstub:you=Add BAR_TOKEN to .env");
   await waitFor(statusIs(only.taskId, "blocked"), 15000, "blocked");
   const after = await api("GET", "/api/inbox");
-  assert.deepEqual(after.decisions.filter((x) => x.taskId === only.taskId).map((x) => [x.text, x.question]), [["blocked: Stub worker finished with blocked.", "Stub worker finished with blocked."]], "shown without its status");
+  assert.deepEqual(after.decisions.filter((x) => x.taskId === only.taskId), [], "the to-do is what you do");
   assert.deepEqual(after.todos.filter((x) => x.taskId === only.taskId).map((x) => x.text), ["Add BAR_TOKEN to .env"]);
+  // One that asks nothing at all (a worker waiting on other branches says blocked) files nothing: its TL;DR is no question.
+  const bare = await spawnTask("nothing left", "stub:report=blocked");
+  await waitFor(statusIs(bare.taskId, "blocked"), 15000, "blocked");
+  await waitFor(idle(bare.taskId), 5000, "idle");
+  const after2 = await api("GET", "/api/inbox");
+  assert.deepEqual([after2.decisions.filter((x) => x.taskId === bare.taskId), after2.todos.filter((x) => x.taskId === bare.taskId)], [[], []]);
 });
 
-test("an ask you dismiss becomes a to-do; a rewritten report files nothing twice; what you closed stays closed", async () => {
+test("an ask you move to To-dos becomes a to-do, one you dismiss or decline is gone; a rewritten report files nothing twice; what you closed stays closed", async () => {
   const t = await spawnTask("refile", "stub:report=needs-input\nstub:question=Q-refile?\\nA) Now\\nB) Later\nstub:question=Q-keep?\nstub:action=Post the release note");
   await waitFor(statusIs(t.taskId, "needs-input"), 15000, "needs-input");
   await waitFor(idle(t.taskId), 5000, "idle");
@@ -391,15 +397,15 @@ test("an ask you dismiss becomes a to-do; a rewritten report files nothing twice
   const q = first.decisions.find((x) => x.taskId === t.taskId && x.question === "Q-refile?");
   const keep = first.decisions.find((x) => x.taskId === t.taskId && x.text === "Q-keep?");
   const action = first.decisions.find((x) => x.taskId === t.taskId && x.kind === "action");
-  for (const d of [q, action]) assert.equal((await api("POST", `/api/decisions/${d.id}`, { action: "dismiss" })).ok, true);
+  assert.equal((await api("POST", `/api/decisions/${q.id}`, { action: "todo" })).ok, true);
+  assert.equal((await api("POST", `/api/decisions/${action.id}`, { action: "dismiss" })).ok, true, "Decline");
   const todos = (await api("GET", "/api/inbox")).todos.filter((x) => x.taskId === t.taskId);
-  assert.deepEqual(todos.map((x) => [x.key, x.kind, x.text, x.question]), [
-    [`dismissed:${q.id}`, "question", "Q-refile?\nA) Now\nB) Later", "Q-refile?"],
-    [`dismissed:${action.id}`, "action", "Post the release note", "Post the release note"],
-  ], "its text, task and kind, to open its chat from");
+  assert.deepEqual(todos.map((x) => [x.key, x.kind, x.text, x.question]), [[`dismissed:${q.id}`, "question", "Q-refile?\nA) Now\nB) Later", "Q-refile?"]], "its text, task and kind, to open its chat from; a declined one is no to-do");
   assert.equal(todos[0].title, "refile");
-  assert.equal((await api("POST", `/api/decisions/${q.id}`, { action: "dismiss" })).ok, true);
-  assert.equal((await api("GET", "/api/inbox")).todos.filter((x) => x.decisionId === q.id).length, 1, "dismissing twice files one to-do");
+  assert.equal((await api("POST", `/api/decisions/${q.id}`, { action: "todo" })).status, 409, "settled stays settled");
+  assert.equal((await api("POST", `/api/decisions/${action.id}`, { action: "answer" })).status, 409, "a declined write is never approved after all");
+  assert.equal((await api("GET", "/api/inbox")).todos.filter((x) => x.decisionId === q.id).length, 1, "one to-do");
+  assert.equal((await api("POST", `/api/decisions/${keep.id}`, { action: "todo", by: "worker" })).status, 403, "only you move an ask to your to-dos");
   for (const x of todos) assert.equal((await api("POST", "/api/todos/done", { key: x.key })).ok, true);
   assert.equal((await api("POST", "/api/todos/done", { key: todos[0].key })).status, 400, "ticked off once");
   assert.equal((await api("POST", "/api/todos/undo", { key: todos[0].key })).ok, true);
@@ -572,7 +578,7 @@ test("an ask you deferred is still the one ask: the orchestrator asking again fi
   assert.equal((await api("POST", `/api/decisions/${first.decision.id}`, { action: "defer", answer: "2099-01-01" })).ok, true);
   const again = await ask();
   assert.deepEqual([again.duplicate, again.decision.id], [true, first.decision.id]);
-  assert.equal((await api("POST", `/api/decisions/${first.decision.id}`, { action: "dismiss" })).ok, true);
+  assert.equal((await api("POST", `/api/decisions/${first.decision.id}`, { action: "todo" })).ok, true);
   assert.equal((await api("POST", "/api/todos/done", { key: `dismissed:${first.decision.id}` })).ok, true);
 });
 
@@ -1026,6 +1032,7 @@ test("Claude's API errors fail the turn in its words: one that passes is retried
   const d = (await api("GET", "/api/inbox")).decisions.find((x) => x.taskId === b.taskId);
   assert.equal(d.kind, "resume");
   assert.match(d.text, /^agent-error: Claude failed: API Error: 400/);
+  assert.match(d.question, /^Claude failed: API Error: 400/, "shown without its status");
 });
 
 test("an orchestrator's turn its agent fails goes again once the agent answers, ahead of what's queued", async (t0) => {
@@ -1320,11 +1327,11 @@ test("the Inbox's bulk actions: Approve All allows only Claude Code's own prompt
   assert.deepEqual(await bulk("recommended", ids), [0, 1, 2, 0]);
   await waitFor(async () => /Answer, in Alex's words: B\) Per IP/.test(await transcript(w.taskId)), 15000, "the recommended answer reaches the worker");
 
-  // Deny All: every prompt you confirmed is denied; the action request is declined to your Decisions, the open question stays.
+  // Deny All: every prompt you confirmed is denied; the action request is declined (gone, no to-do), the open question stays.
   assert.deepEqual(await bulk("deny", [c, d, e].map((p) => p.askId).concat(open.id, action.id)), [3, 1, 1, 0]);
   for (const t of [slack, ticket, rm]) await answered(t.taskId, /answer: deny \(Denied by Alex from the dashboard\.\)/);
   const inbox = await api("GET", "/api/inbox");
-  assert.ok(inbox.todos.some((x) => x.key === `dismissed:${action.id}`), "a declined action request moves to Decisions");
+  assert.ok(!inbox.todos.some((x) => x.key === `dismissed:${action.id}`) && !inbox.decisions.some((x) => x.id === action.id), "a declined action request is gone");
   assert.ok(inbox.decisions.some((x) => x.id === open.id), "a question isn't an approval: it stays");
   assert.ok(inbox.permissions.some((p) => p.askId === b.askId), "the prompt you never confirmed still waits");
   assert.deepEqual(await bulk("deny", [b.askId]), [1, 0, 0, 0]);
@@ -2134,7 +2141,7 @@ test("relay: one switch per project; Bridge takes the recommended option, the or
   assert.doesNotMatch(sys, /Relay is off|## Mode/);
 
   // A question with a recommended option: Bridge answers it, logs it, and the relay says so.
-  const r = await spawnTask("relay pick", "stub:report=needs-input\nstub:question=Rate limit per user or per IP?\\nA) Per user\\nB) Per IP (recommended)");
+  const r = await spawnTask("relay pick", "stub:report=needs-input\nstub:keep\nstub:question=Rate limit per user or per IP?\\nA) Per user\\nB) Per IP (recommended, fewer keys)");
   const answered = await waitFor(async () => {
     let all = [];
     try {
@@ -2142,31 +2149,63 @@ test("relay: one switch per project; Bridge takes the recommended option, the or
     } catch {}
     return all.find((d) => d.taskId === r.taskId && d.kind === "question" && d.state === "answered");
   }, 15000, "auto answer");
-  assert.equal(answered.answer, "B) Per IP");
+  assert.equal(answered.answer, "B) Per IP (fewer keys)");
   assert.equal(answered.by, "auto");
   assert.equal((await api("GET", "/api/inbox")).decisions.filter((d) => d.taskId === r.taskId).length, 0, "nothing of it waits on you");
-  await waitFor(() => relayLines().some((e) => e.taskId === r.taskId && e.text === 'answered "Rate limit per user or per IP?" with B) Per IP'), 5000, "Bridge's answer logged");
+  await waitFor(() => relayLines().some((e) => e.taskId === r.taskId && e.text === 'answered "Rate limit per user or per IP?" with B) Per IP (fewer keys)'), 5000, "Bridge's answer logged");
   await waitFor(async () => (await api("GET", `/api/runs/${orch}`)).run.messages.some((m) => m.role === "relay" && m.text.includes(r.taskId) && /Bridge answered B\) Per IP/.test(m.text)), 10000, "the relay says Bridge answered it");
+  // Its report still lists the question: its card says relay answered it, and with what.
+  await waitFor(idle(r.taskId), 10000, "the answer's turn done");
+  assert.deepEqual((await api("GET", `/api/tasks/${r.taskId}`)).asks.questions.map((a) => [a.state, a.relay, a.answer]), [["answered", true, "B) Per IP (fewer keys)"]]);
 
-  // A question without one: the orchestrator settles it, and that's logged too.
+  // Questions without one are the orchestrator's: held out of Needs you until its turn ends (queued here behind a busy one).
+  await waitFor(idle(orch), 10000, "orchestrator idle");
+  const bus = await listen();
+  assert.equal((await api("POST", `/api/runs/${orch}/followup`, { text: "stub:wait=4" })).ok, true);
   const o = await spawnTask("relay ask", "stub:report=needs-input\nstub:question=Keep the old route?");
-  const q = await waitFor(async () => (await api("GET", "/api/inbox")).decisions.find((d) => d.taskId === o.taskId && d.kind === "question"), 15000, "open question");
-  await waitFor(idle(o.taskId), 5000, "idle");
+  const l = await spawnTask("relay leaves", "stub:report=needs-input\nstub:question=Rename the flag?\\nA) Yes\\nB) No\nstub:you=The combining worker should know this touches harness.js");
+  const held = await waitFor(async () => {
+    const i = await api("GET", "/api/inbox");
+    return i.relaying.filter((d) => [o.taskId, l.taskId].includes(d.taskId)).length === 2 && i;
+  }, 15000, "both held for relay");
+  assert.deepEqual(held.decisions.filter((d) => [o.taskId, l.taskId].includes(d.taskId)), [], "nothing of it waits on you meanwhile");
+  assert.deepEqual(held.counts.decisions, held.decisions.length);
+  assert.match(cliAs({ BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: orch }, "status").out, /Relay's to settle[\s\S]*Keep the old route\?[\s\S]*Rename the flag\?/, "the orchestrator sees what it's to settle");
+  assert.deepEqual((await api("GET", `/api/tasks/${l.taskId}`)).asks.questions.map((a) => [a.state, a.relay, a.held]), [["open", true, true]], "the chat's card says relay has it");
+  // A note for the combining worker under For you is no to-do of yours: the relay turn carries it.
+  assert.ok(!held.todos.some((t) => t.taskId === l.taskId), "a note is never your to-do");
+  const q = held.relaying.find((d) => d.taskId === o.taskId);
   assert.equal(cliAs({ BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: orch }, "decide", q.id, "Yes, one more release").code, 0);
   await waitFor(() => relayLines().some((e) => e.taskId === o.taskId && e.text === 'the orchestrator answered "Keep the old route?" with Yes, one more release'), 5000, "the orchestrator's answer logged");
   await waitFor(async () => (await api("GET", `/api/runs/${o.taskId}`)).run.messages.some((m) => m.role === "harness" && m.text.startsWith("[harness] Relay is on, so the orchestrator answered your open question")), 10000, "the worker hears who answered");
   await waitFor(statusIs(o.taskId, "ready-for-review"), 15000, "answered → ready");
-  assert.deepEqual((await api("GET", "/api/inbox")).decisions.filter((d) => [r.taskId, o.taskId, "orchestrator"].includes(d.taskId)), [], "never an ask");
+  // Its turn over, what it left is yours: in Needs you as new, announced and logged.
+  const left = await waitFor(async () => (await api("GET", "/api/inbox")).decisions.find((d) => d.taskId === l.taskId), 30000, "released to you");
+  bus.stop();
+  assert.ok(left.askedAt >= left.createdAt && !left.heldBy);
+  assert.ok(bus.seen.some((e) => e.name === "item" && e.data.taskId === l.taskId && e.data.kind === "question" && e.data.texts[0] === "Rename the flag?"), "announced, as new");
+  assert.ok(!bus.seen.some((e) => e.name === "item" && e.data.taskId === o.taskId), "what relay settled is never announced");
+  assert.ok(relayLines().some((e) => e.taskId === l.taskId && e.text === 'left "Rename the flag?" for you'), "logged in Activity");
+  assert.ok((await api("GET", `/api/runs/${orch}`)).run.messages.some((m) => m.role === "relay" && m.text.includes(l.taskId) && m.text.includes("notes:\n- The combining worker should know this touches harness.js")), "the orchestrator hears the note");
+  assert.deepEqual((await api("GET", `/api/tasks/${l.taskId}`)).asks.questions.map((a) => [a.state, a.relay, a.held]), [["open", false, false]]);
+  assert.equal((await api("POST", `/api/decisions/${left.id}`, { action: "dismiss" })).ok, true);
+  assert.deepEqual((await api("GET", `/api/tasks/${l.taskId}`)).asks.questions.map((a) => [a.state, a.relay, a.toTodos]), [["dismissed", false, false]], "dismissed from the chat's card or the Inbox");
+  assert.deepEqual((await api("GET", "/api/inbox")).decisions.filter((d) => [r.taskId, o.taskId, l.taskId, "orchestrator"].includes(d.taskId)), [], "nothing left waiting");
   assert.deepEqual((await api("GET", "/api/catchup?since=1h")).events.filter((e) => [r.taskId, o.taskId].includes(e.taskId) && e.name === "decided"), [], "logged once: no decided line besides");
 
   // merge: a worker you started is relay's too (so only its missing PR stops it); green CI only.
   assert.match(cli("merge", r.taskId).err, /refusing to merge: the task has no PR/);
   assert.equal((await api("GET", "/api/projects")).projects.find((p) => p.root).relay, false, "Default's switch is its own");
 
-  // Off: nothing reaches the orchestrator; its next turn says so once.
-  await waitFor(idle(orch), 10000, "orchestrator idle");
+  // Off: nothing reaches the orchestrator; its next turn says so once. What relay still held is yours at once.
+  await waitFor(idle(orch), 15000, "orchestrator idle");
+  assert.equal((await api("POST", `/api/runs/${orch}/followup`, { text: "stub:wait=5" })).ok, true);
+  const h = await spawnTask("relay holds", "stub:report=needs-input\nstub:question=Ship it on Friday?");
+  await waitFor(async () => (await api("GET", "/api/inbox")).relaying.some((d) => d.taskId === h.taskId), 15000, "held for relay");
   assert.equal((await api("POST", `/api/projects/${project.id}`, { relay: "yes" })).status, 400, "relay is true or false");
   assert.equal((await api("POST", `/api/projects/${project.id}`, { relay: false })).project.relay, false);
+  assert.ok((await api("GET", "/api/inbox")).decisions.some((d) => d.taskId === h.taskId && !d.heldBy && d.askedAt), "relay off: what it held is in Needs you");
+  await waitFor(idle(orch), 15000, "orchestrator idle");
   assert.equal(JSON.parse(fs.readFileSync(path.join(DATA, "projects.json"), "utf8")).find((p) => p.id === project.id).relay, undefined, "stored only when on");
   try {
     const before = await relays();
@@ -2179,11 +2218,37 @@ test("relay: one switch per project; Bridge takes the recommended option, the or
     await api("POST", "/api/brief", { since: "1h", orchestrator: orch });
     await waitFor(async () => (await api("GET", `/api/runs/${orch}`)).run.messages.some((m) => m.role === "relay" && m.text.startsWith("[harness] BRIEF")), 10000, "brief turn");
     await waitFor(idle(orch), 10000, "orchestrator idle");
-    const turns = fs.readFileSync(ENV.STUB_LOG, "utf8").trim().split("\n").map(JSON.parse).filter((l) => l.prompt && l.env && l.env.BRIDGE_TASK_ID === orch && l.prompt.includes("[harness] BRIEF"));
-    assert.match(turns[turns.length - 1].prompt, /\(Bridge: relay changed\. Relay is off: workers' outcomes go to Alex's Inbox, not to you\.\)/);
+    // Its next turn (here the relay turn queued before the switch) says so, once.
+    const turns = fs.readFileSync(ENV.STUB_LOG, "utf8").trim().split("\n").map(JSON.parse).filter((l) => l.prompt && l.env && l.env.BRIDGE_TASK_ID === orch);
+    assert.equal(turns.filter((l) => /\(Bridge: relay changed\. Relay is off: workers' outcomes go to Alex's Inbox, not to you\.\)/.test(l.prompt)).length, 1);
   } finally {
     await relay(false);
   }
+});
+
+test("relay leaves you a question that deletes, rewrites or publishes your data, or that's your own call: in Needs you at once, and the orchestrator can't answer it", async (t0) => {
+  const project = await relay(true);
+  t0.after(() => relay(false));
+  const orch = `orchestrator-${project.id}`;
+  await waitFor(idle(orch), 15000, "orchestrator idle");
+  const w = await spawnTask("relay data", "stub:report=needs-input\nstub:question=Which copies on disk should be deleted?\\nWhy: the brief leaves deleting them to Alex.\\nA) Delete the 59 export files (51 MB) (recommended)\\nB) Keep everything\nstub:question=Rename the flag?\\nWhy: Alex's call.\\nA) Yes (recommended)\\nB) No");
+  const mine = await waitFor(async () => {
+    const d = (await api("GET", "/api/inbox")).decisions.filter((x) => x.taskId === w.taskId);
+    return d.length === 2 && d;
+  }, 15000, "both in Needs you");
+  assert.ok(mine.every((d) => d.state === "open" && !d.pick && !d.heldBy), "not answered, not held, not Answer All's");
+  const relayed = await waitFor(async () => ((await api("GET", `/api/runs/${orch}`)).run || { messages: [] }).messages.find((m) => m.role === "relay" && m.text.includes(w.taskId)), 10000, "relayed");
+  assert.equal((relayed.text.match(/Alex's own call: leave it to them/g) || []).length, 2, relayed.text);
+  await waitFor(idle(orch), 15000, "orchestrator idle");
+  assert.deepEqual((await api("GET", "/api/inbox")).decisions.filter((x) => x.taskId === w.taskId).map((x) => x.id).sort(), mine.map((x) => x.id).sort(), "its turn over, they're still yours");
+  const del = mine.find((d) => d.text.startsWith("Which copies"));
+  const r = cliAs({ BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: orch }, "decide", del.id, "A) Delete the 59 export files (51 MB)");
+  assert.equal(r.code, 1);
+  assert.match(r.err, /Alex's own call/);
+  assert.ok(!relayLines().some((e) => e.taskId === w.taskId), "relay decided nothing of it");
+  assert.equal((await api("POST", `/api/decisions/${del.id}`, { answer: "B) Keep everything" })).ok, true, "you answer it");
+  await waitFor(idle(w.taskId), 15000, "worker idle");
+  await waitFor(idle(orch), 15000, "orchestrator idle");
 });
 
 test("a report rewritten with nothing new isn't relayed again; a new status is", async (t0) => {
@@ -2241,7 +2306,7 @@ test("archiving a chat clears its Inbox items and hides it; unarchiving brings i
   const t = await spawnTask("archive me", "stub:report=ready-for-review\nstub:question=Merge it?\nstub:question=And tag it?");
   await waitFor(statusIs(t.taskId, "ready-for-review"), 15000);
   await waitFor(idle(t.taskId), 5000);
-  await api("POST", `/api/decisions/${(await mine(t.taskId))[0].id}`, { action: "dismiss" });
+  await api("POST", `/api/decisions/${(await mine(t.taskId))[0].id}`, { action: "todo" });
   assert.deepEqual((await mine(t.taskId)).map((x) => x.text), ["And tag it?", "Merge it?"], "an open ask and a to-do");
 
   assert.equal((await api("POST", `/api/runs/${t.taskId}/archive`, {})).archived, true);
@@ -2459,10 +2524,11 @@ test("an orchestrator writes only in its own project: every bin/bridge write ref
   const summary = async (id) => (await api("GET", "/api/runs")).runs.find((r) => r.runId === id);
   const taskCount = async () => (await api("GET", "/api/tasks")).tasks.length;
 
-  const t = await spawnTask("scoped worker", "stub:report=needs-input\nstub:question=Which store?");
+  const t = await spawnTask("scoped worker", "stub:report=needs-input\nstub:question=Which store?\nstub:you=Rotate the scoped key");
   await waitFor(statusIs(t.taskId, "needs-input"), 15000, "report");
   await waitFor(idle(t.taskId), 10000, "turn over");
   const d = (await api("GET", "/api/inbox")).decisions.find((x) => x.taskId === t.taskId);
+  const todoKey = (await api("GET", "/api/inbox")).todos.find((x) => x.taskId === t.taskId).key;
   const thread = "https://acme.slack.com/archives/C0SCOPE01/p1798000000000100";
   const html = path.join(tmp, "scope.html");
   fs.writeFileSync(html, "<!doctype html><title>x</title>\n");
@@ -2478,6 +2544,7 @@ test("an orchestrator writes only in its own project: every bin/bridge write ref
     [`/api/tasks/${t.taskId}/plan`, { op: "set", args: ["x"] }],
     [`/api/tasks/${t.taskId}/merge`, {}],
     [`/api/decisions/${d.id}`, { action: "dismiss" }],
+    ["/api/todos/done", { key: todoKey }],
     [`/api/runs/${t.taskId}/title`, { title: "far" }],
     [`/api/runs/${t.taskId}/pin`, { pinned: true }],
     [`/api/runs/${t.taskId}/status`, { status: "done" }],
@@ -2523,10 +2590,12 @@ test("an orchestrator writes only in its own project: every bin/bridge write ref
   const s = await summary(t.taskId);
   assert.deepStrictEqual([s.task.title, s.board || "", !!s.pinned, !!s.archived, s.agent || "claude"], ["scoped worker", "", false, false, "claude"]);
   assert.equal((await api("GET", "/api/inbox")).decisions.find((x) => x.id === d.id).state, "open");
+  assert.ok((await api("GET", "/api/inbox")).todos.some((x) => x.key === todoKey), "the to-do still open");
+  assert.equal((await api("POST", "/api/todos/done", { key: todoKey, by: t.taskId })).status, 403, "a worker's id is no orchestrator's");
   assert.ok(fs.existsSync(t.worktree));
 
   // bin/bridge sends the orchestrator's id on every write, so the same holds there.
-  for (const args of [["spawn", "--repo", REPO, "--title", "x", "--brief", "x", "--no-start"], ["followup", t.taskId, "hi"], ["agent", t.taskId, "codex"], ["relaunch", t.taskId], ["declare", "--task", t.taskId, "phase", "x"], ["plan", "--task", t.taskId, "set", "x"], ["decide", d.id, "Redis"], ["defer", d.id, "2099-01-01"], ["dismiss", d.id], ["cleanup", t.taskId], ["merge", t.taskId]]) {
+  for (const args of [["spawn", "--repo", REPO, "--title", "x", "--brief", "x", "--no-start"], ["followup", t.taskId, "hi"], ["agent", t.taskId, "codex"], ["relaunch", t.taskId], ["declare", "--task", t.taskId, "phase", "x"], ["plan", "--task", t.taskId, "set", "x"], ["decide", d.id, "Redis"], ["defer", d.id, "2099-01-01"], ["dismiss", d.id], ["todo", "--done", todoKey], ["cleanup", t.taskId], ["merge", t.taskId]]) {
     const r = await as(far, otherProj.id, ...args);
     assert.equal(r.code, 1, `${args[0]}: ${r.out}`);
     assert.match(r.err, /outside this orchestrator's/, args[0]);
@@ -2541,6 +2610,15 @@ test("an orchestrator writes only in its own project: every bin/bridge write ref
   assert.equal(r.code, 0, r.err);
   assert.equal(meta(r.out.split(/\s/)[0]).repo, REPO);
   for (const [p, body] of routes) assert.notEqual((await api("POST", p, { ...body, by: mine })).status, 403, p);
+  // What it closed in your Inbox is in Activity, relay off as much as on.
+  const closed = (await api("GET", "/api/catchup?since=1h")).events.filter((e) => e.taskId === t.taskId && ["ticked-off", "dismissed"].includes(e.name)).map((e) => e.text);
+  assert.deepEqual(closed, ['the orchestrator dismissed "Which store?"', 'the orchestrator ticked off "Rotate the scoped key"']);
+  assert.ok(!(await api("GET", "/api/inbox")).todos.some((x) => x.key === todoKey), "ticked off in scope");
+  // bin/bridge: its own chat's to-do too (`bridge todo`, then `todo --done` with the key it printed).
+  const filed = (await as(mine, proj.id, "todo", "Check the staging deploy")).out.trim().split(": ").pop();
+  r = await as(mine, proj.id, "todo", "--done", filed);
+  assert.equal(r.code, 0, r.err);
+  assert.equal(r.out.trim(), `ticked off: ${filed}`);
   assert.equal((await summary("1798000000.000100")).project, proj.id, "the thread's worker is in its project");
   await waitFor(idle("1798000000.000100"), 15000, "slack worker done");
   // A thread already worked in project A stays A's; a new one starts in the caller's own project.
@@ -2585,16 +2663,19 @@ test("a session can't pass as the app: a Codex worker's writes to app-only route
   ];
   // Open routes that still say who sent them: an orchestrator's ask is yours to answer, and only the app forces a cleanup.
   const ask = (await api("POST", "/api/inbox/ask", { by: orch, question: "Keep the old route?" })).decision;
+  const todo = (await api("POST", "/api/inbox/todo", { by: orch, text: "Renew the staging certificate" })).todo;
   const dirty = await spawnTask("caller dirty", "x", { start: false });
   fs.writeFileSync(path.join(dirty.worktree, "wip.txt"), "unsaved\n");
   const attributed = [`stub:post=/api/decisions/${ask.id} {"action":"answer","answer":"yes"}`, `stub:post=/api/tasks/${dirty.taskId}/cleanup {"force":true}`];
-  const brief = [...appOnly.map(([p, b]) => `stub:post=${p} ${JSON.stringify(b)}`), ...attributed, `stub:post=/api/runs/${mine.taskId}/title {"title":"from a worker"}`, `stub:post=/api/tasks/${mine.taskId}/plan {"op":"set","args":["from codex"]}`, "stub:report=ready-for-review"].join("\n");
+  const brief = [...appOnly.map(([p, b]) => `stub:post=${p} ${JSON.stringify(b)}`), ...attributed, `stub:post=/api/runs/${mine.taskId}/title {"title":"from a worker"}`, `stub:post=/api/todos/done ${JSON.stringify({ key: todo.key })}`, `stub:post=/api/tasks/${mine.taskId}/plan {"op":"set","args":["from codex"]}`, "stub:report=ready-for-review"].join("\n");
   const w = await spawnTask("codex caller", brief, { opts: { agent: "codex" } });
   await waitFor(statusIs(w.taskId, "ready-for-review"), 20000, "codex worker's report");
   await waitFor(idle(w.taskId), 10000, "codex worker idle");
   const got = said(w.taskId);
   for (const [p] of appOnly) assert.match(got[p] || "", /^403 .*is the app's: a session writes only through bin\/bridge/, p);
   assert.match(got[`/api/runs/${mine.taskId}/title`], /^403 .*is the orchestrator's/);
+  assert.match(got["/api/todos/done"], /^403 .*is the orchestrator's/, "a worker ticks off nothing");
+  assert.ok((await api("GET", "/api/inbox")).todos.some((x) => x.key === todo.key), "the to-do still open");
   assert.match(got[`/api/decisions/${ask.id}`], /^403 .*Alex's to answer, in the Inbox/);
   assert.match(got[`/api/tasks/${dirty.taskId}/cleanup`], /^409 /, "a worker's force is no force");
   assert.ok(fs.existsSync(dirty.worktree));
@@ -2624,8 +2705,8 @@ test("a session can't pass as the app: a Codex worker's writes to app-only route
   assert.equal(await title(far.taskId), "far chat");
   assert.equal(await title(mine.taskId), "Renamed in a turn");
   assert.equal(await tasksIn(other), 1, "only the chat the app made");
-  // The app still can: its dismissal files a to-do, ticked off here.
-  assert.equal((await api("POST", `/api/decisions/${ask.id}`, { action: "dismiss" })).ok, true);
+  // The app still can: its Move to To-dos files a to-do, ticked off here.
+  assert.equal((await api("POST", `/api/decisions/${ask.id}`, { action: "todo" })).ok, true);
   assert.equal((await api("POST", "/api/todos/done", { key: `dismissed:${ask.id}` })).ok, true);
 });
 

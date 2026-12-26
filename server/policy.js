@@ -631,8 +631,8 @@ const BRIDGE_WRITES = [
   /^\/api\/runs\/[^/]+\/(followup|agent|artifact)$/,
   /^\/api\/decisions\/[^/]+$/,
 ];
-/** Writes only an orchestrator session makes: `bridge archive|unarchive|stop|rename|move`, and `bridge ask|todo` into your Inbox. */
-const ORCHESTRATOR_WRITES = [/^\/api\/runs\/[^/]+\/(archive|stop|title|status|pin)$/, /^\/api\/inbox\/(ask|todo)$/];
+/** Writes only an orchestrator session makes: `bridge archive|unarchive|stop|rename|move`, `bridge ask|todo` into your Inbox, and `bridge todo --done` ticking one off. */
+const ORCHESTRATOR_WRITES = [/^\/api\/runs\/[^/]+\/(archive|stop|title|status|pin)$/, /^\/api\/inbox\/(ask|todo)$/, /^\/api\/todos\/done$/];
 
 /**
  * Why the server refuses a write it traced to a session (server/caller.js), or

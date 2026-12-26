@@ -61,7 +61,7 @@ struct Tour {
             TourStep(anchor: nil, title: "Welcome to Bridge", text: "Bridge runs Claude Code, Codex, Cursor and Devin on your tasks, each in its own git worktree. Here's where things are."),
             TourStep(anchor: "side.new", title: "New task", text: "Describe the work, or paste a Slack or Linear link. The orchestrator plans it, or a session starts on it right away\(keys("new-task"))."),
             TourStep(anchor: "side.search", title: "Search", text: "Find any chat, pull request, issue, setting or command\(keys("palette"))."),
-            TourStep(anchor: "side.inbox", title: "Inbox", text: "Questions and approvals your sessions are waiting on, and the to-dos only you can do. Answer one and its session carries on."),
+            TourStep(anchor: "side.inbox", title: "Inbox", text: "What needs you before a chat can go on, and the to-dos only you can do. Answer one and its session carries on."),
             TourStep(anchor: "side.sessions", title: "Sessions", text: "Every chat on a board or in a list, sorted by what needs you."),
             TourStep(anchor: "side.schedules", title: "Schedules", text: "Tasks that start on their own, once or on a repeat."),
             TourStep(anchor: "side.memory", title: "Memory", text: "What agents learn about each project. None of it is used until you approve it."),
@@ -100,10 +100,10 @@ struct Tour {
 
     @MainActor static var inbox: Tour {
         Tour(id: "inbox", steps: [
-            TourStep(anchor: "inbox.tabs", title: "Inbox", text: "Asks are the questions, plans and permissions your sessions wait on. To-dos are what only you can do and the asks you set aside; Activity shows what happened."),
-            TourStep(anchor: "inbox.ask", title: "An ask", text: "Answer it here and the session carries on: pick an option, write your own, or approve or decline. Its ⋯ reminds you tomorrow or moves it to To-dos."),
+            TourStep(anchor: "inbox.tabs", title: "Inbox", text: "Needs you is what a chat waits on and relay can't take: questions, approvals, permissions. To-dos are what only you can do and the asks you set aside; Activity shows what happened without you."),
+            TourStep(anchor: "inbox.ask", title: "An ask", text: "Answer it here and the session carries on: pick an option, write your own, or approve or decline. × dismisses it; its ⋯ reminds you tomorrow or moves it to To-dos."),
             TourStep(anchor: "inbox.more", title: "All at once", text: "Mark everything read, approve or deny every approval, or answer each question with its recommended option. Each one asks first."),
-            TourStep(anchor: "side.inbox", title: "The badge", text: "Counts the asks you haven't seen. Settings › General sets which notifications Bridge sends."),
+            TourStep(anchor: "side.inbox", title: "The badge", text: "Counts what came into Needs you since you looked. Settings › General sets which notifications Bridge sends."),
         ])
     }
 

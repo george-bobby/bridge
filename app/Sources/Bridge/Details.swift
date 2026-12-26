@@ -141,9 +141,9 @@ struct DetailsPanel: View {
             if !s.prUrls.isEmpty { PRActivitySection(runId: id, urls: s.prUrls) }
         }
         PlanSection(runId: id)
-        let parsed = model.taskData(id)["parsed"]
+        let task = model.taskData(id), parsed = task["parsed"]
         if !parsed.isNull && (!parsed["tldr"].string.isEmpty || !parsed["questions"].array.isEmpty || !parsed["actions"].array.isEmpty) {
-            PropSection(title: "Report") { ReportView(parsed: parsed) }
+            PropSection(title: "Report") { ReportView(parsed: parsed, asks: task["asks"]) }
         }
         if let s { NextStep(session: s) }
     }
@@ -686,9 +686,11 @@ struct CommentCard: View {
 // MARK: report
 
 /// The worker's report: the TL;DR as Markdown, folded to a few lines, with
-/// open questions and action requests as callouts under it.
+/// its questions and action requests as callouts under it, each as the
+/// Inbox has it (`asks`, the server's `reportAsks`).
 struct ReportView: View {
     let parsed: JSON
+    var asks: JSON = .null
     @StateObject private var more = Box(false)
     @StateObject private var full = Box<CGFloat>(0)
     private var folded: CGFloat { 140.z }
@@ -709,13 +711,19 @@ struct ReportView: View {
                     }
                 }
             }
-            ForEach(Array(parsed["questions"].array.enumerated()), id: \.offset) { _, q in
-                Callout(icon: "questionmark", title: "Open question", text: q.string, tint: T.orange)
+            ForEach(Array(parsed["questions"].array.enumerated()), id: \.offset) { i, q in
+                Callout(icon: "questionmark", title: "Open question", text: q.string, tint: T.orange, ask: item("questions", i))
             }
-            ForEach(Array(parsed["actions"].array.enumerated()), id: \.offset) { _, a in
-                Callout(icon: "hand.raised.fill", title: "Needs you", text: a.string, tint: T.yellow)
+            ForEach(Array(parsed["actions"].array.enumerated()), id: \.offset) { i, a in
+                Callout(icon: "hand.raised.fill", title: "Needs you", text: a.string, tint: T.yellow, ask: item("actions", i), approval: true)
             }
         }
+    }
+
+    /// The Inbox's record of the report's `i`th question or action request, or null.
+    func item(_ list: String, _ i: Int) -> JSON {
+        let all = asks[list].array
+        return i < all.count ? all[i] : .null
     }
 
     var fade: some View {
@@ -724,40 +732,109 @@ struct ReportView: View {
     }
 }
 
-/// An open question or an ask from the report: a quiet card with a colored
-/// tag, the text selectable, and Reply to answer it from the composer.
+/// A report's question or action request as the Inbox has it: open for
+/// you, with relay (the orchestrator is settling it), or settled.
+enum ReportAsk: Equatable {
+    case open, relaying, answered(String, relay: Bool), dismissed(toTodos: Bool)
+    /// No Inbox item stands for it (an older report's): only Reply.
+    case loose
+
+    init(_ a: JSON, mine: Bool, relayed: Bool) {
+        if mine { self = .open; return }
+        if relayed { self = .relaying; return }
+        switch a["state"].string {
+        case "answered": self = .answered(a["answer"].string, relay: a["relay"].bool)
+        case "dismissed": self = .dismissed(toTodos: a["toTodos"].bool)
+        case "open", "deferred": self = a["held"].bool ? .relaying : .open
+        default: self = .loose
+        }
+    }
+}
+
+/// A question or an ask from the report: a quiet card with a colored tag and
+/// the text selectable. Open, Reply answers it from the composer and Dismiss
+/// (an approval's Decline) closes it; with relay or settled, it says so, with
+/// the answer (settled, the question alone), and only Copy is left.
 struct Callout: View {
     @Environment(AppModel.self) var model
     let icon: String
     let title: String
     let text: String
     let tint: Color
+    var ask: JSON = .null
+    var approval = false
     @StateObject private var hover = Box(false)
 
+    var state: ReportAsk {
+        let id = ask["id"].string
+        return id.isEmpty ? .loose : ReportAsk(ask, mine: model.asks.contains { $0["id"].string == id }, relayed: model.relaying.contains { $0["id"].string == id })
+    }
+
+    /// The tag: icon, words and color, by where it stands.
+    var tag: (String, String, Color) {
+        switch state {
+        case .open, .loose: return (icon, title, tint)
+        case .relaying: return ("arrow.triangle.swap", "With relay", T.accent)
+        case .answered(_, let relay): return ("checkmark", approval ? (relay ? "Approved by relay" : "Approved") : (relay ? "Answered by relay" : "Answered"), T.green)
+        case .dismissed(let later): return (later ? "checklist" : "xmark", later ? "Moved to To-dos" : approval ? "Declined" : "Dismissed", T.text3)
+        }
+    }
+
     var body: some View {
+        let (glyph, label, color) = tag
         VStack(alignment: .leading, spacing: 8.z) {
             HStack(spacing: 6.z) {
-                Image(systemName: icon).font(T.ui(10, .semibold)).foregroundStyle(tint)
+                Image(systemName: glyph).font(T.ui(10, .semibold)).foregroundStyle(color)
                     .frame(width: 18.z, height: 18.z)
-                    .background(Circle().fill(tint.opacity(0.14)))
-                Text(title).font(T.ui(11.5, .semibold)).foregroundStyle(T.text)
+                    .background(Circle().fill(color.opacity(0.14)))
+                Text(label).font(T.ui(11.5, .semibold)).foregroundStyle(T.text)
                 Spacer(minLength: 0)
             }
-            RichText(markdown: text, size: 12.5, color: NT.text2)
-            HStack(spacing: 6.z) {
-                Button { model.quoteIntoComposer(text) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left").font(T.ui(11.5, .medium)) }
-                    .buttonStyle(LButton())
-                    .help("Quote this in the composer to answer it")
-                Button { copyToPasteboard(text); model.say("Copied") } label: { Image(systemName: "doc.on.doc").font(T.ui(11)) }
-                    .buttonStyle(LButton(square: true))
-                    .help("Copy")
-            }
-            .padding(.top, 2.z)
+            RichText(markdown: shown, size: 12.5, color: NT.text2)
+            note
+            buttons.padding(.top, 2.z)
         }
         .padding(12.z)
         .background(RoundedRectangle(cornerRadius: 10.z, style: .continuous).fill(hover.v ? T.hover : T.raised.opacity(0.7)))
         .overlay(RoundedRectangle(cornerRadius: 10.z, style: .continuous).stroke(T.line, lineWidth: 1))
         .hoverBox(hover)
+    }
+
+    /// Settled, its question alone: the why and the options are done with.
+    var shown: String {
+        switch state {
+        case .answered, .dismissed: return text.split(separator: "\n", maxSplits: 1).first.map(String.init) ?? text
+        default: return text
+        }
+    }
+
+    /// The answer it got, or what relay is doing with it.
+    @ViewBuilder var note: some View {
+        switch state {
+        case .answered(let answer, _) where !answer.isEmpty && !approval:
+            Text(inline("Answer: \(answer)")).font(T.ui(12.5, .medium)).foregroundStyle(T.text).fixedSize(horizontal: false, vertical: true)
+        case .relaying:
+            Text("The orchestrator is settling it; anything it leaves comes to your Inbox.").font(T.ui(12)).foregroundStyle(T.text3).fixedSize(horizontal: false, vertical: true)
+        default: EmptyView()
+        }
+    }
+
+    var buttons: some View {
+        HStack(spacing: 6.z) {
+            if state == .open || state == .loose {
+                Button { model.quoteIntoComposer(text) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left").font(T.ui(11.5, .medium)) }
+                    .buttonStyle(LButton())
+                    .help("Quote this in the composer to answer it")
+            }
+            Button { copyToPasteboard(text); model.say("Copied") } label: { Image(systemName: "doc.on.doc").font(T.ui(11)) }
+                .buttonStyle(LButton(square: true))
+                .help("Copy")
+            if state == .open || state == .relaying {
+                Button { Task { await model.decide(ask["id"].string, action: "dismiss") } } label: { Label(approval ? "Decline" : "Dismiss", systemImage: "xmark").font(T.ui(11.5, .medium)) }
+                    .buttonStyle(LButton())
+                    .help(approval ? "Don't make this write" : "Close it: it leaves your Inbox, and the session isn't told")
+            }
+        }
     }
 }
 

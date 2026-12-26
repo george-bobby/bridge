@@ -312,7 +312,14 @@ async function handle(req, res) {
       if (req.method === "POST" && p === "/api/brief") return ok(await harness.brief({ since: String(body.since || "8h"), orchestrator: String(body.orchestrator || ""), runId: String(body.runId || "") }));
       if (req.method === "POST" && p === "/api/explain") return ok(await harness.explain({ orchestrator: String(body.orchestrator || ""), runId: String(body.runId || "") }));
       if (req.method === "POST" && (p === "/api/todos/done" || p === "/api/todos/undo")) {
-        const out = (p === "/api/todos/done" ? tasks.doneTodo : tasks.reopenTodo)(String(body.key || ""));
+        // The app ticks off any and takes one back (Undo); an orchestrator (`bridge todo --done`) ticks off only its own project's, logged in Activity.
+        const key = String(body.key || "");
+        const done = p === "/api/todos/done";
+        const t = done && by && tasks.todos().find((x) => x.key === key && !x.done);
+        const why = t && roster.refuse(by, t.taskId, { self: true });
+        if (why) return forbid(why);
+        const out = (done ? tasks.doneTodo : tasks.reopenTodo)(key);
+        if (done && by) tasks.appendEvent({ taskId: out.taskId, name: "ticked-off", text: `the orchestrator ticked off "${String(out.text).replace(/\s+/g, " ").trim().slice(0, 160)}"` });
         bus.broadcast("inbox", harness.inbox());
         return ok({ todo: out });
       }
@@ -350,6 +357,8 @@ async function handle(req, res) {
             brief: read(pth.brief),
             report: report ? report.text : "",
             parsed: report ? { ...report.parsed, sections: undefined } : null,
+            // Each of its questions and action requests as the Inbox has it: open, with relay, answered (by whom) or dismissed.
+            asks: report ? harness.reportAsks(id, report.parsed) : null,
             paths: pth,
             worktree: meta.worktree && meta.status !== "cleaned" ? await tasks.inspectWorktree(meta.worktree) : null,
             live: jobs.isRunning(id),
@@ -727,8 +736,11 @@ async function handle(req, res) {
         if (rest.mcp !== undefined) projects.checkMcp(rest.mcp);
         harness.setProjectAgent(m[1], agent);
         out = { project: Object.keys(rest).length ? projects.update(m[1], await projectIdentity(rest)) : projects.get(m[1]) };
-      } else if (m && req.method === "POST") out = { project: projects.update(m[1], await projectIdentity(body)) };
-      else if (m && req.method === "DELETE") out = (projects.remove(m[1]), {});
+      } else if (m && req.method === "POST") {
+        out = { project: projects.update(m[1], await projectIdentity(body)) };
+        // Relay off: what it held for the project's orchestrator is yours now.
+        if (body.relay === false) harness.release(projects.orchestratorId(m[1]));
+      } else if (m && req.method === "DELETE") out = (projects.remove(m[1]), {});
       else return sendJson(res, 404, { ok: false, error: `no project route for ${req.method} ${p}` });
       if (req.method !== "GET") {
         memory.connect();

@@ -25,7 +25,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// Dev aid: render every page of the window to PNGs, for checking the UI
     /// without screen-recording permission. `BRIDGE_SNAPSHOT_DIR=/tmp/x Bridge`.
     private func snapshots(to dir: String) {
-        let routes: [(String, Route)] = [("home", .home), ("board", .board), ("sessions", .sessions), ("archived", .sessions), ("pulls", .pulls), ("linear", .linear), ("vercel", .vercel), ("incidents", .incidents), ("granola", .granola), ("datadog", .datadog), ("modal", .modal), ("aws", .aws), ("inbox", .inbox), ("inbox-todos", .inbox), ("inbox-activity", .inbox), ("memory", .memory), ("memory-project", .memory), ("schedules", .schedules), ("schedule-edit", .schedules), ("schedule-new", .schedules), ("slack", .slack), ("usage", .usage), ("settings", .settings), ("compose", .compose), ("settings-general", .settings), ("settings-agents", .settings), ("agents-updating", .settings), ("agents-restarting", .settings), ("agent-config", .settings), ("agent-config-error", .settings), ("agent-config-changed", .settings), ("settings-rules", .settings), ("settings-servers", .settings), ("settings-skills", .settings), ("skill-edit", .settings), ("settings-plugins", .settings), ("settings-tokens", .settings), ("settings-savers", .settings), ("servers-mcp", .settings), ("mcp-tools", .settings), ("mcp-add", .settings), ("settings-sources", .settings), ("settings-projects", .settings), ("settings-connect", .settings), ("connect-qr", .settings), ("settings-shortcuts", .settings), ("settings-advanced", .settings), ("settings-docs", .settings), ("restart", .settings), ("restart-owed", .settings)]
+        var list: [(String, Route)] = [("home", .home), ("board", .board), ("sessions", .sessions), ("archived", .sessions), ("pulls", .pulls), ("linear", .linear), ("vercel", .vercel), ("incidents", .incidents), ("granola", .granola), ("datadog", .datadog), ("modal", .modal), ("aws", .aws), ("inbox", .inbox)]
+        // Inbox tabs: `inbox` (the first), `inbox-<tab>` for each after it.
+        list += InboxTab.allCases.dropFirst().map { ("inbox-\($0.rawValue)", .inbox) }
+        list += [("memory", .memory), ("memory-project", .memory), ("schedules", .schedules), ("schedule-edit", .schedules), ("schedule-new", .schedules), ("slack", .slack), ("usage", .usage), ("settings", .settings), ("compose", .compose), ("settings-general", .settings), ("settings-agents", .settings), ("agents-updating", .settings), ("agents-restarting", .settings), ("agent-config", .settings), ("agent-config-error", .settings), ("agent-config-changed", .settings), ("settings-rules", .settings), ("settings-servers", .settings), ("settings-skills", .settings), ("skill-edit", .settings), ("settings-plugins", .settings), ("settings-tokens", .settings), ("settings-savers", .settings), ("servers-mcp", .settings), ("mcp-tools", .settings), ("mcp-add", .settings), ("settings-sources", .settings), ("settings-projects", .settings), ("settings-connect", .settings), ("connect-qr", .settings), ("settings-shortcuts", .settings), ("settings-advanced", .settings), ("settings-docs", .settings), ("restart", .settings), ("restart-owed", .settings)]
+        let routes = list
         let browser = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_URL"]
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 8_000_000_000)
@@ -463,9 +467,7 @@ struct BridgeCommands: Commands {
                 HotkeyItem(model: model, id: Hotkey.navId(item.label), title: item.label, icon: item.icon)
             }
             Menu {
-                HotkeyItem(model: model, id: "inbox-asks", title: "Asks", icon: "questionmark.bubble")
-                HotkeyItem(model: model, id: "inbox-todos", title: "To-dos", icon: "checklist")
-                HotkeyItem(model: model, id: "inbox-activity", title: "Activity", icon: "clock")
+                ForEach(InboxTab.allCases, id: \.self) { t in HotkeyItem(model: model, id: t.hotkey, title: t.menuTitle, icon: t.icon) }
             } label: { Label("Inbox Tabs", systemImage: "tray") }
             Divider()
             HotkeyItem(model: model, id: "back", title: "Back", icon: "chevron.left")

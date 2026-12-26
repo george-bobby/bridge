@@ -835,11 +835,13 @@ struct EventLine: View {
 
 struct HarnessMessage: View {
     let m: JSON
+    /// What relay settled for the session (an answer, an approved plan) reads as relay's.
+    var relay: Bool { m["text"].string.hasPrefix("[harness] Relay is on") }
     var body: some View {
         VStack(alignment: .leading, spacing: 6.z) {
             HStack(spacing: 6.z) {
-                Image(systemName: "arrow.triangle.turn.up.right.diamond").font(T.ui(10.5))
-                Text("Bridge").font(T.ui(11.5, .medium))
+                Image(systemName: relay ? "arrow.triangle.swap" : "arrow.triangle.turn.up.right.diamond").font(T.ui(10.5))
+                Text(relay ? "Relay" : "Bridge").font(T.ui(11.5, .medium))
                 Spacer()
                 Text(Fmt.clock(m["ts"].double)).font(T.ui(11))
             }

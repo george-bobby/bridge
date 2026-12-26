@@ -1,32 +1,37 @@
 # Inbox and relay
 
-The Inbox holds what Bridge's sessions need from you, and everything they leave for you: nothing waits on you only inside a chat. The sidebar's Inbox row badges the asks that came in since you last looked at Asks, then keeps a quiet count of what still waits, a session's to-dos included. The Dock icon counts what waits if you turn that on in Settings › General › Notifications.
+The Inbox holds what Bridge's sessions need from you, and everything they leave for you: nothing waits on you only inside a chat. The sidebar's Inbox row badges what came into Needs you since you last looked, then keeps a quiet count of what still waits, a session's to-dos included. The Dock icon counts what needs you if you turn that on in Settings › General › Notifications.
 
 ## Tabs
 
-- **Asks**: questions and approvals your sessions are waiting on.
-- **To-dos**: things only you can do, which a session left for you, and asks you dismissed, kept so you can tick them off later.
-- **Activity**: what happened across your sessions, newest first, over the last 3 hours to 3 days, including what relay handled for you.
+- **Needs you**: what a chat can't go on without and relay can't take for you: a question, an approval, a permission card, or a worker that stopped and waits for Resume. Home's Needs you card and the board's Needs you column show the same.
+- **To-dos**: things only you can do, which a session left for you, and asks you moved there, kept so you can tick them off later. They don't block a chat, so they don't count in Needs you or the Dock badge.
+- **Activity**: what happened without you, newest first, over the last 3 hours to 3 days: what relay handled, reports landing, workers resumed. It never counts or badges.
 
 Click any ask or activity row to open its chat. Notes agents propose for a project's memory wait on the Memory page instead: see [Projects and orchestrators](projects.md).
 
 ## Where asks come from
 
-- **A worker's report**: each open question is one ask, with its context and lettered options, one of them marked Recommended. Each action request (a post, a ticket or another write only you can approve) is an approval. Each line under For you (rotate a token, sign in again, restart the app) is a to-do.
-- **The orchestrator**: a question it has for you is an ask, with lettered options when it offers them, and something only you can do is a to-do. Your answer goes back to its chat. Relay never answers these for you, and neither does any session.
+- **A worker's report**: each open question is one ask, with its context and lettered options, one of them marked Recommended. Each action request (a post, a ticket or another write only you can approve) is an approval. Each line under For you (rotate a token, sign in again, restart the app) is a to-do. Notes for the orchestrator or other workers (a branch that needs a rebase, what the combining worker should know) go under the report's Notes and go to the orchestrator, never to your Inbox; one written under For you anyway ("The combining worker should know …", "Tell me when #142 merges") counts as a note.
+- **The orchestrator**: a question it has for you is an ask, with lettered options when it offers them, and something only you can do is a to-do. Your answer goes back to its chat. Relay never answers these for you, and neither does any session. Ask the orchestrator to clean up and it can dismiss a worker's ask or tick off a to-do that's done or was filed by mistake, in its own project only; each one shows in Activity.
 - **A chat without a report**: a chat you imported, or any chat that isn't a worker, that ends its turn asking you something (a question, or a list under "Decisions for you") is an ask, and shows on the board as needing you. Your answer goes back as its next message; its next turn, however it starts, settles the ask.
-- **Live cards**: a session waiting on an approval, a question or a plan shows the card in its chat and in Asks.
-- **Stopped workers**: a worker cut off before it finished, for example by a restart, asks to be resumed.
+- **Live cards**: a session waiting on an approval, a question or a plan shows the card in its chat and in Needs you.
+- **Stopped workers**: a worker cut off before it finished, for example by a restart, asks to be resumed. With relay on, Bridge resumes a lost worker itself, so it shows only in Activity.
+
+Only what a report still asks is an ask: a question (it asks something, or offers options) with no option already taken. A statement, a decision the worker already took ("Small decision taken: …", an option marked "(taken)", "I went with A", "Settled by relay: …") and the lines under a "None open." lead-in file nothing. A report that says blocked or needs-input but asks you nothing files nothing either: a worker waiting on other workers isn't waiting on you.
 
 A rewritten report keeps the asks and to-dos it still lists and drops the rest. An ask you've answered or dismissed, or a to-do you've ticked off, doesn't come back.
+
+A worker's report also shows in its Details panel, each question and action request as a card that says where it stands: open, with Reply and Dismiss (Decline for an approval); With relay, while the orchestrator settles it; Answered by relay or Answered, with the answer; Dismissed or Moved to To-dos. In the chat, what relay sent the worker is marked Relay.
 
 ## Answering
 
 - **Pick an option**: it goes back as written (for example `B) Per IP`), with anything you typed below it.
 - **Type an answer** and send it.
-- **Approve** or **Decline** an action request: the session makes the write only after you approve it, and its own permission mode may ask you once more before it goes out.
+- **Approve** or **Decline** an action request: the session makes the write only after you approve it, and its own permission mode may ask you once more before it goes out. A declined one is gone.
 - **Allow** or **Deny** a permission card. Always allow, when offered, trusts the rule the agent proposed for calls like it.
 - **Resume** a stopped worker, with an optional note.
+- **×** dismisses a question or a stopped worker: it leaves the Inbox, and the session isn't told. The card in the chat's Details panel has Dismiss too.
 - **⋯**: Remind me tomorrow, or Move to To-dos. The ask waits in To-dos until you tick it off.
 
 Your answer goes to the session as written, and its next turn picks it up. A to-do you tick off is done: the session isn't told. Ticked one off by mistake? **Undo** in the message that says it's done puts it back.
@@ -35,9 +40,9 @@ Your answer goes to the session as written, and its next turn picks it up. A to-
 
 Right-click Inbox in the sidebar, or click ⋯ in the Inbox's header:
 
-- **Mark All as Read**: clears the badge and the notifications those asks sent, without answering anything. The asks stay, as the quiet count.
+- **Mark All as Read**: clears the badge and the notifications what's in Needs you sent, without answering anything. It all stays, as the quiet count.
 - **Approve All**: allows each permission prompt Claude Code raised on its own, once. Slack, Linear and doc writes, merges, force-pushes, deletions and action requests always stay for you to approve one by one.
-- **Deny All**: denies every permission prompt and declines every action request, which moves to To-dos.
+- **Deny All**: denies every permission prompt and declines every action request.
 - **Answer All with Recommended**: answers each question that has a recommended option with that option, as if you picked it. Questions without one stay.
 
 Each menu item shows how many asks it acts on. One with nothing to act on is greyed out, with why under its name. All but Mark All as Read ask first, listing what they act on and what they leave, and act only on what they listed: an ask that arrives meanwhile waits for you. A plan waiting in a chat is never approved in bulk: open the chat to review it.
@@ -70,11 +75,11 @@ Other agents rely on their own sandboxes and permissions: Bridge's guard doesn't
 
 Relay is the switch in the orchestrator panel's header. It decides whether the project's workers run on their own, or wait for you.
 
-- **On**: nothing workers ask waits for you except a Slack post. Claude workers start in Accept edits, so Bridge sees and decides everything they ask: it allows their commands, approves their plans so they go on to build, sends their Linear and doc writes (Gmail counts as Slack; Notion, Google Calendar, Drive, Docs and Sheets count as docs), and refuses the hard limits (a force-push that could reach `main`, deleting data, admin merges) with the reason. A Slack post still shows you its exact text and waits for your OK. Workers on other agents start in their full-access mode (Cursor can't ask, and Codex and Devin would ask about every push), so only their instructions keep their Slack posts as drafts for you. Workers leave merging to the orchestrator unless the project's automation lets them merge (Settings › Projects). Their outcomes go to the orchestrator (a report, a worker that changed code without one, crashed or ran out of usage), which relays each in a few lines, answers their questions and merges green PRs. What relay handles is already done, so it never asks for you: no Asks count, badge or notification. Each decision is a relay row in Activity, with its chat's name: a plan approved, a question answered, a merge, a refusal, a relaunch, or a Linear or doc write with its exact text (the first 2,000 characters). Click a row to open its chat. Routine commands aren't listed: the chat shows them.
-- **Off**: approvals and questions wait for you, in Asks and as cards in their chats.
+- **On**: nothing workers ask waits for you except a Slack post. Claude workers start in Accept edits, so Bridge sees and decides everything they ask: it allows their commands, approves their plans so they go on to build, sends their Linear and doc writes (Gmail counts as Slack; Notion, Google Calendar, Drive, Docs and Sheets count as docs), and refuses the hard limits (a force-push that could reach `main`, deleting data, admin merges) with the reason. A Slack post still shows you its exact text and waits for your OK. Workers on other agents start in their full-access mode (Cursor can't ask, and Codex and Devin would ask about every push), so only their instructions keep their Slack posts as drafts for you. Workers leave merging to the orchestrator unless the project's automation lets them merge (Settings › Projects). Their outcomes go to the orchestrator (a report, a worker that changed code without one, crashed or ran out of usage), which relays each in a few lines, answers their questions and merges green PRs. A report question with a recommended option (however the worker marks it: "(recommended)", "(recommended, clean cutover)", "Recommended: …") gets that option at once; the rest are relay's while the orchestrator works through them, out of Needs you, and one it leaves comes to Needs you as new, with a notification. A question that would delete, rewrite or publish your data (its recommended option, or any option when none is recommended), or that the worker says is your call, is never relay's: it's in Needs you at once, and the orchestrator can't answer it for you. What relay handles is already done, so it never asks for you: no Needs you count, badge or notification. Each decision is a relay row in Activity, with its chat's name: a plan approved, a question answered, a merge, a refusal, a relaunch, or a Linear or doc write with its exact text (the first 2,000 characters). Click a row to open its chat. Routine commands aren't listed: the chat shows them.
+- **Off**: approvals and questions wait for you, in Needs you and as cards in their chats.
 
 Relay covers every worker in the project, the ones you start yourself too; the orchestrator's own chat is always yours. A worker started in another mode keeps it (the orchestrator starts large or risky work in Plan mode), and a worker keeps its mode when you flip relay.
 
 ## Notifications
 
-Settings › General › Notifications picks the macOS notifications Bridge sends: when a session needs you (a card, the orchestrator's question or to-do, a chat that ends asking you), when a worker reports (with the to-dos its report leaves you; with relay on, those to-dos still notify you, under "when a session needs you"), when something new reaches you on Slack, when an agent proposes a memory (once per note; clicking it opens the Memory page's Requests), and the Dock badge. Each item notifies once, when it arrives. The Dock badge counts the asks, permission cards, chats waiting on you and the to-dos sessions left you, until you deal with each; asks you moved to To-dos yourself don't count. Banner style and sound are set in System Settings › Notifications. Notifications need the installed app (`npm run app`).
+Settings › General › Notifications picks the macOS notifications Bridge sends: when a session needs you (a card, the orchestrator's question or to-do, a chat that ends asking you), when a worker reports (with the to-dos its report leaves you; with relay on, those to-dos still notify you, under "when a session needs you"), when something new reaches you on Slack, when an agent proposes a memory (once per note; clicking it opens the Memory page's Requests), and the Dock badge. Each item notifies once, when it arrives. The Dock badge counts what needs you (questions, approvals, permission cards, stopped workers and chats waiting on you), until you deal with each; to-dos don't count. Banner style and sound are set in System Settings › Notifications. Notifications need the installed app (`npm run app`).

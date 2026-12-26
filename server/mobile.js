@@ -1,7 +1,7 @@
 /**
  * The browser Inbox: a listener of its own, off until Settings › Connect
  * turns it on, serving a few small pages to any browser on your network, as a simple
- * browser interface. It is the Inbox in five tabs: Asks (permission
+ * browser interface. It is the Inbox in five tabs: Needs you (permission
  * cards, live questions and plans, the Inbox's asks), To-dos, Activity,
  * Memory, and Chats, where a message box reaches any project's orchestrator
  * or any chat. All of it plain HTML forms.
@@ -448,21 +448,25 @@ function tomorrow() {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 
-/** An Inbox ask: answer it (an option, words, an approval, Resume), put it off to tomorrow, or dismiss it to To-dos. */
+/** An Inbox ask: answer it (an option, words, an approval, Resume), put it off to tomorrow, move it to To-dos, or dismiss it. */
 async function decide(form, device) {
   const id = String(form.get("id") || "");
   const d = /^[A-Za-z0-9-]+$/.test(id) ? tasks.openDecisions().find((x) => x.id === id) : null;
   if (!d) throw new Error("That one was already answered.");
-  const action = ["dismiss", "defer"].includes(form.get("action")) ? form.get("action") : "answer";
+  const action = ["dismiss", "defer", "todo"].includes(form.get("action")) ? form.get("action") : "answer";
   const pick = String(form.get("pick") || "").trim();
   const note = String(form.get("note") || "").trim();
-  const said = action === "defer" ? tomorrow() : action === "dismiss" ? "" : pick && note ? `${pick}\n${note}` : pick || note;
+  const said = action === "defer" ? tomorrow() : action !== "answer" ? "" : pick && note ? `${pick}\n${note}` : pick || note;
   await harness.decide(id, { answer: said.slice(0, 8000), action });
   bus.broadcast("inbox", harness.inbox());
   const q = `"${clip(tasks.parseAsk(d.text).question, 100, "…")}"`;
-  if (action === "dismiss") {
-    record(d.taskId, device, `dismissed ${q}`);
+  if (action === "todo") {
+    record(d.taskId, device, `moved ${q} to To-dos`);
     return "Moved to To-dos";
+  }
+  if (action === "dismiss") {
+    record(d.taskId, device, `${d.kind === "action" ? "declined" : "dismissed"} ${q}`);
+    return d.kind === "action" ? "Declined" : "Dismissed";
   }
   if (action === "defer") {
     record(d.taskId, device, `put off ${q} until tomorrow`);
@@ -538,7 +542,7 @@ function titleFor(id) {
   return p ? `${p.name}'s orchestrator` : harness.titleOf(id);
 }
 
-/** The Inbox as the Mac shows it, plus live questions and plans in Asks; `stamp` changes when any of it does. */
+/** The Inbox as the Mac shows it, plus live questions and plans in Needs you; `stamp` changes when any of it does. */
 function box() {
   const ib = harness.inbox();
   const live = jobs.liveAsks().filter((a) => a.tool === "AskUserQuestion" || a.tool === "ExitPlanMode");
@@ -704,7 +708,8 @@ function decisionCard(d, ctx) {
       : d.kind === "resume"
         ? button("Resume", { name: "action", value: "answer", tone: "primary" })
         : button("Send", { name: "action", value: "answer", tone: options.length ? "" : "primary" });
-  const later = `${button("Remind me tomorrow", { name: "action", value: "defer", tone: "small" })}${d.kind === "action" ? "" : button("Move to To-dos", { name: "action", value: "dismiss", tone: "small" })}`;
+  // Decline is an approval's dismiss; a stopped session has nothing to keep in To-dos.
+  const later = `${button("Remind me tomorrow", { name: "action", value: "defer", tone: "small" })}${d.kind === "resume" ? "" : button("Move to To-dos", { name: "action", value: "todo", tone: "small" })}${d.kind === "action" ? "" : button("Dismiss", { name: "action", value: "dismiss", tone: "small" })}`;
   return `<section class="card">${top(label, tone, d.title, d.taskId, d.createdAt)}
 <h2>${esc(d.question || d.text)}</h2>${d.detail ? `<p class="muted pre">${esc(d.detail)}</p>` : ""}<p class="hint">${esc(hint)}</p>
 ${form(ctx, "/m/decide", { id: d.id }, `${picks}${note(placeholder)}<div class="row">${main}</div><div class="row sub">${later}${openChat(ctx.chat ? "" : d.taskId)}</div>`)}</section>`;
@@ -712,7 +717,7 @@ ${form(ctx, "/m/decide", { id: d.id }, `${picks}${note(placeholder)}<div class="
 
 const askCard = (a, ctx) => (a.tool === "AskUserQuestion" ? questionCard(a, ctx) : a.tool === "ExitPlanMode" ? planCard(a, ctx) : permissionCard(a, ctx));
 
-/** A to-do (Inbox.swift TodoRow): something only you can do, or an ask you dismissed; tick it off once it's done or decided. */
+/** A to-do (Inbox.swift TodoRow): something only you can do, or an ask you moved here; tick it off once it's done or decided. */
 function todoCard(t, ctx) {
   const kind = t.kind === "todo" ? ["To-do", "green"] : t.kind === "action" ? ["Approval", "orange"] : ["Question", "blue"];
   return `<section class="card">${top(kind[0], kind[1], t.title ? `From ${t.title}` : "", t.taskId, t.createdAt)}
@@ -836,7 +841,7 @@ const JS = `(function () {
 })();`;
 
 const TABS = [
-  ["asks", "/m", "Asks"],
+  ["asks", "/m", "Needs you"],
   ["todos", "/m/todos", "To-dos"],
   ["activity", "/m/activity", "Activity"],
   ["memory", "/m/memory", "Memory"],
@@ -885,14 +890,14 @@ function asksPage(res, who, url) {
   const ib = box();
   const ctx = { token: who.token, back: "/m" };
   const cards = [...ib.asks.map((a) => askCard(a, ctx)), ...ib.decisions.map((d) => decisionCard(d, ctx))];
-  const body = lead("Questions and approvals your sessions are waiting on. Answer here, or tap a card's title to open its chat.") + (cards.length ? cards.join("\n") : empty("You're all caught up", "When a session needs an answer or your OK, it lands here."));
-  page(res, { title: ib.counts.asks ? `${ib.counts.asks} waiting` : "Asks", body, who, ib, tab: "asks", url });
+  const body = lead("What a chat can't go on without: questions and approvals relay can't take. Answer here, or tap a card's title to open its chat.") + (cards.length ? cards.join("\n") : empty("Nothing needs you", "When a chat can't go on without your answer or your OK, it lands here."));
+  page(res, { title: ib.counts.asks ? `${ib.counts.asks} need you` : "Needs you", body, who, ib, tab: "asks", url });
 }
 
 function todosPage(res, who, url) {
   const ib = box();
   const ctx = { token: who.token, back: "/m/todos" };
-  const body = lead("What only you can do, and asks you dismissed to come back to. Mark one done once it is; tap its title to open its chat.") + (ib.todos.length ? ib.todos.map((t) => todoCard(t, ctx)).join("\n") : empty("Nothing to do", "What a session leaves you to do, and asks you dismiss, wait here until you tick them off."));
+  const body = lead("What only you can do, and asks you moved here to come back to. Mark one done once it is; tap its title to open its chat.") + (ib.todos.length ? ib.todos.map((t) => todoCard(t, ctx)).join("\n") : empty("Nothing to do", "What a session leaves you to do, and asks you move here, wait until you tick them off."));
   page(res, { title: "To-dos", body, who, ib, tab: "todos", url });
 }
 
