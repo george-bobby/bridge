@@ -601,8 +601,17 @@ function stream(req, res, device) {
 
 const STAMPS = ["inbox", "workers", "events"];
 
+/** Each chat's status as the last `runs` event had it: one that moves reloads its open chat page too. */
+const statuses = new Map();
+
 /** Every bus event (bus.listen): the ones that move the Inbox, the workers or a chat, coalesced. */
 function changed(event, data) {
+  if (event === "runs" && data && Array.isArray(data.runs)) {
+    for (const r of data.runs) {
+      if (streams.size && statuses.has(r.runId) && statuses.get(r.runId) !== r.status) chats.add(String(r.runId));
+      statuses.set(r.runId, r.status);
+    }
+  }
   if (!streams.size) return;
   if ((event === "message" || event === "run-updated") && data && data.runId) chats.add(String(data.runId));
   else if (!["inbox", "ask", "jobs", "runs", "outcome", "mobile"].includes(event)) return;

@@ -276,7 +276,8 @@ async function turn(said) {
   };
   if (d.hang) {
     await spell("th1", 50, "gh pr checks 1");
-    await Promise.race([sleep(Number([].concat(d.hang)[0]) * 1000), new Promise((r) => (abortWait = r))]);
+    // Interrupted during that first call: no second wait to sit through.
+    if (!interrupted) await Promise.race([sleep(Number([].concat(d.hang)[0]) * 1000), new Promise((r) => (abortWait = r))]);
     abortWait = null;
   }
   if (d.poll) {

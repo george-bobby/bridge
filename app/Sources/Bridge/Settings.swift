@@ -868,6 +868,10 @@ struct AgentSettings: View {
 
     var list: some View {
         VStack(alignment: .leading, spacing: 0) {
+            // A check, update or restart the server refused, or a read that failed: said where the rows are, with Retry.
+            if !upgrades.error.isEmpty {
+                LoadError(title: "Agent updates didn't answer", message: upgrades.error, compact: true) { Task { await upgrades.load() } }.padding(.bottom, 12.z)
+            }
             SSection(title: "Installed agents", detail: headerDetail) {
                 ForEach(AgentKind.allCases.filter { Prefs.hit(q, $0.label, "agent installed version config settings file edit update upgrade check latest restart reload mcp plugins skills") }) { a in
                     agentRow(a)

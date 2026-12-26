@@ -447,6 +447,8 @@ final class AppModel {
     var awaiting: Set<String> = []
     var defaultWorkdir = ""
     var bridgeRoot = ""
+    /// The server is the demo (`npm run demo`): snapshot pages that act (an update, a restart) act only on it.
+    var demoServer = false
     var projects: [Project] = [] {
         didSet { if !projects.isEmpty, project(panelProject) == nil { panelProject = AppModel.rootId } }
     }
@@ -636,7 +638,11 @@ final class AppModel {
     /// Settings › General › Show tool calls in full: off, a run of tool calls
     /// folds into one line (`ToolFold`, Fold.swift).
     var toolsInFull = UserDefaults.standard.bool(forKey: "chat.toolsInFull") {
-        didSet { UserDefaults.standard.set(toolsInFull, forKey: "chat.toolsInFull") }
+        didSet {
+            UserDefaults.standard.set(toolsInFull, forKey: "chat.toolsInFull")
+            // A chat trimmed to the other way's row count may hold too little for this one: its next load reads its end again.
+            if oldValue != toolsInFull { for b in boxes.values { b.stamp = "" } }
+        }
     }
     /// Settings › General › Keep the Mac awake (`Awake`).
     var keepAwake = UserDefaults.standard.bool(forKey: "mac.keepAwake") {
@@ -1672,6 +1678,7 @@ final class AppModel {
         awaiting = Set(s["jobs"]["awaiting"].array.map(\.string))
         defaultWorkdir = s["meta"]["workdir"].string
         bridgeRoot = s["meta"]["root"].string
+        demoServer = s["meta"]["demo"].bool
         if !bridgeRoot.isEmpty {
             UserDefaults.standard.set(bridgeRoot, forKey: "bridge.root")
             needsRoot = false

@@ -194,7 +194,7 @@ function snapshot() {
   return {
     config,
     jobs: { running: jobs.runningIds(), awaiting: jobs.awaitingIds() },
-    meta: { workdir: jobs.resolveWorkdir(), root: ROOT, head: HEAD, projects: projects.withRoot() },
+    meta: { workdir: jobs.resolveWorkdir(), root: ROOT, head: HEAD, projects: projects.withRoot(), demo: !!env.demo },
     restart: restart.view(),
   };
 }

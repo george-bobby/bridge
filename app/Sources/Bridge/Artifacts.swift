@@ -123,6 +123,12 @@ extension AppModel {
             if !isChatRoute { selectProject(project(ofOrchestrator: runId)) }
         } else if isChatRoute, let j = panes.firstIndex(where: { $0.run == runId && $0.tab.hasPrefix("art-") }) {
             focusPane(j)
+        } else if isChatRoute, panes.indices.contains(focusedPane), panes[focusedPane].run != runId {
+            // The pane in front takes it, even when another pane shows that chat: the chat stays on screen there.
+            let at = panes[focusedPane].id
+            dropInPane(run: runId, tab: "art-\(id)", at: at, edge: .center)
+            if let j = pane(at) { focusPane(j) }
+            return
         } else {
             open(runId)
         }

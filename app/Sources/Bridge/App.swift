@@ -158,10 +158,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 if name == "servers-mcp" || ComposerData.shared.snapshotOpen == "mcp-worker" { ComposerData.shared.snapshotOpen = name == "servers-mcp" ? "mcp-worker" : "" }
                 // Settings › Agents with Claude's config open in its editor (Config.swift `snapshot`).
                 if name.hasPrefix("agent-config") { model.settingsPane = "agents"; Task { await AgentConfigStore.shared.snapshot(name, model) } } else if AgentConfigStore.shared.open != nil { AgentConfigStore.shared.close() }
-                // Settings › Agents with Claude's update under way (the demo plays one out, demo.upgrades).
-                if name == "agents-updating" { model.settingsPane = "agents"; Task { await UpgradeStore.shared.install(.claude) } }
-                // Settings › Agents with Devin restarting for the chat that predates its MCP change (demo.upgrades).
-                if name == "agents-restarting" { model.settingsPane = "agents"; Task { await UpgradeStore.shared.restart(.devin) } }
+                // Settings › Agents with Claude's update under way (the demo plays one out, demo.upgrades): only on the demo, never a real install.
+                if name == "agents-updating" { model.settingsPane = "agents"; if model.demoServer { Task { await UpgradeStore.shared.install(.claude) } } }
+                // Settings › Agents with Devin restarting for the chat that predates its MCP change (demo.upgrades): only on the demo, never real sessions.
+                if name == "agents-restarting" { model.settingsPane = "agents"; if model.demoServer { Task { await UpgradeStore.shared.restart(.devin) } } }
                 // Settings › Skills with a skill open in its editor.
                 if name == "skill-edit" { model.settingsPane = "skills"; model.editSkill = "" }
                 model.mcpSheet = name == "mcp-add" ? .add(.claude) : nil

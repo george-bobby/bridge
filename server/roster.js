@@ -130,7 +130,7 @@ const outside = (what, project, orch) => `${what} is in project ${project || pro
  * Why orchestrator `by` may not act on chat `id` (every bin/bridge write that
  * names a chat), or "" when it may: the chat must be in its scope (its
  * project, or any for the default one), never another orchestrator, and
- * itself only where `self` allows (its own artifact, agent or asks).
+ * itself only where `self` allows (its own agent or asks).
  */
 function refuse(by, id, { self = false } = {}) {
   const o = orchestrator(by);

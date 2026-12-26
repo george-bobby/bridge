@@ -30,7 +30,12 @@ final class UpgradeStore: ObservableObject {
     }
 
     func refresh() async {
-        if let j = try? await API.get("/api/agents/upgrades") { data = j }
+        do {
+            data = try await API.get("/api/agents/upgrades")
+            error = ""
+        } catch {
+            self.error = (error as? APIError)?.message ?? error.localizedDescription
+        }
     }
 
     func check(_ a: AgentKind? = nil) async { await ask("check", a) }
