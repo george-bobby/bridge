@@ -219,6 +219,8 @@ const st = JSON.parse(fs.readFileSync(${JSON.stringify(state)}, "utf8"));
 const say = (o) => { console.log(JSON.stringify(o)); process.exit(0); };
 if (args[0] === "api" && args[1] === "/v2/user") say({ user: { username: "ada", version: "northstar", defaultTeamId: "team_own" } });
 if (args[0] === "api" && args[1] === "/v2/teams" && st.teamsDown) { console.error("Error: the teams couldn't be read"); process.exit(1); }
+if (args[0] === "api" && args[1] === "/v2/user" && st.noTeams) say({ user: { username: "ada", version: "northstar" } });
+if (args[0] === "api" && args[1] === "/v2/teams" && st.noTeams) say({ teams: [] });
 if (args[0] === "api" && args[1] === "/v2/teams") say({ teams: [{ id: "team_acme", slug: "acme", name: "Acme" }, { id: "team_own", slug: "adas-projects", name: "Ada's projects" }, { id: "team_sso", slug: "corp", name: "Corp", saml: { enforced: true } }, { id: "team_locked", slug: "locked", name: "Locked" }] });
 if (args[0] === "api" && args[1] === "/v9/projects" && scope === "corp") { console.error("Error: SAML re-authentication is required for corp scope, but … non-interactive"); process.exit(1); }
 if (args[0] === "api" && args[1] === "/v9/projects/bridge-artifacts") say({ targets: { production: { alias: ["bridge-artifacts-" + scope + "-git-main.vercel.app", "bridge-artifacts-" + scope + ".vercel.app"] } } });
@@ -278,6 +280,11 @@ process.exit(1);`,
     fs.writeFileSync(state, JSON.stringify({ ...st, teamsDown: true }));
     await share.targets({ refresh: true });
     await assert.rejects(share.publish(run, step.id, { to: "", team: "adas-projects" }), (e) => e.team === undefined && /couldn't be read/.test(e.message));
+    assert.equal(deploys(), before + 2, "nothing more deployed");
+    // Read fine, but no team at all: no destination, and nothing to ask about either.
+    fs.writeFileSync(state, JSON.stringify({ ...st, noTeams: true }));
+    await share.targets({ refresh: true });
+    await assert.rejects(share.publish(run, step.id, { to: "", team: "adas-projects" }), (e) => e.team === undefined && /no Vercel team to share to/.test(e.message));
     assert.equal(deploys(), before + 2, "nothing more deployed");
     fs.writeFileSync(state, JSON.stringify(st));
     await share.targets({ refresh: true });

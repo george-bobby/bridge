@@ -2266,17 +2266,18 @@ test("relay leaves you a question that deletes, rewrites or publishes your data,
   await waitFor(idle(orch), 15000, "orchestrator idle");
 });
 
-test("an orchestrator kept open for background work leaves you what relay held once its turns are done, not when the process exits", async (t0) => {
+test("an orchestrator kept open for later work leaves you what relay held once its turns are done, not when the process exits", async (t0) => {
   const project = await relay(true);
   t0.after(() => relay(false));
   const orch = (await api("POST", `/api/projects/${project.id}/orchestrator`, {})).runId;
   await waitFor(idle(orch), 15000, "orchestrator idle");
-  assert.equal((await api("POST", `/api/runs/${orch}/followup`, { text: "stub:background=40" })).ok, true);
+  // A /loop's prompt due in a minute keeps its process open between turns.
+  assert.equal((await api("POST", `/api/runs/${orch}/followup`, { text: "stub:loop=60" })).ok, true);
   const w = await spawnTask("held, orchestrator in the background", "stub:report=needs-input\nstub:question=Keep the beta flag?");
   const left = await waitFor(async () => (await api("GET", "/api/inbox")).decisions.find((d) => d.taskId === w.taskId), 20000, "released at the relay turn's end");
   assert.ok(!left.heldBy && left.askedAt);
   assert.ok(relayLines().some((e) => e.taskId === w.taskId && e.text === 'left "Keep the beta flag?" for you'), "held, then left for you");
-  assert.equal((await api("GET", "/api/state")).jobs.running.includes(orch), true, "its process still runs its background work");
+  assert.equal((await api("GET", "/api/state")).jobs.running.includes(orch), true, "its process is still open for its loop");
   await api("POST", `/api/runs/${orch}/stop`, {});
   await waitFor(idle(orch), 15000, "orchestrator stopped");
   await api("POST", `/api/decisions/${left.id}`, { action: "dismiss" });

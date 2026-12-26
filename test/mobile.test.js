@@ -335,6 +335,31 @@ test("a page's stamps match what the stream sends for the same state, so nothing
   await waitFor(async () => !(await api("GET", "/api/state")).jobs.running.includes(live.taskId), 15000, "done");
 });
 
+test("an open chat hears its status move, the first move after the server started included", async () => {
+  const t = await api("POST", "/api/tasks", { repo: REPO, title: "status moves", brief: "x", start: false });
+  const html = (await page(`/m/chat/${t.taskId}`, { cookie })).text;
+  const shown = /data-status="([^"]*)"/.exec(html)[1];
+  const want = shown === "review" ? "progress" : "review";
+  const heard = new Promise((resolve) => {
+    const req = http.request({ host: "127.0.0.1", port: MOBILE, path: "/m/events", headers: { Host: `192.168.1.20:${MOBILE}`, Cookie: cookie } }, (res) => {
+      let buf = "";
+      res.on("data", (c) => {
+        buf += c;
+        if (buf.includes(`event: status\ndata: ${t.taskId} ${want}\n`)) {
+          req.destroy();
+          resolve(true);
+        }
+      });
+    });
+    req.on("error", () => {});
+    req.end();
+    setTimeout(() => (req.destroy(), resolve(false)), 8000);
+  });
+  await new Promise((r) => setTimeout(r, 300));
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/status`, { status: want })).ok, true);
+  assert.equal(await heard, true, "the page compares it with the status it shows, and reloads");
+});
+
 test("workers and a chat read back; revoke and off end the pairing", async () => {
   const w = await page("/m/chats", { cookie });
   assert.match(w.text, /ticket write/);

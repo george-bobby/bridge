@@ -15,6 +15,8 @@ final class UpgradeStore: ObservableObject {
     /// Asked and not yet answered: "check" or "install", per agent ("" is all of them).
     @Published var asking: Set<String> = []
     @Published var error = ""
+    /// The request that failed, for Retry to send again; nil when it was a read.
+    private var failed: (what: String, agent: AgentKind?)? = nil
 
     func row(_ a: AgentKind) -> JSON { data["agents"].array.first { $0["id"].string == a.rawValue } ?? .null }
     var rows: [JSON] { data["agents"].array }
@@ -30,12 +32,18 @@ final class UpgradeStore: ObservableObject {
     }
 
     func refresh() async {
+        failed = nil
         do {
             data = try await API.get("/api/agents/upgrades")
             error = ""
         } catch {
             self.error = (error as? APIError)?.message ?? error.localizedDescription
         }
+    }
+
+    /// Retry: the request that failed, sent again; else the rows read again.
+    func retry() async {
+        if let f = failed { await ask(f.what, f.agent) } else { await load() }
     }
 
     func check(_ a: AgentKind? = nil) async { await ask("check", a) }
@@ -50,8 +58,10 @@ final class UpgradeStore: ObservableObject {
         do {
             data = try await API.post("/api/agents/upgrades/\(what)", a.map { ["agent": $0.rawValue] } ?? [:])
             error = ""
+            failed = nil
         } catch {
             self.error = (error as? APIError)?.message ?? error.localizedDescription
+            failed = (what, a)
         }
     }
 

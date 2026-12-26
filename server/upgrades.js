@@ -434,7 +434,8 @@ function tick() {
     const no = auto ? optOut(id) : {};
     if (auto && (!autoOn() || no.off || no.manual)) {
       want.delete(id);
-      rows.get(id).state = "";
+      // Only the request's own state: a check or a restart under way keeps its own.
+      if (rows.get(id).state === "waiting") rows.get(id).state = "";
       announce();
       continue;
     }

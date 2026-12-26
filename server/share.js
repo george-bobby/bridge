@@ -151,6 +151,7 @@ async function publish(runId, id, { to = "", team = null, file = "" } = {}) {
   // Vercel's teams that couldn't be read are that error, never a "changed" team to ask about.
   const found = to || gist ? null : (await targets()).vercel || {};
   if (found && found.error) throw new Error(found.error);
+  if (found && !found.team) throw new Error("there's no Vercel team to share to: pick one in Settings › Sources › Vercel");
   const dest = to || (gist ? "gist" : `vercel:${found.team || ""}`);
   if (dest === "gist" ? !gist : !/^vercel:/.test(dest) || gist) throw new Error(gist ? "Markdown and Mermaid share as a gist" : "pages, SVG, images and PDFs share on Vercel");
   if (team !== null && dest.startsWith("vercel:") && dest !== `vercel:${team}`) throw Object.assign(new Error(`pages now share to ${dest.slice(7) || "no team"}${team ? `, not ${team}` : ""}`), { team: dest.slice(7) });

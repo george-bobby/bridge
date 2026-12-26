@@ -601,15 +601,17 @@ function stream(req, res, device) {
 
 const STAMPS = ["inbox", "workers", "events"];
 
-/** Each chat's status as the last `runs` event had it: one that moves reloads its open chat page too. */
+/** Each chat's status as the last `runs` event had it, and the ones that moved since the last flush: sent as `status` events, which an open chat page compares with the status it shows. */
 const statuses = new Map();
+const moved = new Map();
 
 /** Every bus event (bus.listen): the ones that move the Inbox, the workers or a chat, coalesced. */
 function changed(event, data) {
   if (event === "runs" && data && Array.isArray(data.runs)) {
     for (const r of data.runs) {
-      if (streams.size && statuses.has(r.runId) && statuses.get(r.runId) !== r.status) chats.add(String(r.runId));
+      if (statuses.get(r.runId) === r.status) continue;
       statuses.set(r.runId, r.status);
+      if (streams.size) moved.set(String(r.runId), String(r.status || ""));
     }
   }
   if (!streams.size) return;
@@ -623,6 +625,8 @@ function flush() {
   const stamps = stampsNow();
   const ids = [...chats];
   chats.clear();
+  const statusNow = [...moved].map(([id, s]) => `${id} ${s}`);
+  moved.clear();
   // A browser that expired (90 days unused) hears nothing more.
   const paired = new Set(read().devices.map((d) => d.id));
   for (const st of [...streams]) {
@@ -632,6 +636,7 @@ function flush() {
     }
     for (const key of STAMPS) if (st[key] !== stamps[key]) send(st, key, (st[key] = stamps[key]));
     for (const id of ids) send(st, "chat", id);
+    for (const s of statusNow) send(st, "status", s);
   }
 }
 
@@ -834,6 +839,7 @@ const JS = `(function () {
     if (b.getAttribute("data-workers") !== null) es.addEventListener("workers", differs("data-workers"));
     if (b.getAttribute("data-events") !== null) es.addEventListener("events", differs("data-events"));
     if (run) es.addEventListener("chat", function (e) { if (e.data === run) reload(); });
+    if (run) es.addEventListener("status", function (e) { var i = e.data.lastIndexOf(" "); if (e.data.slice(0, i) === run && e.data.slice(i + 1) !== b.getAttribute("data-status")) reload(); });
   }
   connect();
   setInterval(function () {
@@ -1009,7 +1015,7 @@ function chatPage(res, who, url, id, draft = {}) {
   const turns = run.messages.filter((m) => m.text || m.role === "assistant").slice(-15).map(turn).join("\n");
   const asks = [...ib.asks.filter((a) => a.runId === id).map((a) => askCard(a, ctx)), ...ib.decisions.filter((d) => d.taskId === id).map((d) => decisionCard(d, ctx))].join("\n");
   const compose = `<section class="card">${draft.err ? `<div class="flash err">${esc(draft.err)}</div>` : ""}${form(ctx, "/m/send", { run: id }, `<textarea name="text" rows="3" placeholder="${esc(`Message ${clip(title, 60, "…")}`)}">${esc(draft.text || "")}</textarea><div class="row">${button("Send", { tone: "primary" })}</div>`)}<p class="hint">${live ? "A turn is running: this goes in once it ends." : "It starts the chat's next turn."}</p></section>`;
-  page(res, { title, body: `${head}${turns || '<p class="hint">Nothing here yet.</p>'}${asks}${compose}`, who, ib, tab: "chats", url, attrs: { "data-run": id }, self: `/m/chat/${id}`, status: draft.status || 200 });
+  page(res, { title, body: `${head}${turns || '<p class="hint">Nothing here yet.</p>'}${asks}${compose}`, who, ib, tab: "chats", url, attrs: { "data-run": id, "data-status": (store.runSummary(id) || {}).status || "" }, self: `/m/chat/${id}`, status: draft.status || 200 });
 }
 
 module.exports = { boot, status, setEnabled, newCode, revoke, stop, PORT };

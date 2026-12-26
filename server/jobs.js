@@ -1011,7 +1011,7 @@ function takePending(runId) {
   const all = q.splice(0, mine === 0 ? 1 : mine < 0 ? q.length : mine);
   if (!q.length) pending.delete(runId);
   queueChanged(runId);
-  return { text: all.map((m) => m.text).join("\n\n---\n\n"), label: all[0].label, role: all[0].role, schedule: (all.find((m) => m.schedule) || {}).schedule || "" };
+  return { text: all.map((m) => m.text).join("\n\n---\n\n"), label: all[0].label, role: all[0].role, schedule: (all.find((m) => m.schedule) || {}).schedule || "", items: all };
 }
 
 /**
@@ -1037,7 +1037,8 @@ function drain(runId, config = store.readConfig()) {
     tasks.appendEvent({ taskId: runId, name: "followup-failed", text: e.message });
     // Never lost while its chat is there: it stays first in the queue, for the next drain or for you to edit.
     if (store.runSummary(runId)) {
-      pending.set(runId, [next, ...(pending.get(runId) || [])]);
+      // The queued records themselves, ids and all, so Edit, Remove and Send still find them.
+      pending.set(runId, [...next.items, ...(pending.get(runId) || [])]);
       queueChanged(runId);
     }
     return false;
@@ -1882,12 +1883,13 @@ function wire(child, runId, msgId, kind, gate = null) {
     // Codex and Devin take it in their own protocol (agents.js answer), with
     // the mode an approved plan builds in.
     if (owner && owner.answer) {
-      owner.answer(entry.requestId, response, mode);
-      // Their protocols take a refusal without its words: what you wrote goes to the agent as the next message, ahead of the queue.
+      // Their protocols take a refusal without its words: what you wrote goes to the agent as the next message, ahead of the
+      // queue, queued first, since the answer can end the turn at once (a plan sent back) and its end looks at the queue.
       if (!allow && message) {
         pending.set(runId, [{ id: crypto.randomUUID().slice(0, 8), text: String(message), label: "follow-up", role: "user", at: Date.now() }, ...(pending.get(runId) || [])]);
         queueChanged(runId);
       }
+      owner.answer(entry.requestId, response, mode);
     } else writeLine(child, { type: "control_response", response: { subtype: "success", request_id: entry.requestId, response } });
 
     const i = entry.stepIndex;
@@ -2432,7 +2434,12 @@ function wire(child, runId, msgId, kind, gate = null) {
       // A queued message goes into this process now, not after its background work.
       if (keptOpen && pending.has(runId)) setImmediate(() => drain(runId));
       // Kept open with nothing queued, its turns are over: what relay held for an orchestrator can't wait for the process to exit.
-      else if (keptOpen && owner && owner.role === "orchestrator") setImmediate(() => events.emit("idle", { runId, role: owner.role }));
+      else if (keptOpen && owner && owner.role === "orchestrator") {
+        const was = owner;
+        const turn = owner.msgId;
+        // Still this process and this reply, nothing queued: a turn that started meanwhile (rebind) keeps what relay holds for it.
+        setImmediate(() => running.get(runId) === was && was.msgId === turn && !pending.has(runId) && events.emit("idle", { runId, role: was.role }));
+      }
     }
   }
 
