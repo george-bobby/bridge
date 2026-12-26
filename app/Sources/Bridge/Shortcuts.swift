@@ -132,10 +132,9 @@ struct Hotkey: Identifiable {
         Hotkey("zoom-reset", "Actual size", "General", ["⌘0"]) { _ in Zoom.shared.set(100); return true },
     ] + navOrder.enumerated().map { i, n in
         Hotkey(navId(n.label), n.label, "Go to", (i < 9 ? ["⌘\(i + 1)"] : []) + (n.route == .sessions ? ["⇧⌘E"] : [])) { $0.navigate(n.route); return true }
+    } + InboxTab.allCases.enumerated().map { i, t in
+        Hotkey(t.hotkey, "Inbox › \(t.title)", "Go to", i < 9 ? ["⌥⌘\(i + 1)"] : []) { $0.openInbox(t.rawValue); return true }
     } + [
-        Hotkey("inbox-asks", "Inbox › Needs you", "Go to", ["⌥⌘1"]) { $0.openInbox("asks"); return true },
-        Hotkey("inbox-todos", "Inbox › To-dos", "Go to", ["⌥⌘2"]) { $0.openInbox("todos"); return true },
-        Hotkey("inbox-activity", "Inbox › Activity", "Go to", ["⌥⌘3"]) { $0.openInbox("activity"); return true },
 
         Hotkey("prev-chat", "Previous chat", "Chat", ["⌥⌘↑"]) { $0.stepChat(-1); return true },
         Hotkey("next-chat", "Next chat", "Chat", ["⌥⌘↓"]) { $0.stepChat(1); return true },

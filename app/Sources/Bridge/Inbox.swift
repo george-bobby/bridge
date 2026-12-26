@@ -4,11 +4,35 @@ import UserNotifications
 
 // MARK: - Inbox
 
-/// What waits on you, in three tabs in the header: Needs you (what a chat
-/// can't go on without and relay can't take: questions, approvals, stopped
-/// workers, permission prompts), To-dos (what only you can do, and asks you
-/// moved there, to tick off later) and Activity (what happened without you:
-/// relay's decisions, reports, resumes), which never counts.
+/// The Inbox's tabs, in order: the header's tabs, their ⌥⌘1… keys, the Go
+/// menu's Inbox Tabs and snapshot pages `inbox`, `inbox-<tab>` all come from
+/// this list. A new tab is a case here and its rows in `InboxView.content`.
+enum InboxTab: String, CaseIterable {
+    /// What a chat can't go on without and relay can't take: questions,
+    /// approvals, stopped workers, permission prompts.
+    case asks
+    /// What only you can do, and asks you moved there, to tick off later.
+    case todos
+    /// What happened without you: relay's decisions, reports, resumes. Never counts.
+    case activity
+
+    var title: String { [.asks: "Needs you", .todos: "To-dos", .activity: "Activity"][self]! }
+    /// The Go menu's Title Case.
+    var menuTitle: String { self == .asks ? "Needs You" : title }
+    var icon: String { [.asks: "questionmark.bubble", .todos: "checklist", .activity: "clock"][self]! }
+    var hotkey: String { "inbox-\(rawValue)" }
+
+    /// Its header tab: the count it shows, hot when what it counts needs you.
+    @MainActor func tab(_ model: AppModel) -> SlidingTabs.Tab {
+        switch self {
+        case .asks: return .init(id: rawValue, label: title, count: model.asks.count + model.permissions.count, hot: true)
+        case .todos: return .init(id: rawValue, label: title, count: model.todos.count)
+        case .activity: return .init(id: rawValue, label: title)
+        }
+    }
+}
+
+/// What waits on you, in the header's tabs (`InboxTab`).
 struct InboxView: View {
     @Environment(AppModel.self) var model
     @StateObject private var activity = Box(JSON.null)
@@ -38,11 +62,7 @@ struct InboxView: View {
                 SlidingTabs(tabs: ["3h", "8h", "24h", "3d"].map { .init(id: $0, label: $0) }, selection: $since.v)
                     .onChange(of: since.v) { load() }
             }
-            SlidingTabs(tabs: [
-                .init(id: "asks", label: "Needs you", count: model.asks.count + model.permissions.count, hot: true),
-                .init(id: "todos", label: "To-dos", count: model.todos.count),
-                .init(id: "activity", label: "Activity"),
-            ], selection: $m.inboxTab)
+            SlidingTabs(tabs: InboxTab.allCases.map { $0.tab(model) }, selection: $m.inboxTab)
             .tourAnchor("inbox.tabs")
             MoreMenu(help: "Mark all as read, or act on every ask at once") { InboxMenu() }
                 .tourAnchor("inbox.more")
