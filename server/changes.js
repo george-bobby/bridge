@@ -31,14 +31,19 @@ const gh = (args, cwd, extra = {}) =>
 
 async function status(dir) {
   if (!dir || !fs.existsSync(path.join(dir, ".git"))) return { repo: false, files: [] };
+  const counted = (args) => git(["rev-list", "--count", ...args], dir).then((n) => Number(n.trim()) || 0);
+  const upstreamOf = git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], dir).catch(() => "");
+  // At once: in a big checkout `status` alone takes over a second, and the rest waited on it.
   // NUL-separated (-z): paths with spaces, quotes or non-ASCII come back
   // verbatim instead of C-quoted, so they match what `git diff -- <path>` takes.
-  const [porcelain, branch, upstream] = await Promise.all([
+  const [porcelain, branch, upstream, numstat, log, ahead] = await Promise.all([
     git(["status", "--porcelain=v1", "-z", "-uall"], dir),
     git(["rev-parse", "--abbrev-ref", "HEAD"], dir).catch(() => ""),
-    git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], dir).catch(() => ""),
+    upstreamOf,
+    git(["diff", "HEAD", "--numstat", "-z"], dir).catch(() => ""),
+    git(["log", "-5", "--format=%h\t%s\t%cr"], dir).catch(() => ""),
+    upstreamOf.then((u) => Promise.all([counted(u.trim() ? ["@{u}..HEAD"] : ["HEAD", "--not", "--remotes"]), u.trim() ? counted(["HEAD..@{u}"]) : 0])).catch(() => [0, 0]),
   ]);
-  const numstat = await git(["diff", "HEAD", "--numstat", "-z"], dir).catch(() => "");
   const counts = new Map();
   const ns = numstat.split("\0");
   for (let i = 0; i < ns.length; i++) {
@@ -62,13 +67,7 @@ async function status(dir) {
     const kind = code.includes("?") ? "added" : code.includes("D") ? "deleted" : code.includes("A") ? "added" : code.includes("R") ? "renamed" : "modified";
     files.push({ path: file, kind, staged: code[0] !== " " && code[0] !== "?", ...(counts.get(file) || { additions: 0, deletions: 0 }) });
   }
-  let unpushed = 0;
-  let behind = 0;
-  try {
-    unpushed = Number((await git(["rev-list", "--count", upstream ? "@{u}..HEAD" : "HEAD", ...(upstream ? [] : ["--not", "--remotes"])], dir)).trim()) || 0;
-    if (upstream.trim()) behind = Number((await git(["rev-list", "--count", "HEAD..@{u}"], dir)).trim()) || 0;
-  } catch {}
-  const log = await git(["log", "-5", "--format=%h\t%s\t%cr"], dir).catch(() => "");
+  const [unpushed, behind] = ahead;
   return {
     repo: true,
     dir,

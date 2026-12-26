@@ -583,10 +583,12 @@ function cursorPromptOf(m) {
   return readPrompt(text).text || "";
 }
 
-function cursorSummary(f) {
-  const meta = cursorMeta(f.db);
-  let prompt = "";
-  if (!meta.name || meta.name === "New Agent") prompt = (cursorMessages(f.db).messages.map(cursorPromptOf).find(Boolean)) || "";
+function cursorSummary(f, cache) {
+  const { meta, prompt } = cached(cache, f.db, `${f.size}:${(stat(f.db) || {}).mtimeMs}:${stampOf(`${f.db}-wal`)}`, () => {
+    const meta = cursorMeta(f.db);
+    const prompt = !meta.name || meta.name === "New Agent" ? cursorMessages(f.db).messages.map(cursorPromptOf).find(Boolean) || "" : "";
+    return { meta: { name: meta.name, createdAt: meta.createdAt }, prompt };
+  });
   const title = meta.name && meta.name !== "New Agent" ? meta.name : prompt;
   if (!title) return null;
   return { agent: "cursor", id: f.id, title: clip(oneLine(title), 90), prompt: clip(oneLine(prompt || title), 240), cwd: f.meta.cwd || "", branch: "", createdAt: secs(f.meta.createdAtMs || meta.createdAt) || Math.floor(f.mtime / 1000), updatedAt: Math.floor(f.mtime / 1000), size: f.size };
@@ -692,10 +694,29 @@ function known(runs) {
   return map;
 }
 
-function summaries(agent) {
-  if (agent === "claude") return claudeFiles().sort((a, b) => b.mtime - a.mtime).slice(0, LIST_MAX).map(claudeSummary);
-  if (agent === "codex") return codexFiles().sort((a, b) => b.mtime - a.mtime).slice(0, LIST_MAX).map(codexSummary);
-  if (agent === "cursor") return cursorFiles().sort((a, b) => b.mtime - a.mtime).slice(0, LIST_MAX).map(cursorSummary);
+/** A file's size and change time, "" when it's missing. */
+function stampOf(file) {
+  const st = stat(file);
+  return st ? `${st.size}:${st.mtimeMs}` : "";
+}
+
+/**
+ * What a file summarised to while its stamp holds. `cache` is
+ * `{ old, next }`: what the last list kept, and what this one keeps (only
+ * the files it read, so a deleted chat drops out).
+ */
+function cached(cache, key, stamp, make) {
+  const hit = cache && cache.old.get(key);
+  const value = hit && hit.stamp === stamp ? hit.value : make();
+  if (cache) cache.next.set(key, { stamp, value });
+  return value;
+}
+
+function summaries(agent, cache) {
+  const by = (summary) => (f) => cached(cache, f.file, `${f.size}:${f.mtime}`, () => summary(f));
+  if (agent === "claude") return claudeFiles().sort((a, b) => b.mtime - a.mtime).slice(0, LIST_MAX).map(by(claudeSummary));
+  if (agent === "codex") return codexFiles().sort((a, b) => b.mtime - a.mtime).slice(0, LIST_MAX).map(by(codexSummary));
+  if (agent === "cursor") return cursorFiles().sort((a, b) => b.mtime - a.mtime).slice(0, LIST_MAX).map((f) => cursorSummary(f, cache));
   if (agent === "devin") return devinSummaries();
   return [];
 }
@@ -703,15 +724,19 @@ function summaries(agent) {
 /**
  * Every chat found, newest first. `agents` limits the scan (each is
  * independent: one agent's unreadable history never hides another's).
+ * `cache` (a Map) is what the last list summarised each file to: a file
+ * whose stamp holds isn't read again, and the list's own comes back as
+ * `cache`, since every list runs in a worker of its own.
  */
-function list({ agents = AGENTS, q = "", runs = [], limit = 800 } = {}) {
+function list({ agents = AGENTS, q = "", runs = [], limit = 800, cache } = {}) {
   const have = known(runs);
   const out = [];
   const counts = {};
+  const memo = { old: cache || new Map(), next: new Map() };
   for (const a of agents.filter((x) => AGENTS.includes(x))) {
     let items = [];
     try {
-      items = summaries(a).filter(Boolean);
+      items = summaries(a, memo).filter(Boolean);
     } catch {
       items = [];
     }
@@ -723,8 +748,12 @@ function list({ agents = AGENTS, q = "", runs = [], limit = 800 } = {}) {
   const words = String(q || "").toLowerCase().split(/\s+/).filter(Boolean);
   const hits = words.length ? out.filter((it) => words.every((w) => `${it.title} ${it.prompt} ${it.cwd}`.toLowerCase().includes(w))) : out;
   hits.sort((a, b) => b.updatedAt - a.updatedAt);
-  return { chats: hits.slice(0, limit), counts };
+  // A scan of some agents keeps the others' entries.
+  if (cache) for (const [k, v] of memo.old) if (!memo.next.has(k) && !agents.some((a) => k.startsWith(dirOf(a)))) memo.next.set(k, v);
+  return { chats: hits.slice(0, limit), counts, ...(cache ? { cache: memo.next } : {}) };
 }
+
+const dirOf = (agent) => ({ claude: claudeDir(), codex: codexDir(), cursor: cursorDir() })[agent] || "\0";
 
 function read(agent, id) {
   if (agent === "claude") return claudeRead(id);
@@ -748,7 +777,14 @@ function inWorker(fn, args) {
     w.once("exit", (code) => code !== 0 && reject(new Error(`history worker exited with ${code}`)));
   });
 }
-const listAsync = (opts) => inWorker("list", opts);
+// What the last list summarised each history file to (a few hundred small
+// entries): the next list reads only the files that changed since.
+let listed = new Map();
+const listAsync = async (opts) => {
+  const { cache, ...out } = await inWorker("list", { ...opts, cache: listed });
+  listed = cache;
+  return out;
+};
 const readAsync = (agent, id) => inWorker("read", [agent, id]);
 
 const { isMainThread, parentPort, workerData } = require("worker_threads");

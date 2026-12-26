@@ -426,24 +426,34 @@ struct AgentModelPicker: View {
     @StateObject private var open = Box(false)
     @ObservedObject private var data = ComposerData.shared
 
-    var body: some View {
+    /// The chip's model name and its detail: effort, fast mode, a standard window.
+    static func labels(_ model: AppModel, _ agent: AgentKind, _ modelId: String, effort: String, fast: Bool, window: String) -> (label: String, detail: String) {
         let item = model.modelItem(agent, modelId)
         let ran = item?.tuned(effort, fast, window: window, chosen: modelId) ?? .init(id: modelId, effort: effort, fast: fast)
         // Auto shows nothing, even where the model's default level is known; a
         // window shows only when it's the standard one of a model with a larger.
         let size = item.map { $0.runsIn(window, chosen: modelId, ran: ran) == "standard" ? $0.window("standard") : 0 } ?? 0
         let detail = [Effort.detail(effort.isEmpty && item?.modelId == modelId ? "" : ran.effort, ran.fast), size > 0 ? Fmt.tokens(Int(size)) : ""].filter { !$0.isEmpty }.joined(separator: " · ")
-        Button { open.v.toggle() } label: {
-            PickerChip(text: bare ? "" : model.modelLabel(agent, modelId), detail: compact ? "" : detail, open: open.v) {
-                HStack(spacing: 4.z) {
-                    AgentMark(agent: agent, size: 15)
-                    if agent != .claude { Image(systemName: "shield.slash").font(T.ui(9.5)).foregroundStyle(T.orange) }
-                }
+        return (model.modelLabel(agent, modelId), detail)
+    }
+
+    static func chip(_ agent: AgentKind, label: String, detail: String, open: Bool = false) -> some View {
+        PickerChip(text: label, detail: detail, open: open) {
+            HStack(spacing: 4.z) {
+                AgentMark(agent: agent, size: 15)
+                if agent != .claude { Image(systemName: "shield.slash").font(T.ui(9.5)).foregroundStyle(T.orange) }
             }
         }
+    }
+
+    var body: some View {
+        let (label, detail) = Self.labels(model, agent, modelId, effort: effort, fast: fast, window: window)
+        Button { open.v.toggle() } label: {
+            Self.chip(agent, label: bare ? "" : label, detail: compact ? "" : detail, open: open.v)
+        }
         .buttonStyle(Pressable())
-        .accessibilityLabel("\(agent.label) · \(model.modelLabel(agent, modelId))\(detail.isEmpty ? "" : " · \(detail)")")
-        .help("\(agent.label) · \(model.modelLabel(agent, modelId))\(detail.isEmpty ? "" : " · \(detail)"). \(agent.hint)")
+        .accessibilityLabel("\(agent.label) · \(label)\(detail.isEmpty ? "" : " · \(detail)")")
+        .help("\(agent.label) · \(label)\(detail.isEmpty ? "" : " · \(detail)"). \(agent.hint)")
         .popover(isPresented: $open.v, arrowEdge: .top) {
             ModelPanel(agent: agent, modelId: modelId, effort: effort, fast: fast, window: window, pick: { a, m, o in open.v = false; pick(a, m, o) }, tune: tune, close: { open.v = false })
                 .environment(model)
@@ -518,6 +528,10 @@ struct ModelPanel: View {
                 entries.append(.header(a.label, a, hits.count))
                 for m in hits.prefix(q.isEmpty ? 8 : 40) { entries.append(.item(items.count, m)); items.append(m) }
             } else {
+                // Each group once, in the order its first model comes: a list
+                // that interleaved them headed a group twice, two rows with one id.
+                let groups = hits.reduce(into: [String]()) { if !$0.contains($1.group) { $0.append($1.group) } }
+                if q.isEmpty { hits = groups.flatMap { g in hits.filter { $0.group == g } } }
                 var group = "\u{0}"
                 for m in hits {
                     if q.isEmpty && m.group != group && !m.group.isEmpty { entries.append(.header(m.group, nil, nil)) }
@@ -933,13 +947,15 @@ struct AccessPicker: View {
     @StateObject private var open = Box(false)
     @ObservedObject private var data = ComposerData.shared
 
+    static func chip(_ m: AccessMode, compact: Bool, open: Bool = false) -> some View {
+        PickerChip(text: compact ? "" : m.short, warn: m == .bypassPermissions, open: open) {
+            Image(systemName: m.icon).font(T.ui(11, .medium)).foregroundStyle(m == .bypassPermissions ? T.orange : m.tint)
+        }
+    }
+
     var body: some View {
         let m = AccessMode.of(mode)
-        Button { open.v.toggle() } label: {
-            PickerChip(text: compact ? "" : m.short, warn: m == .bypassPermissions, open: open.v) {
-                Image(systemName: m.icon).font(T.ui(11, .medium)).foregroundStyle(m == .bypassPermissions ? T.orange : m.tint)
-            }
-        }
+        Button { open.v.toggle() } label: { Self.chip(m, compact: compact, open: open.v) }
         .buttonStyle(Pressable())
         .help("\(m.label): \(m.detail(agent))")
         .popover(isPresented: $open.v, arrowEdge: .top) {

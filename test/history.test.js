@@ -135,3 +135,25 @@ test("tidy: a chat imported before these rules reads as one imported now", () =>
   assert.strictEqual(messages[5].text, "Imported from **Claude Code**");
   assert.strictEqual(history.tidy(messages), false, "once is enough");
 });
+
+test("listAsync reads again only the history files that changed since the last list", async () => {
+  const first = await history.listAsync({});
+  const claude = first.chats.find((c) => c.agent === "claude");
+  assert.ok(!("cache" in first), "the cache stays in the server");
+  // The same size and time: taken as unchanged, so the old summary stands.
+  const file = path.join(home, ".claude", "projects", claude.cwd.replace(/[/.]/g, "-"), `${claude.id}.jsonl`);
+  const text = fs.readFileSync(file, "utf8");
+  const st = fs.statSync(file);
+  fs.writeFileSync(file, text.replace("Fix the CSV export", "Fix the CSV exporT"));
+  fs.utimesSync(file, st.atime, st.mtime);
+  assert.strictEqual((await history.listAsync({})).chats.find((c) => c.agent === "claude").title, "Fix the CSV export", "not read again");
+  assert.strictEqual(history.list({}).chats.find((c) => c.agent === "claude").title, "Fix the CSV exporT", "a list without the cache reads it");
+  // Changed: read again.
+  fs.writeFileSync(file, text.replace("Fix the CSV export", "Fix the CSV export now"));
+  assert.strictEqual((await history.listAsync({})).chats.find((c) => c.agent === "claude").title, "Fix the CSV export now");
+  // A scan of one agent keeps the others' entries.
+  await history.listAsync({ agents: ["claude"] });
+  const all = await history.listAsync({});
+  assert.deepStrictEqual(all.counts, first.counts);
+  fs.writeFileSync(file, text);
+});
