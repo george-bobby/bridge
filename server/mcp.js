@@ -1071,12 +1071,14 @@ function toRaw(agent, cfg, prevRaw = {}) {
   return out;
 }
 
-const invalidate = (agent) => {
+const invalidate = (agent, why = "MCP servers") => {
   codexLists.clear();
   devinLists.clear();
   cursorStatuses.clear();
   if (agent === "claude") claudeProbes.clear();
   bus.broadcast("mcp", { agent });
+  // Its processes from before this run the old setup until they end or it restarts.
+  require("./upgrades").changed(agent, why);
 };
 
 async function claudeCli(args, dir) {

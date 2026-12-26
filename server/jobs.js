@@ -1062,6 +1062,8 @@ const agentOf = (runId, config) => {
 const waits = (runId, config) => holding || (paused.size > 0 && paused.has(agentOf(runId, config)));
 /** The agents with a live process here: a turn, or one kept open for its background work. */
 const liveAgents = () => [...running.values()].map((j) => j.agent || "claude");
+/** `agent`'s live processes: whether each is mid-turn (not only waiting on its background work), and since when. */
+const live = (agent) => [...running].filter(([, j]) => (j.agent || "claude") === agent).map(([runId, j]) => ({ runId, inTurn: !(j.idle && j.idle()), startedAt: j.startedAt }));
 
 function pause(agent, on, config) {
   if (on) {
@@ -2389,6 +2391,7 @@ function wire(child, runId, msgId, kind, gate = null) {
         result: job.result || null,
         stderr: stderr.slice(-2000),
         startedAt: job.startedAt,
+        restarting: !!job.restarting,
         reportHashBefore: job.reportHashBefore,
         // The mode the turn ended in: plan, unless its plan was approved mid-turn.
         mode: job.permissionMode || "",
@@ -2553,7 +2556,7 @@ function stopTask(runId, taskId) {
   return writeLine(job.child, { type: "control_request", request_id: `stop-${taskId}-${Date.now().toString(36)}`, request: { subtype: "stop_task", task_id: taskId } });
 }
 
-function stop(runId, { keepQueue = false } = {}) {
+function stop(runId, { keepQueue = false, restart = false } = {}) {
   // Messages queued behind this turn would start the next one the moment it
   // ends; an interrupt keeps them, its own message first.
   if (!keepQueue && pending.delete(runId)) queueChanged(runId);
@@ -2561,6 +2564,8 @@ function stop(runId, { keepQueue = false } = {}) {
   const job = running.get(runId);
   if (!job) return settleStopped(runId);
   job.stopped = true;
+  // Stopped to restart its agent (server/upgrades.js), which resumes it: no "stopped" outcome.
+  job.restarting = restart;
   job.child.kill("SIGTERM");
   // SIGTERM is usually enough; a wedged session gets 3s then the hammer.
   setTimeout(() => {
@@ -2707,6 +2712,7 @@ module.exports = {
   held,
   pause,
   liveAgents,
+  live,
   killAll,
   heldCount,
   resumeHeld,

@@ -138,6 +138,7 @@ test("Settings › Agents › Config: read, save what parses, refuse the rest, k
   const ups = body(await request("/api/agents/upgrades"));
   assert.deepStrictEqual([ups.ok, ups.on, ups.agents.map((a) => a.id)], [true, true, ["claude", "codex", "cursor", "devin"]]);
   assert.strictEqual((await request("/api/agents/upgrades/install", { method: "POST", headers: { "Content-Type": "application/json" }, body: '{"agent":"vim"}' })).status, 404);
+  assert.strictEqual((await request("/api/agents/upgrades/restart", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" })).status, 404, "a restart names its agent");
   assert.strictEqual((await request("/api/customize/config/shared")).status, 404);
   assert.ok(!logged.includes("sk-live"), "nothing of the file reaches the server's log");
 });

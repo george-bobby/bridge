@@ -29,6 +29,15 @@
  * agent's own settings don't opt out of (Claude DISABLE_AUTOUPDATER or
  * autoUpdates false, Codex check_for_update_on_startup = false, Devin
  * auto_update false). State lives in data/upgrades.json.
+ *
+ * Restart (`restart`): every chat on one agent loads again what the agent
+ * reads at start (MCP servers, its settings file, plugins, skills), the
+ * other agents' chats untouched. Its new turns wait (jobs.pause), its live
+ * processes stop (turns, and those kept open for background work), and each
+ * interrupted turn is resumed in its own session (harness.resume), as after
+ * a server restart. A change Bridge makes to what an agent loads (`changed`:
+ * MCP servers, plugins, skills added or removed, its settings file, a token
+ * saver) marks it `stale` while a process from before that change still runs.
  */
 
 const fs = require("fs");
@@ -268,10 +277,12 @@ const saved = readJson(FILE, {}) || {};
 let checkedAt = Number(saved.checkedAt) || 0;
 const rows = new Map(NAMES.map((id) => [id, { id, ...((saved.agents || {})[id] || {}), state: "" }]));
 const want = new Map(); // id -> asked automatically: put in once nothing of the agent's is live
+const changes = new Map(); // id -> { at, what: Set } since its live processes started
 let timer = null;
 let pumping = null;
+let watching = false;
 
-const KEEP = ["installed", "version", "kind", "via", "note", "manual", "latest", "target", "waits", "checkedAt", "error", "failed", "updated", "daemon"];
+const KEEP = ["installed", "version", "kind", "via", "note", "manual", "latest", "target", "waits", "checkedAt", "error", "failed", "updated", "daemon", "restarted"];
 function save() {
   const agentsOut = Object.fromEntries([...rows].map(([id, r]) => [id, Object.fromEntries(KEEP.filter((k) => r[k] !== undefined).map((k) => [k, r[k]]))]));
   writeJson(FILE, { checkedAt, agents: agentsOut });
@@ -284,7 +295,44 @@ function shown(r) {
   const label = agents().AGENTS[r.id].label;
   const newer = !!(r.installed && r.target && r.version && cmp(r.target, r.version) > 0) || (r.id === "cursor" && !!r.target && r.target !== r.version && !!r.installed);
   const live = r.state === "waiting" ? jobs().liveAgents().filter((a) => a === r.id).length : 0;
-  return { id: r.id, label, installed: !!r.installed, version: r.version || "", via: r.via || "", kind: r.kind || "", note: r.note || "", manual: r.manual || "", latest: r.latest || "", target: r.target || "", newer: newer && r.kind !== "other", waits: r.waits && r.version && cmp(r.waits.version, r.version) > 0 ? r.waits : null, checkedAt: r.checkedAt || 0, state: r.state || "", live, error: r.error || "", failed: r.failed || "", updated: r.updated || null, daemon: r.daemon || "" };
+  return { id: r.id, label, installed: !!r.installed, version: r.version || "", via: r.via || "", kind: r.kind || "", note: r.note || "", manual: r.manual || "", latest: r.latest || "", target: r.target || "", newer: newer && r.kind !== "other", waits: r.waits && r.version && cmp(r.waits.version, r.version) > 0 ? r.waits : null, checkedAt: r.checkedAt || 0, state: r.state || "", live, error: r.error || "", failed: r.failed || "", updated: r.updated || null, daemon: r.daemon || "", restarted: r.restarted || null, stale: stale(r.id) };
+}
+
+/** What changed since `id`'s oldest live process started, and how many chats run from before it; null once none does. */
+function stale(id) {
+  const c = changes.get(id);
+  if (!c) return null;
+  const old = jobs().live(id).filter((j) => j.startedAt < c.at).length;
+  if (!old) {
+    changes.delete(id);
+    return null;
+  }
+  return { what: [...c.what], chats: old };
+}
+
+const SHARED = { shared: ["codex", "cursor", "devin"] };
+/**
+ * Bridge changed what `agent` loads at start ("MCP servers", "plugins",
+ * "skills", "settings file", "token savers"): its processes from before
+ * then run the old setup until they end or it restarts. "shared" is the
+ * folder Codex, Cursor and Devin all read.
+ */
+function changed(agent, what) {
+  if (env.demo) return;
+  const marked = (SHARED[agent] || [agent]).filter((id) => NAMES.includes(id) && jobs().live(id).length);
+  if (!marked.length) return;
+  for (const id of marked) {
+    const c = changes.get(id) || { at: 0, what: new Set() };
+    c.at = Date.now();
+    c.what.add(what);
+    changes.set(id, c);
+  }
+  // A process ending may be the last from before: the row says so then.
+  if (!watching) {
+    watching = true;
+    jobs().events.on("end", () => changes.size && setImmediate(announce));
+  }
+  announce();
 }
 
 function view() {
@@ -297,7 +345,7 @@ const announce = () => bus.broadcast("upgrades", view());
 /** Read one agent's installed and latest versions; nothing is installed. */
 async function checkOne(id) {
   const r = rows.get(id);
-  if (r.state === "updating" || r.state === "checking") return;
+  if (["updating", "checking", "restarting"].includes(r.state)) return;
   r.state = "checking";
   announce();
   const inst = install(id);
@@ -340,7 +388,7 @@ function request(id, { auto = false } = {}) {
   if (env.demo) return require("./demo").upgrades("install", id);
   for (const a of id ? [id] : NAMES) {
     const s = shown(rows.get(a));
-    if (!s.newer || (auto && s.manual) || s.state === "updating") continue;
+    if (!s.newer || (auto && s.manual) || s.state === "updating" || s.state === "restarting") continue;
     want.set(a, auto && (want.has(a) ? want.get(a) : true));
     rows.get(a).state = "waiting";
   }
@@ -371,7 +419,7 @@ function tick() {
       announce();
       continue;
     }
-    if (!live.has(id) && rows.get(id).state !== "updating" && rows.get(id).state !== "checking") put(id, auto);
+    if (!live.has(id) && !["updating", "checking", "restarting"].includes(rows.get(id).state)) put(id, auto);
   }
 }
 
@@ -413,6 +461,59 @@ async function put(id, auto) {
   announce();
 }
 
+/**
+ * Restart `id` for every chat on it: hold its new turns, stop its live
+ * processes, and once they're gone resume each interrupted turn in its own
+ * session; turns of other agents never wait. Its catalog (models, slash
+ * commands, skills) is read again too.
+ */
+async function restart(id) {
+  if (env.demo) return require("./demo").upgrades("restart", id);
+  const r = rows.get(id);
+  const label = agents().AGENTS[id].label;
+  if (r.state === "updating" || r.state === "restarting") throw new Error(`${label} is ${r.state} already`);
+  r.state = "restarting";
+  announce();
+  const j = jobs();
+  const store = require("./store");
+  j.pause(id, true);
+  const live = j.live(id);
+  let resumed = 0;
+  try {
+    for (const x of live) {
+      j.stop(x.runId, { keepQueue: true, restart: true });
+      const run = store.loadRun(x.runId);
+      if (!run) continue;
+      const msg = store.appendMessage(run, { role: "event", phase: "restart", text: x.inTurn ? `Stopped to restart ${label}: it picks up in the same session` : `${label} restarted: its background work stopped` });
+      store.saveRun(run);
+      bus.broadcast("message", { runId: x.runId, message: msg });
+    }
+    for (let i = 0; i < 150 && j.live(id).length; i++) await new Promise((ok) => setTimeout(ok, 100));
+    agents().forgetProbes();
+    agents().catalog({ refresh: true }).catch(() => {});
+    // Each turn carries on in its own session: queued while held, it goes with the rest once let go.
+    // A chat with a message already waiting carries on with that instead.
+    for (const x of live.filter((y) => y.inTurn && !j.isRunning(y.runId) && !j.pendingCount(y.runId))) {
+      try {
+        await require("./harness").resume(x.runId, { note: `${label} was restarted` });
+        resumed++;
+      } catch (e) {
+        console.log(`[upgrades] ${label} restart: ${x.runId} not resumed: ${e.message}`);
+      }
+    }
+  } finally {
+    j.pause(id, false);
+  }
+  changes.delete(id);
+  Object.assign(r, { state: want.has(id) ? "waiting" : "", restarted: { at: Date.now(), stopped: live.length, resumed } });
+  console.log(`[upgrades] ${label} restarted: ${live.length} stopped, ${resumed} resumed`);
+  save();
+  announce();
+  // An update that waited for this agent's turns can go now.
+  pump();
+  return view();
+}
+
 /** Devin's own daemon (your terminal's `devin`, never Bridge's turns) keeps the old version
  *  until it restarts: restarted only when it holds no sessions. "" when none runs or it's on
  *  `now` already. Its status reads "devin daemon 3000.18.2+b22f… running (pid 52662), 0 sessions loaded". */
@@ -442,4 +543,4 @@ function start() {
   }, FIRST).unref();
 }
 
-module.exports = { view, check, request, tick, start, install, latest, command, pickNpm, cmp, versionIn, MIN_AGE };
+module.exports = { view, check, request, restart, changed, tick, start, install, latest, command, pickNpm, cmp, versionIn, MIN_AGE };

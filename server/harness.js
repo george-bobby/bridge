@@ -392,6 +392,8 @@ const RATE = /rate[ -]?limit|too many requests/i;
 
 async function onJobEnd(e) {
   const { runId, role, why, result, stderr, reportHashBefore, mode } = e;
+  // Stopped to restart its agent: server/upgrades.js resumes it in its own session.
+  if (e.restarting) return;
   const failed = !!(result && result.failed);
   // A turn that ended well, or one you stopped, ends any retry waiting here.
   if (!failed || why === "stopped") forget(runId);

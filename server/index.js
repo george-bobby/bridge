@@ -469,6 +469,12 @@ async function handle(req, res) {
         if (agent && !["claude", "codex", "cursor", "devin"].includes(agent)) return sendJson(res, 404, { ok: false, error: `no agent "${agent.slice(0, 40)}"` });
         return sendJson(res, 200, { ok: true, ...(p.endsWith("/check") ? await upgrades.check(agent) : upgrades.request(agent)) });
       }
+      // One agent's chats load what it reads at start again; the others' are left alone.
+      if (req.method === "POST" && p === "/api/agents/upgrades/restart") {
+        const agent = String(JSON.parse((await readBody(req)) || "{}").agent || "");
+        if (!["claude", "codex", "cursor", "devin"].includes(agent)) return sendJson(res, 404, { ok: false, error: `no agent "${agent.slice(0, 40)}"` });
+        return sendJson(res, 200, { ok: true, ...(await upgrades.restart(agent)) });
+      }
       return sendJson(res, 404, { ok: false, error: `no upgrades route for ${req.method} ${p}` });
     } catch (e) {
       return sendJson(res, 400, { ok: false, error: String(e.message || e) });

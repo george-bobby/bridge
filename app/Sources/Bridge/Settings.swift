@@ -141,6 +141,7 @@ struct SettingEntry {
         .init(pane: .general, title: "Walkthroughs", words: GeneralSettings.walkthroughWords, query: "walkthroughs"),
         .init(pane: .agents, title: "Installed agents", words: "agent installed version claude codex cursor devin", query: "agent installed"),
         .init(pane: .agents, title: "Agent updates", words: "agent update upgrade check latest version automatically claude codex cursor devin", query: "update automatically"),
+        .init(pane: .agents, title: "Restart an agent", words: "restart reload agent sessions mcp servers plugins skills claude codex cursor devin", query: "restart"),
         .init(pane: .agents, title: "Agent config files", words: "agent config settings file edit json toml settings.json config.toml claude codex cursor devin", query: "agent config"),
         .init(pane: .agents, title: "Default agent", words: "default agent new sessions", query: "default agent"),
         .init(pane: .agents, title: "Default model", words: "default model new sessions", query: "default model"),
@@ -259,6 +260,7 @@ struct SettingsView: View {
     var content: some View {
         VStack(alignment: .leading, spacing: 0) {
             if model.restartOwed { RestartBanner().padding(.bottom, 24.z) }
+            if !searching, Self.loads.contains(pane) { AgentRestartBanner() }
             if searching {
                 Text("Results for “\(query.v.trimmingCharacters(in: .whitespaces))”").font(T.ui(13)).foregroundStyle(T.text3).padding(.bottom, 20.z)
                 ForEach(SettingsPane.allCases) { p in
@@ -279,10 +281,14 @@ struct SettingsView: View {
         Text(pane.label).font(T.ui(20, .semibold)).foregroundStyle(T.text).padding(.bottom, 24.z)
     }
 
+    /// Panes that change what an agent loads at start: they say which agents need a restart for it.
+    static let loads: Set<SettingsPane> = [.servers, .skills, .plugins, .savers]
+
     /// Rules, Skills and Docs: the whole page, below the title.
     var filled: some View {
         VStack(alignment: .leading, spacing: 0) {
             if model.restartOwed { RestartBanner().padding(.bottom, 24.z) }
+            if Self.loads.contains(pane) { AgentRestartBanner() }
             title
             paneBody(pane).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
@@ -856,7 +862,7 @@ struct AgentSettings: View {
     var list: some View {
         VStack(alignment: .leading, spacing: 0) {
             SSection(title: "Installed agents", detail: headerDetail) {
-                ForEach(AgentKind.allCases.filter { Prefs.hit(q, $0.label, "agent installed version config settings file edit update upgrade check latest") }) { a in
+                ForEach(AgentKind.allCases.filter { Prefs.hit(q, $0.label, "agent installed version config settings file edit update upgrade check latest restart reload mcp plugins skills") }) { a in
                     agentRow(a)
                 }
                 if Prefs.hit(q, "update automatically auto upgrade agents latest version") { AutoUpdateRow() }
@@ -874,11 +880,12 @@ struct AgentSettings: View {
     }
 
     func agentRow(_ a: AgentKind) -> some View {
-        let r = upgrades.row(a), bad = UpgradeLine.failure(r)
-        return SRow(title: a.label, detail: installed(a) ? bad ?? UpgradeLine.text(r, version: version(a)) : "", tint: bad == nil ? nil : T.red, icon: AnyView(AgentMark(agent: a, size: 24))) {
+        let r = upgrades.row(a), bad = UpgradeLine.failure(r), due = UpgradeLine.stale(r)
+        return SRow(title: a.label, detail: installed(a) ? bad ?? due ?? UpgradeLine.text(r, version: version(a)) : "", tint: bad != nil ? T.red : due != nil ? T.orange : nil, icon: AnyView(AgentMark(agent: a, size: 24))) {
             HStack(spacing: 8.z) {
                 if installed(a) {
                     UpgradeButton(agent: a)
+                    AgentRestartButton(agent: a)
                     Button("Config") { Task { await configs.show(a) } }
                         .buttonStyle(LButton(small: true))
                         .help("Open \(a.label)'s own settings file to edit it")
