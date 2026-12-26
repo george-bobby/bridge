@@ -2469,7 +2469,6 @@ test("an orchestrator writes only in its own project: every bin/bridge write ref
     ["/api/runs", { text: thread, project: proj.id }],
     [`/api/runs/${t.taskId}/followup`, { text: "from afar", mode: "steer" }],
     [`/api/runs/${t.taskId}/agent`, { agent: "codex" }],
-    [`/api/runs/${t.taskId}/artifact`, { path: html }],
     [`/api/tasks/${t.taskId}/relaunch`, {}],
     [`/api/tasks/${t.taskId}/declare`, { state: "phase", text: "x" }],
     [`/api/tasks/${t.taskId}/plan`, { op: "set", args: ["x"] }],
@@ -2487,16 +2486,25 @@ test("an orchestrator writes only in its own project: every bin/bridge write ref
     ["/api/inbox/ask", { question: "far ask" }],
     ["/api/inbox/todo", { text: "far todo" }],
   ];
+  // A worker's alone: no orchestrator writes it, in its own project or another's (test/artifacts.test.js).
+  const never = [[`/api/runs/${t.taskId}/artifact`, { path: html }]];
   process.env.BRIDGE_DATA_DIR = DATA;
   const { BRIDGE_WRITES, ORCHESTRATOR_WRITES } = require("../server/policy");
   for (const re of [...BRIDGE_WRITES, ...ORCHESTRATOR_WRITES]) {
     const verbs = (/\(([\w|]+)\)\$$/.exec(re.source) || [])[1];
-    for (const v of verbs ? verbs.split("|") : [""]) assert.ok([...routes, ...own].some(([p]) => re.test(p) && (!v || p.endsWith(`/${v}`))), `${re} ${v}: a bin/bridge write route this test doesn't scope`);
+    for (const v of verbs ? verbs.split("|") : [""]) assert.ok([...routes, ...own, ...never].some(([p]) => re.test(p) && (!v || p.endsWith(`/${v}`))), `${re} ${v}: a bin/bridge write route this test doesn't scope`);
   }
   for (const [p, body] of own) {
     const r = await api("POST", p, { ...body, by: t.taskId });
     assert.equal(r.status, 403, `${p}: ${r.error}`);
     assert.match(r.error, /only an orchestrator/, p);
+  }
+  for (const [p, body] of never) {
+    for (const by of [far, mine, wide]) {
+      const r = await api("POST", p, { ...body, by });
+      assert.equal(r.status, 403, `${p}: ${r.error}`);
+      assert.match(r.error, /orchestrators don't make artifacts/, p);
+    }
   }
 
   const before = await taskCount();
@@ -2514,7 +2522,7 @@ test("an orchestrator writes only in its own project: every bin/bridge write ref
   assert.ok(fs.existsSync(t.worktree));
 
   // bin/bridge sends the orchestrator's id on every write, so the same holds there.
-  for (const args of [["spawn", "--repo", REPO, "--title", "x", "--brief", "x", "--no-start"], ["followup", t.taskId, "hi"], ["agent", t.taskId, "codex"], ["relaunch", t.taskId], ["declare", "--task", t.taskId, "phase", "x"], ["plan", "--task", t.taskId, "set", "x"], ["artifact", "--task", t.taskId, html], ["decide", d.id, "Redis"], ["defer", d.id, "2099-01-01"], ["dismiss", d.id], ["cleanup", t.taskId], ["merge", t.taskId]]) {
+  for (const args of [["spawn", "--repo", REPO, "--title", "x", "--brief", "x", "--no-start"], ["followup", t.taskId, "hi"], ["agent", t.taskId, "codex"], ["relaunch", t.taskId], ["declare", "--task", t.taskId, "phase", "x"], ["plan", "--task", t.taskId, "set", "x"], ["decide", d.id, "Redis"], ["defer", d.id, "2099-01-01"], ["dismiss", d.id], ["cleanup", t.taskId], ["merge", t.taskId]]) {
     const r = await as(far, otherProj.id, ...args);
     assert.equal(r.code, 1, `${args[0]}: ${r.out}`);
     assert.match(r.err, /outside this orchestrator's/, args[0]);

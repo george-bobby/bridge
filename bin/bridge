@@ -17,7 +17,7 @@
  *   bridge relaunch <id> [--note "<text>"]
  *   bridge declare waiting|resumed|phase "<text>"   (task from $BRIDGE_TASK_ID, or --task <id>)
  *   bridge plan set "<item>" "<item>" … | plan add "<item>" | plan start|done|skip <n> | plan clear
- *   bridge artifact <file> [--title "<t>"]   show a file rendered beside your chat (html, svg, mmd, md, image, pdf); it follows your edits
+ *   bridge artifact <file> [--title "<t>"]   (workers only) show a file rendered beside your chat (html, svg, mmd, md, image, pdf); it follows your edits
  *   bridge decide <decision-id> "<answer>"    | bridge dismiss <decision-id>
  *   bridge ask "<question>" ["<option>" …] [--why "<context>"]   (orchestrator only) a question in the user's Inbox; the answer comes back to your chat
  *   bridge todo "<text>"                      (orchestrator only) something only the user can do, as an Inbox to-do
@@ -267,7 +267,7 @@ async function main() {
       if (!task) die("artifact needs $BRIDGE_TASK_ID (set in harness sessions) or --task <id>");
       if (!pos[0]) die(`artifact <file> [--title "<t>"]\n${ARTIFACT_RULES}`);
       const out = await call("POST", `/api/runs/${encodeURIComponent(task)}/artifact`, { path: path.resolve(pos[0]), title: typeof flags.title === "string" ? flags.title : "", by: BY });
-      console.log(`showing "${out.title}" (${out.format}) beside the chat; edits to ${out.path} show live`);
+      console.log(`showing "${out.title}" (${out.format}): a card in your reply and a row under Artifacts in the sidebar open it beside the chat (it opens there now if the chat is on screen); edits to ${out.path} show live`);
       if (out.format === "html") console.log(ARTIFACT_RULES.split("\n").slice(1).join("\n"));
       return;
     }

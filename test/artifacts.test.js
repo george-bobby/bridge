@@ -107,7 +107,7 @@ test("what never shows: other formats, dotfiles, folders, missing or huge files,
   refuse({ path: path.join(tmp, "out", "report-link.md") }, /Bridge's own state/);
 });
 
-test("a worker shows a chart: the card lands in its reply, the same file keeps one id, and only a running turn takes one; Explain may draw one too", async () => {
+test("a worker shows a chart: the card lands in its reply, the same file keeps one id, and only a running turn takes one; an orchestrator makes none", async () => {
   fs.mkdirSync(REPO, { recursive: true });
   for (const a of [["init", "-q", "-b", "main"], ["config", "user.email", "t@example.com"], ["config", "user.name", "t"], ["config", "commit.gpgsign", "false"]]) execFileSync("git", a, { cwd: REPO });
   fs.writeFileSync(path.join(REPO, "README.md"), "scratch\n");
@@ -132,7 +132,10 @@ test("a worker shows a chart: the card lands in its reply, the same file keeps o
   assert.equal(cards[0].id, cards[1].id, "one artifact, two cards");
   const tool = reply.steps.findIndex((s) => s.kind === "tool" && s.name === "Bash");
   assert.ok(tool >= 0 && tool < reply.steps.indexOf(reply.steps.find((s) => s.kind === "artifact")), "the card follows the call that showed it");
-  assert.match(reply.steps[tool].result || "", /showing "Checkout latency" \(html\) beside the chat/);
+  assert.match(reply.steps[tool].result || "", /showing "Checkout latency" \(html\): a card in your reply and a row under Artifacts in the sidebar open it beside the chat/);
+  // The sidebar's Artifacts: each one once, with its latest card's title.
+  const listed = (await api("GET", "/api/runs")).runs.find((r) => r.runId === t.taskId).artifacts;
+  assert.deepEqual(listed.map((a) => [a.id, a.path, a.format, a.title]), [[cards[0].id, file, "html", "Latency by region"]]);
 
   // Between turns there is no reply to put a card in.
   const late = await api("POST", `/api/runs/${t.taskId}/artifact`, { path: file });
@@ -140,16 +143,24 @@ test("a worker shows a chart: the card lands in its reply, the same file keeps o
   assert.match(late.error, /no turn is running/);
   assert.equal((await api("POST", `/api/runs/${t.taskId}/artifact`, { path: path.join(REPO, "README.txt") })).status, 400);
 
-  // Explain's built-in prompt offers the orchestrator a picture, in its own folder.
+  // Explain's built-in prompt asks the orchestrator for words only.
   assert.equal((await api("POST", "/api/explain", { orchestrator: "orchestrator", runId: t.taskId })).runId, "orchestrator");
   const orch = () => api("GET", "/api/runs/orchestrator").then((r) => r.run);
   const asked = await waitFor(async () => (await orch()).messages.find((m) => m.role === "user" && /^Explain chat/.test(m.text)), 10000, "the explain message");
-  assert.ok(asked.text.endsWith(`If a diagram or page explains it better than text, also make one: a file in \`${path.join(DATA, "tasks", "orchestrator", "artifacts")}/\`, then \`${path.join(ROOT, "bin", "bridge")} artifact <file>\`.`), asked.text);
+  assert.ok(asked.text.endsWith("5. Open questions, if any."), asked.text);
+  assert.doesNotMatch(asked.text, /also make one|artifact <file>/);
   await waitFor(async () => !(await api("GET", "/api/state")).jobs.running.includes("orchestrator"), 15000, "explain's turn to end");
-  // And an orchestrator's artifact lands in its reply like a worker's.
+  // An orchestrator's `bridge artifact` is refused, saying who draws instead, and leaves no card.
   await api("POST", "/api/runs/orchestrator/followup", { text: "Chart it.\nstub:artifact" });
-  const drawn = await waitFor(async () => (await orch()).messages.filter((m) => m.role === "assistant").flatMap((m) => m.steps || []).find((s) => s.kind === "artifact"), 15000, "the orchestrator's card");
-  assert.equal(drawn.path, path.join(fs.realpathSync(DATA), "tasks", "orchestrator", "artifacts", "chart.html"));
+  const said = await waitFor(async () => (await orch()).messages.filter((m) => m.role === "assistant" && m.state !== "running").flatMap((m) => m.steps || []).find((s) => s.kind === "tool" && /artifact/.test(s.detail || "")), 15000, "the orchestrator's call");
+  assert.match(said.result || "", /orchestrators don't make artifacts: answer in text, or ask a worker to make one/);
+  assert.ok(!(await orch()).messages.some((m) => (m.steps || []).some((s) => s.kind === "artifact")), "no card in its reply");
+  // Nor into a worker's turn, with its id as `by`.
+  const t2 = await api("POST", "/api/tasks", { repo: REPO, title: "a long one", brief: "Wait.\nstub:wait=3\nstub:noreport" });
+  await waitFor(async () => (await api("GET", "/api/state")).jobs.running.includes(t2.taskId), 10000, "the worker's turn");
+  const theirs = await api("POST", `/api/runs/${t2.taskId}/artifact`, { path: file, by: "orchestrator" });
+  assert.deepEqual([theirs.status, theirs.ok], [403, false]);
+  assert.match(theirs.error, /orchestrators don't make artifacts/);
 });
 
 /* Share (server/share.js), against a fake gh and a fake vercel that log what they're asked. */
@@ -252,6 +263,15 @@ process.exit(1);`,
     const stray = write("elsewhere/secret.html", "SECRET");
     await share.publish(run, step.id, { to: "vercel:acme", file: stray });
     assert.doesNotMatch(fs.readFileSync(path.join(DATA, "shares", "acme", file), "utf8"), /SECRET/);
+
+    // Share checked one team, and the default has moved on since (an account switch, a team picked in Settings): nothing goes up, and the answer names where it would have.
+    const deploys = () => calls("vercel").filter((c) => c.args[0] === "deploy").length;
+    const before = deploys();
+    await assert.rejects(share.publish(run, step.id, { to: "", team: "acme" }), (e) => e.team === "adas-projects" && /pages now share to adas-projects, not acme/.test(e.message));
+    await assert.rejects(share.publish(run, step.id, { to: "", team: "" }), (e) => e.team === "adas-projects", "nor when it knew no team yet");
+    assert.equal(deploys(), before, "nothing deployed");
+    assert.equal((await share.publish(run, step.id, { to: "", team: "adas-projects" })).to, "vercel:adas-projects", "asked again about the new one: it goes there");
+    assert.equal((await share.publish(run, step.id, { to: "vercel:acme", team: "acme" })).to, "vercel:acme", "a team picked from the menu is the one checked");
 
     await assert.rejects(share.publish(run, step.id, { to: "vercel:corp" }), (e) => e.needsSso && /corp needs SSO/.test(e.message));
     await assert.rejects(share.publish(run, step.id, { to: "vercel:locked" }), /locked keeps bridge-artifacts behind a Vercel login/);

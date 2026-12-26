@@ -138,9 +138,11 @@ const shares = (runId) => {
  * Publishes artifact `id` of chat `runId` to `to` ("gist", "vercel:<team>",
  * or "" for its kind's default) and answers { url, to, updated }. `file` is
  * the app's standalone copy of an HTML page (its colors and CSP in); else the
- * artifact's own file goes up.
+ * artifact's own file goes up. `team` is the Vercel team the app checked (and
+ * asked about, before its first share; "" when it knew none): when a page
+ * would go elsewhere, nothing goes up and the error's `team` names where.
  */
-async function publish(runId, id, { to = "", file = "" } = {}) {
+async function publish(runId, id, { to = "", team = null, file = "" } = {}) {
   const run = store.loadRun(runId);
   const step = run && (run.messages || []).flatMap((m) => m.steps || []).filter((s) => s.kind === "artifact" && s.id === id).pop();
   if (!step) throw new Error("no such artifact");
@@ -148,6 +150,7 @@ async function publish(runId, id, { to = "", file = "" } = {}) {
   const gist = GIST.has(step.format);
   const dest = to || (gist ? "gist" : `vercel:${(await targets()).vercel.team || ""}`);
   if (dest === "gist" ? !gist : !/^vercel:/.test(dest) || gist) throw new Error(gist ? "Markdown and Mermaid share as a gist" : "pages, SVG, images and PDFs share on Vercel");
+  if (team !== null && dest.startsWith("vercel:") && dest !== `vercel:${team}`) throw Object.assign(new Error(`pages now share to ${dest.slice(7) || "no team"}${team ? `, not ${team}` : ""}`), { team: dest.slice(7) });
   // The app's copy only from its own folder; anything else is the artifact itself.
   const source = file && path.resolve(file).startsWith(appCopies() + path.sep) && fs.existsSync(file) ? file : step.path;
   const all = read(sharesFile(runId), {});

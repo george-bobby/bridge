@@ -744,7 +744,15 @@ function summariseRun(run) {
     askedFor: (run.pendingAsk && run.pendingAsk.summary) || "",
     live,
     lastText: said ? String(said.text).slice(0, 160) : "",
+    // Every artifact it showed (`bridge artifact`), once each with its latest card's title: the sidebar's Artifacts.
+    artifacts: artifactsOf(messages),
   };
+}
+
+function artifactsOf(messages) {
+  const byId = new Map();
+  for (const m of messages) for (const s of (m && m.steps) || []) if (s && s.kind === "artifact" && s.id) byId.set(s.id, { id: s.id, path: s.path, format: s.format, title: s.title, ts: s.ts || 0 });
+  return [...byId.values()];
 }
 
 /** Every chat whose transcript mentions `q`, newest first, with the line it

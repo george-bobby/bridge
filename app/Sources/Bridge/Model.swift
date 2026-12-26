@@ -1751,7 +1751,9 @@ final class AppModel {
         let cur = runData(id)
         // Not loaded yet: the fetch in flight answers with it, replayed.
         guard !cur.isNull else { return }
+        let shown = d["blockStart"]["step"], new = shown["kind"].string == "artifact" && artifact(id, shown["id"].string) == nil
         if let next = Delta.apply(d, to: cur) { setRun(id, next) } else { scheduleRefresh(id, task: false) }
+        if new { artifactArrived(id, shown["id"].string) }
     }
 
     /// A message the server just added (yours, or the reply starting): shown
