@@ -20,6 +20,7 @@ struct ChatView: View {
             } else {
                 header.transition(.opacity)
                 SessionTabs(runId: id, session: session)
+                    .tourAnchor("chat.tabs")
             }
             HStack(spacing: 0) {
                 PaneArea()
@@ -101,6 +102,7 @@ struct ChatView: View {
                 IconButton(icon: model.inspectorShown ? "info.circle.fill" : "info.circle", help: "\(model.inspectorShown ? "Hide" : "Show") details (\(KeyMap.shared.label("details")))", size: B.small, on: model.inspectorShown) {
                     model.toggleDetails()
                 }
+                .tourAnchor("chat.details")
             } else {
                 Text(run["who"].nonEmpty ?? id).font(T.ui(14, .semibold))
             }
@@ -1097,7 +1099,7 @@ struct Composer: View {
             if barWidth.v == 0 || barWidth.v >= 250.z { ContextButton(runId: runId, run: model.runData(runId), agent: agent, live: live, compact: barWidth.v > 0 && barWidth.v < 360.z) }
             if barWidth.v > 620.z && !(live && trimmedEmpty && items.isEmpty) { Text(keyHint).font(T.ui(11)).foregroundStyle(T.text3).fixedSize() }
             if live { stopButton }
-            if !live || !trimmedEmpty || !items.isEmpty { sendButton }
+            if !live || !trimmedEmpty || !items.isEmpty { sendButton.tourAnchor(Tour.chat("chat.send", run: runId, model)) }
         }
         .padding(8.z)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { barWidth.v = $0 }
@@ -1111,7 +1113,9 @@ struct Composer: View {
                 .buttonStyle(.plain).help("Attach images or files (or paste / drop them here)")
             AgentModelPicker(agent: agent, modelId: value(agent == .claude ? "model" : "agentModel").string, effort: value("effort").string, fast: value("fast").bool, window: value("window").string,
                              pick: { a, m, o in pickModel(a, m, was: agent, with: o) }, tune: { o in Task { await model.setOpts(runId, o) } }, compact: compact, bare: bare)
+                .tourAnchor(Tour.chat("chat.model", run: runId, model))
             AccessPicker(agent: agent, mode: value("permissionMode").string, compact: access ?? compact) { m in Task { await model.setOpts(runId, ["permissionMode": m]) } }
+                .tourAnchor(Tour.chat("chat.access", run: runId, model))
         }
     }
 

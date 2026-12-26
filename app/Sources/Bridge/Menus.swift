@@ -187,6 +187,7 @@ struct LayoutPicker: View {
             .init(id: "list", icon: "list.bullet", help: "List"),
             .init(id: "board", icon: "rectangle.split.3x1", help: "Board"),
         ], selection: Binding(get: { model.route == .sessions ? "list" : "board" }, set: { model.showArchived = false; model.route = $0 == "list" ? .sessions : .board }))
+        .tourAnchor("sessions.layout")
     }
 }
 
@@ -199,6 +200,7 @@ struct ArchivedToggle: View {
             model.showArchived = !on
             if !on { model.route = .sessions }
         }
+        .tourAnchor("sessions.archived")
     }
 }
 

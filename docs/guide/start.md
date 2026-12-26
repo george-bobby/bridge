@@ -57,6 +57,8 @@ Settings › Agents lists the agents Bridge finds on your `PATH`, with their ver
 - **Orchestrator panel**: on the right, for the project you're in.
 - **Search** (`⌘K`): commands, chats, pull requests, issues and settings, and full-text search over every transcript.
 
+The first time you open Home, Sessions, Schedules, Inbox, Memory, a chat or New task, a short walkthrough points out its parts. Settings › General › Walkthroughs brings them back.
+
 ## Try the demo
 
 The demo is a separate server with a fictional team and a stub agent: it doesn't touch your data or spend any usage. `npm run demo` keeps running in its terminal, so open the app from a second one.

@@ -11,6 +11,7 @@ Settings opens in the window (`⌘,`, or Settings at the bottom of the sidebar),
 - **Jump to the latest message when I send**: off by default, so sending keeps your place and the chat follows the reply only if you were already at the end.
 - **Notifications**: the macOS notifications Bridge sends: when a session needs you, when a worker reports, when an agent proposes a memory, and the Dock badge. **System Settings** beside the title opens their banner style and sound.
 - **Keep the Mac awake**: so sessions keep working while you're away from it.
+- **Walkthroughs**: the first time you open Home, Sessions, Schedules, Inbox, Memory, a chat or New task, a short walkthrough points at its parts one at a time (`←` and `→` step, `Esc` skips). Finishing or skipping one ends it for good; leaving the page before the end shows it again next time. The ones on New task, a chat and Schedules end with **Try it**, which fills in a starter prompt for you to send yourself. **Restart walkthroughs** shows every one again the next time you open its page.
 
 ## Agents
 

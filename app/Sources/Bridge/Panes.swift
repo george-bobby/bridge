@@ -782,7 +782,7 @@ struct PaneContent: View {
                 QueueStrip(runId: run)
                 ContextHint(runId: run)
                 ChatAsks(runId: run)
-                Composer(runId: run)
+                Composer(runId: run).tourAnchor(Tour.chat("chat.composer", run: run, model))
             }
             .task(id: run) { if run != model.openId && !model.isLoaded(run) { await model.refreshPanes() } }
         }

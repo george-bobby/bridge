@@ -47,6 +47,7 @@ struct MemoryView: View {
         PageHeader(title: "Memory", icon: "book.closed") {
             LinkButton("Rules for every project") { model.openSettings(.rules) }
                 .help("Settings › Rules")
+                .tourAnchor("memory.rules")
             if model.memoryTab == "requests" && !model.memoryProposals.isEmpty { bulkActions }
             if model.memoryTab == "memories" {
                 projectPicker
@@ -57,6 +58,7 @@ struct MemoryView: View {
                 .init(id: "requests", label: "Requests", count: model.memoryProposals.count),
                 .init(id: "memories", label: "Memories"),
             ], selection: Binding(get: { model.memoryTab }, set: switchTab))
+            .tourAnchor("memory.tabs")
         }
     }
 
@@ -64,6 +66,7 @@ struct MemoryView: View {
     @ViewBuilder var bulkActions: some View {
         Button("Discard all") { model.bulkMemory(approve: false) }.buttonStyle(LButton(.danger))
         Button("Approve all") { model.bulkMemory(approve: true) }.buttonStyle(LButton())
+            .tourAnchor("memory.bulk")
             .disabled(model.approvableMemories.isEmpty)
             .help(model.approvableMemories.isEmpty ? "Every request needs fixing first" : "")
     }
@@ -79,7 +82,7 @@ struct MemoryView: View {
             ScrollView {
                 LazyVStack(spacing: 0) {
                     // Keyed by file, so a picked type updates its card in place.
-                    ForEach(model.memoryProposals.map { ("\($0["project"].string)/\($0["name"].string)", $0) }, id: \.0) { MemoryProposalRow(p: $0.1).transition(.opacity) }
+                    ForEach(model.memoryProposals.map { ("\($0["project"].string)/\($0["name"].string)", $0) }, id: \.0) { MemoryProposalRow(p: $0.1).transition(.opacity).tourAnchor("memory.request") }
                 }
                 .padding(.bottom, 14.z)
             }

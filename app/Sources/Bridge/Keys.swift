@@ -22,6 +22,7 @@ import SwiftUI
     static func handle(_ e: NSEvent, _ model: AppModel) -> Bool {
         let keys = KeyMap.shared
         if keys.recording != nil { return keys.capture(e) }
+        if Walkthrough.shared.key(e, model) { return true }
         // Every hotkey holds ⌘, ⌃ or ⌥: plain typing never gets past here.
         guard !e.modifierFlags.isDisjoint(with: [.command, .control, .option]), e.window?.isKeyWindow ?? true, NSApp.modalWindow == nil,
               !model.importOpen, model.mcpSheet == nil, model.archiveAsk == nil, let c = Combo(e) else { return false }

@@ -140,6 +140,7 @@ struct SettingEntry {
         .init(pane: .general, title: "When an agent proposes a memory", words: "notifications notify memory proposal approve", query: "notify memory"),
         .init(pane: .general, title: "Dock badge", words: "notifications dock badge count", query: "dock badge"),
         .init(pane: .general, title: "Keep the Mac awake", words: "keep mac awake sleep idle caffeinate power", query: "awake"),
+        .init(pane: .general, title: "Walkthroughs", words: GeneralSettings.walkthroughWords, query: "walkthroughs"),
         .init(pane: .agents, title: "Installed agents", words: "agent installed version claude codex cursor devin", query: "agent installed"),
         .init(pane: .agents, title: "Agent config files", words: "agent config settings file edit json toml settings.json config.toml claude codex cursor devin", query: "agent config"),
         .init(pane: .agents, title: "Default agent", words: "default agent new sessions", query: "default agent"),
@@ -698,8 +699,22 @@ struct GeneralSettings: View {
             SSection(title: "Chats") { chats }
             NotificationSettings(q: q)
             SSection(title: "This Mac") { mac }
+            SSection(title: "Help") { help }
         }
     }
+
+    @ViewBuilder var help: some View {
+        if Prefs.hit(q, Self.walkthroughWords) {
+            SRow(title: "Walkthroughs", detail: "A short tour the first time you open each page; Skip ends one for good") {
+                Button("Restart walkthroughs") {
+                    Walkthrough.shared.restart()
+                    model.say("Each page shows its walkthrough again the next time you open it")
+                }
+                .buttonStyle(LButton(small: true))
+            }
+        }
+    }
+    static let walkthroughWords = "walkthroughs tour tips onboarding guide restart help first run"
 
     @ViewBuilder var theme: some View {
         if Prefs.hit(q, "appearance theme light dark mode system color") {

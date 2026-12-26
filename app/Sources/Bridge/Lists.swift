@@ -501,6 +501,7 @@ struct HomeView: View {
         }
         .fixedSize(horizontal: false, vertical: true)
         .card()
+        .tourAnchor("home.stats")
     }
 }
 
@@ -640,7 +641,9 @@ struct BoardView: View {
                 ArchivedToggle()
                 ProjectFilterMenu()
                 SearchField(text: $query.v).frame(width: 200.z)
+                    .tourAnchor("sessions.search")
                 IconButton(icon: "plus", help: "New task (\(KeyMap.shared.label("new-task")))") { model.compose(in: model.contextProject) }
+                    .tourAnchor("sessions.new")
             }
             GeometryReader { g in
                 // Columns share the width, down to 220pt each; below that the board scrolls.
@@ -655,6 +658,8 @@ struct BoardView: View {
                     .frame(height: g.size.height, alignment: .top)
                 }
             }
+            .tourAnchor("sessions.lanes")
+            .tourAnchor("sessions.board")
         }
     }
 
@@ -702,6 +707,7 @@ struct BoardColumn: View {
                     let shown = lane == .state(.done) && !showAll.v ? Array(sessions.prefix(30)) : sessions
                     ForEach(shown) { s in
                         BoardCard(session: s).transition(.opacity)
+                            .tourAnchor("sessions.card")
                     }
                     if shown.count < sessions.count {
                         LinkButton("Show \(sessions.count - shown.count) more") { showAll.v = true }.padding(6.z)
@@ -821,7 +827,9 @@ struct SessionsView: View {
                 ArchivedToggle()
                 ProjectFilterMenu()
                 SearchField(text: $query.v).frame(width: 200.z)
+                    .tourAnchor("sessions.search")
                 IconButton(icon: "plus", help: "New task (\(KeyMap.shared.label("new-task")))") { model.compose(in: model.contextProject) }
+                    .tourAnchor("sessions.new")
             }
             if model.showArchived { archivedList } else { liveList }
         }
@@ -855,7 +863,7 @@ struct SessionsView: View {
                         let rows = all.filter { model.lane(of: $0) == l }
                         if !rows.isEmpty {
                             Section {
-                                ForEach(rows) { SessionRow(session: $0).transition(.opacity) }
+                                ForEach(rows) { SessionRow(session: $0).transition(.opacity).tourAnchor("sessions.card") }
                             } header: {
                                 GroupHeader(title: l.label, count: rows.count, icon: AnyView(LaneIcon(lane: l)))
                             }
@@ -870,6 +878,7 @@ struct SessionsView: View {
                     }
                 }
             }
+            .tourAnchor("sessions.lanes")
         }
     }
 
