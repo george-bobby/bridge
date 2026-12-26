@@ -22,15 +22,9 @@ extension AppModel {
         return key.isEmpty ? nil : issuesByKey[key]
     }
 
-    /// What the Status row shows: a manual move, then what's live, then
-    /// Linear's workflow state, then Bridge's own guess.
-    func statusDisplay(_ s: Session) -> (kind: StatusKind, color: Color?, label: String, source: String) {
-        let col = column(of: s)
-        if s.placed != nil { return (col.status, nil, col.label, "Manual") }
-        if isAwaiting(s) || col == .needs || isLive(s) { return (col.status, nil, col.label, "") }
-        if let i = linkedIssue(s) { return (i.status, hexColor(i.stateColor, fallback: i.status.color), i.state, "Linear") }
-        return (col.status, nil, col.label, "")
-    }
+    /// Where the Status row says its status came from: your pick, its Linear
+    /// issue, or nothing to say (its own work).
+    func statusSource(_ s: Session) -> String { s.pick != nil ? "Manual" : s.fromLinear ? "Linear" : "" }
 
     func loadPRActivity(_ runId: String, url: String, refresh: Bool = false) async {
         guard !url.isEmpty else { return }
@@ -45,15 +39,6 @@ extension AppModel {
 }
 
 extension AppModel {
-    /// Every PR the session links: its own and its task's, then its Linear
-    /// issue's (attached there, or naming it), minus the ones you removed.
-    func prLinks(_ s: Session) -> [String] {
-        let hidden = Set(s.links["hidden"].array.map { norm($0.string) })
-        let fromIssue = linkedIssue(s).map { i in i.prs + pulls(forIssue: i.key).map(\.url) } ?? []
-        var seen = Set<String>()
-        return (s.prUrls + fromIssue).filter { !hidden.contains(norm($0)) && seen.insert(norm($0)).inserted }
-    }
-
     /// The session's Linear link: the one you set, else its own, else its issue's from the feed.
     func linearLink(_ s: Session) -> String? {
         if noLinear(s) { return nil }
@@ -76,7 +61,7 @@ extension AppModel {
         guard url.range(of: #"^https://github\.com/[\w.-]+/[\w.-]+/pull/\d+"#, options: .regularExpression) != nil else { return say("That isn't a GitHub pull request link", bad: true) }
         editLinks(s) { l in
             l["hidden"] = .arr((l["hidden"]?.array ?? []).filter { norm($0.string) != norm(url) })
-            if !prLinks(s).contains(where: { norm($0) == norm(url) }) { l["prs"] = .arr((l["prs"]?.array ?? []) + [.str(url)]) }
+            if !s.prUrls.contains(where: { norm($0) == norm(url) }) { l["prs"] = .arr((l["prs"]?.array ?? []) + [.str(url)]) }
         }
     }
 
@@ -153,8 +138,7 @@ struct DetailsPanel: View {
         if let s {
             PropSection(title: "Properties") { PropertyRows(session: s) }
             PropSection(title: "Links", accessory: AnyView(LinksMenu(session: s))) { LinkRows(session: s) }
-            let prs = model.prLinks(s)
-            if !prs.isEmpty { PRActivitySection(runId: id, urls: prs) }
+            if !s.prUrls.isEmpty { PRActivitySection(runId: id, urls: s.prUrls) }
         }
         PlanSection(runId: id)
         let parsed = model.taskData(id)["parsed"]
@@ -212,22 +196,28 @@ struct StatusMenu: View {
 
     var body: some View {
         let s = session
-        let d = model.statusDisplay(s)
+        let source = model.statusSource(s)
         // Menu labels drop shapes, so the icon and the source tag sit outside.
         HStack(spacing: 6.z) {
-            Group {
-                if model.isLive(s) && !model.isAwaiting(s) { LiveIcon(size: 12) } else { StatusIcon(kind: d.kind, color: d.color, size: 12) }
-            }
-            .frame(width: 14.z)
-            Menu { StatusItems(session: s) } label: { MenuLabel(text: d.label) }
+            SessionIcon(session: s, size: 12).frame(width: 14.z)
+            Menu { StatusItems(session: s) } label: { MenuLabel(text: s.status.label) }
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            if !d.source.isEmpty {
-                Text(d.source).font(T.ui(10.5, .medium)).foregroundStyle(T.text3)
+            if !source.isEmpty {
+                Text(source).font(T.ui(10.5, .medium)).foregroundStyle(T.text3)
                     .padding(.horizontal, 5.z).frame(height: 17.z)
                     .background(RoundedRectangle(cornerRadius: 4.z, style: .continuous).stroke(T.line, lineWidth: 1))
             }
         }
-        .help(d.source == "Linear" ? "From Linear; pick one to override it" : d.source == "Manual" ? "Set by hand; Automatic follows the work again" : "Pick a status to pin it")
+        .help(help(s, source))
+    }
+
+    /// Linear's own name for the state when it isn't Bridge's word ("Code Review" is In Review).
+    func help(_ s: Session, _ source: String) -> String {
+        switch source {
+        case "Linear": return "Follows its Linear issue" + (s.linearState == s.status.label ? "" : ", which is in \(s.linearState)") + ". A status you pick stays in Bridge."
+        case "Manual": return s.linearState.isEmpty ? "Set by hand. Automatic hands it back to its work." : "Set by hand, in Bridge only. Follow Linear hands it back."
+        default: return "Pick a status to set it by hand"
+        }
     }
 }
 
@@ -286,7 +276,7 @@ struct LinkRows: View {
 
     var body: some View {
         let s = session
-        let prs = model.prLinks(s)
+        let prs = s.prUrls
         VStack(alignment: .leading, spacing: 4.z) {
             ForEach(prs, id: \.self) { url in
                 let pr = model.pr(for: url)
@@ -430,7 +420,7 @@ struct PRActivitySection: View {
             if let failed { LoadError(title: "Couldn't load the pull request", message: failed, compact: true) { Task { await reload(true) } } }
             if let pr {
                 PRSummary(pr: pr)
-                ChecksSummary(checks: pr["checks"].array)
+                ChecksSummary(runId: runId, checks: pr["checks"].array)
                 if !pr["reviewers"].array.isEmpty { Reviewers(reviewers: pr["reviewers"].array) }
                 PRConversation(items: pr["conversation"].array)
             } else if failed == nil {
@@ -494,16 +484,31 @@ struct PRSummary: View {
     }
 }
 
+/// Folded to its summary by default, failing or not (a big repo runs dozens
+/// of checks); a click unfolds it, kept per chat.
 struct ChecksSummary: View {
+    @Environment(AppModel.self) var model
+    let runId: String
     let checks: [JSON]
-    @StateObject private var open = Box<Bool?>(nil)
+    /// The chats whose checks are unfolded, by run id.
+    @AppStorage("details.checksOpen") private var openRaw = ""
     @StateObject private var hover = Box(false)
+
+    var opened: Set<String> { Set(openRaw.split(separator: ",").map(String.init)) }
+
+    /// Unfolded or folded for this chat; a chat that's gone drops out of the list.
+    func toggle() {
+        let known = Set(model.sessions.map(\.id))
+        var set = opened.filter(known.contains)
+        if set.contains(runId) { set.remove(runId) } else { set.insert(runId) }
+        withAnimation(M.snappy) { openRaw = set.sorted().joined(separator: ",") }
+    }
 
     var body: some View {
         let failed = checks.filter { $0["state"].string == "fail" }
         let pending = checks.filter { $0["state"].string == "pending" }
         let passed = checks.count - failed.count - pending.count
-        let expanded = open.v ?? !failed.isEmpty
+        let expanded = opened.contains(runId)
         VStack(alignment: .leading, spacing: 0) {
             HStack(spacing: 8.z) {
                 headIcon(failed: failed.count, pending: pending.count)
@@ -519,7 +524,7 @@ struct ChecksSummary: View {
             }
             .padding(.horizontal, 10.z).frame(height: 44.z)
             .contentShape(Rectangle())
-            .onTapGesture { if !checks.isEmpty { withAnimation(M.snappy) { open.v = !expanded } } }
+            .onTapGesture { if !checks.isEmpty { toggle() } }
             if expanded && !checks.isEmpty {
                 Rectangle().fill(T.line).frame(height: 1)
                 VStack(alignment: .leading, spacing: 0) {
@@ -860,13 +865,12 @@ struct DrawerStrip: View {
     }
 
     func facts(_ s: Session, label: Bool, key: Bool) -> some View {
-        let d = model.statusDisplay(s)
         return HStack(spacing: 10.z) {
             HStack(spacing: 5.z) {
-                StatusIcon(kind: d.kind, color: d.color, size: 11)
-                if label { Text(d.label).font(T.ui(11.5)).foregroundStyle(T.text2) }
+                SessionIcon(session: s, size: 11)
+                if label { Text(s.status.label).font(T.ui(11.5)).foregroundStyle(T.text2) }
             }
-            if let pr = model.prLinks(s).lazy.compactMap(model.pr(for:)).first {
+            if let pr = s.prUrls.lazy.compactMap(model.pr(for:)).first {
                 HStack(spacing: 4.z) {
                     Image(systemName: "arrow.triangle.pull").font(T.ui(9.5, .semibold)).foregroundStyle(T.text3)
                     Text(verbatim: "#\(pr.number)").font(T.mono(11)).foregroundStyle(T.text2)

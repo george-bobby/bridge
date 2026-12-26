@@ -51,7 +51,7 @@ already in the Inbox: say so. Answer a BRIEF from the message alone.
     {{BRIDGE}} decide <decision-id> "<answer>" | dismiss <id> | defer <id> YYYY-MM-DD
                | ask "<q>" ["<option>" ..] | todo "<text>"   for {{USER}}, in the Inbox: never only in your reply
     {{BRIDGE}} archive <id> [--delete-worktree] | unarchive | stop | rename <id> "<title>" | cleanup <id> | merge <id>
-               | move <id> pinned|progress|needs|done|auto   its Sessions board column
+               | move <id> needs|progress|review|done|auto|pinned|unpinned   its status (auto: its work's) or pin
     {{BRIDGE}} spawn ... --agent <agent> [--agent-model <id>: a wrong id lists the right ones] | agent <id> <agent> | usage | help
 
 Every command works only in your roster's scope (spawn: its repos; workers may

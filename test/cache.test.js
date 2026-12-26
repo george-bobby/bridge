@@ -91,11 +91,11 @@ test("a task's meta.json and the project list refresh the summary on their own",
   assert.equal(store.listRunSummaries()[0].project, "other");
 });
 
-test("board and pin moves show at once", () => {
-  store.setBoard("big", "done");
+test("a picked status and a pin show at once", () => {
+  store.setStatus("big", "review");
   store.setPinned("big", true);
   const s = store.listRunSummaries()[0];
-  assert.equal(s.board, "done");
+  assert.deepEqual([s.pick, s.status, s.statusFrom], ["review", "review", "manual"]);
   assert.equal(s.pinned, true);
 });
 

@@ -2319,7 +2319,7 @@ test("bridge archive|unarchive|stop|rename: an orchestrator's, within its scope;
   await waitFor(idle(live.taskId), 10000, "stopped");
 });
 
-test("bridge move: an orchestrator's, within its scope, through every board column", async () => {
+test("bridge move: an orchestrator's, within its scope, through every status and the pin, apart", async () => {
   const proj = (await api("GET", "/api/projects")).projects.find((p) => p.path === REPO);
   const orchId = (await api("POST", `/api/projects/${proj.id}/orchestrator`, {})).runId;
   const defaultOrch = (await api("POST", "/api/projects/default/orchestrator", {})).runId;
@@ -2334,7 +2334,7 @@ test("bridge move: an orchestrator's, within its scope, through every board colu
   };
   const card = async (id) => {
     const s = (await api("GET", "/api/runs")).runs.find((r) => r.runId === id);
-    return [s.board, s.pinned];
+    return [s.pick, s.pinned];
   };
   const t = await spawnTask("card to move", "x", { start: false });
 
@@ -2344,15 +2344,15 @@ test("bridge move: an orchestrator's, within its scope, through every board colu
   assert.notEqual(far.code, 0);
   assert.match(far.err, /outside this orchestrator's/);
   assert.match(as("orchestrator", otherOrch, "move", t.taskId, "pinned").err, /outside/);
-  assert.equal((await api("POST", `/api/runs/${t.taskId}/board`, { by: otherOrch, column: "done" })).status, 403);
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/status`, { by: otherOrch, status: "done" })).status, 403);
   assert.equal((await api("POST", `/api/runs/${t.taskId}/pin`, { by: otherOrch, pinned: true })).status, 403);
-  assert.equal((await api("POST", `/api/runs/${t.taskId}/board`, { by: t.taskId, column: "done" })).status, 403, "`by` must be an orchestrator");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/status`, { by: t.taskId, status: "done" })).status, 403, "`by` must be an orchestrator");
   assert.match(as("orchestrator", orchId, "move", defaultOrch, "done").err, /another orchestrator/);
   assert.deepStrictEqual(await card(t.taskId), ["", false], "nothing moved");
-  for (const bad of ["review", "doing", "constructor", ""]) assert.match(as("orchestrator", orchId, "move", t.taskId, bad).err, /move <id> pinned\|progress/, bad);
+  for (const bad of ["doing", "backlog", "constructor", ""]) assert.match(as("orchestrator", orchId, "move", t.taskId, bad).err, /move <id> needs\|progress\|review/, bad);
 
-  // Pinned, then each column (one that unpins in the same call), then back to automatic.
-  const steps = [["pinned", ["", true]], ["done", ["done", false]], ["progress", ["doing", false]], ["needs", ["needs", false]], ["pinned", ["needs", true]], ["auto", ["", false]]];
+  // The pin and the status apart: neither word moves the other; auto hands the status back and keeps the pin.
+  const steps = [["pinned", ["", true]], ["done", ["done", true]], ["progress", ["progress", true]], ["review", ["review", true]], ["unpinned", ["review", false]], ["needs", ["needs", false]], ["pinned", ["needs", true]], ["auto", ["", true]], ["unpinned", ["", false]]];
   for (const [column, want] of steps) {
     const r = as("orchestrator", orchId, "move", t.taskId, column);
     assert.equal(r.code, 0, r.err);
@@ -2362,6 +2362,9 @@ test("bridge move: an orchestrator's, within its scope, through every board colu
   // The default orchestrator sees every project.
   assert.equal(as("orchestrator", defaultOrch, "move", t.taskId, "done").code, 0);
   assert.deepStrictEqual(await card(t.taskId), ["done", false]);
+  const s = (await api("GET", "/api/runs")).runs.find((r) => r.runId === t.taskId);
+  assert.deepStrictEqual([s.status, s.statusFrom], ["done", "manual"], "what every place shows");
+  assert.match((await api("GET", "/api/sessions")).markdown, new RegExp(`\`${t.taskId}\`[^\n]*\\(task · Done · `), "bridge sessions says it in the board's words");
 });
 
 test("an orchestrator writes only in its own project: every bin/bridge write refuses another project's chats and repos (403); Default's reaches every project", async () => {
@@ -2406,7 +2409,7 @@ test("an orchestrator writes only in its own project: every bin/bridge write ref
     [`/api/decisions/${d.id}`, { action: "dismiss" }],
     [`/api/runs/${t.taskId}/title`, { title: "far" }],
     [`/api/runs/${t.taskId}/pin`, { pinned: true }],
-    [`/api/runs/${t.taskId}/board`, { column: "done" }],
+    [`/api/runs/${t.taskId}/status`, { status: "done" }],
     [`/api/runs/${t.taskId}/stop`, {}],
     [`/api/tasks/${t.taskId}/cleanup`, {}],
     [`/api/runs/${t.taskId}/archive`, { archived: true }],

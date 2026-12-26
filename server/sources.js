@@ -1044,6 +1044,8 @@ async function loadChangelog(root) {
 const changelog = ({ refresh = false, root = ROOT } = {}) => cached(`changelog:${root}`, () => loadChangelog(root), { refresh, ttl: CHANGELOG_TTL });
 
 const demo = env.demo ? require("./demo") : null;
+// Every pulls and Linear read is handed to status.js as it lands: a chat's status and PRs follow it.
+const { seen } = require("./status");
 
 /** The demo's feed, as the real one reads it: both its accounts, or one, plus the other's PRs the demo's chats link to. */
 async function demoPulls({ account = "" } = {}) {
@@ -1060,16 +1062,16 @@ async function demoPulls({ account = "" } = {}) {
 }
 
 module.exports = demo
-  ? { pulls: demoPulls, changelog: async () => demo.changelog(), linear: async () => demo.linear(), linearIssue: async (key) => demo.linear().issues.find((i) => i.key === key) || null, ports: async () => demo.ports(), vercel: async () => demo.vercel(), incidents: async () => demo.incidents(), granola: async () => demo.granola(), datadog: async () => demo.datadog(), modal: async () => demo.modal(), aws: async () => demo.aws(), granolaNote, modalApp, stopServer: async (pid) => demo.stopServer(pid), stopListed, prChanged }
+  ? { pulls: (o) => seen("pulls", demoPulls(o)), changelog: async () => demo.changelog(), linear: async () => seen("linear", Promise.resolve(demo.linear())), linearIssue: async (key) => demo.linear().issues.find((i) => i.key === key) || null, ports: async () => demo.ports(), vercel: async () => demo.vercel(), incidents: async () => demo.incidents(), granola: async () => demo.granola(), datadog: async () => demo.datadog(), modal: async () => demo.modal(), aws: async () => demo.aws(), granolaNote, modalApp, stopServer: async (pid) => demo.stopServer(pid), stopListed, prChanged }
   : {
   prChanged,
   // Two lsof runs a load: a few seconds' reuse covers a page and the Details panel asking together.
   ports: (o) => cached("ports", loadPorts, { ttl: 5000, ...o }),
   stopServer,
   stopListed,
-  pulls: (o) => pullsFor(o),
+  pulls: (o) => seen("pulls", pullsFor(o)),
   changelog,
-  linear: (o) => cached("linear", loadLinear, o),
+  linear: (o) => seen("linear", cached("linear", loadLinear, o)),
   linearIssue,
   vercel: (o) => {
     const hidden = vercelHidden();

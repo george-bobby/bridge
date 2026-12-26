@@ -1302,17 +1302,18 @@ async function handle(req, res) {
       return;
     }
 
-    // The board column you dragged this chat to ("" = automatic); dragged out
-    // of Pinned, `pinned: false` unpins it in the same move.
-    if (req.method === "POST" && verb === "board") {
+    // The status you picked for this chat (status.js; "" = Automatic): a drag,
+    // Properties › Status or `bridge move`. Dragged out of Pinned,
+    // `pinned: false` unpins it in the same write.
+    if (req.method === "POST" && verb === "status") {
       try {
         const body = JSON.parse((await readBody(req)) || "{}");
         const why = outOfScope(body);
         if (why) return sendJson(res, 403, { ok: false, error: why });
-        const board = store.setBoard(id, body.column);
+        const pick = store.setStatus(id, body.status);
         if (body.pinned === false) store.setPinned(id, false);
         bus.broadcast("runs", { runs: store.listRunSummaries() });
-        sendJson(res, 200, { ok: true, board });
+        sendJson(res, 200, { ok: true, pick, status: (store.runSummary(id) || {}).status || "" });
       } catch (e) {
         sendJson(res, 400, { ok: false, error: String(e.message || e) });
       }

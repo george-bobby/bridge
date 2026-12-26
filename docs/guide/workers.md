@@ -87,9 +87,9 @@ The pickers under the message box set the chat's agent, model, thinking, fast mo
 
 The info button beside the chat's title (or `⌥⌘I`) shows a worker's Details beside its chat:
 
-- **Properties**: status (it follows a linked Linear issue unless you set it), project, branch, worktree, and any uncommitted or unpushed work
-- **Links**: every PR (the worker's own and the ones attached to its Linear issue), the Linear issue, the Slack thread, preview deployments and dev servers
-- **Pull request**: its state, checks, reviewers and conversation, read as the project's GitHub account; with several PRs, pick which one from its header. When GitHub won't answer, it says why and what to change, with Retry
+- **Properties**: its status, as the sidebar and the board show it (tagged Linear when its issue decides it, Manual when you set it), project, branch, worktree, and any uncommitted or unpushed work
+- **Links**: every PR (the worker's own, yours that name its Linear issue and the ones attached to the issue; the sidebar and the board show the same ones), the Linear issue, the Slack thread, preview deployments and dev servers
+- **Pull request**: its state, checks, reviewers and conversation, read as the project's GitHub account; with several PRs, pick which one from its header. The checks show as one line ("1 check failing"); click it for the list, which stays open for that chat. When GitHub won't answer, it says why and what to change, with Retry
 - **Tasks**: the agent's to-do list
 - **Report**: the worker's TL;DR in a few sentences, with its questions and requests called out
 - **Next step**: Start a worker on a Slack chat nothing has run on yet
@@ -104,14 +104,15 @@ Type `exit` (or press `⌃D`) to close a terminal; when the last one closes, the
 
 ## The Sessions page
 
-Every worker as a card on a board, or as a list, in four columns:
+Every worker as a card on a board, or as a list. Each chat has one status, the same on the board, in the list, the sidebar, Home, ⌘K and its Details, in Linear's words:
 
-- **Pinned**: the chats you pinned, whatever they're doing; each card's icon still shows where it stands. Drag a card in to pin it to the sidebar, or out to unpin it.
-- **Progress**: working now, or its Linear issue is still open.
+- **Pinned**: the chats you pinned, such as a schedule's chat or one you keep for context. It isn't a status: each card's icon still shows its status, and a pinned chat stays pinned when it's done and is never archived on its own. Drag a card in to pin it to the sidebar, or out to unpin it.
 - **Needs you**: waiting on your answer, or blocked.
-- **Done**: nothing left for it to do: a PR up or merged, an answer given, stopped, or imported and not run yet.
+- **In Progress**: working now, a draft PR, or its Linear issue is still open (Todo, Backlog and Triage count as open).
+- **In Review**: its PR is open for review, or its Linear issue is in review.
+- **Done**: the work landed (its PR merged or closed, its Linear issue done), or there's nothing left for it to do: an answer given, stopped, or imported and not run yet.
 
-Cards move on their own as their sessions work, until you drag one; a lock on a card means you placed it, and clicking the lock lets it move on its own again. Filter by project, search, or show archived chats.
+A chat linked to a Linear issue follows the issue, except while it's working or waiting on you. Cards move on their own as their sessions work, until you drag one or pick a status from Set Status or the Details panel. A lock on a card means you set its status; click the lock, or pick Automatic (Follow Linear on a linked chat), to let it follow its work again. A status you pick stays in Bridge: it never moves the Linear issue. Filter by project, search, or show archived chats.
 
 Right-click any session (here, in the sidebar or in a pane) for Open, Open to the Side, Open Terminal Tab, Open in (VS Code, Finder, GitHub, Linear, Slack), Rename, Pin to Sidebar, Set Status, Move to Project, Schedule (see [Schedules](schedules.md)), Copy (branch name, PR link, issue ID, title, session ID), Stop, Fork Chat and Archive.
 

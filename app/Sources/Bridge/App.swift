@@ -811,18 +811,17 @@ struct PRMetaLine: View {
     }
 }
 
-/// A session's status in Linear's vocabulary; live ones spin.
+/// A session's status (`Session.status`) as Linear draws it; live ones spin.
 struct SessionIcon: View {
     @Environment(AppModel.self) var model
     let session: Session
     var size: CGFloat = 14
 
     var body: some View {
-        let col = model.column(of: session)
         if model.isLive(session) && !model.isAwaiting(session) {
             LiveIcon(size: size)
         } else {
-            StatusIcon(kind: col.status, size: size)
+            StatusIcon(kind: session.status.kind, size: size)
         }
     }
 }
@@ -1020,7 +1019,7 @@ struct MenuBarPanel: View {
             }
             .padding(12.z)
             Hairline()
-            let needs = model.boardSessions.filter { model.column(of: $0) == .needs }
+            let needs = model.boardSessions.filter { $0.status == .needs }
             let live = model.runningSessions
             if needs.isEmpty && live.isEmpty {
                 Text("Nothing running, nothing waiting.").font(T.ui(12)).foregroundStyle(T.text3).padding(12.z)

@@ -8,7 +8,7 @@ Bridge's Inbox is a simple web page for any browser on your home Wi-Fi, with a m
 - **To-dos**: what sessions left for you to do, and the asks you dismissed. Mark one done once it is.
 - **Activity**: what happened across your sessions in the last 3 hours, 8 hours, day or 3 days, newest first, including what relay handled for you.
 - **Memory**: memories agents proposed. Approve one as written, edit it first, or discard it.
-- **Chats**: a message box to any project's orchestrator or any chat, then the orchestrators and each worker with its status, TL;DR and PR. Tap one to read its last turns, answer what it's waiting on and message it.
+- **Chats**: a message box to any project's orchestrator or any chat, then the orchestrators and each worker with its status (the same as the app's Sessions page), TL;DR and PR. Tap one to read its last turns, answer what it's waiting on and message it.
 - A message goes in as your next message in that chat, as if you typed it on the Mac. A chat that's mid-turn gets it once that turn ends.
 - The page refreshes itself when something changes. While you're typing it waits and offers to refresh instead.
 - Everything you do there is logged in Inbox › Activity, named after the browser that did it.

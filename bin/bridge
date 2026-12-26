@@ -26,7 +26,7 @@
  *   bridge archive <id> [--delete-worktree] | bridge unarchive <id>   (orchestrator only, like stop, rename and move)
  *   bridge stop <id>                          stop a chat's running turn
  *   bridge rename <id> "<title>"
- *   bridge move <id> pinned|progress|needs|done|auto   its Sessions board column; auto: where its session puts it
+ *   bridge move <id> needs|progress|review|done|auto|pinned|unpinned   its status (auto: what its work says) or its pin
  *   bridge merge <id>                         merge its PR: relay on only, and only on green CI
  *
  * The dashboard's address comes from $BRIDGE_URL (set in every harness session),
@@ -118,8 +118,8 @@ function printDecisions(list) {
 }
 
 const AGENTS = ["claude", "codex", "cursor", "devin"];
-/** `move`'s words (the board's labels) to its columns (store.js BOARD_COLUMNS; "" is automatic); pinned is the pin. */
-const COLUMNS = { progress: "doing", needs: "needs", done: "done", auto: "" };
+/** `move`'s words to the status it picks (server/status.js STATUSES; "" is Automatic); pinned and unpinned are the pin. */
+const MOVES = { needs: "needs", progress: "progress", review: "review", done: "done", auto: "" };
 /** Without --mode a worker starts in its project's working mode: accept-edits with relay on, else the user's default. */
 const MODES = ["plan", "manual", "acceptEdits", "bypassPermissions"];
 
@@ -313,14 +313,14 @@ async function main() {
     case "move": {
       // The orchestrator's hands on other chats; the server checks they're in its scope.
       if (process.env.BRIDGE_ROLE !== "orchestrator" || !process.env.BRIDGE_TASK_ID) die(`${cmd} is the orchestrator's: ask the user to do it from the app`);
-      const usage = { archive: "archive <id> [--delete-worktree]", unarchive: "unarchive <id>", stop: "stop <id>", rename: 'rename <id> "<title>"', move: "move <id> pinned|progress|needs|done|auto" }[cmd];
-      if (!pos[0] || (cmd === "rename" && !pos[1]) || (cmd === "move" && pos[1] !== "pinned" && !Object.hasOwn(COLUMNS, pos[1] || ""))) die(usage);
+      const usage = { archive: "archive <id> [--delete-worktree]", unarchive: "unarchive <id>", stop: "stop <id>", rename: 'rename <id> "<title>"', move: "move <id> needs|progress|review|done|auto|pinned|unpinned" }[cmd];
+      if (!pos[0] || (cmd === "rename" && !pos[1]) || (cmd === "move" && !["pinned", "unpinned"].includes(pos[1]) && !Object.hasOwn(MOVES, pos[1] || ""))) die(usage);
       const at = `/api/runs/${encodeURIComponent(pos[0])}`;
       const by = process.env.BRIDGE_TASK_ID;
       if (cmd === "move") {
-        // Pinned is the pin, whatever its column; any other column takes it out of Pinned in the same write.
-        if (pos[1] === "pinned") await call("POST", `${at}/pin`, { by, pinned: true });
-        else await call("POST", `${at}/board`, { by, column: COLUMNS[pos[1]], pinned: false });
+        // The pin and the status are apart: neither word moves the other.
+        if (pos[1] === "pinned" || pos[1] === "unpinned") await call("POST", `${at}/pin`, { by, pinned: pos[1] === "pinned" });
+        else await call("POST", `${at}/status`, { by, status: MOVES[pos[1]] });
         return console.log(`moved: ${pos[1]}`);
       }
       if (cmd === "stop") {

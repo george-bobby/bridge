@@ -1514,7 +1514,7 @@ struct PromptEditor: View {
             let key = s.issueKey
             let tag = key.isEmpty ? String(s.title.lowercased().replacingOccurrences(of: #"[^a-z0-9]+"#, with: "-", options: .regularExpression).trimmingCharacters(in: CharacterSet(charactersIn: "-")).prefix(32)) : key
             let agent = s.isOrchestrator ? model.defaultAgent(project: s.project) : AgentKind.of(s.j["agent"].nonEmpty ?? model.defaultAgent(project: s.project).rawValue)
-            let bits = [key, s.isOrchestrator ? "Orchestrator" : model.column(of: s).label, model.project(s.project)?.name ?? "", Fmt.ago(s.updatedAt)].filter { !$0.isEmpty }
+            let bits = [key, s.isOrchestrator ? "Orchestrator" : s.status.label, model.project(s.project)?.name ?? "", Fmt.ago(s.updatedAt)].filter { !$0.isEmpty }
             return TriggerItem(id: s.id, lead: .session(s), title: s.title, subtitle: bits.joined(separator: " · "), trailing: agent.rawValue, insert: "#\(tag.isEmpty ? s.id : tag) ", session: s)
         }
     }
