@@ -36,12 +36,13 @@
  *     absent from a headless session's toolset otherwise. A plan-mode run can
  *     now hand you a plan and wait, and you approve it into a build.
  *
- * Those prompts reach you unless Bridge answers them itself (onAsk,
- * server/relay.js live()): a worker relay covers leaves none waiting. Under
- * `bypassPermissions` the guard holds nothing back, so only questions, plan
- * approvals and Claude Code's own checks (an rm it can't resolve) route here;
- * Bridge allows the last itself, so a full-access job stops only when it
- * genuinely needs an answer.
+ * Those prompts are the agent's own (the guard only ever denies) and reach
+ * you unless Bridge answers them itself (onAsk, server/relay.js live()): a
+ * worker relay covers leaves none waiting. Under `bypassPermissions` only
+ * questions, plan approvals and Claude Code's own checks (an rm it can't
+ * resolve) route here; Bridge allows the last itself, so a full-access job
+ * stops only when it genuinely needs an answer. Codex and Devin raise theirs
+ * through their adapters (server/agents.js), as the same control request.
  *
  * With a live stdin the child doesn't exit on its own: it waits for more
  * input. `result` is the signal to close stdin, and that is the only way a
@@ -139,8 +140,8 @@ const NOT_PERMISSION = new Set(["AskUserQuestion", "ExitPlanMode"]);
 /**
  * Every allow/deny prompt a live session is blocked on, oldest first: the
  * Inbox's Approval items. `always` is offered only when the agent sent
- * permission suggestions (Claude Code's own prompts); the guard's hard-gate
- * asks come without any, so they are allowed once at a time. `routine`: the
+ * permission suggestions (Claude Code's own prompts); Codex's and Devin's
+ * come without any, so they are allowed once at a time. `routine`: the
  * Inbox's Approve All may allow it (relay.routine).
  */
 function pendingPermissions() {
@@ -170,11 +171,12 @@ function commandOf(input) {
 }
 
 /**
- * The guard's verdict on a prompted call, reached as the session's own guard
- * would: its role, project (auto-merge), folder (the branch a push reaches),
- * relay and full access. null when the guard lets it through.
+ * The policy's verdict on a prompted call (policy.check): a protection's
+ * deny, or the outward or destructive category relay and Approve All go by,
+ * with the session's role, project (auto-merge), folder (the branch a push
+ * reaches), relay and full access. null for a routine call.
  */
-function guardVerdict(runId, job, tool, input, { project, on, bypass }) {
+function policyVerdict(runId, job, tool, input, { project, on, bypass }) {
   const dir = job.workdir || "";
   return require("./policy").check(tool, input, {
     task: runId,
@@ -282,27 +284,25 @@ const claudeTune = (opts) => agents.tune("claude", { model: opts.model || "opus"
 /** The model, effort, fast mode and window `agent` runs for a chat's options (agents.tune). */
 const tuneOf = (agent, opts) => (agent === "claude" ? claudeTune(opts) : agents.tune(agent, { model: opts.agentModel || "", effort: opts.effort, fast: opts.fast, window: opts.window }));
 
-/** What the session is allowed to do, in the second person, so the prompt and
- *  the argv can never drift apart. With relay on (`on`) Bridge decides every
- *  prompt as it comes: nothing to wait for, so only plan mode and Bypass are
- *  said (the Common rules' drafts step aside on Bypass). */
-function permissionRule(mode, on = false) {
+/** Who answers the session, in the second person: whatever its agent's own
+ *  mode asks goes to you at the dashboard. It adds no rule of its own: the
+ *  mode itself (agents.command, permissionArgs) decides what runs. With relay
+ *  on (`on`) Bridge decides every prompt as it comes: nothing to wait for, so
+ *  only plan mode and Bypass are said (the Common rules' drafts step aside on
+ *  Bypass). Cursor asks nobody headless, so its narrower modes say nothing. */
+function permissionRule(mode, on = false, agent = "claude") {
   if (mode === "bypassPermissions") return `You are on BYPASS PERMISSIONS: nothing waits for ${USER}'s OK, outward writes included; your own judgment decides.`;
   if (mode === "plan") {
-    return `You are in PLAN MODE: you can read anything, but you cannot edit files or run commands until a plan is approved. Investigate, then present a concrete plan (with ExitPlanMode where you have it, else as your final message). ${on ? "Relay is on, so Bridge approves it" : `${USER} is at the dashboard and will approve or reject it`}: once approved you continue straight into the work, so write the plan as something you are about to do.`;
+    return `You are in PLAN MODE: read and investigate, but change nothing (no edits, nothing with effects) until a plan is approved. Present a concrete plan (ExitPlanMode where you have it, else your final message). ${on ? "Relay is on, so Bridge approves it" : `${USER} approves or rejects it at the dashboard`}: once approved you build it straight away, so write the plan as something you are about to do.`;
   }
-  if (on) return "";
-  if (mode === "manual") {
-    return `You are in MANUAL MODE: every tool call is put to ${USER} at the dashboard for approval before it runs. Expect to wait between steps, and do not treat a denial as a reason to give up — read the message attached to it, since it usually says what to do instead.`;
-  }
-  if (mode === "acceptEdits") {
-    return `You are in EDIT MODE: file edits are pre-approved. Shell commands are not — each one is put to ${USER} at the dashboard, so use Bash deliberately rather than exploratively, and expect to wait.`;
-  }
+  if (on || agent === "cursor") return "";
+  if (mode === "manual") return `You are in MANUAL MODE: whatever your mode doesn't already allow is put to ${USER} at the dashboard before it runs. Expect to wait between steps; a denial's message usually says what to do instead.`;
+  if (mode === "acceptEdits") return `You are in EDIT MODE: file edits are pre-approved; whatever else your mode doesn't already allow is put to ${USER} at the dashboard before it runs.`;
   return "";
 }
 
-/** A chat's permission rule (relay covers it or not). */
-const ruleFor = (run, opts) => permissionRule(opts.permissionMode, covered(run.runId, projectOf(run)));
+/** A chat's permission rule (relay covers it or not, its agent). */
+const ruleFor = (run, opts) => permissionRule(opts.permissionMode, covered(run.runId, projectOf(run)), opts.agent || "claude");
 
 /**
  * The mode line a turn carries: the narrower modes' rules every turn (a
@@ -385,13 +385,13 @@ function automationBlock(project) {
   const lines = [
     a.review && "- Review: after opening the PR, run the repo's review flow (the `/review` skill where installed, else a careful self-review of the diff), fix what it finds and push.",
     a.resolve && "- Resolve: work every review thread on your PR: fix the real ones, reply briefly to all (like the `/resolve` skill).",
-    a.merge && "- Merge: when CI on the PR's latest head is green and it is mergeable, merge it yourself with `gh pr merge <n> --merge` (this overrides the merge rail above). Never `--admin`, never with a red or pending check.",
+    a.merge && "- Merge: when CI on the PR's latest head is green and it is mergeable, merge it yourself with `gh pr merge <n> --merge`. Never `--admin`, never with a red or pending check.",
     a.decide && "- Small decisions: take your recommended option and list it under Open questions instead of asking; still ask for anything costly to reverse.",
     !a.rebase && "- Rebase: optional in this project; rebase onto `origin/main` only to resolve conflicts.",
   ].filter(Boolean);
   if (!lines.length) return "";
   const outward = project && project.linear === "none" ? "Slack or new threads" : "Slack, Linear or new threads";
-  return `## This project's automation\n\n${lines.join("\n")}\n- None of this extends to ${outward} anywhere: those stay drafts for {{USER}}.\n`;
+  return `## This project's automation\n\n${lines.join("\n")}\n- Outside Bypass, none of this extends to ${outward} anywhere: those stay drafts for {{USER}}.\n`;
 }
 
 /** One line for a project's GitHub account and Linear team, or "". A "none"
@@ -697,10 +697,9 @@ function sessionEnv(run, role) {
     // The project's GitHub account: commit identity, gh and https pushes on its token.
     ...accounts.sessionEnv(project && project.github),
     // What bin/bridge and the guard hook key on. BRIDGE_GUARD marks the
-    // session as Bridge-gated: outward writes carry the exact payload to you.
+    // session as one Bridge launched, under its guard.
     BRIDGE_ROLE: role,
     BRIDGE_TASK_ID: run.runId,
-    // The guard reads this project's automation settings (auto-merge) per call.
     BRIDGE_PROJECT: projectOf(run),
     BRIDGE_REPORT: role === "orchestrator" ? "" : tasks.paths(run.runId).report,
     BRIDGE_GUARD: "1",
@@ -828,7 +827,11 @@ function launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, ro
     permissionMode: opts.permissionMode,
     gate,
     workdir,
+    // Where relay and an approved plan's working mode look for its project (onAsk, settle).
+    project: projectOf(run),
     ...(codex ? { live: true, steers: [], sendSteer: (t) => emit(ad.steer(t)), sendTurn: (t) => emit(ad.prompt(t) || []), interruptTurn: () => ad.interrupt() } : {}),
+    // What it asks comes as a can_use_tool control request; the answer goes back in its protocol (settle).
+    ...(ad.answer ? { answer: (id, response, to) => emit(ad.answer(id, response, to) || []) } : {}),
   });
   events.emit("start", { runId: run.runId, kind, role });
   announceStart();
@@ -1703,7 +1706,9 @@ function wire(child, runId, msgId, kind, gate = null) {
     const input = req.input || {};
     const tool = String(req.tool_name || "tool");
     const detail = describeTool({ name: tool, input });
-    const askId = `${msgId}-${req.tool_use_id || ev.request_id}`;
+    // One per tool call, or per request when a call asks more than once (Codex's subcommand approvals).
+    const first = `${msgId}-${req.tool_use_id || ev.request_id}`;
+    const askId = job.asks.has(first) ? `${first}-${ev.request_id}` : first;
 
     // The step this belongs to, or a fresh one: the partial stream normally
     // opens the tool block a beat before the request arrives, but a session
@@ -1746,17 +1751,16 @@ function wire(child, runId, msgId, kind, gate = null) {
     push({ blockAsk: { i, ask } });
 
     // Bridge answers what it can itself (server/relay.js live()): a worker
-    // relay covers leaves nothing waiting, and a turn on full access gets
-    // Claude Code's own prompts answered. The guard's verdict is reached again
-    // here with the session's context, so a call the guard gates (a Slack
-    // post) is never taken for one of Claude's own prompts.
+    // relay covers leaves nothing waiting, and a turn on full access gets the
+    // agent's own prompts answered. The policy sorts the call with the
+    // session's context, so relay holds a Slack post for you and the Inbox's
+    // Approve All never takes an outward write.
     const project = job.project ? projects.get(job.project) : null;
     const on = covered(runId, job.project);
     const bypass = job.permissionMode === "bypassPermissions";
-    const verdict = NOT_PERMISSION.has(tool) ? null : guardVerdict(runId, job, tool, input, { project, on, bypass });
+    const verdict = NOT_PERMISSION.has(tool) ? null : policyVerdict(runId, job, tool, input, { project, on, bypass });
     job.asks.get(askId).routine = relay.routine({ tool, input, verdict, requiresUser: ask.requiresUser, reason: ask.reason });
-    const own = /\(harness write policy\)/.test(ask.reason) ? "" : ask.reason;
-    const auto = relay.live(on, { tool, input, verdict, bypass, requiresUser: ask.requiresUser, reason: own, detail }, { user: USER });
+    const auto = relay.live(on, { tool, input, verdict, bypass, requiresUser: ask.requiresUser, reason: ask.reason, detail }, { user: USER });
     if (auto) {
       // Answered within the tick: nothing for a reload to find, nobody to tell
       // (an accept-edits worker under relay raises one per shell command).
@@ -1809,13 +1813,13 @@ function wire(child, runId, msgId, kind, gate = null) {
     // A plan approved in a plan-mode chat (by you, or by Bridge with relay on)
     // builds in the chat's working mode, this turn and the next: Claude Code
     // would otherwise drop to its own "default" and ask for every edit.
-    const mode = allow && entry.tool === "ExitPlanMode" && owner && owner.permissionMode === "plan" ? workingMode(runId, owner.project) : "";
+    const mode = allow && entry.tool === "ExitPlanMode" && owner && owner.permissionMode === "plan" ? workingMode(runId, owner.project, owner.agent || "claude") : "";
     if (mode) response.updatedPermissions = [...(response.updatedPermissions || []), { type: "setMode", mode: mode === "manual" ? "default" : mode, destination: "session" }];
 
-    writeLine(child, {
-      type: "control_response",
-      response: { subtype: "success", request_id: entry.requestId, response },
-    });
+    // Codex and Devin take it in their own protocol (agents.js answer), with
+    // the mode an approved plan builds in.
+    if (owner && owner.answer) owner.answer(entry.requestId, response, mode);
+    else writeLine(child, { type: "control_response", response: { subtype: "success", request_id: entry.requestId, response } });
 
     const i = entry.stepIndex;
     const state = allow ? "allowed" : "denied";

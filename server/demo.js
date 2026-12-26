@@ -1591,7 +1591,7 @@ function permissions() {
       tool: "Bash",
       display: "Bash",
       description: "Force-push the rebased branch",
-      reason: "git push --force is a destructive git command: it needs your OK on this exact call (harness write policy).",
+      reason: "",
       command: "git push --force origin alex/web-124-apple-pay",
       summary: "Bash: git push --force origin alex/web-124-apple-pay",
       askedAt: now() - 720,

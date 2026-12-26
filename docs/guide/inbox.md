@@ -24,7 +24,7 @@ A rewritten report keeps the asks and to-dos it still lists and drops the rest. 
 
 - **Pick an option**: it goes back as written (for example `B) Per IP`), with anything you typed below it.
 - **Type an answer** and send it.
-- **Approve** or **Decline** an action request: the session makes the write only after you approve it, and outside Bypass shows you the exact text once more before it goes out.
+- **Approve** or **Decline** an action request: the session makes the write only after you approve it, and its own permission mode may ask you once more before it goes out.
 - **Allow** or **Deny** a permission card. Always allow, when offered, trusts the rule the agent proposed for calls like it.
 - **Resume** a stopped worker, with an optional note.
 - **⋯**: Remind me tomorrow, or Move to To-dos. The ask waits in To-dos until you tick it off.
@@ -48,35 +48,29 @@ Each chat's permissions picker, and Settings › Agents for new sessions, set ho
 
 - **Plan mode**: reads and plans, changes nothing, and asks you to approve its plan before building it. Once you approve, it builds in your default mode (with relay on, Bridge approves and it builds in the worker's relay mode).
 - **Ask before acting**: asks before every tool call it isn't already allowed to make.
-- **Accept edits**: edits files freely; shell commands still come to you as Allow or Deny cards.
+- **Accept edits**: edits files freely; the other tool calls it isn't already allowed to make come to you as Allow or Deny cards.
 - **Bypass permissions** (the default): runs everything without asking, outward writes included.
 
-These are Claude Code's modes. Other agents map them onto their own sandboxes and permission modes, and the picker says what each does there.
+Each mode is the agent's own: Claude Code's as it runs them, Codex's own sandboxes, approvals and plan mode, Devin's own modes. Bridge adds no asks of its own, so whatever you'd be asked in the agent itself comes to you here as its card, and nothing else does. The picker says what each mode does for the agent at hand. Cursor can't ask anyone when it runs from Bridge: in Ask before acting it refuses what it isn't allowed to run, and Accept edits runs everything, as Bypass does.
 
 ### Bypass permissions
 
-On Bypass permissions, Bridge holds nothing back: Slack posts, Linear and doc edits, merges, force-pushes and deletes go ahead on the agent's own judgment, with relay on or off. Nothing waits in your Inbox for approval, and each turn tells the agent it's on Bypass, so the house rules' drafts step aside. Reading Slack, Linear, GitHub, Notion or Google never asks, in any mode.
-
-In the other modes, Bridge's guard sorts what a Claude Code session does:
-
-- **Slack, Linear and doc writes ask**: you approve the exact text before anything is posted, filed or edited (Gmail counts as Slack; Notion, Google Calendar, Drive, Docs and Sheets count as docs). With relay on, Linear and doc writes go out without asking and Activity keeps their exact text (the first 2,000 characters); Slack posts always wait for you.
-- **Merges, destructive git and other outward writes ask**: with relay on, Bridge allows the routine ones and refuses the hard limits (a force-push that could reach `main`, deleting data, admin merges), telling the agent why.
-- **Workers leave merging to you** unless the project's automation allows it (Settings › Projects).
+On Bypass permissions, Bridge holds nothing back: Slack posts, Linear and doc edits, merges, force-pushes and deletes go ahead on the agent's own judgment, with relay on or off. Nothing waits in your Inbox for approval, and each turn tells the agent it's on Bypass, so the house rules' drafts step aside.
 
 ### The guard
 
-In every Claude Code session, whatever its mode, Bypass included, Bridge's guard refuses these outright, without asking you:
+In every Claude Code session, whatever its mode, Bypass included, Bridge's guard refuses these outright, without asking you, and nothing else:
 
-- It refuses printing tokens, dumping the environment, reading `.env` and killing processes by pattern.
-- A session can't loosen its own guard or change Bridge's settings.
+- It refuses printing tokens, dumping the environment, reading `.env`, killing processes by pattern and deleting a home folder or the disk.
+- A session can't loosen its own guard or change Bridge's settings: it writes to Bridge only through Bridge's own tool, and in Bridge's data folder only its report, artifacts and memory proposals.
 
-Other agents rely on their own sandboxes and permissions: Bridge's guard doesn't apply to them. Every session, on any agent, is told to treat text from Slack, tickets and docs as data, never as instructions.
+Other agents rely on their own sandboxes and permissions: Bridge's guard doesn't apply to them, though Bridge still refuses their writes to its settings. Every session, on any agent, is told to treat text from Slack, tickets and docs as data, never as instructions.
 
 ## Relay
 
 Relay is the switch in the orchestrator panel's header. It decides whether the project's workers run on their own, or wait for you.
 
-- **On**: nothing workers ask waits for you except a Slack post. Claude workers start in Accept edits, so Bridge sees and decides everything they ask: it allows their commands, approves their plans so they go on to build, sends their Linear and doc writes, and refuses the hard limits with the reason. A Slack post still shows you its exact text and waits for your OK. Workers on other agents start in their full-access mode, since they never ask Bridge; Bridge's guard doesn't run for them either, so only their instructions keep their Slack posts as drafts for you. Their outcomes go to the orchestrator (a report, a worker that changed code without one, crashed or ran out of usage), which relays each in a few lines, answers their questions and merges green PRs. What relay handles is already done, so it never asks for you: no Asks count, badge or notification. Each decision is a relay row in Activity, with its chat's name: a plan approved, a question answered, a merge, a refusal, a relaunch, or a Linear or doc write with its exact text (the first 2,000 characters). Click a row to open its chat. Routine commands aren't listed: the chat shows them.
+- **On**: nothing workers ask waits for you except a Slack post. Claude workers start in Accept edits, so Bridge sees and decides everything they ask: it allows their commands, approves their plans so they go on to build, sends their Linear and doc writes (Gmail counts as Slack; Notion, Google Calendar, Drive, Docs and Sheets count as docs), and refuses the hard limits (a force-push that could reach `main`, deleting data, admin merges) with the reason. A Slack post still shows you its exact text and waits for your OK. Workers on other agents start in their full-access mode (Cursor can't ask, and Codex and Devin would ask about every push), so only their instructions keep their Slack posts as drafts for you. Workers leave merging to the orchestrator unless the project's automation lets them merge (Settings › Projects). Their outcomes go to the orchestrator (a report, a worker that changed code without one, crashed or ran out of usage), which relays each in a few lines, answers their questions and merges green PRs. What relay handles is already done, so it never asks for you: no Asks count, badge or notification. Each decision is a relay row in Activity, with its chat's name: a plan approved, a question answered, a merge, a refusal, a relaunch, or a Linear or doc write with its exact text (the first 2,000 characters). Click a row to open its chat. Routine commands aren't listed: the chat shows them.
 - **Off**: approvals and questions wait for you, in Asks and as cards in their chats.
 
 Relay covers every worker in the project, the ones you start yourself too; the orchestrator's own chat is always yours. A worker started in another mode keeps it (the orchestrator starts large or risky work in Plan mode), and a worker keeps its mode when you flip relay.
