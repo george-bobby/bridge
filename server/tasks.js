@@ -506,7 +506,7 @@ function doneTodo(key) {
 function reopenTodo(key) {
   const all = todos();
   if (all.some((x) => x.key === key && !x.done)) throw new Error(`already open: ${key}`);
-  const t = all.filter((x) => x.key === key && x.done && !x.dropped && !x.dismissed).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0))[0];
+  const t = all.filter((x) => x.key === key && x.done && !x.dropped && !x.obsolete && !x.dismissed).sort((a, b) => (b.doneAt || 0) - (a.doneAt || 0))[0];
   if (!t) throw new Error(`no ticked-off to-do: ${key}`);
   t.done = false;
   delete t.doneAt;
@@ -530,9 +530,14 @@ function reportTodos(taskId, texts) {
   const mine = all.filter((t) => t.taskId === taskId && t.kind === "todo" && !t.dropped);
   let changed = false;
   for (const t of mine) {
-    if (want.has(t.key)) continue;
-    // Ticked off already, it stays as it was, marked dropped so Undo can't bring it back.
-    Object.assign(t, t.done ? { dropped: true } : { done: true, dropped: true, doneAt: now() });
+    // Ticked off already, it stays ticked off; while its report no longer lists it (`obsolete`), Undo can't bring it back.
+    if (t.done && !!t.obsolete === want.has(t.key)) {
+      if (want.has(t.key)) delete t.obsolete;
+      else t.obsolete = true;
+      changed = true;
+    }
+    if (t.done || want.has(t.key)) continue;
+    Object.assign(t, { done: true, dropped: true, doneAt: now() });
     changed = true;
   }
   const created = [];
