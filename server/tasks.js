@@ -180,6 +180,15 @@ const settled = (b) => {
 };
 
 /**
+ * A For-you bullet that is a note for the orchestrator or another worker,
+ * not something only you can do ("The combining worker should know …",
+ * "When #142 lands, this branch needs a rebase", "Left for other areas: …",
+ * "Tell me when #142 merges"): it's one of the report's Notes, never your to-do.
+ */
+const FOR_OTHERS = /^(?:notes?|fyi)\b|^for (?:the )?(?:orchestrator|combining worker|next worker|other workers?)\b|^left for (?:other|another|later|the next)\b|^(?:the|a|another|each|any)\s+(?:[\w-]+\s+)?workers?\b|^the orchestrator\b|^(?:tell|ping|send|message|notify|remind) me\b|\bthis (?:branch|pr|worktree) (?:needs|should|must|will need|has to)\b|\((?:for|to) the (?:orchestrator|combining worker)\)/i;
+const forOthers = (b) => FOR_OTHERS.test(String(b || "").split("\n")[0].replace(/[*_`]/g, "").trim());
+
+/**
  * Parse the report contract.
  *
  *   ---
@@ -191,6 +200,7 @@ const settled = (b) => {
  *   ## Open questions      one bullet per question (see parseAsk for options)
  *   ## Action requests     one bullet per outward write wanted
  *   ## For you             one bullet per thing only the user can do
+ *   ## Notes               what the orchestrator or another worker should know (never a to-do)
  *   ## Proposed commit/PR text
  *
  * Lenient on purpose: a report a worker got slightly wrong is still a report,
@@ -251,7 +261,8 @@ function parseReport(text) {
     tldr: pick("tldr", "tl;dr", "tl dr") || (sections._lead || "").trim().split("\n\n")[0] || "",
     questions: bullets(pick("open questions", "questions")).filter((b) => !settled(b)),
     actions: bullets(pick("action requests", "actions")),
-    yours: bullets(pick("for you")),
+    yours: bullets(pick("for you")).filter((b) => !forOthers(b)),
+    notes: [...bullets(pick("notes")), ...bullets(pick("for you")).filter(forOthers)],
     sections,
   };
 }

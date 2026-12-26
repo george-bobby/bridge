@@ -2088,7 +2088,7 @@ test("relay: one switch per project; Bridge takes the recommended option, the or
   const bus = await listen();
   assert.equal((await api("POST", `/api/runs/${orch}/followup`, { text: "stub:wait=4" })).ok, true);
   const o = await spawnTask("relay ask", "stub:report=needs-input\nstub:question=Keep the old route?");
-  const l = await spawnTask("relay leaves", "stub:report=needs-input\nstub:question=Rename the flag?\nA) Yes\nB) No");
+  const l = await spawnTask("relay leaves", "stub:report=needs-input\nstub:question=Rename the flag?\\nA) Yes\\nB) No\nstub:you=The combining worker should know this touches harness.js");
   const held = await waitFor(async () => {
     const i = await api("GET", "/api/inbox");
     return i.relaying.filter((d) => [o.taskId, l.taskId].includes(d.taskId)).length === 2 && i;
@@ -2097,6 +2097,8 @@ test("relay: one switch per project; Bridge takes the recommended option, the or
   assert.deepEqual(held.counts.decisions, held.decisions.length);
   assert.match(cliAs({ BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: orch }, "status").out, /Relay's to settle[\s\S]*Keep the old route\?[\s\S]*Rename the flag\?/, "the orchestrator sees what it's to settle");
   assert.deepEqual((await api("GET", `/api/tasks/${l.taskId}`)).asks.questions.map((a) => [a.state, a.relay, a.held]), [["open", true, true]], "the chat's card says relay has it");
+  // A note for the combining worker under For you is no to-do of yours: the relay turn carries it.
+  assert.ok(!held.todos.some((t) => t.taskId === l.taskId), "a note is never your to-do");
   const q = held.relaying.find((d) => d.taskId === o.taskId);
   assert.equal(cliAs({ BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: orch }, "decide", q.id, "Yes, one more release").code, 0);
   await waitFor(() => relayLines().some((e) => e.taskId === o.taskId && e.text === 'the orchestrator answered "Keep the old route?" with Yes, one more release'), 5000, "the orchestrator's answer logged");
@@ -2109,6 +2111,7 @@ test("relay: one switch per project; Bridge takes the recommended option, the or
   assert.ok(bus.seen.some((e) => e.name === "item" && e.data.taskId === l.taskId && e.data.kind === "question" && e.data.texts[0] === "Rename the flag?"), "announced, as new");
   assert.ok(!bus.seen.some((e) => e.name === "item" && e.data.taskId === o.taskId), "what relay settled is never announced");
   assert.ok(relayLines().some((e) => e.taskId === l.taskId && e.text === 'left "Rename the flag?" for you'), "logged in Activity");
+  assert.ok((await api("GET", `/api/runs/${orch}`)).run.messages.some((m) => m.role === "relay" && m.text.includes(l.taskId) && m.text.includes("notes:\n- The combining worker should know this touches harness.js")), "the orchestrator hears the note");
   assert.deepEqual((await api("GET", `/api/tasks/${l.taskId}`)).asks.questions.map((a) => [a.state, a.relay, a.held]), [["open", false, false]]);
   assert.equal((await api("POST", `/api/decisions/${left.id}`, { action: "dismiss" })).ok, true);
   assert.deepEqual((await api("GET", `/api/tasks/${l.taskId}`)).asks.questions.map((a) => [a.state, a.relay, a.toTodos]), [["dismissed", false, false]], "dismissed from the chat's card or the Inbox");

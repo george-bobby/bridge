@@ -36,6 +36,9 @@ What you ran and saw; mark anything unverified.
 
 ## For you
 - Actions only {{USER}} can take (add a token, restart the app), one per bullet (omit if none).
+
+## Notes
+- For the orchestrator or other workers (a rebase, an overlap), or an FYI: no Inbox item (omit if none).
 ```
 
 Each question, action request and For-you bullet becomes its own Inbox item.

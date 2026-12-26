@@ -12,7 +12,7 @@ Click any ask or activity row to open its chat. Notes agents propose for a proje
 
 ## Where asks come from
 
-- **A worker's report**: each open question is one ask, with its context and lettered options, one of them marked Recommended. Each action request (a post, a ticket or another write only you can approve) is an approval. Each line under For you (rotate a token, sign in again, restart the app) is a to-do.
+- **A worker's report**: each open question is one ask, with its context and lettered options, one of them marked Recommended. Each action request (a post, a ticket or another write only you can approve) is an approval. Each line under For you (rotate a token, sign in again, restart the app) is a to-do. Notes for the orchestrator or other workers (a branch that needs a rebase, what the combining worker should know) go under the report's Notes and go to the orchestrator, never to your Inbox; one written under For you anyway ("The combining worker should know …", "Tell me when #142 merges") counts as a note.
 - **The orchestrator**: a question it has for you is an ask, with lettered options when it offers them, and something only you can do is a to-do. Your answer goes back to its chat. Relay never answers these for you, and neither does any session.
 - **A chat without a report**: a chat you imported, or any chat that isn't a worker, that ends its turn asking you something (a question, or a list under "Decisions for you") is an ask, and shows on the board as needing you. Your answer goes back as its next message; its next turn, however it starts, settles the ask.
 - **Live cards**: a session waiting on an approval, a question or a plan shows the card in its chat and in Needs you.
