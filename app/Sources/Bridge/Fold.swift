@@ -12,7 +12,7 @@ import SwiftUI
 
 enum ToolKind: CaseIterable {
     case command, read, search, webSearch, fetch, mcp, skill, plan, other
-    /// Never folded: what George may want to open or answer.
+    /// Never folded: what you may want to open or answer.
     case edit, subagent, ask
 
     static func of(_ name: String) -> ToolKind {
