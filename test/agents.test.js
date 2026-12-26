@@ -313,6 +313,22 @@ test("Cursor streams text and thinking as deltas; one model call's prompt is the
   assert.deepEqual(Object.values(many.modelUsage), [{ contextWindow: 200000 }]);
 });
 
+test("Cursor's to-dos (updateTodos, TODO_STATUS_*) reach the task list as TodoWrite's", () => {
+  const ad = agents.adapter("cursor");
+  // Recorded: what cursor-agent sends for its to-do tool now.
+  const todos = [
+    { id: "1", content: "Fix the exhaustive switch", status: "TODO_STATUS_IN_PROGRESS", createdAt: "1795836077477", dependencies: [] },
+    { id: "2", content: "Rebase and push", status: "TODO_STATUS_PENDING" },
+    { id: "3", content: "Old idea", status: "TODO_STATUS_CANCELLED" },
+    { id: "4", content: "Read the CI log", status: "TODO_STATUS_COMPLETED" },
+  ];
+  const out = ad.line(JSON.stringify({ type: "tool_call", subtype: "started", call_id: "td1", tool_call: { updateTodosToolCall: { args: { todos, merge: true } } } }));
+  const use = out.flatMap((e) => (e.message && e.message.content) || []).find((c) => c.type === "tool_use");
+  assert.equal(use.name, "TodoWrite");
+  assert.equal(use.input.merge, true, "Cursor updates its list by id");
+  assert.deepEqual(use.input.todos.map((t) => [t.id, t.content, t.status]), [["1", "Fix the exhaustive switch", "in_progress"], ["2", "Rebase and push", "pending"], ["3", "Old idea", "cancelled"], ["4", "Read the CI log", "completed"]]);
+});
+
 test("Codex and Devin run protocol servers; Cursor streams partial output", () => {
   assert.deepEqual(agents.command("devin", { workdir: "/w", model: "swe-2-1-max" }), { bin: "devin", args: ["acp", "--process-model", "in-process", "--model", "swe-2-1-max"], rpc: true });
   assert.deepEqual(agents.command("devin", { workdir: "/w" }).args, ["acp", "--process-model", "in-process"]);
