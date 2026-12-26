@@ -350,6 +350,8 @@ async function handle(req, res) {
             brief: read(pth.brief),
             report: report ? report.text : "",
             parsed: report ? { ...report.parsed, sections: undefined } : null,
+            // Each of its questions and action requests as the Inbox has it: open, with relay, answered (by whom) or dismissed.
+            asks: report ? harness.reportAsks(id, report.parsed) : null,
             paths: pth,
             worktree: meta.worktree && meta.status !== "cleaned" ? await tasks.inspectWorktree(meta.worktree) : null,
             live: jobs.isRunning(id),
@@ -704,8 +706,11 @@ async function handle(req, res) {
         if (rest.mcp !== undefined) projects.checkMcp(rest.mcp);
         harness.setProjectAgent(m[1], agent);
         out = { project: Object.keys(rest).length ? projects.update(m[1], await projectIdentity(rest)) : projects.get(m[1]) };
-      } else if (m && req.method === "POST") out = { project: projects.update(m[1], await projectIdentity(body)) };
-      else if (m && req.method === "DELETE") out = (projects.remove(m[1]), {});
+      } else if (m && req.method === "POST") {
+        out = { project: projects.update(m[1], await projectIdentity(body)) };
+        // Relay off: what it held for the project's orchestrator is yours now.
+        if (body.relay === false) harness.release(projects.orchestratorId(m[1]));
+      } else if (m && req.method === "DELETE") out = (projects.remove(m[1]), {});
       else return sendJson(res, 404, { ok: false, error: `no project route for ${req.method} ${p}` });
       if (req.method !== "GET") {
         memory.connect();

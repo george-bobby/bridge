@@ -78,6 +78,21 @@ test("questions: only relay takes the single recommended option", () => {
   assert.equal(relay.pick("question", { options: [] }), null);
 });
 
+test("an option reads as recommended however a session marks it", () => {
+  const { marked } = relay;
+  assert.equal(marked("Per IP (recommended)"), "Per IP");
+  assert.equal(marked("Per IP [Recommended]"), "Per IP");
+  assert.equal(marked("Leave them to age out (recommended, clean cutover)"), "Leave them to age out (clean cutover)", "a reason stays in brackets");
+  assert.equal(marked("Wait (Recommended: QA is out) for now"), "Wait (QA is out) for now");
+  assert.equal(marked("Per IP - recommended"), "Per IP");
+  assert.equal(marked("Recommended: per IP"), "per IP");
+  for (const no of ["Per IP", "Per IP (not recommended)", "Per IP: not recommended", "Ask what's recommended here"]) assert.equal(marked(no), null, no);
+  const { parseAsk } = require("../server/tasks");
+  const ask = parseAsk("Should the old Devin turns on Usage be corrected?\nA) Leave them to age out (recommended, clean cutover)\nB) A one-off rewrite of those messages");
+  assert.equal(relay.autoAnswer(true, "question", ask), "A) Leave them to age out (clean cutover)");
+  assert.deepEqual(relay.autoQuestions(true, [{ question: "Which store?", options: [{ label: "Redis (Recommended, faster)" }, { label: "Postgres" }] }]), { "Which store?": "Redis (Recommended, faster)" }, "a live answer keeps the label as written");
+});
+
 test("Approve All in the Inbox takes only Claude Code's own prompts, never a write you approve on its exact payload", () => {
   const ask = (category) => ({ decision: "ask", category, reason: "x" });
   assert.equal(relay.routine({ tool: "Bash", input: { command: "npm test" } }), true);

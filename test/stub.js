@@ -9,6 +9,8 @@
  *   stub:you=<text>           (with report) add a "For you" item
  *   stub:action=<text>        (with report) add an action request
  *   stub:note=<text>          (with report) add a line to the summary (same status and asks)
+ *   stub:keep                 (with report) an answer or approval leaves the report as it
+ *                             was, its asks listed (else it reports ready-for-review)
  *   stub:noreport             end the turn without a report
  *   stub:say=<text>           end the turn saying that ("\n" for a line break; a follow-up's wins)
  *   stub:report-on-nudge      write a ready-for-review report when nudged
@@ -220,7 +222,8 @@ async function turn(said) {
   if (/^\[harness\] (\S+ answered|\S+ approved|Relay is on, so|You were interrupted)/.test(prompt)) {
     if (/^\[harness\] \S+ approved/.test(prompt) && /stub:approve\b/.test(prompt)) await ask(true);
     // An orchestrator has no report.
-    if (process.env.BRIDGE_REPORT) writeReport("ready-for-review");
+    const b = directives(briefText(prompt));
+    if (process.env.BRIDGE_REPORT) b.keep && b.report ? writeReport(b.report, b) : writeReport("ready-for-review");
     say("Applied the answer.");
     return done("ok");
   }

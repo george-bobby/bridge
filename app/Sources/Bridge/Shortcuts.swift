@@ -133,7 +133,7 @@ struct Hotkey: Identifiable {
     ] + navOrder.enumerated().map { i, n in
         Hotkey(navId(n.label), n.label, "Go to", (i < 9 ? ["⌘\(i + 1)"] : []) + (n.route == .sessions ? ["⇧⌘E"] : [])) { $0.navigate(n.route); return true }
     } + [
-        Hotkey("inbox-asks", "Inbox › Asks", "Go to", ["⌥⌘1"]) { $0.openInbox("asks"); return true },
+        Hotkey("inbox-asks", "Inbox › Needs you", "Go to", ["⌥⌘1"]) { $0.openInbox("asks"); return true },
         Hotkey("inbox-todos", "Inbox › To-dos", "Go to", ["⌥⌘2"]) { $0.openInbox("todos"); return true },
         Hotkey("inbox-activity", "Inbox › Activity", "Go to", ["⌥⌘3"]) { $0.openInbox("activity"); return true },
 

@@ -73,6 +73,20 @@ function denyReason(user = "the user", { hard = "", what = "this call" } = {}) {
   return "Relay is on: merge with `bridge merge <task-id>` instead; it merges only when CI is green.";
 }
 
+/**
+ * An option marked recommended, however a session wrote it: "(recommended)",
+ * "[Recommended]", "(recommended, clean cutover)", "(recommended: …)", a
+ * trailing "- recommended" or a leading "Recommended:". Its label without the
+ * mark (a reason kept in brackets), or null when it isn't marked.
+ */
+function marked(label) {
+  const s = String(label || "");
+  const group = /\s*[(\[]\s*recommended\b\s*[,;:.–—-]?\s*([^)\]]*?)\s*[)\]]/i.exec(s);
+  if (group) return `${s.slice(0, group.index)}${group[1] ? ` (${group[1]})` : ""} ${s.slice(group.index + group[0].length)}`.replace(/\s+/g, " ").trim();
+  const edge = /\s*[-–—:]\s*recommended\.?\s*$|^\s*recommended\s*[:–—-]\s*/i;
+  return edge.test(s) ? s.replace(edge, "").trim() : null;
+}
+
 /** The recommended option of a parsed ask ({options}), or null. */
 function recommended(ask) {
   const opts = (ask && ask.options) || [];
@@ -98,7 +112,7 @@ function autoQuestions(on, questions) {
   const out = {};
   for (const q of questions) {
     if (q.multiSelect) return null;
-    const rec = (q.options || []).filter((o) => /\(recommended\)/i.test(String(o.label || "")));
+    const rec = (q.options || []).filter((o) => marked(o.label) !== null);
     if (rec.length !== 1) return null;
     out[String(q.question || "")] = String(rec[0].label);
   }
@@ -227,4 +241,4 @@ function line(on, { user = "the user" } = {}) {
     : `Relay is off: workers' outcomes go to ${user}'s Inbox, not to you.`;
 }
 
-module.exports = { covers, working, gate, denyReason, pick, autoAnswer, autoQuestions, live, routine, deletesData, ciGreen, mergeRefusal, line };
+module.exports = { covers, working, gate, denyReason, marked, pick, autoAnswer, autoQuestions, live, routine, deletesData, ciGreen, mergeRefusal, line };

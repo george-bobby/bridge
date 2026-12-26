@@ -445,10 +445,7 @@ struct HomeView: View {
                                    text: "Allow \(p["display"].nonEmpty ?? p["tool"].string)? `\(p["command"].nonEmpty ?? p["summary"].string)`")
                         }
                         ForEach(model.asks.prefix(4), id: \.self) { d in
-                            AskRow(icon: d["kind"].string == "action" ? "hand.raised" : "questionmark.bubble", title: d["title"].nonEmpty ?? d["taskId"].string, text: d["text"].string)
-                        }
-                        ForEach(model.leftForYou.prefix(4), id: \.self) { t in
-                            AskRow(icon: "checklist", title: t["title"].nonEmpty ?? t["taskId"].string, text: t["text"].string, tab: "todos")
+                            AskRow(icon: d["kind"].string == "action" ? "hand.raised" : d["kind"].string == "resume" ? "arrow.clockwise" : "questionmark.bubble", title: d["title"].nonEmpty ?? d["taskId"].string, text: d["text"].string)
                         }
                         ForEach(model.needsSessions.prefix(6)) { SessionRow(session: $0) }
                     }
@@ -506,13 +503,12 @@ struct HomeView: View {
 }
 
 /// One Inbox ask on Home: what it is, whose it is, and a line of it; a click
-/// opens the Inbox to answer it.
+/// opens Needs you to answer it.
 private struct AskRow: View {
     @Environment(AppModel.self) var model
     let icon: String
     let title: String
     let text: String
-    var tab = "asks"
 
     var body: some View {
         HoverRow {
@@ -523,7 +519,7 @@ private struct AskRow: View {
                 Spacer()
             }
         }
-        .onTapGesture { model.openInbox(tab) }
+        .onTapGesture { model.openInbox("asks") }
     }
 }
 

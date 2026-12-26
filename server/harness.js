@@ -154,14 +154,20 @@ function outcome(taskId, name, info = {}) {
   tasks.writeMeta(taskId, { status, lastOutcome: name, lastOutcomeAt: now() });
   tasks.appendEvent({ taskId, name, status, text });
 
+  // Relay takes what it can (server/relay.js), and the outcome goes to the
+  // orchestrator instead of notifying you. A lost worker it relaunches itself
+  // leaves you nothing to resume: only the relaunch's line in Activity.
+  const on = !info.retry && covered(taskId);
+  const resumes = on && recovers(taskId, name);
+
   // The Inbox. One ask is one item: a rewritten report keeps what it still
   // asks (answered or dismissed ones stay closed) and drops what it no longer does.
   const created = [];
   let todos = [];
   if (name === "report" && parsed) {
     const asks = [...parsed.questions.map((t) => ["question", t]), ...parsed.actions.map((t) => ["action", t])];
-    // A report that needs you and asks nothing still files one item: its answer reaches the worker, a ticked to-do doesn't.
-    if ((status === "needs-input" || status === "blocked") && !asks.length) asks.push(["question", `${status}: ${parsed.tldr || "see the report"}`]);
+    // A report that needs you and leaves you nothing (no ask, no to-do) still files one item: its answer reaches the worker.
+    if ((status === "needs-input" || status === "blocked") && !asks.length && !parsed.yours.length) asks.push(["question", `${status}: ${parsed.tldr || "see the report"}`]);
     // Its For-you bullets are your to-dos, in step with the report: relay can't do them, so they never go to the orchestrator alone.
     todos = tasks.reportTodos(taskId, parsed.yours);
     const still = new Set(asks.map(([k, t]) => `${k}:${tasks.askText(t)}`));
@@ -174,7 +180,7 @@ function outcome(taskId, name, info = {}) {
     if (/^https?:\/\//.test(parsed.fields.pr || "")) tasks.writeMeta(taskId, { prUrl: parsed.fields.pr });
   } else if (NEEDS_YOU.has(name) && !info.retry) {
     tasks.closeTaskDecisions(taskId, ["resume"]);
-    created.push(tasks.addDecision({ taskId, kind: "resume", text: `${name}: ${text}` }).decision);
+    if (!resumes) created.push(tasks.addDecision({ taskId, kind: "resume", text: `${name}: ${text}` }).decision);
   }
 
   // The chat, for what the worker didn't say itself: a report is already its
@@ -187,9 +193,9 @@ function outcome(taskId, name, info = {}) {
     bus.broadcast("message", { runId: taskId, message: msg });
   }
 
-  // Relay takes a question's recommended option (server/relay.js), and the
-  // outcome goes to the orchestrator instead of notifying you.
-  const on = !info.retry && covered(taskId);
+  // Bridge takes a question's recommended option; the orchestrator settles
+  // the rest, which are relay's (held, never in Needs you) until its turn
+  // ends (`release`). Both before the Inbox hears of them.
   const auto = new Map();
   for (const d of created) {
     const answer = relay.autoAnswer(on, d.kind, tasks.parseAsk(d.text));
@@ -197,20 +203,19 @@ function outcome(taskId, name, info = {}) {
   }
   const left = tasks.openDecisions().filter((d) => d.taskId === taskId && !auto.has(d.id));
   const needsYou =
-    !info.retry && (NEEDS_YOU.has(name) || (parsed && (parsed.actions.length > 0 || parsed.yours.length > 0)) || (NEEDS_YOU.has(status) && (left.length > 0 || !auto.size)));
-  // `todos`: the new to-dos' text, which the app says in this outcome's notification, or on their own when it sends none (relay on).
-  bus.broadcast("outcome", { taskId, name, status, text, title, needsYou, notify: !on && !info.retry, todos: todos.map((t) => one(t.text, 300)) });
-  bus.broadcast("inbox", inbox());
-  bus.broadcast("runs", { runs: store.listRunSummaries() });
-
-  const resumes = on && recovers(taskId, name);
-  // Resumed now, its Resume item closes at once: the orchestrator hears neither.
-  if (on) relayOutcome(taskId, name, { status, text: resumes && info.resumed ? info.resumed : text, title, parsed, decisions: resumes ? [] : created, auto });
+    !info.retry && !resumes && (NEEDS_YOU.has(name) || (parsed && (parsed.actions.length > 0 || parsed.yours.length > 0)) || (NEEDS_YOU.has(status) && (left.length > 0 || !auto.size)));
+  if (on && relayOutcome(taskId, name, { status, text: resumes && info.resumed ? info.resumed : text, title, parsed, decisions: created, auto })) {
+    tasks.holdDecisions(created.filter((d) => d.kind === "question" && !auto.has(d.id)).map((d) => d.id), orchestratorFor(taskId));
+  }
   for (const [id, answer] of auto) {
     decide(id, { answer, by: "auto" })
       .then(() => log(`answered "${one(tasks.parseAsk(created.find((d) => d.id === id).text).question, 100)}" with ${answer}`, { taskId }))
       .catch((e) => tasks.appendEvent({ taskId, name: "auto-answer-failed", text: e.message }));
   }
+  // `todos`: the new to-dos' text, which the app says in this outcome's notification, or on their own when it sends none (relay on).
+  bus.broadcast("outcome", { taskId, name, status, text, title, needsYou, notify: !on && !info.retry, todos: todos.map((t) => one(t.text, 300)) });
+  bus.broadcast("inbox", inbox());
+  bus.broadcast("runs", { runs: store.listRunSummaries() });
   if (name === "report") tasks.writeMeta(taskId, { autoRecoveries: 0 });
   else if (resumes) autoRecover(taskId, { restart: !!info.restart }).catch((e) => tasks.appendEvent({ taskId, name: "auto-recover-failed", text: e.message }));
 }
@@ -252,15 +257,34 @@ function relayText(taskId, name, { status, text, title, parsed, decisions, auto 
   return lines.join("\n");
 }
 
-/** An outcome of a worker relay covers, as a turn in its project's orchestrator. */
+/** An outcome of a worker relay covers, as a turn in its project's orchestrator; true once it's sent. */
 function relayOutcome(taskId, name, info) {
   // A report rewritten with the same status, TL;DR and asks says nothing new,
   // and relaying it is a whole orchestrator turn (its instructions and roster
   // included) for a no-op.
   const key = relayKey(name, info);
-  if ((tasks.readMeta(taskId) || {}).lastRelay === key) return;
+  if ((tasks.readMeta(taskId) || {}).lastRelay === key) return false;
   tasks.writeMeta(taskId, { lastRelay: key });
-  send(orchestratorFor(taskId), relayText(taskId, name, info));
+  return send(orchestratorFor(taskId), relayText(taskId, name, info));
+}
+
+/**
+ * The orchestrator `orch` has run its relay turns and nothing is left in its
+ * queue, or its project's relay went off (none: a restart ended every turn):
+ * the report questions relay held for it and it left open are yours now, in
+ * Needs you as new, each announced and logged.
+ */
+function release(orch) {
+  const left = tasks.releaseDecisions(orch);
+  if (!left.length) return;
+  const byTask = new Map();
+  for (const d of left) {
+    const q = one(tasks.parseAsk(d.text).question, 300);
+    byTask.set(d.taskId, [...(byTask.get(d.taskId) || []), q]);
+    log(`left "${one(q, 100)}" for you`, { taskId: d.taskId });
+  }
+  for (const [taskId, qs] of byTask) announce(taskId, "question", qs);
+  bus.broadcast("inbox", inbox());
 }
 
 /** What a relay says, minus Inbox ids (new on every report even when the asks are the same). */
@@ -270,12 +294,14 @@ function relayKey(name, { status, text, parsed }) {
   return crypto.createHash("sha1").update(raw).digest("hex").slice(0, 16);
 }
 
-/** A turn in an orchestrator chat from Bridge, queued behind one already running. */
+/** A turn in an orchestrator chat from Bridge, queued behind one already running; false when it couldn't go. */
 function send(orch, text) {
   try {
     jobs.startFollowup(orch, text, { config: store.readConfig(), role: "relay", label: "relay", queue: true });
+    return true;
   } catch (e) {
     tasks.appendEvent({ taskId: ORCH, name: "relay-failed", text: e.message });
+    return false;
   }
 }
 
@@ -400,7 +426,8 @@ async function onJobEnd(e) {
   if (role === "orchestrator" || e.kind === "compact") {
     // Its failed turn goes again once its agent answers, ahead of what's queued.
     if (role === "orchestrator" && passes) return agentFailed(runId, result, { retry: true });
-    jobs.drain(runId);
+    // Nothing queued behind it, so every relay turn has run: what relay held for it and it left is yours.
+    if (!jobs.drain(runId) && role === "orchestrator") release(runId);
     return;
   }
   const meta = tasks.readMeta(runId) || {};
@@ -1203,7 +1230,8 @@ function plan(taskId, op, args = []) {
  * follow-up in your words; "do it" on an action sends the worker to make
  * the call, which the guard then puts to you as an exact-payload approval.
  * `by`: "orchestrator" or "worker" from bin/bridge, "auto" from relay, ""
- * from the app, where dismissing an ask moves it to your to-dos.
+ * from the app, whose `todo` (Move to To-dos) closes it into your to-dos;
+ * `dismiss` only closes it.
  */
 async function decide(id, { answer = "", action = "answer", by = "" } = {}) {
   const d = tasks.decisions().find((x) => x.id === id);
@@ -1211,11 +1239,12 @@ async function decide(id, { answer = "", action = "answer", by = "" } = {}) {
   // The orchestrator's asks and a chat's own are yours: no session answers
   // them, and the orchestrator only withdraws its own (you answered in its chat).
   if (by && d.from && !(action === "dismiss" && by === "orchestrator" && d.from === "orchestrator")) throw Object.assign(new Error(`${id} is ${USER}'s to answer, in the Inbox`), { forbidden: true });
+  if (action === "todo" && (by || !["question", "action"].includes(d.kind))) throw Object.assign(new Error(`only ${USER} moves a question or approval to their to-dos`), { forbidden: true });
+  // Settled stays settled: a dismissed ask is never answered after all.
+  if (d.state !== "open" && d.state !== "deferred") throw Object.assign(new Error(`${id} is already ${d.state}`), { refused: true });
   const rec = await settle(d, { answer, action, by });
-  // An ask you dismiss moves to your to-dos, to tick off later.
-  if (!by && action === "dismiss" && ["question", "action"].includes(d.kind) && (d.state === "open" || d.state === "deferred")) {
-    tasks.addTodo({ key: `dismissed:${d.id}`, text: d.text, taskId: d.taskId, kind: d.kind, decisionId: d.id });
-  }
+  // Move to To-dos: the ask closes and waits in your to-dos, to tick off later. A plain dismiss just closes it.
+  if (action === "todo") tasks.addTodo({ key: `dismissed:${d.id}`, text: d.text, taskId: d.taskId, kind: d.kind, decisionId: d.id });
   // What the orchestrator settles for a worker relay covers goes in Activity.
   if (by === "orchestrator" && covered(d.taskId)) {
     const q = `"${one(tasks.parseAsk(d.text).question, 100)}"`;
@@ -1268,7 +1297,7 @@ function todo({ by, text }) {
 
 async function settle(d, { answer, action, by }) {
   const id = d.id;
-  if (action === "dismiss") return tasks.updateDecision(id, { state: "dismissed" });
+  if (action === "dismiss" || action === "todo") return tasks.updateDecision(id, { state: "dismissed", ...(action === "todo" ? { toTodos: true } : {}), ...(by ? { by } : {}) });
   if (action === "defer") {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(answer)) throw new Error("defer takes a date: YYYY-MM-DD");
     return tasks.updateDecision(id, { state: "deferred", deferUntil: answer });
@@ -1301,7 +1330,7 @@ async function settle(d, { answer, action, by }) {
  *                the guard puts to you on its exact payload, a deletion and
  *                every action request stay for you, one by one
  *   deny         denies every live prompt and declines every action request
- *                (to your Decisions, as Decline does)
+ *                (dismissed, as Decline does)
  *   recommended  answers each report question that has one recommended
  *                option with it (`pick`), as relay does
  * Counts what it did: `prompts` and `asks` acted on, `skipped` (not this
@@ -1531,6 +1560,26 @@ function status() {
   });
 }
 
+/** A question relay holds for its orchestrator, while relay still covers its chat. */
+const held = (d) => !!d.heldBy && covered(d.taskId);
+
+/**
+ * A report's questions and action requests as the Inbox has them, in the
+ * report's order (`GET /api/tasks/:id`, the Details panel's cards): each its
+ * latest decision's id, state, answer and who settled it (`by`; `relay` when
+ * relay held it or answered it, `held` while it still does), or null.
+ */
+function reportAsks(taskId, parsed) {
+  const mine = tasks.decisions().filter((d) => d.taskId === taskId && !d.from);
+  const find = (kind, text) => {
+    const d = mine.findLast((x) => x.kind === kind && tasks.askText(x.text) === tasks.askText(String(text).slice(0, 4000)));
+    if (!d) return null;
+    const open = d.state === "open" || d.state === "deferred";
+    return { id: d.id, state: d.state, answer: d.answer || "", by: d.by || "", relay: d.by === "auto" || (d.by === "orchestrator" && !!d.heldBy) || (open && held(d)), held: open && held(d), toTodos: !!d.toTodos };
+  };
+  return { questions: (parsed.questions || []).map((q) => find("question", q)), actions: (parsed.actions || []).map((a) => find("action", a)) };
+}
+
 function inbox() {
   const titles = new Map();
   const t = (id) => {
@@ -1538,10 +1587,13 @@ function inbox() {
     return titles.get(id);
   };
   // `pick`: the answer Answer All with Recommended sends, for a question with one recommended option.
-  const decisions = tasks.openDecisions().map((d) => {
+  const open = tasks.openDecisions().map((d) => {
     const ask = tasks.parseAsk(d.text);
     return { ...d, ...ask, pick: relay.pick(d.kind, ask) || "", title: t(d.taskId) };
   });
+  // Needs you: what waits on you. `relaying`: report questions the orchestrator is settling (held while relay is on).
+  const decisions = open.filter((d) => !held(d));
+  const relaying = open.filter(held);
   const todos = tasks.todos().filter((x) => !x.done).map((x) => ({ ...x, ...tasks.parseAsk(x.text), title: x.taskId ? t(x.taskId) : "" }));
   // Allow/deny prompts live sessions are blocked on, answered with POST /api/runs/:id/answer.
   const permissions = (env.demo ? require("./demo").permissions() : jobs.pendingPermissions()).map((p) => ({ ...p, title: p.title || t(p.runId) }));
@@ -1549,6 +1601,7 @@ function inbox() {
   const memory = require("./memory").pending();
   return {
     decisions,
+    relaying,
     todos,
     permissions,
     memory,
@@ -1650,6 +1703,8 @@ const RESTARTED = "stopped by a server restart (the session didn't crash)";
  */
 function recover() {
   ensureOrchestrator();
+  // No orchestrator turn survived the restart: what relay held is yours.
+  release();
   for (const m of tasks.list()) {
     if (m.status === "cleaned" || m.archived) continue;
     const r = tasks.readReport(m.id);
@@ -1731,6 +1786,8 @@ module.exports = {
   worktreeState,
   status,
   inbox,
+  reportAsks,
+  release,
   titleOf,
   catchup,
   brief,
