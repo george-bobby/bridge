@@ -66,8 +66,6 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .docs: return "user guide help changelog"
         }
     }
-    /// The sub-nav's groups, a gap between each.
-    static let groups: [[SettingsPane]] = [[.general, .agents, .projects], [.rules, .skills, .servers, .plugins], [.tokens, .savers], [.sources, .connect], [.shortcuts, .advanced, .docs]]
     /// Fills the page (its own columns and scrolling) rather than a column of cards.
     var fills: Bool { self == .rules || self == .skills || self == .docs }
 }
@@ -231,16 +229,13 @@ struct SettingsView: View {
 
     var nav: some View {
         VStack(alignment: .leading, spacing: 0) {
-            ForEach(Array(SettingsPane.groups.enumerated()), id: \.offset) { i, group in
-                VStack(alignment: .leading, spacing: 2.z) {
-                    ForEach(group) { p in
-                        SettingsNavItem(pane: p, on: !searching && p == pane) {
-                            query.v = ""
-                            model.settingsPane = p.rawValue
-                        }
+            VStack(alignment: .leading, spacing: 2.z) {
+                ForEach(SettingsPane.allCases) { p in
+                    SettingsNavItem(pane: p, on: !searching && p == pane) {
+                        query.v = ""
+                        model.settingsPane = p.rawValue
                     }
                 }
-                .padding(.top, i == 0 ? 0 : 12.z)
             }
             Spacer(minLength: 12.z)
             UpdateButton().padding(.bottom, 10.z)
