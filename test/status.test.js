@@ -161,6 +161,13 @@ test("a worker stays in review until the last PR lands, even when Linear is done
   assert.equal(planned().status, "review", "a reopened PR goes back into review");
 });
 
+test("an issue's other PR does not put a worker's unfinished plan in review", () => {
+  feeds({ pulls: [pr(33)], issues: [issue("WEB-33", "Todo", "unstarted", [pr(33).url])] });
+  const worker = chat("plan-only", { linearUrl: `${LINEAR}/WEB-33`, meta: { plan: [{ text: "Build", status: "pending" }] } });
+  assert.equal(worker().prUrl, pr(33).url);
+  assert.equal(worker().status, "progress");
+});
+
 test("a feed that moves a chat's status tells the app; one that moves nothing stays quiet", () => {
   const bus = require("../server/bus");
   const heard = [];
