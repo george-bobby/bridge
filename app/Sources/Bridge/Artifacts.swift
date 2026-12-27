@@ -120,9 +120,12 @@ extension AppModel {
     /// From the Artifacts page: a tab of its chat, selected, in the pane already
     /// showing one of that chat's artifacts, else the pane in front (which
     /// switches to the chat when it shows another); never a new pane, which
-    /// only the split commands make. An orchestrator's opens in the chat in
-    /// front, its project's latest from off the chat page.
+    /// only the split commands make. From the Artifacts page, the chat page
+    /// comes back with its panes as they were first, so the same rules hold.
+    /// An orchestrator's opens in the chat in front, its project's latest
+    /// from off the chat page.
     func showArtifact(_ runId: String, _ id: String) {
+        if !isOrchestratorRun(runId), !isChatRoute, panes.indices.contains(focusedPane), !panes[focusedPane].run.isEmpty { open(panes[focusedPane].run) }
         if isOrchestratorRun(runId) {
             if !isChatRoute { selectProject(project(ofOrchestrator: runId)) }
         } else if isChatRoute, let j = panes.firstIndex(where: { $0.run == runId && $0.tab.hasPrefix("art-") }) {

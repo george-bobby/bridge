@@ -57,7 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             // The demo search chat's artifacts (or BRIDGE_SNAPSHOT_CHAT's): its cards, each format in its tab, one beside the chat,
             // one edited while open; `artifact-<format>` (svg, image, pdf), `artifact-explain` (the panel orchestrator's latest,
             // opened from its card into this chat), `artifacts-open` (each of its rows on the Artifacts page clicked in turn, back on
-            // the page each time, from another chat) and `artifact-arrives` (a real stub turn shows a new one while the chat is open) when BRIDGE_SNAPSHOT_PAGES asks.
+            // the page each time, another chat in front and this one beside it) and `artifact-arrives` (a real stub turn shows a new one while the chat is open) when BRIDGE_SNAPSHOT_PAGES asks.
             if let s = model.sessions.first(where: { $0.id == chat }) ?? model.sessions.first(where: { $0.id.contains("1732530004") }) {
                 let asked = (ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_PAGES"] ?? "").split(separator: ",").map(String.init).filter { ["artifact-svg", "artifact-image", "artifact-pdf", "artifact-explain", "artifacts-open", "artifact-arrives"].contains($0) }
                 pages += (["artifact-card", "artifact", "artifact-mermaid", "artifact-markdown", "artifact-split", "artifact-edit"] + asked).map { ($0, .session(s.id)) }
@@ -200,9 +200,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     try? await Task.sleep(nanoseconds: 1_500_000_000)
                     if name == "artifact-card" { model.messageNavs[id]?.toEnd(); wait = 1_200_000_000 }
                     if name == "artifact-explain", let a = model.artifacts(model.panelRun).last { model.openArtifact(model.panelRun, a.id); try? await Task.sleep(nanoseconds: 5_000_000_000) }
-                    // Every row of its group clicked in turn, from another chat in front: one pane, on this chat, the last one's tab selected.
+                    // Every row of its group clicked in turn from the page, with another chat in the front pane and this one's
+                    // Chat tab beside it: the front pane switches to this chat's artifacts, the pane beside keeps its Chat tab.
                     if name == "artifacts-open", let s = model.sessions.first(where: { $0.id == id }) {
-                        if let other = model.boardSessions.first(where: { $0.id != id && $0.worked }) { model.open(other.id) }
+                        if let other = model.boardSessions.first(where: { $0.id != id && $0.worked }) { model.open(other.id); model.openToSide(id); model.focusPane(0) }
                         try? await Task.sleep(nanoseconds: 1_000_000_000)
                         for a in s.artifacts {
                             model.route = .artifacts

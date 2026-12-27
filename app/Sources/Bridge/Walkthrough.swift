@@ -155,6 +155,9 @@ struct Tour {
 @MainActor @Observable final class Walkthrough {
     static let shared = Walkthrough()
     static let key = "walkthroughs.seen"
+    /// Seen ones passed at launch (`-walkthroughs.seen '(…)'`, the demo's
+    /// command): that run keeps what it sees and restarts in memory only.
+    static let passed = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)[key] != nil
     /// Snapshot runs start one only when a snapshot page asks, and never save what was seen.
     static let auto = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_DIR"] == nil && ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_COMPOSER"] == nil
 
@@ -247,13 +250,13 @@ struct Tour {
     /// Settings › General: every page shows its tour again the next time it opens.
     func restart() {
         seen = []
-        UserDefaults.standard.removeObject(forKey: Self.key)
+        if !Self.passed { UserDefaults.standard.removeObject(forKey: Self.key) }
     }
 
     private func end(seen mark: Bool) {
         if mark, let t = tour, Self.auto {
             seen.insert(t.id)
-            UserDefaults.standard.set(seen.sorted(), forKey: Self.key)
+            if !Self.passed { UserDefaults.standard.set(seen.sorted(), forKey: Self.key) }
         }
         offering?.cancel()
         showing?.cancel()
