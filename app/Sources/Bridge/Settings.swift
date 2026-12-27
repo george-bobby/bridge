@@ -148,7 +148,7 @@ struct SettingEntry {
         .init(pane: .agents, title: "Default model", words: "default model new sessions", query: "default model"),
         .init(pane: .agents, title: "Default thinking", words: "default thinking effort reasoning", query: "default thinking"),
         .init(pane: .agents, title: "Default permissions", words: "default permissions permission mode access", query: "default permissions"),
-        .init(pane: .projects, title: "Project settings", words: "project settings agent orchestrator workers github account linear team mcp servers", query: "project"),
+        .init(pane: .projects, title: "Project settings", words: "project settings agent model orchestrator workers github account linear team mcp servers", query: "project"),
         .init(pane: .projects, title: "Relay", words: "relay orchestrator outcomes approvals activity workers automation", query: "relay"),
         .init(pane: .projects, title: "Automation", words: "automation auto merge review resolve rebase decide workers", query: "automation"),
         .init(pane: .rules, title: "Common rules", words: "common rules house rules instructions prompt worktree rebase branch pr ticket linear capture markdown edit", query: "common rules"),
@@ -203,7 +203,7 @@ struct SettingsView: View {
                     if !env.edits.isEmpty {
                         SaveBar(env: env)
                             .padding(.horizontal, 32.z).padding(.bottom, 16.z)
-                            .frame(maxWidth: 760.z).frame(maxWidth: .infinity, alignment: .leading)
+                            .frame(maxWidth: (fills && !searching ? Self.wide : Self.column).z).frame(maxWidth: .infinity)
                             .transition(.opacity)
                     }
                 }
@@ -256,8 +256,11 @@ struct SettingsView: View {
         .background(T.bg.opacity(0.25))
     }
 
-    /// Card panes and search results: a column as wide as a card, at the
-    /// same inset as a full-page pane, so the title never moves between panes.
+    /// Card panes and search results sit in a column as wide as a card, the
+    /// full-page panes in a wider one, both centered in a wide window.
+    static let column: CGFloat = 760
+    static let wide: CGFloat = 1100
+
     var content: some View {
         VStack(alignment: .leading, spacing: 0) {
             if model.restartOwed { RestartBanner().padding(.bottom, 24.z) }
@@ -273,8 +276,8 @@ struct SettingsView: View {
             }
         }
         .padding(.horizontal, 32.z).padding(.top, 28.z).padding(.bottom, env.edits.isEmpty ? 8.z : 72.z)
-        .frame(maxWidth: 760.z, alignment: .leading)
-        .frame(maxWidth: .infinity, alignment: .leading)
+        .frame(maxWidth: Self.column.z, alignment: .leading)
+        .frame(maxWidth: .infinity)
         .id(searching ? "search" : pane.rawValue)
     }
 
@@ -294,6 +297,8 @@ struct SettingsView: View {
             paneBody(pane).frame(maxWidth: .infinity, maxHeight: .infinity)
         }
         .padding(.horizontal, 32.z).padding(.top, 28.z).padding(.bottom, env.edits.isEmpty ? 20.z : 72.z)
+        .frame(maxWidth: Self.wide.z)
+        .frame(maxWidth: .infinity)
         .id(pane.rawValue)
     }
 
@@ -936,7 +941,7 @@ struct DefaultsSettings: View {
     var agent: AgentKind { AgentKind.of(model.config["followup"]["agent"].nonEmpty ?? "claude") }
 
     var body: some View {
-        SSection(title: "New sessions start with", detail: "A project can pick its own agent in Projects") {
+        SSection(title: "New sessions start with", detail: "A project can pick its orchestrator's and workers' own in Projects") {
             if Prefs.hit(q, "default agent new sessions") {
                 SRow(title: "Agent") {
                     SSelect(value: agent.rawValue, choices: AgentKind.allCases.map { ($0.rawValue, $0.label) }) { save(["agent": $0]) }
