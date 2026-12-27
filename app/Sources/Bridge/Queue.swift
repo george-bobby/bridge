@@ -8,13 +8,13 @@ enum SendMode: String {
 }
 
 extension AppModel {
-    /// Claude reads a message mid-turn, Codex through turn/steer; Cursor's and
-    /// Devin's turns are one closed-off process, so a steer to them waits in the queue.
+    /// Claude reads a message mid-turn, Codex through turn/steer, Devin through a
+    /// further prompt; Cursor's turn is one closed-off process, so a steer to it waits in the queue.
     func canSteer(_ runId: String) -> Bool {
         let run = runData(runId)
         let turn = run["messages"].array.last { $0["role"].string == "assistant" && $0["state"].string == "running" }
         let agent = turn?["agent"].nonEmpty ?? agentFor(runId).rawValue
-        return agent == "claude" || agent == "codex"
+        return agent != "cursor"
     }
 
     func editQueued(_ runId: String, _ id: String, text: String) async {
@@ -23,6 +23,13 @@ extension AppModel {
 
     func removeQueued(_ runId: String, _ id: String) async {
         await act { try await API.delete("/api/runs/\(API.q(runId))/queue/\(API.q(id))") }
+    }
+
+    /// Steer it into the running turn now: read at its next step, nothing stopped.
+    /// Names the turn on screen, so one that has ended since doesn't take it.
+    func steerQueued(_ runId: String, _ id: String) async {
+        let turn = runData(runId)["messages"].array.last { $0["role"].string == "assistant" && $0["state"].string == "running" }?["id"].string ?? ""
+        await act { try await API.post("/api/runs/\(API.q(runId))/queue/\(API.q(id))/steer", ["turn": turn]) }
     }
 
     /// Cursor's "send now": stop the running turn and send this one next.
@@ -43,7 +50,7 @@ enum SendKeys {
     static func choices(live: Bool, steers: Bool) -> [SendChoice] {
         var during: [SendChoice] = []
         if steers { during.append(SendChoice(title: "Steer", mode: .steer, keys: ["↩"], icon: "arrow.turn.down.right", tint: T.accent, detail: "The agent reads it mid-turn, at its next step")) }
-        during.append(SendChoice(title: "Queue", mode: .queue, keys: steers ? ["⌘↩"] : ["↩", "⌘↩"], icon: "clock", tint: T.yellow, detail: "Runs as its own turn after this one"))
+        during.append(SendChoice(title: "Queue", mode: .queue, keys: steers ? ["⌘↩"] : ["↩", "⌘↩"], icon: "clock", tint: T.yellow, detail: "Goes after this one, with anything else queued"))
         during.append(SendChoice(title: "Interrupt and Send", mode: .interrupt, keys: ["⌥↩"], icon: "bolt.fill", tint: T.orange, detail: "Stops this turn and sends it now"))
         guard !live else { return during }
         return [SendChoice(title: "Send", mode: .steer, keys: ["↩"], icon: "arrow.up", tint: T.accent, detail: "Starts a turn with this message")] + during.map { $0.dimmed() }
@@ -215,8 +222,9 @@ struct SendRow: View {
     }
 }
 
-/// Messages queued behind the running turn, over the composer: each runs as a
-/// turn of its own once this one ends. Edit in place, remove, or send now.
+/// Messages queued behind the running turn, over the composer: they go
+/// together as one turn once this one ends, never steered in by themselves.
+/// Edit in place, remove, steer one into the turn, or interrupt and send.
 struct QueueStrip: View {
     @Environment(AppModel.self) var model
     let runId: String
@@ -228,7 +236,7 @@ struct QueueStrip: View {
                 HStack(spacing: 6.z) {
                     Image(systemName: "clock").font(T.ui(10.5, .medium))
                     Text(verbatim: items.count == 1 ? "1 queued" : "\(items.count) queued").font(T.ui(11.5, .medium))
-                    Text("· each runs after the current turn").font(T.ui(11.5))
+                    Text(verbatim: items.count == 1 ? "· goes after the current turn" : "· go together after the current turn").font(T.ui(11.5))
                     Spacer(minLength: 0)
                 }
                 .foregroundStyle(T.text3)
@@ -272,13 +280,17 @@ struct QueueRow: View {
                 Button("Save", action: save).buttonStyle(LButton(.primary, small: true))
                 IconButton(icon: "xmark", help: "Cancel (Esc)", size: B.small) { editing.v = nil }
             } else {
-                Text(item["text"].string).font(T.ui(12.5)).foregroundStyle(T.text).lineLimit(2).truncationMode(.tail)
+                (item["from"].string == "orchestrator" ? Text("Orchestrator: ").foregroundStyle(T.text3) + Text(item["text"].string) : Text(item["text"].string))
+                    .font(T.ui(12.5)).foregroundStyle(T.text).lineLimit(2).truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                     .onTapGesture(count: 2) { editing.v = item["text"].string }
                 HStack(spacing: 2.z) {
                     IconButton(icon: "pencil", help: "Edit", size: B.small) { editing.v = item["text"].string }
                     IconButton(icon: "trash", help: "Remove from the queue", size: B.small) { Task { await model.removeQueued(runId, id) } }
+                    if model.canSteer(runId) {
+                        IconButton(icon: "arrow.turn.down.left", help: "Steer into this turn", size: B.small) { Task { await model.steerQueued(runId, id) } }
+                    }
                     IconButton(icon: "arrow.up", help: "Interrupt and send (⌥↩)", size: B.small) { Task { await model.sendQueuedNow(runId, id) } }
                 }
                 .opacity(hover.v ? 1 : 0.55)

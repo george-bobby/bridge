@@ -9,7 +9,6 @@ private struct StuckStyle {
     init(_ kind: String) {
         switch kind {
         case "long": (label, icon) = ("Running long", "hourglass")
-        case "queue": (label, icon) = ("Messages waiting", "tray.full.fill")
         default: (label, icon) = ("No output", "pause.circle.fill")
         }
     }

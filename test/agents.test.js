@@ -76,6 +76,38 @@ test("a new Devin session streams its reply and steps as they come, one model ca
   assert.deepEqual(d.ad.end(), [], "nothing more once the turn has its result");
 });
 
+test("a Devin steer is a further prompt mid-turn: the turn's result waits for its answer, which echoes it read, and keeps a stop reason it brings", () => {
+  const open = () => {
+    const d = devin({ permissionMode: "bypassPermissions" });
+    d.ad.prompt("Fix it.");
+    d.reply({ protocolVersion: 1 });
+    d.reply({ sessionId: "s1", modes: modes("bypass"), configOptions: [] });
+    return { d, main: d.last().id };
+  };
+  const answer = (d, id, result) => d.feed({ jsonrpc: "2.0", id, result });
+
+  // Read in the turn: answered with its end, after the prompt's own.
+  let { d, main } = open();
+  d.feed(d.update({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "Fixed." } }));
+  assert.deepEqual(d.ad.steer("and the docs"), []);
+  const steer = d.last();
+  assert.deepEqual([steer.method, steer.params.prompt], ["session/prompt", [{ type: "text", text: "and the docs" }]]);
+  assert.deepEqual(answer(d, main, { stopReason: "end_turn" }), [], "the result waits for the steer's answer");
+  let evs = answer(d, steer.id, { stopReason: "end_turn" });
+  assert.deepEqual(evs[0], { type: "user", message: { role: "user", content: "and the docs" } }, "echoed as read");
+  assert.equal(evs.at(-1).subtype, "success");
+  assert.deepEqual(d.ad.steer("too late"), [{ type: "system", subtype: "steer_refused", text: "too late" }]);
+
+  // Too late for the turn, it ran one of its own and hit the output limit: the reply says so.
+  ({ d, main } = open());
+  d.ad.steer("one more");
+  const late = d.last();
+  assert.deepEqual(answer(d, main, { stopReason: "end_turn" }), []);
+  evs = answer(d, late.id, { stopReason: "max_tokens" });
+  assert.equal(evs.at(-1).type, "result");
+  assert.equal(evs.at(-1).subtype, "max_tokens", "not a success");
+});
+
 test("a loaded Devin session moves to the model named when Devin lists it, before a longer one of its family", () => {
   const d = devin({ sessionId: "s1", permissionMode: "bypassPermissions", model: "glm-5-2" });
   d.ad.prompt("Go on.");

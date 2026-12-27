@@ -7,7 +7,9 @@
  *           between a tool's result and the model's next word was 7 min, and
  *           the longest tool call 45 min (a test run or CI wait ends sooner)
  *   long    the turn has run 3 h (the longest healthy one ran 2.7 h)
- *   queue   a message has waited 1 h behind it
+ *
+ * Messages waiting behind a turn don't make it stuck: they were queued to go
+ * after it (an orchestrator's follow-up steers by default, read at the turn's next step).
  *
  * Only time awake counts: each tick adds at most two ticks, so a Mac that
  * slept overnight wakes up to no stuck turns. A turn waiting on you (a card),
@@ -29,7 +31,6 @@ const MIN = TICK * 2;
 const QUIET = 20 * MIN;
 const QUIET_TOOL = 60 * MIN;
 const LONG = 180 * MIN;
-const QUEUE = 60 * MIN;
 
 const watch = new Map(); // runId -> what this turn has done since it was first seen
 let lastTick = 0;
@@ -48,8 +49,6 @@ function judge(t, w) {
   if (t.awaiting || t.idle || t.stopping) return null;
   if (w.quiet >= (t.calls ? QUIET_TOOL : QUIET)) return { kind: "quiet", ms: w.quiet };
   if (w.turn >= LONG) return { kind: "long", ms: w.turn };
-  const waited = Math.max(0, ...w.waits.values());
-  if (waited >= QUEUE) return { kind: "queue", ms: waited };
   return null;
 }
 
@@ -73,7 +72,7 @@ function step(turns, now = Date.now(), witness = () => 0) {
     let w = watch.get(t.runId);
     if (!w || w.msgId !== t.msgId) {
       changed = changed || (!!w && shown(w));
-      watch.set(t.runId, (w = { msgId: t.msgId, event: t.lastEventAt, quiet: 0, turn: 0, waits: new Map(), startedAt: now, why: null }));
+      watch.set(t.runId, (w = { msgId: t.msgId, event: t.lastEventAt, quiet: 0, turn: 0, startedAt: now, why: null }));
     }
     const busy = t.awaiting || t.idle || t.stopping;
     if (t.lastEventAt !== w.event) {
@@ -81,18 +80,11 @@ function step(turns, now = Date.now(), witness = () => 0) {
       w.quiet = Math.max(0, Math.min(dt, now - t.lastEventAt));
     } else if (!busy) w.quiet += dt;
     if (!busy) w.turn += dt;
-    const queued = new Set(t.queued.map((q) => q.id));
-    for (const id of w.waits.keys()) if (!queued.has(id)) w.waits.delete(id);
-    for (const q of t.queued) {
-      const had = w.waits.get(q.id);
-      w.waits.set(q.id, had === undefined ? Math.max(0, Math.min(dt, now - q.at)) : had + (busy ? 0 : dt));
-    }
     w.tool = t.tool;
     w.last = t.last;
     w.calls = t.calls;
     w.agent = t.agent;
     w.queued = t.queued.length;
-    w.queuedAt = Math.min(now, ...t.queued.map((q) => q.at));
     let why = judge(t, w);
     // Devin moved on its own record since its last event here: not stuck yet.
     if (why && why.kind === "quiet" && t.agent === "devin") {
@@ -124,7 +116,6 @@ function words(w) {
   const detail = w.last && String(w.last.detail || "").replace(/\s+/g, " ").trim();
   const last = w.last ? `${w.last.name}${detail ? ` (${detail.length > 60 ? `${detail.slice(0, 59)}…` : detail})` : ""}` : "";
   if (kind === "long") return `Running for ${span(ms)}${last ? `, ${w.calls ? "now in" : "last"} ${last}` : ""}`;
-  if (kind === "queue") return `${w.queued === 1 ? "A message has" : `${w.queued} messages have`} waited ${span(ms)} behind this turn`;
   const lead = `No output for ${span(ms)}`;
   const where = w.calls && last ? `, ${last} still running` : last ? ` since ${last} came back` : " since the turn started";
   return `${lead}${where}${w.agent === "devin" && w.devinAt ? `; Devin's own session last moved at ${clock(w.devinAt)}` : ""}`;
@@ -132,7 +123,7 @@ function words(w) {
 
 /** When it stopped moving, as a wall-clock time (ms). */
 function since(w) {
-  return w.why.kind === "quiet" ? w.event : w.why.kind === "long" ? w.startedAt : w.queuedAt;
+  return w.why.kind === "quiet" ? w.event : w.startedAt;
 }
 
 /** The stuck turns to show: `relay` once its orchestrator has been told. */
@@ -178,4 +169,4 @@ function ended(runId) {
   return !!w && shown(w);
 }
 
-module.exports = { step, list, get, relayed, dismiss, resumed, ended, span, QUIET, QUIET_TOOL, LONG, QUEUE, MIN };
+module.exports = { step, list, get, relayed, dismiss, resumed, ended, span, QUIET, QUIET_TOOL, LONG, MIN };

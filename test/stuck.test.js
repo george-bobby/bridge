@@ -92,19 +92,14 @@ test("time asleep doesn't count: a Mac that slept overnight wakes up to no stuck
   assert.equal(shown("nap").since, Math.floor(t0 / 1000));
 });
 
-test("long: a turn still moving after 3 hours; queue: a message waiting an hour behind it", () => {
+test("long: a turn still moving after 3 hours; messages waiting behind a moving turn never make it stuck", () => {
   fresh();
   assert.deepEqual(run(179 * MIN, (now) => turn({ runId: "spin", lastEventAt: now, calls: 1, tool: "Bash" })), []);
   assert.deepEqual(run(MIN, (now) => turn({ runId: "spin", lastEventAt: now, calls: 1, tool: "Bash" })), ["spin"]);
   assert.deepEqual([shown("spin").kind, shown("spin").text], ["long", "Running for 3 h, now in Bash (gh pr checks 143)"]);
   fresh();
   const at = clock;
-  const line = (now) => turn({ runId: "line", lastEventAt: now, queued: [{ id: "a", at }, { id: "b", at: at + 20 * MIN }].filter((q) => q.at < now) });
-  assert.deepEqual(run(59 * MIN, line), []);
-  assert.deepEqual(run(MIN, line), ["line"]);
-  assert.deepEqual([shown("line").kind, shown("line").text], ["queue", "2 messages have waited 1 h behind this turn"]);
-  // The one waiting longest goes in: the other hasn't waited an hour.
-  assert.deepEqual(run(MIN, (now) => turn({ runId: "line", lastEventAt: now, queued: [{ id: "b", at: at + 20 * MIN }] })), []);
+  assert.deepEqual(run(2 * 60 * MIN, (now) => turn({ runId: "line", lastEventAt: now, queued: [{ id: "a", at }, { id: "b", at: at + 20 * MIN }] })), []);
   assert.equal(shown("line"), undefined);
   assert.equal(stuck.span(3 * 60 * MIN + 10 * MIN), "3 h 10 min");
 });
@@ -145,7 +140,7 @@ const ENV = {
   BRIDGE_ENV_FILE: path.join(tmp, "none.env"),
   SLACK_USER_NAME: "Alex",
   BRANCH_PREFIX: "test",
-  // A minute is 100ms: quiet at 2s (6s with a tool open), a queue at 6s.
+  // A minute is 100ms: quiet at 2s (6s with a tool open), an orchestrator's queued message steered in at 1s.
   BRIDGE_TICK_MS: "50",
   STUB_LOG: path.join(tmp, "stub.log"),
   CLAUDE_CONFIG_DIR: path.join(tmp, "claude-home"),
@@ -246,20 +241,27 @@ test("a quiet Devin turn reads Devin's own store; Stop ends it", async () => {
   await waitFor(async () => !(await listed(id)()), 10000, "Stop to take it off the list");
 });
 
-test("a message waiting behind a polling turn; Dismiss leaves the turn running", async () => {
+test("a message waiting behind a polling turn doesn't make it stuck, and yours is never steered in; Dismiss leaves a stuck turn running", async () => {
   const id = await task("poller", "stub:poll=30");
   await waitFor(async () => (await messages(id)).some((m) => (m.steps || []).some((x) => x.name === "Bash")), 10000, "the poll to start");
   assert.equal((await api("POST", `/api/runs/${id}/followup`, { text: "Stop polling and report." })).queued, true);
-  const s = await waitFor(listed(id), 15000, "the queue to show as stuck");
-  assert.deepEqual([s.kind, s.text.replace(/\d+ (h|min)( \d+ min)?/, "N")], ["queue", "A message has waited N behind this turn"]);
-  assert.equal((await api("POST", "/api/inbox/stuck", { runId: id, action: "dismiss" })).ok, true);
-  assert.equal(await listed(id)(), undefined);
-  assert.equal((await api("GET", "/api/state")).jobs.running.includes(id), true, "still running");
-  await new Promise((r) => setTimeout(r, 1500));
-  assert.equal(await listed(id)(), undefined, "not back for this turn");
-  assert.match((await api("POST", `/api/runs/${id}/resume`, {})).error, /already running/);
+  await new Promise((r) => setTimeout(r, 4000));
+  assert.equal(await listed(id)(), undefined, "a turn still moving isn't stuck");
+  assert.deepEqual((await api("GET", `/api/runs/${id}`)).queue.map((q) => q.text), ["Stop polling and report."], "still queued");
+  assert.ok(!(await messages(id)).filter((m) => m.role === "assistant").pop().steps.some((x) => x.kind === "steer"), "not steered");
   await api("POST", `/api/runs/${id}/stop`, {});
   await waitFor(idle(id), 10000, "the stop");
+
+  const frozen = await task("frozen", "stub:hang=60");
+  await waitFor(listed(frozen), 15000, "the frozen turn listed");
+  assert.equal((await api("POST", "/api/inbox/stuck", { runId: frozen, action: "dismiss" })).ok, true);
+  assert.equal(await listed(frozen)(), undefined);
+  assert.equal((await api("GET", "/api/state")).jobs.running.includes(frozen), true, "still running");
+  await new Promise((r) => setTimeout(r, 1500));
+  assert.equal(await listed(frozen)(), undefined, "not back for this turn");
+  assert.match((await api("POST", `/api/runs/${frozen}/resume`, {})).error, /already running/);
+  await api("POST", `/api/runs/${frozen}/stop`, {});
+  await waitFor(idle(frozen), 10000, "the stop");
 });
 
 test("relay on: the orchestrator gets the outcome, the tab shows it handled by relay, and its `bridge relaunch` resumes it", async () => {

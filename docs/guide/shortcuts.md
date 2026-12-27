@@ -38,7 +38,7 @@ These are the defaults. Settings › Shortcuts lists every shortcut and lets you
 
 - `↩`: send; while a turn runs, steer it
 - `⇧↩`: new line
-- `⌘↩`: queue the message as its own turn
+- `⌘↩`: queue the message for after the current turn
 - `⌥↩`: interrupt the turn and send
 - `@`, `#` and `/`: add a file, another session or a skill
 - `⇧⌘↩`: Allow on an approval card

@@ -947,8 +947,8 @@ async function handle(req, res) {
     return sendJson(res, 405, { ok: false, error: "method not allowed" });
   }
 
-  // --- a chat's queued messages: edit, remove, or send now (interrupting) ---
-  const queueMatch = p.match(/^\/api\/runs\/([^/]+)\/queue\/([\w-]+)(\/send)?$/);
+  // --- a chat's queued messages: edit, remove, steer into the turn, or send now (interrupting) ---
+  const queueMatch = p.match(/^\/api\/runs\/([^/]+)\/queue\/([\w-]+)(\/send|\/steer)?$/);
   if (queueMatch) {
     const id = store.safeId(decodeURIComponent(queueMatch[1]));
     const qid = queueMatch[2];
@@ -957,6 +957,7 @@ async function handle(req, res) {
       if (req.method === "DELETE" && !queueMatch[3]) return sendJson(res, 200, { ok: jobs.editQueued(id, qid, null) });
       if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "method not allowed" });
       const body = JSON.parse((await readBody(req)) || "{}");
+      if (queueMatch[3] === "/steer") return sendJson(res, 200, { ok: true, ...jobs.steerItem(id, qid, String(body.turn || "")) });
       if (queueMatch[3]) {
         const item = jobs.queueOf(id).find((m) => m.id === qid);
         if (!item) throw new Error("that message has already gone out");
@@ -1047,13 +1048,15 @@ async function handle(req, res) {
         const body = JSON.parse((await readBody(req)) || "{}");
         const why = outOfScope(body);
         if (why) return sendJson(res, 403, { ok: false, error: why });
-        const text = String(body.text || "").trim();
-        if (!text) throw new Error("empty follow-up");
+        // A replacement's text comes as `replacement`, never `text`: a server without corrections refuses it as empty rather than sending it as new.
+        const fix = { replace: String(body.replace || ""), withdraw: String(body.withdraw || "") };
+        const text = String((fix.replace ? body.replacement : body.text) || "").trim();
+        if (!text && !fix.withdraw) throw new Error("empty follow-up");
         if (text.length > 20000) throw new Error("follow-up too long");
         // The composer sends what it is showing along with the message, so the
         // job can never run under options you changed but that hadn't landed.
-        applyOpts(id, body.opts);
-        sendJson(res, 200, { ok: true, ...(await harness.followup(id, text, { mode: String(body.mode || "") })) });
+        if (!fix.replace && !fix.withdraw) applyOpts(id, body.opts);
+        sendJson(res, 200, { ok: true, ...(await harness.followup(id, text, { mode: String(body.mode || ""), by: byOf(body, req), ...fix })) });
       } catch (e) {
         sendJson(res, 409, { ok: false, error: String(e.message || e) });
       }
