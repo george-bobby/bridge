@@ -49,7 +49,7 @@ Settings › Agents lists the agents Bridge finds on your `PATH`, with their ver
 
 ## Find your way around
 
-- **Sidebar**: New task, Search, Home, Inbox, Sessions, Schedules, Memory, the sources you connected, pinned chats, artifacts under the chat that made them, your projects with their chats, and Settings. A click on the Sources, Pinned or Artifacts label folds it, as a project's chevron folds its chats; folded, Sources keeps a red dot while one of them has something failing or waiting on you. The gauge at the bottom is your plan usage.
+- **Sidebar**: New task, Search, Home, Inbox, Sessions, Artifacts (every chart, diagram and write-up, by the chat that made it), Schedules, Memory, the sources you connected, pinned chats, your projects with their chats, and Settings. A click on the Sources or Pinned label folds it, as a project's chevron folds its chats; folded, Sources keeps a red dot while one of them has something failing or waiting on you. The gauge at the bottom is your plan usage.
 - **Home**: what needs you, what's running, pull requests that are failing or waiting on your review, your Linear issues and the dev servers running on your Mac.
 - **Inbox**: questions and approvals waiting on you. See [Inbox and relay](inbox.md).
 - **Sessions**: every worker as a card on a board, or as a list.
@@ -61,11 +61,11 @@ The first time you open Home, Sessions, Schedules, Inbox, Memory, a chat or New 
 
 ## Try the demo
 
-The demo is a separate server with a fictional team and a stub agent: it doesn't touch your data or spend any usage. `npm run demo` keeps running in its terminal, so open the app from a second one.
+The demo is a separate server with a fictional team and a stub agent: it doesn't touch your data or spend any usage. `npm run demo` keeps running in its terminal, so open the app from a second one, with the command it prints: that one opens without the walkthroughs, and leaves them as they are in your own app. Restart walkthroughs in its Settings still brings them back.
 
 ```bash
 npm run demo                                                       # terminal 1: keeps running
-BRIDGE_PORT=4420 ~/Applications/Bridge.app/Contents/MacOS/Bridge   # terminal 2
+BRIDGE_PORT=4420 ~/Applications/Bridge.app/Contents/MacOS/Bridge -walkthroughs.seen '(home,sessions,schedules,inbox,memory,compose,chat)'   # terminal 2
 ```
 
 ## Update

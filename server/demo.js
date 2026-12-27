@@ -298,9 +298,11 @@ let seenIds = new Set();
 
 /** The search-latency chat's artifacts (`bridge artifact`), written into its folder by seed(). */
 const SEARCH = "1732530004.000400";
-const artifactPath = (name) => path.join(demoDir, "tasks", SEARCH, "artifacts", name);
-const art = (id, name, format, title, ago) => ({ kind: "artifact", id, path: artifactPath(name), format, title, ts: now() - ago });
-const showArt = (name, title, format) => tool("Bash", `bridge artifact artifacts/${name}`, `showing "${title}" (${format}): a card in your reply and a row under Artifacts in the sidebar open it beside the chat (it opens there now if the chat is on screen); edits to ${artifactPath(name)} show live`);
+const artifactPath = (name, run = SEARCH) => path.join(demoDir, "tasks", run, "artifacts", name);
+const art = (id, name, format, title, ago, run) => ({ kind: "artifact", id, path: artifactPath(name, run), format, title, ts: now() - ago });
+const showArt = (name, title, format, run) => tool("Bash", `bridge artifact artifacts/${name}`, `showing "${title}" (${format}): its card in your reply and its row on the Artifacts page open it as a tab of this chat (it opens beside the chat now if the chat is on screen); edits to ${artifactPath(name, run)} show live`);
+/** A worker writing a file, showing it, and its card. */
+const shows = (run, id, name, format, title, ago) => [tool("Write", `artifacts/${name}`), showArt(name, title, format, run), art(id, name, format, title, ago, run)];
 const BARS = [["1–10", 92], ["11–20", 118], ["21–40", 151], ["41–60", 176], ["61+", 183]];
 const ARTIFACT_FILES = {
   "latency.html": [
@@ -369,6 +371,162 @@ const ARTIFACT_FILES = {
   ].join("\n"),
 };
 
+/** The other chats' artifacts, by chat: written into each one's folder by seed(). */
+const BUNDLE = "t-241126-product-page-bundle";
+const FUNNEL = "t-241127-checkout-funnel";
+const ORDERS = "t-241127-order-state-machine";
+const ONBOARD = "t-241125-frontend-onboarding";
+const PACKAGES = [["react-dom", 132], ["storefront code", 118], ["@stripe/stripe-js", 96], ["moment + locales", 88, true], ["lodash", 71, true], ["framer-motion", 64], ["everything else", 43]];
+/** A treemap in columns: each column's packages stacked by size. */
+function treemap() {
+  const total = PACKAGES.reduce((n, p) => n + p[1], 0);
+  const cols = [PACKAGES.slice(0, 2), PACKAGES.slice(2, 4), PACKAGES.slice(4)];
+  const W = 720, H = 380, out = [];
+  let x = 0;
+  for (const col of cols) {
+    const sum = col.reduce((n, p) => n + p[1], 0), w = (sum / total) * W;
+    let y = 0;
+    for (const [name, kb, hot] of col) {
+      const h = (kb / sum) * H;
+      out.push(`  <rect class="${hot ? "hot" : "box"}" x="${(x + 2).toFixed(1)}" y="${(y + 52).toFixed(1)}" width="${(w - 4).toFixed(1)}" height="${(h - 4).toFixed(1)}" rx="6"/>`);
+      out.push(`  <text class="name" x="${(x + 14).toFixed(1)}" y="${(y + 78).toFixed(1)}">${name}</text><text class="kb" x="${(x + 14).toFixed(1)}" y="${(y + 96).toFixed(1)}">${kb} KB</text>`);
+      y += h;
+    }
+    x += w;
+  }
+  return out;
+}
+const MORE_FILES = {
+  [BUNDLE]: {
+    "bundle.svg": [
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 452" font-family="-apple-system, system-ui, sans-serif">',
+      "  <style>",
+      "    .title { fill: #1d1d1f; font-size: 16px; font-weight: 600; } .sub { fill: #6e6e73; font-size: 12px; }",
+      "    .box { fill: #e8e8ed; } .hot { fill: #f5c99b; } .name { fill: #1d1d1f; font-size: 13px; font-weight: 500; } .kb { fill: #6e6e73; font-size: 12px; }",
+      "    @media (prefers-color-scheme: dark) { .title, .name { fill: #f5f5f7; } .sub, .kb { fill: #a1a1a6; } .box { fill: #2c2c2e; } .hot { fill: #7a4a1e; } }",
+      "  </style>",
+      '  <text class="title" x="2" y="18">Product page bundle by package</text>',
+      `  <text class="sub" x="2" y="38">${PACKAGES.reduce((n, p) => n + p[1], 0)} KB gzipped, up from 400 KB on November 1. In orange: what grew this month.</text>`,
+      ...treemap(),
+      "</svg>",
+    ].join("\n"),
+    "diet.md": [
+      "# Bundle diet: three changes, 212 KB off the product page",
+      "",
+      "The product page went from 400 KB to 612 KB gzipped in November. Two imports did most of it.",
+      "",
+      "| Change | Saves | Risk |",
+      "| --- | ---: | --- |",
+      "| `moment` → `date-fns`, locales loaded on demand | 81 KB | Low: four call sites |",
+      "| `import _ from 'lodash'` → per-function imports | 64 KB | None |",
+      "| Load `@stripe/stripe-js` only on the payment step | 67 KB | Low: the product page never pays |",
+      "",
+      "## Order",
+      "",
+      "1. Lodash first: mechanical, one PR.",
+      "2. Moment next, with the date tests.",
+      "3. Stripe last, once Apple Pay (WEB-124) has merged, since it touches the same file.",
+    ].join("\n"),
+  },
+  [FUNNEL]: {
+    "funnel.html": [
+      "<!doctype html>",
+      "<title>Checkout funnel, last 7 days</title>",
+      "<style>",
+      "  body { margin: 0; padding: 32px 40px; }",
+      "  h1 { font-size: 16px; font-weight: 600; margin: 0 0 4px; }",
+      "  .sub { color: var(--text-2); font-size: 13px; margin: 0 0 20px; }",
+      "  .key { display: flex; gap: 16px; font-size: 12px; color: var(--text-2); margin: 0 0 12px; }",
+      "  .key i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }",
+      "  svg { width: 100%; max-width: 760px; display: block; }",
+      "  .grid { stroke: var(--line); } .tick, .label { fill: var(--text-3); font: 12px var(--font); }",
+      "  .value { fill: var(--text-2); font: 500 11px var(--font); font-variant-numeric: tabular-nums; }",
+      "  .desk { fill: var(--text-3); opacity: 0.5; } .mob { fill: var(--accent); }",
+      "  .note { color: var(--text-3); font-size: 12px; margin: 16px 0 0; }",
+      "</style>",
+      "<h1>Checkout funnel, last 7 days</h1>",
+      '<p class="sub">Share of carts that reach each step, desktop against mobile</p>',
+      '<p class="key"><span><i style="background: var(--text-3); opacity: .5"></i>Desktop, 18,400 carts</span><span><i style="background: var(--accent)"></i>Mobile, 26,900 carts</span></p>',
+      '<svg viewBox="0 0 720 300" role="img" aria-label="Mobile falls behind desktop at the payment step: 49 percent against 64">',
+      ...[0, 25, 50, 75, 100].map((v) => `  <line class="grid" x1="40" x2="704" y1="${250 - v * 2.2}" y2="${250 - v * 2.2}"/><text class="tick" x="30" y="${254 - v * 2.2}" text-anchor="end">${v}%</text>`),
+      ...[["Cart", 100, 100], ["Shipping", 78, 71], ["Payment", 64, 49], ["Review", 58, 41], ["Paid", 54, 36]].flatMap(([step, d, m], i) => {
+        const c = 40 + 132.8 * (i + 0.5);
+        return [
+          `  <rect class="desk" x="${(c - 34).toFixed(1)}" y="${250 - d * 2.2}" width="32" height="${d * 2.2}" rx="3"/><text class="value" x="${(c - 18).toFixed(1)}" y="${244 - d * 2.2}" text-anchor="middle">${d}</text>`,
+          `  <rect class="mob" x="${(c + 2).toFixed(1)}" y="${250 - m * 2.2}" width="32" height="${m * 2.2}" rx="3"/><text class="value" x="${(c + 18).toFixed(1)}" y="${244 - m * 2.2}" text-anchor="middle">${m}</text>`,
+          `  <text class="label" x="${c.toFixed(1)}" y="272" text-anchor="middle">${step}</text>`,
+        ];
+      }),
+      "</svg>",
+      '<p class="note">Source: the analytics export, Nov 20 to 26. Mobile loses 15 points more than desktop at Payment, where the card form needs a scroll on small screens.</p>',
+    ].join("\n"),
+  },
+  [ORDERS]: {
+    "lifecycle.mmd": [
+      "---",
+      "title: Order lifecycle, every state in src/orders/machine.ts with refunds, partial captures and chargebacks",
+      "---",
+      "stateDiagram-v2",
+      "  [*] --> pending: cart submitted",
+      "  pending --> authorized: card authorized",
+      "  pending --> failed: declined",
+      "  authorized --> captured: shipped",
+      "  authorized --> partially_captured: split shipment",
+      "  partially_captured --> captured: last parcel",
+      "  authorized --> voided: cancelled before shipping",
+      "  captured --> refunded: full refund",
+      "  captured --> partially_refunded: item returned",
+      "  partially_refunded --> refunded: rest returned",
+      "  captured --> disputed: chargeback",
+      "  disputed --> captured: won",
+      "  disputed --> refunded: lost",
+      "  failed --> [*]",
+      "  voided --> [*]",
+      "  refunded --> [*]",
+    ].join("\n"),
+    "untested.md": [
+      "# Transitions with no test",
+      "",
+      "Four of the fourteen transitions in `machine.ts` have no test in `src/orders/__tests__`.",
+      "",
+      "| From | To | Why it matters |",
+      "| --- | --- | --- |",
+      "| `partially_captured` | `captured` | Split shipments are 9% of orders |",
+      "| `partially_refunded` | `refunded` | The refund total is summed here |",
+      "| `disputed` | `captured` | A won dispute must not refund |",
+      "| `disputed` | `refunded` | A lost one must not refund twice |",
+    ].join("\n"),
+  },
+  [ONBOARD]: {
+    "first-day.md": [
+      "# Storefront: your first day",
+      "",
+      "## Run it",
+      "",
+      "```sh",
+      "pnpm install",
+      "cp .env.example .env.local   # the Stripe test keys are in 1Password › Payments",
+      "pnpm db:seed                  # 200 products, 3 test customers",
+      "pnpm dev                      # http://localhost:3000",
+      "```",
+      "",
+      "## Where things live",
+      "",
+      "| Area | Folder | Owner |",
+      "| --- | --- | --- |",
+      "| Product pages | `src/catalog` | Web |",
+      "| Cart and checkout | `src/cart`, `src/checkout` | Checkout |",
+      "| Orders and refunds | `src/orders` | Payments |",
+      "| Search API | `src/api/search` | Platform |",
+      "",
+      "## Before your first PR",
+      "",
+      "- Every checkout change gets a Playwright test (`pnpm e2e checkout`).",
+      "- Previews deploy on every push; link yours in the PR.",
+    ].join("\n"),
+  },
+};
+
 function run(runId, o) {
   if (o.seen) seenIds.add(runId);
   return {
@@ -419,12 +577,14 @@ function sessions() {
       kind: "orchestrator",
       project: "storefront",
       who: "Orchestrator",
-      age: 3200,
+      age: 4 * 3600 + 300,
       updated: 180,
       text: "Your second-in-command. Hand it work; it spawns workers and tells you what happened.",
       action: "acted",
       opts: { workdir: "/Users/you/Development/storefront" },
       messages: [
+        user("Can someone chart last week's checkout funnel, desktop against mobile? I want to see where mobile drops off.", 4 * 3600 + 300),
+        claude(4 * 3600 + 200, [tool("Bash", `bridge spawn --title "Checkout funnel: where mobile drops off" "Chart last week's checkout funnel…"`, `${FUNNEL}  started\n  branch:   alex/checkout-funnel\n  worktree: ${WT}/checkout-funnel`), say("Started a worker on it: **Checkout funnel: where mobile drops off**. It reads the analytics export and shows you the chart in its chat.")], { label: "orchestrator" }),
         user("Start a worker on the CSV export bug Jordan filed", 800),
         claude(700, [say("Started `t-241125-web-124-apple-pay` on it — no wait, that's the Apple Pay one. The CSV thread (`1732530001.000100`) is already running and just asked whether to fix only CSV or every export. Want me to answer \"Every export\"?")], { label: "orchestrator" }),
       ],
@@ -653,6 +813,121 @@ function sessions() {
       seen: true,
       messages: [claude(8 * DAY - 300, [say("Fixed: the email template hard-coded `$`. Now uses `Intl.NumberFormat` with the order's currency.")], { cost: 0.88, ms: 150000, turns: 9, kind: "task", label: "worker" })],
     }),
+    // Typed in New task, as most work starts: no thread or issue behind them.
+    run(FUNNEL, {
+      kind: "task",
+      who: "Checkout funnel: where mobile drops off",
+      age: 4 * 3600,
+      updated: 3 * 3600,
+      text: "Chart last week's checkout funnel from the analytics export, desktop against mobile.",
+      action: "acted",
+      messages: [
+        user("Chart last week's checkout funnel from the analytics export (`data/funnel-2024-11-26.csv`), desktop against mobile. I want to see where mobile drops off.", 4 * 3600),
+        claude(
+          4 * 3600 - 120,
+          [
+            tool("Bash", "node scripts/funnel.js data/funnel-2024-11-26.csv --by device", "step      desktop  mobile\ncart      100%     100%\nshipping  78%      71%\npayment   64%      49%\nreview    58%      41%\npaid      54%      36%"),
+            ...shows(FUNNEL, "7c1e5a90", "funnel.html", "html", "Checkout funnel, last 7 days", 3 * 3600),
+            say("Mobile falls behind at **Payment**: 49% of mobile carts get there against 64% on desktop, a 15-point gap that opens nowhere else. On a 375pt screen the card form starts below the fold, so the Pay button needs a scroll. Moving the order summary under the form would bring it up."),
+          ],
+          { cost: 0.38, ms: 84000, turns: 6, kind: "task" },
+        ),
+      ],
+    }),
+    run(ORDERS, {
+      kind: "task",
+      who: "Order state machine, as the code has it",
+      age: 7 * 3600,
+      updated: 6 * 3600,
+      text: "Draw the order state machine as src/orders/machine.ts has it today.",
+      action: "acted",
+      seen: true,
+      messages: [
+        user("Draw the order state machine as `src/orders/machine.ts` has it today, refunds and partial captures included. Then tell me which transitions have no test.", 7 * 3600),
+        claude(
+          7 * 3600 - 90,
+          [
+            tool("Read", "src/orders/machine.ts", "export const transitions = {\n  pending: ['authorized', 'failed'],\n  authorized: ['captured', 'partially_captured', 'voided'],\n  …"),
+            tool("Grep", "transition\\( src/orders/__tests__", "machine.test.ts: 10 transitions covered"),
+            ...shows(ORDERS, "3fa0d2b7", "lifecycle.mmd", "mermaid", "Order lifecycle, every state in src/orders/machine.ts with refunds, partial captures and chargebacks", 6 * 3600 + 60),
+            ...shows(ORDERS, "9d4b61e8", "untested.md", "markdown", "Transitions with no test", 6 * 3600),
+            say("Ten states, fourteen transitions. Four have no test, and three of them move money: the end of a split shipment, the rest of a partial refund, and both ways out of a dispute."),
+          ],
+          { cost: 0.51, ms: 102000, turns: 8, kind: "task" },
+        ),
+      ],
+    }),
+    run(BUNDLE, {
+      kind: "task",
+      who: "Why the product page got heavier",
+      age: DAY + 3600,
+      updated: DAY,
+      text: "Find out what grew in the product page's bundle this month.",
+      action: "acted",
+      seen: true,
+      messages: [
+        user("The product page feels heavier this month. Find out what grew in its JS bundle and show me where the weight is.", DAY + 3600),
+        claude(
+          DAY + 3500,
+          [
+            tool("Bash", "pnpm build && npx source-map-explorer .next/static/chunks/pages/product-*.js --json", "612 KB gzipped (400 KB on Nov 1)"),
+            ...shows(BUNDLE, "e52c8f13", "bundle.svg", "svg", "Product page bundle by package", DAY + 600),
+            say("612 KB gzipped, up 212 KB since November 1. Two imports did most of it: `moment` with every locale (88 KB, from the new delivery-date badge) and the whole of `lodash` (71 KB, one `import _`)."),
+          ],
+          { cost: 0.44, ms: 91000, turns: 7, kind: "task" },
+        ),
+        user("Write up what we'd change, in the order you'd do it.", DAY + 400),
+        claude(DAY + 300, [...shows(BUNDLE, "a8b3d7c2", "diet.md", "markdown", "Bundle diet: three changes, 212 KB off the product page", DAY + 200), say("Three changes, lodash first since it's mechanical. Want me to open that PR?")], { cost: 0.12, ms: 30000, turns: 2 }),
+      ],
+    }),
+    run(ONBOARD, {
+      kind: "task",
+      who: "First-day guide for frontend hires",
+      age: 2 * DAY,
+      updated: 2 * DAY - 600,
+      text: "Write a first-day guide for new frontend hires.",
+      action: "acted",
+      seen: true,
+      messages: [
+        user("Write a first-day guide for new frontend hires: how to run storefront locally with seed data, where each area of the code lives, and what we expect before a first PR.", 2 * DAY),
+        claude(2 * DAY - 300, [tool("Read", "README.md"), tool("Read", "package.json"), ...shows(ONBOARD, "51f6c0ad", "first-day.md", "markdown", "Storefront: your first day", 2 * DAY - 600), say("Here it is. I left the Stripe keys as a pointer to 1Password rather than copying them anywhere.")], { cost: 0.29, ms: 70000, turns: 5, kind: "task" }),
+      ],
+    }),
+    run("t-241127-format-money", {
+      kind: "task",
+      who: "One formatMoney() for every price",
+      age: 5 * 3600,
+      updated: 2 * 3600,
+      text: "Replace the three price formatters with one formatMoney().",
+      action: "acted",
+      messages: [
+        user("We have three price formatters (`formatPrice`, `toCurrency` and the one in the email templates). Replace them with one `formatMoney(amount, currency)` and move every caller over.", 5 * 3600),
+        claude(
+          5 * 3600 - 60,
+          [
+            tool("Grep", "formatPrice\\(|toCurrency\\( src/", "src/cart/LineItem.tsx:22\nsrc/cart/Summary.tsx:40\nsrc/catalog/Price.tsx:9\nsrc/email/order.tsx:31\n… 23 more"),
+            { ...tool("Write", "src/lib/money.ts", "ok"), raw: JSON.stringify({ file_path: "src/lib/money.ts", content: "export const formatMoney = (amount: number, currency: string, locale = 'en-US') =>\n  new Intl.NumberFormat(locale, { style: 'currency', currency }).format(amount / 100);\n" }) },
+            tool("Bash", "pnpm test", "Tests: 412 passed, 412 total"),
+            say("`formatMoney()` is in `src/lib/money.ts`, and all 27 callers use it. The old helpers are gone; 412 tests pass. One thing changed on screen: Japanese yen no longer shows `.00`, which matches checkout."),
+          ],
+          { cost: 0.97, ms: 220000, turns: 19 },
+        ),
+      ],
+    }),
+    run("t-241127-react-native-079", {
+      kind: "task",
+      who: "Upgrade React Native to 0.79",
+      age: 9 * 3600,
+      updated: 8 * 3600,
+      text: "Upgrade the mobile app to React Native 0.79 and list what breaks.",
+      action: "acted",
+      project: "mobile",
+      seen: true,
+      messages: [
+        user("Upgrade the mobile app to React Native 0.79 and list what breaks before you fix anything.", 9 * 3600),
+        claude(9 * 3600 - 120, [tool("Bash", "npx @react-native-community/cli upgrade 0.79.2", "Upgraded to 0.79.2"), tool("Bash", "pnpm ios:build", "2 errors: react-native-maps, react-native-reanimated", false), say("Two packages break on 0.79: `react-native-maps` needs 1.20 and `react-native-reanimated` needs 3.17. Both have releases out; nothing else fails to build.")], { cost: 0.66, ms: 160000, turns: 12, kind: "task", workdir: "/Users/you/Development/mobile" }),
+      ],
+    }),
   ];
 }
 
@@ -678,8 +953,10 @@ function seed(dataDir) {
   fs.writeFileSync(path.join(tdir, "bq4t7w1z.output"), "\n> eslint src/export\n\n✔ No problems found (6 files)\n");
   fs.writeFileSync(path.join(tdir, "br8m2k6d.output"), "\n> tsc --noEmit\n\nFound 0 errors.\n");
   fs.writeFileSync(path.join(tdir, "bk9x2m4q.output"), [" RUN  v3.2.4 /Users/you/Development/storefront", "", " ✓ src/export/csv.test.ts (6 tests) 41ms", " ✓ src/export/xlsx.test.ts (4 tests) 58ms", " ✗ src/export/paginate.test.ts > paginateRows > emits the final partial page", "   → expected [ [0, 20], [20, 40] ] to deeply equal [ [0, 20], [20, 40], [40, 41] ]", "", " Test Files  1 failed | 2 passed (3)", "      Tests  1 failed | 10 passed (11)", "", " Watching for file changes..."].join("\n") + "\n");
-  fs.mkdirSync(path.join(tdir, SEARCH, "artifacts"), { recursive: true });
-  for (const [name, text] of Object.entries(ARTIFACT_FILES)) fs.writeFileSync(artifactPath(name), `${text}\n`);
+  for (const [run, files] of Object.entries({ [SEARCH]: ARTIFACT_FILES, ...MORE_FILES })) {
+    fs.mkdirSync(path.join(tdir, run, "artifacts"), { recursive: true });
+    for (const [name, text] of Object.entries(files)) fs.writeFileSync(artifactPath(name, run), `${text}\n`);
+  }
   for (const t of tasks) {
     fs.mkdirSync(path.join(tdir, t.id), { recursive: true });
     fs.writeFileSync(path.join(tdir, t.id, "meta.json"), JSON.stringify({ kind: "task", repo: REPO, base: "main", createdAt: now() - DAY, ...t }, null, 1));
@@ -1690,4 +1967,13 @@ function changelog() {
   };
 }
 
-module.exports = { REPO, terminal, changes, archive, seed, writeSessions, seedHome, plugins, pulls, linear, ports, stopServer, slack, usage, changelog, agents, upgrades, prActivity, mcp, git, history, vercel, incidents, granola, granolaNote, datadog, tokens, modal, modalApp, aws, permissions, stuck };
+/**
+ * The app's arguments for the demo: every walkthrough already seen
+ * (Walkthrough.swift's tour ids), through UserDefaults' argument domain, so
+ * the demo opens without them and nothing is saved over your own app's.
+ * Settings › General › Restart walkthroughs still brings them back.
+ */
+const TOURS = ["home", "sessions", "schedules", "inbox", "memory", "compose", "chat"];
+const appArgs = ["-walkthroughs.seen", `'(${TOURS.join(",")})'`];
+
+module.exports = { TOURS, appArgs, REPO, terminal, changes, archive, seed, writeSessions, seedHome, plugins, pulls, linear, ports, stopServer, slack, usage, changelog, agents, upgrades, prActivity, mcp, git, history, vercel, incidents, granola, granolaNote, datadog, tokens, modal, modalApp, aws, permissions, stuck };

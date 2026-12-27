@@ -22,7 +22,7 @@ test/       npm test: policy, report parsing, end to end against stub.js
 ```bash
 npm run demo                                  # a server with a fictional team on :4420
 cd app && swift build                         # debug build of the app
-BRIDGE_PORT=4420 .build/debug/Bridge          # the app against the demo server
+BRIDGE_PORT=4420 .build/debug/Bridge -walkthroughs.seen '(home,sessions,schedules,inbox,memory,compose,chat)'   # the app against the demo server, no walkthroughs
 ```
 
 The demo never calls GitHub, Linear or Claude: feeds come from `server/demo.js` and sessions run `test/stub.js`.

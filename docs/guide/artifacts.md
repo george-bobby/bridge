@@ -8,16 +8,18 @@ Say what you want to see: "chart the p95 by region", "draw how a request flows t
 
 ## In the chat
 
-- **Beside the chat**: a new artifact opens beside its chat by itself while you have that chat open, next to the chat or in place of the artifact already beside it. It never covers another pane: with every pane in use, it waits in its card and the sidebar.
+- **Beside the chat**: a new artifact opens beside its chat by itself while you have that chat open, next to the chat or in place of the artifact already beside it. It never covers another pane: with every pane in use, it waits in its card and on the Artifacts page.
 - **The card**: where the agent showed it, a card names it and its file. Click it to open the artifact in a tab of its own; the split icon opens it beside the chat. You can also drag the card onto the edge of a pane. One the orchestrator made before it stopped making them opens in the chat you're looking at.
-- **The tab**: the artifact rendered, with Copy (its source, or the image), Share, Open in default browser and Reveal in Finder. A closed one comes back from the + menu by the tabs, under Artifacts.
+- **The tab**: the artifact rendered, with Copy (its source, or the image), Share, Open in default browser and Reveal in Finder. A closed one comes back from the + menu by the tabs, which lists the chat's artifacts first.
 - **Share**: one click publishes it and puts the link on your clipboard. A Markdown or Mermaid artifact goes up as a secret gist on gh's active account, where GitHub renders it. A page, SVG, image or PDF goes to Vercel, to the team you pick in Settings › Sources › Vercel (your own by default), or another one from the menu beside the button. The first share to a team asks first: it creates Bridge's own `bridge-artifacts` project there and turns Vercel's login check off for it, so the link opens for anyone. If your default team changed after the tab opened (you picked another or switched Vercel accounts), Share asks again, naming the new team, before anything goes up. Anyone with the link can see it, and the menu says so. Sharing again after an edit updates the same link. Nothing leaves your Mac until you click Share: an artifact stays local while the agent makes and edits it. A team that needs SAML SSO shows Needs SSO until you sign in to it (Settings › Sources › Vercel).
 - **Live**: when the agent edits the file, the tab reloads within a second, where you were scrolled.
 - **Light and dark**: artifacts get Bridge's colors, so pages that use them switch with the app.
 
-## In the sidebar
+## The Artifacts page
 
-Under Artifacts, between Pinned and your projects, every chat that made one is listed by its title, newest first, with its artifacts under it. Click an artifact to open it as a tab of its chat, in the pane you're looking at, or in the one already showing that chat's artifacts: a click never adds a pane. Click the chat's title to go back to the chat. The group starts folded, showing how many artifacts it holds, so your projects stay in view: click Artifacts to open it, and it stays open until you fold it again. Archived chats leave it, and come back when you unarchive them.
+Artifacts, under Overview in the sidebar, lists every artifact your chats made, grouped by the chat that made it: the chat with the newest one first, and each chat's newest first. Each row shows its kind, title, file and when it was shown. Click one to open it as a tab of its chat, selected: in the pane you were last in, or in the one already showing that chat's artifacts, and never in a new pane. The speech bubble on a chat's band opens the chat. Right-click a row to open it beside the chat, open its chat, open it in your browser or reveal its file in Finder. Filter by title or file name, or by project with the menu beside the filter. Archived chats leave the page, and come back when you unarchive them.
+
+Inside a chat, the + menu by the tabs lists that chat's own artifacts, so you can reopen one without leaving it.
 
 ## What it can show
 

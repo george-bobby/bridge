@@ -7,9 +7,6 @@ struct Sidebar: View {
     @Environment(AppModel.self) var model
     /// The groups folded shut ("sources", "pinned"); projects keep their own.
     @AppStorage("sidebar.folded") private var foldedRaw = ""
-    /// Artifacts starts folded, so its rows never push Projects out of view, until you open it.
-    @AppStorage(Sidebar.artifactsKey) private var artifactsOpen = false
-    static let artifactsKey = "sidebar.artifactsOpen"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
@@ -32,6 +29,8 @@ struct Sidebar: View {
                     NavItem(icon: "rectangle.stack", label: "Sessions", route: model.sessionsRoute, also: [.board, .sessions],
                             count: model.boardSessions.filter { model.inFilter($0) && $0.status != .done }.count)
                         .tourAnchor("side.sessions")
+                    NavItem(icon: ArtifactsView.icon, label: "Artifacts", route: .artifacts)
+                        .tourAnchor("side.artifacts")
                     NavItem(icon: "clock", label: "Schedules", route: .schedules)
                         .tourAnchor("side.schedules")
                     NavItem(icon: "book.closed", label: "Memory", route: .memory, count: model.memoryProposals.count)
@@ -40,7 +39,6 @@ struct Sidebar: View {
 
                     sourcesGroup
                     pinnedGroup
-                    SidebarArtifacts(folded: !artifactsOpen, toggle: { artifactsOpen.toggle() })
 
                     SideHeader("Projects") {
                         IconButton(icon: "plus", help: "Add a project", size: B.small) { model.addProject() }

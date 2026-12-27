@@ -132,8 +132,8 @@ test("a worker shows a chart: the card lands in its reply, the same file keeps o
   assert.equal(cards[0].id, cards[1].id, "one artifact, two cards");
   const tool = reply.steps.findIndex((s) => s.kind === "tool" && s.name === "Bash");
   assert.ok(tool >= 0 && tool < reply.steps.indexOf(reply.steps.find((s) => s.kind === "artifact")), "the card follows the call that showed it");
-  assert.match(reply.steps[tool].result || "", /showing "Checkout latency" \(html\): a card in your reply and a row under Artifacts in the sidebar open it beside the chat/);
-  // The sidebar's Artifacts: each one once, with its latest card's title.
+  assert.match(reply.steps[tool].result || "", /showing "Checkout latency" \(html\): its card in your reply and its row on the Artifacts page open it as a tab of this chat/);
+  // The Artifacts page: each one once, with its latest card's title.
   const listed = (await api("GET", "/api/runs")).runs.find((r) => r.runId === t.taskId).artifacts;
   assert.deepEqual(listed.map((a) => [a.id, a.path, a.format, a.title]), [[cards[0].id, file, "html", "Latency by region"]]);
 

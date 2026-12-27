@@ -116,6 +116,25 @@ test("demo sessions cover the board, and the pending question survives boot", as
   assert.match(inbox.todos.find((t) => t.taskId === "t-241125-web-124-apple-pay" && t.kind === "todo").text, /Turn on Apple Pay/);
 });
 
+test("demo chats start mostly from typed prompts, with artifacts across several", async () => {
+  const runs = (await get("/api/runs")).runs.filter((r) => r.kind === "task");
+  const typed = runs.filter((r) => !r.channel && !r.linearUrl);
+  assert.ok(typed.length >= runs.filter((r) => r.channel).length, "no fewer typed than from Slack");
+  const withArt = runs.filter((r) => r.artifacts.length);
+  assert.ok(withArt.length >= 4 && withArt.some((r) => r.artifacts.length > 1));
+  assert.deepEqual([...new Set(withArt.flatMap((r) => r.artifacts.map((a) => a.format)))].sort(), ["html", "markdown", "mermaid", "svg"]);
+  for (const a of withArt.flatMap((r) => r.artifacts)) assert.ok(fs.existsSync(a.path) && a.ts > 0, a.path);
+});
+
+test("the demo's app arguments mark every walkthrough seen", () => {
+  const { TOURS, appArgs } = require("../server/demo");
+  const swift = fs.readFileSync(path.join(__dirname, "..", "app", "Sources", "Bridge", "Walkthrough.swift"), "utf8");
+  const ids = [...swift.matchAll(/Tour\(id: "([^"]+)"/g)].map((m) => m[1]);
+  assert.ok(ids.length > 3);
+  assert.deepEqual([...TOURS].sort(), [...ids].sort());
+  assert.deepEqual(appArgs, ["-walkthroughs.seen", `'(${TOURS.join(",")})'`]);
+});
+
 test("demo seeds a schedule of each kind, none due while it runs", async () => {
   const { schedules } = await get("/api/schedules");
   assert.deepEqual([...new Set(schedules.map((s) => s.when.kind))].sort(), ["cron", "hours", "once", "weekdays", "weekly"]);

@@ -6,7 +6,7 @@
  * test/, which costs nothing.
  *
  *   npm run demo                       server on :4420
- *   BRIDGE_PORT=4420 open -a Bridge    or run the app binary with BRIDGE_PORT=4420
+ *   then the app command it prints     the app against it, walkthroughs off
  */
 
 const os = require("os");
@@ -31,4 +31,4 @@ demo.seed(dataDir);
 require("../server");
 setTimeout(() => demo.writeSessions(dataDir), 300);
 console.log(`demo data in ${dataDir}`);
-console.log(`open the app against it:  BRIDGE_PORT=${process.env.BRIDGE_PORT} ~/Applications/Bridge.app/Contents/MacOS/Bridge`);
+console.log(`open the app against it:  BRIDGE_PORT=${process.env.BRIDGE_PORT} ~/Applications/Bridge.app/Contents/MacOS/Bridge ${demo.appArgs.join(" ")}`);

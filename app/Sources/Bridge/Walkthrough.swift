@@ -63,6 +63,7 @@ struct Tour {
             TourStep(anchor: "side.search", title: "Search", text: "Find any chat, pull request, issue, setting or command\(keys("palette"))."),
             TourStep(anchor: "side.inbox", title: "Inbox", text: "What needs you before a chat can go on, and the to-dos only you can do. Answer one and its session carries on."),
             TourStep(anchor: "side.sessions", title: "Sessions", text: "Every chat on a board or in a list, sorted by what needs you."),
+            TourStep(anchor: "side.artifacts", title: "Artifacts", text: "The charts, diagrams and write-ups workers show you, by the chat that made them."),
             TourStep(anchor: "side.schedules", title: "Schedules", text: "Tasks that start on their own, once or on a repeat."),
             TourStep(anchor: "side.memory", title: "Memory", text: "What agents learn about each project. None of it is used until you approve it."),
             TourStep(anchor: "side.projects", title: "Projects", text: "Your repositories and their chats. Click one to open it beside its orchestrator, the chat that plans its work and starts workers."),
@@ -154,6 +155,9 @@ struct Tour {
 @MainActor @Observable final class Walkthrough {
     static let shared = Walkthrough()
     static let key = "walkthroughs.seen"
+    /// Seen ones passed at launch (`-walkthroughs.seen '(…)'`, the demo's
+    /// command): that run keeps what it sees and restarts in memory only.
+    static let passed = UserDefaults.standard.volatileDomain(forName: UserDefaults.argumentDomain)[key] != nil
     /// Snapshot runs start one only when a snapshot page asks, and never save what was seen.
     static let auto = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_DIR"] == nil && ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_COMPOSER"] == nil
 
@@ -246,13 +250,13 @@ struct Tour {
     /// Settings › General: every page shows its tour again the next time it opens.
     func restart() {
         seen = []
-        UserDefaults.standard.removeObject(forKey: Self.key)
+        if !Self.passed { UserDefaults.standard.removeObject(forKey: Self.key) }
     }
 
     private func end(seen mark: Bool) {
         if mark, let t = tour, Self.auto {
             seen.insert(t.id)
-            UserDefaults.standard.set(seen.sorted(), forKey: Self.key)
+            if !Self.passed { UserDefaults.standard.set(seen.sorted(), forKey: Self.key) }
         }
         offering?.cancel()
         showing?.cancel()
