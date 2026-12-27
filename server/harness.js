@@ -209,7 +209,7 @@ function outcome(taskId, name, info = {}) {
   const left = tasks.openDecisions().filter((d) => d.taskId === taskId && !auto.has(d.id));
   const needsYou =
     !info.retry && !resumes && (NEEDS_YOU.has(name) || (parsed && (parsed.actions.length > 0 || parsed.yours.length > 0)) || (NEEDS_YOU.has(status) && (left.length > 0 || !auto.size)));
-  if (on && relayOutcome(taskId, name, { status, text: resumes && info.resumed ? info.resumed : text, title, parsed, decisions: created, auto, mine })) {
+  if (on && relayOutcome(taskId, name, { status, text: resumes && info.resumed ? info.resumed : text, title, parsed, decisions: created, auto, mine, todos })) {
     tasks.holdDecisions(created.filter((d) => d.kind === "question" && !auto.has(d.id) && !mine.has(d.id)).map((d) => d.id), orchestratorFor(taskId));
   }
   // Relay on, the outcome notifies nobody; a question only you answer is in Needs you now, so it's announced as new.
@@ -273,9 +273,18 @@ function relayOutcome(taskId, name, info) {
   // and relaying it is a whole orchestrator turn (its instructions and roster
   // included) for a no-op.
   const key = relayKey(name, info);
-  if ((tasks.readMeta(taskId) || {}).lastRelay === key) return false;
-  tasks.writeMeta(taskId, { lastRelay: key });
-  return send(orchestratorFor(taskId), relayText(taskId, name, info));
+  const meta = tasks.readMeta(taskId) || {};
+  if (meta.lastRelay === key) return false;
+  // One with a new TL;DR but the same status, PR and notes, and no new ask or
+  // to-do, has nothing to act on: it starts no turn, and rides with the
+  // orchestrator's next one instead (the latest per task).
+  const facts = relayKey(name, { status: info.status, text: "", parsed: info.parsed && { ...info.parsed, questions: [], actions: [], yours: [] } });
+  const quiet = name === "report" && meta.lastRelayFacts === facts && !(info.decisions || []).length && !(info.todos || []).length;
+  tasks.writeMeta(taskId, { lastRelay: key, lastRelayFacts: facts });
+  if (!quiet) return send(orchestratorFor(taskId), relayText(taskId, name, info));
+  jobs.ride(orchestratorFor(taskId), relayText(taskId, name, info), `report:${taskId}`);
+  tasks.appendEvent({ taskId, name: "relay-quiet", text: "a report with nothing new: no orchestrator turn of its own" });
+  return true;
 }
 
 /**
@@ -712,7 +721,11 @@ function approvePlan(taskId) {
 const devinSeen = (t) => (t.agent === "devin" && t.session ? require("./history").devinActivity(t.session) : 0);
 
 /** The tick's look for turns that stopped moving (server/stuck.js). */
+/** Messages that waited this long behind a turn go into it (jobs.steerQueued). */
+const STEER_AFTER = 10 * stuck.MIN;
+
 function checkStuck() {
+  jobs.steerQueued(STEER_AFTER);
   const { raised, changed } = stuck.step(jobs.turns(), Date.now(), devinSeen);
   for (const runId of raised) raiseStuck(runId);
   if (changed || raised.length) bus.broadcast("inbox", inbox());
@@ -993,7 +1006,9 @@ async function spawnLinear(link, { project = "", opts = {} } = {}) {
  * turn, behind the running one and whatever is already queued. A schedule's
  * run (server/schedules.js) comes here too, with its id.
  */
-async function followup(id, raw, { mode = "", schedule = "" } = {}) {
+async function followup(id, raw, { mode = "", schedule = "", by = "", replace = "", withdraw = "" } = {}) {
+  // An orchestrator's correction to what it queued, before it goes: no second turn for the worker.
+  if (withdraw || replace) return correct(id, String(withdraw || replace), withdraw ? null : String(raw || "").trim(), by);
   const text = String(raw || "").trim();
   if (!text) throw new Error("empty follow-up");
   if (text.length > 20000) throw new Error("follow-up too long");
@@ -1007,14 +1022,24 @@ async function followup(id, raw, { mode = "", schedule = "" } = {}) {
   const c = /^\/compact(?:\s+([\s\S]*))?$/.exec(text);
   if (c && !jobs.isRunning(id) && !jobs.held()) return { compacted: true, native: jobs.compact(id, { config: store.readConfig(), instructions: c[1] || "" }).native };
   const config = store.readConfig();
-  if (mode === "steer") return jobs.steer(id, text, { config });
+  if (mode === "steer") return jobs.steer(id, text, { config, by });
   if (mode === "interrupt") return jobs.interrupt(id, text, { config });
   // A Slack-thread chat that was never started gets a worktree and a
   // brief first: whatever you type into it lands on an ordinary worker.
   const pre = store.loadRun(id);
   if (pre && !store.hasSession(pre) && pre.channelId && pre.threadTs && !tasks.exists(id)) await prepareSlack(id);
-  const msg = jobs.startFollowup(id, text, { config, queue: true, ...(schedule ? { schedule, label: "schedule" } : {}) });
-  return { message: msg, queued: !!(msg && msg.queued), ...(msg && msg.queued ? { id: msg.id, held: msg.held } : {}) };
+  const msg = jobs.startFollowup(id, text, { config, queue: true, by, ...(schedule ? { schedule, label: "schedule" } : {}) });
+  return { message: msg, queued: !!(msg && msg.queued), ...(msg && msg.queued ? { id: msg.id, held: msg.held, position: msg.position } : {}) };
+}
+
+/** Replace (`text`) or withdraw (null) a follow-up the orchestrator `by` queued and that hasn't gone out; in the chat's events. */
+function correct(id, qid, text, by) {
+  if (!by) throw new Error("only an orchestrator replaces or withdraws its own follow-up; the app edits the queue");
+  if (text === "") throw new Error("empty follow-up");
+  if (text && text.length > 20000) throw new Error("follow-up too long");
+  if (!jobs.editQueued(id, qid, text, { by })) throw new Error(`no follow-up ${qid} of yours is queued in ${id}: it has gone out, or was never yours`);
+  tasks.appendEvent({ taskId: id, name: text == null ? "followup-withdrawn" : "followup-replaced", text: text == null ? qid : `${qid}: ${one(text, 200)}` });
+  return text == null ? { withdrawn: qid } : { replaced: qid, queued: true, id: qid };
 }
 
 /* -------------------------------------------------------------- relaunch */

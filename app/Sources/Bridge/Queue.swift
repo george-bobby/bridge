@@ -8,13 +8,13 @@ enum SendMode: String {
 }
 
 extension AppModel {
-    /// Claude reads a message mid-turn, Codex through turn/steer; Cursor's and
-    /// Devin's turns are one closed-off process, so a steer to them waits in the queue.
+    /// Claude reads a message mid-turn, Codex through turn/steer, Devin through a
+    /// further prompt; Cursor's turn is one closed-off process, so a steer to it waits in the queue.
     func canSteer(_ runId: String) -> Bool {
         let run = runData(runId)
         let turn = run["messages"].array.last { $0["role"].string == "assistant" && $0["state"].string == "running" }
         let agent = turn?["agent"].nonEmpty ?? agentFor(runId).rawValue
-        return agent == "claude" || agent == "codex"
+        return agent != "cursor"
     }
 
     func editQueued(_ runId: String, _ id: String, text: String) async {
@@ -215,8 +215,9 @@ struct SendRow: View {
     }
 }
 
-/// Messages queued behind the running turn, over the composer: each runs as a
-/// turn of its own once this one ends. Edit in place, remove, or send now.
+/// Messages queued behind the running turn, over the composer: they go
+/// together as one turn once this one ends (or into it after 10 min, where the
+/// agent takes a steer). Edit in place, remove, or send now.
 struct QueueStrip: View {
     @Environment(AppModel.self) var model
     let runId: String
@@ -228,7 +229,7 @@ struct QueueStrip: View {
                 HStack(spacing: 6.z) {
                     Image(systemName: "clock").font(T.ui(10.5, .medium))
                     Text(verbatim: items.count == 1 ? "1 queued" : "\(items.count) queued").font(T.ui(11.5, .medium))
-                    Text("· each runs after the current turn").font(T.ui(11.5))
+                    Text(verbatim: items.count == 1 ? "· goes after the current turn" : "· go together after the current turn").font(T.ui(11.5))
                     Spacer(minLength: 0)
                 }
                 .foregroundStyle(T.text3)
@@ -272,7 +273,8 @@ struct QueueRow: View {
                 Button("Save", action: save).buttonStyle(LButton(.primary, small: true))
                 IconButton(icon: "xmark", help: "Cancel (Esc)", size: B.small) { editing.v = nil }
             } else {
-                Text(item["text"].string).font(T.ui(12.5)).foregroundStyle(T.text).lineLimit(2).truncationMode(.tail)
+                (item["from"].string == "orchestrator" ? Text("Orchestrator: ").foregroundStyle(T.text3) + Text(item["text"].string) : Text(item["text"].string))
+                    .font(T.ui(12.5)).foregroundStyle(T.text).lineLimit(2).truncationMode(.tail)
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .contentShape(Rectangle())
                     .onTapGesture(count: 2) { editing.v = item["text"].string }

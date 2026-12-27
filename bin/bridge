@@ -13,7 +13,8 @@
  *   bridge status [--since 3h] [--json]       decisions waiting (and relay's to settle), the user's to-dos, every task; --since adds what happened
  *   bridge sessions [--project <id> | --all] [--json]   every chat (an orchestrator sees its own scope)
  *   bridge read <id>                          any chat: briefing, report, recent turns, transcript path
- *   bridge followup <id> "<message>"          queued if the worker is mid-turn
+ *   bridge followup <id> "<message>"          queued if the worker is mid-turn (prints its queue id); all queued goes as one turn
+ *   bridge followup <id> --replace <qid> "<message>" | --withdraw <qid>   (orchestrator only) fix your own queued one before it goes
  *   bridge relaunch <id> [--note "<text>"]   resume a lost worker; a stuck one (Inbox › Stuck) has its turn stopped first
  *   bridge declare waiting|resumed|phase "<text>"   (task from $BRIDGE_TASK_ID, or --task <id>)
  *   bridge plan set "<item>" "<item>" … | plan add "<item>" | plan start|done|skip <n> | plan clear
@@ -29,6 +30,11 @@
  *   bridge rename <id> "<title>"
  *   bridge move <id> needs|progress|review|done|auto|pinned|unpinned   its status (auto: what its work says) or its pin
  *   bridge merge <id>                         merge its PR: relay on only, and only on green CI
+ *
+ * Free text (a message, answer, question, to-do, note, title) can be `-`: read
+ * from stdin, as a heredoc does (`… - <<'EOF'`), or from `--file <f>`. Use it
+ * for anything long: on some Macs a node process with a long argument is
+ * killed before it starts (exit 137), and then nothing was sent.
  *
  * The dashboard's address comes from $BRIDGE_URL (set in every harness session),
  * else BRIDGE_PORT in .env, else 4319.
@@ -56,7 +62,7 @@ const BY = process.env.BRIDGE_ROLE === "orchestrator" ? process.env.BRIDGE_TASK_
 /** Who decides an Inbox item: a session, never the user (the app sends no `by`). */
 const DECIDER = BY || "worker";
 
-async function call(method, p, body) {
+async function call(method, p, body, { lost = "" } = {}) {
   let res;
   try {
     res = await fetch(baseUrl() + p, {
@@ -65,10 +71,10 @@ async function call(method, p, body) {
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch (e) {
-    die(`the dashboard isn't reachable at ${baseUrl()} (${e.cause ? e.cause.code || e.message : e.message}). Start it: npm start`);
+    die(`${lost}the dashboard isn't reachable at ${baseUrl()} (${e.cause ? e.cause.code || e.message : e.message}). Start it: npm start`);
   }
   const out = await res.json().catch(() => ({}));
-  if (!res.ok || out.ok === false) die(out.error || `HTTP ${res.status}`, res.status === 409 ? 3 : 1);
+  if (!res.ok || out.ok === false) die(`${lost}${out.error || `HTTP ${res.status}`}`, res.status === 409 ? 3 : 1);
   return out;
 }
 
@@ -91,6 +97,13 @@ function parse(argv) {
     } else pos.push(a);
   }
   return { flags, pos };
+}
+
+/** Free text: `--file <f>`, `-` for stdin, else the words as given. */
+function text(words, flags = {}) {
+  if (typeof flags.file === "string") return fs.readFileSync(flags.file, "utf8").trim();
+  if (words.length === 1 && words[0] === "-") return fs.readFileSync(0, "utf8").trim();
+  return words.join(" ");
 }
 
 const ago = (t) => {
@@ -239,14 +252,27 @@ async function main() {
       return;
     }
     case "followup": {
-      if (!pos[0] || !pos[1]) die('followup <id> "<message>"');
-      const out = await call("POST", `/api/runs/${encodeURIComponent(pos[0])}/followup`, { text: pos.slice(1).join(" "), mode: "queue", by: BY });
-      console.log(out.held ? "queued: delivered once Bridge's server has restarted" : out.queued ? "queued: delivered when the worker's current turn ends" : "sent");
+      const usage = 'followup <id> "<message>"|-|--file <f> [--replace <qid>] | followup <id> --withdraw <qid>';
+      if (!pos[0]) die(usage);
+      const at = `/api/runs/${encodeURIComponent(pos[0])}/followup`;
+      const lost = "nothing was sent: ";
+      if (flags.withdraw !== undefined) {
+        if (typeof flags.withdraw !== "string") die(usage);
+        await call("POST", at, { withdraw: flags.withdraw, by: BY }, { lost: "nothing was withdrawn: " });
+        return console.log(`withdrawn: ${flags.withdraw} won't be sent`);
+      }
+      const msg = text(pos.slice(1), flags);
+      if (!msg) die(`${lost}no message. ${usage}`);
+      if (flags.replace !== undefined && typeof flags.replace !== "string") die(usage);
+      const out = await call("POST", at, { text: msg, mode: "queue", by: BY, ...(flags.replace ? { replace: flags.replace } : {}) }, { lost });
+      if (out.replaced) return console.log(`replaced: ${out.replaced} now says the new text (${msg.length} characters)`);
+      const n = out.position > 1 ? `, ${out.position} in line` : "";
+      console.log(out.held ? `queued (id ${out.id}): delivered once Bridge's server has restarted` : out.queued ? `queued (id ${out.id}${n}): goes with the worker's next turn, or into this one after 10 min; --replace ${out.id} or --withdraw ${out.id} until then` : `sent (${msg.length} characters): a turn started now`);
       return;
     }
     case "relaunch": {
       if (!pos[0]) die("relaunch <id>");
-      await call("POST", `/api/tasks/${encodeURIComponent(pos[0])}/relaunch`, { note: flags.note || "", by: BY });
+      await call("POST", `/api/tasks/${encodeURIComponent(pos[0])}/relaunch`, { note: typeof flags.note === "string" ? text([flags.note]) : "", by: BY });
       console.log("relaunched");
       return;
     }
@@ -254,7 +280,7 @@ async function main() {
       const task = flags.task || process.env.BRIDGE_TASK_ID;
       if (!task) die("declare needs $BRIDGE_TASK_ID (set in harness sessions) or --task <id>");
       if (!pos[0]) die('declare waiting|resumed|phase "<text>"');
-      await call("POST", `/api/tasks/${encodeURIComponent(task)}/declare`, { state: pos[0], text: pos.slice(1).join(" "), by: BY });
+      await call("POST", `/api/tasks/${encodeURIComponent(task)}/declare`, { state: pos[0], text: text(pos.slice(1), flags), by: BY });
       console.log(`declared ${pos[0]}`);
       return;
     }
@@ -280,8 +306,8 @@ async function main() {
     case "dismiss": {
       if (!pos[0]) die(`${cmd} <decision-id>${cmd === "decide" ? ' "<answer>"' : ""}`);
       const action = cmd === "dismiss" ? "dismiss" : "answer";
-      if (cmd === "decide" && !pos[1]) die('decide <decision-id> "<answer>"');
-      const out = await call("POST", `/api/decisions/${encodeURIComponent(pos[0])}`, { action, answer: pos.slice(1).join(" "), by: DECIDER });
+      if (cmd === "decide" && !pos[1] && !flags.file) die('decide <decision-id> "<answer>"|-|--file <f>');
+      const out = await call("POST", `/api/decisions/${encodeURIComponent(pos[0])}`, { action, answer: text(pos.slice(1), flags), by: DECIDER });
       console.log(`${out.decision.id} ${out.decision.state}${out.decision.deliveredAs ? ` (${out.decision.deliveredAs})` : ""}`);
       return;
     }
@@ -308,12 +334,12 @@ async function main() {
         const out = await call("POST", "/api/todos/done", { key: flags.done, by });
         return console.log(`ticked off: ${out.todo.key}`);
       }
-      if (!pos[0]) die(cmd === "ask" ? 'ask "<question>" ["<option>" …] [--why "<context>"]' : 'todo "<text>" | todo --done <key>');
+      if (!pos[0] && !flags.file) die(cmd === "ask" ? 'ask "<question>" ["<option>" …] [--why "<context>"]' : 'todo "<text>" | todo --done <key>');
       if (cmd === "todo") {
-        const out = await call("POST", "/api/inbox/todo", { by, text: pos.join(" ") });
+        const out = await call("POST", "/api/inbox/todo", { by, text: text(pos, flags) });
         return console.log(`${out.duplicate ? "already a to-do" : "to-do filed"}: ${out.todo.key}`);
       }
-      const out = await call("POST", "/api/inbox/ask", { by, question: pos[0], options: pos.slice(1), why: typeof flags.why === "string" ? flags.why : "" });
+      const out = await call("POST", "/api/inbox/ask", { by, question: text(flags.file ? [] : [pos[0]], flags), options: flags.file ? pos : pos.slice(1), why: typeof flags.why === "string" ? flags.why : "" });
       return console.log(`${out.decision.id} ${out.duplicate ? "already asked" : "asked"}: the answer comes back to this chat`);
     }
     case "archive":
@@ -338,7 +364,7 @@ async function main() {
         return console.log(out.stopped ? "stopped" : "nothing running");
       }
       if (cmd === "rename") {
-        const out = await call("POST", `${at}/title`, { by, title: pos.slice(1).join(" ") });
+        const out = await call("POST", `${at}/title`, { by, title: text(pos.slice(1)) });
         return console.log(`renamed: ${out.title}`);
       }
       const out = await call("POST", `${at}/archive`, { by, archived: cmd === "archive", deleteWorktree: !!flags["delete-worktree"] });

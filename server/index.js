@@ -1048,12 +1048,13 @@ async function handle(req, res) {
         const why = outOfScope(body);
         if (why) return sendJson(res, 403, { ok: false, error: why });
         const text = String(body.text || "").trim();
-        if (!text) throw new Error("empty follow-up");
+        const fix = { replace: String(body.replace || ""), withdraw: String(body.withdraw || "") };
+        if (!text && !fix.withdraw) throw new Error("empty follow-up");
         if (text.length > 20000) throw new Error("follow-up too long");
         // The composer sends what it is showing along with the message, so the
         // job can never run under options you changed but that hadn't landed.
-        applyOpts(id, body.opts);
-        sendJson(res, 200, { ok: true, ...(await harness.followup(id, text, { mode: String(body.mode || "") })) });
+        if (!fix.replace && !fix.withdraw) applyOpts(id, body.opts);
+        sendJson(res, 200, { ok: true, ...(await harness.followup(id, text, { mode: String(body.mode || ""), by: byOf(body, req), ...fix })) });
       } catch (e) {
         sendJson(res, 409, { ok: false, error: String(e.message || e) });
       }

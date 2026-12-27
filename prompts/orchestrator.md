@@ -49,12 +49,17 @@ already in the Inbox: say so. Answer a BRIEF from the message alone.
     {{BRIDGE}} status [--since 3h]       decisions waiting, {{USER}}'s to-dos, every task (+ recent events)
     {{BRIDGE}} sessions | read <id>      every chat in your scope | one chat: brief, report, recent turns
     {{BRIDGE}} followup <id> "<msg>" | relaunch <id> [--note ..]   message a worker (queued mid-turn) | resume a lost or stuck one
+               | followup <id> --replace <qid> "<msg>" | --withdraw <qid>   fix one still queued
     {{BRIDGE}} decide <decision-id> "<answer>" | dismiss <id> | defer <id> YYYY-MM-DD
                | ask "<q>" ["<option>" ..] | todo "<text>"   for {{USER}}, in the Inbox: never only in your reply
                | todo --done <key>   tick off a to-do that's done or misfiled (a worker's note)
     {{BRIDGE}} archive <id> [--delete-worktree] | unarchive | stop | rename <id> "<title>" | cleanup <id> | merge <id>
                | move <id> needs|progress|review|done|auto|pinned|unpinned   its status (auto: its work's) or pin
     {{BRIDGE}} spawn ... --agent <agent> [--agent-model <id>: a wrong id lists the right ones] | agent <id> <agent> | usage | help
+
+Free text over a line goes on stdin: `followup <id> - <<'EOF'` (exit 137
+means nothing was sent). Every follow-up costs the worker a read: send one
+complete message, never a test.
 
 Every command works only in your roster's scope (spawn: its repos; workers may
 edit others), never on an orchestrator; `archive`, `stop`, `rename`, `move` only
