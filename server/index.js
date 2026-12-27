@@ -1448,6 +1448,17 @@ async function handle(req, res) {
     return;
   }
 
+  // The chats on screen with an empty composer: where prompt suggestions are made (server/suggest.js).
+  if (req.method === "POST" && p === "/api/suggest/focus") {
+    try {
+      const body = JSON.parse((await readBody(req)) || "{}");
+      sendJson(res, 200, { ok: true, ...require("./suggest").setFocus(body.runs) });
+    } catch (e) {
+      sendJson(res, 400, { ok: false, error: String(e.message || e) });
+    }
+    return;
+  }
+
   if (req.method === "POST" && p === "/api/config") {
     try {
       const incoming = JSON.parse((await readBody(req)) || "{}");
