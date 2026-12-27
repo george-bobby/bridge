@@ -10,7 +10,7 @@ While a Paseo client is connected, the plugin keeps one Paseo agent for each Bri
 
 ## A separate host
 
-Bridge's Settings › Connect runs a Paseo daemon of Bridge's own on the same Mac (its own home and port, 6768, with its own relay pairing) and installs this plugin there. The Paseo app then lists Bridge as a second host beside your own Paseo. Your own Paseo host, its agents, workspaces, connections and paired devices stay as they are: the plugin adds a host, it doesn't replace or take over your Paseo's connections. You pair a phone with Bridge's host separately, from a QR code in Bridge.
+Bridge's Settings › Mobile runs a Paseo daemon of Bridge's own on the same Mac (its own home and port, 6768, with its own relay pairing) and installs this plugin there. The Paseo app then lists Bridge as a second host beside your own Paseo. Your own Paseo host, its agents, workspaces, connections and paired devices stay as they are: the plugin adds a host, it doesn't replace or take over your Paseo's connections. You pair a phone with Bridge's host separately, from a QR code in Bridge.
 
 ## Setup
 

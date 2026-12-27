@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-// Settings › Savers: the token savers (RTK, Caveman, Ponytail) that can be
+// Settings › Token savers: the token savers (RTK, Caveman, Ponytail) that can be
 // switched on for the agents on this Mac, then one saver's own options (a
 // search shows every saver's), read from and written to where the saver
 // keeps them. Every change says what it writes and runs before it does.

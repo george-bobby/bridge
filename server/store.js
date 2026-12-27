@@ -126,7 +126,7 @@ function jobOpts(config, run) {
  * autoArchiveDays  archive a chat once its PR has been merged this many days (0 = off)
  * policy       per-category overrides of server/policy.js (ask | allow)
  * mcp          which of your MCP servers each role's Claude sessions load:
- *              "all", "none" or a list of server names (Settings › Servers).
+ *              "all", "none" or a list of server names (Settings › MCP servers).
  *              Every loaded server's tool names ride along on each API call,
  *              so the orchestrator, which delegates, loads none by default
  *
@@ -170,16 +170,16 @@ function sanitizeHarness(patch, base) {
   const int = (v, lo, hi) => Math.min(hi, Math.max(lo, Math.round(Number(v))));
   // Up to two weeks: the merged search covers 14 days (a chat's own PR is looked up by URL).
   if (Number.isFinite(Number(patch.autoArchiveDays)) && patch.autoArchiveDays !== "") out.autoArchiveDays = int(patch.autoArchiveDays, 0, 14);
-  // Granola: list only the notes you own (Settings › Sources › Granola).
+  // Granola: list only the notes you own (Settings › Feeds › Granola).
   if (patch.granolaMine != null) out.granolaMine = Boolean(patch.granolaMine);
-  // The GitHub feed's default account (Settings › Sources): a login gh holds, checked by the route; "" is gh's active one.
+  // The GitHub feed's default account (Settings › Feeds): a login gh holds, checked by the route; "" is gh's active one.
   if (patch.githubAccount != null && /^([A-Za-z0-9](?:[A-Za-z0-9-]{0,38}))?$/.test(String(patch.githubAccount))) out.githubAccount = String(patch.githubAccount);
-  // Settings › Sources: the Vercel teams and AWS profiles left out, the AWS regions read.
+  // Settings › Feeds: the Vercel teams and AWS profiles left out, the AWS regions read.
   const ids = (v, re, max) => [...new Set(v.map(String).filter((x) => re.test(x)))].slice(0, max);
   if (Array.isArray(patch.vercelHidden)) out.vercelHidden = ids(patch.vercelHidden, /^[\w-]{1,64}$/, 50);
   if (Array.isArray(patch.awsHidden)) out.awsHidden = ids(patch.awsHidden, /^[\w.+@-]{1,64}$/, 50);
   if (Array.isArray(patch.awsRegions)) out.awsRegions = ids(patch.awsRegions, /^[a-z]{2}(-gov)?-[a-z]+-\d$/, 6);
-  // Where shared artifact pages go (Settings › Sources › Vercel): a Vercel team's slug, "" for your own.
+  // Where shared artifact pages go (Settings › Feeds › Vercel): a Vercel team's slug, "" for your own.
   if (patch.artifactTeam != null && /^([a-z0-9][a-z0-9-]{0,63})?$/.test(String(patch.artifactTeam))) out.artifactTeam = String(patch.artifactTeam);
   if (Number.isFinite(Number(patch.mcpWaitSec)) && patch.mcpWaitSec !== "") out.mcpWaitSec = int(patch.mcpWaitSec, 0, 120);
   // Settings › Agents › Update automatically (server/upgrades.js).

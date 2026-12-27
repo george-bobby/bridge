@@ -100,7 +100,7 @@ const env = {
   // --- runtime ------------------------------------------------------------
   port: num("BRIDGE_PORT", 4319),
   // The browser Inbox (server/mobile.js): its own listener on your network,
-  // off until Settings › Connect turns it on.
+  // off until Settings › Mobile turns it on.
   mobilePort: num("BRIDGE_MOBILE_PORT", 4321),
   // launchd hands a job /usr/bin:/bin:/usr/sbin:/sbin and nothing else, so the
   // directories holding `claude` and `uvx` have to be named somewhere. The

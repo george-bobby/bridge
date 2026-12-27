@@ -58,9 +58,9 @@ function applyAgent(target, patch) {
 }
 
 /**
- * The project's own MCP servers per role, over Settings › Servers' (`mcp`:
+ * The project's own MCP servers per role, over Settings › MCP servers' (`mcp`:
  * {orchestrator, worker}, each "all", "none" or server names), applied in
- * place: null or "" for a role goes back to Settings › Servers.
+ * place: null or "" for a role goes back to Settings › MCP servers.
  */
 function applyMcp(target, patch) {
   if (patch.mcp === undefined) return;

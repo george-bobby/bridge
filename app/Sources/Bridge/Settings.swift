@@ -18,12 +18,12 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .projects: return "Projects"
         case .rules: return "Rules"
         case .skills: return "Skills"
-        case .servers: return "Servers"
+        case .servers: return "MCP servers"
         case .plugins: return "Plugins"
-        case .tokens: return "Tokens"
-        case .savers: return "Savers"
-        case .sources: return "Sources"
-        case .connect: return "Connect"
+        case .tokens: return "Spend"
+        case .savers: return "Token savers"
+        case .sources: return "Feeds"
+        case .connect: return "Mobile"
         case .shortcuts: return "Shortcuts"
         case .advanced: return "Advanced"
         case .docs: return "Docs"
@@ -57,10 +57,10 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .skills: return "agent skills skill.md folders"
         case .servers: return "mcp servers tools status config bridge sessions orchestrator workers"
         case .plugins: return "agent plugins marketplace install"
-        case .tokens: return "spend cost codeburn"
+        case .tokens: return "spend tokens cost usage codeburn"
         case .savers: return "token savers rtk caveman ponytail options"
-        case .sources: return "connections github linear slack vercel incident.io granola datadog modal keys sidebar"
-        case .connect: return "phone paseo pair qr browser inbox wifi"
+        case .sources: return "feeds sources integrations connections github linear slack vercel incident.io granola datadog modal aws keys sidebar"
+        case .connect: return "mobile phone connect paseo pair qr browser inbox wifi"
         case .shortcuts: return "keyboard shortcuts keys hotkeys"
         case .advanced: return ".env environment keys overrides"
         case .docs: return "user guide help changelog"
@@ -130,8 +130,8 @@ struct SettingEntry {
     static let all: [SettingEntry] = [
         .init(pane: .general, title: "Theme", words: "appearance theme light dark mode system color", query: "theme"),
         .init(pane: .general, title: "Zoom", words: "appearance zoom in out actual size bigger smaller larger text font scale percent", query: "zoom"),
-        .init(pane: .general, title: "Hide merged chats", words: "hide merged chats sidebar projects pr done", query: "hide merged"),
-        .init(pane: .general, title: "Auto-archive merged chats", words: "auto archive merged chats days pr", query: "auto archive"),
+        .init(pane: .general, title: "Hide chats once their PR merges", words: GeneralSettings.hideWords, query: "hide chats"),
+        .init(pane: .general, title: "Auto-archive chats after their PR merges", words: GeneralSettings.archiveWords, query: "auto archive"),
         .init(pane: .general, title: "Jump to the latest message when I send", words: "jump latest message send scroll end follow chats transcript", query: "jump latest"),
         .init(pane: .general, title: "Show tool calls in full", words: GeneralSettings.toolWords, query: "tool calls"),
         .init(pane: .general, title: "When a session needs you", words: "notifications notify session needs you question ask", query: "notify ask"),
@@ -740,14 +740,14 @@ struct GeneralSettings: View {
     }
 
     @ViewBuilder var chats: some View {
-        if Prefs.hit(q, "hide merged chats sidebar projects pr done") {
-            SRow(title: "Hide merged chats", detail: "From the sidebar; Sessions and ⌘K still list them, and pinned ones stay") {
+        if Prefs.hit(q, Self.hideWords) {
+            SRow(title: "Hide chats once their PR merges", detail: "From the sidebar's projects; Sessions and ⌘K still list them, and pinned ones stay") {
                 SToggle(on: Binding(get: { model.hideMerged }, set: { v in withAnimation(M.snappy) { model.hideMerged = v } }))
             }
         }
-        if Prefs.hit(q, "auto archive merged chats days pr") {
+        if Prefs.hit(q, Self.archiveWords) {
             let days = model.config["harness"]["autoArchiveDays"].int
-            SRow(title: "Auto-archive merged chats", detail: "Once the PR has been merged this long; the worktree stays") {
+            SRow(title: "Auto-archive chats after their PR merges", detail: "This long after the merge; the worktree stays") {
                 SSelect(value: String(days), choices: Self.archiveChoices(days)) { v in
                     if let n = Int(v), n != days { Task { await model.saveConfig(["harness": ["autoArchiveDays": n]]) } }
                 }
@@ -764,6 +764,8 @@ struct GeneralSettings: View {
             }
         }
     }
+    static let hideWords = "hide chats pr pull request merged merges sidebar projects done"
+    static let archiveWords = "auto archive chats pr pull request merged merges days"
     static let toolWords = "show tool calls in full fold folded steps commands bash read thinking thought expand collapse chats transcript"
 
     /// Off, then days up to the server's cap of 14, with a value set some other way kept in its place.
@@ -1009,7 +1011,7 @@ struct SourceHeader: View {
                 Text("In sidebar").font(T.ui(12)).foregroundStyle(T.text2)
                 SToggle(on: Binding(get: { model.sourceShown(kind) }, set: { model.setSource(kind, shown: $0) }))
             }
-            .help("Show \(kind.label) in the sidebar's Sources, and in ⌘K once it's connected")
+            .help("Show \(kind.label) in the sidebar's Feeds, and in ⌘K once it's connected")
         }
         .padding(.bottom, 12.z)
     }

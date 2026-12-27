@@ -36,14 +36,14 @@ watch and steer all of it.
 - **Open anywhere**: one click to VS Code, Finder, GitHub, Linear or the Slack thread.
 - **Links you can fix**: a session's PRs (its own and its Linear issue's) and Linear issue sit in its Details; add, edit or remove one by hand.
 - **Archive, don't delete**: done chats leave the sidebar and come back from Sessions › Archived; merged ones can archive themselves.
-- **Sources**: GitHub (any of your `gh` accounts), Linear, Slack, Vercel, incident.io, Granola, Datadog, Modal and AWS (those three on their CLI's own login), cross-linked to the sessions working on them, plus each PR's preview deployment.
+- **Feeds**: GitHub (any of your `gh` accounts), Linear, Slack, Vercel, incident.io, Granola, Datadog, Modal and AWS (those three on their CLI's own login), cross-linked to the sessions working on them, plus each PR's preview deployment.
 - **Projects**: a memory per project shared by every agent (they propose, you approve or discard on the Memory page, one at a time or all at once), its own GitHub account, Linear team and automation, and **Default** for work outside a repo.
 - **Rules**: the house rules every agent follows, in Bridge or not.
 - **MCP servers, skills and plugins** for every agent, edited where each agent keeps them.
 - **Lean on tokens**: plan usage at a glance, spend by agent and model, the MCP servers each role and project loads with their cost per call, and token savers.
 - **You set the leash**: each permission mode is the agent's own, from Bypass permissions (the default), where its judgment decides, outward writes included, to Plan mode; whatever the agent asks comes to you as a card.
 - **Yours to tune**: light or dark, zoom from 75% to 200% (⌘+ ⌘− ⌘0), keyboard shortcuts you can change, and the user guide and changelog in the app (Settings › Docs).
-- **On your phone**: every orchestrator and worker as a chat in the [Paseo](https://paseo.sh) app, paired with a QR code from Settings › Connect, or the Inbox and a message box in any browser on your Wi-Fi.
+- **On your phone**: every orchestrator and worker as a chat in the [Paseo](https://paseo.sh) app, paired with a QR code from Settings › Mobile, or the Inbox and a message box in any browser on your Wi-Fi.
 - **Local**: a zero-dependency Node server on `127.0.0.1`, plain files for state. No account, no cloud.
 
 ## Screens
@@ -63,11 +63,11 @@ Every screenshot is the built-in demo (`npm run demo`): a fictional team, no rea
 You need macOS 15+, the Xcode Command Line Tools (`xcode-select --install`),
 Node 22.13+, [Claude Code](https://docs.anthropic.com/en/docs/claude-code) signed
 in, and [`gh`](https://cli.github.com) signed in. Other agents, Linear,
-[Slack](docs/guide/slack.md) and the other sources are optional.
+[Slack](docs/guide/slack.md) and the other feeds are optional.
 
 ```bash
 git clone https://github.com/george-bobby/bridge.git && cd bridge
-cp .env.example .env      # keys live here; leave it empty and connect things in Settings › Sources
+cp .env.example .env      # keys live here; leave it empty and connect things in Settings › Feeds
 npm start                 # the server, under launchd
 npm run app               # build Bridge.app, install it to ~/Applications, open it
 ```

@@ -601,7 +601,7 @@ final class AppModel {
     @ObservationIgnored private var pullsByURL: [String: PullRequest] = [:]
     @ObservationIgnored private(set) var issuesByKey: [String: Issue] = [:]
     /// gh's github.com accounts (`/api/github/accounts`): the GitHub page's
-    /// account picker and Settings › Sources' default.
+    /// account picker and Settings › Feeds' default.
     var githubAccounts: [String] = []
     /// The account the pulls feed reads as for this app session, picked on the
     /// GitHub page: a login, `*` for every account, or "" for the default
@@ -622,10 +622,12 @@ final class AppModel {
     /// Sources whose CLI login runs in the terminal panel right now (Logins.swift).
     var loggingIn: Set<String> = []
     @ObservationIgnored var loginWatch: [String: Task<Void, Never>] = [:]
-    /// Sources hidden from the sidebar (each Settings › Sources group's "In sidebar").
+    /// Sources hidden from the sidebar (each Settings › Feeds group's "In sidebar").
     var hiddenSources = Sources.hidden
     var loading: Set<String> = []
     var errors: [String: String] = [:]
+    /// The error bars closed, by `ErrorBar` id, with the text each said (`reopenErrors`).
+    var closedErrors: [String: String] = [:]
 
     /// Every chat's run by id, each observed on its own (`RunBox`).
     @ObservationIgnored private var boxes: [String: RunBox] = [:]
@@ -648,7 +650,7 @@ final class AppModel {
     var appearance = Appearance.current {
         didSet { Appearance.save(appearance) }
     }
-    /// Settings › General › Hide merged chats: they leave the sidebar's projects (`isMerged`).
+    /// Settings › General › Hide chats once their PR merges: they leave the sidebar's projects (`isMerged`).
     var hideMerged = UserDefaults.standard.object(forKey: "sidebar.hideMerged") as? Bool ?? true {
         didSet { UserDefaults.standard.set(hideMerged, forKey: "sidebar.hideMerged") }
     }
@@ -1169,7 +1171,10 @@ final class AppModel {
     func loadSlack(quiet: Bool = false, fresh: Bool = false) async {
         guard let status = try? await API.get("/api/slack/status\(fresh ? "?refresh=1" : "")") else { return feedRead("slack", ok: false) }
         if slack != status { slack = status }
-        guard slack["configured"].bool else { return feedRead("slack", ok: true) }
+        guard slack["configured"].bool else {
+            if errors["slack"] != nil { errors["slack"] = nil }
+            return feedRead("slack", ok: true)
+        }
         do {
             let have = feedStamps["slack"] ?? ""
             let out = try await API.get("/api/slack/mentions?have=\(API.q(have))")
@@ -1179,9 +1184,11 @@ final class AppModel {
                 feedStamps["slack"] = out["stamp"].nonEmpty
             }
         } catch {
-            if !quiet { say(error.localizedDescription, bad: true) }
+            if !quiet && route != .slack { say(error.localizedDescription, bad: true) }
+            errors["slack"] = error.localizedDescription
             return feedRead("slack", ok: false)
         }
+        if errors["slack"] != nil { errors["slack"] = nil }
         feedRead("slack", ok: true)
         if slackSeen == 0 || (route == .slack && NSApp.isActive) { slackSeen = max(slackSeen, newestMention) }
     }
@@ -1504,7 +1511,7 @@ final class AppModel {
                 self.startedServer = false
                 self.serverError = ""
                 Task { await self.loadAll() }
-                // A restart sends no `mobile` event: Settings › Connect reads the browser Inbox again.
+                // A restart sends no `mobile` event: Settings › Mobile reads the browser Inbox again.
                 Task { await ConnectStore.shared.load() }
             } else if !self.startedServer && Date().timeIntervalSince(self.lastStartAttempt) > 15 {
                 self.startedServer = true
@@ -1564,6 +1571,7 @@ final class AppModel {
     func feedRead(_ feed: String, ok: Bool) {
         readAt[feed] = Date()
         failures[feed] = ok ? 0 : (failures[feed] ?? 0) + 1
+        reopenErrors(feed)
     }
 
     /// Point a downloaded app at the Bridge clone it runs the server from,
@@ -1703,7 +1711,7 @@ final class AppModel {
         Task { await load("pulls") }
     }
 
-    /// Settings › Sources › GitHub's default account ("" is every account); once
+    /// Settings › Feeds › GitHub's default account ("" is every account); once
     /// saved, the GitHub page goes back to it (a refused pick leaves the page as it was).
     func setDefaultGithubAccount(_ login: String) async {
         guard await saveConfig(["harness": ["githubAccount": login]]) else { return }

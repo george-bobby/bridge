@@ -175,7 +175,7 @@ struct Changelog: View {
             Text("Changelog").font(T.ui(22, .semibold)).foregroundStyle(T.text)
             Text("What each pull request merged into Bridge changed, newest first, from \(data.v["repo"].nonEmpty ?? "GitHub").").font(T.ui(13)).foregroundStyle(T.text3)
             if let e = data.v["error"].nonEmpty {
-                ErrorBar(text: e)
+                LoadError(title: "Couldn't load the changelog", message: e) { Task { await load(refresh: true) } }
             } else if data.v.isNull {
                 ProgressView().controlSize(.small.z).frame(maxWidth: .infinity).padding(30.z)
             } else {

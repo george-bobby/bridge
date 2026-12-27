@@ -1,6 +1,6 @@
 /**
- * Settings › Tokens: what the agents on this Mac actually spent. Settings ›
- * Savers: the token savers that can be switched on for them, and each one's
+ * Settings › Spend: what the agents on this Mac actually spent. Settings ›
+ * Token savers: the token savers that can be switched on for them, and each one's
  * own options.
  *
  * Spend comes from CodeBurn (github.com/getagentseal/codeburn), which reads

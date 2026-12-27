@@ -908,7 +908,8 @@ struct PullsView: View {
                     .init(id: "merged", label: "Merged"),
                 ], selection: $tab)
             }
-            if let e = model.errors["pulls"], !e.isEmpty { ErrorBar(text: e) } else if !failed.isEmpty { failedNote }
+            ErrorBar(id: "pulls")
+            ErrorBar(id: "pulls.failed")
             if model.pulls.isNull {
                 EmptyState(icon: "arrow.triangle.pull", title: model.loading.contains("pulls") ? "Loading from GitHub…" : "Nothing loaded")
             } else {
@@ -937,16 +938,6 @@ struct PullsView: View {
         return model.pullsAccounts.first.map { "@\($0)" } ?? ""
     }
 
-    /// The accounts that couldn't be read just now: a note, since the others' PRs still list.
-    var failed: [JSON] { model.pulls["failed"].array }
-
-    var failedNote: some View {
-        VStack(alignment: .leading, spacing: 4.z) {
-            ForEach(failed.map { "Couldn't read @\($0["login"].string) · \($0["error"].string)" }, id: \.self) { UsageNote(text: $0) }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading).padding(.horizontal, 20.z).padding(.vertical, 8.z)
-    }
-
     var empty: Bool {
         switch tab {
         case "attention": return attention.isEmpty
@@ -970,7 +961,7 @@ struct PullsView: View {
 }
 
 /// Which of gh's accounts the GitHub page reads as, All Accounts or one, for
-/// this app session; the default is Settings › Sources › GitHub. Shown with two or more.
+/// this app session; the default is Settings › Feeds › GitHub. Shown with two or more.
 struct GithubAccountPicker: View {
     @Environment(AppModel.self) var model
 
@@ -997,16 +988,28 @@ struct GithubAccountPicker: View {
     }
 }
 
+/// An error above a page's content, with a close button. A feed's bar takes its
+/// text from `model.feedError(id)`; closed, it stays away until that text
+/// changes or a read comes back without it (`model.closedErrors`).
 struct ErrorBar: View {
-    let text: String
+    @Environment(AppModel.self) var model
+    let id: String
+    var text: String? = nil
+
     var body: some View {
-        HStack(spacing: 8.z) {
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(T.orange)
-            Text(text).font(T.ui(12)).foregroundStyle(T.text2).lineLimit(2)
-            Spacer()
+        if let shown = text ?? model.feedError(id), !shown.isEmpty, model.closedErrors[id] != shown {
+            HStack(spacing: 8.z) {
+                Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(T.orange)
+                Text(shown).font(T.ui(12)).foregroundStyle(T.text2).lineLimit(2).textSelection(.enabled)
+                Spacer(minLength: 8.z)
+                IconButton(icon: "xmark", help: "Close: it shows again if the error changes", size: B.small) {
+                    withAnimation(M.snappy) { model.closedErrors[id] = shown }
+                }
+            }
+            .padding(.leading, 16.z).padding(.trailing, 10.z).padding(.vertical, 6.z)
+            .background(T.orange.opacity(0.08))
+            .help(shown)
         }
-        .padding(.horizontal, 16.z).padding(.vertical, 8.z)
-        .background(T.orange.opacity(0.08))
     }
 }
 

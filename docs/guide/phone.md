@@ -5,7 +5,7 @@ Bridge's chats come with you through [Paseo](https://paseo.sh), a free app for i
 ## Set it up
 
 1. Install Paseo on this Mac from [paseo.sh/download](https://paseo.sh/download). Bridge's host runs on its daemon.
-2. In Bridge, open Settings › Connect and click **Set up** next to Bridge's host. Bridge starts its own Paseo daemon (its files live in Bridge's `data/paseo`, it listens on port 6768, and it uses your own Paseo's speech models rather than downloading its own), turns its relay on and installs Bridge's plugin there. When Bridge's host and Bridge plugin both say Running, it's ready. Bridge starts its host again whenever its server starts.
+2. In Bridge, open Settings › Mobile and click **Set up** next to Bridge's host. Bridge starts its own Paseo daemon (its files live in Bridge's `data/paseo`, it listens on port 6768, and it uses your own Paseo's speech models rather than downloading its own), turns its relay on and installs Bridge's plugin there. When Bridge's host and Bridge plugin both say Running, it's ready. Bridge starts its host again whenever its server starts.
 3. Install Paseo on your phone from the [App Store](https://apps.apple.com/app/paseo-pocket-engineer/id6758887924) or [Google Play](https://play.google.com/store/apps/details?id=sh.paseo).
 4. Click **Show QR code**. In Paseo on your phone, open Hosts, tap Add host, then Scan QR code, and scan it. A phone that can't scan can use **Copy link** and Paste pairing link instead.
 5. Bridge joins as a second host named after this Mac, beside your own Paseo. Tap it and rename it Bridge.
@@ -19,7 +19,7 @@ To see Bridge's chats in Paseo on this Mac too, add a host there with Direct con
 - Messages you send from your phone go to the same session as the Mac app's composer. A message sent while a turn runs waits its turn, as it does in Bridge.
 - Starting a new Bridge agent in a folder from Paseo starts a Bridge task there, in that same checkout.
 
-Bridge's Inbox, sources and Details panel stay on the Mac. Any browser on your Wi-Fi can also use the Inbox and message your chats: see [The Inbox in a browser](mobile.md).
+Bridge's Inbox, feeds and Details panel stay on the Mac. Any browser on your Wi-Fi can also use the Inbox and message your chats: see [The Inbox in a browser](mobile.md).
 
 ## Good to know
 

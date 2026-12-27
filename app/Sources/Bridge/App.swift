@@ -37,7 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             let chat = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_CHAT"]
             if let s = model.boardSessions.first(where: { $0.id == chat }) ?? model.boardSessions.first(where: { $0.worked }) { pages.append(("chat", .session(s.id))) }
             pages.append(("palette", .board))
-            pages += [("vercel-out", .vercel), ("modal-out", .modal), ("aws-out", .aws), ("sources-out", .settings), ("vercel-sso", .vercel), ("aws-partial", .aws), ("sources-sso", .settings)]
+            pages += [("vercel-out", .vercel), ("modal-out", .modal), ("aws-out", .aws), ("sources-out", .settings), ("vercel-sso", .vercel), ("aws-partial", .aws), ("sources-sso", .settings), ("aws-error", .aws), ("aws-error-closed", .aws), ("aws-error-again", .aws)]
             pages.append(("import", .home))
             pages.append(("memory-type", .memory))
             pages += [("archive-dialog", .sessions), ("archive-dirty", .sessions)]
@@ -149,7 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 model.snapshotLogins(name, feeds)
                 if name == "sources-out" || name == "sources-sso" { model.settingsPane = "sources" }
                 if name == "mcp-tools" || name == "mcp-add" { model.settingsPane = "servers" }
-                // Settings › Servers with the Workers' MCP picker open.
+                // Settings › MCP servers with the Workers' MCP picker open.
                 if name == "servers-mcp" { model.settingsPane = "servers" }
                 if name == "servers-mcp" || ComposerData.shared.snapshotOpen == "mcp-worker" { ComposerData.shared.snapshotOpen = name == "servers-mcp" ? "mcp-worker" : "" }
                 // Settings › Agents with Claude's config open in its editor (Config.swift `snapshot`).
@@ -161,7 +161,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 // Settings › Skills with a skill open in its editor.
                 if name == "skill-edit" { model.settingsPane = "skills"; model.editSkill = "" }
                 model.mcpSheet = name == "mcp-add" ? .add(.claude) : nil
-                // Settings › Connect with the pairing dialog open on its QR code.
+                // Settings › Mobile with the pairing dialog open on its QR code.
                 if name == "connect-qr" { model.settingsPane = "connect"; model.openPairing() } else { model.pairAsk = nil }
                 // The archive dialog: a clean worktree (box on), then one with work that isn't pushed (box off, warning).
                 if name.hasPrefix("archive-"), let s = model.sessions.first(where: { $0.id.contains(name == "archive-dirty" ? "web-131" : "web-124") }) { model.confirmArchive(s.id) } else { model.archiveAsk = nil }
@@ -684,7 +684,7 @@ struct BridgeMark: Shape {
 // MARK: - Sidebar
 
 /// A sidebar group's label, with what sits at its end (Projects' +). One that
-/// folds (Sources, Pinned) does it as a project does: a click on the label,
+/// folds (Feeds, Pinned) does it as a project does: a click on the label,
 /// its chevron shown on hover and while it's folded.
 struct SideHeader<Trailing: View>: View {
     let text: String
