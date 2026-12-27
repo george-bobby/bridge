@@ -165,7 +165,7 @@ async function main() {
         brief,
         branch: flags.branch,
         opts,
-        // For whichever agent it runs on, the project's when --agent is left out.
+        // For whichever agent it runs on, the project's workers' when --agent is left out.
         model: typeof flags["agent-model"] === "string" ? flags["agent-model"] : undefined,
         mode: flags.mode ? String(flags.mode) : undefined,
         start: !flags["no-start"],

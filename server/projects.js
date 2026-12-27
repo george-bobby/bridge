@@ -12,8 +12,9 @@
  * Stored in data/projects.json, in sidebar order (Default isn't stored).
  *
  * `relay` is each project's one switch for its orchestrator (server/relay.js):
- * always in what the API returns, stored only when on. `agent` is the agent its
- * orchestrator and new workers run on ("" = Settings' default; store.jobOpts).
+ * always in what the API returns, stored only when on. `agents` is the agent
+ * and model its orchestrator and its new workers run on, per role (an agent ""
+ * = Settings' default, a model "" = that agent's own; store.jobOpts).
  */
 
 const fs = require("fs");
@@ -43,18 +44,64 @@ function rootDir() {
 const rootProject = () => {
   const r = rootPrefs();
   // The demo's fictional team shows a fictional folder until one is picked, never this Mac's home.
-  return { id: DEFAULT, name: r.name || "Default", path: env.demo && !r.path ? "/Users/you/Development" : rootDir(), root: true, auto: automation(r.auto), relay: r.relay === true, agent: r.agent || "", mcp: r.mcp || {}, ...(r.github ? { github: r.github } : {}), ...(r.linear ? { linear: r.linear } : {}) };
+  return { id: DEFAULT, name: r.name || "Default", path: env.demo && !r.path ? "/Users/you/Development" : rootDir(), root: true, auto: automation(r.auto), relay: r.relay === true, agents: agentsOf(r.agents), mcp: r.mcp || {}, ...(r.github ? { github: r.github } : {}), ...(r.linear ? { linear: r.linear } : {}) };
 };
 
 const AGENTS = ["claude", "codex", "cursor", "devin"];
+const ROLES = ["orchestrator", "worker"];
 
-/** The project's agent, applied in place: "" goes back to Settings' default. */
-function applyAgent(target, patch) {
-  if (patch.agent === undefined) return;
-  const a = String(patch.agent || "");
-  if (a && !AGENTS.includes(a)) throw new Error("agent is claude, codex, cursor, devin or \"\" for the default");
-  if (a) target.agent = a;
-  else delete target.agent;
+/** Each role's {agent, model}, "" where it follows Settings. */
+const agentsOf = (raw) => Object.fromEntries(ROLES.map((r) => [r, { agent: ((raw || {})[r] || {}).agent || "", model: ((raw || {})[r] || {}).model || "" }]));
+
+/**
+ * The agent and model its orchestrator and its new workers run on (`agents`:
+ * {orchestrator, worker}, each {agent, model}), applied in place: a role's pick
+ * replaces its last, and null or no agent goes back to Settings' default.
+ */
+function applyAgents(target, patch) {
+  if (patch.agents === undefined) return;
+  const next = { ...(target.agents || {}), ...checkAgents(patch.agents) };
+  for (const role of Object.keys(next)) if (next[role] === null) delete next[role];
+  if (Object.keys(next).length) target.agents = next;
+  else delete target.agents;
+}
+
+/** `agents` as a patch: each role it names mapped to its pick, or null to go back. Throws on anything else. */
+function checkAgents(agents) {
+  if (!agents || typeof agents !== "object" || Array.isArray(agents)) throw new Error("agents is {orchestrator, worker}");
+  const out = {};
+  for (const role of ROLES) {
+    if (!(role in agents)) continue;
+    const agent = String((agents[role] || {}).agent || "");
+    const model = String((agents[role] || {}).model || "");
+    if (!agent && model) throw new Error("a model goes with its agent");
+    if (agent && !AGENTS.includes(agent)) throw new Error("agent is claude, codex, cursor, devin or \"\" for the default");
+    const key = agent === "claude" ? "model" : "agentModel";
+    if (model && require("./store").sanitizeJobOpts({ [key]: model })[key] !== model) throw new Error(`not a model id: ${model}`);
+    out[role] = !agent ? null : model ? { agent, model } : { agent };
+  }
+  return out;
+}
+
+/**
+ * Once, from before each role had its own: a project's one `agent` becomes
+ * both roles', with the model its orchestrator's chat had picked for it.
+ * Delete once no data/ has an `agent` left.
+ */
+function migrateAgents() {
+  const move = (raw, id) => {
+    if (typeof raw.agent !== "string") return false;
+    const { agent } = raw;
+    delete raw.agent;
+    const run = agent && require("./store").loadRun(orchestratorId(id));
+    const model = (run && run.opts && run.opts[agent === "claude" ? "model" : "agentModel"]) || "";
+    if (agent) raw.agents = { orchestrator: model ? { agent, model } : { agent }, worker: { agent } };
+    return true;
+  };
+  const all = readJson(FILE, []);
+  if (Array.isArray(all) && all.filter((p) => p && p.id && move(p, p.id)).length) write(all);
+  const root = rootPrefs();
+  if (move(root, DEFAULT)) writeJson(ROOT_FILE, root);
 }
 
 /**
@@ -139,7 +186,7 @@ function updateRoot(patch) {
   if (patch.name !== undefined) next.name = String(patch.name).trim().slice(0, 60) || undefined;
   if (patch.auto !== undefined) next.auto = packAuto(next.auto, patch.auto);
   applyRelay(next, patch);
-  applyAgent(next, patch);
+  applyAgents(next, patch);
   applyMcp(next, patch);
   applyIdentity(next, patch);
   if (patch.path !== undefined) {
@@ -168,7 +215,7 @@ const write = (all) => writeJson(FILE, all);
 
 const folders = () => read().map((p) => `${p.id}\t${p.path}\t${p.linear === "none" ? "off" : ""}`).join("\n");
 
-const withAuto = (p) => ({ ...p, auto: automation(p.auto), relay: p.relay === true, agent: p.agent || "", mcp: p.mcp || {} });
+const withAuto = (p) => ({ ...p, auto: automation(p.auto), relay: p.relay === true, agents: agentsOf(p.agents), mcp: p.mcp || {} });
 
 /** Default first, then every project: what the sidebar and pickers show. */
 const withRoot = () => [rootProject(), ...read().map(withAuto)];
@@ -199,7 +246,7 @@ function update(id, patch) {
   if (!p) throw new Error(`no such project: ${id}`);
   if (patch.name) p.name = String(patch.name).slice(0, 60);
   applyRelay(p, patch);
-  applyAgent(p, patch);
+  applyAgents(p, patch);
   applyMcp(p, patch);
   applyIdentity(p, patch);
   if (patch.auto !== undefined) {
@@ -240,4 +287,4 @@ function of(run, meta = {}) {
 const orchestratorId = (projectId) => (!projectId || projectId === DEFAULT ? "orchestrator" : `orchestrator-${projectId}`);
 const isOrchestrator = (runId) => runId === "orchestrator" || String(runId || "").startsWith("orchestrator-");
 
-module.exports = { withRoot, get, add, update, remove, of, folders, rootDir, automation, DEFAULT, orchestratorId, isOrchestrator, FILE, checkMcp };
+module.exports = { withRoot, get, add, update, remove, of, folders, rootDir, automation, DEFAULT, orchestratorId, isOrchestrator, FILE, checkMcp, checkAgents, migrateAgents };

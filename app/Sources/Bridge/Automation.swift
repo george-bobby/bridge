@@ -2,7 +2,7 @@ import SwiftUI
 
 /// Settings › Projects, below the list: one project's settings (picked in the
 /// first section's header), then its Automation, how far its workers go on
-/// their own (`agent`, `auto` on /api/projects). The server renders the enabled ones into
+/// their own (`agents`, `auto` on /api/projects). The server renders the enabled ones into
 /// each worker's prompt; auto-merge also makes a merge routine to relay.
 struct ProjectAutomation: View {
     @Environment(AppModel.self) var model
@@ -34,7 +34,7 @@ struct ProjectAutomation: View {
         if let p = project {
             VStack(alignment: .leading, spacing: 0) {
                 SSection(title: "Project settings") {
-                    agentRow(p)
+                    agentRows(p)
                     identityRows(p)
                     mcpRows(p)
                 } trailing: {
@@ -74,15 +74,14 @@ struct ProjectAutomation: View {
         }
     }
 
-    /// The agent its orchestrator and new workers run on; picking one in its orchestrator sets this too.
-    @ViewBuilder func agentRow(_ p: Project) -> some View {
-        if Prefs.hit(q, "project settings agent default orchestrator workers claude codex cursor devin") {
-            let global = AgentKind.of(model.config["followup"]["agent"].nonEmpty ?? "claude")
-            SRow(title: "Agent", detail: "Its orchestrator and new workers run on it") {
-                SSelect(value: p.agent, choices: [("", "Default (\(global.label))")] + AgentKind.allCases.map { ($0.rawValue, $0.label) }) { v in
-                    Task { await model.updateProject(p.id, ["agent": v]) }
-                }
-            }
+    /// The agent and model its orchestrator and its new workers run on, each picked on its own
+    /// (`agents`); a pick in its orchestrator's composer is the Orchestrator row's too.
+    @ViewBuilder func agentRows(_ p: Project) -> some View {
+        if Prefs.hit(q, "project settings orchestrator agent model default claude codex cursor devin") {
+            SRow(title: "Orchestrator", detail: "Its agent and model; a pick in its chat sets this too") { RolePicker(project: p, orchestrator: true) }
+        }
+        if Prefs.hit(q, "project settings workers agent model default claude codex cursor devin") {
+            SRow(title: "Workers", detail: "New workers start on it; one picked for a worker wins") { RolePicker(project: p, orchestrator: false) }
         }
     }
 
@@ -138,5 +137,63 @@ struct ProjectAutomation: View {
         let cur = p.j["linear"].string
         if !cur.isEmpty && !out.contains(where: { $0.0 == cur }) { out.append((cur, cur)) }
         return out
+    }
+}
+
+/// A project role's agent and model in Settings' face, picked in the composer's
+/// panel (`ModelPanel`) below Settings › Agents' default.
+struct RolePicker: View {
+    @Environment(AppModel.self) var model
+    let project: Project
+    let orchestrator: Bool
+    @StateObject private var open = Box(false)
+    @StateObject private var hover = Box(false)
+    @ObservedObject private var data = ComposerData.shared
+
+    var role: String { orchestrator ? "orchestrator" : "worker" }
+    var follows: Bool { project.j["agents"][role]["agent"].string.isEmpty }
+
+    /// "Claude · Opus", "Devin · Claude Opus 5.5", or "Cursor" on its own default.
+    func name(_ pick: (agent: AgentKind, model: String)) -> String {
+        let m = model.modelLabel(pick.agent, pick.model)
+        return m == pick.agent.label ? m : "\(pick.agent.label) · \(m)"
+    }
+
+    var body: some View {
+        let pick = model.projectPick(project.id, orchestrator: orchestrator)
+        // The agent's mark and the model, as the composer's chip shows them.
+        let m = model.modelLabel(pick.agent, pick.model)
+        Button { open.v.toggle() } label: {
+            SelectFace(text: follows ? "Default (\(m))" : m, hover: hover.v, open: open.v) { AgentMark(agent: pick.agent, size: 14) }
+        }
+        .buttonStyle(Pressable())
+        .hoverBox(hover)
+        .help(name(pick))
+        .popover(isPresented: $open.v, arrowEdge: .bottom) { panel(pick) }
+        .onChange(of: data.snapshotOpen) { open.v = data.snapshotOpen == "role-\(role)" }
+        .task { if data.snapshotOpen == "role-\(role)" { try? await Task.sleep(nanoseconds: 600_000_000); open.v = true } }
+    }
+
+    func panel(_ pick: (agent: AgentKind, model: String)) -> some View {
+        VStack(spacing: 0) {
+            Button { save(nil) } label: {
+                PickRow(title: "Same as Settings › Agents", subtitle: name(model.projectPick(nil)), checked: follows) {
+                    Image(systemName: "gearshape").font(T.ui(13)).foregroundStyle(T.text2)
+                } trail: { EmptyView() }
+            }
+            .buttonStyle(.plain)
+            .padding(6.z)
+            Hairline()
+            ModelPanel(agent: pick.agent, modelId: pick.model, effort: "", fast: false, window: "", pick: { a, m, _ in save((a, m)) }, tune: { _ in }, close: { open.v = false }, tuning: false, checks: !follows)
+        }
+        .frame(width: 460.z)
+        .background(T.raised)
+        .environment(model)
+    }
+
+    func save(_ pick: (AgentKind, String)?) {
+        open.v = false
+        let v: Any = pick.map { ["agent": $0.0.rawValue, "model": $0.1] } ?? NSNull()
+        Task { await model.updateProject(project.id, ["agents": [role: v]]) }
     }
 }

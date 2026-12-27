@@ -256,44 +256,63 @@ test("per-project automation: saved per project, rendered for its workers, expor
   assert.equal(JSON.parse(fs.readFileSync(path.join(DATA, "projects.json"), "utf8")).find((p) => p.id === project.id).auto, undefined);
 });
 
-test("a project's agent: its workers are pinned to it, its orchestrator follows it and picking one there sets it", async () => {
+test("a project's agents: new workers start on the workers' pick, its orchestrator on its own, and its composer sets that one", async () => {
   const project = (await api("GET", "/api/projects")).projects.find((p) => !p.root);
-  assert.equal(project.agent, "", "Settings' default until set");
-  assert.equal((await api("POST", `/api/projects/${project.id}`, { agent: "gpt" })).status, 400);
-  assert.equal((await api("POST", `/api/projects/${project.id}`, { agent: "codex" })).project.agent, "codex");
-  const stored = () => JSON.parse(fs.readFileSync(path.join(DATA, "projects.json"), "utf8")).find((p) => p.id === project.id).agent;
-  assert.equal(stored(), "codex");
+  const none = { agent: "", model: "" };
+  assert.deepEqual(project.agents, { orchestrator: none, worker: none }, "Settings' default until set");
+  const set = (agents) => api("POST", `/api/projects/${project.id}`, { agents });
+  assert.equal((await set({ worker: { agent: "gpt" } })).status, 400);
+  assert.equal((await set({ worker: { model: "gpt-5" } })).status, 400, "a model goes with its agent");
+  assert.match((await set({ worker: { agent: "codex", model: "gpt-9" } })).error, /Codex has no model "gpt-9"/);
+  assert.deepEqual((await set({ worker: { agent: "codex", model: "gpt-5" } })).project.agents, { orchestrator: none, worker: { agent: "codex", model: "gpt-5" } });
+  const stored = () => JSON.parse(fs.readFileSync(path.join(DATA, "projects.json"), "utf8")).find((p) => p.id === project.id).agents;
+  assert.deepEqual(stored(), { worker: { agent: "codex", model: "gpt-5" } }, "only the role picked");
 
+  const opts = async (id) => (await api("GET", `/api/runs/${id}`)).run.opts;
   const t = await spawnTask("on codex", "Work on Codex.\nstub:report=ready-for-review", { start: false });
-  assert.equal((await api("GET", `/api/runs/${t.taskId}`)).run.opts.agent, "codex", "spawned without --agent: pinned to the project's");
+  assert.deepEqual([(await opts(t.taskId)).agent, (await opts(t.taskId)).agentModel], ["codex", "gpt-5"], "spawned without --agent: the workers' agent and model, pinned");
+  const luna = await spawnTask("on luna", "Named model.\nstub:report=ready-for-review", { start: false, model: "gpt-6-luna" });
+  assert.equal((await opts(luna.taskId)).agentModel, "gpt-6-luna", "--agent-model wins");
   const named = await spawnTask("on claude", "Named.\nstub:report=ready-for-review", { start: false, opts: { agent: "claude" } });
-  assert.equal((await api("GET", `/api/runs/${named.taskId}`)).run.opts.agent, "claude", "a named agent wins");
+  assert.equal((await opts(named.taskId)).agent, "claude", "a named agent wins");
+  const devin = await spawnTask("on devin", "Named.\nstub:report=ready-for-review", { start: false, opts: { agent: "devin" } });
+  assert.equal((await opts(devin.taskId)).agentModel, "", "never the workers' Codex model");
 
+  // The orchestrator keeps Settings' until it has its own pick.
   const orchId = (await api("POST", `/api/projects/${project.id}/orchestrator`)).runId;
-  const effective = async () => (await api("POST", `/api/runs/${orchId}/opts`, { opts: {} })).effective.agent;
-  assert.equal(await effective(), "codex");
-  // Picking an agent in the orchestrator's composer sets the project's.
-  const picked = await api("POST", `/api/runs/${orchId}/opts`, { opts: { agent: "claude", model: "sonnet" } });
-  assert.equal(picked.effective.agent, "claude");
-  assert.equal(picked.opts.agent, undefined, "never pinned on the orchestrator");
-  assert.equal(picked.opts.model, "sonnet");
-  assert.equal(stored(), "claude");
-  const orch = (await api("GET", `/api/runs/${orchId}`)).run;
-  assert.ok(orch.messages.some((m) => m.phase === "agent" && /from Codex to Claude/.test(m.text)), "the switch is announced");
-  // Sending with the agent it already runs on changes nothing.
-  await api("POST", `/api/runs/${orchId}/opts`, { opts: { agent: "claude", effort: "low" } });
-  assert.equal(stored(), "claude");
+  const effective = async () => (await api("POST", `/api/runs/${orchId}/opts`, { opts: {} })).effective;
+  assert.equal((await effective()).agent || "claude", "claude");
+  const picked = await set({ orchestrator: { agent: "codex", model: "gpt-6-luna" } });
+  assert.deepEqual(picked.project.agents.orchestrator, { agent: "codex", model: "gpt-6-luna" });
+  assert.deepEqual([(await effective()).agent, (await effective()).agentModel], ["codex", "gpt-6-luna"]);
+  let orch = (await api("GET", `/api/runs/${orchId}`)).run;
+  assert.ok(orch.messages.some((m) => m.phase === "agent" && /from Claude to Codex/.test(m.text)), "the switch is announced");
+
+  // Picking in the orchestrator's composer sets the project's pick, never the chat's.
+  const chose = await api("POST", `/api/runs/${orchId}/opts`, { opts: { agent: "claude", model: "sonnet" } });
+  assert.deepEqual([chose.effective.agent, chose.effective.model], ["claude", "sonnet"]);
+  assert.deepEqual([chose.opts.agent, chose.opts.model], [undefined, undefined], "never pinned on the orchestrator");
+  assert.deepEqual(stored().orchestrator, { agent: "claude", model: "sonnet" });
+  assert.deepEqual(stored().worker, { agent: "codex", model: "gpt-5" }, "the workers' pick is its own");
+  await api("POST", `/api/runs/${orchId}/opts`, { opts: { model: "opus" } });
+  assert.deepEqual(stored().orchestrator, { agent: "claude", model: "opus" }, "a model alone is the project's too");
+  // Sending with the agent and model it already runs on changes nothing.
+  await api("POST", `/api/runs/${orchId}/opts`, { opts: { agent: "claude", model: "opus", effort: "low" } });
+  assert.deepEqual(stored().orchestrator, { agent: "claude", model: "opus" });
+  assert.equal((await effective()).effort, "low", "effort stays the chat's");
   // `bridge agent <orchestrator> <agent>` goes the same way.
   const switched = await api("POST", `/api/runs/${orchId}/agent`, { agent: "codex", model: "gpt-5" });
   assert.equal(switched.model, "gpt-5");
-  assert.equal(stored(), "codex");
-  assert.equal((await api("GET", `/api/runs/${t.taskId}`)).run.opts.agent, "codex");
-  assert.equal((await api("GET", `/api/runs/${orchId}`)).run.opts.agent, undefined);
+  assert.deepEqual(stored().orchestrator, { agent: "codex", model: "gpt-5" });
+  orch = (await api("GET", `/api/runs/${orchId}`)).run;
+  assert.equal(orch.opts.agent, undefined);
+  assert.equal((await opts(t.taskId)).agent, "codex", "a worker never moves mid-task");
 
-  assert.equal((await api("POST", `/api/projects/${project.id}`, { agent: "" })).project.agent, "");
+  assert.deepEqual((await set({ orchestrator: null, worker: { agent: "" } })).project.agents, { orchestrator: none, worker: none });
   assert.equal(stored(), undefined, "back to Settings' default");
-  assert.equal((await effective()) || "claude", "claude");
-  for (const id of [t.taskId, named.taskId]) await api("POST", `/api/runs/${id}/archive`, {});
+  assert.equal((await effective()).agent || "claude", "claude");
+  assert.equal((await opts(t.taskId)).agentModel, "gpt-5", "its pinned model stays");
+  for (const id of [t.taskId, luna.taskId, named.taskId, devin.taskId]) await api("POST", `/api/runs/${id}/archive`, {});
 });
 
 test("a project's GitHub account and Linear team reach its workers", async () => {

@@ -87,32 +87,38 @@ function ensureOrchestrator(projectId = projects.DEFAULT) {
 const LABELS = { claude: "Claude", codex: "Codex", cursor: "Cursor", devin: "Devin" };
 
 /**
- * A project's agent, set in Settings or by picking one in its orchestrator:
- * new workers spawn on it and the orchestrator switches on its next turn (the
- * usual handoff briefing). `model` is a model picked with it in the composer.
+ * A project's settings (projects.update). Its orchestrator's agent and model
+ * (`agents.orchestrator`, set in Settings or picked in its composer) move its
+ * chat on its next turn: another agent gets the usual handoff briefing.
  */
-function setProjectAgent(projectId, agent, model) {
+function updateProject(projectId, patch) {
   const run = store.loadRun(projects.orchestratorId(projectId));
-  const was = run && run.kind === "orchestrator" ? store.jobOpts(store.readConfig(), run).agent || "claude" : "";
-  const project = projects.update(projectId, { agent });
+  const on = () => {
+    const o = store.jobOpts(store.readConfig(), run);
+    return [o.agent || "claude", o.model, o.agentModel];
+  };
+  const was = run && run.kind === "orchestrator" ? on() : null;
+  const project = projects.update(projectId, patch);
   if (!was) return project;
-  const now = store.jobOpts(store.readConfig(), run).agent || "claude";
-  const opts = { ...run.opts };
-  delete opts.agent;
-  // A model goes with the agent it was picked for.
-  if (now !== was || model !== undefined) delete opts.agentModel;
-  if (model && now === "claude") opts.model = model;
-  else if (model) opts.agentModel = model;
-  const mode = now !== was && jobs.agentMode(run, was, now);
-  if (mode) opts.permissionMode = mode;
-  run.opts = opts;
-  if (now !== was) {
-    const text = `Agent changed from ${LABELS[was]} to ${LABELS[now]}; the current turn will finish and the next turn will use ${LABELS[now]}`;
+  const now = on();
+  if (now.join() === was.join()) return project;
+  if (now[0] !== was[0]) {
+    const mode = jobs.agentMode(run, was[0], now[0]);
+    if (mode) run.opts = { ...run.opts, permissionMode: mode };
+    const text = `Agent changed from ${LABELS[was[0]]} to ${LABELS[now[0]]}; the current turn will finish and the next turn will use ${LABELS[now[0]]}`;
     bus.broadcast("message", { runId: run.runId, message: store.appendMessage(run, { role: "event", phase: "agent", text }) });
+    store.saveRun(run);
   }
-  store.saveRun(run);
   bus.broadcast("run-updated", { runId: run.runId });
   return project;
+}
+
+/** A new worker's agent and model as its project's workers run now (store.jobOpts), pinned: changing those later moves new workers, never one mid-task. */
+function pinWorker(run) {
+  const on = store.jobOpts(store.readConfig(), run);
+  const agent = on.agent || "claude";
+  const key = agent === "claude" ? "model" : "agentModel";
+  return { agent, [key]: on[key] || "" };
 }
 
 /** A task's project, from its cached summary (no transcript parse). */
@@ -779,15 +785,15 @@ async function spawnTask({ repo, title, brief, branch, unique = false, base = ""
   if (!text) throw new Error("a task needs a brief");
   if (text.length > 60000) throw new Error("brief too long");
   const repoPath = path.resolve(String(repo || projects.rootDir()));
-  // Its agent: the one named, else its project's, pinned below. Its model
-  // (`model`, `bridge spawn --agent-model`, else the one in `opts` for that
-  // agent) is checked first: one the agent doesn't list is refused, never
-  // swapped for its default on the first turn.
+  // Its agent and model: the ones named, else its project's workers', pinned
+  // below. A model named (`model`, `bridge spawn --agent-model`, else the one
+  // in `opts` for that agent) is checked first: one the agent doesn't list is
+  // refused, never swapped for its default on the first turn.
   const own = store.sanitizeJobOpts(opts);
-  const agent = own.agent || store.jobOpts(store.readConfig(), { opts: { workdir: repoPath } }).agent || "claude";
-  const key = agent === "claude" ? "model" : "agentModel";
-  const pick = String(model || own[key] || "").trim();
-  if (pick) own[key] = await agents.checkModel(agent, pick);
+  const pin = pinWorker({ opts: { ...own, workdir: repoPath } });
+  const key = pin.agent === "claude" ? "model" : "agentModel";
+  const asked = String(model || own[key] || "").trim();
+  if (asked) pin[key] = await agents.checkModel(pin.agent, asked);
   const t = title ? String(title).replace(/^#+\s*/, "").slice(0, 80).trim() : tasks.titleFrom(text);
   const id = tasks.newTaskId(t);
   // `<prefix>/<slug>`; two tasks with the same title get `-2`, `-3`… (createWorktree).
@@ -818,9 +824,7 @@ async function spawnTask({ repo, title, brief, branch, unique = false, base = ""
   // Its mode: the one named (`bridge spawn --mode`), else with relay on in its
   // project its agent's working mode in place of your default (jobs.startMode).
   const named = store.sanitizeJobOpts({ permissionMode: mode }).permissionMode;
-  // Unnamed, it gets its project's agent, pinned: changing that later moves
-  // the orchestrator and new workers, never one mid-task.
-  run.opts = { ...own, agent, workdir: wt.worktree };
+  run.opts = { ...own, ...pin, workdir: wt.worktree };
   const chosen = named || jobs.startMode(run, store.readConfig());
   if (chosen) run.opts.permissionMode = chosen;
   store.appendMessage(run, { role: "user", text: message || text, ...(schedule ? { schedule } : {}) });
@@ -942,8 +946,8 @@ async function prepareSlack(runId, { title: hint = "" } = {}) {
   tasks.writeMeta(runId, { kind: "task", title, repo: repoPath, worktree: wt.worktree, branch: wt.branch, base: wt.base, from: wt.from, status: "new", ...(wt.adopted ? { adopted: wt.adopted } : {}) });
   run.kind = "task";
   run.opts = { ...store.sanitizeJobOpts(run.opts), workdir: wt.worktree };
-  // Its project's agent, pinned — same as spawnTask.
-  if (!run.opts.agent) run.opts.agent = store.jobOpts(store.readConfig(), run).agent || "claude";
+  // Its project's workers' agent and model, pinned — same as spawnTask.
+  if (!run.opts.agent) run.opts = { ...run.opts, ...pinWorker(run) };
   const chosen = jobs.startMode(run, store.readConfig());
   if (chosen) run.opts.permissionMode = chosen;
   store.saveRun(run);
@@ -1864,7 +1868,7 @@ module.exports = {
   start,
   clear,
   ensureOrchestrator,
-  setProjectAgent,
+  updateProject,
   importChat,
   plan,
   spawnTask,
