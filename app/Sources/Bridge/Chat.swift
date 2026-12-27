@@ -1199,12 +1199,7 @@ struct Composer: View {
     /// ⌘L and friends focus the open chat's composer, not every pane's.
     func focusIfOpen() { if runId == model.openId { focused = true } }
 
-    func value(_ key: String) -> JSON {
-        let own = model.runData(runId)["opts"][key]
-        // On its project's agent, not Settings': that agent's own default model (store.js jobOpts).
-        if own.isNull, key == "agentModel", model.agentFor(runId).rawValue != (model.config["followup"]["agent"].nonEmpty ?? "claude") { return JSON(any: "") }
-        return own.isNull ? model.config["followup"][key] : own
-    }
+    func value(_ key: String) -> JSON { model.runOpt(runId, key) }
 
     /// Agent and model change together. Switching agents mid-session hands
     /// the work over: the next agent's first turn opens with a briefing.
