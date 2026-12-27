@@ -1282,6 +1282,9 @@ final class TriggerController: ObservableObject {
     var monitor: Any? = nil
     var attach: (Attachment) -> Void = { _ in }
     var onReturn: ((SendMode) -> Void)? = nil
+    /// The faded next prompt shown in the empty editor: ⇥ takes it (true), esc waves it off (false).
+    var suggestion = ""
+    var onSuggestion: ((Bool) -> Void)? = nil
 
     /// ↑ ↓ ↩ ⇥ esc while a menu is open; ⌘V attaches images and files;
     /// ↩ ⌘↩ ⌥↩ send (when the editor sends), ⇧↩ is a new line;
@@ -1293,6 +1296,10 @@ final class TriggerController: ObservableObject {
         let mods = e.modifierFlags.intersection([.command, .option, .shift, .control])
         if mods == .command, e.charactersIgnoringModifiers == "v", let items = Attachment.fromPasteboard() {
             withAnimation(M.snappy) { items.forEach(attach) }
+            return nil
+        }
+        if active == nil, !suggestion.isEmpty, tv.string.isEmpty, mods.isEmpty, e.keyCode == 48 || e.keyCode == 53, let onSuggestion {
+            onSuggestion(e.keyCode == 48)
             return nil
         }
         if active == nil, let onReturn, e.keyCode == 36 || e.keyCode == 76, !tv.hasMarkedText() {
@@ -1337,6 +1344,9 @@ struct PromptEditor: View {
     var focused: FocusState<Bool>.Binding
     /// Set where ↩ sends (a chat's composer); unset, ↩ is a new line.
     var onReturn: ((SendMode) -> Void)? = nil
+    /// A suggested next prompt, shown faded in place of the placeholder while the editor is empty (Suggest.swift).
+    var suggestion = ""
+    var onSuggestion: ((Bool) -> Void)? = nil
     let attach: (Attachment) -> Void
     @StateObject private var ctl = TriggerController()
     @ObservedObject private var data = ComposerData.shared
@@ -1348,10 +1358,7 @@ struct PromptEditor: View {
         let _ = bind(items)
         VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .topLeading) {
-                if text.isEmpty {
-                    Text(placeholder).font(T.ui(fontSize)).foregroundStyle(T.text3).lineLimit(2).padding(.horizontal, 5.z).padding(.top, 1)
-                        .allowsHitTesting(false)
-                }
+                if text.isEmpty { hint }
                 TextEditor(text: native)
                     .font(T.ui(fontSize))
                     .scrollContentBackground(.hidden)
@@ -1388,6 +1395,22 @@ struct PromptEditor: View {
         .onDisappear { if let m = ctl.monitor { NSEvent.removeMonitor(m); ctl.monitor = nil } }
     }
 
+    /// The placeholder, or the suggestion in its place with the key that takes it.
+    @ViewBuilder var hint: some View {
+        if suggestion.isEmpty {
+            Text(placeholder).font(T.ui(fontSize)).foregroundStyle(T.text3).lineLimit(2).padding(.horizontal, 5.z).padding(.top, 1)
+                .allowsHitTesting(false)
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: 6.z) {
+                Text(suggestion).font(T.ui(fontSize)).foregroundStyle(T.text3).lineLimit(3)
+                KeyCap(key: "Tab").fixedSize()
+            }
+            .padding(.horizontal, 5.z).padding(.top, 1)
+            .allowsHitTesting(false)
+            .help("Tab takes the suggestion, esc or typing waves it off")
+        }
+    }
+
     /// The text view hands back an NSString-backed string, which SwiftUI
     /// compares character by character on every key: a big paste stalled
     /// typing. A native copy compares as fast as memory.
@@ -1415,6 +1438,8 @@ struct PromptEditor: View {
         ctl.choose = { item in choose(item) }
         ctl.attach = attach
         ctl.onReturn = onReturn
+        ctl.suggestion = suggestion
+        ctl.onSuggestion = onSuggestion
         // Only when it is out of range: a @Published set always redraws, so
         // resetting 0 to 0 with no menu open re-ran this body in a loop.
         if ctl.highlight > 0, ctl.highlight >= items.count { DispatchQueue.main.async { ctl.highlight = 0 } }

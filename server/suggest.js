@@ -123,12 +123,25 @@ function oneShot(agent, model, prompt) {
     child.on("error", (e) => reject(e));
     child.on("close", (code) => {
       clearTimeout(timer);
-      if (code !== 0) return reject(new Error(err.trim().split("\n").pop() || `exit ${code}`));
+      if (code !== 0) return reject(new Error(failure(out, err) || `exit ${code}`));
       resolve(answerOf(agent, out));
     });
     child.stdin.on("error", () => {});
     child.stdin.end(stdin);
   });
+}
+
+/** Why a CLI failed: an error event on stdout (Codex's --json), else stderr's last error line. */
+function failure(out, err) {
+  for (const line of out.split("\n").reverse()) {
+    try {
+      const e = JSON.parse(line);
+      const m = e.type === "error" ? e.message : e.is_error ? e.result : "";
+      if (m) return String(m);
+    } catch {}
+  }
+  const lines = err.trim().split("\n");
+  return lines.filter((l) => /error/i.test(l)).pop() || lines.pop();
 }
 
 /** The answer's text and usage out of each CLI's output. */
@@ -141,14 +154,16 @@ function answerOf(agent, out) {
       try {
         const e = JSON.parse(line);
         if (e.type === "item.completed" && e.item && e.item.type === "agent_message") text = e.item.text || text;
-        if (e.type === "turn.completed" && e.usage) usage = e.usage;
+        if (e.type === "turn.completed" && e.usage) usage = { input: e.usage.input_tokens || 0, output: e.usage.output_tokens || 0, cacheRead: e.usage.cached_input_tokens || 0, cacheWrite: 0 };
       } catch {}
     }
     return { text, usage };
   }
   try {
     const r = JSON.parse(out.trim().split("\n").pop());
-    return { text: String(r.result || ""), usage: r.usage || null, cost: Number(r.total_cost_usd) || 0 };
+    const u = r.usage || {};
+    const usage = { input: u.input_tokens || u.inputTokens || 0, output: u.output_tokens || u.outputTokens || 0, cacheRead: u.cache_read_input_tokens || u.cacheReadTokens || 0, cacheWrite: u.cache_creation_input_tokens || u.cacheWriteTokens || 0 };
+    return { text: String(r.result || ""), usage, cost: Number(r.total_cost_usd) || 0 };
   } catch {
     return { text: "" };
   }
@@ -210,4 +225,4 @@ async function ask(runId, config = store.readConfig()) {
   }
 }
 
-module.exports = { setFocus, shown, on, ask, keep, scrub, tidy, recentPrompts, promptFor };
+module.exports = { setFocus, shown, on, ask, keep, scrub, tidy, oneShot, recentPrompts, promptFor };

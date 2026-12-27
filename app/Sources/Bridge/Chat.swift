@@ -1039,11 +1039,18 @@ struct Composer: View {
             text.v = draft
             ComposerSnapshots.run(model: model, run: runId) { t in text.v = t }
         }
-        .onChange(of: text.v) { if draft != text.v { model.drafts[runId] = text.v } }
+        .onChange(of: text.v) {
+            if draft != text.v { model.drafts[runId] = text.v }
+            if !text.v.isEmpty { model.dismissSuggestion(runId) }
+        }
+        .onChange(of: text.v.isEmpty && items.isEmpty, initial: true) { model.suggestFocus(runId, $1) }
         .onChange(of: draft) { if text.v != draft { text.v = draft } }
         .onChange(of: model.focusComposer, focusIfOpen)
         .onChange(of: focused) { if focused { model.composerFocus = runId } else if model.composerFocus == runId { model.composerFocus = nil } }
-        .onDisappear { if model.composerFocus == runId { model.composerFocus = nil } }
+        .onDisappear {
+            if model.composerFocus == runId { model.composerFocus = nil }
+            model.suggestFocus(runId, false)
+        }
         .onChange(of: model.focusPanel, initial: true) {
             guard model.focusPanel, runId == model.panelRun else { return }
             model.focusPanel = false
@@ -1068,10 +1075,18 @@ struct Composer: View {
 
     var editor: some View {
         PromptEditor(text: $text.v, placeholder: placeholder,
-                     source: .run(runId), exclude: runId, focused: $focused, onReturn: { send($0) }) { a in
+                     source: .run(runId), exclude: runId, focused: $focused, onReturn: { send($0) },
+                     suggestion: items.isEmpty ? model.suggestion(runId) : "", onSuggestion: takeSuggestion) { a in
             if !items.contains(where: { $0.id == a.id }) { add(a) }
         }
         .padding(.horizontal, 12.z).padding(.top, 12.z)
+    }
+
+    /// ⇥ puts the suggestion in the box to edit or send; esc waves it off.
+    func takeSuggestion(_ take: Bool) {
+        let s = model.suggestion(runId)
+        model.dismissSuggestion(runId)
+        if take { text.v = s }
     }
 
     /// Narrow, only what the box is for: the keys and triggers are in the tooltips and the hint.

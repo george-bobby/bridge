@@ -792,6 +792,13 @@ final class AppModel {
     }
 
     var drafts: [String: String] = [:]
+    /// Prompt suggestions as they arrive, by chat (Suggest.swift).
+    var suggestions: [String: Suggestion] = [:]
+    /// Replies whose suggestion was taken or waved off.
+    var waved: Set<String> = []
+    /// Chats on screen with an empty composer, and whether the server has heard (Suggest.swift).
+    @ObservationIgnored var suggestShown: Set<String> = []
+    @ObservationIgnored var suggestPost: Task<Void, Never>? = nil
     var attachments: [String: [Attachment]] = [:]
     /// Messages you queued behind a chat's running turn (server jobs.queueOf).
     var queues: [String: [JSON]] = [:]
@@ -1778,7 +1785,7 @@ final class AppModel {
 
     func handle(_ name: String, _ d: JSON) {
         switch name {
-        case "state": applyState(d)
+        case "state": applyState(d); postSuggestFocus()
         case "restart": restart = d
         case "runs":
             // Animate only when a row arrives, so the list makes room for it;
@@ -1809,6 +1816,7 @@ final class AppModel {
         case "mobile": ConnectStore.shared.changed(d)
         case "schedules": ScheduleStore.shared.changed(d)
         case "queue": withAnimation(M.snappy) { queues[d["runId"].string] = d["queue"].array }
+        case "suggestion": suggestions[d["runId"].string] = Suggestion(msgId: d["msgId"].string, text: d["text"].string)
         case "delta":
             // Tokens stream at dozens a second: patched into the chat held
             // here, never a re-fetch, and no badge recount.
