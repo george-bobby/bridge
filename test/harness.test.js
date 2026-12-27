@@ -2767,6 +2767,7 @@ test("Memory › Clean up: one chat in the project's main checkout, opened again
   // The project's name goes into the brief, so it carries the stub's directive: a turn that runs a while.
   const proj = (await api("POST", "/api/projects", { path: dir, name: "notes stub:wait=3" })).project;
   assert.equal((await api("POST", "/api/memory/cleanup", { project: "nope" })).ok, false);
+  assert.deepEqual((await api("GET", "/api/inbox")).memoryRemovals, { deletes: 0, merged: 0 }, "what Approve All's confirmation counts");
   const [a, b] = await Promise.all([api("POST", "/api/memory/cleanup", { project: proj.id }), api("POST", "/api/memory/cleanup", { project: proj.id })]);
   assert.equal(a.ok, true, a.error);
   assert.equal(b.taskId, a.taskId, "a double click starts one");

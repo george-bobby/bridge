@@ -830,8 +830,8 @@ final class AppModel {
     /// card.
     func decideMemory(_ p: JSON, approve: Bool) async {
         await act {
-            try await API.post("/api/memory/\(approve ? "approve" : "discard")", ["project": p["project"].string, "name": p["name"].string])
-            self.say("\(approve ? "Approved" : "Discarded") \(p["name"].string)")
+            let out = try await API.post("/api/memory/\(approve ? "approve" : "discard")", ["project": p["project"].string, "name": p["name"].string])
+            self.say("\(approve ? "Approved" : "Discarded") \(p["name"].string)\(out["trashed"].nonEmpty == nil ? "" : "; what it removed is in the Trash")")
         }
     }
     func openImport(into project: String? = nil) {

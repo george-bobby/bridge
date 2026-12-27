@@ -536,6 +536,7 @@ extension AppModel {
         let left = approve ? memoryProposals.filter { !$0["problem"].string.isEmpty } : []
         let names: [String] = items.map { p in "\(AppModel.whose(p)) · \(p["desc"].nonEmpty ?? p["name"].string)" }
         var detail: String = approve ? "Each goes into its project's memory, which every agent reads." : "No agent will see them. This can't be undone."
+        if approve, let removes = AppModel.removes(inbox["memoryRemovals"]) { detail += " \(removes)" }
         detail += "\n\n\(AppModel.listed(names))"
         if !left.isEmpty {
             let why: [String] = left.map { p in "\(AppModel.whose(p)) · \(p["name"].string): \(p["problem"].string.components(separatedBy: ": ")[0])" }
@@ -558,12 +559,21 @@ extension AppModel {
                 var said: String = done > 0 ? "\(verb) \(AppModel.memories(done))" : "Nothing \(verb.lowercased())"
                 if skipped > 0 { said += "; \(skipped) left to fix" }
                 if gone > 0 { said += "; \(gone) already decided" }
+                if !out["trashed"].array.isEmpty { said += "; what it removed is in the Trash" }
                 self.say(said)
             }
         }
     }
 
     private static func memories(_ n: Int) -> String { n == 1 ? "1 memory" : "\(n) memories" }
+
+    /// What Approve All takes out of the memory (the server's `memoryRemovals`), or nil when nothing.
+    private static func removes(_ r: JSON) -> String? {
+        let deletes = r["deletes"].int, merged = r["merged"].int
+        let parts: [String] = (deletes > 0 ? ["deletes \(memories(deletes))"] : []) + (merged > 0 ? ["merges \(memories(merged)) into others"] : [])
+        guard !parts.isEmpty else { return nil }
+        return "It \(parts.joined(separator: " and ")), moving \(deletes + merged == 1 ? "it" : "them") to the Trash."
+    }
     private static func whose(_ p: JSON) -> String { p["projectName"].nonEmpty ?? p["project"].string }
 
     /// Five lines at most, each cut to fit the alert, then how many more.

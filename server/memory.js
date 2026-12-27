@@ -17,7 +17,9 @@
  *
  * A proposal can also delete a memory (`action: delete`), fold others into
  * itself (`merges: a.md, b.md`) or replace the index (`.proposed/MEMORY.md`):
- * what Memory › Clean up (prompts/memory.md) proposes.
+ * what Memory › Clean up (prompts/memory.md) proposes. Approving one moves
+ * the files it removes to the Trash (`trashBin`), never deletes them: data/
+ * has no history to restore a bad clean-up from.
  */
 
 const fs = require("fs");
@@ -204,7 +206,7 @@ function removeFromIndex(text, name) {
  * of the same name, if it amends one) and listed in the index. `text` is the
  * proposal as you last edited it.
  */
-function approve(projectId, name, text) {
+function approve(projectId, name, text, bin = trashBin(projectId)) {
   const from = resolve(projectId, name, true);
   if (!fs.existsSync(from)) throw new Error(`no such proposal: ${name}`);
   const body = typeof text === "string" ? text : fs.readFileSync(from, "utf8");
@@ -216,22 +218,57 @@ function approve(projectId, name, text) {
   if (action === "index") save(file, newIndex(dir, body));
   else if (action === "delete") {
     // Already gone (merged away first): only its index line is left to drop.
-    fs.rmSync(file, { force: true });
+    bin(file);
     save(path.join(dir, "MEMORY.md"), removeFromIndex(readIndex(dir), name));
   } else {
     if (!meta.desc) throw new Error("frontmatter needs a description: it is what the index line says");
     if (!TYPES.includes(meta.type)) throw new Error(`frontmatter needs metadata.type of ${TYPE_LIST}`);
+    // The Trash first: one that can't take a file stops the approve before anything changed.
+    for (const m of merges) bin(resolve(projectId, m));
     save(file, plain(body));
-    let index = addToIndex(readIndex(dir), { name, title: indexTitle(meta), hook: meta.desc });
-    for (const m of merges) {
-      fs.rmSync(resolve(projectId, m), { force: true });
-      index = removeFromIndex(index, m);
-    }
-    save(path.join(dir, "MEMORY.md"), index);
+    save(path.join(dir, "MEMORY.md"), merges.reduce(removeFromIndex, addToIndex(readIndex(dir), { name, title: indexTitle(meta), hook: meta.desc })));
   }
   fs.rmSync(from, { force: true });
   connect(); // a first memory puts Default in the pointers
-  return { name, action, approvedAt: Math.floor(Date.now() / 1000) };
+  return { name, action, approvedAt: Math.floor(Date.now() / 1000), trashed: bin.dir() };
+}
+
+const WHERE_FROM = "Where these came from.txt";
+
+/**
+ * Where one clean-up's deleted and merged-away memories go: a folder in the
+ * Trash, made at the first file, named for the project and the time, with a
+ * list of each file's original path to put it back from. `bin(file)` moves
+ * one there (nothing when it's already gone) and throws when it can't, so
+ * nothing is lost; `bin.dir()` is the folder, or "" while it's empty.
+ */
+function trashBin(projectId) {
+  let dir = "";
+  const bin = (file) => {
+    if (!fs.existsSync(file)) return;
+    if (!dir) {
+      const d = new Date();
+      const two = (n) => String(n).padStart(2, "0");
+      // Local time, as Finder shows it: "Bridge memory bridge 2026-12-27 12-52-49".
+      const stamp = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())} ${two(d.getHours())}-${two(d.getMinutes())}-${two(d.getSeconds())}`;
+      const base = path.join(home(), ".Trash", `Bridge memory ${projectId} ${stamp}`);
+      dir = base;
+      for (let n = 2; fs.existsSync(dir); n++) dir = `${base} ${n}`;
+      fs.mkdirSync(dir, { recursive: true });
+      fs.writeFileSync(path.join(dir, WHERE_FROM), "Each memory here came from:\n");
+    }
+    const to = path.join(dir, path.basename(file));
+    try {
+      fs.renameSync(file, to);
+    } catch (e) {
+      if (e.code !== "EXDEV") throw e;
+      fs.copyFileSync(file, to);
+      fs.rmSync(file);
+    }
+    fs.appendFileSync(path.join(dir, WHERE_FROM), `${path.basename(file)}: ${file}\n`);
+  };
+  bin.dir = () => dir;
+  return bin;
 }
 
 /** A proposed index as written, once every file it lists exists; a memory it
@@ -280,7 +317,10 @@ function withType(text, type) {
 function bulk(action, items) {
   if (action !== "approve" && action !== "discard") throw new Error("bulk is approve or discard");
   const now = new Map(pending().map((p) => [`${p.project}/${p.name}`, p]));
-  const out = { done: 0, skipped: [], gone: 0 };
+  const out = { done: 0, skipped: [], gone: 0, trashed: [] };
+  // One Trash folder per project for the whole Approve All.
+  const bins = new Map();
+  const binOf = (project) => bins.get(project) || bins.set(project, trashBin(project)).get(project);
   // A new index goes last, once the memories it lists are in.
   const ordered = [...items].sort((a, b) => (a.name === "MEMORY.md") - (b.name === "MEMORY.md"));
   for (const { project, name } of ordered) {
@@ -290,7 +330,7 @@ function bulk(action, items) {
     else if (action === "approve" && p.problem) out.skipped.push({ project, name, problem: p.problem });
     else {
       try {
-        if (action === "approve") approve(project, name);
+        if (action === "approve") approve(project, name, undefined, binOf(project));
         else discard(project, name);
         out.done++;
       } catch (e) {
@@ -298,6 +338,7 @@ function bulk(action, items) {
       }
     }
   }
+  out.trashed = [...bins.values()].map((b) => b.dir()).filter(Boolean);
   return out;
 }
 
@@ -331,6 +372,14 @@ function problem(meta, body, live, it, known) {
   if (!TYPES.includes(meta.type)) return `"${meta.type}" isn't a memory type: ${pick}`;
   if (live !== null && live.trim() === body.trim()) return "Unchanged: same as the memory it would replace";
   return "";
+}
+
+/** What Approve All would take out of the memory (each to the Trash): the
+ *  memories it deletes and those it merges into others, over the proposals
+ *  it approves, those without a problem. */
+function removals(rows) {
+  const ok = rows.filter((p) => !p.problem);
+  return { deletes: ok.filter((p) => p.action === "delete").length, merged: ok.reduce((n, p) => n + p.merges.length, 0) };
 }
 
 /** Every project's pending proposals, newest first: the Memory page's Requests. */
@@ -488,4 +537,4 @@ function link() {
   if (json.autoMemoryEnabled !== false) save(settings, JSON.stringify({ ...json, autoMemoryEnabled: false }, null, 2));
 }
 
-module.exports = { ROOT, dirOf, list, read, write, approve, discard, setType, bulk, remove, block, connect, addToIndex, pending, scan };
+module.exports = { ROOT, dirOf, list, read, write, approve, discard, setType, bulk, remove, block, connect, addToIndex, pending, removals, scan };

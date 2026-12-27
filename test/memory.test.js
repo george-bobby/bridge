@@ -144,7 +144,7 @@ test("Approve All and Discard All act on what was counted, skip what has a probl
   assert.deepEqual(memory.pending().map((p) => p.name).sort(), ["loose.md", "project-later.md"]);
   assert.match(memory.read(id, "MEMORY.md").text, /- \[A\]\(project-a\.md\) — A\n- \[B\]\(project-b\.md\) — B\n$/);
 
-  assert.deepEqual(memory.bulk("discard", items), { done: 1, skipped: [], gone: 4 }, "discard drops one with a problem too");
+  assert.deepEqual(memory.bulk("discard", items), { done: 1, skipped: [], gone: 4, trashed: [] }, "discard drops one with a problem too");
   assert.deepEqual(memory.pending().map((p) => p.name), ["project-later.md"], "one that came after the count stays");
   memory.discard(id, "project-later.md");
   memory.remove(id, "project-a.md");
@@ -223,7 +223,7 @@ test("Clean up's proposals: delete, merge and a new index approve and discard wi
   memory.discard(id, "project-gone.md");
   // Approve All: the index last, whatever order the app counted them in.
   const out = memory.bulk("approve", ["MEMORY.md", "project-old.md", "project-stash.md"].map((name) => ({ project: id, name })));
-  assert.deepEqual(out, { done: 3, skipped: [], gone: 0 });
+  assert.deepEqual([out.done, out.skipped, out.gone, out.trashed.length], [3, [], 0, 1], "one Trash folder for what the merge and the delete took");
   assert.deepEqual(["project-old.md", "project-stash-race.md", "project-stash.md", "project-demo.md"].map(live), [false, false, true, true]);
   assert.doesNotMatch(memory.read(id, "project-stash.md").text, /merges:/, "the memory keeps no merge note");
   assert.match(memory.read(id, "project-stash.md").text, /Commit work in progress/);
@@ -242,4 +242,50 @@ test("Clean up's proposals: delete, merge and a new index approve and discard wi
   memory.approve(id, "project-demo.md");
   assert.doesNotMatch(index(), /project-demo/);
   memory.remove(id, "project-stash.md");
+});
+
+test("what a clean-up deletes or merges away goes to one Trash folder per Approve All, with where each came from", () => {
+  const trash = path.join(HOME, ".Trash");
+  const bins = () => (fs.existsSync(trash) ? fs.readdirSync(trash).filter((n) => n.startsWith(`Bridge memory ${id} `)) : []);
+  fs.rmSync(trash, { recursive: true, force: true });
+  for (const n of ["project-a.md", "project-b.md", "project-c.md", "project-d.md"]) {
+    propose(n, topic(n.slice(0, -3), `About ${n.slice(0, -3)}`, `Body of ${n}.`));
+    memory.approve(id, n);
+  }
+  propose("project-a.md", "---\nname: project-a\ndescription: Stale\naction: delete\n---\n");
+  propose("project-b.md", `---\nname: project-b\ndescription: B and C\nmerges: project-c.md\nmetadata:\n  type: project\n---\nBoth.\n`);
+  propose("project-new.md", topic("project-new", "New", "New."));
+  propose("project-odd.md", "---\nname: project-odd\ndescription: Would go, but has a problem\naction: delete\n---\n");
+  assert.deepEqual(memory.removals(memory.pending()), { deletes: 1, merged: 1 }, "what Approve All's confirmation counts: not the delete it skips");
+
+  const out = memory.bulk("approve", ["project-a.md", "project-b.md", "project-new.md"].map((name) => ({ project: id, name })));
+  assert.equal(out.done, 3);
+  assert.equal(bins().length, 1, "one folder for the whole Approve All");
+  assert.deepEqual(out.trashed, [path.join(trash, bins()[0])]);
+  const bin = out.trashed[0];
+  assert.deepEqual(fs.readdirSync(bin).sort(), ["Where these came from.txt", "project-a.md", "project-c.md"]);
+  assert.match(fs.readFileSync(path.join(bin, "project-c.md"), "utf8"), /Body of project-c\.md/, "the file as it was");
+  const dir = memory.dirOf(id);
+  assert.equal(fs.readFileSync(path.join(bin, "Where these came from.txt"), "utf8"), `Each memory here came from:\nproject-a.md: ${path.join(dir, "project-a.md")}\nproject-c.md: ${path.join(dir, "project-c.md")}\n`);
+  assert.deepEqual(["project-a.md", "project-c.md"].map((n) => fs.existsSync(path.join(dir, n))), [false, false]);
+  memory.discard(id, "project-odd.md");
+
+  // One approve is a folder of its own; an approve that removes nothing makes none.
+  propose("project-d.md", "---\nname: project-d\ndescription: Stale too\naction: delete\n---\n");
+  assert.equal(memory.approve(id, "project-d.md").trashed.startsWith(path.join(trash, `Bridge memory ${id} `)), true);
+  assert.equal(bins().length, 2);
+  propose("project-b.md", topic("project-b", "B, trimmed", "Shorter."));
+  assert.equal(memory.approve(id, "project-b.md").trashed, "");
+  assert.equal(bins().length, 2);
+
+  // No Trash to move it to: the approve fails and nothing changes.
+  propose("project-new.md", "---\nname: project-new\ndescription: Gone\naction: delete\n---\n");
+  fs.rmSync(trash, { recursive: true, force: true });
+  fs.writeFileSync(trash, "not a folder");
+  const index = memory.read(id, "MEMORY.md").text;
+  assert.throws(() => memory.approve(id, "project-new.md"));
+  assert.deepEqual([fs.existsSync(path.join(dir, "project-new.md")), memory.read(id, "MEMORY.md").text, memory.pending().some((p) => p.name === "project-new.md")], [true, index, true]);
+  fs.rmSync(trash);
+  memory.discard(id, "project-new.md");
+  for (const n of ["project-b.md", "project-new.md"]) memory.remove(id, n);
 });
