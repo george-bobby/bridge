@@ -65,7 +65,7 @@
  *                             answer is logged as `post` and `said`
  *
  * A message written mid-turn steers it, like Claude: during a wait it is read
- * at the wait's end (echoed back with --replay-user-messages, then "Steered:
+ * at the wait's end, during a poll at its next call (echoed back with --replay-user-messages, then "Steered:
  * <text>"); otherwise it runs as a further turn once this one's result is out.
  * An `interrupt` control request ends a wait at once, as an aborted turn
  * (error_during_execution); background work runs on. A prompt asked once
@@ -283,7 +283,16 @@ async function turn(said) {
   }
   if (d.poll) {
     const end = Date.now() + Number([].concat(d.poll)[0]) * 1000;
-    for (let i = 1; Date.now() < end && !interrupted; i++) await spell(`tp${i}`, 200, "sleep 590; gh pr checks 1");
+    // A steer is read at the loop's next step, as an agent reads one after its tool call.
+    steerBox = [];
+    for (let i = 1; Date.now() < end && !interrupted; i++) {
+      await spell(`tp${i}`, 200, "sleep 590; gh pr checks 1");
+      for (const t of steerBox.splice(0)) {
+        echo(t);
+        say(`Steered: ${t}`);
+      }
+    }
+    steerBox = null;
   }
   if (interrupted) {
     interrupted = false;

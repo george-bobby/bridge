@@ -223,8 +223,8 @@ struct SendRow: View {
 }
 
 /// Messages queued behind the running turn, over the composer: they go
-/// together as one turn once this one ends (an orchestrator's go into it after
-/// 10 min, where the agent takes a steer; yours never). Edit in place, remove, or send now.
+/// together as one turn once this one ends, never steered in by themselves.
+/// Edit in place, remove, steer one into the turn, or interrupt and send.
 struct QueueStrip: View {
     @Environment(AppModel.self) var model
     let runId: String

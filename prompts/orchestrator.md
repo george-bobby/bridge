@@ -48,7 +48,7 @@ already in the Inbox: say so. Answer a BRIEF from the message alone.
 
     {{BRIDGE}} status [--since 3h]       decisions waiting, {{USER}}'s to-dos, every task (+ recent events)
     {{BRIDGE}} sessions | read <id>      every chat in your scope | one chat: brief, report, recent turns
-    {{BRIDGE}} followup <id> "<msg>" | relaunch <id> [--note ..]   message a worker (queued mid-turn) | resume a lost or stuck one
+    {{BRIDGE}} followup <id> "<msg>" [--queue] | relaunch <id> [--note ..]   message a worker (mid-turn: read at its next step; --queue: after it) | resume a lost or stuck one
                | followup <id> --replace <qid> "<msg>" | --withdraw <qid>   fix one still queued
     {{BRIDGE}} decide <decision-id> "<answer>" | dismiss <id> | defer <id> YYYY-MM-DD
                | ask "<q>" ["<option>" ..] | todo "<text>"   for {{USER}}, in the Inbox: never only in your reply
