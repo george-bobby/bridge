@@ -56,7 +56,7 @@ function describe(text, file) {
     return m[1] === '"' ? m[2].replace(/\\(["\\])/g, "$1") : m[2].replace(/''/g, "'");
   };
   const heading = (text.match(/^#\s+(.+)$/m) || [, ""])[1].trim();
-  return { title: field("name") || heading || file.replace(/\.md$/, ""), heading, desc: field("description"), type: field("type"), action: field("action"), merges: field("merges") };
+  return { title: field("name") || heading || file.replace(/\.md$/, ""), heading, desc: field("description"), type: field("type"), action: field("action"), merges: field("merges"), cleanup: field("cleanup") === "true" };
 }
 
 const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*\.md$/;
@@ -70,11 +70,13 @@ function intent(name, meta, live) {
   return { action: merges.length ? "merge" : live ? "update" : "add", merges };
 }
 
-/** A proposal's text as the memory keeps it: without `action` and `merges`. */
+/** A proposal's text as the memory keeps it: without `action`, `merges` and `cleanup`. */
 function plain(text) {
   const end = text.startsWith("---\n") ? text.indexOf("\n---", 4) : -1;
   if (end < 0) return text;
-  return `---\n${text.slice(4, end + 1).replace(/^[ \t]*(action|merges):.*\n/gm, "")}${text.slice(end + 1)}`;
+  const fm = text.slice(4, end + 1).replace(/^[ \t]*(action|merges|cleanup):.*\n/gm, "");
+  // Nothing left (an index marked only `cleanup: true`): no frontmatter at all.
+  return fm.trim() ? `---\n${fm}${text.slice(end + 1)}` : text.slice(end + 5).replace(/^\n/, "");
 }
 
 /** The files an index's entries link to. */
@@ -215,7 +217,14 @@ function approve(projectId, name, text, bin = trashBin(projectId)) {
   const file = resolve(projectId, name);
   const meta = describe(body, name);
   const { action, merges } = intent(name, meta, fs.existsSync(file));
-  if (action === "index") save(file, newIndex(dir, body));
+  // A clean-up's (`cleanup: true`, or a delete, merge or index only it
+  // proposes): the versions it replaces go to the Trash too, the index as it
+  // was before the first of them.
+  if (meta.cleanup || action === "delete" || action === "merge" || action === "index") {
+    bin(path.join(dir, "MEMORY.md"), { keep: true });
+    if (action !== "index" && action !== "delete") bin(file, { keep: true });
+  }
+  if (action === "index") save(file, newIndex(dir, plain(body)));
   else if (action === "delete") {
     // Already gone (merged away first): only its index line is left to drop.
     bin(file);
@@ -240,12 +249,15 @@ const WHERE_FROM = "Where these came from.txt";
  * Trash, made at the first file, named for the project and the time, with a
  * list of each file's original path to put it back from. `bin(file)` moves
  * one there (nothing when it's already gone) and throws when it can't, so
- * nothing is lost; `bin.dir()` is the folder, or "" while it's empty.
+ * nothing is lost; `bin(file, {keep: true})` copies the version a clean-up is
+ * about to replace, once per folder. `bin.dir()` is the folder, or "" while
+ * it's empty.
  */
 function trashBin(projectId) {
   let dir = "";
-  const bin = (file) => {
-    if (!fs.existsSync(file)) return;
+  const kept = new Set();
+  const bin = (file, { keep = false } = {}) => {
+    if (!fs.existsSync(file) || (keep && kept.has(file))) return;
     if (!dir) {
       const d = new Date();
       const two = (n) => String(n).padStart(2, "0");
@@ -257,15 +269,22 @@ function trashBin(projectId) {
       fs.mkdirSync(dir, { recursive: true });
       fs.writeFileSync(path.join(dir, WHERE_FROM), "Each memory here came from:\n");
     }
-    const to = path.join(dir, path.basename(file));
-    try {
-      fs.renameSync(file, to);
-    } catch (e) {
-      if (e.code !== "EXDEV") throw e;
+    // A second version of one name (kept, then merged away): "x 2.md".
+    let to = path.join(dir, path.basename(file));
+    for (let n = 2; fs.existsSync(to); n++) to = path.join(dir, path.basename(file).replace(/\.md$/, ` ${n}.md`));
+    if (keep) {
       fs.copyFileSync(file, to);
-      fs.rmSync(file);
+      kept.add(file);
+    } else {
+      try {
+        fs.renameSync(file, to);
+      } catch (e) {
+        if (e.code !== "EXDEV") throw e;
+        fs.copyFileSync(file, to);
+        fs.rmSync(file);
+      }
     }
-    fs.appendFileSync(path.join(dir, WHERE_FROM), `${path.basename(file)}: ${file}\n`);
+    fs.appendFileSync(path.join(dir, WHERE_FROM), `${path.basename(to)}: ${file}${keep ? " (the version before the clean-up)" : ""}\n`);
   };
   bin.dir = () => dir;
   return bin;
