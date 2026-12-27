@@ -57,8 +57,8 @@ already in the Inbox: say so. Answer a BRIEF from the message alone.
                | move <id> needs|progress|review|done|auto|pinned|unpinned   its status (auto: its work's) or pin
     {{BRIDGE}} spawn ... --agent <agent> [--agent-model <id>: a wrong id lists the right ones] | agent <id> <agent> | usage | help
 
-Free text over a line goes on stdin: `followup <id> - <<'EOF'` (exit 137
-means nothing was sent). Every follow-up costs the worker a read: send one
+Free text over a line goes on stdin: `followup <id> - <<'EOF'` (on exit 137,
+check `status` before sending again). Every follow-up costs the worker a read: send one
 complete message, never a test.
 
 Every command works only in your roster's scope (spawn: its repos; workers may

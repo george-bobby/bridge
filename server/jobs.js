@@ -1020,7 +1020,9 @@ const fromLine = (m) => (m.role !== "user" ? "" : m.by ? "[from the orchestrator
 function takePending(runId, { steer = false } = {}) {
   const q = pending.get(runId);
   if (!q || !q.length) return null;
-  const cut = steer ? q.findIndex((m) => alone(m) || yours(m)) : alone(q[0]) ? 1 : q.findIndex(alone);
+  let cut = steer ? q.findIndex((m) => alone(m) || yours(m)) : alone(q[0]) ? 1 : q.findIndex(alone);
+  // Notes that only ride along never make a turn of their own: one that must go alone goes first, and they wait for the next.
+  if (!steer && cut > 0 && q.slice(0, cut).every((m) => m.quiet)) return takeOne(runId, cut);
   const all = q.splice(0, cut < 0 ? q.length : cut);
   if (!q.length) pending.delete(runId);
   if (!all.length) return null;
@@ -1028,6 +1030,13 @@ function takePending(runId, { steer = false } = {}) {
   const text = all.length === 1 ? all[0].text : all.map((m) => `${fromLine(m)}${m.text}`).join("\n\n---\n\n");
   const lead = all.find((m) => m.role === "user") || all[0];
   return { text, label: lead.label, role: lead.role, schedule: all[0].schedule || "", items: all };
+}
+
+function takeOne(runId, at) {
+  const q = pending.get(runId);
+  const [m] = q.splice(at, 1);
+  queueChanged(runId);
+  return { text: m.text, label: m.label, role: m.role, schedule: m.schedule || "", items: [m] };
 }
 
 /**
@@ -1047,7 +1056,7 @@ function steerQueued(after, now = Date.now()) {
     if (!first || now - first.at < after) continue;
     if (!job.live || !job.steer || job.stopped || job.interrupting || (job.idle && job.idle()) || (job.asks && job.asks.size) || waits(runId)) continue;
     const next = takePending(runId, { steer: true });
-    if (next) job.steer(next.text);
+    if (next) job.steer(next.text, next.items);
   }
 }
 
@@ -1120,18 +1129,20 @@ function editQueued(runId, id, text, { by = "" } = {}) {
   return true;
 }
 
-/** Steer a message you queued into the running turn now (the strip's Steer): out of the queue, read at the turn's next step. */
-function steerItem(runId, id) {
+/** Steer a message you queued into the running turn now (the strip's Steer): out of the queue, read at the turn's next step.
+ *  `turn`: the reply the strip showed running; another turn since is no match. */
+function steerItem(runId, id, turn = "") {
   const q = pending.get(runId) || [];
   const i = q.findIndex((m) => m.id === id && m.role === "user");
   if (i < 0) throw new Error("that message has already gone out");
   const job = running.get(runId);
   if (!job || !job.live || !job.steer || job.stopped || job.interrupting || (job.idle && job.idle())) throw new Error("no turn running here takes a steer: send it now instead");
+  if (turn && job.msgId !== turn) throw new Error("that turn has ended: the message stays queued for the next");
   if (alone(q[i])) throw new Error("a slash command or a schedule's run only opens a turn: it waits for the next one");
   const [m] = q.splice(i, 1);
   if (!q.length) pending.delete(runId);
   queueChanged(runId);
-  job.steer(m.text);
+  job.steer(m.text, [m]);
   return { steered: true };
 }
 
@@ -2022,13 +2033,26 @@ function wire(child, runId, msgId, kind, gate = null) {
     push({ blockStart: { i: s.i, step } });
   };
   if (owner && owner.live) {
-    owner.steer = (text) => {
+    // `items`: the queue's records it carries (steerQueued, steerItem), given back as they were if it's never read.
+    owner.steer = (text, items = null) => {
       const i = addStep({ kind: "steer", text, state: "sent" });
-      owner.steers.push({ text, i, read: false, seq: ++steerSeq });
+      owner.steers.push({ text, i, read: false, seq: ++steerSeq, items });
       // Behind the turn's own prompt, which waits for its checkpoint.
       (owner.gate || Promise.resolve()).then(() => (owner.sendSteer ? owner.sendSteer(text) : writeLine(child, { type: "user", message: { role: "user", content: text } })));
     };
   }
+  /* Back to the queue, ahead of what's there (among other returns in the order
+   * sent): a steer the session refused, or queued records it never read. They
+   * keep their ids and sender, so Edit and an orchestrator's correction still
+   * find them. */
+  const giveBack = (s) => {
+    const back = s.items ? s.items.map((m) => ({ ...m, refused: s.seq })) : [{ id: crypto.randomUUID().slice(0, 8), text: s.text, label: "follow-up", role: "user", at: Date.now(), refused: s.seq }];
+    const q = pending.get(runId) || [];
+    const at = q.findIndex((x) => !x.refused || x.refused > s.seq);
+    q.splice(at < 0 ? q.length : at, 0, ...back);
+    pending.set(runId, q);
+    queueChanged(runId);
+  };
   const onEcho = (text) => {
     const s = owner && (owner.steers || []).find((x) => !x.read && x.text === text);
     if (!s) return;
@@ -2214,12 +2238,7 @@ function wire(child, runId, msgId, kind, gate = null) {
       if (!s) return;
       s.read = true;
       if (s.i >= 0) steerAt(s, "unread");
-      // Ahead of what was queued, among refused steers in the order they were sent.
-      const q = pending.get(runId) || [];
-      const at = q.findIndex((x) => !x.refused || x.refused > s.seq);
-      q.splice(at < 0 ? q.length : at, 0, { id: crypto.randomUUID().slice(0, 8), text: s.text, label: "follow-up", role: "user", at: Date.now(), refused: s.seq });
-      pending.set(runId, q);
-      queueChanged(runId);
+      giveBack(s);
       return;
     }
     if (ev.type === "system" && ev.subtype === "background_tasks_changed") {
@@ -2428,7 +2447,7 @@ function wire(child, runId, msgId, kind, gate = null) {
         owner.live = false;
         clearTimeout(owner.linger);
       }
-      if (interrupted && pending.has(runId)) {
+      if (interrupted && pendingCount(runId)) {
         keptOpen = true;
         owner.live = !!owner.steer;
       } else endInput();
@@ -2500,13 +2519,13 @@ function wire(child, runId, msgId, kind, gate = null) {
       });
       bus.broadcast("run-updated", { runId });
       // A queued message goes into this process now, not after its background work.
-      if (keptOpen && pending.has(runId)) setImmediate(() => drain(runId));
+      if (keptOpen && pendingCount(runId)) setImmediate(() => drain(runId));
       // Kept open with nothing queued, its turns are over: what relay held for an orchestrator can't wait for the process to exit.
       else if (keptOpen && owner && owner.role === "orchestrator") {
         const was = owner;
         const turn = owner.msgId;
         // Still this process and this reply, nothing queued: a turn that started meanwhile (rebind) keeps what relay holds for it.
-        setImmediate(() => running.get(runId) === was && was.msgId === turn && !pending.has(runId) && events.emit("idle", { runId, role: was.role }));
+        setImmediate(() => running.get(runId) === was && was.msgId === turn && !pendingCount(runId) && events.emit("idle", { runId, role: was.role }));
       }
     }
   }
@@ -2516,8 +2535,13 @@ function wire(child, runId, msgId, kind, gate = null) {
     if (!job || job !== owner) return;
     running.delete(runId);
     clearTimeout(job.linger);
-    // A steer the session never got to: say so rather than leave it "sent".
-    for (const s of job.steers || []) if (!s.read && s.i >= 0) steerAt(s, "unread");
+    // A steer the session never got to: say so rather than leave it "sent";
+    // queued records it carried go back to the queue for the next turn.
+    for (const s of job.steers || []) {
+      if (s.read) continue;
+      if (s.i >= 0) steerAt(s, "unread");
+      if (s.items) giveBack(s);
+    }
     if ([...(job.asks || new Map()).values()].some((e) => !NOT_PERMISSION.has(e.tool))) inboxChanged();
     // Told after the run file is settled (below), via setImmediate, so the
     // watcher reads the final state.

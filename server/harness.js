@@ -1038,7 +1038,10 @@ function correct(id, qid, text, by) {
   if (text === "") throw new Error("empty follow-up");
   if (text && text.length > 20000) throw new Error("follow-up too long");
   if (!jobs.editQueued(id, qid, text, { by })) throw new Error(`no follow-up ${qid} of yours is queued in ${id}: it has gone out, or was never yours`);
-  tasks.appendEvent({ taskId: id, name: text == null ? "followup-withdrawn" : "followup-replaced", text: text == null ? qid : `${qid}: ${one(text, 200)}` });
+  // Done once the queue changed: a log line that can't be written doesn't make it a failure.
+  try {
+    tasks.appendEvent({ taskId: id, name: text == null ? "followup-withdrawn" : "followup-replaced", text: text == null ? qid : `${qid}: ${one(text, 200)}` });
+  } catch {}
   return text == null ? { withdrawn: qid } : { replaced: qid, queued: true, id: qid };
 }
 

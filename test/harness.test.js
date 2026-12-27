@@ -2077,6 +2077,19 @@ test("you steer a message you queued from the strip: out of the queue, into the 
   assert.equal(all[0].state, "done", "the turn ran on");
 });
 
+test("a queued message steered in but refused goes back to the queue as it was: ahead of the rest, still the orchestrator's", async () => {
+  const t = await spawnTask("codex refuses a queued one", "stub:wait=5\nstub:steerlate", { opts: { agent: "codex" } });
+  const orch = (await api("POST", `/api/projects/${(await api("GET", "/api/projects")).projects.find((p) => p.path === REPO).id}/orchestrator`, {})).runId;
+  await waitFor(() => fs.existsSync(ENV.STUB_LOG) && stubLines(t.taskId).some((l) => l.rpc === "turn/start"), 10000, "the turn running");
+  const qid = /id (\w+)/.exec(cliAs({ BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: orch }, "followup", t.taskId, "steer me").out)[1];
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "and mine", mode: "queue" })).queued, true);
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/queue/${qid}/steer`, { turn: "m-older" })).status, 409, "not the turn the strip showed");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/queue/${qid}/steer`, {})).steered, true);
+  await waitFor(() => stubLines(t.taskId).some((l) => typeof l.prompt === "string" && l.prompt.includes("and mine")), 20000, "the next turn");
+  await waitFor(idle(t.taskId), 15000, "idle");
+  assert.equal(stubLines(t.taskId).filter((l) => typeof l.prompt === "string").pop().prompt, "[from the orchestrator]\nsteer me\n\n---\n\n[from Alex]\nand mine");
+});
+
 test("a message never jumps the queue, even when nothing runs to drain it", async () => {
   // A usage limit leaves what's queued waiting (another turn would hit it too).
   const t = await spawnTask("queue stuck", "stub:wait=2\nstub:limit");
@@ -2391,6 +2404,22 @@ test("a report rewritten with nothing new isn't relayed again; a new status is",
   assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "stub:tldr=CI is green.\nstub:question=Merge it now?" })).ok, true);
   const woke = await waitFor(async () => (((await api("GET", `/api/runs/${orch}`)).run || {}).messages || []).filter((m) => m.role === "relay" && m.text.includes(t.taskId)).at(1), 15000, "the question relayed");
   assert.match(woke.text, /Pushed the fix; CI runs\.[\s\S]*---[\s\S]*CI is green\.[\s\S]*open questions: 1/);
+  await waitFor(idle(orch), 15000, "orchestrator idle");
+
+  // A note that rides along never opens a turn: a message that must go alone (a slash command) goes first, and the note waits.
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "stub:tldr=Rebased." })).ok, true);
+  await waitFor(() => eventsOf(t.taskId).filter((e) => e.name === "relay-quiet").length === 2, 15000, "a second quiet relay");
+  await waitFor(idle(t.taskId), 15000, "worker idle");
+  const before2 = stubLines(orch).filter((l) => typeof l.prompt === "string").length;
+  assert.equal((await api("POST", `/api/runs/${orch}/followup`, { text: "/review" })).ok, true);
+  await waitFor(idle(orch), 15000, "orchestrator idle");
+  await new Promise((r) => setTimeout(r, 800));
+  const sent = stubLines(orch).filter((l) => typeof l.prompt === "string").slice(before2).map((l) => l.prompt);
+  assert.equal(sent.length, 1, sent.join(" | "));
+  assert.match(sent[0], /^\/review/, "the slash command alone, the quiet note not a turn of its own");
+  assert.equal((await api("POST", `/api/runs/${orch}/followup`, { text: "where are we?" })).ok, true);
+  await waitFor(async () => stubLines(orch).filter((l) => typeof l.prompt === "string").length > before2 + 1, 15000, "the next turn");
+  assert.match(stubLines(orch).filter((l) => typeof l.prompt === "string").pop().prompt, /Rebased\.[\s\S]*where are we\?/, "the note rides with it");
   await waitFor(idle(orch), 15000, "orchestrator idle");
 
   assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "stub:report=blocked" })).ok, true);

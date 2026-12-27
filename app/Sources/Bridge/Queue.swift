@@ -26,8 +26,10 @@ extension AppModel {
     }
 
     /// Steer it into the running turn now: read at its next step, nothing stopped.
+    /// Names the turn on screen, so one that has ended since doesn't take it.
     func steerQueued(_ runId: String, _ id: String) async {
-        await act { try await API.post("/api/runs/\(API.q(runId))/queue/\(API.q(id))/steer") }
+        let turn = runData(runId)["messages"].array.last { $0["role"].string == "assistant" && $0["state"].string == "running" }?["id"].string ?? ""
+        await act { try await API.post("/api/runs/\(API.q(runId))/queue/\(API.q(id))/steer", ["turn": turn]) }
     }
 
     /// Cursor's "send now": stop the running turn and send this one next.
@@ -48,7 +50,7 @@ enum SendKeys {
     static func choices(live: Bool, steers: Bool) -> [SendChoice] {
         var during: [SendChoice] = []
         if steers { during.append(SendChoice(title: "Steer", mode: .steer, keys: ["↩"], icon: "arrow.turn.down.right", tint: T.accent, detail: "The agent reads it mid-turn, at its next step")) }
-        during.append(SendChoice(title: "Queue", mode: .queue, keys: steers ? ["⌘↩"] : ["↩", "⌘↩"], icon: "clock", tint: T.yellow, detail: "Runs as its own turn after this one"))
+        during.append(SendChoice(title: "Queue", mode: .queue, keys: steers ? ["⌘↩"] : ["↩", "⌘↩"], icon: "clock", tint: T.yellow, detail: "Goes after this one, with anything else queued"))
         during.append(SendChoice(title: "Interrupt and Send", mode: .interrupt, keys: ["⌥↩"], icon: "bolt.fill", tint: T.orange, detail: "Stops this turn and sends it now"))
         guard !live else { return during }
         return [SendChoice(title: "Send", mode: .steer, keys: ["↩"], icon: "arrow.up", tint: T.accent, detail: "Starts a turn with this message")] + during.map { $0.dimmed() }

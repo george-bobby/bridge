@@ -792,9 +792,9 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
         const reason = r.stopReason || "end_turn";
         // Devin cancels the turn when Bridge stops it (SIGTERM): the stop says how it ended.
         if (reason === "cancelled") return p.close();
-        const end = () => (reason === "end_turn" ? result() : result({ subtype: reason, result: said.trim() || before || DEVIN_STOPS[reason] || "Devin stopped before the end of the turn" }));
+        if (reason !== "end_turn") stop = reason;
         if (!steering) return end();
-        held = end;
+        held = true;
         return [];
       }),
       ...early.splice(0).flatMap(steerNow),
@@ -807,15 +807,18 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
   // so nothing steered is cut off, and each is echoed back as read with it.
   const early = []; // steers sent before the prompt was out
   let steering = 0;
-  let held = null; // the turn's end, waiting for the steers' answers
+  let held = false; // the turn has ended, waiting for the steers' answers
+  let stop = ""; // a stop reason other than end_turn, the prompt's or a steer's (one that ran a turn of its own)
+  const end = () => (stop ? result({ subtype: stop, result: said.trim() || before || DEVIN_STOPS[stop] || "Devin stopped before the end of the turn" }) : result());
   const steerNow = (t) => {
     steering++;
     return call("session/prompt", { sessionId: sid, prompt: [{ type: "text", text: t }] }, (r, e) => {
       steering--;
-      const out = e ? [{ type: "system", subtype: "steer_refused", text: t }] : r.stopReason === "cancelled" ? [] : [{ type: "user", message: { role: "user", content: t } }];
+      const reason = (r && r.stopReason) || "end_turn";
+      if (!e && reason !== "end_turn" && reason !== "cancelled") stop = reason;
+      const out = e ? [{ type: "system", subtype: "steer_refused", text: t }] : reason === "cancelled" ? [] : [{ type: "user", message: { role: "user", content: t } }];
       if (steering || !held) return out;
-      const end = held;
-      held = null;
+      held = false;
       return [...out, ...end()];
     });
   };

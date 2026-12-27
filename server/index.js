@@ -957,7 +957,7 @@ async function handle(req, res) {
       if (req.method === "DELETE" && !queueMatch[3]) return sendJson(res, 200, { ok: jobs.editQueued(id, qid, null) });
       if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "method not allowed" });
       const body = JSON.parse((await readBody(req)) || "{}");
-      if (queueMatch[3] === "/steer") return sendJson(res, 200, { ok: true, ...jobs.steerItem(id, qid) });
+      if (queueMatch[3] === "/steer") return sendJson(res, 200, { ok: true, ...jobs.steerItem(id, qid, String(body.turn || "")) });
       if (queueMatch[3]) {
         const item = jobs.queueOf(id).find((m) => m.id === qid);
         if (!item) throw new Error("that message has already gone out");
@@ -1048,8 +1048,9 @@ async function handle(req, res) {
         const body = JSON.parse((await readBody(req)) || "{}");
         const why = outOfScope(body);
         if (why) return sendJson(res, 403, { ok: false, error: why });
-        const text = String(body.text || "").trim();
+        // A replacement's text comes as `replacement`, never `text`: a server without corrections refuses it as empty rather than sending it as new.
         const fix = { replace: String(body.replace || ""), withdraw: String(body.withdraw || "") };
+        const text = String((fix.replace ? body.replacement : body.text) || "").trim();
         if (!text && !fix.withdraw) throw new Error("empty follow-up");
         if (text.length > 20000) throw new Error("follow-up too long");
         // The composer sends what it is showing along with the message, so the

@@ -15,7 +15,7 @@
  *   bridge read <id>                          any chat: briefing, report, recent turns, transcript path
  *   bridge followup <id> "<message>"          queued if the worker is mid-turn (prints its queue id); all queued goes as one turn
  *   bridge followup <id> --replace <qid> "<message>" | --withdraw <qid>   (orchestrator only) fix your own queued one before it goes
- *   bridge relaunch <id> [--note "<text>"]   resume a lost worker; a stuck one (Inbox › Stuck) has its turn stopped first
+ *   bridge relaunch <id> [--note "<text>"|--file <f>]   resume a lost worker; a stuck one (Inbox › Stuck) has its turn stopped first
  *   bridge declare waiting|resumed|phase "<text>"   (task from $BRIDGE_TASK_ID, or --task <id>)
  *   bridge plan set "<item>" "<item>" … | plan add "<item>" | plan start|done|skip <n> | plan clear
  *   bridge artifact <file> [--title "<t>"]   (workers only) show a file rendered beside your chat (html, svg, mmd, md, image, pdf); it follows your edits
@@ -71,7 +71,8 @@ async function call(method, p, body, { lost = "" } = {}) {
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch (e) {
-    die(`${lost}the dashboard isn't reachable at ${baseUrl()} (${e.cause ? e.cause.code || e.message : e.message}). Start it: npm start`);
+    // No answer: the request may still have landed, so it never says "nothing was sent".
+    die(`${lost ? "it may or may not have gone through (check \`bridge status\` before sending again): " : ""}the dashboard isn't reachable at ${baseUrl()} (${e.cause ? e.cause.code || e.message : e.message}). Start it: npm start`);
   }
   const out = await res.json().catch(() => ({}));
   if (!res.ok || out.ok === false) die(`${lost}${out.error || `HTTP ${res.status}`}`, res.status === 409 ? 3 : 1);
@@ -101,7 +102,10 @@ function parse(argv) {
 
 /** Free text: `--file <f>`, `-` for stdin, else the words as given. */
 function text(words, flags = {}) {
-  if (typeof flags.file === "string") return fs.readFileSync(flags.file, "utf8").trim();
+  if (flags.file !== undefined) {
+    if (typeof flags.file !== "string" || !flags.file) die("--file needs a path");
+    return fs.readFileSync(flags.file, "utf8").trim();
+  }
   if (words.length === 1 && words[0] === "-") return fs.readFileSync(0, "utf8").trim();
   return words.join(" ");
 }
@@ -257,22 +261,28 @@ async function main() {
       const at = `/api/runs/${encodeURIComponent(pos[0])}/followup`;
       const lost = "nothing was sent: ";
       if (flags.withdraw !== undefined) {
-        if (typeof flags.withdraw !== "string") die(usage);
+        if (typeof flags.withdraw !== "string" || !flags.withdraw) die(usage);
         await call("POST", at, { withdraw: flags.withdraw, by: BY }, { lost: "nothing was withdrawn: " });
         return console.log(`withdrawn: ${flags.withdraw} won't be sent`);
       }
       const msg = text(pos.slice(1), flags);
       if (!msg) die(`${lost}no message. ${usage}`);
-      if (flags.replace !== undefined && typeof flags.replace !== "string") die(usage);
-      const out = await call("POST", at, { text: msg, mode: "queue", by: BY, ...(flags.replace ? { replace: flags.replace } : {}) }, { lost });
-      if (out.replaced) return console.log(`replaced: ${out.replaced} now says the new text (${msg.length} characters)`);
+      if (flags.replace !== undefined) {
+        if (typeof flags.replace !== "string" || !flags.replace) die(usage);
+        // As `replacement`: a server without corrections refuses it (no text) rather than sending it as new.
+        const out = await call("POST", at, { replace: flags.replace, replacement: msg, by: BY }, { lost: "nothing was replaced: " });
+        if (!out.replaced) die("the dashboard didn't replace it: restart Bridge's server (npm restart) and try again");
+        return console.log(`replaced: ${out.replaced} now says the new text (${msg.length} characters)`);
+      }
+      const out = await call("POST", at, { text: msg, mode: "queue", by: BY }, { lost });
+      if (out.compacted || out.cleared) return console.log(out.cleared ? "cleared: no turn started" : out.native ? "compacting: a turn started" : "compacted: the next turn starts a fresh session from a summary; no turn started");
       const n = out.position > 1 ? `, ${out.position} in line` : "";
       console.log(out.held ? `queued (id ${out.id}): delivered once Bridge's server has restarted` : out.queued ? `queued (id ${out.id}${n}): goes with the worker's next turn${BY ? `, or into this one after 10 min; --replace ${out.id} or --withdraw ${out.id} until then` : ""}` : `sent (${msg.length} characters): a turn started now`);
       return;
     }
     case "relaunch": {
       if (!pos[0]) die("relaunch <id>");
-      await call("POST", `/api/tasks/${encodeURIComponent(pos[0])}/relaunch`, { note: typeof flags.note === "string" ? text([flags.note]) : "", by: BY });
+      await call("POST", `/api/tasks/${encodeURIComponent(pos[0])}/relaunch`, { note: flags.file !== undefined ? text([], flags) : typeof flags.note === "string" ? text([flags.note]) : "", by: BY });
       console.log("relaunched");
       return;
     }
@@ -306,8 +316,10 @@ async function main() {
     case "dismiss": {
       if (!pos[0]) die(`${cmd} <decision-id>${cmd === "decide" ? ' "<answer>"' : ""}`);
       const action = cmd === "dismiss" ? "dismiss" : "answer";
-      if (cmd === "decide" && !pos[1] && !flags.file) die('decide <decision-id> "<answer>"|-|--file <f>');
-      const out = await call("POST", `/api/decisions/${encodeURIComponent(pos[0])}`, { action, answer: text(pos.slice(1), flags), by: DECIDER });
+      const answer = cmd === "decide" ? text(pos.slice(1), flags) : "";
+      // An empty answer would approve an action request: never from a file or stdin that came back empty.
+      if (cmd === "decide" && !answer) die('decide <decision-id> "<answer>"|-|--file <f>: no answer given');
+      const out = await call("POST", `/api/decisions/${encodeURIComponent(pos[0])}`, { action, answer, by: DECIDER });
       console.log(`${out.decision.id} ${out.decision.state}${out.decision.deliveredAs ? ` (${out.decision.deliveredAs})` : ""}`);
       return;
     }
@@ -350,7 +362,7 @@ async function main() {
       // The orchestrator's hands on other chats; the server checks they're in its scope.
       if (process.env.BRIDGE_ROLE !== "orchestrator" || !process.env.BRIDGE_TASK_ID) die(`${cmd} is the orchestrator's: ask the user to do it from the app`);
       const usage = { archive: "archive <id> [--delete-worktree]", unarchive: "unarchive <id>", stop: "stop <id>", rename: 'rename <id> "<title>"', move: "move <id> needs|progress|review|done|auto|pinned|unpinned" }[cmd];
-      if (!pos[0] || (cmd === "rename" && !pos[1]) || (cmd === "move" && !["pinned", "unpinned"].includes(pos[1]) && !Object.hasOwn(MOVES, pos[1] || ""))) die(usage);
+      if (!pos[0] || (cmd === "rename" && !pos[1] && !flags.file) || (cmd === "move" && !["pinned", "unpinned"].includes(pos[1]) && !Object.hasOwn(MOVES, pos[1] || ""))) die(usage);
       const at = `/api/runs/${encodeURIComponent(pos[0])}`;
       const by = process.env.BRIDGE_TASK_ID;
       if (cmd === "move") {
@@ -364,7 +376,9 @@ async function main() {
         return console.log(out.stopped ? "stopped" : "nothing running");
       }
       if (cmd === "rename") {
-        const out = await call("POST", `${at}/title`, { by, title: text(pos.slice(1)) });
+        const title = text(pos.slice(1), flags);
+        if (!title) die(usage);
+        const out = await call("POST", `${at}/title`, { by, title });
         return console.log(`renamed: ${out.title}`);
       }
       const out = await call("POST", `${at}/archive`, { by, archived: cmd === "archive", deleteWorktree: !!flags["delete-worktree"] });
