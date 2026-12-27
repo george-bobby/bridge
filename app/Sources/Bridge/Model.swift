@@ -120,8 +120,6 @@ struct Project: Identifiable, Hashable {
     var root: Bool { j["root"].bool }
     /// Its workers' outcomes go to its orchestrator (`AppModel.setRelay`).
     var relay: Bool { j["relay"].bool }
-    /// Its orchestrator's and new workers' agent; "" follows Settings' default.
-    var agent: String { j["agent"].string }
     /// Its Linear team set to None: no tickets, no issue affordances on its sessions.
     var noLinear: Bool { j["linear"].string == "none" }
     var shortPath: String { path.hasPrefix(NSHomeDirectory()) ? "~" + path.dropFirst(NSHomeDirectory().count) : path }
@@ -991,17 +989,38 @@ final class AppModel {
         return "Orchestrator · \(p.name)"
     }
 
-    /// The agent a project's orchestrator and new workers run on (store.js `jobOpts`).
-    func defaultAgent(project id: String?) -> AgentKind {
-        AgentKind.of(id.flatMap { project($0)?.j["agent"].nonEmpty } ?? config["followup"]["agent"].nonEmpty ?? "claude")
+    /// The agent and model a project's new workers, or its orchestrator, run on
+    /// (store.js `jobOpts`): its own pick, else Settings'. A model "" is the agent's own default:
+    /// an agent picked with no model runs that, except Claude (no Default), which takes Settings'.
+    func projectPick(_ id: String?, orchestrator: Bool = false) -> (agent: AgentKind, model: String) {
+        let d = config["followup"], global = d["agent"].nonEmpty ?? "claude"
+        let own = id.flatMap { project($0)?.j["agents"][orchestrator ? "orchestrator" : "worker"] } ?? .null
+        let agent = own["agent"].nonEmpty ?? global
+        return (AgentKind.of(agent), own["model"].nonEmpty ?? (agent == "claude" ? d["model"].string : own["agent"].nonEmpty == nil && agent == global ? d["agentModel"].string : ""))
     }
 
-    /// A chat's agent: its own pick, else its project's; an orchestrator always its project's.
-    func agentFor(_ runId: String) -> AgentKind {
-        let run = runData(runId)
-        let pid = isOrchestratorRun(runId) ? project(ofOrchestrator: runId) : run["project"].nonEmpty ?? sessions.first { $0.id == runId }?.project
-        if !isOrchestratorRun(runId), let own = run["opts"]["agent"].nonEmpty { return AgentKind.of(own) }
-        return defaultAgent(project: pid)
+    func defaultAgent(project id: String?, orchestrator: Bool = false) -> AgentKind { projectPick(id, orchestrator: orchestrator).agent }
+
+    /// A chat's agent: its own pick, else its project's workers'; an orchestrator always its project's.
+    func agentFor(_ runId: String) -> AgentKind { AgentKind.of(runOpt(runId, "agent").string) }
+
+    /// A chat's job option as the server runs it (store.js `jobOpts`): its own
+    /// pick, over its project's agent and model, over Settings'. An orchestrator's
+    /// agent and model are always its project's, and a model goes with its agent.
+    func runOpt(_ runId: String, _ key: String) -> JSON {
+        let orch = isOrchestratorRun(runId), run = runData(runId)
+        let picks = ["agent", "model", "agentModel"].contains(key)
+        if !(orch && picks), !run["opts"][key].isNull { return run["opts"][key] }
+        guard picks else { return config["followup"][key] }
+        // A chat that names its agent but no model for it keeps what it ran: Settings', never its project's.
+        let named = !orch && run["opts"]["agent"].nonEmpty != nil
+        let pick = projectPick(named ? nil : orch ? project(ofOrchestrator: runId) : run["project"].nonEmpty ?? sessions.first { $0.id == runId }?.project, orchestrator: orch)
+        let agent = orch ? pick.agent : run["opts"]["agent"].nonEmpty.map(AgentKind.of) ?? pick.agent
+        switch key {
+        case "agent": return .str(agent.rawValue)
+        case "model": return pick.agent == .claude ? .str(pick.model) : config["followup"]["model"]
+        default: return .str(agent == pick.agent && agent != .claude ? pick.model : "")
+        }
     }
 
     /// The project an orchestrator's run id is for (projects.js `orchestratorId`).

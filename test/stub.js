@@ -9,6 +9,7 @@
  *   stub:you=<text>           (with report) add a "For you" item
  *   stub:action=<text>        (with report) add an action request
  *   stub:note=<text>          (with report) add a line to the summary (same status and asks)
+ *   stub:tldr=<text>          (with report) the TL;DR says that instead
  *   stub:keep                 (with report) an answer or approval leaves the report as it
  *                             was, its asks listed (else it reports ready-for-review)
  *   stub:noreport             end the turn without a report
@@ -64,7 +65,7 @@
  *                             answer is logged as `post` and `said`
  *
  * A message written mid-turn steers it, like Claude: during a wait it is read
- * at the wait's end (echoed back with --replay-user-messages, then "Steered:
+ * at the wait's end, during a poll at its next call (echoed back with --replay-user-messages, then "Steered:
  * <text>"); otherwise it runs as a further turn once this one's result is out.
  * An `interrupt` control request ends a wait at once, as an aborted turn
  * (error_during_execution); background work runs on. A prompt asked once
@@ -176,7 +177,7 @@ status: ${status}
 branch: stub-branch
 ---
 ## TL;DR
-Stub worker finished with ${status}.
+${d.tldr ? [].concat(d.tldr).join(" ") : `Stub worker finished with ${status}.`}
 
 ## Summary
 Did the stub thing.${d.note ? ` ${[].concat(d.note).join(" ")}` : ""}
@@ -283,7 +284,16 @@ async function turn(said) {
   }
   if (d.poll) {
     const end = Date.now() + Number([].concat(d.poll)[0]) * 1000;
-    for (let i = 1; Date.now() < end && !interrupted; i++) await spell(`tp${i}`, 200, "sleep 590; gh pr checks 1");
+    // A steer is read at the loop's next step, as an agent reads one after its tool call.
+    steerBox = [];
+    for (let i = 1; Date.now() < end && !interrupted; i++) {
+      await spell(`tp${i}`, 200, "sleep 590; gh pr checks 1");
+      for (const t of steerBox.splice(0)) {
+        echo(t);
+        say(`Steered: ${t}`);
+      }
+    }
+    steerBox = null;
   }
   if (interrupted) {
     interrupted = false;
@@ -682,7 +692,10 @@ function devin() {
   const usage = (input, output) => update({ sessionUpdate: "usage_update", used: input + output, size: 262144, _meta: { "cognition.ai/inputTokens": input, "cognition.ai/outputTokens": output, "cognition.ai/cachedReadTokens": 1000 } });
   const modes = { currentModeId: "accept-edits", availableModes: [] };
   const exec = (toolCallId, command) => update({ sessionUpdate: "tool_call", toolCallId, title: `Ran ${command}`, kind: "execute", rawInput: { command }, _meta: { "cognition.ai/inferenceToolName": "exec" } });
+  // A prompt sent mid-turn, as Devin takes one: read at the turn's next step, answered with its end.
+  let steers = null;
   async function prompt(id, text) {
+    steers = [];
     rpcLog({ prompt: text });
     // `/compact` answers at once and compacts after, as the real one does.
     if (text === "/compact") {
@@ -702,6 +715,7 @@ function devin() {
       if (!picked.startsWith("plan_")) {
         update({ sessionUpdate: "tool_call_update", toolCallId: "xp1", status: "failed", content: [{ type: "content", content: { type: "text", text: "Tool execution was rejected: User rejected this tool call" } }], _meta: { "cognition.ai/inferenceToolName": "exit_plan_mode", "cognition.ai/rejected": true } });
         words("Plan ready.");
+        steers = null;
         return rpcReply(id, { stopReason: "end_turn" });
       }
       modes.currentModeId = picked === "plan_bypass" ? "bypass" : "accept-edits";
@@ -733,10 +747,14 @@ function devin() {
     if (d.wait) await sleep(Number([].concat(d.wait)[0]) * 1000);
     posts(d);
     if (d.report && process.env.BRIDGE_REPORT) writeReport([].concat(d.report)[0], d);
+    for (const st of steers) words(`Steered: ${st.text} `);
     words("turn done.");
     usage(1500, 30);
     out({ jsonrpc: "2.0", method: "_cognition.ai/turn_stats", params: { sessionId: session, responseDimensions: [{ uid: "acu", kind: { type: "cumulativeMetric", value: 0.5 } }] } });
+    const read = steers;
+    steers = null;
     rpcReply(id, { stopReason: "end_turn" });
+    for (const st of read) rpcReply(st.id, { stopReason: "end_turn" });
   }
   const refuse = (id, code, message, data) => out({ jsonrpc: "2.0", id, error: { code, message, ...(data ? { data } : {}) } });
   rpcServer((m, p) => {
@@ -754,6 +772,10 @@ function devin() {
       session = p.sessionId;
       words("replayed from the last turn");
       rpcReply(m.id, { modes, configOptions: [] });
+    } else if (m.method === "session/prompt" && steers) {
+      const text = (p.prompt || []).map((b) => b.text).join("");
+      rpcLog({ steer: text });
+      steers.push({ id: m.id, text });
     } else if (m.method === "session/prompt") prompt(m.id, (p.prompt || []).map((b) => b.text).join(""));
     else {
       if (m.method === "session/set_mode") modes.currentModeId = p.modeId;
@@ -767,7 +789,7 @@ function cursor() {
   let prompt = "";
   process.stdin.setEncoding("utf8");
   process.stdin.on("data", (c) => (prompt += c));
-  process.stdin.on("end", () => {
+  process.stdin.on("end", async () => {
     rpcLog({ prompt });
     if (down() !== null) {
       process.stderr.write("Error: [unavailable] connect ECONNREFUSED 127.0.0.1:9\n");
@@ -776,6 +798,7 @@ function cursor() {
     const d = turnDirectives(prompt);
     const model = process.argv.includes("--model") ? process.argv[process.argv.indexOf("--model") + 1] : "Auto";
     out({ type: "system", subtype: "init", session_id: `cu-${process.pid}`, model });
+    if (d.wait) await sleep(Number([].concat(d.wait)[0]) * 1000);
     if (d.report && process.env.BRIDGE_REPORT) writeReport([].concat(d.report)[0], d);
     out({ type: "assistant", model_call_id: "mc1", message: { role: "assistant", content: [{ type: "text", text: "Cursor stub turn done." }] } });
     out({ type: "result", subtype: "success", is_error: false, result: "Cursor stub turn done.", duration_ms: 5, usage: { inputTokens: 10, outputTokens: 5 } });

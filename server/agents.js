@@ -803,17 +803,46 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
   const go = () => {
     live = true;
     const init = { type: "system", subtype: "init", session_id: sid, bridgeAgent: "devin", ...(model ? { model } : {}) };
-    return [init, ...call("session/prompt", { sessionId: sid, prompt: [{ type: "text", text }] }, (r, e) => {
-      if (e) return fail(e);
-      const reason = r.stopReason || "end_turn";
-      if (compact && reason === "end_turn") {
-        answered = true;
-        return compacted ? compacted.splice(0) : p.close();
-      }
-      // Devin cancels the turn when Bridge stops it (SIGTERM): the stop says how it ended.
-      if (reason === "cancelled") return p.close();
-      return reason === "end_turn" ? result() : result({ subtype: reason, result: said.trim() || before || DEVIN_STOPS[reason] || "Devin stopped before the end of the turn" });
-    })];
+    return [
+      init,
+      ...call("session/prompt", { sessionId: sid, prompt: [{ type: "text", text }] }, (r, e) => {
+        if (e) return fail(e);
+        const reason = r.stopReason || "end_turn";
+        if (compact && reason === "end_turn") {
+          answered = true;
+          return compacted ? compacted.splice(0) : p.close();
+        }
+        // Devin cancels the turn when Bridge stops it (SIGTERM): the stop says how it ended.
+        if (reason === "cancelled") return p.close();
+        if (reason !== "end_turn") stop = reason;
+        if (!steering) return end();
+        held = true;
+        return [];
+      }),
+      ...early.splice(0).flatMap(steerNow),
+    ];
+  };
+
+  // A prompt sent mid-turn is read at Devin's next step, and Devin answers it
+  // with the turn's own end; one that comes too late starts a turn of its own
+  // in the same session. Either way the turn's result waits for every answer,
+  // so nothing steered is cut off, and each is echoed back as read with it.
+  const early = []; // steers sent before the prompt was out
+  let steering = 0;
+  let held = false; // the turn has ended, waiting for the steers' answers
+  let stop = ""; // a stop reason other than end_turn, the prompt's or a steer's (one that ran a turn of its own)
+  const end = () => (stop ? result({ subtype: stop, result: said.trim() || before || DEVIN_STOPS[stop] || "Devin stopped before the end of the turn" }) : result());
+  const steerNow = (t) => {
+    steering++;
+    return call("session/prompt", { sessionId: sid, prompt: [{ type: "text", text: t }] }, (r, e) => {
+      steering--;
+      const reason = (r && r.stopReason) || "end_turn";
+      if (!e && reason !== "end_turn" && reason !== "cancelled") stop = reason;
+      const out = e ? [{ type: "system", subtype: "steer_refused", text: t }] : reason === "cancelled" ? [] : [{ type: "user", message: { role: "user", content: t } }];
+      if (steering || !held) return out;
+      held = false;
+      return [...out, ...end()];
+    });
   };
 
   const update = (u) => {
@@ -897,9 +926,9 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
     const ok = q.status === "completed";
     const out = ok ? [...p.close(), { type: "system", subtype: "compact_boundary", compact_metadata: { trigger: compact ? "manual" : "auto", pre_tokens: used, post_tokens: 0 } }] : [];
     if (!compact) return out;
-    const end = [...out, ...(ok ? result({ result: "" }) : result({ subtype: "error", result: `Devin couldn't compact the conversation (${q.status || "no reason given"})` }))];
-    if (answered) return end;
-    compacted = end;
+    const last = [...out, ...(ok ? result({ result: "" }) : result({ subtype: "error", result: `Devin couldn't compact the conversation (${q.status || "no reason given"})` }))];
+    if (answered) return last;
+    compacted = last;
     return [];
   };
 
@@ -936,6 +965,14 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
         if (d) acu = Number((d.kind || {}).value) || acu;
       }
       return [];
+    },
+    steer(t) {
+      if (resulted) return [{ type: "system", subtype: "steer_refused", text: t }];
+      if (!live) {
+        early.push(t);
+        return [];
+      }
+      return steerNow(t);
     },
     /** The turn's prompt, once its checkpoint is taken: the session opens now. */
     prompt(t) {

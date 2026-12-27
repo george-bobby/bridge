@@ -185,24 +185,29 @@ function applyOpts(id, opts) {
 }
 
 /**
- * An orchestrator runs on its project's agent, so an agent picked in its
- * composer sets the project's (harness.setProjectAgent) rather than the chat's.
- * Takes the agent (and, when it changes, its model) out of `clean`; true when
- * the project's agent changed.
+ * An orchestrator runs on its project's agent and model, so a pick in its
+ * composer sets the project's (harness.updateProject) rather than the chat's.
+ * Takes the agent and models out of `clean`; true when the project's changed.
  */
 function orchestratorPick(run, clean) {
-  if (!clean.agent || run.kind !== "orchestrator") return false;
-  const agent = clean.agent;
-  delete clean.agent;
-  // The agent it already runs on: only the model is the chat's own pick.
-  if (agent === (store.jobOpts(store.readConfig(), run).agent || "claude")) return false;
+  if (run.kind !== "orchestrator") return false;
+  const keys = ["agent", "model", "agentModel"].filter((k) => clean[k] !== undefined);
+  if (!keys.length) return false;
+  const now = store.jobOpts(store.readConfig(), run);
+  const agent = clean.agent || now.agent || "claude";
   const key = agent === "claude" ? "model" : "agentModel";
-  harness.setProjectAgent(run.project || projects.of(run), agent, clean[key]);
-  delete clean.model;
-  delete clean.agentModel;
-  bus.broadcast("projects", { projects: projects.withRoot() });
+  // Another agent without a model named: that agent's own default.
+  const model = clean[key] !== undefined ? clean[key] : agent === (now.agent || "claude") ? now[key] || "" : "";
+  for (const k of keys) delete clean[k];
+  if (agent === (now.agent || "claude") && model === (now[key] || "")) return false;
+  setOrchestrator(run, agent, model);
   return true;
 }
+
+const setOrchestrator = (run, agent, model) => {
+  harness.updateProject(run.project || projects.of(run), { agents: { orchestrator: { agent, model } } });
+  bus.broadcast("projects", { projects: projects.withRoot() });
+};
 
 /* ---------------------------------------------------------------- payload */
 
@@ -242,6 +247,12 @@ const server = http.createServer((req, res) => {
  */
 async function projectIdentity(body) {
   const out = { ...body };
+  // A model the agent doesn't list is refused, never run as its default.
+  if (body.agents !== undefined) {
+    const picks = projects.checkAgents(body.agents);
+    for (const pick of Object.values(picks)) if (pick && pick.model) await require("./agents").checkModel(pick.agent, pick.model);
+    out.agents = picks;
+  }
   if (body.github) {
     const g = typeof body.github === "string" ? { login: body.github } : body.github;
     out.github = await accounts.profile(String(g.login || ""), String(g.host || "github.com"));
@@ -752,15 +763,9 @@ async function handle(req, res) {
       if (req.method === "GET" && p === "/api/projects") out = { projects: all() };
       else if (req.method === "POST" && p === "/api/projects") out = { project: projects.add(body) };
       else if (m && req.method === "POST" && m[2]) out = { runId: harness.ensureOrchestrator(m[1]).runId };
-      else if (m && req.method === "POST" && body.agent !== undefined) {
-        // The agent moves its orchestrator too: through the one path that does both.
-        // The rest is checked first, so a bad value leaves the agent alone.
-        const { agent, ...rest } = body;
-        if (rest.mcp !== undefined) projects.checkMcp(rest.mcp);
-        harness.setProjectAgent(m[1], agent);
-        out = { project: Object.keys(rest).length ? projects.update(m[1], await projectIdentity(rest)) : projects.get(m[1]) };
-      } else if (m && req.method === "POST") {
-        out = { project: projects.update(m[1], await projectIdentity(body)) };
+      else if (m && req.method === "POST") {
+        // Through the one path that also moves its orchestrator to the agent picked for it.
+        out = { project: harness.updateProject(m[1], await projectIdentity(body)) };
         // Relay off: what it held for the project's orchestrator is yours now.
         if (body.relay === false) harness.release(projects.orchestratorId(m[1]));
       } else if (m && req.method === "DELETE") out = (projects.remove(m[1]), {});
@@ -947,8 +952,8 @@ async function handle(req, res) {
     return sendJson(res, 405, { ok: false, error: "method not allowed" });
   }
 
-  // --- a chat's queued messages: edit, remove, or send now (interrupting) ---
-  const queueMatch = p.match(/^\/api\/runs\/([^/]+)\/queue\/([\w-]+)(\/send)?$/);
+  // --- a chat's queued messages: edit, remove, steer into the turn, or send now (interrupting) ---
+  const queueMatch = p.match(/^\/api\/runs\/([^/]+)\/queue\/([\w-]+)(\/send|\/steer)?$/);
   if (queueMatch) {
     const id = store.safeId(decodeURIComponent(queueMatch[1]));
     const qid = queueMatch[2];
@@ -957,6 +962,7 @@ async function handle(req, res) {
       if (req.method === "DELETE" && !queueMatch[3]) return sendJson(res, 200, { ok: jobs.editQueued(id, qid, null) });
       if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "method not allowed" });
       const body = JSON.parse((await readBody(req)) || "{}");
+      if (queueMatch[3] === "/steer") return sendJson(res, 200, { ok: true, ...jobs.steerItem(id, qid, String(body.turn || "")) });
       if (queueMatch[3]) {
         const item = jobs.queueOf(id).find((m) => m.id === qid);
         if (!item) throw new Error("that message has already gone out");
@@ -1047,13 +1053,15 @@ async function handle(req, res) {
         const body = JSON.parse((await readBody(req)) || "{}");
         const why = outOfScope(body);
         if (why) return sendJson(res, 403, { ok: false, error: why });
-        const text = String(body.text || "").trim();
-        if (!text) throw new Error("empty follow-up");
+        // A replacement's text comes as `replacement`, never `text`: a server without corrections refuses it as empty rather than sending it as new.
+        const fix = { replace: String(body.replace || ""), withdraw: String(body.withdraw || "") };
+        const text = String((fix.replace ? body.replacement : body.text) || "").trim();
+        if (!text && !fix.withdraw) throw new Error("empty follow-up");
         if (text.length > 20000) throw new Error("follow-up too long");
         // The composer sends what it is showing along with the message, so the
         // job can never run under options you changed but that hadn't landed.
-        applyOpts(id, body.opts);
-        sendJson(res, 200, { ok: true, ...(await harness.followup(id, text, { mode: String(body.mode || "") })) });
+        if (!fix.replace && !fix.withdraw) applyOpts(id, body.opts);
+        sendJson(res, 200, { ok: true, ...(await harness.followup(id, text, { mode: String(body.mode || ""), by: byOf(body, req), ...fix })) });
       } catch (e) {
         sendJson(res, 409, { ok: false, error: String(e.message || e) });
       }
@@ -1105,9 +1113,8 @@ async function handle(req, res) {
         const run = store.loadRun(id);
         if (!run) throw new Error("unknown run");
         if (run.kind === "orchestrator") {
-          harness.setProjectAgent(run.project || projects.of(run), clean.agent, clean.agentModel);
-          bus.broadcast("projects", { projects: projects.withRoot() });
-          const after = store.loadRun(id).opts || {};
+          setOrchestrator(run, clean.agent, clean.agentModel);
+          const after = store.jobOpts(store.readConfig(), store.loadRun(id));
           return sendJson(res, 200, { ok: true, agent: clean.agent, model: clean.agent === "claude" ? after.model || "" : after.agentModel || "", queued: jobs.isRunning(id) });
         }
         const before = store.jobOpts(store.readConfig(), run).agent || "claude";
@@ -1508,6 +1515,7 @@ function proposalsChanged() {
 
 // The rules go into your home before any turn starts, so none carries them twice.
 rules.connect();
+projects.migrateAgents();
 
 // Every session died with the last process: settle what it left running
 // before the first render (and, on the first boot with seen times, seed
