@@ -94,10 +94,10 @@ import SwiftUI
     /// stays blank until a hand scroll. The second pass scrolls with the
     /// rows there measured. A message rather than the empty `end` spacer, so
     /// the target is a row the stack has to measure and draw.
-    func toEnd(_ proxy: ScrollViewProxy? = nil, count n: Int? = nil, animation: Animation? = nil) {
+    func toEnd(_ proxy: ScrollViewProxy? = nil, count n: Int? = nil) {
         guard let p = proxy ?? self.proxy else { return }
         let n = n ?? count
-        let go = { withAnimation(animation) { if n > 0 { p.scrollTo(n - 1, anchor: .bottom) } else { p.scrollTo("end", anchor: .bottom) } } }
+        let go = { if n > 0 { p.scrollTo(n - 1, anchor: .bottom) } else { p.scrollTo("end", anchor: .bottom) } }
         go()
         DispatchQueue.main.async { go() }
     }
@@ -156,17 +156,31 @@ import SwiftUI
             }
             return
         }
-        // Not laid out yet (an older message), or far from the end: change
-        // what's laid out first, then scroll once those rows are there.
-        if t.map({ window.widen(to: $0) }) ?? window.toTail() {
+        // Off the end from here, and off where the reader was: the rows laid
+        // out for the jump are no new content for `toEnd` to follow, nor
+        // rows above `top` for the scroll position to hold the view under.
+        pinned = t
+        following = t == nil
+        if top != nil { top = nil }
+        // Lay out from the target on (loaded by now), or the end alone, then
+        // scroll once those rows are there.
+        if t.map({ window.layOut(from: $0) }) ?? window.toTail() {
             DispatchQueue.main.async { [weak self] in self?.go(t) }
             return
         }
-        // A little air above the target, so its highlight isn't clipped.
-        if let i = t { withAnimation(M.snappy) { proxy.scrollTo(i, anchor: UnitPoint(x: 0.5, y: 0.035)) } } else { toEnd(proxy, animation: M.snappy) }
-        pinned = t
-        following = t == nil
-        guard let i = t else { return }
+        guard let i = t else { return toEnd(proxy) }
+        // The first row laid out, to the top: a lazy stack places any other
+        // by the guessed heights of rows above it it hasn't drawn, and an
+        // animated scroll draws every row on the way; a long reply measured
+        // thousands of points past its guess left jumps on a neighbour or on
+        // nothing. At once, then a beat later as in `toEnd`, and from then on
+        // the scroll position, so reading up from it keeps your place.
+        proxy.scrollTo(i, anchor: .top)
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.pinned == i else { return }
+            proxy.scrollTo(i, anchor: .top)
+            self.top = i
+        }
         flashGen += 1
         let gen = flashGen
         flash.v = i
@@ -215,7 +229,7 @@ struct WheelWatch: NSViewRepresentable {
 }
 
 /// The messages a transcript lays out: the end of the chat, widened toward
-/// the top as you read up or step to an older message. A lazy stack sizes
+/// the top as you read up, or from the message a jump lands on. A lazy stack sizes
 /// every row between where it is and a `scrollTo` target the first time,
 /// so opening a long chat at its end laid out the whole chat (seconds, for
 /// hundreds of replies with their tool steps); now it sizes only the tail.
@@ -270,8 +284,8 @@ struct WheelWatch: NSViewRepresentable {
     /// Lay out from message `i` on (loaded already); true when that changed
     /// what's laid out.
     @discardableResult
-    func widen(to i: Int) -> Bool {
-        guard let f = from, let lo = box?.from, i >= lo, i < f else { return false }
+    func layOut(from i: Int) -> Bool {
+        guard let f = from, let lo = box?.from, i >= lo, i != f else { return false }
         objectWillChange.send()
         from = i
         widened = Date()
@@ -285,7 +299,7 @@ struct WheelWatch: NSViewRepresentable {
     func older() {
         guard let f = from, let b = box, f > 0, widened.timeIntervalSinceNow < -0.3, !loading else { return }
         if f > b.from {
-            widen(to: b.from + Self.start(b.messages, before: f - b.from, full: full))
+            layOut(from: b.from + Self.start(b.messages, before: f - b.from, full: full))
             ensureAbove()
             return
         }
@@ -295,7 +309,7 @@ struct WheelWatch: NSViewRepresentable {
             await load(nil)
             guard let self else { return }
             self.loading = false
-            if let f = self.from, let b = self.box, f > b.from { self.widen(to: b.from + Self.start(b.messages, before: f - b.from, full: self.full)) }
+            if let f = self.from, let b = self.box, f > b.from { self.layOut(from: b.from + Self.start(b.messages, before: f - b.from, full: self.full)) }
         }
     }
 
@@ -321,7 +335,7 @@ struct WheelWatch: NSViewRepresentable {
     func toTail() -> Bool {
         guard let f = from, let b = box else { return false }
         let tail = b.from + Self.start(b.messages, before: b.messages.count, full: full)
-        guard f < tail else { return false }
+        guard f != tail else { return false }
         objectWillChange.send()
         from = tail
         unload?()

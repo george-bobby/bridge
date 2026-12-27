@@ -361,11 +361,14 @@ private struct TranscriptScroll: View {
                     Color.clear.frame(height: 8.z).id("end")
                 }
                 .scrollTargetLayout()
-                .padding(.horizontal, narrow ? 16.z : 40.z).padding(.vertical, 28.z)
+                .padding(.horizontal, narrow ? 16.z : 40.z).padding(.bottom, 28.z)
                 .frame(maxWidth: 920.z, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
             .scrollIndicators(.never)
+            // The top's air as a margin, not padding: a row scrolled to the top
+            // (a jump, the scroll position) sits below it, its highlight unclipped.
+            .contentMargins(.top, 28.z, for: .scrollContent)
             .environment(\.transcriptSelection, selection)
             .background(SelectionAnchor(selection: selection))
             .background(WheelWatch(nav: nav))
