@@ -57,7 +57,7 @@ Bridge keeps a checkpoint of a worker's files at the start of every turn (whatev
 - `↩` sends and `⇧↩` adds a line.
 - Pasted and dictated text stays in the message box as text you can read and edit. Only a paste over 200 lines or 20,000 characters, a log or a whole file, becomes a Pasted text chip, which the agent gets as a file to read; click the chip to put it back as text.
 - While a turn runs, `↩` steers it: Claude Code, Codex and Devin read your message mid-turn; Cursor gets it next.
-- `⌘↩` queues the message for after the current turn. Everything queued, yours and the orchestrator's, goes together as the next turn, each part saying who sent it, and you can edit or remove any of it until then. A message that has waited 10 minutes behind a Claude Code, Codex or Devin turn goes into it instead.
+- `⌘↩` queues the message for after the current turn. Everything queued, yours and the orchestrator's, goes together as the next turn, each part saying who sent it, and you can edit or remove any of it until then. The orchestrator's messages that have waited 10 minutes behind a Claude Code, Codex or Devin turn go into it instead; yours always wait for the turn to end.
 - `⌥↩` interrupts the turn and sends. On Claude Code and Codex it ends only the turn: background commands and subagents keep running.
 - While the agent is only waiting on background work or a loop, every way of sending starts a turn at once.
 - `⌘.`, or the stop square, stops the turn.

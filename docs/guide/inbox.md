@@ -55,7 +55,7 @@ Bridge checks every running turn every 30 seconds and lists one in Stuck when:
 - **No output**: its agent has said nothing for 20 minutes with no command running, or for an hour with one still running.
 - **Running long**: the turn has run for 3 hours.
 
-Messages waiting behind a turn don't make it stuck. After 10 minutes they go into the running turn together, read at its next step, for Claude, Codex and Devin sessions; a Cursor turn takes them when it ends.
+Messages waiting behind a turn don't make it stuck. Yours wait for the turn to end. The orchestrator's go into a Claude, Codex or Devin turn after 10 minutes, read at its next step; a Cursor turn takes them when it ends.
 
 A test run or a CI wait that finishes within the hour isn't stuck, and time your Mac spends asleep doesn't count. For a Devin session, Bridge also checks Devin's own record of the session before calling it stuck. Each stuck turn notifies you once, and Activity keeps a line for it.
 

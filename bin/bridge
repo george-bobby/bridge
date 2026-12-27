@@ -267,7 +267,7 @@ async function main() {
       const out = await call("POST", at, { text: msg, mode: "queue", by: BY, ...(flags.replace ? { replace: flags.replace } : {}) }, { lost });
       if (out.replaced) return console.log(`replaced: ${out.replaced} now says the new text (${msg.length} characters)`);
       const n = out.position > 1 ? `, ${out.position} in line` : "";
-      console.log(out.held ? `queued (id ${out.id}): delivered once Bridge's server has restarted` : out.queued ? `queued (id ${out.id}${n}): goes with the worker's next turn, or into this one after 10 min; --replace ${out.id} or --withdraw ${out.id} until then` : `sent (${msg.length} characters): a turn started now`);
+      console.log(out.held ? `queued (id ${out.id}): delivered once Bridge's server has restarted` : out.queued ? `queued (id ${out.id}${n}): goes with the worker's next turn${BY ? `, or into this one after 10 min; --replace ${out.id} or --withdraw ${out.id} until then` : ""}` : `sent (${msg.length} characters): a turn started now`);
       return;
     }
     case "relaunch": {
