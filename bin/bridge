@@ -34,7 +34,7 @@
  * Free text (a message, answer, question, to-do, note, title) can be `-`: read
  * from stdin, as a heredoc does (`… - <<'EOF'`), or from `--file <f>`. Use it
  * for anything long: on some Macs a node process with a long argument is
- * killed before it starts (exit 137), and then nothing was sent.
+ * killed (exit 137): check `bridge status` before sending it again.
  *
  * The dashboard's address comes from $BRIDGE_URL (set in every harness session),
  * else BRIDGE_PORT in .env, else 4319.
