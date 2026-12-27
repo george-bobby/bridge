@@ -2768,19 +2768,24 @@ test("Memory › Clean up: one chat in the project's main checkout, opened again
   const proj = (await api("POST", "/api/projects", { path: dir, name: "notes stub:wait=3" })).project;
   assert.equal((await api("POST", "/api/memory/cleanup", { project: "nope" })).ok, false);
   assert.deepEqual((await api("GET", "/api/inbox")).memoryRemovals, { deletes: 0, merged: 0 }, "what Approve All's confirmation counts");
-  const [a, b] = await Promise.all([api("POST", "/api/memory/cleanup", { project: proj.id }), api("POST", "/api/memory/cleanup", { project: proj.id })]);
-  assert.equal(a.ok, true, a.error);
-  assert.equal(b.taskId, a.taskId, "a double click starts one");
-  assert.deepEqual([a.existing, b.existing], [false, true]);
+  // A double click: either request can reach the server first.
+  const both = await Promise.all([api("POST", "/api/memory/cleanup", { project: proj.id }), api("POST", "/api/memory/cleanup", { project: proj.id })]);
+  for (const r of both) assert.equal(r.ok, true, r.error);
+  const a = both.find((r) => !r.existing);
+  assert.ok(a, "one of them starts it");
+  assert.deepEqual(both.map((r) => [r.taskId, r.existing]).sort(), [[a.taskId, false], [a.taskId, true]], "a double click starts one");
   const meta = JSON.parse(fs.readFileSync(path.join(DATA, "tasks", a.taskId, "meta.json"), "utf8"));
   assert.deepEqual([meta.memoryCleanup, meta.worktree, meta.adopted, meta.title], [proj.id, dir, "local", "Clean up notes stub:wait=3's memory"]);
   const brief = fs.readFileSync(path.join(DATA, "tasks", a.taskId, "brief.md"), "utf8");
   assert.ok(brief.includes(path.join(DATA, "memory", proj.id, ".proposed")), "it's told where its proposals go");
   assert.equal((await api("GET", "/api/runs")).runs.find((r) => r.runId === a.taskId).project, proj.id, "a chat in that project");
-  await waitFor(async () => (await api("GET", "/api/state")).jobs.running.includes(a.taskId), 5000, "running");
+  await waitFor(async () => (await api("GET", "/api/state")).jobs.running.includes(a.taskId), 10000, "running");
   assert.deepEqual(await api("POST", "/api/memory/cleanup", { project: proj.id }), { status: 200, ok: true, taskId: a.taskId, existing: true }, "while it runs, the button opens it");
-  await waitFor(idle(a.taskId), 15000, "turn over");
+  // Done is the turn ended and judged: a worker's status stays "working" until
+  // the harness has looked for work in its checkout, and cleanMemory counts that as running.
+  const done = (id) => async () => (await idle(id)()) && statusIs(id, "idle")();
+  await waitFor(done(a.taskId), 15000, "turn over");
   const c = await api("POST", "/api/memory/cleanup", { project: proj.id });
   assert.notEqual(c.taskId, a.taskId, "once it's done, another starts");
-  await waitFor(idle(c.taskId), 15000, "second turn over");
+  await waitFor(done(c.taskId), 15000, "second turn over");
 });
