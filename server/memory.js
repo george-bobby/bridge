@@ -526,9 +526,8 @@ function pointer() {
  * Point every agent at the shared memory, wherever it is started:
  * Claude Code through a file ~/.claude/CLAUDE.md imports, Codex through
  * ~/.codex/AGENTS.md, Cursor (and Devin, which reads it too) through a user
- * rule. Claude's own
- * auto memory is turned off, so it proposes like the rest instead of writing
- * a second memory under ~/.claude/projects. Idempotent; run at startup,
+ * rule. Claude's own auto memory is turned off, so it proposes like the rest
+ * instead of writing a second memory under ~/.claude/projects. Idempotent; run at startup,
  * whenever projects change and after an approve. Only the real server
  * touches your home (`ownsHome`). Never throws: a home it can't write to
  * costs the pointers, not the caller.
