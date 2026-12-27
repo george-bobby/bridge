@@ -2238,22 +2238,22 @@ test("relay: one switch per project; Bridge takes the recommended option, the or
   }
 });
 
-test("relay leaves you a question that deletes, rewrites or publishes your data, or that's your own call: in Needs you at once, and the orchestrator can't answer it", async (t0) => {
+test("relay leaves you questions about your data, outward requests and your own decisions: in Needs you at once, and the orchestrator can't answer them", async (t0) => {
   const project = await relay(true);
   t0.after(() => relay(false));
   const orch = `orchestrator-${project.id}`;
   await waitFor(idle(orch), 15000, "orchestrator idle");
   const bus = await listen();
-  const w = await spawnTask("relay data", "stub:report=needs-input\nstub:question=Which copies on disk should be deleted?\\nWhy: the brief leaves deleting them to Alex.\\nA) Delete the 59 export files (51 MB) (recommended)\\nB) Keep everything\nstub:question=Rename the flag?\\nWhy: Alex's call.\\nA) Yes (recommended)\\nB) No");
+  const w = await spawnTask("relay data", "stub:report=needs-input\nstub:question=Which copies on disk should be deleted?\\nWhy: the brief leaves deleting them to Alex.\\nA) Delete the 59 export files (51 MB) (recommended)\\nB) Keep everything\nstub:question=Rename the flag?\\nWhy: Alex's call.\\nA) Yes (recommended)\\nB) No\nstub:question=Change the plugin?\\nA) Ask the maintainers to update it (recommended)\\nB) Leave it");
   const mine = await waitFor(async () => {
     const d = (await api("GET", "/api/inbox")).decisions.filter((x) => x.taskId === w.taskId);
-    return d.length === 2 && d;
-  }, 15000, "both in Needs you");
+    return d.length === 3 && d;
+  }, 15000, "all three in Needs you");
   assert.ok(mine.every((d) => d.state === "open" && !d.pick && !d.heldBy), "not answered, not held, not Answer All's");
-  await waitFor(() => bus.seen.some((e) => e.name === "item" && e.data.taskId === w.taskId && e.data.kind === "question" && e.data.texts.length === 2), 5000, "announced as new, relay on");
+  await waitFor(() => bus.seen.some((e) => e.name === "item" && e.data.taskId === w.taskId && e.data.kind === "question" && e.data.texts.length === 3), 5000, "announced as new, relay on");
   bus.stop();
   const relayed = await waitFor(async () => ((await api("GET", `/api/runs/${orch}`)).run || { messages: [] }).messages.find((m) => m.role === "relay" && m.text.includes(w.taskId)), 10000, "relayed");
-  assert.equal((relayed.text.match(/Alex's own call: leave it to them/g) || []).length, 2, relayed.text);
+  assert.equal((relayed.text.match(/Alex's own call: leave it to them/g) || []).length, 3, relayed.text);
   await waitFor(idle(orch), 15000, "orchestrator idle");
   assert.deepEqual((await api("GET", "/api/inbox")).decisions.filter((x) => x.taskId === w.taskId).map((x) => x.id).sort(), mine.map((x) => x.id).sort(), "its turn over, they're still yours");
   const del = mine.find((d) => d.text.startsWith("Which copies"));
