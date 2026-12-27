@@ -25,6 +25,11 @@ extension AppModel {
         await act { try await API.delete("/api/runs/\(API.q(runId))/queue/\(API.q(id))") }
     }
 
+    /// Steer it into the running turn now: read at its next step, nothing stopped.
+    func steerQueued(_ runId: String, _ id: String) async {
+        await act { try await API.post("/api/runs/\(API.q(runId))/queue/\(API.q(id))/steer") }
+    }
+
     /// Cursor's "send now": stop the running turn and send this one next.
     func sendQueuedNow(_ runId: String, _ id: String) async {
         await act { try await API.post("/api/runs/\(API.q(runId))/queue/\(API.q(id))/send") }
@@ -281,6 +286,9 @@ struct QueueRow: View {
                 HStack(spacing: 2.z) {
                     IconButton(icon: "pencil", help: "Edit", size: B.small) { editing.v = item["text"].string }
                     IconButton(icon: "trash", help: "Remove from the queue", size: B.small) { Task { await model.removeQueued(runId, id) } }
+                    if model.canSteer(runId) {
+                        IconButton(icon: "arrow.turn.down.left", help: "Steer into this turn", size: B.small) { Task { await model.steerQueued(runId, id) } }
+                    }
                     IconButton(icon: "arrow.up", help: "Interrupt and send (⌥↩)", size: B.small) { Task { await model.sendQueuedNow(runId, id) } }
                 }
                 .opacity(hover.v ? 1 : 0.55)

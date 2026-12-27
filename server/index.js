@@ -947,8 +947,8 @@ async function handle(req, res) {
     return sendJson(res, 405, { ok: false, error: "method not allowed" });
   }
 
-  // --- a chat's queued messages: edit, remove, or send now (interrupting) ---
-  const queueMatch = p.match(/^\/api\/runs\/([^/]+)\/queue\/([\w-]+)(\/send)?$/);
+  // --- a chat's queued messages: edit, remove, steer into the turn, or send now (interrupting) ---
+  const queueMatch = p.match(/^\/api\/runs\/([^/]+)\/queue\/([\w-]+)(\/send|\/steer)?$/);
   if (queueMatch) {
     const id = store.safeId(decodeURIComponent(queueMatch[1]));
     const qid = queueMatch[2];
@@ -957,6 +957,7 @@ async function handle(req, res) {
       if (req.method === "DELETE" && !queueMatch[3]) return sendJson(res, 200, { ok: jobs.editQueued(id, qid, null) });
       if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "method not allowed" });
       const body = JSON.parse((await readBody(req)) || "{}");
+      if (queueMatch[3] === "/steer") return sendJson(res, 200, { ok: true, ...jobs.steerItem(id, qid) });
       if (queueMatch[3]) {
         const item = jobs.queueOf(id).find((m) => m.id === qid);
         if (!item) throw new Error("that message has already gone out");

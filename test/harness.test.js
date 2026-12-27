@@ -2062,6 +2062,21 @@ test("the orchestrator's message that waits behind a long turn goes into it as a
   assert.equal((await api("GET", "/api/inbox")).stuck.filter((x) => x.runId === t.taskId).length, 0);
 });
 
+test("you steer a message you queued from the strip: out of the queue, into the running turn, nothing stopped", async () => {
+  const t = await spawnTask("steer from the strip", "stub:wait=3\nstub:report=ready-for-review");
+  await waitFor(running(t.taskId), 5000, "running");
+  const q = await api("POST", `/api/runs/${t.taskId}/followup`, { text: "on second thought, now", mode: "queue" });
+  assert.equal(q.queued, true);
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/queue/${q.id}/steer`)).steered, true);
+  assert.deepEqual((await api("GET", `/api/runs/${t.taskId}`)).queue, [], "out of the queue");
+  assert.match((await api("POST", `/api/runs/${t.taskId}/queue/${q.id}/steer`)).error, /already gone out/);
+  await waitFor(idle(t.taskId), 15000, "idle");
+  const all = await replies(t.taskId);
+  assert.equal(all.length, 1, "no turn of its own");
+  assert.deepEqual(all[0].steps.find((x) => x.kind === "steer"), { kind: "steer", text: "on second thought, now", state: "read" });
+  assert.equal(all[0].state, "done", "the turn ran on");
+});
+
 test("a message never jumps the queue, even when nothing runs to drain it", async () => {
   // A usage limit leaves what's queued waiting (another turn would hit it too).
   const t = await spawnTask("queue stuck", "stub:wait=2\nstub:limit");

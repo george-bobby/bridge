@@ -1120,6 +1120,21 @@ function editQueued(runId, id, text, { by = "" } = {}) {
   return true;
 }
 
+/** Steer a message you queued into the running turn now (the strip's Steer): out of the queue, read at the turn's next step. */
+function steerItem(runId, id) {
+  const q = pending.get(runId) || [];
+  const i = q.findIndex((m) => m.id === id && m.role === "user");
+  if (i < 0) throw new Error("that message has already gone out");
+  const job = running.get(runId);
+  if (!job || !job.live || !job.steer || job.stopped || job.interrupting || (job.idle && job.idle())) throw new Error("no turn running here takes a steer: send it now instead");
+  if (alone(q[i])) throw new Error("a slash command or a schedule's run only opens a turn: it waits for the next one");
+  const [m] = q.splice(i, 1);
+  if (!q.length) pending.delete(runId);
+  queueChanged(runId);
+  job.steer(m.text);
+  return { steered: true };
+}
+
 /* -------------------------------------------------------------------- hold */
 
 /**
@@ -2843,6 +2858,7 @@ module.exports = {
   resumeHeld,
   queueOf,
   editQueued,
+  steerItem,
   steer,
   interrupt,
   systemPrompt,
