@@ -1117,6 +1117,71 @@ function claudeProbe(dir, { refresh = false } = {}) {
   return promise;
 }
 
+/**
+ * Devin's slash commands in a folder: what `devin acp` advertises
+ * (`available_commands_update`) once a session opens, its built-ins and the
+ * skills it loads. The session is never prompted, so nothing reaches a model
+ * and Devin keeps no record of it. Cached per folder with Claude's, and
+ * dropped with them (`forgetProbes`). Each is `{ name, description, hint, category }`.
+ */
+function devinCommands(dir, { refresh = false } = {}) {
+  const key = `devin:${dir || ""}`;
+  const hit = probes.get(key);
+  if (hit && !refresh && Date.now() - hit.at < PROBE_TTL) return hit.promise;
+  const promise = new Promise((resolve) => {
+    const { spawn } = require("child_process");
+    const cwd = dir && fs.existsSync(dir) ? dir : require("os").homedir();
+    let child;
+    try {
+      child = spawn(AGENTS.devin.bin(), ["acp", "--process-model", "in-process"], { cwd, stdio: ["pipe", "pipe", "ignore"], env: env.childEnv() });
+    } catch {
+      return resolve(null);
+    }
+    let done = false;
+    const finish = (v) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      try {
+        child.kill();
+      } catch {}
+      resolve(v);
+    };
+    const timer = setTimeout(() => finish(null), 20000);
+    child.on("error", () => finish(null));
+    child.on("close", () => finish(null));
+    child.stdin.on("error", () => {});
+    const rpc = client((m) => child.stdin.write(`${JSON.stringify(m)}\n`));
+    let buf = "";
+    child.stdout.setEncoding("utf8");
+    child.stdout.on("data", (c) => {
+      buf += c;
+      let i;
+      while ((i = buf.indexOf("\n")) >= 0) {
+        const line = buf.slice(0, i);
+        buf = buf.slice(i + 1);
+        let m;
+        try {
+          m = JSON.parse(line);
+        } catch {
+          continue;
+        }
+        if (m.id != null && !m.method) rpc.answered(m);
+        const u = (m.method === "session/update" && (m.params || {}).update) || {};
+        if (u.sessionUpdate !== "available_commands_update") continue;
+        finish((u.availableCommands || []).map((c) => ({ name: c.name, description: c.description || "", hint: (c.input || {}).hint || "", category: (c._meta || {})["cognition.ai/category"] || "" })));
+      }
+    });
+    rpc.request("initialize", { protocolVersion: 1, clientCapabilities: {} }, (_, e) => (e ? finish(null) : rpc.request("session/new", { cwd, mcpServers: [] }, (_r, e2) => (e2 ? finish(null) : []))));
+  });
+  const entry = { at: Date.now(), promise };
+  probes.set(key, entry);
+  promise.then((v) => {
+    if (!v && probes.get(key) === entry) probes.delete(key);
+  });
+  return promise;
+}
+
 /** Every model the Anthropic API lists for Claude Code's login (or an API
  *  key), at Claude Code's base URL: the versions the CLI's own menu leaves
  *  out, and each one's window (`max_input_tokens`). */
@@ -1483,4 +1548,4 @@ async function catalog({ refresh = false } = {}) {
   return catalogCache.data;
 }
 
-module.exports = { AGENTS, EFFORTS, command, tune, adapter, handoff, briefing, catalog, claudeProbe, forgetProbes, transient, answers, checkModel };
+module.exports = { AGENTS, EFFORTS, command, tune, adapter, handoff, briefing, catalog, claudeProbe, devinCommands, forgetProbes, transient, answers, checkModel };

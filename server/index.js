@@ -413,6 +413,9 @@ async function handle(req, res) {
   // Claude Code's own list (built-ins, skills, plugins) from its initialize
   // handshake, plus the skill folders the other agents read, plus anything on
   // disk the probe didn't report (it can time out, or not be Claude at all).
+  // Devin's commands that Bridge's own pickers own (its modes, the fast model) or that mean
+  // nothing from a chat (its login, plan billing, a title, a cloud hand-off, a bug report).
+  const DEVIN_LEFT_OUT = new Set(["login", "logout", "status", "billing", "ask", "plan", "code", "smart", "bypass", "normal", "fast", "rename", "handoff", "bug"]);
   if (req.method === "GET" && p === "/api/commands") {
     const runId = store.safeId(url.searchParams.get("runId") || "");
     const run = runId ? store.loadRun(runId) : null;
@@ -446,7 +449,20 @@ async function handle(req, res) {
         add({ name, description: desc, source: kind, scope, hint: f["argument-hint"] });
       }
     };
-    const probe = env.demo ? null : await require("./agents").claudeProbe(dir, { refresh: url.searchParams.get("refresh") === "1" });
+    const refresh = url.searchParams.get("refresh") === "1";
+    // A Devin chat lists Devin's own: its built-ins and the skills it loads (agents.devinCommands).
+    const agent = store.jobOpts(store.readConfig(), run || (proj ? { project: proj.id } : null)).agent || "claude";
+    const devin = agent === "devin" && !env.demo ? await require("./agents").devinCommands(dir, { refresh }) : null;
+    if (devin) {
+      for (const c of devin) {
+        if (DEVIN_LEFT_OUT.has(c.name)) continue;
+        const skill = c.category === "Skills";
+        add({ name: c.name, description: c.description, source: skill ? "skill" : "built-in", scope: skill ? (c.name.includes(":") ? c.name.split(":")[0] : "devin") : "built-in", hint: c.hint });
+      }
+      if (run && run.kind === "orchestrator") add({ name: "brief", description: "Summary: what needs you, to-dos, workers and what moved", source: "built-in", scope: "bridge", hint: "[3h | 8h | 24h | 3d]" });
+      return sendJson(res, 200, { ok: true, dir, commands: [...out.values()].sort((a, b) => a.name.localeCompare(b.name)) });
+    }
+    const probe = env.demo ? null : await require("./agents").claudeProbe(dir, { refresh });
     const BUILTIN = new Set(["compact", "review", "init", "security-review", "pr-comments", "context", "cost", "usage", "clear", "model", "effort", "mcp", "agents", "config", "doctor", "recap", "insights", "ultrareview", "goal", "loop", "schedule", "batch", "simplify", "verify", "debug", "code-review", "fewer-permission-prompts", "update-config", "claude-api", "autocompact", "fast", "focus", "rename", "color", "output-style", "import", "heapdump", "reload-plugins", "reload-skills", "skill-doctor", "extra-usage", "usage-credits", "auto-mode-setup", "list-agents", "team-onboarding", "design-consent", "design-revoke"]);
     // Interactive-only commands do nothing in a headless turn.
     const TUI = new Set(["clear", "color", "config", "focus", "heapdump", "rename", "output-style", "model", "effort", "mcp", "fast", "autocompact", "reload-plugins", "reload-skills", "extra-usage", "usage-credits", "design-consent", "design-revoke", "import", "list-agents", "auto-mode-setup", "agents", "skill-doctor", "team-onboarding", "doctor", "insights", "recap", "workflow-launch-exec"]);

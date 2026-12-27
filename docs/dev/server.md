@@ -76,7 +76,7 @@ Every cache has a lifetime and the events that drop it. A lifetime that spares a
 | `activityCache` (changes.js) | a PR's review state, checks and conversation | 45 s | `?refresh=1`, `prChanged`; expired ones pruned |
 | `memo`, `tokens` (accounts.js) | gh's accounts; each one's token | 1 min; 5 min | `?refresh=1`, a project or Settings save checking an account |
 | `catalogCache` (agents.js) | installed agents, versions, models | 30 min | `?refresh=1` (⇧⌘R on the chat page, New task or Settings) |
-| `probes` (agents.js) | Claude's slash commands and model menu, per folder | 10 min | `?refresh=1`, a skill created, edited or deleted, a Claude Code plugin installed, removed or switched (Settings › Plugins, a token saver); expired ones pruned |
+| `probes` (agents.js) | Claude's slash commands and model menu, and Devin's slash commands, per folder | 10 min | `?refresh=1`, a skill created, edited or deleted, a Claude Code plugin installed, removed or switched (Settings › Plugins, a token saver); expired ones pruned |
 | `codexLists`, `devinLists` (mcp.js) | `codex` / `devin mcp list` | 1 min while their config files' stamps hold | every MCP write, a save in Settings › Agents › Config, `?refresh=1`; expired ones pruned |
 | `claudeProbes`, `cursorStatuses` (mcp.js) | Claude's live MCP servers, Cursor's statuses, per folder | 3 min; 5 min | MCP writes, a Claude Code plugin change, `?refresh=1`; expired ones pruned |
 | `checks`, `toolsSeen` (mcp.js) | a server's handshake and tools, by config hash | re-checked after 5 min, gone after an hour; tools until a restart | `?refresh=1`, a finished login; an edit is a new hash |
