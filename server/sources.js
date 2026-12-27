@@ -87,7 +87,8 @@ const harness = () => require("./store").readConfig().harness || {};
 /* ----------------------------------------------------------------- GitHub */
 
 const PR_FIELDS = `number title url isDraft state createdAt updatedAt mergedAt closedAt reviewDecision mergeable
-  additions deletions headRefName totalCommentsCount repository { nameWithOwner } author { login avatarUrl }
+  additions deletions headRefName headRefOid totalCommentsCount repository { nameWithOwner } author { login avatarUrl }
+  reviews(last: 10) { nodes { author { login } submittedAt state } }
   comments(last: 5) { nodes { author { login } body } }
   commits(last: 1) { nodes { commit { statusCheckRollup { state contexts(first: 1) {
     checkRunCountsByState { state count } statusContextCountsByState { state count } } }
@@ -156,6 +157,9 @@ function shapePr(n) {
     checkCounts: checkCounts(rollup), // { pass, fail, pending, skipped }
     mergeable: n.mergeable || "",
     branch: n.headRefName || "",
+    head: n.headRefOid || "",
+    // The newest review by someone other than its author (a worker's replies to its threads are the author's own).
+    lastReview: require("./wake").lastReview(n),
     additions: n.additions || 0,
     deletions: n.deletions || 0,
     comments: n.totalCommentsCount || 0,

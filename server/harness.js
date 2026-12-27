@@ -43,6 +43,7 @@ const relay = require("./relay");
 const checkpoint = require("./checkpoint");
 const agents = require("./agents");
 const stuck = require("./stuck");
+const wake = require("./wake");
 
 const ROOT = path.join(__dirname, "..");
 const ORCH = "orchestrator";
@@ -725,6 +726,43 @@ function approvePlan(taskId) {
 
 /** When Devin last wrote to a turn's session, by its own store: the stuck watch's second witness. */
 const devinSeen = (t) => (t.agent === "devin" && t.session ? require("./history").devinActivity(t.session) : 0);
+
+/* ------------------------------------------------------------ PR wakes */
+
+/** A worker Bridge wakes on its PR (server/wake.js): one whose project has it review, resolve or merge, with an open PR. */
+function watchesPr(m) {
+  if (!m || m.archived || !/^https?:\/\//.test(m.prUrl || "") || projects.isOrchestrator(m.id)) return false;
+  const a = projects.automation((projects.get(projectOf(m.id)) || {}).auto);
+  return a.review || a.resolve || a.merge;
+}
+
+let prsLooking = false;
+/** The tick's look at the watched workers' PRs, off the pulls feed's cache (the GitHub page's, refreshed a minute at most): one wake per event. */
+async function checkPrs() {
+  const watched = tasks.list().filter(watchesPr);
+  if (!watched.length || prsLooking) return;
+  prsLooking = true;
+  try {
+    const feed = await require("./sources").pulls();
+    const norm = (u) => String(u || "").split(/[?#]/)[0].replace(/\/+$/, "").toLowerCase();
+    const byUrl = new Map([...(feed.mine || []), ...(feed.review || [])].map((p) => [norm(p.url), p]));
+    for (const m of watched) {
+      const pr = byUrl.get(norm(m.prUrl));
+      if (!pr || pr.state !== "OPEN") continue;
+      const meta = tasks.readMeta(m.id) || {};
+      const { seen, news } = wake.look(pr, meta.prSeen);
+      if (JSON.stringify(seen) !== JSON.stringify(meta.prSeen)) tasks.writeMeta(m.id, { prSeen: seen });
+      if (!news.length) continue;
+      tasks.appendEvent({ taskId: m.id, name: "pr-wake", text: news.join("; ") });
+      // Mid-turn it waits for the turn's end, with whatever else is queued; idle, it starts one now.
+      jobs.startFollowup(m.id, wake.text(pr, news), { config: store.readConfig(), role: "harness", label: "pr", queue: true });
+    }
+  } catch {
+    // No gh login or offline: the next tick looks again.
+  } finally {
+    prsLooking = false;
+  }
+}
 
 /** The tick's look for turns that stopped moving (server/stuck.js). */
 function checkStuck() {
@@ -1907,6 +1945,7 @@ function start() {
   setInterval(() => {
     checkRetries();
     checkStuck();
+    checkPrs();
     // Merged PRs move slowly: look every ten minutes, off the feed's cache.
     if (cfg().autoArchiveDays && Date.now() - archivedAt > 600_000) {
       archivedAt = Date.now();
@@ -1944,6 +1983,7 @@ module.exports = {
   cleanup,
   archive,
   autoArchive,
+  checkPrs,
   worktreeState,
   status,
   inbox,
