@@ -720,12 +720,8 @@ function approvePlan(taskId) {
 /** When Devin last wrote to a turn's session, by its own store: the stuck watch's second witness. */
 const devinSeen = (t) => (t.agent === "devin" && t.session ? require("./history").devinActivity(t.session) : 0);
 
-/** Messages that waited this long behind a turn go into it (jobs.steerQueued). */
-const STEER_AFTER = 10 * stuck.MIN;
-
-/** The tick's look for turns that stopped moving (server/stuck.js), after what waited behind them goes in. */
+/** The tick's look for turns that stopped moving (server/stuck.js). */
 function checkStuck() {
-  jobs.steerQueued(STEER_AFTER);
   const { raised, changed } = stuck.step(jobs.turns(), Date.now(), devinSeen);
   for (const runId of raised) raiseStuck(runId);
   if (changed || raised.length) bus.broadcast("inbox", inbox());
@@ -1023,7 +1019,7 @@ async function followup(id, raw, { mode = "", schedule = "", by = "", replace = 
   if (c && !jobs.isRunning(id) && !jobs.held()) return { compacted: true, native: jobs.compact(id, { config: store.readConfig(), instructions: c[1] || "" }).native };
   const config = store.readConfig();
   if (mode === "steer") return jobs.steer(id, text, { config, by });
-  if (mode === "interrupt") return jobs.interrupt(id, text, { config });
+  if (mode === "interrupt") return jobs.interrupt(id, text, { config, by });
   // A Slack-thread chat that was never started gets a worktree and a
   // brief first: whatever you type into it lands on an ordinary worker.
   const pre = store.loadRun(id);

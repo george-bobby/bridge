@@ -997,6 +997,7 @@ function clear(runId) {
   run.agentSessions = {};
   delete run.compactBrief;
   delete run.pendingAsk;
+  gathering.delete(runId);
   if (pending.delete(runId)) queueChanged(runId);
   // A fresh session can start in the project's checkout (harness.ensureOrchestrator).
   const p = run.kind === "orchestrator" && projects.get(run.project);
@@ -1009,55 +1010,33 @@ function clear(runId) {
 /** A queued item that must open a turn of its own: a slash command (it runs
  *  only as a turn's first words) or a schedule's run (scheduleBusy tracks one per turn). */
 const alone = (m) => !!m.schedule || /^\/[\w:.-]+/.test(m.text);
-/** A message you queued (not an orchestrator's or the harness's): it waits for the turn's end, never steered in. */
-const yours = (m) => m.role === "user" && !m.by;
 /** Who a queued part is from, said only when a turn carries several: the harness's own start with `[harness]`. */
 const fromLine = (m) => (m.role !== "user" ? "" : m.by ? "[from the orchestrator]\n" : `[from ${USER}]\n`);
 
 /** Take what's queued for a chat as its next turn: everything, in order, as
  *  Claude Code and Codex send input queued mid-turn, each part saying who
  *  sent it. A slash command or a schedule's run goes alone. */
-function takePending(runId, { steer = false } = {}) {
+function takePending(runId) {
   const q = pending.get(runId);
   if (!q || !q.length) return null;
-  let cut = steer ? q.findIndex((m) => alone(m) || yours(m)) : alone(q[0]) ? 1 : q.findIndex(alone);
+  const cut = alone(q[0]) ? 1 : q.findIndex(alone);
   // Notes that only ride along never make a turn of their own: one that must go alone goes first, and they wait for the next.
-  if (!steer && cut > 0 && q.slice(0, cut).every((m) => m.quiet)) return takeOne(runId, cut);
+  if (cut > 0 && q.slice(0, cut).every((m) => m.quiet)) return takeOne(runId, cut);
   const all = q.splice(0, cut < 0 ? q.length : cut);
   if (!q.length) pending.delete(runId);
-  if (!all.length) return null;
   queueChanged(runId);
-  const text = all.length === 1 ? all[0].text : all.map((m) => `${fromLine(m)}${m.text}`).join("\n\n---\n\n");
   const lead = all.find((m) => m.role === "user") || all[0];
-  return { text, label: lead.label, role: lead.role, schedule: all[0].schedule || "", items: all };
+  return { text: together(all), label: lead.label, role: lead.role, schedule: all[0].schedule || "", items: all };
 }
+
+/** Several messages as one: in order, joined by `---`, each saying who sent it; one alone as it is. */
+const together = (all) => (all.length === 1 ? all[0].text : all.map((m) => `${fromLine(m)}${m.text}`).join("\n\n---\n\n"));
 
 function takeOne(runId, at) {
   const q = pending.get(runId);
   const [m] = q.splice(at, 1);
   queueChanged(runId);
   return { text: m.text, label: m.label, role: m.role, schedule: m.schedule || "", items: [m] };
-}
-
-/**
- * What an orchestrator or the harness queued, once it has waited `after` ms
- * behind a turn that takes a steer (Claude, Codex, Devin), goes into that
- * turn, together, instead of waiting for its end; yours always waits: read
- * at its next step, with no turn of its own, and no long turn mistaken for a
- * stuck one because messages wait behind it. Run on the harness's tick. A
- * turn waiting on you, on its background work or being stopped is left alone,
- * as is a Cursor turn: its queue goes when it ends.
- */
-function steerQueued(after, now = Date.now()) {
-  for (const [runId, job] of running) {
-    const q = pending.get(runId) || [];
-    const cut = q.findIndex((m) => alone(m) || yours(m));
-    const first = q.slice(0, cut < 0 ? q.length : cut).find((m) => !m.quiet);
-    if (!first || now - first.at < after) continue;
-    if (!job.live || !job.steer || job.stopped || job.interrupting || (job.idle && job.idle()) || (job.asks && job.asks.size) || waits(runId)) continue;
-    const next = takePending(runId, { steer: true });
-    if (next) job.steer(next.text, next.items);
-  }
 }
 
 /**
@@ -1255,13 +1234,40 @@ function steer(runId, text, { config, by = "" }) {
     const out = startFollowup(runId, text, { config, queue: true, by });
     return out && out.queued ? { steered: false, queued: true, id: out.id } : { steered: false, started: true };
   }
-  // A slash command only runs when it opens a turn: it waits for the next one.
-  if (job && job.live && job.steer && !job.stopped && !/^\/[\w:.-]+/.test(text)) {
-    job.steer(text);
+  const slash = /^\/[\w:.-]+/.test(text);
+  if (steerable(job) && !slash) {
+    // Gathered for a moment: steers sent close together go in as one, in order, each saying who sent it.
+    const g = gathering.get(runId) || { items: [], timer: null };
+    g.items.push({ id: crypto.randomUUID().slice(0, 8), text, label: "follow-up", role: "user", at: Date.now(), ...(by ? { by } : {}) });
+    if (!g.timer) {
+      g.timer = setTimeout(() => flushSteers(runId), GATHER);
+      g.timer.unref();
+    }
+    gathering.set(runId, g);
     return { steered: true };
   }
   const out = startFollowup(runId, text, { config, queue: true, by });
-  return out && out.queued ? { steered: false, queued: true, id: out.id } : { steered: false, started: true };
+  // Why it waits: Cursor's turn is one closed-off process, a slash command only opens a turn.
+  const why = slash ? "a slash command only runs at the start of a turn" : job ? `${agents.AGENTS[job.agent || "claude"].label} can't take a message mid-turn` : "";
+  return out && out.queued ? { steered: false, queued: true, id: out.id, held: out.held, position: out.position, ...(why ? { why } : {}) } : { steered: false, started: true };
+}
+
+/** A turn that takes a steer now. */
+const steerable = (job) => !!(job && job.live && job.steer && !job.stopped && !job.interrupting && !(job.idle && job.idle()));
+const GATHER = 500;
+const gathering = new Map(); // runId -> steers waiting to go in together
+
+/** The gathered steers, into the turn as one; a turn that ended meanwhile takes them first in its queue, as it does a refused steer. */
+function flushSteers(runId, { queue = false, drainAfter = true } = {}) {
+  const g = gathering.get(runId);
+  if (!g) return;
+  gathering.delete(runId);
+  clearTimeout(g.timer);
+  const job = running.get(runId);
+  if (!queue && steerable(job)) return job.steer(together(g.items), g.items);
+  pending.set(runId, [...g.items, ...(pending.get(runId) || [])]);
+  queueChanged(runId);
+  if (drainAfter) drain(runId);
 }
 
 /**
@@ -1270,15 +1276,20 @@ function steer(runId, text, { config, by = "" }) {
  * starts it (server/harness.js drains on a stop), with the rest of the queue
  * behind it in the same turn. With nothing running it is a plain send.
  */
-function interrupt(runId, text, { config, id = "", role = "user", label = "follow-up" }) {
+function interrupt(runId, text, { config, id = "", role = "user", label = "follow-up", by = "" }) {
   const job = running.get(runId);
+  // A queued record sent now (the strip's ↑) keeps its id and sender.
+  const own = id ? (pending.get(runId) || []).find((m) => m.id === id) : null;
+  const sender = own ? own.by || "" : by;
   if (!job) {
     if (id) editQueued(runId, id, null);
-    const out = startFollowup(runId, text, { config, role, label });
+    const out = startFollowup(runId, text, { config, role, label, by: sender });
     return out && out.queued ? { interrupted: false, queued: true, id: out.id } : { interrupted: false, started: true };
   }
+  // Steers gathered a moment ago go with it, behind it: the turn they were for is ending.
+  flushSteers(runId, { queue: true, drainAfter: false });
   const q = (pending.get(runId) || []).filter((m) => m.id !== id);
-  q.unshift({ id: crypto.randomUUID().slice(0, 8), text, label, role, at: Date.now() });
+  q.unshift(own ? { ...own, text } : { id: crypto.randomUUID().slice(0, 8), text, label, role, at: Date.now(), ...(sender ? { by: sender } : {}) });
   pending.set(runId, q);
   queueChanged(runId);
   // Only waiting on its background work: nothing to interrupt.
@@ -2033,7 +2044,7 @@ function wire(child, runId, msgId, kind, gate = null) {
     push({ blockStart: { i: s.i, step } });
   };
   if (owner && owner.live) {
-    // `items`: the queue's records it carries (steerQueued, steerItem), given back as they were if it's never read.
+    // `items`: the records it carries (gathered steers, steerItem), given back as they were if it's never read.
     owner.steer = (text, items = null) => {
       const i = addStep({ kind: "steer", text, state: "sent" });
       owner.steers.push({ text, i, read: false, seq: ++steerSeq, items });
@@ -2535,6 +2546,8 @@ function wire(child, runId, msgId, kind, gate = null) {
     if (!job || job !== owner) return;
     running.delete(runId);
     clearTimeout(job.linger);
+    // Steers gathered for this turn and not yet sent: first in its queue, for the next.
+    flushSteers(runId, { queue: true, drainAfter: false });
     // A steer the session never got to: say so rather than leave it "sent";
     // queued records it carried go back to the queue for the next turn.
     for (const s of job.steers || []) {
@@ -2722,7 +2735,12 @@ function stopTask(runId, taskId) {
 function stop(runId, { keepQueue = false, restart = false } = {}) {
   // Messages queued behind this turn would start the next one the moment it
   // ends; an interrupt keeps them, its own message first.
-  if (!keepQueue && pending.delete(runId)) queueChanged(runId);
+  if (!keepQueue) {
+    const g = gathering.get(runId);
+    if (g) clearTimeout(g.timer);
+    gathering.delete(runId);
+    if (pending.delete(runId)) queueChanged(runId);
+  }
   if (heldStarts.delete(runId)) saveHeld();
   const job = running.get(runId);
   if (!job) return settleStopped(runId);
@@ -2892,7 +2910,6 @@ module.exports = {
   sessionSettings,
   mcpWaitMs,
   startFollowup,
-  steerQueued,
   ride,
   answerAsk,
   stop,

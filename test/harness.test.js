@@ -1928,16 +1928,29 @@ test("only a loopback Host gets an answer, GETs included", async () => {
   assert.equal((await fetch(`${URL_}/api/state`)).status, 200, "still up");
 });
 
-test("a follow-up sent mid-turn is queued and delivered after", async () => {
-  const t = await spawnTask("busy", "stub:wait=1\nstub:report=ready-for-review");
+test("bridge followup mid-turn steers into the running turn; --queue queues it for after, and each says which", async () => {
+  const t = await spawnTask("busy", "stub:wait=2\nstub:report=ready-for-review");
   await waitFor(async () => (await api("GET", "/api/state")).jobs.running.includes(t.taskId), 5000);
-  const r = cli("followup", t.taskId, "also handle the empty case");
+  let r = cli("followup", t.taskId, "also handle the empty case");
   assert.equal(r.code, 0, r.err);
-  assert.match(r.out, /queued/);
-  await waitFor(async () => {
-    const run = (await api("GET", `/api/runs/${t.taskId}`)).run;
-    return run.messages.some((m) => m.role === "user" && m.text === "also handle the empty case");
-  }, 15000, "delivered");
+  assert.match(r.out, /^steered \(\d+ characters\): read at the worker's next step/);
+  r = cli("followup", t.taskId, "--queue", "then tag the release");
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /^queued \(id \w+\): goes with the worker's next turn/);
+  await waitFor(async () => (await api("GET", `/api/runs/${t.taskId}`)).run.messages.some((m) => m.role === "user" && m.text === "then tag the release"), 15000, "the queued one delivered after");
+  await waitFor(idle(t.taskId), 15000, "idle");
+  const [first] = (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "assistant");
+  assert.deepEqual(first.steps.find((x) => x.kind === "steer"), { kind: "steer", text: "also handle the empty case", state: "read" }, "the steer in the first turn");
+});
+
+test("a Cursor worker can't take a steer: bridge followup queues it, and says why", async () => {
+  const t = await spawnTask("cursor busy", "stub:wait=3\nstub:report=ready-for-review", { opts: { agent: "cursor" } });
+  await waitFor(running(t.taskId), 5000, "running");
+  const r = cli("followup", t.taskId, "and the docs");
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /^queued \(id \w+; not steered: Cursor can't take a message mid-turn\): goes with the worker's next turn/);
+  await waitFor(async () => stubLines(t.taskId).some((l) => l.prompt === "and the docs"), 15000, "its next turn");
+  await waitFor(idle(t.taskId), 10000, "idle");
 });
 
 const running = (id) => async () => (await api("GET", "/api/state")).jobs.running.includes(id);
@@ -1995,7 +2008,7 @@ test("three queued follow-ups start one turn, once the turn before has ended; yo
   const orch = (await api("POST", `/api/projects/${(await api("GET", "/api/projects")).projects.find((p) => p.path === REPO).id}/orchestrator`, {})).runId;
   await waitFor(running(t.taskId), 5000, "running");
   assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "first queued", mode: "queue" })).queued, true);
-  const o = cliAs({ BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: orch }, "followup", t.taskId, "from the lead");
+  const o = cliAs({ BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: orch }, "followup", t.taskId, "--queue", "from the lead");
   assert.equal(o.code, 0, o.err);
   assert.match(o.out, /^queued \(id \w+, 2 in line\): goes with the worker's next turn/);
   assert.deepEqual((await api("GET", `/api/runs/${t.taskId}`)).queue.map((q) => [q.text, q.from || "you"]), [["first queued", "you"], ["from the lead", "orchestrator"]]);
@@ -2021,10 +2034,10 @@ test("an orchestrator replaces or withdraws only its own queued follow-up, logge
   await waitFor(running(t.taskId), 5000, "running");
   const mine = await api("POST", `/api/runs/${t.taskId}/followup`, { text: "yours alone", mode: "queue" });
   const idOf = (r) => /id (\w+)/.exec(r.out)[1];
-  const typo = idOf(as(["followup", t.taskId, "use the old store"]));
-  const test = idOf(as(["followup", t.taskId, "just a test"]));
+  const typo = idOf(as(["followup", t.taskId, "--queue", "use the old store"]));
+  const test = idOf(as(["followup", t.taskId, "--queue", "just a test"]));
   const long = `Read all of this. ${"0123456789".repeat(500)} The end.`;
-  const sent = as(["followup", t.taskId, "-"], long);
+  const sent = as(["followup", t.taskId, "--queue", "-"], long);
   assert.equal(sent.code, 0, sent.err);
   let r = as(["followup", t.taskId, "--replace", typo, "-"], "use the new store");
   assert.equal(r.code, 0, r.err);
@@ -2056,21 +2069,46 @@ test("an orchestrator replaces or withdraws only its own queued follow-up, logge
   assert.deepEqual(said, ["followup-replaced", "followup-withdrawn"]);
 });
 
-test("the orchestrator's message that waits behind a long turn goes into it as a steer; yours waits for the turn's end", async () => {
-  const t = await spawnTask("long turn", "stub:wait=12\nstub:report=ready-for-review");
+test("steers sent close together reach the turn as one, in order, each saying who sent it; ⌘↩ stays queued however long the turn runs", async () => {
+  const t = await spawnTask("many steers", "stub:wait=4\nstub:report=ready-for-review");
   const orch = (await api("POST", `/api/projects/${(await api("GET", "/api/projects")).projects.find((p) => p.path === REPO).id}/orchestrator`, {})).runId;
   await waitFor(running(t.taskId), 5000, "running");
-  assert.equal(cliAs({ BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: orch }, "followup", t.taskId, "when you can, also this").code, 0);
-  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "after this turn, mine", mode: "queue" })).queued, true);
-  await waitFor(async () => (await api("GET", `/api/runs/${t.taskId}`)).queue.length === 1, 15000, "the orchestrator's steered in after its wait");
-  const steer = (await replies(t.taskId))[0].steps.find((s) => s.kind === "steer");
-  assert.equal(steer.text, "when you can, also this");
-  assert.deepEqual((await api("GET", `/api/runs/${t.taskId}`)).queue.map((q) => q.text), ["after this turn, mine"], "yours still waits");
-  await new Promise((r) => setTimeout(r, 3000));
-  assert.deepEqual((await api("GET", `/api/runs/${t.taskId}`)).queue.map((q) => q.text), ["after this turn, mine"], "and is never steered");
-  await waitFor(async () => (await replies(t.taskId)).length === 2 && (await idle(t.taskId)()), 30000, "yours as the next turn");
-  assert.equal((await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "user").pop().text, "after this turn, mine");
-  assert.equal((await api("GET", "/api/inbox")).stuck.filter((x) => x.runId === t.taskId).length, 0);
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "for later, mine", mode: "queue" })).queued, true);
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "use the new API", mode: "steer" })).steered, true);
+  assert.match(cliAs({ BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: orch }, "followup", t.taskId, "rebase onto origin/main before you push").out, /^steered/);
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "and keep the old one working", mode: "steer" })).steered, true);
+  const steer = await waitFor(async () => ((await replies(t.taskId))[0].steps || []).find((s) => s.kind === "steer"), 5000, "one steer");
+  const both = "[from Alex]\nuse the new API\n\n---\n\n[from the orchestrator]\nrebase onto origin/main before you push\n\n---\n\n[from Alex]\nand keep the old one working";
+  assert.equal(steer.text, both);
+  assert.deepEqual((await api("GET", `/api/runs/${t.taskId}`)).queue.map((q) => q.text), ["for later, mine"], "⌘↩ still waits");
+  await waitFor(async () => (await replies(t.taskId)).length === 2 && (await idle(t.taskId)()), 30000, "the queued one as the next turn");
+  const [first, next] = await replies(t.taskId);
+  assert.equal(first.steps.filter((s) => s.kind === "steer").length, 1, "one steer for all three");
+  assert.equal(first.steps.find((s) => s.kind === "steer").state, "read");
+  assert.deepEqual(stubLines(t.taskId).filter((l) => l.prompt === both).length, 1, "written to the session once");
+  assert.equal(next.state, "done");
+  assert.equal((await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "user").pop().text, "for later, mine");
+});
+
+test("interrupt and send, and ↑ on a queued message: it goes first, the rest of the queue with it in one turn, every part keeping its sender", async () => {
+  const t = await spawnTask("interrupt all", "stub:wait=30");
+  const orch = (await api("POST", `/api/projects/${(await api("GET", "/api/projects")).projects.find((p) => p.path === REPO).id}/orchestrator`, {})).runId;
+  await waitFor(running(t.taskId), 5000, "running");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "queued first", mode: "queue" })).queued, true);
+  const qid = /id (\w+)/.exec(cliAs({ BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: orch }, "followup", t.taskId, "--queue", "the lead's, sent now").out)[1];
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/queue/${qid}/send`)).interrupted, true);
+  const prompts = () => stubLines(t.taskId).filter((l) => typeof l.prompt === "string").map((l) => l.prompt);
+  await waitFor(() => prompts().length === 2, 15000, "the next turn");
+  assert.equal(prompts()[1], "[from the orchestrator]\nthe lead's, sent now\n\n---\n\n[from Alex]\nqueued first");
+  assert.equal((await replies(t.taskId))[0].state, "stopped");
+  assert.deepEqual((await api("GET", `/api/runs/${t.taskId}`)).queue, []);
+  // ⌥↩ with a steer just gathered: the interrupt first, the steer behind it, nothing lost.
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "mind the tests", mode: "steer" })).steered, true);
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "stop, do this instead", mode: "interrupt" })).interrupted, true);
+  await waitFor(() => prompts().length === 3, 15000, "the turn after the interrupt");
+  assert.equal(prompts()[2], "[from Alex]\nstop, do this instead\n\n---\n\n[from Alex]\nmind the tests");
+  await api("POST", `/api/runs/${t.taskId}/stop`);
+  await waitFor(idle(t.taskId), 10000, "idle");
 });
 
 test("you steer a message you queued from the strip: out of the queue, into the running turn, nothing stopped", async () => {
@@ -2092,7 +2130,7 @@ test("a queued message steered in but refused goes back to the queue as it was: 
   const t = await spawnTask("codex refuses a queued one", "stub:wait=5\nstub:steerlate", { opts: { agent: "codex" } });
   const orch = (await api("POST", `/api/projects/${(await api("GET", "/api/projects")).projects.find((p) => p.path === REPO).id}/orchestrator`, {})).runId;
   await waitFor(() => fs.existsSync(ENV.STUB_LOG) && stubLines(t.taskId).some((l) => l.rpc === "turn/start"), 10000, "the turn running");
-  const qid = /id (\w+)/.exec(cliAs({ BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: orch }, "followup", t.taskId, "steer me").out)[1];
+  const qid = /id (\w+)/.exec(cliAs({ BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: orch }, "followup", t.taskId, "--queue", "steer me").out)[1];
   assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "and mine", mode: "queue" })).queued, true);
   assert.equal((await api("POST", `/api/runs/${t.taskId}/queue/${qid}/steer`, { turn: "m-older" })).status, 409, "not the turn the strip showed");
   assert.equal((await api("POST", `/api/runs/${t.taskId}/queue/${qid}/steer`, {})).steered, true);

@@ -8,8 +8,8 @@
  *           the longest tool call 45 min (a test run or CI wait ends sooner)
  *   long    the turn has run 3 h (the longest healthy one ran 2.7 h)
  *
- * Messages waiting behind a turn don't make it stuck: an orchestrator's go
- * into it as a steer after 10 min (jobs.steerQueued); yours, and Cursor's, after it.
+ * Messages waiting behind a turn don't make it stuck: they were queued to go
+ * after it (an orchestrator's follow-up steers by default, read at the turn's next step).
  *
  * Only time awake counts: each tick adds at most two ticks, so a Mac that
  * slept overnight wakes up to no stuck turns. A turn waiting on you (a card),

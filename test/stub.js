@@ -761,7 +761,7 @@ function cursor() {
   let prompt = "";
   process.stdin.setEncoding("utf8");
   process.stdin.on("data", (c) => (prompt += c));
-  process.stdin.on("end", () => {
+  process.stdin.on("end", async () => {
     rpcLog({ prompt });
     if (down() !== null) {
       process.stderr.write("Error: [unavailable] connect ECONNREFUSED 127.0.0.1:9\n");
@@ -770,6 +770,7 @@ function cursor() {
     const d = turnDirectives(prompt);
     const model = process.argv.includes("--model") ? process.argv[process.argv.indexOf("--model") + 1] : "Auto";
     out({ type: "system", subtype: "init", session_id: `cu-${process.pid}`, model });
+    if (d.wait) await sleep(Number([].concat(d.wait)[0]) * 1000);
     if (d.report && process.env.BRIDGE_REPORT) writeReport([].concat(d.report)[0], d);
     out({ type: "assistant", model_call_id: "mc1", message: { role: "assistant", content: [{ type: "text", text: "Cursor stub turn done." }] } });
     out({ type: "result", subtype: "success", is_error: false, result: "Cursor stub turn done.", duration_ms: 5, usage: { inputTokens: 10, outputTokens: 5 } });
