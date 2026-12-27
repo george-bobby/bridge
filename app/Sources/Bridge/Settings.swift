@@ -134,6 +134,7 @@ struct SettingEntry {
         .init(pane: .general, title: "Auto-archive chats after their PR merges", words: GeneralSettings.archiveWords, query: "auto archive"),
         .init(pane: .general, title: "Jump to the latest message when I send", words: "jump latest message send scroll end follow chats transcript", query: "jump latest"),
         .init(pane: .general, title: "Show tool calls in full", words: GeneralSettings.toolWords, query: "tool calls"),
+        .init(pane: .general, title: "Prompt suggestions", words: GeneralSettings.suggestWords, query: "prompt suggestions"),
         .init(pane: .general, title: "When a session needs you", words: "notifications notify session needs you question ask", query: "notify ask"),
         .init(pane: .general, title: "When a worker reports", words: "notifications notify worker outcome finished blocked review", query: "notify worker"),
         .init(pane: .general, title: "When an agent proposes a memory", words: "notifications notify memory proposal approve", query: "notify memory"),
@@ -766,6 +767,23 @@ struct GeneralSettings: View {
         if Prefs.hit(q, Self.toolWords) {
             SRow(title: "Show tool calls in full", detail: "Off, a run of tool calls folds into one line") {
                 SToggle(on: Binding(get: { model.toolsInFull }, set: { v in model.toolsInFull = v }))
+            }
+        }
+        if Prefs.hit(q, Self.suggestWords) { suggestions }
+    }
+    static let suggestWords = "prompt suggestions suggest next prompt autocomplete faded ghost text tab composer model predict"
+
+    /// Harness `suggest`, and the model Codex, Cursor and Devin chats' suggestions come from (server/suggest.js).
+    @ViewBuilder var suggestions: some View {
+        let h = model.config["harness"]
+        SRow(title: "Prompt suggestions", detail: "Your likely next prompt, faded in an empty composer; Tab takes it. Claude chats get Claude Code's own, on the chat's model") {
+            SToggle(on: Binding(get: { h["suggest"].bool }, set: { v in Task { await model.saveConfig(["harness": ["suggest": v]]) } }))
+        }
+        if h["suggest"].bool {
+            SRow(title: "Suggestions for Codex, Cursor and Devin", detail: "One short call after each of their turns, for the chat on screen") {
+                AgentModelPicker(agent: AgentKind.of(h["suggestAgent"].string), modelId: h["suggestModel"].string, effort: "", fast: false, window: "",
+                                 pick: { a, m, _ in Task { await model.saveConfig(["harness": ["suggestAgent": a.rawValue, "suggestModel": m]]) } },
+                                 tune: { _ in }, tuning: false)
             }
         }
     }

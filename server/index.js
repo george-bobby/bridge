@@ -1455,6 +1455,17 @@ async function handle(req, res) {
     return;
   }
 
+  // The chats on screen with an empty composer: where prompt suggestions are made (server/suggest.js).
+  if (req.method === "POST" && p === "/api/suggest/focus") {
+    try {
+      const body = JSON.parse((await readBody(req)) || "{}");
+      sendJson(res, 200, { ok: true, ...require("./suggest").setFocus(body.runs) });
+    } catch (e) {
+      sendJson(res, 400, { ok: false, error: String(e.message || e) });
+    }
+    return;
+  }
+
   if (req.method === "POST" && p === "/api/config") {
     try {
       const incoming = JSON.parse((await readBody(req)) || "{}");
@@ -1462,6 +1473,8 @@ async function handle(req, res) {
       const gha = incoming.harness && incoming.harness.githubAccount;
       if (gha && !(await accounts.list({ refresh: true })).some((a) => a.host === "github.com" && a.login === String(gha))) throw new Error(`gh isn't logged in to ${gha} on github.com (gh auth login)`);
       const config = store.writeConfig(incoming);
+      // Prompt suggestions turned on or off: Claude turns running now follow it (jobs.pauseSuggestions).
+      for (const id of jobs.runningIds()) jobs.pauseSuggestions(id);
       bus.broadcast("state", snapshot());
       sendJson(res, 200, { ok: true, config });
     } catch (e) {

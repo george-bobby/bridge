@@ -71,6 +71,7 @@ const roster = require("./roster");
 const commonRules = require("./rules");
 const checkpoint = require("./checkpoint");
 const relay = require("./relay");
+const suggest = require("./suggest");
 const { json, clip, readJson, writeJson } = require("./text");
 
 const ROOT = path.join(__dirname, "..");
@@ -638,7 +639,9 @@ function launch(run, { prompt: ask, kind, config, label }) {
   // mise shim is SIGKILLed on a long argv like the appended system prompt.
   const [bin, argv] = env.claudeBin.endsWith(".js") ? [process.execPath, [env.claudeBin, ...args]] : [env.claudeBin, args];
   const wait = !fresh && kind !== "compact" ? mcpWaitMs(role, config, projectOf(run)) : 0;
-  const child = spawn(bin, argv, { cwd: workdir, stdio: ["pipe", "pipe", "pipe"], env: { ...sessionEnv(run, role), ...(wait ? { CLAUDE_CODE_MCP_STARTUP_WAIT_MS: String(wait) } : {}) } });
+  // On, Claude makes them even near a usage limit and after unused ones (its own back-off); paused off screen.
+  const suggests = suggest.on(config);
+  const child = spawn(bin, argv, { cwd: workdir, stdio: ["pipe", "pipe", "pipe"], env: { ...sessionEnv(run, role), ...(wait ? { CLAUDE_CODE_MCP_STARTUP_WAIT_MS: String(wait) } : {}), ...(suggests ? { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "true" } : {}) } });
 
   const reportBefore = role === "orchestrator" ? null : tasks.readReport(run.runId);
   running.set(run.runId, {
@@ -664,6 +667,7 @@ function launch(run, { prompt: ask, kind, config, label }) {
     compact: tuned.compact || 0,
     // What it was launched with: a chat tuned otherwise since can't take a turn in it.
     tuning: JSON.stringify(tuned),
+    suggests,
     // A further turn into this process (jobs.wire deliver), and an interrupt
     // that ends only the turn: its background tasks run on (perTaskStopAffordance).
     sendTurn: (text) => writeLine(child, { type: "user", message: { role: "user", content: text } }),
@@ -681,7 +685,8 @@ function launch(run, { prompt: ask, kind, config, label }) {
   // it answers with the session's command list, which we don't need — but
   // skipping the handshake is not a documented option, so send it. Bridge
   // stops each background task on its own (stop_task), so an interrupt spares them.
-  writeLine(child, { type: "control_request", request_id: "init", request: { subtype: "initialize", hooks: {}, perTaskStopAffordance: true } });
+  writeLine(child, { type: "control_request", request_id: "init", request: { subtype: "initialize", hooks: {}, perTaskStopAffordance: true, ...(suggests ? { promptSuggestions: true } : {}) } });
+  pauseSuggestions(run.runId);
   gate.then(() => writeLine(child, { type: "user", message: { role: "user", content: prompt } }));
   return reply;
 }
@@ -1096,7 +1101,23 @@ const queueOf = (runId) => (pending.get(runId) || []).filter((m) => m.role === "
 const queueChanged = (runId) => {
   saveHeld();
   bus.broadcast("queue", { runId, queue: queueOf(runId) });
+  pauseSuggestions(runId);
 };
+
+/**
+ * Claude's own prompt suggestion after a turn (server/suggest.js) costs plan
+ * usage: paused unless the chat is on screen with an empty composer and
+ * nothing waits to go next. Told again whenever that changes mid-turn.
+ */
+function pauseSuggestions(runId) {
+  const j = running.get(runId);
+  if (!j || j.agent || !j.suggests || !j.child || j.child.stdin.writableEnded) return;
+  // The setting as it is now: turned off mid-turn, the turn stops suggesting.
+  const paused = !(suggest.on() && suggest.shown(runId) && !pending.has(runId) && j.kind !== "compact");
+  if (paused === j.suggestPaused) return;
+  j.suggestPaused = paused;
+  writeLine(j.child, { type: "control_request", request_id: `suggest-${Date.now().toString(36)}`, request: { subtype: "set_prompt_suggestions_paused", paused } });
+}
 
 /** Edit or drop a queued message: any, from the app; `by` an orchestrator,
  *  only one it sent. False when it has already gone out (or isn't its). */
@@ -2223,9 +2244,18 @@ function wire(child, runId, msgId, kind, gate = null) {
   }
 
   let compacted = null;
+  let resultAt = 0;
   function handle(ev) {
     if (ev.type === "control_request" && (ev.request || {}).subtype === "can_use_tool") {
       onAsk(ev);
+      return;
+    }
+    // Claude's guess at your next prompt, after its result: kept on the reply (server/suggest.js).
+    if (ev.type === "prompt_suggestion") {
+      const text = suggest.tidy(ev.suggestion);
+      if (!text || !live || live.state !== "done") return;
+      patch((m) => (m.suggestion = { text, by: { agent: "claude", model: m.model || "", ms: resultAt ? Date.now() - resultAt : 0 } }));
+      bus.broadcast("suggestion", { runId, msgId, text });
       return;
     }
     if (ev.type === "assistant" || ev.type === "stream_event" || ev.type === "user") begun = true;
@@ -2424,6 +2454,7 @@ function wire(child, runId, msgId, kind, gate = null) {
     }
 
     if (ev.type === "result") {
+      resultAt = Date.now();
       inTurn = false;
       if (owner) owner.calls.clear();
       // Claude, resumed, settles what the last process left unfinished (a
@@ -2580,6 +2611,8 @@ function wire(child, runId, msgId, kind, gate = null) {
         mode: job.permissionMode || "",
       })
     );
+    // Another agent's finished turn, on screen: the small model's suggestion.
+    setImmediate(() => suggest.ask(runId));
 
     // Any question still on screen is now being asked by nobody. Mark it so
     // rather than leaving buttons that post into a dead process — and say why
@@ -2896,6 +2929,7 @@ module.exports = {
   workingMode,
   agentMode,
   pendingCount,
+  pauseSuggestions,
   scheduleBusy,
   hold,
   held,
