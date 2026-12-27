@@ -2045,15 +2045,20 @@ test("an orchestrator replaces or withdraws only its own queued follow-up, logge
   assert.deepEqual(said, ["followup-replaced", "followup-withdrawn"]);
 });
 
-test("a message that waits behind a long turn goes into it as a steer: no stuck turn, no turn of its own", async () => {
+test("the orchestrator's message that waits behind a long turn goes into it as a steer; yours waits for the turn's end", async () => {
   const t = await spawnTask("long turn", "stub:wait=12\nstub:report=ready-for-review");
+  const orch = (await api("POST", `/api/projects/${(await api("GET", "/api/projects")).projects.find((p) => p.path === REPO).id}/orchestrator`, {})).runId;
   await waitFor(running(t.taskId), 5000, "running");
-  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "when you can, also this", mode: "queue" })).queued, true);
-  await waitFor(async () => !(await api("GET", `/api/runs/${t.taskId}`)).queue.length, 15000, "steered in after its wait");
+  assert.equal(cliAs({ BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: orch }, "followup", t.taskId, "when you can, also this").code, 0);
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "after this turn, mine", mode: "queue" })).queued, true);
+  await waitFor(async () => (await api("GET", `/api/runs/${t.taskId}`)).queue.length === 1, 15000, "the orchestrator's steered in after its wait");
   const steer = (await replies(t.taskId))[0].steps.find((s) => s.kind === "steer");
   assert.equal(steer.text, "when you can, also this");
-  await waitFor(idle(t.taskId), 20000, "idle");
-  assert.equal((await replies(t.taskId)).length, 1, "no turn of its own");
+  assert.deepEqual((await api("GET", `/api/runs/${t.taskId}`)).queue.map((q) => q.text), ["after this turn, mine"], "yours still waits");
+  await new Promise((r) => setTimeout(r, 3000));
+  assert.deepEqual((await api("GET", `/api/runs/${t.taskId}`)).queue.map((q) => q.text), ["after this turn, mine"], "and is never steered");
+  await waitFor(async () => (await replies(t.taskId)).length === 2 && (await idle(t.taskId)()), 30000, "yours as the next turn");
+  assert.equal((await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "user").pop().text, "after this turn, mine");
   assert.equal((await api("GET", "/api/inbox")).stuck.filter((x) => x.runId === t.taskId).length, 0);
 });
 

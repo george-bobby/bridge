@@ -1009,6 +1009,8 @@ function clear(runId) {
 /** A queued item that must open a turn of its own: a slash command (it runs
  *  only as a turn's first words) or a schedule's run (scheduleBusy tracks one per turn). */
 const alone = (m) => !!m.schedule || /^\/[\w:.-]+/.test(m.text);
+/** A message you queued (not an orchestrator's or the harness's): it waits for the turn's end, never steered in. */
+const yours = (m) => m.role === "user" && !m.by;
 /** Who a queued part is from, said only when a turn carries several: the harness's own start with `[harness]`. */
 const fromLine = (m) => (m.role !== "user" ? "" : m.by ? "[from the orchestrator]\n" : `[from ${USER}]\n`);
 
@@ -1018,7 +1020,7 @@ const fromLine = (m) => (m.role !== "user" ? "" : m.by ? "[from the orchestrator
 function takePending(runId, { steer = false } = {}) {
   const q = pending.get(runId);
   if (!q || !q.length) return null;
-  const cut = alone(q[0]) ? (steer ? 0 : 1) : q.findIndex(alone);
+  const cut = steer ? q.findIndex((m) => alone(m) || yours(m)) : alone(q[0]) ? 1 : q.findIndex(alone);
   const all = q.splice(0, cut < 0 ? q.length : cut);
   if (!q.length) pending.delete(runId);
   if (!all.length) return null;
@@ -1029,8 +1031,9 @@ function takePending(runId, { steer = false } = {}) {
 }
 
 /**
- * What has waited `after` ms behind a turn that takes a steer (Claude, Codex,
- * Devin) goes into that turn, together, instead of waiting for its end: read
+ * What an orchestrator or the harness queued, once it has waited `after` ms
+ * behind a turn that takes a steer (Claude, Codex, Devin), goes into that
+ * turn, together, instead of waiting for its end; yours always waits: read
  * at its next step, with no turn of its own, and no long turn mistaken for a
  * stuck one because messages wait behind it. Run on the harness's tick. A
  * turn waiting on you, on its background work or being stopped is left alone,
@@ -1039,8 +1042,9 @@ function takePending(runId, { steer = false } = {}) {
 function steerQueued(after, now = Date.now()) {
   for (const [runId, job] of running) {
     const q = pending.get(runId) || [];
-    const first = q.find((m) => !m.quiet);
-    if (!first || alone(q[0]) || now - first.at < after) continue;
+    const cut = q.findIndex((m) => alone(m) || yours(m));
+    const first = q.slice(0, cut < 0 ? q.length : cut).find((m) => !m.quiet);
+    if (!first || now - first.at < after) continue;
     if (!job.live || !job.steer || job.stopped || job.interrupting || (job.idle && job.idle()) || (job.asks && job.asks.size) || waits(runId)) continue;
     const next = takePending(runId, { steer: true });
     if (next) job.steer(next.text);

@@ -140,7 +140,7 @@ const ENV = {
   BRIDGE_ENV_FILE: path.join(tmp, "none.env"),
   SLACK_USER_NAME: "Alex",
   BRANCH_PREFIX: "test",
-  // A minute is 100ms: quiet at 2s (6s with a tool open), a queued message steered in at 1s.
+  // A minute is 100ms: quiet at 2s (6s with a tool open), an orchestrator's queued message steered in at 1s.
   BRIDGE_TICK_MS: "50",
   STUB_LOG: path.join(tmp, "stub.log"),
   CLAUDE_CONFIG_DIR: path.join(tmp, "claude-home"),
@@ -241,13 +241,14 @@ test("a quiet Devin turn reads Devin's own store; Stop ends it", async () => {
   await waitFor(async () => !(await listed(id)()), 10000, "Stop to take it off the list");
 });
 
-test("a message waiting behind a polling turn goes into it, not into Stuck; Dismiss leaves a stuck turn running", async () => {
+test("a message waiting behind a polling turn doesn't make it stuck, and yours is never steered in; Dismiss leaves a stuck turn running", async () => {
   const id = await task("poller", "stub:poll=30");
   await waitFor(async () => (await messages(id)).some((m) => (m.steps || []).some((x) => x.name === "Bash")), 10000, "the poll to start");
   assert.equal((await api("POST", `/api/runs/${id}/followup`, { text: "Stop polling and report." })).queued, true);
-  const steered = await waitFor(async () => (await messages(id)).filter((m) => m.role === "assistant").pop().steps.find((x) => x.kind === "steer"), 15000, "the message steered into the turn");
-  assert.equal(steered.text, "Stop polling and report.");
+  await new Promise((r) => setTimeout(r, 4000));
   assert.equal(await listed(id)(), undefined, "a turn still moving isn't stuck");
+  assert.deepEqual((await api("GET", `/api/runs/${id}`)).queue.map((q) => q.text), ["Stop polling and report."], "still queued");
+  assert.ok(!(await messages(id)).filter((m) => m.role === "assistant").pop().steps.some((x) => x.kind === "steer"), "not steered");
   await api("POST", `/api/runs/${id}/stop`, {});
   await waitFor(idle(id), 10000, "the stop");
 
