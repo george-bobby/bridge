@@ -208,14 +208,6 @@ struct LinearView: View {
 
     // MARK: grouping
 
-    func matches(_ i: Issue) -> Bool {
-        let prios = csvSet(fPriority), labels = csvSet(fLabels), projects = csvSet(fProjects)
-        if !prios.isEmpty && !prios.contains("\(i.priority)") { return false }
-        if !labels.isEmpty && !i.labels.contains(where: { labels.contains($0.0) }) { return false }
-        if !projects.isEmpty && !projects.contains(i.project) { return false }
-        return true
-    }
-
     func sorted(_ list: [Issue]) -> [Issue] {
         switch ordering {
         case "updated": return list.sorted { $0.updatedAt > $1.updatedAt }
@@ -229,8 +221,15 @@ struct LinearView: View {
     /// shown sits under that parent rather than twice. The board always has
     /// columns, so "No grouping" falls back to status there.
     func groups(board: Bool) -> [IssueGroup] {
-        let shownParents = Set(model.issues.filter { showDone || $0.active }.map(\.key))
-        let visible = model.issues.filter { (showDone || $0.active) && !(showSubs && shownParents.contains($0.parentKey)) && matches($0) }
+        let prios = csvSet(fPriority), labels = csvSet(fLabels), projects = csvSet(fProjects)
+        let candidates = showDone ? model.issues : model.issues.filter(\.active)
+        let parents = showSubs ? Set(candidates.map(\.key)) : []
+        let visible = candidates.filter { i in
+            if parents.contains(i.parentKey) { return false }
+            if !prios.isEmpty && !prios.contains("\(i.priority)") { return false }
+            if !labels.isEmpty && !i.labels.contains(where: { labels.contains($0.0) }) { return false }
+            return projects.isEmpty || projects.contains(i.project)
+        }
         let mode = board && grouping == "none" ? "status" : grouping
         switch mode {
         case "priority":
@@ -239,11 +238,12 @@ struct LinearView: View {
                 return list.isEmpty ? nil : IssueGroup(id: "p\(p)", title: priorityNames[p] ?? "", icon: AnyView(PriorityIcon(priority: p)), issues: sorted(list))
             }
         case "project":
-            let names = Array(Set(visible.map(\.project))).sorted { ($0.isEmpty ? 1 : 0, $0) < ($1.isEmpty ? 1 : 0, $1) }
+            let byProject = Dictionary(grouping: visible, by: \.project)
+            let names = byProject.keys.sorted { ($0.isEmpty ? 1 : 0, $0) < ($1.isEmpty ? 1 : 0, $1) }
             return names.map { n in
                 IssueGroup(id: "proj:\(n)", title: n.isEmpty ? "No project" : n,
                            icon: AnyView(Image(systemName: n.isEmpty ? "cube.transparent" : "cube").font(T.ui(11)).foregroundStyle(T.text2)),
-                           issues: sorted(visible.filter { $0.project == n }))
+                           issues: sorted(byProject[n] ?? []))
             }
         case "none":
             return visible.isEmpty ? [] : [IssueGroup(id: "all", title: "All issues", icon: AnyView(EmptyView()), issues: sorted(visible))]

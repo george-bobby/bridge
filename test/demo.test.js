@@ -85,6 +85,24 @@ test("demo serves Vercel, incident.io, Granola, Datadog, Modal and AWS fixtures"
   assert.ok(aws.signedIn && aws.regions.length > 1 && aws.instances.some((i) => i.state === "running") && aws.alarms.length > 0);
 });
 
+test("feed polls skip unchanged rows and send the full feed on a miss", async () => {
+  for (const [route, key] of [["/api/sources/ports", "servers"], ["/api/slack/mentions", "mentions"]]) {
+    const first = await get(route + "?have=");
+    assert.ok(first.stamp && first[key].length);
+    const poll = await get(`${route}?have=${first.stamp}`);
+    assert.deepEqual(poll, { ok: true, same: true });
+    const miss = await get(`${route}?have=old`);
+    assert.ok(miss[key].length && miss.stamp);
+  }
+});
+
+test("a GitHub account switch never reuses the previous account's feed", async () => {
+  const all = await get("/api/sources/pulls?have=");
+  const work = await get(`/api/sources/pulls?account=alex-acme&have=${all.stamp}`);
+  assert.equal(work.login, "alex-acme");
+  assert.notEqual(work.stamp, all.stamp);
+});
+
 test("demo sessions cover the board, and the pending question survives boot", async () => {
   const { runs } = await get("/api/runs");
   const csv = runs.find((r) => r.runId === "1732530001.000100");

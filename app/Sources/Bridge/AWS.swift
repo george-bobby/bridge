@@ -45,7 +45,10 @@ struct AWSView: View {
     var regions: [String] { feed["regions"].array.map(\.string) }
     /// The regions on screen: the one picked in the header, else every watched one.
     var shown: [String] { regions.contains(region) ? [region] : regions }
-    func items(_ key: String) -> [JSON] { feed[key].array.filter { shown.contains($0["region"].string) && profiles.contains($0["profile"].string) } }
+    func items(_ key: String) -> [JSON] {
+        let regions = Set(shown), accounts = Set(profiles)
+        return feed[key].array.filter { regions.contains($0["region"].string) && accounts.contains($0["profile"].string) }
+    }
     /// Watched profiles whose login ended, while others read.
     var signedOut: [JSON] { feed["profiles"].array.filter { $0["watched"].bool && !$0["signedIn"].bool } }
 
@@ -233,6 +236,11 @@ struct AWSSummary: View {
     }
 }
 
+// A resource can appear under multiple profiles with the same console URL.
+private extension JSON {
+    var resourceID: String { self["profile"].string + ":" + self["url"].string }
+}
+
 /// Running instances, ECS clusters with tasks, databases and Kubernetes clusters.
 struct AWSRunning: View {
     let instances: [JSON]
@@ -277,7 +285,7 @@ struct AWSRunning: View {
     @ViewBuilder func group<Row: View>(_ title: String, _ items: [JSON], @ViewBuilder row: @escaping (JSON) -> Row) -> some View {
         if !items.isEmpty {
             Section {
-                ForEach(items, id: \.self) { row($0) }
+                ForEach(items, id: \.resourceID) { row($0) }
             } header: { GroupHeader(title: title, count: items.count) }
         }
     }
@@ -295,7 +303,7 @@ struct AWSAlarms: View {
         } else {
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    ForEach(alarms, id: \.self) { a in
+                    ForEach(alarms, id: \.resourceID) { a in
                         AWSRow(title: a["name"].string, detail: a["metric"].nonEmpty ?? "Composite alarm", note: a["reason"].string, region: chip(a),
                                tint: T.red, time: a["since"].double, url: a["url"].string, copy: ("Copy Alarm Name", a["name"].string))
                     }

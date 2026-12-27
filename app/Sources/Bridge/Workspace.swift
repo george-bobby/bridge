@@ -128,7 +128,7 @@ struct Sidebar: View {
         let hot = sourceHot(k)
         switch k {
         case .slack:
-            NavItem(icon: k.icon, label: k.label, route: k.route, badge: model.slackUnread, count: model.mentions.filter { model.session(forPermalink: $0.permalink) == nil }.count, hot: hot)
+            NavItem(icon: k.icon, label: k.label, route: k.route, badge: model.slackUnread, count: model.mentionsWithoutSession, hot: hot)
         case .github:
             NavItem(icon: k.icon, label: k.label, route: k.route, count: model.openPulls.count, hot: hot)
         case .linear:
@@ -146,7 +146,13 @@ struct Sidebar: View {
             let running = model.aws["counts"].object.values.flatMap { $0.object.values }.reduce(0) { $0 + $1["running"].int }
             NavItem(icon: k.icon, label: k.label, route: k.route, badge: model.awsAlarms.count, count: running, hot: hot)
         case .granola:
-            NavItem(icon: k.icon, label: k.label, route: k.route, count: model.granolaNotes.filter { Calendar.current.isDateInToday(Date(timeIntervalSince1970: Fmt.iso($0["createdAt"].string))) }.count)
+            let today = Calendar.current.dateInterval(of: .day, for: Date())
+            let count = model.granolaNotes.count { note in
+                guard let today else { return false }
+                let date = Fmt.iso(note["createdAt"].string)
+                return date >= today.start.timeIntervalSince1970 && date < today.end.timeIntervalSince1970
+            }
+            NavItem(icon: k.icon, label: k.label, route: k.route, count: count)
         }
     }
 }
