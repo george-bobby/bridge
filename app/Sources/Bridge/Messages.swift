@@ -331,11 +331,12 @@ struct WheelWatch: NSViewRepresentable {
     }
 
     /// Back to the end of the chat alone, for a jump there: rows far above
-    /// would all be sized on the way. True when that changed what's laid out.
+    /// would all be sized on the way. What's loaded above goes either way.
+    /// True when that changed what's laid out.
     func toTail() -> Bool {
         guard let f = from, let b = box else { return false }
         let tail = b.from + Self.start(b.messages, before: b.messages.count, full: full)
-        guard f != tail else { return false }
+        guard f != tail else { unload?(); return false }
         objectWillChange.send()
         from = tail
         unload?()
