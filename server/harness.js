@@ -1694,6 +1694,8 @@ function inbox() {
   const permissions = (env.demo ? require("./demo").permissions() : jobs.pendingPermissions()).map((p) => ({ ...p, title: p.title || t(p.runId) }));
   // Memory proposals waiting on approval, in every project.
   const memory = require("./memory").pending();
+  // What Approve All would delete and merge away, for its confirmation.
+  const memoryRemovals = require("./memory").removals(memory);
   // Turns that stopped moving (Inbox › Stuck); `relay`: its orchestrator has it.
   // `relay` only while relay still covers the chat: switched off, the turn is yours again.
   const stalled = (env.demo ? require("./demo").stuck() : stuck.list().map((s) => ({ ...s, relay: s.relay && covered(s.runId) }))).map((s) => ({ ...s, title: t(s.runId) }));
@@ -1703,6 +1705,7 @@ function inbox() {
     todos,
     permissions,
     memory,
+    memoryRemovals,
     stuck: stalled,
     counts: { decisions: decisions.length, todos: todos.length, permissions: permissions.length, memory: memory.length, stuck: stalled.filter((s) => !s.relay).length },
   };
