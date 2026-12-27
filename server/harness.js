@@ -774,7 +774,7 @@ const workingCount = () => jobs.runningIds().filter((id) => !projects.isOrchestr
  * A worker from a brief: validate, worktree, chat, task folder, then start.
  * Returns the task id.
  */
-async function spawnTask({ repo, title, brief, branch, unique = false, base = "", workspace = "", opts = {}, model = "", mode = "", start = true, schedule = "", message = "" }) {
+async function spawnTask({ repo, title, brief, branch, unique = false, base = "", workspace = "", opts = {}, model = "", mode = "", start = true, schedule = "", message = "", meta = {} }) {
   const text = String(brief || "").trim();
   if (!text) throw new Error("a task needs a brief");
   if (text.length > 60000) throw new Error("brief too long");
@@ -811,7 +811,7 @@ async function spawnTask({ repo, title, brief, branch, unique = false, base = ""
 
   const p = tasks.paths(id);
   tasks.writeBrief(id, `# ${t}\n\n${text}\n`);
-  tasks.writeMeta(id, { kind: "task", title: t, repo: repoPath, worktree: wt.worktree, branch: wt.branch, base: wt.base, from: wt.from, status: "new", ...(wt.adopted ? { adopted: wt.adopted } : {}), ...(schedule ? { schedule } : {}) });
+  tasks.writeMeta(id, { kind: "task", title: t, repo: repoPath, worktree: wt.worktree, branch: wt.branch, base: wt.base, from: wt.from, status: "new", ...(wt.adopted ? { adopted: wt.adopted } : {}), ...(schedule ? { schedule } : {}), ...meta });
 
   const run = store.blankRun(id, { who: t, text: text.slice(0, 400), action: "pending" });
   run.kind = "task";
@@ -1791,6 +1791,32 @@ async function explain({ orchestrator = "", runId = "" } = {}) {
   return { runId: orchestrator, queued: !!(out && out.queued) };
 }
 
+/* -------------------------------------------------------- memory cleanup */
+
+/**
+ * Memory › Clean up: a chat in the project's main checkout, on its agent for
+ * workers, that reviews its memory and proposes deletes, trims, merges and a
+ * new index (prompts/memory.md), each one yours to approve. One per project
+ * at a time: while one is running, the button opens it.
+ */
+const cleaning = new Map(); // project id -> the cleanup being started, so a double click starts one
+
+async function cleanMemory(projectId) {
+  const p = projects.get(String(projectId || ""));
+  if (!p) throw new Error(`no such project: ${projectId}`);
+  const live = tasks.list().find((m) => m.memoryCleanup === p.id && !m.archived && (jobs.isRunning(m.id) || m.status === "new" || m.status === "working"));
+  if (live) return { taskId: live.id, existing: true };
+  if (cleaning.has(p.id)) return { taskId: (await cleaning.get(p.id)).taskId, existing: true };
+  const brief = jobs.fill(fs.readFileSync(path.join(ROOT, "prompts", "memory.md"), "utf8"), { USER, PROJECT: p.name, DIR: require("./memory").dirOf(p.id) });
+  const started = spawnTask({ repo: p.path, title: `Clean up ${p.name}'s memory`, brief, workspace: "local", meta: { memoryCleanup: p.id } });
+  cleaning.set(p.id, started);
+  try {
+    return { taskId: (await started).taskId, existing: false };
+  } finally {
+    cleaning.delete(p.id);
+  }
+}
+
 /* ---------------------------------------------------------------- boot */
 
 const RESTARTED = "stopped by a server restart (the session didn't crash)";
@@ -1895,6 +1921,7 @@ module.exports = {
   catchup,
   brief,
   explain,
+  cleanMemory,
   merge,
   workingCount,
 };

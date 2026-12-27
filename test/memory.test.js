@@ -194,3 +194,52 @@ test("a server on a scratch data dir never writes the pointers into your real ho
   const main = fs.statSync(path.join(__dirname, "..", ".git")).isDirectory();
   assert.equal(fs.existsSync(path.join(home, ".codex", "AGENTS.md")), main);
 });
+
+test("Clean up's proposals: delete, merge and a new index approve and discard with the index in step", () => {
+  const live = (n) => fs.existsSync(path.join(memory.dirOf(id), n));
+  const index = () => memory.read(id, "MEMORY.md").text;
+  for (const n of ["project-stash.md", "project-stash-race.md", "project-demo.md", "project-old.md"]) {
+    propose(n, topic(n.slice(0, -3), `About ${n}`, "Body."));
+    memory.approve(id, n);
+  }
+  const del = "---\nname: project-old\ndescription: The repo no longer has this\naction: delete\n---\n";
+  propose("project-old.md", del);
+  propose("project-stash.md", `---\nname: project-stash\ndescription: "Never git stash with parallel workers"\nmerges: [project-stash-race.md, MEMORY.md, project-stash.md]\nmetadata:\n  type: feedback\n---\nCommit work in progress instead.\n`);
+  propose("project-gone.md", "---\nname: project-gone\ndescription: x\naction: delete\n---\n");
+  let byName = Object.fromEntries(memory.pending().map((p) => [p.name, p]));
+  assert.deepEqual([byName["project-old.md"].action, byName["project-old.md"].problem, byName["project-old.md"].body], ["delete", "", "Body."], "a delete shows what goes");
+  assert.deepEqual([byName["project-stash.md"].action, byName["project-stash.md"].merges, byName["project-stash.md"].problem], ["merge", ["project-stash-race.md"], ""]);
+  assert.equal(byName["project-gone.md"].problem, "Nothing to delete: no memory has this name");
+  assert.equal(memory.list(id).proposals.find((p) => p.name === "project-old.md").action, "delete");
+
+  // The index names a file the merge removes and one nobody proposed.
+  propose("MEMORY.md", "# Git\n- [Stash](project-stash.md) — no stash\n- [Race](project-stash-race.md) — x\n- [Ghost](project-ghost.md) — x\n");
+  assert.equal(memory.pending().find((p) => p.name === "MEMORY.md").problem, "Lists project-stash-race.md, project-ghost.md, which aren't memories");
+  propose("MEMORY.md", "# Git\n- [Stash](project-stash.md) — Never git stash with parallel workers\n");
+  byName = Object.fromEntries(memory.pending().map((p) => [p.name, p]));
+  assert.deepEqual([byName["MEMORY.md"].action, byName["MEMORY.md"].title, byName["MEMORY.md"].problem], ["index", "MEMORY.md", ""]);
+  assert.throws(() => memory.approve(id, "MEMORY.md", "- [Ghost](project-ghost.md) — x\n"), /lists project-ghost\.md, which isn't a memory/);
+
+  memory.discard(id, "project-gone.md");
+  // Approve All: the index last, whatever order the app counted them in.
+  const out = memory.bulk("approve", ["MEMORY.md", "project-old.md", "project-stash.md"].map((name) => ({ project: id, name })));
+  assert.deepEqual(out, { done: 3, skipped: [], gone: 0 });
+  assert.deepEqual(["project-old.md", "project-stash-race.md", "project-stash.md", "project-demo.md"].map(live), [false, false, true, true]);
+  assert.doesNotMatch(memory.read(id, "project-stash.md").text, /merges:/, "the memory keeps no merge note");
+  assert.match(memory.read(id, "project-stash.md").text, /Commit work in progress/);
+  const text = index();
+  assert.ok(text.startsWith("# Git\n- [Stash](project-stash.md) — Never git stash with parallel workers\n"), text);
+  assert.doesNotMatch(text, /project-old|project-stash-race/);
+  assert.equal((text.match(/\(project-demo\.md\)/g) || []).length, 1, "a memory the new index left out is added back");
+  assert.deepEqual(memory.pending(), []);
+
+  // A delete discarded keeps the memory; a delete of one already merged away just drops it.
+  propose("project-demo.md", "---\nname: project-demo\ndescription: x\naction: delete\n---\n");
+  memory.discard(id, "project-demo.md");
+  assert.equal(live("project-demo.md"), true);
+  propose("project-demo.md", "---\nname: project-demo\ndescription: x\naction: delete\n---\n");
+  fs.rmSync(path.join(memory.dirOf(id), "project-demo.md"));
+  memory.approve(id, "project-demo.md");
+  assert.doesNotMatch(index(), /project-demo/);
+  memory.remove(id, "project-stash.md");
+});

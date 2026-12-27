@@ -51,6 +51,7 @@ struct MemoryView: View {
             if model.memoryTab == "requests" && !model.memoryProposals.isEmpty { bulkActions }
             if model.memoryTab == "memories" {
                 projectPicker
+                cleanUp
                 actions
                 IconButton(icon: "folder", help: "Reveal in Finder") { if let d = list.v["dir"].nonEmpty { showFolder(d) } }
             }
@@ -107,6 +108,25 @@ struct MemoryView: View {
         .popover(isPresented: $projectOpen.v, arrowEdge: .bottom) { projectPanel }
     }
 
+    /// A chat that reads this project's memory and proposes deletes, trims,
+    /// merges and a new index, all landing in Requests (server/harness.js
+    /// `cleanMemory`); while one runs, this opens it.
+    var cleanUp: some View {
+        Button("Clean up") {
+            let project = shown.v
+            Task {
+                await model.act {
+                    let out = try await API.post("/api/memory/cleanup", ["project": project])
+                    if out["existing"].bool { model.say("Clean-up is still running") }
+                    model.open(out["taskId"].string)
+                }
+            }
+        }
+        .buttonStyle(LButton())
+        .disabled(shown.v.isEmpty)
+        .help("Start a chat that proposes deletes, trims and merges for this project's memory")
+    }
+
     /// Picking a project shows its memories.
     var projectPanel: some View {
         ProjectPanel(current: model.memoryProject) { id in projectOpen.v = false; switchProject(id); model.memoryTab = "memories" } add: { projectOpen.v = false; model.addProject() }
@@ -151,8 +171,8 @@ struct MemoryView: View {
             VStack(alignment: .leading, spacing: 2.z) {
                 HStack(spacing: 6.z) {
                     Text(f["title"].nonEmpty ?? file).font(T.ui(12.5, .medium)).foregroundStyle(T.text).lineLimit(1)
-                    if key == "p:" { Chip(text: f["updates"].bool ? "Update" : "New") }
-                    if key == "p:" || !f["type"].string.isEmpty { typeChip(f["type"].string) }
+                    if key == "p:" { Chip(text: MemoryAction.label(f)) }
+                    if (key == "p:" && MemoryAction.typed(f)) || (key == "m:" && !f["type"].string.isEmpty) { typeChip(f["type"].string) }
                 }
                 Text(f["desc"].nonEmpty ?? file).font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1)
             }
@@ -309,7 +329,8 @@ struct MemoryProposalRow: View {
     @StateObject private var busy = Box(false)
 
     var type: MemoryType? { MemoryType(rawValue: p["type"].string) }
-    var blocked: Bool { p["desc"].nonEmpty == nil || type == nil }
+    var typed: Bool { MemoryAction.typed(p) }
+    var blocked: Bool { typed && (p["desc"].nonEmpty == nil || type == nil) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14.z) {
@@ -328,6 +349,9 @@ struct MemoryProposalRow: View {
             chips
             Text(inline(p["desc"].nonEmpty ?? p["title"].string)).font(T.ui(14, .semibold)).foregroundStyle(T.text)
                 .fixedSize(horizontal: false, vertical: true)
+            if !p["merges"].array.isEmpty {
+                Text(verbatim: "Merges \(p["merges"].array.map(\.string).joined(separator: ", ")) into it").font(T.ui(12)).foregroundStyle(T.text2)
+            }
             if let body = p["body"].nonEmpty {
                 Text(body).font(T.mono(11.5)).foregroundStyle(T.text2).lineLimit(6)
                     .padding(10.z).frame(maxWidth: .infinity, alignment: .leading)
@@ -343,7 +367,7 @@ struct MemoryProposalRow: View {
 
     var chips: some View {
         HStack(spacing: 8.z) {
-            Chip(text: p["updates"].bool ? "Update" : "New", icon: "book.closed.fill", tint: T.accent)
+            Chip(text: MemoryAction.label(p), icon: "book.closed.fill", tint: p["action"].string == "delete" ? T.red : T.accent)
             Text(verbatim: "\(p["projectName"].nonEmpty ?? p["project"].string) · \(p["name"].string)").font(T.ui(12.5, .medium)).foregroundStyle(T.text2).lineLimit(1)
             Spacer()
             Text(Fmt.ago(p["mtime"].double)).font(T.ui(11.5)).foregroundStyle(T.text3)
@@ -356,7 +380,7 @@ struct MemoryProposalRow: View {
             Button("Approve") { decide(true) }.buttonStyle(LButton(p["problem"].nonEmpty == nil ? .primary : .secondary))
                 .disabled(blocked)
             Spacer()
-            MemoryTypePicker(type: p["type"].string, snapshot: p == model.memoryProposals.first, pick: setType)
+            if typed { MemoryTypePicker(type: p["type"].string, snapshot: p == model.memoryProposals.first, pick: setType) }
             Button { edit() } label: { Label("Edit", systemImage: "pencil") }.buttonStyle(LButton()).help("Edit it first, then approve")
         }
     }
@@ -375,6 +399,22 @@ struct MemoryProposalRow: View {
             busy.v = false
         }
     }
+}
+
+/// What approving a proposal does (server/memory.js `intent`): a delete and a
+/// new index carry no type of their own.
+enum MemoryAction {
+    static func label(_ p: JSON) -> String {
+        switch p["action"].string {
+        case "delete": return "Delete"
+        case "merge": return "Merge"
+        case "index": return "New index"
+        case "update": return "Update"
+        default: return p["updates"].bool ? "Update" : "New"
+        }
+    }
+
+    static func typed(_ p: JSON) -> Bool { !["delete", "index"].contains(p["action"].string) }
 }
 
 /// The four memory types, as Claude Code's own memory defines them

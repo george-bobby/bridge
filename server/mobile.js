@@ -742,8 +742,8 @@ ${form(ctx, "/m/done", { key: t.key }, `<div class="row">${t.taskId ? `<a class=
 /** A memory an agent proposed (Inbox.swift MemoryProposalRow): approve it as written, edit it first, or discard it. */
 function memoryCard(m, ctx) {
   const edit = `/m/memory/edit?project=${encodeURIComponent(m.project)}&name=${encodeURIComponent(m.name)}`;
-  return `<section class="card"><div class="top">${chip(m.updates ? "Update" : "New memory", "blue")}${m.type ? ` ${chip(m.type)}` : ""}<span class="title">${esc(`${m.projectName || m.project} · ${m.name}`)}</span><span class="ago">${esc(ago(m.mtime))}</span></div>
-<h2>${esc(m.desc || m.title)}</h2>${m.body ? `<pre>${esc(m.body)}</pre>` : ""}${m.problem ? `<p class="warn">${esc(m.problem)}</p>` : ""}
+  return `<section class="card"><div class="top">${chip(MEMORY_ACTIONS[m.action] || "New memory", "blue")}${m.type ? ` ${chip(m.type)}` : ""}<span class="title">${esc(`${m.projectName || m.project} · ${m.name}`)}</span><span class="ago">${esc(ago(m.mtime))}</span></div>
+<h2>${esc(m.desc || m.title)}</h2>${(m.merges || []).length ? `<p>Merges ${esc(m.merges.join(", "))} into it</p>` : ""}${m.body ? `<pre>${esc(m.body)}</pre>` : ""}${m.problem ? `<p class="warn">${esc(m.problem)}</p>` : ""}
 ${form(ctx, "/m/memory", { project: m.project, name: m.name, seen: version(m.project, m.name) }, `<div class="row">${button("Discard", { name: "action", value: "discard", tone: "danger" })}<a class="btn" href="${esc(edit)}">Edit</a>${button("Approve", { name: "action", value: "approve", tone: m.problem ? "" : "primary" })}</div>`)}</section>`;
 }
 
@@ -934,6 +934,9 @@ function activityPage(res, who, url) {
   const body = lead("What happened across your sessions, newest first. Tap a row to open its chat.") + seg + (rows.length ? rows.join("\n") : empty("Quiet", `Nothing happened in the last ${since}.`));
   page(res, { title: "Activity", body, who, ib, tab: "activity", url, self: `/m/activity?since=${since}`, attrs: { "data-events": eventsStamp() } });
 }
+
+// What approving it does (memory.js `intent`).
+const MEMORY_ACTIONS = { add: "New memory", update: "Update", delete: "Delete", merge: "Merge", index: "New index" };
 
 function memoryPage(res, who, url) {
   const ib = box();

@@ -14,6 +14,10 @@
  * approve or discard it, one at a time or all at once (`bulk`), and can fix its
  * type first (`setType`). Approving writes the file and its index line
  * together, so the index and the folder can't drift.
+ *
+ * A proposal can also delete a memory (`action: delete`), fold others into
+ * itself (`merges: a.md, b.md`) or replace the index (`.proposed/MEMORY.md`):
+ * what Memory › Clean up (prompts/memory.md) proposes.
  */
 
 const fs = require("fs");
@@ -50,8 +54,29 @@ function describe(text, file) {
     return m[1] === '"' ? m[2].replace(/\\(["\\])/g, "$1") : m[2].replace(/''/g, "'");
   };
   const heading = (text.match(/^#\s+(.+)$/m) || [, ""])[1].trim();
-  return { title: field("name") || heading || file.replace(/\.md$/, ""), heading, desc: field("description"), type: field("type") };
+  return { title: field("name") || heading || file.replace(/\.md$/, ""), heading, desc: field("description"), type: field("type"), action: field("action"), merges: field("merges") };
 }
+
+const NAME = /^[A-Za-z0-9][A-Za-z0-9._-]*\.md$/;
+
+/** What approving a proposal does: replace the index, delete the memory of its
+ *  name, merge others into it, or add or update one. */
+function intent(name, meta, live) {
+  if (name === "MEMORY.md") return { action: "index", merges: [] };
+  if (meta.action === "delete") return { action: "delete", merges: [] };
+  const merges = [...new Set(String(meta.merges || "").replace(/[[\]"']/g, "").split(/[,\s]+/))].filter((n) => NAME.test(n) && n !== name && n !== "MEMORY.md");
+  return { action: merges.length ? "merge" : live ? "update" : "add", merges };
+}
+
+/** A proposal's text as the memory keeps it: without `action` and `merges`. */
+function plain(text) {
+  const end = text.startsWith("---\n") ? text.indexOf("\n---", 4) : -1;
+  if (end < 0) return text;
+  return `---\n${text.slice(4, end + 1).replace(/^[ \t]*(action|merges):.*\n/gm, "")}${text.slice(end + 1)}`;
+}
+
+/** The files an index's entries link to. */
+const listed = (text) => text.split("\n").map((l) => (l.match(ENTRY) || [, ""])[1]).filter(Boolean);
 
 /** An index line's title: the file's heading, else its name in words (`feedback-voice-dictation` → "Voice dictation"). */
 function indexTitle(meta) {
@@ -90,14 +115,14 @@ function list(projectId) {
     dir,
     project: projectId,
     files: live,
-    proposals: files(path.join(dir, PROPOSED)).map((f) => ({ ...f, updates: names.has(f.name) })),
+    proposals: files(path.join(dir, PROPOSED)).map((f) => ({ ...f, updates: names.has(f.name), ...intent(f.name, f, names.has(f.name)) })),
     indexBytes: idx ? idx.size : 0,
   };
 }
 
 /** A bare `*.md` name inside the folder (or its `.proposed/`), or throw. */
 function resolve(projectId, name, proposed = false) {
-  if (!/^[A-Za-z0-9][A-Za-z0-9._-]*\.md$/.test(String(name || ""))) throw new Error("memory files are named like feedback-thing.md");
+  if (!NAME.test(String(name || ""))) throw new Error("memory files are named like feedback-thing.md");
   const dir = proposed ? path.join(dirOf(projectId), PROPOSED) : dirOf(projectId);
   const file = path.resolve(dir, name);
   if (path.dirname(file) !== path.resolve(dir)) throw new Error("outside the memory folder");
@@ -180,20 +205,43 @@ function removeFromIndex(text, name) {
  * proposal as you last edited it.
  */
 function approve(projectId, name, text) {
-  if (name === "MEMORY.md") throw new Error("MEMORY.md is the index, not a memory");
   const from = resolve(projectId, name, true);
   if (!fs.existsSync(from)) throw new Error(`no such proposal: ${name}`);
   const body = typeof text === "string" ? text : fs.readFileSync(from, "utf8");
   checkText(body);
-  const meta = describe(body, name);
-  if (!meta.desc) throw new Error("frontmatter needs a description: it is what the index line says");
-  if (!TYPES.includes(meta.type)) throw new Error(`frontmatter needs metadata.type of ${TYPE_LIST}`);
   const dir = dirOf(projectId);
-  save(resolve(projectId, name), body);
-  save(path.join(dir, "MEMORY.md"), addToIndex(readIndex(dir), { name, title: indexTitle(meta), hook: meta.desc }));
+  const file = resolve(projectId, name);
+  const meta = describe(body, name);
+  const { action, merges } = intent(name, meta, fs.existsSync(file));
+  if (action === "index") save(file, newIndex(dir, body));
+  else if (action === "delete") {
+    // Already gone (merged away first): only its index line is left to drop.
+    fs.rmSync(file, { force: true });
+    save(path.join(dir, "MEMORY.md"), removeFromIndex(readIndex(dir), name));
+  } else {
+    if (!meta.desc) throw new Error("frontmatter needs a description: it is what the index line says");
+    if (!TYPES.includes(meta.type)) throw new Error(`frontmatter needs metadata.type of ${TYPE_LIST}`);
+    save(file, plain(body));
+    let index = addToIndex(readIndex(dir), { name, title: indexTitle(meta), hook: meta.desc });
+    for (const m of merges) {
+      fs.rmSync(resolve(projectId, m), { force: true });
+      index = removeFromIndex(index, m);
+    }
+    save(path.join(dir, "MEMORY.md"), index);
+  }
   fs.rmSync(from, { force: true });
   connect(); // a first memory puts Default in the pointers
-  return { name, approvedAt: Math.floor(Date.now() / 1000) };
+  return { name, action, approvedAt: Math.floor(Date.now() / 1000) };
+}
+
+/** A proposed index as written, once every file it lists exists; a memory it
+ *  leaves out goes back in at the end, so no memory drops out of sight. */
+function newIndex(dir, text) {
+  const live = files(dir).filter((f) => f.name !== "MEMORY.md");
+  const names = listed(text);
+  const missing = names.filter((n) => !live.some((f) => f.name === n));
+  if (missing.length) throw new Error(`the index lists ${missing.join(", ")}, which ${missing.length === 1 ? "isn't a memory" : "aren't memories"}: approve the proposals that make ${missing.length === 1 ? "it" : "them"} first`);
+  return live.filter((f) => !names.includes(f.name)).reduce((out, f) => addToIndex(out, { name: f.name, title: indexTitle(f), hook: f.desc }), text);
 }
 
 function discard(projectId, name) {
@@ -233,7 +281,9 @@ function bulk(action, items) {
   if (action !== "approve" && action !== "discard") throw new Error("bulk is approve or discard");
   const now = new Map(pending().map((p) => [`${p.project}/${p.name}`, p]));
   const out = { done: 0, skipped: [], gone: 0 };
-  for (const { project, name } of items) {
+  // A new index goes last, once the memories it lists are in.
+  const ordered = [...items].sort((a, b) => (a.name === "MEMORY.md") - (b.name === "MEMORY.md"));
+  for (const { project, name } of ordered) {
     const p = now.get(`${project}/${name}`);
     now.delete(`${project}/${name}`);
     if (!p) out.gone++;
@@ -267,8 +317,14 @@ function remove(projectId, name) {
 const BODY_PREVIEW = 600;
 
 /** What would stop or waste an approve, said before you click it. Flags only:
- *  a proposal is the agent's file, so nothing here deletes one. */
-function problem(meta, body, live) {
+ *  a proposal is the agent's file, so nothing here deletes one. `known`: the
+ *  memories an index or a merge may name. */
+function problem(meta, body, live, it, known) {
+  const not = (verb, names) => (names.length ? `${verb} ${names.join(", ")}, which ${names.length === 1 ? "isn't a memory" : "aren't memories"}` : "");
+  if (it.action === "index") return not("Lists", listed(body).filter((n) => !known.has(n))) || (live !== null && live.trim() === body.trim() ? "Unchanged: same as the index" : "");
+  if (it.action === "delete") return live === null ? "Nothing to delete: no memory has this name" : "";
+  const gone = not("Merges", it.merges.filter((n) => !known.has(n)));
+  if (gone) return gone;
   if (!meta.desc) return "No description: add one before approving, it is the index line";
   const pick = `pick ${TYPES.slice(0, -1).join(", ")} or ${TYPES.at(-1)}`;
   if (!meta.type) return `No type: ${pick}`;
@@ -280,28 +336,41 @@ function problem(meta, body, live) {
 /** Every project's pending proposals, newest first: the Memory page's Requests. */
 function pending() {
   const out = [];
+  const strip = (t) => (t.startsWith("---\n") ? t.slice(t.indexOf("\n---", 4) + 4) : t);
   for (const p of projects.withRoot()) {
     const dir = path.join(ROOT, p.id);
-    for (const f of files(path.join(dir, PROPOSED))) {
-      if (f.name === "MEMORY.md") continue;
+    const rows = files(path.join(dir, PROPOSED)).map((f) => {
       let text = "";
       let live = null;
       try {
         text = fs.readFileSync(path.join(dir, PROPOSED, f.name), "utf8");
         live = fs.readFileSync(path.join(dir, f.name), "utf8");
       } catch {}
-      const body = text.startsWith("---\n") ? text.slice(text.indexOf("\n---", 4) + 4) : text;
+      return { f, text, live, it: intent(f.name, f, live !== null) };
+    });
+    // The memories once every proposal here is approved: what an index or a merge may name.
+    const after = new Set(files(dir).map((f) => f.name));
+    for (const { f, it } of rows) {
+      if (it.action === "delete") after.delete(f.name);
+      else if (it.action !== "index") after.add(f.name);
+      for (const m of it.merges) after.delete(m);
+    }
+    const before = new Set(files(dir).map((f) => f.name));
+    for (const { f, text, live, it } of rows) {
       out.push({
         project: p.id,
         projectName: p.name,
         name: f.name,
-        title: f.title,
-        desc: f.desc,
+        title: it.action === "index" ? "MEMORY.md" : f.title,
+        desc: f.desc || (it.action === "index" ? "A new index for this project's memory" : ""),
         type: f.type,
         updates: live !== null,
+        action: it.action,
+        merges: it.merges,
         mtime: f.mtime,
-        body: body.trim().slice(0, BODY_PREVIEW),
-        problem: problem(f, text, live),
+        // A delete shows what goes.
+        body: strip(it.action === "delete" ? live || "" : text).trim().slice(0, BODY_PREVIEW),
+        problem: problem(f, text, live, it, it.action === "merge" ? before : after),
       });
     }
   }
@@ -323,7 +392,7 @@ function scan() {
       names = fs.readdirSync(dir);
     } catch {}
     for (const name of names) {
-      if (!name.endsWith(".md") || name === "MEMORY.md") continue;
+      if (!name.endsWith(".md")) continue;
       try {
         now.set(`${p.id}/${name}`, fs.statSync(path.join(dir, name)).mtimeMs);
       } catch {}
