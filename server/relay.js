@@ -111,13 +111,15 @@ const destroys = (line) => {
 const CONTACT = /\b(?:ask|contact|ping|reach out to|request|send|post|reply)\b[^.!?\n]{0,80}?(?:\b(?:maintainers?|admins?|administrators?|teammates?|team|owners?|support|reviewers?|authors?|someone|them)\b|@\w+|#[a-z][\w-]*)/i;
 const NAMED = /\b(?:[Aa]sk|[Pp]ing|[Cc]ontact) [A-Z][a-z]+ (?:for|to|if|whether|about)\b/;
 const MESSAGE = /(?:^|\b(?:also|please|to|should (?:we|I)|can (?:we|I))\s+)(?:message|e-?mail|dm|text)\s+(?!size|limit|field|format|address|body|file|input)|\b(?:send|post|reply)\b[^.!?\n]{0,60}\b(?:e-?mail|dm|slack|message|channel|thread)\b/i;
+// Strip the handoff itself, then check what the worker is being asked to do.
+const HANDOFF = /\b(?:ask|tell|message) (?:the |a |an |another )?(?:orchestrator|worker|agent|codex|claude|cursor|devin) to /i;
 const LOCAL = /\b(?:to |ask |message |ping |contact )(?:the |a |an |another )?(?:orchestrator|worker|agent)\b|\b(?:in|to) (?:this|the) chat\b/i;
 const FORM = /\bsubmit\b[^.!?\n]{0,60}\bform\b/i;
 const REPO_WRITE = /\b(?:file|open|create|raise|submit|post|leave)\b[^\n]{0,60}\b(?:issues?|prs?|pull requests?|comments?)\b|\bcomment on\b/i;
-const OTHER_REPO = /\b(?:upstream|(?:another|other|different|external|their) (?:repo(?:sitory)?|project))\b|\b[\w.-]+\/[\w.-]+\b/i;
+const OTHER_REPO = /\b(?:upstream|(?:another|other|different|external|their) (?:repo(?:sitory)?|project))\b|\b(?:in|on|to|against) (?:the )?(?!this\b|our\b|current\b|same\b)[\w.-]+ repo(?:sitory)?\b|(?:github\.com\/|\b(?:in|on|to|against) [`'"]?)[\w.-]+\/[\w.-]+\b|\b[\w.-]+\/[\w.-]+#\d+/i;
 function outward(line) {
   return String(line || "").split(/[;,]|\b(?:and|then|but|plus)\b/i).some((part) => {
-    const s = part.trim();
+    const s = part.trim().replace(HANDOFF, "");
     if ((KEEPS.test(s) && !/^leave (?:a |the )?comment/i.test(s)) || /^(?:draft|prepare)\b/i.test(s)) return false;
     if (FORM.test(s) || (REPO_WRITE.test(s) && OTHER_REPO.test(s))) return true;
     return !LOCAL.test(s) && (CONTACT.test(s) || NAMED.test(s) || MESSAGE.test(s));

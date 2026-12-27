@@ -287,11 +287,11 @@ test("relay leaves outward requests to you, even in Bypass", () => {
   const questions = [{ question, options: [{ label: "Request it (Recommended)", description: options[0] }] }];
   assert.equal(relay.live(true, { tool: "AskUserQuestion", input: { questions }, bypass: true }), null);
 
-  for (const line of ["File an issue upstream", "Open a PR in another repo", "Comment on acme/plugin#312", "Post a comment on the upstream PR", "Leave a comment on another repo’s PR", "Ask Sam for access", "Message Sam", "Email the author", "Send a Slack DM", "Ask a teammate for access", "Submit the support form", "Keep the plugin and ask its maintainers"]) {
+  for (const line of ["Ask the worker to email the maintainer", "File an issue in the plugin repo", "File an issue upstream", "Open a PR in another repo", "Comment on acme/plugin#312", "Post a comment on the upstream PR", "Leave a comment on another repo’s PR", "Ask Sam for access", "Message Sam", "Email the author", "Send a Slack DM", "Ask a teammate for access", "Submit the support form", "Keep the plugin and ask its maintainers"]) {
     assert.equal(relay.yours(parseAsk(line)), true, line);
     assert.equal(relay.yours(parseAsk(line + "?\nA) Yes (recommended)\nB) No")), true, line);
   }
-  for (const line of ["Ask the orchestrator", "Ask a worker to check the admin settings", "Ask in this chat", "Message size limit", "Message the orchestrator", "Send a message to a worker", "Open a PR in this repo", "Draft a message to the maintainers", "Don't email the author", "Leave it."]) {
+  for (const line of ["Ask the orchestrator", "Ask a worker to check the admin settings", "Ask in this chat", "Message size limit", "Message the orchestrator", "Send a message to a worker", "Open a PR in this repo", "Open a PR for feature/foo", "Ask Codex to check", "Draft a message to the maintainers", "Don't email the author", "Leave it."]) {
     assert.equal(relay.yours(parseAsk(line)), false, line);
   }
 });
