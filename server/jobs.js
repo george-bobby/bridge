@@ -1237,8 +1237,8 @@ function steer(runId, text, { config, by = "" }) {
 /**
  * Interrupt and send: stop the running turn, then send this as the next one.
  * It goes to the front of the queue before the stop, so the stop's end
- * starts it (server/harness.js drains on a stop); the rest of the queue waits
- * its turn. With nothing running it is a plain send.
+ * starts it (server/harness.js drains on a stop), with the rest of the queue
+ * behind it in the same turn. With nothing running it is a plain send.
  */
 function interrupt(runId, text, { config, id = "", role = "user", label = "follow-up" }) {
   const job = running.get(runId);
