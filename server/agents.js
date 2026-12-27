@@ -307,7 +307,7 @@ const canUse = (id, tool, input, { toolUseId = "", reason = "", user = false } =
  * in the same process and reply: a further turn in the mode it was approved
  * into, out of plan mode, with Codex's own "Implement the plan.".
  */
-function appServer({ send, workdir = "", sessionId = "", permissionMode = "", model = "", effort = "", tier = "", memoryDir = "", taskDir = "" }) {
+function appServer({ send, workdir = "", sessionId = "", permissionMode = "", model = "", effort = "", tier = "", memoryDir = "", taskDir = "", compact = false }) {
   let started = Date.now();
   let mode = permissionMode;
   const rpc = client(send);
@@ -318,6 +318,7 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
   let resulted = false;
   let last = "";
   let window = 0;
+  let context = 0; // the last call's prompt: what a compaction starts from
   let counted = "";
   let trouble = ""; // what Codex last said went wrong (its `error` notices while it retries)
   let turnId = "";
@@ -331,6 +332,7 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
   let threadModel = ""; // the model and effort Codex runs the thread on, for a collaboration mode's settings
   let threadEffort = null;
   let asks = 0;
+  let plans = 0;
   const waiting = new Map(); // our ask id -> { rpc, kind, ids }
   const files = new Map(); // file change items: id -> paths
   const usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0 };
@@ -360,6 +362,8 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
   // build, in the same reply, says nothing new.
   const go = (again = false) => {
     live = true;
+    // A compaction is a turn of its own (turn/started, a contextCompaction item, turn/completed).
+    if (compact) return [{ type: "system", subtype: "init", session_id: thread, bridgeAgent: "codex" }, ...rpc.request("thread/compact/start", { threadId: thread }, (_, e) => (e ? fail(e) : []))];
     const params = { threadId: thread, input: [{ type: "text", text, text_elements: [] }], cwd: workdir, ...codexAccess(mode, [memoryDir, taskDir].filter(Boolean)), ...collaboration(), ...(model ? { model } : {}), ...(effort ? { effort } : {}), ...(tier ? { serviceTier: tier } : {}) };
     return [
       ...(again ? [] : [{ type: "system", subtype: "init", session_id: thread, bridgeAgent: "codex" }]),
@@ -450,6 +454,8 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
       return [toolResult(it.id, body, failed), { type: "system", subtype: "task_notification", task_id: it.id, tool_use_id: it.id, status: failed ? "failed" : "completed", summary: `Background command finished${it.exitCode != null ? ` (exit code ${it.exitCode})` : ""}` }, bgList()];
     }
     if (it.type === "fileChange") files.set(it.id, (it.changes || []).map((c) => c.path));
+    // Asked for (thread/compact/start) or Codex's own near its window's end: Claude's boundary, with how much it held.
+    if (it.type === "contextCompaction") return done ? [...p.close(), { type: "system", subtype: "compact_boundary", compact_metadata: { trigger: compact ? "manual" : "auto", pre_tokens: context, post_tokens: 0 } }] : [];
     // Plan mode's proposed plan: Bridge asks to build it when the turn ends.
     if (it.type === "plan") {
       if (done && it.text) {
@@ -502,6 +508,7 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
       usage.input_tokens += one.input_tokens;
       usage.cache_read_input_tokens += one.cache_read_input_tokens;
       usage.output_tokens += one.output_tokens;
+      context = l.inputTokens || context;
       window = Number(t.modelContextWindow) || window;
       return p.usage(one, window);
     }
@@ -512,6 +519,12 @@ function appServer({ send, workdir = "", sessionId = "", permissionMode = "", mo
     if (method === "turn/started") {
       turnId = (q.turn || {}).id || turnId;
       return [];
+    }
+    // Its task list (update_plan), whole each time: Claude's TodoWrite, so the task list reads it.
+    if (method === "turn/plan/updated") {
+      const id = `plan-${++plans}`;
+      const todos = (q.plan || []).map((x) => ({ content: x.step, status: x.status === "inProgress" ? "in_progress" : x.status }));
+      return [...p.close(), toolUse(id, "TodoWrite", { todos }), toolResult(id, "", false)];
     }
     if (method === "turn/completed") {
       const turn = q.turn || {};
@@ -725,7 +738,7 @@ function devinSetting(uid, options) {
 /** ACP's stop reasons other than `end_turn`, in words, for a turn that stopped with nothing said. */
 const DEVIN_STOPS = { max_tokens: "Devin stopped at its output limit", max_turn_requests: "Devin stopped at its turn limit", refusal: "Devin refused to go on" };
 
-function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = "" }) {
+function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = "", compact = false }) {
   const started = Date.now();
   const rpc = client(send);
   const call = rpc.request;
@@ -736,7 +749,12 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
   let resulted = false;
   let acu = 0;
   let window = 0;
+  let used = 0; // the last call's prompt: what a compaction starts from
   let tries = 0;
+  // `/compact` answers its prompt at once and compacts after, saying how it went in
+  // _cognition.ai/compaction: the turn ends on whichever of the two comes last.
+  let answered = false;
+  let compacted = null;
   const usage = { input_tokens: 0, output_tokens: 0, cache_read_input_tokens: 0 };
   let counted = ""; // the model call last counted: Devin reports each one twice
   let said = ""; // text since the last tool call: the answer, when the turn ends
@@ -788,6 +806,10 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
     return [init, ...call("session/prompt", { sessionId: sid, prompt: [{ type: "text", text }] }, (r, e) => {
       if (e) return fail(e);
       const reason = r.stopReason || "end_turn";
+      if (compact && reason === "end_turn") {
+        answered = true;
+        return compacted ? compacted.splice(0) : p.close();
+      }
       // Devin cancels the turn when Bridge stops it (SIGTERM): the stop says how it ended.
       if (reason === "cancelled") return p.close();
       return reason === "end_turn" ? result() : result({ subtype: reason, result: said.trim() || before || DEVIN_STOPS[reason] || "Devin stopped before the end of the turn" });
@@ -818,6 +840,7 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
         usage.input_tokens += one.input_tokens;
         usage.cache_read_input_tokens += cached;
         usage.output_tokens += output;
+        used = Number(u.used) || used;
         window = Number(u.size) || window;
         return p.usage(one, window);
       }
@@ -868,6 +891,18 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
     }
   };
 
+  /** A compaction's end, asked for or Devin's own: Claude's boundary, and a `/compact` turn's result. */
+  const compaction = (q) => {
+    if (q.status === "started") return [];
+    const ok = q.status === "completed";
+    const out = ok ? [...p.close(), { type: "system", subtype: "compact_boundary", compact_metadata: { trigger: compact ? "manual" : "auto", pre_tokens: used, post_tokens: 0 } }] : [];
+    if (!compact) return out;
+    const end = [...out, ...(ok ? result({ result: "" }) : result({ subtype: "error", result: `Devin couldn't compact the conversation (${q.status || "no reason given"})` }))];
+    if (answered) return end;
+    compacted = end;
+    return [];
+  };
+
   return {
     line(raw) {
       let m;
@@ -895,6 +930,7 @@ function acp({ send, workdir = "", sessionId = "", permissionMode = "", model = 
       }
       if (!live || resulted) return [];
       if (m.method === "session/update") return update((m.params || {}).update || {});
+      if (m.method === "_cognition.ai/compaction") return compaction(m.params || {});
       if (m.method === "_cognition.ai/turn_stats") {
         const d = ((m.params || {}).responseDimensions || []).find((x) => x.uid === "acu");
         if (d) acu = Number((d.kind || {}).value) || acu;

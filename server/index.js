@@ -1543,6 +1543,8 @@ async function refreshIdentity() {
 server.listen(PORT, "127.0.0.1", () => {
   setTimeout(() => refreshIdentity(), 1500);
   memory.connect();
+  // An RTK Cursor hook from before Bridge wrapped it asks about every command headless Cursor runs.
+  if (require("./home").ownsHome()) require("./tokens").rtkCursorFix();
   require("./paseo").boot();
   require("./mobile").boot();
   const config = store.readConfig();

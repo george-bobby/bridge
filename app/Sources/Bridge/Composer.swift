@@ -1050,7 +1050,8 @@ struct ContextFill {
 
     init(_ msgs: [JSON]) {
         let u = { (m: JSON) in m["usage"]["input"].double + m["usage"]["cacheRead"].double + m["usage"]["output"].double + m["usage"]["context"].double }
-        turn = msgs.last { $0["role"].string == "assistant" && u($0) > 0 } ?? .null
+        // A compaction that didn't say what's left (Codex, Devin) still ends the reading before it.
+        turn = msgs.last { $0["role"].string == "assistant" && (u($0) > 0 || !$0["compact"].isNull) } ?? .null
         used = turn["usage"]["context"].double
         let own = turn["contextWindow"].double
         window = own > 0 ? own : msgs.last { $0["contextWindow"].double > 0 }?["contextWindow"].double ?? 0
@@ -1064,8 +1065,10 @@ struct ContextFill {
     /// The line under the bar, in the words of the agent that ran the turn.
     var detail: String {
         let who = AgentKind.of(turn["agent"].string)
-        if used == 0 { return who == .cursor ? "Cursor reports a turn's total, not how full its window is" : "\(who.label) didn't say how full its window was on the last turn" }
         let compacted = turn["compact"]
+        let from = compacted["pre"].int > 0 ? " from \(Fmt.tokens(compacted["pre"].int))" : ""
+        if used == 0 && !compacted.isNull { return "Compacted\(from): \(who.label) says how full its window is after its next turn" }
+        if used == 0 { return who == .cursor ? "Cursor reports a turn's total, not how full its window is" : "\(who.label) didn't say how full its window was on the last turn" }
         return "\(Fmt.tokens(Int(used)))\(window > 0 ? " of \(Fmt.tokens(Int(window)))" : "") tokens on the last turn" + (compacted.isNull ? "" : " · compacted from \(Fmt.tokens(compacted["pre"].int))")
     }
 }

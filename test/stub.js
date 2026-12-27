@@ -94,7 +94,8 @@
  * (`bad` in the file: a 400 that trying again won't fix); Cursor exits 1 with
  * its error on stderr. Removing the file brings it back.
  *
- * `/compact` compacts (a compact_boundary event); the initialize handshake
+ * `/compact` compacts (a compact_boundary event; Codex's thread/compact/start and
+ * Devin's `/compact` as theirs do); the initialize handshake
  * answers with a small command and model list; `mcp_status` lists one
  * connected stdio server and one claude.ai connector; `mcp_toggle` and
  * `stop_task` succeed.
@@ -655,6 +656,16 @@ function codex() {
       }
       return;
     }
+    // Its compaction is a turn of its own, as the real one's: started, a contextCompaction item, completed.
+    if (m.method === "thread/compact/start") {
+      rpcLog({ compact: p.threadId });
+      rpcReply(m.id, {});
+      const id = `tu${++turns}`;
+      note("turn/started", { turn: { id, status: "inProgress" } });
+      note("item/started", { item: { type: "contextCompaction", id: `cc${turns}` } });
+      note("item/completed", { item: { type: "contextCompaction", id: `cc${turns}` } });
+      return note("turn/completed", { turn: { id, status: "completed" } });
+    }
     if (m.method !== "turn/start") return rpcReply(m.id, { thread: { id: thread } });
     const id = `tu${++turns}`;
     steers = [];
@@ -673,6 +684,14 @@ function devin() {
   const exec = (toolCallId, command) => update({ sessionUpdate: "tool_call", toolCallId, title: `Ran ${command}`, kind: "execute", rawInput: { command }, _meta: { "cognition.ai/inferenceToolName": "exec" } });
   async function prompt(id, text) {
     rpcLog({ prompt: text });
+    // `/compact` answers at once and compacts after, as the real one does.
+    if (text === "/compact") {
+      rpcReply(id, { stopReason: "end_turn" });
+      out({ jsonrpc: "2.0", method: "_cognition.ai/compaction", params: { status: "started", sessionId: session } });
+      await sleep(200);
+      out({ jsonrpc: "2.0", method: "_cognition.ai/compaction", params: { status: "completed", summary: "<summary>stub</summary>", sessionId: session } });
+      return words("Context compacted");
+    }
     const d = turnDirectives(text);
     // Its plan mode: it asks to leave it with its plan, and builds only once allowed.
     if (modes.currentModeId === "plan") {
