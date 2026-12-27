@@ -828,6 +828,8 @@ async function handle(req, res) {
         proposalsChanged();
       }
       else if (req.method === "POST" && verb === "/delete") ok(memory.remove(project, body.name));
+      // Clean up: a chat that proposes a tidier memory (harness.cleanMemory).
+      else if (req.method === "POST" && verb === "/cleanup") ok(await harness.cleanMemory(project));
       else sendJson(res, 404, { ok: false, error: `no memory route for ${req.method} ${p}` });
     } catch (e) {
       sendJson(res, 400, { ok: false, error: String(e.message || e) });

@@ -2758,3 +2758,28 @@ test("bridge plan: a worker's task list, set, ticked and shown on its session", 
   const summary = (await api("GET", "/api/runs")).runs.find((r) => r.runId === t.taskId);
   assert.deepStrictEqual(summary.task.plan.map((x) => x.text), ["Reproduce", "Fix", "Test", "Write it up"]);
 });
+
+test("Memory › Clean up: one chat in the project's main checkout, opened again while it runs", async () => {
+  const dir = path.join(tmp, "notes-repo");
+  fs.mkdirSync(dir, { recursive: true });
+  git(["init", "-q", "-b", "main"], dir);
+  git(["-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"], dir);
+  // The project's name goes into the brief, so it carries the stub's directive: a turn that runs a while.
+  const proj = (await api("POST", "/api/projects", { path: dir, name: "notes stub:wait=3" })).project;
+  assert.equal((await api("POST", "/api/memory/cleanup", { project: "nope" })).ok, false);
+  const [a, b] = await Promise.all([api("POST", "/api/memory/cleanup", { project: proj.id }), api("POST", "/api/memory/cleanup", { project: proj.id })]);
+  assert.equal(a.ok, true, a.error);
+  assert.equal(b.taskId, a.taskId, "a double click starts one");
+  assert.deepEqual([a.existing, b.existing], [false, true]);
+  const meta = JSON.parse(fs.readFileSync(path.join(DATA, "tasks", a.taskId, "meta.json"), "utf8"));
+  assert.deepEqual([meta.memoryCleanup, meta.worktree, meta.adopted, meta.title], [proj.id, dir, "local", "Clean up notes stub:wait=3's memory"]);
+  const brief = fs.readFileSync(path.join(DATA, "tasks", a.taskId, "brief.md"), "utf8");
+  assert.ok(brief.includes(path.join(DATA, "memory", proj.id, ".proposed")), "it's told where its proposals go");
+  assert.equal((await api("GET", "/api/runs")).runs.find((r) => r.runId === a.taskId).project, proj.id, "a chat in that project");
+  await waitFor(async () => (await api("GET", "/api/state")).jobs.running.includes(a.taskId), 5000, "running");
+  assert.deepEqual(await api("POST", "/api/memory/cleanup", { project: proj.id }), { status: 200, ok: true, taskId: a.taskId, existing: true }, "while it runs, the button opens it");
+  await waitFor(idle(a.taskId), 15000, "turn over");
+  const c = await api("POST", "/api/memory/cleanup", { project: proj.id });
+  assert.notEqual(c.taskId, a.taskId, "once it's done, another starts");
+  await waitFor(idle(c.taskId), 15000, "second turn over");
+});
