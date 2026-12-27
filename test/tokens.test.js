@@ -1,4 +1,4 @@
-// Settings › Spend and Token savers: CodeBurn's JSON is summarized, each saver's state is
+// Settings › Spend and Tokens: CodeBurn's JSON is summarized, each saver's state is
 // read from the files its own commands change, a toggle runs exactly the
 // commands it listed, and each saver's options are read and written where it keeps them (stub CLIs in a scratch home, nothing real is touched).
 const test = require("node:test");

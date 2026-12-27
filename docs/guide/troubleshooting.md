@@ -74,7 +74,7 @@ The bar at the top of its page says why; its close button hides it until the err
 
 ## A chat is slow or expensive
 
-A long chat sends its whole context with every call. Compact it from its context meter, check which MCP servers its sessions load (Settings › MCP servers), and start a new task for unrelated work. See [Tokens and usage](tokens.md).
+A long chat sends its whole context with every call. Compact it from its context meter, check which MCP servers its sessions load (Settings › Servers), and start a new task for unrelated work. See [Tokens and usage](tokens.md).
 
 ## Reporting a bug
 

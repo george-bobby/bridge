@@ -1,6 +1,6 @@
 /**
  * Settings › Skills and Settings › Plugins: the skills and plugins each agent
- * loads, beside its MCP servers (server/mcp.js, Settings › MCP servers).
+ * loads, beside its MCP servers (server/mcp.js, Settings › Servers).
  *
  * Skills are folders with a SKILL.md, in the places each agent reads them:
  *

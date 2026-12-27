@@ -86,9 +86,10 @@ function withRelay(s) {
 }
 
 /** What Automatic gives: the first rule that holds. `from` names Linear when it decided. */
-function automatic(s, issue, unfinished = false) {
+function automatic(s, issue, pendingOwnPr = false) {
   const st = (s.task && s.task.status) || "";
   const pr = s.prUrl ? prs.get(norm(s.prUrl)) : null;
+  const unfinished = pendingOwnPr || (s.kind === "task" && unfinishedPlan(s.task));
   if (s.awaiting || jobs.isAwaiting(s.runId)) return { status: "needs", from: "" };
   // Retrying: Bridge runs its failed turn again once the agent answers.
   if (s.live || jobs.isRunning(s.runId) || st === "working" || st === "retrying") return { status: "progress", from: "" };
@@ -96,7 +97,8 @@ function automatic(s, issue, unfinished = false) {
   if (!unfinished && (issue ? fromLinear(issue) === "done" : pr && pr.state !== "OPEN")) return { status: "done", from: issue ? "linear" : "" };
   const relaying = NEEDS.has(st) && withRelay(s);
   if (NEEDS.has(st) && !relaying) return { status: "needs", from: "" };
-  if (unfinished) return { status: "progress", from: "" };
+  // The displayed PR can belong to another worker on the same Linear issue.
+  if (unfinished) return { status: pendingOwnPr && pr?.state === "OPEN" ? "review" : "progress", from: "" };
   if (issue) return { status: fromLinear(issue), from: "linear" };
   // A draft is still being worked on, as Linear's GitHub automation reads one.
   if (pr) return { status: pr.draft ? "progress" : "review", from: "" };
@@ -126,7 +128,7 @@ function apply(s, own) {
   const active = pending.find((url) => prs.get(norm(url))?.state === "OPEN") || pending[0];
   if (active && active !== s.prUrls[0]) s.prUrls = [active, ...s.prUrls.filter((url) => url !== active)];
   s.prUrl = s.prUrls[0] || "";
-  const auto = automatic(s, issue, !!active || (worker && unfinishedPlan(s.task)));
+  const auto = automatic(s, issue, !!active);
   const pick = !s.archived && STATUSES.includes(s.pick) ? s.pick : "";
   s.status = s.archived ? "done" : pick || auto.status;
   s.statusFrom = s.archived ? "" : pick ? "manual" : auto.from;

@@ -16,18 +16,18 @@ Bridge doesn't show a cost per session: your plan usage is the budget to watch.
 
 ## MCP servers in Bridge sessions
 
-A session sends the tool names of every MCP server it loads with every call, so a server with hundreds of tools can cost thousands of tokens a call. The top of Settings › MCP servers sets which servers Bridge's own sessions load, and shows what each choice costs a call:
+A session sends the tool names of every MCP server it loads with every call, so a server with hundreds of tools can cost thousands of tokens a call. The top of Settings › Servers sets which servers Bridge's own sessions load, and shows what each choice costs a call:
 
 - **Orchestrator**: none by default. It delegates, so work that needs a server goes to a worker.
 - **Workers**: all by default.
 
-Pick All, None or only the servers you tick. This applies to Claude Code sessions, from their next turn. The servers themselves (add, edit, turn off per project) are in Settings › MCP servers.
+Pick All, None or only the servers you tick. This applies to Claude Code sessions, from their next turn. The servers themselves (add, edit, turn off per project) are in Settings › Servers.
 
 A project can load its own set instead (Settings › Projects). To keep a huge server (say a company gateway with a thousand tools) out of every project but the ones that use it, untick it here and tick it in those projects, or leave it here and pick a set without it in the others. The count is of tool names only; servers that send instructions cost more.
 
 ## Token savers
 
-Settings › Token savers has three token savers. They're off until you turn them on; each switch shows you the commands it will run first, and new sessions pick up the change. Turning Caveman or Ponytail off uninstalls its plugin from each agent rather than only disabling it.
+Settings › Tokens has three token savers. They're off until you turn them on; each switch shows you the commands it will run first, and new sessions pick up the change. Turning Caveman or Ponytail off uninstalls its plugin from each agent rather than only disabling it.
 
 - **RTK**: compresses shell output (tests, git, builds, logs) before the agent reads it. Works with every agent but Devin. For Cursor, Bridge runs RTK's hook through its own small script, which keeps RTK from asking you to approve each rewritten command: a Cursor session Bridge runs can't answer, so the command would be refused. The RTK.md it gives the agent says to re-run a command unfiltered only when its output is unusable; Bridge adds "and when you need it exact" (a patch to apply, a check that counts), and does it again whenever Bridge runs RTK's setup (switching RTK on, or changing its agent instructions).
 - **Caveman**: makes the agent's replies terse, keeping code, commands and exact errors. A Claude Code plugin.

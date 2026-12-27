@@ -111,8 +111,8 @@ Every worker as a card on a board, or as a list. Each chat has one status, the s
 
 - **Pinned**: the chats you pinned, such as a schedule's chat or one you keep for context. It isn't a status: each card's icon still shows its status, and a pinned chat stays pinned when it's done and is never archived on its own. Drag a card in to pin it to the sidebar, or out to unpin it.
 - **Needs you**: waiting on your answer, or blocked. Questions relay is handling don't count.
-- **In Progress**: working now, a worker with unfinished plan items or PRs, or an open Linear issue. A worker stays here until GitHub confirms all its own PRs are merged or closed. The ring spins only while a turn is running.
-- **In Review**: the Linear issue is in review, or a non-worker chat has a PR open for review.
+- **In Progress**: working now, waiting for GitHub to report a PR's state, or still working through a plan or Linear issue. The ring spins only while a turn is running.
+- **In Review**: a worker has finished its turn and at least one of its PRs is open, even if another merged or Linear says Done. A Linear issue in review also puts a chat here.
 - **Done**: the work landed or there's nothing left to do. A worker finishing its turn or merging just one of several PRs doesn't finish the task.
 
 A chat linked to a Linear issue follows the issue, except while it has unfinished work or is waiting on you. Cards move on their own as their sessions work, until you drag one or pick a status from Set Status or the Details panel. A lock on a card means you set its status; click the lock, or pick Automatic (Follow Linear on a linked chat), to let it follow its work again. A status you pick stays in Bridge: it never moves the Linear issue. Filter by project, search, or show archived chats.

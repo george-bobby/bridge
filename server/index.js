@@ -549,7 +549,7 @@ async function handle(req, res) {
     }
   }
 
-  // --- Settings › Spend and Token savers: CodeBurn spend, the token savers and their options (server/tokens.js) ---
+  // --- Settings › Spend and Tokens: CodeBurn spend, the token savers and their options (server/tokens.js) ---
   if (p.startsWith("/api/tokens/")) {
     const tokens = require("./tokens");
     try {

@@ -149,7 +149,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 model.snapshotLogins(name, feeds)
                 if name == "sources-out" || name == "sources-sso" { model.settingsPane = "sources" }
                 if name == "mcp-tools" || name == "mcp-add" { model.settingsPane = "servers" }
-                // Settings › MCP servers with the Workers' MCP picker open; Settings › Projects with the Workers' agent and model picker open.
+                // Settings › Servers with the Workers' MCP picker open; Settings › Projects with the Workers' agent and model picker open.
                 if name == "servers-mcp" { model.settingsPane = "servers" }
                 if name == "projects-agents" { model.settingsPane = "projects" }
                 if name == "projects-agents" || ComposerData.shared.snapshotOpen == "role-worker" { ComposerData.shared.snapshotOpen = name == "projects-agents" ? "role-worker" : "" }
