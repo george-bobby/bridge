@@ -896,16 +896,19 @@ struct PullsView: View {
     @Environment(AppModel.self) var model
     @AppStorage("pulls.tab") private var tab = "all"
 
+    var list: PullList { model.pullList }
+
     var body: some View {
         VStack(spacing: 0) {
             PageHeader(title: "GitHub", subtitle: subtitle, icon: SourceKind.github.icon) {
                 if model.githubAccounts.count > 1 { GithubAccountPicker() }
+                GithubRepoPicker()
                 SlidingTabs(tabs: [
-                    .init(id: "all", label: "All"),
-                    .init(id: "attention", label: "Needs attention", count: attention.count, hot: true),
-                    .init(id: "review", label: "Reviews", count: model.reviewPulls.count),
-                    .init(id: "open", label: "Open", count: model.openPulls.count),
-                    .init(id: "merged", label: "Merged"),
+                    .init(id: "all", label: "All", count: list.total),
+                    .init(id: "attention", label: "Needs attention", count: list.attention.count, hot: true),
+                    .init(id: "review", label: "Reviews", count: list.reviews.count),
+                    .init(id: "open", label: "Open", count: list.open.count),
+                    .init(id: "merged", label: "Merged", count: list.merged.count),
                 ], selection: $tab)
             }
             ErrorBar(id: "pulls")
@@ -915,11 +918,11 @@ struct PullsView: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
-                        if tab == "all" || tab == "attention" { group("Needs attention", attention, icon: AnyView(StatusIcon(kind: .attention, size: 13)), mine: true) }
-                        if tab == "all" || tab == "review" { group("Review requested", model.reviewPulls, icon: AnyView(Image(systemName: "eye").font(T.ui(11)).foregroundStyle(T.yellow)), mine: false) }
-                        if tab == "all" { group("Open", model.openPulls.filter { !$0.needsAttention }, icon: AnyView(StatusIcon(kind: .review, size: 13)), mine: true) }
-                        if tab == "open" { group("Open", model.openPulls, icon: AnyView(StatusIcon(kind: .review, size: 13)), mine: true) }
-                        if tab == "all" || tab == "merged" { group("Merged · last 14 days", model.mergedPulls, icon: AnyView(StatusIcon(kind: .done, size: 13)), mine: true) }
+                        if tab == "all" || tab == "attention" { group("Needs attention", list.attention, icon: AnyView(StatusIcon(kind: .attention, size: 13)), mine: true) }
+                        if tab == "all" || tab == "review" { group("Review requested", list.reviews, icon: AnyView(Image(systemName: "eye").font(T.ui(11)).foregroundStyle(T.yellow)), mine: false) }
+                        if tab == "all" { group("Open", list.other, icon: AnyView(StatusIcon(kind: .review, size: 13)), mine: true) }
+                        if tab == "open" { group("Open", list.open, icon: AnyView(StatusIcon(kind: .review, size: 13)), mine: true) }
+                        if tab == "all" || tab == "merged" { group("Merged · last 14 days", list.merged, icon: AnyView(StatusIcon(kind: .done, size: 13)), mine: true) }
                         if empty { EmptyState(icon: "checkmark.circle", title: "No pull requests") }
                     }
                 }
@@ -928,8 +931,6 @@ struct PullsView: View {
         .task { await model.loadGithubAccounts() }
         .onReload { await model.loadGithubAccounts(refresh: $0) }
     }
-
-    var attention: [PullRequest] { model.openPulls.filter(\.needsAttention) }
 
     /// The account read, or "All accounts" when every one of several is.
     var subtitle: String {
@@ -940,11 +941,11 @@ struct PullsView: View {
 
     var empty: Bool {
         switch tab {
-        case "attention": return attention.isEmpty
-        case "review": return model.reviewPulls.isEmpty
-        case "open": return model.openPulls.isEmpty
-        case "merged": return model.mergedPulls.isEmpty
-        default: return model.openPulls.isEmpty && model.reviewPulls.isEmpty && model.mergedPulls.isEmpty
+        case "attention": return list.attention.isEmpty
+        case "review": return list.reviews.isEmpty
+        case "open": return list.open.isEmpty
+        case "merged": return list.merged.isEmpty
+        default: return list.total == 0
         }
     }
 
@@ -957,6 +958,65 @@ struct PullsView: View {
                 GroupHeader(title: title, count: prs.count, icon: icon)
             }
         }
+    }
+}
+
+private struct GithubRepoPicker: View {
+    @Environment(AppModel.self) var model
+    @StateObject private var open = Box(false)
+    @StateObject private var search = Box("")
+
+    var selected: Set<String> { model.pullList.selected }
+    var title: String {
+        if selected.isEmpty { return "All repos" }
+        if selected.count == 1, let repo = selected.first { return repo }
+        return "\(selected.count) repos"
+    }
+
+    var body: some View {
+        Button { open.v.toggle() } label: {
+            PickerChip(text: title, open: open.v) {
+                Image(systemName: "books.vertical").font(T.ui(12, .medium))
+            }
+            .frame(maxWidth: 170.z)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+        .buttonStyle(Pressable())
+        .help(selected.isEmpty ? "Filter by repository" : selected.sorted().joined(separator: ", "))
+        .popover(isPresented: $open.v, arrowEdge: .bottom) { options }
+        .onChange(of: open.v) { _, shown in if !shown { search.v = "" } }
+    }
+
+    var options: some View {
+        let all = model.pullRepos
+        let query = search.v
+        let rows = query.isEmpty ? all : all.filter { $0.key.localizedCaseInsensitiveContains(query) }
+        return VStack(spacing: 0) {
+            if all.count > 10 || !query.isEmpty {
+                SearchField(placeholder: "Find a repo", text: $search.v).padding(8.z)
+            }
+            PopCheckRow(label: "All repos", on: selected.isEmpty, count: model.openPulls.count + model.reviewPulls.count + model.mergedPulls.count) {
+                Image(systemName: "books.vertical")
+            } action: { model.selectRepos([]) }
+            PopDivider()
+            if rows.isEmpty {
+                PopLabel(query.isEmpty ? "No repositories" : "No matching repositories")
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 0) {
+                        ForEach(rows, id: \.key) { repo in
+                            PopCheckRow(label: repo.key, on: selected.contains(repo.key), count: repo.value) {
+                                Image(systemName: "book.closed")
+                            } action: { model.selectRepos(selected.symmetricDifference([repo.key])) }
+                            .help(repo.key)
+                        }
+                    }
+                }
+                .frame(height: (30 * min(rows.count, 10)).z)
+            }
+        }
+        .padding(.vertical, 8.z)
+        .frame(width: 340.z)
     }
 }
 

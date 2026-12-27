@@ -171,6 +171,24 @@ struct PullRequest: Identifiable, Hashable {
     var needsAttention: Bool { open && (failing || review == "CHANGES_REQUESTED" || mergeable == "CONFLICTING") }
 }
 
+struct PullList {
+    let selected: Set<String>
+    let open, attention, other, reviews, merged: [PullRequest]
+    var total: Int { open.count + reviews.count + merged.count }
+
+    init(selected: Set<String> = [], mine: [PullRequest] = [], reviews: [PullRequest] = [], merged: [PullRequest] = []) {
+        func matching(_ rows: [PullRequest]) -> [PullRequest] {
+            selected.isEmpty ? rows : rows.filter { selected.contains($0.repo) }
+        }
+        self.selected = selected
+        open = matching(mine)
+        self.reviews = matching(reviews)
+        self.merged = matching(merged)
+        attention = open.filter(\.needsAttention)
+        other = open.filter { !$0.needsAttention }
+    }
+}
+
 struct ChildIssue: Identifiable, Hashable {
     let j: JSON
     var id: String { key }
@@ -581,6 +599,12 @@ final class AppModel {
             }
             pullsByIssue = Dictionary(grouping: openPulls + mergedPulls, by: \.issueKey)
             pullsByURL = byURL
+            var counts: [String: Int] = [:]
+            for list in [openPulls, reviewPulls, mergedPulls] {
+                for pr in list { counts[pr.repo, default: 0] += 1 }
+            }
+            pullRepos = counts.sorted { $0.key < $1.key }
+            filterPulls()
         }
     }
     var linear: JSON = .null {
@@ -591,6 +615,23 @@ final class AppModel {
             issuesByKey = byKey
         }
     }
+    // Only the GitHub page narrows its rows. Home, the sidebar and session
+    // links keep the whole feed. Rebuild on a feed or pick change, never a tab switch.
+    private(set) var pullRepos: [(key: String, value: Int)] = []
+    private(set) var pullList = PullList()
+    private var savedRepos = Set(UserDefaults.standard.stringArray(forKey: "pulls.repos") ?? [])
+
+    func selectRepos(_ repos: Set<String>) {
+        savedRepos = repos
+        UserDefaults.standard.set(repos.sorted(), forKey: "pulls.repos")
+        filterPulls()
+    }
+
+    private func filterPulls() {
+        let selected = savedRepos.intersection(pullRepos.lazy.map(\.key))
+        pullList = PullList(selected: selected, mine: openPulls, reviews: reviewPulls, merged: mergedPulls)
+    }
+
     private(set) var openPulls: [PullRequest] = []
     private(set) var reviewPulls: [PullRequest] = []
     private(set) var mergedPulls: [PullRequest] = []

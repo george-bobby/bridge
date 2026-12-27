@@ -241,6 +241,7 @@ struct PopRow<Trailing: View>: View {
 struct PopCheckRow<Icon: View>: View {
     let label: String
     let on: Bool
+    var count: Int? = nil
     @ViewBuilder var icon: () -> Icon
     let action: () -> Void
     @StateObject private var hover = Box(false)
@@ -251,6 +252,7 @@ struct PopCheckRow<Icon: View>: View {
                 icon().frame(width: 16.z)
                 Text(label).font(T.ui(12.5)).foregroundStyle(T.text).lineLimit(1)
                 Spacer(minLength: 8.z)
+                if let count { Text(verbatim: "\(count)").font(T.ui(11)).monospacedDigit().foregroundStyle(T.text3) }
                 Image(systemName: "checkmark").font(T.ui(10.5, .bold)).foregroundStyle(T.accent)
                     .opacity(on ? 1 : 0)
             }
