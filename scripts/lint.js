@@ -3,7 +3,10 @@
  * `npm run lint`: the checks that need nothing installed. Every server-side
  * script must parse, every committed JSON file must parse, and nothing may
  * require a package outside Node's standard library (the server has zero
- * dependencies, and stays that way).
+ * dependencies, and stays that way). No file but the root AGENTS.md may be
+ * named like an agent's rules file in any case: on a case-insensitive disk
+ * Devin loaded docs/dev/agents.md (now adapters.md) as an AGENTS.md whenever
+ * a session read a file beside it.
  */
 
 const fs = require("fs");
@@ -46,6 +49,10 @@ for (const file of json) {
     errors.push(`${path.relative(ROOT, file)}: ${e.message}`);
   }
 }
+
+const RULES = /^(agents?|claude|agents\.local)\.md$|^\.windsurfrules$/i;
+const tracked = spawnSync("git", ["ls-files"], { cwd: ROOT, encoding: "utf8" }).stdout.split("\n");
+for (const rel of tracked) if (RULES.test(path.basename(rel)) && rel !== "AGENTS.md") errors.push(`${rel}: agents load a file named like this as rules; rename it`);
 
 if (errors.length) {
   console.error(errors.join("\n"));

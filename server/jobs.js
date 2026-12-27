@@ -404,7 +404,7 @@ function automationBlock(project) {
   const lines = [
     a.review && "- Review: after opening the PR, run the repo's review flow (the `/review` skill where installed, else a careful self-review of the diff), fix what it finds and push.",
     a.resolve && "- Resolve: work every review thread on your PR: fix the real ones, reply briefly to all (like the `/resolve` skill).",
-    a.merge && "- Merge: when CI on the PR's latest head is green and it is mergeable, merge it yourself with `gh pr merge <n> --merge`. Never `--admin`, never with a red or pending check.",
+    a.merge && "- Merge: when CI on the PR's latest head is green and it is mergeable, merge it yourself with `gh pr merge <n>` and a method the repo allows. Never `--admin`, never with a red or pending check.",
     a.decide && "- Small decisions: take your recommended option and list it under Open questions instead of asking; still ask for anything costly to reverse.",
     !a.rebase && "- Rebase: optional in this project; rebase onto `origin/main` only to resolve conflicts.",
   ].filter(Boolean);
@@ -453,7 +453,7 @@ function systemPrompt(run, config) {
   const where = [
     `- Main checkout (read-only for you): ${meta.repo || "(unknown)"}`,
     `- Your worktree (you're in it): ${meta.worktree || "(none)"}, branch ${meta.branch || "(none)"} from ${meta.from || "the default branch"}`,
-    "- A fresh worktree may need setup (dependencies, env files): follow the repo's CLAUDE.md; copy env files by name, never print them.",
+    "- A fresh worktree may need setup (dependencies, env files): follow the repo's AGENTS.md or CLAUDE.md; copy env files by name, never print them.",
     ...(ident ? [ident] : []),
     "",
     memory.block(projects.of(run, meta)),

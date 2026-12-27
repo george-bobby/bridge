@@ -1,8 +1,8 @@
 /**
  * The agents' own homes, where Bridge keeps what every agent reads wherever
  * it is started: the shared-memory pointer (memory.js) and the common rules
- * (rules.js), as marked blocks in ~/.claude/CLAUDE.md and ~/.codex/AGENTS.md
- * and as Cursor user rules.
+ * (rules.js), as marked blocks in ~/.codex/AGENTS.md, as Cursor user rules,
+ * and as files ~/.claude/CLAUDE.md imports.
  */
 
 const fs = require("fs");
@@ -75,4 +75,15 @@ function upsertBlock(file, begin, end, body) {
   if (next !== text) writeAtomic(file, !next || next.endsWith("\n") ? next : `${next}\n`);
 }
 
-module.exports = { home, claudeDir, codexDir, ownsHome, putFile, upsertBlock };
+/**
+ * Claude Code's copy: `body` in its own file beside ~/.claude/CLAUDE.md,
+ * which a marked block imports (`@<name>`). Devin reads CLAUDE.md too but
+ * never follows its imports, so it gets the text once, from the Cursor rule
+ * it also reads, not twice. An empty body removes both.
+ */
+function claudeImport(name, begin, end, body) {
+  putFile(path.join(claudeDir(), name), body && `${body}\n`);
+  upsertBlock(path.join(claudeDir(), "CLAUDE.md"), begin, end, body && `@${name}`);
+}
+
+module.exports = { home, claudeDir, codexDir, ownsHome, putFile, upsertBlock, claudeImport };

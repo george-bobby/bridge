@@ -241,7 +241,7 @@ test("per-project automation: saved per project, rendered for its workers, expor
   await waitFor(idle(t.taskId), 15000, "idle");
   const { sys } = sysOf(t.taskId);
   assert.match(sys, /## This project's automation/);
-  assert.match(sys, /gh pr merge <n> --merge/);
+  assert.match(sys, /gh pr merge <n>` and a method the repo allows/);
   assert.match(sys, /- Resolve:/);
   assert.match(sys, /- Rebase: optional/);
   assert.match(sys, /stay drafts for Alex/);

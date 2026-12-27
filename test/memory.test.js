@@ -51,7 +51,8 @@ test("a proposal is used only once approved, and approving lists it in the index
   assert.deepEqual(l.files.map((f) => f.name), ["MEMORY.md", "feedback-tabs.md"]);
   assert.equal(l.proposals.length, 0);
   assert.match(memory.read(id, "feedback-tabs.md").text, /Tabs, edited/);
-  assert.match(memory.block(id), /\[Tabs\]\(feedback-tabs\.md\) — Indent with tabs/, "titled by its name in words, without the type");
+  assert.match(memory.read(id, "MEMORY.md").text, /\[Tabs\]\(feedback-tabs\.md\) — Indent with tabs/, "titled by its name in words, without the type");
+  assert.match(memory.block(id), /^- feedback-tabs\.md: Indent with tabs$/m, "a session gets the file and its hook, not the title that restates it");
   assert.match(memory.block(id), /\.proposed/);
   propose("ci-cache.md", topic("ci-cache", "The cache restores main's build", "# Swift build cache\n\nRestores main's."));
   memory.approve(id, "ci-cache.md");
@@ -170,7 +171,8 @@ test("connect points every agent at the shared memory and keeps what was already
   assert.match(codex, /^# Mine\n\nKeep this\.\n\n<!-- bridge:memory -->/);
   assert.equal(codex.match(/bridge:memory -->/g).length, 2, "one block, however often it runs");
   assert.ok(codex.includes(path.join(memory.ROOT, id, "MEMORY.md")));
-  assert.match(fs.readFileSync(path.join(HOME, ".claude", "CLAUDE.md"), "utf8"), /Shared memory[\s\S]*`metadata\.type` user \| feedback \| project \| reference\)/, "the pointer names the types too");
+  assert.match(fs.readFileSync(path.join(HOME, ".claude", "CLAUDE.md"), "utf8"), /<!-- bridge:memory -->\n@bridge-memory\.md\n<!-- \/bridge:memory -->/, "Claude imports it: Devin, which skips imports, reads it once from Cursor's rule");
+  assert.match(fs.readFileSync(path.join(HOME, ".claude", "bridge-memory.md"), "utf8"), /Shared memory[\s\S]*`metadata\.type` user \| feedback \| project \| reference\)/, "the pointer names the types too");
   assert.match(fs.readFileSync(path.join(HOME, ".cursor", "rules", "bridge-memory.mdc"), "utf8"), /alwaysApply: true/);
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(HOME, ".claude", "settings.json"), "utf8")), { theme: "dark", autoMemoryEnabled: false });
   // The pointer says how to propose: a session's block only says where.
