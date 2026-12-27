@@ -38,6 +38,7 @@ The transcript streams as the agent works, on every agent: its replies and think
 - **Tool calls**: a run of the agent's commands, reads, searches and thoughts folds into one quiet line that counts them, such as "Ran 12 commands, read 5 files, 1 failed"; click it to see each step. Between the folds you always see its edits (click one for its diff), a call still running, a failed call it stopped on, subagents, approvals, questions, plans and artifacts. **Show tool calls in full** in Settings › General shows every step instead.
 - **Cards**: an approval (Allow or Deny, with the exact command or text), a question with options, or a plan to approve. They wait in your Inbox too.
 - **Explain and Summary**: two buttons over the message box ask the chat itself, as your message (after the current turn, if one runs). Explain (`⇧⌘U`) has it explain itself in plain words: what it is, whether a PR is open, the fix, what users see change and open questions, through your own `/explain` skill when it runs on Claude Code and has one. Summary (`⇧⌘B`) has it say where its work stands: what's done, what's in flight, what waits on you, and its links.
+- **Prompt suggestions**: once a turn ends, an empty message box can show your likely next prompt, faded; `Tab` takes it, `Esc` or typing waves it off (Settings › General › Prompt suggestions).
 - **Task progress**: the agent's to-do list as a pill over the message box (`3/10 tasks`); click it for the list.
 - **Subagents and background commands**: a strip over the message box shows what's still running; open one in its own tab, or stop it. When one finishes after the agent's reply, Claude Code carries on by itself in a reply of its own, and an approval it needs then is a card like any other. A Codex command left running in a background terminal keeps its session too, for Codex to check in a later turn.
 - **Loops**: `/loop` (or asking Claude Code to check back later) schedules prompts in its session; Bridge keeps the session for them, and each run is a reply of its own until you stop the chat.
@@ -109,12 +110,12 @@ Type `exit` (or press `⌃D`) to close a terminal; when the last one closes, the
 Every worker as a card on a board, or as a list. Each chat has one status, the same on the board, in the list, the sidebar, Home, ⌘K and its Details, in Linear's words:
 
 - **Pinned**: the chats you pinned, such as a schedule's chat or one you keep for context. It isn't a status: each card's icon still shows its status, and a pinned chat stays pinned when it's done and is never archived on its own. Drag a card in to pin it to the sidebar, or out to unpin it.
-- **Needs you**: waiting on your answer, or blocked. A chat whose questions relay is settling for you waits on relay instead, so it shows where its work stands (In Progress, or In Review with an open PR) until relay answers or leaves one to you.
-- **In Progress**: working now, a draft PR, or its Linear issue is still open (Todo, Backlog and Triage count as open).
-- **In Review**: its PR is open for review, or its Linear issue is in review.
-- **Done**: the work landed (its PR merged or closed, its Linear issue done), or there's nothing left for it to do: an answer given, stopped, or imported and not run yet.
+- **Needs you**: waiting on your answer, or blocked. Questions relay is handling don't count.
+- **In Progress**: working now, a worker with unfinished plan items or PRs, or an open Linear issue. A worker stays here until GitHub confirms all its own PRs are merged or closed. The ring spins only while a turn is running.
+- **In Review**: the Linear issue is in review, or a non-worker chat has a PR open for review.
+- **Done**: the work landed or there's nothing left to do. A worker finishing its turn or merging just one of several PRs doesn't finish the task.
 
-A chat linked to a Linear issue follows the issue, except while it's working or waiting on you. Cards move on their own as their sessions work, until you drag one or pick a status from Set Status or the Details panel. A lock on a card means you set its status; click the lock, or pick Automatic (Follow Linear on a linked chat), to let it follow its work again. A status you pick stays in Bridge: it never moves the Linear issue. Filter by project, search, or show archived chats.
+A chat linked to a Linear issue follows the issue, except while it has unfinished work or is waiting on you. Cards move on their own as their sessions work, until you drag one or pick a status from Set Status or the Details panel. A lock on a card means you set its status; click the lock, or pick Automatic (Follow Linear on a linked chat), to let it follow its work again. A status you pick stays in Bridge: it never moves the Linear issue. Filter by project, search, or show archived chats.
 
 Right-click any session (here, in the sidebar or in a pane) for Open, Open to the Side, Open Terminal Tab, Open in (VS Code, Finder, GitHub, Linear, Slack), Rename, Pin to Sidebar, Set Status, Move to Project, Schedule (see [Schedules](schedules.md)), Copy (branch name, PR link, issue ID, title, session ID), Stop, Fork Chat and Archive.
 

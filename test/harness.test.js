@@ -808,6 +808,42 @@ test("a Devin chat's / list is Devin's own: its built-ins and skills, less what 
   assert.ok((await api("GET", `/api/commands?runId=${claude.taskId}`)).commands.some((c) => c.name === "stub-skill"), "a Claude chat keeps Claude's");
 });
 
+test("Compact is native where the agent has it headless: Codex's thread/compact/start, Devin's /compact; Cursor, and a focus they can't take, get a briefing", async () => {
+  const compacted = async (agent, body = {}) => {
+    const t = await spawnTask(`${agent} compacts`, "stub:report=ready-for-review", { opts: { agent, permissionMode: "acceptEdits" } });
+    await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, `${agent}'s report`);
+    await waitFor(idle(t.taskId), 5000, "idle");
+    const session = (await api("GET", `/api/runs/${t.taskId}`)).run.agentSessions[agent];
+    const out = await api("POST", `/api/runs/${t.taskId}/compact`, body);
+    assert.equal(out.ok, true, out.error);
+    return { t, out, session };
+  };
+  for (const agent of ["codex", "devin"]) {
+    const { t, out, session } = await compacted(agent);
+    assert.equal(out.native, true, agent);
+    // Devin's takes a moment: what you send meanwhile waits for it rather than steering it.
+    if (agent === "devin") assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "after the compaction", mode: "steer" })).steered, false, "queued, not steered");
+    await waitFor(async () => (await replies(t.taskId)).some((m) => m.kind === "compact" && m.state !== "running") && idle(t.taskId)(), 15000, `${agent}'s compaction`);
+    const m = (await replies(t.taskId)).find((x) => x.kind === "compact");
+    assert.equal(m.state, "done", `${agent}: ${m.error || ""}`);
+    assert.match(m.text, /^Compacted the conversation from \d+k tokens of context$/, agent);
+    assert.ok(m.compact.pre > 0, `${agent}: what it held, from the turn before`);
+    assert.equal(m.usage.context, 0, `${agent} doesn't say what's left: the meter waits for its next turn`);
+    const run = (await api("GET", `/api/runs/${t.taskId}`)).run;
+    assert.equal(run.agentSessions[agent], session, `${agent} keeps its session`);
+    assert.equal(run.compactBrief, undefined);
+    const lines = stubLines(t.taskId);
+    assert.ok(agent === "codex" ? lines.some((l) => l.compact === session) : lines.some((l) => l.prompt === "/compact"), `${agent}'s own command`);
+  }
+  for (const [agent, body] of [["cursor", {}], ["codex", { instructions: "keep the CSV bits" }]]) {
+    const { t, out } = await compacted(agent, body);
+    assert.equal(out.native, false, agent);
+    const run = (await api("GET", `/api/runs/${t.taskId}`)).run;
+    assert.equal(run.agentSessions[agent], "", `${agent}'s next turn opens a fresh session`);
+    assert.equal(run.compactBrief.agent, agent);
+  }
+});
+
 test("a Devin turn streams over ACP as it runs, and its next turn loads the same session in the chat's mode: plan, which asks you to leave it", async () => {
   const t = await spawnTask("devin stream", "stub:wait=2\nstub:report=ready-for-review", { opts: { agent: "devin", permissionMode: "acceptEdits" } });
   const last = async () => (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "assistant").pop();

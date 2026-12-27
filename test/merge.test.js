@@ -88,6 +88,18 @@ test("merges the task's own PR, never another one its report names", async () =>
   assert.deepStrictEqual(merged, ["https://github.com/ACME/web/pull/7"]);
 });
 
+test("merging the primary PR of a multi-PR report leaves the worker visible", async () => {
+  projects.update("default", { relay: true });
+  const urls = [7, 8].map((n) => `https://github.com/acme/web/pull/${n}`);
+  task("t-pair", urls.join(" "));
+  const parsed = tasks.readReport("t-pair").parsed;
+  assert.deepEqual(parsed.prUrls, urls);
+  assert.equal(parsed.fields.pr, urls[0]);
+  const out = await harness.merge("t-pair", { gh: gh() });
+  assert.equal(out.archived, false);
+  assert.equal(merged.at(-1), urls[0]);
+});
+
 test("an origin's SSH and HTTPS forms are the same repo", async () => {
   projects.update("default", { relay: true });
   const forms = ["https://github.com/acme/web.git", "https://alex@github.com/acme/web", "ssh://git@github.com/acme/web.git", "ssh://git@ssh.github.com:443/acme/web.git", "git@github.com:acme/web.git"];

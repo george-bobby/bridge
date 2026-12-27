@@ -245,6 +245,8 @@ const claude = (ago, steps, o = {}) => ({
   ...(o.ctx ? { contextWindow: 1000000 } : {}),
   workdir: o.workdir || REPO,
   ...(o.tasks ? { tasks: o.tasks } : {}),
+  // Claude Code's own guess at the next prompt (server/suggest.js), faded in the composer.
+  ...(o.suggestion ? { suggestion: { text: o.suggestion, by: { agent: "claude", model: o.model || "opus", ms: 820 } } } : {}),
 });
 const think = (text, tokens) => ({ kind: "thinking", text, tokens, streaming: false });
 const say = (text) => ({ kind: "text", text, streaming: false });
@@ -731,7 +733,7 @@ function sessions() {
             tool("Bash", "gh pr checks 479", "lint     pass\nunit     pass\npreview  pending", false),
             say("Token bucket in Redis, 60 req/min. One open question in the report: limit per API key or per IP?"),
           ],
-          { cost: 2.38, ms: 410000, turns: 22, ctx: 142000 },
+          { cost: 2.38, ms: 410000, turns: 22, ctx: 142000, suggestion: "Per API key, with the IP as the fallback. Then mark the PR ready" },
         ),
       ],
     }),

@@ -7,6 +7,7 @@ const { json } = require("./text");
 
 const clients = new Set();
 const listeners = new Set();
+const idle = new Set(); // told when the last app stream closes
 const MAX_BUFFERED = 16e6;
 
 function subscribe(req, res) {
@@ -31,11 +32,17 @@ function subscribe(req, res) {
 
   const close = () => {
     clearInterval(ping);
-    clients.delete(res);
+    if (clients.delete(res) && !clients.size) for (const fn of idle) fn();
   };
   req.on("close", close);
   req.on("error", close);
   res.on("error", close);
+}
+
+/** `fn()` each time the last app stream closes: the app quit, crashed or lost the server. */
+function onIdle(fn) {
+  idle.add(fn);
+  return () => idle.delete(fn);
 }
 
 /** Every event as it is broadcast, in this process (the browser Inbox's stream, server/mobile.js). */
@@ -66,4 +73,4 @@ function broadcast(event, data) {
   }
 }
 
-module.exports = { subscribe, broadcast, listen };
+module.exports = { subscribe, broadcast, listen, onIdle };

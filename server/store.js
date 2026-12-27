@@ -153,12 +153,15 @@ function jobOpts(config, run, { fresh = false } = {}) {
  * awsRegions     regions the AWS feed reads ([] = each profile's own)
  * artifactTeam   the Vercel team shared artifact pages go to ("" = your own)
  * agentUpdates   install the agents' updates without asking (server/upgrades.js)
+ * suggest        the composer's next-prompt suggestions (server/suggest.js); suggestAgent
+ *                and suggestModel make them for Codex, Cursor and Devin chats
  */
 const DEFAULT_HARNESS = {
   autoArchiveDays: 1, policy: {},
   mcp: { orchestrator: "none", worker: "all" }, mcpWaitSec: 30,
   githubAccount: "", vercelHidden: [], awsHidden: [], awsRegions: [],
   artifactTeam: "", agentUpdates: true,
+  suggest: true, suggestAgent: "claude", suggestModel: "haiku",
 };
 const MCP_ROLES = ["orchestrator", "worker"];
 
@@ -196,6 +199,10 @@ function sanitizeHarness(patch, base) {
   if (Number.isFinite(Number(patch.mcpWaitSec)) && patch.mcpWaitSec !== "") out.mcpWaitSec = int(patch.mcpWaitSec, 0, 120);
   // Settings › Agents › Update automatically (server/upgrades.js).
   if (patch.agentUpdates != null) out.agentUpdates = Boolean(patch.agentUpdates);
+  // Settings › General › Prompt suggestions, and the model non-Claude chats' come from.
+  if (patch.suggest != null) out.suggest = Boolean(patch.suggest);
+  if (["claude", "codex", "cursor", "devin"].includes(patch.suggestAgent)) out.suggestAgent = patch.suggestAgent;
+  if (patch.suggestModel != null && /^[A-Za-z0-9._:\[\]-]{0,80}$/.test(String(patch.suggestModel))) out.suggestModel = String(patch.suggestModel);
   if (patch.policy && typeof patch.policy === "object") {
     for (const k of POLICY_KEYS) if (patch.policy[k] === "ask" || patch.policy[k] === "allow") out.policy[k] = patch.policy[k];
   }
@@ -538,7 +545,7 @@ function setLinks(id, links) {
 /** Every PR a chat links, in order: its own, its task's (a report may name several), then the ones you added; minus the ones you hid. */
 function prLinks(run, meta) {
   const links = run.links || {};
-  const all = [run.prUrl, ...String((meta && meta.prUrl) || "").match(/https?:\/\/[^\s<>"'`)\],]+/g) || [], ...(links.prs || [])].map(prLink).filter(Boolean);
+  const all = [run.prUrl, ...String((meta && meta.prUrl) || "").match(/https?:\/\/[^\s<>"'`)\],]+/g) || [], ...(meta?.prUrls || []), ...(links.prs || [])].map(prLink).filter(Boolean);
   const hidden = new Set((links.hidden || []).map((u) => u.toLowerCase()));
   return [...new Set(all)].filter((u) => !hidden.has(u.toLowerCase()));
 }

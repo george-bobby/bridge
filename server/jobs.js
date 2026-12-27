@@ -71,6 +71,7 @@ const roster = require("./roster");
 const commonRules = require("./rules");
 const checkpoint = require("./checkpoint");
 const relay = require("./relay");
+const suggest = require("./suggest");
 const { json, clip, readJson, writeJson } = require("./text");
 
 const ROOT = path.join(__dirname, "..");
@@ -638,7 +639,9 @@ function launch(run, { prompt: ask, kind, config, label }) {
   // mise shim is SIGKILLed on a long argv like the appended system prompt.
   const [bin, argv] = env.claudeBin.endsWith(".js") ? [process.execPath, [env.claudeBin, ...args]] : [env.claudeBin, args];
   const wait = !fresh && kind !== "compact" ? mcpWaitMs(role, config, projectOf(run)) : 0;
-  const child = spawn(bin, argv, { cwd: workdir, stdio: ["pipe", "pipe", "pipe"], env: { ...sessionEnv(run, role), ...(wait ? { CLAUDE_CODE_MCP_STARTUP_WAIT_MS: String(wait) } : {}) } });
+  // On, Claude makes them even near a usage limit and after unused ones (its own back-off); paused off screen.
+  const suggests = suggest.on(config);
+  const child = spawn(bin, argv, { cwd: workdir, stdio: ["pipe", "pipe", "pipe"], env: { ...sessionEnv(run, role), ...(wait ? { CLAUDE_CODE_MCP_STARTUP_WAIT_MS: String(wait) } : {}), ...(suggests ? { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "true" } : {}) } });
 
   const reportBefore = role === "orchestrator" ? null : tasks.readReport(run.runId);
   running.set(run.runId, {
@@ -664,6 +667,7 @@ function launch(run, { prompt: ask, kind, config, label }) {
     compact: tuned.compact || 0,
     // What it was launched with: a chat tuned otherwise since can't take a turn in it.
     tuning: JSON.stringify(tuned),
+    suggests,
     // A further turn into this process (jobs.wire deliver), and an interrupt
     // that ends only the turn: its background tasks run on (perTaskStopAffordance).
     sendTurn: (text) => writeLine(child, { type: "user", message: { role: "user", content: text } }),
@@ -681,7 +685,8 @@ function launch(run, { prompt: ask, kind, config, label }) {
   // it answers with the session's command list, which we don't need — but
   // skipping the handshake is not a documented option, so send it. Bridge
   // stops each background task on its own (stop_task), so an interrupt spares them.
-  writeLine(child, { type: "control_request", request_id: "init", request: { subtype: "initialize", hooks: {}, perTaskStopAffordance: true } });
+  writeLine(child, { type: "control_request", request_id: "init", request: { subtype: "initialize", hooks: {}, perTaskStopAffordance: true, ...(suggests ? { promptSuggestions: true } : {}) } });
+  pauseSuggestions(run.runId);
   gate.then(() => writeLine(child, { type: "user", message: { role: "user", content: prompt } }));
   return reply;
 }
@@ -753,7 +758,7 @@ function launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, ro
     memoryDir = memory.dirOf(projects.of(run, tasks.readMeta(run.runId) || {}));
     fs.mkdirSync(path.join(memoryDir, ".proposed"), { recursive: true });
   } catch {}
-  const turn = { workdir, sessionId, permissionMode: opts.permissionMode, model: tuned.model, effort: agent === "codex" ? tuned.effort : "", tier: tuned.tier, window: agent === "codex" ? tuned.window : 0, memoryDir, taskDir: dir };
+  const turn = { workdir, sessionId, permissionMode: opts.permissionMode, model: tuned.model, effort: agent === "codex" ? tuned.effort : "", tier: tuned.tier, window: agent === "codex" ? tuned.window : 0, memoryDir, taskDir: dir, compact: kind === "compact" };
   const cmd = agents.command(agent, turn);
   const child = spawn(cmd.bin, cmd.args, { cwd: workdir, stdio: ["pipe", "pipe", "pipe"], env: sessionEnv(run, role) });
 
@@ -829,8 +834,9 @@ function launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, ro
   // interrupt that ends only the turn, and a further turn while a background
   // terminal keeps its process (jobs.wire deliver). Devin's ACP server takes a
   // steer (a further session/prompt mid-turn).
-  const codex = agent === "codex" && !!ad.steer;
-  const devin = agent === "devin" && !!ad.steer;
+  // A compaction takes none: what you send meanwhile waits for it, as Claude's does.
+  const codex = agent === "codex" && !!ad.steer && kind !== "compact";
+  const devin = agent === "devin" && !!ad.steer && kind !== "compact";
   running.set(run.runId, {
     child,
     msgId: reply.id,
@@ -924,12 +930,13 @@ function startFollowup(runId, text, { config, label = "follow-up", role = "user"
 }
 
 /**
- * Compact a session's context. Claude compacts natively: `/compact` sent to
- * the resumed session, which swaps the conversation for its summary (the
- * `compact_boundary` event says by how much). Codex, Cursor and Devin have
- * no headless equivalent, so for them it is a handoff to themselves: the
- * session's briefing is taken now, their session is dropped, and their next
- * turn opens a fresh one with the briefing in front.
+ * Compact a session's context, natively where the agent can headless: Claude's
+ * `/compact` on the resumed session (the `compact_boundary` event says by how
+ * much), Codex's thread/compact/start and Devin's `/compact` over ACP (the
+ * adapters, `compact`). Their own commands take no focus, and Cursor's
+ * Summarize is only in its terminal UI: for those it is a handoff to itself,
+ * the session's briefing taken now, its session dropped, and its next turn
+ * opening a fresh one with the briefing in front.
  */
 function compact(runId, { config, instructions = "" }) {
   if (running.has(runId)) throw new Error("a job is already running in this chat");
@@ -943,9 +950,10 @@ function compact(runId, { config, instructions = "" }) {
   const extra = String(instructions || "").replace(/\s+/g, " ").trim().slice(0, 500);
   // What the session was told goes with its context: the next turn says the mode again.
   delete run.modeSaid;
-  if (agent === "claude" && last === "claude" && run.sessionId) {
+  const session = agent === "claude" ? run.sessionId : (run.agentSessions || {})[agent];
+  if (last === agent && session && (agent === "claude" || (!extra && (agent === "codex" || agent === "devin")))) {
     if (holding) throw new Error("Bridge's server restarts once no turn is running: compact after that");
-    if (paused.has("claude")) throw new Error("Claude is updating: compact once it's done");
+    if (paused.has(agent)) throw new Error(`${agents.AGENTS[agent].label} is updating: compact once it's done`);
     const userMsg = store.appendMessage(run, { role: "user", text: `/compact${extra ? ` ${extra}` : ""}` });
     bus.broadcast("message", { runId, message: userMsg });
     return { native: true, message: launch(run, { kind: "compact", label: "compact", config, prompt: `/compact${extra ? ` ${extra}` : ""}` }) };
@@ -1093,7 +1101,23 @@ const queueOf = (runId) => (pending.get(runId) || []).filter((m) => m.role === "
 const queueChanged = (runId) => {
   saveHeld();
   bus.broadcast("queue", { runId, queue: queueOf(runId) });
+  pauseSuggestions(runId);
 };
+
+/**
+ * Claude's own prompt suggestion after a turn (server/suggest.js) costs plan
+ * usage: paused unless the chat is on screen with an empty composer and
+ * nothing waits to go next. Told again whenever that changes mid-turn.
+ */
+function pauseSuggestions(runId) {
+  const j = running.get(runId);
+  if (!j || j.agent || !j.suggests || !j.child || j.child.stdin.writableEnded) return;
+  // The setting as it is now: turned off mid-turn, the turn stops suggesting.
+  const paused = !(suggest.on() && suggest.shown(runId) && !pending.has(runId) && j.kind !== "compact");
+  if (paused === j.suggestPaused) return;
+  j.suggestPaused = paused;
+  writeLine(j.child, { type: "control_request", request_id: `suggest-${Date.now().toString(36)}`, request: { subtype: "set_prompt_suggestions_paused", paused } });
+}
 
 /** Edit or drop a queued message: any, from the app; `by` an orchestrator,
  *  only one it sent. False when it has already gone out (or isn't its). */
@@ -2220,9 +2244,18 @@ function wire(child, runId, msgId, kind, gate = null) {
   }
 
   let compacted = null;
+  let resultAt = 0;
   function handle(ev) {
     if (ev.type === "control_request" && (ev.request || {}).subtype === "can_use_tool") {
       onAsk(ev);
+      return;
+    }
+    // Claude's guess at your next prompt, after its result: kept on the reply (server/suggest.js).
+    if (ev.type === "prompt_suggestion") {
+      const text = suggest.tidy(ev.suggestion);
+      if (!text || !live || live.state !== "done") return;
+      patch((m) => (m.suggestion = { text, by: { agent: "claude", model: m.model || "", ms: resultAt ? Date.now() - resultAt : 0 } }));
+      bus.broadcast("suggestion", { runId, msgId, text });
       return;
     }
     if (ev.type === "assistant" || ev.type === "stream_event" || ev.type === "user") begun = true;
@@ -2421,6 +2454,7 @@ function wire(child, runId, msgId, kind, gate = null) {
     }
 
     if (ev.type === "result") {
+      resultAt = Date.now();
       inTurn = false;
       if (owner) owner.calls.clear();
       // Claude, resumed, settles what the last process left unfinished (a
@@ -2495,9 +2529,13 @@ function wire(child, runId, msgId, kind, gate = null) {
         // A compaction's footprint is what's left, not the summarising call.
         if (kind === "compact") {
           if (compacted) {
+            // Codex and Devin don't say what's left, and a resumed session not what it held: the turn before does.
+            const before = run.messages.filter((x) => x.role === "assistant" && x.id !== m.id && x.usage && x.usage.context).pop();
+            if (!compacted.pre && before) compacted.pre = before.usage.context;
             m.compact = compacted;
-            m.text = `Compacted the conversation: ${Math.round(compacted.pre / 1000)}k → ${Math.round(compacted.post / 1000)}k tokens of context`;
-          } else if (!String(m.text || "").trim()) m.text = "Nothing to compact yet.";
+            const k = (n) => `${Math.round(n / 1000)}k`;
+            m.text = compacted.post ? `Compacted the conversation: ${k(compacted.pre)} → ${k(compacted.post)} tokens of context` : `Compacted the conversation${compacted.pre ? ` from ${k(compacted.pre)} tokens of context` : ""}`;
+          } else if (!failed && !String(m.text || "").trim()) m.text = "Nothing to compact yet.";
         }
         m.state = interrupted ? "stopped" : failed ? "error" : "done";
         m.cost = Number(ev.total_cost_usd) || 0;
@@ -2573,6 +2611,8 @@ function wire(child, runId, msgId, kind, gate = null) {
         mode: job.permissionMode || "",
       })
     );
+    // Another agent's finished turn, on screen: the small model's suggestion.
+    setImmediate(() => suggest.ask(runId));
 
     // Any question still on screen is now being asked by nobody. Mark it so
     // rather than leaving buttons that post into a dead process — and say why
@@ -2889,6 +2929,7 @@ module.exports = {
   workingMode,
   agentMode,
   pendingCount,
+  pauseSuggestions,
   scheduleBusy,
   hold,
   held,

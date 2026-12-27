@@ -86,16 +86,17 @@ function withRelay(s) {
 }
 
 /** What Automatic gives: the first rule that holds. `from` names Linear when it decided. */
-function automatic(s, issue) {
+function automatic(s, issue, unfinished = false) {
   const st = (s.task && s.task.status) || "";
   const pr = s.prUrl ? prs.get(norm(s.prUrl)) : null;
   if (s.awaiting || jobs.isAwaiting(s.runId)) return { status: "needs", from: "" };
   // Retrying: Bridge runs its failed turn again once the agent answers.
   if (s.live || jobs.isRunning(s.runId) || st === "working" || st === "retrying") return { status: "progress", from: "" };
   // Landed: a report that asked you something is out of date once the work is in.
-  if (issue ? fromLinear(issue) === "done" : pr && pr.state !== "OPEN") return { status: "done", from: issue ? "linear" : "" };
+  if (!unfinished && (issue ? fromLinear(issue) === "done" : pr && pr.state !== "OPEN")) return { status: "done", from: issue ? "linear" : "" };
   const relaying = NEEDS.has(st) && withRelay(s);
   if (NEEDS.has(st) && !relaying) return { status: "needs", from: "" };
+  if (unfinished) return { status: "progress", from: "" };
   if (issue) return { status: fromLinear(issue), from: "linear" };
   // A draft is still being worked on, as Linear's GitHub automation reads one.
   if (pr) return { status: pr.draft ? "progress" : "review", from: "" };
@@ -118,14 +119,24 @@ function apply(s, own) {
   const key = s.issueKey;
   const issue = key ? issues.get(key) || null : null;
   s.prUrls = prList(own, key, issue, s.links);
+  // Only a worker's own links gate completion, not unrelated Linear attachments.
+  // A cold or partial GitHub feed isn't evidence that a PR landed.
+  const worker = s.kind === "task";
+  const pending = worker ? own.filter((url) => s.prUrls.includes(url) && !["MERGED", "CLOSED"].includes(prs.get(norm(url))?.state)) : [];
+  const active = pending.find((url) => prs.get(norm(url))?.state === "OPEN") || pending[0];
+  if (active && active !== s.prUrls[0]) s.prUrls = [active, ...s.prUrls.filter((url) => url !== active)];
   s.prUrl = s.prUrls[0] || "";
-  const auto = automatic(s, issue);
+  const auto = automatic(s, issue, !!active || (worker && unfinishedPlan(s.task)));
   const pick = !s.archived && STATUSES.includes(s.pick) ? s.pick : "";
   s.status = s.archived ? "done" : pick || auto.status;
   s.statusFrom = s.archived ? "" : pick ? "manual" : auto.from;
   s.statusAuto = auto.status;
   s.linearState = issue ? issue.state || "" : "";
   return s;
+}
+
+function unfinishedPlan(task) {
+  return !!task?.plan?.some((item) => item.status === "pending" || item.status === "in_progress");
 }
 
 /** Every chat's status and PRs, to tell whether a feed moved any. */
@@ -170,4 +181,4 @@ const seen = (name, p, fresh = () => true) => p.then((data) => {
   return data;
 });
 
-module.exports = { STATUSES, LABELS, issueKey, apply, automatic, fromLinear, feed, seen, use };
+module.exports = { STATUSES, LABELS, issueKey, apply, automatic, unfinishedPlan, fromLinear, feed, seen, use };
