@@ -55,7 +55,7 @@
  *                             <id> as a process left by the last one, in a
  *                             result of its own (num_turns 0), as resumed
  *                             Claude does
- *   stub:artifact             write chart.html in the chat's artifacts folder and
+ *   stub:artifact             write chart.html in the chat's artifacts folder (once) and
  *                             show it with `bridge artifact`, twice, as a Bash call
  *   stub:orphan=<seconds>     leave a `sleep` holding stdout open that long
  *                             after the stub itself exits
@@ -365,7 +365,8 @@ function artifact() {
   const dir = require("path").join(process.env.BRIDGE_DATA_DIR, "tasks", process.env.BRIDGE_TASK_ID, "artifacts");
   fs.mkdirSync(dir, { recursive: true });
   const file = require("path").join(dir, "chart.html");
-  fs.writeFileSync(file, "<!doctype html><title>Checkout latency</title><p>p95 by region</p>\n");
+  // Once: a later turn replaying the brief leaves the file as it was edited since.
+  if (!fs.existsSync(file)) fs.writeFileSync(file, "<!doctype html><title>Checkout latency</title><p>p95 by region</p>\n");
   out({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "tu-artifact", name: "Bash", input: { command: `bridge artifact ${file}` } }] } });
   const bridge = require("path").join(__dirname, "..", "bin", "bridge");
   // A refusal (an orchestrator's) is the call's result, as a shell tool reports it.

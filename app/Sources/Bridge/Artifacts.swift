@@ -15,7 +15,7 @@ import SwiftUI
 
 struct Artifact: Identifiable, Hashable {
     let id: String
-    let path: String
+    private(set) var path: String
     let format: String
     let title: String
     /// When its latest card was shown.
@@ -30,6 +30,13 @@ struct Artifact: Identifiable, Hashable {
     }
 
     var name: String { (path as NSString).lastPathComponent }
+
+    /// The same artifact read from another file: a version's copy.
+    func at(_ file: String) -> Artifact {
+        var a = self
+        a.path = file
+        return a
+    }
 
     var icon: String {
         switch format {
@@ -396,7 +403,7 @@ struct ArtifactView: View {
 
     var body: some View {
         if let a = model.artifact(runId, artifactId) {
-            ArtifactPane(page: model.artifactPages.page(runId, a), runId: runId)
+            ArtifactPane(page: model.artifactPages.page(runId, a, source: model.artifactSource(runId, a.id)), runId: runId)
         } else {
             EmptyState(icon: "doc.questionmark", title: "This artifact is gone", detail: "The reply that showed it was retried or cleared.")
         }
@@ -412,6 +419,7 @@ struct ArtifactPane: View {
         VStack(spacing: 0) {
             toolbar
             Hairline()
+            if let n = page.picked { earlier(n) }
             ZStack {
                 if let v = page.view { WebViewHost(view: v).opacity(page.shown && !page.missing ? 1 : 0) }
                 if page.missing { EmptyState(icon: "doc.questionmark", title: "The file is gone", detail: page.artifact.path).transition(.opacity) }
@@ -420,6 +428,23 @@ struct ArtifactPane: View {
             .animation(M.snappy, value: page.shown)
             .animation(M.snappy, value: page.missing)
         }
+        // Read again on each change seen in the file, and when a turn ends (it keeps one).
+        .task(id: "\(page.revision)|\(model.running.contains(page.run))") { await page.loadVersions() }
+    }
+
+    /// An earlier version on screen: which, and the way back.
+    func earlier(_ n: Int) -> some View {
+        let v = page.versions.first { $0.n == n }
+        return HStack(spacing: 8.z) {
+            Image(systemName: "clock.arrow.circlepath").font(T.ui(11, .medium)).foregroundStyle(T.text3)
+            Text(verbatim: "Version \(n) of \(page.versions.last?.n ?? n), kept \(ArtifactPage.Version.since(v?.ts ?? 0)). The agent's edits go to the latest.")
+                .font(T.ui(12)).foregroundStyle(T.text2).lineLimit(1)
+            Spacer(minLength: 8.z)
+            LinkButton("Back to latest") { page.pick(nil) }
+        }
+        .padding(.horizontal, 14.z).frame(height: 32.z)
+        .background(T.raised.opacity(0.5))
+        .overlay(alignment: .bottom) { Hairline() }
     }
 
     var toolbar: some View {
@@ -431,7 +456,12 @@ struct ArtifactPane: View {
                 Text(a.name).font(T.mono(11)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.middle)
             }
             Spacer(minLength: 12.z)
-            IconButton(icon: "doc.on.doc", help: a.format == "image" ? "Copy image" : a.format == "pdf" ? "Copy PDF" : "Copy source") { copy(a) }
+            if page.versions.count > 1 { VersionPicker(page: page) }
+            if ArtifactDocument.textual.contains(a.format) {
+                IconTabs(items: [.init(id: "preview", icon: "eye", help: "Preview"), .init(id: "code", icon: "chevron.left.forwardslash.chevron.right", help: "Code")],
+                         selection: Binding(get: { page.code ? "code" : "preview" }, set: { page.setCode($0 == "code") }))
+            }
+            IconButton(icon: "doc.on.doc", help: a.format == "image" ? "Copy image" : a.format == "pdf" ? "Copy PDF" : "Copy source") { copy(page.shownArtifact) }
                 .disabled(page.missing)
             ArtifactShareButton(artifact: a, runId: model.artifactSource(runId, a.id))
                 .disabled(page.missing)
@@ -452,6 +482,31 @@ struct ArtifactPane: View {
         case "pdf": pb.writeObjects([url as NSURL])
         default: if let text = try? String(contentsOf: url, encoding: .utf8) { pb.setString(text, forType: .string) }
         }
+    }
+}
+
+/// Which version the tab shows: v1, v2… as Claude numbers them, the newest
+/// the file as it is now ("being edited" while a turn has changed it since).
+struct VersionPicker: View {
+    @ObservedObject var page: ArtifactPage
+
+    var body: some View {
+        let latest = page.versions.last?.n ?? 1
+        let n = page.picked ?? latest
+        Menu {
+            ForEach(page.versions.reversed(), id: \.n) { v in
+                Button { page.pick(v.n) } label: {
+                    if v.n == n { Label("Version \(v.n)", systemImage: "checkmark") } else { Text("Version \(v.n)") }
+                    Text(v.n == latest ? (v.editing ? "Latest, being edited" : "Latest") : "Kept \(ArtifactPage.Version.since(v.ts))")
+                }
+            }
+        } label: {
+            PickerChip(text: "v\(n)", detail: "of \(latest)") { Image(systemName: "clock.arrow.circlepath").font(T.ui(11, .medium)) }
+        }
+        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        .help("Versions: one for each reply that changed it")
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("Version \(n) of \(latest)")
     }
 }
 

@@ -555,7 +555,7 @@ test("Bridge's own state: a session writes only its report, artifacts and memory
   assert.equal(v("NotebookEdit", path.join(data, "x.ipynb")), "deny");
   for (const rel of ["tasks/t-1/report.md", "memory/web/.proposed/feedback-x.md", "tasks/t-1/artifacts/latency.html", "tasks/t-1/artifacts/flow.mmd"]) assert.equal(v("Write", path.join(data, rel)), "pass", rel);
   // Only its own artifacts, directly in the folder, under a plain name.
-  for (const rel of ["tasks/t-2/artifacts/latency.html", "tasks/t-1/artifacts/deep/x.html", "tasks/t-1/artifacts/.env", "tasks/t-1/artifacts", "tasks/t-1/artifacts.html"]) assert.equal(v("Write", path.join(data, rel)), "deny", rel);
+  for (const rel of ["tasks/t-2/artifacts/latency.html", "tasks/t-1/artifacts/deep/x.html", "tasks/t-1/artifacts/.env", "tasks/t-1/artifacts", "tasks/t-1/artifacts.html", "tasks/t-1/versions/abc123/1.html", "tasks/t-1/versions/abc123/index.json"]) assert.equal(v("Write", path.join(data, rel)), "deny", rel);
   assert.equal(v("Write", path.join(data, "runs/plans/1790000000.000100.md")), "deny", "no other file in Bridge's state is a session's");
   for (const p of ["/tmp/config.json", path.join(path.dirname(data), "data-notes.md")]) assert.equal(v("Write", p), "pass", p);
   // Through a link it is the same file.

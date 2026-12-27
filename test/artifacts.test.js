@@ -107,6 +107,28 @@ test("what never shows: other formats, dotfiles, folders, missing or huge files,
   refuse({ path: path.join(tmp, "out", "report-link.md") }, /Bridge's own state/);
 });
 
+test("versions: a copy only when the file changed, at most MAX_VERSIONS, numbers never reused", () => {
+  const file = write("data/tasks/t-keep/artifacts/plan.md", "# v1");
+  const a = { id: "abc123", path: file };
+  assert.equal(artifacts.keep("t-keep", a), 1);
+  assert.equal(artifacts.keep("t-keep", a), null, "unchanged: no new version");
+  for (let i = 2; i <= artifacts.MAX_VERSIONS + 2; i++) {
+    fs.writeFileSync(file, `# v${i}`);
+    assert.equal(artifacts.keep("t-keep", a), i);
+  }
+  const dir = artifacts.versionsDir("t-keep", "abc123");
+  const index = JSON.parse(fs.readFileSync(path.join(dir, "index.json"), "utf8"));
+  assert.deepEqual([index.length, index[0].n, index.at(-1).n], [artifacts.MAX_VERSIONS, 3, artifacts.MAX_VERSIONS + 2]);
+  assert.ok(!fs.existsSync(path.join(dir, "1.md")) && fs.existsSync(path.join(dir, "3.md")));
+  assert.equal(artifacts.keep("t-keep", { id: "../x", path: file }), null, "an id is hex, never a path");
+  // A turn's end: every artifact the chat showed, its latest card's file, kept once if it changed.
+  const run = { runId: "t-keep", messages: [{ steps: [{ kind: "artifact", id: "abc123", path: file }] }, { steps: [{ kind: "artifact", id: "abc123", path: file }] }] };
+  fs.writeFileSync(file, "# after the turn");
+  artifacts.keepAll(run);
+  artifacts.keepAll(run);
+  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "index.json"), "utf8")).at(-1).n, artifacts.MAX_VERSIONS + 3);
+});
+
 test("a worker shows a chart: the card lands in its reply, the same file keeps one id, and only a running turn takes one; an orchestrator makes none", async () => {
   fs.mkdirSync(REPO, { recursive: true });
   for (const a of [["init", "-q", "-b", "main"], ["config", "user.email", "t@example.com"], ["config", "user.name", "t"], ["config", "commit.gpgsign", "false"]]) execFileSync("git", a, { cwd: REPO });
@@ -136,6 +158,38 @@ test("a worker shows a chart: the card lands in its reply, the same file keeps o
   // The Artifacts page: each one once, with its latest card's title.
   const listed = (await api("GET", "/api/runs")).runs.find((r) => r.runId === t.taskId).artifacts;
   assert.deepEqual(listed.map((a) => [a.id, a.path, a.format, a.title]), [[cards[0].id, file, "html", "Latency by region"]]);
+
+  // Versions: one when it was shown (shown again unchanged, none); an edit since is `changed` until a version keeps it.
+  const vers = () => api("GET", `/api/runs/${t.taskId}/artifacts/${cards[0].id}/versions`);
+  let v = await vers();
+  assert.deepEqual([v.versions.map((x) => x.n), v.changed], [[1], false]);
+  assert.equal(fs.readFileSync(v.versions[0].path, "utf8"), fs.readFileSync(file, "utf8"));
+  assert.ok(!v.versions[0].path.startsWith(path.dirname(file) + path.sep), "copies live outside the folder the session writes");
+  fs.writeFileSync(file, "<!doctype html><title>Checkout latency</title><p>p95 by region, EU added</p>\n");
+  assert.equal((await vers()).changed, true);
+  await api("POST", `/api/runs/${t.taskId}/followup`, { text: "Thanks.\nstub:noreport" });
+  v = await waitFor(async () => {
+    const x = await vers();
+    return x.versions.length === 2 && x;
+  }, 20000, "the next turn to keep a version");
+  assert.deepEqual([v.versions.map((x) => x.n), v.changed], [[1, 2], false]);
+  assert.match(fs.readFileSync(v.versions[1].path, "utf8"), /EU added/);
+  assert.match(fs.readFileSync(v.versions[0].path, "utf8"), /p95 by region<\/p>/);
+  assert.equal((await api("GET", `/api/runs/${t.taskId}/artifacts/0000/versions`)).status, 404);
+  await waitFor(async () => !(await api("GET", "/api/state")).jobs.running.includes(t.taskId), 15000, "the follow-up to end");
+  // Edited during a turn that doesn't show it again: its end keeps the version (jobs' `end`, server/index.js).
+  const t3 = await api("POST", "/api/tasks", { repo: REPO, title: "edits it", brief: "Edit it.\nstub:wait=2\nstub:noreport" });
+  await waitFor(async () => (await api("GET", "/api/state")).jobs.running.includes(t3.taskId), 10000, "the editing turn");
+  const other = path.join(fs.realpathSync(DATA), "tasks", t3.taskId, "artifacts", "plan.md");
+  fs.mkdirSync(path.dirname(other), { recursive: true });
+  fs.writeFileSync(other, "# Plan\n");
+  const shown = await api("POST", `/api/runs/${t3.taskId}/artifact`, { path: other });
+  fs.writeFileSync(other, "# Plan\n\nRevised before the turn ended.\n");
+  const v3 = await waitFor(async () => {
+    const x = await api("GET", `/api/runs/${t3.taskId}/artifacts/${shown.id}/versions`);
+    return x.versions && x.versions.length === 2 && x;
+  }, 20000, "the turn's end to keep the edit");
+  assert.match(fs.readFileSync(v3.versions[1].path, "utf8"), /Revised/);
 
   // Between turns there is no reply to put a card in.
   const late = await api("POST", `/api/runs/${t.taskId}/artifact`, { path: file });
