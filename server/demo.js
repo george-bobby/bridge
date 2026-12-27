@@ -1684,7 +1684,7 @@ function plugins() {
   };
 }
 
-/** Settings › Tokens (server/tokens.js): CodeBurn's spend and the token savers. */
+/** Settings › Spend (server/tokens.js): CodeBurn's spend and the token savers. */
 const demoSavers = { rtk: true, caveman: false, ponytail: false };
 // Each saver's options as the demo has them set (server/tokens.js CATALOG has the rest at their defaults).
 const demoOptions = { rtk: { "awareness.level": "high", "hooks.exclude_commands": ["docker compose logs"] }, caveman: {}, ponytail: { "plugin.ledger": true, "plugin.sendNames": true, "plugin.webhookUrl": "", "plugin.webhookToken": false } };

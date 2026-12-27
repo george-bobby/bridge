@@ -118,12 +118,16 @@ extension AppModel {
             for k in ["instances", "clusters", "databases", "kubernetes", "alarms"] { a = a.with(k, .arr(aws[k].array.filter { $0["profile"].string != "staging" })) }
             aws = a.with("regions", .arr(aws["regions"].array.filter { $0.string != "eu-west-1" }))
         }
-        // `aws-error`: CloudWatch refused while the rest read; `aws-error-closed`: that bar closed.
+        // `aws-error`: CloudWatch refused while the rest read; `aws-error-closed`: that bar
+        // closed; `aws-error-again`: closed, then a clean read, then the same failure: back.
+        closedErrors = [:]
         if page.hasPrefix("aws-error") {
             let denied = "AccessDeniedException: User: arn:aws:sts::123456789012:assumed-role/ReadOnly/demo is not authorized to perform: cloudwatch:DescribeAlarms on resource: arn:aws:cloudwatch:us-east-1:123456789012:alarm:* because no identity-based policy allows the cloudwatch:DescribeAlarms action"
-            aws = aws.with("errors", .obj(["alarms": .str(denied)])).with("alarms", .arr([]))
+            let clean = aws, failed = aws.with("errors", .obj(["alarms": .str(denied)])).with("alarms", .arr([]))
+            if page != "aws-error" { aws = failed; closedErrors["aws.services"] = feedError("aws.services") }
+            if page == "aws-error-again" { aws = clean; feedRead("aws", ok: true) }
+            aws = failed
         }
-        closedErrors = page == "aws-error-closed" ? ["aws.services": feedError("aws.services") ?? ""] : [:]
     }
 }
 

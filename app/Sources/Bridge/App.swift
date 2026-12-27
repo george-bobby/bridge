@@ -37,7 +37,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             let chat = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_CHAT"]
             if let s = model.boardSessions.first(where: { $0.id == chat }) ?? model.boardSessions.first(where: { $0.worked }) { pages.append(("chat", .session(s.id))) }
             pages.append(("palette", .board))
-            pages += [("vercel-out", .vercel), ("modal-out", .modal), ("aws-out", .aws), ("sources-out", .settings), ("vercel-sso", .vercel), ("aws-partial", .aws), ("sources-sso", .settings), ("aws-error", .aws), ("aws-error-closed", .aws)]
+            pages += [("vercel-out", .vercel), ("modal-out", .modal), ("aws-out", .aws), ("sources-out", .settings), ("vercel-sso", .vercel), ("aws-partial", .aws), ("sources-sso", .settings), ("aws-error", .aws), ("aws-error-closed", .aws), ("aws-error-again", .aws)]
             pages.append(("import", .home))
             pages.append(("memory-type", .memory))
             pages += [("archive-dialog", .sessions), ("archive-dirty", .sessions)]
