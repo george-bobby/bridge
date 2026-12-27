@@ -684,7 +684,7 @@ struct BridgeMark: Shape {
 // MARK: - Sidebar
 
 /// A sidebar group's label, with what sits at its end (Projects' +). One that
-/// folds (Sources, Pinned) does it as a project does: a click on the label,
+/// folds (Feeds, Pinned) does it as a project does: a click on the label,
 /// its chevron shown on hover and while it's folded.
 struct SideHeader<Trailing: View>: View {
     let text: String
