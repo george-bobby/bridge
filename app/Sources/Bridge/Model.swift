@@ -650,7 +650,7 @@ final class AppModel {
     var appearance = Appearance.current {
         didSet { Appearance.save(appearance) }
     }
-    /// Settings › General › Hide merged chats: they leave the sidebar's projects (`isMerged`).
+    /// Settings › General › Hide chats once their PR merges: they leave the sidebar's projects (`isMerged`).
     var hideMerged = UserDefaults.standard.object(forKey: "sidebar.hideMerged") as? Bool ?? true {
         didSet { UserDefaults.standard.set(hideMerged, forKey: "sidebar.hideMerged") }
     }
