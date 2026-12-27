@@ -12,7 +12,7 @@ const fs = require("fs");
 const path = require("path");
 
 const env = require("./env");
-const { home, claudeDir, codexDir, ownsHome, putFile, upsertBlock } = require("./home");
+const { home, claudeDir, codexDir, ownsHome, putFile, upsertBlock, claudeImport } = require("./home");
 const { writeAtomic } = require("./text");
 
 const DEFAULT = path.join(__dirname, "..", "prompts", "rules.md");
@@ -66,9 +66,9 @@ function block() {
 /* -------------------------------------------- agents started elsewhere */
 
 const homes = () => [
-  { path: path.join(claudeDir(), "CLAUDE.md"), agents: "Claude Code, Devin" },
+  { path: path.join(claudeDir(), "bridge-rules.md"), agents: "Claude Code" },
   { path: path.join(codexDir(), "AGENTS.md"), agents: "Codex" },
-  { path: path.join(home(), ".cursor", "rules", "bridge-rules.mdc"), agents: "Cursor" },
+  { path: path.join(home(), ".cursor", "rules", "bridge-rules.mdc"), agents: "Cursor, Devin" },
 ];
 
 // The rules the last connect put in your home; null when it didn't, and the
@@ -89,8 +89,9 @@ function where() {
 
 /**
  * Write the rules in force, {{USER}} and {{BRIDGE}} filled as in a session's
- * prompt, into every agent's own instructions: a block in ~/.claude/CLAUDE.md
- * (Claude Code, Devin) and ~/.codex/AGENTS.md, a Cursor user rule. Blank
+ * prompt, into every agent's own instructions: a file ~/.claude/CLAUDE.md
+ * imports (Claude Code), a block in ~/.codex/AGENTS.md, a Cursor user rule
+ * (Cursor, Devin: it reads CLAUDE.md but not its imports, so once). Blank
  * rules remove them. Run at startup and after every save and reset; only the
  * real server touches your home (`ownsHome`). Each file on its own; never
  * throws: one it can't update is named in `failed` (Settings › Rules says
@@ -105,7 +106,7 @@ function connect() {
   const body = text && `## Common rules\n\n${fill(text, { USER, BRIDGE })}`;
   const [claude, codex, cursor] = homes().map((f) => f.path);
   const writes = [
-    [claude, () => upsertBlock(claude, BEGIN, END, body)],
+    [claude, () => claudeImport(path.basename(claude), BEGIN, END, body)],
     [codex, () => upsertBlock(codex, BEGIN, END, body)],
     [cursor, () => putFile(cursor, body && `---\ndescription: Common rules from Bridge\nalwaysApply: true\n---\n\n${body}\n`)],
   ];
@@ -113,7 +114,7 @@ function connect() {
     try {
       write();
     } catch (e) {
-      failed.push(`${tilde(file)}: ${e.code || e.message}`);
+      failed.push(`${tilde(e.path || file)}: ${e.code || e.message}`);
       console.error("rules in your home:", file, e.message);
     }
   }
