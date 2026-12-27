@@ -351,7 +351,8 @@ extension AppModel {
         if !s.isChat { return s.target["agent"].nonEmpty.map(AgentKind.of) ?? defaultAgent(project: s.target["project"].string) }
         let chat = sessions.first { $0.id == s.chat }
         if let own = chat?.j["agent"].nonEmpty, chat?.isOrchestrator == false { return AgentKind.of(own) }
-        return defaultAgent(project: isOrchestratorRun(s.chat) ? project(ofOrchestrator: s.chat) : chat?.project)
+        let orchestrator = isOrchestratorRun(s.chat)
+        return defaultAgent(project: orchestrator ? project(ofOrchestrator: s.chat) : chat?.project, orchestrator: orchestrator)
     }
 
     /// "WEB-131 Rate-limit the search API", or "New task in storefront".

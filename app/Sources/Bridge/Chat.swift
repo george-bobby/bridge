@@ -359,20 +359,26 @@ private struct TranscriptScroll: View {
                             .equatable()
                             .background(FlashMark(flash: nav.flash, index: i))
                     }
-                    Color.clear.frame(height: 8.z).id("end")
                 }
                 .scrollTargetLayout()
-                .padding(.horizontal, narrow ? 16.z : 40.z).padding(.vertical, 28.z)
+                .padding(.horizontal, narrow ? 16.z : 40.z)
                 .frame(maxWidth: 920.z, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
             .scrollIndicators(.never)
+            // The air above and below as margins, not padding or a spacer row: a
+            // row scrolled to the top (a jump, the scroll position) sits below
+            // the top one, its highlight unclipped; the last message scrolled to
+            // the bottom is the end of the content, where an `end` row the lazy
+            // stack never drew counted a guessed height of hundreds of points.
+            .contentMargins(.top, 28.z, for: .scrollContent)
+            .contentMargins(.bottom, 62.z, for: .scrollContent)
             .environment(\.transcriptSelection, selection)
             .background(SelectionAnchor(selection: selection))
             .background(WheelWatch(nav: nav))
             .scrollPosition(id: Binding(get: { nav.top }, set: { v in if nav.top != v { nav.top = v } }), anchor: .top)
             .onScrollGeometryChange(for: Bool.self) { g in
-                g.contentOffset.y + g.containerSize.height >= g.contentSize.height - 24
+                g.visibleRect.maxY >= g.contentSize.height + g.contentInsets.bottom - 24
             } action: { _, bottom in
                 nav.bottomChanged(bottom)
             }
@@ -1194,12 +1200,7 @@ struct Composer: View {
     /// ⌘L and friends focus the open chat's composer, not every pane's.
     func focusIfOpen() { if runId == model.openId { focused = true } }
 
-    func value(_ key: String) -> JSON {
-        let own = model.runData(runId)["opts"][key]
-        // On its project's agent, not Settings': that agent's own default model (store.js jobOpts).
-        if own.isNull, key == "agentModel", model.agentFor(runId).rawValue != (model.config["followup"]["agent"].nonEmpty ?? "claude") { return JSON(any: "") }
-        return own.isNull ? model.config["followup"][key] : own
-    }
+    func value(_ key: String) -> JSON { model.runOpt(runId, key) }
 
     /// Agent and model change together. Switching agents mid-session hands
     /// the work over: the next agent's first turn opens with a briefing.
