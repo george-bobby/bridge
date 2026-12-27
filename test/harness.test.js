@@ -55,6 +55,8 @@ const ENV = {
   BRIDGE_URL: URL_,
   BRIDGE_TASK_ID: "",
   BRIDGE_GH: path.join(tmp, "gh"),
+  // Checks and reviews the fake gh gives a listed PR (test/gh.js), set per test.
+  FAKE_GH_STATE: path.join(tmp, "gh-state.json"),
   // test/stub.js as Codex (`codex app-server`), Devin (`devin acp`) and Cursor.
   CODEX_BIN: path.join(tmp, "codex"),
   DEVIN_BIN: path.join(tmp, "devin"),
@@ -245,6 +247,7 @@ test("per-project automation: saved per project, rendered for its workers, expor
   assert.match(sys, /- Resolve:/);
   assert.match(sys, /- Rebase: optional/);
   assert.match(sys, /stay drafts for Alex/);
+  assert.match(sys, /- Waiting: never sleep or poll for CI or a review/, "a project that merges or resolves is woken on its PR");
   assert.doesNotMatch(sys, /- Review:|- Small decisions:/, "only the enabled toggles");
 
   // Default keeps its own settings in data/default.json.
@@ -254,6 +257,76 @@ test("per-project automation: saved per project, rendered for its workers, expor
   await api("POST", "/api/projects/default", { auto: { decide: false } });
   assert.equal((await api("POST", `/api/projects/${project.id}`, { auto: { merge: false, resolve: false, rebase: true } })).project.auto.merge, false);
   assert.equal(JSON.parse(fs.readFileSync(path.join(DATA, "projects.json"), "utf8")).find((p) => p.id === project.id).auto, undefined);
+});
+
+test("a worker whose project merges is woken once when a PR's checks finish and once per outside review, each of its open PRs on its own; never by its own replies, pending checks or a project that doesn't", async (t0) => {
+  const project = (await api("GET", "/api/projects")).projects.find((p) => p.path === REPO);
+  await api("POST", `/api/projects/${project.id}`, { auto: { merge: true } });
+  t0.after(async () => {
+    await api("POST", `/api/projects/${project.id}`, { auto: { merge: false } });
+    fs.rmSync(ENV.FAKE_GH_STATE, { force: true });
+  });
+  const url = "https://github.com/acme/tools/pull/3";
+  // Its second PR, linked in the same report: watched on its own.
+  const other = "https://github.com/acme/web/pull/1";
+  let second = { head: "w1", checks: "PENDING", counts: { pending: 2 } };
+  const state = (s) => fs.writeFileSync(ENV.FAKE_GH_STATE, JSON.stringify({ [url]: s, [other]: second }));
+  const refresh = () => api("GET", "/api/sources/pulls?refresh=1");
+  const wakes = async () => (await messagesOf(t.taskId)).filter((m) => m.role === "harness" && /^\[harness\] PR #\d+:/.test(m.text)).map((m) => m.text.replace(/^\[harness\] /, "").split(". Carry on")[0]);
+  const quiet = async () => {
+    for (let i = 0; i < 3; i++) {
+      await refresh();
+      await new Promise((r) => setTimeout(r, 700));
+    }
+  };
+  const review = (by, at) => ({ by, at, state: "COMMENTED" });
+
+  state({ head: "h1", checks: "PENDING", counts: { pending: 3 } });
+  await refresh();
+  const t = await spawnTask("wake on checks", `stub:report=ready-for-review\nstub:pr=${url} ${other}`);
+  await waitFor(idle(t.taskId), 15000, "the first turn");
+  await waitFor(() => meta(t.taskId).prSeen, 10000, "the first look, recorded");
+  await quiet();
+  assert.deepEqual(await wakes(), [], "pending wakes nothing");
+
+  state({ head: "h1", checks: "SUCCESS", counts: { pass: 3 } });
+  await refresh();
+  await waitFor(async () => (await wakes()).length === 1, 10000, "the checks' wake");
+  await waitFor(idle(t.taskId), 15000, "its turn");
+  await quiet();
+  // Its own replies to its threads are reviews by the PR's author (alex-work): not news.
+  state({ head: "h1", checks: "SUCCESS", counts: { pass: 3 }, reviews: [review("alex-work", "2026-12-27T12:00:00Z")] });
+  await quiet();
+  assert.deepEqual(await wakes(), ["PR #3: checks passed (3)"], "once, not on every look, and never on its own replies");
+
+  state({ head: "h1", checks: "SUCCESS", counts: { pass: 3 }, reviews: [review("alex-work", "2026-12-27T12:00:00Z"), review("coderabbitai", "2026-12-27T12:05:00Z")] });
+  await refresh();
+  await waitFor(async () => (await wakes()).length === 2, 10000, "the review's wake");
+  await waitFor(idle(t.taskId), 15000, "its turn");
+  // A new push: pending wakes nothing, finishing red wakes once.
+  state({ head: "h2", checks: "PENDING", counts: { pass: 1, pending: 2 }, reviews: [review("coderabbitai", "2026-12-27T12:05:00Z")] });
+  await quiet();
+  state({ head: "h2", checks: "FAILURE", counts: { pass: 2, fail: 1 }, reviews: [review("coderabbitai", "2026-12-27T12:05:00Z")] });
+  await refresh();
+  await waitFor(async () => (await wakes()).length === 3, 10000, "the red checks' wake");
+  await waitFor(idle(t.taskId), 15000, "its turn");
+  // The second PR finishing wakes it once, for that PR alone.
+  second = { head: "w1", checks: "SUCCESS", counts: { pass: 2 } };
+  state({ head: "h2", checks: "FAILURE", counts: { pass: 2, fail: 1 }, reviews: [review("coderabbitai", "2026-12-27T12:05:00Z")] });
+  await refresh();
+  await waitFor(async () => (await wakes()).length === 4, 10000, "the second PR's wake");
+  await waitFor(idle(t.taskId), 15000, "its turn");
+  await quiet();
+  const all = ["PR #3: checks passed (3)", "PR #3: coderabbitai reviewed it (commented)", "PR #3: checks failed (1 of 3)", "PR #1: checks passed (2)"];
+  assert.deepEqual(await wakes(), all);
+  assert.deepEqual(eventsOf(t.taskId).filter((e) => e.name === "pr-wake").map((e) => e.text), all);
+  assert.deepEqual(Object.keys(meta(t.taskId).prSeen).sort(), [other, url].sort(), "each PR's own record");
+
+  // A project that doesn't merge, resolve or review isn't watched.
+  await api("POST", `/api/projects/${project.id}`, { auto: { merge: false } });
+  state({ head: "h3", checks: "SUCCESS", counts: { pass: 3 }, reviews: [review("a-reviewer", "2026-12-27T13:00:00Z")] });
+  await quiet();
+  assert.equal((await wakes()).length, 4, "no wake without the automation");
 });
 
 test("a project's agents: new workers start on the workers' pick, its orchestrator on its own, and its composer sets that one", async () => {

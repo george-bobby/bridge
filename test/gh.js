@@ -8,7 +8,9 @@
  * `resource(url:)` lookups for the PRs in PRS, each visible only to the
  * accounts it lists. `pr list --repo` answers a repo in REPOS for the
  * accounts it lists, and `api repos/<slug>` says whether that account can
- * see it (a 404 when not). No GH_TOKEN is the active account, alex. Every graphql and `pr list` call is appended to $FAKE_GH_LOG.
+ * see it (a 404 when not). $FAKE_GH_STATE, a JSON file when it exists, gives a
+ * listed PR its checks and reviews: { <url>: { head, checks, counts: { pass,
+ * fail, pending }, reviews: [{ by, at, state }] } }. No GH_TOKEN is the active account, alex. Every graphql and `pr list` call is appended to $FAKE_GH_LOG.
  */
 const ACCOUNTS = { alex: { id: 7, name: "Alex Rivera", email: "alex@example.com", token: "tok-alex" }, "alex-work": { id: 42, name: "", email: null, token: "tok-work" } };
 const DAY = 86400_000;
@@ -111,7 +113,23 @@ if (has("auth", "status")) {
       process.exit(1);
     }
     const feed = FEEDS[me];
-    const search = (list, more = 0) => ({ issueCount: list.length + more, nodes: list.map(([u, state, mins, author]) => node(u, state, author || me, mins * 60_000)) });
+    let live = {};
+    try {
+      live = JSON.parse(require("fs").readFileSync(process.env.FAKE_GH_STATE, "utf8"));
+    } catch {}
+    const withState = (n) => {
+      const s = live[n.url];
+      if (!s) return n;
+      const c = s.counts || {};
+      const counts = [["SUCCESS", c.pass], ["FAILURE", c.fail], ["IN_PROGRESS", c.pending]].filter(([, k]) => k).map(([state, count]) => ({ state, count }));
+      return {
+        ...n,
+        headRefOid: s.head || "",
+        reviews: { nodes: (s.reviews || []).map((r) => ({ author: { login: r.by }, submittedAt: r.at, state: r.state || "COMMENTED" })) },
+        commits: { nodes: [{ commit: { statusCheckRollup: s.checks ? { state: s.checks, contexts: { checkRunCountsByState: counts, statusContextCountsByState: [] } } : null } }] },
+      };
+    };
+    const search = (list, more = 0) => ({ issueCount: list.length + more, nodes: list.map(([u, state, mins, author]) => withState(node(u, state, author || me, mins * 60_000))) });
     process.stdout.write(JSON.stringify({ data: { viewer: { login: me }, mine: search(feed.mine), review: search(feed.review), merged: search(feed.merged, feed.more || 0) } }));
   }
 } else {

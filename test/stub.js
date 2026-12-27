@@ -10,6 +10,7 @@
  *   stub:action=<text>        (with report) add an action request
  *   stub:note=<text>          (with report) add a line to the summary (same status and asks)
  *   stub:tldr=<text>          (with report) the TL;DR says that instead
+ *   stub:pr=<url>             (with report) the report links that PR
  *   stub:keep                 (with report) an answer or approval leaves the report as it
  *                             was, its asks listed (else it reports ready-for-review)
  *   stub:noreport             end the turn without a report
@@ -182,7 +183,7 @@ function writeReport(status, d = {}) {
   const y = [].concat(d.you || []).filter((x) => x !== true);
   const text = `---
 status: ${status}
-branch: stub-branch
+branch: stub-branch${d.pr ? `\npr: ${[].concat(d.pr)[0]}` : ""}
 ---
 ## TL;DR
 ${d.tldr ? [].concat(d.tldr).join(" ") : `Stub worker finished with ${status}.`}

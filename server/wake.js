@@ -1,0 +1,57 @@
+/**
+ * Waking a worker on its PR (harness.checkPrs, on the tick): a worker whose
+ * project automates review, resolve or merge ends its turn after pushing,
+ * and Bridge starts its next one when there is something to act on, instead
+ * of the worker sleeping or polling inside a turn (every poll is a model call
+ * over its whole context, and a steer waits for the sleep to end).
+ *
+ *   checks   the PR's checks reach a final state (passed or failed), once per
+ *            head commit: a new push that finishes again wakes again
+ *   review   a review by someone other than the PR's author, once per review:
+ *            the worker's own replies to its threads are the author's, so
+ *            they never wake it (no loop)
+ *
+ * Pending never wakes. The first look at a PR only records it, so a restart
+ * or a newly linked PR wakes nothing that happened before Bridge watched.
+ * What it has seen is kept in the task's meta (`prSeen`, per PR: a worker
+ * can link several, each watched while it's open), so a restart doesn't
+ * wake anything twice either. Pure: the harness reads the feed and
+ * sends the message.
+ */
+
+const FINAL = { SUCCESS: "passed", FAILURE: "failed", ERROR: "failed" };
+
+/** The newest review by someone other than the PR's author, from a GraphQL node: { by, at, state } or null. */
+function lastReview(n) {
+  const author = n && n.author ? n.author.login : "";
+  const all = ((n && n.reviews && n.reviews.nodes) || []).filter((x) => x && x.submittedAt && x.author && x.author.login && x.author.login !== author);
+  const r = all.sort((a, b) => String(b.submittedAt).localeCompare(String(a.submittedAt)))[0];
+  return r ? { by: r.author.login, at: r.submittedAt, state: r.state || "" } : null;
+}
+
+/**
+ * One look at a worker's PR (`pr`: the feed's shape) against what was seen
+ * (`was`, from meta; undefined the first time). Answers what to keep (`seen`)
+ * and the news worth a turn (lines; empty for none).
+ */
+function look(pr, was) {
+  const final = FINAL[pr.checks] && pr.head ? `${pr.head}:${pr.checks}` : "";
+  const reviewAt = (pr.lastReview && pr.lastReview.at) || "";
+  const seen = { final: final || (was && was.final) || "", reviewAt: [reviewAt, (was && was.reviewAt) || ""].sort().pop() };
+  if (!was) return { seen, news: [] };
+  const news = [];
+  if (final && final !== was.final) {
+    const c = pr.checkCounts || {};
+    const total = (c.pass || 0) + (c.fail || 0) + (c.pending || 0) + (c.skipped || 0);
+    news.push(FINAL[pr.checks] === "passed" ? `checks passed${total ? ` (${c.pass || 0})` : ""}` : `checks failed${total ? ` (${c.fail || 0} of ${total})` : ""}`);
+  }
+  if (reviewAt && reviewAt > (was.reviewAt || "")) news.push(`${pr.lastReview.by} reviewed it${pr.lastReview.state ? ` (${pr.lastReview.state.toLowerCase().replace(/_/g, " ")})` : ""}`);
+  return { seen, news };
+}
+
+/** The message a wake sends (`woke`: [{ pr, news }], one per PR with news): what happened, and what to do. */
+function text(woke) {
+  return `[harness] ${woke.map((w) => `PR #${w.pr.number}: ${w.news.join("; ")}`).join("; ")}. Carry on toward your definition of done (fix, answer, merge); if nothing is left, update your report and end the turn.`;
+}
+
+module.exports = { look, text, lastReview, FINAL };

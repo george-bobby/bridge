@@ -43,6 +43,7 @@ const relay = require("./relay");
 const checkpoint = require("./checkpoint");
 const agents = require("./agents");
 const stuck = require("./stuck");
+const wake = require("./wake");
 const { unfinishedPlan } = require("./status");
 
 const ROOT = path.join(__dirname, "..");
@@ -733,6 +734,53 @@ function approvePlan(taskId) {
 
 /** When Devin last wrote to a turn's session, by its own store: the stuck watch's second witness. */
 const devinSeen = (t) => (t.agent === "devin" && t.session ? require("./history").devinActivity(t.session) : 0);
+
+/* ------------------------------------------------------------ PR wakes */
+
+/** A worker's PRs (every one it links: its report's, the chat's, ones added in the app), as store.prLinks gives them. */
+const prsOf = (m) => store.prLinks(store.runSummary(m.id) || {}, m);
+
+/** A worker Bridge wakes on its PRs (server/wake.js): one whose project has it review, resolve or merge, with a PR. */
+function watchesPr(m) {
+  if (!m || m.archived || projects.isOrchestrator(m.id) || !prsOf(m).length) return false;
+  const a = projects.automation((projects.get(projectOf(m.id)) || {}).auto);
+  return a.review || a.resolve || a.merge;
+}
+
+let prsLooking = false;
+/** The tick's look at the watched workers' PRs, off the pulls feed's cache (the GitHub page's, refreshed a minute at most): one wake per event. */
+async function checkPrs() {
+  const watched = tasks.list().filter(watchesPr);
+  if (!watched.length || prsLooking) return;
+  prsLooking = true;
+  try {
+    const feed = await require("./sources").pulls();
+    const norm = (u) => String(u || "").split(/[?#]/)[0].replace(/\/+$/, "").toLowerCase();
+    const byUrl = new Map([...(feed.mine || []), ...(feed.review || [])].map((p) => [norm(p.url), p]));
+    for (const m of watched) {
+      // Each open PR it links, watched on its own (`prSeen` per PR); a merged or closed one drops out.
+      const prior = (tasks.readMeta(m.id) || {}).prSeen || {};
+      const seen = {};
+      const woke = [];
+      for (const url of prsOf(m)) {
+        const pr = byUrl.get(norm(url));
+        if (!pr || pr.state !== "OPEN") continue;
+        const r = wake.look(pr, prior[norm(url)]);
+        seen[norm(url)] = r.seen;
+        if (r.news.length) woke.push({ pr, news: r.news });
+      }
+      if (JSON.stringify(seen) !== JSON.stringify(prior)) tasks.writeMeta(m.id, { prSeen: seen });
+      if (!woke.length) continue;
+      for (const w of woke) tasks.appendEvent({ taskId: m.id, name: "pr-wake", text: `PR #${w.pr.number}: ${w.news.join("; ")}` });
+      // One message for all its PRs. Mid-turn it waits for the turn's end, with whatever else is queued; idle, it starts one now.
+      jobs.startFollowup(m.id, wake.text(woke), { config: store.readConfig(), role: "harness", label: "pr", queue: true });
+    }
+  } catch {
+    // No gh login or offline: the next tick looks again.
+  } finally {
+    prsLooking = false;
+  }
+}
 
 /** The tick's look for turns that stopped moving (server/stuck.js). */
 function checkStuck() {
@@ -1915,6 +1963,7 @@ function start() {
   setInterval(() => {
     checkRetries();
     checkStuck();
+    checkPrs();
     // Merged PRs move slowly: look every ten minutes, off the feed's cache.
     if (cfg().autoArchiveDays && Date.now() - archivedAt > 600_000) {
       archivedAt = Date.now();
@@ -1952,6 +2001,7 @@ module.exports = {
   cleanup,
   archive,
   autoArchive,
+  checkPrs,
   worktreeState,
   status,
   inbox,
