@@ -259,7 +259,7 @@ test("per-project automation: saved per project, rendered for its workers, expor
   assert.equal(JSON.parse(fs.readFileSync(path.join(DATA, "projects.json"), "utf8")).find((p) => p.id === project.id).auto, undefined);
 });
 
-test("a worker whose project merges is woken once when its PR's checks finish and once per outside review; never by its own replies, pending checks or a project that doesn't", async (t0) => {
+test("a worker whose project merges is woken once when a PR's checks finish and once per outside review, each of its open PRs on its own; never by its own replies, pending checks or a project that doesn't", async (t0) => {
   const project = (await api("GET", "/api/projects")).projects.find((p) => p.path === REPO);
   await api("POST", `/api/projects/${project.id}`, { auto: { merge: true } });
   t0.after(async () => {
@@ -267,9 +267,12 @@ test("a worker whose project merges is woken once when its PR's checks finish an
     fs.rmSync(ENV.FAKE_GH_STATE, { force: true });
   });
   const url = "https://github.com/acme/tools/pull/3";
-  const state = (s) => fs.writeFileSync(ENV.FAKE_GH_STATE, JSON.stringify({ [url]: s }));
+  // Its second PR, linked in the same report: watched on its own.
+  const other = "https://github.com/acme/web/pull/1";
+  let second = { head: "w1", checks: "PENDING", counts: { pending: 2 } };
+  const state = (s) => fs.writeFileSync(ENV.FAKE_GH_STATE, JSON.stringify({ [url]: s, [other]: second }));
   const refresh = () => api("GET", "/api/sources/pulls?refresh=1");
-  const wakes = async () => (await messagesOf(t.taskId)).filter((m) => m.role === "harness" && /^\[harness\] PR #3:/.test(m.text)).map((m) => m.text.split(": ").slice(1).join(": ").split(". Carry on")[0]);
+  const wakes = async () => (await messagesOf(t.taskId)).filter((m) => m.role === "harness" && /^\[harness\] PR #\d+:/.test(m.text)).map((m) => m.text.replace(/^\[harness\] /, "").split(". Carry on")[0]);
   const quiet = async () => {
     for (let i = 0; i < 3; i++) {
       await refresh();
@@ -280,7 +283,7 @@ test("a worker whose project merges is woken once when its PR's checks finish an
 
   state({ head: "h1", checks: "PENDING", counts: { pending: 3 } });
   await refresh();
-  const t = await spawnTask("wake on checks", `stub:report=ready-for-review\nstub:pr=${url}`);
+  const t = await spawnTask("wake on checks", `stub:report=ready-for-review\nstub:pr=${url} ${other}`);
   await waitFor(idle(t.taskId), 15000, "the first turn");
   await waitFor(() => meta(t.taskId).prSeen, 10000, "the first look, recorded");
   await quiet();
@@ -294,7 +297,7 @@ test("a worker whose project merges is woken once when its PR's checks finish an
   // Its own replies to its threads are reviews by the PR's author (alex-work): not news.
   state({ head: "h1", checks: "SUCCESS", counts: { pass: 3 }, reviews: [review("alex-work", "2026-12-27T12:00:00Z")] });
   await quiet();
-  assert.deepEqual(await wakes(), ["checks passed (3)"], "once, not on every look, and never on its own replies");
+  assert.deepEqual(await wakes(), ["PR #3: checks passed (3)"], "once, not on every look, and never on its own replies");
 
   state({ head: "h1", checks: "SUCCESS", counts: { pass: 3 }, reviews: [review("alex-work", "2026-12-27T12:00:00Z"), review("coderabbitai", "2026-12-27T12:05:00Z")] });
   await refresh();
@@ -307,14 +310,23 @@ test("a worker whose project merges is woken once when its PR's checks finish an
   await refresh();
   await waitFor(async () => (await wakes()).length === 3, 10000, "the red checks' wake");
   await waitFor(idle(t.taskId), 15000, "its turn");
-  assert.deepEqual(await wakes(), ["checks passed (3)", "coderabbitai reviewed it (commented)", "checks failed (1 of 3)"]);
-  assert.deepEqual(eventsOf(t.taskId).filter((e) => e.name === "pr-wake").map((e) => e.text), ["checks passed (3)", "coderabbitai reviewed it (commented)", "checks failed (1 of 3)"]);
+  // The second PR finishing wakes it once, for that PR alone.
+  second = { head: "w1", checks: "SUCCESS", counts: { pass: 2 } };
+  state({ head: "h2", checks: "FAILURE", counts: { pass: 2, fail: 1 }, reviews: [review("coderabbitai", "2026-12-27T12:05:00Z")] });
+  await refresh();
+  await waitFor(async () => (await wakes()).length === 4, 10000, "the second PR's wake");
+  await waitFor(idle(t.taskId), 15000, "its turn");
+  await quiet();
+  const all = ["PR #3: checks passed (3)", "PR #3: coderabbitai reviewed it (commented)", "PR #3: checks failed (1 of 3)", "PR #1: checks passed (2)"];
+  assert.deepEqual(await wakes(), all);
+  assert.deepEqual(eventsOf(t.taskId).filter((e) => e.name === "pr-wake").map((e) => e.text), all);
+  assert.deepEqual(Object.keys(meta(t.taskId).prSeen).sort(), [other, url].sort(), "each PR's own record");
 
   // A project that doesn't merge, resolve or review isn't watched.
   await api("POST", `/api/projects/${project.id}`, { auto: { merge: false } });
   state({ head: "h3", checks: "SUCCESS", counts: { pass: 3 }, reviews: [review("a-reviewer", "2026-12-27T13:00:00Z")] });
   await quiet();
-  assert.equal((await wakes()).length, 3, "no wake without the automation");
+  assert.equal((await wakes()).length, 4, "no wake without the automation");
 });
 
 test("a project's agents: new workers start on the workers' pick, its orchestrator on its own, and its composer sets that one", async () => {
@@ -853,6 +865,42 @@ test("a Codex chat streams over its app server, and its next turn resumes the th
   for (const c of calls.filter((l) => l.rpc === "turn/start")) {
     assert.equal(c.params.sandboxPolicy.type, "workspaceWrite");
     assert.ok(c.params.sandboxPolicy.writableRoots.includes(path.join(DATA, "tasks", t.taskId)), "its report's folder is writable in the sandbox");
+  }
+});
+
+test("Compact is native where the agent has it headless: Codex's thread/compact/start, Devin's /compact; Cursor, and a focus they can't take, get a briefing", async () => {
+  const compacted = async (agent, body = {}) => {
+    const t = await spawnTask(`${agent} compacts`, "stub:report=ready-for-review", { opts: { agent, permissionMode: "acceptEdits" } });
+    await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, `${agent}'s report`);
+    await waitFor(idle(t.taskId), 5000, "idle");
+    const session = (await api("GET", `/api/runs/${t.taskId}`)).run.agentSessions[agent];
+    const out = await api("POST", `/api/runs/${t.taskId}/compact`, body);
+    assert.equal(out.ok, true, out.error);
+    return { t, out, session };
+  };
+  for (const agent of ["codex", "devin"]) {
+    const { t, out, session } = await compacted(agent);
+    assert.equal(out.native, true, agent);
+    // Devin's takes a moment: what you send meanwhile waits for it rather than steering it.
+    if (agent === "devin") assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "after the compaction", mode: "steer" })).steered, false, "queued, not steered");
+    await waitFor(async () => (await replies(t.taskId)).some((m) => m.kind === "compact" && m.state !== "running") && idle(t.taskId)(), 15000, `${agent}'s compaction`);
+    const m = (await replies(t.taskId)).find((x) => x.kind === "compact");
+    assert.equal(m.state, "done", `${agent}: ${m.error || ""}`);
+    assert.match(m.text, /^Compacted the conversation from \d+k tokens of context$/, agent);
+    assert.ok(m.compact.pre > 0, `${agent}: what it held, from the turn before`);
+    assert.equal(m.usage.context, 0, `${agent} doesn't say what's left: the meter waits for its next turn`);
+    const run = (await api("GET", `/api/runs/${t.taskId}`)).run;
+    assert.equal(run.agentSessions[agent], session, `${agent} keeps its session`);
+    assert.equal(run.compactBrief, undefined);
+    const lines = stubLines(t.taskId);
+    assert.ok(agent === "codex" ? lines.some((l) => l.compact === session) : lines.some((l) => l.prompt === "/compact"), `${agent}'s own command`);
+  }
+  for (const [agent, body] of [["cursor", {}], ["codex", { instructions: "keep the CSV bits" }]]) {
+    const { t, out } = await compacted(agent, body);
+    assert.equal(out.native, false, agent);
+    const run = (await api("GET", `/api/runs/${t.taskId}`)).run;
+    assert.equal(run.agentSessions[agent], "", `${agent}'s next turn opens a fresh session`);
+    assert.equal(run.compactBrief.agent, agent);
   }
 });
 

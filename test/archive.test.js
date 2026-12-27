@@ -18,6 +18,7 @@ Object.assign(process.env, { BRIDGE_DATA_DIR: path.join(tmp, "data"), BRIDGE_ENV
 const store = require("../server/store");
 const harness = require("../server/harness");
 const tasks = require("../server/tasks");
+const status = require("../server/status");
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 const DAY = 86400_000;
@@ -36,9 +37,12 @@ test("defaults to one day, clamps to the feed's 14-day window, 0 is off", () => 
 });
 
 test("archives chats whose PR merged at least N days ago, and only those", async () => {
+  status.feed("pulls", pulls);
   chat("old", `${GH}/1/`); // trailing slash: matched like the app does
   chat("fresh", `${GH}/2`);
   chat("open", `${GH}/9`);
+  chat("partial", `${GH}/1`);
+  store.setLinks("partial", { prs: [`${GH}/9`] });
   chat("none", "");
   chat("back", `${GH}/3`);
   store.setArchived("back", true);
@@ -50,7 +54,7 @@ test("archives chats whose PR merged at least N days ago, and only those", async
   store.writeConfig({ harness: { autoArchiveDays: 1 } });
   assert.deepStrictEqual(await harness.autoArchive(pulls, NOW), ["old"]);
   assert.ok(archived("old"));
-  for (const id of ["fresh", "open", "none", "back"]) assert.ok(!archived(id), `${id} kept`);
+  for (const id of ["fresh", "open", "partial", "none", "back"]) assert.ok(!archived(id), `${id} kept`);
 
   assert.deepStrictEqual(await harness.autoArchive(pulls, NOW + DAY), ["fresh"], "a day later the fresh one goes too");
   assert.deepStrictEqual(await harness.autoArchive(pulls, NOW + DAY), [], "nothing twice");
@@ -63,7 +67,6 @@ test("archives chats whose PR merged at least N days ago, and only those", async
 
 test("only a Done chat goes: never a pinned one, one asking you, or one whose Linear issue is still open", async () => {
   store.writeConfig({ harness: { autoArchiveDays: 1 } });
-  const status = require("../server/status");
   status.feed("linear", { issues: [{ key: "WEB-5", state: "In Review", stateType: "started", prs: [] }] });
   chat("pinned", `${GH}/3`);
   store.setPinned("pinned", true);
@@ -79,7 +82,6 @@ test("only a Done chat goes: never a pinned one, one asking you, or one whose Li
 
 test("only its own PR merging archives a chat, not one it shows for its Linear issue", async () => {
   store.writeConfig({ harness: { autoArchiveDays: 1 } });
-  const status = require("../server/status");
   const issuePr = { ...merged(4, 5 * DAY), issueKey: "WEB-8" };
   status.feed("pulls", { login: "", mine: [], review: [], merged: [issuePr], closed: [] });
   store.saveRun({ ...store.blankRun("issue-only"), kind: "task", messages: [{ id: "m1", role: "assistant", text: "done", state: "done" }], action: "acted", linearUrl: "https://linear.app/acme/issue/WEB-8" });

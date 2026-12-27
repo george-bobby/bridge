@@ -249,7 +249,7 @@ function rtkSaver() {
   const codex = fs.existsSync(codexDir());
   const cursor = fs.existsSync(cursorDir());
   if (codex) agents.push({ agent: "Codex", on: hooked(path.join(codexDir(), "hooks.json"), "rtk hook codex") });
-  if (cursor) agents.push({ agent: "Cursor", on: hooked(path.join(cursorDir(), "hooks.json"), "rtk hook cursor") });
+  if (cursor) agents.push({ agent: "Cursor", on: hooked(path.join(cursorDir(), "hooks.json"), "rtk hook cursor") || hooked(path.join(cursorDir(), "hooks.json"), RTK_CURSOR_HOOK) });
   const enable = [];
   if (!bin) enable.push(["brew", "install", "rtk"]);
   enable.push(["rtk", "init", "-g", "--auto-patch"]);
@@ -267,7 +267,7 @@ function rtkSaver() {
     installed: !!bin,
     enabled: agents.some((a) => a.on),
     agents,
-    changes: "On adds RTK's PreToolUse hook to ~/.claude/settings.json" + (codex ? ", ~/.codex/hooks.json" : "") + (cursor ? ", ~/.cursor/hooks.json" : "") + " and an RTK.md referenced from CLAUDE.md" + (codex ? "/AGENTS.md" : "") + " (backups as .bak), whose rtk bypass line Bridge widens to exact output (a patch, a check that counts). Off runs RTK's uninstall for each, which removes only its own entries. New sessions pick it up.",
+    changes: "On adds RTK's PreToolUse hook to ~/.claude/settings.json" + (codex ? ", ~/.codex/hooks.json" : "") + (cursor ? ", ~/.cursor/hooks.json" : "") + " and an RTK.md referenced from CLAUDE.md" + (codex ? "/AGENTS.md" : "") + " (backups as .bak), whose rtk bypass line Bridge widens to exact output (a patch, a check that counts)" + (cursor ? "; Cursor's runs through Bridge's hooks/rtk.js, which drops RTK's approval prompt (headless Cursor refuses any command a hook asks about)" : "") + ". Off runs RTK's uninstall for each, which removes only its own entries. New sessions pick it up.",
     enable,
     disable,
   };
@@ -405,6 +405,35 @@ function rtkDocFix() {
   return log;
 }
 
+/**
+ * RTK's Cursor hook answers "ask" for any command Cursor's allowlist doesn't
+ * name, and a headless Cursor (every session Bridge runs) refuses what a hook
+ * asks about: its entry in ~/.cursor/hooks.json becomes Bridge's hooks/rtk.js,
+ * which drops the ask and leaves Cursor's own rules to decide. `on: false`
+ * removes Bridge's entry (RTK's uninstall knows only its own). Returns a log line.
+ */
+const RTK_CURSOR_HOOK = path.join("hooks", "rtk.js");
+function rtkCursorFix(on = true) {
+  const file = path.join(cursorDir(), "hooks.json");
+  const j = readJson(file);
+  const list = j && j.hooks && Array.isArray(j.hooks.preToolUse) ? j.hooks.preToolUse : null;
+  if (!list) return [];
+  const rtk = (h) => h && /^rtk hook cursor\s*$/.test(String(h.command || "").trim());
+  const ours = (h) => h && String(h.command || "").includes(RTK_CURSOR_HOOK);
+  const at = list.findIndex((h) => rtk(h) || ours(h));
+  if (at < 0) return [];
+  const command = `node "${path.join(__dirname, "..", RTK_CURSOR_HOOK)}"`;
+  const next = list.flatMap((h, i) => (i === at && on ? [{ ...h, command }] : rtk(h) || ours(h) ? [] : [h]));
+  if (JSON.stringify(next) === JSON.stringify(list)) return [];
+  j.hooks.preToolUse = next;
+  try {
+    fs.writeFileSync(file, JSON.stringify(j, null, 2) + "\n");
+    return [on ? `Bridge: ${tilde(file)} runs RTK through hooks/rtk.js, without its approval prompt` : `Bridge: removed hooks/rtk.js from ${tilde(file)}`];
+  } catch (e) {
+    return [`Bridge: couldn't update ${tilde(file)} (${e.code || e.message})`];
+  }
+}
+
 /** `rtk init -g` again for each agent RTK already hooked, so RTK.md follows awareness.level. */
 const rtkReinit = (s) =>
   s.agents.filter((a) => a.on).map((a) => ({ Claude: ["rtk", "init", "-g", "--auto-patch"], Codex: ["rtk", "init", "-g", "--codex"], Cursor: ["rtk", "init", "-g", "--agent", "cursor", "--auto-patch"] })[a.agent]);
@@ -533,7 +562,7 @@ async function setOption(id, key, raw) {
       fs.writeFileSync(file, tomlSet(readText(file), section, k, tomlValue(value)));
       if (key === "awareness.level") {
         for (const c of rtkReinit(s)) log.push(await run(c));
-        log.push(...rtkDocFix());
+        log.push(...rtkDocFix(), ...rtkCursorFix());
       }
     }
   } else if (key.startsWith("plugin.")) {
@@ -560,7 +589,7 @@ async function toggle(id, on) {
   const log = [];
   try {
     for (const c of on ? s.enable : s.disable) log.push(await run(c));
-    if (id === "rtk" && on) log.push(...rtkDocFix());
+    if (id === "rtk") log.push(...(on ? rtkDocFix() : []), ...rtkCursorFix(on));
   } finally {
     // Told even when a later command failed: what the earlier ones changed is loaded only at an agent's next start.
     if (log.length) {
@@ -573,4 +602,4 @@ async function toggle(id, on) {
   return { saver: (await savers()).find((x) => x.id === id), log: log.join("\n\n").slice(-4000) };
 }
 
-module.exports = { codeburn, savers, toggle, setOption, coerce, CATALOG, tomlRead, tomlSet };
+module.exports = { codeburn, savers, toggle, setOption, coerce, rtkCursorFix, CATALOG, tomlRead, tomlSet };

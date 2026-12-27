@@ -754,7 +754,7 @@ function launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, ro
     memoryDir = memory.dirOf(projects.of(run, tasks.readMeta(run.runId) || {}));
     fs.mkdirSync(path.join(memoryDir, ".proposed"), { recursive: true });
   } catch {}
-  const turn = { workdir, sessionId, permissionMode: opts.permissionMode, model: tuned.model, effort: agent === "codex" ? tuned.effort : "", tier: tuned.tier, window: agent === "codex" ? tuned.window : 0, memoryDir, taskDir: dir };
+  const turn = { workdir, sessionId, permissionMode: opts.permissionMode, model: tuned.model, effort: agent === "codex" ? tuned.effort : "", tier: tuned.tier, window: agent === "codex" ? tuned.window : 0, memoryDir, taskDir: dir, compact: kind === "compact" };
   const cmd = agents.command(agent, turn);
   const child = spawn(cmd.bin, cmd.args, { cwd: workdir, stdio: ["pipe", "pipe", "pipe"], env: sessionEnv(run, role) });
 
@@ -830,8 +830,9 @@ function launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, ro
   // interrupt that ends only the turn, and a further turn while a background
   // terminal keeps its process (jobs.wire deliver). Devin's ACP server takes a
   // steer (a further session/prompt mid-turn).
-  const codex = agent === "codex" && !!ad.steer;
-  const devin = agent === "devin" && !!ad.steer;
+  // A compaction takes none: what you send meanwhile waits for it, as Claude's does.
+  const codex = agent === "codex" && !!ad.steer && kind !== "compact";
+  const devin = agent === "devin" && !!ad.steer && kind !== "compact";
   running.set(run.runId, {
     child,
     msgId: reply.id,
@@ -925,12 +926,13 @@ function startFollowup(runId, text, { config, label = "follow-up", role = "user"
 }
 
 /**
- * Compact a session's context. Claude compacts natively: `/compact` sent to
- * the resumed session, which swaps the conversation for its summary (the
- * `compact_boundary` event says by how much). Codex, Cursor and Devin have
- * no headless equivalent, so for them it is a handoff to themselves: the
- * session's briefing is taken now, their session is dropped, and their next
- * turn opens a fresh one with the briefing in front.
+ * Compact a session's context, natively where the agent can headless: Claude's
+ * `/compact` on the resumed session (the `compact_boundary` event says by how
+ * much), Codex's thread/compact/start and Devin's `/compact` over ACP (the
+ * adapters, `compact`). Their own commands take no focus, and Cursor's
+ * Summarize is only in its terminal UI: for those it is a handoff to itself,
+ * the session's briefing taken now, its session dropped, and its next turn
+ * opening a fresh one with the briefing in front.
  */
 function compact(runId, { config, instructions = "" }) {
   if (running.has(runId)) throw new Error("a job is already running in this chat");
@@ -944,9 +946,10 @@ function compact(runId, { config, instructions = "" }) {
   const extra = String(instructions || "").replace(/\s+/g, " ").trim().slice(0, 500);
   // What the session was told goes with its context: the next turn says the mode again.
   delete run.modeSaid;
-  if (agent === "claude" && last === "claude" && run.sessionId) {
+  const session = agent === "claude" ? run.sessionId : (run.agentSessions || {})[agent];
+  if (last === agent && session && (agent === "claude" || (!extra && (agent === "codex" || agent === "devin")))) {
     if (holding) throw new Error("Bridge's server restarts once no turn is running: compact after that");
-    if (paused.has("claude")) throw new Error("Claude is updating: compact once it's done");
+    if (paused.has(agent)) throw new Error(`${agents.AGENTS[agent].label} is updating: compact once it's done`);
     const userMsg = store.appendMessage(run, { role: "user", text: `/compact${extra ? ` ${extra}` : ""}` });
     bus.broadcast("message", { runId, message: userMsg });
     return { native: true, message: launch(run, { kind: "compact", label: "compact", config, prompt: `/compact${extra ? ` ${extra}` : ""}` }) };
@@ -2496,9 +2499,13 @@ function wire(child, runId, msgId, kind, gate = null) {
         // A compaction's footprint is what's left, not the summarising call.
         if (kind === "compact") {
           if (compacted) {
+            // Codex and Devin don't say what's left, and a resumed session not what it held: the turn before does.
+            const before = run.messages.filter((x) => x.role === "assistant" && x.id !== m.id && x.usage && x.usage.context).pop();
+            if (!compacted.pre && before) compacted.pre = before.usage.context;
             m.compact = compacted;
-            m.text = `Compacted the conversation: ${Math.round(compacted.pre / 1000)}k → ${Math.round(compacted.post / 1000)}k tokens of context`;
-          } else if (!String(m.text || "").trim()) m.text = "Nothing to compact yet.";
+            const k = (n) => `${Math.round(n / 1000)}k`;
+            m.text = compacted.post ? `Compacted the conversation: ${k(compacted.pre)} → ${k(compacted.post)} tokens of context` : `Compacted the conversation${compacted.pre ? ` from ${k(compacted.pre)} tokens of context` : ""}`;
+          } else if (!failed && !String(m.text || "").trim()) m.text = "Nothing to compact yet.";
         }
         m.state = interrupted ? "stopped" : failed ? "error" : "done";
         m.cost = Number(ev.total_cost_usd) || 0;

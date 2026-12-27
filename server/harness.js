@@ -44,6 +44,7 @@ const checkpoint = require("./checkpoint");
 const agents = require("./agents");
 const stuck = require("./stuck");
 const wake = require("./wake");
+const { unfinishedPlan } = require("./status");
 
 const ROOT = path.join(__dirname, "..");
 const ORCH = "orchestrator";
@@ -186,7 +187,11 @@ function outcome(taskId, name, info = {}) {
       if (!r.duplicate) created.push(r.decision);
     }
     // Workers write `pr: none` too; only a URL is a PR. The chat shows it; no review to-do.
-    if (/^https?:\/\//.test(parsed.fields.pr || "")) tasks.writeMeta(taskId, { prUrl: parsed.fields.pr });
+    if (/^https?:\/\//.test(parsed.fields.pr || "")) {
+      const previous = tasks.readMeta(taskId);
+      const prUrls = [...new Set([...(parsed.prUrls || []), ...store.prLinks({}, previous)])];
+      tasks.writeMeta(taskId, { prUrl: parsed.fields.pr, prUrls });
+    }
   } else if (NEEDS_YOU.has(name) && !info.retry) {
     tasks.closeTaskDecisions(taskId, ["resume"]);
     if (!resumes) created.push(tasks.addDecision({ taskId, kind: "resume", text: `${name}: ${text}` }).decision);
@@ -373,7 +378,10 @@ async function merge(taskId, { by = "", gh = ghJson } = {}) {
   tasks.writeMeta(taskId, { status: "merged", mergedAt: now() });
   log(`merged ${url}`, { taskId, by: by || "bridge" });
   let archived = false;
-  if (!jobs.isRunning(taskId)) {
+  // A single merge says nothing about other PRs or outstanding plan items.
+  const links = store.prLinks(store.loadRun(taskId) || {}, meta);
+  const single = links.every((link) => link === url) && (r?.parsed.prUrls.length || 0) <= 1;
+  if (single && !jobs.isRunning(taskId) && !unfinishedPlan(meta)) {
     try {
       archived = (await archive(taskId, true)).archived;
     } catch {}
@@ -729,9 +737,12 @@ const devinSeen = (t) => (t.agent === "devin" && t.session ? require("./history"
 
 /* ------------------------------------------------------------ PR wakes */
 
-/** A worker Bridge wakes on its PR (server/wake.js): one whose project has it review, resolve or merge, with an open PR. */
+/** A worker's PRs (every one it links: its report's, the chat's, ones added in the app), as store.prLinks gives them. */
+const prsOf = (m) => store.prLinks(store.runSummary(m.id) || {}, m);
+
+/** A worker Bridge wakes on its PRs (server/wake.js): one whose project has it review, resolve or merge, with a PR. */
 function watchesPr(m) {
-  if (!m || m.archived || !/^https?:\/\//.test(m.prUrl || "") || projects.isOrchestrator(m.id)) return false;
+  if (!m || m.archived || projects.isOrchestrator(m.id) || !prsOf(m).length) return false;
   const a = projects.automation((projects.get(projectOf(m.id)) || {}).auto);
   return a.review || a.resolve || a.merge;
 }
@@ -747,15 +758,22 @@ async function checkPrs() {
     const norm = (u) => String(u || "").split(/[?#]/)[0].replace(/\/+$/, "").toLowerCase();
     const byUrl = new Map([...(feed.mine || []), ...(feed.review || [])].map((p) => [norm(p.url), p]));
     for (const m of watched) {
-      const pr = byUrl.get(norm(m.prUrl));
-      if (!pr || pr.state !== "OPEN") continue;
-      const meta = tasks.readMeta(m.id) || {};
-      const { seen, news } = wake.look(pr, meta.prSeen);
-      if (JSON.stringify(seen) !== JSON.stringify(meta.prSeen)) tasks.writeMeta(m.id, { prSeen: seen });
-      if (!news.length) continue;
-      tasks.appendEvent({ taskId: m.id, name: "pr-wake", text: news.join("; ") });
-      // Mid-turn it waits for the turn's end, with whatever else is queued; idle, it starts one now.
-      jobs.startFollowup(m.id, wake.text(pr, news), { config: store.readConfig(), role: "harness", label: "pr", queue: true });
+      // Each open PR it links, watched on its own (`prSeen` per PR); a merged or closed one drops out.
+      const prior = (tasks.readMeta(m.id) || {}).prSeen || {};
+      const seen = {};
+      const woke = [];
+      for (const url of prsOf(m)) {
+        const pr = byUrl.get(norm(url));
+        if (!pr || pr.state !== "OPEN") continue;
+        const r = wake.look(pr, prior[norm(url)]);
+        seen[norm(url)] = r.seen;
+        if (r.news.length) woke.push({ pr, news: r.news });
+      }
+      if (JSON.stringify(seen) !== JSON.stringify(prior)) tasks.writeMeta(m.id, { prSeen: seen });
+      if (!woke.length) continue;
+      for (const w of woke) tasks.appendEvent({ taskId: m.id, name: "pr-wake", text: `PR #${w.pr.number}: ${w.news.join("; ")}` });
+      // One message for all its PRs. Mid-turn it waits for the turn's end, with whatever else is queued; idle, it starts one now.
+      jobs.startFollowup(m.id, wake.text(woke), { config: store.readConfig(), role: "harness", label: "pr", queue: true });
     }
   } catch {
     // No gh login or offline: the next tick looks again.

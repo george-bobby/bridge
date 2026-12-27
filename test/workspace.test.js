@@ -270,7 +270,7 @@ test("changes: list, diff and commit a session's working folder; slash commands 
   assert.ok(commands.some((c) => c.name === "compact"));
 });
 
-test("compact: /compact for Claude, a self-handoff for the other agents; files and session references for the composer", async () => {
+test("compact: /compact for Claude, a self-handoff for a focus the agent's own can't take; files and session references for the composer", async () => {
   const last = async () => (await get(`/api/runs/${RUN_ID}`)).run;
   const settled = () =>
     waitFor(async () => {
@@ -293,7 +293,7 @@ test("compact: /compact for Claude, a self-handoff for the other agents; files a
   assert.strictEqual(m.usage.input, 6000, "the context meter reads what's left");
   assert.match(m.text, /42k → 6k/);
 
-  // Codex has no headless /compact: its session is dropped and its next turn is briefed.
+  // Codex's own compaction takes no focus: its session is dropped and its next turn is briefed with it.
   await idle();
   await post(`/api/runs/${RUN_ID}/opts`, { opts: { agent: "codex" } });
   const typed = await post(`/api/runs/${RUN_ID}/followup`, { text: "/compact keep the CSV bits" });

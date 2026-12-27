@@ -248,6 +248,32 @@ test("a Devin subagent's steps go to its task, not the parent's transcript", () 
   assert.equal(evs[0].message.content[0].content, "42");
 });
 
+test("Devin's /compact ends its turn once both its answer and its compaction's end are in, in either order", () => {
+  const note = (status) => ({ jsonrpc: "2.0", method: "_cognition.ai/compaction", params: { status, sessionId: "s1" } });
+  for (const first of ["answer", "notice"]) {
+    const d = devin({ sessionId: "s1", permissionMode: "acceptEdits", compact: true });
+    d.ad.prompt("/compact");
+    d.reply({});
+    d.reply({ modes: modes("accept-edits"), configOptions: [] });
+    assert.equal(d.last().method, "session/prompt");
+    const id = d.last().id;
+    const answer = () => d.feed({ jsonrpc: "2.0", id, result: { stopReason: "end_turn" } });
+    let evs = first === "answer" ? answer() : [];
+    assert.ok(!evs.some((e) => e.type === "result"), `${first}: no result before the compaction ends`);
+    evs = [...evs, ...d.feed(note("started"), note("completed")), ...(first === "notice" ? answer() : [])];
+    assert.deepEqual(evs.filter((e) => e.type === "system").map((e) => e.compact_metadata), [{ trigger: "manual", pre_tokens: 0, post_tokens: 0 }], first);
+    assert.equal(evs.filter((e) => e.type === "result").length, 1, first);
+  }
+  const d = devin({ sessionId: "s1", permissionMode: "acceptEdits", compact: true });
+  d.ad.prompt("/compact");
+  d.reply({});
+  d.reply({ modes: modes("accept-edits"), configOptions: [] });
+  d.reply({ stopReason: "end_turn" });
+  const [failed] = d.feed(note("failed")).filter((e) => e.type === "result");
+  assert.equal(failed.subtype, "error");
+  assert.match(failed.result, /couldn't compact/);
+});
+
 test("Codex over its app server: the reply streams as deltas, each call's prompt and window as Codex counts them", () => {
   const sent = [];
   const ad = agents.adapter("codex", { send: (m) => sent.push(m), workdir: "/w", permissionMode: "acceptEdits", model: "gpt-6-luna", effort: "low", memoryDir: "/mem", taskDir: "/task" });
@@ -285,6 +311,9 @@ test("Codex over its app server: the reply streams as deltas, each call's prompt
   evs = feed(note("item/completed", { item: { type: "agentMessage", id: "m1", text: "The sum is 100." } }));
   assert.deepEqual(evs.map((e) => e.event.type), ["content_block_stop"], "its whole copy only closes the block");
   feed(tokens({ totalTokens: 17818, inputTokens: 17802, cachedInputTokens: 17664, cacheWriteInputTokens: 0, outputTokens: 16, reasoningOutputTokens: 0 }, 35579));
+  evs = feed(note("turn/plan/updated", { explanation: null, plan: [{ step: "Read the files", status: "completed" }, { step: "Add them", status: "inProgress" }] }));
+  assert.deepEqual(evs.map((e) => e.message.content[0].name || e.message.content[0].type), ["TodoWrite", "tool_result"], "its task list as Claude's");
+  assert.deepEqual(evs[0].message.content[0].input.todos, [{ content: "Read the files", status: "completed" }, { content: "Add them", status: "in_progress" }]);
   const result = feed(note("turn/completed", { turn: { id: "tu1", status: "completed" } })).at(-1);
   assert.equal(result.type, "result");
   assert.equal(result.result, "The sum is 100.");

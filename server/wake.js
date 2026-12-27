@@ -13,8 +13,9 @@
  *
  * Pending never wakes. The first look at a PR only records it, so a restart
  * or a newly linked PR wakes nothing that happened before Bridge watched.
- * What it has seen is kept in the task's meta (`prSeen`), so a restart
- * doesn't wake anything twice either. Pure: the harness reads the feed and
+ * What it has seen is kept in the task's meta (`prSeen`, per PR: a worker
+ * can link several, each watched while it's open), so a restart doesn't
+ * wake anything twice either. Pure: the harness reads the feed and
  * sends the message.
  */
 
@@ -48,9 +49,9 @@ function look(pr, was) {
   return { seen, news };
 }
 
-/** The message a wake sends: what happened, and what to do. */
-function text(pr, news) {
-  return `[harness] PR #${pr.number}: ${news.join("; ")}. Carry on toward your definition of done (fix, answer, merge); if nothing is left, update your report and end the turn.`;
+/** The message a wake sends (`woke`: [{ pr, news }], one per PR with news): what happened, and what to do. */
+function text(woke) {
+  return `[harness] ${woke.map((w) => `PR #${w.pr.number}: ${w.news.join("; ")}`).join("; ")}. Carry on toward your definition of done (fix, answer, merge); if nothing is left, update your report and end the turn.`;
 }
 
 module.exports = { look, text, lastReview, FINAL };
