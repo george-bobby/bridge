@@ -64,6 +64,9 @@
  *   stub:post=<path> [json]   POST to Bridge's API from a child process, as a
  *                             tool's curl would (Codex and Devin too); the
  *                             answer is logged as `post` and `said`
+ *   stub:suggest=<text>       after the turn's result, a prompt_suggestion with that
+ *                             text, if initialize asked for them and they aren't
+ *                             paused (set_prompt_suggestions_paused, logged)
  *
  * A message written mid-turn steers it, like Claude: during a wait it is read
  * at the wait's end, during a poll at its next call (echoed back with --replay-user-messages, then "Steered:
@@ -77,7 +80,8 @@
  * thread or session per process unless resumed (Devin's load replays a line
  * first); every request is logged (`rpc`, its params, the prompt's text as
  * `prompt`); a turn streams its words around stub:wait and honours stub:report.
- * Codex's stub:steerlate ends the turn when a steer comes, then refuses it.
+ * Codex's stub:steerlate ends the turn when a steer comes, then refuses it;
+ * its stub:codexsay=<text> is the turn's answer.
  * Each asks as its own CLI does, waiting for the answer (logged as `answered`):
  * stub:codexask=command|edit|input (a command outside its sandbox, a file
  * change, a request_user_input question), and in a turn whose collaboration
@@ -102,6 +106,10 @@
  * connected stdio server and one claude.ai connector; `mcp_toggle` and
  * `stop_task` succeed.
  *
+ * Run as `claude -p --output-format json` it is a one-shot answer: the prompt on
+ * stdin (logged as `oneshot`), $STUB_SUGGEST (or a stock line) as the result,
+ * $STUB_ONESHOT_MS later.
+ *
  * Follow-up turns: an "[harness] <name> answered" message writes a
  * ready-for-review report; anything else repeats the brief's directives.
  * Every argv and every prompt is appended to $STUB_LOG, so tests can check
@@ -112,7 +120,7 @@
 const fs = require("fs");
 
 if (process.env.STUB_LOG) {
-  fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ argv: process.argv.slice(2), pid: process.pid, at: Date.now(), env: { BRIDGE_ROLE: process.env.BRIDGE_ROLE, BRIDGE_TASK_ID: process.env.BRIDGE_TASK_ID, BRIDGE_GUARD: process.env.BRIDGE_GUARD, BRIDGE_PROJECT: process.env.BRIDGE_PROJECT, GIT_AUTHOR_EMAIL: process.env.GIT_AUTHOR_EMAIL, GH_TOKEN: process.env.GH_TOKEN, CLAUDE_CODE_MCP_STARTUP_WAIT_MS: process.env.CLAUDE_CODE_MCP_STARTUP_WAIT_MS } }) + "\n");
+  fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ argv: process.argv.slice(2), pid: process.pid, at: Date.now(), env: { BRIDGE_ROLE: process.env.BRIDGE_ROLE, BRIDGE_TASK_ID: process.env.BRIDGE_TASK_ID, BRIDGE_GUARD: process.env.BRIDGE_GUARD, BRIDGE_PROJECT: process.env.BRIDGE_PROJECT, GIT_AUTHOR_EMAIL: process.env.GIT_AUTHOR_EMAIL, GH_TOKEN: process.env.GH_TOKEN, CLAUDE_CODE_MCP_STARTUP_WAIT_MS: process.env.CLAUDE_CODE_MCP_STARTUP_WAIT_MS, CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: process.env.CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION } }) + "\n");
   process.on("exit", () => fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ exit: true, pid: process.pid, at: Date.now(), env: { BRIDGE_TASK_ID: process.env.BRIDGE_TASK_ID } }) + "\n"));
 }
 
@@ -315,7 +323,11 @@ async function turn(said) {
   if (d.report) writeReport(d.report, d);
   const words = d.say && [].concat(d.say).filter((x) => x !== true).pop();
   say(words ? words.replace(/\\n/g, "\n") : "Stub turn done.");
-  return done(words ? words.replace(/\\n/g, "\n") : "stub done");
+  done(words ? words.replace(/\\n/g, "\n") : "stub done");
+  if (d.suggest && suggestions.on && !suggestions.paused) {
+    await sleep(100);
+    out({ type: "prompt_suggestion", suggestion: String([].concat(d.suggest).pop()) });
+  }
 }
 
 /** One prompt to the dashboard (the kinds stub:ask names; anything else a ticket write), and its answer said back. */
@@ -486,6 +498,7 @@ const MCP_STATUS = [
 
 let buf = "";
 let busy = Promise.resolve();
+const suggestions = { on: false, paused: false };
 /** Claude Code's stream-json session: messages on stdin, one turn each (or steered into the turn running). */
 function claude() {
   process.stdin.setEncoding("utf8");
@@ -501,7 +514,12 @@ function claude() {
       } catch {
         continue;
       }
-      if (m.type === "control_request" && m.request && m.request.subtype === "initialize") {
+      if (m.type === "control_request" && m.request && m.request.subtype === "set_prompt_suggestions_paused") {
+        if (process.env.STUB_LOG) fs.appendFileSync(process.env.STUB_LOG, JSON.stringify({ control: m.request, env: { BRIDGE_TASK_ID: process.env.BRIDGE_TASK_ID } }) + "\n");
+        suggestions.paused = !!m.request.paused;
+        out({ type: "control_response", response: { subtype: "success", request_id: m.request_id } });
+      } else if (m.type === "control_request" && m.request && m.request.subtype === "initialize") {
+        suggestions.on = !!m.request.promptSuggestions;
         out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response: { commands: [{ name: "stub-skill", description: "A skill the stub reports (user)", argumentHint: "" }, { name: "compact", description: "Clear conversation history but keep a summary in context", argumentHint: "" }], models: [{ value: "default", displayName: "Default" }, { value: "opus", resolvedModel: "claude-opus-stub", displayName: "Opus", description: "Stub opus", supportedEffortLevels: ["low", "medium", "high", "xhigh", "max"], supportsFastMode: true }, { value: "sonnet", displayName: "Sonnet" }, { value: "haiku", displayName: "Haiku" }] } } });
       } else if (m.type === "control_request" && m.request && m.request.subtype === "mcp_status") {
         out({ type: "control_response", response: { subtype: "success", request_id: m.request_id, response: { mcpServers: MCP_STATUS } } });
@@ -639,7 +657,7 @@ function codex() {
       note("item/completed", { item: { type: "plan", id: `pl-${turns}`, text: "# Add the store\n\n1. Add the store." } });
     } else if (d.report && process.env.BRIDGE_REPORT) writeReport([].concat(d.report)[0], d);
     note("item/agentMessage/delta", { itemId: "m1", delta: "turn done." });
-    note("item/completed", { item: { type: "agentMessage", id: "m1", text: "Codex stub turn done." } });
+    note("item/completed", { item: { type: "agentMessage", id: "m1", text: d.codexsay ? String([].concat(d.codexsay).pop()) : "Codex stub turn done." } });
     note("thread/tokenUsage/updated", { tokenUsage: { total: { totalTokens: 15 }, last: { totalTokens: 15, inputTokens: 10, cachedInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 5, reasoningOutputTokens: 0 }, modelContextWindow: 258400 } });
     note("turn/completed", { turn: { id, status: "completed" } });
   }
@@ -806,6 +824,18 @@ function cursor() {
   });
 }
 
+/** `claude -p --output-format json`: one answer to the prompt on stdin. */
+function oneShot() {
+  let prompt = "";
+  process.stdin.setEncoding("utf8");
+  process.stdin.on("data", (c) => (prompt += c));
+  process.stdin.on("end", async () => {
+    rpcLog({ oneshot: prompt, argv });
+    await sleep(Number(process.env.STUB_ONESHOT_MS) || 0);
+    out({ type: "result", subtype: "success", is_error: false, result: process.env.STUB_SUGGEST || "push it and open the PR", total_cost_usd: 0.0002, usage: { input_tokens: 2, output_tokens: 9, cache_creation_input_tokens: 800 } });
+  });
+}
+
 /** Each agent's model list, small. */
 const MODELS = {
   devin: {
@@ -830,4 +860,5 @@ else if (argv.includes("--list-models")) process.stdout.write(down() !== null ? 
 else if (argv[0] === "app-server") codex();
 else if (argv[0] === "acp") devin();
 else if (argv.includes("--workspace")) cursor();
+else if (argv[argv.indexOf("--output-format") + 1] === "json" && !argv.includes("--input-format")) oneShot();
 else claude();

@@ -423,6 +423,8 @@ struct AgentModelPicker: View {
     var compact = false
     /// The narrowest: the agent's mark alone, the model in the tooltip.
     var bare = false
+    /// Off where only the agent and model are kept (Settings › General › Prompt suggestions): no thinking, fast mode or window rows.
+    var tuning = true
     @StateObject private var open = Box(false)
     @ObservedObject private var data = ComposerData.shared
 
@@ -455,7 +457,7 @@ struct AgentModelPicker: View {
         .accessibilityLabel("\(agent.label) · \(label)\(detail.isEmpty ? "" : " · \(detail)")")
         .help("\(agent.label) · \(label)\(detail.isEmpty ? "" : " · \(detail)"). \(agent.hint)")
         .popover(isPresented: $open.v, arrowEdge: .top) {
-            ModelPanel(agent: agent, modelId: modelId, effort: effort, fast: fast, window: window, pick: { a, m, o in open.v = false; pick(a, m, o) }, tune: tune, close: { open.v = false })
+            ModelPanel(agent: agent, modelId: modelId, effort: effort, fast: fast, window: window, pick: { a, m, o in open.v = false; pick(a, m, o) }, tune: tune, close: { open.v = false }, tuning: tuning)
                 .environment(model)
         }
         .onChange(of: data.snapshotOpen) { if data.snapshotOpen.hasPrefix("model") { open.v = true } else if open.v && !data.snapshotOpen.isEmpty { open.v = false } }
@@ -1291,6 +1293,9 @@ final class TriggerController: ObservableObject {
     var monitor: Any? = nil
     var attach: (Attachment) -> Void = { _ in }
     var onReturn: ((SendMode) -> Void)? = nil
+    /// The faded next prompt shown in the empty editor: ⇥ takes it (true), esc waves it off (false).
+    var suggestion = ""
+    var onSuggestion: ((Bool) -> Void)? = nil
 
     /// ↑ ↓ ↩ ⇥ esc while a menu is open; ⌘V attaches images and files;
     /// ↩ ⌘↩ ⌥↩ send (when the editor sends), ⇧↩ is a new line;
@@ -1302,6 +1307,10 @@ final class TriggerController: ObservableObject {
         let mods = e.modifierFlags.intersection([.command, .option, .shift, .control])
         if mods == .command, e.charactersIgnoringModifiers == "v", let items = Attachment.fromPasteboard() {
             withAnimation(M.snappy) { items.forEach(attach) }
+            return nil
+        }
+        if active == nil, !suggestion.isEmpty, tv.string.isEmpty, mods.isEmpty, e.keyCode == 48 || e.keyCode == 53, let onSuggestion {
+            onSuggestion(e.keyCode == 48)
             return nil
         }
         if active == nil, let onReturn, e.keyCode == 36 || e.keyCode == 76, !tv.hasMarkedText() {
@@ -1346,6 +1355,9 @@ struct PromptEditor: View {
     var focused: FocusState<Bool>.Binding
     /// Set where ↩ sends (a chat's composer); unset, ↩ is a new line.
     var onReturn: ((SendMode) -> Void)? = nil
+    /// A suggested next prompt, shown faded in place of the placeholder while the editor is empty (Suggest.swift).
+    var suggestion = ""
+    var onSuggestion: ((Bool) -> Void)? = nil
     let attach: (Attachment) -> Void
     @StateObject private var ctl = TriggerController()
     @ObservedObject private var data = ComposerData.shared
@@ -1357,10 +1369,7 @@ struct PromptEditor: View {
         let _ = bind(items)
         VStack(alignment: .leading, spacing: 0) {
             ZStack(alignment: .topLeading) {
-                if text.isEmpty {
-                    Text(placeholder).font(T.ui(fontSize)).foregroundStyle(T.text3).lineLimit(2).padding(.horizontal, 5.z).padding(.top, 1)
-                        .allowsHitTesting(false)
-                }
+                if text.isEmpty { hint }
                 TextEditor(text: native)
                     .font(T.ui(fontSize))
                     .scrollContentBackground(.hidden)
@@ -1397,6 +1406,22 @@ struct PromptEditor: View {
         .onDisappear { if let m = ctl.monitor { NSEvent.removeMonitor(m); ctl.monitor = nil } }
     }
 
+    /// The placeholder, or the suggestion in its place with the key that takes it.
+    @ViewBuilder var hint: some View {
+        if suggestion.isEmpty {
+            Text(placeholder).font(T.ui(fontSize)).foregroundStyle(T.text3).lineLimit(2).padding(.horizontal, 5.z).padding(.top, 1)
+                .allowsHitTesting(false)
+        } else {
+            HStack(alignment: .firstTextBaseline, spacing: 6.z) {
+                Text(suggestion).font(T.ui(fontSize)).foregroundStyle(T.text3).lineLimit(3)
+                KeyCap(key: "Tab").fixedSize()
+            }
+            .padding(.horizontal, 5.z).padding(.top, 1)
+            .allowsHitTesting(false)
+            .help("Tab takes the suggestion, esc or typing waves it off")
+        }
+    }
+
     /// The text view hands back an NSString-backed string, which SwiftUI
     /// compares character by character on every key: a big paste stalled
     /// typing. A native copy compares as fast as memory.
@@ -1424,6 +1449,8 @@ struct PromptEditor: View {
         ctl.choose = { item in choose(item) }
         ctl.attach = attach
         ctl.onReturn = onReturn
+        ctl.suggestion = suggestion
+        ctl.onSuggestion = onSuggestion
         // Only when it is out of range: a @Published set always redraws, so
         // resetting 0 to 0 with no menu open re-ran this body in a loop.
         if ctl.highlight > 0, ctl.highlight >= items.count { DispatchQueue.main.async { ctl.highlight = 0 } }
@@ -2049,10 +2076,21 @@ struct ProjectPanel: View {
 /// page snapshots can't see them) and the New task page to PNGs.
 enum ComposerSnapshots {
     @MainActor static func run(model: AppModel, run: String, setText: @escaping (String) -> Void) {
-        guard let dir = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_COMPOSER"], !started else { return }
+        guard let dir = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_COMPOSER"] else { return }
+        // The suggestion's keys go to the picked chat's own composer (BRIDGE_SNAPSHOT_CHAT), first.
+        if !suggesting, run == ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_CHAT"] {
+            suggesting = true
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                await suggestion(model: model, run: run, dir: dir, setText: setText)
+                suggesting = false
+            }
+        }
+        guard !started else { return }
         started = true
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 4_000_000_000)
+            while suggesting { try? await Task.sleep(nanoseconds: 300_000_000) }
             let data = ComposerData.shared
             let focus = { (NSApp.windows.first { $0.isVisible && $0.frame.width > 800 })?.makeKey() }
             for (name, text) in [("at", "@"), ("at-query", "@readme"), ("hash", "#"), ("slash", "/")] {
@@ -2123,6 +2161,37 @@ enum ComposerSnapshots {
     }
 
     @MainActor static var started = false
+    @MainActor static var suggesting = false
+
+    /// The faded suggestion and its keys, typed into the focused editor: ⇥ takes it, esc and typing wave it off, ↩ sends nothing.
+    @MainActor static func suggestion(model: AppModel, run: String, dir: String, setText: @escaping (String) -> Void) async {
+        guard !model.suggestion(run).isEmpty, let w = NSApp.windows.first(where: { $0.isVisible && $0.frame.width > 800 }) else { return }
+        let wait = { (s: Double) in try? await Task.sleep(nanoseconds: UInt64(s * 1e9)) }
+        let key = { (code: UInt16, c: String) in
+            guard let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: w.windowNumber, context: nil,
+                                           characters: c, charactersIgnoringModifiers: c, isARepeat: false, keyCode: code) else { return }
+            NSApp.sendEvent(e)
+        }
+        let fresh = {
+            model.waved.removeAll()
+            setText("")
+            w.makeKey()
+            model.focusComposer += 1
+        }
+        let sent = { model.runData(run)["messages"].array.filter { $0["role"].string == "user" }.count }
+        let before = sent()
+        fresh(); await wait(1.5); shoot(dir, "suggest")
+        key(36, "\r"); await wait(1); shoot(dir, "suggest-return")
+        if sent() != before { print("snapshot: ↩ sent a message with only a suggestion showing") }
+        key(48, "\t"); await wait(1); shoot(dir, "suggest-tab")
+        setText(""); await wait(1); shoot(dir, "suggest-taken")
+        fresh(); await wait(1.5)
+        key(53, "\u{1b}"); await wait(1); shoot(dir, "suggest-esc")
+        fresh(); await wait(1.5)
+        setText("w"); await wait(0.6); setText(""); await wait(1); shoot(dir, "suggest-typed")
+        model.waved.removeAll()
+        setText("")
+    }
 
     /// An arrow key into the open popover, the way the keyboard sends it.
     @MainActor static func press(_ code: UInt16, _ char: Int) {
