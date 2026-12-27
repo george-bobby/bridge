@@ -2029,6 +2029,17 @@ test("an orchestrator replaces or withdraws only its own queued follow-up, logge
   let r = as(["followup", t.taskId, "--replace", typo, "-"], "use the new store");
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /^replaced: /);
+  // Arguments that would turn a correction into a plain send, or an empty answer into an approval, stop before anything goes.
+  for (const [args, input, why] of [
+    [["followup", t.taskId, "fallback", "--file"], undefined, /--file needs a path/],
+    [["followup", t.taskId, "--replace", "", "corrected"], undefined, /usage|followup <id>/],
+    [["followup", t.taskId, "--withdraw", ""], undefined, /usage|followup <id>/],
+    [["decide", "d-none", "-"], "", /no answer given/],
+  ]) {
+    const bad = as(args, input);
+    assert.equal(bad.code, 1, args.join(" "));
+    assert.match(bad.err, why, args.join(" "));
+  }
   r = as(["followup", t.taskId, "--withdraw", test]);
   assert.equal(r.code, 0, r.err);
   assert.match(r.out, /^withdrawn: /);
