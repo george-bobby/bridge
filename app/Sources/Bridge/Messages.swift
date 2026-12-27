@@ -164,9 +164,10 @@ import SwiftUI
         following = t == nil
         if top != nil { top = nil }
         // Lay out from the target on (loaded by now), or the end alone, then
-        // scroll once those rows are there.
+        // scroll once those rows are there, unless a newer jump has pinned
+        // its own target since: two must not trade the layout back and forth.
         if t.map({ window.layOut(from: $0) }) ?? window.toTail() {
-            DispatchQueue.main.async { [weak self] in self?.go(t) }
+            DispatchQueue.main.async { [weak self] in if self?.pinned == t { self?.go(t) } }
             return
         }
         guard let i = t else { return toEnd(proxy) }

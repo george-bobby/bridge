@@ -990,12 +990,13 @@ final class AppModel {
     }
 
     /// The agent and model a project's new workers, or its orchestrator, run on
-    /// (store.js `jobOpts`): its own pick, else Settings'. A model "" is the agent's own default.
+    /// (store.js `jobOpts`): its own pick, else Settings'. A model "" is the agent's own default:
+    /// an agent picked with no model runs that, except Claude (no Default), which takes Settings'.
     func projectPick(_ id: String?, orchestrator: Bool = false) -> (agent: AgentKind, model: String) {
         let d = config["followup"], global = d["agent"].nonEmpty ?? "claude"
         let own = id.flatMap { project($0)?.j["agents"][orchestrator ? "orchestrator" : "worker"] } ?? .null
         let agent = own["agent"].nonEmpty ?? global
-        return (AgentKind.of(agent), own["model"].nonEmpty ?? (agent == "claude" ? d["model"].string : agent == global ? d["agentModel"].string : ""))
+        return (AgentKind.of(agent), own["model"].nonEmpty ?? (agent == "claude" ? d["model"].string : own["agent"].nonEmpty == nil && agent == global ? d["agentModel"].string : ""))
     }
 
     func defaultAgent(project id: String?, orchestrator: Bool = false) -> AgentKind { projectPick(id, orchestrator: orchestrator).agent }
@@ -1011,7 +1012,9 @@ final class AppModel {
         let picks = ["agent", "model", "agentModel"].contains(key)
         if !(orch && picks), !run["opts"][key].isNull { return run["opts"][key] }
         guard picks else { return config["followup"][key] }
-        let pick = projectPick(orch ? project(ofOrchestrator: runId) : run["project"].nonEmpty ?? sessions.first { $0.id == runId }?.project, orchestrator: orch)
+        // A chat that names its agent but no model for it keeps what it ran: Settings', never its project's.
+        let named = !orch && run["opts"]["agent"].nonEmpty != nil
+        let pick = projectPick(named ? nil : orch ? project(ofOrchestrator: runId) : run["project"].nonEmpty ?? sessions.first { $0.id == runId }?.project, orchestrator: orch)
         let agent = orch ? pick.agent : run["opts"]["agent"].nonEmpty.map(AgentKind.of) ?? pick.agent
         switch key {
         case "agent": return .str(agent.rawValue)

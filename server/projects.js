@@ -89,13 +89,18 @@ function checkAgents(agents) {
  * Delete once no data/ has an `agent` left.
  */
 function migrateAgents() {
+  const store = require("./store");
+  const followup = store.readConfig().followup || {};
   const move = (raw, id) => {
     if (typeof raw.agent !== "string") return false;
     const { agent } = raw;
     delete raw.agent;
-    const run = agent && require("./store").loadRun(orchestratorId(id));
-    const model = (run && run.opts && run.opts[agent === "claude" ? "model" : "agentModel"]) || "";
-    if (agent) raw.agents = { orchestrator: model ? { agent, model } : { agent }, worker: { agent } };
+    const run = agent && store.loadRun(orchestratorId(id));
+    // An agent picked with no model now runs its own default: Settings' model
+    // for the same agent goes along, as it did.
+    const kept = agent && agent !== "claude" && agent === (followup.agent || "claude") ? followup.agentModel || "" : "";
+    const role = (model) => (model ? { agent, model } : { agent });
+    if (agent) raw.agents = { orchestrator: role((run && run.opts && run.opts[agent === "claude" ? "model" : "agentModel"]) || kept), worker: role(kept) };
     return true;
   };
   const all = readJson(FILE, []);

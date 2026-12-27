@@ -115,7 +115,7 @@ function updateProject(projectId, patch) {
 
 /** A new worker's agent and model as its project's workers run now (store.jobOpts), pinned: changing those later moves new workers, never one mid-task. */
 function pinWorker(run) {
-  const on = store.jobOpts(store.readConfig(), run);
+  const on = store.jobOpts(store.readConfig(), run, { fresh: true });
   const agent = on.agent || "claude";
   const key = agent === "claude" ? "model" : "agentModel";
   return { agent, [key]: on[key] || "" };
@@ -946,8 +946,9 @@ async function prepareSlack(runId, { title: hint = "" } = {}) {
   tasks.writeMeta(runId, { kind: "task", title, repo: repoPath, worktree: wt.worktree, branch: wt.branch, base: wt.base, from: wt.from, status: "new", ...(wt.adopted ? { adopted: wt.adopted } : {}) });
   run.kind = "task";
   run.opts = { ...store.sanitizeJobOpts(run.opts), workdir: wt.worktree };
-  // Its project's workers' agent and model, pinned — same as spawnTask.
-  if (!run.opts.agent) run.opts = { ...run.opts, ...pinWorker(run) };
+  // Its project's workers' agent and model, pinned — same as spawnTask: a
+  // model too when only its agent was given.
+  run.opts = { ...run.opts, ...pinWorker(run) };
   const chosen = jobs.startMode(run, store.readConfig());
   if (chosen) run.opts.permissionMode = chosen;
   store.saveRun(run);

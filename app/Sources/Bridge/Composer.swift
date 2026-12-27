@@ -1891,7 +1891,7 @@ struct ComposePage: View {
                     .transition(.opacity)
             } else {
                 HStack(spacing: 6.z) {
-                    AgentMark(agent: model.defaultAgent(project: project.v), size: 14)
+                    AgentMark(agent: model.defaultAgent(project: project.v, orchestrator: true), size: 14)
                     Text("The orchestrator chooses the agent").font(T.ui(11.5)).foregroundStyle(T.text3)
                 }
                 .padding(.horizontal, 6.z)
