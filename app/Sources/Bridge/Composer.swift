@@ -423,6 +423,8 @@ struct AgentModelPicker: View {
     var compact = false
     /// The narrowest: the agent's mark alone, the model in the tooltip.
     var bare = false
+    /// Off where only the agent and model are kept (Settings › General › Prompt suggestions): no thinking, fast mode or window rows.
+    var tuning = true
     @StateObject private var open = Box(false)
     @ObservedObject private var data = ComposerData.shared
 
@@ -455,7 +457,7 @@ struct AgentModelPicker: View {
         .accessibilityLabel("\(agent.label) · \(label)\(detail.isEmpty ? "" : " · \(detail)")")
         .help("\(agent.label) · \(label)\(detail.isEmpty ? "" : " · \(detail)"). \(agent.hint)")
         .popover(isPresented: $open.v, arrowEdge: .top) {
-            ModelPanel(agent: agent, modelId: modelId, effort: effort, fast: fast, window: window, pick: { a, m, o in open.v = false; pick(a, m, o) }, tune: tune, close: { open.v = false })
+            ModelPanel(agent: agent, modelId: modelId, effort: effort, fast: fast, window: window, pick: { a, m, o in open.v = false; pick(a, m, o) }, tune: tune, close: { open.v = false }, tuning: tuning)
                 .environment(model)
         }
         .onChange(of: data.snapshotOpen) { if data.snapshotOpen.hasPrefix("model") { open.v = true } else if open.v && !data.snapshotOpen.isEmpty { open.v = false } }

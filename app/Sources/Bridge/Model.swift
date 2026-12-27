@@ -797,6 +797,7 @@ final class AppModel {
     /// Chats on screen with an empty composer, and whether the server has heard (Suggest.swift).
     @ObservationIgnored var suggestShown: Set<String> = []
     @ObservationIgnored var suggestPost: Task<Void, Never>? = nil
+    @ObservationIgnored var suggestDebounce: Task<Void, Never>? = nil
     var attachments: [String: [Attachment]] = [:]
     /// Messages you queued behind a chat's running turn (server jobs.queueOf).
     var queues: [String: [JSON]] = [:]

@@ -783,7 +783,7 @@ struct GeneralSettings: View {
             SRow(title: "Suggestions for Codex, Cursor and Devin", detail: "One short call after each of their turns, for the chat on screen") {
                 AgentModelPicker(agent: AgentKind.of(h["suggestAgent"].string), modelId: h["suggestModel"].string, effort: "", fast: false, window: "",
                                  pick: { a, m, _ in Task { await model.saveConfig(["harness": ["suggestAgent": a.rawValue, "suggestModel": m]]) } },
-                                 tune: { _ in })
+                                 tune: { _ in }, tuning: false)
             }
         }
     }
