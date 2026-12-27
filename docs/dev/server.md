@@ -68,6 +68,7 @@ Every cache has a lifetime and the events that drop it. A lifetime that spares a
 
 | Server (`server/`) | Holds | Lifetime | Dropped by |
 | --- | --- | --- | --- |
+| `feedStamps` (index.js) | digest of a source answer without its fetch time | weak key, released with the answer | a new source result gets its own digest |
 | `sources.cached` (sources.js) | each feed: pulls per gh account and each account's searches (`search:<login>`), Linear, Vercel, incident.io, Granola, Datadog, Modal, AWS; a Granola note, a Modal app, by id | 1 min; Modal 3 min, AWS 5 min, ports 5 s, changelog 10 min | `?refresh=1`; pulls and searches: `prChanged` (Create PR, Push and Sync from Changes or Source Control, `bridge merge`), which also sends the app a `feed` event; ports: Stop on a dev server. A read a refresh or a drop overtook isn't kept. Expired note and app entries are pruned |
 | `settled`, `unseen` (sources.js) | chats' PRs the searches miss: merged, closed, unreadable | merged for good; closed and unreadable 10 min | `prChanged` for its URL; `?refresh=1` asks about the closed and unreadable ones again; pruned to what unarchived chats link to |
 | `signedOut` (sources.js `onLogin`) | a CLI source's signed-out answer (Vercel, Modal, AWS) | until the CLI's login files change, or 10 min | `?refresh=1`, a change to the login files (`logins.stamp`) |

@@ -12,6 +12,7 @@
  */
 
 const http = require("http");
+const { createHash } = require("crypto");
 const fs = require("fs");
 const path = require("path");
 const os = require("os");
@@ -55,6 +56,22 @@ const HEAD = (() => {
 function sendJson(res, status, body) {
   res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
   res.end(json(body));
+}
+
+// A poll still reads the source (including status updates and forced refreshes).
+// Ignore only its fetch time. Errors, login state and row order all matter.
+// A cached answer keeps its digest for exactly as long as sources holds it.
+const feedStamps = new WeakMap();
+function sendFeed(res, url, data) {
+  const have = url.searchParams.get("have");
+  if (have === null) return sendJson(res, 200, { ok: true, ...data });
+  let stamp = feedStamps.get(data);
+  if (!stamp) {
+    stamp = createHash("sha256").update(json({ ...data, at: undefined })).digest("hex");
+    feedStamps.set(data, stamp);
+  }
+  if (have === stamp) return sendJson(res, 200, { ok: true, same: true });
+  sendJson(res, 200, { ok: true, ...data, stamp });
 }
 
 // Buffers, decoded once at the end: a multi-byte character split across two
@@ -623,7 +640,7 @@ async function handle(req, res) {
       const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
       const link = (u) => store.parseSlackLink(u);
       if (req.method === "GET" && p === "/api/slack/status") return sendJson(res, 200, { ok: true, ...(await slack.status({ refresh: url.searchParams.get("refresh") === "1" })) });
-      if (req.method === "GET" && p === "/api/slack/mentions") return sendJson(res, 200, { ok: true, mentions: await slack.mentions() });
+      if (req.method === "GET" && p === "/api/slack/mentions") return sendFeed(res, url, { mentions: await slack.mentions() });
       if (req.method === "GET" && p === "/api/slack/thread") return sendJson(res, 200, { ok: true, ...(await slack.thread(link(url.searchParams.get("url")))) });
       if (req.method === "POST" && p === "/api/slack/reply") return sendJson(res, 200, { ok: true, ...(await slack.reply({ ...link(body.url), text: body.text })) });
       return sendJson(res, 404, { ok: false, error: `no slack route for ${req.method} ${p}` });
@@ -793,7 +810,7 @@ async function handle(req, res) {
     try {
       // ?account=<login>: the GitHub feed as one of gh's accounts (server/sources.js).
       const data = await sources[src[1]]({ refresh: url.searchParams.get("refresh") === "1", account: url.searchParams.get("account") || "" });
-      sendJson(res, 200, { ok: true, ...data });
+      sendFeed(res, url, data);
     } catch (e) {
       sendJson(res, e.status || 502, { ok: false, error: String(e.message || e) });
     }

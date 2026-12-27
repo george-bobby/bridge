@@ -196,7 +196,7 @@ struct VercelView: View {
                 let order = projects.keys.sorted { (projects[$0]?.first?["createdAt"].double ?? 0) > (projects[$1]?.first?["createdAt"].double ?? 0) }
                 ForEach(order, id: \.self) { name in
                     Section {
-                        ForEach(projects[name] ?? [], id: \.self) { DeploymentRow(d: $0) }
+                        ForEach(projects[name] ?? [], id: \.["id"].string) { DeploymentRow(d: $0) }
                     } header: {
                         GroupHeader(title: name, count: projects[name]?.count, icon: AnyView(Image(systemName: "triangle.fill").font(T.ui(9)).foregroundStyle(T.text2)))
                     }
@@ -356,7 +356,7 @@ struct IncidentsView: View {
     @ViewBuilder func group(_ title: String, _ items: [JSON], tint: Color) -> some View {
         if !items.isEmpty {
             Section {
-                ForEach(items, id: \.self) { IncidentRow(i: $0, group: title) }
+                ForEach(items, id: \.["id"].string) { IncidentRow(i: $0, group: title) }
             } header: {
                 GroupHeader(title: title, count: items.count, icon: AnyView(Image(systemName: "flame.fill").font(T.ui(11)).foregroundStyle(tint)))
             }
@@ -430,12 +430,15 @@ struct GranolaView: View {
                 HStack(spacing: 0) {
                     ScrollView {
                         LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
-                            let days = Dictionary(grouping: notes) { Fmt.day(Fmt.iso($0["createdAt"].string)) }
-                            let order = days.keys.sorted { Fmt.iso(days[$0]?.first?["createdAt"].string ?? "") > Fmt.iso(days[$1]?.first?["createdAt"].string ?? "") }
-                            ForEach(order, id: \.self) { day in
+                            let calendar = Calendar.current
+                            let days = Dictionary(grouping: notes) { note in
+                                calendar.startOfDay(for: Date(timeIntervalSince1970: Fmt.iso(note["createdAt"].string)))
+                            }
+                            let selectedID = current
+                            ForEach(days.keys.sorted(by: >), id: \.self) { day in
                                 Section {
-                                    ForEach(days[day] ?? [], id: \.self) { n in
-                                        HoverRow(selected: current == n["id"].string, height: 44) {
+                                    ForEach(days[day] ?? [], id: \.["id"].string) { n in
+                                        HoverRow(selected: selectedID == n["id"].string, height: 44) {
                                             HStack(spacing: 10.z) {
                                                 Image(systemName: "note.text").font(T.ui(12)).foregroundStyle(T.green)
                                                 Text(n["title"].string).font(T.ui(13, .medium)).foregroundStyle(T.text).lineLimit(1)
@@ -445,7 +448,7 @@ struct GranolaView: View {
                                         }
                                         .onTapGesture { selected.v = n["id"].string }
                                     }
-                                } header: { GroupHeader(title: day) }
+                                } header: { GroupHeader(title: Fmt.day(day.timeIntervalSince1970)) }
                             }
                         }
                     }
@@ -535,7 +538,7 @@ struct DatadogView: View {
                 if issues.isEmpty {
                     EmptyState(icon: "checkmark.circle", title: "No open issues")
                 } else {
-                    ScrollView { LazyVStack(spacing: 0) { ForEach(issues, id: \.self) { ErrorIssueRow(i: $0) } } }
+                    ScrollView { LazyVStack(spacing: 0) { ForEach(issues, id: \.["id"].string) { ErrorIssueRow(i: $0) } } }
                 }
             } else if monitors.isEmpty {
                 EmptyState(icon: "checkmark.seal", title: "No monitors alerting")
@@ -555,7 +558,7 @@ struct DatadogView: View {
         let items = monitors.filter { $0["status"].string == status }
         if !items.isEmpty {
             Section {
-                ForEach(items, id: \.self) { MonitorRow(m: $0, tint: tint) }
+                ForEach(items, id: \.["id"].string) { MonitorRow(m: $0, tint: tint) }
             } header: {
                 GroupHeader(title: title, count: items.count, icon: AnyView(Circle().fill(tint).frame(width: 7.z, height: 7.z)))
             }
@@ -720,29 +723,35 @@ struct ModalApps: View {
     let apps: [JSON]
     let filtered: Bool
     @StateObject private var selected = Box("")
-    var current: JSON { apps.first { $0["id"].string == selected.v } ?? apps.first ?? .null }
+    var current: JSON {
+        let id = selected.v
+        if !id.isEmpty, let app = apps.first(where: { $0["id"].string == id }) { return app }
+        return apps.first ?? .null
+    }
 
     var body: some View {
         if apps.isEmpty {
             EmptyState(icon: "magnifyingglass", title: filtered ? "No app matches" : "No apps")
         } else {
             HStack(spacing: 0) {
-                list.frame(width: 420.z)
+                let app = current
+                list(selectedID: app["id"].string).frame(width: 420.z)
                 Rectangle().fill(T.line).frame(width: 1)
-                ModalAppDetail(app: current).id(current["id"].string).frame(maxWidth: .infinity, maxHeight: .infinity)
+                ModalAppDetail(app: app).id(app["id"].string).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
     }
 
-    var list: some View {
+    func list(selectedID: String) -> some View {
         ScrollView {
             LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                let groups = Dictionary(grouping: apps) { $0["env"].string }
                 let envs = apps.reduce(into: [String]()) { if !$0.contains($1["env"].string) { $0.append($1["env"].string) } }
                 ForEach(envs, id: \.self) { env in
-                    let items = apps.filter { $0["env"].string == env }
+                    let items = groups[env] ?? []
                     Section {
-                        ForEach(items, id: \.self) { a in
-                            ModalAppRow(a: a, selected: current["id"].string == a["id"].string).onTapGesture { selected.v = a["id"].string }
+                        ForEach(items, id: \.["id"].string) { a in
+                            ModalAppRow(a: a, selected: selectedID == a["id"].string).onTapGesture { selected.v = a["id"].string }
                         }
                     } header: { GroupHeader(title: env, count: items.count) }
                 }
@@ -921,7 +930,7 @@ struct ModalContainers: View {
         } else {
             ScrollView {
                 LazyVStack(spacing: 0) {
-                    ForEach(items, id: \.self) { c in
+                    ForEach(items, id: \.["id"].string) { c in
                         HoverRow(height: 40) {
                             HStack(spacing: 10.z) {
                                 PulseDot(color: T.green)

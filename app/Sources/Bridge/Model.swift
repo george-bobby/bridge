@@ -534,11 +534,23 @@ final class AppModel {
         if let out = try? await (refresh ? API.post("/api/identity/refresh") : API.get("/api/identity")) { identity = out }
     }
     var mentions: [Mention] = []
+    @ObservationIgnored private var newestMention = 0.0
+    @ObservationIgnored private var feedStamps: [String: String] = [:]
     /// The newest mention shown on the Slack page; persists so a relaunch doesn't relight them.
     var slackSeen = UserDefaults.standard.double(forKey: "slack.seen") {
         didSet { UserDefaults.standard.set(slackSeen, forKey: "slack.seen") }
     }
-    var slackUnread: Int { mentions.filter { $0.ts > slackSeen && $0.user != slack["userId"].string }.count }
+    var slackUnread: Int {
+        let seen = slackSeen, user = slack["userId"].string
+        return mentions.count { $0.ts > seen && $0.user != user }
+    }
+
+    /// Match the thread ids Slack already sent, including archived chats and
+    /// the numbered siblings created when an archived thread is opened again.
+    var mentionsWithoutSession: Int {
+        let threads = Set(sessions.map { String($0.id.prefix(while: { $0 != "-" })) })
+        return mentions.count { !threads.contains($0.j["threadTs"].string) }
+    }
     var slackThread: JSON = .null
     var slackThreadError = ""
     var slackSelected = ""
@@ -559,7 +571,14 @@ final class AppModel {
             mergedPulls = pulls["merged"].array.map(PullRequest.init)
             pullsAccounts = pulls["accounts"].array.map(\.string)
             var byURL: [String: PullRequest] = [:]
-            for p in openPulls + reviewPulls + mergedPulls + pulls["closed"].array.map(PullRequest.init) where byURL[norm(p.url)] == nil { byURL[norm(p.url)] = p }
+            for p in openPulls + reviewPulls + mergedPulls + pulls["closed"].array.map(PullRequest.init) {
+                // GitHub returns canonical URLs. Keep normalization for
+                // links with a suffix, without filling Memo with every PR.
+                let url = p.url
+                let key = url.hasSuffix("/") || url.hasPrefix("/") || url.contains("?") || url.contains("#") ? norm(url) : url.lowercased()
+                if byURL[key] == nil { byURL[key] = p }
+            }
+            pullsByIssue = Dictionary(grouping: openPulls + mergedPulls, by: \.issueKey)
             pullsByURL = byURL
         }
     }
@@ -577,6 +596,7 @@ final class AppModel {
     /// The gh accounts the feed was read as (`accounts`): a PR by any of them is yours.
     private(set) var pullsAccounts: [String] = []
     private(set) var issues: [Issue] = []
+    @ObservationIgnored private var pullsByIssue: [String: [PullRequest]] = [:]
     @ObservationIgnored private var pullsByURL: [String: PullRequest] = [:]
     @ObservationIgnored private(set) var issuesByKey: [String: Issue] = [:]
     /// gh's github.com accounts (`/api/github/accounts`): the GitHub page's
@@ -1147,15 +1167,22 @@ final class AppModel {
     /// `fresh` (⇧⌘R) reads who you are and every name again.
     func loadSlack(quiet: Bool = false, fresh: Bool = false) async {
         guard let status = try? await API.get("/api/slack/status\(fresh ? "?refresh=1" : "")") else { return feedRead("slack", ok: false) }
-        slack = status
+        if slack != status { slack = status }
         guard slack["configured"].bool else { return feedRead("slack", ok: true) }
-        do { mentions = try await API.get("/api/slack/mentions")["mentions"].array.map(Mention.init) } catch {
+        do {
+            let have = feedStamps["slack"] ?? ""
+            let out = try await API.get("/api/slack/mentions?have=\(API.q(have))")
+            if !out["same"].bool {
+                mentions = out["mentions"].array.map(Mention.init)
+                newestMention = mentions.lazy.map(\.ts).max() ?? 0
+                feedStamps["slack"] = out["stamp"].nonEmpty
+            }
+        } catch {
             if !quiet { say(error.localizedDescription, bad: true) }
             return feedRead("slack", ok: false)
         }
         feedRead("slack", ok: true)
-        let newest = mentions.map(\.ts).max() ?? 0
-        if slackSeen == 0 || (route == .slack && NSApp.isActive) { slackSeen = max(slackSeen, newest) }
+        if slackSeen == 0 || (route == .slack && NSApp.isActive) { slackSeen = max(slackSeen, newestMention) }
     }
 
     /// The Inbox page's tab: asks, decisions or activity.
@@ -1420,7 +1447,10 @@ final class AppModel {
 
     func session(forIssue key: String) -> Session? { boardSessions.first { $0.issueKey == key } }
 
-    func pulls(forIssue key: String) -> [PullRequest] { (openPulls + mergedPulls).filter { $0.issueKey == key } }
+    func pulls(forIssue key: String) -> [PullRequest] {
+        _ = pulls
+        return pullsByIssue[key] ?? []
+    }
 
     func servers(for s: Session) -> [DevServer] {
         let dir = s.task["worktree"].nonEmpty ?? (s.j["workdir"].string != defaultWorkdir ? s.j["workdir"].string : "")
@@ -1622,13 +1652,21 @@ final class AppModel {
         loading.insert(name)
         defer { loading.remove(name) }
         let account = name == "pulls" ? pullsAccount : "", gen = pullsGen
-        let query = [refresh ? "refresh=1" : "", account.isEmpty ? "" : "account=\(API.q(account))"].filter { !$0.isEmpty }.joined(separator: "&")
+        let have = feedStamps[name] ?? ""
+        let query = ["have=\(API.q(have))", refresh ? "refresh=1" : "", account.isEmpty ? "" : "account=\(API.q(account))"].filter { !$0.isEmpty }.joined(separator: "&")
         // The account changed while this feed was on its way: read the new one instead.
         let switched = { name == "pulls" && gen != self.pullsGen }
         do {
             // A CLI-login source runs its CLI a dozen times a load: a big Modal workspace takes over 30 seconds.
-            let out = try await API.request("GET", "/api/sources/\(name)\(query.isEmpty ? "" : "?" + query)", timeout: SourceKind(rawValue: name)?.cli == nil ? 30 : 120)
+            let out = try await API.request("GET", "/api/sources/\(name)?\(query)", timeout: SourceKind(rawValue: name)?.cli == nil ? 30 : 120)
             if switched() { Task { await self.load(name) }; return }
+            if out["same"].bool {
+                errors[name] = nil
+                feedRead(name, ok: true)
+                return
+            }
+            // A stale answer must keep reporting the error until a good read.
+            feedStamps[name] = out["stale"].nonEmpty == nil ? out["stamp"].nonEmpty : nil
             switch name {
             case "pulls": pulls = out
             case "linear": linear = out
