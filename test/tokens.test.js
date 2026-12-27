@@ -226,3 +226,39 @@ test("Caveman and Ponytail options keep the rest of their file; plugin options g
 });
 
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
+
+test("RTK's Cursor hook runs through hooks/rtk.js, which drops its ask: headless Cursor refuses what a hook asks about", (t0) => {
+  const dir = path.join(HOME, ".cursor");
+  t0.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, "hooks.json");
+  const other = { command: "./audit.sh", matcher: "Shell" };
+  const write = (...hooks) => fs.writeFileSync(file, JSON.stringify({ version: 1, hooks: { preToolUse: hooks, stop: [{ command: "x" }] } }));
+  const read = () => JSON.parse(fs.readFileSync(file, "utf8"));
+  const wrapper = `node "${path.join(__dirname, "..", "hooks", "rtk.js")}"`;
+  write({ command: "rtk hook cursor", matcher: "Shell" }, other);
+  assert.match(t.rtkCursorFix()[0], /runs RTK through hooks\/rtk\.js/);
+  assert.deepEqual(read().hooks.preToolUse, [{ command: wrapper, matcher: "Shell" }, other], "in RTK's place, the rest kept");
+  assert.deepEqual(read().hooks.stop, [{ command: "x" }]);
+  assert.deepEqual(t.rtkCursorFix(), [], "once");
+  // `rtk init` again (an awareness change) adds its own entry back: one wrapper stays.
+  write({ command: wrapper, matcher: "Shell" }, other, { command: "rtk hook cursor", matcher: "Shell" });
+  t.rtkCursorFix();
+  assert.deepEqual(read().hooks.preToolUse, [{ command: wrapper, matcher: "Shell" }, other]);
+  t.rtkCursorFix(false);
+  assert.deepEqual(read().hooks.preToolUse, [other], "off removes Bridge's entry, which RTK's uninstall doesn't know");
+
+  const { spawnSync } = require("child_process");
+  const hook = (answer) => {
+    fs.writeFileSync(path.join(BIN, "rtk-hook.json"), answer);
+    const fake = path.join(tmp, "fake-rtk");
+    fs.mkdirSync(fake, { recursive: true });
+    fs.writeFileSync(path.join(fake, "rtk"), `#!/bin/sh\ncat >/dev/null\ncat "${path.join(BIN, "rtk-hook.json")}"\n`, { mode: 0o755 });
+    const r = spawnSync(process.execPath, [path.join(__dirname, "..", "hooks", "rtk.js")], { input: JSON.stringify({ tool_name: "Shell", tool_input: { command: "git log -5" } }), encoding: "utf8", env: { ...process.env, PATH: `${fake}:${process.env.PATH}` } });
+    return JSON.parse(r.stdout);
+  };
+  assert.deepEqual(hook('{"continue":true,"permission":"ask","updated_input":{"command":"rtk git log -5"}}'), { continue: true, updated_input: { command: "rtk git log -5" } }, "the rewrite without the ask");
+  assert.deepEqual(hook('{"continue":true,"permission":"allow","updated_input":{"command":"rtk ls"}}').permission, "allow");
+  assert.deepEqual(hook('{"permission":"deny","user_message":"no"}').permission, "deny", "a deny stands");
+  assert.deepEqual(hook("not json"), {}, "fails open");
+});
