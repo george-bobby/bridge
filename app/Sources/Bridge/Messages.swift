@@ -92,12 +92,13 @@ import SwiftUI
     /// estimated heights, which can run far past the real content; it lays
     /// out for the offset it had, so the view lands below the last row and
     /// stays blank until a hand scroll. The second pass scrolls with the
-    /// rows there measured. A message rather than the empty `end` spacer, so
-    /// the target is a row the stack has to measure and draw.
+    /// rows there measured. A message, so the target is a row the stack has
+    /// to measure and draw; the space under it is the transcript's bottom
+    /// margin, so that's the end of the content.
     func toEnd(_ proxy: ScrollViewProxy? = nil, count n: Int? = nil) {
-        guard let p = proxy ?? self.proxy else { return }
         let n = n ?? count
-        let go = { if n > 0 { p.scrollTo(n - 1, anchor: .bottom) } else { p.scrollTo("end", anchor: .bottom) } }
+        guard let p = proxy ?? self.proxy, n > 0 else { return }
+        let go = { p.scrollTo(n - 1, anchor: .bottom) }
         go()
         DispatchQueue.main.async { go() }
     }

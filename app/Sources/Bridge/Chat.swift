@@ -358,23 +358,26 @@ private struct TranscriptScroll: View {
                             .equatable()
                             .background(FlashMark(flash: nav.flash, index: i))
                     }
-                    Color.clear.frame(height: 8.z).id("end")
                 }
                 .scrollTargetLayout()
-                .padding(.horizontal, narrow ? 16.z : 40.z).padding(.bottom, 28.z)
+                .padding(.horizontal, narrow ? 16.z : 40.z)
                 .frame(maxWidth: 920.z, alignment: .leading)
                 .frame(maxWidth: .infinity)
             }
             .scrollIndicators(.never)
-            // The top's air as a margin, not padding: a row scrolled to the top
-            // (a jump, the scroll position) sits below it, its highlight unclipped.
+            // The air above and below as margins, not padding or a spacer row: a
+            // row scrolled to the top (a jump, the scroll position) sits below
+            // the top one, its highlight unclipped; the last message scrolled to
+            // the bottom is the end of the content, where an `end` row the lazy
+            // stack never drew counted a guessed height of hundreds of points.
             .contentMargins(.top, 28.z, for: .scrollContent)
+            .contentMargins(.bottom, 62.z, for: .scrollContent)
             .environment(\.transcriptSelection, selection)
             .background(SelectionAnchor(selection: selection))
             .background(WheelWatch(nav: nav))
             .scrollPosition(id: Binding(get: { nav.top }, set: { v in if nav.top != v { nav.top = v } }), anchor: .top)
             .onScrollGeometryChange(for: Bool.self) { g in
-                g.contentOffset.y + g.containerSize.height >= g.contentSize.height - 24
+                g.visibleRect.maxY >= g.contentSize.height + g.contentInsets.bottom - 24
             } action: { _, bottom in
                 nav.bottomChanged(bottom)
             }
