@@ -9,7 +9,7 @@ A memory is a durable fact a future agent here would otherwise get wrong. Apply 
 5. The index: one line per memory, `- [Title](file.md) — hook`, the hook its one-sentence `description` that tells a reader whether to open it, under a few `#` headings, well under 200 lines.
 6. Never keep a secret.
 
-Each proposal is a whole file in `{{DIR}}/.proposed/`:
+Each proposal is a whole file in `{{DIR}}/.proposed/`, with `cleanup: true` in its frontmatter (approving it keeps what it replaces in the Trash):
 
 - Amend: the memory's name with its new text (frontmatter `name`, `description`, `metadata.type`).
 - Delete: the memory's name, frontmatter `name`, `description` saying why it goes and `action: delete`, no body.

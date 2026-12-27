@@ -55,11 +55,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             if let s = model.sessions.first(where: { $0.id.contains("web-131") }) { pages += ["tools", "tools-open", "tools-full"].map { ($0, .session(s.id)) } }
             if let s = model.sessions.first(where: { $0.id.contains("1732530002") }) { pages.append(("tools-live", .session(s.id))) }
             // The demo search chat's artifacts (or BRIDGE_SNAPSHOT_CHAT's): its cards, each format in its tab, one beside the chat,
-            // one edited while open; `artifact-<format>` (svg, image, pdf), `artifact-explain` (the panel orchestrator's latest,
+            // one edited while open; `artifact-<format>` (svg, image, pdf), `artifact-code` (its source), `artifact-version` (its first version), `artifact-explain` (the panel orchestrator's latest,
             // opened from its card into this chat), `artifacts-open` (each of its rows on the Artifacts page clicked in turn, back on
             // the page each time, another chat in front and this one beside it) and `artifact-arrives` (a real stub turn shows a new one while the chat is open) when BRIDGE_SNAPSHOT_PAGES asks.
             if let s = model.sessions.first(where: { $0.id == chat }) ?? model.sessions.first(where: { $0.id.contains("1732530004") }) {
-                let asked = (ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_PAGES"] ?? "").split(separator: ",").map(String.init).filter { ["artifact-svg", "artifact-image", "artifact-pdf", "artifact-explain", "artifacts-open", "artifact-arrives"].contains($0) }
+                let asked = (ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_PAGES"] ?? "").split(separator: ",").map(String.init).filter { ["artifact-svg", "artifact-image", "artifact-pdf", "artifact-explain", "artifacts-open", "artifact-arrives", "artifact-code", "artifact-version"].contains($0) }
                 pages += (["artifact-card", "artifact", "artifact-mermaid", "artifact-markdown", "artifact-split", "artifact-edit"] + asked).map { ($0, .session(s.id)) }
             }
             if let o = model.sessions.filter(\.isOrchestrator).max(by: { $0.j["messages"].int < $1.j["messages"].int }) { pages += [("project", .project(o.project)), ("git", .git(o.project))] }
@@ -220,11 +220,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                         for _ in 0..<100 where !model.panes.contains(where: { $0.tab.hasPrefix("art-") }) { try? await Task.sleep(nanoseconds: 200_000_000) }
                         try? await Task.sleep(nanoseconds: 3_000_000_000)
                     }
-                    let format = ["artifact", "artifact-split", "artifact-edit"].contains(name) ? "html" : String(name.dropFirst(9))
+                    let format = ["artifact", "artifact-split", "artifact-edit", "artifact-code", "artifact-version"].contains(name) ? "html" : String(name.dropFirst(9))
                     if name != "artifact-card", name != "artifact-explain", let a = model.artifacts(id).first(where: { $0.format == format }) {
                         if name == "artifact-split" { model.openArtifactBeside(id, a.id) } else { model.openArtifact(id, a.id) }
                         try? await Task.sleep(nanoseconds: 5_000_000_000)   // CDN libraries load
                         if name == "artifact-edit" { editDemoArtifact(a); try? await Task.sleep(nanoseconds: 2_000_000_000) }
+                        // Its source (Code), and its first version picked (the funnel chat has two: BRIDGE_SNAPSHOT_CHAT=t-241127-checkout-funnel).
+                        if let page = model.artifactPages.existing(id, a.id) {
+                            if name == "artifact-code" { page.setCode(true); try? await Task.sleep(nanoseconds: 3_000_000_000) }
+                            if name == "artifact-version", let first = page.versions.first { page.pick(first.n); try? await Task.sleep(nanoseconds: 3_000_000_000) }
+                        }
                         // What Share and Open in Browser hand out, beside the PNG.
                         if let url = ArtifactDocument.standalone(a), url.pathExtension == "html" { try? FileManager.default.removeItem(atPath: "\(dir)/\(name).html"); try? FileManager.default.copyItem(at: url, to: URL(fileURLWithPath: "\(dir)/\(name).html")) }
                     }

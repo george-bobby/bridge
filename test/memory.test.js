@@ -215,7 +215,7 @@ test("Clean up's proposals: delete, merge and a new index approve and discard wi
   // The index names a file the merge removes and one nobody proposed.
   propose("MEMORY.md", "# Git\n- [Stash](project-stash.md) — no stash\n- [Race](project-stash-race.md) — x\n- [Ghost](project-ghost.md) — x\n");
   assert.equal(memory.pending().find((p) => p.name === "MEMORY.md").problem, "Lists project-stash-race.md, project-ghost.md, which aren't memories");
-  propose("MEMORY.md", "# Git\n- [Stash](project-stash.md) — Never git stash with parallel workers\n");
+  propose("MEMORY.md", "---\ncleanup: true\n---\n# Git\n- [Stash](project-stash.md) — Never git stash with parallel workers\n");
   byName = Object.fromEntries(memory.pending().map((p) => [p.name, p]));
   assert.deepEqual([byName["MEMORY.md"].action, byName["MEMORY.md"].title, byName["MEMORY.md"].problem], ["index", "MEMORY.md", ""]);
   assert.throws(() => memory.approve(id, "MEMORY.md", "- [Ghost](project-ghost.md) — x\n"), /lists project-ghost\.md, which isn't a memory/);
@@ -263,10 +263,16 @@ test("what a clean-up deletes or merges away goes to one Trash folder per Approv
   assert.equal(bins().length, 1, "one folder for the whole Approve All");
   assert.deepEqual(out.trashed, [path.join(trash, bins()[0])]);
   const bin = out.trashed[0];
-  assert.deepEqual(fs.readdirSync(bin).sort(), ["Where these came from.txt", "project-a.md", "project-c.md"]);
-  assert.match(fs.readFileSync(path.join(bin, "project-c.md"), "utf8"), /Body of project-c\.md/, "the file as it was");
   const dir = memory.dirOf(id);
-  assert.equal(fs.readFileSync(path.join(bin, "Where these came from.txt"), "utf8"), `Each memory here came from:\nproject-a.md: ${path.join(dir, "project-a.md")}\nproject-c.md: ${path.join(dir, "project-c.md")}\n`);
+  assert.deepEqual(fs.readdirSync(bin).sort(), ["MEMORY.md", "Where these came from.txt", "project-a.md", "project-b.md", "project-c.md"]);
+  assert.match(fs.readFileSync(path.join(bin, "MEMORY.md"), "utf8"), /\(project-a\.md\)[^\n]*\n[^\n]*\(project-b\.md\)[^\n]*\n[^\n]*\(project-c\.md\)/, "the index from before the Approve All");
+  assert.match(fs.readFileSync(path.join(bin, "project-b.md"), "utf8"), /Body of project-b\.md/, "the merge's kept memory as it was");
+  assert.match(fs.readFileSync(path.join(bin, "project-c.md"), "utf8"), /Body of project-c\.md/, "the file as it was");
+  const before = " (the version before the clean-up)";
+  assert.equal(
+    fs.readFileSync(path.join(bin, "Where these came from.txt"), "utf8"),
+    `Each memory here came from:\nMEMORY.md: ${path.join(dir, "MEMORY.md")}${before}\nproject-a.md: ${path.join(dir, "project-a.md")}\nproject-b.md: ${path.join(dir, "project-b.md")}${before}\nproject-c.md: ${path.join(dir, "project-c.md")}\n`,
+  );
   assert.deepEqual(["project-a.md", "project-c.md"].map((n) => fs.existsSync(path.join(dir, n))), [false, false]);
   memory.discard(id, "project-odd.md");
 
@@ -275,8 +281,17 @@ test("what a clean-up deletes or merges away goes to one Trash folder per Approv
   assert.equal(memory.approve(id, "project-d.md").trashed.startsWith(path.join(trash, `Bridge memory ${id} `)), true);
   assert.equal(bins().length, 2);
   propose("project-b.md", topic("project-b", "B, trimmed", "Shorter."));
-  assert.equal(memory.approve(id, "project-b.md").trashed, "");
+  assert.equal(memory.approve(id, "project-b.md").trashed, "", "an agent's ordinary amend keeps no copy");
   assert.equal(bins().length, 2);
+
+  // A clean-up's trim keeps the version it replaces, and the index, in a folder of its own.
+  propose("project-b.md", topic("project-b", "B, trimmed again", "Shortest.").replace("metadata:", "cleanup: true\nmetadata:"));
+  const trim = memory.approve(id, "project-b.md").trashed;
+  assert.deepEqual(fs.readdirSync(trim).sort(), ["MEMORY.md", "Where these came from.txt", "project-b.md"]);
+  assert.match(fs.readFileSync(path.join(trim, "project-b.md"), "utf8"), /Shorter\./);
+  assert.doesNotMatch(memory.read(id, "project-b.md").text, /cleanup:/, "the memory keeps no clean-up mark");
+  assert.match(memory.read(id, "MEMORY.md").text, /— B, trimmed again$/m);
+  assert.equal(bins().length, 3);
 
   // No Trash to move it to: the approve fails and nothing changes.
   propose("project-new.md", "---\nname: project-new\ndescription: Gone\naction: delete\n---\n");

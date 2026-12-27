@@ -157,6 +157,14 @@ opens beside its chat by itself when that chat is on screen, which is what
 `bridge artifact` tells the agent; otherwise its card and the Artifacts page
 hold it, so it never covers a pane you're using.
 
+A version is a reply's edits, not every write: the agent edits a file many
+times a turn, and a copy per save would number half-written states. Bridge
+copies it when it's shown and when a turn ends with it changed, as Claude
+counts one version per update; in between, the tab follows the file live as
+the newest, being edited. The copies sit beside `artifacts/`, where the
+session can't write, so a version is what was there, not what an agent made
+of it later.
+
 They live on a page of their own under Overview, not in the sidebar: a
 sidebar group of every artifact grew with each chat, pushed Projects down and
 had to start folded to stay out of the way, while a page groups them by chat
