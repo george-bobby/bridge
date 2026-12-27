@@ -256,44 +256,63 @@ test("per-project automation: saved per project, rendered for its workers, expor
   assert.equal(JSON.parse(fs.readFileSync(path.join(DATA, "projects.json"), "utf8")).find((p) => p.id === project.id).auto, undefined);
 });
 
-test("a project's agent: its workers are pinned to it, its orchestrator follows it and picking one there sets it", async () => {
+test("a project's agents: new workers start on the workers' pick, its orchestrator on its own, and its composer sets that one", async () => {
   const project = (await api("GET", "/api/projects")).projects.find((p) => !p.root);
-  assert.equal(project.agent, "", "Settings' default until set");
-  assert.equal((await api("POST", `/api/projects/${project.id}`, { agent: "gpt" })).status, 400);
-  assert.equal((await api("POST", `/api/projects/${project.id}`, { agent: "codex" })).project.agent, "codex");
-  const stored = () => JSON.parse(fs.readFileSync(path.join(DATA, "projects.json"), "utf8")).find((p) => p.id === project.id).agent;
-  assert.equal(stored(), "codex");
+  const none = { agent: "", model: "" };
+  assert.deepEqual(project.agents, { orchestrator: none, worker: none }, "Settings' default until set");
+  const set = (agents) => api("POST", `/api/projects/${project.id}`, { agents });
+  assert.equal((await set({ worker: { agent: "gpt" } })).status, 400);
+  assert.equal((await set({ worker: { model: "gpt-5" } })).status, 400, "a model goes with its agent");
+  assert.match((await set({ worker: { agent: "codex", model: "gpt-9" } })).error, /Codex has no model "gpt-9"/);
+  assert.deepEqual((await set({ worker: { agent: "codex", model: "gpt-5" } })).project.agents, { orchestrator: none, worker: { agent: "codex", model: "gpt-5" } });
+  const stored = () => JSON.parse(fs.readFileSync(path.join(DATA, "projects.json"), "utf8")).find((p) => p.id === project.id).agents;
+  assert.deepEqual(stored(), { worker: { agent: "codex", model: "gpt-5" } }, "only the role picked");
 
+  const opts = async (id) => (await api("GET", `/api/runs/${id}`)).run.opts;
   const t = await spawnTask("on codex", "Work on Codex.\nstub:report=ready-for-review", { start: false });
-  assert.equal((await api("GET", `/api/runs/${t.taskId}`)).run.opts.agent, "codex", "spawned without --agent: pinned to the project's");
+  assert.deepEqual([(await opts(t.taskId)).agent, (await opts(t.taskId)).agentModel], ["codex", "gpt-5"], "spawned without --agent: the workers' agent and model, pinned");
+  const luna = await spawnTask("on luna", "Named model.\nstub:report=ready-for-review", { start: false, model: "gpt-6-luna" });
+  assert.equal((await opts(luna.taskId)).agentModel, "gpt-6-luna", "--agent-model wins");
   const named = await spawnTask("on claude", "Named.\nstub:report=ready-for-review", { start: false, opts: { agent: "claude" } });
-  assert.equal((await api("GET", `/api/runs/${named.taskId}`)).run.opts.agent, "claude", "a named agent wins");
+  assert.equal((await opts(named.taskId)).agent, "claude", "a named agent wins");
+  const devin = await spawnTask("on devin", "Named.\nstub:report=ready-for-review", { start: false, opts: { agent: "devin" } });
+  assert.equal((await opts(devin.taskId)).agentModel, "", "never the workers' Codex model");
 
+  // The orchestrator keeps Settings' until it has its own pick.
   const orchId = (await api("POST", `/api/projects/${project.id}/orchestrator`)).runId;
-  const effective = async () => (await api("POST", `/api/runs/${orchId}/opts`, { opts: {} })).effective.agent;
-  assert.equal(await effective(), "codex");
-  // Picking an agent in the orchestrator's composer sets the project's.
-  const picked = await api("POST", `/api/runs/${orchId}/opts`, { opts: { agent: "claude", model: "sonnet" } });
-  assert.equal(picked.effective.agent, "claude");
-  assert.equal(picked.opts.agent, undefined, "never pinned on the orchestrator");
-  assert.equal(picked.opts.model, "sonnet");
-  assert.equal(stored(), "claude");
-  const orch = (await api("GET", `/api/runs/${orchId}`)).run;
-  assert.ok(orch.messages.some((m) => m.phase === "agent" && /from Codex to Claude/.test(m.text)), "the switch is announced");
-  // Sending with the agent it already runs on changes nothing.
-  await api("POST", `/api/runs/${orchId}/opts`, { opts: { agent: "claude", effort: "low" } });
-  assert.equal(stored(), "claude");
+  const effective = async () => (await api("POST", `/api/runs/${orchId}/opts`, { opts: {} })).effective;
+  assert.equal((await effective()).agent || "claude", "claude");
+  const picked = await set({ orchestrator: { agent: "codex", model: "gpt-6-luna" } });
+  assert.deepEqual(picked.project.agents.orchestrator, { agent: "codex", model: "gpt-6-luna" });
+  assert.deepEqual([(await effective()).agent, (await effective()).agentModel], ["codex", "gpt-6-luna"]);
+  let orch = (await api("GET", `/api/runs/${orchId}`)).run;
+  assert.ok(orch.messages.some((m) => m.phase === "agent" && /from Claude to Codex/.test(m.text)), "the switch is announced");
+
+  // Picking in the orchestrator's composer sets the project's pick, never the chat's.
+  const chose = await api("POST", `/api/runs/${orchId}/opts`, { opts: { agent: "claude", model: "sonnet" } });
+  assert.deepEqual([chose.effective.agent, chose.effective.model], ["claude", "sonnet"]);
+  assert.deepEqual([chose.opts.agent, chose.opts.model], [undefined, undefined], "never pinned on the orchestrator");
+  assert.deepEqual(stored().orchestrator, { agent: "claude", model: "sonnet" });
+  assert.deepEqual(stored().worker, { agent: "codex", model: "gpt-5" }, "the workers' pick is its own");
+  await api("POST", `/api/runs/${orchId}/opts`, { opts: { model: "opus" } });
+  assert.deepEqual(stored().orchestrator, { agent: "claude", model: "opus" }, "a model alone is the project's too");
+  // Sending with the agent and model it already runs on changes nothing.
+  await api("POST", `/api/runs/${orchId}/opts`, { opts: { agent: "claude", model: "opus", effort: "low" } });
+  assert.deepEqual(stored().orchestrator, { agent: "claude", model: "opus" });
+  assert.equal((await effective()).effort, "low", "effort stays the chat's");
   // `bridge agent <orchestrator> <agent>` goes the same way.
   const switched = await api("POST", `/api/runs/${orchId}/agent`, { agent: "codex", model: "gpt-5" });
   assert.equal(switched.model, "gpt-5");
-  assert.equal(stored(), "codex");
-  assert.equal((await api("GET", `/api/runs/${t.taskId}`)).run.opts.agent, "codex");
-  assert.equal((await api("GET", `/api/runs/${orchId}`)).run.opts.agent, undefined);
+  assert.deepEqual(stored().orchestrator, { agent: "codex", model: "gpt-5" });
+  orch = (await api("GET", `/api/runs/${orchId}`)).run;
+  assert.equal(orch.opts.agent, undefined);
+  assert.equal((await opts(t.taskId)).agent, "codex", "a worker never moves mid-task");
 
-  assert.equal((await api("POST", `/api/projects/${project.id}`, { agent: "" })).project.agent, "");
+  assert.deepEqual((await set({ orchestrator: null, worker: { agent: "" } })).project.agents, { orchestrator: none, worker: none });
   assert.equal(stored(), undefined, "back to Settings' default");
-  assert.equal((await effective()) || "claude", "claude");
-  for (const id of [t.taskId, named.taskId]) await api("POST", `/api/runs/${id}/archive`, {});
+  assert.equal((await effective()).agent || "claude", "claude");
+  assert.equal((await opts(t.taskId)).agentModel, "gpt-5", "its pinned model stays");
+  for (const id of [t.taskId, luna.taskId, named.taskId, devin.taskId]) await api("POST", `/api/runs/${id}/archive`, {});
 });
 
 test("a project's GitHub account and Linear team reach its workers", async () => {
@@ -900,6 +919,21 @@ test("an interrupted first Devin turn keeps its session: the message sent with t
   assert.equal(next.state, "done");
   const session = `dv-${stubLines(t.taskId).find((l) => l.argv).pid}`;
   assert.deepEqual(stubLines(t.taskId).filter((l) => l.rpc === "session/new" || l.rpc === "session/load").map((l) => [l.rpc, l.params.sessionId || ""]), [["session/new", ""], ["session/load", session]]);
+});
+
+test("a Devin turn takes a steer: a further prompt mid-turn, read with the turn's end, in the same reply", async () => {
+  const t = await spawnTask("devin steer", "stub:wait=3\nstub:report=ready-for-review", { opts: { agent: "devin", permissionMode: "bypassPermissions" } });
+  const replies = async () => (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "assistant");
+  await waitFor(async () => ((await replies()).at(-1)?.steps || []).some((s) => s.text === "Devin stub "), 10000, "mid-turn");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "mind the empty case", mode: "steer" })).steered, true);
+  await waitFor(idle(t.taskId), 15000, "idle");
+  const all = await replies();
+  assert.equal(all.length, 1, "no turn of its own");
+  assert.equal(all[0].state, "done");
+  assert.deepEqual(all[0].steps.find((s) => s.kind === "steer"), { kind: "steer", text: "mind the empty case", state: "read" });
+  assert.match(all[0].text, /Steered: mind the empty case/);
+  assert.deepEqual(stubLines(t.taskId).filter((l) => l.steer).map((l) => l.steer), ["mind the empty case"], "sent into the turn once");
+  assert.equal(argvOf(t.taskId).length, 1, "one process");
 });
 
 test("a chat's thinking level and fast mode reach the agent: Claude's --effort and fastMode, Codex's turn/start", async () => {
@@ -1645,7 +1679,7 @@ test("a chat tuned otherwise while its process waits on a terminal queues for a 
   assert.notEqual(first, second);
 });
 
-test("steers Codex refuses, its turn over first, go in as the next turns, in the order sent", async () => {
+test("steers Codex refuses, its turn over first, go in together as the next turn, in the order sent", async () => {
   const t = await spawnTask("codex late steer", "stub:wait=5\nstub:steerlate", { opts: { agent: "codex" } });
   await waitFor(() => fs.existsSync(ENV.STUB_LOG) && stubLines(t.taskId).some((l) => l.rpc === "turn/start"), 10000, "the turn running");
   assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "one more thing", mode: "steer" })).steered, true);
@@ -1653,12 +1687,13 @@ test("steers Codex refuses, its turn over first, go in as the next turns, in the
   await waitFor(() => stubLines(t.taskId).some((l) => typeof l.prompt === "string" && l.prompt.includes("and another")), 20000, "the refused steers sent as turns");
   await waitFor(idle(t.taskId), 15000, "idle");
   const prompts = stubLines(t.taskId).filter((l) => typeof l.prompt === "string").map((l) => l.prompt);
-  assert.ok(prompts.findIndex((p) => p.includes("one more thing")) < prompts.findIndex((p) => p.includes("and another")), prompts.join(" | "));
+  const both = prompts.find((p) => p.includes("and another"));
+  assert.ok(both.indexOf("one more thing") >= 0 && both.indexOf("one more thing") < both.indexOf("and another"), prompts.join(" | "));
   const msgs = await messagesOf(t.taskId);
   const replies = msgs.filter((m) => m.role === "assistant");
   assert.ok(replies.length >= 2 && replies.every((m) => m.state === "done"), JSON.stringify(replies.map((m) => m.state)));
   assert.equal(replies[0].steps.find((x) => x.kind === "steer").state, "unread");
-  assert.ok(msgs.some((m) => m.role === "user" && m.text === "one more thing"));
+  assert.ok(msgs.some((m) => m.role === "user" && m.text === "[from Alex]\none more thing\n\n---\n\n[from Alex]\nand another"), "one turn for both");
 });
 
 test("resumed, Claude settles what the last process left before reading the prompt: no stray task, and the turn can still ask", async () => {
@@ -1912,16 +1947,29 @@ test("only a loopback Host gets an answer, GETs included", async () => {
   assert.equal((await fetch(`${URL_}/api/state`)).status, 200, "still up");
 });
 
-test("a follow-up sent mid-turn is queued and delivered after", async () => {
-  const t = await spawnTask("busy", "stub:wait=1\nstub:report=ready-for-review");
+test("bridge followup mid-turn steers into the running turn; --queue queues it for after, and each says which", async () => {
+  const t = await spawnTask("busy", "stub:wait=2\nstub:report=ready-for-review");
   await waitFor(async () => (await api("GET", "/api/state")).jobs.running.includes(t.taskId), 5000);
-  const r = cli("followup", t.taskId, "also handle the empty case");
+  let r = cli("followup", t.taskId, "also handle the empty case");
   assert.equal(r.code, 0, r.err);
-  assert.match(r.out, /queued/);
-  await waitFor(async () => {
-    const run = (await api("GET", `/api/runs/${t.taskId}`)).run;
-    return run.messages.some((m) => m.role === "user" && m.text === "also handle the empty case");
-  }, 15000, "delivered");
+  assert.match(r.out, /^steered \(\d+ characters\): read at the worker's next step/);
+  r = cli("followup", t.taskId, "--queue", "then tag the release");
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /^queued \(id \w+\): goes with the worker's next turn/);
+  await waitFor(async () => (await api("GET", `/api/runs/${t.taskId}`)).run.messages.some((m) => m.role === "user" && m.text === "then tag the release"), 15000, "the queued one delivered after");
+  await waitFor(idle(t.taskId), 15000, "idle");
+  const [first] = (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "assistant");
+  assert.deepEqual(first.steps.find((x) => x.kind === "steer"), { kind: "steer", text: "also handle the empty case", state: "read" }, "the steer in the first turn");
+});
+
+test("a Cursor worker can't take a steer: bridge followup queues it, and says why", async () => {
+  const t = await spawnTask("cursor busy", "stub:wait=3\nstub:report=ready-for-review", { opts: { agent: "cursor" } });
+  await waitFor(running(t.taskId), 5000, "running");
+  const r = cli("followup", t.taskId, "and the docs");
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /^queued \(id \w+; not steered: Cursor can't take a message mid-turn\): goes with the worker's next turn/);
+  await waitFor(async () => stubLines(t.taskId).some((l) => l.prompt === "and the docs"), 15000, "its next turn");
+  await waitFor(idle(t.taskId), 10000, "idle");
 });
 
 const running = (id) => async () => (await api("GET", "/api/state")).jobs.running.includes(id);
@@ -1956,7 +2004,7 @@ test("a steer read only after the turn's result keeps the turn open for it", asy
   assert.equal(all[0].steps.find((s) => s.kind === "steer").state, "read");
 });
 
-test("queued messages: listed, edited, removed, then each runs as its own turn", async () => {
+test("queued messages: listed, edited, removed, then all go as one turn", async () => {
   const t = await spawnTask("queuey", "stub:wait=3\nstub:report=ready-for-review");
   await waitFor(running(t.taskId), 5000, "running");
   const a = await api("POST", `/api/runs/${t.taskId}/followup`, { text: "first queued", mode: "queue" });
@@ -1968,33 +2016,146 @@ test("queued messages: listed, edited, removed, then each runs as its own turn",
   assert.equal((await api("DELETE", `/api/runs/${t.taskId}/queue/${a.id}`)).ok, true);
   assert.equal((await api("DELETE", `/api/runs/${t.taskId}/queue/${a.id}`)).ok, false, "already gone");
   assert.deepEqual((await api("GET", `/api/runs/${t.taskId}`)).queue.map((q) => q.text), ["second, edited", "third queued"]);
-  await waitFor(async () => {
-    const run = (await api("GET", `/api/runs/${t.taskId}`)).run;
-    return run.messages.some((m) => m.role === "user" && m.text === "third queued");
-  }, 30000, "both delivered");
-  const users = (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "user").map((m) => m.text).slice(1);
-  assert.deepEqual(users, ["second, edited", "third queued"], "one turn each, the removed one never sent");
+  await waitFor(async () => (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "user").length > 1, 30000, "delivered");
   await waitFor(idle(t.taskId), 15000, "idle");
+  const users = (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "user").map((m) => m.text).slice(1);
+  assert.deepEqual(users, ["[from Alex]\nsecond, edited\n\n---\n\n[from Alex]\nthird queued"], "one turn, in order, the removed one never sent");
 });
 
-test("queued messages go out one per turn, in order, each only once the turn before has ended", async () => {
+test("three queued follow-ups start one turn, once the turn before has ended; yours and the orchestrator's each say who sent them", async () => {
   const t = await spawnTask("queue order", "stub:wait=2\nstub:report=ready-for-review");
+  const orch = (await api("POST", `/api/projects/${(await api("GET", "/api/projects")).projects.find((p) => p.path === REPO).id}/orchestrator`, {})).runId;
   await waitFor(running(t.taskId), 5000, "running");
-  for (const text of ["first queued", "second queued"]) assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text, mode: "queue" })).queued, true, text);
-  await waitFor(async () => (await api("GET", `/api/runs/${t.taskId}`)).run.messages.some((m) => m.role === "user" && m.text === "second queued"), 30000, "both delivered");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "first queued", mode: "queue" })).queued, true);
+  const o = cliAs({ BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: orch }, "followup", t.taskId, "--queue", "from the lead");
+  assert.equal(o.code, 0, o.err);
+  assert.match(o.out, /^queued \(id \w+, 2 in line\): goes with the worker's next turn/);
+  assert.deepEqual((await api("GET", `/api/runs/${t.taskId}`)).queue.map((q) => [q.text, q.from || "you"]), [["first queued", "you"], ["from the lead", "orchestrator"]]);
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "third queued", mode: "queue" })).queued, true);
+  await waitFor(async () => (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "user").length > 1, 30000, "delivered");
   await waitFor(idle(t.taskId), 15000, "idle");
-  const users = (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "user").map((m) => m.text).slice(1);
-  assert.deepEqual(users, ["first queued", "second queued"]);
   const lines = stubLines(t.taskId);
   const starts = lines.filter((l) => l.argv);
   const exitOf = (s) => lines.find((l) => l.exit && l.pid === s.pid);
-  assert.equal(starts.length, 3, "the turn, then one per queued message");
-  starts.forEach((s, i) => {
-    assert.ok(exitOf(s), `turn ${i} ended`);
-    if (i) assert.ok(s.at >= exitOf(starts[i - 1]).at, `turn ${i} started after turn ${i - 1} had exited`);
-  });
-  const prompts = lines.filter((l) => l.prompt != null).slice(1).map((l) => [l.pid, l.prompt]);
-  assert.deepEqual(prompts, [[starts[1].pid, "first queued"], [starts[2].pid, "second queued"]], "each in a turn of its own");
+  assert.equal(starts.length, 2, "the turn, then one for all three");
+  assert.ok(starts[1].at >= exitOf(starts[0]).at, "after the turn before had exited");
+  const prompts = lines.filter((l) => l.prompt != null).slice(1).map((l) => l.prompt);
+  assert.deepEqual(prompts, ["[from Alex]\nfirst queued\n\n---\n\n[from the orchestrator]\nfrom the lead\n\n---\n\n[from Alex]\nthird queued"]);
+});
+
+test("an orchestrator replaces or withdraws only its own queued follow-up, logged; a long one sent on stdin arrives intact", async () => {
+  const t = await spawnTask("corrections", "stub:wait=3\nstub:report=ready-for-review");
+  const orch = (await api("POST", `/api/projects/${(await api("GET", "/api/projects")).projects.find((p) => p.path === REPO).id}/orchestrator`, {})).runId;
+  const as = (args, input) => {
+    const r = spawnSync(process.execPath, [path.join(ROOT, "bin", "bridge"), ...args], { env: { ...ENV, BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: orch }, input, encoding: "utf8" });
+    return { code: r.status, out: r.stdout, err: r.stderr };
+  };
+  await waitFor(running(t.taskId), 5000, "running");
+  const mine = await api("POST", `/api/runs/${t.taskId}/followup`, { text: "yours alone", mode: "queue" });
+  const idOf = (r) => /id (\w+)/.exec(r.out)[1];
+  const typo = idOf(as(["followup", t.taskId, "--queue", "use the old store"]));
+  const test = idOf(as(["followup", t.taskId, "--queue", "just a test"]));
+  const long = `Read all of this. ${"0123456789".repeat(500)} The end.`;
+  const sent = as(["followup", t.taskId, "--queue", "-"], long);
+  assert.equal(sent.code, 0, sent.err);
+  let r = as(["followup", t.taskId, "--replace", typo, "-"], "use the new store");
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /^replaced: /);
+  // Arguments that would turn a correction into a plain send, or an empty answer into an approval, stop before anything goes.
+  for (const [args, input, why] of [
+    [["followup", t.taskId, "fallback", "--file"], undefined, /--file needs a path/],
+    [["followup", t.taskId, "--replace", "", "corrected"], undefined, /usage|followup <id>/],
+    [["followup", t.taskId, "--withdraw", ""], undefined, /usage|followup <id>/],
+    [["decide", "d-none", "-"], "", /no answer given/],
+  ]) {
+    const bad = as(args, input);
+    assert.equal(bad.code, 1, args.join(" "));
+    assert.match(bad.err, why, args.join(" "));
+  }
+  r = as(["followup", t.taskId, "--withdraw", test]);
+  assert.equal(r.code, 0, r.err);
+  assert.match(r.out, /^withdrawn: /);
+  r = as(["followup", t.taskId, "--withdraw", mine.id]);
+  assert.equal(r.code, 3, "refused: not its own");
+  assert.match(r.err, /^bridge: nothing was withdrawn: no follow-up \w+ of yours is queued/);
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { withdraw: typo })).status, 409, "the app edits the queue, not this");
+  assert.deepEqual((await api("GET", `/api/runs/${t.taskId}`)).queue.map((q) => q.text), ["yours alone", "use the new store", long]);
+  await waitFor(async () => (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "user").length > 1, 30000, "delivered");
+  await waitFor(idle(t.taskId), 15000, "idle");
+  const prompt = stubLines(t.taskId).filter((l) => l.prompt != null).pop().prompt;
+  assert.equal(prompt, `[from Alex]\nyours alone\n\n---\n\n[from the orchestrator]\nuse the new store\n\n---\n\n[from the orchestrator]\n${long}`);
+  const said = eventsOf(t.taskId).filter((e) => /^followup-/.test(e.name)).map((e) => e.name);
+  assert.deepEqual(said, ["followup-replaced", "followup-withdrawn"]);
+});
+
+test("steers sent close together reach the turn as one, in order, each saying who sent it; ⌘↩ stays queued however long the turn runs", async () => {
+  const t = await spawnTask("many steers", "stub:wait=4\nstub:report=ready-for-review");
+  const orch = (await api("POST", `/api/projects/${(await api("GET", "/api/projects")).projects.find((p) => p.path === REPO).id}/orchestrator`, {})).runId;
+  await waitFor(running(t.taskId), 5000, "running");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "for later, mine", mode: "queue" })).queued, true);
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "use the new API", mode: "steer" })).steered, true);
+  assert.match(cliAs({ BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: orch }, "followup", t.taskId, "rebase onto origin/main before you push").out, /^steered/);
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "and keep the old one working", mode: "steer" })).steered, true);
+  const steer = await waitFor(async () => ((await replies(t.taskId))[0].steps || []).find((s) => s.kind === "steer"), 5000, "one steer");
+  const both = "[from Alex]\nuse the new API\n\n---\n\n[from the orchestrator]\nrebase onto origin/main before you push\n\n---\n\n[from Alex]\nand keep the old one working";
+  assert.equal(steer.text, both);
+  assert.deepEqual((await api("GET", `/api/runs/${t.taskId}`)).queue.map((q) => q.text), ["for later, mine"], "⌘↩ still waits");
+  await waitFor(async () => (await replies(t.taskId)).length === 2 && (await idle(t.taskId)()), 30000, "the queued one as the next turn");
+  const [first, next] = await replies(t.taskId);
+  assert.equal(first.steps.filter((s) => s.kind === "steer").length, 1, "one steer for all three");
+  assert.equal(first.steps.find((s) => s.kind === "steer").state, "read");
+  assert.deepEqual(stubLines(t.taskId).filter((l) => l.prompt === both).length, 1, "written to the session once");
+  assert.equal(next.state, "done");
+  assert.equal((await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "user").pop().text, "for later, mine");
+});
+
+test("interrupt and send, and ↑ on a queued message: it goes first, the rest of the queue with it in one turn, every part keeping its sender", async () => {
+  const t = await spawnTask("interrupt all", "stub:wait=30");
+  const orch = (await api("POST", `/api/projects/${(await api("GET", "/api/projects")).projects.find((p) => p.path === REPO).id}/orchestrator`, {})).runId;
+  await waitFor(running(t.taskId), 5000, "running");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "queued first", mode: "queue" })).queued, true);
+  const qid = /id (\w+)/.exec(cliAs({ BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: orch }, "followup", t.taskId, "--queue", "the lead's, sent now").out)[1];
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/queue/${qid}/send`)).interrupted, true);
+  const prompts = () => stubLines(t.taskId).filter((l) => typeof l.prompt === "string").map((l) => l.prompt);
+  await waitFor(() => prompts().length === 2, 15000, "the next turn");
+  assert.equal(prompts()[1], "[from the orchestrator]\nthe lead's, sent now\n\n---\n\n[from Alex]\nqueued first");
+  assert.equal((await replies(t.taskId))[0].state, "stopped");
+  assert.deepEqual((await api("GET", `/api/runs/${t.taskId}`)).queue, []);
+  // ⌥↩ with a steer just gathered: the interrupt first, the steer behind it, nothing lost.
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "mind the tests", mode: "steer" })).steered, true);
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "stop, do this instead", mode: "interrupt" })).interrupted, true);
+  await waitFor(() => prompts().length === 3, 15000, "the turn after the interrupt");
+  assert.equal(prompts()[2], "[from Alex]\nstop, do this instead\n\n---\n\n[from Alex]\nmind the tests");
+  await api("POST", `/api/runs/${t.taskId}/stop`);
+  await waitFor(idle(t.taskId), 10000, "idle");
+});
+
+test("you steer a message you queued from the strip: out of the queue, into the running turn, nothing stopped", async () => {
+  const t = await spawnTask("steer from the strip", "stub:wait=3\nstub:report=ready-for-review");
+  await waitFor(running(t.taskId), 5000, "running");
+  const q = await api("POST", `/api/runs/${t.taskId}/followup`, { text: "on second thought, now", mode: "queue" });
+  assert.equal(q.queued, true);
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/queue/${q.id}/steer`)).steered, true);
+  assert.deepEqual((await api("GET", `/api/runs/${t.taskId}`)).queue, [], "out of the queue");
+  assert.match((await api("POST", `/api/runs/${t.taskId}/queue/${q.id}/steer`)).error, /already gone out/);
+  await waitFor(idle(t.taskId), 15000, "idle");
+  const all = await replies(t.taskId);
+  assert.equal(all.length, 1, "no turn of its own");
+  assert.deepEqual(all[0].steps.find((x) => x.kind === "steer"), { kind: "steer", text: "on second thought, now", state: "read" });
+  assert.equal(all[0].state, "done", "the turn ran on");
+});
+
+test("a queued message steered in but refused goes back to the queue as it was: ahead of the rest, still the orchestrator's", async () => {
+  const t = await spawnTask("codex refuses a queued one", "stub:wait=5\nstub:steerlate", { opts: { agent: "codex" } });
+  const orch = (await api("POST", `/api/projects/${(await api("GET", "/api/projects")).projects.find((p) => p.path === REPO).id}/orchestrator`, {})).runId;
+  await waitFor(() => fs.existsSync(ENV.STUB_LOG) && stubLines(t.taskId).some((l) => l.rpc === "turn/start"), 10000, "the turn running");
+  const qid = /id (\w+)/.exec(cliAs({ BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: orch }, "followup", t.taskId, "--queue", "steer me").out)[1];
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "and mine", mode: "queue" })).queued, true);
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/queue/${qid}/steer`, { turn: "m-older" })).status, 409, "not the turn the strip showed");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/queue/${qid}/steer`, {})).steered, true);
+  await waitFor(() => stubLines(t.taskId).some((l) => typeof l.prompt === "string" && l.prompt.includes("and mine")), 20000, "the next turn");
+  await waitFor(idle(t.taskId), 15000, "idle");
+  assert.equal(stubLines(t.taskId).filter((l) => typeof l.prompt === "string").pop().prompt, "[from the orchestrator]\nsteer me\n\n---\n\n[from Alex]\nand mine");
 });
 
 test("a message never jumps the queue, even when nothing runs to drain it", async () => {
@@ -2006,14 +2167,13 @@ test("a message never jumps the queue, even when nothing runs to drain it", asyn
   await waitFor(idle(t.taskId), 5000, "idle");
   assert.deepEqual((await api("GET", `/api/runs/${t.taskId}`)).queue.map((q) => q.text), ["older"]);
   const r = await api("POST", `/api/runs/${t.taskId}/followup`, { text: "newer", mode: "queue" });
-  assert.equal(r.queued, true, "it waits behind the older one");
+  assert.equal(r.queued, false, "it goes, with the older one ahead of it");
   const users = async () => (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "user").map((m) => m.text).slice(1);
   await waitFor(async () => (await users()).length, 10000, "the queue moves");
-  assert.deepEqual(await users(), ["older"], "the older one went first");
-  assert.deepEqual((await api("GET", `/api/runs/${t.taskId}`)).queue.map((q) => q.text), ["newer"]);
+  assert.deepEqual(await users(), ["[from Alex]\nolder\n\n---\n\n[from Alex]\nnewer"], "the older one first, the newer with it");
   // A send with no mode waits its turn too.
   assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "newest" })).queued, true);
-  assert.deepEqual((await api("GET", `/api/runs/${t.taskId}`)).queue.map((q) => q.text), ["newer", "newest"]);
+  assert.deepEqual((await api("GET", `/api/runs/${t.taskId}`)).queue.map((q) => q.text), ["newest"]);
   await api("POST", `/api/runs/${t.taskId}/stop`);
   await waitFor(idle(t.taskId), 10000, "idle");
 });
@@ -2300,8 +2460,38 @@ test("a report rewritten with nothing new isn't relayed again; a new status is",
   await new Promise((r) => setTimeout(r, 800));
   assert.equal(await relays(), 1, "rewritten report not relayed");
 
+  // A new TL;DR, same status, nothing to act on: no orchestrator turn; it rides with the next one.
+  const turns = async () => (((await api("GET", `/api/runs/${orch}`)).run || {}).messages || []).filter((m) => m.role === "assistant").length;
+  const before = await turns();
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "stub:tldr=Pushed the fix; CI runs." })).ok, true);
+  await waitFor(() => eventsOf(t.taskId).some((e) => e.name === "relay-quiet"), 15000, "a quiet relay");
+  await new Promise((r) => setTimeout(r, 800));
+  assert.equal(await relays(), 1, "no relay turn");
+  assert.equal(await turns(), before, "the orchestrator not woken");
+  // A new question wakes it, the quiet one riding along.
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "stub:tldr=CI is green.\nstub:question=Merge it now?" })).ok, true);
+  const woke = await waitFor(async () => (((await api("GET", `/api/runs/${orch}`)).run || {}).messages || []).filter((m) => m.role === "relay" && m.text.includes(t.taskId)).at(1), 15000, "the question relayed");
+  assert.match(woke.text, /Pushed the fix; CI runs\.[\s\S]*---[\s\S]*CI is green\.[\s\S]*open questions: 1/);
+  await waitFor(idle(orch), 15000, "orchestrator idle");
+
+  // A note that rides along never opens a turn: a message that must go alone (a slash command) goes first, and the note waits.
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "stub:tldr=Rebased." })).ok, true);
+  await waitFor(() => eventsOf(t.taskId).filter((e) => e.name === "relay-quiet").length === 2, 15000, "a second quiet relay");
+  await waitFor(idle(t.taskId), 15000, "worker idle");
+  const before2 = stubLines(orch).filter((l) => typeof l.prompt === "string").length;
+  assert.equal((await api("POST", `/api/runs/${orch}/followup`, { text: "/review" })).ok, true);
+  await waitFor(idle(orch), 15000, "orchestrator idle");
+  await new Promise((r) => setTimeout(r, 800));
+  const sent = stubLines(orch).filter((l) => typeof l.prompt === "string").slice(before2).map((l) => l.prompt);
+  assert.equal(sent.length, 1, sent.join(" | "));
+  assert.match(sent[0], /^\/review/, "the slash command alone, the quiet note not a turn of its own");
+  assert.equal((await api("POST", `/api/runs/${orch}/followup`, { text: "where are we?" })).ok, true);
+  await waitFor(async () => stubLines(orch).filter((l) => typeof l.prompt === "string").length > before2 + 1, 15000, "the next turn");
+  assert.match(stubLines(orch).filter((l) => typeof l.prompt === "string").pop().prompt, /Rebased\.[\s\S]*where are we\?/, "the note rides with it");
+  await waitFor(idle(orch), 15000, "orchestrator idle");
+
   assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "stub:report=blocked" })).ok, true);
-  await waitFor(async () => (await relays()) === 2, 15000, "new status relayed");
+  await waitFor(async () => (await relays()) === 3, 15000, "new status relayed");
 });
 
 test("restart: a worker lost mid-turn is reported and resumable; reports written while down are caught up", async () => {

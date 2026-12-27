@@ -58,7 +58,7 @@ struct Tour {
 
     @MainActor static var home: Tour {
         Tour(id: "home", steps: [
-            TourStep(anchor: nil, title: "Welcome to Bridge", text: "Bridge runs Claude Code, Codex, Cursor and Devin on your tasks, each in its own git worktree. Here's where things are."),
+            TourStep(anchor: nil, title: "Welcome to Bridge", text: "Bridge runs your agents on your tasks, each in its own git worktree. Here's where things are."),
             TourStep(anchor: "side.new", title: "New task", text: "Describe the work, or paste a Slack or Linear link. The orchestrator plans it, or a session starts on it right away\(keys("new-task"))."),
             TourStep(anchor: "side.search", title: "Search", text: "Find any chat, pull request, issue, setting or command\(keys("palette"))."),
             TourStep(anchor: "side.inbox", title: "Inbox", text: "What needs you before a chat can go on, and the to-dos only you can do. Answer one and its session carries on."),
@@ -122,7 +122,7 @@ struct Tour {
             TourStep(anchor: "compose.editor", title: "New task", text: "Say what you want done, or paste a Slack or Linear link. @ adds a file, # a session, / a skill."),
             TourStep(anchor: "compose.project", title: "Project", text: "The repository the work happens in."),
             TourStep(anchor: "compose.modes", title: "Plan or start", text: "Plan with the orchestrator: it writes the brief and picks the agent. Start it now: a session starts on your text as it is."),
-            TourStep(anchor: "compose.import", title: "Import a chat", text: "Carry on a chat you began in Claude Code, Codex, Cursor or Devin."),
+            TourStep(anchor: "compose.import", title: "Import a chat", text: "Carry on a chat you began with one of your agents."),
             TourStep(anchor: "compose.send", title: "Send", text: "⌘↩ sends it: to the orchestrator to plan, or straight to a new session."),
             TourStep(anchor: nil, title: "Try one", text: "Try it puts a starter task in the box. Read it, change it if you like, then send it yourself."),
         ]) { _ in Walkthrough.shared.fill = composePrompt }

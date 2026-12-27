@@ -472,6 +472,10 @@ struct ModelPanel: View {
     let pick: (AgentKind, String, [String: Any]) -> Void
     let tune: ([String: Any]) -> Void
     let close: () -> Void
+    /// Off in Settings › Projects: the agent and model alone (thinking, fast mode
+    /// and the window are each chat's), no row checked while it follows Settings.
+    var tuning = true
+    var checks = true
     @StateObject private var query = Box("")
     @StateObject private var tab = Box("")
     @StateObject private var hi = Box(0)
@@ -562,8 +566,10 @@ struct ModelPanel: View {
             Hairline()
             list(entries, items)
             Hairline()
-            ModelTuning(item: model.modelItem(agent, modelId), agent: agent, modelId: modelId, effort: effort, fast: fast, window: window, tune: tune)
-            Hairline()
+            if tuning {
+                ModelTuning(item: model.modelItem(agent, modelId), agent: agent, modelId: modelId, effort: effort, fast: fast, window: window, tune: tune)
+                Hairline()
+            }
             KeyHints(hints: [("↑↓", "model"), ("←→", "agent"), ("↩", "select"), ("esc", "close")])
                 .padding(.horizontal, 12.z).frame(height: 32.z)
         }
@@ -653,7 +659,7 @@ struct ModelPanel: View {
             .frame(maxWidth: .infinity).padding(.vertical, 40.z)
         case .item(let i, let m):
             Button { choose(m) } label: {
-                PickRow(title: m.label, subtitle: m.hint, checked: m.agent == agent && (m.modelId == modelId || m.variants.contains { $0.id == modelId }), highlighted: hi.v == i) {
+                PickRow(title: m.label, subtitle: m.hint, checked: checks && m.agent == agent && (m.modelId == modelId || m.variants.contains { $0.id == modelId }), highlighted: hi.v == i) {
                     AgentMark(agent: m.agent, size: 18)
                 } trail: {
                     if m.fast { Image(systemName: "bolt").font(T.ui(10, .medium)).foregroundStyle(T.text3) }
@@ -1556,7 +1562,7 @@ struct PromptEditor: View {
         return ranked.prefix(30).map { s in
             let key = s.issueKey
             let tag = key.isEmpty ? String(s.title.lowercased().replacingOccurrences(of: #"[^a-z0-9]+"#, with: "-", options: .regularExpression).trimmingCharacters(in: CharacterSet(charactersIn: "-")).prefix(32)) : key
-            let agent = s.isOrchestrator ? model.defaultAgent(project: s.project) : AgentKind.of(s.j["agent"].nonEmpty ?? model.defaultAgent(project: s.project).rawValue)
+            let agent = s.isOrchestrator ? model.defaultAgent(project: s.project, orchestrator: true) : AgentKind.of(s.j["agent"].nonEmpty ?? model.defaultAgent(project: s.project).rawValue)
             let bits = [key, s.isOrchestrator ? "Orchestrator" : s.status.label, model.project(s.project)?.name ?? "", Fmt.ago(s.updatedAt)].filter { !$0.isEmpty }
             return TriggerItem(id: s.id, lead: .session(s), title: s.title, subtitle: bits.joined(separator: " · "), trailing: agent.rawValue, insert: "#\(tag.isEmpty ? s.id : tag) ", session: s)
         }
@@ -1744,12 +1750,11 @@ struct ComposePage: View {
     /// The page starts a worker now (a link, or Start it now) rather than asking the orchestrator.
     var starts: Bool { direct.v || link != nil }
 
-    /// The project's agent, with Settings' model when it's the same agent (else that agent's default).
+    /// The project's workers' agent and model (`AppModel.projectPick`).
     func projectAgent() {
-        let d = model.config["followup"]
-        let a = model.defaultAgent(project: project.v)
-        agent.v = a.rawValue
-        modelId.v = a == .claude ? d["model"].string : a.rawValue == (d["agent"].nonEmpty ?? "claude") ? d["agentModel"].string : ""
+        let p = model.projectPick(project.v)
+        agent.v = p.agent.rawValue
+        modelId.v = p.model
     }
     var empty: Bool { text.v.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && items.v.isEmpty }
 
@@ -1911,7 +1916,7 @@ struct ComposePage: View {
                     .transition(.opacity)
             } else {
                 HStack(spacing: 6.z) {
-                    AgentMark(agent: model.defaultAgent(project: project.v), size: 14)
+                    AgentMark(agent: model.defaultAgent(project: project.v, orchestrator: true), size: 14)
                     Text("The orchestrator chooses the agent").font(T.ui(11.5)).foregroundStyle(T.text3)
                 }
                 .padding(.horizontal, 6.z)

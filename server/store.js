@@ -105,21 +105,33 @@ function sanitizeJobOpts(patch) {
 }
 
 /** What a job in this chat actually runs with: chat picks over its project's
- *  agent over Settings defaults over the built-ins. An orchestrator always runs
- *  on its project's agent, so it and the workers it spawns match. */
-function jobOpts(config, run) {
+ *  agent and model for its role (orchestrator or worker) over Settings
+ *  defaults over the built-ins. An orchestrator's agent and model are always
+ *  its project's, so its composer and Settings › Projects show one pick. */
+function jobOpts(config, run, { fresh = false } = {}) {
   const base = { ...DEFAULT_JOB_OPTS, ...((config && config.followup) || {}) };
   if (!run) return base;
   const projects = require("./projects");
+  const orchestrator = run.kind === "orchestrator" || projects.isOrchestrator(run.runId);
   const p = projects.get(projects.of(run));
-  // Another agent's model must not follow it here: the CLI's own default instead.
-  if (p && p.agent) {
-    if (p.agent !== (base.agent || "claude")) base.agentModel = "";
-    base.agent = p.agent;
-  }
+  const pick = p ? p.agents[orchestrator ? "orchestrator" : "worker"] : {};
   const own = { ...(run.opts || {}) };
-  if (run.kind === "orchestrator" || projects.isOrchestrator(run.runId)) delete own.agent;
-  return { ...base, ...own };
+  if (orchestrator) for (const k of ["agent", "model", "agentModel"]) delete own[k];
+  const keyOf = (agent) => ((agent || "claude") === "claude" ? "model" : "agentModel");
+  // A chat that names its agent but no model for it (a worker from before
+  // projects picked models) keeps what it ran, never its project's model; one
+  // being made now (`fresh`: `harness.pinWorker`) takes it. An agent picked
+  // with no model runs its own default, as its Default row says; Claude has
+  // none, so Settings'.
+  const legacy = !fresh && own.agent && own[keyOf(own.agent)] === undefined;
+  const role = pick.agent && !legacy ? { agent: pick.agent, ...(pick.model || pick.agent !== "claude" ? { [keyOf(pick.agent)]: pick.model || "" } : {}) } : {};
+  // Another agent's model must not follow it here: the CLI's own default instead.
+  const onto = (under, over) => {
+    const out = { ...under, ...over };
+    if ((out.agent || "claude") !== (under.agent || "claude") && over.agentModel === undefined) out.agentModel = "";
+    return out;
+  };
+  return onto(onto(base, role), own);
 }
 
 /**

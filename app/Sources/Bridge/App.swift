@@ -28,7 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         var list: [(String, Route)] = [("home", .home), ("board", .board), ("sessions", .sessions), ("archived", .sessions), ("artifacts", .artifacts), ("pulls", .pulls), ("linear", .linear), ("vercel", .vercel), ("incidents", .incidents), ("granola", .granola), ("datadog", .datadog), ("modal", .modal), ("aws", .aws), ("inbox", .inbox)]
         // Inbox tabs: `inbox` (the first), `inbox-<tab>` for each after it.
         list += InboxTab.allCases.dropFirst().map { ("inbox-\($0.rawValue)", .inbox) }
-        list += [("memory", .memory), ("memory-project", .memory), ("schedules", .schedules), ("schedule-edit", .schedules), ("schedule-new", .schedules), ("slack", .slack), ("usage", .usage), ("settings", .settings), ("compose", .compose), ("settings-general", .settings), ("settings-agents", .settings), ("agents-updating", .settings), ("agents-restarting", .settings), ("agent-config", .settings), ("agent-config-error", .settings), ("agent-config-changed", .settings), ("settings-rules", .settings), ("settings-servers", .settings), ("settings-skills", .settings), ("skill-edit", .settings), ("settings-plugins", .settings), ("settings-tokens", .settings), ("settings-savers", .settings), ("servers-mcp", .settings), ("mcp-tools", .settings), ("mcp-add", .settings), ("settings-sources", .settings), ("settings-projects", .settings), ("settings-connect", .settings), ("connect-qr", .settings), ("settings-shortcuts", .settings), ("settings-advanced", .settings), ("settings-docs", .settings), ("restart", .settings), ("restart-owed", .settings)]
+        list += [("memory", .memory), ("memory-project", .memory), ("schedules", .schedules), ("schedule-edit", .schedules), ("schedule-new", .schedules), ("slack", .slack), ("usage", .usage), ("settings", .settings), ("compose", .compose), ("settings-general", .settings), ("settings-agents", .settings), ("agents-updating", .settings), ("agents-restarting", .settings), ("agent-config", .settings), ("agent-config-error", .settings), ("agent-config-changed", .settings), ("settings-rules", .settings), ("settings-servers", .settings), ("settings-skills", .settings), ("skill-edit", .settings), ("settings-plugins", .settings), ("settings-tokens", .settings), ("settings-savers", .settings), ("servers-mcp", .settings), ("mcp-tools", .settings), ("mcp-add", .settings), ("settings-sources", .settings), ("settings-projects", .settings), ("projects-agents", .settings), ("settings-connect", .settings), ("connect-qr", .settings), ("settings-shortcuts", .settings), ("settings-advanced", .settings), ("settings-docs", .settings), ("restart", .settings), ("restart-owed", .settings)]
         let routes = list
         let browser = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_URL"]
         Task { @MainActor in
@@ -149,8 +149,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 model.snapshotLogins(name, feeds)
                 if name == "sources-out" || name == "sources-sso" { model.settingsPane = "sources" }
                 if name == "mcp-tools" || name == "mcp-add" { model.settingsPane = "servers" }
-                // Settings › MCP servers with the Workers' MCP picker open.
+                // Settings › MCP servers with the Workers' MCP picker open; Settings › Projects with the Workers' agent and model picker open.
                 if name == "servers-mcp" { model.settingsPane = "servers" }
+                if name == "projects-agents" { model.settingsPane = "projects" }
+                if name == "projects-agents" || ComposerData.shared.snapshotOpen == "role-worker" { ComposerData.shared.snapshotOpen = name == "projects-agents" ? "role-worker" : "" }
                 if name == "servers-mcp" || ComposerData.shared.snapshotOpen == "mcp-worker" { ComposerData.shared.snapshotOpen = name == "servers-mcp" ? "mcp-worker" : "" }
                 // Settings › Agents with Claude's config open in its editor (Config.swift `snapshot`).
                 if name.hasPrefix("agent-config") { model.settingsPane = "agents"; Task { await AgentConfigStore.shared.snapshot(name, model) } } else if AgentConfigStore.shared.open != nil { AgentConfigStore.shared.close() }
@@ -251,7 +253,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 }
                 if let rep { try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(name).png")) }
                 // A popover is a window of its own.
-                if name == "servers-mcp" || name == "tasks" || name == "memory-type" {
+                if name == "servers-mcp" || name == "tasks" || name == "memory-type" || name == "projects-agents" {
                     for w in NSApp.windows where w.isVisible && w.frame.width <= 800 {
                         guard let v = w.contentView?.superview ?? w.contentView, v.bounds.width > 200, let r = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { continue }
                         v.cacheDisplay(in: v.bounds, to: r)
