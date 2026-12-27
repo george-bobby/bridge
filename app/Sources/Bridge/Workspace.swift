@@ -78,7 +78,7 @@ struct Sidebar: View {
         let sources = SourceKind.allCases.filter(model.sourceShown)
         if !sources.isEmpty {
             let shut = folded.contains("sources")
-            SideHeader("Sources", folded: shut, toggle: { fold("sources") }) {
+            SideHeader("Feeds", folded: shut, toggle: { fold("sources") }) {
                 if shut && sources.contains(where: { !model.signedOut($0) && sourceHot($0) }) {
                     Circle().fill(T.red).frame(width: 5.z, height: 5.z).padding(.trailing, 7.z)
                 }
@@ -479,6 +479,7 @@ struct SlackView: View {
             if !model.slack["configured"].bool {
                 SlackSetup()
             } else {
+                ErrorBar(id: "slack")
                 HStack(spacing: 0) {
                     ScrollView {
                         LazyVStack(spacing: 0) {
@@ -615,7 +616,7 @@ struct SlackSetup: View {
         VStack(alignment: .leading, spacing: 14.z) {
             Image(systemName: "number").font(T.ui(26, .light)).foregroundStyle(T.text3)
             Text("Connect Slack").font(T.ui(16, .semibold))
-            Text("Bridge reads Slack as you, with a user token: no bot to invite and nothing to add to any channel. Create a small Slack app from the manifest once, install it to yourself, and paste its User OAuth Token (xoxp-…) into Settings › Sources › Slack.")
+            Text("Bridge reads Slack as you, with a user token: no bot to invite and nothing to add to any channel. Create a small Slack app from the manifest once, install it to yourself, and paste its User OAuth Token (xoxp-…) into Settings › Feeds › Slack.")
                 .font(T.ui(13)).foregroundStyle(T.text2).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8.z) {
                 Button { openURL("https://api.slack.com/apps?new_app=1") } label: { Label("Create the app", systemImage: "arrow.up.right") }.buttonStyle(LButton(.primary))

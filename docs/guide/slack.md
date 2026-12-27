@@ -10,7 +10,7 @@ Slack only issues tokens to an app, so you create a small one once and install i
 2. Pick your workspace and paste Bridge's manifest, [`docs/manifest.json`](../manifest.json) in Bridge's folder.
 3. Choose **Install to Workspace** and allow it. Some workspaces need an admin to approve new apps first; it's then approved once, for you.
 4. Copy the **User OAuth Token** (`xoxp-…`) from **OAuth & Permissions**.
-5. In Bridge, paste it in Settings › Sources › Slack, then **Save & restart**.
+5. In Bridge, paste it in Settings › Feeds › Slack, then **Save & restart**.
 
 ## What the scopes are for
 

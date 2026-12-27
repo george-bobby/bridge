@@ -3,7 +3,7 @@ import SwiftUI
 // MARK: - AWS
 //
 // The aws CLI's logins (server/aws.js, Logins.swift): for every profile
-// Settings › Sources › AWS reads (each signed in its own way: `aws login` or
+// Settings › Feeds › AWS reads (each signed in its own way: `aws login` or
 // SSO), what's running (EC2, ECS, RDS, EKS) and the CloudWatch alarms that
 // are firing, in its region or the regions Settings picks; the header narrows
 // to one profile and one region. A profile whose login ended says so above
@@ -55,8 +55,8 @@ struct AWSView: View {
     var body: some View {
         VStack(spacing: 0) {
             PageHeader(title: "AWS", subtitle: subtitle, icon: SourceKind.aws.icon) { actions }
-            if let e = model.errors["aws"], !e.isEmpty { ErrorBar(text: e) }
-            if feed["signedIn"].bool, let e = serviceErrors { ErrorBar(text: e) }
+            ErrorBar(id: "aws")
+            ErrorBar(id: "aws.services")
             if feed["signedIn"].bool { ForEach(signedOut, id: \.self) { AWSSignedOutBar(profile: $0) } }
             content
         }
@@ -67,12 +67,6 @@ struct AWSView: View {
         guard let p = on.first else { return "" }
         if on.count > 1 { return "\(on.count) accounts" }
         return [p["alias"].nonEmpty ?? p["account"].string, p["role"].string].filter { !$0.isEmpty }.joined(separator: " · ")
-    }
-
-    /// The services that couldn't be read, and why.
-    var serviceErrors: String? {
-        let e = feed["errors"].object.sorted { $0.key < $1.key }
-        return e.isEmpty ? nil : "Couldn't read " + e.map { "\(AWSLink.name($0.key)): \($0.value.string)" }.joined(separator: "; ")
     }
 
     @ViewBuilder var actions: some View {

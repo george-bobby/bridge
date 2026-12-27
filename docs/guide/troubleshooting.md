@@ -31,8 +31,8 @@ Changes to `.env` (keys and overrides) apply when the server restarts: use **Sav
 
 ## GitHub shows nothing
 
-- Run `gh auth login`, then press ⇧⌘R (Reload Page Without Cache) in Settings › Sources › GitHub.
-- With several `gh` accounts, check what the GitHub page reads (All accounts, or one account, in its header) and the default in Settings › Sources › GitHub. A project's workers use the account set in Settings › Projects.
+- Run `gh auth login`, then press ⇧⌘R (Reload Page Without Cache) in Settings › Feeds › GitHub.
+- With several `gh` accounts, check what the GitHub page reads (All accounts, or one account, in its header) and the default in Settings › Feeds › GitHub. A project's workers use the account set in Settings › Projects.
 - An organization with an IP allow list drops out of GitHub's search without an error when `gh` reaches GitHub from an address it doesn't allow. Bridge runs the `gh` your login shell runs, in its `PATH`'s order: if your allowed route is a `gh` wrapper, put its folder first on your shell's `PATH` (as you would for a terminal), then restart the server.
 
 ## An agent is missing or not signed in
@@ -61,7 +61,9 @@ If the chat comes back a moment after you archived it, deleting its worktree fai
 
 Notifications need the installed app (`npm run app`). Allow them in System Settings › Notifications › Bridge, and check Settings › General › Notifications.
 
-## A source shows an error
+## A feed shows an error
+
+The bar at the top of its page says why; its close button hides it until the error changes or comes back after a clean read.
 
 - **Vercel, Modal, AWS say Signed out**: their CLI login expired or was revoked; Log in again runs it in the terminal panel. An AWS profile on SSO logs in with `aws sso login`; a Vercel team that says Needs SSO has its own Log in with SSO.
 - **Datadog**: set your site if it isn't `datadoghq.com`; the application key needs `monitors_read` and `error_tracking_read`.
@@ -72,7 +74,7 @@ Notifications need the installed app (`npm run app`). Allow them in System Setti
 
 ## A chat is slow or expensive
 
-A long chat sends its whole context with every call. Compact it from its context meter, check which MCP servers its sessions load (Settings › Servers), and start a new task for unrelated work. See [Tokens and usage](tokens.md).
+A long chat sends its whole context with every call. Compact it from its context meter, check which MCP servers its sessions load (Settings › MCP servers), and start a new task for unrelated work. See [Tokens and usage](tokens.md).
 
 ## Reporting a bug
 

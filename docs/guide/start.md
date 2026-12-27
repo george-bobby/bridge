@@ -12,7 +12,7 @@ Bridge itself runs on your Mac: a small Node server on `127.0.0.1` and the app t
 - Claude Code, signed in
 - The GitHub CLI, `gh`, signed in
 
-The other agents are optional (for Cursor, its agent CLI, `cursor-agent`): install and sign in to the ones you want workers on. Keys for Linear, Slack and the other sources are optional too (see [Sources](sources.md)).
+The other agents are optional (for Cursor, its agent CLI, `cursor-agent`): install and sign in to the ones you want workers on. Keys for Linear, Slack and the other feeds are optional too (see [Feeds](feeds.md)).
 
 ## Install
 
@@ -33,7 +33,7 @@ The server keeps running when the app is closed, and restarts if it stops. If th
 
 Bridge uses the logins already on your Mac and never asks for a password.
 
-- **GitHub**: run `gh auth login` in a terminal. Settings › Sources › GitHub then says "Signed in with gh". Bridge reads and opens pull requests as that account, and its branches start with your login.
+- **GitHub**: run `gh auth login` in a terminal. Settings › Feeds › GitHub then says "Signed in with gh". Bridge reads and opens pull requests as that account, and its branches start with your login.
 - **Claude Code**: run `claude` once and log in.
 - **Other agents**: log in to each one's CLI.
 
@@ -49,7 +49,7 @@ Settings › Agents lists the agents Bridge finds on your `PATH`, with their ver
 
 ## Find your way around
 
-- **Sidebar**: New task, Search, Home, Inbox, Sessions, Artifacts (every chart, diagram and write-up, by the chat that made it), Schedules, Memory, the sources you connected, pinned chats, your projects with their chats, and Settings. A click on the Sources or Pinned label folds it, as a project's chevron folds its chats; folded, Sources keeps a red dot while one of them has something failing or waiting on you. The gauge at the bottom is your plan usage.
+- **Sidebar**: New task, Search, Home, Inbox, Sessions, Artifacts (every chart, diagram and write-up, by the chat that made it), Schedules, Memory, the feeds you connected, pinned chats, your projects with their chats, and Settings. A click on the Feeds or Pinned label folds it, as a project's chevron folds its chats; folded, Feeds keeps a red dot while one of them has something failing or waiting on you. The gauge at the bottom is your plan usage.
 - **Home**: what needs you, what's running, pull requests that are failing or waiting on your review, your Linear issues and the dev servers running on your Mac.
 - **Inbox**: questions and approvals waiting on you. See [Inbox and relay](inbox.md).
 - **Sessions**: every worker as a card on a board, or as a list.
@@ -80,7 +80,7 @@ Every change merged to `main` is published as a release on GitHub. Bridge never 
 
 ## Where things live
 
-- `.env`: your keys and overrides, edited from Settings › Sources and Settings › Advanced
+- `.env`: your keys and overrides, edited from Settings › Feeds and Settings › Advanced
 - `data/`: chats, tasks, reports, memories and settings
 - `logs/`: the server's logs
 - Worktrees: beside each repository, in `<repo>-worktrees/<branch>`

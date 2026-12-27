@@ -519,7 +519,7 @@ async function handle(req, res) {
     }
   }
 
-  // --- Settings › Tokens and Savers: CodeBurn spend, the token savers and their options (server/tokens.js) ---
+  // --- Settings › Spend and Token savers: CodeBurn spend, the token savers and their options (server/tokens.js) ---
   if (p.startsWith("/api/tokens/")) {
     const tokens = require("./tokens");
     try {
@@ -674,7 +674,7 @@ async function handle(req, res) {
     }
   }
 
-  // --- Settings › Connect: Bridge on your phone through Paseo (server/paseo.js) ---
+  // --- Settings › Mobile: Bridge on your phone through Paseo (server/paseo.js) ---
   if (p === "/api/paseo" || p.startsWith("/api/paseo/")) {
     const paseo = require("./paseo");
     try {
@@ -688,7 +688,7 @@ async function handle(req, res) {
     }
   }
 
-  // --- Settings › Connect: the browser Inbox on your network (server/mobile.js) ---
+  // --- Settings › Mobile: the browser Inbox on your network (server/mobile.js) ---
   // Its code comes only from a POST, which sessions can't send (policy.js).
   if (p === "/api/mobile" || p.startsWith("/api/mobile/")) {
     const mobile = require("./mobile");

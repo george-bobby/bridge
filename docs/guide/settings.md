@@ -6,8 +6,8 @@ Settings opens in the window (`⌘,`, or Settings at the bottom of the sidebar),
 
 - **Theme**: light, dark, or follow macOS.
 - **Zoom**: the size of everything in the window, text and controls, from 75% to 200%; 100% by default. `⌘+`, `⌘-` and `⌘0` change it too (View › Zoom In, Zoom Out, Actual Size).
-- **Hide merged chats**: on by default. Merged chats leave their project in the sidebar; Sessions and `⌘K` still list them, and pinned ones stay pinned.
-- **Auto-archive merged chats**: archive a chat once its PR has been merged for the days you pick (up to 14), or Off. Its worktree stays.
+- **Hide chats once their PR merges**: on by default. A chat whose pull request has merged leaves its project in the sidebar; Sessions and `⌘K` still list it, and a pinned one stays pinned.
+- **Auto-archive chats after their PR merges**: archive a chat once its pull request has been merged for the days you pick (up to 14), or Off. Its worktree stays.
 - **Jump to the latest message when I send**: off by default, so sending keeps your place and the chat follows the reply only if you were already at the end.
 - **Show tool calls in full**: off by default, so a run of commands, reads, searches and thoughts folds into one line that counts them ("Ran 12 commands, read 5 files, 1 failed"); click it to see each one. Turn it on to see every tool call as it happens, in every chat at once. See [Workers and sessions](workers.md).
 - **Notifications**: the macOS notifications Bridge sends: when a session needs you, when a worker reports, when an agent proposes a memory, and the Dock badge. **System Settings** beside the title opens their banner style and sound.
@@ -17,7 +17,7 @@ Settings opens in the window (`⌘,`, or Settings at the bottom of the sidebar),
 ## Agents
 
 - **Installed agents**: the agents found on your `PATH`, each with its version and whether a newer one is out. **Check** looks for one, **Update** puts it in, and **Check all** and **Update all** beside the title do every agent. An update waits until none of that agent's turns is running and no process of it is still open for background work; while it installs, new turns of that agent wait until the update attempt ends (a few seconds, at most five minutes), then start on whatever version is installed: the new one, or the old one when the update failed. A turn already running keeps the version it started with. Claude, Codex, Cursor and Devin update through their own updaters; one installed with npm gets the newest release that's at least a week old, through your own npm settings, and the row says when a newer one follows. One installed with Homebrew is only offered, and one that came with an editor or another app says so and updates there. A failed check or update says why in its row, with **Retry**.
-- **Restart** on an agent's row restarts that agent for every chat on it, so each loads its MCP servers, plugins, skills and settings file again; other agents' chats carry on. Its new turns wait meanwhile, a turn it was in the middle of stops and picks up in the same session once it's back, and its background work stops. The row says "restarted" with how many turns it resumed. A new turn already loads everything fresh, so a restart only matters for chats that are running: when you add, remove or switch an MCP server, plugin, skill or token saver, or save an agent's settings file, while chats on it run, its row says it needs a restart (and Settings › Servers, Skills, Plugins and Savers show a banner with the button), until they've finished or you restart it.
+- **Restart** on an agent's row restarts that agent for every chat on it, so each loads its MCP servers, plugins, skills and settings file again; other agents' chats carry on. Its new turns wait meanwhile, a turn it was in the middle of stops and picks up in the same session once it's back, and its background work stops. The row says "restarted" with how many turns it resumed. A new turn already loads everything fresh, so a restart only matters for chats that are running: when you add, remove or switch an MCP server, plugin, skill or token saver, or save an agent's settings file, while chats on it run, its row says it needs a restart (and Settings › MCP servers, Skills, Plugins and Token savers show a banner with the button), until they've finished or you restart it.
 - **Update automatically**: on by default. Bridge checks every agent every 6 hours, and soon after it starts, either way; with this on it also puts the updates in by itself, except for an agent whose own settings turn its auto-update off. A row says "updated automatically" for a day afterwards.
 - **Config** opens an agent's own settings file to edit in Bridge: `~/.claude/settings.json` (Claude Code), `~/.codex/config.toml` (Codex), `~/.cursor/cli-config.json` (Cursor's agent CLI) or `~/.config/devin/config.json` (Devin). **Save** writes it only when it's valid JSON or TOML (Devin's file may have comments), keeps the copy it replaces beside it as `<name>.bridge.bak`, and won't overwrite a change made on disk while it was open: **Reload** shows that change, **Keep mine** saves yours over it. **Reveal in Finder** shows the file.
 - **New sessions start with**: the agent, model, thinking, context window (the largest each model offers, or its standard one) and permissions a new session gets. A project can run on another agent (Settings › Projects). A chat you change in its own pickers keeps its choices.
@@ -38,7 +38,7 @@ A project's own way of working a ticket (its team, its PR title format, a skill 
 
 Every agent's skills, yours or a project's, in the agent's own folders: edit one, create one, open its folder, or delete it (to the Trash).
 
-## Servers
+## MCP servers
 
 First, which of Claude's MCP servers Bridge's orchestrators and workers load (a project can pick its own in Projects), with what each choice costs a call. Then every agent's MCP servers, written to the agent's own config so it applies outside Bridge too: add or edit one, turn it on or off (Claude Code's per project, the others' everywhere), and see its status and tools. The editor closes as soon as you save; if an agent refuses the server, it opens again as you left it, with the reason (or, when another editor is open by then, the next time you open that one).
 
@@ -46,19 +46,19 @@ First, which of Claude's MCP servers Bridge's orchestrators and workers load (a 
 
 Each agent's plugins, through its own CLI: install, enable, disable and remove Claude Code's; remove Codex's and Devin's. Cursor's are listed read-only.
 
-## Tokens
+## Spend
 
 What the agents on this Mac spent. See [Tokens and usage](tokens.md).
 
-## Savers
+## Token savers
 
 The token savers (RTK, Caveman, Ponytail): switch each on for your agents, and set its options (the tabs beside the options' title pick the saver). See [Tokens and usage](tokens.md).
 
-## Sources
+## Feeds
 
-GitHub, Linear, Slack, Vercel, incident.io, Granola, Datadog, Modal and AWS, connected ones first: connect each one and choose which show in the sidebar. Vercel, Modal and AWS log in through their command-line tool (Log in, Log in again); Vercel picks its teams and **Share artifact pages to**, the team an artifact's Share publishes pages, SVG, images and PDFs to (Markdown and Mermaid go up as a secret gist; see [Artifacts](artifacts.md)); AWS picks its profiles and regions; a Vercel team that needs SSO and each AWS profile have their own Log in. See [Sources](sources.md) and [Connecting Slack](slack.md).
+GitHub, Linear, Slack, Vercel, incident.io, Granola, Datadog, Modal and AWS, connected ones first: connect each one and choose which show in the sidebar. Vercel, Modal and AWS log in through their command-line tool (Log in, Log in again); Vercel picks its teams and **Share artifact pages to**, the team an artifact's Share publishes pages, SVG, images and PDFs to (Markdown and Mermaid go up as a secret gist; see [Artifacts](artifacts.md)); AWS picks its profiles and regions; a Vercel team that needs SSO and each AWS profile have their own Log in. See [Feeds](feeds.md) and [Connecting Slack](slack.md).
 
-## Connect
+## Mobile
 
 Bridge on your phone through Paseo: pair a phone with a QR code (the pairing dialog links the Paseo app), and set up Bridge's own Paseo host on this Mac, with its plugin and its encrypted relay. See [Bridge on your phone](phone.md).
 

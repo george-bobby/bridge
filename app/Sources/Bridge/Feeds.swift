@@ -112,6 +112,39 @@ extension AppModel {
         UserDefaults.standard.set(h.sorted().joined(separator: ","), forKey: Sources.key)
         if shown { Task { if s == .slack { await loadSlack() } else { await load(s == .github ? "pulls" : s.rawValue) } } }
     }
+    /// What a feed page's `ErrorBar` says now, nil for nothing: the read's own
+    /// error (`id` is the feed's name), or a part of the feed that couldn't be
+    /// read while the rest did ("aws.services").
+    func feedError(_ id: String) -> String? {
+        let text: String
+        switch id {
+        case "pulls.failed":
+            // The whole read failing says so on its own bar.
+            guard errors["pulls"] == nil else { return nil }
+            text = pulls["failed"].array.map { "Couldn't read @\($0["login"].string): \($0["error"].string)" }.joined(separator: "; ")
+        case "vercel.blocked":
+            // Teams the login can't read for a reason other than SSO, in the CLI's words.
+            let blocked = vercel["blocked"].array
+            let teams = blocked.map { "\($0["team"].string): \($0["reason"].string)" }.joined(separator: "; ")
+            text = vercel["signedIn"].bool && !blocked.isEmpty ? "Can't read " + teams : ""
+        case "aws.services":
+            let e = aws["errors"].object.sorted { $0.key < $1.key }
+            let services = e.map { "\(AWSLink.name($0.key)): \($0.value.string)" }.joined(separator: "; ")
+            text = aws["signedIn"].bool && !e.isEmpty ? "Couldn't read " + services : ""
+        case "datadog.issues": text = datadog["errors"]["issues"].string
+        case "datadog.monitors": text = datadog["errors"]["monitors"].string
+        case "modal.containers": text = modal["errors"]["containers"].string
+        default: text = errors[id] ?? ""
+        }
+        return text.isEmpty ? nil : text
+    }
+    /// After a read of `feed`: a closed bar whose error changed or went away
+    /// shows again, so the next failure after a clean read is seen.
+    func reopenErrors(_ feed: String) {
+        for (id, text) in closedErrors where (id == feed || id.hasPrefix(feed + ".")) && feedError(id) != text {
+            closedErrors[id] = nil
+        }
+    }
     var vercelDeployments: [JSON] { vercel["deployments"].array }
     var awsAlarms: [JSON] { aws["alarms"].array }
     var alertingMonitors: [JSON] { datadog["monitors"].array.filter { $0["status"].string == "alert" && !$0["muted"].bool } }
@@ -158,8 +191,8 @@ struct VercelView: View {
     var body: some View {
         VStack(spacing: 0) {
             PageHeader(title: "Vercel", subtitle: feed["signedIn"].bool ? feed["user"].nonEmpty.map { "@\($0)" } ?? "" : "", icon: SourceKind.vercel.icon) { actions }
-            if let e = model.errors["vercel"], !e.isEmpty { ErrorBar(text: e) }
-            if feed["signedIn"].bool, !blocked.isEmpty { ErrorBar(text: blockedText) }
+            ErrorBar(id: "vercel")
+            ErrorBar(id: "vercel.blocked")
             if feed["signedIn"].bool { ForEach(teams.filter { $0["needsSso"].bool }, id: \.self) { VercelSSOBar(team: $0) } }
             content
         }
@@ -203,14 +236,6 @@ struct VercelView: View {
                 }
             }
         }
-    }
-}
-
-extension VercelView {
-    /// Teams the login can't read for a reason other than SSO, in the CLI's words.
-    var blocked: [JSON] { feed["blocked"].array }
-    var blockedText: String {
-        "Can't read " + blocked.map { "\($0["team"].string): \($0["reason"].string)" }.joined(separator: "; ")
     }
 }
 
@@ -334,7 +359,7 @@ struct IncidentsView: View {
     var body: some View {
         VStack(spacing: 0) {
             PageHeader(title: "incident.io", icon: SourceKind.incidents.icon)
-            if let e = model.errors["incidents"], !e.isEmpty { ErrorBar(text: e) }
+            ErrorBar(id: "incidents")
             if model.incidents.isNull {
                 EmptyState(icon: "flame", title: model.loading.contains("incidents") ? "Loading from incident.io…" : "Nothing loaded")
             } else if !model.incidents["configured"].bool {
@@ -400,7 +425,7 @@ struct IncidentRow: View {
 // MARK: Granola
 
 extension AppModel {
-    /// Granola's notes, only your own when Settings › Sources › Granola says so
+    /// Granola's notes, only your own when Settings › Feeds › Granola says so
     /// (and the server knew who you are: git's user.email).
     var granolaNotes: [JSON] {
         let all = granola["notes"].array
@@ -419,13 +444,13 @@ struct GranolaView: View {
     var body: some View {
         VStack(spacing: 0) {
             PageHeader(title: "Granola", icon: SourceKind.granola.icon)
-            if let e = model.errors["granola"], !e.isEmpty { ErrorBar(text: e) }
+            ErrorBar(id: "granola")
             if model.granola.isNull {
                 EmptyState(icon: "note.text", title: model.loading.contains("granola") ? "Loading from Granola…" : "Nothing loaded")
             } else if !model.granola["configured"].bool {
                 SourceSetup(kind: .granola, how: "In the Granola app: Settings › Connectors › API keys › Create new key (Business and Enterprise plans; on Enterprise an admin turns API access on first). Paste it as GRANOLA_API_KEY.")
             } else if notes.isEmpty {
-                EmptyState(icon: "note.text", title: "No notes yet", detail: model.granola["notes"].array.isEmpty ? "" : "Only my notes is on (Settings › Sources › Granola): the recent ones are all shared with you.")
+                EmptyState(icon: "note.text", title: "No notes yet", detail: model.granola["notes"].array.isEmpty ? "" : "Only my notes is on (Settings › Feeds › Granola): the recent ones are all shared with you.")
             } else {
                 HStack(spacing: 0) {
                     ScrollView {
@@ -528,8 +553,8 @@ struct DatadogView: View {
                     ], selection: $tab)
                 }
             }
-            if let e = model.errors["datadog"], !e.isEmpty { ErrorBar(text: e) }
-            if let e = model.datadog["errors"][tab == "errors" ? "issues" : "monitors"].nonEmpty { ErrorBar(text: e) }
+            ErrorBar(id: "datadog")
+            ErrorBar(id: tab == "errors" ? "datadog.issues" : "datadog.monitors")
             if model.datadog.isNull {
                 EmptyState(icon: "waveform.path.ecg", title: model.loading.contains("datadog") ? "Loading from Datadog…" : "Nothing loaded")
             } else if !model.datadog["configured"].bool {
@@ -641,8 +666,8 @@ struct ModalView: View {
     var body: some View {
         VStack(spacing: 0) {
             PageHeader(title: "Modal", subtitle: feed["signedIn"].bool ? feed["workspace"].string : "", icon: SourceKind.modal.icon) { actions }
-            if let e = model.errors["modal"], !e.isEmpty { ErrorBar(text: e) }
-            if let e = feed["errors"]["containers"].nonEmpty, tab == "containers" { ErrorBar(text: e) }
+            ErrorBar(id: "modal")
+            if tab == "containers" { ErrorBar(id: "modal.containers") }
             content
         }
     }

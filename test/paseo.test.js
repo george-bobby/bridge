@@ -1,5 +1,5 @@
 /**
- * Settings › Connect (server/paseo.js) through the fake paseo (test/paseo.js,
+ * Settings › Mobile (server/paseo.js) through the fake paseo (test/paseo.js,
  * BRIDGE_PASEO): Bridge's own host set up in data/paseo with the plugin from
  * this checkout, the plugin moved out of your own Paseo with its agents, a
  * second setup only reloading, and pairing against Bridge's host.

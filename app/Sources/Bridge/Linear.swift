@@ -48,7 +48,7 @@ struct LinearView: View {
                 displayButton
             }
             if filterCount > 0 { filterBar.transition(.opacity) }
-            if let e = model.errors["linear"], !e.isEmpty { ErrorBar(text: e) }
+            ErrorBar(id: "linear")
             if model.linear.isNull {
                 EmptyState(icon: "circle.lefthalf.filled", title: model.loading.contains("linear") ? "Loading from Linear…" : "Nothing loaded")
             } else if !model.linear["configured"].bool {

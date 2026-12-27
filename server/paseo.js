@@ -1,5 +1,5 @@
 /**
- * Settings › Connect: Bridge on your phone through Paseo. Bridge runs a Paseo
+ * Settings › Mobile: Bridge on your phone through Paseo. Bridge runs a Paseo
  * daemon of its own (home `data/paseo`, port 6768), so the Paseo app lists
  * Bridge as a host beside your own Paseo; its plugin (paseo/) shows every
  * chat there, and phones pair with it over Paseo's end-to-end encrypted

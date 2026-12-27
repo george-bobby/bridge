@@ -3,7 +3,7 @@ import CoreImage
 import CoreImage.CIFilterBuiltins
 import SwiftUI
 
-// Settings › Connect: Bridge on your phone through Paseo. Bridge runs a Paseo
+// Settings › Mobile: Bridge on your phone through Paseo. Bridge runs a Paseo
 // daemon of its own (its host), whose plugin (paseo/) shows every chat as a
 // Paseo chat; a phone pairs with it over Paseo's end-to-end encrypted relay by
 // scanning the QR code in `PairSheet`. The server side is server/paseo.js.
