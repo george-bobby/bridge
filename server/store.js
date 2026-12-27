@@ -538,7 +538,7 @@ function setLinks(id, links) {
 /** Every PR a chat links, in order: its own, its task's (a report may name several), then the ones you added; minus the ones you hid. */
 function prLinks(run, meta) {
   const links = run.links || {};
-  const all = [run.prUrl, ...String((meta && meta.prUrl) || "").match(/https?:\/\/[^\s<>"'`)\],]+/g) || [], ...(links.prs || [])].map(prLink).filter(Boolean);
+  const all = [run.prUrl, ...String((meta && meta.prUrl) || "").match(/https?:\/\/[^\s<>"'`)\],]+/g) || [], ...(meta?.prUrls || []), ...(links.prs || [])].map(prLink).filter(Boolean);
   const hidden = new Set((links.hidden || []).map((u) => u.toLowerCase()));
   return [...new Set(all)].filter((u) => !hidden.has(u.toLowerCase()));
 }

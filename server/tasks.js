@@ -242,6 +242,7 @@ const forOthers = (b) => FOR_OTHERS.test(String(b || "").split("\n")[0].replace(
 function parseReport(text) {
   const src = String(text || "");
   const fields = {};
+  let prUrls = [];
   let body = src;
   const fm = /^---\r?\n([\s\S]*?)\r?\n---\r?\n?/.exec(src);
   if (fm) {
@@ -251,7 +252,10 @@ function parseReport(text) {
       if (m) fields[m[1].toLowerCase()] = m[2].replace(/^["']|["']$/g, "").trim();
     }
     // A note after the link ("(merged)") would make the app open a wrong page and miss the PR's state.
-    if (fields.pr) fields.pr = firstUrl(fields.pr) || fields.pr;
+    if (fields.pr) {
+      prUrls = (fields.pr.match(/https?:\/\/[^\s<>"'`)\],]+/g) || []).map(firstUrl);
+      fields.pr = prUrls[0] || fields.pr;
+    }
   }
   const sections = {};
   let cur = "_lead";
@@ -291,6 +295,7 @@ function parseReport(text) {
   return {
     status,
     fields,
+    prUrls,
     tldr: pick("tldr", "tl;dr", "tl dr") || (sections._lead || "").trim().split("\n\n")[0] || "",
     // Only what's still open: a "None…" lead-in's bullets, statements and decisions already taken file nothing.
     questions: nothing(lead(pick("open questions", "questions"))) ? [] : bullets(pick("open questions", "questions")).filter(asksOpen),

@@ -15,7 +15,7 @@ the whole report contract:
 ---
 status: ready-for-review | needs-input | blocked | pushed-follow-up
 branch: <branch, if any>
-pr: <PR url, if any>
+pr: <all your PR URLs, space-separated, primary first>
 ---
 ## TL;DR
 3-5 plain sentences someone new to the task follows: what was asked or
