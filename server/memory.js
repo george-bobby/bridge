@@ -26,7 +26,7 @@ const fs = require("fs");
 const path = require("path");
 const env = require("./env");
 const projects = require("./projects");
-const { home, claudeDir, codexDir, ownsHome, putFile, upsertBlock } = require("./home");
+const { home, claudeDir, codexDir, ownsHome, putFile, upsertBlock, claudeImport } = require("./home");
 const { writeAtomic } = require("./text");
 
 const ROOT = path.join(env.dataDir, "memory");
@@ -494,7 +494,10 @@ function block(projectId) {
   } catch {
     return "";
   }
-  let index = readIndex(dir).trim();
+  // A line's title restates its file's name: the session gets the name and the hook.
+  let index = readIndex(dir)
+    .replace(/^- \[[^\]\n]*\]\(([^)\s]+)\)( — )?/gm, (_, file, hook) => `- ${file}${hook ? ": " : ""}`)
+    .trim();
   if (index.length > INDEX_CAP) index = `${index.slice(0, INDEX_CAP)}\n(index cut short)`;
   const head = `## This project's memory\nIts MEMORY.md, shared by every agent, is below: no need to read it. Topic files are in ${dir}: open one when its line bears on the task.`;
   return `${head}\n\n${index || "(empty so far)"}\n\n${(linked ? WHERE_TO_PROPOSE : HOW_TO_PROPOSE)(dir)}\n`;
@@ -511,7 +514,7 @@ function pointer() {
   return [
     "## Shared memory",
     "",
-    "Claude Code, Codex, Cursor and Devin share one memory per project, kept by Bridge. When you work in one of these folders, read its MEMORY.md index first and open the topic files beside it whose line bears on the task:",
+    "Claude Code, Codex, Cursor and Devin share one memory per project, kept by Bridge. When you work in one of these folders, read its MEMORY.md index first (unless your instructions already include it) and open the topic files beside it whose line bears on the task:",
     "",
     ...lines,
     "",
@@ -521,10 +524,10 @@ function pointer() {
 
 /**
  * Point every agent at the shared memory, wherever it is started:
- * Claude Code (and Devin, which reads it too) through ~/.claude/CLAUDE.md,
- * Codex through ~/.codex/AGENTS.md, Cursor through a user rule. Claude's own
- * auto memory is turned off, so it proposes like the rest instead of writing
- * a second memory under ~/.claude/projects. Idempotent; run at startup,
+ * Claude Code through a file ~/.claude/CLAUDE.md imports, Codex through
+ * ~/.codex/AGENTS.md, Cursor (and Devin, which reads it too) through a user
+ * rule. Claude's own auto memory is turned off, so it proposes like the rest
+ * instead of writing a second memory under ~/.claude/projects. Idempotent; run at startup,
  * whenever projects change and after an approve. Only the real server
  * touches your home (`ownsHome`). Never throws: a home it can't write to
  * costs the pointers, not the caller.
@@ -542,7 +545,7 @@ function connect() {
 
 function link() {
   const body = pointer();
-  upsertBlock(path.join(claudeDir(), "CLAUDE.md"), BEGIN, END, body);
+  claudeImport("bridge-memory.md", BEGIN, END, body);
   upsertBlock(path.join(codexDir(), "AGENTS.md"), BEGIN, END, body);
   putFile(path.join(home(), ".cursor", "rules", "bridge-memory.mdc"), `---\ndescription: Shared memory for every project Bridge knows\nalwaysApply: true\n---\n\n${body}\n`);
 

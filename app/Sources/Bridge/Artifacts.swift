@@ -486,7 +486,8 @@ struct ArtifactPane: View {
 }
 
 /// Which version the tab shows: v1, v2… as Claude numbers them, the newest
-/// the file as it is now ("being edited" while a turn has changed it since).
+/// the file as it is now ("being edited" while a turn has changed it since),
+/// and which of the oldest the server removed to stay under its size cap.
 struct VersionPicker: View {
     @ObservedObject var page: ArtifactPage
 
@@ -500,13 +501,17 @@ struct VersionPicker: View {
                     Text(v.n == latest ? (v.editing ? "Latest, being edited" : "Latest") : "Kept \(ArtifactPage.Version.since(v.ts))")
                 }
             }
+            if page.dropped > 0 {
+                Divider()
+                Text(page.dropped == 1 ? "Version 1 was removed to save space" : "Versions 1 to \(page.dropped) were removed to save space")
+            }
         } label: {
             PickerChip(text: "v\(n)", detail: "of \(latest)") { Image(systemName: "clock.arrow.circlepath").font(T.ui(11, .medium)) }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Version \(n) of \(latest)")
         }
         .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
         .help("Versions: one for each reply that changed it")
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("Version \(n) of \(latest)")
     }
 }
 

@@ -163,7 +163,9 @@ copies it when it's shown and when a turn ends with it changed, as Claude
 counts one version per update; in between, the tab follows the file live as
 the newest, being edited. The copies sit beside `artifacts/`, where the
 session can't write, so a version is what was there, not what an agent made
-of it later.
+of it later. They're capped by size, not count: 25 MB per artifact keeps
+every version of a text artifact, while a 10 MB image or PDF can't fill the
+disk 50 copies at a time.
 
 They live on a page of their own under Overview, not in the sidebar: a
 sidebar group of every artifact grew with each chat, pushed Projects down and

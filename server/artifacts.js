@@ -107,8 +107,11 @@ function step(run, { path: file, title } = {}) {
 
 /* ---------------------------------------------------------------- versions */
 
-/** The most kept per artifact: past it the oldest go (numbers never repeat). */
-const MAX_VERSIONS = 50;
+/** The most an artifact's copies take together: past it the oldest go, the
+ *  newest always stays (numbers never repeat). Text versions are kilobytes, so
+ *  in practice a page, diagram or document keeps them all; a 10 MB image or
+ *  PDF keeps its last two. */
+const MAX_VERSION_BYTES = 25 * 1024 * 1024;
 
 /** Its copies, outside the folder the session writes (policy.js `checkStateWrite`). */
 const versionsDir = (runId, id) => path.join(tasks.paths(runId).dir, "versions", id);
@@ -144,7 +147,19 @@ function keep(runId, a) {
   fs.mkdirSync(dir, { recursive: true });
   fs.copyFileSync(a.path, path.join(dir, file));
   list.push({ n, ts: Math.floor(Date.now() / 1000), hash, file });
-  for (const old of list.splice(0, Math.max(0, list.length - MAX_VERSIONS))) fs.rmSync(path.join(dir, old.file), { force: true });
+  const size = (v) => {
+    try {
+      return fs.statSync(path.join(dir, v.file)).size;
+    } catch {
+      return 0;
+    }
+  };
+  let total = list.reduce((sum, v) => sum + size(v), 0);
+  while (list.length > 1 && total > MAX_VERSION_BYTES) {
+    const old = list.shift();
+    total -= size(old);
+    fs.rmSync(path.join(dir, old.file), { force: true });
+  }
   fs.writeFileSync(path.join(dir, "index.json"), JSON.stringify(list));
   return n;
 }
@@ -163,7 +178,9 @@ function keepAll(run) {
   }
 }
 
-/** Its versions, oldest first, each with its copy's path; `changed` when the file moved on since the last (a turn editing it now). */
+/** Its versions, oldest first, each with its copy's path; `changed` when the
+ *  file moved on since the last (a turn editing it now); `dropped`, how many
+ *  of the oldest went to stay under MAX_VERSION_BYTES (v1 to v<dropped>). */
 function versions(run, id) {
   const a = (run.messages || []).flatMap((m) => m.steps || []).filter((st) => st && st.kind === "artifact" && st.id === id).pop();
   if (!a) return null;
@@ -171,7 +188,7 @@ function versions(run, id) {
   const list = indexOf(dir).map((v) => ({ n: v.n, ts: v.ts, path: path.join(dir, v.file) }));
   const last = indexOf(dir).pop();
   const now = hashOf(a.path);
-  return { versions: list, changed: !!(last && now && now !== last.hash) };
+  return { versions: list, changed: !!(last && now && now !== last.hash), dropped: list.length ? list[0].n - 1 : 0 };
 }
 
-module.exports = { FORMATS, MAX_BYTES, MAX_VERSIONS, dirOf, formatOf, titleOf, step, keep, keepAll, versions, versionsDir };
+module.exports = { FORMATS, MAX_BYTES, MAX_VERSION_BYTES, dirOf, formatOf, titleOf, step, keep, keepAll, versions, versionsDir };
