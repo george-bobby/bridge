@@ -720,10 +720,10 @@ function approvePlan(taskId) {
 /** When Devin last wrote to a turn's session, by its own store: the stuck watch's second witness. */
 const devinSeen = (t) => (t.agent === "devin" && t.session ? require("./history").devinActivity(t.session) : 0);
 
-/** The tick's look for turns that stopped moving (server/stuck.js). */
 /** Messages that waited this long behind a turn go into it (jobs.steerQueued). */
 const STEER_AFTER = 10 * stuck.MIN;
 
+/** The tick's look for turns that stopped moving (server/stuck.js), after what waited behind them goes in. */
 function checkStuck() {
   jobs.steerQueued(STEER_AFTER);
   const { raised, changed } = stuck.step(jobs.turns(), Date.now(), devinSeen);
