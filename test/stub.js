@@ -786,6 +786,9 @@ function devin() {
       refuse(m.id, -32022, ALLOWLIST);
     } else if (m.method === "session/new") {
       session = `dv-${process.pid}`;
+      // Its slash commands, as the real one advertises them when a session opens.
+      const cat = (category, name, description, hint) => ({ name, description, ...(hint ? { input: { hint } } : {}), _meta: { "cognition.ai/category": category } });
+      update({ sessionUpdate: "available_commands_update", availableCommands: [cat("Account", "login", "Authenticate with an API key", "[api-key]"), cat("Session", "plan", "Switch to Plan mode", "[prompt]"), cat("Session", "compact", "Force conversation compaction"), cat("Session", "context", "Show context window usage"), cat("Session", "goal", "Set a goal the agent keeps working on", "[<objective>|resume|clear]"), cat("Skills", "stub-devin-skill", "A skill Devin loads"), cat("Skills", "playbooks:ship", "A plugin's skill")] });
       rpcReply(m.id, { sessionId: session, modes, configOptions: [] });
     } else if (m.method === "session/load") {
       session = p.sessionId;

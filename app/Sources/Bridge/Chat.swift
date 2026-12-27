@@ -48,8 +48,9 @@ struct ChatView: View {
                 || (model.taskTabs[id] ?? []).contains(where: { "task-\($0)" == tab })
                 || (model.artifactTabs[id] ?? []).contains(where: { "art-\($0)" == tab })
             if !known { model.chatTab = "chat" }
-            await model.loadCommands(for: id)
         }
+        // Each agent has its own slash commands: the list follows the chat's agent.
+        .task(id: "\(id) \(model.agentFor(id).rawValue)") { await model.loadCommands(for: id) }
     }
 
     var inspectorCatcher: some View {

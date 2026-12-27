@@ -868,6 +868,19 @@ test("a Codex chat streams over its app server, and its next turn resumes the th
   }
 });
 
+test("a Devin chat's / list is Devin's own: its built-ins and skills, less what Bridge's pickers own", async () => {
+  const t = await spawnTask("devin commands", "stub:report=ready-for-review", { opts: { agent: "devin", permissionMode: "acceptEdits" } });
+  await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "report");
+  const { commands } = await api("GET", `/api/commands?runId=${t.taskId}`);
+  const by = Object.fromEntries(commands.map((c) => [c.name, c]));
+  assert.deepEqual(commands.map((c) => c.name), ["compact", "context", "goal", "playbooks:ship", "stub-devin-skill"]);
+  assert.deepEqual([by.goal.source, by.goal.hint], ["built-in", "[<objective>|resume|clear]"]);
+  assert.deepEqual([by["playbooks:ship"].source, by["playbooks:ship"].scope], ["skill", "playbooks"]);
+  assert.ok(!by.review, "Claude's built-ins aren't Devin's");
+  const claude = await spawnTask("claude commands", "stub:report=ready-for-review");
+  assert.ok((await api("GET", `/api/commands?runId=${claude.taskId}`)).commands.some((c) => c.name === "stub-skill"), "a Claude chat keeps Claude's");
+});
+
 test("Compact is native where the agent has it headless: Codex's thread/compact/start, Devin's /compact; Cursor, and a focus they can't take, get a briefing", async () => {
   const compacted = async (agent, body = {}) => {
     const t = await spawnTask(`${agent} compacts`, "stub:report=ready-for-review", { opts: { agent, permissionMode: "acceptEdits" } });
