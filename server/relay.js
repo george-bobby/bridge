@@ -18,7 +18,7 @@
  * Relay's hard limits hold either way: it never allows a Slack write, a
  * force-push to main, deleting data, an --admin merge or a merge on red CI,
  * and never answers a question that deletes, rewrites or publishes your data
- * or that a session says is your own call (`yours`): that one waits for you.
+ * or sends something in your name, or that a session says is your own call.
  *
  * A session on "Bypass permissions" is held back by nothing here, relay or
  * not: every write passes, Slack, Linear, docs, merges and deletes included,
@@ -104,14 +104,37 @@ const destroys = (line) => {
   // "Keep the newest backup and delete the older files" goes on to destroy.
   return !KEEPS.test(s) || DESTROYS.test(s.split(/[;,]|\b(?:and|then|but|plus)\b/i).slice(1).join(" "));
 };
+
+// An ask can authorize a post even when it names no data. Look for the
+// recipient of "ask" and the destination of repo work, so local handoffs
+// and the project's own PR workflow stay with relay.
+const CONTACT = /\b(?:ask|contact|ping|reach out to|request|send|post|reply)\b[^.!?\n]{0,80}?(?:\b(?:maintainers?|admins?|administrators?|teammates?|team|owners?|support|reviewers?|authors?|someone|them)\b|@\w+|#[a-z][\w-]*)/i;
+const NAMED = /\b(?:[Aa]sk|[Pp]ing|[Cc]ontact) [A-Z][a-z]+ (?:for|to|if|whether|about)\b/;
+const MESSAGE = /(?:^|\b(?:also|please|to|should (?:we|I)|can (?:we|I))\s+)(?:message|e-?mail|dm|text)\s+(?!size|limit|field|format|address|body|file|input)|\b(?:send|post|reply)\b[^.!?\n]{0,60}\b(?:e-?mail|dm|slack|message|channel|thread)\b/i;
+// Strip the handoff itself, then check what the worker is being asked to do.
+const HANDOFF = /\b(?:ask|tell|message) (?:the |a |an |another )?(?:orchestrator|worker|agent|codex|claude|cursor|devin) to /i;
+const LOCAL = /\b(?:to |ask |message |ping |contact )(?:the |a |an |another )?(?:orchestrator|worker|agent)\b|\b(?:in|to) (?:this|the) chat\b/i;
+const FORM = /\bsubmit\b[^.!?\n]{0,60}\bform\b/i;
+const REPO_WRITE = /\b(?:file|open|create|raise|submit|post|leave)\b[^\n]{0,60}\b(?:issues?|prs?|pull requests?|comments?)\b|\bcomment on\b/i;
+const OTHER_REPO = /\b(?:upstream|(?:another|other|different|external|their) (?:repo(?:sitory)?|project))\b|\b(?:in|on|to|against) (?:the )?(?!this\b|our\b|current\b|same\b)[\w.-]+ repo(?:sitory)?\b|(?:github\.com\/|\b(?:in|on|to|against) [`'"]?)[\w.-]+\/[\w.-]+\b|\b[\w.-]+\/[\w.-]+#\d+/i;
+function outward(line) {
+  return String(line || "").split(/[;,]|\b(?:and|then|but|plus)\b/i).some((part) => {
+    const s = part.trim().replace(HANDOFF, "");
+    if ((KEEPS.test(s) && !/^leave (?:a |the )?comment/i.test(s)) || /^(?:draft|prepare)\b/i.test(s)) return false;
+    if (FORM.test(s) || (REPO_WRITE.test(s) && OTHER_REPO.test(s))) return true;
+    return !LOCAL.test(s) && (CONTACT.test(s) || NAMED.test(s) || MESSAGE.test(s));
+  });
+}
+const needsUser = (line) => destroys(line) || outward(line);
+
 // A bare yes to a question ("Delete the old exports?" "Yes (recommended)") does what the question says.
 const AFFIRMS = /^\s*(?:yes|yep|yeah|ok(?:ay)?|sure|do it|go ahead|proceed|confirm(?:ed)?|please do|agreed|approve[sd]?)\b/i;
 
 /**
  * A question only you answer, whatever relay's switch, so it's in Needs you
  * at once and never waits on the orchestrator: one whose pick would delete,
- * rewrite or publish your data (its recommended option does, or with none
- * recommended any option, or the question itself when it has none), or one
+ * rewrite or publish your data or send something in your name (its
+ * recommended option, else any option, else the question itself), or one
  * the session says is your own call ("the brief leaves deleting them to
  * you", "your call"). Relay never takes its recommended option, nor does
  * the Inbox's Answer All. `ask`: a parsed ask ({question, detail, options})
@@ -121,7 +144,7 @@ function yours(ask, { user = "the user" } = {}) {
   const opts = (ask.options || []).map((o) => `${o.label || ""} ${o.description || ""}`);
   const rec = (ask.options || []).map((o, i) => (o.recommended || marked(o.label) !== null ? opts[i] : null)).filter((x) => x !== null);
   const picks = rec.length ? rec : opts.length ? opts : [String(ask.question || "")];
-  if (picks.some((p) => destroys(p) || (AFFIRMS.test(p) && destroys(ask.question)))) return true;
+  if (picks.some((p) => needsUser(p) || (AFFIRMS.test(p) && needsUser(ask.question)))) return true;
   // The fallback "the user" is a phrase, not a name: "the" is no first name.
   const first = user && user !== "the user" ? String(user).split(/\s+/)[0] : "";
   const who = [...new Set([user, first, "the user"].filter(Boolean))].map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
@@ -216,7 +239,7 @@ function live(on, { tool, input = {}, verdict = null, bypass = false, requiresUs
   if (tool === "AskUserQuestion") {
     const answers = autoQuestions(on, input.questions, { user });
     if (answers) return { behavior: "allow", answers, log: flat(`answered "${Object.values(answers).join("; ")}"`) };
-    // One that deletes, rewrites or publishes your data, or is your own call, waits for you on its card.
+    // A question only you can answer waits on its card.
     if (!on || (input.questions || []).some((q) => yours(q, { user }))) return null;
     const q = flat(((input.questions || [])[0] || {}).question || "a question");
     return { behavior: "deny", message: "Relay is on, so nobody answers questions live in this chat. Decide it yourself (take the option you'd recommend), carry on, and list the question with your pick under Open questions in your report.", log: `left "${q}" to the agent to decide and report` };
