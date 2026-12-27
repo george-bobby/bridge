@@ -80,7 +80,7 @@ Try it on demo data without touching yours:
 
 ```bash
 npm run demo                                                       # a fictional team on :4420, stub agent; keeps running
-BRIDGE_PORT=4420 ~/Applications/Bridge.app/Contents/MacOS/Bridge   # in a second terminal
+BRIDGE_PORT=4420 ~/Applications/Bridge.app/Contents/MacOS/Bridge -walkthroughs.seen '(home,sessions,schedules,inbox,memory,compose,chat)'   # in a second terminal, no walkthroughs
 ```
 
 ## Docs

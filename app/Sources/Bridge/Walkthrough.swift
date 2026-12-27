@@ -63,6 +63,7 @@ struct Tour {
             TourStep(anchor: "side.search", title: "Search", text: "Find any chat, pull request, issue, setting or command\(keys("palette"))."),
             TourStep(anchor: "side.inbox", title: "Inbox", text: "What needs you before a chat can go on, and the to-dos only you can do. Answer one and its session carries on."),
             TourStep(anchor: "side.sessions", title: "Sessions", text: "Every chat on a board or in a list, sorted by what needs you."),
+            TourStep(anchor: "side.artifacts", title: "Artifacts", text: "The charts, diagrams and write-ups workers show you, by the chat that made them."),
             TourStep(anchor: "side.schedules", title: "Schedules", text: "Tasks that start on their own, once or on a repeat."),
             TourStep(anchor: "side.memory", title: "Memory", text: "What agents learn about each project. None of it is used until you approve it."),
             TourStep(anchor: "side.projects", title: "Projects", text: "Your repositories and their chats. Click one to open it beside its orchestrator, the chat that plans its work and starts workers."),

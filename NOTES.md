@@ -154,8 +154,15 @@ no tabs, so its picture could only open in whichever chat was in front, and
 drawing is work that keeps you waiting on the one chat meant to answer fast:
 the server refuses its `bridge artifact`, and it asks a worker. A new artifact
 opens beside its chat by itself when that chat is on screen, which is what
-`bridge artifact` tells the agent; otherwise its card and the sidebar's
-Artifacts hold it, so it never covers a pane you're using.
+`bridge artifact` tells the agent; otherwise its card and the Artifacts page
+hold it, so it never covers a pane you're using.
+
+They live on a page of their own under Overview, not in the sidebar: a
+sidebar group of every artifact grew with each chat, pushed Projects down and
+had to start folded to stay out of the way, while a page groups them by chat
+with room for each one's kind, file and age, filters like Sessions, and costs
+the sidebar one row. A chat's + menu keeps its own list, for the artifact you
+want while you're in that chat.
 
 Sharing picks the host by what GitHub renders: Markdown and Mermaid as a
 secret gist (a gist shows HTML as source), everything else as a static page on

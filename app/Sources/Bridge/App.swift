@@ -25,7 +25,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     /// Dev aid: render every page of the window to PNGs, for checking the UI
     /// without screen-recording permission. `BRIDGE_SNAPSHOT_DIR=/tmp/x Bridge`.
     private func snapshots(to dir: String) {
-        var list: [(String, Route)] = [("home", .home), ("board", .board), ("sessions", .sessions), ("archived", .sessions), ("pulls", .pulls), ("linear", .linear), ("vercel", .vercel), ("incidents", .incidents), ("granola", .granola), ("datadog", .datadog), ("modal", .modal), ("aws", .aws), ("inbox", .inbox)]
+        var list: [(String, Route)] = [("home", .home), ("board", .board), ("sessions", .sessions), ("archived", .sessions), ("artifacts", .artifacts), ("pulls", .pulls), ("linear", .linear), ("vercel", .vercel), ("incidents", .incidents), ("granola", .granola), ("datadog", .datadog), ("modal", .modal), ("aws", .aws), ("inbox", .inbox)]
         // Inbox tabs: `inbox` (the first), `inbox-<tab>` for each after it.
         list += InboxTab.allCases.dropFirst().map { ("inbox-\($0.rawValue)", .inbox) }
         list += [("memory", .memory), ("memory-project", .memory), ("schedules", .schedules), ("schedule-edit", .schedules), ("schedule-new", .schedules), ("slack", .slack), ("usage", .usage), ("settings", .settings), ("compose", .compose), ("settings-general", .settings), ("settings-agents", .settings), ("agents-updating", .settings), ("agents-restarting", .settings), ("agent-config", .settings), ("agent-config-error", .settings), ("agent-config-changed", .settings), ("settings-rules", .settings), ("settings-servers", .settings), ("settings-skills", .settings), ("skill-edit", .settings), ("settings-plugins", .settings), ("settings-tokens", .settings), ("settings-savers", .settings), ("servers-mcp", .settings), ("mcp-tools", .settings), ("mcp-add", .settings), ("settings-sources", .settings), ("settings-projects", .settings), ("settings-connect", .settings), ("connect-qr", .settings), ("settings-shortcuts", .settings), ("settings-advanced", .settings), ("settings-docs", .settings), ("restart", .settings), ("restart-owed", .settings)]
@@ -56,10 +56,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             if let s = model.sessions.first(where: { $0.id.contains("1732530002") }) { pages.append(("tools-live", .session(s.id))) }
             // The demo search chat's artifacts (or BRIDGE_SNAPSHOT_CHAT's): its cards, each format in its tab, one beside the chat,
             // one edited while open; `artifact-<format>` (svg, image, pdf), `artifact-explain` (the panel orchestrator's latest,
-            // opened from its card into this chat), `artifact-sidebar` (each of its rows in the sidebar's Artifacts clicked in turn, from
-            // another chat) and `artifact-arrives` (a real stub turn shows a new one while the chat is open) when BRIDGE_SNAPSHOT_PAGES asks.
+            // opened from its card into this chat), `artifacts-open` (each of its rows on the Artifacts page clicked in turn, back on
+            // the page each time, from another chat) and `artifact-arrives` (a real stub turn shows a new one while the chat is open) when BRIDGE_SNAPSHOT_PAGES asks.
             if let s = model.sessions.first(where: { $0.id == chat }) ?? model.sessions.first(where: { $0.id.contains("1732530004") }) {
-                let asked = (ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_PAGES"] ?? "").split(separator: ",").map(String.init).filter { ["artifact-svg", "artifact-image", "artifact-pdf", "artifact-explain", "artifact-sidebar", "artifact-arrives"].contains($0) }
+                let asked = (ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_PAGES"] ?? "").split(separator: ",").map(String.init).filter { ["artifact-svg", "artifact-image", "artifact-pdf", "artifact-explain", "artifacts-open", "artifact-arrives"].contains($0) }
                 pages += (["artifact-card", "artifact", "artifact-mermaid", "artifact-markdown", "artifact-split", "artifact-edit"] + asked).map { ($0, .session(s.id)) }
             }
             if let o = model.sessions.filter(\.isOrchestrator).max(by: { $0.j["messages"].int < $1.j["messages"].int }) { pages += [("project", .project(o.project)), ("git", .git(o.project))] }
@@ -70,7 +70,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             let feeds = (model.vercel, model.modal, model.aws)
             let chatRoute = pages.first { $0.0 == "chat" }?.1
             let inFull = model.toolsInFull
-            let artifactsOpen = UserDefaults.standard.bool(forKey: Sidebar.artifactsKey)
             if let only = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_PAGES"]?.split(separator: ",").map(String.init) {
                 // Every walkthrough's steps, only when asked for by name.
                 if only.contains("walkthrough") { pages.append(("walkthrough", .home)) }
@@ -94,9 +93,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 if name.hasPrefix("split") || name.hasPrefix("messages") || name.hasPrefix("panel") || name.hasPrefix("artifact") || name.hasPrefix("tools") || name == "tasks", case .session(let id) = route { model.panes = [Pane(run: id)]; model.focusedPane = 0 }
                 let full = name == "tools-full" ? true : name.hasPrefix("tools") ? false : inFull
                 if model.toolsInFull != full { model.toolsInFull = full }
-                // The sidebar's Artifacts open only for the page that clicks its rows.
-                let open = name == "artifact-sidebar" || artifactsOpen
-                if UserDefaults.standard.bool(forKey: Sidebar.artifactsKey) != open { UserDefaults.standard.set(open, forKey: Sidebar.artifactsKey) }
                 // A fresh transcript, so the first fold to appear opens.
                 if name == "tools-open" { model.route = .home; try? await Task.sleep(nanoseconds: 300_000_000); ToolFold.snapshotOpen = true }
                 // The details drawer unfolded in the second of two panes.
@@ -200,15 +196,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     selectInTranscript()
                     wait = 800_000_000
                 }
-                if name.hasPrefix("artifact"), case .session(let id) = route {
+                if name.hasPrefix("artifact"), name != "artifacts", case .session(let id) = route {
                     try? await Task.sleep(nanoseconds: 1_500_000_000)
                     if name == "artifact-card" { model.messageNavs[id]?.toEnd(); wait = 1_200_000_000 }
                     if name == "artifact-explain", let a = model.artifacts(model.panelRun).last { model.openArtifact(model.panelRun, a.id); try? await Task.sleep(nanoseconds: 5_000_000_000) }
                     // Every row of its group clicked in turn, from another chat in front: one pane, on this chat, the last one's tab selected.
-                    if name == "artifact-sidebar", let s = model.sessions.first(where: { $0.id == id }) {
-                        if let other = model.boardSessions.first(where: { $0.id != id && $0.worked }) { model.open(other.id) } else { model.route = .home }
+                    if name == "artifacts-open", let s = model.sessions.first(where: { $0.id == id }) {
+                        if let other = model.boardSessions.first(where: { $0.id != id && $0.worked }) { model.open(other.id) }
                         try? await Task.sleep(nanoseconds: 1_000_000_000)
-                        for a in s.artifacts { model.showArtifact(id, a.id); try? await Task.sleep(nanoseconds: 400_000_000) }
+                        for a in s.artifacts {
+                            model.route = .artifacts
+                            try? await Task.sleep(nanoseconds: 400_000_000)
+                            model.showArtifact(id, a.id)
+                            try? await Task.sleep(nanoseconds: 400_000_000)
+                        }
                         try? await Task.sleep(nanoseconds: 5_000_000_000)
                     }
                     if name == "artifact-arrives" {
@@ -256,7 +257,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             model.panelCollapsed = folded
             model.panelShare = share
             if model.toolsInFull != inFull { model.toolsInFull = inFull }
-            UserDefaults.standard.set(artifactsOpen, forKey: Sidebar.artifactsKey)
             // The sidebar's usage popover lives in its own window: render it directly.
             let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
             let card = ImageRenderer(content: UsageCard(providers: model.usageProviders) {}.background(T.raised).environment(\.colorScheme, dark ? .dark : .light))
@@ -421,6 +421,7 @@ let navOrder: [(label: String, icon: String, route: Route)] = [
     // After the sources: ⌘1…⌘9 keep the pages they had.
     ("Schedules", "clock", .schedules),
     ("Usage", "gauge.with.dots.needle.50percent", .usage),
+    ("Artifacts", ArtifactsView.icon, .artifacts),
 ]
 
 /// The menus. Each item with a key is a `HotkeyItem`: the key is Settings ›
@@ -563,6 +564,7 @@ struct RootView: View {
         case .usage: UsageView()
         case .board: BoardView()
         case .sessions: SessionsView()
+        case .artifacts: ArtifactsView()
         case .pulls: PullsView()
         case .linear: LinearView()
         case .vercel: VercelView()

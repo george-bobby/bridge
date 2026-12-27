@@ -394,7 +394,7 @@ struct GroupHeader<Trailing: View>: View {
     var body: some View {
         HStack(spacing: 8.z) {
             if let icon { icon }
-            Text(title).font(T.ui(12.5, .medium)).foregroundStyle(T.text)
+            Text(title).font(T.ui(12.5, .medium)).foregroundStyle(T.text).lineLimit(1)
             if let count { Text(verbatim: "\(count)").font(T.ui(12)).foregroundStyle(T.text3) }
             Spacer()
             trailing()

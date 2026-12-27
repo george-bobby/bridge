@@ -748,7 +748,7 @@ function summariseRun(run) {
     askedFor: (run.pendingAsk && run.pendingAsk.summary) || "",
     live,
     lastText: said ? String(said.text).slice(0, 160) : "",
-    // Every artifact it showed (`bridge artifact`), once each with its latest card's title: the sidebar's Artifacts.
+    // Every artifact it showed (`bridge artifact`), once each with its latest card's title: the Artifacts page.
     artifacts: artifactsOf(messages),
   };
 }

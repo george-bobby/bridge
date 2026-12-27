@@ -6,9 +6,10 @@ import SwiftUI
 // tab of its own (`art-<id>`), rendered in the sandbox (Sandbox.swift) and
 // kept current as the agent edits it. Only workers make them (the server
 // refuses an orchestrator's); one an orchestrator made before that opens in
-// the chat in front, its panel having no tabs. The sidebar lists them all by
-// chat (`SidebarArtifacts`, from the summaries' `artifacts`), and a new one
-// opens beside its chat when that chat is on screen (`artifactArrived`).
+// the chat in front, its panel having no tabs. The Artifacts page lists them
+// all by chat (`ArtifactsView`, from the summaries' `artifacts`), a chat's +
+// menu its own, and a new one opens beside its chat when that chat is on
+// screen (`artifactArrived`).
 
 // MARK: - Data
 
@@ -17,12 +18,15 @@ struct Artifact: Identifiable, Hashable {
     let path: String
     let format: String
     let title: String
+    /// When its latest card was shown.
+    let ts: Double
 
     init(_ j: JSON) {
         id = j["id"].string
         path = j["path"].string
         format = j["format"].string
         title = j["title"].nonEmpty ?? ((j["path"].string as NSString).lastPathComponent)
+        ts = j["ts"].double
     }
 
     var name: String { (path as NSString).lastPathComponent }
@@ -55,12 +59,12 @@ struct Artifact: Identifiable, Hashable {
 extension Session {
     /// Every artifact it showed (store.js `summariseRun`), in the order shown, each with its latest card's title.
     var artifacts: [Artifact] { j["artifacts"].array.map(Artifact.init) }
-    /// When its latest card was shown: the sidebar's Artifacts go newest first.
+    /// When its latest card was shown: the Artifacts page goes newest first.
     var artifactsAt: Double { j["artifacts"].array.map { $0["ts"].double }.max() ?? 0 }
 }
 
 extension AppModel {
-    /// The sidebar's Artifacts: every chat that showed one, archived ones aside, the latest shown first.
+    /// The Artifacts page: every chat that showed one, archived ones aside, the latest shown first.
     var artifactChats: [Session] { sessions.filter { !$0.archived && !$0.j["artifacts"].array.isEmpty }.sorted { $0.artifactsAt > $1.artifactsAt } }
 
     /// Every artifact the chat showed, oldest first, each with its latest card's title.
@@ -113,7 +117,7 @@ extension AppModel {
         dropInPane(run: runId, tab: key, at: at.id, edge: .trailing)
     }
 
-    /// From the sidebar: a tab of its chat, selected, in the pane already
+    /// From the Artifacts page: a tab of its chat, selected, in the pane already
     /// showing one of that chat's artifacts, else the pane in front (which
     /// switches to the chat when it shows another); never a new pane, which
     /// only the split commands make. An orchestrator's opens in the chat in
@@ -254,90 +258,132 @@ struct ArtifactCard: View {
     }
 }
 
-// MARK: - In the sidebar
+// MARK: - The Artifacts page
 
-/// The sidebar's Artifacts (Workspace.swift), folding like Pinned: every chat
-/// that showed one, the latest first, its artifacts under its title.
-struct SidebarArtifacts: View {
+/// Overview › Artifacts: every artifact a chat showed, grouped by that chat,
+/// the chat with the newest first and its newest first within it. A click
+/// opens it as a tab of its chat (`showArtifact`); filtered by the Sessions
+/// page's project and its own text.
+struct ArtifactsView: View {
     @Environment(AppModel.self) var model
-    let folded: Bool
-    let toggle: () -> Void
-    @StateObject private var showAll = Box(false)
+    @StateObject private var query = Box("")
 
     var body: some View {
         let chats = model.artifactChats
-        if !chats.isEmpty {
-            SideHeader("Artifacts", folded: folded, toggle: toggle) {
-                if folded { Text(verbatim: "\(chats.reduce(0) { $0 + $1.artifacts.count })").font(T.ui(11.5)).foregroundStyle(T.text3).padding(.trailing, 7.z) }
+        let groups = filtered(chats)
+        VStack(spacing: 0) {
+            PageHeader(title: "Artifacts", subtitle: chats.isEmpty ? "" : "\(chats.reduce(0) { $0 + $1.artifacts.count })", icon: ArtifactsView.icon) {
+                if !chats.isEmpty {
+                    ProjectFilterMenu()
+                    SearchField(text: $query.v).frame(width: 200.z)
+                }
             }
-            if !folded {
-                ForEach(showAll.v ? chats : Array(chats.prefix(5))) { s in ArtifactChat(session: s).transition(.opacity) }
-                if chats.count > 5 && !showAll.v {
-                    // On the artifacts' titles: past an icon and its gap.
-                    LinkButton("Show \(chats.count - 5) more") { withAnimation(M.snappy) { showAll.v = true } }.padding(.leading, 38.z).frame(height: 24.z)
+            if chats.isEmpty {
+                EmptyState(icon: ArtifactsView.icon, title: "No artifacts yet", detail: "When a worker shows a chart, a diagram or a write-up, it's kept here under the chat that made it.")
+            } else if groups.isEmpty {
+                EmptyState(icon: "magnifyingglass", title: "No artifacts match", detail: query.v.isEmpty ? "None in this project." : "Nothing in \(model.projectFilter == nil ? "any chat" : "this project") matches \u{201C}\(query.v)\u{201D}.")
+            } else {
+                ScrollView {
+                    LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
+                        ForEach(groups, id: \.0.id) { s, list in
+                            Section {
+                                ForEach(list) { ArtifactListRow(artifact: $0, session: s) }
+                            } header: { ArtifactGroupHeader(session: s, count: list.count) }
+                        }
+                    }
+                    .padding(.bottom, 14.z)
                 }
             }
         }
     }
-}
 
-/// One chat's artifacts: its title (a click opens it on its Chat tab), then a row for each.
-struct ArtifactChat: View {
-    @Environment(AppModel.self) var model
-    let session: Session
-    @StateObject private var hover = Box(false)
+    static let icon = "chart.bar.doc.horizontal"
 
-    var body: some View {
-        VStack(alignment: .leading, spacing: 1) {
-            Button {
-                model.open(session.id)
-                if !session.isOrchestrator { model.showTab("chat", of: session.id) }
-            } label: {
-                Text(session.isOrchestrator ? model.orchestratorTitle(session) : session.title)
-                    .font(T.ui(11.5, .medium)).foregroundStyle(hover.v ? T.text2 : T.text3).lineLimit(1)
-                    .padding(.horizontal, 10.z).padding(.top, 6.z)
-                    .frame(maxWidth: .infinity, minHeight: 22.z, alignment: .bottomLeading)
-                    .contentShape(Rectangle())
-            }
-            .buttonStyle(Pressable())
-            .hoverBox(hover)
-            .help(session.isOrchestrator ? "Show the orchestrator" : "Open the chat")
-            ForEach(session.artifacts) { a in ArtifactRow(artifact: a, runId: session.id) }
+    /// Each chat's artifacts that match, newest first; a chat whose title matches keeps them all.
+    func filtered(_ chats: [Session]) -> [(Session, [Artifact])] {
+        let q = query.v.lowercased()
+        return chats.filter(model.inFilter).compactMap { s in
+            let all = s.artifacts.sorted { $0.ts > $1.ts }
+            let title = s.isOrchestrator ? model.orchestratorTitle(s) : s.title
+            let list = q.isEmpty || title.lowercased().contains(q) ? all : all.filter { "\($0.title) \($0.name) \($0.kindLabel)".lowercased().contains(q) }
+            return list.isEmpty ? nil : (s, list)
         }
     }
 }
 
-/// An artifact in the sidebar: a click opens it as a tab of its chat in the
-/// pane in front (lit while it's on screen); a worker's drags onto a pane's
-/// edge as its card does, for one beside the chat.
-struct ArtifactRow: View {
+/// A chat's band on the Artifacts page: its status, title, how many, its project and the way into it.
+struct ArtifactGroupHeader: View {
     @Environment(AppModel.self) var model
-    let artifact: Artifact
-    let runId: String
-    @StateObject private var hover = Box(false)
+    let session: Session
+    let count: Int
 
     var body: some View {
-        let on = model.isChatRoute && model.panes.contains { $0.tab == "art-\(artifact.id)" }
-        HStack(spacing: 10.z) {
-            NavIcon(icon: artifact.icon, size: 12.5).frame(width: 18.z).foregroundStyle(on ? T.accent : T.text2)
-            Text(artifact.title).font(T.ui(13, on ? .medium : .regular)).foregroundStyle(on ? T.text : T.text2).lineLimit(1)
-            Spacer(minLength: 4.z)
+        // As in the Sessions list: only a Slack thread says what it is.
+        let icon = session.isOrchestrator ? AnyView(NavIcon(icon: "point.3.connected.trianglepath.dotted", size: 12).foregroundStyle(T.text2).frame(width: 14.z))
+            : AnyView(HStack(spacing: 8.z) {
+                SessionIcon(session: session)
+                if !session.isTask { Text("SLACK").font(T.mono(10, .semibold)).foregroundStyle(T.slack) }
+            })
+        GroupHeader(title: session.isOrchestrator ? model.orchestratorTitle(session) : session.title, count: count, icon: icon) {
+            ProjectChip(session: session)
+            IconButton(icon: "bubble.left", help: session.isOrchestrator ? "Show the orchestrator" : "Open the chat", size: B.small) { ArtifactItems.openChat(session, model) }
         }
-        .padding(.horizontal, 10.z)
-        .frame(height: 30.z)
-        .background(NavHighlight(on: on, hover: hover.v))
-        .contentShape(Rectangle())
-        .onTapGesture { model.showArtifact(runId, artifact.id) }
-        .onDrag { model.isOrchestratorRun(runId) ? NSItemProvider() : NSItemProvider(object: PanePayload.tab(runId, "art-\(artifact.id)") as NSString) }
-        .hoverBox(hover)
-        // A tap, not a Button (a Button swallows the drag): pressed as one by VoiceOver.
+        .contextMenu { SessionMenu(session: session) }
+    }
+}
+
+/// One artifact on the page: its kind, title and file, when it was shown.
+struct ArtifactListRow: View {
+    @Environment(AppModel.self) var model
+    let artifact: Artifact
+    let session: Session
+
+    var body: some View {
+        let a = artifact
+        HoverRow(height: 52) {
+            HStack(spacing: 12.z) {
+                ArtifactMark(artifact: a, size: 28)
+                VStack(alignment: .leading, spacing: 2.z) {
+                    Text(a.title).font(T.ui(13, .medium)).foregroundStyle(T.text).lineLimit(1)
+                    Text(verbatim: "\(a.kindLabel) · \(a.name)").font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.middle)
+                }
+                Spacer(minLength: 12.z)
+                Text(Fmt.ago(a.ts)).font(T.ui(11.5)).foregroundStyle(T.text3).frame(width: 34.z, alignment: .trailing)
+            }
+        }
+        .onTapGesture { model.showArtifact(session.id, a.id) }
+        .contextMenu { ArtifactItems(artifact: a, session: session) }
         .accessibilityElement(children: .combine)
         .accessibilityAddTraits(.isButton)
-        .accessibilityAction { model.showArtifact(runId, artifact.id) }
+        .accessibilityAction { model.showArtifact(session.id, a.id) }
         .help("Open in its chat")
     }
 }
 
+/// An artifact row's right-click menu.
+struct ArtifactItems: View {
+    @Environment(AppModel.self) var model
+    let artifact: Artifact
+    let session: Session
+
+    var body: some View {
+        let id = session.id, a = artifact
+        Button { model.showArtifact(id, a.id) } label: { Label("Open", systemImage: "arrow.up.right") }
+        if !session.isOrchestrator {
+            Button { model.open(id); model.showTab("chat", of: id); model.openArtifactBeside(id, a.id) } label: { Label("Open Beside the Chat", systemImage: "rectangle.split.2x1") }
+        }
+        Button { Self.openChat(session, model) } label: { Label("Open Session", systemImage: "bubble.left") }
+        Divider()
+        Button { model.openArtifactInBrowser(id, a.id) } label: { Label("Open in Default Browser", systemImage: "safari") }
+        Button { revealInFinder(a.path) } label: { Label("Reveal in Finder", systemImage: "folder") }
+    }
+
+    /// The chat on its Chat tab (an orchestrator in its panel).
+    @MainActor static func openChat(_ s: Session, _ model: AppModel) {
+        model.open(s.id)
+        if !s.isOrchestrator { model.showTab("chat", of: s.id) }
+    }
+}
 // MARK: - The artifact's tab
 
 struct ArtifactView: View {
