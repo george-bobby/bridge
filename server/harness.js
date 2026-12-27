@@ -43,6 +43,7 @@ const relay = require("./relay");
 const checkpoint = require("./checkpoint");
 const agents = require("./agents");
 const stuck = require("./stuck");
+const { unfinishedPlan } = require("./status");
 
 const ROOT = path.join(__dirname, "..");
 const ORCH = "orchestrator";
@@ -185,7 +186,11 @@ function outcome(taskId, name, info = {}) {
       if (!r.duplicate) created.push(r.decision);
     }
     // Workers write `pr: none` too; only a URL is a PR. The chat shows it; no review to-do.
-    if (/^https?:\/\//.test(parsed.fields.pr || "")) tasks.writeMeta(taskId, { prUrl: parsed.fields.pr });
+    if (/^https?:\/\//.test(parsed.fields.pr || "")) {
+      const previous = tasks.readMeta(taskId);
+      const prUrls = [...new Set([...(parsed.prUrls || []), ...store.prLinks({}, previous)])];
+      tasks.writeMeta(taskId, { prUrl: parsed.fields.pr, prUrls });
+    }
   } else if (NEEDS_YOU.has(name) && !info.retry) {
     tasks.closeTaskDecisions(taskId, ["resume"]);
     if (!resumes) created.push(tasks.addDecision({ taskId, kind: "resume", text: `${name}: ${text}` }).decision);
@@ -372,7 +377,10 @@ async function merge(taskId, { by = "", gh = ghJson } = {}) {
   tasks.writeMeta(taskId, { status: "merged", mergedAt: now() });
   log(`merged ${url}`, { taskId, by: by || "bridge" });
   let archived = false;
-  if (!jobs.isRunning(taskId)) {
+  // A single merge says nothing about other PRs or outstanding plan items.
+  const links = store.prLinks(store.loadRun(taskId) || {}, meta);
+  const single = links.every((link) => link === url) && (r?.parsed.prUrls.length || 0) <= 1;
+  if (single && !jobs.isRunning(taskId) && !unfinishedPlan(meta)) {
     try {
       archived = (await archive(taskId, true)).archived;
     } catch {}
