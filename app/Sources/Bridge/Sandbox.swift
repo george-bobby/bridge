@@ -373,6 +373,8 @@ final class ArtifactPage: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     @Published var shown = false
     /// Oldest first, the last the file as it is now; one entry until the server has kept two.
     @Published private(set) var versions: [Version] = []
+    /// How many of the oldest the server dropped to stay under its size cap (v1 to v<dropped>).
+    @Published private(set) var dropped = 0
     /// The version shown, nil for the latest (the live file, followed as it changes).
     @Published private(set) var picked: Int?
     @Published private(set) var code = false
@@ -449,6 +451,7 @@ final class ArtifactPage: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         if j["changed"].bool || list.isEmpty { list.append(Version(n: (list.last?.n ?? 0) + 1, ts: Date().timeIntervalSince1970, path: artifact.path, editing: j["changed"].bool)) }
         // The newest is always the live file.
         if let last = list.indices.last { list[last] = Version(n: list[last].n, ts: list[last].ts, path: artifact.path, editing: list[last].editing) }
+        if dropped != j["dropped"].int { dropped = j["dropped"].int }
         guard list != versions else { return }
         versions = list
         if let n = picked, !list.contains(where: { $0.n == n }) { pick(nil) }
