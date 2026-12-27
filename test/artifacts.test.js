@@ -107,26 +107,49 @@ test("what never shows: other formats, dotfiles, folders, missing or huge files,
   refuse({ path: path.join(tmp, "out", "report-link.md") }, /Bridge's own state/);
 });
 
-test("versions: a copy only when the file changed, at most MAX_VERSIONS, numbers never reused", () => {
+test("versions: a copy only when the file changed; a document keeps every one, numbers never reused", () => {
   const file = write("data/tasks/t-keep/artifacts/plan.md", "# v1");
   const a = { id: "abc123", path: file };
   assert.equal(artifacts.keep("t-keep", a), 1);
   assert.equal(artifacts.keep("t-keep", a), null, "unchanged: no new version");
-  for (let i = 2; i <= artifacts.MAX_VERSIONS + 2; i++) {
+  for (let i = 2; i <= 60; i++) {
     fs.writeFileSync(file, `# v${i}`);
     assert.equal(artifacts.keep("t-keep", a), i);
   }
   const dir = artifacts.versionsDir("t-keep", "abc123");
-  const index = JSON.parse(fs.readFileSync(path.join(dir, "index.json"), "utf8"));
-  assert.deepEqual([index.length, index[0].n, index.at(-1).n], [artifacts.MAX_VERSIONS, 3, artifacts.MAX_VERSIONS + 2]);
-  assert.ok(!fs.existsSync(path.join(dir, "1.md")) && fs.existsSync(path.join(dir, "3.md")));
+  const index = () => JSON.parse(fs.readFileSync(path.join(dir, "index.json"), "utf8"));
+  assert.deepEqual([index().length, index()[0].n, index().at(-1).n], [60, 1, 60], "text versions are all kept, past what a count cap would allow");
   assert.equal(artifacts.keep("t-keep", { id: "../x", path: file }), null, "an id is hex, never a path");
   // A turn's end: every artifact the chat showed, its latest card's file, kept once if it changed.
   const run = { runId: "t-keep", messages: [{ steps: [{ kind: "artifact", id: "abc123", path: file }] }, { steps: [{ kind: "artifact", id: "abc123", path: file }] }] };
   fs.writeFileSync(file, "# after the turn");
   artifacts.keepAll(run);
   artifacts.keepAll(run);
-  assert.equal(JSON.parse(fs.readFileSync(path.join(dir, "index.json"), "utf8")).at(-1).n, artifacts.MAX_VERSIONS + 3);
+  assert.equal(index().at(-1).n, 61);
+  assert.equal(artifacts.versions(run, "abc123").dropped, 0);
+});
+
+test("versions: an artifact's copies stay under MAX_VERSION_BYTES, the oldest going first and the newest always kept", () => {
+  const MB = 1024 * 1024;
+  const file = write("data/tasks/t-big/artifacts/scan.pdf", "");
+  const a = { id: "def456", path: file };
+  const run = { runId: "t-big", messages: [{ steps: [{ kind: "artifact", ...a }] }] };
+  const dir = artifacts.versionsDir("t-big", "def456");
+  const size = () => fs.readdirSync(dir).filter((f) => f !== "index.json").reduce((sum, f) => sum + fs.statSync(path.join(dir, f)).size, 0);
+  // Five 9 MB versions: two fit in 25 MB (18), three don't (27).
+  for (let i = 1; i <= 5; i++) {
+    fs.writeFileSync(file, Buffer.alloc(9 * MB, i));
+    assert.equal(artifacts.keep("t-big", a), i);
+    assert.ok(size() <= artifacts.MAX_VERSION_BYTES, `after v${i}: ${size()} bytes on disk`);
+  }
+  const v = artifacts.versions(run, "def456");
+  assert.deepEqual([v.versions.map((x) => x.n), v.dropped], [[4, 5], 3]);
+  assert.deepEqual(fs.readdirSync(dir).sort(), ["4.pdf", "5.pdf", "index.json"], "the dropped copies are gone from disk");
+  assert.equal(fs.readFileSync(v.versions[1].path)[0], 5, "the newest is the file as it was last kept");
+  // A small newest still pushes out only what it must.
+  fs.writeFileSync(file, Buffer.alloc(MB, 6));
+  assert.equal(artifacts.keep("t-big", a), 6);
+  assert.deepEqual([artifacts.versions(run, "def456").versions.map((x) => x.n), artifacts.versions(run, "def456").dropped], [[4, 5, 6], 3]);
 });
 
 test("a worker shows a chart: the card lands in its reply, the same file keeps one id, and only a running turn takes one; an orchestrator makes none", async () => {
