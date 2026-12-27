@@ -110,9 +110,9 @@ function migrateAgents() {
 }
 
 /**
- * The project's own MCP servers per role, over Settings › MCP servers' (`mcp`:
+ * The project's own MCP servers per role, over Settings › Servers' (`mcp`:
  * {orchestrator, worker}, each "all", "none" or server names), applied in
- * place: null or "" for a role goes back to Settings › MCP servers.
+ * place: null or "" for a role goes back to Settings › Servers.
  */
 function applyMcp(target, patch) {
   if (patch.mcp === undefined) return;

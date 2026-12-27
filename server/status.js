@@ -96,7 +96,8 @@ function automatic(s, issue, unfinished = false) {
   if (!unfinished && (issue ? fromLinear(issue) === "done" : pr && pr.state !== "OPEN")) return { status: "done", from: issue ? "linear" : "" };
   const relaying = NEEDS.has(st) && withRelay(s);
   if (NEEDS.has(st) && !relaying) return { status: "needs", from: "" };
-  if (unfinished) return { status: "progress", from: "" };
+  // For a worker, an open PR is waiting for review, not a running turn.
+  if (unfinished) return { status: pr?.state === "OPEN" ? "review" : "progress", from: "" };
   if (issue) return { status: fromLinear(issue), from: "linear" };
   // A draft is still being worked on, as Linear's GitHub automation reads one.
   if (pr) return { status: pr.draft ? "progress" : "review", from: "" };

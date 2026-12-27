@@ -80,8 +80,9 @@ test("the rules in order: archived, your pick, asking, running, landed, needs yo
   feeds({ pulls: [pr(10), pr(11, { state: "MERGED" }), pr(12, { draft: true }), pr(13, { state: "CLOSED" })], issues: [issue("WEB-60", "In Review", "started"), issue("WEB-61", "Done", "completed"), issue("WEB-62", "Todo", "unstarted")] });
   const is = (s, want, from = "", why = "") => assert.deepEqual([s().status, s().statusFrom], [want, from], `${s().runId} ${why}`);
 
-  is(chat("open-pr", { prUrl: `${GH}/10` }), "progress");
-  is(chat("draft-pr", { prUrl: `${GH}/12` }), "progress");
+  is(chat("open-pr", { prUrl: `${GH}/10` }), "review");
+  is(chat("draft-pr", { prUrl: `${GH}/12` }), "review");
+  is(chat("working-pr", { prUrl: `${GH}/10`, action: "running" }), "progress");
   is(chat("merged-pr", { prUrl: `${GH}/11`, meta: { status: "needs-input" } }), "done", "", "landed beats a report that's out of date");
   is(chat("closed-pr", { prUrl: `${GH}/13` }), "done");
   is(chat("blocked", { prUrl: `${GH}/10`, meta: { status: "blocked" } }), "needs");
@@ -90,12 +91,12 @@ test("the rules in order: archived, your pick, asking, running, landed, needs yo
   is(chat("plain", { action: "pending", sessionId: "s1", meta: { status: "" } }), "needs", "", "it ran, and nothing says it's done");
   is(chat("never-run", { action: "pending", messages: [], meta: { status: "" } }), "done");
 
-  // Linear decides a linked chat once nothing live does, its own PR included.
+  // An open worker PR takes precedence over Linear until it lands.
   is(chat("in-review", { linearUrl: `${LINEAR}/WEB-60`, prUrl: `${GH}/11` }), "review", "linear");
   is(chat("linear-done", { linearUrl: `${LINEAR}/WEB-61`, prUrl: `${GH}/10`, meta: { status: "needs-input" } }), "needs");
   is(chat("todo", { linearUrl: `${LINEAR}/WEB-62`, meta: { status: "idle" } }), "progress", "linear");
   is(chat("linked-blocked", { linearUrl: `${LINEAR}/WEB-60`, meta: { status: "needs-input" } }), "needs");
-  is(chat("not-in-feed", { linearUrl: `${LINEAR}/WEB-70`, prUrl: `${GH}/10` }), "progress", "", "an issue the feed doesn't have: its own work decides");
+  is(chat("not-in-feed", { linearUrl: `${LINEAR}/WEB-70`, prUrl: `${GH}/10` }), "review", "", "an issue the feed doesn't have: its own work decides");
 
   // Asking and running beat Linear while they last.
   const asking = chat("asking", { linearUrl: `${LINEAR}/WEB-61`, pendingAsk: { id: "a1", summary: "Which store?" } });
@@ -127,7 +128,7 @@ test("a chat whose every open ask is a question relay holds waits on relay, not 
   is(asked, "progress", "the orchestrator settles it, and the work goes on once it does");
   const withPr = chat("relay-pr", { prUrl: `${GH}/30`, meta: { status: "needs-input" } });
   tasks.holdDecisions([tasks.addDecision({ taskId: "relay-pr", kind: "question", text: "Rename the flag?", fromReport: true }).decision.id], "orchestrator");
-  is(withPr, "progress", "its open PR decides, as for any chat not waiting on you");
+  is(withPr, "review", "its open PR decides, as for any chat not waiting on you");
   const other = tasks.addDecision({ taskId: "relay-asked", kind: "question", text: "Keep the old route?", fromReport: true }).decision;
   is(asked, "needs", "one ask relay doesn't hold is yours");
   tasks.updateDecision(other.id, { state: "dismissed" });
@@ -141,12 +142,14 @@ test("a chat whose every open ask is a question relay holds waits on relay, not 
   projects.update(projects.DEFAULT, { relay: false });
 });
 
-test("a worker stays in progress through a partial merge, a missing feed and an unfinished plan", () => {
+test("a worker stays in review until the last PR lands, even when Linear is done", () => {
   const first = pr(31, { state: "MERGED" });
   const worker = chat("two-prs", { meta: { prUrl: first.url, prUrls: [first.url, pr(32).url] }, linearUrl: `${LINEAR}/WEB-31` });
   const issues = [issue("WEB-31", "Done", "completed")];
+  feeds({ pulls: [pr(31), pr(32)], issues });
+  assert.equal(worker().status, "review");
   feeds({ pulls: [first, pr(32)], issues });
-  assert.equal(worker().status, "progress");
+  assert.equal(worker().status, "review");
   assert.equal(worker().prUrl, pr(32).url);
   feeds({ pulls: [first], issues });
   assert.equal(worker().status, "progress");
@@ -154,6 +157,8 @@ test("a worker stays in progress through a partial merge, a missing feed and an 
   assert.equal(worker().status, "done");
   const planned = chat("follow-up", { prUrl: first.url, meta: { plan: [{ text: "Verify", status: "pending" }] } });
   assert.equal(planned().status, "progress");
+  feeds({ pulls: [pr(31)], issues });
+  assert.equal(planned().status, "review", "a reopened PR goes back into review");
 });
 
 test("a feed that moves a chat's status tells the app; one that moves nothing stays quiet", () => {

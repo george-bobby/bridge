@@ -3,8 +3,8 @@ import AppKit
 
 // Settings › Spend: what the agents on this Mac spent (CodeBurn reads their
 // local session logs and prices them). Which MCP servers Bridge's sessions
-// load (harness `mcp`) is the top of Settings › MCP servers, drawn from here. The
-// token savers are Settings › Token savers (Savers.swift).
+// load (harness `mcp`) is the top of Settings › Servers, drawn from here. The
+// token savers are Settings › Tokens (Savers.swift).
 // Server: server/tokens.js, server/jobs.js.
 
 struct TokensSettings: View {
@@ -95,7 +95,7 @@ struct MCPRolesSection: View {
 }
 
 /// The chip and its panel: All, None, or only the servers you tick; for a
-/// project, also Same as Settings › MCP servers (`inherited`, followed while `follow` is set and `follows`).
+/// project, also Same as Settings › Servers (`inherited`, followed while `follow` is set and `follows`).
 struct MCPPickButton: View {
     let role: String
     let pick: MCPPick
@@ -125,7 +125,7 @@ struct MCPPickButton: View {
     var panel: some View {
         VStack(alignment: .leading, spacing: 0) {
             if let follow {
-                choice("Same as Settings › MCP servers", inherited?.label ?? "All", follows) { follow() }
+                choice("Same as Settings › Servers", inherited?.label ?? "All", follows) { follow() }
                 Hairline()
             }
             choice("All servers", "Whatever Claude loads for you", !follows && pick == .all) { save(.all) }

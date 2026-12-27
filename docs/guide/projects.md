@@ -68,7 +68,7 @@ Settings › Projects lists every project. Pick one in the Project settings head
 - **Workers** (Default: the same): the agent and model the project's new workers start on. A worker started with its own agent or model (New task's picker, the orchestrator's `--agent` and `--agent-model`) keeps that one, and changing this never moves a worker mid-task.
 - **GitHub account**: workers in the project commit, push and use `gh` as this account. Your active `gh` account doesn't change.
 - **Linear team**: the team for the project's issues and branch names. None takes the project off Linear entirely: no tickets, and every Linear step drops out of its workers' and orchestrator's prompts.
-- **Orchestrator's MCP servers** and **Workers' MCP servers** (Default: Settings › MCP servers): which MCP servers the project's Claude sessions load. Each one's tool names ride on every call, so load only what the project uses; the row shows what the choice costs a call.
+- **Orchestrator's MCP servers** and **Workers' MCP servers** (Default: Settings › Servers): which MCP servers the project's Claude sessions load. Each one's tool names ride on every call, so load only what the project uses; the row shows what the choice costs a call.
 
 Below them, its Automation:
 

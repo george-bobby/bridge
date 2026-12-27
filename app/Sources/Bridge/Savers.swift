@@ -1,7 +1,7 @@
 import SwiftUI
 import AppKit
 
-// Settings › Token savers: the token savers (RTK, Caveman, Ponytail) that can be
+// Settings › Tokens: the token savers (RTK, Caveman, Ponytail) that can be
 // switched on for the agents on this Mac, then one saver's own options (a
 // search shows every saver's), read from and written to where the saver
 // keeps them. Every change says what it writes and runs before it does.
@@ -54,7 +54,7 @@ struct SaversSection: View {
     var body: some View {
         SSection(title: "Token savers", detail: "Each switch shows the commands it runs first; new sessions pick up the change") {
             ForEach(store.list, id: \.self["id"].string) { s in
-                if Prefs.hit(q, "token savers reduce", s["name"].string, s["blurb"].string) { row(s) }
+                if Prefs.hit(q, "tokens savers reduce", s["name"].string, s["blurb"].string) { row(s) }
             }
         }
     }
@@ -119,7 +119,7 @@ struct SaverOptions<Picker: View>: View {
     var body: some View {
         SSection(title: title.isEmpty ? "\(name) options" : title, detail: detail) {
             ForEach(saver["options"].array, id: \.self["key"].string) { o in
-                if Prefs.hit(q, "token savers options", name, o["title"].string, o["detail"].string, o["key"].string) {
+                if Prefs.hit(q, "tokens savers options", name, o["title"].string, o["detail"].string, o["key"].string) {
                     SaverOptionRow(saver: saver, o: o, store: store)
                 }
             }

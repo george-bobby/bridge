@@ -85,7 +85,7 @@ struct ProjectAutomation: View {
         }
     }
 
-    /// The MCP servers its orchestrator and workers load (Claude sessions), over Settings › MCP servers'.
+    /// The MCP servers its orchestrator and workers load (Claude sessions), over Settings › Servers'.
     @ViewBuilder func mcpRows(_ p: Project) -> some View {
         if Prefs.hit(q, "project settings mcp servers tools tokens orchestrator workers") {
             ForEach(MCPRolesSection.roles, id: \.id) { r in mcpRow(p, r.id, title: r.id == "orchestrator" ? "Orchestrator's MCP servers" : "Workers' MCP servers") }
