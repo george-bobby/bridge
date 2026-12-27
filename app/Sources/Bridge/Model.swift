@@ -1661,7 +1661,8 @@ final class AppModel {
             let out = try await API.request("GET", "/api/sources/\(name)?\(query)", timeout: SourceKind(rawValue: name)?.cli == nil ? 30 : 120)
             if switched() { Task { await self.load(name) }; return }
             if out["same"].bool {
-                errors[name] = nil
+                // Mutating even a missing key invalidates every page observing errors.
+                if errors[name] != nil { errors[name] = nil }
                 feedRead(name, ok: true)
                 return
             }
