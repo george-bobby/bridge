@@ -25,6 +25,7 @@ watch and steer all of it.
 - **An Inbox for what's yours**: what Needs you before a chat can go on, To-dos a session left you or you set aside, sessions Stuck mid-turn (silent 20 minutes, running 3 hours, or a message waiting an hour), one Resume away, and Activity for what happened without you, so nothing waits on you only in a chat; right-click it to mark all read, approve routine prompts or deny all at once.
 - **A board of sessions** that move on their own, in Linear's words and in step with a linked issue, or where you or the orchestrator put them: Pinned, Needs you, In Progress, In Review, Done.
 - **Chats like a chat app**: streaming, steer or queue a message mid-turn, a stop button, selectable text, inline diffs, tool output, Allow/Deny cards.
+- **Prompt suggestions**: your likely next prompt, faded in the empty message box after a turn, Tab to take it: Claude Code's own in Claude chats, a small model's for Codex, Cursor and Devin.
 - **Every agent, tuned per chat**: its model, thinking level and fast mode in one picker, each agent streaming live with a context meter on the model's real window.
 - **Retry, fork and resume**: send a prompt again, putting back the files it changed if you like (Bridge checkpoints a worker's files every turn), fork a worker's chat from any reply into a worktree of its own, and pick up a turn that failed partway.
 - **Artifacts from every agent**: a chart, diagram, page or doc an agent makes renders beside the chat, sandboxed, follows its edits, and shares in one click as a secret gist or a Vercel page.

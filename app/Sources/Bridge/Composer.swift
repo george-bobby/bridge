@@ -2066,10 +2066,21 @@ struct ProjectPanel: View {
 /// page snapshots can't see them) and the New task page to PNGs.
 enum ComposerSnapshots {
     @MainActor static func run(model: AppModel, run: String, setText: @escaping (String) -> Void) {
-        guard let dir = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_COMPOSER"], !started else { return }
+        guard let dir = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_COMPOSER"] else { return }
+        // The suggestion's keys go to the picked chat's own composer (BRIDGE_SNAPSHOT_CHAT), first.
+        if !suggesting, run == ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_CHAT"] {
+            suggesting = true
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: 4_000_000_000)
+                await suggestion(model: model, run: run, dir: dir, setText: setText)
+                suggesting = false
+            }
+        }
+        guard !started else { return }
         started = true
         Task { @MainActor in
             try? await Task.sleep(nanoseconds: 4_000_000_000)
+            while suggesting { try? await Task.sleep(nanoseconds: 300_000_000) }
             let data = ComposerData.shared
             let focus = { (NSApp.windows.first { $0.isVisible && $0.frame.width > 800 })?.makeKey() }
             for (name, text) in [("at", "@"), ("at-query", "@readme"), ("hash", "#"), ("slash", "/")] {
@@ -2140,6 +2151,37 @@ enum ComposerSnapshots {
     }
 
     @MainActor static var started = false
+    @MainActor static var suggesting = false
+
+    /// The faded suggestion and its keys, typed into the focused editor: ⇥ takes it, esc and typing wave it off, ↩ sends nothing.
+    @MainActor static func suggestion(model: AppModel, run: String, dir: String, setText: @escaping (String) -> Void) async {
+        guard !model.suggestion(run).isEmpty, let w = NSApp.windows.first(where: { $0.isVisible && $0.frame.width > 800 }) else { return }
+        let wait = { (s: Double) in try? await Task.sleep(nanoseconds: UInt64(s * 1e9)) }
+        let key = { (code: UInt16, c: String) in
+            guard let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: 0, windowNumber: w.windowNumber, context: nil,
+                                           characters: c, charactersIgnoringModifiers: c, isARepeat: false, keyCode: code) else { return }
+            NSApp.sendEvent(e)
+        }
+        let fresh = {
+            model.waved.removeAll()
+            setText("")
+            w.makeKey()
+            model.focusComposer += 1
+        }
+        let sent = { model.runData(run)["messages"].array.filter { $0["role"].string == "user" }.count }
+        let before = sent()
+        fresh(); await wait(1.5); shoot(dir, "suggest")
+        key(36, "\r"); await wait(1); shoot(dir, "suggest-return")
+        if sent() != before { print("snapshot: ↩ sent a message with only a suggestion showing") }
+        key(48, "\t"); await wait(1); shoot(dir, "suggest-tab")
+        setText(""); await wait(1); shoot(dir, "suggest-taken")
+        fresh(); await wait(1.5)
+        key(53, "\u{1b}"); await wait(1); shoot(dir, "suggest-esc")
+        fresh(); await wait(1.5)
+        setText("w"); await wait(0.6); setText(""); await wait(1); shoot(dir, "suggest-typed")
+        model.waved.removeAll()
+        setText("")
+    }
 
     /// An arrow key into the open popover, the way the keyboard sends it.
     @MainActor static func press(_ code: UInt16, _ char: Int) {
