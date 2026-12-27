@@ -396,6 +396,46 @@ function treemap() {
   }
   return out;
 }
+/** The funnel chart: overall first (version 1), then desktop against mobile (version 2, the file now). */
+function funnelPage(split) {
+  const steps = [["Cart", 100, 100, 100], ["Shipping", 78, 71, 74], ["Payment", 64, 49, 55], ["Review", 58, 41, 48], ["Paid", 54, 36, 43]];
+  const y = (v) => +(250 - v * 2.2).toFixed(1);
+  const bar = (cls, x, v, w) => `  <rect class="${cls}" x="${x.toFixed(1)}" y="${y(v)}" width="${w}" height="${+(v * 2.2).toFixed(1)}" rx="3"/><text class="value" x="${(x + w / 2).toFixed(1)}" y="${+(y(v) - 6).toFixed(1)}" text-anchor="middle">${v}</text>`;
+  return [
+    "<!doctype html>",
+    "<title>Checkout funnel, last 7 days</title>",
+    "<style>",
+    "  body { margin: 0; padding: 32px 40px; }",
+    "  h1 { font-size: 16px; font-weight: 600; margin: 0 0 4px; }",
+    "  .sub { color: var(--text-2); font-size: 13px; margin: 0 0 20px; }",
+    "  .key { display: flex; gap: 16px; font-size: 12px; color: var(--text-2); margin: 0 0 12px; }",
+    "  .key i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }",
+    "  svg { width: 100%; max-width: 760px; display: block; }",
+    "  .grid { stroke: var(--line); } .tick, .label { fill: var(--text-3); font: 12px var(--font); }",
+    "  .value { fill: var(--text-2); font: 500 11px var(--font); font-variant-numeric: tabular-nums; }",
+    "  .desk { fill: var(--text-3); opacity: 0.5; } .mob, .all { fill: var(--accent); }",
+    "  .note { color: var(--text-3); font-size: 12px; margin: 16px 0 0; }",
+    "</style>",
+    "<h1>Checkout funnel, last 7 days</h1>",
+    split ? '<p class="sub">Share of carts that reach each step, desktop against mobile</p>' : '<p class="sub">Share of carts that reach each step, all devices</p>',
+    split ? '<p class="key"><span><i style="background: var(--text-3); opacity: .5"></i>Desktop, 18,400 carts</span><span><i style="background: var(--accent)"></i>Mobile, 26,900 carts</span></p>' : '<p class="key"><span><i style="background: var(--accent)"></i>All devices, 45,300 carts</span></p>',
+    `<svg viewBox="0 0 720 300" role="img" aria-label="${split ? "Mobile falls behind desktop at the payment step: 49 percent against 64" : "43 percent of carts reach a paid order"}">`,
+    ...[0, 25, 50, 75, 100].map((v) => `  <line class="grid" x1="40" x2="704" y1="${y(v)}" y2="${y(v)}"/><text class="tick" x="30" y="${+(y(v) + 4).toFixed(1)}" text-anchor="end">${v}%</text>`),
+    ...steps.flatMap(([step, d, m, all], i) => {
+      const c = 40 + 132.8 * (i + 0.5);
+      return [...(split ? [bar("desk", c - 34, d, 32), bar("mob", c + 2, m, 32)] : [bar("all", c - 24, all, 48)]), `  <text class="label" x="${c.toFixed(1)}" y="272" text-anchor="middle">${step}</text>`];
+    }),
+    "</svg>",
+    split ? '<p class="note">Source: the analytics export, Nov 20 to 26. Mobile loses 15 points more than desktop at Payment, where the card form needs a scroll on small screens.</p>' : '<p class="note">Source: the analytics export, Nov 20 to 26. The biggest drop is between Shipping and Payment.</p>',
+  ].join("\n");
+}
+
+/** Versions the server would have kept (server/artifacts.js `keep`): each text, the last the file as written now. */
+const VERSIONS = [
+  { run: FUNNEL, id: "7c1e5a90", name: "funnel.html", texts: () => [funnelPage(false), funnelPage(true)], agos: [4 * 3600 - 60, 3 * 3600] },
+  { run: ONBOARD, id: "51f6c0ad", name: "first-day.md", texts: () => [MORE_FILES[ONBOARD]["first-day.md"].split("\n## Before your first PR")[0], MORE_FILES[ONBOARD]["first-day.md"]], agos: [2 * DAY - 600, 2 * DAY - 1500] },
+];
+
 const MORE_FILES = {
   [BUNDLE]: {
     "bundle.svg": [
@@ -429,37 +469,7 @@ const MORE_FILES = {
     ].join("\n"),
   },
   [FUNNEL]: {
-    "funnel.html": [
-      "<!doctype html>",
-      "<title>Checkout funnel, last 7 days</title>",
-      "<style>",
-      "  body { margin: 0; padding: 32px 40px; }",
-      "  h1 { font-size: 16px; font-weight: 600; margin: 0 0 4px; }",
-      "  .sub { color: var(--text-2); font-size: 13px; margin: 0 0 20px; }",
-      "  .key { display: flex; gap: 16px; font-size: 12px; color: var(--text-2); margin: 0 0 12px; }",
-      "  .key i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 6px; vertical-align: -1px; }",
-      "  svg { width: 100%; max-width: 760px; display: block; }",
-      "  .grid { stroke: var(--line); } .tick, .label { fill: var(--text-3); font: 12px var(--font); }",
-      "  .value { fill: var(--text-2); font: 500 11px var(--font); font-variant-numeric: tabular-nums; }",
-      "  .desk { fill: var(--text-3); opacity: 0.5; } .mob { fill: var(--accent); }",
-      "  .note { color: var(--text-3); font-size: 12px; margin: 16px 0 0; }",
-      "</style>",
-      "<h1>Checkout funnel, last 7 days</h1>",
-      '<p class="sub">Share of carts that reach each step, desktop against mobile</p>',
-      '<p class="key"><span><i style="background: var(--text-3); opacity: .5"></i>Desktop, 18,400 carts</span><span><i style="background: var(--accent)"></i>Mobile, 26,900 carts</span></p>',
-      '<svg viewBox="0 0 720 300" role="img" aria-label="Mobile falls behind desktop at the payment step: 49 percent against 64">',
-      ...[0, 25, 50, 75, 100].map((v) => `  <line class="grid" x1="40" x2="704" y1="${250 - v * 2.2}" y2="${250 - v * 2.2}"/><text class="tick" x="30" y="${254 - v * 2.2}" text-anchor="end">${v}%</text>`),
-      ...[["Cart", 100, 100], ["Shipping", 78, 71], ["Payment", 64, 49], ["Review", 58, 41], ["Paid", 54, 36]].flatMap(([step, d, m], i) => {
-        const c = 40 + 132.8 * (i + 0.5);
-        return [
-          `  <rect class="desk" x="${(c - 34).toFixed(1)}" y="${250 - d * 2.2}" width="32" height="${d * 2.2}" rx="3"/><text class="value" x="${(c - 18).toFixed(1)}" y="${244 - d * 2.2}" text-anchor="middle">${d}</text>`,
-          `  <rect class="mob" x="${(c + 2).toFixed(1)}" y="${250 - m * 2.2}" width="32" height="${m * 2.2}" rx="3"/><text class="value" x="${(c + 18).toFixed(1)}" y="${244 - m * 2.2}" text-anchor="middle">${m}</text>`,
-          `  <text class="label" x="${c.toFixed(1)}" y="272" text-anchor="middle">${step}</text>`,
-        ];
-      }),
-      "</svg>",
-      '<p class="note">Source: the analytics export, Nov 20 to 26. Mobile loses 15 points more than desktop at Payment, where the card form needs a scroll on small screens.</p>',
-    ].join("\n"),
+    "funnel.html": funnelPage(true),
   },
   [ORDERS]: {
     "lifecycle.mmd": [
@@ -583,7 +593,7 @@ function sessions() {
       action: "acted",
       opts: { workdir: "/Users/you/Development/storefront" },
       messages: [
-        user("Can someone chart last week's checkout funnel, desktop against mobile? I want to see where mobile drops off.", 4 * 3600 + 300),
+        user("Can someone chart last week's checkout funnel? I suspect mobile drops off somewhere.", 4 * 3600 + 300),
         claude(4 * 3600 + 200, [tool("Bash", `bridge spawn --title "Checkout funnel: where mobile drops off" "Chart last week's checkout funnel…"`, `${FUNNEL}  started\n  branch:   alex/checkout-funnel\n  worktree: ${WT}/checkout-funnel`), say("Started a worker on it: **Checkout funnel: where mobile drops off**. It reads the analytics export and shows you the chart in its chat.")], { label: "orchestrator" }),
         user("Start a worker on the CSV export bug Jordan filed", 800),
         claude(700, [say("Started `t-241125-web-124-apple-pay` on it — no wait, that's the Apple Pay one. The CSV thread (`1732530001.000100`) is already running and just asked whether to fix only CSV or every export. Want me to answer \"Every export\"?")], { label: "orchestrator" }),
@@ -822,15 +832,17 @@ function sessions() {
       text: "Chart last week's checkout funnel from the analytics export, desktop against mobile.",
       action: "acted",
       messages: [
-        user("Chart last week's checkout funnel from the analytics export (`data/funnel-2024-11-26.csv`), desktop against mobile. I want to see where mobile drops off.", 4 * 3600),
+        user("Chart last week's checkout funnel from the analytics export (`data/funnel-2024-11-26.csv`).", 4 * 3600),
+        claude(4 * 3600 - 90, [tool("Bash", "node scripts/funnel.js data/funnel-2024-11-26.csv", "step      all\ncart      100%\nshipping  74%\npayment   55%\nreview    48%\npaid      43%"), ...shows(FUNNEL, "7c1e5a90", "funnel.html", "html", "Checkout funnel, last 7 days", 4 * 3600 - 60), say("43% of carts end in a paid order. The biggest drop is between Shipping and Payment: 19 points.")], { cost: 0.21, ms: 41000, turns: 4, kind: "task" }),
+        user("Split it desktop against mobile. I want to see where mobile drops off.", 3 * 3600 + 200),
         claude(
-          4 * 3600 - 120,
+          3 * 3600 + 100,
           [
             tool("Bash", "node scripts/funnel.js data/funnel-2024-11-26.csv --by device", "step      desktop  mobile\ncart      100%     100%\nshipping  78%      71%\npayment   64%      49%\nreview    58%      41%\npaid      54%      36%"),
             ...shows(FUNNEL, "7c1e5a90", "funnel.html", "html", "Checkout funnel, last 7 days", 3 * 3600),
             say("Mobile falls behind at **Payment**: 49% of mobile carts get there against 64% on desktop, a 15-point gap that opens nowhere else. On a 375pt screen the card form starts below the fold, so the Pay button needs a scroll. Moving the order summary under the form would bring it up."),
           ],
-          { cost: 0.38, ms: 84000, turns: 6, kind: "task" },
+          { cost: 0.38, ms: 84000, turns: 6 },
         ),
       ],
     }),
@@ -891,6 +903,8 @@ function sessions() {
       messages: [
         user("Write a first-day guide for new frontend hires: how to run storefront locally with seed data, where each area of the code lives, and what we expect before a first PR.", 2 * DAY),
         claude(2 * DAY - 300, [tool("Read", "README.md"), tool("Read", "package.json"), ...shows(ONBOARD, "51f6c0ad", "first-day.md", "markdown", "Storefront: your first day", 2 * DAY - 600), say("Here it is. I left the Stripe keys as a pointer to 1Password rather than copying them anywhere.")], { cost: 0.29, ms: 70000, turns: 5, kind: "task" }),
+        user("Add what we expect before a first PR.", 2 * DAY - 1600),
+        claude(2 * DAY - 1550, [tool("Edit", "artifacts/first-day.md"), say("Added **Before your first PR**: the checkout e2e rule and linking your preview. The card above shows the new version.")], { cost: 0.08, ms: 18000, turns: 2 }),
       ],
     }),
     run("t-241127-format-money", {
@@ -956,6 +970,16 @@ function seed(dataDir) {
   for (const [run, files] of Object.entries({ [SEARCH]: ARTIFACT_FILES, ...MORE_FILES })) {
     fs.mkdirSync(path.join(tdir, run, "artifacts"), { recursive: true });
     for (const [name, text] of Object.entries(files)) fs.writeFileSync(artifactPath(name, run), `${text}\n`);
+  }
+  for (const v of VERSIONS) {
+    const dir = path.join(tdir, v.run, "versions", v.id);
+    fs.mkdirSync(dir, { recursive: true });
+    const index = v.texts().map((text, i) => {
+      const file = `${i + 1}${path.extname(v.name)}`;
+      fs.writeFileSync(path.join(dir, file), `${text}\n`);
+      return { n: i + 1, ts: now() - v.agos[i], hash: require("crypto").createHash("sha1").update(`${text}\n`).digest("hex"), file };
+    });
+    fs.writeFileSync(path.join(dir, "index.json"), JSON.stringify(index));
   }
   for (const t of tasks) {
     fs.mkdirSync(path.join(tdir, t.id), { recursive: true });

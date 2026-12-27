@@ -4,7 +4,9 @@
  * folder (`data/tasks/<id>/artifacts/`, outside the repo, so it never lands in a
  * diff); the app reads it, renders it in a sandbox (app Sandbox.swift) and
  * follows its edits. This module decides which files qualify and builds the
- * `artifact` step that puts a card in the reply that made it.
+ * `artifact` step that puts a card in the reply that made it, and keeps its
+ * versions: a copy each time it's shown and each time a turn ends with it
+ * changed (`keep`), so a reply's edits are one version, as Claude counts them.
  */
 
 const fs = require("fs");
@@ -103,4 +105,73 @@ function step(run, { path: file, title } = {}) {
   };
 }
 
-module.exports = { FORMATS, MAX_BYTES, dirOf, formatOf, titleOf, step };
+/* ---------------------------------------------------------------- versions */
+
+/** The most kept per artifact: past it the oldest go (numbers never repeat). */
+const MAX_VERSIONS = 50;
+
+/** Its copies, outside the folder the session writes (policy.js `checkStateWrite`). */
+const versionsDir = (runId, id) => path.join(tasks.paths(runId).dir, "versions", id);
+const indexOf = (dir) => {
+  try {
+    const list = JSON.parse(fs.readFileSync(path.join(dir, "index.json"), "utf8"));
+    return Array.isArray(list) ? list : [];
+  } catch {
+    return [];
+  }
+};
+const hashOf = (file) => {
+  try {
+    const st = fs.statSync(file);
+    if (!st.isFile() || st.size > MAX_BYTES) return "";
+    return crypto.createHash("sha1").update(fs.readFileSync(file)).digest("hex");
+  } catch {
+    return "";
+  }
+};
+
+/** A copy of the artifact's file as a new version, unless it's the last one kept (or gone). */
+function keep(runId, a) {
+  if (!a || !/^[0-9a-f]{1,32}$/.test(String(a.id || "")) || !a.path) return null;
+  const hash = hashOf(a.path);
+  if (!hash) return null;
+  const dir = versionsDir(runId, a.id);
+  const list = indexOf(dir);
+  const last = list[list.length - 1];
+  if (last && last.hash === hash) return null;
+  const n = last ? last.n + 1 : 1;
+  const file = `${n}${path.extname(a.path).toLowerCase()}`;
+  fs.mkdirSync(dir, { recursive: true });
+  fs.copyFileSync(a.path, path.join(dir, file));
+  list.push({ n, ts: Math.floor(Date.now() / 1000), hash, file });
+  for (const old of list.splice(0, Math.max(0, list.length - MAX_VERSIONS))) fs.rmSync(path.join(dir, old.file), { force: true });
+  fs.writeFileSync(path.join(dir, "index.json"), JSON.stringify(list));
+  return n;
+}
+
+/** Every artifact the chat showed (the latest card of each), kept if it changed: when a turn ends. */
+function keepAll(run) {
+  if (!run) return;
+  const byId = new Map();
+  for (const m of run.messages || []) for (const st of m.steps || []) if (st && st.kind === "artifact" && st.id) byId.set(st.id, st);
+  for (const a of byId.values()) {
+    try {
+      keep(run.runId, a);
+    } catch (e) {
+      console.error(`artifacts: keeping a version of ${a.id} failed: ${e.message}`);
+    }
+  }
+}
+
+/** Its versions, oldest first, each with its copy's path; `changed` when the file moved on since the last (a turn editing it now). */
+function versions(run, id) {
+  const a = (run.messages || []).flatMap((m) => m.steps || []).filter((st) => st && st.kind === "artifact" && st.id === id).pop();
+  if (!a) return null;
+  const dir = versionsDir(run.runId, id);
+  const list = indexOf(dir).map((v) => ({ n: v.n, ts: v.ts, path: path.join(dir, v.file) }));
+  const last = indexOf(dir).pop();
+  const now = hashOf(a.path);
+  return { versions: list, changed: !!(last && now && now !== last.hash) };
+}
+
+module.exports = { FORMATS, MAX_BYTES, MAX_VERSIONS, dirOf, formatOf, titleOf, step, keep, keepAll, versions, versionsDir };

@@ -1,6 +1,6 @@
 # Artifacts
 
-Ask a worker to show you something and it makes an artifact: a chart, a diagram, a page or a document, rendered beside the chat instead of described in it. Every agent can make one (Claude Code, Codex, Cursor and Devin), because Bridge renders it, not the agent. The orchestrator doesn't make them: it answers in text, or asks a worker to draw one.
+Ask a worker to show you something and it makes an artifact: a chart, a diagram, a page or a document, rendered beside the chat instead of described in it. A worker also puts anything longer than a screen there, such as a report, a plan, a table or an explanation, so the chat stays short. Every agent can make one (Claude Code, Codex, Cursor and Devin), because Bridge renders it, not the agent. The orchestrator doesn't make them: it answers in text, or asks a worker to draw one.
 
 ## Asking for one
 
@@ -10,9 +10,11 @@ Say what you want to see: "chart the p95 by region", "draw how a request flows t
 
 - **Beside the chat**: a new artifact opens beside its chat by itself while you have that chat open, next to the chat or in place of the artifact already beside it. It never covers another pane: with every pane in use, it waits in its card and on the Artifacts page.
 - **The card**: where the agent showed it, a card names it and its file. Click it to open the artifact in a tab of its own; the split icon opens it beside the chat. You can also drag the card onto the edge of a pane. One the orchestrator made before it stopped making them opens in the chat you're looking at.
-- **The tab**: the artifact rendered, with Copy (its source, or the image), Share, Open in default browser and Reveal in Finder. A closed one comes back from the + menu by the tabs, which lists the chat's artifacts first.
+- **The tab**: the artifact rendered, with Copy (its source, or the image), Share, Open in default browser and Reveal in Finder. For a page, SVG, diagram or document, the eye and code buttons switch between Preview and Code: its source, with line numbers and colors. A closed one comes back from the + menu by the tabs, which lists the chat's artifacts first.
 - **Share**: one click publishes it and puts the link on your clipboard. A Markdown or Mermaid artifact goes up as a secret gist on gh's active account, where GitHub renders it. A page, SVG, image or PDF goes to Vercel, to the team you pick in Settings › Feeds › Vercel (your own by default), or another one from the menu beside the button. The first share to a team asks first: it creates Bridge's own `bridge-artifacts` project there and turns Vercel's login check off for it, so the link opens for anyone. If your default team changed after the tab opened (you picked another or switched Vercel accounts), Share asks again, naming the new team, before anything goes up. Anyone with the link can see it, and the menu says so. Sharing again after an edit updates the same link. Nothing leaves your Mac until you click Share: an artifact stays local while the agent makes and edits it. A team that needs SAML SSO shows Needs SSO until you sign in to it (Settings › Feeds › Vercel).
 - **Live**: when the agent edits the file, the tab reloads within a second, where you were scrolled.
+- **Versions**: each reply that changes an artifact keeps a version, as Claude numbers them: v1, v2 and so on. Once there are two, the tab's v2 of 2 menu picks one, and a bar over an earlier version says which it is, with Back to latest. The newest is always the file as it is now, "being edited" while a reply is still changing it. Copy copies the version on screen; Share and Open in default browser use the latest. Bridge keeps the last 50 of each.
+- **Documents**: Markdown reads like a document: a serif type, a comfortable line length and room between paragraphs, for long reads.
 - **Light and dark**: artifacts get Bridge's colors, so pages that use them switch with the app.
 
 ## The Artifacts page

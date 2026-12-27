@@ -124,6 +124,11 @@ test("demo chats start mostly from typed prompts, with artifacts across several"
   assert.ok(withArt.length >= 4 && withArt.some((r) => r.artifacts.length > 1));
   assert.deepEqual([...new Set(withArt.flatMap((r) => r.artifacts.map((a) => a.format)))].sort(), ["html", "markdown", "mermaid", "svg"]);
   for (const a of withArt.flatMap((r) => r.artifacts)) assert.ok(fs.existsSync(a.path) && a.ts > 0, a.path);
+  // Two kept versions each, the latest the file as it is (nothing being edited).
+  for (const [run, id] of [["t-241127-checkout-funnel", "7c1e5a90"], ["t-241125-frontend-onboarding", "51f6c0ad"]]) {
+    const v = await get(`/api/runs/${run}/artifacts/${id}/versions`);
+    assert.deepEqual([v.versions.map((x) => x.n), v.changed], [[1, 2], false], run);
+  }
 });
 
 test("the demo's app arguments mark every walkthrough seen", () => {

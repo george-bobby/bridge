@@ -39,6 +39,9 @@ const pages = require("./pages");
 const artifacts = require("./artifacts");
 const { json } = require("./text");
 
+// A turn's edits to its artifacts become one version each (server/artifacts.js).
+jobs.events.on("end", (e) => artifacts.keepAll(store.loadRun(e.runId)));
+
 const ROOT = path.join(__dirname, "..");
 const PORT = env.port;
 // The commit this process serves, captured once: update.sh reads it back
@@ -891,6 +894,15 @@ async function handle(req, res) {
     return;
   }
 
+  // --- an artifact's versions (server/artifacts.js `keep`) -----------------
+  const versionMatch = p.match(/^\/api\/runs\/([^/]+)\/artifacts\/([0-9a-f]{1,32})\/versions$/);
+  if (versionMatch && req.method === "GET") {
+    const id = store.safeId(decodeURIComponent(versionMatch[1]));
+    const run = id ? store.loadRun(id) : null;
+    const out = run && artifacts.versions(run, versionMatch[2]);
+    return out ? sendJson(res, 200, { ok: true, ...out }) : sendJson(res, 404, { ok: false, error: "no such artifact" });
+  }
+
   // --- a chat's subagents and background tasks ------------------------------
   // The output file is only ever the one Claude named for that task.
   const taskMatch = p.match(/^\/api\/runs\/([^/]+)\/tasks\/([A-Za-z0-9_-]{1,80})\/(output|stop)$/);
@@ -1061,6 +1073,7 @@ async function handle(req, res) {
         if (!run) return sendJson(res, 404, { ok: false, error: "no such run" });
         const step = artifacts.step(run, body);
         if (jobs.addLiveStep(id, step) < 0) return sendJson(res, 409, { ok: false, error: "no turn is running in that chat: an artifact shows in the reply that made it" });
+        artifacts.keep(id, step);
         sendJson(res, 200, { ok: true, ...step });
       } catch (e) {
         sendJson(res, 400, { ok: false, error: String(e.message || e) });

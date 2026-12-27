@@ -69,11 +69,12 @@ enum Sandbox {
 @MainActor
 final class ArtifactScheme: NSObject, WKURLSchemeHandler {
     static let shared = ArtifactScheme()
-    var sources: [String: Artifact] = [:]
+    /// What each host shows: a file (the live one or a version's copy), rendered or as its source.
+    var sources: [String: (artifact: Artifact, code: Bool)] = [:]
 
     func webView(_ webView: WKWebView, start task: WKURLSchemeTask) {
-        guard let url = task.request.url, let host = url.host, let a = sources[host], url.path.isEmpty || url.path == "/",
-              let doc = ArtifactDocument.build(a) else {
+        guard let url = task.request.url, let host = url.host, let s = sources[host], url.path.isEmpty || url.path == "/",
+              let doc = ArtifactDocument.build(s.artifact, code: s.code) else {
             let r = HTTPURLResponse(url: task.request.url ?? URL(string: "\(Sandbox.scheme)://none/")!, statusCode: 404, httpVersion: "HTTP/1.1", headerFields: ["Content-Type": "text/plain"])!
             task.didReceive(r)
             task.didReceive(Data())
@@ -99,10 +100,15 @@ enum ArtifactDocument {
     /// Pinned, with their hashes: a changed file on the CDN doesn't run.
     static let mermaid = (src: "https://cdn.jsdelivr.net/npm/mermaid@12.4.1/dist/mermaid.min.js", sri: "sha384-z0cuOi4jvuyyFKlaE/uufTDT1IuX+FasUgwIYWcQpTQbzihEruzZs4waB7YMxREO")
     static let marked = (src: "https://cdn.jsdelivr.net/npm/marked@18.4.1/lib/marked.umd.js", sri: "sha384-SJ+I3dJg+sJEce9OVHQmvC9rdBsK1s2PWpTgyRszuNqNkiAqsN0HivO/4vjD7EE9")
+    static let highlight = (src: "https://cdn.jsdelivr.net/gh/highlightjs/cdn-release@11.11.1/build/highlight.min.js", sri: "sha384-RH2xi4eIQ/gjtbs9fUXM68sLSi99C7ZWBRX1vDrVv6GQXRibxXLbwO2NGZB74MbU")
 
-    static func build(_ a: Artifact) -> (data: Data, mime: String)? {
+    /// The formats with a source to show (Code): the rest are images and PDFs.
+    static let textual: Set<String> = ["html", "svg", "mermaid", "markdown"]
+
+    static func build(_ a: Artifact, code: Bool = false) -> (data: Data, mime: String)? {
         guard let data = FileManager.default.contents(atPath: a.path) else { return nil }
         let text = String(decoding: data, as: UTF8.self)
+        if code, textual.contains(a.format) { return (page(a.title, body: codeBody(text, format: a.format)), "text/html; charset=utf-8") }
         switch a.format {
         case "pdf": return (data, mime(a.path))
         case "svg", "image":
@@ -145,7 +151,7 @@ enum ArtifactDocument {
             return out
         }
         let vars = { (dark: Bool) in names.map { "--\($0.0): \(hex($0.1, dark: dark));" }.joined(separator: " ") }
-        return ":root { \(vars(false)) --font: -apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"Helvetica Neue\", sans-serif; --mono: ui-monospace, \"SF Mono\", Menlo, monospace; color-scheme: light dark; }"
+        return ":root { \(vars(false)) --font: -apple-system, BlinkMacSystemFont, \"SF Pro Text\", \"Helvetica Neue\", sans-serif; --mono: ui-monospace, \"SF Mono\", Menlo, monospace; --serif: ui-serif, \"New York\", \"Iowan Old Style\", Georgia, serif; color-scheme: light dark; }"
             + " @media (prefers-color-scheme: dark) { :root { \(vars(true)) } }"
             + " :where(html) { background: var(--bg); color: var(--text); font: 14px/1.55 var(--font); -webkit-font-smoothing: antialiased; }"
     }()
@@ -160,21 +166,45 @@ enum ArtifactDocument {
     .diagram svg { display: inline-block; max-width: none; }
     .diagram::-webkit-scrollbar { height: 8px; }
     .diagram::-webkit-scrollbar-thumb { background: var(--line); border-radius: 4px; }
-    .md { max-width: 760px; margin: 0 auto; padding: 32px 40px 48px; }
-    .md h1 { font-size: 20px; font-weight: 600; margin: 0 0 16px; }
-    .md h2 { font-size: 16px; font-weight: 600; margin: 28px 0 10px; }
-    .md h3 { font-size: 14px; font-weight: 600; margin: 22px 0 8px; }
-    .md p, .md ul, .md ol { margin: 0 0 12px; }
-    .md li { margin: 3px 0; }
-    .md code { font: 12.5px var(--mono); background: var(--surface); border: 1px solid var(--line); border-radius: 4px; padding: 1px 4px; }
-    .md pre { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; overflow-x: auto; }
-    .md pre code { background: none; border: 0; padding: 0; }
-    .md table { border-collapse: collapse; margin: 0 0 16px; font-variant-numeric: tabular-nums; }
-    .md th, .md td { border-bottom: 1px solid var(--line); padding: 6px 14px 6px 0; text-align: left; }
-    .md th { color: var(--text-2); font-weight: 500; }
-    .md blockquote { margin: 0 0 12px; padding-left: 12px; border-left: 2px solid var(--line); color: var(--text-2); }
-    .md hr { border: 0; border-top: 1px solid var(--line); margin: 24px 0; }
-    .md .diagram { padding: 8px 0 16px; text-align: left; }
+    .md { max-width: 680px; margin: 0 auto; padding: 48px 48px 96px; font: 16.5px/1.7 var(--serif); color: var(--text); font-kerning: normal; text-rendering: optimizeLegibility; hanging-punctuation: first; overflow-wrap: break-word; }
+    .md > :first-child { margin-top: 0; }
+    .md h1, .md h2, .md h3, .md h4 { font-family: var(--serif); font-weight: 600; color: var(--text); line-height: 1.25; text-wrap: balance; }
+    .md h1 { font-size: 30px; letter-spacing: -0.01em; margin: 0 0 24px; }
+    .md h2 { font-size: 22px; margin: 44px 0 14px; }
+    .md h3 { font-size: 18px; margin: 32px 0 10px; }
+    .md h4 { font-size: 16.5px; margin: 26px 0 8px; }
+    .md p { margin: 0 0 18px; text-wrap: pretty; }
+    .md ul, .md ol { margin: 0 0 18px; padding-left: 1.5em; }
+    .md li { margin: 6px 0; padding-left: 0.2em; }
+    .md li > ul, .md li > ol { margin: 6px 0 0; }
+    .md li::marker { color: var(--text-3); }
+    .md strong { font-weight: 600; }
+    .md a { text-decoration-thickness: 1px; text-underline-offset: 2px; }
+    .md code { font: 0.84em var(--mono); background: var(--surface); border: 1px solid var(--line); border-radius: 5px; padding: 1px 5px; }
+    .md pre { font-size: 13.5px; line-height: 1.6; background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 18px; margin: 0 0 22px; overflow-x: auto; }
+    .md pre code { font-size: inherit; background: none; border: 0; padding: 0; }
+    .md table { display: block; overflow-x: auto; border-collapse: collapse; margin: 6px 0 24px; font: 14.5px/1.5 var(--font); font-variant-numeric: tabular-nums; }
+    .md th, .md td { border-bottom: 1px solid var(--line); padding: 9px 20px 9px 0; text-align: left; vertical-align: top; }
+    .md th { color: var(--text-2); font-weight: 600; border-bottom-color: var(--text-3); }
+    .md tr:last-child td { border-bottom: 0; }
+    .md blockquote { margin: 0 0 18px; padding: 2px 0 2px 18px; border-left: 3px solid var(--line); color: var(--text-2); }
+    .md blockquote p:last-child { margin-bottom: 0; }
+    .md hr { border: 0; border-top: 1px solid var(--line); margin: 40px 0; }
+    .md img { max-width: 100%; border-radius: 8px; }
+    .md .diagram { padding: 8px 0 24px; text-align: left; }
+    .code { display: flex; min-height: 100vh; font: 12.5px/1.6 var(--mono); }
+    .code pre { margin: 0; padding: 18px 0 40px; font: inherit; tab-size: 2; }
+    .code .gutter { position: sticky; left: 0; flex: none; padding: 18px 14px 40px 20px; text-align: right; color: var(--text-3); background: var(--bg); user-select: none; -webkit-user-select: none; border-right: 1px solid var(--line); }
+    .code .src { flex: 1; padding-left: 18px; padding-right: 24px; color: var(--text); }
+    .code .src code { font: inherit; background: none; }
+    .hljs-comment, .hljs-quote, .hljs-meta { color: var(--text-3); font-style: italic; }
+    .hljs-keyword, .hljs-selector-tag, .hljs-built_in, .hljs-doctag { color: var(--purple); }
+    .hljs-string, .hljs-regexp, .hljs-addition, .hljs-attr + .hljs-string { color: var(--green); }
+    .hljs-number, .hljs-literal, .hljs-symbol, .hljs-bullet { color: var(--orange); }
+    .hljs-title, .hljs-section, .hljs-name, .hljs-selector-id, .hljs-selector-class { color: var(--accent); }
+    .hljs-attr, .hljs-attribute, .hljs-variable, .hljs-template-variable, .hljs-type, .hljs-property { color: var(--yellow); }
+    .hljs-deletion { color: var(--red); }
+    .hljs-emphasis { font-style: italic; } .hljs-strong { font-weight: 600; }
     .bridge-error { margin: 24px 40px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--red); font: 12px/1.5 var(--mono); white-space: pre-wrap; }
     .bridge-note { margin: 24px 40px 0; color: var(--text-3); font-size: 12px; }
     .bridge-source { margin: 12px 40px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); font: 12px/1.5 var(--mono); white-space: pre-wrap; }
@@ -264,6 +294,19 @@ enum ArtifactDocument {
         """
     }
 
+    /// Code: the file's source with line numbers, colored by highlight.js in
+    /// Bridge's palette once it loads (plain text without it, or past 2 MB).
+    static func codeBody(_ text: String, format: String) -> String {
+        let lang = ["html": "xml", "svg": "xml", "markdown": "markdown"][format] ?? "plaintext"
+        let lines = max(1, text.split(separator: "\n", omittingEmptySubsequences: false).count - (text.hasSuffix("\n") ? 1 : 0))
+        let gutter = (1...lines).map(String.init).joined(separator: "\n")
+        let light = text.utf8.count <= 2_000_000 && lang != "plaintext"
+        return """
+        <main class="code"><pre class="gutter" aria-hidden="true">\(gutter)</pre><pre class="src"><code id="src" class="language-\(lang)">\(escape(text))</code></pre></main>
+        \(light ? "<script src=\"\(highlight.src)\" integrity=\"\(highlight.sri)\" crossorigin=\"anonymous\"></script><script>window.hljs && hljs.highlightElement(document.getElementById(\"src\"));</script>" : "")
+        """
+    }
+
     /// A string as a JS literal that can't close its <script>.
     static func js(_ s: String) -> String {
         let data = (try? JSONSerialization.data(withJSONObject: [s], options: [.withoutEscapingSlashes])) ?? Data("[\"\"]".utf8)
@@ -305,21 +348,47 @@ enum ArtifactDocument {
 /// One open artifact: its web view, kept on the file as the agent edits it
 /// (a stat every 0.4s while the tab exists; a change counts once two reads
 /// agree, so a half-written file is never shown), reloaded where you were scrolled.
+/// It shows the latest or an earlier version (server/artifacts.js keeps a copy
+/// per reply that changed it), rendered or as its source (`code`).
 @MainActor
 final class ArtifactPage: NSObject, ObservableObject, WKNavigationDelegate, WKUIDelegate {
+    struct Version: Hashable {
+        let n: Int
+        let ts: Double
+        let path: String
+        /// The file as it is now, changed since the last version kept (a turn editing it).
+        var editing = false
+
+        /// "just now", "2h ago", "on Dec 3".
+        static func since(_ ts: Double) -> String {
+            let d = Date().timeIntervalSince1970 - ts
+            return d < 60 ? "just now" : d < 86400 * 30 ? "\(Fmt.ago(ts)) ago" : "on \(Fmt.ago(ts))"
+        }
+    }
+
     /// nil until the rule list is compiled: no page loads without it.
     @Published private(set) var view: WKWebView?
     @Published private(set) var artifact: Artifact
     @Published var missing = false
     @Published var shown = false
+    /// Oldest first, the last the file as it is now; one entry until the server has kept two.
+    @Published private(set) var versions: [Version] = []
+    /// The version shown, nil for the latest (the live file, followed as it changes).
+    @Published private(set) var picked: Int?
+    @Published private(set) var code = false
+    /// Bumped on every change seen in the file: the versions are read again.
+    @Published private(set) var revision = 0
+    /// The chat whose server-side versions these are.
+    let run: String
     let host: String
     private var stamp: String?
     private var seen: String?
     private var timer: Timer?
     private var scroll: [Double]?
 
-    init(_ a: Artifact, host: String) {
+    init(_ a: Artifact, run: String, host: String) {
         artifact = a
+        self.run = run
         self.host = host
         super.init()
         Task { await start() }
@@ -352,10 +421,44 @@ final class ArtifactPage: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         ArtifactScheme.shared.sources[host] = nil
     }
 
+    /// The file on screen: the live one, or the copy of the version picked.
+    var shownArtifact: Artifact {
+        guard let n = picked, let v = versions.first(where: { $0.n == n }), !v.editing, n != versions.last?.n else { return artifact }
+        return artifact.at(v.path)
+    }
+
+    func pick(_ n: Int?) {
+        let latest = n == nil || n == versions.last?.n
+        guard (latest ? nil : n) != picked else { return }
+        picked = latest ? nil : n
+        scroll = nil
+        load()
+    }
+
+    func setCode(_ on: Bool) {
+        guard on != code else { return }
+        code = on
+        scroll = nil
+        load()
+    }
+
+    /// GET …/artifacts/<id>/versions: the copies kept, plus the live file when it moved on since.
+    func loadVersions() async {
+        guard let j = try? await API.get("/api/runs/\(API.q(run))/artifacts/\(API.q(artifact.id))/versions") else { return }
+        var list = j["versions"].array.map { Version(n: $0["n"].int, ts: $0["ts"].double, path: $0["path"].string) }
+        if j["changed"].bool || list.isEmpty { list.append(Version(n: (list.last?.n ?? 0) + 1, ts: Date().timeIntervalSince1970, path: artifact.path, editing: j["changed"].bool)) }
+        // The newest is always the live file.
+        if let last = list.indices.last { list[last] = Version(n: list[last].n, ts: list[last].ts, path: artifact.path, editing: list[last].editing) }
+        guard list != versions else { return }
+        versions = list
+        if let n = picked, !list.contains(where: { $0.n == n }) { pick(nil) }
+    }
+
     private func load() {
-        missing = stamp == nil
+        let a = shownArtifact
+        missing = (picked == nil ? stamp : Self.stamp(a.path)) == nil
         guard !missing, let view else { return }
-        ArtifactScheme.shared.sources[host] = artifact
+        ArtifactScheme.shared.sources[host] = (a, code && ArtifactDocument.textual.contains(a.format))
         view.load(URLRequest(url: URL(string: "\(Sandbox.scheme)://\(host)/")!))
     }
 
@@ -369,7 +472,9 @@ final class ArtifactPage: NSObject, ObservableObject, WKNavigationDelegate, WKUI
         defer { seen = now }
         guard now != stamp, now == seen else { return }
         stamp = now
-        refresh()
+        revision += 1
+        // An earlier version stays as it is; the latest follows the file.
+        if picked == nil { refresh() }
     }
 
     private func refresh() {
@@ -410,11 +515,12 @@ final class ArtifactStore {
     private var pages: [String: ArtifactPage] = [:]
     private var next = 0
 
-    func page(_ run: String, _ a: Artifact) -> ArtifactPage {
+    /// `source`: the chat that showed it, whose versions it has (an orchestrator's opens in another).
+    func page(_ run: String, _ a: Artifact, source: String) -> ArtifactPage {
         let key = "\(run)/\(a.id)"
         if let p = pages[key] { p.follow(a); return p }
         next += 1
-        let p = ArtifactPage(a, host: "a\(next)")
+        let p = ArtifactPage(a, run: source, host: "a\(next)")
         pages[key] = p
         return p
     }
