@@ -36,7 +36,7 @@ async function until(what, ok) {
   for (let i = 0; i < 400 && !ok(); i++) await new Promise((r) => setTimeout(r, 25));
   assert.ok(ok(), what);
 }
-const log = () => fs.readFileSync(process.env.STUB_LOG, "utf8").trim().split("\n").map((l) => JSON.parse(l));
+const log = () => (fs.existsSync(process.env.STUB_LOG) ? fs.readFileSync(process.env.STUB_LOG, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []);
 const logFor = (id) => log().filter((l) => (l.env || {}).BRIDGE_TASK_ID === id);
 const pauses = (id) => logFor(id).filter((l) => l.control && l.control.subtype === "set_prompt_suggestions_paused").map((l) => l.control.paused);
 const lastReply = (id) => store.loadRun(id).messages.filter((m) => m.role === "assistant").pop();
@@ -89,7 +89,7 @@ test("off screen, Claude's suggestions are paused, and resume when the chat come
 test("another agent's turn gets one small-model suggestion, only on screen, without secrets", async () => {
   const id = chat({ agent: "codex" });
   suggest.setFocus([]);
-  await turn(id, "stub:say=Pushed with token ghp_abcdefghijklmnopqrstuvwxyz0123456789. Want a PR? export API_KEY=hunter22secret");
+  await turn(id, "stub:say=Pushed with token ghp_abcdefghijklmnopqrstuvwxyz0123456789. export API_KEY=hunter22secret\nstub:codexsay=Pushed the branch. Want a PR? Its password=demo-credential-123 is in the env.");
   await new Promise((r) => setTimeout(r, 300));
   assert.equal(oneShots().length, 0, "nothing asked for a chat off screen");
 
@@ -101,9 +101,11 @@ test("another agent's turn gets one small-model suggestion, only on screen, with
   const asked = oneShots();
   assert.equal(asked.length, 1);
   assert.ok(asked[0].argv.includes("haiku") && asked[0].argv.includes("--tools"), "a small model with no tools");
-  assert.match(asked[0].oneshot, /Want a PR\?/, "from the reply's end");
-  assert.match(asked[0].oneshot, /stub:say=Pushed/, "and your own prompts");
-  assert.doesNotMatch(asked[0].oneshot, /ghp_|hunter22/);
+  const [ownPrompts, reply] = asked[0].oneshot.split("The agent's latest reply");
+  assert.match(reply, /Pushed the branch\. Want a PR\?/, "from the reply's end");
+  assert.match(ownPrompts, /stub:say=Pushed with token/, "and your own prompts");
+  assert.doesNotMatch(ownPrompts, /ghp_|hunter22/, "your prompts' secrets stay out");
+  assert.doesNotMatch(reply, /demo-credential/, "and the reply's");
 
   // Once per reply: coming back on screen asks nothing more.
   suggest.setFocus([]);
@@ -133,6 +135,56 @@ test("off in Settings: Claude isn't asked and no small model runs", async () => 
   assert.equal(oneShots().length, 2);
   store.writeConfig({ harness: { suggest: true } });
   suggest.setFocus([]);
+});
+
+test("a turn that ends while its chat's last ask is out gets its own ask after it", async () => {
+  const id = chat({ agent: "codex" });
+  suggest.setFocus([id]);
+  process.env.STUB_ONESHOT_MS = "1500";
+  const before = oneShots().length;
+  await turn(id, "stub:codexsay=First.");
+  await until("the first ask is out", () => oneShots().length === before + 1);
+  await turn(id, "stub:codexsay=Second, while it was out.");
+  await until("asked again for the second", () => oneShots().length === before + 2);
+  delete process.env.STUB_ONESHOT_MS;
+  await until("kept on the second reply", () => lastReply(id).suggestion);
+  assert.match(lastReply(id).text, /Second/);
+  suggest.setFocus([]);
+});
+
+test("Claude turns stop suggesting when the setting goes off mid-turn, or when the last app stream closes", async () => {
+  const id = chat();
+  suggest.setFocus([id]);
+  jobs.startFollowup(id, "stub:wait=1", { config: store.readConfig() });
+  await until("unpaused", () => pauses(id).length === 1);
+  assert.deepEqual(pauses(id), [false]);
+  store.writeConfig({ harness: { suggest: false } });
+  jobs.pauseSuggestions(id);
+  await until("paused: the setting as it is now", () => pauses(id).length === 2);
+  assert.deepEqual(pauses(id), [false, true]);
+  store.writeConfig({ harness: { suggest: true } });
+  jobs.pauseSuggestions(id);
+  await until("unpaused again", () => pauses(id).length === 3);
+  assert.deepEqual(pauses(id), [false, true, false]);
+
+  // The app's stream: when the last one closes, nothing is on screen.
+  const { EventEmitter } = require("events");
+  const req = new EventEmitter();
+  const res = Object.assign(new EventEmitter(), { writeHead() {}, write() {}, writableLength: 0 });
+  bus.subscribe(req, res);
+  req.emit("close");
+  assert.equal(suggest.shown(id), false);
+  await until("paused once no app is connected", () => pauses(id).length === 4);
+  assert.deepEqual(pauses(id), [false, true, false, true]);
+  await until("turn over", () => !jobs.isRunning(id));
+});
+
+test("secrets go before anything reaches a model, lowercase too, and across the reply's cut", () => {
+  assert.doesNotMatch(suggest.scrub("password=demo-credential-123 api_key: demo-credential-123 Token=demo-credential-123"), /demo-credential/);
+  const tail = "demo-credential-123 " + "z ".repeat(990);
+  assert.equal(tail.length, 2000);
+  const p = suggest.promptFor({ runId: "x", messages: [] }, { text: `API_KEY=${tail}` });
+  assert.doesNotMatch(p, /demo-credential/);
 });
 
 test("a model's NONE and quotes", () => {

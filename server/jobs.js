@@ -1109,7 +1109,8 @@ const queueChanged = (runId) => {
 function pauseSuggestions(runId) {
   const j = running.get(runId);
   if (!j || j.agent || !j.suggests || !j.child || j.child.stdin.writableEnded) return;
-  const paused = !(suggest.shown(runId) && !pending.has(runId) && j.kind !== "compact");
+  // The setting as it is now: turned off mid-turn, the turn stops suggesting.
+  const paused = !(suggest.on() && suggest.shown(runId) && !pending.has(runId) && j.kind !== "compact");
   if (paused === j.suggestPaused) return;
   j.suggestPaused = paused;
   writeLine(j.child, { type: "control_request", request_id: `suggest-${Date.now().toString(36)}`, request: { subtype: "set_prompt_suggestions_paused", paused } });

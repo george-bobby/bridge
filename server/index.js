@@ -1473,6 +1473,8 @@ async function handle(req, res) {
       const gha = incoming.harness && incoming.harness.githubAccount;
       if (gha && !(await accounts.list({ refresh: true })).some((a) => a.host === "github.com" && a.login === String(gha))) throw new Error(`gh isn't logged in to ${gha} on github.com (gh auth login)`);
       const config = store.writeConfig(incoming);
+      // Prompt suggestions turned on or off: Claude turns running now follow it (jobs.pauseSuggestions).
+      for (const id of jobs.runningIds()) jobs.pauseSuggestions(id);
       bus.broadcast("state", snapshot());
       sendJson(res, 200, { ok: true, config });
     } catch (e) {

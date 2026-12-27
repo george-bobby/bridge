@@ -79,7 +79,8 @@
  * thread or session per process unless resumed (Devin's load replays a line
  * first); every request is logged (`rpc`, its params, the prompt's text as
  * `prompt`); a turn streams its words around stub:wait and honours stub:report.
- * Codex's stub:steerlate ends the turn when a steer comes, then refuses it.
+ * Codex's stub:steerlate ends the turn when a steer comes, then refuses it;
+ * its stub:codexsay=<text> is the turn's answer.
  * Each asks as its own CLI does, waiting for the answer (logged as `answered`):
  * stub:codexask=command|edit|input (a command outside its sandbox, a file
  * change, a request_user_input question), and in a turn whose collaboration
@@ -104,7 +105,8 @@
  * `stop_task` succeed.
  *
  * Run as `claude -p --output-format json` it is a one-shot answer: the prompt on
- * stdin (logged as `oneshot`), $STUB_SUGGEST (or a stock line) as the result.
+ * stdin (logged as `oneshot`), $STUB_SUGGEST (or a stock line) as the result,
+ * $STUB_ONESHOT_MS later.
  *
  * Follow-up turns: an "[harness] <name> answered" message writes a
  * ready-for-review report; anything else repeats the brief's directives.
@@ -653,7 +655,7 @@ function codex() {
       note("item/completed", { item: { type: "plan", id: `pl-${turns}`, text: "# Add the store\n\n1. Add the store." } });
     } else if (d.report && process.env.BRIDGE_REPORT) writeReport([].concat(d.report)[0], d);
     note("item/agentMessage/delta", { itemId: "m1", delta: "turn done." });
-    note("item/completed", { item: { type: "agentMessage", id: "m1", text: "Codex stub turn done." } });
+    note("item/completed", { item: { type: "agentMessage", id: "m1", text: d.codexsay ? String([].concat(d.codexsay).pop()) : "Codex stub turn done." } });
     note("thread/tokenUsage/updated", { tokenUsage: { total: { totalTokens: 15 }, last: { totalTokens: 15, inputTokens: 10, cachedInputTokens: 0, cacheWriteInputTokens: 0, outputTokens: 5, reasoningOutputTokens: 0 }, modelContextWindow: 258400 } });
     note("turn/completed", { turn: { id, status: "completed" } });
   }
@@ -807,8 +809,9 @@ function oneShot() {
   let prompt = "";
   process.stdin.setEncoding("utf8");
   process.stdin.on("data", (c) => (prompt += c));
-  process.stdin.on("end", () => {
+  process.stdin.on("end", async () => {
     rpcLog({ oneshot: prompt, argv });
+    await sleep(Number(process.env.STUB_ONESHOT_MS) || 0);
     out({ type: "result", subtype: "success", is_error: false, result: process.env.STUB_SUGGEST || "push it and open the PR", total_cost_usd: 0.0002, usage: { input_tokens: 2, output_tokens: 9, cache_creation_input_tokens: 800 } });
   });
 }

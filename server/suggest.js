@@ -48,11 +48,14 @@ function setFocus(ids) {
   return { focus: [...focus] };
 }
 
+// No app connected, no composer on screen: an app that quit or crashed leaves none behind (it says again on reconnecting).
+bus.onIdle(() => setFocus([]));
+
 /** A token, key or password-looking value, replaced before anything goes to a model. */
 const SECRETS = [
   [/-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----/g, "[secret]"],
   [/\b(Bearer|Basic|token)\s+[A-Za-z0-9._~+/=-]{16,}/gi, "$1 [secret]"],
-  [/\b(\w*(?:KEY|TOKEN|SECRET|PASSWORD|PASSWD|Key|Token|Secret|Password))(\s*[:=]\s*)["']?[^\s"']{6,}["']?/g, "$1$2[secret]"],
+  [/\b(\w*(?:key|token|secret|password|passwd|pwd|credential))(\s*[:=]\s*)["']?[^\s"']{6,}["']?/gi, "$1$2[secret]"],
   [/\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}/g, "[secret]"],
   [/\b(?:gh[pousr]|github_pat)_[A-Za-z0-9_]{20,}/g, "[secret]"],
   [/\bxox[abposr]-[A-Za-z0-9-]{10,}/g, "[secret]"],
@@ -90,7 +93,8 @@ function promptFor(run, reply) {
   return [
     `Write the user's most likely next message to their coding agent, in their own words and style. Answer with only that message (at most 200 characters), or NONE if the next step isn't clear.`,
     prompts.length ? `The user's recent messages (their style and the follow-ups they repeat):\n${prompts.map((p) => `- ${p}`).join("\n")}` : "",
-    `The agent's latest reply (its end):\n${scrub(String(reply.text || "").slice(-2000))}`,
+    // Scrubbed whole, then cut: a cut first could leave a value without the name that marks it.
+    `The agent's latest reply (its end):\n${scrub(reply.text).slice(-2000)}`,
   ]
     .filter(Boolean)
     .join("\n\n");
@@ -222,6 +226,8 @@ async function ask(runId, config = store.readConfig()) {
     return null;
   } finally {
     asking.delete(runId);
+    // A turn that finished while this one was asked for: its own ask, now (`tried` stops a repeat).
+    setImmediate(() => ask(runId));
   }
 }
 
