@@ -163,8 +163,8 @@ struct Hotkey: Identifiable {
         Hotkey("details", "Show or hide details", "Chat", ["⌥⌘I"]) { $0.toggleDetails(); return true },
         Hotkey("quote", "Quote in reply", "Chat", ["⌘L"], note: "The selected text, or just the cursor in the composer") { $0.quoteSelection(); return true },
         Hotkey("stop", "Stop the turn", "Chat", ["⌘."]) { m in
-            let id = m.openId
-            guard m.isChatRoute, let s = m.sessions.first(where: { $0.id == id }), m.isLive(s) else { return false }
+            let id = m.composerTarget
+            guard m.onChatPage, m.inTurn(id) else { return false }
             Task { await m.stop(id) }
             return true
         },

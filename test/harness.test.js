@@ -924,6 +924,7 @@ test("a Devin turn streams over ACP as it runs, and its next turn loads the same
     const m = await last();
     return m && m.state === "running" && (m.steps || []).some((s) => s.kind === "text" && s.text === "Devin stub ");
   }, 10000, "its first words, mid-turn");
+  assert.deepEqual((await api("GET", "/api/state")).jobs.turns[t.taskId], { id: (await last()).id, agent: "devin" });
   await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "report");
   await waitFor(idle(t.taskId), 5000, "idle");
   const m = await last();
@@ -1738,6 +1739,8 @@ test("queue and interrupt-and-send while background work runs: the message goes 
   const r = await api("POST", `/api/runs/${q.taskId}/followup`, { text: "after this turn", mode: "queue" });
   assert.equal(r.queued, true, "mid-turn, a queued message waits for the turn");
   const ask = await waitFor(async () => (await api("GET", `/api/runs/${q.taskId}`)).run.pendingAsk, 15000, "the ask after the queued message's turn");
+  const current = (await messagesOf(q.taskId)).findLast((m) => m.role === "assistant");
+  assert.deepEqual((await api("GET", "/api/state")).jobs.turns[q.taskId], { id: current.id, agent: "claude" }, "reconnect sees the new reply in the same process");
   await api("POST", `/api/runs/${q.taskId}/answer`, { askId: ask.id, behavior: "allow" });
   await waitFor(idle(q.taskId), 10000, "the session ending");
   let msgs = await messagesOf(q.taskId);
@@ -1768,7 +1771,9 @@ test("a Codex background terminal keeps its app server: a message goes into it a
     const m = (await messagesOf(t.taskId)).find((x) => x.role === "assistant");
     return m && m.state === "done" && (m.tasks || []).some((x) => x.id === "ex1" && x.status === "running" && x.type === "bash" && x.background);
   }, 10000, "the turn done, its terminal running");
-  assert.ok((await api("GET", "/api/state")).jobs.running.includes(t.taskId), "the app server stays for its terminal");
+  const jobs = (await api("GET", "/api/state")).jobs;
+  assert.ok(jobs.running.includes(t.taskId), "the app server stays for its terminal");
+  assert.equal(jobs.turns[t.taskId], undefined, "reopening the chat shows Send while only the terminal runs");
   const r = await api("POST", `/api/runs/${t.taskId}/followup`, { text: "and then?" });
   assert.ok(r.message && !r.queued, "a message goes into it, not the queue");
   await waitFor(idle(t.taskId), 15000, "the app server gone once the terminal ended");

@@ -550,6 +550,7 @@ struct ReplyVersions: View {
 }
 
 struct AssistantMessage: View {
+    @Environment(AppModel.self) var model
     let m: JSON
     let runId: String
     var last = false
@@ -559,6 +560,7 @@ struct AssistantMessage: View {
 
     var body: some View {
         let state = m["state"].string
+        let running = state == "running" && model.turns[runId]?["id"].string == m["id"].string
         let agent = AgentKind.of(m["agent"].string)
         HStack(alignment: .top, spacing: 14.z) {
             AgentMark(agent: agent, size: 22).frame(width: 28.z, height: 28.z)
@@ -570,8 +572,8 @@ struct AssistantMessage: View {
                     }
                 let steps = m["steps"].array
                 if steps.isEmpty && !m["text"].string.isEmpty { MarkdownText(text: m["text"].string) }
-                StepList(steps: steps, tasks: m["tasks"].array, runId: runId, live: state == "running", full: full)
-                footer(state, steps: steps)
+                StepList(steps: steps, tasks: m["tasks"].array, runId: runId, live: running, full: full)
+                if state != "running" || running { footer(state, steps: steps) }
                 if last && (state == "error" || state == "stopped") { TurnRecovery(runId: runId, message: m["id"].string, retry: m["kind"].string != "compact") }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -1074,7 +1076,7 @@ struct Composer: View {
 
     var items: [Attachment] { model.attachments[runId] ?? [] }
 
-    var live: Bool { model.sessions.first { $0.id == runId }.map(model.isLive) ?? false }
+    var live: Bool { model.inTurn(runId) }
     var trimmedEmpty: Bool { text.v.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     var draft: String { model.drafts[runId] ?? "" }
 

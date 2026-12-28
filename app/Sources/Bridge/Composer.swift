@@ -1226,7 +1226,7 @@ struct ContextHint: View {
         }
     }
 
-    var live: Bool { model.sessions.first { $0.id == runId }.map(model.isLive) ?? false }
+    var live: Bool { model.inTurn(runId) }
 
     /// The last turn's prompt size, as the context meter reads it.
     var size: Double { ContextFill(model.runData(runId)["messages"].array).used }

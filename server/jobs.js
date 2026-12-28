@@ -111,6 +111,8 @@ function reserve(runId) {
   return () => reserved.delete(runId);
 }
 const runningIds = () => [...running.keys()];
+/** Seed the app's message/done stream on reconnect. A process can outlive its reply. */
+const activeTurns = () => Object.fromEntries([...running].filter(([, j]) => j.replyRunning?.()).map(([id, j]) => [id, { id: j.msgId, agent: j.agent || "claude" }]));
 /** Each running job's agent pid -> its run id: server/caller.js traces a request to the session it came from. */
 const sessionPids = () => new Map([...running].filter(([, j]) => j.child && j.child.pid).map(([id, j]) => [j.child.pid, id]));
 /** What a live job was last seen doing, for `bridge status`. */
@@ -2052,6 +2054,7 @@ function wire(child, runId, msgId, kind, gate = null) {
   // The tool calls this turn has open (a result closes one), and the last one
   // it made: whether its silence is a tool still running (server/stuck.js).
   if (owner) {
+    owner.replyRunning = () => live?.state === "running";
     owner.calls = new Set();
     owner.lastTool = () => {
       const steps = (live && live.steps) || [];
@@ -2967,6 +2970,7 @@ module.exports = {
   reserve,
   awaitAgent,
   runningIds,
+  activeTurns,
   awaitingIds,
   waitingIds,
   pendingPermissions,

@@ -219,7 +219,7 @@ function snapshot() {
   const config = store.readConfig();
   return {
     config,
-    jobs: { running: jobs.runningIds(), awaiting: jobs.awaitingIds() },
+    jobs: { running: jobs.runningIds(), awaiting: jobs.awaitingIds(), turns: jobs.activeTurns() },
     meta: { workdir: jobs.resolveWorkdir(), root: ROOT, head: HEAD, projects: projects.withRoot(), demo: !!env.demo },
     restart: restart.view(),
   };

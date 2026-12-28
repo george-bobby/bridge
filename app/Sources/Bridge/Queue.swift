@@ -11,9 +11,7 @@ extension AppModel {
     /// Claude reads a message mid-turn, Codex through turn/steer, Devin through a
     /// further prompt; Cursor's turn is one closed-off process, so a steer to it waits in the queue.
     func canSteer(_ runId: String) -> Bool {
-        let run = runData(runId)
-        let turn = run["messages"].array.last { $0["role"].string == "assistant" && $0["state"].string == "running" }
-        let agent = turn?["agent"].nonEmpty ?? agentFor(runId).rawValue
+        let agent = turns[runId]?["agent"].nonEmpty ?? agentFor(runId).rawValue
         return agent != "cursor"
     }
 
@@ -28,7 +26,7 @@ extension AppModel {
     /// Steer it into the running turn now: read at its next step, nothing stopped.
     /// Names the turn on screen, so one that has ended since doesn't take it.
     func steerQueued(_ runId: String, _ id: String) async {
-        let turn = runData(runId)["messages"].array.last { $0["role"].string == "assistant" && $0["state"].string == "running" }?["id"].string ?? ""
+        guard let turn = turns[runId]?["id"].nonEmpty else { return }
         await act { try await API.post("/api/runs/\(API.q(runId))/queue/\(API.q(id))/steer", ["turn": turn]) }
     }
 
@@ -89,7 +87,7 @@ struct SendButton: View {
         HStack(spacing: 0) {
             main(steers)
             Rectangle().fill(.white.opacity(0.3)).frame(width: 1, height: 14.z)
-            chevron(steers)
+            chevron
         }
         .background(Self.shape.fill(empty ? T.text3.opacity(0.6) : T.accent))
         .clipShape(Self.shape)
@@ -106,12 +104,12 @@ struct SendButton: View {
         .buttonStyle(Pressable())
         // ⌘↩ with no editor focused: the focused pane's composer's (side by
         // side and beside the panel); the New task page and ⌘K keep theirs.
-        .keyboardShortcut(runId == model.openId ? KeyboardShortcut(.return, modifiers: .command) : nil)
+        .keyboardShortcut(runId == model.composerTarget ? KeyboardShortcut(.return, modifiers: .command) : nil)
         .disabled(busy || model.composeOpen || model.importOpen || model.paletteOpen)
         .tooltip(SendKeys.help(live: live, steers: steers))
     }
 
-    func chevron(_ steers: Bool) -> some View {
+    var chevron: some View {
         Button { open.v.toggle() } label: {
             SendSegment(width: 18) {
                 Image(systemName: "chevron.down").font(T.ui(8.5, .bold)).rotationEffect(.degrees(open.v ? 180 : 0))
@@ -121,7 +119,7 @@ struct SendButton: View {
         .disabled(busy)
         .tooltip(live ? "Steer, queue, or interrupt and send" : "Ways to send")
         .popover(isPresented: $open.v, arrowEdge: .top) {
-            SendPanel(choices: SendKeys.choices(live: live, steers: steers), canSend: !empty,
+            SendPanel(runId: runId, canSend: !empty,
                       pick: { m in open.v = false; send(m) }, close: { open.v = false })
         }
         .animation(M.snappy, value: open.v)
@@ -148,7 +146,10 @@ private struct SendSegment<Glyph: View>: View {
 /// its key. ↩ here picks the highlighted one (the composer's ↩ at first), ⌘↩
 /// and ⌥↩ queue and interrupt, as they do in the composer.
 struct SendPanel: View {
-    let choices: [SendChoice]
+    @Environment(AppModel.self) var model
+    let runId: String
+    // The popover can outlive the turn that opened it. Observe this chat here.
+    var choices: [SendChoice] { SendKeys.choices(live: model.inTurn(runId), steers: model.canSteer(runId)) }
     let canSend: Bool
     let pick: (SendMode) -> Void
     let close: () -> Void
@@ -184,7 +185,8 @@ struct SendPanel: View {
             return .handled
         }
         .onKeyPress(.escape) { close(); return .handled }
-        .onAppear { hi.v = pickable.first?.id ?? ""; DispatchQueue.main.async { focused = true } }
+        .onChange(of: pickable.map(\.id), initial: true) { hi.v = pickable.first?.id ?? "" }
+        .onAppear { DispatchQueue.main.async { focused = true } }
     }
 
     func step(_ by: Int) {
@@ -288,7 +290,7 @@ struct QueueRow: View {
                 HStack(spacing: 2.z) {
                     IconButton(icon: "pencil", help: "Edit", size: B.small) { editing.v = item["text"].string }
                     IconButton(icon: "trash", help: "Remove from the queue", size: B.small) { Task { await model.removeQueued(runId, id) } }
-                    if model.canSteer(runId) {
+                    if model.inTurn(runId) && model.canSteer(runId) {
                         IconButton(icon: "arrow.turn.down.left", help: "Steer into this turn", size: B.small) { Task { await model.steerQueued(runId, id) } }
                     }
                     IconButton(icon: "arrow.up", help: "Interrupt and send (⌥↩)", size: B.small) { Task { await model.sendQueuedNow(runId, id) } }
