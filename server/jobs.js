@@ -76,7 +76,6 @@ const { json, clip, readJson, writeJson } = require("./text");
 const versions = require("./versions");
 
 const ROOT = path.join(__dirname, "..");
-const USER = env.slackUserName;
 const BRIDGE = path.join(ROOT, "bin", "bridge");
 
 /**
@@ -312,13 +311,13 @@ const tuneOf = (agent, opts) => (agent === "claude" ? claudeTune(opts) : agents.
  *  only plan mode and Bypass are said (the Common rules' drafts step aside on
  *  Bypass). Cursor asks nobody headless, so its narrower modes say nothing. */
 function permissionRule(mode, on = false, agent = "claude") {
-  if (mode === "bypassPermissions") return `You are on BYPASS PERMISSIONS: nothing waits for ${USER}'s OK, outward writes included; your own judgment decides.`;
+  if (mode === "bypassPermissions") return `You are on BYPASS PERMISSIONS: nothing waits for ${env.slackUserName}'s OK, outward writes included; your own judgment decides.`;
   if (mode === "plan") {
-    return `You are in PLAN MODE: read and investigate, but change nothing (no edits, nothing with effects) until a plan is approved. Present a concrete plan (ExitPlanMode where you have it, else your final message). ${on ? "Relay is on, so Bridge approves it" : `${USER} approves or rejects it at the dashboard`}: once approved you build it straight away, so write the plan as something you are about to do.`;
+    return `You are in PLAN MODE: read and investigate, but change nothing (no edits, nothing with effects) until a plan is approved. Present a concrete plan (ExitPlanMode where you have it, else your final message). ${on ? "Relay is on, so Bridge approves it" : `${env.slackUserName} approves or rejects it at the dashboard`}: once approved you build it straight away, so write the plan as something you are about to do.`;
   }
   if (on || agent === "cursor") return "";
-  if (mode === "manual") return `You are in MANUAL MODE: whatever your mode doesn't already allow is put to ${USER} at the dashboard before it runs. Expect to wait between steps; a denial's message usually says what to do instead.`;
-  if (mode === "acceptEdits") return `You are in EDIT MODE: file edits are pre-approved; whatever else your mode doesn't already allow is put to ${USER} at the dashboard before it runs.`;
+  if (mode === "manual") return `You are in MANUAL MODE: whatever your mode doesn't already allow is put to ${env.slackUserName} at the dashboard before it runs. Expect to wait between steps; a denial's message usually says what to do instead.`;
+  if (mode === "acceptEdits") return `You are in EDIT MODE: file edits are pre-approved; whatever else your mode doesn't already allow is put to ${env.slackUserName} at the dashboard before it runs.`;
   return "";
 }
 
@@ -434,6 +433,7 @@ function identityLine(project) {
 
 /** The appended system prompt for a session: worker contract or orchestrator. */
 function systemPrompt(run, config) {
+  const USER = env.slackUserName;
   const role = roleOf(run);
   const read = (f) => fs.readFileSync(path.join(ROOT, "prompts", f), "utf8");
   const house = commonRules.inHome() ? "" : fill(commonRules.block(), { USER, BRIDGE });
@@ -466,7 +466,7 @@ function systemPrompt(run, config) {
 }
 
 /** The orchestrator's relay line (server/relay.js) and its project's switch. */
-const relayLine = (on) => relay.line(on, { user: USER });
+const relayLine = (on) => relay.line(on, { user: env.slackUserName });
 const relayOf = (run) => !!(projects.get(run.project || projects.DEFAULT) || {}).relay;
 
 /* ------------------------------------------------------- orchestrator roster */
@@ -499,7 +499,14 @@ const mcpLabel = (p) => (p === "none" ? "none" : p === "all" || !Array.isArray(p
 
 /* ------------------------------------------------------------------ launch */
 
-function launch(run, { prompt: ask, kind, config, label }) {
+// Compaction can drop the opening instructions. Remind the orchestrator on
+// user turns only, including those delivered to an already open process.
+const routingLine = (role, sender) =>
+  role === "orchestrator" && sender === "user"
+    ? `(Bridge: Handle quick questions and decisions here. Code edits, tests, long jobs: ${BRIDGE} spawn, never subagents. Use followup for existing owners.)`
+    : "";
+
+function launch(run, { prompt: ask, kind, config, label, sender }) {
   const role = roleOf(run);
   const opts = store.jobOpts(config, run);
   const workdir = resolveWorkdir(run);
@@ -551,6 +558,7 @@ function launch(run, { prompt: ask, kind, config, label }) {
       if (!firstTurn && !run.imported && run.relaySeen !== on) notes.push(`(Bridge: relay changed. ${relayLine(on)})`);
       if (!firstTurn && JSON.stringify(run.mcpSeen || "all") !== JSON.stringify(mcp)) notes.push(mcp === "none" ? `(Bridge: ${MCP_OFF})` : `(Bridge: this chat's MCP servers are now ${mcpLabel(mcp)}.)`);
       if (!firstTurn) notes.push(run.rosterSeen ? roster.diff(run.rosterSeen, now, { bridge: BRIDGE }) : `(Bridge: where every chat stands now.\n${orchestratorRoster(run)})`);
+      if (!firstTurn) notes.push(routingLine(role, sender));
       prompt = lead(prompt, notes.filter(Boolean).join("\n\n"));
       run.relaySeen = on;
       run.mcpSeen = mcp;
@@ -931,7 +939,7 @@ function startFollowup(runId, text, { config, label = "follow-up", role = "user"
 
   // The mode can change between turns of the same chat, and a resumed session
   // carries the previous turn's instructions (modeLine).
-  const reply = launch(run, { kind: "followup", label, config, prompt: lead(text, modeLine(run, store.jobOpts(config, run))) });
+  const reply = launch(run, { kind: "followup", label, config, sender: role, prompt: lead(text, modeLine(run, store.jobOpts(config, run))) });
   if (schedule && running.has(runId)) running.get(runId).schedule = schedule;
   return reply;
 }
@@ -1026,7 +1034,7 @@ function clear(runId) {
  *  only as a turn's first words) or a schedule's run (scheduleBusy tracks one per turn). */
 const alone = (m) => m.label === "retry" || !!m.schedule || /^\/[\w:.-]+/.test(m.text);
 /** Who a queued part is from, said only when a turn carries several: the harness's own start with `[harness]`. */
-const fromLine = (m) => (m.role !== "user" ? "" : m.by ? "[from the orchestrator]\n" : `[from ${USER}]\n`);
+const fromLine = (m) => (m.role !== "user" ? "" : m.by ? "[from the orchestrator]\n" : `[from ${env.slackUserName}]\n`);
 
 /** Take what's queued for a chat as its next turn: everything, in order, as
  *  Claude Code and Codex send input queued mid-turn, each part saying who
@@ -1945,7 +1953,7 @@ function wire(child, runId, msgId, kind, gate = null) {
     const bypass = job.permissionMode === "bypassPermissions";
     const verdict = NOT_PERMISSION.has(tool) ? null : policyVerdict(runId, job, tool, input, { project, on, bypass });
     job.asks.get(askId).routine = relay.routine({ tool, input, verdict, requiresUser: ask.requiresUser, reason: ask.reason });
-    const auto = relay.live(on, { tool, input, verdict, bypass, requiresUser: ask.requiresUser, reason: ask.reason, detail }, { user: USER });
+    const auto = relay.live(on, { tool, input, verdict, bypass, requiresUser: ask.requiresUser, reason: ask.reason, detail }, { user: env.slackUserName });
     if (auto) {
       // Answered within the tick: nothing for a reload to find, nobody to tell
       // (an accept-edits worker under relay raises one per shell command).
@@ -1992,7 +2000,7 @@ function wire(child, runId, msgId, kind, gate = null) {
     const suggestions = (entry.ask && entry.ask.suggestions) || [];
     const response = allow
       ? { behavior: "allow", updatedInput: answers ? { ...entry.input, answers } : entry.input }
-      : { behavior: "deny", message: message || `Denied by ${USER} from the dashboard.` };
+      : { behavior: "deny", message: message || `Denied by ${env.slackUserName} from the dashboard.` };
     // "Always allow": the rules the agent itself proposed for this call, applied as it would in a terminal.
     if (allow && always && suggestions.length) response.updatedPermissions = suggestions;
     // A plan approved in a plan-mode chat (by you, or by Bridge with relay on)
@@ -2245,7 +2253,7 @@ function wire(child, runId, msgId, kind, gate = null) {
       owner.fresh = false;
       if (schedule) owner.schedule = schedule;
       if (owner.role !== "orchestrator") tasks.writeMeta(runId, { status: "working", lastStartAt: Math.floor(Date.now() / 1000) });
-      const said = lead(text, rule);
+      const said = lead(lead(text, rule), routingLine(owner.role, role));
       (cp || Promise.resolve()).then(() => owner.sendTurn(said));
       announceStart();
       return reply;
@@ -2955,7 +2963,7 @@ module.exports = {
   interrupt,
   systemPrompt,
   fill,
-  USER,
+  get USER() { return env.slackUserName; },
   BRIDGE,
   sessionSettings,
   mcpWaitMs,
