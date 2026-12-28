@@ -2571,6 +2571,9 @@ test("an orchestrator kept open for later work leaves you what relay held once i
   assert.ok(!left.heldBy && left.askedAt);
   assert.ok(relayLines().some((e) => e.taskId === w.taskId && e.text === 'left "Keep the beta flag?" for you'), "held, then left for you");
   assert.equal((await api("GET", "/api/state")).jobs.running.includes(orch), true, "its process is still open for its loop");
+  await api("POST", `/api/runs/${orch}/followup`, { text: "Check the flag." });
+  const sent = await waitFor(() => stubLines(orch).find((l) => l.prompt?.endsWith("Check the flag.")), 15000, "turn in the open process");
+  assert.match(sent.prompt, /bin\/bridge spawn/);
   await api("POST", `/api/runs/${orch}/stop`, {});
   await waitFor(idle(orch), 15000, "orchestrator stopped");
   await api("POST", `/api/decisions/${left.id}`, { action: "dismiss" });
@@ -2606,6 +2609,8 @@ test("a report rewritten with nothing new isn't relayed again; a new status is",
   const woke = await waitFor(async () => (((await api("GET", `/api/runs/${orch}`)).run || {}).messages || []).filter((m) => m.role === "relay" && m.text.includes(t.taskId)).at(1), 15000, "the question relayed");
   assert.match(woke.text, /Pushed the fix; CI runs\.[\s\S]*---[\s\S]*CI is green\.[\s\S]*open questions: 1/);
   await waitFor(idle(orch), 15000, "orchestrator idle");
+
+  assert.doesNotMatch(stubLines(orch).filter((l) => l.prompt).at(-1).prompt, /bin\/bridge spawn/, "no delegation reminder on a relay");
 
   // A note that rides along never opens a turn: a message that must go alone (a slash command) goes first, and the note waits.
   assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "stub:tldr=Rebased." })).ok, true);
@@ -3111,4 +3116,32 @@ test("Memory › Clean up: one chat in the project's main checkout, opened again
   const c = await api("POST", "/api/memory/cleanup", { project: proj.id });
   assert.notEqual(c.taskId, a.taskId, "once it's done, another starts");
   await waitFor(done(c.taskId), 15000, "second turn over");
+});
+
+test("resumed orchestrators hear where coding work goes, including after Devin compacts", async () => {
+  const dir = path.join(tmp, "routing");
+  fs.mkdirSync(dir);
+  git(["init", "-q", "-b", "main"], dir);
+  const { project } = await api("POST", "/api/projects", { path: dir });
+  const { runId } = await api("POST", `/api/projects/${project.id}/orchestrator`);
+  const post = async (action, body) => {
+    const out = await api("POST", `/api/runs/${runId}/${action}`, body);
+    assert.ok(out.ok, out.error);
+    await waitFor(idle(runId), 15000, action);
+  };
+  const prompt = () => stubLines(runId).filter((l) => l.prompt).at(-1).prompt;
+  for (const agent of ["devin", "codex", "cursor"]) {
+    await post("opts", { opts: { agent } });
+    await post("followup", { text: "What's waiting?" });
+    assert.match(prompt(), /## Delegate means spawn/);
+    if (agent === "devin") {
+      await post("compact", {});
+      assert.equal(prompt(), "/compact");
+    }
+    await post("followup", { text: "Go ahead." });
+    assert.match(prompt(), /bin\/bridge spawn.*subagents.*followup/);
+    assert.doesNotMatch(prompt(), /<instructions>/);
+    const { run } = await api("GET", `/api/runs/${runId}`);
+    assert.equal(run.messages.filter((m) => m.role === "user").at(-1).text, "Go ahead.");
+  }
 });

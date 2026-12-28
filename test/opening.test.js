@@ -167,7 +167,7 @@ test("`bridge slack` from a project's session starts the worker in that project"
   await waitFor(idle(id), 15000, "worker idle");
 });
 
-test("the orchestrator's prompt carries a compact roster; later turns carry only what changed", async () => {
+test("the orchestrator's prompt carries a compact roster; later turns carry roster changes and a delegation reminder", async () => {
   const before = await api("GET", "/api/sessions");
   const t = before.sessions.find((s) => s.linearKey === "ABC-12");
   assert.ok(t, "the Linear task is in /api/sessions");
@@ -205,10 +205,12 @@ test("the orchestrator's prompt carries a compact roster; later turns carry only
   const line2 = stubLog().filter((l) => l.argv && l.env.BRIDGE_TASK_ID === "orchestrator").pop();
   assert.ok(fs.readFileSync(line2.argv[line2.argv.indexOf("--append-system-prompt-file") + 1], "utf8").includes(`\`${late.taskId}\``), "a recompacted prompt would list it");
 
-  // Nothing changed: the message is just the message.
+  // Nothing changed: only the short reminder, even on a quick question.
   await api("POST", "/api/runs/orchestrator/followup", { text: "anything else?" });
   await waitFor(idle("orchestrator"), 15000, "orchestrator idle");
-  assert.ok(said().includes("anything else?"), said().slice(-1)[0].slice(0, 400));
+  const last = said().at(-1);
+  assert.match(last, /^\(Bridge: .*quick questions and decisions.*bin\/bridge spawn.*subagents.*followup.*\)\n\nanything else\?$/);
+  assert.ok(last.length - ROOT.length - "anything else?".length < 170, "bound the per-turn cost apart from the checkout path");
 
   // bridge sessions / bridge read from the orchestrator's shell.
   const cli = (...a) => spawnSync(process.execPath, [path.join(ROOT, "bin", "bridge"), ...a], { env: { ...ENV, BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: "orchestrator" }, encoding: "utf8" });
