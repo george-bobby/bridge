@@ -3,15 +3,13 @@
  * Linear, and your login shell's PATH (launchd starts the server with almost
  * none).
  *
- *   GitHub   `gh api user` (the gh CLI's own login)
+ *   GitHub   the active github.com account in `gh auth status`
  *   Slack    auth.test + users.info on SLACK_USER_TOKEN
  *   Linear   viewer, organization and teams on LINEAR_API_KEY
  *   PATH     `$SHELL -ilc 'echo $PATH'`
  *
  * Resolved in the background on start and after Settings saves, and cached in
- * data/identity.json. `apply(env)` merges the facts into env wherever .env
- * didn't set the key itself: an explicit .env value is always an override,
- * never overwritten.
+ * data/identity.json. Connected identities take precedence over saved names.
  */
 
 const fs = require("fs");
@@ -41,9 +39,9 @@ function sh(cmd, args, { cwd, timeout = 10000, extraPath = env.extraPath } = {})
 }
 
 async function github() {
-  if (env.demo) return { login: "alex-rivera" };
-  const login = await sh(env.ghBin(), ["api", "user", "--jq", ".login"]);
-  return login ? { login } : {};
+  const accounts = await require("./accounts").list({ refresh: true });
+  const active = accounts.find((a) => a.host === "github.com" && a.active);
+  return active ? { login: active.login } : {};
 }
 
 async function slack() {
@@ -94,7 +92,7 @@ function resolve() {
     .then(([gh, sl, li, p]) => {
       const prev = cached();
       const next = {
-        github: gh.login ? gh : prev.github || {},
+        github: gh,
         slack: sl.userId ? sl : env.slackUserToken ? prev.slack || {} : {},
         linear: li.workspace ? li : env.linearApiKey ? prev.linear || {} : {},
         path: p || prev.path || "",
@@ -111,18 +109,17 @@ function resolve() {
 }
 
 /**
- * Fill env from the facts wherever .env left the key empty. `env.raw` keeps
- * what .env said, so this can run again after a new resolve. An explicit .env
- * value is an override and wins.
+ * Use the connected accounts, independent of which PR feed is selected.
+ * Keep explicit branch naming and shell configuration separate.
  */
 function apply(e = env, facts = cached()) {
   const raw = e.raw;
   const set = (k, v) => {
     if (v) e[k] = v;
   };
-  set("githubLogin", raw.githubLogin || (facts.github || {}).login);
+  e.githubLogin = facts.github?.login || "";
   set("branchPrefix", raw.branchPrefix || e.githubLogin || "task");
-  set("slackUserName", raw.slackUserName || (facts.slack || {}).name || "the user");
+  set("slackUserName", facts.slack?.name || raw.slackUserName || "the user");
   // Your login shell's PATH as it is, in its order: which gh to run (env.ghBin).
   e.shellPath = String(facts.path || "");
   // launchd's PATH plus your shell's: where claude, gh, uvx and friends live.

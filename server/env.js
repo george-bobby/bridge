@@ -80,7 +80,7 @@ function num(key, fallback) {
 const env = {
   // --- who the bridge acts as ---------------------------------------------
   slackUserName: str("SLACK_USER_NAME", "the user"),
-  githubLogin: str("GITHUB_LOGIN"),
+  githubLogin: "",
 
   defaultDir: str("DEFAULT_DIR"),
 
@@ -117,7 +117,7 @@ const env = {
   // --- the harness --------------------------------------------------------
   // Branch names for tasks the harness spawns: `<prefix>/<slug>`. Defaults to
   // the GitHub login.
-  branchPrefix: str("BRANCH_PREFIX", str("GITHUB_LOGIN", "task")),
+  branchPrefix: str("BRANCH_PREFIX", "task"),
   // Everything mutable. Overridden by the tests so they never touch the real
   // chats, tasks or config.
   dataDir: path.resolve(str("BRIDGE_DATA_DIR", path.join(ROOT, "data"))),
@@ -132,9 +132,8 @@ const env = {
   ENV_FILE,
 
   // What .env itself says for the keys Bridge can also work out (server/
-  // identity.js): an explicit value here is an override and always wins.
+  // identity.js).
   raw: {
-    githubLogin: str("GITHUB_LOGIN"),
     branchPrefix: str("BRANCH_PREFIX"),
     slackUserName: str("SLACK_USER_NAME"),
     extraPath: str("EXTRA_PATH"),
