@@ -32,9 +32,14 @@ function archive(run, turn, automatic) {
   // Restore before rewindSession builds a briefing, even on Keep files:
   // report.md is Bridge context, not part of the worktree checkpoint.
   if (!tasks.exists(run.runId)) return;
-  const file = tasks.paths(run.runId).report;
-  const prior = turn.reportBefore;
-  const current = tasks.readReport(run.runId);
+  const prior = turn.reportBefore || "";
+  restoreReport(run.runId, prior);
+  tasks.writeMeta(run.runId, { reportHash: prior, nudged: false });
+}
+
+function restoreReport(runId, prior) {
+  const file = tasks.paths(runId).report;
+  const current = tasks.readReport(runId);
   if ((current?.hash || "") === prior) return;
   if (prior && !/^[a-f0-9]{12}$/.test(prior)) throw new Error("invalid report snapshot");
   const text = prior ? fs.readFileSync(reportFile(prior), "utf8") : null;
@@ -49,7 +54,10 @@ function archive(run, turn, automatic) {
 function get(runId, message, version) {
   const turn = store.loadRun(runId)?.messages.find((m) => m.id === message && m.role === "assistant");
   if (!turn?.versions?.includes(version) || !/^[a-f0-9-]{36}$/.test(version)) return null;
-  return readJson(path.join(dir, `${version}.json`));
+  const reply = readJson(path.join(dir, `${version}.json`));
+  // The live artifact tab can only open files from the active transcript.
+  if (reply?.steps) reply.steps = reply.steps.map((s) => s.kind === "artifact" ? { kind: "text", text: `Artifact from this answer: ${s.title}` } : s);
+  return reply;
 }
 
 module.exports = { archive, snapshot, get };

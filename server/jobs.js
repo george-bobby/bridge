@@ -913,7 +913,8 @@ function startFollowup(runId, text, { config, label = "follow-up", role = "user"
     if (!queue && !wait) throw new Error("a job is already running in this chat");
     const q = pending.get(runId) || [];
     const item = { id: crypto.randomUUID().slice(0, 8), text, label, role, at: Date.now(), ...(schedule ? { schedule } : {}), ...(by ? { by } : {}) };
-    q.push(item);
+    if (label === "retry") q.unshift(item);
+    else q.push(item);
     pending.set(runId, q);
     queueChanged(runId);
     // Nothing running (a turn that just ended and isn't drained yet, or one
@@ -1021,9 +1022,9 @@ function clear(runId) {
   return run;
 }
 
-/** A queued item that must open a turn of its own: a slash command (it runs
+/** A queued item that must open a turn of its own: a retry, a slash command (it runs
  *  only as a turn's first words) or a schedule's run (scheduleBusy tracks one per turn). */
-const alone = (m) => !!m.schedule || /^\/[\w:.-]+/.test(m.text);
+const alone = (m) => m.label === "retry" || !!m.schedule || /^\/[\w:.-]+/.test(m.text);
 /** Who a queued part is from, said only when a turn carries several: the harness's own start with `[harness]`. */
 const fromLine = (m) => (m.role !== "user" ? "" : m.by ? "[from the orchestrator]\n" : `[from ${USER}]\n`);
 
@@ -2185,6 +2186,7 @@ function wire(child, runId, msgId, kind, gate = null) {
     compacted = null;
     if (owner) {
       owner.msgId = id;
+      owner.reportHashBefore = live?.reportBefore || "";
       owner.openTool = "";
       owner.calls.clear();
       owner.steers = [];

@@ -205,6 +205,7 @@ test("retry: a follow-up redone from where it was sent, its files put back first
   run = await runOf(t.taskId);
   assert.equal(replies(run).length, 1);
   assert.ok(flag(lastArgv(t.taskId), "--session-id") && !lastArgv(t.taskId).includes("--resume"));
+  assert.equal(meta(t.taskId).status, "ready-for-review", "an identical replacement report still completes the task");
 });
 
 test("retry keeps earlier answers separate and restores only the report that preceded the prompt", async () => {
@@ -243,6 +244,7 @@ test("retry keeps earlier answers separate and restores only the report that pre
   const replacement = await retry(followup.id);
   assert.equal(replacement.versions.length, 1);
   assert.equal(fs.readFileSync(report, "utf8"), "Before follow-up");
+  assert.equal(meta(taskId).reportHash, followup.reportBefore);
   const next = await retry(replacement.id);
   assert.equal(next.versions.length, 2);
   assert.equal((await runOf(taskId)).messages.filter((m) => m.phase === "retry").length, 1);
