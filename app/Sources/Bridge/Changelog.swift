@@ -9,6 +9,8 @@ struct Changelog: View {
     let q: String
     @StateObject private var data = Box(JSON.null)
     @StateObject private var unfolded = Box(Set<Int>())
+    /// The latest load's number: an older one that answers later is dropped.
+    @StateObject private var gen = Box(0)
 
     var body: some View {
         if q.isEmpty { list } else { results }
@@ -43,7 +45,11 @@ struct Changelog: View {
     }
 
     func load(refresh: Bool = false) async {
-        do { data.v = try await API.get("/api/changelog\(refresh ? "?refresh=1" : "")") } catch { data.v = .obj(["error": .str(error.localizedDescription)]) }
+        gen.v += 1
+        let mine = gen.v
+        let out: JSON
+        do { out = try await API.get("/api/changelog\(refresh ? "?refresh=1" : "")") } catch { out = .obj(["error": .str(error.localizedDescription)]) }
+        if mine == gen.v { data.v = out }
     }
 
     func entry(_ pr: JSON) -> some View {
