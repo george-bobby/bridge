@@ -157,6 +157,6 @@ test("PR activity reads as the project's account, and a refusal comes back as on
   env.extraPath = path.join(tmp, "nothing-here");
   env.shellPath = "";
   process.env.PATH = "/nonexistent";
-  await assert.rejects(changes.activity("https://github.com/acme/web/pull/8"), /Bridge can't find gh\. Install it or add its folder to your login shell's PATH/);
+  await assert.rejects(changes.activity("https://github.com/acme/web/pull/8"), /Bridge can't find gh\. Install it or add its folder to your login shell's PATH, then restart the server\./);
   await assert.rejects(changes.activity("https://example.com/acme/web/pull/8"), /isn't a GitHub pull request link/);
 });

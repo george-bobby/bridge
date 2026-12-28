@@ -996,11 +996,11 @@ struct SourceSettings: View {
     static let groups: [(SourceKind, String)] = [
         (.github, "github pull requests gh login checks default account accounts"),
         (.linear, "linear issues api key linear_api_key team tickets"),
-        (.slack, "slack token mentions threads"),
+        (.slack, "slack token slack_user_token mentions threads"),
         (.vercel, "vercel deployments cli login token vercel_token teams share artifact publish page gist"),
-        (.incidents, "incident.io incidents api key"),
+        (.incidents, "incident.io incidents api key incident_api_key"),
         (.granola, "granola meeting notes api key granola_api_key only my private shared public"),
-        (.datadog, "datadog monitors errors error tracking api application key site"),
+        (.datadog, "datadog monitors errors error tracking api application key site dd_api_key dd_app_key dd_site"),
         (.modal, "modal apps containers gpu inference billing spend cli login"),
         (.aws, "aws amazon ec2 ecs lambda rds eks s3 cloudwatch alarms regions cli login"),
     ]

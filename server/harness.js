@@ -183,7 +183,8 @@ function outcome(taskId, name, info = {}) {
     const still = new Set(asks.map(([k, t]) => `${k}:${tasks.askText(t)}`));
     tasks.closeTaskDecisions(taskId, ["question", "action", "resume"], "superseded", (d) => still.has(`${d.kind}:${tasks.askText(d.text)}`));
     for (const [kind, t] of asks) {
-      const r = tasks.addDecision({ taskId, kind, text: t, fromReport: true });
+      // Your own call is marked as filed: a later name (a Slack profile) never hands it to relay.
+      const r = tasks.addDecision({ taskId, kind, text: t, fromReport: true, yours: kind === "question" && relay.yours(tasks.parseAsk(t), { user: env.slackUserName }) });
       if (!r.duplicate) created.push(r.decision);
     }
     // Workers write `pr: none` too; only a URL is a PR. The chat shows it; no review to-do.
@@ -213,9 +214,9 @@ function outcome(taskId, name, info = {}) {
   // rewrites or publishes your data, or is your own call (`relay.yours`), is
   // neither's: it's in Needs you at once.
   const auto = new Map();
-  const mine = new Set(created.filter((d) => d.kind === "question" && relay.yours(tasks.parseAsk(d.text), { user: env.slackUserName })).map((d) => d.id));
+  const mine = new Set(created.filter((d) => ownCall(d)).map((d) => d.id));
   for (const d of created) {
-    const answer = relay.autoAnswer(on, d.kind, tasks.parseAsk(d.text), { user: env.slackUserName });
+    const answer = !mine.has(d.id) && relay.autoAnswer(on, d.kind, tasks.parseAsk(d.text), { user: env.slackUserName });
     if (answer) auto.set(d.id, answer);
   }
   const left = tasks.openDecisions().filter((d) => d.taskId === taskId && !auto.has(d.id));
@@ -1407,7 +1408,7 @@ async function decide(id, { answer = "", action = "answer", by = "" } = {}) {
   // Settled stays settled: a dismissed ask is never answered after all.
   if (d.state !== "open" && d.state !== "deferred") throw Object.assign(new Error(`${id} is already ${d.state}`), { refused: true });
   // Relay never answers one that deletes, rewrites or publishes your data, or is your own call: you do, in the Inbox.
-  if ((by === "auto" || by === "orchestrator") && !["dismiss", "defer"].includes(action) && d.kind === "question" && covered(d.taskId) && relay.yours(tasks.parseAsk(d.text), { user: env.slackUserName })) {
+  if ((by === "auto" || by === "orchestrator") && !["dismiss", "defer"].includes(action) && covered(d.taskId) && ownCall(d)) {
     throw Object.assign(new Error(`${id} is ${env.slackUserName}'s own call (it deletes, rewrites or publishes their data, or the worker says so): ${env.slackUserName} answers it in the Inbox`), { forbidden: true });
   }
   const rec = await settle(d, { answer, action, by });
@@ -1526,7 +1527,7 @@ async function bulk(action, ids = []) {
     else await run("prompts", () => jobs.answerAsk(p.runId, p.askId, { behavior: action === "approve" ? "allow" : "deny" }));
   }
   for (const d of asks) {
-    const answer = action === "recommended" && relay.pick(d.kind, tasks.parseAsk(d.text), { user: env.slackUserName });
+    const answer = action === "recommended" && !ownCall(d) && relay.pick(d.kind, tasks.parseAsk(d.text), { user: env.slackUserName });
     if (action === "deny" ? d.kind !== "action" : !answer) out.skipped++;
     else await run("asks", () => decide(d.id, answer ? { answer } : { action: "dismiss" }));
   }
@@ -1742,6 +1743,9 @@ function shownAsk(text) {
   return { ...ask, question: q === ask.question ? q : q[0].toUpperCase() + q.slice(1) };
 }
 
+/** A question that is your own call (relay.yours): marked so when filed, or by the name you go by now. */
+const ownCall = (d) => d.kind === "question" && (!!d.yours || relay.yours(tasks.parseAsk(d.text), { user: env.slackUserName }));
+
 /** A question relay holds for its orchestrator, while relay still covers its chat. */
 const held = (d) => !!d.heldBy && covered(d.taskId);
 
@@ -1771,7 +1775,7 @@ function inbox() {
   // `pick`: the answer Answer All with Recommended sends, for a question with one recommended option.
   const open = tasks.openDecisions().map((d) => {
     const ask = shownAsk(d.text);
-    return { ...d, ...ask, pick: relay.pick(d.kind, ask, { user: env.slackUserName }) || "", title: t(d.taskId) };
+    return { ...d, ...ask, pick: (!ownCall(d) && relay.pick(d.kind, ask, { user: env.slackUserName })) || "", title: t(d.taskId) };
   });
   // Needs you: what waits on you. `relaying`: report questions the orchestrator is settling (held while relay is on).
   const decisions = open.filter((d) => !held(d));

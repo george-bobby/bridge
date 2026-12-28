@@ -38,8 +38,10 @@ function sh(cmd, args, { cwd, timeout = 10000, extraPath = env.extraPath } = {})
   );
 }
 
+/** The active account, {} once gh says there's none, or null when gh gave no answer (keep the cached one). */
 async function github() {
-  const accounts = await require("./accounts").list({ refresh: true });
+  const accounts = await require("./accounts").list({ refresh: true, strict: true });
+  if (!accounts) return null;
   const active = accounts.find((a) => a.host === "github.com" && a.active);
   return active ? { login: active.login } : {};
 }
@@ -92,7 +94,7 @@ function resolve() {
     .then(([gh, sl, li, p]) => {
       const prev = cached();
       const next = {
-        github: gh,
+        github: gh || prev.github || {},
         slack: sl.userId ? sl : env.slackUserToken ? prev.slack || {} : {},
         linear: li.workspace ? li : env.linearApiKey ? prev.linear || {} : {},
         path: p || prev.path || "",

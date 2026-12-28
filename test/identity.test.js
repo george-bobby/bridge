@@ -68,6 +68,30 @@ test("gh is the one your login shell runs: its PATH order wins over EXTRA_PATH's
   }
 });
 
+test("gh giving no answer keeps the cached login; gh saying signed out clears it", async () => {
+  const env = require("../server/env");
+  const was = { gh: process.env.BRIDGE_GH, shell: process.env.SHELL, login: env.githubLogin, prefix: env.branchPrefix, slack: env.slackUserName };
+  const script = (n, body) => {
+    const f = path.join(tmp, n);
+    fs.writeFileSync(f, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    return f;
+  };
+  process.env.SHELL = script("shell", "exit 0");
+  try {
+    process.env.BRIDGE_GH = script("gh-in", `echo '{"hosts":{"github.com":[{"state":"success","active":true,"login":"octo"}]}}'`);
+    assert.deepEqual((await id.resolve()).github, { login: "octo" });
+    process.env.BRIDGE_GH = path.join(tmp, "no-gh");
+    assert.deepEqual((await id.resolve()).github, { login: "octo" }, "a missing gh is no answer");
+    assert.equal(env.githubLogin, "octo");
+    process.env.BRIDGE_GH = script("gh-out", "echo 'You are not logged into any GitHub hosts.' >&2; exit 1");
+    assert.deepEqual((await id.resolve()).github, {}, "gh ran and found no account");
+    assert.equal(env.githubLogin, "");
+  } finally {
+    for (const [k, v] of [["BRIDGE_GH", was.gh], ["SHELL", was.shell]]) v === undefined ? delete process.env[k] : (process.env[k] = v);
+    Object.assign(env, { githubLogin: was.login, branchPrefix: was.prefix, slackUserName: was.slack });
+  }
+});
+
 test("nothing known: the old defaults", () => {
   const e = id.apply(fresh(), {});
   assert.deepEqual([e.branchPrefix, e.slackUserName], ["task", "the user"]);
