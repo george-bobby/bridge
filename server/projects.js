@@ -12,7 +12,9 @@
  * Stored in data/projects.json, in sidebar order (Default isn't stored).
  *
  * `relay` is each project's one switch for its orchestrator (server/relay.js):
- * always in what the API returns, stored only when on. `agents` is the agent
+ * always in what the API returns, stored only when on. `reports` (on by
+ * default, stored only when off) says whether relay sends its workers'
+ * routine reports to the orchestrator too (harness.js `routine`). `agents` is the agent
  * and model its orchestrator and its new workers run on, per role (an agent ""
  * = Settings' default, a model "" = that agent's own; store.jobOpts).
  */
@@ -44,7 +46,7 @@ function rootDir() {
 const rootProject = () => {
   const r = rootPrefs();
   // The demo's fictional team shows a fictional folder until one is picked, never this Mac's home.
-  return { id: DEFAULT, name: r.name || "Default", path: env.demo && !r.path ? "/Users/you/Development" : rootDir(), root: true, auto: automation(r.auto), relay: r.relay === true, agents: agentsOf(r.agents), mcp: r.mcp || {}, ...(r.github ? { github: r.github } : {}), ...(r.linear ? { linear: r.linear } : {}) };
+  return { id: DEFAULT, name: r.name || "Default", path: env.demo && !r.path ? "/Users/you/Development" : rootDir(), root: true, auto: automation(r.auto), relay: r.relay === true, reports: r.reports !== false, agents: agentsOf(r.agents), mcp: r.mcp || {}, ...(r.github ? { github: r.github } : {}), ...(r.linear ? { linear: r.linear } : {}) };
 };
 
 const AGENTS = ["claude", "codex", "cursor", "devin"];
@@ -137,12 +139,17 @@ function checkMcp(mcp) {
   return out;
 }
 
-/** Relay on or off, applied in place to the stored object: kept only when on. */
+/** Relay on or off (kept only when on) and its completion reports (kept only when off), applied in place to the stored object. */
 function applyRelay(target, patch) {
-  if (patch.relay === undefined) return;
-  if (typeof patch.relay !== "boolean") throw new Error("relay is true or false");
-  if (patch.relay) target.relay = true;
-  else delete target.relay;
+  if (patch.relay !== undefined) {
+    if (typeof patch.relay !== "boolean") throw new Error("relay is true or false");
+    if (patch.relay) target.relay = true;
+    else delete target.relay;
+  }
+  if (patch.reports === undefined) return;
+  if (typeof patch.reports !== "boolean") throw new Error("reports is true or false");
+  if (patch.reports) delete target.reports;
+  else target.reports = false;
 }
 
 /**
@@ -220,7 +227,7 @@ const write = (all) => writeJson(FILE, all);
 
 const folders = () => read().map((p) => `${p.id}\t${p.path}\t${p.linear === "none" ? "off" : ""}`).join("\n");
 
-const withAuto = (p) => ({ ...p, auto: automation(p.auto), relay: p.relay === true, agents: agentsOf(p.agents), mcp: p.mcp || {} });
+const withAuto = (p) => ({ ...p, auto: automation(p.auto), relay: p.relay === true, reports: p.reports !== false, agents: agentsOf(p.agents), mcp: p.mcp || {} });
 
 /** Default first, then every project: what the sidebar and pickers show. */
 const withRoot = () => [rootProject(), ...read().map(withAuto)];

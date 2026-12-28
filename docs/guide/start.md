@@ -80,7 +80,7 @@ Every change merged to `main` is published as a release on GitHub. Bridge never 
 
 ## Where things live
 
-- `.env`: your keys and overrides, edited from Settings › Feeds and Settings › Advanced
+- `.env`: your keys and overrides, with connection keys managed in Settings › Feeds
 - `data/`: chats, tasks, reports, memories and settings
 - `logs/`: the server's logs
 - Worktrees: beside each repository, in `<repo>-worktrees/<branch>`

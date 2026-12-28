@@ -346,9 +346,9 @@ struct ProjectSection: View {
                     ForEach(showAll.v ? sessions : Array(sessions.prefix(8))) { s in
                         SessionNavItem(session: s, indent: Self.indent).transition(.opacity)
                     }
-                    if sessions.count > 8 && !showAll.v {
+                    if sessions.count > 8 {
                         // On the chats' titles: past the indent, a chat's icon and its gap.
-                        LinkButton("Show \(sessions.count - 8) more") { withAnimation(M.snappy) { showAll.v = true } }.padding(.leading, (10 + Self.indent + 28).z).frame(height: 24.z)
+                        LinkButton(showAll.v ? "Show less" : "Show \(sessions.count - 8) more") { withAnimation(M.snappy) { showAll.v.toggle() } }.padding(.leading, (10 + Self.indent + 28).z).frame(height: 24.z)
                     }
                 }
                 .transition(.opacity)

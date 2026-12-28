@@ -38,7 +38,6 @@ const path = require("path");
 const env = require("./env");
 const relay = require("./relay");
 
-const USER = env.slackUserName;
 const DATA = env.dataDir;
 const CONFIG = path.join(DATA, "config.json");
 
@@ -103,7 +102,7 @@ function gate(category, what, policy, { hard = "" } = {}) {
   if (policy[category] !== "ask" && (!hard || category === "destructiveGit")) return null;
   const m = relay.gate(policy.relay, { category, hard, bypass: policy.bypass });
   if (m === "allow") return null;
-  if (m === "deny") return { decision: "deny", category, reason: relay.denyReason(USER, { hard, what }) };
+  if (m === "deny") return { decision: "deny", category, reason: relay.denyReason(env.slackUserName, { hard, what }) };
   return {
     decision: "ask",
     category,
@@ -642,8 +641,8 @@ const ORCHESTRATOR_WRITES = [/^\/api\/runs\/[^/]+\/(archive|stop|title|status|pi
  */
 function sessionRefusal(p, role) {
   if (BRIDGE_WRITES.some((re) => re.test(p)) || p === "/api/restart") return "";
-  if (ORCHESTRATOR_WRITES.some((re) => re.test(p))) return role === "orchestrator" ? "" : `${p} is the orchestrator's: ask ${USER} to do it from the app`;
-  return `${p} is the app's: a session writes only through bin/bridge, and ${USER} does the rest in the app`;
+  if (ORCHESTRATOR_WRITES.some((re) => re.test(p))) return role === "orchestrator" ? "" : `${p} is the orchestrator's: ask ${env.slackUserName} to do it from the app`;
+  return `${p} is the app's: a session writes only through bin/bridge, and ${env.slackUserName} does the rest in the app`;
 }
 /** The calling session's role (`BRIDGE_ROLE`), set per check(). */
 let role = "";
@@ -712,7 +711,7 @@ function mobileTarget(a) {
  * that acts outward).
  */
 function loopWrite(target, what, policy, hard = "") {
-  if (target.port === MOBILE) return deny(`${what} writes to Bridge's browser Inbox. Only ${USER} answers or sends there; a session's writes go through bin/bridge.`);
+  if (target.port === MOBILE) return deny(`${what} writes to Bridge's browser Inbox. Only ${env.slackUserName} answers or sends there; a session's writes go through bin/bridge.`);
   if (BRIDGE_WRITES.some((re) => re.test(target.path))) return null;
   if (role === "orchestrator" && ORCHESTRATOR_WRITES.some((re) => re.test(target.path))) return null;
   if (target.bridge) {
@@ -946,7 +945,7 @@ function checkStateWrite(p, task) {
   if (rel && ((task && rel === path.join("tasks", task, "report.md")) || /^memory\/[^/]+\/\.proposed\/[^/]+$/.test(rel))) return null;
   // Its artifacts (`bridge artifact`): files directly in its own folder, never a dotfile.
   if (rel && task && path.dirname(rel) === path.join("tasks", task, "artifacts") && !path.basename(rel).startsWith(".")) return null;
-  return deny(`${p} is Bridge's own state (settings, projects, chats, rules, memory). A session writes only its report, artifacts and memory proposals there; anything else goes through bin/bridge or ${USER}.`);
+  return deny(`${p} is Bridge's own state (settings, projects, chats, rules, memory). A session writes only its report, artifacts and memory proposals there; anything else goes through bin/bridge or ${env.slackUserName}.`);
 }
 
 /**
