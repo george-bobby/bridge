@@ -205,6 +205,49 @@ test("retry: a follow-up redone from where it was sent, its files put back first
   run = await runOf(t.taskId);
   assert.equal(replies(run).length, 1);
   assert.ok(flag(lastArgv(t.taskId), "--session-id") && !lastArgv(t.taskId).includes("--resume"));
+  assert.equal(meta(t.taskId).status, "ready-for-review", "an identical replacement report still completes the task");
+});
+
+test("retry keeps earlier answers separate and restores only the report that preceded the prompt", async () => {
+  const { taskId } = await api("POST", "/api/tasks", { repo: REPO, title: "versions", brief: "stub:noreport" });
+  await waitFor(idle(taskId));
+  const base = `/api/runs/${taskId}`;
+  const report = path.join(DATA, "tasks", taskId, "report.md");
+  const first = replies(await runOf(taskId))[0];
+  assert.equal(first.versions, undefined);
+  const retry = async (message) => {
+    const result = await api("POST", `${base}/retry`, { message });
+    assert.ok(result.started, result.error);
+    await waitFor(idle(taskId));
+    return replies(await runOf(taskId)).at(-1);
+  };
+  fs.writeFileSync(report, "Only in the discarded answer");
+  const second = await retry(first.id);
+  assert.equal(fs.existsSync(report), false);
+  assert.equal(second.versions.length, 1);
+  const third = await retry(second.id);
+  assert.equal(third.versions.length, 2);
+  assert.equal(replies(await runOf(taskId)).length, 1);
+  for (const [index, original] of [first, second].entries()) {
+    const version = third.versions[index];
+    const { reply } = await api("GET", `${base}/version?message=${third.id}&version=${version}`);
+    assert.deepEqual(reply.steps, original.steps);
+    assert.equal(reply.session, original.session);
+    assert.equal((await api("GET", `${base}/version?message=${first.id}&version=${version}`)).status, 404);
+  }
+  fs.writeFileSync(report, "Before follow-up");
+  await api("POST", `${base}/followup`, { text: "One more answer" });
+  await waitFor(idle(taskId));
+  const followup = replies(await runOf(taskId)).at(-1);
+  assert.equal(followup.versions, undefined);
+  fs.writeFileSync(report, "After follow-up");
+  const replacement = await retry(followup.id);
+  assert.equal(replacement.versions.length, 1);
+  assert.equal(fs.readFileSync(report, "utf8"), "Before follow-up");
+  assert.equal(meta(taskId).reportHash, followup.reportBefore);
+  const next = await retry(replacement.id);
+  assert.equal(next.versions.length, 2);
+  assert.equal((await runOf(taskId)).messages.filter((m) => m.phase === "retry").length, 1);
 });
 
 test("fork: a worker carried on in a worktree of its own, from now or from an earlier point", async () => {

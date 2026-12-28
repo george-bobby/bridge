@@ -73,6 +73,7 @@ const checkpoint = require("./checkpoint");
 const relay = require("./relay");
 const suggest = require("./suggest");
 const { json, clip, readJson, writeJson } = require("./text");
+const versions = require("./versions");
 
 const ROOT = path.join(__dirname, "..");
 const USER = env.slackUserName;
@@ -499,6 +500,7 @@ const mcpLabel = (p) => (p === "none" ? "none" : p === "all" || !Array.isArray(p
 /* ------------------------------------------------------------------ launch */
 
 function launch(run, { prompt: ask, kind, config, label }) {
+  const role = roleOf(run);
   const opts = store.jobOpts(config, run);
   const workdir = resolveWorkdir(run);
   const model = opts.model || "opus";
@@ -522,7 +524,8 @@ function launch(run, { prompt: ask, kind, config, label }) {
   // the summary taken at compaction instead.
   const compacted = kind !== "compact" && run.compactBrief && run.compactBrief.agent === agent ? run.compactBrief.text : "";
   if (compacted) delete run.compactBrief;
-  const brief = kind === "compact" ? "" : compacted || agents.handoff(run, agent, { meta: tasks.readMeta(run.runId) || {}, report: tasks.readReport(run.runId) });
+  const report = role === "orchestrator" ? null : tasks.readReport(run.runId);
+  const brief = kind === "compact" ? "" : compacted || agents.handoff(run, agent, { meta: tasks.readMeta(run.runId) || {}, report });
   if (brief && !compacted) store.appendMessage(run, { role: "event", phase: "handoff", text: `Handed over to **${agents.AGENTS[agent].label}** with a briefing of the session so far` });
   let prompt = lead(lead(ask, brief), fork && kind !== "compact" ? fork.note : "");
   // A chat imported from an agent's own history resumes a session Bridge
@@ -538,7 +541,7 @@ function launch(run, { prompt: ask, kind, config, label }) {
   }
   // The orchestrator's system prompt (relay line, MCP line, roster) is kept
   // for the whole chat: a later turn carries what changed since, once.
-  if (roleOf(run) === "orchestrator") {
+  if (role === "orchestrator") {
     const firstTurn = agent === "claude" ? fresh : !(run.agentSessions || {})[agent];
     const now = rosterRows(run);
     if (kind !== "compact") {
@@ -556,6 +559,7 @@ function launch(run, { prompt: ask, kind, config, label }) {
   }
   const reply = store.appendMessage(run, {
     role: "assistant",
+    reportBefore: versions.snapshot(report),
     kind,
     label,
     text: "",
@@ -574,6 +578,10 @@ function launch(run, { prompt: ask, kind, config, label }) {
     cost: 0,
     usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, thinking: 0 },
   });
+  if (run.retryVersions && (label === "retry" || kind === "task")) {
+    reply.versions = run.retryVersions;
+    delete run.retryVersions;
+  }
   store.saveRun(run);
   bus.broadcast("message", { runId: run.runId, message: reply });
 
@@ -613,7 +621,6 @@ function launch(run, { prompt: ask, kind, config, label }) {
   // The task folder (report.md) lives under data/, which tests move elsewhere.
   if (!env.dataDir.startsWith(ROOT + path.sep)) args.push("--add-dir", env.dataDir);
   // Every harness session gets the guard hook, its role's MCP servers and instructions.
-  const role = roleOf(run);
   args.push("--settings", sessionSettings(role, config, projectOf(run), { fast: tuned.fast, compact: tuned.compact }));
   let sysFile = "";
   try {
@@ -644,7 +651,6 @@ function launch(run, { prompt: ask, kind, config, label }) {
   const suggests = suggest.on(config);
   const child = spawn(bin, argv, { cwd: workdir, stdio: ["pipe", "pipe", "pipe"], env: { ...sessionEnv(run, role), ...(wait ? { CLAUDE_CODE_MCP_STARTUP_WAIT_MS: String(wait) } : {}), ...(suggests ? { CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION: "true" } : {}) } });
 
-  const reportBefore = role === "orchestrator" ? null : tasks.readReport(run.runId);
   running.set(run.runId, {
     child,
     msgId: reply.id,
@@ -654,7 +660,7 @@ function launch(run, { prompt: ask, kind, config, label }) {
     lastEventAt: Date.now(),
     openTool: "",
     asks: new Map(),
-    reportHashBefore: reportBefore ? reportBefore.hash : "",
+    reportHashBefore: reply.reportBefore,
     // Claude's stdin stays open for the turn, so a message can be steered in.
     live: kind !== "compact",
     steers: [],
@@ -830,7 +836,6 @@ function launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, ro
     },
   };
 
-  const reportBefore = role === "orchestrator" ? null : tasks.readReport(run.runId);
   // Codex's app server takes a steer into the running turn (turn/steer), an
   // interrupt that ends only the turn, and a further turn while a background
   // terminal keeps its process (jobs.wire deliver). Devin's ACP server takes a
@@ -853,7 +858,7 @@ function launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, ro
     lastEventAt: Date.now(),
     openTool: "",
     asks: new Map(),
-    reportHashBefore: reportBefore ? reportBefore.hash : "",
+    reportHashBefore: reply.reportBefore,
     permissionMode: opts.permissionMode,
     gate,
     workdir,
@@ -908,7 +913,8 @@ function startFollowup(runId, text, { config, label = "follow-up", role = "user"
     if (!queue && !wait) throw new Error("a job is already running in this chat");
     const q = pending.get(runId) || [];
     const item = { id: crypto.randomUUID().slice(0, 8), text, label, role, at: Date.now(), ...(schedule ? { schedule } : {}), ...(by ? { by } : {}) };
-    q.push(item);
+    if (label === "retry") q.unshift(item);
+    else q.push(item);
     pending.set(runId, q);
     queueChanged(runId);
     // Nothing running (a turn that just ended and isn't drained yet, or one
@@ -1016,9 +1022,9 @@ function clear(runId) {
   return run;
 }
 
-/** A queued item that must open a turn of its own: a slash command (it runs
+/** A queued item that must open a turn of its own: a retry, a slash command (it runs
  *  only as a turn's first words) or a schedule's run (scheduleBusy tracks one per turn). */
-const alone = (m) => !!m.schedule || /^\/[\w:.-]+/.test(m.text);
+const alone = (m) => m.label === "retry" || !!m.schedule || /^\/[\w:.-]+/.test(m.text);
 /** Who a queued part is from, said only when a turn carries several: the harness's own start with `[harness]`. */
 const fromLine = (m) => (m.role !== "user" ? "" : m.by ? "[from the orchestrator]\n" : `[from ${USER}]\n`);
 
@@ -2180,6 +2186,7 @@ function wire(child, runId, msgId, kind, gate = null) {
     compacted = null;
     if (owner) {
       owner.msgId = id;
+      owner.reportHashBefore = live?.reportBefore || "";
       owner.openTool = "";
       owner.calls.clear();
       owner.steers = [];
@@ -2193,7 +2200,8 @@ function wire(child, runId, msgId, kind, gate = null) {
   };
   const newReply = (run, label) => {
     const { agent, model, session, workdir, permissionMode, effort, fast } = live || {};
-    return store.appendMessage(run, { role: "assistant", kind: "followup", label, text: "", steps: [], state: "running", agent, model, ...(session ? { session } : {}), workdir, permissionMode, effort, ...(fast ? { fast } : {}), cost: 0, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, thinking: 0 } });
+    const reportBefore = versions.snapshot(tasks.readReport(run.runId));
+    return store.appendMessage(run, { role: "assistant", kind: "followup", label, reportBefore, text: "", steps: [], state: "running", agent, model, ...(session ? { session } : {}), workdir, permissionMode, effort, ...(fast ? { fast } : {}), cost: 0, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, thinking: 0 } });
   };
   /** A turn Claude starts by itself (a background task ended, a scheduled prompt fired): a reply of its own. */
   const ownTurn = (label) => {

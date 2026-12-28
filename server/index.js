@@ -23,6 +23,7 @@ const jobs = require("./jobs");
 const memory = require("./memory");
 const bus = require("./bus");
 const harness = require("./harness");
+const versions = require("./versions");
 const tasks = require("./tasks");
 const sources = require("./sources");
 const projects = require("./projects");
@@ -1218,6 +1219,10 @@ async function handle(req, res) {
 
     // Retry, fork and resume (server/harness.js): what going back to a
     // message would touch, then the move itself.
+    if (req.method === "GET" && verb === "version") {
+      const reply = versions.get(id, url.searchParams.get("message"), url.searchParams.get("version"));
+      return reply ? sendJson(res, 200, { ok: true, reply }) : sendJson(res, 404, { ok: false, error: "Answer unavailable" });
+    }
     if (req.method === "GET" && verb === "rewind") {
       try {
         return sendJson(res, 200, { ok: true, ...(await harness.rewind(id, { message: String(url.searchParams.get("message") || ""), mode: url.searchParams.get("mode") === "fork" ? "fork" : "retry" })) });
