@@ -63,6 +63,7 @@ struct ProjectAutomation: View {
                     SToggle(on: Binding(get: { p.relay }, set: { v in Task { await model.setRelay(p.id, v) } }))
                 }
             }
+            if p.relay, Prefs.hit(q, "send completion reports to orchestrator relay tokens cost ready for review workers") { reportsRow(p) }
             ForEach(Self.toggles.filter { Prefs.hit(q, $0.title, $0.detail, "automation auto merge review resolve rebase decide workers") }, id: \.key) { t in
                 SRow(title: t.title, detail: t.detail) {
                     SToggle(on: Binding(get: { value(p, t) }, set: { v in
@@ -71,6 +72,17 @@ struct ProjectAutomation: View {
                     }))
                 }
             }
+        }
+    }
+
+    /// With relay on: whether a routine report (ready for review or a pushed follow-up, asking
+    /// nothing) is an orchestrator turn. Off, it only notifies you; asks, blockers and errors still go.
+    func reportsRow(_ p: Project) -> some View {
+        SRow(title: "Send completion reports to orchestrator", detail: "Each one is a paid orchestrator turn. Off, a finished worker that asks nothing only notifies you, and its PR waits for you unless Merge PRs when green is on; questions, blockers and errors still go") {
+            SToggle(on: Binding(get: { pending.v["\(p.id).reports"] ?? p.reports }, set: { v in
+                pending.v["\(p.id).reports"] = v
+                Task { await model.updateProject(p.id, ["reports": v]) }
+            }))
         }
     }
 

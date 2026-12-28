@@ -2632,6 +2632,73 @@ test("a report rewritten with nothing new isn't relayed again; a new status is",
   await waitFor(async () => (await relays()) === 3, 15000, "new status relayed");
 });
 
+test("completion reports off: a routine report wakes no orchestrator and rides with none, an ask still does; another project's still go", async (t0) => {
+  const quiet = await relay(true);
+  // A second project with relay on and reports left on.
+  const REPO2 = path.join(tmp, "repo-two");
+  fs.mkdirSync(REPO2);
+  for (const args of [["init", "-q", "-b", "main"], ["config", "user.email", "t@example.com"], ["config", "user.name", "t"], ["commit", "-q", "--allow-empty", "-m", "init"]]) git(args, REPO2);
+  const loud = (await api("POST", "/api/projects", { path: REPO2 })).project;
+  assert.equal(loud.reports, true, "on by default");
+  t0.after(async () => {
+    await api("POST", `/api/projects/${quiet.id}`, { relay: false, reports: true });
+    await api("DELETE", `/api/projects/${loud.id}`);
+  });
+  await api("POST", `/api/projects/${loud.id}`, { relay: true });
+  const off = await api("POST", `/api/projects/${quiet.id}`, { reports: false });
+  assert.equal(off.project.reports, false, off.error);
+  assert.equal(off.project.relay, true, "relay stays on");
+  const stored = JSON.parse(fs.readFileSync(path.join(DATA, "projects.json"), "utf8"));
+  assert.equal(stored.find((p) => p.id === quiet.id).reports, false, "persisted");
+  assert.equal("reports" in stored.find((p) => p.id === loud.id), false, "stored only when off");
+  assert.equal((await api("POST", `/api/projects/${quiet.id}`, { reports: "no" })).ok, false);
+  assert.equal((await api("POST", "/api/projects/default", { reports: false })).project.reports, false, "Default too");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(DATA, "default.json"), "utf8")).reports, false);
+  assert.equal((await api("POST", "/api/projects/default", { reports: true })).project.reports, true);
+  assert.equal("reports" in JSON.parse(fs.readFileSync(path.join(DATA, "default.json"), "utf8")), false);
+
+  const orchQ = (await api("POST", `/api/projects/${quiet.id}/orchestrator`, {})).runId;
+  const orchL = (await api("POST", `/api/projects/${loud.id}/orchestrator`, {})).runId;
+  await waitFor(idle(orchQ), 15000, "orchestrator idle");
+  await waitFor(idle(orchL), 15000, "orchestrator idle");
+  const relays = async (orch, id) => (((await api("GET", `/api/runs/${orch}`)).run || {}).messages || []).filter((m) => m.role === "relay" && m.text.includes(id));
+  const prompts = (orch) => (fs.existsSync(ENV.STUB_LOG) ? stubLines(orch) : []).filter((l) => typeof l.prompt === "string");
+  const before = prompts(orchQ).length;
+  const bus = await listen();
+  t0.after(() => bus.stop());
+
+  const a = await spawnTask("quiet routine", "stub:report=ready-for-review\nstub:pr=https://github.com/o/r/pull/1");
+  const b = await spawnTask("loud routine", "stub:report=ready-for-review", { repo: REPO2 });
+  await waitFor(async () => (await relays(orchL, b.taskId)).length === 1, 15000, "the other project's report relayed");
+  await waitFor(() => eventsOf(a.taskId).some((e) => e.name === "relay-skipped"), 15000, "skipped");
+  await waitFor(idle(a.taskId), 15000, "worker idle");
+  assert.equal(meta(a.taskId).status, "ready-for-review", "its state still moves");
+  assert.equal(meta(a.taskId).prUrl, "https://github.com/o/r/pull/1", "its PR still recorded");
+  assert.ok(!eventsOf(a.taskId).some((e) => e.name === "relay-quiet"), "not queued as a quiet ride-along");
+  assert.equal(meta(a.taskId).lastRelay, undefined);
+  const told = bus.seen.find((e) => e.name === "outcome" && e.data.taskId === a.taskId);
+  assert.equal(told.data.notify, true, "you're told, as with relay off");
+  assert.equal(bus.seen.find((e) => e.name === "outcome" && e.data.taskId === b.taskId).data.notify, false, "relay's still tells the orchestrator only");
+  await new Promise((r) => setTimeout(r, 800));
+  assert.equal((await relays(orchQ, a.taskId)).length, 0, "no relay turn");
+  assert.equal(prompts(orchQ).length, before, "the orchestrator not called");
+  // Its next turn carries no report either, only the roster's one line for a chat that changed.
+  assert.equal((await api("POST", `/api/runs/${orchQ}/followup`, { text: "where are we?" })).ok, true);
+  await waitFor(() => prompts(orchQ).length > before, 15000, "the next turn");
+  assert.doesNotMatch(prompts(orchQ).at(-1).prompt, /OUTCOME|Stub worker finished/, "no ride-along");
+  await waitFor(idle(orchQ), 15000, "orchestrator idle");
+
+  // A question escalates as before.
+  const c = await spawnTask("quiet ask", "stub:report=needs-input\nstub:question=Ship it behind a flag?");
+  const woke = await waitFor(async () => (await relays(orchQ, c.taskId)).at(0), 15000, "the ask relayed");
+  assert.match(woke.text, /OUTCOME report[\s\S]*status: needs-input[\s\S]*open questions: 1/);
+  await waitFor(idle(orchQ), 15000, "orchestrator idle");
+  await waitFor(idle(c.taskId), 15000, "worker idle");
+  await waitFor(idle(b.taskId), 15000, "worker idle");
+  await waitFor(idle(orchL), 15000, "orchestrator idle");
+  for (const d of (await api("GET", "/api/inbox")).decisions.filter((x) => x.taskId === c.taskId)) await api("POST", `/api/decisions/${d.id}`, { action: "dismiss" });
+});
+
 test("restart: a worker lost mid-turn is reported and resumable; reports written while down are caught up", async () => {
   const lost = await spawnTask("long", "stub:wait=60");
   await waitFor(async () => (await api("GET", "/api/state")).jobs.running.includes(lost.taskId), 5000);
