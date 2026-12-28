@@ -49,7 +49,6 @@ const { unfinishedPlan } = require("./status");
 
 const ROOT = path.join(__dirname, "..");
 const ORCH = "orchestrator";
-const USER = env.slackUserName;
 const now = () => Math.floor(Date.now() / 1000);
 // The watcher's tick: auto-archive, agent-error retries (agentFailed) and the stuck watch run on it.
 const TICK = Number(process.env.BRIDGE_TICK_MS) || 30000;
@@ -184,7 +183,8 @@ function outcome(taskId, name, info = {}) {
     const still = new Set(asks.map(([k, t]) => `${k}:${tasks.askText(t)}`));
     tasks.closeTaskDecisions(taskId, ["question", "action", "resume"], "superseded", (d) => still.has(`${d.kind}:${tasks.askText(d.text)}`));
     for (const [kind, t] of asks) {
-      const r = tasks.addDecision({ taskId, kind, text: t, fromReport: true });
+      // Your own call is marked as filed: a later name (a Slack profile) never hands it to relay.
+      const r = tasks.addDecision({ taskId, kind, text: t, fromReport: true, yours: kind === "question" && relay.yours(tasks.parseAsk(t), { user: env.slackUserName }) });
       if (!r.duplicate) created.push(r.decision);
     }
     // Workers write `pr: none` too; only a URL is a PR. The chat shows it; no review to-do.
@@ -214,9 +214,9 @@ function outcome(taskId, name, info = {}) {
   // rewrites or publishes your data, or is your own call (`relay.yours`), is
   // neither's: it's in Needs you at once.
   const auto = new Map();
-  const mine = new Set(created.filter((d) => d.kind === "question" && relay.yours(tasks.parseAsk(d.text), { user: USER })).map((d) => d.id));
+  const mine = new Set(created.filter((d) => ownCall(d)).map((d) => d.id));
   for (const d of created) {
-    const answer = relay.autoAnswer(on, d.kind, tasks.parseAsk(d.text), { user: USER });
+    const answer = !mine.has(d.id) && relay.autoAnswer(on, d.kind, tasks.parseAsk(d.text), { user: env.slackUserName });
     if (answer) auto.set(d.id, answer);
   }
   const left = tasks.openDecisions().filter((d) => d.taskId === taskId && !auto.has(d.id));
@@ -271,11 +271,11 @@ function relayText(taskId, name, { status, text, title, parsed, decisions, auto,
     if (/^https?:\/\//.test(parsed.fields.pr || "")) lines.push(`PR: ${parsed.fields.pr}`);
     if (parsed.questions.length) lines.push(`open questions: ${parsed.questions.length}`);
     if (parsed.actions.length) lines.push(`action requests: ${parsed.actions.length}`);
-    if (parsed.yours.length) lines.push(`for ${USER} to do: ${parsed.yours.length} (to-dos in the Inbox)`);
+    if (parsed.yours.length) lines.push(`for ${env.slackUserName} to do: ${parsed.yours.length} (to-dos in the Inbox)`);
     // Its Notes are for you and the other workers: never in the Inbox, so they're here.
     if ((parsed.notes || []).length) lines.push("notes:", ...parsed.notes.map((n) => `- ${one(n, 300)}`));
   }
-  if (decisions && decisions.length) lines.push(`Inbox: ${decisions.map((d) => `${d.id} (${d.kind}${auto && auto.has(d.id) ? `, Bridge answered ${auto.get(d.id)}` : mine && mine.has(d.id) ? `, ${USER}'s own call: leave it to them` : ""})`).join(", ")}`);
+  if (decisions && decisions.length) lines.push(`Inbox: ${decisions.map((d) => `${d.id} (${d.kind}${auto && auto.has(d.id) ? `, Bridge answered ${auto.get(d.id)}` : mine && mine.has(d.id) ? `, ${env.slackUserName}'s own call: leave it to them` : ""})`).join(", ")}`);
   // How to relay, and where the report is, are in the orchestrator's prompt.
   return lines.join("\n");
 }
@@ -817,7 +817,7 @@ function raiseStuck(runId) {
 function unstick(runId, { note = "", by = "" } = {}) {
   const s = stuck.get(runId);
   if (!s || !jobs.isRunning(runId)) throw new Error("that chat isn't stuck");
-  const who = by === "orchestrator" ? "the orchestrator" : USER;
+  const who = by === "orchestrator" ? "the orchestrator" : env.slackUserName;
   const where = worker(tasks.readMeta(runId)) ? ": check the worktree's git status and your report, then continue toward the definition of done" : "";
   const poll = s.kind === "long" ? " If you were waiting on something (CI, a review), don't poll: say where it stands and end the turn." : "";
   stuck.resumed(runId);
@@ -1403,13 +1403,13 @@ async function decide(id, { answer = "", action = "answer", by = "" } = {}) {
   if (!d) throw new Error(`no such decision: ${id}`);
   // The orchestrator's asks and a chat's own are yours: no session answers
   // them, and the orchestrator only withdraws its own (you answered in its chat).
-  if (by && d.from && !(action === "dismiss" && by === "orchestrator" && d.from === "orchestrator")) throw Object.assign(new Error(`${id} is ${USER}'s to answer, in the Inbox`), { forbidden: true });
-  if (action === "todo" && (by || !["question", "action"].includes(d.kind))) throw Object.assign(new Error(`only ${USER} moves a question or approval to their to-dos`), { forbidden: true });
+  if (by && d.from && !(action === "dismiss" && by === "orchestrator" && d.from === "orchestrator")) throw Object.assign(new Error(`${id} is ${env.slackUserName}'s to answer, in the Inbox`), { forbidden: true });
+  if (action === "todo" && (by || !["question", "action"].includes(d.kind))) throw Object.assign(new Error(`only ${env.slackUserName} moves a question or approval to their to-dos`), { forbidden: true });
   // Settled stays settled: a dismissed ask is never answered after all.
   if (d.state !== "open" && d.state !== "deferred") throw Object.assign(new Error(`${id} is already ${d.state}`), { refused: true });
   // Relay never answers one that deletes, rewrites or publishes your data, or is your own call: you do, in the Inbox.
-  if ((by === "auto" || by === "orchestrator") && !["dismiss", "defer"].includes(action) && d.kind === "question" && covered(d.taskId) && relay.yours(tasks.parseAsk(d.text), { user: USER })) {
-    throw Object.assign(new Error(`${id} is ${USER}'s own call (it deletes, rewrites or publishes their data, or the worker says so): ${USER} answers it in the Inbox`), { forbidden: true });
+  if ((by === "auto" || by === "orchestrator") && !["dismiss", "defer"].includes(action) && covered(d.taskId) && ownCall(d)) {
+    throw Object.assign(new Error(`${id} is ${env.slackUserName}'s own call (it deletes, rewrites or publishes their data, or the worker says so): ${env.slackUserName} answers it in the Inbox`), { forbidden: true });
   }
   const rec = await settle(d, { answer, action, by });
   // Move to To-dos: the ask closes and waits in your to-dos, to tick off later. A plain dismiss just closes it.
@@ -1428,7 +1428,7 @@ async function decide(id, { answer = "", action = "answer", by = "" } = {}) {
 /** The orchestrator chat `by` names, or a 403: only an orchestrator files asks and to-dos for you. */
 function orchestratorOf(by) {
   const run = store.loadRun(store.safeId(String(by || "")) || "-");
-  if (!run || run.kind !== "orchestrator") throw Object.assign(new Error(`only an orchestrator puts asks and to-dos in ${USER}'s Inbox`), { forbidden: true });
+  if (!run || run.kind !== "orchestrator") throw Object.assign(new Error(`only an orchestrator puts asks and to-dos in ${env.slackUserName}'s Inbox`), { forbidden: true });
   return run.runId;
 }
 
@@ -1480,12 +1480,12 @@ async function settle(d, { answer, action, by }) {
   }
   const relayed = by === "auto" || (by === "orchestrator" && covered(d.taskId));
   const msg = d.from
-    ? `[harness] ${USER} answered in the Inbox:\n"""\n${d.text}\n"""\nAnswer, in ${USER}'s words: ${answer}`
+    ? `[harness] ${env.slackUserName} answered in the Inbox:\n"""\n${d.text}\n"""\nAnswer, in ${env.slackUserName}'s words: ${answer}`
     : d.kind === "action"
-      ? `[harness] ${USER} approved your action request:\n"""\n${d.text}\n"""\n${answer ? `${USER} adds: ${answer}\n` : ""}Make exactly this write now, then update your report.`
+      ? `[harness] ${env.slackUserName} approved your action request:\n"""\n${d.text}\n"""\n${answer ? `${env.slackUserName} adds: ${answer}\n` : ""}Make exactly this write now, then update your report.`
       : relayed
         ? `[harness] Relay is on, so ${by === "auto" ? "Bridge took the recommended option for" : "the orchestrator answered"} your open question:\n"""\n${d.text}\n"""\nAnswer: ${answer}\n\nContinue, then update your report.`
-        : `[harness] ${USER} answered your open question:\n"""\n${d.text}\n"""\nAnswer, in ${USER}'s words: ${answer}\n\nContinue, then update your report.`;
+        : `[harness] ${env.slackUserName} answered your open question:\n"""\n${d.text}\n"""\nAnswer, in ${env.slackUserName}'s words: ${answer}\n\nContinue, then update your report.`;
   if (d.kind === "question" && !String(answer).trim()) throw new Error("an answer needs words");
   const out = jobs.startFollowup(d.taskId, msg, { config: store.readConfig(), role: "harness", label: d.kind === "action" ? "approved" : "answer", queue: true });
   const rec = tasks.updateDecision(id, { state: "answered", answer: answer || "approved", deliveredAs: out && out.queued ? "queued" : "started", ...(by ? { by } : {}) });
@@ -1527,7 +1527,7 @@ async function bulk(action, ids = []) {
     else await run("prompts", () => jobs.answerAsk(p.runId, p.askId, { behavior: action === "approve" ? "allow" : "deny" }));
   }
   for (const d of asks) {
-    const answer = action === "recommended" && relay.pick(d.kind, tasks.parseAsk(d.text), { user: USER });
+    const answer = action === "recommended" && !ownCall(d) && relay.pick(d.kind, tasks.parseAsk(d.text), { user: env.slackUserName });
     if (action === "deny" ? d.kind !== "action" : !answer) out.skipped++;
     else await run("asks", () => decide(d.id, answer ? { answer } : { action: "dismiss" }));
   }
@@ -1743,6 +1743,9 @@ function shownAsk(text) {
   return { ...ask, question: q === ask.question ? q : q[0].toUpperCase() + q.slice(1) };
 }
 
+/** A question that is your own call (relay.yours): marked so when filed, or by the name you go by now. */
+const ownCall = (d) => d.kind === "question" && (!!d.yours || relay.yours(tasks.parseAsk(d.text), { user: env.slackUserName }));
+
 /** A question relay holds for its orchestrator, while relay still covers its chat. */
 const held = (d) => !!d.heldBy && covered(d.taskId);
 
@@ -1772,7 +1775,7 @@ function inbox() {
   // `pick`: the answer Answer All with Recommended sends, for a question with one recommended option.
   const open = tasks.openDecisions().map((d) => {
     const ask = shownAsk(d.text);
-    return { ...d, ...ask, pick: relay.pick(d.kind, ask, { user: USER }) || "", title: t(d.taskId) };
+    return { ...d, ...ask, pick: (!ownCall(d) && relay.pick(d.kind, ask, { user: env.slackUserName })) || "", title: t(d.taskId) };
   });
   // Needs you: what waits on you. `relaying`: report questions the orchestrator is settling (held while relay is on).
   const decisions = open.filter((d) => !held(d));
@@ -1841,13 +1844,13 @@ async function brief({ since = "8h", orchestrator = "", runId = "", schedule = "
   const c = catchup(since);
   const section = (title, rows) => (rows.length ? [`## ${title}`, ...rows, ""] : [`## ${title}`, "none", ""]);
   const text = [
-    `[harness] BRIEF ${USER} asked for a Summary of the last ${since}. This is the current state; answer from it.`,
+    `[harness] BRIEF ${env.slackUserName} asked for a Summary of the last ${since}. This is the current state; answer from it.`,
     "",
     ...section("Waiting on you", c.decisions.map((d) => `- ${d.id} (${d.kind}) ${one(d.title, 80)}: ${one(d.text)}`)),
     ...section("To-dos", c.todos.map((t) => `- ${t.key}: ${one(t.text)}`)),
     ...section("Workers", c.tasks.map((t) => `- ${t.id} [${t.status || "?"}${doing(t)}] ${one(t.title, 80)}${t.pr ? ` ${t.pr}` : ""}${t.tldr ? `: ${one(t.tldr)}` : ""}`)),
     ...section(`What happened (last ${since})`, c.events.slice(-40).map((e) => `- ${ago(e.at)} ago ${e.name} ${e.taskId}: ${one(e.text, 160)}`)),
-    `Brief ${USER} in a few lines: what needs them first (name the Inbox item or chat), where each live worker stands, then what moved. Skip what they can't act on.`,
+    `Brief ${env.slackUserName} in a few lines: what needs them first (name the Inbox item or chat), where each live worker stands, then what moved. Skip what they can't act on.`,
   ].join("\n");
   const out = jobs.startFollowup(orch, text, { config: store.readConfig(), role: "relay", label: "brief", queue: true, schedule });
   return { runId: orch, queued: !!(out && out.queued) };
@@ -1898,7 +1901,7 @@ async function cleanMemory(projectId) {
   const live = tasks.list().find((m) => m.memoryCleanup === p.id && !m.archived && (jobs.isRunning(m.id) || m.status === "new" || m.status === "working"));
   if (live) return { taskId: live.id, existing: true };
   if (cleaning.has(p.id)) return { taskId: (await cleaning.get(p.id)).taskId, existing: true };
-  const brief = jobs.fill(fs.readFileSync(path.join(ROOT, "prompts", "memory.md"), "utf8"), { USER, PROJECT: p.name, DIR: require("./memory").dirOf(p.id) });
+  const brief = jobs.fill(fs.readFileSync(path.join(ROOT, "prompts", "memory.md"), "utf8"), { USER: env.slackUserName, PROJECT: p.name, DIR: require("./memory").dirOf(p.id) });
   const started = spawnTask({ repo: p.path, title: `Clean up ${p.name}'s memory`, brief, workspace: "local", meta: { memoryCleanup: p.id } });
   cleaning.set(p.id, started);
   try {

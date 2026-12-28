@@ -381,6 +381,8 @@ function asking(text) {
  *   from: (none)       a worker's report, or Bridge (resume)
  *         orchestrator `bridge ask`: yours alone to answer, never relay's
  *         chat         a chat without a report (imported, plain) ended its turn asking you
+ *   yours              a report's question that was your own call when filed
+ *                      (relay.yours): it stays yours if your name changes
  *   heldBy             the orchestrator relay sent a report's question to: it
  *                      settles it, out of Needs you, until its turn ends
  *   state: open | deferred | answered | dismissed | superseded; `toTodos`: you
@@ -400,7 +402,7 @@ const sameAsk = (d, taskId, kind, text) => d.taskId === taskId && d.kind === kin
  * file it again, and one you already answered or dismissed stays that way;
  * only an ask the report had dropped (superseded) comes back as new.
  */
-function addDecision({ taskId, kind, text, key, fromReport = false, from = "" }) {
+function addDecision({ taskId, kind, text, key, fromReport = false, from = "", yours = false }) {
   const all = decisions();
   const k = key || `${taskId}:${kind}:${hash(askText(text))}`;
   const dup = fromReport
@@ -414,6 +416,7 @@ function addDecision({ taskId, kind, text, key, fromReport = false, from = "" })
     kind,
     text: String(text).slice(0, 4000),
     ...(from ? { from } : {}),
+    ...(yours ? { yours } : {}),
     state: "open",
     createdAt: now(),
   };

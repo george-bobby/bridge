@@ -9,7 +9,7 @@ import SwiftUI
 /// In the sub-nav's order (most used first, related ones together), which is
 /// also a search's: the settings, then the guide's pages that mention it.
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, agents, projects, rules, skills, servers, plugins, tokens, savers, sources, connect, shortcuts, advanced, docs
+    case general, agents, projects, rules, skills, servers, plugins, tokens, savers, sources, connect, shortcuts, docs
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -25,7 +25,6 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .sources: return "Feeds"
         case .connect: return "Mobile"
         case .shortcuts: return "Shortcuts"
-        case .advanced: return "Advanced"
         case .docs: return "Docs"
         }
     }
@@ -43,7 +42,6 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .sources: return "square.stack.3d.up"
         case .connect: return "iphone"
         case .shortcuts: return "keyboard"
-        case .advanced: return "slider.horizontal.3"
         case .docs: return "book"
         }
     }
@@ -62,7 +60,6 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .sources: return "feeds sources integrations connections github linear slack vercel incident.io granola datadog modal aws keys sidebar"
         case .connect: return "mobile phone connect paseo pair qr browser inbox wifi"
         case .shortcuts: return "keyboard shortcuts keys hotkeys"
-        case .advanced: return ".env environment keys overrides"
         case .docs: return "user guide help changelog"
         }
     }
@@ -79,20 +76,13 @@ final class EnvStore: ObservableObject {
     @Published var edits: [String: String] = [:]
     /// Secrets whose "Replace" was clicked: their field is open.
     @Published var replacing: Set<String> = []
-    @Published var loaded = false
 
     func load() async {
         let out = (try? await API.get("/api/env")) ?? .null
         entries = out["entries"].array
-        loaded = true
     }
 
     func entry(_ key: String) -> JSON? { entries.first { $0["key"].string == key } }
-
-    /// The entries for `keys`, in that order, that exist and match the search.
-    func rows(_ keys: [String], _ q: String) -> [JSON] {
-        keys.compactMap { entry($0) }.filter { Prefs.hit(q, EnvField.title($0["key"].string), $0["hint"].string, $0["key"].string) }
-    }
 
     func discard() {
         edits = [:]
@@ -160,12 +150,12 @@ struct SettingEntry {
         .init(pane: .savers, title: "Ponytail options", words: "token savers options ponytail mode lite ultra status task board webhook", query: "ponytail"),
         .init(pane: .sources, title: "GitHub", words: "github pull requests gh login checks", query: "github"),
         .init(pane: .sources, title: "GitHub default account", words: "github default account accounts gh login", query: "github account"),
-        .init(pane: .sources, title: "Linear", words: "linear issues api key team tickets", query: "linear"),
+        .init(pane: .sources, title: "Linear", words: "linear issues api key linear_api_key team tickets", query: "linear"),
         .init(pane: .sources, title: "Slack", words: "slack token mentions threads", query: "slack"),
-        .init(pane: .sources, title: "Vercel", words: "vercel deployments cli login teams", query: "vercel"),
+        .init(pane: .sources, title: "Vercel", words: "vercel deployments cli login token vercel_token teams", query: "vercel"),
         .init(pane: .sources, title: "Share artifact pages to", words: "share artifact publish vercel team page gist link", query: "share artifact"),
         .init(pane: .sources, title: "incident.io", words: "incident.io incidents api key", query: "incidents"),
-        .init(pane: .sources, title: "Granola", words: "granola meeting notes api key", query: "granola"),
+        .init(pane: .sources, title: "Granola", words: "granola meeting notes api key granola_api_key", query: "granola"),
         .init(pane: .sources, title: "Datadog", words: "datadog monitors errors error tracking api application key site", query: "datadog"),
         .init(pane: .sources, title: "Modal", words: "modal apps containers gpu inference billing spend cli login", query: "modal"),
         .init(pane: .sources, title: "AWS", words: "aws amazon ec2 ecs lambda rds eks s3 cloudwatch alarms regions cli login", query: "aws"),
@@ -318,7 +308,6 @@ struct SettingsView: View {
         case .sources: SourceSettings(env: env, q: q)
         case .connect: ConnectSettings(q: q)
         case .shortcuts: ShortcutsSettings(q: q)
-        case .advanced: AdvancedSettings(env: env, q: q)
         case .docs: DocsSettings(q: q)
         }
     }
@@ -534,69 +523,40 @@ struct SInput: View {
     }
 }
 
-/// A row bound to one `.env` key: plain values edit in place, secrets show
-/// Set / Replace / Remove and never their value. `masked` hides a plain
-/// value behind dots until its eye is clicked.
+/// Feed secrets can be replaced or removed but never read back.
 struct EnvField: View {
     @ObservedObject var env: EnvStore
     let e: JSON
-    /// What Bridge works out when the key is empty (server/identity.js), shown as the placeholder.
-    var derived = ""
-    var masked = false
-    @StateObject private var shown = Box(false)
-
     static let titles: [String: String] = [
-        "SLACK_USER_TOKEN": "User OAuth token", "SLACK_USER_NAME": "Display name",
-        "GITHUB_LOGIN": "GitHub login", "BRANCH_PREFIX": "Branch prefix",
+        "SLACK_USER_TOKEN": "User OAuth token", "VERCEL_TOKEN": "Vercel token",
         "LINEAR_API_KEY": "Personal API key",
-        "BRIDGE_PORT": "Server port", "LAUNCHD_LABEL": "launchd label",
-        "EXTRA_PATH": "Extra PATH", "MCP_READ_PREFIXES": "Read-only MCP prefixes",
         "INCIDENT_API_KEY": "API key", "GRANOLA_API_KEY": "API key",
         "DD_API_KEY": "API key", "DD_APP_KEY": "Application key", "DD_SITE": "Site",
-        "DEFAULT_DIR": "Default folder",
     ]
     static func title(_ key: String) -> String { titles[key] ?? key }
 
     var key: String { e["key"].string }
     var detail: String {
+        if key == "VERCEL_TOKEN" { return "Saved in .env. Bridge uses the Vercel CLI login, not this token." }
         let d = e["hint"].string
         return d.prefix(1).uppercased() + d.dropFirst()
     }
 
     var body: some View {
         SRow(title: EnvField.title(key), detail: detail, key: EnvField.titles[key] == nil ? "" : key, modified: env.edits[key] != nil) {
-            if e["secret"].bool { secret } else if masked && e["set"].bool { revealable } else { input }
+            if e["secret"].bool { secret } else { input }
         }
     }
 
     var input: some View {
-        SInput(placeholder: derived.isEmpty ? (e["example"].nonEmpty ?? "Not set") : derived, text: Binding(get: { env.edits[key] ?? e["value"].string }, set: { v in
+        SInput(placeholder: e["example"].nonEmpty ?? "Not set", text: Binding(get: { env.edits[key] ?? e["value"].string }, set: { v in
             if v == e["value"].string { env.edits.removeValue(forKey: key) } else { env.edits[key] = v }
-        }), mono: key.contains("PATH") || key.contains("REPO") || key.contains("ROOT"))
-    }
-
-    /// Dots until revealed; an unsaved edit stays visible.
-    var revealable: some View {
-        let open = shown.v || env.edits[key] != nil
-        return HStack(spacing: 6.z) {
-            if open { input } else { Dots() }
-            IconButton(icon: open ? "eye.slash" : "eye", help: open ? "Hide the value" : "Show and edit the value", size: B.small) {
-                withAnimation(M.snappy) { shown.v = !open }
-            }
-            .disabled(env.edits[key] != nil)
-        }
+        }))
     }
 
     @ViewBuilder var secret: some View {
         let set = e["set"].bool
-        if masked && set && env.edits[key] == nil && !env.replacing.contains(key) {
-            HStack(spacing: 8.z) {
-                Dots(width: 160)
-                Button("Replace") { withAnimation(M.snappy) { _ = env.replacing.insert(key) } }.buttonStyle(LButton())
-                Button { env.edits[key] = "" } label: { Image(systemName: "trash").font(T.ui(11)) }
-                    .buttonStyle(LButton(.danger, square: true)).help("Remove from .env")
-            }
-        } else if set && env.edits[key] == "" {
+        if set && env.edits[key] == "" {
             HStack(spacing: 8.z) {
                 Chip(text: "Will be removed", tint: T.red)
                 Button("Undo") { env.edits.removeValue(forKey: key) }.buttonStyle(LButton())
@@ -618,20 +578,6 @@ struct EnvField: View {
                 }
             }
         }
-    }
-}
-
-/// A hidden value: the same box as `SInput`, filled with dots.
-struct Dots: View {
-    var width: CGFloat = 260
-    var body: some View {
-        Text(verbatim: "••••••••••")
-            .font(T.mono(12)).foregroundStyle(T.text3)
-            .padding(.horizontal, 9.z)
-            .frame(width: width.z, height: 28.z, alignment: .leading)
-            .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(T.bg.opacity(0.6)))
-            .overlay(RoundedRectangle(cornerRadius: 7.z, style: .continuous).stroke(T.line, lineWidth: 1))
-            .accessibilityLabel("Hidden value")
     }
 }
 
@@ -1002,8 +948,7 @@ struct DefaultsSettings: View {
 //
 // One group per service: a header with its status and "In sidebar" switch,
 // then only what that service needs. Identities, teams and repos are worked
-// out by the server (server/identity.js); pickers replace typed .env values,
-// and the raw keys live under Advanced as overrides. Vercel, Modal and AWS
+// out by the server (server/identity.js). Vercel, Modal and AWS
 // sign in through their CLI instead of a key (Logins.swift).
 
 /// A service's header: icon, name, what it powers, status, and the sidebar switch.
@@ -1050,12 +995,12 @@ struct SourceSettings: View {
     /// What finds each group in a search, in the page's order.
     static let groups: [(SourceKind, String)] = [
         (.github, "github pull requests gh login checks default account accounts"),
-        (.linear, "linear issues api key team tickets"),
-        (.slack, "slack token mentions threads"),
-        (.vercel, "vercel deployments cli login teams share artifact publish page gist"),
-        (.incidents, "incident.io incidents api key"),
-        (.granola, "granola meeting notes api key only my private shared public"),
-        (.datadog, "datadog monitors errors error tracking api application key site"),
+        (.linear, "linear issues api key linear_api_key team tickets"),
+        (.slack, "slack token slack_user_token mentions threads"),
+        (.vercel, "vercel deployments cli login token vercel_token teams share artifact publish page gist"),
+        (.incidents, "incident.io incidents api key incident_api_key"),
+        (.granola, "granola meeting notes api key granola_api_key only my private shared public"),
+        (.datadog, "datadog monitors errors error tracking api application key site dd_api_key dd_app_key dd_site"),
         (.modal, "modal apps containers gpu inference billing spend cli login"),
         (.aws, "aws amazon ec2 ecs lambda rds eks s3 cloudwatch alarms regions cli login"),
     ]
@@ -1092,14 +1037,13 @@ struct SourceSettings: View {
         }
     }
 
-    var githubLogin: String? { model.pulls["login"].nonEmpty ?? id["github"]["login"].nonEmpty }
+    var githubLogin: String? { id["github"]["login"].nonEmpty }
 
     /// Who the feed reads as (one account, or all of gh's) and who chats open PRs as (gh's active account, unless their project picks one).
     var githubDetail: String {
-        guard let login = githubLogin else { return "Run gh auth login in a terminal" }
-        let active = id["github"]["login"].nonEmpty ?? login
+        guard let active = githubLogin else { return "Run gh auth login in a terminal" }
         let n = model.githubAccounts.count
-        let reads = model.pulls["login"].string.isEmpty && n > 1 ? (n == 2 ? "both gh accounts" : "all \(n) gh accounts") : "@\(login)"
+        let reads = model.pulls["login"].string.isEmpty && n > 1 ? (n == 2 ? "both gh accounts" : "all \(n) gh accounts") : "@\(model.pulls["login"].nonEmpty ?? active)"
         return "Bridge reads PRs as \(reads); chats open them as @\(active) unless their project picks an account. Branches start with \(id["derived"]["BRANCH_PREFIX"].nonEmpty ?? active)/"
     }
 
@@ -1147,7 +1091,7 @@ struct SourceSettings: View {
         return VStack(alignment: .leading, spacing: 0) {
             SourceHeader(kind: .linear, title: "Linear", detail: "Issues assigned to you, linked to the sessions working on them", connected: on, status: id["linear"]["org"].nonEmpty ?? model.linear["viewer"].nonEmpty ?? "")
             SSection(title: "") {
-                ForEach(env.rows(["LINEAR_API_KEY"], ""), id: \.self) { EnvField(env: env, e: $0) }
+                if let field = env.entry("LINEAR_API_KEY") { EnvField(env: env, e: field) }
             }
         }
     }
@@ -1158,7 +1102,7 @@ struct SourceSettings: View {
         return VStack(alignment: .leading, spacing: 0) {
             SourceHeader(kind: .slack, title: "Slack", detail: "Your mentions and their threads, read as you", connected: on, status: model.slack["team"].nonEmpty ?? "")
             SSection(title: "") {
-                ForEach(env.rows(["SLACK_USER_TOKEN"], ""), id: \.self) { EnvField(env: env, e: $0) }
+                if let field = env.entry("SLACK_USER_TOKEN") { EnvField(env: env, e: field) }
                 if on, let name = me["name"].nonEmpty {
                     SRow(title: "Signed in as \(name)", detail: [me["team"].string, me["userId"].string].filter { !$0.isEmpty }.joined(separator: " · ")) { EmptyView() }
                 }
@@ -1183,7 +1127,7 @@ struct SourceSettings: View {
         VStack(alignment: .leading, spacing: 0) {
             SourceHeader(kind: kind, title: title, detail: detail, connected: on, status: status)
             SSection(title: "") {
-                ForEach(env.rows(keys, ""), id: \.self) { EnvField(env: env, e: $0) }
+                ForEach(keys.compactMap { env.entry($0) }, id: \.self) { EnvField(env: env, e: $0) }
                 if !on, let link {
                     SRow(title: "Get a key", detail: link.0) {
                         Button { openURL(link.1) } label: { Label("Open", systemImage: "arrow.up.right") }.buttonStyle(LButton())
@@ -1259,60 +1203,5 @@ struct ProjectSettings: View {
             // Per-project settings: pick the project in the section's header.
             ProjectAutomation(q: q)
         }
-    }
-}
-
-// MARK: - Advanced
-
-/// The keys set in `.env`, by `.env.example` section: plain values hidden
-/// until revealed, secrets write-only. Unset documented keys can be added.
-struct AdvancedSettings: View {
-    @Environment(AppModel.self) var model
-    @ObservedObject var env: EnvStore
-    let q: String
-    /// Keys picked from "Add key" this visit: shown with an empty field until saved.
-    @StateObject private var adding = Box([String]())
-
-    var shown: [JSON] { env.entries.filter { $0["set"].bool || adding.v.contains($0["key"].string) } }
-    var unset: [JSON] { env.entries.filter { !$0["set"].bool && !adding.v.contains($0["key"].string) } }
-    var sections: [String] {
-        var seen: [String] = []
-        for e in shown where !seen.contains(e["section"].string) { seen.append(e["section"].string) }
-        return seen
-    }
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            if env.loaded && shown.isEmpty && Prefs.hit(q, ".env environment keys empty") {
-                SSection(title: "") {
-                    SRow(title: "Nothing set in .env", detail: "Bridge works out the rest itself. Add a key to override it") { addMenu }
-                }
-            }
-            ForEach(sections, id: \.self) { s in
-                SSection(title: s) {
-                    ForEach(env.rows(shown.filter { $0["section"].string == s }.map { $0["key"].string }, q), id: \.self) {
-                        EnvField(env: env, e: $0, derived: model.identity["derived"][$0["key"].string].string, masked: true)
-                    }
-                } trailing: {
-                    if s == sections.first { addMenu }
-                }
-            }
-        }
-    }
-
-    /// Documented keys that aren't set yet, by section.
-    var addMenu: some View {
-        Menu {
-            let groups = Dictionary(grouping: unset) { $0["section"].string }
-            ForEach(Array(groups.keys).sorted(), id: \.self) { s in
-                Section(s) {
-                    ForEach(groups[s] ?? [], id: \.self) { e in
-                        Button("\(EnvField.title(e["key"].string)) · \(e["key"].string)") { withAnimation(M.snappy) { adding.v.append(e["key"].string) } }
-                    }
-                }
-            }
-            if unset.isEmpty { Text("Every documented key is set") }
-        } label: { Label("Add key", systemImage: "plus") }
-        .menuStyle(.button).buttonStyle(LButton(small: true)).fixedSize()
     }
 }

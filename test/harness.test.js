@@ -2542,6 +2542,17 @@ test("relay leaves you questions about your data, outward requests and your own 
   const r = cliAs({ BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: orch }, "decide", del.id, "A) Delete the 59 export files (51 MB)");
   assert.equal(r.code, 1);
   assert.match(r.err, /Alex's own call/);
+  // Filed as yours, it stays yours when the name it gave changes (a Slack profile's replacing a saved one).
+  const file = path.join(DATA, "tasks", "decisions.json");
+  const all = JSON.parse(fs.readFileSync(file, "utf8"));
+  const flag = all.find((d) => d.id === mine.find((x) => x.text.startsWith("Rename the flag")).id);
+  assert.equal(flag.yours, true);
+  flag.text = flag.text.replace("Alex's call", "Lex's call");
+  fs.writeFileSync(file, JSON.stringify(all));
+  assert.equal((await api("GET", "/api/inbox")).decisions.find((d) => d.id === flag.id).pick, "", "not Answer All's");
+  const renamed = cliAs({ BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: orch }, "decide", flag.id, "A) Yes");
+  assert.equal(renamed.code, 1);
+  assert.match(renamed.err, /Alex's own call/);
   assert.ok(!relayLines().some((e) => e.taskId === w.taskId), "relay decided nothing of it");
   assert.equal((await api("POST", `/api/decisions/${del.id}`, { answer: "B) Keep everything" })).ok, true, "you answer it");
   await waitFor(idle(w.taskId), 15000, "worker idle");

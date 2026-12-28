@@ -27,21 +27,32 @@ const DEMO = [
 
 let memo = { at: 0, list: [] };
 
-/** [{host, login, active}] from `gh auth status --json hosts`, cached a minute. */
-async function list({ refresh = false } = {}) {
+/**
+ * [{host, login, active}] from `gh auth status --json hosts`, cached a minute.
+ * `strict`: null when gh gave no answer (missing, timed out, unreadable), so
+ * a caller can tell that from an answer of no accounts (gh ran and exited
+ * with none: signed out).
+ */
+async function list({ refresh = false, strict = false } = {}) {
   if (env.demo) return DEMO;
-  if (!refresh && Date.now() - memo.at < 60000) return memo.list;
-  const out = await run(["auth", "status", "--json", "hosts"]);
-  let hosts = {};
-  try {
-    hosts = (JSON.parse(out || "{}") || {}).hosts || {};
-  } catch {}
+  if (!refresh && Date.now() - memo.at < 60000) return strict && !memo.ok ? null : memo.list;
+  // gh exits 1 when an account's token is bad, still printing the rest; signed out, it prints
+  // nothing and says so on stderr. Any other failure (a wrapper's, a timeout) is no answer.
+  const hosts = await new Promise((resolve) =>
+    execFile(gh(), ["auth", "status", "--json", "hosts"], { cwd: os.homedir(), timeout: 15000, env: env.childEnv() }, (err, stdout, stderr) => {
+      try {
+        resolve((JSON.parse(stdout) || {}).hosts || null);
+      } catch {
+        resolve(err && /not logged in/i.test(stderr) ? {} : null);
+      }
+    }),
+  );
   const all = [];
-  for (const [host, accounts] of Object.entries(hosts)) {
+  for (const [host, accounts] of Object.entries(hosts || {})) {
     for (const a of accounts || []) if (a && a.login && a.state !== "error") all.push({ host, login: a.login, active: !!a.active });
   }
-  memo = { at: Date.now(), list: all };
-  return all;
+  memo = { at: Date.now(), list: all, ok: !!hosts };
+  return strict && !hosts ? null : all;
 }
 
 // Each account's token, read from gh (the keychain) at most every 5 minutes;
