@@ -9,7 +9,7 @@ import SwiftUI
 /// In the sub-nav's order (most used first, related ones together), which is
 /// also a search's: the settings, then the guide's pages that mention it.
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, agents, projects, rules, skills, servers, plugins, tokens, savers, sources, connect, shortcuts, docs
+    case general, agents, projects, rules, skills, servers, plugins, tokens, savers, sources, connect, shortcuts, docs, changelog
     var id: String { rawValue }
     var label: String {
         switch self {
@@ -26,6 +26,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .connect: return "Mobile"
         case .shortcuts: return "Shortcuts"
         case .docs: return "Docs"
+        case .changelog: return "Changelog"
         }
     }
     var icon: String {
@@ -43,6 +44,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .connect: return "iphone"
         case .shortcuts: return "keyboard"
         case .docs: return "book"
+        case .changelog: return "clock.arrow.circlepath"
         }
     }
     /// What finds the pane itself in ⌘K, beyond its name.
@@ -60,7 +62,8 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .sources: return "feeds sources integrations connections github linear slack vercel incident.io granola datadog modal aws keys sidebar"
         case .connect: return "mobile phone connect paseo pair qr browser inbox wifi"
         case .shortcuts: return "keyboard shortcuts keys hotkeys"
-        case .docs: return "user guide help changelog"
+        case .docs: return "user guide help"
+        case .changelog: return "changelog release notes what changed pull requests merged version history"
         }
     }
     /// Fills the page (its own columns and scrolling) rather than a column of cards.
@@ -311,6 +314,7 @@ struct SettingsView: View {
         case .connect: ConnectSettings(q: q)
         case .shortcuts: ShortcutsSettings(q: q)
         case .docs: DocsSettings(q: q)
+        case .changelog: Changelog(q: q)
         }
     }
 }

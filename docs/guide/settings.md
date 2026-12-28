@@ -74,4 +74,8 @@ Every keyboard shortcut, and a way to change each one. See [Keyboard shortcuts](
 
 ## Docs
 
-This guide, and below Troubleshooting the Changelog: every pull request merged into Bridge, newest first, read from GitHub. Click one to unfold what it changed.
+This guide, its pages by section.
+
+## Changelog
+
+Every pull request merged into Bridge, newest first, read from GitHub. Click one to unfold what it changed.

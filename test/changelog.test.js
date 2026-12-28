@@ -1,5 +1,5 @@
 /**
- * Settings › Docs › Changelog (GET /api/changelog, sources.changelog): Bridge's
+ * Settings › Changelog (GET /api/changelog, sources.changelog): Bridge's
  * merged PRs from its checkout's origin through the fake gh (test/gh.js), as
  * gh's active account and then its other accounts, newest first, descriptions
  * cleaned for reading, cached ten minutes.
