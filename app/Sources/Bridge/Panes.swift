@@ -570,6 +570,40 @@ struct DetailsResizer: View {
     }
 }
 
+/// The sidebar's trailing edge, the page panel's leading one: drag it to
+/// resize the sidebar; the width is the app's, remembered.
+struct SidebarResizer: View {
+    @Environment(AppModel.self) var model
+    /// The widest this window allows, in points at 100% (`RootView.sidebarMost`).
+    let most: CGFloat
+    @StateObject private var hover = Box(false)
+    @StateObject private var start = Box<CGFloat?>(nil)
+
+    var body: some View {
+        ZStack {
+            Color.clear.contentShape(Rectangle())
+            Rectangle().fill(T.accent.opacity(0.7)).frame(width: 1)
+                .padding(.vertical, T.panelInset + 10)
+                .opacity(hover.v || start.v != nil ? 1 : 0)
+        }
+        .frame(width: 9.z)
+        .offset(x: 4.5.z)
+        .onHover { inside in
+            hover.v = inside
+            if inside { NSCursor.resizeLeftRight.push() } else { NSCursor.pop() }
+        }
+        .gesture(DragGesture(minimumDistance: 1, coordinateSpace: .global)
+            .onChanged { v in
+                let lo = AppModel.sidebarRange.lowerBound
+                if start.v == nil { start.v = min(model.sidebarWidth, most) }
+                model.sidebarWidth = min(max((start.v ?? AppModel.sidebarDefault) + v.translation.width / Zoom.shared.factor, lo), max(lo, most))
+            }
+            .onEnded { _ in start.v = nil })
+        .onTapGesture(count: 2) { withAnimation(M.snappy) { model.sidebarWidth = AppModel.sidebarDefault } }
+        .help("Drag to resize; double-click to reset")
+    }
+}
+
 private struct PaneNarrowKey: EnvironmentKey { static let defaultValue = false }
 extension EnvironmentValues {
     /// The chat pane is narrow (`PaneView.narrow`): its insets shrink and labels give way to icons.

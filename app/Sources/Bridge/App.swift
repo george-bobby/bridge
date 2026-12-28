@@ -497,12 +497,28 @@ struct BridgeCommands: Commands {
 
 struct RootView: View {
     @Environment(AppModel.self) var model
+    @StateObject private var windowWidth = Box<CGFloat>(0)
+
+    /// What the page keeps beside the sidebar, at least: a chat with the orchestrator as a strip, and its Details when open.
+    var pageMin: CGFloat {
+        let details = model.isChatRoute && model.showsDetails && !model.isSplit
+        return 560.z + (details ? model.detailsWidth.z + 1 : 0)
+    }
+
+    /// The widest the sidebar may be in this window, in points at 100%.
+    var sidebarMost: CGFloat {
+        let f = Zoom.shared.factor, range = AppModel.sidebarRange
+        guard windowWidth.v > 0 else { return range.upperBound }
+        return min(max((windowWidth.v - pageMin - T.panelInset) / f, range.lowerBound), range.upperBound)
+    }
 
     var body: some View {
         HStack(spacing: 0) {
             if !model.sidebarHidden {
                 Sidebar()
-                    .frame(width: T.sidebarWidth)
+                    .frame(width: min(model.sidebarWidth, sidebarMost).z)
+                    .overlay(alignment: .trailing) { SidebarResizer(most: sidebarMost) }
+                    .zIndex(1)
                     .transition(.move(edge: .leading).combined(with: .opacity))
             }
             Workbench {
@@ -521,6 +537,7 @@ struct RootView: View {
             .padding(.trailing, T.panelInset)
             .padding(.leading, model.sidebarHidden ? T.panelInset : 0)
         }
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { windowWidth.v = $0 }
         .onAppear { Keys.install(model); ConsoleStore.shared.model = model }
         .onReceive(NotificationCenter.default.publisher(for: .richDocLink)) { model.openDocs($0.object as? String ?? "") }
         .background(T.bg)
