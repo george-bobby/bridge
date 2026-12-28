@@ -222,7 +222,10 @@ function outcome(taskId, name, info = {}) {
   const left = tasks.openDecisions().filter((d) => d.taskId === taskId && !auto.has(d.id));
   const needsYou =
     !info.retry && !resumes && (NEEDS_YOU.has(name) || (parsed && (parsed.actions.length > 0 || parsed.yours.length > 0)) || (NEEDS_YOU.has(status) && (left.length > 0 || !auto.size)));
-  if (on && relayOutcome(taskId, name, { status, text: resumes && info.resumed ? info.resumed : text, title, parsed, decisions: created, auto, mine, todos })) {
+  // Completion reports off (the project's `reports`): a routine one is a line in its events, no orchestrator turn or ride-along, and notifies you as with relay off.
+  const skip = on && projects.get(projectOf(taskId)).reports === false && routine(name, parsed);
+  if (skip) tasks.appendEvent({ taskId, name: "relay-skipped", text: "a routine report: completion reports to the orchestrator are off" });
+  if (on && !skip && relayOutcome(taskId, name, { status, text: resumes && info.resumed ? info.resumed : text, title, parsed, decisions: created, auto, mine, todos })) {
     tasks.holdDecisions(created.filter((d) => d.kind === "question" && !auto.has(d.id) && !mine.has(d.id)).map((d) => d.id), orchestratorFor(taskId));
   }
   // Relay on, the outcome notifies nobody; a question only you answer is in Needs you now, so it's announced as new.
@@ -234,7 +237,7 @@ function outcome(taskId, name, info = {}) {
       .catch((e) => tasks.appendEvent({ taskId, name: "auto-answer-failed", text: e.message }));
   }
   // `todos`: the new to-dos' text, which the app says in this outcome's notification, or on their own when it sends none (relay on).
-  bus.broadcast("outcome", { taskId, name, status, text, title, needsYou, notify: !on && !info.retry, todos: todos.map((t) => one(t.text, 300)) });
+  bus.broadcast("outcome", { taskId, name, status, text, title, needsYou, notify: (!on || skip) && !info.retry, todos: todos.map((t) => one(t.text, 300)) });
   bus.broadcast("inbox", inbox());
   bus.broadcast("runs", { runs: store.listRunSummaries() });
   if (name === "report") tasks.writeMeta(taskId, { autoRecoveries: 0 });
@@ -279,6 +282,10 @@ function relayText(taskId, name, { status, text, title, parsed, decisions, auto,
   // How to relay, and where the report is, are in the orchestrator's prompt.
   return lines.join("\n");
 }
+
+/** A report that's done for now and asks nothing: ready for review or a pushed follow-up, no question, action request or to-do. */
+const routine = (name, parsed) =>
+  name === "report" && !!parsed && ["ready-for-review", "pushed-follow-up"].includes(parsed.status) && !parsed.questions.length && !parsed.actions.length && !(parsed.yours || []).length;
 
 /** An outcome of a worker relay covers, as a turn in its project's orchestrator; true once it's sent. */
 function relayOutcome(taskId, name, info) {
