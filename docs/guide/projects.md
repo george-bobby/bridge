@@ -17,7 +17,7 @@ A chat belongs to the project it was started in. Move it with Move to Project in
 Each project's orchestrator is a chat that runs the project's work. Tell it what you want: it writes a brief, picks the agent, starts a worker and keeps track of it. When a worker finishes or gets stuck, it tells you in a few lines what happened and what you need to do.
 
 - It answers quick questions itself (where something is, what a task did, what's waiting), reading the code when it needs to.
-- It doesn't edit code or run long jobs: those go to a worker, so you never wait on the orchestrator.
+- Bridge reminds the orchestrator to send code edits, tests and long jobs to a worker, even after a chat resumes. It should follow up with the worker already handling the task or start one you can track in Workers.
 - It never posts to Slack or edits a ticket on its own initiative.
 - Asked to, it renames, stops or archives its chats, sets their status (Needs you, In Progress, In Review, Done, or back to Automatic), or pins and unpins them; the status and the pin are apart, so neither changes the other.
 - A question it has for you, or something only you can do, goes in your Inbox as well as its reply, so you can't miss it. Answering there sends your answer back to its chat.

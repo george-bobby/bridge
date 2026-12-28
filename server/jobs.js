@@ -499,7 +499,14 @@ const mcpLabel = (p) => (p === "none" ? "none" : p === "all" || !Array.isArray(p
 
 /* ------------------------------------------------------------------ launch */
 
-function launch(run, { prompt: ask, kind, config, label }) {
+// Compaction can drop the opening instructions. Remind the orchestrator on
+// user turns only, including those delivered to an already open process.
+const routingLine = (role, sender) =>
+  role === "orchestrator" && sender === "user"
+    ? `(Bridge: Handle quick questions and decisions here. Code edits, tests, long jobs: ${BRIDGE} spawn, never subagents. Use followup for existing owners.)`
+    : "";
+
+function launch(run, { prompt: ask, kind, config, label, sender }) {
   const role = roleOf(run);
   const opts = store.jobOpts(config, run);
   const workdir = resolveWorkdir(run);
@@ -551,6 +558,7 @@ function launch(run, { prompt: ask, kind, config, label }) {
       if (!firstTurn && !run.imported && run.relaySeen !== on) notes.push(`(Bridge: relay changed. ${relayLine(on)})`);
       if (!firstTurn && JSON.stringify(run.mcpSeen || "all") !== JSON.stringify(mcp)) notes.push(mcp === "none" ? `(Bridge: ${MCP_OFF})` : `(Bridge: this chat's MCP servers are now ${mcpLabel(mcp)}.)`);
       if (!firstTurn) notes.push(run.rosterSeen ? roster.diff(run.rosterSeen, now, { bridge: BRIDGE }) : `(Bridge: where every chat stands now.\n${orchestratorRoster(run)})`);
+      if (!firstTurn) notes.push(routingLine(role, sender));
       prompt = lead(prompt, notes.filter(Boolean).join("\n\n"));
       run.relaySeen = on;
       run.mcpSeen = mcp;
@@ -931,7 +939,7 @@ function startFollowup(runId, text, { config, label = "follow-up", role = "user"
 
   // The mode can change between turns of the same chat, and a resumed session
   // carries the previous turn's instructions (modeLine).
-  const reply = launch(run, { kind: "followup", label, config, prompt: lead(text, modeLine(run, store.jobOpts(config, run))) });
+  const reply = launch(run, { kind: "followup", label, config, sender: role, prompt: lead(text, modeLine(run, store.jobOpts(config, run))) });
   if (schedule && running.has(runId)) running.get(runId).schedule = schedule;
   return reply;
 }
@@ -2245,7 +2253,7 @@ function wire(child, runId, msgId, kind, gate = null) {
       owner.fresh = false;
       if (schedule) owner.schedule = schedule;
       if (owner.role !== "orchestrator") tasks.writeMeta(runId, { status: "working", lastStartAt: Math.floor(Date.now() / 1000) });
-      const said = lead(text, rule);
+      const said = lead(lead(text, rule), routingLine(owner.role, role));
       (cp || Promise.resolve()).then(() => owner.sendTurn(said));
       announceStart();
       return reply;
