@@ -133,8 +133,8 @@ test("a lookup that failed isn't taken for a PR nobody can see: the next refresh
 });
 
 test("auto-archive reads the same feed: a merge only the second account can see archives its chat", async () => {
-  const feed = await sources.pulls({ refresh: true });
-  const done = await harness.autoArchive(feed, Date.now());
+  await sources.pulls({ refresh: true });
+  const done = await harness.autoArchive(Date.now() + 2 * 86400_000);
   assert.deepEqual(done.sort(), ["listed", "merged", "other-account"]);
   assert.ok(!store.loadRun("closed").archivedAt && !store.loadRun("open").archivedAt);
 });

@@ -17,6 +17,8 @@ const LABELS = { needs: "Needs you", progress: "In Progress", review: "In Review
 const NEEDS = new Set(["needs-input", "blocked", "worker-gone", "usage-limit", "idle-without-report", "agent-error"]);
 /** Nothing left for it to do: reported, answered, stopped, cleaned up, or brought in from elsewhere. */
 const SETTLED = new Set(["ready-for-review", "pushed-follow-up", "idle", "stopped", "cleaned", "imported", "forked"]);
+/** Settled because its work ended, not because it was brought in (imported, forked) and never worked on. */
+const ENDED = new Set(["ready-for-review", "pushed-follow-up", "idle", "stopped", "cleaned"]);
 
 const norm = (u) => String(u || "").split(/[?#]/)[0].replace(/\/+$/, "").toLowerCase();
 
@@ -134,12 +136,45 @@ function apply(s, own) {
   s.statusFrom = s.archived ? "" : pick ? "manual" : auto.from;
   s.statusAuto = auto.status;
   s.linearState = issue ? issue.state || "" : "";
+  Object.assign(s, finished(s, own, issue, pending));
   return s;
+}
+
+/**
+ * Whether a Done chat genuinely finished, and when (`doneAt`, ms): you marked
+ * it Done, its Linear issue is done, every PR of its own merged (one closed
+ * unmerged waits for you to mark it Done), or one with no PR: a worker
+ * whose task ended (a report, a stop, a cleanup), any other chat that answered.
+ * Never one running, asking, with plan steps left, or with an own PR that's
+ * open or that no feed has read; never an orchestrator, nor one only imported,
+ * forked or never started. `doneAt` is the latest of its last activity, your
+ * pick and its PRs' merges. Settings' Hide Done chats and auto-archive
+ * read these (harness.autoArchive).
+ */
+function finished(s, own, issue, pending) {
+  const no = { finished: false, doneAt: 0 };
+  if (s.status !== "done" || s.kind === "orchestrator" || s.live || s.awaiting || jobs.isRunning(s.runId) || jobs.isAwaiting(s.runId)) return no;
+  if (pending.length || (s.kind === "task" && unfinishedPlan(s.task))) return no;
+  const st = (s.task && s.task.status) || "";
+  const landed = own.map((u) => prs.get(norm(u))).filter(Boolean);
+  const merged = landed.length > 0 && landed.every((p) => p.state === "MERGED");
+  const how = s.statusFrom === "manual" ? "manual"
+    : s.statusFrom === "linear" && issue && fromLinear(issue) === "done" ? "linear"
+    : merged ? "pr"
+    : landed.length ? ""
+    : s.task ? (ENDED.has(st) ? "ended" : "")
+    : s.worked && s.messages && s.action === "acted" ? "ended" : "";
+  if (!how) return no;
+  const at = [(s.updatedAt || 0) * 1000, how === "manual" ? s.pickedAt || 0 : 0, ...landed.map((p) => Date.parse(p.mergedAt || "") || 0)];
+  return { finished: true, doneAt: Math.max(...at) };
 }
 
 function unfinishedPlan(task) {
   return !!task?.plan?.some((item) => item.status === "pending" || item.status === "in_progress");
 }
+
+/** A PR's state as the last pulls feed read it: OPEN, MERGED, CLOSED, or "" when no feed has it. */
+const prState = (u) => (prs.get(norm(u)) || {}).state || "";
 
 /** Every chat's status and PRs, to tell whether a feed moved any. */
 const stamp = () => JSON.stringify(require("./store").listRunSummaries().map((s) => [s.runId, s.status, s.statusFrom, s.statusAuto, s.linearState, s.prUrls]));
@@ -183,4 +218,4 @@ const seen = (name, p, fresh = () => true) => p.then((data) => {
   return data;
 });
 
-module.exports = { STATUSES, LABELS, issueKey, apply, automatic, unfinishedPlan, fromLinear, feed, seen, use };
+module.exports = { STATUSES, finished, prState, LABELS, issueKey, apply, automatic, unfinishedPlan, fromLinear, feed, seen, use };
