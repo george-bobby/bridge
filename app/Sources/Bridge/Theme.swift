@@ -168,7 +168,6 @@ enum T {
     static var lightsInset: CGFloat { Chrome.buttonsLeft + 74.z }
     static let panelInset: CGFloat = 8
     static var headerHeight: CGFloat { 44.z }
-    static var sidebarWidth: CGFloat { 264.z }
     static let sideHover = Color.primary.opacity(0.055)
     static let sideSelected = Color.primary.opacity(0.10)
 

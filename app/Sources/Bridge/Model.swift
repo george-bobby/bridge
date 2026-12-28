@@ -726,6 +726,16 @@ final class AppModel {
     var sidebarHidden = UserDefaults.standard.bool(forKey: "sidebar.hidden") {
         didSet { UserDefaults.standard.set(sidebarHidden, forKey: "sidebar.hidden") }
     }
+    /// Width of the sidebar at 100% zoom, dragged from its trailing edge (`SidebarResizer`);
+    /// `RootView` shows less when the window can't spare it.
+    static let sidebarRange: ClosedRange<CGFloat> = 200...480
+    static let sidebarDefault: CGFloat = 264
+    var sidebarWidth: CGFloat = {
+        let w = UserDefaults.standard.double(forKey: "sidebar.width")
+        return w > 0 ? min(max(CGFloat(w), sidebarRange.lowerBound), sidebarRange.upperBound) : sidebarDefault
+    }() {
+        didSet { UserDefaults.standard.set(Double(sidebarWidth), forKey: "sidebar.width") }
+    }
     var inspectorShown = !UserDefaults.standard.bool(forKey: "inspector.hidden") {
         didSet { UserDefaults.standard.set(!inspectorShown, forKey: "inspector.hidden") }
     }
