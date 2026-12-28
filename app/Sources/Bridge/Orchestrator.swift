@@ -262,7 +262,7 @@ struct ProjectPage: View {
                 Button { model.compose(in: projectId) } label: { Label("New task", systemImage: "square.and.pencil") }.buttonStyle(LButton())
                     .help("New task (\(KeyMap.shared.label("new-task")))")
             }
-            // Its chats can all be hidden (merged, with Hide chats once their PR merges on): then it has some, just none open.
+            // Its chats can all be hidden (finished, with Hide Done chats on): then it has some, just none open.
             let none = model.sessions(in: projectId).isEmpty
             EmptyState(icon: "bubble.left.and.text.bubble.right", title: none ? "No chats yet" : "No chat open", detail: none ? "" : "Open one from the sidebar or Sessions, or ask the orchestrator for a new one") {
                 Button { model.showOrchestrator(projectId) } label: { Label("Ask the orchestrator", systemImage: "point.3.connected.trianglepath.dotted") }

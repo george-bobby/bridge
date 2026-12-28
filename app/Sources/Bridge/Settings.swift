@@ -130,8 +130,9 @@ struct SettingEntry {
     static let all: [SettingEntry] = [
         .init(pane: .general, title: "Theme", words: "appearance theme light dark mode system color", query: "theme"),
         .init(pane: .general, title: "Zoom", words: "appearance zoom in out actual size bigger smaller larger text font scale percent", query: "zoom"),
-        .init(pane: .general, title: "Hide chats once their PR merges", words: GeneralSettings.hideWords, query: "hide chats"),
-        .init(pane: .general, title: "Auto-archive chats after their PR merges", words: GeneralSettings.archiveWords, query: "auto archive"),
+        .init(pane: .general, title: "Hide Done chats", words: GeneralSettings.hideWords, query: "hide done"),
+        .init(pane: .general, title: "Auto-archive Done chats", words: GeneralSettings.archiveWords, query: "auto archive"),
+        .init(pane: .general, title: "Remove their worktrees when safe", words: GeneralSettings.cleanupWords, query: "worktrees"),
         .init(pane: .general, title: "Jump to the latest message when I send", words: "jump latest message send scroll end follow chats transcript", query: "jump latest"),
         .init(pane: .general, title: "Show tool calls in full", words: GeneralSettings.toolWords, query: "tool calls"),
         .init(pane: .general, title: "Prompt suggestions", words: GeneralSettings.suggestWords, query: "prompt suggestions"),
@@ -699,7 +700,7 @@ struct StatusChip: View {
 
 // MARK: - General
 
-/// The app's own prefs (UserDefaults), and auto-archive (the server's, harness `autoArchiveDays`).
+/// The app's own prefs (UserDefaults), and auto-archive (the server's, harness `autoArchiveDays` and `autoArchiveCleanup`).
 struct GeneralSettings: View {
     @Environment(AppModel.self) var model
     let q: String
@@ -747,18 +748,31 @@ struct GeneralSettings: View {
 
     @ViewBuilder var chats: some View {
         if Prefs.hit(q, Self.hideWords) {
-            SRow(title: "Hide chats once their PR merges", detail: "From the sidebar's projects; Sessions and ⌘K still list them, and pinned ones stay") {
-                SToggle(on: Binding(get: { model.hideMerged }, set: { v in withAnimation(M.snappy) { model.hideMerged = v } }))
+            SRow(title: "Hide Done chats", detail: "Finished ones leave the sidebar's projects: marked Done, done in Linear, PR merged, or a worker that ended with no PR. In Review, pinned and restored ones stay; Sessions and ⌘K still list them") {
+                SToggle(on: Binding(get: { model.hideDone }, set: { v in withAnimation(M.snappy) { model.hideDone = v } }))
             }
         }
-        if Prefs.hit(q, Self.archiveWords) {
-            let days = model.config["harness"]["autoArchiveDays"].int
-            SRow(title: "Auto-archive chats after their PR merges", detail: "This long after the merge; the worktree stays") {
-                SSelect(value: String(days), choices: Self.archiveChoices(days)) { v in
-                    if let n = Int(v), n != days { Task { await model.saveConfig(["harness": ["autoArchiveDays": n]]) } }
-                }
+        if Prefs.hit(q, Self.archiveWords) { archiving }
+        reading
+    }
+
+    /// Harness `autoArchiveDays`, and `autoArchiveCleanup` while it's on (server/harness.js `autoArchive`, `safeCleanup`).
+    @ViewBuilder var archiving: some View {
+        let h = model.config["harness"]
+        let days = h["autoArchiveDays"].int
+        SRow(title: "Auto-archive Done chats", detail: "This long after a chat finished and went quiet. Archived keeps them, with Unarchive; one you unarchive stays. Open PRs, running and pinned chats never go") {
+            SSelect(value: String(days), choices: Self.archiveChoices(days)) { v in
+                if let n = Int(v), n != days { Task { await model.saveConfig(["harness": ["autoArchiveDays": n]]) } }
             }
         }
+        if days > 0, Prefs.hit(q, Self.cleanupWords) {
+            SRow(title: "Remove their worktrees when safe", detail: "Only a worktree Bridge made, clean, pushed, its PRs merged, nothing running in it and no ignored files of its own. The branch and the chat stay; any other worktree is left as it is") {
+                SToggle(on: Binding(get: { h["autoArchiveCleanup"].bool }, set: { v in Task { await model.saveConfig(["harness": ["autoArchiveCleanup": v]]) } }))
+            }
+        }
+    }
+
+    @ViewBuilder var reading: some View {
         if Prefs.hit(q, "jump latest message send scroll end follow chats transcript") {
             SRow(title: "Jump to the latest message when I send", detail: "Off, sending keeps your place") {
                 SToggle(on: Binding(get: { model.jumpOnSend }, set: { v in model.jumpOnSend = v }))
@@ -787,13 +801,14 @@ struct GeneralSettings: View {
             }
         }
     }
-    static let hideWords = "hide chats pr pull request merged merges sidebar projects done"
-    static let archiveWords = "auto archive chats pr pull request merged merges days"
+    static let hideWords = "hide done chats finished pr pull request merged merges sidebar projects"
+    static let archiveWords = "auto archive done chats finished pr pull request merged merges days worktrees clean up remove delete"
+    static let cleanupWords = "auto archive done chats worktrees clean up remove delete disk branch"
     static let toolWords = "show tool calls in full fold folded steps commands bash read thinking thought expand collapse chats transcript"
 
-    /// Off, then days up to the server's cap of 14, with a value set some other way kept in its place.
+    /// Off, then days up to the server's cap of 30, with a value set some other way kept in its place.
     static func archiveChoices(_ days: Int) -> [(String, String)] {
-        let list = Set([0, 1, 2, 3, 7, 14] + [days]).filter { (0...14).contains($0) }.sorted()
+        let list = Set([0, 1, 2, 3, 7, 14, 30] + [days]).filter { (0...30).contains($0) }.sorted()
         return list.map { (String($0), $0 == 0 ? "Off" : $0 == 1 ? "1 day" : "\($0) days") }
     }
 

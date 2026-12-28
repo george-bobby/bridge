@@ -45,7 +45,8 @@ const checkpoint = require("./checkpoint");
 const agents = require("./agents");
 const stuck = require("./stuck");
 const wake = require("./wake");
-const { unfinishedPlan } = require("./status");
+const chatStatus = require("./status");
+const { unfinishedPlan } = chatStatus;
 
 const ROOT = path.join(__dirname, "..");
 const ORCH = "orchestrator";
@@ -1666,39 +1667,69 @@ async function archive(id, on = true, { deleteWorktree = false, force = false } 
 }
 
 /**
- * Settings › Sessions "Auto-archive merged chats": archive a chat once its PR
- * has been merged for `autoArchiveDays` (0 = off). Takes the pulls feed
- * (sources.pulls()); only a Done chat goes (server/status.js: never one
- * running, asking you or whose Linear issue is still open), never a pinned
- * one, nor one unarchived by hand. Worktrees stay on disk. Returns the ids it
- * archived.
+ * Settings › General › Auto-archive Done chats: archive a chat `autoArchiveDays`
+ * (0 = off) after it finished (server/status.js `finished` and `doneAt`), with
+ * nothing queued for it, never a pinned one nor one you brought back from the
+ * archive. With `autoArchiveCleanup` its worktree goes too when that's safe
+ * (safeCleanup); else, or when it isn't, the worktree stays. Returns the ids
+ * it archived.
  */
-async function autoArchive(pulls, nowMs = Date.now()) {
-  const days = cfg().autoArchiveDays;
-  if (!days || !pulls || !Array.isArray(pulls.merged)) return [];
-  const norm = (u) => String(u || "").split(/[?#]/)[0].replace(/\/+$/, "").toLowerCase();
-  const mergedAt = new Map();
-  for (const p of pulls.merged) if (p && p.url && p.mergedAt) mergedAt.set(norm(p.url), Date.parse(p.mergedAt));
-  if (!mergedAt.size) return [];
+async function autoArchive(nowMs = Date.now()) {
+  const { autoArchiveDays: days, autoArchiveCleanup: clean } = cfg();
+  if (!days) return [];
   const done = [];
   for (const s of store.listRunSummaries()) {
-    if (s.archived || s.pinned || s.status !== "done" || s.kind === "orchestrator" || projects.isOrchestrator(s.runId) || !s.prUrl) continue;
-    const at = mergedAt.get(norm(s.prUrl));
-    if (!at || nowMs - at < days * 86400_000 || jobs.isRunning(s.runId)) continue;
-    const run = store.loadRun(s.runId);
-    if (!run || run.unarchivedAt) continue;
-    // Only its own PR counts: one it shows for its Linear issue isn't its work landing.
-    if (!store.prLinks(run, tasks.readMeta(s.runId)).some((u) => norm(u) === norm(s.prUrl))) continue;
+    if (s.archived || s.pinned || s.restored || !s.finished || nowMs - s.doneAt < days * 86400_000) continue;
+    if (projects.isOrchestrator(s.runId) || jobs.isRunning(s.runId) || jobs.pendingCount(s.runId)) continue;
     try {
-      // No deleteWorktree: auto-archive leaves the worktree on disk.
       await archive(s.runId, true);
-      if (tasks.exists(s.runId)) tasks.appendEvent({ taskId: s.runId, name: "auto-archived", text: `PR merged ${days} day${days === 1 ? "" : "s"} ago` });
+      const kept = clean ? await safeCleanup(s.runId) : "";
+      if (tasks.exists(s.runId)) tasks.appendEvent({ taskId: s.runId, name: "auto-archived", text: `Done for ${days} day${days === 1 ? "" : "s"}${kept ? `; worktree kept: ${kept}` : ""}` });
       done.push(s.runId);
     } catch (err) {
       console.error(`harness: auto-archive of ${s.runId} failed:`, err.message);
     }
   }
   return done;
+}
+
+/**
+ * Auto-archive's worktree cleanup: only a worktree Bridge made that no other
+ * chat uses (worktreeState `owned`) and that holds nothing found nowhere else:
+ * no uncommitted or untracked change, every commit on a remote, every PR of
+ * its own merged, no ignored file but a byte-for-byte copy of the main
+ * checkout's (the env files Bridge copied in), nothing running in it. Never
+ * forced; its branch and the chat stay. "" once removed, else why it stayed.
+ */
+async function safeCleanup(id) {
+  const w = await worktreeState(id);
+  if (!w.owned) return w.exists ? w.reason : "";
+  if (w.dirty) return "it has uncommitted changes";
+  if (w.unpushed) return `${w.unpushed} commit${w.unpushed === 1 ? "" : "s"} on no remote`;
+  const run = store.loadRun(id);
+  const meta = tasks.readMeta(id);
+  if (store.prLinks(run, meta).some((u) => chatStatus.prState(u) !== "MERGED")) return "a PR of its own isn't merged";
+  const listed = await tasks.git(["status", "--porcelain", "-z", "--ignored=traditional", "--untracked-files=all"], w.path).catch(() => null);
+  if (listed == null) return "git couldn't list its files";
+  for (const e of listed.split("\0")) {
+    if (!e.startsWith("!! ")) continue;
+    const rel = e.slice(3);
+    const same = (() => {
+      try {
+        return !rel.endsWith("/") && fs.readFileSync(path.join(w.path, rel)).equals(fs.readFileSync(path.join(meta.repo, rel)));
+      } catch {
+        return false;
+      }
+    })();
+    if (!same) return `it has ignored files only it holds (${rel})`;
+  }
+  if ((await tasks.pidsInside(fs.realpathSync(w.path))).length) return "something is running in it";
+  try {
+    await cleanup(id);
+    return "";
+  } catch (err) {
+    return err.message;
+  }
 }
 
 /* -------------------------------------------------------- status/catchup */
@@ -1967,13 +1998,14 @@ function start() {
     checkRetries();
     checkStuck();
     checkPrs();
-    // Merged PRs move slowly: look every ten minutes, off the feed's cache.
+    // Every ten minutes, after a read of the pulls feed (its cache) so PR states are current; with no gh login or offline, PR chats wait.
     if (cfg().autoArchiveDays && Date.now() - archivedAt > 600_000) {
       archivedAt = Date.now();
       require("./sources")
         .pulls()
-        .then((p) => autoArchive(p))
-        .catch(() => {}); // no gh login or offline: try again next round
+        .catch(() => {})
+        .then(() => autoArchive())
+        .catch(() => {});
     }
   }, TICK).unref();
 }
@@ -2004,6 +2036,7 @@ module.exports = {
   cleanup,
   archive,
   autoArchive,
+  safeCleanup,
   checkPrs,
   worktreeState,
   status,
