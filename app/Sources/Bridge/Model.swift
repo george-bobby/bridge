@@ -124,6 +124,8 @@ struct Project: Identifiable, Hashable {
     var root: Bool { j["root"].bool }
     /// Its workers' outcomes go to its orchestrator (`AppModel.setRelay`).
     var relay: Bool { j["relay"].bool }
+    /// With relay on, its workers' routine reports go to its orchestrator too (on unless set off).
+    var reports: Bool { j["reports"].isNull || j["reports"].bool }
     /// Its Linear team set to None: no tickets, no issue affordances on its sessions.
     var noLinear: Bool { j["linear"].string == "none" }
     var shortPath: String { path.hasPrefix(NSHomeDirectory()) ? "~" + path.dropFirst(NSHomeDirectory().count) : path }

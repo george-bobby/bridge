@@ -26,5 +26,5 @@ Bridge's Inbox is a simple web page for any browser on your home Wi-Fi, with a m
 - Each paired browser is listed in Settings › Mobile with when it was last seen. **Revoke** unpairs it, and Unpair this browser at the bottom of the page does the same from the browser.
 - The page uses plain HTTP, so anyone on your Wi-Fi can read what it shows as it goes by, chats included, and could copy the paired browser's cookie and use it as that browser: answer, approve, and message your sessions, which can act on this Mac. Use it on a network you trust, turn it off when you don't need it, and revoke a browser you think was exposed.
 - It never shows Bridge's own keys from `.env`, and it serves only these pages, not the rest of Bridge's API. Chats, commands and plans appear as their sessions wrote them, as in the app. Sessions can't answer or send through it: Bridge's guard refuses their writes to its port.
-- It listens on port 4321. For another port, add the key `BRIDGE_MOBILE_PORT` in Settings › Advanced, then restart Bridge's server.
+- It listens on port 4321. For another port, add the key `BRIDGE_MOBILE_PORT` in Bridge’s `.env` file, then restart Bridge's server.
 - The browser reaches the page while this Mac is awake and Bridge's server runs.

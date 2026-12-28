@@ -58,6 +58,8 @@ The token savers (RTK, Caveman, Ponytail): switch each on for your agents, and s
 
 ## Feeds
 
+Manage your Linear and Granola API keys here. Saved secrets can be replaced or removed, never revealed. If `.env` contains an old Vercel token, manage it under Vercel. It does not sign you in. Bridge gets your GitHub login from the active `gh` account and your name from the connected Slack profile.
+
 GitHub, Linear, Slack, Vercel, incident.io, Granola, Datadog, Modal and AWS, connected ones first: connect each one and choose which show in the sidebar. Vercel, Modal and AWS log in through their command-line tool (Log in, Log in again); Vercel picks its teams and **Share artifact pages to**, the team an artifact's Share publishes pages, SVG, images and PDFs to (Markdown and Mermaid go up as a secret gist; see [Artifacts](artifacts.md)); AWS picks its profiles and regions; a Vercel team that needs SSO and each AWS profile have their own Log in. See [Feeds](feeds.md) and [Connecting Slack](slack.md).
 
 ## Mobile
@@ -69,10 +71,6 @@ Below it, the browser Inbox for any browser on your Wi-Fi: turn it on, see its a
 ## Shortcuts
 
 Every keyboard shortcut, and a way to change each one. See [Keyboard shortcuts](shortcuts.md).
-
-## Advanced
-
-Every key set in your `.env`, by section. Values stay hidden until you reveal them, and secrets can only be replaced or removed. **Add key** sets another documented key as an override, such as the branch prefix or an extra `PATH`. Changes to `.env` apply when the server restarts.
 
 ## Docs
 
