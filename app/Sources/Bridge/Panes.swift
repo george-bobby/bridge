@@ -662,7 +662,7 @@ struct PaneHeader: View {
 
     var titleRow: some View {
         let s = model.sessions.first { $0.id == pane.run }
-        let live = s.map { model.isLive($0) && !model.isAwaiting($0) } ?? false
+        let live = s.map { model.inTurn($0.id) && !model.isAwaiting($0) } ?? false
         return HStack(spacing: 8.z) {
             HStack(spacing: 8.z) {
                 if let s {
@@ -726,7 +726,7 @@ struct CollapsedPane: View {
                 .padding(.top, 8.z)
             if let s {
                 SessionIcon(session: s, size: 13)
-                if model.isLive(s) && !model.isAwaiting(s) { LiveIcon(size: 10) }
+                if model.inTurn(s.id) && !model.isAwaiting(s) { LiveIcon(size: 10) }
             }
             Image(systemName: t.icon).font(T.ui(10.5, .medium)).foregroundStyle(T.text3)
             GeometryReader { g in
@@ -785,7 +785,8 @@ struct PaneContent: View {
                 ChatAsks(runId: run)
                 Composer(runId: run).tourAnchor(Tour.chat("chat.composer", run: run, model))
             }
-            .task(id: run) { if run != model.openId && !model.isLoaded(run) { await model.refreshPanes() } }
+            // A cached pane may have missed the result while another project was open.
+            .task(id: run) { if run != model.openId { await model.fetchRun(run) } }
         }
     }
 }
@@ -914,7 +915,7 @@ struct PaneCommands: Commands {
             Divider()
             // One stop for the focused chat on any tab; the composer's stop square says ⌘. too.
             HotkeyItem(model: model, id: "stop", title: "Stop Turn", icon: "stop.fill")
-                .disabled(!model.isChatRoute || !(model.sessions.first { $0.id == model.openId }.map(model.isLive) ?? false))
+                .disabled(!model.onChatPage || !model.inTurn(model.composerTarget))
             Divider()
             HotkeyItem(model: model, id: "changes", title: "Changes", icon: "plusminus")
                 .disabled(!model.onChatPage)

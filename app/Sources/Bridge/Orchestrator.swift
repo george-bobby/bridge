@@ -92,7 +92,7 @@ struct PanelHeader: View {
 
     var body: some View {
         let s = model.panelSession
-        let live = s.map { model.isLive($0) && !model.isAwaiting($0) } ?? false
+        let live = s.map { model.inTurn($0.id) && !model.isAwaiting($0) } ?? false
         HStack(spacing: 8.z) {
             ZStack {
                 if live { LiveIcon(size: 11) } else { Image(systemName: "point.3.connected.trianglepath.dotted").font(T.ui(12)).foregroundStyle(T.purple) }
@@ -194,7 +194,7 @@ struct PanelStrip: View {
             IconButton(icon: "arrow.left.to.line", help: "Expand the orchestrator (\(KeyMap.shared.label("panel")))", size: B.small) { model.togglePanel() }
                 .padding(.top, 10.z)
             ZStack {
-                if let s, model.isLive(s) && !model.isAwaiting(s) { LiveIcon(size: 11) }
+                if let s, model.inTurn(s.id) && !model.isAwaiting(s) { LiveIcon(size: 11) }
                 else { Image(systemName: "point.3.connected.trianglepath.dotted").font(T.ui(12)).foregroundStyle(T.purple) }
             }
             .overlay(alignment: .topTrailing) {

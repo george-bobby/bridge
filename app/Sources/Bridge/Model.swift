@@ -467,6 +467,10 @@ final class AppModel {
 
     var config: JSON = .null
     var running: Set<String> = []
+    /// Running replies, including offscreen chats. A process can wait between
+    /// turns, and a cached transcript can still show the previous reply.
+    private(set) var turns: [String: JSON] = [:]
+    func inTurn(_ id: String) -> Bool { turns[id] != nil }
     var awaiting: Set<String> = []
     var defaultWorkdir = ""
     var bridgeRoot = ""
@@ -537,6 +541,8 @@ final class AppModel {
     var focusPanel = false
     /// The chat whose composer has the keys, if one does: Explain and Summary's keys act on it.
     var composerFocus: String?
+    /// Without an editor, chat shortcuts belong to the selected worker, if visible.
+    var composerTarget: String { composerFocus ?? (isChatRoute ? openId : "") }
     /// A session or tab is being dragged: panes show their drop zones.
     var paneDragActive = false
     /// The pane and edge a drag would land on, for the highlight.
@@ -1810,7 +1816,10 @@ final class AppModel {
 
     func handle(_ name: String, _ d: JSON) {
         switch name {
-        case "state": applyState(d); postSuggestFocus()
+        case "state":
+            applyState(d)
+            turns = d["jobs"]["turns"].object
+            postSuggestFocus()
         case "restart": restart = d
         case "runs":
             // Animate only when a row arrives, so the list makes room for it;
@@ -1848,9 +1857,12 @@ final class AppModel {
             onDelta(d)
             return
         case "message":
-            let id = d["runId"].string
+            let id = d["runId"].string, msg = d["message"]
+            if msg["role"].string == "assistant", msg["state"].string == "running" {
+                turns[id] = .obj(["id": msg["id"], "agent": msg["agent"]])
+            }
             if id == openId || paneRuns.contains(id) {
-                appendLocally(id, d["message"])
+                appendLocally(id, msg)
                 scheduleRefresh(id, task: true)
             }
         case "run-updated":
@@ -1893,6 +1905,7 @@ final class AppModel {
 
     private func onDelta(_ d: JSON) {
         let id = d["runId"].string
+        if d["done"].bool, turns[id]?["id"].string == d["msgId"].string { turns[id] = nil }
         guard id == openId || paneRuns.contains(id) else { return }
         var log = deltaLog[id] ?? []
         log.append(d)
@@ -2146,7 +2159,7 @@ final class AppModel {
             let since = words.count == 2 ? String(words[1]) : "8h"
             if since.range(of: #"^\d{1,3}[mhd]$"#, options: .regularExpression) != nil { await brief(id, since: since); return true }
         }
-        let live = sessions.first { $0.id == id }.map(isLive) ?? false
+        let live = inTurn(id)
         var ok = false
         await act {
             // Idle: every mode is a plain send (queued if a turn starts first).
