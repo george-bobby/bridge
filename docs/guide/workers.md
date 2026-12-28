@@ -118,6 +118,8 @@ Every worker as a card on a board, or as a list. Each chat has one status, the s
 
 A chat linked to a Linear issue follows the issue, except while it has unfinished work or is waiting on you. Cards move on their own as their sessions work, until you drag one or pick a status from Set Status or the Details panel. A lock on a card means you set its status; click the lock, or pick Automatic (Follow Linear on a linked chat), to let it follow its work again. A status you pick stays in Bridge: it never moves the Linear issue. Filter by project, search, or show archived chats.
 
+When the sidebar shows an open PR with line changes, the green and red numbers show lines added and removed across the whole PR. For local edits, open Changes in the chat.
+
 Right-click any session (here, in the sidebar or in a pane) for Open, Open to the Side, Open Terminal Tab, Open in (VS Code, Finder, GitHub, Linear, Slack), Rename, Pin to Sidebar, Set Status, Move to Project, Schedule (see [Schedules](schedules.md)), Copy (branch name, PR link, issue ID, title, session ID), Stop, Fork Chat and Archive.
 
 Rename a chat from that menu, the ⋯ in its header, or by double-clicking its title in the header. The new name shows at once and is what the orchestrator calls it too.

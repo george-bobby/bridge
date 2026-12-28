@@ -872,40 +872,58 @@ struct PRMetaLine: View {
     let pr: PullRequest
     var run: String? = nil
     var body: some View {
-        // A tight row drops the diff size, then approval and preview, then
-        // the checks: a row wider than the sidebar would push the whole
-        // sidebar sideways, and a chat under a project has 28pt less room.
+        // Project rows have 28pt less room than pins. Keep exact counts
+        // alongside CI when possible, then give them their own line.
         ViewThatFits(in: .horizontal) {
-            line(keep: 3)
-            line(keep: 2)
-            line(keep: 1)
-            line(keep: 0)
+            line(extras: true)
+            if showDiff {
+                line(extras: false)
+                VStack(alignment: .leading, spacing: 2.z) {
+                    badges
+                    diff
+                }
+            } else {
+                badges
+            }
         }
     }
 
-    func line(keep: Int) -> some View {
+    private var showDiff: Bool {
+        pr.open && (pr.additions > 0 || pr.deletions > 0)
+    }
+
+    private var badges: some View {
+        ViewThatFits(in: .horizontal) {
+            line(extras: false, stacked: true)
+            PRBadge(pr: pr)
+        }
+    }
+
+    private var diff: some View {
+        HStack(spacing: 4.z) {
+            Text(verbatim: "+\(pr.additions)").foregroundStyle(T.green)
+            Text(verbatim: "−\(pr.deletions)").foregroundStyle(T.red)
+        }
+        .font(T.ui(11)).monospacedDigit().fixedSize()
+    }
+
+    private func line(extras: Bool, stacked: Bool = false) -> some View {
         HStack(spacing: 5.z) {
             PRBadge(pr: pr)
-            if keep >= 1, ChecksBadge(pr: pr).look != nil {
-                Text("·").font(T.ui(11.5)).foregroundStyle(T.text3)
+            if ChecksBadge(pr: pr).look != nil {
+                if extras || stacked { Text("·").font(T.ui(11.5)).foregroundStyle(T.text3) }
                 ChecksBadge(pr: pr)
             }
-            if keep >= 2, pr.open && pr.review == "APPROVED" {
+            if extras, pr.open && pr.review == "APPROVED" {
                 Text("·").font(T.ui(11.5)).foregroundStyle(T.text3)
                 Text("approved").font(T.ui(11.5)).foregroundStyle(T.green)
             }
-            if keep >= 2, pr.open, let p = pr.preview {
+            if extras, pr.open, let p = pr.preview {
                 Text("·").font(T.ui(11.5)).foregroundStyle(T.text3)
                 PreviewChip(preview: p, run: run, compact: true)
             }
-            Spacer(minLength: 4.z)
-            if keep >= 3 && pr.open && pr.additions + pr.deletions > 0 {
-                HStack(spacing: 4.z) {
-                    Text(verbatim: "+\(pr.additions)").foregroundStyle(T.green)
-                    Text(verbatim: "−\(pr.deletions)").foregroundStyle(T.red)
-                }
-                .font(T.ui(11)).monospacedDigit().fixedSize()
-            }
+            Spacer(minLength: 0)
+            if showDiff && !stacked { diff }
         }
         .lineLimit(1)
     }
