@@ -36,16 +36,17 @@ let memo = { at: 0, list: [] };
 async function list({ refresh = false, strict = false } = {}) {
   if (env.demo) return DEMO;
   if (!refresh && Date.now() - memo.at < 60000) return strict && !memo.ok ? null : memo.list;
-  // gh exits 1 when an account's token is bad, still printing the rest; with none it prints nothing.
-  const out = await new Promise((resolve) =>
-    execFile(gh(), ["auth", "status", "--json", "hosts"], { cwd: os.homedir(), timeout: 15000, env: env.childEnv() }, (err, stdout) =>
-      resolve(err && typeof err.code !== "number" ? null : String(stdout || "").trim()),
-    ),
+  // gh exits 1 when an account's token is bad, still printing the rest; signed out, it prints
+  // nothing and says so on stderr. Any other failure (a wrapper's, a timeout) is no answer.
+  const hosts = await new Promise((resolve) =>
+    execFile(gh(), ["auth", "status", "--json", "hosts"], { cwd: os.homedir(), timeout: 15000, env: env.childEnv() }, (err, stdout, stderr) => {
+      try {
+        resolve((JSON.parse(stdout) || {}).hosts || null);
+      } catch {
+        resolve(err && /not logged in/i.test(stderr) ? {} : null);
+      }
+    }),
   );
-  let hosts = null;
-  try {
-    hosts = out === "" ? {} : (JSON.parse(out) || {}).hosts || null;
-  } catch {}
   const all = [];
   for (const [host, accounts] of Object.entries(hosts || {})) {
     for (const a of accounts || []) if (a && a.login && a.state !== "error") all.push({ host, login: a.login, active: !!a.active });

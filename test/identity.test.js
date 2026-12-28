@@ -83,6 +83,8 @@ test("gh giving no answer keeps the cached login; gh saying signed out clears it
     process.env.BRIDGE_GH = path.join(tmp, "no-gh");
     assert.deepEqual((await id.resolve()).github, { login: "octo" }, "a missing gh is no answer");
     assert.equal(env.githubLogin, "octo");
+    process.env.BRIDGE_GH = script("gh-wrapper", "echo 'proxy unreachable' >&2; exit 2");
+    assert.deepEqual((await id.resolve()).github, { login: "octo" }, "a wrapper's failure is no answer");
     process.env.BRIDGE_GH = script("gh-out", "echo 'You are not logged into any GitHub hosts.' >&2; exit 1");
     assert.deepEqual((await id.resolve()).github, {}, "gh ran and found no account");
     assert.equal(env.githubLogin, "");
