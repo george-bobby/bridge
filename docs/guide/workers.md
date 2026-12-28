@@ -131,7 +131,7 @@ Archive puts a finished chat away: it leaves the sidebar, the board and the orch
 - The dialog offers to delete the chat's worktree: on by default, and off with a warning when the worktree has uncommitted or unpushed work. Bridge never deletes a checkout it didn't create.
 - The dialog closes as soon as you choose and the chat leaves the list at once; the worktree is deleted in the background, which can take a while for a big one. If that fails, the chat comes back and Bridge says why.
 - Sessions › Archived (or the project's right-click menu) lists archived chats; Unarchive brings one back.
-- A chat whose PR has merged leaves the sidebar on its own (Hide chats once their PR merges), and can archive itself a few days later (Auto-archive chats after their PR merges), both in Settings › General.
+- A chat that finished leaves the sidebar on its own (Hide Done chats), and can archive itself a few days later (Auto-archive Done chats), its worktree too when that's safe (Remove their worktrees when safe), all in Settings › General.
 
 ## Import a chat
 

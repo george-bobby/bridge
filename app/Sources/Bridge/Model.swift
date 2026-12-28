@@ -46,6 +46,10 @@ struct Session: Identifiable, Hashable {
     var updatedAt: Double { j["updatedAt"].double }
     var createdAt: Double { j["createdAt"].double }
     var worked: Bool { j["worked"].bool }
+    /// Done because its work ended, not just never started (server/status.js `finished`).
+    var finished: Bool { j["finished"].bool }
+    /// Brought back from the archive by hand: Hide Done chats and auto-archive leave it alone.
+    var restored: Bool { j["restored"].bool }
     var unread: Bool { j["unread"].bool }
     var askedFor: String { j["askedFor"].string }
     var statusLine: String { task["declared"]["text"].nonEmpty ?? task["phase"].string }
@@ -120,6 +124,8 @@ struct Project: Identifiable, Hashable {
     var root: Bool { j["root"].bool }
     /// Its workers' outcomes go to its orchestrator (`AppModel.setRelay`).
     var relay: Bool { j["relay"].bool }
+    /// With relay on, its workers' routine reports go to its orchestrator too (on unless set off).
+    var reports: Bool { j["reports"].isNull || j["reports"].bool }
     /// Its Linear team set to None: no tickets, no issue affordances on its sessions.
     var noLinear: Bool { j["linear"].string == "none" }
     var shortPath: String { path.hasPrefix(NSHomeDirectory()) ? "~" + path.dropFirst(NSHomeDirectory().count) : path }
@@ -689,9 +695,10 @@ final class AppModel {
     var appearance = Appearance.current {
         didSet { Appearance.save(appearance) }
     }
-    /// Settings › General › Hide chats once their PR merges: they leave the sidebar's projects (`isMerged`).
-    var hideMerged = UserDefaults.standard.object(forKey: "sidebar.hideMerged") as? Bool ?? true {
-        didSet { UserDefaults.standard.set(hideMerged, forKey: "sidebar.hideMerged") }
+    /// Settings › General › Hide Done chats: finished ones leave the sidebar's projects (`isHiddenDone`).
+    /// Kept under the key of the setting it grew from, so an earlier choice holds.
+    var hideDone = UserDefaults.standard.object(forKey: "sidebar.hideMerged") as? Bool ?? true {
+        didSet { UserDefaults.standard.set(hideDone, forKey: "sidebar.hideMerged") }
     }
     /// Settings › General › Jump to the latest message when I send (`MessageNav.update`).
     var jumpOnSend = UserDefaults.standard.bool(forKey: "chat.jumpOnSend") {
@@ -757,10 +764,10 @@ final class AppModel {
 
     /// A project's chats grouped by status in the board's order, newest first
     /// within each: Needs you (an ask beats anything), In Progress, In Review,
-    /// then Done at the bottom. Merged ones leave it while `hideMerged` is on;
+    /// then Done at the bottom. Finished ones leave it while `hideDone` is on;
     /// Sessions and ⌘K still list them.
     func sidebarSessions(in projectId: String) -> [Session] {
-        sessions(in: projectId).filter { !$0.pinned && !(hideMerged && isMerged($0)) }
+        sessions(in: projectId).filter { !$0.pinned && !(hideDone && isHiddenDone($0)) }
             .map { ($0, attentionRank($0)) }
             .sorted { $0.1 != $1.1 ? $0.1 < $1.1 : $0.0.updatedAt > $1.0.updatedAt }
             .map(\.0)
@@ -951,13 +958,11 @@ final class AppModel {
     func isLive(_ s: Session) -> Bool { running.contains(s.id) || s.action == "running" || s.j["live"].bool }
     func isAwaiting(_ s: Session) -> Bool { awaiting.contains(s.id) || s.j["awaiting"].bool }
 
-    /// In Done because its PR merged, with nothing live or waiting on you
-    /// since. A PR no gh account can read counts as landed after 14 days, as
-    /// on the board.
-    func isMerged(_ s: Session) -> Bool {
-        guard !s.prUrl.isEmpty, !isLive(s), !isAwaiting(s), s.status == .done else { return false }
-        if let p = pr(for: s.prUrl) { return p.state == "MERGED" }
-        return Date().timeIntervalSince1970 - s.updatedAt > 14 * 86400
+    /// Done because its work ended (marked Done, Linear done, its PR merged,
+    /// a worker that ended with no PR), nothing live or waiting on you, and
+    /// not one you brought back from the archive.
+    func isHiddenDone(_ s: Session) -> Bool {
+        s.finished && !s.restored && s.status == .done && !isLive(s) && !isAwaiting(s)
     }
 
     /// A URL without its query or fragment, trailing slashes or case.

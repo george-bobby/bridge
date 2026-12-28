@@ -231,6 +231,9 @@ extension SourceSettings {
             SourceHeader(kind: kind, title: kind.label, detail: detail, connected: f["signedIn"].bool, status: model.loginWho(kind), offText: off)
             SSection(title: "") {
                 if kind == .aws && f["configured"].bool { AWSProfiles() } else { LoginRow(kind: kind) }
+                if kind == .vercel, let token = env.entry("VERCEL_TOKEN"), token["set"].bool {
+                    EnvField(env: env, e: token)
+                }
                 if f["signedIn"].bool { extra() }
                 if kind == .vercel { ArtifactTeamRow() }
             }

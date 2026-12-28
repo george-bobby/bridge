@@ -8,6 +8,7 @@ A project is a git checkout you've added to Bridge. Each has its own orchestrato
 - **Default** is always first. It holds work outside any repository and runs in your home folder; right-click it to pick another folder (Change Folder…) or rename it.
 - **Right-click a project** for New Task, Import Chat, Memory, its archived sessions, Show Only (filters the Sessions page), Move Up and Move Down, Rename, Reveal in Finder, Copy Path and Remove from Bridge.
 - **New task button** on a project's row: opens the New task page on that project with Start it now chosen, so a worker starts as soon as you describe the task (see [Workers](workers.md)).
+- **Show more**: a project lists its first eight chats in the sidebar; **Show N more** under them lists the rest, and **Show less** goes back to eight.
 - **Remove from Bridge** only takes the project out of the sidebar: its sessions and files stay.
 
 A chat belongs to the project it was started in. Move it with Move to Project in its right-click menu.
@@ -17,7 +18,7 @@ A chat belongs to the project it was started in. Move it with Move to Project in
 Each project's orchestrator is a chat that runs the project's work. Tell it what you want: it writes a brief, picks the agent, starts a worker and keeps track of it. When a worker finishes or gets stuck, it tells you in a few lines what happened and what you need to do.
 
 - It answers quick questions itself (where something is, what a task did, what's waiting), reading the code when it needs to.
-- It doesn't edit code or run long jobs: those go to a worker, so you never wait on the orchestrator.
+- Bridge reminds the orchestrator to send code edits, tests and long jobs to a worker, even after a chat resumes. It should follow up with the worker already handling the task or start one you can track in Workers.
 - It never posts to Slack or edits a ticket on its own initiative.
 - Asked to, it renames, stops or archives its chats, sets their status (Needs you, In Progress, In Review, Done, or back to Automatic), or pins and unpins them; the status and the pin are apart, so neither changes the other.
 - A question it has for you, or something only you can do, goes in your Inbox as well as its reply, so you can't miss it. Answering there sends your answer back to its chat.
@@ -73,6 +74,7 @@ Settings › Projects lists every project. Pick one in the Project settings head
 Below them, its Automation:
 
 - **Relay**: the orchestrator handles workers' routine approvals, logged in Inbox › Activity; off, they wait for you. It's also the orchestrator panel's switch.
+- **Send completion reports to orchestrator** (on, shown with relay on): each worker report is an orchestrator turn, which costs tokens. Off, a report that is ready for review or a pushed follow-up and asks nothing starts no orchestrator turn and isn't added to its next one: it notifies you instead, and the worker's status, report and PR still show in Workers. Questions, action requests, to-dos, blocked or needs-input reports, lost or stuck workers and errors still go to the orchestrator, and relay still takes approvals. The orchestrator merges green PRs from these reports, so with this off a PR waits for you unless Merge PRs when green is on.
 - **Merge PRs when green** (off): workers merge their own PR once CI passes and it's mergeable; never an admin merge.
 - **Review PRs** (off): run the review flow after opening a PR.
 - **Resolve review comments** (off): fix the real ones and reply to every thread.

@@ -37,7 +37,7 @@ Changes to `.env` (keys and overrides) apply when the server restarts: use **Sav
 
 ## An agent is missing or not signed in
 
-- Settings › Agents lists what Bridge finds on your login shell's `PATH`. If an agent is installed elsewhere, add its folder with the `EXTRA_PATH` key in Settings › Advanced.
+- Settings › Agents lists what Bridge finds on your login shell's `PATH`. If an agent is installed elsewhere, add its folder with the `EXTRA_PATH` key in Bridge’s `.env` file.
 - Sign in to the agent's own CLI, for example by running `claude` and logging in. Bridge uses each agent's own login.
 
 ## A chat's pull request won't load

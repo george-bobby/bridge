@@ -2542,6 +2542,17 @@ test("relay leaves you questions about your data, outward requests and your own 
   const r = cliAs({ BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: orch }, "decide", del.id, "A) Delete the 59 export files (51 MB)");
   assert.equal(r.code, 1);
   assert.match(r.err, /Alex's own call/);
+  // Filed as yours, it stays yours when the name it gave changes (a Slack profile's replacing a saved one).
+  const file = path.join(DATA, "tasks", "decisions.json");
+  const all = JSON.parse(fs.readFileSync(file, "utf8"));
+  const flag = all.find((d) => d.id === mine.find((x) => x.text.startsWith("Rename the flag")).id);
+  assert.equal(flag.yours, true);
+  flag.text = flag.text.replace("Alex's call", "Lex's call");
+  fs.writeFileSync(file, JSON.stringify(all));
+  assert.equal((await api("GET", "/api/inbox")).decisions.find((d) => d.id === flag.id).pick, "", "not Answer All's");
+  const renamed = cliAs({ BRIDGE_ROLE: "orchestrator", BRIDGE_TASK_ID: orch }, "decide", flag.id, "A) Yes");
+  assert.equal(renamed.code, 1);
+  assert.match(renamed.err, /Alex's own call/);
   assert.ok(!relayLines().some((e) => e.taskId === w.taskId), "relay decided nothing of it");
   assert.equal((await api("POST", `/api/decisions/${del.id}`, { answer: "B) Keep everything" })).ok, true, "you answer it");
   await waitFor(idle(w.taskId), 15000, "worker idle");
@@ -2560,6 +2571,9 @@ test("an orchestrator kept open for later work leaves you what relay held once i
   assert.ok(!left.heldBy && left.askedAt);
   assert.ok(relayLines().some((e) => e.taskId === w.taskId && e.text === 'left "Keep the beta flag?" for you'), "held, then left for you");
   assert.equal((await api("GET", "/api/state")).jobs.running.includes(orch), true, "its process is still open for its loop");
+  await api("POST", `/api/runs/${orch}/followup`, { text: "Check the flag." });
+  const sent = await waitFor(() => stubLines(orch).find((l) => l.prompt?.endsWith("Check the flag.")), 15000, "turn in the open process");
+  assert.match(sent.prompt, /bin\/bridge spawn/);
   await api("POST", `/api/runs/${orch}/stop`, {});
   await waitFor(idle(orch), 15000, "orchestrator stopped");
   await api("POST", `/api/decisions/${left.id}`, { action: "dismiss" });
@@ -2596,6 +2610,8 @@ test("a report rewritten with nothing new isn't relayed again; a new status is",
   assert.match(woke.text, /Pushed the fix; CI runs\.[\s\S]*---[\s\S]*CI is green\.[\s\S]*open questions: 1/);
   await waitFor(idle(orch), 15000, "orchestrator idle");
 
+  assert.doesNotMatch(stubLines(orch).filter((l) => l.prompt).at(-1).prompt, /bin\/bridge spawn/, "no delegation reminder on a relay");
+
   // A note that rides along never opens a turn: a message that must go alone (a slash command) goes first, and the note waits.
   assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "stub:tldr=Rebased." })).ok, true);
   await waitFor(() => eventsOf(t.taskId).filter((e) => e.name === "relay-quiet").length === 2, 15000, "a second quiet relay");
@@ -2614,6 +2630,73 @@ test("a report rewritten with nothing new isn't relayed again; a new status is",
 
   assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "stub:report=blocked" })).ok, true);
   await waitFor(async () => (await relays()) === 3, 15000, "new status relayed");
+});
+
+test("completion reports off: a routine report wakes no orchestrator and rides with none, an ask still does; another project's still go", async (t0) => {
+  const quiet = await relay(true);
+  // A second project with relay on and reports left on.
+  const REPO2 = path.join(tmp, "repo-two");
+  fs.mkdirSync(REPO2);
+  for (const args of [["init", "-q", "-b", "main"], ["config", "user.email", "t@example.com"], ["config", "user.name", "t"], ["commit", "-q", "--allow-empty", "-m", "init"]]) git(args, REPO2);
+  const loud = (await api("POST", "/api/projects", { path: REPO2 })).project;
+  assert.equal(loud.reports, true, "on by default");
+  t0.after(async () => {
+    await api("POST", `/api/projects/${quiet.id}`, { relay: false, reports: true });
+    await api("DELETE", `/api/projects/${loud.id}`);
+  });
+  await api("POST", `/api/projects/${loud.id}`, { relay: true });
+  const off = await api("POST", `/api/projects/${quiet.id}`, { reports: false });
+  assert.equal(off.project.reports, false, off.error);
+  assert.equal(off.project.relay, true, "relay stays on");
+  const stored = JSON.parse(fs.readFileSync(path.join(DATA, "projects.json"), "utf8"));
+  assert.equal(stored.find((p) => p.id === quiet.id).reports, false, "persisted");
+  assert.equal("reports" in stored.find((p) => p.id === loud.id), false, "stored only when off");
+  assert.equal((await api("POST", `/api/projects/${quiet.id}`, { reports: "no" })).ok, false);
+  assert.equal((await api("POST", "/api/projects/default", { reports: false })).project.reports, false, "Default too");
+  assert.equal(JSON.parse(fs.readFileSync(path.join(DATA, "default.json"), "utf8")).reports, false);
+  assert.equal((await api("POST", "/api/projects/default", { reports: true })).project.reports, true);
+  assert.equal("reports" in JSON.parse(fs.readFileSync(path.join(DATA, "default.json"), "utf8")), false);
+
+  const orchQ = (await api("POST", `/api/projects/${quiet.id}/orchestrator`, {})).runId;
+  const orchL = (await api("POST", `/api/projects/${loud.id}/orchestrator`, {})).runId;
+  await waitFor(idle(orchQ), 15000, "orchestrator idle");
+  await waitFor(idle(orchL), 15000, "orchestrator idle");
+  const relays = async (orch, id) => (((await api("GET", `/api/runs/${orch}`)).run || {}).messages || []).filter((m) => m.role === "relay" && m.text.includes(id));
+  const prompts = (orch) => (fs.existsSync(ENV.STUB_LOG) ? stubLines(orch) : []).filter((l) => typeof l.prompt === "string");
+  const before = prompts(orchQ).length;
+  const bus = await listen();
+  t0.after(() => bus.stop());
+
+  const a = await spawnTask("quiet routine", "stub:report=ready-for-review\nstub:pr=https://github.com/o/r/pull/1");
+  const b = await spawnTask("loud routine", "stub:report=ready-for-review", { repo: REPO2 });
+  await waitFor(async () => (await relays(orchL, b.taskId)).length === 1, 15000, "the other project's report relayed");
+  await waitFor(() => eventsOf(a.taskId).some((e) => e.name === "relay-skipped"), 15000, "skipped");
+  await waitFor(idle(a.taskId), 15000, "worker idle");
+  assert.equal(meta(a.taskId).status, "ready-for-review", "its state still moves");
+  assert.equal(meta(a.taskId).prUrl, "https://github.com/o/r/pull/1", "its PR still recorded");
+  assert.ok(!eventsOf(a.taskId).some((e) => e.name === "relay-quiet"), "not queued as a quiet ride-along");
+  assert.equal(meta(a.taskId).lastRelay, undefined);
+  const told = bus.seen.find((e) => e.name === "outcome" && e.data.taskId === a.taskId);
+  assert.equal(told.data.notify, true, "you're told, as with relay off");
+  assert.equal(bus.seen.find((e) => e.name === "outcome" && e.data.taskId === b.taskId).data.notify, false, "relay's still tells the orchestrator only");
+  await new Promise((r) => setTimeout(r, 800));
+  assert.equal((await relays(orchQ, a.taskId)).length, 0, "no relay turn");
+  assert.equal(prompts(orchQ).length, before, "the orchestrator not called");
+  // Its next turn carries no report either, only the roster's one line for a chat that changed.
+  assert.equal((await api("POST", `/api/runs/${orchQ}/followup`, { text: "where are we?" })).ok, true);
+  await waitFor(() => prompts(orchQ).length > before, 15000, "the next turn");
+  assert.doesNotMatch(prompts(orchQ).at(-1).prompt, /OUTCOME|Stub worker finished/, "no ride-along");
+  await waitFor(idle(orchQ), 15000, "orchestrator idle");
+
+  // A question escalates as before.
+  const c = await spawnTask("quiet ask", "stub:report=needs-input\nstub:question=Ship it behind a flag?");
+  const woke = await waitFor(async () => (await relays(orchQ, c.taskId)).at(0), 15000, "the ask relayed");
+  assert.match(woke.text, /OUTCOME report[\s\S]*status: needs-input[\s\S]*open questions: 1/);
+  await waitFor(idle(orchQ), 15000, "orchestrator idle");
+  await waitFor(idle(c.taskId), 15000, "worker idle");
+  await waitFor(idle(b.taskId), 15000, "worker idle");
+  await waitFor(idle(orchL), 15000, "orchestrator idle");
+  for (const d of (await api("GET", "/api/inbox")).decisions.filter((x) => x.taskId === c.taskId)) await api("POST", `/api/decisions/${d.id}`, { action: "dismiss" });
 });
 
 test("restart: a worker lost mid-turn is reported and resumable; reports written while down are caught up", async () => {
@@ -3100,4 +3183,32 @@ test("Memory › Clean up: one chat in the project's main checkout, opened again
   const c = await api("POST", "/api/memory/cleanup", { project: proj.id });
   assert.notEqual(c.taskId, a.taskId, "once it's done, another starts");
   await waitFor(done(c.taskId), 15000, "second turn over");
+});
+
+test("resumed orchestrators hear where coding work goes, including after Devin compacts", async () => {
+  const dir = path.join(tmp, "routing");
+  fs.mkdirSync(dir);
+  git(["init", "-q", "-b", "main"], dir);
+  const { project } = await api("POST", "/api/projects", { path: dir });
+  const { runId } = await api("POST", `/api/projects/${project.id}/orchestrator`);
+  const post = async (action, body) => {
+    const out = await api("POST", `/api/runs/${runId}/${action}`, body);
+    assert.ok(out.ok, out.error);
+    await waitFor(idle(runId), 15000, action);
+  };
+  const prompt = () => stubLines(runId).filter((l) => l.prompt).at(-1).prompt;
+  for (const agent of ["devin", "codex", "cursor"]) {
+    await post("opts", { opts: { agent } });
+    await post("followup", { text: "What's waiting?" });
+    assert.match(prompt(), /## Delegate means spawn/);
+    if (agent === "devin") {
+      await post("compact", {});
+      assert.equal(prompt(), "/compact");
+    }
+    await post("followup", { text: "Go ahead." });
+    assert.match(prompt(), /bin\/bridge spawn.*subagents.*followup/);
+    assert.doesNotMatch(prompt(), /<instructions>/);
+    const { run } = await api("GET", `/api/runs/${runId}`);
+    assert.equal(run.messages.filter((m) => m.role === "user").at(-1).text, "Go ahead.");
+  }
 });
