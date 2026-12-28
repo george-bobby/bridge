@@ -34,6 +34,7 @@ const fs = require("fs");
 const path = require("path");
 
 const env = require("./env");
+const versions = require("./versions");
 const store = require("./store");
 const jobs = require("./jobs");
 const tasks = require("./tasks");
@@ -1141,16 +1142,16 @@ const checkoutOf = (run) => (tasks.readMeta(run.runId) || {}).worktree || jobs.r
  * Claude carries on from a copy of the session that wrote the last reply
  * kept, cut at that reply (`run.resumeAt`, jobs.launch); the other agents,
  * and a reply from before Bridge recorded where to cut, start a fresh session
- * from a briefing of what's kept, unless the cut takes nothing they did (a
- * turn that failed before doing anything): then their session carries on.
+ * from a briefing of what's kept. Only an automatic retry of a turn that
+ * failed before doing anything can carry on in its original session.
  * `note` rides on the next prompt of a cut copy.
  */
-function rewindSession(run, cut, { config = store.readConfig(), note = "" } = {}) {
+function rewindSession(run, cut, { config = store.readConfig(), note = "", automatic = false } = {}) {
   const kept = run.messages.slice(0, cut);
   const last = [...kept].reverse().find((m) => worked(m) && m.agent === "claude");
   const agent = store.jobOpts(config, run).agent || "claude";
   const did = (m) => m.role === "assistant" && (m.state === "done" || (m.steps || []).length);
-  if (agent !== "claude" && (run.agentSessions || {})[agent] && !run.messages.slice(cut).some(did)) return;
+  if (automatic && agent !== "claude" && (run.agentSessions || {})[agent] && !run.messages.slice(cut).some(did)) return;
   run.agentSessions = {};
   delete run.compactBrief;
   delete run.resumeAt;
@@ -1196,7 +1197,10 @@ function retryPlan(run, id) {
   if (turn && turn.kind === "compact") throw new Error("a compaction can't be retried");
   const task = run.kind === "task" && tasks.exists(run.runId) && !msgs.slice(0, i).some((x) => x.role === "assistant");
   const later = msgs.slice(i + 1).filter((x) => PROMPT.has(x.role)).length;
-  return { cut: task ? i + 1 : i, prompt: { text: m.text, role: m.role }, task, turn, later };
+  let cut = task ? i + 1 : i;
+  // Follow-up retries put the marker immediately before the re-sent prompt.
+  while (!task && msgs[cut - 1]?.phase === "retry") cut--;
+  return { cut, prompt: { text: m.text, role: m.role }, task, turn, later };
 }
 
 /** What a fork after message `id` (the end when none) starts from: `next` is the turn after it, whose checkpoint has the files as they were. */
@@ -1244,10 +1248,9 @@ async function retry(runId, { message, revert = false, note = "" } = {}) {
       run = store.loadRun(runId);
       plan = retryPlan(run, message);
     }
-    rewindSession(run, plan.cut, { config });
+    if (plan.turn) versions.archive(run, plan.turn, !!note);
+    rewindSession(run, plan.cut, { config, automatic: !!note });
     run.messages = run.messages.slice(0, plan.cut);
-    // Bridge's earlier try at the same prompt, gone with it: one line says it.
-    while (note && (run.messages.at(-1) || {}).auto) run.messages.pop();
     delete run.pendingAsk;
   } finally {
     release();

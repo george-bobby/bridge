@@ -437,7 +437,12 @@ struct MessageView: View, Equatable {
 
     var body: some View {
         switch m["role"].string {
-        case "assistant": AssistantMessage(m: m, runId: runId, last: last, full: full)
+        case "assistant":
+            if m["versions"].array.isEmpty {
+                AssistantMessage(m: m, runId: runId, last: last, full: full)
+            } else {
+                ReplyVersions(current: m, runId: runId, last: last, full: full).id(m["id"].string)
+            }
         case "event": EventLine(m: m)
         case "relay", "harness": HarnessMessage(m: m)
         default: UserMessage(m: m, who: who, channel: channel, runId: runId)
@@ -499,11 +504,57 @@ struct UserMessage: View {
     }
 }
 
+/// Browsing never changes the live transcript, the agent session or the files.
+struct ReplyVersions: View {
+    @Environment(AppModel.self) var model
+    let current: JSON
+    let runId: String
+    let last: Bool
+    let full: Bool
+    @StateObject private var previous = Box<JSON?>(nil)
+    @StateObject private var loading = Box(false)
+
+    var body: some View {
+        let versions = current["versions"].array
+        let index = versions.firstIndex { $0.string == previous.v?["id"].string } ?? versions.count
+        let shown = previous.v ?? current
+        VStack(alignment: .leading, spacing: 6.z) {
+            HStack(spacing: 2.z) {
+                IconButton(icon: "chevron.left", help: "Previous answer", size: B.small) { show(index - 1) }
+                    .disabled(index == 0)
+                Text(verbatim: "\(index + 1) of \(versions.count + 1)")
+                    .font(T.ui(11.5)).monospacedDigit().foregroundStyle(T.text2)
+                IconButton(icon: "chevron.right", help: "Next answer", size: B.small) { show(index + 1) }
+                    .disabled(index == versions.count)
+                RewindButtons(runId: runId, message: current["id"].string, retry: true)
+            }
+            .disabled(loading.v)
+            .padding(.leading, 42.z)
+            AssistantMessage(m: shown, runId: runId, last: last && previous.v == nil, full: full, historical: previous.v != nil)
+                .id(shown["id"].string)
+        }
+    }
+
+    func show(_ index: Int) {
+        let versions = current["versions"].array
+        guard versions.indices.contains(index) else { previous.v = nil; return }
+        loading.v = true
+        Task {
+            defer { loading.v = false }
+            await model.act {
+                let result = try await API.get("/api/runs/\(API.q(runId))/version?message=\(API.q(current["id"].string))&version=\(API.q(versions[index].string))")
+                previous.v = result["reply"]
+            }
+        }
+    }
+}
+
 struct AssistantMessage: View {
     let m: JSON
     let runId: String
     var last = false
     var full = false
+    var historical = false
     @StateObject private var hover = Box(false)
 
     var body: some View {
@@ -515,7 +566,7 @@ struct AssistantMessage: View {
                 MessageHead(name: agent.label, detail: m["model"].string, ts: m["ts"].double)
                     .frame(maxWidth: .infinity, minHeight: 18.z, maxHeight: 18.z, alignment: .leading)
                     .overlay(alignment: .trailing) {
-                        if hover.v && state != "running" && m["kind"].string != "compact" { RewindButtons(runId: runId, message: m["id"].string, fork: true).transition(.opacity) }
+                        if hover.v && !historical && state != "running" && m["kind"].string != "compact" { RewindButtons(runId: runId, message: m["id"].string, fork: true).transition(.opacity) }
                     }
                 let steps = m["steps"].array
                 if steps.isEmpty && !m["text"].string.isEmpty { MarkdownText(text: m["text"].string) }
