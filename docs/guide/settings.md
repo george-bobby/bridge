@@ -75,4 +75,8 @@ Every key set in your `.env`, by section. Values stay hidden until you reveal th
 
 ## Docs
 
-This guide, and below Troubleshooting the Changelog: every pull request merged into Bridge, newest first, read from GitHub. Click one to unfold what it changed.
+This guide, its pages by section.
+
+## Changelog
+
+Every pull request merged into Bridge, newest first, read from GitHub. Click one to unfold what it changed.
