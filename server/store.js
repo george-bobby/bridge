@@ -135,7 +135,8 @@ function jobOpts(config, run, { fresh = false } = {}) {
 }
 
 /**
- * autoArchiveDays  archive a chat once its PR has been merged this many days (0 = off)
+ * autoArchiveDays  archive a finished Done chat this many days after it finished (0 = off; status.js `finished`)
+ * autoArchiveCleanup  and remove its worktree when that's safe (harness.safeCleanup)
  * policy       per-category overrides of server/policy.js (ask | allow)
  * mcp          which of your MCP servers each role's Claude sessions load:
  *              "all", "none" or a list of server names (Settings › Servers).
@@ -157,7 +158,7 @@ function jobOpts(config, run, { fresh = false } = {}) {
  *                and suggestModel make them for Codex, Cursor and Devin chats
  */
 const DEFAULT_HARNESS = {
-  autoArchiveDays: 1, policy: {},
+  autoArchiveDays: 1, autoArchiveCleanup: false, policy: {},
   mcp: { orchestrator: "none", worker: "all" }, mcpWaitSec: 30,
   githubAccount: "", vercelHidden: [], awsHidden: [], awsRegions: [],
   artifactTeam: "", agentUpdates: true,
@@ -183,8 +184,8 @@ function sanitizeHarness(patch, base) {
     }
   }
   const int = (v, lo, hi) => Math.min(hi, Math.max(lo, Math.round(Number(v))));
-  // Up to two weeks: the merged search covers 14 days (a chat's own PR is looked up by URL).
-  if (Number.isFinite(Number(patch.autoArchiveDays)) && patch.autoArchiveDays !== "") out.autoArchiveDays = int(patch.autoArchiveDays, 0, 14);
+  if (Number.isFinite(Number(patch.autoArchiveDays)) && patch.autoArchiveDays !== "") out.autoArchiveDays = int(patch.autoArchiveDays, 0, 30);
+  if (patch.autoArchiveCleanup != null) out.autoArchiveCleanup = Boolean(patch.autoArchiveCleanup);
   // Granola: list only the notes you own (Settings › Feeds › Granola).
   if (patch.granolaMine != null) out.granolaMine = Boolean(patch.granolaMine);
   // The GitHub feed's default account (Settings › Feeds): a login gh holds, checked by the route; "" is gh's active one.
@@ -749,9 +750,12 @@ function summariseRun(run) {
     links: run.links || {},
     // The status you picked by hand; status.js turns it into `status`.
     pick: (run.pick && run.pick.status) || "",
+    pickedAt: (run.pick && run.pick.at) || 0,
     pinned: !!run.pinned,
     archived: !!run.archivedAt,
     archivedAt: run.archivedAt || 0,
+    // Brought back from the archive by hand: Hide Done chats and auto-archive leave it alone.
+    restored: !!run.unarchivedAt,
     project: require("./projects").of(run, meta),
     workdir: (run.opts && run.opts.workdir) || "",
     agent: (run.opts && run.opts.agent) || "",
