@@ -688,12 +688,12 @@ extension View {
 // MARK: - Native pieces
 
 /// Asks before an action: true when its button (the first, beside Cancel) is clicked.
-@MainActor func confirm(_ title: String, _ info: String = "", button: String, destructive: Bool = false) -> Bool {
+@MainActor func confirm(_ title: String, _ info: String = "", button: String, cancel: String = "Cancel", destructive: Bool = false) -> Bool {
     let a = NSAlert()
     a.messageText = title
     a.informativeText = info
     a.addButton(withTitle: button)
-    a.addButton(withTitle: "Cancel")
+    a.addButton(withTitle: cancel)
     a.buttons.first?.hasDestructiveAction = destructive
     return a.runModal() == .alertFirstButtonReturn
 }
