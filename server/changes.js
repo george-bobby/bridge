@@ -460,16 +460,15 @@ function gitHead(args, cwd, limit) {
   });
 }
 
-/** One file's patch in a commit, against its first parent (a rename's old path with it), cut at PATCH_MAX bytes. */
+/** One file's patch in a commit, against its first parent, cut at PATCH_MAX bytes. A rename or copy is its two blobs diffed by name: the old name as a pathspec would also take in whatever now sits under it as a folder. */
 async function showFile(dir, sha, file, from = "") {
   const id = commitId(sha);
   if (!file) throw new Error("which file?");
   const parents = (await git(["log", "-1", "--format=%P", `${id}^{commit}`, "--"], dir)).trim().split(" ").filter(Boolean);
-  const args = parents.length ? ["diff", "--no-color", "--no-ext-diff", "-M", parents[0], id] : ["show", "--no-color", "--no-ext-diff", "--format=", id];
-  const { text, cut } = await gitHead(["--literal-pathspecs", ...args, "--", ...new Set([from, file].filter(Boolean).map(String))], dir, PATCH_MAX);
-  // A rename's old path also names whatever now sits under it as a folder: keep the pair's own section (all of it when git quoted the name).
-  const own = from ? text.split(/^(?=diff --git )/m).filter((x) => x.slice(0, x.indexOf("\n")).endsWith(` b/${file}`)) : [];
-  return { diff: own.length ? own.join("") : text, cut };
+  const plain = ["--no-color", "--no-ext-diff"];
+  const args = from && parents.length ? ["diff", ...plain, `${parents[0]}:${from}`, `${id}:${file}`] : parents.length ? ["diff", ...plain, "-M", parents[0], id, "--", file] : ["show", ...plain, "--format=", id, "--", file];
+  const { text, cut } = await gitHead(["--literal-pathspecs", ...args], dir, PATCH_MAX);
+  return { diff: text || (from ? `rename from ${from}\nrename to ${file}\n` : ""), cut };
 }
 
 /** `gh pr create` for the folder's branch, as `account` when the project has one; returns the PR URL. */

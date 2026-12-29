@@ -263,13 +263,17 @@ test("a picked commit: message, files and its PR read as the project's account, 
   const big = git(repo, "rev-parse", "HEAD");
   commit(repo, "notes.txt", "n\n".repeat(5), "Add notes");
   git(repo, "mv", "notes.txt", "notes.md");
+  fs.appendFileSync(path.join(repo, "notes.md"), "more notes\n");
   fs.mkdirSync(path.join(repo, "notes.txt"));
-  fs.writeFileSync(path.join(repo, "notes.txt", "extra.txt"), "e\n");
+  fs.writeFileSync(path.join(repo, "notes.txt", "extra.txt"), "e".repeat(99) + "\n".repeat(1) + ("e".repeat(99) + "\n").repeat(3000));
   git(repo, "add", ".");
   git(repo, "commit", "-qm", "Move the notes, and a folder where they were");
   const moved2 = git(repo, "rev-parse", "HEAD");
   commit(repo, "local.txt", "l\n", "Only here");
   const local = git(repo, "rev-parse", "HEAD");
+  git(repo, "mv", "local.txt", "kept.txt");
+  git(repo, "commit", "-qm", "Rename the local note");
+  const pure = git(repo, "rev-parse", "HEAD");
 
   // A fake gh: each account's token, and per commit the PRs GitHub ties to it, seen only by tokens in `seen`.
   const bin = path.join(tmp, "fake-gh-show");
@@ -405,15 +409,16 @@ if (a[0] === "auth" && a[1] === "status") {
   assert.ok(Date.now() - t0 < 5000, `${Date.now() - t0} ms`);
 
   // One file's patch on demand: a rename with its old path, a root commit, and a cut for a huge one.
-  assert.match((await changes.showFile(repo, renamed, "src/a/main.ts", "src/a/index.ts")).diff, /rename from src\/a\/index\.ts\nrename to src\/a\/main\.ts/);
+  assert.match((await changes.showFile(repo, renamed, "src/a/main.ts", "src/a/index.ts")).diff, /^diff --git a\/src\/a\/index\.ts b\/src\/a\/main\.ts\n[\s\S]*^\+export const c = 3;$/m);
   assert.match((await changes.showFile(repo, root, "README.md")).diff, /^\+\+\+ b\/README\.md\n@@ -0,0 \+1 @@\n\+# Shop$/m);
   const huge = await changes.showFile(repo, big, "huge.txt");
   assert.deepStrictEqual([huge.cut, huge.diff.length], [true, 200_000]);
   const cjk = await changes.showFile(repo, big, "cjk.txt");
   assert.ok(cjk.cut && Buffer.byteLength(cjk.diff) <= 200_000 && Buffer.byteLength(cjk.diff) > 199_990 && !cjk.diff.includes("\uFFFD"), "cut at 200 KB of bytes, on a whole character");
   const pair = await changes.showFile(repo, moved2, "notes.md", "notes.txt");
-  assert.match(pair.diff, /rename from notes\.txt\nrename to notes\.md/);
-  assert.doesNotMatch(pair.diff, /extra\.txt/, "only the renamed pair, not what now sits under its old name");
+  assert.match(pair.diff, /^diff --git a\/notes\.txt b\/notes\.md\n[\s\S]*^\+more notes$/m);
+  assert.ok(!pair.cut && !pair.diff.includes("extra"), "only the renamed pair, not the 300 KB file now under its old name");
+  assert.deepStrictEqual(await changes.showFile(repo, pure, "kept.txt", "local.txt"), { diff: "rename from local.txt\nrename to kept.txt\n", cut: false });
   assert.deepStrictEqual(await changes.showFile(repo, rows, ":(glob)**"), { diff: "", cut: false }, "pathspec magic is a literal name");
   await assert.rejects(changes.show(repo, "HEAD; rm -rf /"), /not a commit id/);
   await assert.rejects(changes.show(repo, "abcdef1234"), /This checkout has no commit abcdef1234/);
