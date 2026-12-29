@@ -2036,7 +2036,6 @@ module.exports = {
   spawnSlack,
   spawnLinear,
   nameBranch,
-  prepareSlack,
   relaunch,
   followup,
   rewind,

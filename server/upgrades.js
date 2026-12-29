@@ -570,4 +570,4 @@ function start() {
   }, FIRST).unref();
 }
 
-module.exports = { view, check, request, restart, changed, tick, start, install, latest, command, pickNpm, cmp, versionIn, MIN_AGE };
+module.exports = { view, check, request, restart, changed, tick, start, install, latest, command, pickNpm, cmp, versionIn };

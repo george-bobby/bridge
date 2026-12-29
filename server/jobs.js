@@ -52,7 +52,7 @@
  * meanwhile goes into the same process as a turn of its own.
  */
 
-const { spawn, execFile, execFileSync } = require("child_process");
+const { spawn, execFileSync } = require("child_process");
 const crypto = require("crypto");
 const path = require("path");
 const fs = require("fs");

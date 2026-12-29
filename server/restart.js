@@ -169,4 +169,4 @@ function stale() {
   }).map(([name]) => name);
 }
 
-module.exports = { request, cancel, status, view, announce, stale, WAIT_MS };
+module.exports = { request, cancel, status, view, announce, stale };

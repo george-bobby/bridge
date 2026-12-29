@@ -231,4 +231,4 @@ async function ask(runId, config = store.readConfig()) {
   }
 }
 
-module.exports = { setFocus, shown, on, ask, keep, scrub, tidy, oneShot, recentPrompts, promptFor };
+module.exports = { setFocus, shown, on, ask, keep, scrub, tidy, oneShot, promptFor };

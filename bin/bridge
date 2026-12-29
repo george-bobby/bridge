@@ -405,4 +405,4 @@ async function main() {
 
 if (require.main === module) main().catch((e) => die(e.message));
 
-module.exports = { parse, formatUsage };
+module.exports = { parse };
