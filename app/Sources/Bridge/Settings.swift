@@ -462,6 +462,13 @@ struct SRow<Control: View>: View {
     }
 }
 
+extension AppModel {
+    /// A harness switch in config.json: its saved value, saved again when flipped.
+    func harnessFlag(_ key: String) -> Binding<Bool> {
+        Binding(get: { self.config["harness"][key].bool }, set: { v in Task { await self.saveConfig(["harness": [key: v]]) } })
+    }
+}
+
 struct SToggle: View {
     @Binding var on: Bool
     var body: some View {
@@ -693,13 +700,14 @@ struct GeneralSettings: View {
     static let walkthroughWords = "walkthroughs tour tips onboarding guide restart help first run"
 
     @ViewBuilder var theme: some View {
+        @Bindable var m = model
         if Prefs.hit(q, "appearance theme light dark mode system color") {
             SRow(title: "Theme") {
                 SlidingTabs(tabs: [
                     .init(id: "system", label: "System", icon: "circle.lefthalf.filled"),
                     .init(id: "light", label: "Light", icon: "sun.max"),
                     .init(id: "dark", label: "Dark", icon: "moon"),
-                ], selection: Binding(get: { model.appearance }, set: { v in model.appearance = v }))
+                ], selection: $m.appearance)
             }
         }
         if Prefs.hit(q, "appearance zoom in out actual size bigger smaller larger text font scale percent") {
@@ -731,20 +739,21 @@ struct GeneralSettings: View {
         }
         if days > 0, Prefs.hit(q, Self.cleanupWords) {
             SRow(title: "Remove their worktrees when safe", detail: "Only idle, clean, pushed worktrees Bridge created, with all PRs merged and no ignored files of their own. Keeps branches and chats.") {
-                SToggle(on: Binding(get: { h["autoArchiveCleanup"].bool }, set: { v in Task { await model.saveConfig(["harness": ["autoArchiveCleanup": v]]) } }))
+                SToggle(on: model.harnessFlag("autoArchiveCleanup"))
             }
         }
     }
 
     @ViewBuilder var reading: some View {
+        @Bindable var m = model
         if Prefs.hit(q, "jump latest message send scroll end follow chats transcript") {
             SRow(title: "Jump to the latest message when I send", detail: "Turn off to keep your place.") {
-                SToggle(on: Binding(get: { model.jumpOnSend }, set: { v in model.jumpOnSend = v }))
+                SToggle(on: $m.jumpOnSend)
             }
         }
         if Prefs.hit(q, Self.toolWords) {
             SRow(title: "Show tool calls in full", detail: "Turn off to group consecutive calls.") {
-                SToggle(on: Binding(get: { model.toolsInFull }, set: { v in model.toolsInFull = v }))
+                SToggle(on: $m.toolsInFull)
             }
         }
         if Prefs.hit(q, Self.suggestWords) { suggestions }
@@ -752,9 +761,8 @@ struct GeneralSettings: View {
     static let suggestWords = "prompt suggestions suggest next prompt autocomplete faded ghost text tab composer predict"
 
     @ViewBuilder var suggestions: some View {
-        let h = model.config["harness"]
         SRow(title: "Prompt suggestions", detail: "Tab accepts the agent’s suggestion. Uses plan quota.") {
-            SToggle(on: Binding(get: { h["suggest"].bool }, set: { v in Task { await model.saveConfig(["harness": ["suggest": v]]) } }))
+            SToggle(on: model.harnessFlag("suggest"))
         }
     }
     static let hideWords = "hide done chats finished pr pull request merged merges sidebar projects"
@@ -769,9 +777,10 @@ struct GeneralSettings: View {
     }
 
     @ViewBuilder var mac: some View {
+        @Bindable var m = model
         if Prefs.hit(q, "keep mac awake sleep idle caffeinate power") {
             SRow(title: "Keep the Mac awake", detail: "The display can still sleep.") {
-                SToggle(on: Binding(get: { model.keepAwake }, set: { v in model.keepAwake = v }))
+                SToggle(on: $m.keepAwake)
             }
         }
     }
@@ -1176,7 +1185,7 @@ struct GranolaMine: View {
         SRow(title: "Only my notes", detail: me.isEmpty
              ? "Hides notes others shared with you or posted to the workspace. Bridge matches note owners to git's user.email, which isn't set"
              : "Hides notes others shared with you or posted to the workspace: \(mine) of the last \(notes.count) are yours (\(me))") {
-            SToggle(on: Binding(get: { model.config["harness"]["granolaMine"].bool }, set: { v in Task { await model.saveConfig(["harness": ["granolaMine": v]]) } }))
+            SToggle(on: model.harnessFlag("granolaMine"))
         }
     }
 }
