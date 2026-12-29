@@ -461,7 +461,6 @@ struct ScheduleSheet: View {
     @StateObject private var next = Box<[Double]>([])
     @StateObject private var problem = Box("")
     @StateObject private var busy = Box(false)
-    @StateObject private var projectOpen = Box(false)
     @FocusState private var promptFocused: Bool
 
     init(start: ScheduleDraft) { _d = StateObject(wrappedValue: Box(start)) }
@@ -543,16 +542,7 @@ struct ScheduleSheet: View {
     }
 
     var projectPicker: some View {
-        Button { projectOpen.v.toggle() } label: {
-            PickerChip(text: model.project(d.v.project)?.name ?? "Project", open: projectOpen.v) {
-                if let p = model.project(d.v.project) { ProjectBadge(project: p, size: 14) }
-            }
-        }
-        .buttonStyle(Pressable())
-        .popover(isPresented: $projectOpen.v, arrowEdge: .bottom) {
-            ProjectPanel(current: d.v.project) { id in projectOpen.v = false; d.v.project = id } add: { projectOpen.v = false; model.addProject() }
-                .environment(model)
-        }
+        ProjectPicker(current: d.v.project) { d.v.project = $0 }
     }
 
     var agentPicker: some View {

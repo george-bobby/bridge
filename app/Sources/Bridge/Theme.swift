@@ -433,6 +433,28 @@ struct PageHeader<Actions: View>: View {
     }
 }
 
+/// A sheet's top: its icon in a tinted tile, title and one line under it, and Close.
+struct SheetHeader: View {
+    let icon: String
+    let title: String
+    let detail: String
+    let close: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10.z) {
+            Image(systemName: icon).font(T.ui(13, .medium)).foregroundStyle(T.accent)
+                .frame(width: 28.z, height: 28.z).background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(T.accentSoft))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(T.ui(14, .semibold)).foregroundStyle(T.text)
+                Text(detail).font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1)
+            }
+            Spacer()
+            IconButton(icon: "xmark", help: "Close (Esc)", action: close)
+        }
+        .padding(.horizontal, 16.z).padding(.vertical, 12.z)
+    }
+}
+
 extension PageHeader where Actions == EmptyView {
     init(title: String, subtitle: String = "", icon: String? = nil) {
         self.init(title: title, subtitle: subtitle, icon: icon) { EmptyView() }
@@ -674,6 +696,12 @@ extension View {
             .overlay(shape.stroke(T.line, lineWidth: 1))
     }
 
+    /// A warning's tinted box: a banner that asks for a restart or a reload.
+    func warningBox(radius: CGFloat = 10) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius.z, style: .continuous)
+        return background(shape.fill(T.orange.opacity(0.07))).overlay(shape.stroke(T.orange.opacity(0.3), lineWidth: 1))
+    }
+
     func floatingPanel(radius: CGFloat = 14) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius.z, style: .continuous)
         return self
@@ -688,12 +716,12 @@ extension View {
 // MARK: - Native pieces
 
 /// Asks before an action: true when its button (the first, beside Cancel) is clicked.
-@MainActor func confirm(_ title: String, _ info: String = "", button: String, destructive: Bool = false) -> Bool {
+@MainActor func confirm(_ title: String, _ info: String = "", button: String, cancel: String = "Cancel", destructive: Bool = false) -> Bool {
     let a = NSAlert()
     a.messageText = title
     a.informativeText = info
     a.addButton(withTitle: button)
-    a.addButton(withTitle: "Cancel")
+    a.addButton(withTitle: cancel)
     a.buttons.first?.hasDestructiveAction = destructive
     return a.runModal() == .alertFirstButtonReturn
 }

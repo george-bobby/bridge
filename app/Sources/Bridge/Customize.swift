@@ -41,7 +41,6 @@ struct SkillsSettings: View {
     @StateObject private var agent = Box("")
     @StateObject private var query = Box("")
     @StateObject private var project = Box("")
-    @StateObject private var projectOpen = Box(false)
     @StateObject private var newOpen = Box(false)
     @StateObject private var editing = Box<SkillItem?>(nil)
 
@@ -106,17 +105,8 @@ struct SkillsSettings: View {
 
     /// Whose skills (yours, plus a project's), read again, and New skill.
     @ViewBuilder var actions: some View {
-        Button { projectOpen.v.toggle() } label: {
-            PickerChip(text: model.project(project.v).map { $0.root ? "Your skills" : $0.name } ?? "Your skills", open: projectOpen.v) {
-                if let p = model.project(project.v) { ProjectBadge(project: p, size: 14) }
-            }
-        }
-        .buttonStyle(Pressable())
-        .help("Your own skills, plus a project's skills when you pick one")
-        .popover(isPresented: $projectOpen.v, arrowEdge: .bottom) {
-            ProjectPanel(current: project.v) { id in projectOpen.v = false; project.v = id } add: { projectOpen.v = false; model.addProject() }
-                .environment(model)
-        }
+        ProjectPicker(current: project.v, name: model.project(project.v).map { $0.root ? "Your skills" : $0.name } ?? "Your skills") { project.v = $0 }
+            .help("Your own skills, plus a project's skills when you pick one")
         Button { newOpen.v = true } label: { Label("New skill", systemImage: "plus") }
             .buttonStyle(LButton(.primary, small: true))
             .popover(isPresented: $newOpen.v, arrowEdge: .bottom) {

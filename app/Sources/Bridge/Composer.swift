@@ -724,15 +724,18 @@ struct ModelTuning: View {
         let has = sizes.count > 1
         let labels = has ? ["": Fmt.tokens(Int(sizes[sizes.count - 1])), "standard": Fmt.tokens(Int(sizes[0]))] : [:]
         return TuningRow(icon: "text.alignleft", title: "Context", tip: has ? windowTip : noWindow, enabled: has) {
-            WindowSegments(labels: labels, selected: has && runsIn == "standard" ? "standard" : "") { set(["window": $0]) }
+            // Largest ("") first.
+            Segments(items: ["", "standard"].map { .init(id: $0, label: labels[$0] ?? ($0.isEmpty ? "Largest" : "Standard")) },
+                     selected: has && runsIn == "standard" ? "standard" : "") { set(["window": $0]) }
         }
     }
 
     var effortRow: some View {
         let levels = item?.efforts ?? Effort.levels
-        let shown = pinned || !effort.isEmpty ? ran.effort : ""
+        let shown = levels.isEmpty ? "" : pinned || !effort.isEmpty ? ran.effort : ""
         return TuningRow(icon: "brain", title: "Thinking", tip: levels.isEmpty ? noEffort : effortTip, enabled: !levels.isEmpty) {
-            EffortSegments(levels: [""] + levels, selected: levels.isEmpty ? "" : shown, auto: autoTip) { set(["effort": $0]) }
+            Segments(items: ([""] + levels).map { .init(id: $0, label: Effort.label($0), help: $0.isEmpty ? autoTip : "") }, selected: shown) { set(["effort": $0]) }
+                .animation(M.snappy, value: shown)
         }
     }
 
@@ -810,56 +813,30 @@ struct TuningRow<Control: View>: View {
     }
 }
 
-/// A model's two context windows as one segmented control, largest ("") first.
-struct WindowSegments: View {
-    let labels: [String: String]
+/// A few choices as one segmented control: a model's context windows, its thinking levels.
+struct Segments: View {
+    struct Item { let id: String, label: String; var help = "" }
+    let items: [Item]
     let selected: String
     let pick: (String) -> Void
 
     var body: some View {
         HStack(spacing: 2.z) {
-            ForEach(["", "standard"], id: \.self) { w in
-                let on = selected == w
-                Button { pick(w) } label: {
-                    Text(labels[w] ?? (w.isEmpty ? "Largest" : "Standard")).font(T.ui(11.5, .medium))
+            ForEach(items, id: \.id) { item in
+                let on = selected == item.id
+                Button { pick(item.id) } label: {
+                    Text(item.label).font(T.ui(11.5, .medium))
                         .foregroundStyle(on ? T.text : T.text3)
                         .padding(.horizontal, 8.z).frame(height: 22.z)
                         .background(RoundedRectangle(cornerRadius: 5.z, style: .continuous).fill(on ? T.selected : .clear))
                         .contentShape(Rectangle())
                 }
                 .buttonStyle(.plain)
+                .help(item.help)
             }
         }
         .padding(2.z)
         .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(T.panel))
-    }
-}
-
-/// The thinking levels as one segmented control.
-struct EffortSegments: View {
-    let levels: [String]
-    let selected: String
-    let auto: String
-    let pick: (String) -> Void
-
-    var body: some View {
-        HStack(spacing: 2.z) {
-            ForEach(levels, id: \.self) { e in
-                let on = selected == e
-                Button { pick(e) } label: {
-                    Text(Effort.label(e)).font(T.ui(11.5, .medium))
-                        .foregroundStyle(on ? T.text : T.text3)
-                        .padding(.horizontal, 8.z).frame(height: 22.z)
-                        .background(RoundedRectangle(cornerRadius: 5.z, style: .continuous).fill(on ? T.selected : .clear))
-                        .contentShape(Rectangle())
-                }
-                .buttonStyle(.plain)
-                .help(e.isEmpty ? auto : "")
-            }
-        }
-        .padding(2.z)
-        .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(T.panel))
-        .animation(M.snappy, value: selected)
     }
 }
 
@@ -1005,14 +982,7 @@ struct AccessPanel: View {
         }
         .frame(width: 400.z)
         .background(T.raised)
-        .focusable()
-        .focusEffectDisabled()
-        .focused($focused)
-        .onKeyPress(.upArrow) { hi.v = (hi.v + all.count - 1) % all.count; return .handled }
-        .onKeyPress(.downArrow) { hi.v = (hi.v + 1) % all.count; return .handled }
-        .onKeyPress(.return) { pick(all[hi.v]); return .handled }
-        .onKeyPress(.escape) { close(); return .handled }
-        .onAppear { hi.v = all.firstIndex(of: mode) ?? 0; DispatchQueue.main.async { focused = true } }
+        .pickerKeys(hi, count: all.count, start: all.firstIndex(of: mode) ?? 0, focused: $focused, pick: { pick(all[$0]) }, close: close)
     }
 
     func row(_ m: AccessMode, highlighted: Bool) -> some View {
@@ -1750,7 +1720,6 @@ struct ComposePage: View {
     @StateObject private var fast = Box(false)
     @StateObject private var window = Box("")
     @StateObject private var mode = Box("bypassPermissions")
-    @StateObject private var projectOpen = Box(false)
     @StateObject private var git = Box<JSON>(.null)
     @StateObject private var workspace = Box("worktree")
     @StateObject private var base = Box("")
@@ -1876,18 +1845,9 @@ struct ComposePage: View {
 
     var header: some View {
         HStack(spacing: 8.z) {
-            Button { projectOpen.v.toggle() } label: {
-                PickerChip(text: model.project(project.v)?.name ?? "Project", open: projectOpen.v) {
-                    if let p = model.project(project.v) { ProjectBadge(project: p, size: 14) }
-                }
-            }
-            .buttonStyle(Pressable())
-            .help(model.project(project.v)?.path ?? "Project")
-            .tourAnchor("compose.project")
-            .popover(isPresented: $projectOpen.v, arrowEdge: .bottom) {
-                ProjectPanel(current: project.v) { id in projectOpen.v = false; project.v = id } add: { projectOpen.v = false; model.addProject() }
-                    .environment(model)
-            }
+            ProjectPicker(current: project.v) { project.v = $0 }
+                .help(model.project(project.v)?.path ?? "Project")
+                .tourAnchor("compose.project")
             Spacer()
             // Carry on a chat from Claude Code, Codex, Cursor or Devin in this project.
             Button { model.openImport(into: project.v) } label: {
