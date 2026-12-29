@@ -27,7 +27,7 @@ const path = require("path");
 const env = require("./env");
 const projects = require("./projects");
 const { home, claudeDir, codexDir, ownsHome, putFile, upsertBlock, claudeImport } = require("./home");
-const { writeAtomic } = require("./text");
+const { writeAtomic, oneLine } = require("./text");
 
 const ROOT = path.join(env.dataDir, "memory");
 const PROPOSED = ".proposed";
@@ -169,8 +169,7 @@ function readIndex(dir) {
 
 /** One line per file: a new one goes at the end; a listed one keeps its place and title and takes the new hook. */
 function addToIndex(text, { name, title, hook }) {
-  const one = (s) => String(s || "").replace(/\s+/g, " ").trim();
-  const line = (t) => `- [${one(t).replace(/[[\]]/g, "")}](${name})${one(hook) ? ` — ${one(hook)}` : ""}`;
+  const line = (t) => `- [${oneLine(t).replace(/[[\]]/g, "")}](${name})${oneLine(hook) ? ` — ${oneLine(hook)}` : ""}`;
   const lines = text.split("\n");
   const at = lines.findIndex((l) => (l.match(ENTRY) || [, ""])[1] === name);
   if (at >= 0) {

@@ -26,7 +26,7 @@
  * kills) and Bridge's own API and state still refuse it, outside this file.
  */
 
-const { clip } = require("./text");
+const { clip, oneLine } = require("./text");
 
 /** Whether relay covers a chat: a worker (it has task meta; an orchestrator has none) in a project with relay on. */
 const covers = (meta, project) => !!(meta && project && project.relay === true);
@@ -235,13 +235,13 @@ function routine({ tool, input = {}, verdict = null, requiresUser = false, reaso
  * option goes back to the agent to settle and report.
  */
 function live(on, { tool, input = {}, verdict = null, bypass = false, requiresUser = false, reason = "", detail = "" } = {}, { user = "the user" } = {}) {
-  const call = flat(`${tool}${detail ? `: ${detail}` : ""}`);
+  const call = oneLine(`${tool}${detail ? `: ${detail}` : ""}`);
   if (tool === "AskUserQuestion") {
     const answers = autoQuestions(on, input.questions, { user });
-    if (answers) return { behavior: "allow", answers, log: flat(`answered "${Object.values(answers).join("; ")}"`) };
+    if (answers) return { behavior: "allow", answers, log: oneLine(`answered "${Object.values(answers).join("; ")}"`) };
     // A question only you can answer waits on its card.
     if (!on || (input.questions || []).some((q) => yours(q, { user }))) return null;
-    const q = flat(((input.questions || [])[0] || {}).question || "a question");
+    const q = oneLine(((input.questions || [])[0] || {}).question || "a question");
     return { behavior: "deny", message: "Relay is on, so nobody answers questions live in this chat. Decide it yourself (take the option you'd recommend), carry on, and list the question with your pick under Open questions in your report.", log: `left "${q}" to the agent to decide and report` };
   }
   if (tool === "ExitPlanMode") return on ? { behavior: "allow", log: `approved the plan${planTitle(input.plan)}` } : null;
@@ -264,12 +264,11 @@ function live(on, { tool, input = {}, verdict = null, bypass = false, requiresUs
 }
 
 /** Text as one line, for the log. */
-const flat = (s) => String(s).replace(/\s+/g, " ").trim();
 
 /** A plan's first line, for the log: ` "Add the store"`, or "". */
 function planTitle(plan) {
   const first = String(plan || "").split("\n").map((l) => l.replace(/^[\s#>*\d.)-]+/, "").trim()).find(Boolean);
-  return first ? ` "${clip(flat(first), 100)}"` : "";
+  return first ? ` "${clip(oneLine(first), 100)}"` : "";
 }
 
 /** A call's exact payload, as JSON (a Bash call's command line as a string): one line, its spacing kept. */

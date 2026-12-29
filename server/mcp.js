@@ -30,17 +30,16 @@
  */
 
 const fs = require("fs");
-const os = require("os");
 const path = require("path");
 const crypto = require("crypto");
-const { execFile, spawn } = require("child_process");
+const { spawn } = require("child_process");
 const env = require("./env");
 const bus = require("./bus");
-const { readJson, writeAtomic } = require("./text");
+const { readJson, writeAtomic, limit } = require("./text");
+const { home, sh } = require("./home");
 
 const AGENTS = ["claude", "codex", "cursor", "devin"];
 const LABEL = { claude: "Claude", codex: "Codex", cursor: "Cursor", devin: "Devin" };
-const home = () => process.env.BRIDGE_MCP_HOME || os.homedir();
 const tilde = (p) => (p.startsWith(home()) ? `~${p.slice(home().length)}` : p);
 const bin = {
   claude: () => env.claudeBin,
@@ -48,15 +47,6 @@ const bin = {
   cursor: () => process.env.CURSOR_AGENT_BIN || "cursor-agent",
   devin: () => process.env.DEVIN_BIN || "devin",
 };
-
-function sh(cmd, args, { cwd, timeout = 30000, input } = {}) {
-  return new Promise((resolve) => {
-    const child = execFile(cmd, args, { cwd: cwd && fs.existsSync(cwd) ? cwd : home(), timeout, maxBuffer: 32e6, env: env.childEnv() }, (err, out, errOut) =>
-      resolve({ ok: !err, out: String(out || ""), err: String(errOut || (err && err.message) || "").trim() }),
-    );
-    if (input != null) child.stdin.end(input);
-  });
-}
 
 /** The file as it is, for a read-modify-write: missing is empty, but a file
  *  that won't parse is an error rather than a blank page to write over. */
@@ -369,21 +359,6 @@ function check(cfg, { refresh = false } = {}) {
   });
   inflight.set(key, p);
   return p;
-}
-
-/** Run `fns` at most `n` at a time. */
-async function pool(fns, n = 4) {
-  const out = [];
-  let i = 0;
-  await Promise.all(
-    Array.from({ length: Math.min(n, fns.length) }, async () => {
-      while (i < fns.length) {
-        const k = i++;
-        out[k] = await fns[k]().catch(() => null);
-      }
-    }),
-  );
-  return out;
 }
 
 /* ------------------------------------------------------- Claude's view */
@@ -1084,7 +1059,7 @@ async function list(agent, { dir, refresh = false } = {}) {
   const cursorNeeded = agent === "cursor" && cursorDue(cursorStatuses.get(dir), refresh);
   if ((stale.length || cursorNeeded) && !checking.has(flag)) {
     checking.add(flag);
-    Promise.all([pool(stale.map((e) => () => check(e.cfg, { refresh }))), cursorNeeded ? cursorStatus(dir, { refresh }) : null]).finally(() => {
+    Promise.all([limit(stale.map((e) => () => check(e.cfg, { refresh }).catch(() => null))), cursorNeeded ? cursorStatus(dir, { refresh }) : null]).finally(() => {
       checking.delete(flag);
       bus.broadcast("mcp", { agent });
     });
