@@ -267,7 +267,7 @@ test("fork: a worker carried on in a worktree of its own, from now or from an ea
   assert.equal(m.forkedFrom, t.taskId);
   assert.equal(m.status, "forked");
   assert.notEqual(m.worktree, meta(t.taskId).worktree);
-  assert.match(m.branch, /^test\/fork-me-fork/);
+  assert.match(m.branch, /^fork-me-fork/);
   assert.equal(lines(m.worktree), 2, "the files as they are now");
   let fork = await runOf(f.taskId);
   assert.equal(fork.messages.at(-1).phase, "fork");

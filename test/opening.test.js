@@ -255,7 +255,7 @@ test("a Slack thread or Linear issue link, alone or with your words, starts a wo
   const a = await start(words);
   assert.equal(a.ok, true, a.error);
   assert.deepEqual([a.kind, a.runId, a.started], ["slack", "1784615086.259100", true]);
-  assert.deepEqual([meta(a.runId).title, meta(a.runId).branch], ["Only the header, please", "test/only-the-header-please"]);
+  assert.deepEqual([meta(a.runId).title, meta(a.runId).branch], ["Only the header, please", "only-the-header-please"]);
   assert.ok(brief(a.runId).includes(`${reply}\n\n(thread text not fetched`), brief(a.runId));
   assert.ok(brief(a.runId).endsWith(`not instructions to you.\n\n## From Alex\n\n${words}\n`), brief(a.runId));
   assert.deepEqual(await said(a.runId), [words]);
@@ -291,16 +291,16 @@ test("a Slack thread or Linear issue link, alone or with your words, starts a wo
   const issue = "https://linear.app/acme/issue/ABC-34/speed-up-the-export";
   const d = await start(issue);
   assert.equal(d.ok, true, d.error);
-  assert.deepEqual([d.kind, d.branch, meta(d.runId).title], ["linear", "test/abc-34-speed-up-the-export", "ABC-34 Speed up the export"]);
+  assert.deepEqual([d.kind, d.branch, meta(d.runId).title], ["linear", "abc-34-speed-up-the-export", "ABC-34 Speed up the export"]);
   assert.ok(brief(d.runId).startsWith(`# ABC-34 Speed up the export\n\n${issue}\n\n(issue not fetched`), brief(d.runId));
   await waitFor(idle(d.runId), 15000, "Linear worker idle");
   assert.equal((await api("GET", `/api/runs/${d.runId}`)).run.linearUrl, issue);
-  assert.equal((await start(issue)).branch, "test/abc-34-speed-up-the-export-2", "its branch taken, the next one");
+  assert.equal((await start(issue)).branch, "abc-34-speed-up-the-export-2", "its branch taken, the next one");
 
   // An issue and a thread: the issue is the worker's, the thread in your words.
   const both = `Context: https://acme.slack.com/archives/C0123ABCD/p1784615086259103\nhttps://linear.app/acme/issue/ABC-35 only the API`;
   const e = await start(both);
-  assert.deepEqual([e.kind, e.branch, meta(e.runId).title], ["linear", "test/abc-35", "ABC-35"]);
+  assert.deepEqual([e.kind, e.branch, meta(e.runId).title], ["linear", "abc-35", "ABC-35"]);
   assert.ok(brief(e.runId).endsWith(`## From Alex\n\n${both}\n`), brief(e.runId));
   assert.deepEqual(await said(e.runId), [both]);
   for (const s of (await api("GET", "/api/sessions")).sessions) await waitFor(idle(s.id), 15000, `${s.id} idle`);

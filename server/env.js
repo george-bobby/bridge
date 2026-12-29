@@ -115,9 +115,6 @@ const env = {
     .filter(Boolean),
 
   // --- the harness --------------------------------------------------------
-  // Branch names for tasks the harness spawns: `<prefix>/<slug>`. Defaults to
-  // the GitHub login.
-  branchPrefix: str("BRANCH_PREFIX", "task"),
   // Everything mutable. Overridden by the tests so they never touch the real
   // chats, tasks or config.
   dataDir: path.resolve(str("BRIDGE_DATA_DIR", path.join(ROOT, "data"))),
@@ -134,7 +131,6 @@ const env = {
   // What .env itself says for the keys Bridge can also work out (server/
   // identity.js).
   raw: {
-    branchPrefix: str("BRANCH_PREFIX"),
     slackUserName: str("SLACK_USER_NAME"),
     extraPath: str("EXTRA_PATH"),
   },

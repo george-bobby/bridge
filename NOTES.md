@@ -25,8 +25,7 @@ report.md, system.md}` and `data/tasks/{decisions.json, todos.json, events.log}`
 ## Defaults
 
 - **Worktrees**: `<repo>-worktrees/<branch without its user/>`,
-  on branches `<BRANCH_PREFIX>/<slug>` (the prefix
-  defaults to your GitHub login; `-2`, `-3` when taken). Setup is the
+  on branches named from the task or Linear issue (`-2`, `-3` when taken). Setup is the
   worker's, following the repo's CLAUDE.md.
 - **Permissions**: Bypass permissions, where Bridge holds nothing back: the
   user found approvals on a full-access chat were friction, and wants the

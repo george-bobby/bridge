@@ -1311,8 +1311,10 @@ async function handle(req, res) {
         const chat = store.runSummary(id);
         if (!chat) throw new Error(`no such chat: ${id}`);
         if (chat.kind === "orchestrator" || projects.isOrchestrator(id)) throw new Error("an orchestrator goes by its project's name");
-        if (chat.kind === "task" && tasks.exists(id)) tasks.writeMeta(id, { title });
-        else store.setTitle(id, title);
+        if (chat.kind === "task" && tasks.exists(id)) {
+          tasks.writeMeta(id, { title });
+          await harness.nameBranch(id);
+        } else store.setTitle(id, title);
         bus.broadcast("runs", { runs: store.listRunSummaries() });
         sendJson(res, 200, { ok: true, title });
       } catch (e) {
@@ -1395,6 +1397,7 @@ async function handle(req, res) {
     if (req.method === "POST" && verb === "links") {
       try {
         const links = store.setLinks(id, JSON.parse((await readBody(req)) || "{}"));
+        if (links.linear) await harness.nameBranch(id);
         bus.broadcast("runs", { runs: store.listRunSummaries() });
         sendJson(res, 200, { ok: true, links });
       } catch (e) {
