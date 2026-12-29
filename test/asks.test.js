@@ -69,14 +69,27 @@ test("defer: one group of the skipped questions and the turn's last plan; an ear
   const p = asks.defer(m, { planning: true, at: 100 });
   assert.deepEqual(p, { id: "m1-later", msgId: "m1", tool: "askQuestion", later: true, questions: 2, plan: true, summary: "Where should checksums live?", askedAt: 100 });
   assert.deepEqual(m.steps.map((s) => [s.ask.id, s.ask.state]), [["m1-later", "pending"], ["m1-createPlan", "cancelled"], ["m1-later", "pending"]]);
-  // Not planning: the questions alone.
+  // Not planning, a turn that ends on its plan (words or a to-do list after it are no work) still waits on it, whatever the mode.
+  const ends = reply();
+  ends.steps.push({ kind: "text", text: "Here's the plan." }, { kind: "tool", name: "TodoWrite", ok: true });
+  assert.equal(asks.endsOnPlan(ends), ends.steps[2]);
+  assert.deepEqual(asks.defer(ends, { planning: false }).plan, true);
+  assert.deepEqual(ends.steps.filter((s) => s.ask).map((s) => s.ask.state), ["pending", "cancelled", "pending"]);
+  // One it went on to build after: the questions alone, its plans left as they were.
   const n = reply();
+  n.steps.push({ kind: "tool", name: "Bash", ok: true, result: "12 passing" });
+  assert.equal(asks.endsOnPlan(n), null);
   assert.equal(asks.defer(n, { planning: false }).plan, false);
-  assert.equal(n.steps[2].ask.state, "asked");
-  // Nothing skipped, nothing planned: nothing waits.
+  assert.deepEqual(n.steps.filter((s) => s.ask).map((s) => s.ask.state), ["pending", "asked", "asked"]);
+  // Nothing skipped, the plan built on: nothing waits.
   const done = reply();
   done.steps[0].result = '{"success":{}}';
+  done.steps.push({ kind: "tool", name: "Edit", ok: true });
   assert.equal(asks.defer(done, { planning: false }), null);
+  // Only a plan as Cursor left it: one already settled is no turn's end to wait on.
+  const settled = reply();
+  settled.steps[2].ask.state = "allowed";
+  assert.equal(asks.endsOnPlan(settled), null);
 });
 
 test("reply: every question answered or nothing goes; answering a draft isn't approving it; a plan sent back needs words", () => {

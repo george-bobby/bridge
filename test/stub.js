@@ -37,12 +37,14 @@
  *   stub:ask=own              Claude Code's own prompt for a plain command (accept-edits asks)
  *   stub:ask=question         a live AskUserQuestion with no recommended option
  *   stub:ask=plan             an ExitPlanMode plan approval
- *   stub:cursorask[=plain]    (Cursor) ask as Cursor headless does: two questions
- *                             (askQuestion, each with a recommended option; =plain:
- *                             none, the second a multi-select) skipped at once, then a
- *                             plan longer than a step's raw input keeps (createPlan,
- *                             ending END-OF-PLAN); answers bring a revised plan, a
- *                             plan sent back another, an approval the report
+ *   stub:cursorask[=plain|plan|build]  (Cursor) ask as Cursor headless does: two
+ *                             questions (askQuestion, each with a recommended option;
+ *                             =plain: none, the second a multi-select) skipped at once,
+ *                             then a plan longer than a step's raw input keeps
+ *                             (createPlan, ending END-OF-PLAN); =plan: the plan alone,
+ *                             the turn ending on it; =build: the plan alone, then a
+ *                             command run on it. Answers bring a revised plan, a plan
+ *                             sent back another, an approval the report
  *   stub:approve              (in an action request's text) once you approve the
  *                             request, make the ticket write, which may ask again
  *   stub:stream=<n>           stream a reply as partial messages: n text deltas,
@@ -894,8 +896,10 @@ function cursor() {
       if (/^I approved your plan/m.test(said)) writeReport("ready-for-review", {});
       else if (/^(Answers to your questions|Change the plan before I approve it)/m.test(said)) cursorPlan(/^Answers/m.test(said) ? 2 : 3);
       else {
-        cursorQuestions([].concat(d.cursorask)[0] === "plain");
+        const kind = [].concat(d.cursorask)[0];
+        if (kind !== "plan" && kind !== "build") cursorQuestions(kind === "plain");
         cursorPlan(1);
+        if (kind === "build") cursorWork();
       }
     }
     if (d.wait) await hold(d);
@@ -956,6 +960,15 @@ function cursorPlan(version) {
   const call = { type: "tool_call", call_id: `tu-cursor-plan-${version}` };
   out({ ...call, subtype: "started", tool_call: { createPlanToolCall: { args } } });
   out({ ...call, subtype: "completed", tool_call: { createPlanToolCall: { args, result: { success: {}, planUri: "" } } } });
+}
+
+/** Work after a plan in the same turn: a command, as Cursor's shell calls stream. */
+function cursorWork() {
+  const call = { type: "tool_call", call_id: "tu-cursor-work" };
+  const args = { command: "npm test -- export" };
+  out({ ...call, subtype: "started", tool_call: { shellToolCall: { args } } });
+  out({ ...call, subtype: "completed", tool_call: { shellToolCall: { args, result: { success: { stdout: "12 passing", exitCode: 0 } } } } });
+  out({ type: "assistant", model_call_id: "mc-work", message: { role: "assistant", content: [{ type: "text", text: "Started on step 1: the export tests pass." }] } });
 }
 
 /** Print mode: a single answer in the requested agent’s format. */

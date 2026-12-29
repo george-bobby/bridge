@@ -332,6 +332,66 @@ test("Cursor's questions: none recommended, a multi-select; a message you send i
   assert.equal(rr.messages.find((m) => m.role === "assistant").steps.find((s) => s.name === "askQuestion").ask.state, "asked", "left as Cursor left it");
 });
 
+test("a Cursor turn that ends on its plan waits on it in any mode, Bypass too; one that builds after it doesn't; relay approves it, tagged, and the next turn builds", async (t0) => {
+  const runOf = async (id) => (await api("GET", `/api/runs/${id}`)).run;
+  const replies = async (id) => (await runOf(id)).messages.filter((m) => m.role === "assistant");
+  const planOf = (m) => m.steps.find((s) => s.name === "createPlan");
+  const summary = async (id) => (await api("GET", "/api/runs")).runs.find((r) => r.runId === id);
+  const prompts = (id) => stubLines(id).filter((l) => l.prompt != null).map((l) => l.prompt);
+
+  // Bypass, relay off (woken by a message, as a PR review does): the turn ends on the plan, so it waits on you.
+  const t = await spawnTask("cursor bypass plan", "stub:report=ready-for-review", { opts: { agent: "cursor", permissionMode: "bypassPermissions" } });
+  await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "first turn");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "Address the review.\nstub:cursorask=plan" })).ok, true);
+  const p = await waitFor(async () => (await runOf(t.taskId)).pendingAsk, 15000, "the plan waits on you");
+  await waitFor(idle(t.taskId), 10000, "turn over");
+  assert.deepEqual([p.later, p.tool, p.questions, p.plan], [true, "createPlan", 0, true]);
+  const plan = planOf((await replies(t.taskId)).pop());
+  assert.deepEqual([plan.ask.id, plan.ask.state], [p.id, "pending"]);
+  assert.ok(plan.ask.plan.length > 4000 && plan.ask.plan.endsWith("END-OF-PLAN"), "its record opens on the whole plan, not the call's one-line result");
+  const s = await summary(t.taskId);
+  assert.deepEqual([s.status, s.ask.plan, s.ask.questions], ["needs", true, 0]);
+  assert.match(s.askedFor, /^review the plan: Download each file once per export \(v1\)$/);
+  // Approved, it builds in the mode it was in.
+  const ok = await api("POST", `/api/runs/${t.taskId}/answer`, { askId: p.id, behavior: "allow" });
+  assert.deepEqual([ok.ok, ok.mode], [true, undefined]);
+  await waitFor(async () => (await replies(t.taskId)).length === 3 && (await replies(t.taskId)).pop().state === "done", 15000, "built");
+  assert.match(prompts(t.taskId).pop(), /I approved your plan "Download each file once per export \(v1\)"\. Build it now\./);
+  assert.equal(await modeOf(t.taskId), "bypassPermissions");
+  assert.equal(planOf((await replies(t.taskId))[1]).ask.state, "allowed");
+
+  // Accept edits: ending on the plan waits too; building after it in the same turn leaves it a plain row.
+  const a = await spawnTask("cursor edits plan", "stub:cursorask=plan", { opts: { agent: "cursor", permissionMode: "acceptEdits" } });
+  const pa = await waitFor(async () => (await runOf(a.taskId)).pendingAsk, 15000, "accept-edits: it waits");
+  assert.deepEqual([pa.tool, pa.plan], ["createPlan", true]);
+  const b = await spawnTask("cursor builds", "stub:cursorask=build", { opts: { agent: "cursor", permissionMode: "acceptEdits" } });
+  const built = await waitFor(async () => {
+    const r = (await replies(b.taskId)).pop();
+    return r && r.state === "done" && r;
+  }, 15000, "the building turn");
+  await waitFor(idle(b.taskId), 10000, "turn over");
+  assert.equal((await runOf(b.taskId)).pendingAsk, undefined, "nothing waits on you");
+  assert.equal(planOf(built).ask.state, "asked", "a plain record of the plan it built on");
+  assert.equal((await summary(b.taskId)).ask, null);
+
+  // Relay on, Bypass: relay approves the plan the turn ended on, tagged as relay's, and the next turn builds it.
+  await relay(true);
+  t0.after(() => relay(false));
+  const r = await spawnTask("cursor relay bypass", "stub:cursorask=plan", { opts: { agent: "cursor", permissionMode: "bypassPermissions" } });
+  await waitFor(statusIs(r.taskId, "ready-for-review"), 20000, "approved and built");
+  assert.equal((await runOf(r.taskId)).pendingAsk, undefined, "nothing waits on you");
+  assert.deepEqual([planOf((await replies(r.taskId))[0]).ask.state, planOf((await replies(r.taskId))[0]).ask.by], ["allowed", "relay"]);
+  assert.match(prompts(r.taskId)[1], /^\[harness\] Relay is on, so Bridge approved your plan\. Build it now/);
+  assert.equal(await modeOf(r.taskId), "bypassPermissions", "no mode to leave");
+  const line = relayLines().find((e) => e.taskId === r.taskId && e.handled === "relay");
+  assert.deepEqual([line.text, line.what, line.ask], ['approved the plan "Download each file once per export (v1)"; building it', "plan", "Download each file once per export (v1)"]);
+  // Relay on, plan mode: the same, and the chat goes to its working mode.
+  const rp = await spawnTask("cursor relay plan", "stub:cursorask=plan", { opts: { agent: "cursor", permissionMode: "plan" } });
+  await waitFor(statusIs(rp.taskId, "ready-for-review"), 20000, "approved and built");
+  assert.equal(await modeOf(rp.taskId), "bypassPermissions");
+  assert.ok(relayLines().some((e) => e.taskId === rp.taskId && e.handled === "relay" && e.text === 'approved the plan "Download each file once per export (v1)"; building in bypassPermissions'));
+});
+
 test("Codex under relay: full access to build in; plan is its own plan mode, approved as it proposes and built on in full access in the same process; a steer goes in through turn/steer; an agent switch moves the mode", async (t0) => {
   await relay(true);
   t0.after(() => relay(false));

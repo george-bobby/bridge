@@ -42,6 +42,7 @@ const tasks = require("./tasks");
 const bus = require("./bus");
 const projects = require("./projects");
 const relay = require("./relay");
+const asks = require("./asks");
 const checkpoint = require("./checkpoint");
 const agents = require("./agents");
 const stuck = require("./stuck");
@@ -561,10 +562,13 @@ async function onJobEnd(e) {
   // A queued follow-up goes in before judging this turn: the worker is about
   // to get another turn, and it will report at the end of that one.
   if (jobs.drain(runId)) return;
-  if (mode === "plan" && result && !failed && approvePlan(runId)) return;
+  // A plan the turn ended on is relay's to approve where relay covers the chat, whatever the mode.
+  const approved = result && !failed ? approvePlan(runId, { msgId, mode }) : false;
+  if (approved === true) return;
   // Cursor's questions and plan, which nobody could answer mid-turn, wait for
-  // you; relay on, Cursor carried on deciding for itself and its plan was approved above.
-  const later = !!(result && !failed && !covered(runId) && jobs.defer(runId, msgId, { planning: mode === "plan" }));
+  // you; relay on, Cursor carried on deciding for itself and its plan was approved above
+  // (one relay couldn't send on waits for you too: a turn never ends on a plan nobody can act on).
+  const later = !!(result && !failed && (!covered(runId) || approved === "failed") && jobs.defer(runId, msgId, { planning: mode === "plan" }));
 
   const changedThisTurn = r && r.hash !== reportHashBefore;
   if (r && r.hash !== meta.reportHash) {
@@ -778,28 +782,46 @@ async function hasWork(meta) {
 }
 
 /**
- * A plan-mode turn of a worker relay covers ended still in plan mode: its
- * plan is in its last reply (Cursor has no live approval, and a Claude,
- * Codex or Devin turn may end without proposing one; a proposed plan comes
- * as ExitPlanMode, approved mid-turn in jobs.js). Bridge approves it: the
- * chat goes to its working mode and builds. False when it isn't relay's to
- * approve, or the chat left plan mode meanwhile.
+ * A turn of a worker relay covers ended on a plan nobody approved: still in
+ * plan mode (its plan in its last reply: a Claude, Codex or Devin turn may
+ * end without proposing one, and a proposed plan comes as ExitPlanMode,
+ * approved mid-turn in jobs.js), or on Cursor's createPlan in any mode
+ * (asks.endsOnPlan: Cursor asks nobody headless, Bypass included). Relay
+ * approves plans, so Bridge does: a plan-mode chat goes to its working mode,
+ * the plan's record says relay approved it, Activity tags it Auto-handled by
+ * Relay, and the next turn builds it. true once that turn is on its way;
+ * "failed" when it couldn't start (all put back: the plan waits for you);
+ * false when it isn't relay's, or there's no plan.
  */
-function approvePlan(taskId) {
+function approvePlan(taskId, { msgId = "", mode = "" } = {}) {
   const run = store.loadRun(taskId);
-  if (!run || !covered(taskId) || store.jobOpts(store.readConfig(), run).permissionMode !== "plan") return false;
-  const mode = jobs.workingMode(taskId, projectOf(taskId), store.jobOpts(store.readConfig(), run).agent);
-  run.opts = { ...run.opts, permissionMode: mode };
+  if (!run || !covered(taskId)) return false;
+  const opts = store.jobOpts(store.readConfig(), run);
+  const planning = mode === "plan" && opts.permissionMode === "plan";
+  const m = msgId ? (run.messages || []).find((x) => x.id === msgId) : null;
+  const step = m ? (planning ? (m.steps || []).filter((s) => s && s.name === "createPlan" && s.ask && s.ask.state === "asked").pop() : asks.endsOnPlan(m)) : null;
+  if (!planning && !step) return false;
+  const was = { mode: run.opts && run.opts.permissionMode, ask: step && { ...step.ask } };
+  const to = planning ? jobs.workingMode(taskId, projectOf(taskId), opts.agent) : "";
+  if (to) run.opts = { ...run.opts, permissionMode: to };
+  if (step) Object.assign(step.ask, { state: "allowed", by: "relay", decidedAt: now() });
   store.saveRun(run);
-  bus.broadcast("run-updated", { runId: taskId });
-  log(`approved the plan; building in ${mode}`, { taskId });
   try {
     jobs.startFollowup(taskId, `[harness] Relay is on, so Bridge approved your plan. Build it now, then update your report.`, { config: store.readConfig(), role: "harness", label: "plan approved", queue: true });
-    return true;
   } catch (e) {
     tasks.appendEvent({ taskId, name: "followup-failed", text: e.message });
-    return false;
+    const back = store.loadRun(taskId);
+    const again = back && step && (back.messages.find((x) => x.id === msgId) || { steps: [] }).steps.find((s) => s && s.ask && s.ask.id === step.ask.id);
+    if (again) again.ask = was.ask;
+    if (back && to) back.opts = { ...back.opts, permissionMode: was.mode };
+    if (back) store.saveRun(back);
+    return "failed";
   }
+  bus.broadcast("run-updated", { runId: taskId });
+  const title = step && step.ask.title ? oneLine(step.ask.title, 100) : "";
+  const did = `approved the plan${title ? ` "${title}"` : ""}; ${to ? `building in ${to}` : "building it"}`;
+  log(did, { taskId, extra: { handled: "relay", what: "plan", ask: title || "the plan", summary: did } });
+  return true;
 }
 
 /* ----------------------------------------------------------------- stuck */
@@ -2221,7 +2243,9 @@ function start() {
   // A live prompt relay took on its own (jobs.onAsk) goes in Activity.
   jobs.events.on("auto", (e) => {
     try {
-      log(e.text, { taskId: e.runId, exact: true });
+      // A question or plan relay settled live is tagged Auto-handled by Relay, as one at a turn's end is.
+      const tag = asks.asked(e.tool) ? { handled: "relay", what: asks.isPlan(e.tool) ? "plan" : "question", summary: e.text } : {};
+      log(e.text, { taskId: e.runId, exact: true, extra: tag });
     } catch {}
   });
   recover();
