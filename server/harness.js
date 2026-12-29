@@ -246,7 +246,7 @@ function outcome(taskId, name, info = {}) {
   // `todos`: the new to-dos' text, which the app says in this outcome's notification, or on their own when it sends none (relay on).
   bus.broadcast("outcome", { taskId, name, status, text, title, needsYou, notify: (!on || skip) && !info.retry, todos: todos.map((t) => oneLine(t.text, 300)) });
   bus.broadcast("inbox", inbox());
-  bus.broadcast("runs", { runs: store.listRunSummaries() });
+  bus.runsChanged();
   if (name === "report") tasks.writeMeta(taskId, { autoRecoveries: 0 });
   else if (resumes) autoRecover(taskId, { restart: !!info.restart }).catch((e) => tasks.appendEvent({ taskId, name: "auto-recover-failed", text: e.message }));
 }
@@ -334,7 +334,7 @@ function release(orch) {
   }
   for (const [taskId, qs] of byTask) announce(taskId, "question", qs);
   bus.broadcast("inbox", inbox());
-  bus.broadcast("runs", { runs: store.listRunSummaries() });
+  bus.runsChanged();
 }
 
 /** What a relay says, minus Inbox ids (new on every report even when the asks are the same). */
@@ -750,7 +750,7 @@ function chatAsked(taskId, text) {
   tasks.appendEvent({ taskId, name: "asked", text: oneLine(tasks.parseAsk(text).question, 300) });
   announce(taskId, "question", [tasks.parseAsk(text).question]);
   bus.broadcast("inbox", inbox());
-  bus.broadcast("runs", { runs: store.listRunSummaries() });
+  bus.runsChanged();
 }
 
 /** A new turn in a chat: what it asked at the end of its last one is moot. */
@@ -926,7 +926,7 @@ function setUp(id, work, done) {
   store.saveRun(run);
   const release = jobs.reserve(id);
   bus.broadcast("message", { runId: id, message: msg });
-  bus.broadcast("runs", { runs: store.listRunSummaries() });
+  bus.runsChanged();
   Promise.resolve()
     .then(work)
     .then(
@@ -948,7 +948,7 @@ function setUp(id, work, done) {
         const msg = store.appendMessage(r, { role: "event", phase: "setup", text: `Couldn't set up its worktree: ${e.message}` });
         store.saveRun(r);
         bus.broadcast("message", { runId: id, message: msg });
-        bus.broadcast("runs", { runs: store.listRunSummaries() });
+        bus.runsChanged();
       },
     )
     .catch((e) => tasks.appendEvent({ taskId: id, name: "start-failed", text: e.message }));
@@ -1040,7 +1040,7 @@ async function spawnTask({ repo, title, brief, branch, unique = false, base = ""
   const begin = (wt) => {
     tasks.appendEvent({ taskId: id, name: "spawned", text: `${t} · ${wt.branch} in ${wt.worktree}${wt.copied ? ` · ${wt.copied} file(s) from .worktreeinclude` : ""}` });
     const state = !start ? "created" : jobs.startTask(id, { config: store.readConfig() }) || !jobs.held() ? "started" : "held";
-    bus.broadcast("runs", { runs: store.listRunSummaries() });
+    bus.runsChanged();
     bus.broadcast("inbox", inbox());
     return state;
   };
@@ -1103,7 +1103,7 @@ async function importChat({ agent, id, project = "", history = require("./histor
   run.project = (project && projects.get(project) ? project : "") || projects.of(run, tasks.readMeta(taskId) || {}) || "";
   store.saveRun(run);
   tasks.appendEvent({ taskId, name: "imported", text: `${label} session ${id}${cwd ? ` in ${cwd}` : ""}` });
-  bus.broadcast("runs", { runs: store.listRunSummaries() });
+  bus.runsChanged();
   return { taskId, existing: false };
 }
 
@@ -1156,7 +1156,7 @@ function readySlack(runId, { words = "", title = "", only = "" } = {}) {
 function startSlackTurn(runId) {
   const run = store.loadRun(runId);
   const state = jobs.startTask(runId, { config: store.readConfig() }) || !jobs.held() ? "started" : "held";
-  bus.broadcast("runs", { runs: store.listRunSummaries() });
+  bus.runsChanged();
   return { taskId: runId, state, worktree: (run.opts || {}).workdir || "" };
 }
 
@@ -1246,7 +1246,7 @@ async function followup(id, raw, { mode = "", schedule = "", by = "", replace = 
   // `/clear` in an orchestrator wipes its chat instead of reaching the agent.
   if (text === "/clear" && projects.isOrchestrator(id)) {
     clear(id);
-    bus.broadcast("runs", { runs: store.listRunSummaries() });
+    bus.runsChanged();
     return { cleared: true };
   }
   // `/compact` typed in the composer compacts for real, whatever the agent.
@@ -1488,7 +1488,7 @@ async function fork(runId, { message = "", files = "now" } = {}) {
   store.appendMessage(run, { role: "event", phase: "fork", text: `Forked from **${name}** ${how}. Your next message carries on from here.` });
   store.saveRun(run);
   tasks.appendEvent({ taskId: id, name: "forked", text: `from ${runId}${wt.adopted ? "" : ` · ${wt.branch} in ${wt.worktree}`}` });
-  bus.broadcast("runs", { runs: store.listRunSummaries() });
+  bus.runsChanged();
   return { taskId: id, worktree: wt.worktree, branch: wt.branch };
 }
 
@@ -1541,7 +1541,7 @@ function plan(taskId, op, args = []) {
   else throw new Error("plan set|add|start|done|skip|clear");
   items = items.slice(0, 50);
   tasks.writeMeta(taskId, { plan: items, planAt: now() });
-  bus.broadcast("runs", { runs: store.listRunSummaries() });
+  bus.runsChanged();
   return items;
 }
 
@@ -1744,7 +1744,7 @@ async function cleanup(taskId, { force = false } = {}) {
   tasks.writeMeta(taskId, { status: "cleaned", cleanedAt: now() });
   closeInbox(taskId);
   tasks.appendEvent({ taskId, name: "cleaned", text: `${meta.worktree} removed; branch ${meta.branch || "?"} kept${killed.length ? `; stopped pids ${killed.join(", ")}` : ""}` });
-  bus.broadcast("runs", { runs: store.listRunSummaries() });
+  bus.runsChanged();
   return { removed: insp.exists, killed, branch: meta.branch };
 }
 
@@ -1797,7 +1797,7 @@ async function archive(id, on = true, { deleteWorktree = false, force = false } 
   const mark = (v, opts) => {
     const archived = store.setArchived(id, v, opts);
     if (tasks.exists(id)) tasks.writeMeta(id, { archived });
-    bus.broadcast("runs", { runs: store.listRunSummaries() });
+    bus.runsChanged();
     return archived;
   };
   let worktree = null;
@@ -2204,7 +2204,7 @@ function recover() {
 
 // A failed lookup or rename must never prevent saving links or finishing a turn.
 async function nameBranch(id) {
-  if (await naming.rename(id, jobs.isRunning).catch(() => false)) bus.broadcast("runs", { runs: store.listRunSummaries() });
+  if (await naming.rename(id, jobs.isRunning).catch(() => false)) bus.runsChanged();
 }
 
 let started = false;

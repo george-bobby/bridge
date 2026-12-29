@@ -73,4 +73,7 @@ function broadcast(event, data) {
   }
 }
 
-module.exports = { subscribe, broadcast, listen, onIdle };
+/** The chat list changed: every chat's summary, as the sidebar shows it. */
+const runsChanged = () => broadcast("runs", { runs: require("./store").listRunSummaries() });
+
+module.exports = { subscribe, broadcast, runsChanged, listen, onIdle };

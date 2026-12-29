@@ -168,7 +168,7 @@ async function startFromText(text, { project, opts, by = "", wait = true } = {})
     if (fresh0) {
       Object.assign(fresh0, { who: about.who, channel: about.channel, text: about.text, userId: about.userId || "" });
       store.saveRun(fresh0);
-      bus.broadcast("runs", { runs: store.listRunSummaries() });
+      bus.runsChanged();
     }
   };
   // One that already ran, or is being set up, opens as it is (spawnSlack would refuse it), your words its next message.
@@ -800,7 +800,7 @@ async function handle(req, res) {
       if (req.method !== "GET") {
         memory.connect();
         bus.broadcast("projects", { projects: all() });
-        bus.broadcast("runs", { runs: store.listRunSummaries() });
+        bus.runsChanged();
       }
       return sendJson(res, 200, { ok: true, ...out });
     } catch (e) {
@@ -918,7 +918,7 @@ async function handle(req, res) {
       const scope = by ? roster.slackScope(by, body.project) : { project: body.project };
       if (scope.why) return sendJson(res, 403, { ok: false, error: scope.why });
       const out = await startFromText(body.text, { project: scope.project, opts: body.opts, by, wait: body.wait !== false });
-      bus.broadcast("runs", { runs: store.listRunSummaries() });
+      bus.runsChanged();
       sendJson(res, 200, { ok: true, ...out });
     } catch (e) {
       fail(res, e.status || 400, e);
@@ -1170,7 +1170,7 @@ async function handle(req, res) {
         const body = await jsonBody(req);
         applyOpts(id, body.opts);
         const out = await harness.spawnSlack(id);
-        bus.broadcast("runs", { runs: store.listRunSummaries() });
+        bus.runsChanged();
         sendJson(res, 200, { ok: true, ...out });
       } catch (e) {
         fail(res, 409, e);
@@ -1220,7 +1220,7 @@ async function handle(req, res) {
       if (!projects.isOrchestrator(id)) return sendJson(res, 409, { ok: false, error: "only an orchestrator chat can be cleared" });
       try {
         harness.clear(id);
-        bus.broadcast("runs", { runs: store.listRunSummaries() });
+        bus.runsChanged();
         return sendJson(res, 200, { ok: true });
       } catch (e) {
         return fail(res, 409, e);
@@ -1249,7 +1249,7 @@ async function handle(req, res) {
             : verb === "fork"
               ? await harness.fork(id, { message: String(body.message || ""), files: body.files === "then" ? "then" : "now" })
               : await harness.resume(id, { note: String(body.note || "").slice(0, 2000), turn: String(body.turn || "") });
-        bus.broadcast("runs", { runs: store.listRunSummaries() });
+        bus.runsChanged();
         return sendJson(res, 200, { ok: true, ...out, message: undefined });
       } catch (e) {
         return fail(res, 409, e);
@@ -1325,7 +1325,7 @@ async function handle(req, res) {
           tasks.writeMeta(id, { title });
           await harness.nameBranch(id);
         } else store.setTitle(id, title);
-        bus.broadcast("runs", { runs: store.listRunSummaries() });
+        bus.runsChanged();
         sendJson(res, 200, { ok: true, title });
       } catch (e) {
         fail(res, 400, e);
@@ -1396,7 +1396,7 @@ async function handle(req, res) {
         const why = outOfScope(body);
         if (why) return sendJson(res, 403, { ok: false, error: why });
         const out = verb === "pin" ? { pinned: store.setPinned(id, !!body.pinned) } : { project: store.setProject(id, String(body.project || "")) };
-        bus.broadcast("runs", { runs: store.listRunSummaries() });
+        bus.runsChanged();
         sendJson(res, 200, { ok: true, ...out });
       } catch (e) {
         fail(res, 400, e);
@@ -1409,7 +1409,7 @@ async function handle(req, res) {
       try {
         const links = store.setLinks(id, await jsonBody(req));
         if (links.linear) await harness.nameBranch(id);
-        bus.broadcast("runs", { runs: store.listRunSummaries() });
+        bus.runsChanged();
         sendJson(res, 200, { ok: true, links });
       } catch (e) {
         fail(res, 400, e);
@@ -1427,7 +1427,7 @@ async function handle(req, res) {
         if (why) return sendJson(res, 403, { ok: false, error: why });
         const pick = store.setStatus(id, body.status);
         if (body.pinned === false) store.setPinned(id, false);
-        bus.broadcast("runs", { runs: store.listRunSummaries() });
+        bus.runsChanged();
         sendJson(res, 200, { ok: true, pick, status: (store.runSummary(id) || {}).status || "" });
       } catch (e) {
         fail(res, 400, e);
@@ -1437,7 +1437,7 @@ async function handle(req, res) {
 
     // Clears the unread dot (on every chat open and leave).
     if (req.method === "POST" && verb === "seen") {
-      if (store.markSeen(id)) bus.broadcast("runs", { runs: store.listRunSummaries() });
+      if (store.markSeen(id)) bus.runsChanged();
       sendJson(res, 200, { ok: true });
       return;
     }
