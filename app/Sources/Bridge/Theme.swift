@@ -682,6 +682,17 @@ extension View {
 
 // MARK: - Native pieces
 
+/// Asks before an action: true when its button (the first, beside Cancel) is clicked.
+@MainActor func confirm(_ title: String, _ info: String = "", button: String, destructive: Bool = false) -> Bool {
+    let a = NSAlert()
+    a.messageText = title
+    a.informativeText = info
+    a.addButton(withTitle: button)
+    a.addButton(withTitle: "Cancel")
+    a.buttons.first?.hasDestructiveAction = destructive
+    return a.runModal() == .alertFirstButtonReturn
+}
+
 /// AppKit's own tooltip (`NSView.toolTip`) on a view behind the control, so
 /// clicks never reach it. SwiftUI's `.help` never showed on the composer's
 /// send and stop buttons; use this where `.help` doesn't show.

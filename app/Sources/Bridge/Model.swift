@@ -1166,12 +1166,7 @@ final class AppModel {
     }
 
     func confirmRemoveProject(_ p: Project) {
-        let a = NSAlert()
-        a.messageText = "Remove \(p.name) from Bridge?"
-        a.informativeText = "Its sessions and files stay; it just leaves the sidebar."
-        a.addButton(withTitle: "Remove")
-        a.addButton(withTitle: "Cancel")
-        if a.runModal() == .alertFirstButtonReturn { Task { await removeProject(p.id) } }
+        if confirm("Remove \(p.name) from Bridge?", "Its sessions and files stay; it just leaves the sidebar.", button: "Remove") { Task { await removeProject(p.id) } }
     }
 
     func removeProject(_ id: String) async {
@@ -1455,13 +1450,9 @@ final class AppModel {
         } else {
             lines.append(serverStale.isEmpty ? "The server keeps running." : "The server keeps running; \(serverStale.joined(separator: " and ")) changed since it started, which a restart applies.")
         }
-        let a = NSAlert()
         let newer = plan["newer"].bool
-        a.messageText = newer ? "Update to v\(plan["latest"].string)?" : "Restart Bridge's server?"
-        a.informativeText = (newer ? "You're on v\(AppModel.version). " : "You're on the latest release, v\(AppModel.version), but the server needs a restart. ") + lines.joined(separator: " ") + accessLine(plan)
-        a.addButton(withTitle: newer ? "Update and relaunch" : "Restart and relaunch")
-        a.addButton(withTitle: "Cancel")
-        if a.runModal() == .alertFirstButtonReturn { update(plan) }
+        let info = (newer ? "You're on v\(AppModel.version). " : "You're on the latest release, v\(AppModel.version), but the server needs a restart. ") + lines.joined(separator: " ") + accessLine(plan)
+        if confirm(newer ? "Update to v\(plan["latest"].string)?" : "Restart Bridge's server?", info, button: newer ? "Update and relaunch" : "Restart and relaunch") { update(plan) }
     }
 
     /// Move the clone and the app to the release, restart the server if what
@@ -1556,13 +1547,7 @@ final class AppModel {
     func stopServer(_ sv: DevServer) async {
         guard !stoppingServers.contains(sv.id) else { return }
         let label = sv.ports.first.map { ":\($0)" } ?? sv.command
-        let a = NSAlert()
-        a.messageText = sv.ports.isEmpty ? "Stop \(sv.command)?" : "Stop the dev server on \(sv.ports.map { ":\($0)" }.joined(separator: ", "))?"
-        a.informativeText = "\(sv.command) (pid \(sv.id)) in \(sv.folder) gets SIGTERM, then SIGKILL if it's still running after 4 seconds."
-        a.addButton(withTitle: "Stop server")
-        a.addButton(withTitle: "Cancel")
-        a.buttons.first?.hasDestructiveAction = true
-        guard a.runModal() == .alertFirstButtonReturn else { return }
+        guard confirm(sv.ports.isEmpty ? "Stop \(sv.command)?" : "Stop the dev server on \(sv.ports.map { ":\($0)" }.joined(separator: ", "))?", "\(sv.command) (pid \(sv.id)) in \(sv.folder) gets SIGTERM, then SIGKILL if it's still running after 4 seconds.", button: "Stop server", destructive: true) else { return }
         stoppingServers.insert(sv.id)
         defer { stoppingServers.remove(sv.id) }
         do {
@@ -2314,13 +2299,7 @@ final class AppModel {
     /// old session closes with it.
     @discardableResult
     func clearChat(_ id: String) async -> Bool {
-        let a = NSAlert()
-        a.messageText = "Clear the orchestrator's chat?"
-        a.informativeText = "Every message goes and its next turn starts a fresh session. Workers and their tasks aren't touched."
-        a.addButton(withTitle: "Clear chat")
-        a.addButton(withTitle: "Cancel")
-        a.buttons.first?.hasDestructiveAction = true
-        guard a.runModal() == .alertFirstButtonReturn else { return false }
+        guard confirm("Clear the orchestrator's chat?", "Every message goes and its next turn starts a fresh session. Workers and their tasks aren't touched.", button: "Clear chat", destructive: true) else { return false }
         var ok = false
         await act {
             try await API.post("/api/runs/\(API.q(id))/clear")
@@ -2361,12 +2340,7 @@ final class AppModel {
                 guard r != .alertThirdButtonReturn else { return }
                 revert = r == .alertFirstButtonReturn
             } else if later > 0 {
-                let a = NSAlert()
-                a.messageText = "Retry from here?"
-                a.informativeText = String(drops.dropFirst())
-                a.addButton(withTitle: "Retry")
-                a.addButton(withTitle: "Cancel")
-                guard a.runModal() == .alertFirstButtonReturn else { return }
+                guard confirm("Retry from here?", String(drops.dropFirst()), button: "Retry") else { return }
             }
             let out = try await API.post("/api/runs/\(API.q(runId))/retry", ["message": message, "revert": revert])
             if out["queued"].bool { self.say("Queued: it retries once Bridge's server has restarted") }

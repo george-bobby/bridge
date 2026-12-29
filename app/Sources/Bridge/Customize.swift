@@ -198,12 +198,7 @@ struct SkillsSettings: View {
     }
 
     func delete(_ s: SkillItem) {
-        let a = NSAlert()
-        a.messageText = s.link.isEmpty ? "Delete the \(s.name) skill?" : "Remove the link to \(s.name)?"
-        a.informativeText = s.link.isEmpty ? "Its folder (\(s.shown)) moves to the Trash, so you can put it back from Finder." : "Only the link in \(s.shown) goes; the skill itself stays in \(s.link)."
-        a.addButton(withTitle: s.link.isEmpty ? "Move to Trash" : "Remove link")
-        a.addButton(withTitle: "Cancel")
-        guard a.runModal() == .alertFirstButtonReturn else { return }
+        guard confirm(s.link.isEmpty ? "Delete the \(s.name) skill?" : "Remove the link to \(s.name)?", s.link.isEmpty ? "Its folder (\(s.shown)) moves to the Trash, so you can put it back from Finder." : "Only the link in \(s.shown) goes; the skill itself stays in \(s.link).", button: s.link.isEmpty ? "Move to Trash" : "Remove link") else { return }
         Task {
             await model.act {
                 try await API.post("/api/customize/skills/delete", ["path": s.dir, "project": project.v])
@@ -563,12 +558,7 @@ struct PluginsSettings: View {
 
     func confirmRemove(_ p: JSON, agent: String, action: String) {
         let who = ["claude": "Claude Code", "codex": "Codex", "devin": "Devin"][agent] ?? agent
-        let a = NSAlert()
-        a.messageText = "\(action == "uninstall" ? "Uninstall" : "Remove") \(p["name"].string)?"
-        a.informativeText = "\(who) removes the plugin and what it adds: its skills, commands, hooks and MCP servers."
-        a.addButton(withTitle: action == "uninstall" ? "Uninstall" : "Remove")
-        a.addButton(withTitle: "Cancel")
-        guard a.runModal() == .alertFirstButtonReturn else { return }
+        guard confirm("\(action == "uninstall" ? "Uninstall" : "Remove") \(p["name"].string)?", "\(who) removes the plugin and what it adds: its skills, commands, hooks and MCP servers.", button: action == "uninstall" ? "Uninstall" : "Remove") else { return }
         // Devin removes by name (`remove`); the id only keeps same-named installs apart in the list.
         act(agent, action, p["remove"].nonEmpty ?? p["id"].string, key: p["id"].string, name: p["name"].string)
     }

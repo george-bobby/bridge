@@ -503,13 +503,7 @@ extension AppModel {
     func bulk(_ action: InboxAction) {
         let items = action == .approve ? routinePrompts : action == .deny ? deniable : recommendable
         guard !items.isEmpty else { return }
-        let a = NSAlert()
-        a.messageText = bulkTitle(action, items)
-        a.informativeText = bulkDetail(action, items)
-        a.addButton(withTitle: action == .approve ? "Approve all" : action == .deny ? "Deny all" : "Answer all")
-        a.addButton(withTitle: "Cancel")
-        a.buttons.first?.hasDestructiveAction = action == .deny
-        guard a.runModal() == .alertFirstButtonReturn else { return }
+        guard confirm(bulkTitle(action, items), bulkDetail(action, items), button: action == .approve ? "Approve all" : action == .deny ? "Deny all" : "Answer all", destructive: action == .deny) else { return }
         let held = heldApprovals.count
         Task {
             await act {

@@ -310,12 +310,7 @@ struct MemoryView: View {
     func discard() { post("discard", done: "Discarded") }
 
     func delete() {
-        let a = NSAlert()
-        a.messageText = "Delete \(name)?"
-        a.informativeText = "Every agent stops seeing it. This can't be undone."
-        a.addButton(withTitle: "Delete")
-        a.addButton(withTitle: "Cancel")
-        if a.runModal() == .alertFirstButtonReturn { post("delete", done: "Deleted") }
+        if confirm("Delete \(name)?", "Every agent stops seeing it. This can't be undone.", button: "Delete") { post("delete", done: "Deleted") }
     }
 }
 
