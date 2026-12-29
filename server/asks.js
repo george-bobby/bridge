@@ -209,4 +209,4 @@ function reply(g, { behavior = "allow", answers = null, message = "" } = {}, { p
   return { text: `Change the plan before I approve it:\n\n${note}\n\nPresent the revised plan when it's ready.`, label: "plan sent back", approve: false, steps: [[planStep.step, "denied", note]] };
 }
 
-module.exports = { QUESTIONS, PLANS, LATER, MAX, isQuestion, isPlan, asked, questions, lift, planTitle, oneLine, unanswered, defer, group, close, reply };
+module.exports = { LATER, MAX, isPlan, asked, questions, lift, planTitle, oneLine, unanswered, defer, group, close, reply };
