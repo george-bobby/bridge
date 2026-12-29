@@ -20,7 +20,6 @@ struct ChatPage: View {
             let w = min(max(g.size.width * model.panelShare, Self.minWidth), g.size.width - Self.mainMin)
             HStack(spacing: 0) {
                 main.frame(maxWidth: .infinity)
-                    .environment(\.panelShown, !model.panelCollapsed && room)
                 if model.panelCollapsed || !room {
                     Rectangle().fill(T.line).frame(width: 1)
                     PanelStrip().frame(width: PaneArea.stripWidth)
@@ -297,25 +296,16 @@ struct GitPage: View {
 
 // MARK: - Explain and Summary over the composer
 
-/// Explain and Summary over a chat's composer, at its right edge. A chat asks
-/// itself, as your message (queued behind a running turn): Explain has it
-/// explain itself in plain words, Summary say where its work stands. The
-/// orchestrator's Explain is about the chat open beside it (`/api/explain`),
-/// and its Summary is the server's catch-up (`/api/brief`) of the last 8
-/// hours, or of the window its chevron picks.
-private struct PanelShownKey: EnvironmentKey { static let defaultValue = false }
-extension EnvironmentValues {
-    /// The orchestrator panel is open beside the chat page's middle.
-    var panelShown: Bool {
-        get { self[PanelShownKey.self] }
-        set { self[PanelShownKey.self] = newValue }
-    }
-}
-
+/// Explain and Summary over a chat's composer, at its right edge, with the
+/// large-context note on the same line. A chat asks itself, as your message
+/// (queued behind a running turn): Explain has it explain itself in plain
+/// words, Summary say where its work stands. The orchestrator's Explain is
+/// about the chat open beside it (`/api/explain`), and its Summary is the
+/// server's catch-up (`/api/brief`) of the last 8 hours, or of the window its
+/// chevron picks.
 struct ChatAsks: View {
     @Environment(AppModel.self) var model
     @Environment(\.paneNarrow) var narrow
-    @Environment(\.panelShown) var panelShown
     let runId: String
 
     static let windows = [("3h", "Summary of the Last 3 Hours"), ("8h", "Summary of the Last 8 Hours"), ("24h", "Summary of the Last 24 Hours"), ("3d", "Summary of the Last 3 Days")]
@@ -331,30 +321,26 @@ struct ChatAsks: View {
 
     var orchestrator: Bool { model.isOrchestratorRun(runId) }
 
-    /// One pair on screen: with the panel open beside a chat, its Explain
-    /// (about the focused chat) and Summary stand for the chat's own, which
-    /// show only while the panel is folded (⇧⌘U and ⇧⌘B still ask the chat
-    /// whose composer has the keys).
-    @ViewBuilder var body: some View {
-        if orchestrator || !panelShown {
+    var body: some View {
+        HStack(spacing: 8.z) {
+            ContextHint(runId: runId)
+            Spacer(minLength: 0)
             HStack(spacing: 6.z) {
-                Spacer(minLength: 0)
-                HStack(spacing: 6.z) {
-                    if orchestrator {
-                        aboutChat
-                        catchUp
-                    } else {
-                        ownExplain
-                        ownSummary
-                    }
+                if orchestrator {
+                    aboutChat
+                    catchUp
+                } else {
+                    ownExplain
+                    ownSummary
                 }
-                .tourAnchor("chat.asks")
             }
-            // In line with the composer's frame (inset 32, 12 in a narrow pane; 8 above it).
-            .padding(.horizontal, narrow ? 12.z : 32.z).padding(.top, 6.z).padding(.bottom, -2.z)
-            .frame(maxWidth: 920.z)
-            .frame(maxWidth: .infinity)
+            .fixedSize()
+            .tourAnchor(Tour.chat("chat.asks", run: runId, model))
         }
+        // In line with the composer's frame (inset 32, 12 in a narrow pane; 8 above it).
+        .padding(.horizontal, narrow ? 12.z : 32.z).padding(.top, 6.z).padding(.bottom, -2.z)
+        .frame(maxWidth: 920.z)
+        .frame(maxWidth: .infinity)
     }
 
     /// A narrow pane shows the icon alone; the tooltip says the rest.

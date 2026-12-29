@@ -1195,8 +1195,9 @@ final class ContextHints: ObservableObject {
     @Published var closed: Set<String> = []
 }
 
-/// Over the composer of an idle chat whose last turn re-read a large context:
-/// every call of a follow-up pays for all of it, so offer a compact or a new task.
+/// Beside Explain and Summary over the composer of an idle chat whose last turn
+/// re-read a large context: every call of a follow-up pays for all of it, so
+/// offer a compact or a new task. The text gives way first in a tight row.
 struct ContextHint: View {
     @Environment(AppModel.self) var model
     let runId: String
@@ -1207,22 +1208,26 @@ struct ContextHint: View {
     var body: some View {
         let used = size
         if used >= Self.threshold && !live && !hints.closed.contains(runId) {
+            let tokens = Fmt.tokens(Int(used))
             HStack(spacing: 8.z) {
-                Image(systemName: "gauge.with.dots.needle.67percent").font(T.ui(11, .medium)).foregroundStyle(T.orange)
-                Text(verbatim: "Each call in this chat re-reads \(Fmt.tokens(Int(used))) tokens. For unrelated work, start a new task.")
-                    .font(T.ui(11.5)).foregroundStyle(T.text2).lineLimit(3)
-                Spacer(minLength: 0)
-                LinkButton("Compact") { Task { await model.compact(runId) } }
-                if !model.isOrchestratorRun(runId) { LinkButton("New task") { model.compose(in: model.contextProject) } }
-                IconButton(icon: "xmark", help: "Hide for this chat", size: B.small) { hints.closed.insert(runId) }
+                HStack(spacing: 6.z) {
+                    Image(systemName: "gauge.with.dots.needle.67percent").font(T.ui(11, .medium)).foregroundStyle(T.orange)
+                    ViewThatFits(in: .horizontal) {
+                        Text(verbatim: "Re-reads \(tokens) tokens per call")
+                        Text(verbatim: "\(tokens) tokens")
+                        Color.clear.frame(width: 0, height: 0)
+                    }
+                    .font(T.ui(11.5)).foregroundStyle(T.text2).lineLimit(1)
+                }
+                .layoutPriority(-1)
+                .tooltip("Each call in this chat re-reads \(tokens) tokens. Compact it, or start a new task for unrelated work.")
+                Group {
+                    LinkButton("Compact") { Task { await model.compact(runId) } }
+                    if !model.isOrchestratorRun(runId) { LinkButton("New task") { model.compose(in: model.contextProject) } }
+                    IconButton(icon: "xmark", help: "Hide for this chat", size: B.small) { hints.closed.insert(runId) }
+                }
+                .fixedSize()
             }
-            .padding(.horizontal, 12.z).padding(.vertical, 6.z)
-            .background(RoundedRectangle(cornerRadius: 9.z, style: .continuous).fill(T.raised.opacity(0.85)))
-            .overlay(RoundedRectangle(cornerRadius: 9.z, style: .continuous).stroke(T.line, lineWidth: 1))
-            .padding(.horizontal, 44.z).padding(.top, 4.z)
-            .frame(maxWidth: 920.z)
-            .frame(maxWidth: .infinity)
-            .transition(.opacity)
         }
     }
 
