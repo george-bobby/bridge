@@ -631,7 +631,7 @@ struct PaneView: View {
     var body: some View {
         ZStack {
             if strip {
-                CollapsedPane(pane: pane, focused: focused)
+                CollapsedPane(pane: pane)
                     .transition(.opacity)
             } else {
                 full.transition(.opacity)
@@ -696,7 +696,6 @@ struct PaneHeader: View {
 
     var titleRow: some View {
         let s = model.sessions.first { $0.id == pane.run }
-        let live = s.map { model.inTurn($0.id) && !model.isAwaiting($0) } ?? false
         return HStack(spacing: 8.z) {
             HStack(spacing: 8.z) {
                 if let s {
@@ -715,13 +714,13 @@ struct PaneHeader: View {
             .onTapGesture { if let j = model.pane(pane.id) { model.focusPane(j) } }
             .onDrag { NSItemProvider(object: PanePayload.tab(pane.run, pane.tab) as NSString) }
             .help("Drag onto another pane's edge to move it")
-            controls(s, live: live)
+            controls(s)
         }
         .padding(.leading, 14.z).padding(.trailing, 8.z)
         .frame(height: 40.z)
     }
 
-    @ViewBuilder func controls(_ s: Session?, live: Bool) -> some View {
+    @ViewBuilder func controls(_ s: Session?) -> some View {
         HStack(spacing: 1) {
             MoreMenu(size: B.small) {
                 if narrow {
@@ -749,7 +748,6 @@ struct PaneHeader: View {
 struct CollapsedPane: View {
     @Environment(AppModel.self) var model
     let pane: Pane
-    let focused: Bool
     @StateObject private var hover = Box(false)
 
     var body: some View {

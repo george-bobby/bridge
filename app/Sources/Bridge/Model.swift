@@ -49,7 +49,6 @@ struct Session: Identifiable, Hashable {
     var restored: Bool { j["restored"].bool }
     var unread: Bool { j["unread"].bool }
     var askedFor: String { j["askedFor"].string }
-    var statusLine: String { task["declared"]["text"].nonEmpty ?? task["phase"].string }
     var worktree: String { task["worktree"].nonEmpty ?? j["workdir"].string }
     var prNumber: String {
         guard let r = prUrl.range(of: #"/pull/(\d+)"#, options: .regularExpression) else { return "" }
