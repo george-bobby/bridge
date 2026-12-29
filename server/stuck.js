@@ -169,4 +169,4 @@ function ended(runId) {
   return !!w && shown(w);
 }
 
-module.exports = { step, list, get, relayed, dismiss, resumed, ended, span, QUIET, QUIET_TOOL, LONG, MIN };
+module.exports = { step, list, get, relayed, dismiss, resumed, ended, span, MIN };

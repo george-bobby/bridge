@@ -54,4 +54,4 @@ function text(woke) {
   return `[harness] ${woke.map((w) => `PR #${w.pr.number}: ${w.news.join("; ")}`).join("; ")}. Carry on toward your definition of done (fix, answer, merge); if nothing is left, update your report and end the turn.`;
 }
 
-module.exports = { look, text, lastReview, FINAL };
+module.exports = { look, text, lastReview };
