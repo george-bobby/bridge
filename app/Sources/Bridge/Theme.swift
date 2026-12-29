@@ -660,6 +660,11 @@ extension View {
         onHover { h in if box.v != h { box.v = h } }
     }
 
+    /// A Menu drawn only by its label (a PickerChip or SelectFace), at its own size.
+    func chipMenu() -> some View {
+        menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+    }
+
     /// The grouped-card surface shared by Settings and Usage.
     func card(radius: CGFloat = 12) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius.z, style: .continuous)

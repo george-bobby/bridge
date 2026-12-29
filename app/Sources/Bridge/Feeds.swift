@@ -280,7 +280,7 @@ struct VercelTeamPicker: View {
         } label: {
             PickerChip(text: current?["name"].string ?? "All teams") { Image(systemName: "person.2").font(T.ui(11, .medium)) }
         }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        .chipMenu()
         .help("Show one team's deployments")
     }
 }

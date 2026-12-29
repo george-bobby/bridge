@@ -1043,7 +1043,7 @@ struct GithubAccountPicker: View {
         } label: {
             PickerChip(text: "") { Image(systemName: "person.crop.circle").font(T.ui(12, .medium)) }
         }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        .chipMenu()
         .help("Read GitHub as all accounts or one")
     }
 
