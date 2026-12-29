@@ -238,7 +238,7 @@ test("demo serves a worker's Changes and the orchestrator's Source Control witho
   assert.ok(["local", "none", "error"].every((s) => shown.some((c) => c.github.state === s && !c.github.pr)), "every state the view handles");
   assert.ok(shown.every((c) => c.github.url === "" || c.github.state === "pr" || c.github.state === "none"), "no link for a commit GitHub doesn't have");
   const big = shown.find((c) => c.filesTotal > c.files.length);
-  assert.deepStrictEqual([big.files.length, big.counted], [1000, false]);
+  assert.deepStrictEqual([big.files.length, big.counted, new Set(big.files.map((f) => f.path)).size], [1000, false, 1000]);
   const twins = shown.find((c) => c.files.filter((f) => f.path.endsWith("/index.ts")).length > 1);
   assert.ok(twins, "files that share a name");
   assert.ok(shown.every((c) => !("diff" in c)));

@@ -14,6 +14,7 @@
 const fs = require("fs");
 const path = require("path");
 const { execFile, spawn } = require("child_process");
+const { StringDecoder } = require("string_decoder");
 const env = require("./env");
 const accounts = require("./accounts");
 const { previews } = require("./previews");
@@ -119,6 +120,7 @@ async function push(dir, account = null) {
   const branch = (await git(["rev-parse", "--abbrev-ref", "HEAD"], dir)).trim();
   if (!branch || branch === "HEAD") throw new Error("not on a branch");
   await git(["push", "-u", "origin", branch], dir, 120000, await accounts.gitEnv(account, dir, ["origin"]));
+  lookups.clear();
   return status(dir);
 }
 
@@ -202,7 +204,7 @@ const SHOW_FILES = 1000;
 const SHOW_WAIT = 6000;
 const PATCH_MAX = 200_000;
 const KIND = { A: "added", C: "added", D: "deleted", R: "renamed" };
-const lookups = new Map(); // `${host}/${repo}@${sha} as ${login}@${its host}` -> { at, ttl, promise }
+const lookups = new Map(); // `${host}/${repo}@${sha} as ${login or active:<login>}` -> { at, ttl, promise }
 
 function commitId(sha) {
   const s = String(sha || "");
@@ -216,7 +218,14 @@ function remoteRepo(url) {
   return m && !/^\.+$/.test(m[3]) ? { host: m[1].toLowerCase(), repo: `${m[2]}/${m[3]}` } : null;
 }
 
-/** The remote HEAD's upstream is on (else origin): its host, and its repo when that host is GitHub's or the account's. */
+/** A remote URL's host, for one that isn't owner/repo on a host (a nested group, an ssh alias); "" for a path. */
+function hostOf(url) {
+  const s = String(url || "").trim();
+  const m = s.match(/^[a-z][a-z0-9+.-]*:\/\/(?:[^@/\s]*@)?([^/:\s]+)/i) || s.match(/^[^@/\s]+@([^/:\s]+):/);
+  return m ? m[1].toLowerCase() : "";
+}
+
+/** The remote HEAD's upstream is on (else origin): whether there is one, its host, and its repo when that host is GitHub's or the account's. */
 async function remoteOf(dir, account) {
   const [upstream, urls] = await Promise.all([
     git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], dir).catch(() => ""),
@@ -229,9 +238,10 @@ async function remoteOf(dir, account) {
   }
   const u = upstream.trim();
   const name = [...remotes.keys()].filter((r) => u.startsWith(`${r}/`)).sort((a, b) => b.length - a.length)[0] || "origin";
-  const r = remoteRepo(remotes.get(name));
-  if (!r) return { host: "", github: null };
-  return { host: r.host, github: r.host === "github.com" || r.host === String((account && account.host) || "") ? r : null };
+  const url = remotes.get(name);
+  const r = remoteRepo(url);
+  if (!r) return { named: !!url, host: hostOf(url), github: null };
+  return { named: true, host: r.host, github: r.host === "github.com" || r.host === String((account && account.host) || "") ? r : null };
 }
 
 /** A description for reading: no HTML comments, <details> wrappers or agent sign-offs, task boxes as ☐/☑, and bounded. */
@@ -306,22 +316,25 @@ function lookupProblem(message, { host, repo }, as, login) {
  * The pull request GitHub ties `sha` to, read as the project's account
  * only (no account: gh's active one): { state: "pr", pr } | "none" (GitHub
  * has the commit, no PR) | "local" (GitHub doesn't have it) | "error".
- * One read per commit and account at a time; kept a minute (a merged PR ten).
+ * The account is checked on every look, cached answer or not; one read per
+ * commit and account at a time, kept a minute (a merged PR ten).
  */
-function pullsOf(hub, sha, account, refresh) {
+async function pullsOf(hub, sha, account, refresh) {
   const login = (account && account.login) || "";
-  const key = `${hub.host}/${hub.repo}@${sha} as ${login}@${(account && account.host) || "github.com"}`;
+  if (login && (account.host || "github.com") !== hub.host) return { state: "error", error: `This project's GitHub account, ${login}, is on ${account.host || "github.com"}, and this checkout's remote is on ${hub.host}.` };
+  let pinned;
+  try {
+    pinned = await accounts.ghEnv(account);
+  } catch (e) {
+    return { state: "error", error: e.message };
+  }
+  // With no account, the answer is gh's active account's: another one active later reads it again.
+  const active = login ? "" : ((await accounts.list()).find((a) => a.active && a.host === hub.host) || {}).login || "";
+  const key = `${hub.host}/${hub.repo}@${sha} as ${login || `active:${active}`}`;
   const hit = lookups.get(key);
   if (!refresh && hit && (!hit.at || Date.now() - hit.at < hit.ttl)) return hit.promise;
-  const as = login || "gh's active account";
+  const as = login || active || "gh's active account";
   const promise = (async () => {
-    if (login && (account.host || "github.com") !== hub.host) return { state: "error", error: `This project's GitHub account, ${login}, is on ${account.host || "github.com"}, and this checkout's remote is on ${hub.host}.` };
-    let pinned;
-    try {
-      pinned = await accounts.ghEnv(account);
-    } catch (e) {
-      return { state: "error", error: e.message };
-    }
     try {
       const list = JSON.parse((await gh(["api", `repos/${hub.repo}/commits/${sha}/pulls`, "--hostname", hub.host], undefined, pinned)) || "[]");
       const p = Array.isArray(list) ? pickPull(list, sha) : null;
@@ -421,34 +434,42 @@ async function show(dir, sha, account = null, { refresh = false, wait = SHOW_WAI
     coAuthors: coAuthorsOf(raw),
     ...changed,
     remote: remote.host,
+    hasRemote: remote.named,
     github,
   };
 }
 
-/** git's output up to `limit` characters: a huge patch is cut, never buffered whole. */
+/** git's output up to `limit` bytes, cut on a whole character: a huge patch is never buffered whole. */
 function gitHead(args, cwd, limit) {
   return new Promise((resolve, reject) => {
     const child = spawn("git", args, { cwd, timeout: 30000 });
-    let out = "";
+    const chunks = [];
+    let bytes = 0;
     let err = "";
-    child.stdout.setEncoding("utf8").on("data", (d) => {
-      out += d;
-      if (out.length > limit) child.kill();
+    child.stdout.on("data", (d) => {
+      chunks.push(d);
+      bytes += d.length;
+      if (bytes > limit) child.kill();
     });
     child.stderr.on("data", (d) => (err += d));
     child.on("error", reject);
-    child.on("close", (code) => (code === 0 || out.length > limit ? resolve(out) : reject(new Error(err.trim().split("\n").slice(-2).join(" ") || `git exited ${code}`))));
+    child.on("close", (code) => {
+      if (code !== 0 && bytes <= limit) return reject(new Error(err.trim().split("\n").slice(-2).join(" ") || `git exited ${code}`));
+      resolve({ text: new StringDecoder("utf8").write(Buffer.concat(chunks).subarray(0, limit)), cut: bytes > limit });
+    });
   });
 }
 
-/** One file's patch in a commit, against its first parent (a rename's old path with it), cut at PATCH_MAX. */
+/** One file's patch in a commit, against its first parent (a rename's old path with it), cut at PATCH_MAX bytes. */
 async function showFile(dir, sha, file, from = "") {
   const id = commitId(sha);
   if (!file) throw new Error("which file?");
   const parents = (await git(["log", "-1", "--format=%P", `${id}^{commit}`, "--"], dir)).trim().split(" ").filter(Boolean);
   const args = parents.length ? ["diff", "--no-color", "--no-ext-diff", "-M", parents[0], id] : ["show", "--no-color", "--no-ext-diff", "--format=", id];
-  const out = await gitHead(["--literal-pathspecs", ...args, "--", ...new Set([from, file].filter(Boolean).map(String))], dir, PATCH_MAX);
-  return { diff: out.slice(0, PATCH_MAX), cut: out.length > PATCH_MAX };
+  const { text, cut } = await gitHead(["--literal-pathspecs", ...args, "--", ...new Set([from, file].filter(Boolean).map(String))], dir, PATCH_MAX);
+  // A rename's old path also names whatever now sits under it as a folder: keep the pair's own section (all of it when git quoted the name).
+  const own = from ? text.split(/^(?=diff --git )/m).filter((x) => x.slice(0, x.indexOf("\n")).endsWith(` b/${file}`)) : [];
+  return { diff: own.length ? own.join("") : text, cut };
 }
 
 /** `gh pr create` for the folder's branch, as `account` when the project has one; returns the PR URL. */
@@ -462,6 +483,7 @@ async function openPr(dir, { title, body, draft }, account = null) {
   const out = await gh(args, dir, { ...(await accounts.gitEnv(account, dir, ["origin"])), ...(await accounts.ghEnv(account)) });
   const url = (out.match(/https:\/\/github\.com\/\S+\/pull\/\d+/) || [])[0];
   if (!url) throw new Error(out || "gh didn't return a PR link");
+  lookups.clear();
   return url;
 }
 
@@ -530,8 +552,9 @@ function shapeActivity(pr, inline, head = null) {
 
 const PR_KEY = /^https:\/\/github\.com\/([A-Za-z0-9-]+)\/([A-Za-z0-9_.-]+)\/pull\/(\d+)/;
 
-/** Bridge just changed these PRs (sources.prChanged): their activity is read again. */
+/** Bridge just changed these PRs (sources.prChanged): their activity, and what GitHub said about any commit, is read again. */
 function forget(urls = []) {
+  lookups.clear();
   for (const u of urls) {
     const m = String(u || "").match(PR_KEY);
     if (m) activityCache.delete(m[0]);

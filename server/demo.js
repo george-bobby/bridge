@@ -2000,7 +2000,7 @@ const DEMO_COMMITS = [
 // What a picked commit shows: its files ([path, kind, +, −, renamed from]),
 // message body and the PR GitHub ties it to (DEMO_PULLS, in the REST API's
 // shape), else what GitHub said: nothing, not there yet, or unreachable.
-const generated = Array.from({ length: 1448 }, (_, i) => [`src/generated/payments/${["models", "requests", "responses", "webhooks"][i % 4]}/${["Card", "Wallet", "Refund", "Dispute", "Payout", "Mandate"][i % 6]}${Math.floor(i / 24)}.ts`, "modified", 4, 4]);
+const generated = Array.from({ length: 1448 }, (_, i) => [`src/generated/payments/${["models", "requests", "responses", "webhooks"][i % 4]}/${["Card", "Wallet", "Refund", "Dispute", "Payout", "Mandate"][Math.floor(i / 4) % 6]}${Math.floor(i / 24)}.ts`, "modified", 4, 4]);
 const DEMO_SHOWN = {
   "3d7a0c4": { github: { state: "local" }, body: "The drawer showed an empty list and a disabled Checkout button.\nIt now says the cart is empty and links back to the catalog.", files: [["src/cart/Drawer.tsx", "modified", 14, 9], ["src/cart/EmptyState.tsx", "added", 32, 0], ["src/styles/cart.css", "modified", 6, 1]] },
   e91d2a7: { pr: 482, files: CHANGED.worker },
@@ -2114,6 +2114,7 @@ const changes = {
       additions: counted ? all.reduce((n, x) => n + x[2], 0) : 0,
       deletions: counted ? all.reduce((n, x) => n + x[3], 0) : 0,
       remote: "github.com",
+      hasRemote: true,
       github: { host: "github.com", repo: "acme/storefront", url: ["pr", "none"].includes(found.state) ? `https://github.com/acme/storefront/commit/${full}` : "", ...found },
     };
   },

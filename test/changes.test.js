@@ -19,6 +19,7 @@ process.env.BRIDGE_DATA_DIR = path.join(tmp, "data");
 process.env.BRIDGE_ENV_FILE = path.join(tmp, "none.env");
 const env = require("../server/env");
 const changes = require("../server/changes");
+const accounts = require("../server/accounts");
 
 const ID = ["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"];
 const git = (cwd, ...a) => execFileSync("git", [...ID, ...a], { cwd, stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
@@ -256,9 +257,17 @@ test("a picked commit: message, files and its PR read as the project's account, 
   fs.mkdirSync(path.join(repo, "gen"));
   for (let i = 0; i < 1200; i++) fs.writeFileSync(path.join(repo, "gen", `f${i}.ts`), `export const v${i} = ${i};\n`);
   fs.writeFileSync(path.join(repo, "huge.txt"), "x".repeat(120) + "\n".repeat(1) + ("y".repeat(99) + "\n").repeat(3000));
+  fs.writeFileSync(path.join(repo, "cjk.txt"), "中\n".repeat(50_000));
   git(repo, "add", ".");
   git(repo, "commit", "-qm", "Generate the client");
   const big = git(repo, "rev-parse", "HEAD");
+  commit(repo, "notes.txt", "n\n".repeat(5), "Add notes");
+  git(repo, "mv", "notes.txt", "notes.md");
+  fs.mkdirSync(path.join(repo, "notes.txt"));
+  fs.writeFileSync(path.join(repo, "notes.txt", "extra.txt"), "e\n");
+  git(repo, "add", ".");
+  git(repo, "commit", "-qm", "Move the notes, and a folder where they were");
+  const moved2 = git(repo, "rev-parse", "HEAD");
   commit(repo, "local.txt", "l\n", "Only here");
   const local = git(repo, "rev-parse", "HEAD");
 
@@ -268,9 +277,12 @@ test("a picked commit: message, files and its PR read as the project's account, 
   const answers = path.join(tmp, "fake-gh-show.json");
   fs.mkdirSync(bin, { recursive: true });
   const pr = (number, state, o = {}) => ({ number, title: `PR ${number}`, body: "", html_url: `https://github.com/acme/shop/pull/${number}`, state, merged_at: null, draft: false, user: { login: "alex" }, head: { ref: `b${number}` }, base: { ref: "main" }, ...o });
+  const answer = (patch) => fs.writeFileSync(answers, JSON.stringify({ ...JSON.parse(fs.readFileSync(answers, "utf8")), ...patch }));
   fs.writeFileSync(
     answers,
     JSON.stringify({
+      active: "alex",
+      signedOut: [],
       [rows]: { seen: ["tok-work", ""], pulls: [pr(15, "open"), pr(12, "closed", { merged_at: "2026-01-01T00:00:00Z", merge_commit_sha: rows, body: "Rows render lazily.\r\n\r\n- [x] unit\r\n- [ ] e2e\r\n\r\n<!-- template -->\r\n<details><summary>Numbers</summary>\r\n\r\n60 fps\r\n</details>\r\n\r\n🤖 Generated with [Claude Code](https://claude.com/claude-code)\r\n\r\nCo-Authored-By: Claude <noreply@anthropic.com>" })] },
       [root]: { seen: ["tok-work"], pulls: [] },
       [renamed]: { seen: ["tok-work"], pulls: [], sleep: 1200 },
@@ -283,9 +295,13 @@ const fs = require("fs");
 const a = process.argv.slice(2);
 const token = process.env.GH_TOKEN || "";
 fs.appendFileSync(${JSON.stringify(log)}, token + "|" + a.join(" ") + "\\n");
-if (a[0] === "auth" && a[1] === "token") {
-  const t = { alex: "tok-alex", "alex-work": "tok-work" }[a[a.indexOf("--user") + 1]];
-  if (!t) process.exit(1);
+const state = JSON.parse(fs.readFileSync(${JSON.stringify(answers)}, "utf8"));
+if (a[0] === "auth" && a[1] === "status") {
+  process.stdout.write(JSON.stringify({ hosts: { "github.com": ["alex", "alex-work"].map((login) => ({ login, active: login === state.active, state: "success" })) } }));
+} else if (a[0] === "auth" && a[1] === "token") {
+  const user = a[a.indexOf("--user") + 1];
+  const t = { alex: "tok-alex", "alex-work": "tok-work" }[user];
+  if (!t || state.signedOut.includes(user)) process.exit(1);
   process.stdout.write(t + "\\n");
 } else if (a[0] === "api") {
   const m = a[1].match(/^repos\\/acme\\/shop\\/commits\\/([0-9a-f]+)\\/pulls$/);
@@ -296,15 +312,18 @@ if (a[0] === "auth" && a[1] === "token") {
 } else process.exit(1);
 `;
   fs.writeFileSync(path.join(bin, "gh"), script, { mode: 0o755 });
-  const saved = [env.extraPath, env.shellPath, process.env.GH_TOKEN];
+  const saved = [env.extraPath, env.shellPath, process.env.GH_TOKEN, process.env.BRIDGE_GH, Date.now];
   t.after(() => {
-    [env.extraPath, env.shellPath] = saved;
-    if (saved[2] === undefined) delete process.env.GH_TOKEN;
-    else process.env.GH_TOKEN = saved[2];
+    [env.extraPath, env.shellPath, , , Date.now] = saved;
+    for (const [k, v] of [["GH_TOKEN", saved[2]], ["BRIDGE_GH", saved[3]]]) {
+      if (v === undefined) delete process.env[k];
+      else process.env[k] = v;
+    }
   });
   env.extraPath = bin;
   env.shellPath = "";
   delete process.env.GH_TOKEN;
+  process.env.BRIDGE_GH = path.join(bin, "gh");
   const work = { login: "alex-work", host: "github.com" };
   const calls = () => fs.readFileSync(log, "utf8").split("\n").filter((l) => l.includes("|api "));
 
@@ -328,14 +347,28 @@ if (a[0] === "auth" && a[1] === "token") {
   const blind = await changes.show(repo, rows, { login: "alex", host: "github.com" });
   assert.deepStrictEqual([blind.github.state, blind.github.error, blind.github.url], ["error", "alex can't see acme/shop on github.com. In Settings › Projects, pick a GitHub account that can.", ""]);
   assert.deepStrictEqual(calls().map((l) => l.split("|")[0]), ["tok-alex"]);
-  // No account: gh's active one, with no token of Bridge's.
+  // No account: gh's active one, with no token of Bridge's; its answer is kept as that account's.
+  fs.writeFileSync(log, "");
+  await accounts.list({ refresh: true });
   assert.strictEqual((await changes.show(repo, rows, null)).github.pr.number, 12);
-  assert.strictEqual(calls().pop().split("|")[0], "");
+  assert.strictEqual((await changes.show(repo, rows, null)).github.pr.number, 12);
+  assert.deepStrictEqual(calls().map((l) => l.split("|")[0]), [""], "read once");
+  answer({ active: "alex-work" });
+  await accounts.list({ refresh: true });
+  await changes.show(repo, rows, null);
+  assert.strictEqual(calls().length, 2, "another active account reads it again");
   // gh signed out of the project's account: said so, and nothing is read as another.
   fs.writeFileSync(log, "");
   const ghost = await changes.show(repo, rows, { login: "ghost", host: "github.com" });
   assert.match(ghost.github.error, /This project's GitHub account, ghost, isn't signed in to gh on github\.com, and Bridge won't use another one/);
   assert.strictEqual(calls().length, 0);
+  // The project's account signed out after its PR was cached (the token's cache gone too): said so, not the cached PR.
+  answer({ signedOut: ["alex-work"] });
+  Date.now = () => saved[4]() + 6 * 60_000;
+  assert.match((await changes.show(repo, rows, work)).github.error, /This project's GitHub account, alex-work, isn't signed in to gh on github\.com/);
+  Date.now = saved[4];
+  answer({ signedOut: [] });
+  await accounts.tokenFor("alex-work");
   // An account on another host is never used for github.com.
   fs.writeFileSync(log, "");
   const elsewhere = await changes.show(repo, rows, { login: "alex-work", host: "ghe.acme.dev" });
@@ -348,6 +381,11 @@ if (a[0] === "auth" && a[1] === "token") {
   assert.deepStrictEqual(first.files, [{ path: "README.md", kind: "added", additions: 1, deletions: 0 }]);
   const mine = await changes.show(repo, local, work);
   assert.deepStrictEqual([mine.github.state, mine.github.url, mine.github.pr], ["local", "", undefined]);
+  // Pushed (or a PR opened, merged): what GitHub said about every commit is read again.
+  answer({ [local]: { seen: ["tok-work"], pulls: [] } });
+  assert.strictEqual((await changes.show(repo, local, work)).github.state, "local", "kept a minute");
+  changes.forget([]);
+  assert.strictEqual((await changes.show(repo, local, work)).github.state, "none");
 
   // A rename keeps its old path; a merge lists what it brought in against its first parent.
   const moved = await changes.show(repo, renamed, work, { wait: 200 });
@@ -362,7 +400,7 @@ if (a[0] === "auth" && a[1] === "token") {
   // A commit past SHOW_FILES lists the first ones only, without line counts.
   const t0 = Date.now();
   const gen = await changes.show(repo, big, work);
-  assert.deepStrictEqual([gen.files.length, gen.filesTotal, gen.counted, gen.additions], [1000, 1201, false, 0]);
+  assert.deepStrictEqual([gen.files.length, gen.filesTotal, gen.counted, gen.additions], [1000, 1202, false, 0]);
   assert.ok(gen.files.every((f) => !("additions" in f)));
   assert.ok(Date.now() - t0 < 5000, `${Date.now() - t0} ms`);
 
@@ -371,6 +409,11 @@ if (a[0] === "auth" && a[1] === "token") {
   assert.match((await changes.showFile(repo, root, "README.md")).diff, /^\+\+\+ b\/README\.md\n@@ -0,0 \+1 @@\n\+# Shop$/m);
   const huge = await changes.showFile(repo, big, "huge.txt");
   assert.deepStrictEqual([huge.cut, huge.diff.length], [true, 200_000]);
+  const cjk = await changes.showFile(repo, big, "cjk.txt");
+  assert.ok(cjk.cut && Buffer.byteLength(cjk.diff) <= 200_000 && Buffer.byteLength(cjk.diff) > 199_990 && !cjk.diff.includes("\uFFFD"), "cut at 200 KB of bytes, on a whole character");
+  const pair = await changes.showFile(repo, moved2, "notes.md", "notes.txt");
+  assert.match(pair.diff, /rename from notes\.txt\nrename to notes\.md/);
+  assert.doesNotMatch(pair.diff, /extra\.txt/, "only the renamed pair, not what now sits under its old name");
   assert.deepStrictEqual(await changes.showFile(repo, rows, ":(glob)**"), { diff: "", cut: false }, "pathspec magic is a literal name");
   await assert.rejects(changes.show(repo, "HEAD; rm -rf /"), /not a commit id/);
   await assert.rejects(changes.show(repo, "abcdef1234"), /This checkout has no commit abcdef1234/);
@@ -379,7 +422,13 @@ if (a[0] === "auth" && a[1] === "token") {
   fs.writeFileSync(log, "");
   git(repo, "remote", "set-url", "origin", "https://gitlab.com/acme/shop.git");
   const lab = await changes.show(repo, rows, work);
-  assert.deepStrictEqual([lab.github, lab.remote, lab.subject], [null, "gitlab.com", "Grid rows (#12)"]);
+  assert.deepStrictEqual([lab.github, lab.remote, lab.hasRemote, lab.subject], [null, "gitlab.com", true, "Grid rows (#12)"]);
+  git(repo, "remote", "set-url", "origin", "https://gitlab.com/acme/web/shop.git");
+  assert.deepStrictEqual([(await changes.show(repo, rows, work)).remote], ["gitlab.com"], "a nested group still names its host");
+  git(repo, "remote", "set-url", "origin", "/srv/git/shop.git");
+  const path_ = await changes.show(repo, rows, work);
+  assert.deepStrictEqual([path_.github, path_.remote, path_.hasRemote], [null, "", true]);
   git(repo, "remote", "remove", "origin");
-  assert.deepStrictEqual([(await changes.show(repo, rows, work)).remote, calls().length], ["", 0]);
+  const none = await changes.show(repo, rows, work);
+  assert.deepStrictEqual([none.remote, none.hasRemote, calls().length], ["", false, 0]);
 });

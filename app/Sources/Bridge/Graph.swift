@@ -394,9 +394,11 @@ struct CommitDetail: View {
         VStack(alignment: .leading, spacing: 8.z) {
             Text(title).font(T.ui(17, .semibold)).foregroundStyle(T.text)
                 .fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
-            FlowRows(spacing: 6) {
-                byline
-                ForEach(Array(row["refs"].array.prefix(3).enumerated()), id: \.offset) { _, r in RefMarker(ref: r, color: T.text2) }
+            byline
+            if !row["refs"].array.isEmpty {
+                FlowRows(spacing: 6) {
+                    ForEach(Array(row["refs"].array.prefix(3).enumerated()), id: \.offset) { _, r in RefMarker(ref: r, color: T.text2) }
+                }
             }
         }
     }
@@ -414,7 +416,7 @@ struct CommitDetail: View {
             Text(author).font(T.ui(12, .medium)).foregroundStyle(T.text2).lineLimit(1)
             if !with.isEmpty { Text("with \(with.joined(separator: ", "))").font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1) }
             if at > 0 {
-                Text("\(Fmt.day(at)), \(Fmt.time(at))").font(T.ui(12)).foregroundStyle(T.text3)
+                Text("\(Fmt.day(at)), \(Fmt.time(at))").font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1)
                     .help(stamp)
             }
         }
@@ -487,7 +489,9 @@ struct CommitDetail: View {
                 Text(github["error"].string).font(T.ui(12)).foregroundStyle(T.text2).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
                 LinkButton("Retry", action: retry)
             }
-        default: note("network.slash", remote.isEmpty ? "No remote: this checkout's history is its own" : "The remote is on \(remote), not GitHub: no pull request to show")
+        default:
+            if !data["hasRemote"].bool { note("network.slash", "No remote: this checkout's history is its own") }
+            else { note("network.slash", remote.isEmpty ? "The remote isn't on GitHub: no pull request to show" : "The remote is on \(remote), not GitHub: no pull request to show") }
         }
     }
 
