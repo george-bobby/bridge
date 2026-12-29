@@ -384,6 +384,7 @@ enum Delta {
             let ok = edit((b["i"] ?? .null).int) { st in
                 st["detail"] = b["detail"] ?? .null
                 if let raw = b["raw"] { st["raw"] = raw }
+                if let ask = b["ask"] { st["ask"] = ask }
             }
             if !ok { return nil }
         } else if case .obj(let b) = d["blockResult"] {

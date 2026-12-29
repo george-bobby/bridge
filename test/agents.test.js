@@ -490,6 +490,62 @@ test("Cursor's to-dos (updateTodos, TODO_STATUS_*) reach the task list as TodoWr
   assert.deepEqual(use.input.todos.map((t) => [t.id, t.content, t.status]), [["1", "Fix the exhaustive switch", "in_progress"], ["2", "Rebase and push", "pending"], ["3", "Old idea", "cancelled"], ["4", "Read the CI log", "completed"]]);
 });
 
+test("Cursor's edits reach the transcript as their file and diff, never the whole file: long ones cut to whole lines, failures in Cursor's words", () => {
+  const ad = agents.adapter("cursor");
+  const file = "/w/tests/test_invoice_export.py";
+  const blocks = (...evs) => evs.flatMap((e) => ad.line(JSON.stringify(e))).flatMap((e) => (e.message && Array.isArray(e.message.content) ? e.message.content : []));
+  const started = (id, streamContent) => ({ type: "tool_call", subtype: "started", call_id: id, tool_call: { editToolCall: { args: { path: file, streamContent } } } });
+  const completed = (id, streamContent, result) => ({ type: "tool_call", subtype: "completed", call_id: id, tool_call: { editToolCall: { args: { path: file, streamContent }, result } } });
+  // As Cursor's success carries it: the whole file before and after, beside the diff.
+  const whole = Array.from({ length: 300 }, (_, i) => `def test_case_${i}(): pass`).join("\n");
+  const success = (diffString, linesAdded, linesRemoved) => ({ success: { path: file, linesAdded, linesRemoved, diffString, beforeFullFileContent: whole, afterFullFileContent: whole, message: "Wrote the file" } });
+  const header = `--- a/tests/test_invoice_export.py\n+++ b/tests/test_invoice_export.py\n`;
+
+  // Six in a row on one file, each its own: the second is the seven-line one whose row opened empty.
+  const sent = ["@dataclass", "class FakeBucket:", "    objects: dict = field(default_factory=dict)", "    uploads: int = 0", "", "    def put(self, data):", "        self.uploads += 1"].join("\n");
+  const diff = `${header}@@ -8,2 +8,9 @@\n def test_export_writes_bundle(tmp_path):\n${sent.split("\n").map((l) => `+${l}`).join("\n")}\n-    pass\n     assert bundle.exists()`;
+  const [use, done, result] = blocks(started("e2", sent), completed("e2", sent, success(diff, 7, 1)));
+  assert.deepEqual([use.type, use.name, use.id, use.input], ["tool_use", "Edit", "e2", { file_path: file, streamContent: sent }], "while it runs, the text it sends");
+  assert.deepEqual([done.type, done.id, done.input], ["tool_use", "e2", { file_path: file, added: 7, removed: 1, diff }], "done: its diff, the step's input again");
+  assert.deepEqual([result.type, result.tool_use_id, result.is_error, result.content], ["tool_result", "e2", false, `Edited ${file}: +7 -1`]);
+  const other = blocks(started("e3", "    pass"), completed("e3", "    pass", success(`${header}@@ -20 +20 @@\n-    return 1\n+    pass`, 1, 1)));
+  assert.equal(other[1].input.diff.split("\n").at(-1), "+    pass", "the next edit to the same file has its own diff");
+  assert.ok(![use, done, result, ...other].some((b) => JSON.stringify(b).includes("def test_case_")), "the whole file is never kept");
+
+  // A long new edit: its text and its diff cut to the whole lines that fit jobs.js's 4000.
+  const rows = Array.from({ length: 160 }, (_, i) => `    ("invoice_${i}.csv", ${i * 7}, "EUR"),`);
+  const long = ["CASES = [", ...rows, "]"].join("\n");
+  const longDiff = `${header}@@ -40,0 +40,162 @@\n${long.split("\n").map((l) => `+${l}`).join("\n")}`;
+  const [first, last] = blocks(started("e5", long), completed("e5", long, success(longDiff, 162, 0)));
+  for (const [b, key, text] of [[first, "streamContent", long], [last, "diff", longDiff]]) {
+    const raw = JSON.stringify(b.input);
+    assert.ok(raw.length <= 4000, `${key}: ${raw.length} characters`);
+    assert.ok(raw.length > 3800, "as much as fits");
+    const kept = b.input[key].split("\n");
+    assert.ok(text.startsWith(`${b.input[key]}\n`), "whole lines from the start");
+    assert.equal(kept.length + b.input.cut, text.split("\n").length, "cut counts the lines left out");
+  }
+  assert.deepEqual([last.input.added, last.input.removed], [162, 0]);
+
+  // Counts Cursor leaves out come from the diff's hunks, not its file header.
+  assert.deepEqual(blocks(completed("e6", "x", { success: { path: file, diffString: `${header}@@ -1 +1,2 @@\n-a\n+b\n+c` } }))[0].input, { file_path: file, added: 2, removed: 1, diff: `${header}@@ -1 +1,2 @@\n-a\n+b\n+c` });
+  // Nothing changed: an empty diff. Lines changed but no diff sent: the text it sent.
+  const [same, said] = blocks(completed("e7", "import pytest", { success: { path: file, linesAdded: 0, linesRemoved: 0, afterFullFileContent: whole } }));
+  assert.deepEqual([same.input, said.content, said.is_error], [{ file_path: file, added: 0, removed: 0, diff: "" }, `No changes to ${file}`, false]);
+  assert.deepEqual(blocks(completed("e8", "import pytest", { success: { path: file, linesAdded: 1, linesRemoved: 0 } }))[0].input, { file_path: file, added: 1, removed: 0, streamContent: "import pytest" });
+
+  // What didn't go through fails in Cursor's words, leaving the text it sent as the input.
+  const failed = (id, result) => blocks(completed(id, "x", result));
+  assert.deepEqual(failed("f1", { rejected: { path: file, reason: "The user rejected this edit" } }).map((b) => [b.type, b.is_error, b.content]), [["tool_result", true, "Rejected: The user rejected this edit"]]);
+  assert.equal(failed("f2", { error: { path: file, error: "The string to replace was not found in the file" } })[0].content, "The string to replace was not found in the file");
+  assert.equal(failed("f3", { fileNotFound: { path: file } })[0].content, `File not found: ${file}`);
+  assert.equal(failed("f4", { writePermissionDenied: { path: file, error: "", isReadonly: true } })[0].content, `Permission denied writing ${file}`);
+
+  // A deleted file's result is what happened, not what it held.
+  const del = blocks({ type: "tool_call", subtype: "completed", call_id: "d1", tool_call: { deleteToolCall: { args: { path: file }, result: { success: { path: file, deletedFile: file, fileSize: "9000", prevContent: whole } } } } });
+  assert.deepEqual(del.map((b) => [b.is_error, b.content]), [[false, `Deleted ${file}`]]);
+});
+
 test("Codex and Devin run protocol servers; Cursor streams partial output", () => {
   assert.deepEqual(agents.command("devin", { workdir: "/w", model: "swe-2-1-max" }), { bin: "devin", args: ["acp", "--process-model", "in-process", "--model", "swe-2-1-max"], rpc: true });
   assert.deepEqual(agents.command("devin", { workdir: "/w" }).args, ["acp", "--process-model", "in-process"]);

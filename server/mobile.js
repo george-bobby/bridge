@@ -457,24 +457,20 @@ async function decide(form, device) {
   const pick = String(form.get("pick") || "").trim();
   const note = String(form.get("note") || "").trim();
   const said = action === "defer" ? tomorrow() : action !== "answer" ? "" : pick && note ? `${pick}\n${note}` : pick || note;
-  await harness.decide(id, { answer: said.slice(0, 8000), action });
+  // Answered or dismissed here, Activity's line is harness.decide's, tagged as yours with this device.
+  await harness.decide(id, { answer: said.slice(0, 8000), action, via: device.name });
   bus.broadcast("inbox", harness.inbox());
   const q = `"${clip(tasks.parseAsk(d.text).question, 100, "…")}"`;
   if (action === "todo") {
     record(d.taskId, device, `moved ${q} to To-dos`);
     return "Moved to To-dos";
   }
-  if (action === "dismiss") {
-    record(d.taskId, device, `${d.kind === "action" ? "declined" : "dismissed"} ${q}`);
-    return d.kind === "action" ? "Declined" : "Dismissed";
-  }
+  if (action === "dismiss") return d.kind === "action" ? "Declined" : "Dismissed";
   if (action === "defer") {
     record(d.taskId, device, `put off ${q} until tomorrow`);
     return "It comes back tomorrow";
   }
-  const out = { resume: ["resumed the session", "Resumed"], action: [`approved ${q}`, "Approved"] }[d.kind] || [`answered ${q} with ${clip(said, 120, "…")}`, "Answer sent"];
-  record(d.taskId, device, out[0]);
-  return out[1];
+  return { resume: "Resumed", action: "Approved" }[d.kind] || "Answer sent";
 }
 
 /** A to-do ticked off: done, or decided. */
@@ -482,9 +478,7 @@ function done(form, device) {
   const key = String(form.get("key") || "");
   const t = tasks.todos().find((x) => x.key === key && !x.done);
   if (!t) throw new Error("That one was already ticked off.");
-  tasks.doneTodo(key);
-  bus.broadcast("inbox", harness.inbox());
-  record(t.taskId, device, `ticked off "${clip(tasks.parseAsk(t.text).question, 100, "…")}"`);
+  harness.tickOff(key, { via: device.name });
   return "Ticked off";
 }
 

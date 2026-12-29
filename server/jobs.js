@@ -71,6 +71,7 @@ const roster = require("./roster");
 const commonRules = require("./rules");
 const checkpoint = require("./checkpoint");
 const relay = require("./relay");
+const asks = require("./asks");
 const suggest = require("./suggest");
 const { json, clip, readJson, writeJson } = require("./text");
 const versions = require("./versions");
@@ -411,6 +412,7 @@ function automationBlock(project) {
     a.decide && "- Small decisions: take your recommended option and list it under Open questions instead of asking; still ask for anything costly to reverse.",
     !a.rebase && "- Rebase: optional in this project; rebase onto `origin/main` only to resolve conflicts.",
     (a.review || a.resolve || a.merge) && "- Waiting: never sleep or poll for CI or a review. After pushing, update your report and end the turn: Bridge starts your next one when the PR's checks finish or a review lands.",
+    project && project.relay === true && "- Relay: what's left of your PR's follow-through (CI to watch or re-run, a rebase, a merge) is the orchestrator's: list it under Notes, never For you.",
   ].filter(Boolean);
   if (!lines.length) return "";
   const outward = project && project.linear === "none" ? "Slack or new threads" : "Slack, Linear or new threads";
@@ -418,13 +420,16 @@ function automationBlock(project) {
 }
 
 /** One line for a project's GitHub account and Linear team, or "". A "none"
- *  pick adds the no-Linear line instead of the team clause. */
+ *  pick adds the no-Linear line instead of the team clause; an account gh is
+ *  signed out of says that its GitHub work fails (accounts.sessionEnv). */
 function identityLine(project) {
   const g = project && project.github;
   const li = project && project.linear;
   if (!g && !li) return "";
   const parts = [
-    g && `commits, \`gh\` and pushes already run as GitHub \`${g.login}\` (don't switch gh accounts or set git user)`,
+    g && (env.demo || accounts.token(g.login, g.host || "github.com")
+      ? `commits, \`gh\` and pushes already run as GitHub \`${g.login}\` (don't switch gh accounts or set git user)`
+      : `commits run as GitHub \`${g.login}\`, but gh isn't signed in to it, so gh and pushes fail until ${env.slackUserName} runs \`gh auth login\` (say so under For you; never use another account)`),
     li && li !== "none" && `its Linear team is \`${li}\` (issues, keys and branch names)`,
   ].filter(Boolean);
   return [
@@ -516,6 +521,13 @@ function ready(run) {
 
 function launch(run, { prompt: ask, kind, config, label, sender }) {
   ready(run);
+  // A turn that starts before Cursor's questions or plan are answered moves
+  // the chat on: they're settled, never brought back (asks.js).
+  const left = kind !== "compact" && asks.group(run);
+  if (left) {
+    asks.close(left, "cancelled", "Moved on: the chat carried on before an answer");
+    delete run.pendingAsk;
+  }
   const role = roleOf(run);
   const opts = store.jobOpts(config, run);
   const workdir = resolveWorkdir(run);
@@ -1923,6 +1935,11 @@ function wire(child, runId, msgId, kind, gate = null) {
     }
     // Past the step cap (CAP.steps) it has no transcript row, but it still waits on an answer: the Inbox has it.
 
+    // AskUserQuestion and ExitPlanMode are the two the UI renders as
+    // something other than allow/deny, so their payloads are lifted out of
+    // the whole input (server/asks.js) rather than left for the app to go
+    // looking for in the clipped raw.
+    const lifted = asks.lift(tool, input);
     const ask = {
       id: askId,
       requestId: ev.request_id,
@@ -1930,11 +1947,10 @@ function wire(child, runId, msgId, kind, gate = null) {
       display: String(req.display_name || tool),
       detail,
       description: String(req.description || ""),
-      // AskUserQuestion and ExitPlanMode are the two the UI renders as
-      // something other than allow/deny, so their payloads are lifted out of
-      // the raw input rather than left for the app to go looking for.
-      questions: tool === "AskUserQuestion" ? (input.questions || []).slice(0, 4) : null,
-      plan: tool === "ExitPlanMode" ? String(input.plan || "").slice(0, 20000) : "",
+      questions: lifted && lifted.questions ? lifted.questions : null,
+      plan: lifted && lifted.plan ? lifted.plan : "",
+      ...(lifted && lifted.title ? { title: lifted.title } : {}),
+      ...(lifted && lifted.clipped ? { clipped: true } : {}),
       raw: JSON.stringify(input).slice(0, 4000),
       suggestions: Array.isArray(req.permission_suggestions) ? req.permission_suggestions : [],
       blockedPath: String(req.blocked_path || ""),
@@ -1983,7 +1999,7 @@ function wire(child, runId, msgId, kind, gate = null) {
     // one piece of run state a reload has to find, because the app cannot
     // rebuild a question it never saw and the session will wait forever.
     commit((m, run) => {
-      run.pendingAsk = { id: askId, msgId, tool, summary: askSummary(ask), askedAt: ask.askedAt };
+      run.pendingAsk = { id: askId, msgId, tool, summary: askSummary(ask), askedAt: ask.askedAt, ...(ask.questions ? { questions: ask.questions.length } : {}), ...(asks.isPlan(tool) ? { plan: true } : {}) };
     });
 
     // Everything the app needs to raise a notification without going back
@@ -2399,17 +2415,23 @@ function wire(child, runId, msgId, kind, gate = null) {
           const known = block.id ? toolStep.get(block.id) : undefined;
           const detail = describeTool(block);
           const raw = rawInput(block.name, block.input);
+          // Cursor's questions and plan, from the whole input: they wait for
+          // you once the turn has ended (`defer`), never live.
+          const lifted = asks.LATER.has(block.name) ? asks.lift(block.name, block.input) : null;
+          const later = lifted && { id: `${msgId}-${block.id || "call"}`, tool: block.name, ...lifted, state: "asked", askedAt: Math.floor(Date.now() / 1000) };
           if (known !== undefined) {
+            let ask = null;
             patch(() => {
               const step = stepAt(known);
               if (step) {
                 step.detail = detail;
                 step.raw = raw;
+                if (later && (!step.ask || step.ask.state === "asked")) ask = step.ask = later;
               }
             });
-            push({ blockDetail: { i: known, detail, raw } });
+            push({ blockDetail: { i: known, detail, raw, ...(ask ? { ask } : {}) } });
           } else {
-            const i = addStep({ kind: "tool", name: block.name, detail, id: block.id || "", raw });
+            const i = addStep({ kind: "tool", name: block.name, detail, id: block.id || "", raw, ...(later ? { ask: later } : {}) });
             if (i >= 0 && block.id) toolStep.set(block.id, i);
             const j = running.get(runId);
             if (j) j.openTool = block.name || "tool";
@@ -2628,6 +2650,7 @@ function wire(child, runId, msgId, kind, gate = null) {
     setImmediate(() =>
       events.emit("end", {
         runId,
+        msgId: job.msgId,
         kind,
         role: job.role,
         why,
@@ -2715,7 +2738,7 @@ function wire(child, runId, msgId, kind, gate = null) {
 function askSummary(ask) {
   if (ask.tool === "AskUserQuestion") {
     const q = (ask.questions || [])[0];
-    return q ? String(q.question) : "a question for you";
+    return q ? asks.oneLine(q.question, 120) : "a question for you";
   }
   if (ask.tool === "ExitPlanMode") return "approve the plan?";
   let detail = String(ask.detail || ask.description || "");
@@ -2738,9 +2761,8 @@ function askSummary(ask) {
  */
 function answerAsk(runId, askId, decision) {
   const job = running.get(runId);
-  if (!job) throw new Error("nothing is running in this chat");
-  const entry = job.asks.get(askId);
-  if (!entry) throw new Error("that question has already been answered");
+  const entry = job && job.asks.get(askId);
+  if (!entry) return answerLater(runId, askId, decision || {});
   const behavior = decision && decision.behavior === "allow" ? "allow" : "deny";
   const answers =
     behavior === "allow" && decision.answers && typeof decision.answers === "object"
@@ -2759,6 +2781,81 @@ function answerAsk(runId, askId, decision) {
     message: String((decision && decision.message) || "").slice(0, 2000),
   });
   return { ok: true, behavior };
+}
+
+/**
+ * Cursor's questions and plan from a finished turn, waiting on you
+ * (asks.defer): the harness calls it once the turn has ended and nothing
+ * else went on in the chat (no queued message, no relay to decide). The
+ * chat reads as needing you until an answer or a later turn settles it.
+ * Returns the run's `pendingAsk`, or null when nothing waits.
+ */
+function defer(runId, msgId, { planning = false } = {}) {
+  if (running.has(runId)) return null;
+  const run = store.loadRun(runId);
+  const m = run && (run.messages || []).find((x) => x.id === msgId);
+  if (!m || m.role !== "assistant" || m.state !== "done") return null;
+  const p = asks.defer(m, { planning });
+  if (!p) return null;
+  run.pendingAsk = p;
+  store.saveRun(run);
+  bus.broadcast("run-updated", { runId });
+  bus.broadcast("runs", { runs: store.listRunSummaries() });
+  // The app's notification and the browser Inbox: as a live ask's, marked `later`.
+  bus.broadcast("ask", { runId, msgId, ask: { id: p.id, tool: p.tool, later: true }, who: run.who || "", channel: run.channel || "", summary: p.summary, later: true });
+  return p;
+}
+
+/**
+ * Answer what a Cursor turn left waiting (`defer`): your answers, an approved
+ * plan or one sent back go to its session as your next message (asks.reply
+ * says it), once: the group is settled before the turn starts, so a second
+ * click finds nothing. `dismiss` settles it with nothing sent. An approved
+ * plan builds in the chat's working mode, as a live approval does. A turn
+ * that couldn't start puts it all back as it was.
+ */
+function answerLater(runId, askId, decision, config = store.readConfig()) {
+  const run = store.loadRun(runId);
+  const g = asks.group(run);
+  if (!g || g.p.id !== askId) throw new Error("that question has already been answered, or the chat moved on");
+  if (running.has(runId)) throw new Error("a turn is running in this chat: answer once it ends");
+  const behavior = ["allow", "deny", "dismiss"].includes(decision.behavior) ? decision.behavior : "allow";
+  const settled = () => {
+    bus.broadcast("run-updated", { runId });
+    bus.broadcast("runs", { runs: store.listRunSummaries() });
+  };
+  if (behavior === "dismiss") {
+    asks.close(g, "cancelled", "Dismissed");
+    delete run.pendingAsk;
+    store.saveRun(run);
+    settled();
+    return { ok: true, behavior };
+  }
+  const opts = store.jobOpts(config, run);
+  const r = asks.reply(g, decision, { planning: opts.permissionMode === "plan" });
+  const before = { mode: run.opts && run.opts.permissionMode, asks: g.steps.map(({ step }) => ({ ...step.ask })) };
+  const at = Math.floor(Date.now() / 1000);
+  for (const [step, state, answer] of r.steps) Object.assign(step.ask, { state, answer, decidedAt: at });
+  delete run.pendingAsk;
+  const mode = r.approve && opts.permissionMode === "plan" ? workingMode(runId, projectOf(run), opts.agent || "claude", config) : "";
+  if (mode) run.opts = { ...run.opts, permissionMode: mode };
+  store.saveRun(run);
+  try {
+    startFollowup(runId, r.text, { config, label: r.label, role: "user" });
+  } catch (e) {
+    const back = store.loadRun(runId);
+    const m = back && back.messages.find((x) => x.id === g.p.msgId);
+    if (m) {
+      g.steps.forEach(({ i }, k) => m.steps[i] && (m.steps[i].ask = before.asks[k]));
+      back.pendingAsk = g.p;
+      if (mode) back.opts = { ...back.opts, permissionMode: before.mode };
+      store.saveRun(back);
+    }
+    settled();
+    throw e;
+  }
+  settled();
+  return { ok: true, behavior, ...(mode ? { mode } : {}) };
 }
 
 /** Imported chats whose current turn carries Bridge's instructions inline. */
@@ -2787,6 +2884,9 @@ function describeTool(block) {
       return String(i.description || i.prompt || "").slice(0, 160);
     case "Skill":
       return String(i.skill || "");
+    case "ExitPlanMode":
+    case "createPlan":
+      return asks.planTitle(i);
     default: {
       const first = Object.values(i)[0];
       return typeof first === "string" ? first.slice(0, 160) : "";
@@ -2982,6 +3082,7 @@ module.exports = {
   startFollowup,
   ride,
   answerAsk,
+  defer,
   stop,
   isRunning,
   reserve,

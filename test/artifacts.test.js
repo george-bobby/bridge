@@ -227,10 +227,10 @@ test("a worker shows a chart: the card lands in its reply, the same file keeps o
   assert.equal((await api("POST", `/api/runs/${t.taskId}/artifact`, { path: path.join(REPO, "README.txt") })).status, 400);
 
   // Explain's built-in prompt asks the orchestrator for words only.
-  assert.equal((await api("POST", "/api/explain", { orchestrator: "orchestrator", runId: t.taskId })).runId, "orchestrator");
+  assert.equal((await api("POST", "/api/explain", { orchestrator: "orchestrator" })).runId, "orchestrator");
   const orch = () => api("GET", "/api/runs/orchestrator").then((r) => r.run);
-  const asked = await waitFor(async () => (await orch()).messages.find((m) => m.role === "user" && /^Explain chat/.test(m.text)), 10000, "the explain message");
-  assert.ok(asked.text.endsWith("5. Open questions, if any."), asked.text);
+  const asked = await waitFor(async () => (await orch()).messages.find((m) => m.role === "relay" && /^\[harness\] EXPLAIN/.test(m.text)), 10000, "the explain message");
+  assert.ok(asked.text.endsWith("say so plainly if there's none."), asked.text);
   assert.doesNotMatch(asked.text, /also make one|artifact <file>/);
   await waitFor(async () => !(await api("GET", "/api/state")).jobs.running.includes("orchestrator"), 15000, "explain's turn to end");
   // An orchestrator's `bridge artifact` is refused, saying who draws instead, and leaves no card.

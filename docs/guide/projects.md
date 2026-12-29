@@ -38,12 +38,12 @@ A project with no chats yet opens on an empty page with Ask the orchestrator: th
 
 ### Explain and Summary
 
-Two buttons above the orchestrator's message box ask it for one of two things:
+Two buttons above the orchestrator's message box ask it about its own project's work, or every project's for the Default orchestrator. A worker open beside it doesn't change what they cover.
 
-- **Explain** (`⇧⌘U`): the chat you have open, in plain words: what it is, whether a PR is open and ready, the fix and where it lives in the code, what users see change, and open questions. It runs your own `/explain` skill or command when the orchestrator is on Claude Code and has one, else Bridge's built-in version. It's off on a project's page, where no chat is open.
-- **Summary** (`⇧⌘B`): where things stand right now and a catch-up on a stretch of time, 8 hours by default. Bridge gathers what needs you, your to-dos, what each worker is doing and what moved, and the orchestrator sums it up. The arrow beside it picks how far back: Summary of the Last 3 Hours, 8 Hours, 24 Hours or 3 Days. Typing `/brief 24h` does the same.
+- **Explain** (`⇧⌘U`): the project's work in plain words: for each piece of work, what it is and why it matters, whether its PR is open and ready, and what users will see change, then what's open or waiting on you.
+- **Summary** (`⇧⌘B`): where things stand right now and a catch-up on a stretch of time, 8 hours by default. Bridge gathers what needs you, your to-dos, what each worker is doing and what moved in that project, and the orchestrator sums it up. The arrow beside it picks how far back: Summary of the Last 3 Hours, 8 Hours, 24 Hours or 3 Days. Typing `/brief 24h`, or a schedule that sends it, does the same.
 
-Hover either one to see exactly what it sends. The keys ask the orchestrator while you type in its message box, or when no chat is open; in a chat they ask the chat. A worker's message box has the same two buttons, which ask the worker itself (see [Workers and sessions](workers.md)).
+Hover either one to see exactly what it sends. The keys ask the orchestrator while you type in its message box, or when no chat is open; in a worker they ask the worker. A worker's message box has the same two buttons, which ask the worker itself (see [Workers and sessions](workers.md)).
 
 `/clear` in the orchestrator's message box (or Clear Chat… in its menu) starts it over with an empty chat, once you confirm. `/compact` shrinks its context instead (see [Tokens and usage](tokens.md)).
 
@@ -67,7 +67,7 @@ Settings › Projects lists every project. Pick one in the Project settings head
 
 - **Orchestrator** (Default: Settings › Agents › New sessions start with): the agent and model the project's orchestrator runs on, picked from the same list as the chat's model picker. Picking an agent or model in the orchestrator's own composer changes this setting too, and the other way round; on another agent the orchestrator switches on its next turn with a handoff briefing.
 - **Workers** (Default: the same): the agent and model the project's new workers start on. A worker started with its own agent or model (New task's picker, the orchestrator's `--agent` and `--agent-model`) keeps that one, and changing this never moves a worker mid-task.
-- **GitHub account**: workers in the project commit, push and use `gh` as this account. Your active `gh` account doesn't change.
+- **GitHub account** (Default: gh's active account, named in the menu, and your Git settings): the one account the project's Git and GitHub work runs as, its workers' and orchestrator's and what Bridge does for it: commits, fetch, pull, push and sync in Source Control, new worktrees, pull requests and merges. Commits use the account's GitHub noreply address, never your email. GitHub's default SSH addresses (`git@github.com:…`) go over https as the account; a remote with its own SSH identity (a `~/.ssh/config` alias, an organization's SSH certificate) keeps it. Your active `gh` account doesn't change, and other projects aren't affected. If gh is signed out of the account, the row says so in red and anything that reaches GitHub stops with the fix (`gh auth login`, or pick another account) instead of using another account; commits and other local work go on.
 - **Linear team**: the team for the project's issues and branch names. None takes the project off Linear entirely: no tickets, and every Linear step drops out of its workers' and orchestrator's prompts.
 - **Orchestrator's MCP servers** and **Workers' MCP servers** (Default: Settings › Servers): which MCP servers the project's Claude sessions load. Each one's tool names ride on every call, so load only what the project uses; the row shows what the choice costs a call.
 

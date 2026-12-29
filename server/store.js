@@ -577,9 +577,11 @@ function settleInterrupted() {
     const run = readJson(path.join(RUNS_DIR, f), null);
     if (!run || !run.runId) continue;
     if (seed) seed[f.slice(0, -5)] = run.seenAt || 0;
-    let dirty = !!run.pendingAsk;
+    // A live ask died with its session; Cursor's questions and plan (asks.js `later`) wait on you, not on a process.
+    const later = run.pendingAsk && run.pendingAsk.later ? run.pendingAsk : null;
+    let dirty = !!run.pendingAsk && !later;
     let stopped = false;
-    delete run.pendingAsk;
+    if (!later) delete run.pendingAsk;
     if (run.imported && Array.isArray(run.messages) && require("./history").tidy(run.messages)) dirty = true;
     if (run.action === "running") {
       run.action = "error";
@@ -606,7 +608,7 @@ function settleInterrupted() {
         dirty = true;
       }
       for (const st of Array.isArray(m.steps) ? m.steps : []) {
-        if (st.ask && st.ask.state === "pending") {
+        if (st.ask && st.ask.state === "pending" && !(later && st.ask.id === later.id)) {
           st.ask.state = "cancelled";
           dirty = true;
         }
@@ -775,11 +777,17 @@ function summariseRun(run) {
     // at boot by settleInterrupted().
     awaiting: !!(run.pendingAsk && run.pendingAsk.id),
     askedFor: (run.pendingAsk && run.pendingAsk.summary) || "",
+    // What it waits on, for the Inbox's row: a permission, questions (how many), a plan; `later`: Cursor's, after its turn.
+    ask: run.pendingAsk && run.pendingAsk.id ? askOf(run.pendingAsk) : null,
     live,
     lastText: said ? String(said.text).slice(0, 160) : "",
     // Every artifact it showed (`bridge artifact`), once each with its latest card's title: the Artifacts page.
     artifacts: artifactsOf(messages),
   };
+}
+
+function askOf(p) {
+  return { id: p.id, tool: p.tool || "", questions: Number(p.questions) || 0, plan: !!p.plan, later: !!p.later, askedAt: p.askedAt || 0 };
 }
 
 function artifactsOf(messages) {

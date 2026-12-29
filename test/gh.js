@@ -10,7 +10,8 @@
  * accounts it lists, and `api repos/<slug>` says whether that account can
  * see it (a 404 when not). $FAKE_GH_STATE, a JSON file when it exists, gives a
  * listed PR its checks and reviews: { <url>: { head, checks, counts: { pass,
- * fail, pending }, reviews: [{ by, at, state }] } }. No GH_TOKEN is the active account, alex. Every graphql and `pr list` call is appended to $FAKE_GH_LOG.
+ * fail, pending }, reviews: [{ by, at, state }] } }. `pr create` opens #99 in acme/web as that account.
+ * No GH_TOKEN is the active account, alex. Every graphql, `pr list` and `pr create` call is appended to $FAKE_GH_LOG.
  */
 const ACCOUNTS = { alex: { id: 7, name: "Alex Rivera", email: "alex@example.com", token: "tok-alex" }, "alex-work": { id: 42, name: "", email: null, token: "tok-work" } };
 const DAY = 86400_000;
@@ -79,9 +80,17 @@ if (has("auth", "status")) {
   }
   process.stdout.write(JSON.stringify({ full_name: slug, private: !!r.visible, permissions: { admin: false, push: false, pull: true } }));
 } else if (has("auth", "git-credential", "get")) {
-  const hit = byToken();
-  if (!hit) process.exit(1);
+  // As gh does: GH_TOKEN, whatever it holds, else the active account's.
+  const hit = process.env.GH_TOKEN ? byToken() || ["x-access-token", { token: process.env.GH_TOKEN }] : ["alex", ACCOUNTS.alex];
   process.stdout.write(`protocol=https\nhost=github.com\nusername=${hit[0]}\npassword=${hit[1].token}\n`);
+} else if (has("pr", "create")) {
+  const me = process.env.GH_TOKEN ? (byToken() || [])[0] : "alex";
+  if (process.env.FAKE_GH_LOG) require("fs").appendFileSync(process.env.FAKE_GH_LOG, JSON.stringify({ as: me || "nobody", kind: "pr create" }) + "\n");
+  if (!me) {
+    process.stderr.write("HTTP 401: Bad credentials (https://api.github.com/graphql)\n");
+    process.exit(1);
+  }
+  process.stdout.write(`${GH}/web/pull/99\n`);
 } else if (has("pr", "list")) {
   const me = process.env.GH_TOKEN ? (byToken() || [])[0] : "alex";
   const repo = a[a.indexOf("--repo") + 1];
