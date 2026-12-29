@@ -142,13 +142,19 @@ struct StepList: View {
     /// Its turn is still running.
     var live = false
     var full = false
+    /// Only these rows (a long reply's row of the transcript, `TranscriptWindow.Row`).
+    var only: Range<Int>? = nil
+    /// Off inside a lazy stack, which can only guess a nested one's height;
+    /// the transcript splits a long reply into rows of its own instead.
+    var lazy = true
 
     var body: some View {
         let groups = full ? StepGroup.each(steps) : StepGroup.of(steps, tasks: tasks, live: live)
-        if groups.count > 12 {
-            // A long reply's rows are built as they scroll into view: one with
-            // a couple of hundred tool calls stalled the transcript every time
-            // it came on screen.
+        if let r = only {
+            rows(Array(groups[r.clamped(to: groups.indices)]))
+        } else if lazy && groups.count > 12 {
+            // A long subagent's rows are built as they scroll into view: one
+            // with a couple of hundred tool calls stalled its tab every time.
             LazyVStack(alignment: .leading, spacing: 10.z) { rows(groups) }
         } else {
             rows(groups)
@@ -161,7 +167,7 @@ struct StepList: View {
             case .one(let i): StepView(step: steps[i], runId: runId, tasks: tasks, live: live, closedEdits: !full).equatable()
             case .fold(let r):
                 // One view either way, so a fold you opened stays open when the tour starts; the open chat is read only while the chat tour points at a fold.
-                ToolFold(steps: Array(steps[r]), runId: runId, tasks: tasks, live: live).equatable()
+                ToolFold(steps: Array(steps[r]), runId: runId, tasks: tasks, live: live, lazy: lazy).equatable()
                     .tourAnchor(Walkthrough.shared.anchors.contains("chat.fold") ? Tour.chat("chat.fold", run: runId, model) : "")
             }
         }
@@ -175,13 +181,15 @@ struct ToolFold: View, Equatable {
     let runId: String
     var tasks: [JSON] = []
     var live = false
+    /// Off in the transcript, as `StepList.lazy`.
+    var lazy = true
     @StateObject private var open = Box(false)
     @StateObject private var hover = Box(false)
 
     /// Snapshot page `tools-open`: the next fold to appear opens.
     @MainActor static var snapshotOpen = false
 
-    static func == (a: ToolFold, b: ToolFold) -> Bool { a.steps == b.steps && a.runId == b.runId && a.tasks == b.tasks && a.live == b.live }
+    static func == (a: ToolFold, b: ToolFold) -> Bool { a.steps == b.steps && a.runId == b.runId && a.tasks == b.tasks && a.live == b.live && a.lazy == b.lazy }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10.z) {
@@ -229,7 +237,7 @@ struct ToolFold: View, Equatable {
 
     var list: some View {
         Group {
-            if steps.count > 12 {
+            if lazy && steps.count > 12 {
                 LazyVStack(alignment: .leading, spacing: 10.z) { rows }
             } else {
                 VStack(alignment: .leading, spacing: 10.z) { rows }

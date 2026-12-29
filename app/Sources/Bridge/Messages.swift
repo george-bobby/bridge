@@ -13,7 +13,12 @@ import SwiftUI
 
 @MainActor final class MessageNav: ObservableObject {
     /// The topmost visible message, from the scroll view.
-    @Published var top: Int?
+    @Published private(set) var top: Int?
+    /// The row at the top, as the scroll position has it: a long reply's
+    /// later row has an id of its own (`partID`), which `top` reads as its message.
+    var topRow: Int? {
+        didSet { let t = topRow.map(Self.message); if top != t { top = t } }
+    }
     @Published var atBottom = true
     /// The chat's first message is laid out with its top in view: nothing above.
     @Published private(set) var atTop = false
@@ -72,7 +77,7 @@ import SwiftUI
         }
         // A cleared chat: nothing stepped to survives it.
         if let t = pinned, t >= count { pinned = nil }
-        if let t = top, t >= count { top = nil }
+        if let t = top, t >= count { topRow = nil }
         syncTop()
         let refs = box.prompts
         guard refs != promptRefs else { return }
@@ -112,10 +117,44 @@ import SwiftUI
     func toEnd(_ proxy: ScrollViewProxy? = nil, count n: Int? = nil) {
         let n = n ?? count
         guard let p = proxy ?? self.proxy, n > 0 else { return }
-        let go = { p.scrollTo(n - 1, anchor: .bottom) }
+        // A long reply's last row, else the last message.
+        let end = window.endID.map { Self.message($0) == n - 1 ? $0 : n - 1 } ?? n - 1
+        let go = { p.scrollTo(end, anchor: .bottom) }
         go()
-        DispatchQueue.main.async { go() }
+        // Not over a jump to a message made since.
+        DispatchQueue.main.async { [weak self] in if self?.pinned == nil { go() } }
     }
+
+    /// Rewrapped to a new width (Details, the panel, a split): every row
+    /// above the end changes height, which the bottom anchor alone doesn't
+    /// follow, so back to the end once the width is in, and again (a few
+    /// times at most) while nothing of the chat is on screen: the rows above
+    /// placed by guessed heights can leave the view past the last one.
+    func resized() {
+        guard following, pinned == nil, !userScrolling else { return }
+        retries = 3
+        settle()
+    }
+    func shownChanged(_ ids: [Int]) {
+        shownNone = ids.isEmpty && count > 0
+        if shownNone, retries > 0 { retries -= 1; settle() }
+    }
+    /// Unless you moved on since (a jump, a hand scroll): to the end, then
+    /// again a beat later if nothing is on screen yet, which no visibility
+    /// change would report when nothing was on screen before either.
+    private func settle() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.following, self.pinned == nil, !self.userScrolling else { return }
+            self.toEnd()
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.15) { [weak self] in
+                guard let self, self.shownNone, self.retries > 0 else { return }
+                self.retries -= 1
+                self.settle()
+            }
+        }
+    }
+    private var retries = 0
+    private var shownNone = false
 
     func scrolledByHand() {
         if pinned != nil { pinned = nil }
@@ -203,7 +242,7 @@ import SwiftUI
         // rows above `top` for the scroll position to hold the view under.
         pinned = t
         following = t == nil
-        if top != nil { top = nil }
+        if topRow != nil || top != nil { topRow = nil }
         // Lay out from the target on (loaded by now), or the end alone, then
         // scroll once those rows are there, unless a newer jump has pinned
         // its own target since: two must not trade the layout back and forth.
@@ -222,7 +261,7 @@ import SwiftUI
         DispatchQueue.main.async { [weak self] in
             guard let self, self.pinned == i else { return }
             proxy.scrollTo(i, anchor: .top)
-            self.top = i
+            self.topRow = i
             self.syncTop()
         }
         guard lit else { return }
@@ -244,6 +283,11 @@ import SwiftUI
         let text = Session.plain(raw).replacingOccurrences(of: "\n", with: " ")
         return text.count > limit ? String(text.prefix(limit - 1)) + "…" : text
     }
+
+    /// A long reply's later rows (`TranscriptWindow.rows`), apart from the
+    /// messages' own ids, and the message a row belongs to.
+    static func partID(_ i: Int, _ k: Int) -> Int { -(i * 1024 + k) - 1 }
+    static func message(_ id: Int) -> Int { id >= 0 ? id : (-id - 1) / 1024 }
 
     /// The end of a chat, cheap to read on every token: how many messages,
     /// and the last one's id, steps and text so far.
@@ -351,6 +395,57 @@ struct WheelWatch: NSViewRepresentable {
         let f = box.from + Self.start(box.messages, before: box.messages.count, full: full)
         from = box.total == 0 ? nil : f
         return f
+    }
+
+    /// A row of the transcript's lazy stack: a message, or `steps`, a run of
+    /// a long reply's step rows (`AssistantMessage.part` each). A reply drawn
+    /// as a lazy stack of its own inside one row got a height the outer stack
+    /// could only guess, thousands of points off and changing with what it
+    /// had drawn, so the end landed past every row: the chat sat blank until
+    /// a click, after opening or a width change.
+    struct Row: Identifiable, Equatable {
+        let id: Int
+        let message: Int
+        var steps: Range<Int>? = nil
+        var first = true
+        var last = true
+    }
+
+    /// The row the chat ends with (`MessageNav.toEnd`).
+    private(set) var endID: Int?
+    private var parts: [String: (m: JSON, live: Bool, full: Bool, n: Int)] = [:]
+
+    /// The rows from message `from` on; `live` the reply still running.
+    func rows(_ box: RunBox, from: Int, full: Bool, live: String?) -> [Row] {
+        let msgs = box.messages, lo = box.from
+        var out: [Row] = []
+        for i in from..<box.total {
+            let m = msgs[i - lo]
+            let n = steps(m, full: full, live: m["id"].string == live)
+            guard n > AssistantMessage.part else { out.append(Row(id: i, message: i)); continue }
+            let k = (n + AssistantMessage.part - 1) / AssistantMessage.part
+            for j in 0..<k {
+                // The last open-ended: a count read a change late never drops a step row.
+                out.append(Row(id: j == 0 ? i : MessageNav.partID(i, j), message: i, steps: j * AssistantMessage.part..<(j == k - 1 ? Int.max : (j + 1) * AssistantMessage.part), first: j == 0, last: j == k - 1))
+            }
+        }
+        endID = out.last?.id
+        return out
+    }
+
+    /// How many step rows a reply draws (0 for anything else, and for a
+    /// reply with earlier versions, drawn whole), read again only when the
+    /// message changed: an unchanged one is the copy held, which compares at
+    /// its first pointer (`AppModel.load`).
+    private func steps(_ m: JSON, full: Bool, live: Bool) -> Int {
+        guard m["role"].string == "assistant", m["versions"].array.isEmpty else { return 0 }
+        let steps = m["steps"].array
+        guard steps.count > AssistantMessage.part else { return steps.count }
+        let id = m["id"].string
+        if let c = parts[id], c.live == live, c.full == full, c.m == m { return c.n }
+        let n = full ? steps.count : StepGroup.of(steps, tasks: m["tasks"].array, live: live).count
+        parts[id] = (m, live, full, n)
+        return n
     }
 
     /// Lay out from message `i` on (loaded already); true when that changed

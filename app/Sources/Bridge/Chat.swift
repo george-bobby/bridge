@@ -367,12 +367,12 @@ private struct TranscriptScroll: View {
                     }
                     let who = run["who"].string, channel = run["channel"].string
                     let lastTurn = messages.lastIndex { $0["role"].string == "assistant" }.map { lo + $0 } ?? -1
-                    ForEach(from..<total, id: \.self) { i in
+                    ForEach(window.rows(box, from: from, full: full, live: model.turns[runId]?["id"].string)) { r in
                         // Equatable: while a reply streams only its own
                         // message re-renders, not every one above it.
-                        MessageView(m: messages[i - lo], who: who, channel: channel, runId: runId, last: i == lastTurn, full: full)
+                        MessageView(m: messages[r.message - lo], who: who, channel: channel, runId: runId, last: r.message == lastTurn, full: full, steps: r.steps, first: r.first, end: r.last)
                             .equatable()
-                            .background(FlashMark(flash: nav.flash, index: i))
+                            .background(FlashMark(flash: nav.flash, index: r.first ? r.message : -1))
                     }
                 }
                 .scrollTargetLayout()
@@ -388,16 +388,21 @@ private struct TranscriptScroll: View {
             // stack never drew counted a guessed height of hundreds of points.
             .contentMargins(.top, 28.z, for: .scrollContent)
             .contentMargins(.bottom, 62.z, for: .scrollContent)
-            // Opens at the end, laying out the last rows first. Opened at the
-            // top and then scrolled down, it placed the end by its guess at
-            // every row above, thousands of points off with a long reply
-            // among them: the view sat past the last row, blank until a
-            // click, with `atBottom` true all the same.
+            // Opens at the end, laying out the last rows first, and keeps
+            // the end where it is when sizes change: streaming text, a new
+            // step, rows measured other than guessed.
+            // Scrolled to the last row by `toEnd` instead, it went by the
+            // guessed heights of every row above, and could land past the
+            // last one, blank until a click, `atBottom` true all the same.
+            // Away from the end, the scroll position keeps your place.
             .defaultScrollAnchor(.bottom, for: .initialOffset)
+            .defaultScrollAnchor(.bottom, for: .sizeChanges)
             .environment(\.transcriptSelection, selection)
             .background(SelectionAnchor(selection: selection))
             .background(WheelWatch(nav: nav))
-            .scrollPosition(id: Binding(get: { nav.top }, set: { v in if nav.top != v { nav.top = v } }), anchor: .top)
+            // Following the end, no row to hold in place: the bottom anchor
+            // above keeps the end.
+            .scrollPosition(id: Binding(get: { nav.following ? nil : nav.topRow }, set: { v in if nav.topRow != v { nav.topRow = v } }), anchor: .top)
             .onScrollGeometryChange(for: Bool.self) { g in
                 g.visibleRect.maxY >= g.contentSize.height + g.contentInsets.bottom - 24
             } action: { _, bottom in
@@ -415,13 +420,17 @@ private struct TranscriptScroll: View {
             .onScrollGeometryChange(for: Bool.self) { $0.containerSize.height >= room } action: { _, tall in
                 nav.roomChanged(tall)
             }
-            // Streaming text, a new step or an ask card: stay at the end if you were there.
-            // Shrinking too: rows measured shorter than guessed must not leave the view past the end.
             // The selection chip moves with its text.
-            .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { old, new in
-                if abs(new - old) > 0.5, nav.following, nav.pinned == nil, !nav.userScrolling { nav.toEnd(proxy, count: total) }
+            .onScrollGeometryChange(for: CGFloat.self) { $0.contentSize.height } action: { _, _ in
                 DispatchQueue.main.async { selection.refresh() }
             }
+            // Rewrapped to a new width (Details, the panel, a split): every row
+            // above the end changes height, which the bottom anchor alone
+            // doesn't follow, so back to the end, once the width is in.
+            .onScrollGeometryChange(for: CGFloat.self) { $0.containerSize.width } action: { old, new in
+                if abs(new - old) > 0.5 { nav.resized() }
+            }
+            .onScrollTargetVisibilityChange(idType: Int.self, threshold: 0.01) { nav.shownChanged($0) }
             .onScrollPhaseChange { _, phase in
                 nav.userScrolling = phase == .interacting || phase == .decelerating
                 if phase == .interacting { nav.scrolledByHand() }
@@ -469,12 +478,17 @@ struct MessageView: View, Equatable {
     var last = false
     /// Settings › General › Show tool calls in full (Fold.swift).
     var full = false
+    /// One row of a long reply (`TranscriptWindow.Row`): its step rows, and
+    /// whether it carries the head and the end.
+    var steps: Range<Int>? = nil
+    var first = true
+    var end = true
 
     var body: some View {
         switch m["role"].string {
         case "assistant":
             if m["versions"].array.isEmpty {
-                AssistantMessage(m: m, runId: runId, last: last, full: full)
+                AssistantMessage(m: m, runId: runId, last: last, full: full, steps: steps, first: first, end: end)
             } else {
                 ReplyVersions(current: m, runId: runId, last: last, full: full).id(m["id"].string)
             }
@@ -591,30 +605,51 @@ struct AssistantMessage: View {
     var last = false
     var full = false
     var historical = false
+    /// One row of a long reply in the transcript: these step rows, the head
+    /// (avatar, name, time) in the first, the footer in the last.
+    var steps: Range<Int>? = nil
+    var first = true
+    var end = true
     @StateObject private var hover = Box(false)
 
+    /// Step rows per row of the transcript, for a reply longer than that.
+    static let part = 8
+
     var body: some View {
+        if first {
+            HStack(alignment: .top, spacing: 14.z) {
+                AgentMark(agent: AgentKind.of(m["agent"].string), size: 22).frame(width: 28.z, height: 28.z)
+                content
+            }
+            .contentShape(Rectangle())
+            .hoverBox(hover)
+        } else {
+            // Under the avatar's column, 10pt below the row above, as in one view.
+            content.padding(.leading, 42.z).padding(.top, -16.z)
+        }
+    }
+
+    var content: some View {
         let state = m["state"].string
         let running = state == "running" && model.turns[runId]?["id"].string == m["id"].string
-        let agent = AgentKind.of(m["agent"].string)
-        HStack(alignment: .top, spacing: 14.z) {
-            AgentMark(agent: agent, size: 22).frame(width: 28.z, height: 28.z)
-            VStack(alignment: .leading, spacing: 10.z) {
-                MessageHead(name: agent.label, detail: m["model"].string, ts: m["ts"].double)
+        let list = m["steps"].array
+        return VStack(alignment: .leading, spacing: 10.z) {
+            if first {
+                MessageHead(name: AgentKind.of(m["agent"].string).label, detail: m["model"].string, ts: m["ts"].double)
                     .frame(maxWidth: .infinity, minHeight: 18.z, maxHeight: 18.z, alignment: .leading)
                     .overlay(alignment: .trailing) {
                         if hover.v && !historical && state != "running" && m["kind"].string != "compact" { RewindButtons(runId: runId, message: m["id"].string, fork: true).transition(.opacity) }
                     }
-                let steps = m["steps"].array
-                if steps.isEmpty && !m["text"].string.isEmpty { MarkdownText(text: m["text"].string) }
-                StepList(steps: steps, tasks: m["tasks"].array, runId: runId, live: running, full: full)
-                if state != "running" || running { footer(state, steps: steps) }
+                if list.isEmpty && !m["text"].string.isEmpty { MarkdownText(text: m["text"].string) }
+            }
+            // Inside one row of the transcript, never a lazy stack of its own.
+            StepList(steps: list, tasks: m["tasks"].array, runId: runId, live: running, full: full, only: steps, lazy: false)
+            if end {
+                if state != "running" || running { footer(state, steps: list) }
                 if last && (state == "error" || state == "stopped") { TurnRecovery(runId: runId, message: m["id"].string, retry: m["kind"].string != "compact") }
             }
-            .frame(maxWidth: .infinity, alignment: .leading)
         }
-        .contentShape(Rectangle())
-        .hoverBox(hover)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     @ViewBuilder func footer(_ state: String, steps: [JSON]) -> some View {
