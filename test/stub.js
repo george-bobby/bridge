@@ -19,7 +19,8 @@
  *   stub:report-on-nudge      write a ready-for-review report when nudged
  *   stub:edit                 leave an uncommitted file in the worktree (real work to report)
  *   stub:append               add a line to stub-append.txt in the worktree, every turn
- *   stub:wait=<seconds>       open a Bash call, go silent, then end
+ *   stub:wait=<seconds>       open a Bash call, go silent, then end (sooner once
+ *                             the test lets it go: rig.js's `release`)
  *   stub:hang=<seconds>       run a Bash call that comes back, then go silent with
  *                             nothing open (a frozen turn), then end
  *   stub:poll=<seconds>       a short Bash call every 200ms for that long (a turn
@@ -151,6 +152,19 @@ const down = () => {
 };
 const ALLOWLIST = "Permission denied: Your IP address (203.0.113.7) is not on your team's IP allowlist. Ask your administrator to add it.";
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+/** stub:wait's silence: its seconds, or until the test writes go-<task id> beside $STUB_LOG (that chat's waits are over from then on), or `stop` (given the call that ends it: an interrupt). */
+function hold(d, stop = () => {}) {
+  const end = Date.now() + Number([].concat(d.wait)[0]) * 1000;
+  const go = process.env.STUB_LOG && require("path").join(require("path").dirname(process.env.STUB_LOG), `go-${process.env.BRIDGE_TASK_ID}`);
+  let stopped = false;
+  const wait = async () => {
+    while (!stopped && Date.now() < end) {
+      if (go && fs.existsSync(go)) return;
+      await sleep(Math.min(50, end - Date.now()));
+    }
+  };
+  return Promise.race([wait(), new Promise((r) => stop(() => ((stopped = true), r())))]);
+}
 let waitingAnswer = null;
 let inputClosed = false;
 let abortWait = null; // ends the wait in progress: an interrupt
@@ -275,7 +289,7 @@ async function turn(said) {
     out({ type: "stream_event", event: { type: "message_start" } });
     out({ type: "stream_event", event: { type: "content_block_start", index: 0, content_block: { type: "tool_use", id: "tu1", name: "Bash" } } });
     steerBox = [];
-    await Promise.race([sleep(Number([].concat(d.wait)[0]) * 1000), new Promise((r) => (abortWait = r))]);
+    await hold(d, (r) => (abortWait = r));
     abortWait = null;
     const steered = steerBox;
     steerBox = null;
@@ -633,7 +647,7 @@ function codex() {
       note("item/started", { item: cmd });
       setTimeout(() => note("item/completed", { item: { ...cmd, status: "completed", exitCode: 0, aggregatedOutput: "bg-finished" } }), Number([].concat(d.bgterm)[0]) * 1000);
     }
-    if (d.wait) await Promise.race([sleep(Number([].concat(d.wait)[0]) * 1000), new Promise((r) => (abort = r))]);
+    if (d.wait) await hold(d, (r) => (abort = r));
     abort = null;
     posts(d);
     const steered = steers || [];
@@ -775,7 +789,7 @@ function devin() {
       }, 300));
       return;
     }
-    if (d.wait) await sleep(Number([].concat(d.wait)[0]) * 1000);
+    if (d.wait) await hold(d);
     posts(d);
     if (d.report && process.env.BRIDGE_REPORT) writeReport([].concat(d.report)[0], d);
     for (const st of steers) words(`Steered: ${st.text} `);
@@ -884,7 +898,7 @@ function cursor() {
         cursorPlan(1);
       }
     }
-    if (d.wait) await sleep(Number([].concat(d.wait)[0]) * 1000);
+    if (d.wait) await hold(d);
     if (d.cursoredits) {
       const said = (text, n) => out({ type: "assistant", model_call_id: `mc-say-${n}`, message: { role: "assistant", content: [{ type: "text", text }] } });
       said("Now the export tests: a content-addressed fake bucket and a digest store, then dedupe, fallback and identical output.", 0);

@@ -1,6 +1,6 @@
 const test = require("node:test");
 const assert = require("node:assert");
-const { spawnSync } = require("child_process");
+const { spawnSync, execFile } = require("child_process");
 const path = require("path");
 
 // A scratch data folder: the real projects' relay switches must not leak in.
@@ -438,17 +438,21 @@ test("a script that reads a service's API passes; one that writes, or a Slack GE
   assert.equal(at(`curl -s -H "Authorization: Bearer $T" "https://slack.com/api/chat.delete?channel=C1&ts=1"`, { ...P, relay: true }).decision, "deny", "a GET that deletes a message");
 });
 
-test("the hook asks nothing: in every mode, relay on or off, it refuses only the protections", () => {
+test("the hook asks nothing: in every mode, relay on or off, it refuses only the protections", async () => {
   const os = require("os");
   const fs = require("fs");
   const data = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-mode-"));
   const hook = path.join(__dirname, "..", "hooks", "guard.js");
   const port = require("../server/env").port;
-  const run = (tool_name, tool_input, permission_mode, session = {}) => {
-    const r = spawnSync(process.execPath, [hook], { input: JSON.stringify({ tool_name, tool_input, permission_mode, cwd: data }), encoding: "utf8", env: { ...process.env, BRIDGE_DATA_DIR: data, BRIDGE_ENV_FILE: path.join(data, "none.env"), BRIDGE_PROJECT: "", BRIDGE_TASK_ID: "", ...session } });
-    assert.ok(!r.error && !r.signal && r.status === 0, `the hook ran: ${r.error || r.signal || r.stderr}`);
-    return r.stdout ? JSON.parse(r.stdout).hookSpecificOutput.permissionDecision : "pass";
-  };
+  // Each call is the hook's own process; they run side by side, a few at a time.
+  const run = (tool_name, tool_input, permission_mode, session = {}) =>
+    new Promise((resolve) => {
+      const env = { ...process.env, BRIDGE_DATA_DIR: data, BRIDGE_ENV_FILE: path.join(data, "none.env"), BRIDGE_PROJECT: "", BRIDGE_TASK_ID: "", ...session };
+      const child = execFile(process.execPath, [hook], { encoding: "utf8", env }, (error, stdout, stderr) => resolve({ error, stdout, stderr }));
+      child.stdin.end(JSON.stringify({ tool_name, tool_input, permission_mode, cwd: data }));
+    });
+  const checks = [];
+  const expect = (args, want, why) => checks.push([args, want, why]);
   // A relay project whose worker asks (task meta says it's a worker), with auto-merge off.
   fs.mkdirSync(path.join(data, "repo", ".git"), { recursive: true });
   fs.writeFileSync(path.join(data, "projects.json"), JSON.stringify([{ id: "web", name: "web", path: path.join(data, "repo"), relay: true }]));
@@ -459,15 +463,25 @@ test("the hook asks nothing: in every mode, relay on or off, it refuses only the
   for (const mode of ["bypassPermissions", "acceptEdits", "manual", "default", "plan", undefined]) {
     for (const session of sessions) {
       const where = `${mode} ${JSON.stringify(session)}`;
-      for (const c of writes) assert.equal(run("Bash", { command: c }, mode, session), "pass", `${c} (${where}): the mode decides`);
-      assert.equal(run("mcp__acme__slack_send_message", { text: "hi" }, mode, session), "pass", `a Slack post (${where})`);
-      for (const c of ["pkill -f node", "cat .env", "ps aux", `curl -X POST http://127.0.0.1:${port}/api/config -d '{}'`]) assert.equal(run("Bash", { command: c }, mode, session), "deny", `${c} (${where})`);
-      assert.equal(run("Write", { file_path: path.join(data, "config.json"), content: "{}" }, mode, session), "deny", `Bridge's state (${where})`);
+      for (const c of writes) expect(["Bash", { command: c }, mode, session], "pass", `${c} (${where}): the mode decides`);
+      expect(["mcp__acme__slack_send_message", { text: "hi" }, mode, session], "pass", `a Slack post (${where})`);
+      for (const c of ["pkill -f node", "cat .env", "ps aux", `curl -X POST http://127.0.0.1:${port}/api/config -d '{}'`]) expect(["Bash", { command: c }, mode, session], "deny", `${c} (${where})`);
+      expect(["Write", { file_path: path.join(data, "config.json"), content: "{}" }, mode, session], "deny", `Bridge's state (${where})`);
     }
   }
   // A protection behind an outward write on the same line is still found.
-  assert.equal(run("Bash", { command: `curl -X POST https://slack.com/api/chat.postMessage -d x; curl -X POST http://127.0.0.1:${port}/api/config -d '{}'` }, "acceptEdits"), "deny");
-  assert.equal(run("Bash", { command: "git push --force origin main && cat .env.local" }, "manual"), "deny");
+  expect(["Bash", { command: `curl -X POST https://slack.com/api/chat.postMessage -d x; curl -X POST http://127.0.0.1:${port}/api/config -d '{}'` }, "acceptEdits"], "deny", "a protection after an outward write");
+  expect(["Bash", { command: "git push --force origin main && cat .env.local" }, "manual"], "deny", "a protection after a force push");
+  const lanes = Math.max(2, Math.floor(os.availableParallelism() / 2));
+  for (let i = 0; i < checks.length; i += lanes) {
+    const batch = checks.slice(i, i + lanes);
+    const got = await Promise.all(batch.map(([args]) => run(...args)));
+    batch.forEach(([, want, why], k) => {
+      const { error, stdout, stderr } = got[k];
+      assert.ok(!error, `the hook ran: ${error} ${stderr}`);
+      assert.equal(stdout ? JSON.parse(stdout).hookSpecificOutput.permissionDecision : "pass", want, why);
+    });
+  }
   fs.rmSync(data, { recursive: true, force: true });
 });
 
