@@ -111,6 +111,8 @@ final class MCPStore: ObservableObject {
     /// per row at a time; the last click wins and is what a reload shows.
     private var wanted: [String: Bool] = [:]
     private var sending: Set<String> = []
+    /// Clicks per row, so a Test that overlapped one can't put back what the row was before it.
+    private var switches: [String: Int] = [:]
     /// A save an agent refused, by its editor (`MCPSheet.draft`): that editor opens on it.
     var unsaved: [String: MCPForm] = [:]
     /// Loads that failed outright (the server's unreachable), by list key.
@@ -222,6 +224,7 @@ final class MCPStore: ObservableObject {
     /// last, and a refusal shows the row as the server has it.
     func setEnabled(_ s: MCPServer, _ on: Bool, run: String?, model: AppModel) async {
         wanted[s.id] = on
+        switches[s.id, default: 0] += 1
         for a in [s.agent] + s.sharedWith {
             patch(Self.key(a, run), s.name) { row in
                 row["enabled"] = .bool(on)
@@ -246,7 +249,14 @@ final class MCPStore: ObservableObject {
         sending.remove(s.id)
         if let refused { model.say("Couldn't turn \(s.name) \(refused.on ? "on" : "off") for \(s.agent.label): \(refused.why)", bad: true) }
         else if saved != s.enabled { model.say(saved ? "Turned on \(s.name) for \(s.agent.label)" : "Turned off \(s.name) for \(s.agent.label)") }
-        for a in [s.agent] + s.sharedWith { await load(a, run: run) }
+        for a in [s.agent] + s.sharedWith where !(await load(a, run: run)) {
+            // Neither saved nor reread (the server's gone): the row as the server last had it, not checking.
+            patch(Self.key(a, run), s.name) { row in
+                row["enabled"] = .bool(saved)
+                row["status"] = .str(saved == s.enabled ? s.status : saved ? "unknown" : "disabled")
+                row["checking"] = .bool(false)
+            }
+        }
         if run != nil { await load(s.agent) }
     }
 
@@ -254,9 +264,11 @@ final class MCPStore: ObservableObject {
     func test(_ s: MCPServer, run: String?, model: AppModel) async {
         guard testing.insert(s.id).inserted else { return }
         defer { testing.remove(s.id) }
+        let clicks = switches[s.id, default: 0], switching = wanted[s.id] != nil
         do {
             let row = try await API.post("/api/mcp/\(s.agent.rawValue)/\(API.q(s.name))/test\(Self.query(run))")["server"]
-            if wanted[s.id] == nil, !row.isNull { patch(Self.key(s.agent, run), s.name) { $0 = row.object } }
+            // A switch before it answered wins: its row is newer than this one.
+            if !switching, wanted[s.id] == nil, switches[s.id, default: 0] == clicks, !row.isNull { patch(Self.key(s.agent, run), s.name) { $0 = row.object } }
         } catch {
             model.say("Couldn't test \(s.name) for \(s.agent.label): \(error.localizedDescription)", bad: true)
         }
@@ -722,7 +734,7 @@ struct MCPRow: View {
         Button { model.mcpSheet = .edit(s) } label: { Label("Edit…", systemImage: "pencil") }.disabled(!s.editable)
         Button { model.mcpSheet = .tools(s, run: nil) } label: { Label("Show Tools", systemImage: "wrench.and.screwdriver") }
         Button { Task { await store.test(s, run: nil, model: model) } } label: { Label("Test Connection", systemImage: "bolt.horizontal") }.disabled(!s.testable)
-        if s.remote { Button { Task { await store.login(s, model: model) } } label: { Label("Sign In…", systemImage: "person.badge.key") } }
+        if s.remote && !s.noClient { Button { Task { await store.login(s, model: model) } } label: { Label("Sign In…", systemImage: "person.badge.key") } }
         Divider()
         if !s.line.isEmpty { Button { copyToPasteboard(s.line) } label: { Label(s.remote ? "Copy URL" : "Copy Command", systemImage: "doc.on.doc") } }
         if !s.note.isEmpty { Text(s.note) }

@@ -38,6 +38,9 @@ process.stdin.on("data", (c) => {
 const serverFile = path.join(tmp, "server.js");
 fs.writeFileSync(serverFile, SERVER);
 
+// This file's servers: ports no other test file uses.
+const PORT = 20000 + Math.floor(Math.random() * 400);
+
 const mcp = require("../server/mcp");
 
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -270,8 +273,8 @@ test("sign-ins: Devin's file says signed in unread, a Test checks one row withou
     res.writeHead(401, { "WWW-Authenticate": 'Bearer resource_metadata="x"' });
     res.end();
   });
-  await new Promise((r) => server.listen(0, "127.0.0.1", r));
-  const url = `http://127.0.0.1:${server.address().port}/mcp`;
+  await new Promise((r) => server.listen(PORT, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${PORT}/mcp`;
   const fake = path.join(tmp, "devin-auth");
   const logins = path.join(tmp, "logins.log");
   const list = JSON.stringify([{ name: "remote", transport: "http", url, source: "~/.config/devin/mcp_config.json", enabled: true }]);
@@ -337,6 +340,16 @@ test("Claude: a connector switched on is the only row checking; one switched off
     l = await mcp.list("claude", { dir: REPO });
   }
   assert.equal(rows(l)["claude.ai Docs"].status, "connected");
+  const upgrades = require("../server/upgrades");
+  const changed = upgrades.changed;
+  const marked = [];
+  upgrades.changed = (...a) => marked.push(a);
+  try {
+    await mcp.setEnabled("claude", "claude.ai Docs", true, { dir: REPO });
+    assert.deepEqual(marked, [], "a connector already on: nothing asked of Claude, nothing to restart");
+  } finally {
+    upgrades.changed = changed;
+  }
 
   await mcp.setEnabled("claude", "claude.ai Docs", false, { dir: REPO });
   offHere(["claude.ai Docs"]);
@@ -356,8 +369,8 @@ test("recovery a sign-in needs: a provider with no client for Cursor says so, an
     if (req.url === "/.well-known/oauth-authorization-server") return json({ issuer: base, authorization_endpoint: `${base}/authorize`, token_endpoint: `${base}/token`, client_id_metadata_document_supported: true, ...(dcr ? { registration_endpoint: `${base}/register` } : {}) });
     res.writeHead(401, { "WWW-Authenticate": `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource/mcp"` }).end();
   });
-  await new Promise((r) => server.listen(0, "127.0.0.1", r));
-  const url = `http://127.0.0.1:${server.address().port}/mcp`;
+  await new Promise((r) => server.listen(PORT + 1, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${PORT + 1}/mcp`;
   const file = path.join(HOME, ".cursor", "mcp.json");
   const cursorBefore = process.env.CURSOR_AGENT_BIN;
   const quiet = path.join(tmp, "cursor-auth");
@@ -381,7 +394,7 @@ test("recovery a sign-in needs: a provider with no client for Cursor says so, an
     fs.mkdirSync(codexHome, { recursive: true });
     process.env.CODEX_HOME = codexHome;
     const fake = path.join(tmp, "codex-auth");
-    fs.writeFileSync(fake, `#!/bin/sh\ncase "$1 $2" in "--version ") echo 1.0;; "mcp list") echo '${JSON.stringify([{ name: "remote", enabled: true, transport: { type: "streamable_http", url }, auth_status: "o_auth" }])}';; esac\n`, { mode: 0o755 });
+    fs.writeFileSync(fake, `#!/bin/sh\ncase "$1 $2" in "--version ") echo 1.0;; "mcp list") echo '${JSON.stringify(["remote", "team_docs"].map((name) => ({ name, enabled: true, transport: { type: "streamable_http", url }, auth_status: "o_auth" })))}';; esac\n`, { mode: 0o755 });
     process.env.CODEX_BIN = fake;
     row = (await mcp.test("codex", "remote", { dir: REPO })).server;
     assert.equal(row.status, "signed-in", "no log: its stored login stands");
@@ -397,11 +410,13 @@ test("recovery a sign-in needs: a provider with no client for Cursor says so, an
         path.join(codexHome, "logs_2.sqlite"),
         `create table logs (id integer primary key, ts integer, feedback_log_body text);
          insert into logs (ts, feedback_log_body) values (${now - 600}, 'mcp.request: MCP server startup failed server_name="remote" error=OAuth authorization server issuer changed for server remote; authorization required');
-         insert into logs (ts, feedback_log_body) values (${now - 60}, 'catalog_capture: omitting MCP server without an exact ready client server_name=remote');`,
+         insert into logs (ts, feedback_log_body) values (${now - 60}, 'catalog_capture: omitting MCP server without an exact ready client server_name=remote');
+         insert into logs (ts, feedback_log_body) values (${now - 60}, 'catalog_capture: omitting MCP server without an exact ready client server_name=teamXdocs');`,
       ]);
       const l = await mcp.list("codex", { dir: REPO, refresh: true });
       row = l.servers.find((s) => s.name === "remote");
       assert.deepEqual([row.status, row.error], ["needs-auth", "Codex's sign-in is from an older sign-in server"], "its turns run without it: sign in again");
+      assert.equal(l.servers.find((s) => s.name === "team_docs").status, "signed-in", "another server's log line, which `_` would match as a wildcard, isn't its");
     }
   } finally {
     process.env.CURSOR_AGENT_BIN = cursorBefore;

@@ -403,6 +403,7 @@ const realDir = (d) => {
 const claudeProbes = new Map();
 /** By folder: the last answer, kept while the next one runs so rows keep their status. */
 const claudeSeen = new Map();
+let probeSeq = 0;
 const PROBE_TTL = 3 * 60_000;
 /** Due again: expired, or started before a write it can't have seen. */
 const probeDue = (hit) => !hit || hit.due || (!hit.pending && Date.now() - hit.at >= PROBE_TTL);
@@ -411,7 +412,7 @@ function claudeProbe(dir, { refresh = false } = {}) {
   const hit = claudeProbes.get(key);
   if (hit && !hit.due && (hit.pending || (!refresh && !probeDue(hit)))) return hit.promise;
   // What this project had switched off when asked: a switch after that is newer than the answer.
-  const entry = { at: Date.now(), pending: true, off: claudeEntries(key || home()).disabledHere };
+  const entry = { at: Date.now(), pending: true, seq: ++probeSeq, off: claudeEntries(key || home()).disabledHere };
   entry.promise = new Promise((resolve) => {
     const b = bin.claude();
     const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence"];
@@ -473,7 +474,8 @@ function claudeProbe(dir, { refresh = false } = {}) {
     entry.pending = false;
     entry.at = Date.now();
     if (!v && claudeProbes.get(key) === entry) claudeProbes.delete(key);
-    if (v) claudeSeen.set(key, { at: entry.at, servers: v, off: entry.off });
+    // A probe a later one replaced, ending after it, knows less: it never overwrites it.
+    if (v && entry.seq > ((claudeSeen.get(key) || {}).seq || 0)) claudeSeen.set(key, { at: entry.at, seq: entry.seq, servers: v, off: entry.off });
     for (const [k, x] of claudeSeen) if (Date.now() - x.at >= 20 * PROBE_TTL) claudeSeen.delete(k);
     for (const s of v || []) {
       if (!s.config || !s.tools) continue;
@@ -487,6 +489,11 @@ function claudeProbe(dir, { refresh = false } = {}) {
   for (const [k, v] of claudeProbes) if (!v.pending && Date.now() - v.at >= PROBE_TTL) claudeProbes.delete(k);
   claudeProbes.set(key, entry);
   return entry.promise;
+}
+
+/** A server gone from Claude's config: no saved answer may bring it back as a plugin's. */
+function forgetSeen(name) {
+  for (const x of claudeSeen.values()) x.servers = x.servers.filter((s) => s.name !== name);
 }
 
 /** Toggle a server for one project, the way Claude's own /mcp menu does. */
@@ -548,6 +555,16 @@ function claudeToggle(dir, name, enabled) {
     });
     send("init", { subtype: "initialize", hooks: {} });
   });
+}
+
+/** Whether a server only Claude's session knows (a connector, a plugin's) is
+ *  on in this project, the way its row reads: off in the project's list, or
+ *  as the last answer had it unless switched since. */
+function claudeLiveOn(dir, name) {
+  const off = claudeEntries(dir).disabledHere;
+  const seen = claudeSeen.get(dir);
+  const s = seen && seen.servers.find((x) => x.name === name);
+  return !off.has(name) && (!s || off.has(name) !== seen.off.has(name) || s.status !== "disabled");
 }
 
 function claudeEntries(dir) {
@@ -772,10 +789,12 @@ async function codexMissed(names) {
   const hit = codexMisses.get(key);
   if (hit && Date.now() - hit.at < LIST_TTL) return hit.data;
   const lit = (x) => `'${String(x).replace(/'/g, "''")}'`;
+  // The name literally: `_` and `%` in it are LIKE wildcards otherwise.
+  const like = (pattern, n) => `feedback_log_body like ${lit(pattern.replace("{}", () => n.replace(/[\\%_]/g, "\\$&")))} escape '\\'`;
   const sql = names
     .map((n) => {
-      const missed = `select max(ts) from logs where ts > strftime('%s','now') - 86400 and (feedback_log_body like ${lit(`%without an exact ready client server_name=${n}`)} or feedback_log_body like ${lit(`%without an exact ready client server_name="${n}"%`)})`;
-      const why = `select substr(feedback_log_body, instr(feedback_log_body, 'error=') + 6, 240) from logs where ts > strftime('%s','now') - 3 * 86400 and feedback_log_body like ${lit(`%MCP server startup failed server_name="${n}"%`)} order by ts desc limit 1`;
+      const missed = `select max(ts) from logs where ts > strftime('%s','now') - 86400 and (${like("%without an exact ready client server_name={}", n)} or ${like('%without an exact ready client server_name="{}"%', n)})`;
+      const why = `select substr(feedback_log_body, instr(feedback_log_body, 'error=') + 6, 240) from logs where ts > strftime('%s','now') - 3 * 86400 and ${like('%MCP server startup failed server_name="{}"%', n)} order by ts desc limit 1`;
       return `select ${lit(n)}, (${missed}), (${why});`;
     })
     .join("\n");
@@ -846,7 +865,7 @@ function cursorEntries(dir) {
 /** By folder: `cursor-agent mcp list` (Cursor keeps sign-ins per folder).
  *  The last answer stays while a new one runs. */
 const cursorStatuses = new Map();
-const cursorDue = (hit, refresh) => !hit || (!hit.pending && (refresh || hit.due || !hit.data));
+const cursorDue = (hit, refresh) => !hit || (!hit.pending && (refresh || hit.due || !hit.data || Date.now() - hit.at >= TTL));
 function cursorStatus(dir, { refresh = false } = {}) {
   const hit = cursorStatuses.get(dir);
   if (!cursorDue(hit, refresh)) return hit.pending || Promise.resolve(hit.data);
@@ -1258,6 +1277,7 @@ async function save(agent, { name, original, form }, { dir } = {}) {
     j.mcpServers[name] = raw;
     writeJsonAtomic(file, j);
   }
+  if (agent === "claude" && prev && name !== original) forgetSeen(original);
   invalidate(agent);
   if (agent === "cursor" || agent === "devin") invalidate(agent === "cursor" ? "devin" : "cursor");
   return { name };
@@ -1285,6 +1305,7 @@ async function remove(agent, name, { dir } = {}) {
       writeJsonAtomic(file, j);
     }
   }
+  if (agent === "claude") forgetSeen(name);
   invalidate(agent, "MCP servers", { recheck: false });
   if (agent !== "claude" && agent !== "codex") invalidate(agent === "cursor" ? "devin" : "cursor", "MCP servers", { recheck: false });
   return { removed: name };
@@ -1294,7 +1315,7 @@ async function setEnabled(agent, name, on, { dir } = {}) {
   dir = dir || require("./projects").rootDir() || home();
   const entries = (await entriesFor(agent, dir)) || [];
   let e = entries.find((x) => x.name === name);
-  if (!e && agent === "claude") e = { name, scope: "claudeai", toggleable: true, enabled: !on };
+  if (!e && agent === "claude") e = { name, scope: "claudeai", toggleable: true, enabled: claudeLiveOn(dir, name) };
   if (!e) throw new Error(`no MCP server called ${name}`);
   if (!e.toggleable) throw new Error(e.note || `${name} can't be switched from Bridge`);
   // Already that way (a repeat click, a second window): nothing to write or restart.
