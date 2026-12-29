@@ -274,6 +274,12 @@ test("a picked commit: message, files and its PR read as the project's account, 
   git(repo, "mv", "local.txt", "kept.txt");
   git(repo, "commit", "-qm", "Rename the local note");
   const pure = git(repo, "rev-parse", "HEAD");
+  git(repo, "update-index", "--add", "--cacheinfo", `160000,${"1".repeat(40)},old-sub`);
+  git(repo, "commit", "-qm", "Add a submodule");
+  git(repo, "update-index", "--force-remove", "old-sub");
+  git(repo, "update-index", "--add", "--cacheinfo", `160000,${"1".repeat(40)},new-sub`);
+  git(repo, "commit", "-qm", "Move the submodule");
+  const subMoved = git(repo, "rev-parse", "HEAD");
 
   // A fake gh: each account's token, and per commit the PRs GitHub ties to it, seen only by tokens in `seen`.
   const bin = path.join(tmp, "fake-gh-show");
@@ -351,16 +357,17 @@ if (a[0] === "auth" && a[1] === "status") {
   const blind = await changes.show(repo, rows, { login: "alex", host: "github.com" });
   assert.deepStrictEqual([blind.github.state, blind.github.error, blind.github.url], ["error", "alex can't see acme/shop on github.com. In Settings › Projects, pick a GitHub account that can.", ""]);
   assert.deepStrictEqual(calls().map((l) => l.split("|")[0]), ["tok-alex"]);
-  // No account: gh's active one, with no token of Bridge's; its answer is kept as that account's.
+  // No account: gh's active account, pinned for the read too, and its answer is kept as that account's.
   fs.writeFileSync(log, "");
-  await accounts.list({ refresh: true });
-  assert.strictEqual((await changes.show(repo, rows, null)).github.pr.number, 12);
-  assert.strictEqual((await changes.show(repo, rows, null)).github.pr.number, 12);
-  assert.deepStrictEqual(calls().map((l) => l.split("|")[0]), [""], "read once");
   answer({ active: "alex-work" });
   await accounts.list({ refresh: true });
-  await changes.show(repo, rows, null);
-  assert.strictEqual(calls().length, 2, "another active account reads it again");
+  assert.strictEqual((await changes.show(repo, rows, null)).github.pr.number, 12);
+  assert.strictEqual((await changes.show(repo, rows, null)).github.pr.number, 12);
+  assert.deepStrictEqual(calls().map((l) => l.split("|")[0]), ["tok-work"], "read once, as the active account");
+  answer({ active: "alex" });
+  await accounts.list({ refresh: true });
+  assert.strictEqual((await changes.show(repo, rows, null)).github.error, "alex can't see acme/shop on github.com. In Settings › Projects, give this project a GitHub account that can.");
+  assert.deepStrictEqual(calls().map((l) => l.split("|")[0]), ["tok-work", "tok-alex"], "another active account reads it again, as itself");
   // gh signed out of the project's account: said so, and nothing is read as another.
   fs.writeFileSync(log, "");
   const ghost = await changes.show(repo, rows, { login: "ghost", host: "github.com" });
@@ -419,6 +426,9 @@ if (a[0] === "auth" && a[1] === "status") {
   assert.match(pair.diff, /^diff --git a\/notes\.txt b\/notes\.md\n[\s\S]*^\+more notes$/m);
   assert.ok(!pair.cut && !pair.diff.includes("extra"), "only the renamed pair, not the 300 KB file now under its old name");
   assert.deepStrictEqual(await changes.showFile(repo, pure, "kept.txt", "local.txt"), { diff: "rename from local.txt\nrename to kept.txt\n", cut: false });
+  // A submodule's commits aren't in this repository: its rename is read by path.
+  assert.deepStrictEqual((await changes.show(repo, subMoved, work)).files, [{ path: "new-sub", from: "old-sub", kind: "renamed", additions: 0, deletions: 0 }]);
+  assert.match((await changes.showFile(repo, subMoved, "new-sub", "old-sub")).diff, /^rename from old-sub\nrename to new-sub$/m);
   assert.deepStrictEqual(await changes.showFile(repo, rows, ":(glob)**"), { diff: "", cut: false }, "pathspec magic is a literal name");
   await assert.rejects(changes.show(repo, "HEAD; rm -rf /"), /not a commit id/);
   await assert.rejects(changes.show(repo, "abcdef1234"), /This checkout has no commit abcdef1234/);

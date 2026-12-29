@@ -328,8 +328,14 @@ async function pullsOf(hub, sha, account, refresh) {
   } catch (e) {
     return { state: "error", error: e.message };
   }
-  // With no account, the answer is gh's active account's: another one active later reads it again.
-  const active = login ? "" : ((await accounts.list()).find((a) => a.active && a.host === hub.host) || {}).login || "";
+  // With no account, gh's active account as accounts.list last saw it, pinned for the read too: the key and the
+  // call name the same account, and another one active later reads again. Its token unreadable: gh's own pick, unnamed.
+  let active = "";
+  if (!login) {
+    const seen = ((await accounts.list()).find((a) => a.active && a.host === hub.host) || {}).login || "";
+    const as = seen ? await accounts.ghEnv({ login: seen, host: hub.host }).catch(() => null) : null;
+    if (as) [active, pinned] = [seen, as];
+  }
   const key = `${hub.host}/${hub.repo}@${sha} as ${login || `active:${active}`}`;
   const hit = lookups.get(key);
   if (!refresh && hit && (!hit.at || Date.now() - hit.at < hit.ttl)) return hit.promise;
@@ -460,13 +466,16 @@ function gitHead(args, cwd, limit) {
   });
 }
 
-/** One file's patch in a commit, against its first parent, cut at PATCH_MAX bytes. A rename or copy is its two blobs diffed by name: the old name as a pathspec would also take in whatever now sits under it as a folder. */
+/** One file's patch in a commit, against its first parent, cut at PATCH_MAX bytes. A renamed or copied file is its two blobs diffed by name: the old name as a pathspec would also take in whatever now sits under it as a folder. */
 async function showFile(dir, sha, file, from = "") {
   const id = commitId(sha);
   if (!file) throw new Error("which file?");
   const parents = (await git(["log", "-1", "--format=%P", `${id}^{commit}`, "--"], dir)).trim().split(" ").filter(Boolean);
   const plain = ["--no-color", "--no-ext-diff"];
-  const args = from && parents.length ? ["diff", ...plain, `${parents[0]}:${from}`, `${id}:${file}`] : parents.length ? ["diff", ...plain, "-M", parents[0], id, "--", file] : ["show", ...plain, "--format=", id, "--", file];
+  // A submodule's two commits live in its own repository, not this one: its rename is read by path.
+  const pair = from && parents.length && !/^160000 /.test(await git(["--literal-pathspecs", "ls-tree", id, "--", file], dir).catch(() => ""));
+  const paths = from && !pair ? [from, file] : [file];
+  const args = pair ? ["diff", ...plain, `${parents[0]}:${from}`, `${id}:${file}`] : parents.length ? ["diff", ...plain, "-M", parents[0], id, "--", ...paths] : ["show", ...plain, "--format=", id, "--", file];
   const { text, cut } = await gitHead(["--literal-pathspecs", ...args], dir, PATCH_MAX);
   return { diff: text || (from ? `rename from ${from}\nrename to ${file}\n` : ""), cut };
 }

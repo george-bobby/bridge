@@ -570,7 +570,7 @@ struct CommitDetail: View {
             } else if let out {
                 VStack(alignment: .leading, spacing: 8.z) {
                     DiffText(diff: out["diff"].string)
-                    if out["cut"].bool { cutNote }
+                    if out["long"].bool || out["cut"].bool { cutNote(long: out["long"].bool) }
                 }
                 .padding(10.z)
             } else {
@@ -582,9 +582,10 @@ struct CommitDetail: View {
         .padding(.leading, 22.z).padding(.vertical, 4.z)
     }
 
-    var cutNote: some View {
+    /// Says the patch on screen isn't all of it: DiffText draws its first 4,000 lines, the server sends its first 200 KB.
+    func cutNote(long: Bool) -> some View {
         HStack(spacing: 6.z) {
-            Text("Cut at 200 KB.").font(T.ui(11.5)).foregroundStyle(T.text3)
+            Text(long ? "Showing the first 4,000 lines." : "Cut at 200 KB.").font(T.ui(11.5)).foregroundStyle(T.text3)
             if let files = pr["files"].nonEmpty { LinkButton("View changes on GitHub") { openURL(files) } }
         }
     }
@@ -615,7 +616,10 @@ struct CommitDetail: View {
         patches.v[p] = nil
         Task {
             do {
-                patches.v[p] = try await API.get("\(base)/show?sha=\(API.q(sha))&file=\(API.q(p))\(from.isEmpty ? "" : "&from=\(API.q(from))")")
+                let out = try await API.get("\(base)/show?sha=\(API.q(sha))&file=\(API.q(p))\(from.isEmpty ? "" : "&from=\(API.q(from))")")
+                var o = out.object
+                o["long"] = .bool(out["diff"].string.utf8.lazy.filter { $0 == 10 }.count >= 4000)
+                patches.v[p] = .obj(o)
             } catch {
                 patches.v[p] = .obj(["error": .str(error.localizedDescription)])
             }
