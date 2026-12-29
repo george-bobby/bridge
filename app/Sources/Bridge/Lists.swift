@@ -215,7 +215,7 @@ struct SessionRow: View {
                 if !session.isTask { Text("SLACK").font(T.mono(10, .semibold)).foregroundStyle(T.slack) }
                 if !session.issueKey.isEmpty && !model.noLinear(session) && !session.title.hasPrefix(session.issueKey) { Text(session.issueKey).font(T.mono(11.5)).foregroundStyle(T.text3) }
                 Text(session.title).font(T.ui(13, .medium)).foregroundStyle(T.text).lineLimit(1)
-                Text(model.isAwaiting(session) ? session.askedFor : session.statusLine.isEmpty ? session.snippet : session.statusLine)
+                Text(model.isAwaiting(session) ? session.askedFor : session.snippet)
                     .font(T.ui(12.5)).foregroundStyle(model.isAwaiting(session) ? T.orange : T.text3).lineLimit(1)
                 Spacer(minLength: 8.z)
                 PortChips(servers: model.servers(for: session))
@@ -788,12 +788,9 @@ struct BoardCard: View {
             if !session.snippet.isEmpty {
                 Text(session.snippet).font(T.ui(12)).foregroundStyle(T.text2).lineLimit(2)
             }
-            // The icon and outline already say where it stands: only what it
-            // asks you, or what it's doing while it works.
-            if model.isAwaiting(session) {
-                if !session.askedFor.isEmpty { Text(session.askedFor).font(T.ui(11.5, .medium)).foregroundStyle(T.orange).lineLimit(1) }
-            } else if model.isLive(session) && !session.statusLine.isEmpty {
-                Text(session.statusLine).font(T.ui(11.5)).foregroundStyle(T.accent).lineLimit(1)
+            // The icon and outline already say where it stands: only what it asks you.
+            if model.isAwaiting(session), !session.askedFor.isEmpty {
+                Text(session.askedFor).font(T.ui(11.5, .medium)).foregroundStyle(T.orange).lineLimit(1)
             }
             let ports = model.servers(for: session)
             if !session.prUrl.isEmpty || !ports.isEmpty {
