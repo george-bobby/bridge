@@ -463,7 +463,13 @@ test("Source Control and new worktrees run as the chat's project's GitHub accoun
   const w = await api("POST", "/api/tasks", { repo: dirs.ghost, title: "a worker in it", brief: "Fetch its base first." });
   assert.equal(w.ok, false, "no worktree fetched as another account");
   assert.match(w.error, signedOut);
-  for (const id of Object.values(orch)) await api("POST", `/api/runs/${id}/archive`, {});
+  // A worker in its checkout still runs, told why its GitHub work fails, with a token GitHub refuses rather than alex's.
+  const local = await spawnTask("in its checkout", "Local work.\nstub:report=ready-for-review", { repo: dirs.ghost, workspace: "local" });
+  await waitFor(idle(local.taskId), 15000, "idle");
+  const line = stubLines(local.taskId).filter((l) => l.argv).pop();
+  assert.deepEqual([line.env.GH_TOKEN, line.env.GIT_AUTHOR_EMAIL], ["signed-out", "ghost@users.noreply.github.com"]);
+  assert.match(fs.readFileSync(line.argv[line.argv.indexOf("--append-system-prompt-file") + 1], "utf8"), /^- This project: commits run as GitHub `ghost`, but gh isn't signed in to it, so gh and pushes fail until Alex runs `gh auth login`/m);
+  for (const id of [...Object.values(orch), local.taskId]) await api("POST", `/api/runs/${id}/archive`, {});
   for (const id of Object.values(ids)) await api("DELETE", `/api/projects/${id}`);
 });
 

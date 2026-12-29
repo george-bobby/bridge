@@ -162,9 +162,11 @@ test("PR activity reads as the project's account, and a refusal comes back as on
 });
 
 test("Source Control commits, syncs and opens PRs as each project's account, and stops when gh can't sign in as it", async (t) => {
-  // The fake gh's accounts (test/gh.js): alex is gh's active one. A `git` first on PATH logs
-  // whose token each network command carries, then sends github.com/acme/web to a local bare repo.
-  const gh = path.join(tmp, "gh-accounts");
+  // The fake gh's accounts (test/gh.js), as BRIDGE_GH and on EXTRA_PATH: alex is gh's active one. A `git`
+  // first on PATH logs whose token each network command carries, then sends github.com/acme/web to a local bare repo.
+  const fakes = path.join(tmp, "gh-accounts");
+  const gh = path.join(fakes, "gh");
+  fs.mkdirSync(fakes);
   fs.writeFileSync(gh, `#!/bin/sh\nexec "${process.execPath}" "${path.join(__dirname, "gh.js")}" "$@"\n`, { mode: 0o755 });
   const bin = path.join(tmp, "net");
   const log = path.join(tmp, "net.log");
@@ -182,9 +184,10 @@ test("Source Control commits, syncs and opens PRs as each project's account, and
     ].join("\n") + "\n",
     { mode: 0o755 },
   );
-  const saved = [process.env.PATH, process.env.BRIDGE_GH, process.env.FAKE_GH_LOG];
-  t.after(() => ([process.env.PATH, process.env.BRIDGE_GH, process.env.FAKE_GH_LOG] = saved));
+  const saved = [process.env.PATH, process.env.BRIDGE_GH, process.env.FAKE_GH_LOG, env.extraPath, env.shellPath];
+  t.after(() => ([process.env.PATH, process.env.BRIDGE_GH, process.env.FAKE_GH_LOG, env.extraPath, env.shellPath] = saved));
   Object.assign(process.env, { PATH: `${bin}:${process.env.PATH}`, BRIDGE_GH: gh, FAKE_GH_LOG: path.join(tmp, "gh-accounts.log") });
+  [env.extraPath, env.shellPath] = [fakes, ""];
   const ran = () => fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean);
   const clone = (name) => {
     const dir = path.join(tmp, name);
