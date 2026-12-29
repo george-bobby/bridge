@@ -2107,6 +2107,9 @@ final class AppModel {
         openTask = taskCache[id] ?? .null
         Task {
             await refreshOpen()
+            // Passed on the way to another chat: leaving it marked it seen
+            // (`route`), and its neighbours aren't the next ones any more.
+            guard openId == id else { return }
             _ = try? await API.post("/api/runs/\(API.q(id))/seen")
             // ⌥⌘↑/↓ step to these: loaded before they're asked for.
             let order = chatOrder

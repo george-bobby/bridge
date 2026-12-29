@@ -332,21 +332,36 @@ private struct TranscriptScroll: View {
     let selection: TranscriptSelection
     @ObservedObject var window: TranscriptWindow
 
+    // No scroll view until the chat is here, so it opens at its end (below).
     var body: some View {
+        if box.run.isNull {
+            Group {
+                if box.failed.isEmpty {
+                    ProgressView().controlSize(.small.z).frame(maxWidth: .infinity).padding(40.z)
+                } else {
+                    LoadError(title: "Couldn't load this chat", message: box.failed) { Task { await model.reloadRun(runId, hard: false) } }
+                        .frame(maxWidth: 460.z).padding(40.z).frame(maxWidth: .infinity)
+                }
+            }
+            .padding(.top, 28.z)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        } else {
+            transcript
+        }
+    }
+
+    @ViewBuilder var transcript: some View {
         let run = box.run, lo = box.from
         let messages = run["messages"].array
         let total = lo + messages.count
         let full = model.toolsInFull
         let from = window.start(box, full: full)
+        // The stepper and the jumps under it, apart.
+        let room = 190.z
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 26.z) {
-                    if run.isNull && !box.failed.isEmpty {
-                        LoadError(title: "Couldn't load this chat", message: box.failed) { Task { await model.reloadRun(runId, hard: false) } }
-                            .frame(maxWidth: 460.z).padding(40.z).frame(maxWidth: .infinity)
-                    } else if run.isNull {
-                        ProgressView().controlSize(.small.z).frame(maxWidth: .infinity).padding(40.z)
-                    } else if messages.isEmpty {
+                    if messages.isEmpty {
                         let orchestrator = model.sessions.first { $0.id == runId }?.isOrchestrator ?? false
                         EmptyState(icon: orchestrator ? "point.3.connected.trianglepath.dotted" : "bubble.left", title: "No messages yet")
                     }
@@ -373,6 +388,12 @@ private struct TranscriptScroll: View {
             // stack never drew counted a guessed height of hundreds of points.
             .contentMargins(.top, 28.z, for: .scrollContent)
             .contentMargins(.bottom, 62.z, for: .scrollContent)
+            // Opens at the end, laying out the last rows first. Opened at the
+            // top and then scrolled down, it placed the end by its guess at
+            // every row above, thousands of points off with a long reply
+            // among them: the view sat past the last row, blank until a
+            // click, with `atBottom` true all the same.
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
             .environment(\.transcriptSelection, selection)
             .background(SelectionAnchor(selection: selection))
             .background(WheelWatch(nav: nav))
@@ -385,6 +406,14 @@ private struct TranscriptScroll: View {
             // Scrolled by hand near the top of what's laid out: lay out more of the chat.
             .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y < 600 } action: { _, near in
                 nav.topChanged(near)
+            }
+            .onScrollGeometryChange(for: Bool.self) { g in
+                g.visibleRect.minY <= 24 - g.contentInsets.top
+            } action: { _, edge in
+                nav.topEdgeChanged(edge)
+            }
+            .onScrollGeometryChange(for: Bool.self) { $0.containerSize.height >= room } action: { _, tall in
+                nav.roomChanged(tall)
             }
             // Streaming text, a new step or an ask card: stay at the end if you were there.
             // Shrinking too: rows measured shorter than guessed must not leave the view past the end.
@@ -404,6 +433,11 @@ private struct TranscriptScroll: View {
                 MessageStepper(nav: nav, list: nav.list)
                     .padding(.top, 14.z).padding(.trailing, 10.z).padding(.leading, 16.z)
             }
+            // In the bottom margin at the end, clear of the last message.
+            .overlay(alignment: .bottomTrailing) {
+                MessageJumps(nav: nav, runId: runId)
+                    .padding(.bottom, 8.z).padding(.trailing, 10.z)
+            }
             .onAppear {
                 nav.proxy = proxy
                 selection.runId = runId
@@ -420,6 +454,7 @@ private struct TranscriptScroll: View {
                 model.dropOlder(runId)
             }
             .onChange(of: "\(total)|\(lo)|\(box.index.prompts.count)", initial: true) { nav.update(box, jumpOnSend: model.jumpOnSend) }
+            .onChange(of: MessageNav.Tail(box), initial: true) { _, t in nav.tailChanged(t) }
         }
     }
 }
