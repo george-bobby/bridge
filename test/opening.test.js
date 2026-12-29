@@ -10,7 +10,8 @@ const assert = require("node:assert");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { spawn, execFileSync, spawnSync } = require("child_process");
+const { execFileSync, spawnSync } = require("child_process");
+const { waitFor, client, startServer, stopServer, initRepo } = require("./scratch");
 
 const ROOT = path.join(__dirname, "..");
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bridge-opening-")));
@@ -42,19 +43,7 @@ const ENV = {
 };
 
 let server;
-async function api(method, p, body) {
-  const r = await fetch(URL_ + p, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
-  return { status: r.status, ...(await r.json().catch(() => ({}))) };
-}
-async function waitFor(fn, ms = 15000, what = "condition") {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
-    const v = await fn();
-    if (v) return v;
-    await new Promise((r) => setTimeout(r, 150));
-  }
-  throw new Error(`timed out waiting for ${what}`);
-}
+const api = client(URL_);
 const stubLog = () => (fs.existsSync(ENV.STUB_LOG) ? fs.readFileSync(ENV.STUB_LOG, "utf8").trim().split("\n").filter(Boolean).map(JSON.parse) : []);
 const promptOf = (id) => waitFor(() => (stubLog().find((l) => l.prompt != null && l.env.BRIDGE_TASK_ID === id) || {}).prompt, 10000, `prompt for ${id}`);
 const idle = (id) => async () => !(await api("GET", "/api/state")).jobs.running.includes(id);
@@ -65,21 +54,15 @@ async function spawnTask(title, brief) {
 }
 
 test.before(async () => {
-  fs.mkdirSync(REPO, { recursive: true });
-  git(["init", "-q", "-b", "main"]);
-  git(["config", "user.email", "t@example.com"]);
-  git(["config", "user.name", "t"]);
-  git(["config", "commit.gpgsign", "false"]);
+  initRepo(REPO);
   fs.writeFileSync(path.join(REPO, "README.md"), "scratch\n");
   git(["add", "."]);
   git(["commit", "-q", "-m", "init"]);
   fs.mkdirSync(DATA, { recursive: true });
-  server = spawn(process.execPath, [path.join(ROOT, "server")], { env: ENV, stdio: ["ignore", "pipe", "pipe"] });
-  server.stderr.on("data", (d) => process.env.BRIDGE_TEST_VERBOSE && process.stderr.write(d));
-  await waitFor(async () => fetch(`${URL_}/api/state`).then((r) => r.ok).catch(() => false), 15000, "server up");
+  server = await startServer(ENV, 15000);
 });
 test.after(async () => {
-  if (server) await new Promise((r) => (server.on("exit", r), server.kill("SIGTERM")));
+  await stopServer(server);
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 

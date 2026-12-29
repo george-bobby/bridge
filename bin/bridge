@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 /**
  * bridge — the harness's tools for its agents: the orchestrator spawns and steers
- * workers with it, workers `bridge declare` their phase. You use the app; nothing
- * here is meant for a person. Every command is a call to the local dashboard,
+ * workers with it, workers show artifacts and keep a plan with it. You use the app;
+ * nothing here is meant for a person. Every command is a call to the local dashboard,
  * which owns the state; this script holds none.
  *
  *   bridge spawn --repo <path> --title "<t>" (--brief "<text>" | --brief - | --brief-file <f>) [--branch b] [--agent a] [--agent-model m] [--mode plan|manual|acceptEdits|bypassPermissions] [--no-start]
@@ -16,7 +16,6 @@
  *   bridge followup <id> "<message>" [--queue]   mid-turn, steered in at its next step (Cursor: queued); --queue: after the turn, with all else queued
  *   bridge followup <id> --replace <qid> "<message>" | --withdraw <qid>   (orchestrator only) fix your own queued one before it goes
  *   bridge relaunch <id> [--note "<text>"|--file <f>]   resume a lost worker; a stuck one (Inbox › Stuck) has its turn stopped first
- *   bridge declare waiting|resumed|phase "<text>"   (task from $BRIDGE_TASK_ID, or --task <id>)
  *   bridge plan set "<item>" "<item>" … | plan add "<item>" | plan start|done|skip <n> | plan clear
  *   bridge artifact <file> [--title "<t>"]   (workers only) show a file rendered beside your chat (html for pages and write-ups, svg, mmd, image, pdf); it follows your edits
  *   bridge decide <decision-id> "<answer>"    | bridge dismiss <decision-id>
@@ -122,7 +121,7 @@ const ago = (t) => {
 function printTask(t) {
   const state = t.live ? (t.awaiting ? "LIVE·asking" : `LIVE${t.idleSec != null ? ` idle ${t.idleSec}s` : ""}`) : "idle";
   console.log(`${t.id}  [${t.status || "?"}] ${state}  ${t.title}`);
-  const extra = [t.phase && `phase: ${t.phase}`, t.declared && t.declared.state === "waiting" && `waiting: ${t.declared.text}`, t.pr && `pr: ${t.pr}`, t.queuedFollowups && `${t.queuedFollowups} queued follow-up(s)`]
+  const extra = [t.pr && `pr: ${t.pr}`, t.queuedFollowups && `${t.queuedFollowups} queued follow-up(s)`]
     .filter(Boolean)
     .join(" · ");
   if (extra) console.log(`    ${extra}`);
@@ -288,14 +287,6 @@ async function main() {
       if (!pos[0]) die("relaunch <id>");
       await call("POST", `/api/tasks/${encodeURIComponent(pos[0])}/relaunch`, { note: flags.file !== undefined ? text([], flags) : typeof flags.note === "string" ? text([flags.note]) : "", by: BY });
       console.log("relaunched");
-      return;
-    }
-    case "declare": {
-      const task = flags.task || process.env.BRIDGE_TASK_ID;
-      if (!task) die("declare needs $BRIDGE_TASK_ID (set in harness sessions) or --task <id>");
-      if (!pos[0]) die('declare waiting|resumed|phase "<text>"');
-      await call("POST", `/api/tasks/${encodeURIComponent(task)}/declare`, { state: pos[0], text: text(pos.slice(1), flags), by: BY });
-      console.log(`declared ${pos[0]}`);
       return;
     }
     case "plan": {

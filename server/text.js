@@ -9,6 +9,8 @@
  *
  * And the files Bridge keeps: `writeAtomic` replaces one in a single rename,
  * so a reader (a job, the app, the guard) never sees half of it.
+ *
+ * And `limit`, the one pool that runs promises a few at a time.
  */
 
 const fs = require("fs");
@@ -37,6 +39,9 @@ function clip(s, n, more = "") {
   return t.slice(0, end) + more;
 }
 
+/** `s` on one line, its runs of whitespace one space, clipped to `n`. */
+const oneLine = (s, n = Infinity, more = "") => clip(String(s || "").replace(/\s+/g, " ").trim(), n, more);
+
 /** A JSON file's value, or `fallback` when it's missing or won't parse. */
 function readJson(file, fallback = null) {
   try {
@@ -59,4 +64,18 @@ function writeAtomic(file, text, { mode } = {}) {
 /** `value` as JSON through writeAtomic: indented for hand-editing unless `compact`. */
 const writeJson = (file, value, { compact = false, mode } = {}) => writeAtomic(file, json(value, compact ? undefined : 2) + "\n", { mode });
 
-module.exports = { json, wellFormed, clip, readJson, writeAtomic, writeJson };
+/** `jobs` (functions returning promises) run `n` at a time, results in order. */
+async function limit(jobs, n = 4) {
+  const out = new Array(jobs.length);
+  let next = 0;
+  const worker = async () => {
+    while (next < jobs.length) {
+      const i = next++;
+      out[i] = await jobs[i]();
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(n, jobs.length) }, worker));
+  return out;
+}
+
+module.exports = { json, wellFormed, clip, oneLine, readJson, writeAtomic, writeJson, limit };

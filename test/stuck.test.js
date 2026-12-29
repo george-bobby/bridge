@@ -12,7 +12,8 @@ const assert = require("node:assert");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { spawn, spawnSync, execFileSync } = require("child_process");
+const { spawnSync, execFileSync } = require("child_process");
+const { waitFor, client, startServer, stopServer, initRepo } = require("./scratch");
 
 const ROOT = path.join(__dirname, "..");
 const STUB = path.join(__dirname, "stub.js");
@@ -153,19 +154,7 @@ const ENV = {
 };
 
 let server = null;
-async function api(method, p, body) {
-  const r = await fetch(URL_ + p, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
-  return { status: r.status, ...(await r.json().catch(() => ({}))) };
-}
-async function waitFor(fn, ms = 15000, what = "condition") {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
-    const v = await fn();
-    if (v) return v;
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  throw new Error(`timed out waiting for ${what}`);
-}
+const api = client(URL_);
 const inbox = async () => (await api("GET", "/api/inbox")).stuck || [];
 const listed = (id) => async () => (await inbox()).find((s) => s.runId === id);
 const events = (id) => fs.readFileSync(path.join(DATA, "tasks", "events.log"), "utf8").trim().split("\n").map(JSON.parse).filter((e) => e.taskId === id);
@@ -178,20 +167,17 @@ const task = async (title, brief, opts = {}) => {
 };
 
 test.before(async () => {
-  fs.mkdirSync(REPO, { recursive: true });
-  for (const a of [["init", "-q", "-b", "main"], ["config", "user.email", "t@example.com"], ["config", "user.name", "t"], ["config", "commit.gpgsign", "false"]]) execFileSync("git", a, { cwd: REPO });
+  initRepo(REPO);
   fs.writeFileSync(path.join(REPO, "README.md"), "scratch\n");
   execFileSync("git", ["add", "."], { cwd: REPO });
   execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: REPO });
   fs.writeFileSync(ENV.DEVIN_BIN, `#!/bin/sh\nexec "${process.execPath}" "${STUB}" "$@"\n`, { mode: 0o755 });
-  server = spawn(process.execPath, [path.join(ROOT, "server")], { env: ENV, stdio: ["ignore", "pipe", "pipe"] });
-  server.stderr.on("data", (d) => process.env.BRIDGE_TEST_VERBOSE && process.stderr.write(d));
-  await waitFor(async () => (await fetch(`${URL_}/api/state`).then((r) => r.ok).catch(() => false)), 10000, "server up");
+  server = await startServer(ENV);
   await api("POST", "/api/projects", { path: REPO });
 });
 
 test.after(async () => {
-  if (server) await new Promise((r) => (server.on("exit", r), server.kill("SIGTERM")));
+  await stopServer(server);
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 

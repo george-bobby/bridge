@@ -11,6 +11,8 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { spawn, execFileSync } = require("child_process");
+const scratch = require("./scratch");
+const { waitFor, client, initRepo } = scratch;
 
 const ROOT = path.join(__dirname, "..");
 const STUB = path.join(__dirname, "stub.js");
@@ -46,37 +48,18 @@ const git = (args, cwd = REPO) => execFileSync("git", args, { cwd, encoding: "ut
 
 let server = null;
 let exited = null;
-function startServer() {
-  server = spawn(process.execPath, [path.join(ROOT, "server")], { env: ENV, stdio: ["ignore", "pipe", "pipe"] });
-  server.stderr.on("data", (d) => process.env.BRIDGE_TEST_VERBOSE && process.stderr.write(d));
+async function startServer() {
+  server = await scratch.startServer(ENV);
   exited = new Promise((r) => server.on("exit", r));
-  return waitFor(async () => (await fetch(`${URL_}/api/state`).then((r) => r.ok).catch(() => false)), 10000, "server up");
 }
 function stopServer() {
-  if (!server) return Promise.resolve();
   const s = server;
   server = null;
-  if (s.exitCode != null || s.signalCode) return Promise.resolve();
-  s.kill("SIGTERM"); // the exact PID this test started
-  return exited;
+  return scratch.stopServer(s);
 }
+const api = client(URL_);
 
-async function api(method, p, body) {
-  const r = await fetch(URL_ + p, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
-  const j = await r.json().catch(() => ({}));
-  return { status: r.status, ...j };
-}
 
-async function waitFor(fn, ms = 15000, what = "condition") {
-  const end = Date.now() + ms;
-  let last;
-  while (Date.now() < end) {
-    last = await fn();
-    if (last) return last;
-    await new Promise((r) => setTimeout(r, 150));
-  }
-  throw new Error(`timed out waiting for ${what}`);
-}
 
 const meta = (id) => JSON.parse(fs.readFileSync(path.join(DATA, "tasks", id, "meta.json"), "utf8"));
 const statusIs = (id, s) => () => {
@@ -116,11 +99,7 @@ async function settle() {
 }
 
 test.before(async () => {
-  fs.mkdirSync(REPO, { recursive: true });
-  git(["init", "-q", "-b", "main"]);
-  git(["config", "user.email", "t@example.com"]);
-  git(["config", "user.name", "t"]);
-  git(["config", "commit.gpgsign", "false"]);
+  initRepo(REPO);
   fs.writeFileSync(path.join(REPO, "README.md"), "scratch\n");
   git(["add", "."]);
   git(["commit", "-q", "-m", "init"]);

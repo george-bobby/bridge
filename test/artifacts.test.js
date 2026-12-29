@@ -9,9 +9,9 @@ const assert = require("node:assert");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { spawn, execFileSync } = require("child_process");
+const { execFileSync } = require("child_process");
+const { waitFor, client, startServer, stopServer, initRepo } = require("./scratch");
 
-const ROOT = path.join(__dirname, "..");
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bridge-artifacts-")));
 const DATA = path.join(tmp, "data");
 const REPO = path.join(tmp, "repo");
@@ -41,22 +41,10 @@ const ENV = {
 };
 
 let server = null;
-async function api(method, p, body) {
-  const r = await fetch(URL_ + p, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
-  return { status: r.status, ...(await r.json().catch(() => ({}))) };
-}
-async function waitFor(fn, ms = 15000, what = "condition") {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
-    const v = await fn();
-    if (v) return v;
-    await new Promise((r) => setTimeout(r, 150));
-  }
-  throw new Error(`timed out waiting for ${what}`);
-}
+const api = client(URL_);
 
 test.after(async () => {
-  if (server) await new Promise((r) => (server.on("exit", r), server.kill("SIGTERM")));
+  await stopServer(server);
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
@@ -159,14 +147,11 @@ test("versions: an artifact's copies stay under MAX_VERSION_BYTES, the oldest go
 });
 
 test("a worker shows a chart: the card lands in its reply, the same file keeps one id, and only a running turn takes one; an orchestrator makes none", async () => {
-  fs.mkdirSync(REPO, { recursive: true });
-  for (const a of [["init", "-q", "-b", "main"], ["config", "user.email", "t@example.com"], ["config", "user.name", "t"], ["config", "commit.gpgsign", "false"]]) execFileSync("git", a, { cwd: REPO });
+  initRepo(REPO);
   fs.writeFileSync(path.join(REPO, "README.md"), "scratch\n");
   execFileSync("git", ["add", "."], { cwd: REPO });
   execFileSync("git", ["commit", "-q", "-m", "init"], { cwd: REPO });
-  server = spawn(process.execPath, [path.join(ROOT, "server")], { env: ENV, stdio: ["ignore", "pipe", "pipe"] });
-  server.stderr.on("data", (d) => process.env.BRIDGE_TEST_VERBOSE && process.stderr.write(d));
-  await waitFor(async () => (await fetch(`${URL_}/api/state`).then((r) => r.ok).catch(() => false)), 10000, "server up");
+  server = await startServer(ENV);
   await api("POST", "/api/projects", { path: REPO });
 
   const t = await api("POST", "/api/tasks", { repo: REPO, title: "latency chart", brief: "Chart it.\nstub:artifact\nstub:noreport" });
@@ -188,6 +173,8 @@ test("a worker shows a chart: the card lands in its reply, the same file keeps o
   const listed = (await api("GET", "/api/runs")).runs.find((r) => r.runId === t.taskId).artifacts;
   assert.deepEqual(listed.map((a) => [a.id, a.path, a.format, a.title]), [[cards[0].id, file, "html", "Latency by region"]]);
 
+  // The turn's end keeps what changed once its process is gone: an edit before that would be kept with it.
+  await waitFor(async () => !(await api("GET", "/api/state")).jobs.running.includes(t.taskId), 15000, "the process to end");
   // Versions: one when it was shown (shown again unchanged, none); an edit since is `changed` until a version keeps it.
   const vers = () => api("GET", `/api/runs/${t.taskId}/artifacts/${cards[0].id}/versions`);
   let v = await vers();

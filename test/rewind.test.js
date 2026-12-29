@@ -9,9 +9,9 @@ const assert = require("node:assert");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { spawn, execFileSync } = require("child_process");
+const { execFileSync } = require("child_process");
+const { waitFor, client, startServer, stopServer, initRepo } = require("./scratch");
 
-const ROOT = path.join(__dirname, "..");
 const STUB = path.join(__dirname, "stub.js");
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bridge-rewind-")));
 const DATA = path.join(tmp, "data");
@@ -22,11 +22,7 @@ const URL_ = `http://127.0.0.1:${PORT}`;
 const git = (args, cwd = REPO) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
 function makeRepo(dir) {
-  fs.mkdirSync(dir, { recursive: true });
-  git(["init", "-q", "-b", "main"], dir);
-  git(["config", "user.email", "t@example.com"], dir);
-  git(["config", "user.name", "t"], dir);
-  git(["config", "commit.gpgsign", "false"], dir);
+  initRepo(dir);
   fs.writeFileSync(path.join(dir, "README.md"), "scratch\n");
   fs.writeFileSync(path.join(dir, ".gitignore"), "*.log\n");
   git(["add", "."], dir);
@@ -51,20 +47,7 @@ const ENV = {
 };
 
 let server = null;
-async function api(method, p, body) {
-  const r = await fetch(URL_ + p, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
-  const j = await r.json().catch(() => ({}));
-  return { status: r.status, ...j };
-}
-async function waitFor(fn, ms = 15000, what = "condition") {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
-    const v = await fn();
-    if (v) return v;
-    await new Promise((r) => setTimeout(r, 150));
-  }
-  throw new Error(`timed out waiting for ${what}`);
-}
+const api = client(URL_);
 const runOf = async (id) => (await api("GET", `/api/runs/${id}`)).run;
 const idle = (id) => async () => {
   const run = await runOf(id);
@@ -81,13 +64,11 @@ const lines = (dir) => fs.readFileSync(path.join(dir, "stub-append.txt"), "utf8"
 test.before(async () => {
   makeRepo(REPO);
   fs.mkdirSync(DATA, { recursive: true });
-  server = spawn(process.execPath, [path.join(ROOT, "server")], { env: ENV, stdio: ["ignore", "pipe", "pipe"] });
-  server.stderr.on("data", (d) => process.env.BRIDGE_TEST_VERBOSE && process.stderr.write(d));
-  await waitFor(async () => (await fetch(`${URL_}/api/state`).then((r) => r.ok).catch(() => false)), 10000, "server up");
+  server = await startServer(ENV);
   await api("POST", "/api/projects", { path: REPO });
 });
 test.after(async () => {
-  if (server) await new Promise((r) => (server.on("exit", r), server.kill("SIGTERM")));
+  await stopServer(server);
   if (!process.env.BRIDGE_TEST_KEEP) fs.rmSync(tmp, { recursive: true, force: true });
 });
 

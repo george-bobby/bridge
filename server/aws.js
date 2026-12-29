@@ -15,6 +15,7 @@
  */
 
 const logins = require("./logins");
+const { limit } = require("./text");
 
 const REGION = /^[a-z]{2}(-gov)?-[a-z]+-\d$/;
 const PROFILE = /^[\w.+@-]{1,64}$/;
@@ -22,20 +23,6 @@ const DAY = 86_400_000;
 
 const aws = (args, { profile, region } = {}) =>
   logins.json("aws", [...args, "--output", "json", "--no-cli-pager", ...(profile ? ["--profile", profile] : []), ...(region ? ["--region", region] : [])]);
-
-/** `jobs` (functions returning promises) run `n` at a time, results in order. */
-async function limit(jobs, n = 4) {
-  const out = new Array(jobs.length);
-  let next = 0;
-  const worker = async () => {
-    while (next < jobs.length) {
-      const i = next++;
-      out[i] = await jobs[i]();
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(n, jobs.length) }, worker));
-  return out;
-}
 
 /** A profile's region: AWS_REGION, else its `region`, else us-east-1. */
 function regionOf(c = {}) {

@@ -134,7 +134,7 @@ test("a later turn carries only the chats that changed", () => {
   assert.match(note, /- `d` \*\*Task d\*\* \(working\) branch `me\/d` · new/);
   assert.match(note, /- archived or gone: `b`\)$/);
   const lots = roster.rows(Array.from({ length: 20 }, (_, i) => session(`n${i}`)));
-  assert.match(roster.diff({}, lots, { cap: 15 }), /- and 5 more\)$/);
+  assert.match(roster.diff({}, lots), /- and 5 more\)$/);
 });
 
 test("what Bridge adds to every call stays small", () => {

@@ -12,6 +12,8 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const { spawn, execFile, execFileSync, spawnSync } = require("child_process");
+const scratch = require("./scratch");
+const { waitFor, client, initRepo } = scratch;
 
 const ROOT = path.join(__dirname, "..");
 const STUB = path.join(__dirname, "stub.js");
@@ -25,11 +27,7 @@ const URL_ = `http://127.0.0.1:${PORT}`;
 const git = (args, cwd = REPO) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
 
 function makeRepo() {
-  fs.mkdirSync(REPO, { recursive: true });
-  git(["init", "-q", "-b", "main"]);
-  git(["config", "user.email", "t@example.com"]);
-  git(["config", "user.name", "t"]);
-  git(["config", "commit.gpgsign", "false"]);
+  initRepo(REPO);
   fs.writeFileSync(path.join(REPO, "README.md"), "scratch\n");
   git(["add", "."]);
   git(["commit", "-q", "-m", "init"]);
@@ -72,26 +70,15 @@ const ENV = {
 };
 
 let server = null;
-function startServer() {
-  server = spawn(process.execPath, [path.join(ROOT, "server")], { env: ENV, stdio: ["ignore", "pipe", "pipe"] });
-  server.stderr.on("data", (d) => process.env.BRIDGE_TEST_VERBOSE && process.stderr.write(d));
-  return waitFor(async () => (await fetch(`${URL_}/api/state`).then((r) => r.ok).catch(() => false)), 10000, "server up");
-}
-function stopServer() {
-  if (!server) return Promise.resolve();
+const startServer = async () => {
+  server = await scratch.startServer(ENV);
+};
+const stopServer = () => {
   const s = server;
   server = null;
-  return new Promise((r) => {
-    s.on("exit", r);
-    s.kill("SIGTERM"); // the exact PID this test started
-  });
-}
-
-async function api(method, p, body) {
-  const r = await fetch(URL_ + p, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
-  const j = await r.json().catch(() => ({}));
-  return { status: r.status, ...j };
-}
+  return scratch.stopServer(s);
+};
+const api = client(URL_);
 
 function cli(...args) {
   return cliAs({}, ...args);
@@ -102,16 +89,6 @@ function cliAs(session, ...args) {
   return { code: r.status, out: r.stdout, err: r.stderr };
 }
 
-async function waitFor(fn, ms = 15000, what = "condition") {
-  const end = Date.now() + ms;
-  let last;
-  while (Date.now() < end) {
-    last = await fn();
-    if (last) return last;
-    await new Promise((r) => setTimeout(r, 150));
-  }
-  throw new Error(`timed out waiting for ${what}`);
-}
 
 const meta = (id) => JSON.parse(fs.readFileSync(path.join(DATA, "tasks", id, "meta.json"), "utf8"));
 const statusIs = (id, s) => () => {
@@ -3453,7 +3430,6 @@ test("an orchestrator writes only in its own project: every bin/bridge write ref
     [`/api/runs/${t.taskId}/followup`, { text: "from afar", mode: "steer" }],
     [`/api/runs/${t.taskId}/agent`, { agent: "codex" }],
     [`/api/tasks/${t.taskId}/relaunch`, {}],
-    [`/api/tasks/${t.taskId}/declare`, { state: "phase", text: "x" }],
     [`/api/tasks/${t.taskId}/plan`, { op: "set", args: ["x"] }],
     [`/api/tasks/${t.taskId}/merge`, {}],
     [`/api/decisions/${d.id}`, { action: "dismiss" }],
@@ -3508,7 +3484,7 @@ test("an orchestrator writes only in its own project: every bin/bridge write ref
   assert.ok(fs.existsSync(t.worktree));
 
   // bin/bridge sends the orchestrator's id on every write, so the same holds there.
-  for (const args of [["spawn", "--repo", REPO, "--title", "x", "--brief", "x", "--no-start"], ["followup", t.taskId, "hi"], ["agent", t.taskId, "codex"], ["relaunch", t.taskId], ["declare", "--task", t.taskId, "phase", "x"], ["plan", "--task", t.taskId, "set", "x"], ["decide", d.id, "Redis"], ["defer", d.id, "2099-01-01"], ["dismiss", d.id], ["todo", "--done", todoKey], ["cleanup", t.taskId], ["merge", t.taskId]]) {
+  for (const args of [["spawn", "--repo", REPO, "--title", "x", "--brief", "x", "--no-start"], ["followup", t.taskId, "hi"], ["agent", t.taskId, "codex"], ["relaunch", t.taskId], ["plan", "--task", t.taskId, "set", "x"], ["decide", d.id, "Redis"], ["defer", d.id, "2099-01-01"], ["dismiss", d.id], ["todo", "--done", todoKey], ["cleanup", t.taskId], ["merge", t.taskId]]) {
     const r = await as(far, otherProj.id, ...args);
     assert.equal(r.code, 1, `${args[0]}: ${r.out}`);
     assert.match(r.err, /outside this orchestrator's/, args[0]);

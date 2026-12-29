@@ -34,7 +34,6 @@ function list({ project = "", all = false, self = "", isRunning = () => false } 
         status: t.status || s.action || "",
         // Where it stands on the Sessions board (server/status.js), what `bridge move` sets.
         sessionStatus: (s.kind !== "orchestrator" && LABELS[s.status]) || "",
-        phase: t.phase || "",
         live: isRunning(s.runId) || !!s.live,
         awaiting: !!s.awaiting,
         agent: s.agent || "claude",
@@ -90,12 +89,14 @@ function row(s, { scope = "" } = {}) {
 /** id -> prompt row, for every session: what the orchestrator was last shown. */
 const rows = (sessions, opts = {}) => Object.fromEntries(sessions.slice(0, MAX).map((s) => [s.id, row(s, opts)]));
 
+const DIFF_MAX = 15;
+
 /**
  * What changed between two `rows` maps, as one note for the orchestrator's
- * next message, or "" when nothing did. At most `cap` rows; the rest are
+ * next message, or "" when nothing did. At most DIFF_MAX rows; the rest are
  * counted and left to `bridge sessions`.
  */
-function diff(before, after, { bridge = "bridge", cap = 15 } = {}) {
+function diff(before, after, { bridge = "bridge" } = {}) {
   const lines = [];
   for (const [id, line] of Object.entries(after)) {
     if (!(id in before)) lines.push(`${line} · new`);
@@ -103,8 +104,8 @@ function diff(before, after, { bridge = "bridge", cap = 15 } = {}) {
   }
   const gone = Object.keys(before).filter((id) => !(id in after));
   if (!lines.length && !gone.length) return "";
-  const out = [`(Bridge: chats that changed since your last turn; \`${bridge} sessions\` lists them all.`, ...lines.slice(0, cap)];
-  if (lines.length > cap) out.push(`- and ${lines.length - cap} more`);
+  const out = [`(Bridge: chats that changed since your last turn; \`${bridge} sessions\` lists them all.`, ...lines.slice(0, DIFF_MAX)];
+  if (lines.length > DIFF_MAX) out.push(`- and ${lines.length - DIFF_MAX} more`);
   if (gone.length) out.push(`- archived or gone: ${gone.map((id) => `\`${id}\``).join(", ")}`);
   return `${out.join("\n")})`;
 }

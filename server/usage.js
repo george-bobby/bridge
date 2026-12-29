@@ -24,6 +24,7 @@ const path = require("path");
 const crypto = require("crypto");
 const { execFile } = require("child_process");
 const env = require("./env");
+const { readJson } = require("./text");
 
 const HOME = os.homedir();
 const TTL = 4 * 60_000; // Claude's endpoint 429s if polled hard
@@ -33,14 +34,6 @@ const inflight = new Map();
 
 const run = (bin, args, timeout = 4000) =>
   new Promise((resolve) => execFile(bin, args, { timeout, maxBuffer: 4e6 }, (err, out) => resolve(err ? "" : String(out).trim())));
-
-const readJson = (f) => {
-  try {
-    return JSON.parse(fs.readFileSync(f, "utf8"));
-  } catch {
-    return null;
-  }
-};
 
 async function getJson(url, { headers = {}, method = "GET", body } = {}) {
   const res = await fetch(url, { method, headers: { Accept: "application/json", ...headers }, body, signal: AbortSignal.timeout(15_000) });

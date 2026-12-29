@@ -216,44 +216,6 @@ test("an orchestrator runs on its project's orchestrator pick, other chats on th
   fs.rmSync(file);
 });
 
-test("a project's one agent from before each role had its own becomes both roles', with its orchestrator's model", () => {
-  const store = require("../server/store");
-  const projects = require("../server/projects");
-  const data = process.env.BRIDGE_DATA_DIR;
-  fs.mkdirSync(data, { recursive: true });
-  const repo = path.join(tmp, "migrated");
-  fs.mkdirSync(path.join(repo, ".git"), { recursive: true });
-  const file = path.join(data, "projects.json");
-  const before = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
-  fs.writeFileSync(file, JSON.stringify([{ id: "mig", name: "mig", path: repo, agent: "devin", relay: true }, { id: "plain", name: "plain", path: path.join(tmp, "git") }]));
-  fs.writeFileSync(path.join(data, "default.json"), JSON.stringify({ name: "Home", agent: "cursor" }));
-  const run = store.blankRun("orchestrator-mig", {});
-  run.kind = "orchestrator";
-  run.opts = { workdir: repo, model: "opus", agentModel: "claude-opus-5.5" };
-  store.saveRun(run);
-  projects.migrateAgents();
-  const raw = JSON.parse(fs.readFileSync(file, "utf8"));
-  assert.deepEqual(raw[0], { id: "mig", name: "mig", path: repo, relay: true, agents: { orchestrator: { agent: "devin", model: "claude-opus-5.5" }, worker: { agent: "devin" } } });
-  assert.deepEqual(raw[1], { id: "plain", name: "plain", path: path.join(tmp, "git") }, "one without an agent is left alone");
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(data, "default.json"), "utf8")), { name: "Home", agents: { orchestrator: { agent: "cursor" }, worker: { agent: "cursor" } } });
-  assert.deepEqual([store.jobOpts({}, store.loadRun("orchestrator-mig")).agent, store.jobOpts({}, store.loadRun("orchestrator-mig")).agentModel], ["devin", "claude-opus-5.5"]);
-  const stamp = fs.statSync(file).mtimeMs;
-  projects.migrateAgents();
-  assert.equal(fs.statSync(file).mtimeMs, stamp, "once");
-  // On Settings' agent, its model went along before, and still does now that a role's lone agent runs its own default.
-  const saved = fs.existsSync(store.PATHS.config) ? fs.readFileSync(store.PATHS.config, "utf8") : null;
-  store.writeConfig({ followup: { agent: "devin", agentModel: "swe-2.1" } });
-  fs.writeFileSync(path.join(data, "default.json"), JSON.stringify({ name: "Home", agent: "devin" }));
-  projects.migrateAgents();
-  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(data, "default.json"), "utf8")).agents, { orchestrator: { agent: "devin", model: "swe-2.1" }, worker: { agent: "devin", model: "swe-2.1" } });
-  if (saved === null) fs.rmSync(store.PATHS.config);
-  else fs.writeFileSync(store.PATHS.config, saved);
-  fs.rmSync(path.join(data, "default.json"));
-  fs.rmSync(path.join(data, "runs", "orchestrator-mig.json"));
-  if (before === null) fs.rmSync(file);
-  else fs.writeFileSync(file, before);
-});
-
 test("New task's text: the issue or thread link it starts a worker on, and your words beside it", () => {
   const { linkIn } = require("../server/store");
   const slack = "https://acme.slack.com/archives/C0123ABCD/p1784615099123456?thread_ts=1784615086.259100&cid=C0123ABCD";

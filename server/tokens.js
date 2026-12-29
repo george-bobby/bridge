@@ -23,27 +23,17 @@
  */
 
 const fs = require("fs");
-const os = require("os");
 const path = require("path");
-const { execFile } = require("child_process");
 const env = require("./env");
+const { readJson } = require("./text");
+const { home, sh } = require("./home");
 
-const home = () => process.env.BRIDGE_MCP_HOME || os.homedir();
 const claudeDir = () => process.env.CLAUDE_CONFIG_DIR || path.join(home(), ".claude");
 const codexDir = () => process.env.CODEX_HOME || path.join(home(), ".codex");
 const cursorDir = () => path.join(home(), ".cursor");
 const devinDir = () => path.join(home(), ".config", "devin");
 const devinInstalled = () => path.join(home(), ".local", "share", "devin", "cli", "plugins_cache", "installed.json");
 
-
-/** Runs a command with stdin closed (after `input`, if any), so a CLI that would prompt gets EOF instead of hanging. */
-const sh = (cmd, args, timeout = 120000, input) =>
-  new Promise((resolve) => {
-    const child = execFile(cmd, args, { cwd: home(), timeout, maxBuffer: 64e6, env: env.childEnv() }, (err, out, errOut) =>
-      resolve({ ok: !err, out: String(out || ""), err: String(errOut || (err && err.message) || "").trim() }),
-    );
-    child.stdin && child.stdin.end(input);
-  });
 
 function which(bin) {
   for (const dir of env.childPath().split(":")) {
@@ -61,13 +51,6 @@ const readText = (p) => {
     return fs.readFileSync(p, "utf8");
   } catch {
     return "";
-  }
-};
-const readJson = (p) => {
-  try {
-    return JSON.parse(fs.readFileSync(p, "utf8"));
-  } catch {
-    return null;
   }
 };
 
@@ -113,8 +96,8 @@ async function codeburnRun(period) {
   const bin = which("codeburn");
   if (!bin) return { ok: true, installed: false, install: "brew install codeburn" };
   const [v, r] = await Promise.all([
-    sh(bin, ["--version"], 20000),
-    sh(bin, ["status", "--format", "menubar-json", "--period", period, "--no-optimize", "--no-timeline"], 300000),
+    sh(bin, ["--version"], { timeout: 20000 }),
+    sh(bin, ["status", "--format", "menubar-json", "--period", period, "--no-optimize", "--no-timeline"], { timeout: 300000 }),
   ]);
   if (!r.ok) return { ok: false, installed: true, version: v.out.trim(), error: r.err.split("\n").filter(Boolean).slice(-1)[0] || "codeburn failed" };
   let j;
@@ -175,7 +158,7 @@ function claudePlugin(key) {
 /** `npx -y <pkg>`, with npm 12's opt-in for a git package (EALLOWGIT) where npm needs it. */
 let npxMajor = null;
 async function npx(pkg) {
-  if (npxMajor === null) npxMajor = Number(((await sh(which("npx") || "npx", ["--version"], 20000)).out.trim().split(".")[0])) || 0;
+  if (npxMajor === null) npxMajor = Number(((await sh(which("npx") || "npx", ["--version"], { timeout: 20000 })).out.trim().split(".")[0])) || 0;
   return ["npx", ...(npxMajor >= 12 ? ["--allow-git=root"] : []), "-y", pkg];
 }
 
@@ -275,7 +258,7 @@ function rtkSaver() {
 
 async function rtkGain(s) {
   if (!s.installed) return s;
-  const r = await sh(which("rtk"), ["gain", "--format", "json"], 15000);
+  const r = await sh(which("rtk"), ["gain", "--format", "json"], { timeout: 15000 });
   try {
     const g = JSON.parse(r.out).summary || {};
     if (g.total_commands) s.stats = `${g.total_commands} commands, ${Number(g.total_saved || 0).toLocaleString("en-US")} tokens saved (${Math.round(g.avg_savings_pct || 0)}%)`;
@@ -377,7 +360,7 @@ function tomlSet(text, section, key, value) {
 const tomlValue = (v) => (Array.isArray(v) ? `[${v.map((s) => JSON.stringify(s)).join(", ")}]` : typeof v === "string" ? JSON.stringify(v) : String(v));
 
 async function rtkConfig() {
-  const r = await sh(which("rtk"), ["config"], 15000);
+  const r = await sh(which("rtk"), ["config"], { timeout: 15000 });
   const file = ((/^Config:\s*(.+)$/m.exec(r.out) || [])[1] || "").trim();
   return { file, values: tomlRead(r.out) };
 }
@@ -477,7 +460,7 @@ function jsonOptions(s, id) {
 /** Ponytail's Claude Code plugin options, as Claude itself lists them; a secret only says whether it's set. */
 async function ponytailPlugin(s) {
   if (!pluginState("ponytail").installed) return s;
-  const r = await sh(env.claudeBin, ["plugin", "configure", PLUGINS.ponytail.id, "--json"], 30000);
+  const r = await sh(env.claudeBin, ["plugin", "configure", PLUGINS.ponytail.id, "--json"], { timeout: 30000 });
   let j;
   try {
     j = JSON.parse(r.out);
@@ -525,7 +508,7 @@ function coerce(o, raw) {
 /** Runs one command, throwing with its last line of stderr if it fails. */
 async function run([cmd, ...args], input) {
   const bin = cmd === "claude" || cmd === path.basename(env.claudeBin) ? env.claudeBin : which(cmd) || cmd;
-  const r = await sh(bin, args, 300000, input);
+  const r = await sh(bin, args, { timeout: 300000, input });
   if (!r.ok) throw new Error(`${[cmd, ...args].join(" ")} failed: ${r.err.split("\n").filter(Boolean).slice(-1)[0] || "error"}`);
   return `$ ${[cmd, ...args].join(" ")}\n${(r.out + (r.err ? `\n${r.err}` : "")).trim()}`.trim();
 }

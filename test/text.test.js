@@ -9,7 +9,7 @@ const path = require("path");
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-text-"));
 process.env.BRIDGE_DATA_DIR = tmp;
 process.env.BRIDGE_ENV_FILE = path.join(tmp, "none.env");
-const { json, wellFormed, clip, readJson, writeJson, writeAtomic } = require("../server/text");
+const { json, wellFormed, clip, oneLine, limit, readJson, writeJson, writeAtomic } = require("../server/text");
 const store = require("../server/store");
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
@@ -69,4 +69,20 @@ test("files are replaced in one rename, folder made on the way, nothing left bes
   writeAtomic(path.join(tmp, "new", "secret"), "x", { mode: 0o600 });
   assert.equal(fs.statSync(path.join(tmp, "new", "secret")).mode & 0o777, 0o600);
   assert.deepEqual(fs.readdirSync(path.join(tmp, "new", "deep")), ["a.json"]);
+});
+
+test("oneLine folds whitespace and clips; limit runs a few at a time, results in order", async () => {
+  assert.equal(oneLine("  a\n\n b\tc "), "a b c");
+  assert.equal(oneLine(null), "");
+  assert.equal(oneLine("ab 😀", 4), "ab ", "never half a pair");
+  let live = 0;
+  let most = 0;
+  const job = (v) => async () => {
+    most = Math.max(most, ++live);
+    await new Promise((r) => setTimeout(r, 5));
+    live--;
+    return v;
+  };
+  assert.deepEqual(await limit([1, 2, 3, 4, 5].map(job), 2), [1, 2, 3, 4, 5]);
+  assert.equal(most, 2);
 });

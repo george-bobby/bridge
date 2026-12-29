@@ -5,6 +5,7 @@
 // read, fetched or installed.
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { until } = require("./scratch");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -80,11 +81,6 @@ globalThis.fetch = async (url) => {
 const up = require("../server/upgrades");
 
 const row = (id) => up.view().agents.find((a) => a.id === id);
-async function until(what, ok, ms = 5000) {
-  for (let i = 0; i < ms / 25 && !ok(); i++) await new Promise((r) => setTimeout(r, 25));
-  assert.ok(ok(), what);
-}
-
 test("versions: order by their numbers, read from a --version line", () => {
   assert.equal(up.cmp("2.1.353", "2.1.332"), 1);
   assert.equal(up.cmp("0.180.0", "0.180.0"), 0);

@@ -9,7 +9,8 @@ const assert = require("node:assert");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { spawn, execFileSync } = require("child_process");
+const { execFileSync } = require("child_process");
+const { waitFor, startServer, stopServer } = require("./scratch");
 
 const ROOT = path.join(__dirname, "..");
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bridge-workspace-")));
@@ -82,17 +83,11 @@ process.stdin.on("end", () => process.exit(0));
     }),
   );
   fs.writeFileSync(path.join(DATA, "projects.json"), JSON.stringify([{ id: "scratch", name: "scratch", path: tmp }]));
-  server = spawn(process.execPath, [path.join(ROOT, "server")], { env: ENV, stdio: "ignore" });
-  const end = Date.now() + 10000;
-  while (Date.now() < end) {
-    if (await fetch(`${URL_}/api/state`).then((r) => r.ok).catch(() => false)) return;
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  throw new Error("server did not start");
+  server = await startServer(ENV);
 });
 
-test.after(() => {
-  if (server) server.kill("SIGTERM"); // the exact PID this test started
+test.after(async () => {
+  await stopServer(server);
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
@@ -179,15 +174,6 @@ test(".worktreeinclude copies the listed untracked files into a new worktree", a
   assert.deepStrictEqual(fs.readdirSync(outside), []);
 });
 
-async function waitFor(fn, ms = 10000) {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
-    const v = await fn();
-    if (v) return v;
-    await new Promise((r) => setTimeout(r, 150));
-  }
-  throw new Error("timed out");
-}
 
 /** No job in the chat, the harness's automatic nudge included. */
 const idle = () => waitFor(async () => !(await get("/api/state")).jobs.running.includes(RUN_ID));

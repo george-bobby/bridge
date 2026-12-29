@@ -16,7 +16,7 @@
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { clip: clipText } = require("./text");
+const { clip: clipText, oneLine } = require("./text");
 
 const HOME = () => process.env.BRIDGE_HISTORY_HOME || os.homedir();
 const LIST_MAX = 400;
@@ -131,7 +131,6 @@ function query(db, sql, params = []) {
 /* ---------------------------------------------------------------- helpers */
 
 const clip = (s, n) => clipText(s, n, "…");
-const oneLine = (s) => String(s || "").replace(/\s+/g, " ").trim();
 const secs = (v) => {
   if (v == null || v === "") return 0;
   if (typeof v === "number") return v > 1e12 ? Math.floor(v / 1000) : Math.floor(v);

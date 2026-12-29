@@ -205,7 +205,7 @@ function feed(name, data) {
   } else if (name === "linear") {
     issues = new Map((data.issues || []).map((i) => [i.key, i]));
   }
-  if (stamp() !== before) require("./bus").broadcast("runs", { runs: require("./store").listRunSummaries() });
+  if (stamp() !== before) require("./bus").runsChanged();
 }
 
 /** A pulls or Linear read, handed here as it lands (`fresh`: not one a newer read overtook); what it resolves to is unchanged. */

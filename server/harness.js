@@ -48,6 +48,7 @@ const stuck = require("./stuck");
 const wake = require("./wake");
 const chatStatus = require("./status");
 const naming = require("./naming");
+const { oneLine } = require("./text");
 const { unfinishedPlan } = chatStatus;
 
 const ROOT = path.join(__dirname, "..");
@@ -243,9 +244,9 @@ function outcome(taskId, name, info = {}) {
   // Each logged as relay's when it's settled (decide → handled).
   for (const [id, answer] of auto) decide(id, { answer, by: "auto" }).catch((e) => tasks.appendEvent({ taskId, name: "auto-answer-failed", text: e.message }));
   // `todos`: the new to-dos' text, which the app says in this outcome's notification, or on their own when it sends none (relay on).
-  bus.broadcast("outcome", { taskId, name, status, text, title, needsYou, notify: (!on || skip) && !info.retry, todos: todos.map((t) => one(t.text, 300)) });
+  bus.broadcast("outcome", { taskId, name, status, text, title, needsYou, notify: (!on || skip) && !info.retry, todos: todos.map((t) => oneLine(t.text, 300)) });
   bus.broadcast("inbox", inbox());
-  bus.broadcast("runs", { runs: store.listRunSummaries() });
+  bus.runsChanged();
   if (name === "report") tasks.writeMeta(taskId, { autoRecoveries: 0 });
   else if (resumes) autoRecover(taskId, { restart: !!info.restart }).catch((e) => tasks.appendEvent({ taskId, name: "auto-recover-failed", text: e.message }));
 }
@@ -282,7 +283,7 @@ function relayText(taskId, name, { status, text, title, parsed, decisions, auto,
     if (parsed.actions.length) lines.push(`action requests: ${parsed.actions.length}`);
     if (parsed.yours.length) lines.push(`for ${env.slackUserName} to do: ${parsed.yours.length} (to-dos in the Inbox)`);
     // Its Notes are for you and the other workers: never in the Inbox, so they're here.
-    if ((parsed.notes || []).length) lines.push("notes:", ...parsed.notes.map((n) => `- ${one(n, 300)}`));
+    if ((parsed.notes || []).length) lines.push("notes:", ...parsed.notes.map((n) => `- ${oneLine(n, 300)}`));
   }
   if (decisions && decisions.length) lines.push(`Inbox: ${decisions.map((d) => `${d.id} (${d.kind}${auto && auto.has(d.id) ? `, Bridge answered ${auto.get(d.id)}` : mine && mine.has(d.id) ? `, ${env.slackUserName}'s own call: leave it to them` : ""})`).join(", ")}`);
   // How to relay, and where the report is, are in the orchestrator's prompt.
@@ -327,13 +328,13 @@ function release(orch) {
   if (!left.length) return;
   const byTask = new Map();
   for (const d of left) {
-    const q = one(tasks.parseAsk(d.text).question, 300);
+    const q = oneLine(tasks.parseAsk(d.text).question, 300);
     byTask.set(d.taskId, [...(byTask.get(d.taskId) || []), q]);
-    log(`left "${one(q, 100)}" for you`, { taskId: d.taskId });
+    log(`left "${oneLine(q, 100)}" for you`, { taskId: d.taskId });
   }
   for (const [taskId, qs] of byTask) announce(taskId, "question", qs);
   bus.broadcast("inbox", inbox());
-  bus.broadcast("runs", { runs: store.listRunSummaries() });
+  bus.runsChanged();
 }
 
 /** What a relay says, minus Inbox ids (new on every report even when the asks are the same). */
@@ -365,7 +366,7 @@ function send(orch, text) {
 function log(text, { taskId = "", by = "bridge", exact = false, extra = {} } = {}) {
   // Long enough for a write's exact payload (relay.live: up to 2000 characters),
   // whose spacing relay.live keeps on one line: `exact` leaves it as it is.
-  const t = exact ? String(text || "").trim().slice(0, 2400) : one(text, 2400);
+  const t = exact ? String(text || "").trim().slice(0, 2400) : oneLine(text, 2400);
   if (!t) throw new Error("a log line needs text");
   return tasks.appendEvent({ taskId, name: "relay", text: by === "orchestrator" ? `the orchestrator ${t}` : t, ...extra });
 }
@@ -385,9 +386,9 @@ const actor = (by) => (!by || by === "you" ? "you" : by === "auto" ? "relay" : "
  * chat or one that failed to go stays out.
  */
 function handled(d, { by = "", action = "answer", answer = "", via = "" }) {
-  const question = one(tasks.parseAsk(d.text).question || d.text, 300);
-  const q = `"${one(question, 100)}"`;
-  const words = one(answer, 120);
+  const question = oneLine(tasks.parseAsk(d.text).question || d.text, 300);
+  const q = `"${oneLine(question, 100)}"`;
+  const words = oneLine(answer, 120);
   const summary =
     action === "dismiss" ? `${d.kind === "action" ? "declined" : "dismissed"} ${q}` : d.kind === "action" ? `approved ${q}${words && words !== "approved" ? `, adding ${words}` : ""}` : d.kind === "resume" ? `resumed it${words ? `: ${words}` : ""}` : `answered ${q} with ${words}`;
   const tag = { handled: actor(by), what: d.kind, ask: question, summary, ...(words && action !== "dismiss" ? { answer: words } : {}), ...(via ? { via } : {}) };
@@ -398,8 +399,8 @@ function handled(d, { by = "", action = "answer", answer = "", via = "" }) {
 /** A to-do ticked off, by you (the app; the browser Inbox: `via` its device) or an orchestrator (`by`): who did it stays on it (`doneBy`) and in Activity. */
 function tickOff(key, { by = "", via = "" } = {}) {
   const t = tasks.doneTodo(key, by ? "orchestrator" : "you");
-  const summary = `ticked off "${one(t.text, 160)}"`;
-  tasks.appendEvent({ taskId: t.taskId, name: "ticked-off", text: by ? `the orchestrator ${summary}` : summary, handled: actor(by ? "orchestrator" : ""), what: "todo", ask: one(t.text, 300), summary, ...(via ? { via } : {}) });
+  const summary = `ticked off "${oneLine(t.text, 160)}"`;
+  tasks.appendEvent({ taskId: t.taskId, name: "ticked-off", text: by ? `the orchestrator ${summary}` : summary, handled: actor(by ? "orchestrator" : ""), what: "todo", ask: oneLine(t.text, 300), summary, ...(via ? { via } : {}) });
   bus.broadcast("inbox", inbox());
   return t;
 }
@@ -407,7 +408,7 @@ function tickOff(key, { by = "", via = "" } = {}) {
 /** Undo: a to-do you ticked off is open again; its tick-off stays in Activity, and this says it came back. */
 function untick(key) {
   const t = tasks.reopenTodo(key);
-  tasks.appendEvent({ taskId: t.taskId, name: "reopened", text: `took back "${one(t.text, 160)}"`, what: "todo" });
+  tasks.appendEvent({ taskId: t.taskId, name: "reopened", text: `took back "${oneLine(t.text, 160)}"`, what: "todo" });
   bus.broadcast("inbox", inbox());
   return t;
 }
@@ -644,7 +645,7 @@ function failedAgent(runId) {
 
 function agentFailed(runId, result, { retry }) {
   const { agent, label } = failedAgent(runId);
-  const why = one(result.error || result.text, 300).replace(/\.+$/, "") || "no reason given";
+  const why = oneLine(result.error || result.text, 300).replace(/\.+$/, "") || "no reason given";
   const was = retries.get(runId) || { checks: 0 };
   if (retry && was.checks < RETRY_CHECKS) arm(runId, { agent, checks: was.checks + 1, next: Date.now() + TICK * RETRY_TICKS[Math.min(was.checks, RETRY_TICKS.length - 1)], why });
   else {
@@ -746,10 +747,10 @@ function lastReply(runId) {
 function chatAsked(taskId, text) {
   const r = tasks.addDecision({ taskId, kind: "question", text, from: "chat" });
   if (r.duplicate) return;
-  tasks.appendEvent({ taskId, name: "asked", text: one(tasks.parseAsk(text).question, 300) });
+  tasks.appendEvent({ taskId, name: "asked", text: oneLine(tasks.parseAsk(text).question, 300) });
   announce(taskId, "question", [tasks.parseAsk(text).question]);
   bus.broadcast("inbox", inbox());
-  bus.broadcast("runs", { runs: store.listRunSummaries() });
+  bus.runsChanged();
 }
 
 /** A new turn in a chat: what it asked at the end of its last one is moot. */
@@ -763,7 +764,7 @@ function settleChatAsks(runId) {
  * is announced once, when it's filed.
  */
 function announce(taskId, kind, texts) {
-  bus.broadcast("item", { taskId, kind, title: titleOf(taskId), texts: texts.map((t) => one(t, 300)) });
+  bus.broadcast("item", { taskId, kind, title: titleOf(taskId), texts: texts.map((t) => oneLine(t, 300)) });
 }
 
 /** Whether a task's checkout holds work worth a report: uncommitted changes or commits on its branch. */
@@ -907,8 +908,8 @@ function dismissStuck(runId, turn = "") {
 
 /* -------------------------------------------------------------- capacity */
 
-// No cap on parallel workers: every task starts right away. A declared wait doesn't count.
-const workingCount = () => jobs.runningIds().filter((id) => !projects.isOrchestrator(id) && ((tasks.readMeta(id) || {}).declared || {}).state !== "waiting").length;
+// No cap on parallel workers: every task starts right away.
+const workingCount = () => jobs.runningIds().filter((id) => !projects.isOrchestrator(id)).length;
 
 /* ----------------------------------------------------------------- spawn */
 
@@ -925,7 +926,7 @@ function setUp(id, work, done) {
   store.saveRun(run);
   const release = jobs.reserve(id);
   bus.broadcast("message", { runId: id, message: msg });
-  bus.broadcast("runs", { runs: store.listRunSummaries() });
+  bus.runsChanged();
   Promise.resolve()
     .then(work)
     .then(
@@ -947,7 +948,7 @@ function setUp(id, work, done) {
         const msg = store.appendMessage(r, { role: "event", phase: "setup", text: `Couldn't set up its worktree: ${e.message}` });
         store.saveRun(r);
         bus.broadcast("message", { runId: id, message: msg });
-        bus.broadcast("runs", { runs: store.listRunSummaries() });
+        bus.runsChanged();
       },
     )
     .catch((e) => tasks.appendEvent({ taskId: id, name: "start-failed", text: e.message }));
@@ -1039,7 +1040,7 @@ async function spawnTask({ repo, title, brief, branch, unique = false, base = ""
   const begin = (wt) => {
     tasks.appendEvent({ taskId: id, name: "spawned", text: `${t} · ${wt.branch} in ${wt.worktree}${wt.copied ? ` · ${wt.copied} file(s) from .worktreeinclude` : ""}` });
     const state = !start ? "created" : jobs.startTask(id, { config: store.readConfig() }) || !jobs.held() ? "started" : "held";
-    bus.broadcast("runs", { runs: store.listRunSummaries() });
+    bus.runsChanged();
     bus.broadcast("inbox", inbox());
     return state;
   };
@@ -1102,7 +1103,7 @@ async function importChat({ agent, id, project = "", history = require("./histor
   run.project = (project && projects.get(project) ? project : "") || projects.of(run, tasks.readMeta(taskId) || {}) || "";
   store.saveRun(run);
   tasks.appendEvent({ taskId, name: "imported", text: `${label} session ${id}${cwd ? ` in ${cwd}` : ""}` });
-  bus.broadcast("runs", { runs: store.listRunSummaries() });
+  bus.runsChanged();
   return { taskId, existing: false };
 }
 
@@ -1155,7 +1156,7 @@ function readySlack(runId, { words = "", title = "", only = "" } = {}) {
 function startSlackTurn(runId) {
   const run = store.loadRun(runId);
   const state = jobs.startTask(runId, { config: store.readConfig() }) || !jobs.held() ? "started" : "held";
-  bus.broadcast("runs", { runs: store.listRunSummaries() });
+  bus.runsChanged();
   return { taskId: runId, state, worktree: (run.opts || {}).workdir || "" };
 }
 
@@ -1245,7 +1246,7 @@ async function followup(id, raw, { mode = "", schedule = "", by = "", replace = 
   // `/clear` in an orchestrator wipes its chat instead of reaching the agent.
   if (text === "/clear" && projects.isOrchestrator(id)) {
     clear(id);
-    bus.broadcast("runs", { runs: store.listRunSummaries() });
+    bus.runsChanged();
     return { cleared: true };
   }
   // `/compact` typed in the composer compacts for real, whatever the agent.
@@ -1270,7 +1271,7 @@ function correct(id, qid, text, by) {
   if (!jobs.editQueued(id, qid, text, { by })) throw new Error(`no follow-up ${qid} of yours is queued in ${id}: it has gone out, or was never yours`);
   // Done once the queue changed: a log line that can't be written doesn't make it a failure.
   try {
-    tasks.appendEvent({ taskId: id, name: text == null ? "followup-withdrawn" : "followup-replaced", text: text == null ? qid : `${qid}: ${one(text, 200)}` });
+    tasks.appendEvent({ taskId: id, name: text == null ? "followup-withdrawn" : "followup-replaced", text: text == null ? qid : `${qid}: ${oneLine(text, 200)}` });
   } catch {}
   return text == null ? { withdrawn: qid } : { replaced: qid, queued: true, id: qid };
 }
@@ -1487,7 +1488,7 @@ async function fork(runId, { message = "", files = "now" } = {}) {
   store.appendMessage(run, { role: "event", phase: "fork", text: `Forked from **${name}** ${how}. Your next message carries on from here.` });
   store.saveRun(run);
   tasks.appendEvent({ taskId: id, name: "forked", text: `from ${runId}${wt.adopted ? "" : ` · ${wt.branch} in ${wt.worktree}`}` });
-  bus.broadcast("runs", { runs: store.listRunSummaries() });
+  bus.runsChanged();
   return { taskId: id, worktree: wt.worktree, branch: wt.branch };
 }
 
@@ -1503,24 +1504,6 @@ async function resume(runId, { note = "", turn = "" } = {}) {
   if (!run) throw new Error("unknown chat");
   if (run.kind === "task" && tasks.exists(runId)) return { message: await relaunch(runId, note || "Resumed from the chat.") };
   return { message: jobs.startFollowup(runId, `[harness] Your last turn stopped before it finished. Pick up where you left off.${note ? ` (${note})` : ""}`, { config: store.readConfig(), role: "harness", label: "resume", queue: true }) };
-}
-
-/* --------------------------------------------------------------- declare */
-
-function declare(taskId, state, text = "") {
-  if (!tasks.exists(taskId)) throw new Error(`no such task: ${taskId}`);
-  if (!["waiting", "resumed", "phase"].includes(state)) throw new Error("declare waiting | resumed | phase");
-  const patch = { declared: { state: state === "phase" ? (tasks.readMeta(taskId).declared || {}).state || "working" : state === "resumed" ? "working" : state, text, at: now() } };
-  if (state === "phase") patch.phase = text;
-  tasks.writeMeta(taskId, patch);
-  const run = store.loadRun(taskId);
-  if (run) {
-    const msg = store.appendMessage(run, { role: "event", phase: state === "phase" ? "phase" : state, text: text || state });
-    store.saveRun(run);
-    bus.broadcast("message", { runId: taskId, message: msg });
-  }
-  bus.broadcast("runs", { runs: store.listRunSummaries() });
-  return tasks.readMeta(taskId);
 }
 
 /* --------------------------------------------------------------- answers */
@@ -1558,7 +1541,7 @@ function plan(taskId, op, args = []) {
   else throw new Error("plan set|add|start|done|skip|clear");
   items = items.slice(0, 50);
   tasks.writeMeta(taskId, { plan: items, planAt: now() });
-  bus.broadcast("runs", { runs: store.listRunSummaries() });
+  bus.runsChanged();
   return items;
 }
 
@@ -1590,7 +1573,7 @@ async function decide(id, { answer = "", action = "answer", by = "", via = "" } 
   // only the orchestrator's putting off is logged, as before.
   if (action === "answer" || action === "dismiss") handled(d, { by, action, answer: rec.answer || answer, via });
   else if (action === "defer" && by === "orchestrator") {
-    const did = `deferred "${one(tasks.parseAsk(d.text).question, 100)}" to ${answer}`;
+    const did = `deferred "${oneLine(tasks.parseAsk(d.text).question, 100)}" to ${answer}`;
     if (covered(d.taskId)) log(did, { taskId: d.taskId, by });
     else tasks.appendEvent({ taskId: d.taskId, name: "deferred", text: `the orchestrator ${did}` });
   }
@@ -1612,10 +1595,10 @@ function orchestratorOf(by) {
  */
 function ask({ by, question, why = "", options = [] }) {
   const taskId = orchestratorOf(by);
-  const q = one(question, 500);
+  const q = oneLine(question, 500);
   if (!q) throw new Error("an ask needs a question");
-  const opts = options.map((o) => one(o, 300).replace(/^\(?[A-H][).:]\s+/, "")).filter(Boolean).slice(0, 8);
-  const text = [q, why && `Why: ${one(why, 1000)}`, ...opts.map((o, i) => `${"ABCDEFGH"[i]}) ${o}`)].filter(Boolean).join("\n");
+  const opts = options.map((o) => oneLine(o, 300).replace(/^\(?[A-H][).:]\s+/, "")).filter(Boolean).slice(0, 8);
+  const text = [q, why && `Why: ${oneLine(why, 1000)}`, ...opts.map((o, i) => `${"ABCDEFGH"[i]}) ${o}`)].filter(Boolean).join("\n");
   const r = tasks.addDecision({ taskId, kind: "question", text, from: "orchestrator" });
   if (!r.duplicate) {
     tasks.appendEvent({ taskId, name: "asked", text: q });
@@ -1632,7 +1615,7 @@ function todo({ by, text }) {
   if (!t) throw new Error("a to-do needs text");
   const r = tasks.addTodo({ key: tasks.todoKey(taskId, t), text: t, taskId, kind: "todo" });
   if (!r.duplicate) {
-    tasks.appendEvent({ taskId, name: "todo", text: one(t, 300) });
+    tasks.appendEvent({ taskId, name: "todo", text: oneLine(t, 300) });
     announce(taskId, "todo", [t]);
     bus.broadcast("inbox", inbox());
   }
@@ -1761,7 +1744,7 @@ async function cleanup(taskId, { force = false } = {}) {
   tasks.writeMeta(taskId, { status: "cleaned", cleanedAt: now() });
   closeInbox(taskId);
   tasks.appendEvent({ taskId, name: "cleaned", text: `${meta.worktree} removed; branch ${meta.branch || "?"} kept${killed.length ? `; stopped pids ${killed.join(", ")}` : ""}` });
-  bus.broadcast("runs", { runs: store.listRunSummaries() });
+  bus.runsChanged();
   return { removed: insp.exists, killed, branch: meta.branch };
 }
 
@@ -1814,7 +1797,7 @@ async function archive(id, on = true, { deleteWorktree = false, force = false } 
   const mark = (v, opts) => {
     const archived = store.setArchived(id, v, opts);
     if (tasks.exists(id)) tasks.writeMeta(id, { archived });
-    bus.broadcast("runs", { runs: store.listRunSummaries() });
+    bus.runsChanged();
     return archived;
   };
   let worktree = null;
@@ -1922,8 +1905,6 @@ function status() {
       awaiting: !!(act && act.awaiting),
       idleSec: act ? Math.round((Date.now() - act.lastEventAt) / 1000) : null,
       tool: act ? act.tool : "",
-      phase: m.phase || "",
-      declared: m.declared || null,
       reportStatus: r ? r.parsed.status : "",
       tldr: r ? r.parsed.tldr.slice(0, 300) : "",
       pr: [r && r.parsed.fields.pr, m.prUrl].find((u) => /^https?:\/\//.test(u || "")) || "",
@@ -2059,7 +2040,6 @@ function catchup(since, { project = "" } = {}) {
 /* ----------------------------------------------------------------- brief */
 
 const SINCE = /^\d{1,3}[mhd]$/;
-const one = (t, n = 200) => String(t || "").replace(/\s+/g, " ").trim().slice(0, n);
 const doing = (t) => (t.awaiting ? ", waiting on you" : t.live ? `, live${t.tool ? `: ${t.tool}` : ""}` : "");
 const ago = (t) => {
   const s = now() - (t || 0);
@@ -2089,8 +2069,8 @@ function oneTarget(orchestrator, runId) {
 }
 
 const section = (title, rows) => (rows.length ? [`## ${title}`, ...rows, ""] : [`## ${title}`, "none", ""]);
-const workerRow = (t) => `- ${t.id} [${t.status || "?"}${doing(t)}] ${one(t.title, 80)}${t.pr ? ` ${t.pr}` : ""}${t.tldr ? `: ${one(t.tldr)}` : ""}`;
-const waitingRow = (d) => `- ${d.id} (${d.kind}) ${one(d.title, 80)}: ${one(d.text)}`;
+const workerRow = (t) => `- ${t.id} [${t.status || "?"}${doing(t)}] ${oneLine(t.title, 80)}${t.pr ? ` ${t.pr}` : ""}${t.tldr ? `: ${oneLine(t.tldr, 200)}` : ""}`;
+const waitingRow = (d) => `- ${d.id} (${d.kind}) ${oneLine(d.title, 80)}: ${oneLine(d.text, 200)}`;
 
 /**
  * Summary (the app's button, `/brief`): the catch-up of the orchestrator's
@@ -2110,9 +2090,9 @@ async function brief({ since = "8h", orchestrator = "", runId = "", schedule = "
     `[harness] BRIEF ${env.slackUserName} asked for a Summary of ${scope.name} over the last ${since}. This is its current state, and only ${scope.name}'s; answer from it.`,
     "",
     ...section("Waiting on you", c.decisions.map(waitingRow)),
-    ...section("To-dos", c.todos.map((t) => `- ${t.key}: ${one(t.text)}`)),
+    ...section("To-dos", c.todos.map((t) => `- ${t.key}: ${oneLine(t.text, 200)}`)),
     ...section("Workers", c.tasks.map(workerRow)),
-    ...section(`What happened (last ${since})`, c.events.slice(-40).map((e) => `- ${ago(e.at)} ago ${e.name} ${e.taskId}: ${one(e.text, 160)}`)),
+    ...section(`What happened (last ${since})`, c.events.slice(-40).map((e) => `- ${ago(e.at)} ago ${e.name} ${e.taskId}: ${oneLine(e.text, 160)}`)),
     `Brief ${env.slackUserName} in a few lines on ${scope.name} only: what needs them first (name the Inbox item or chat), where each live worker stands, then what moved. Skip what they can't act on.`,
   ].join("\n");
   const out = jobs.startFollowup(scope.runId, text, { config: store.readConfig(), role: "relay", label: "brief", queue: true, schedule });
@@ -2215,7 +2195,7 @@ function recover() {
     // A retry the last server was waiting to make: its checks start over.
     else if (m.status === "retrying" && !jobs.isRunning(m.id)) {
       const { agent, reply } = failedAgent(m.id);
-      arm(m.id, { agent, checks: 0, next: Date.now() + TICK, why: one(reply && ((reply.error !== "error" && reply.error) || reply.text), 300) });
+      arm(m.id, { agent, checks: 0, next: Date.now() + TICK, why: oneLine(reply && ((reply.error !== "error" && reply.error) || reply.text), 300) });
     }
   }
 }
@@ -2224,7 +2204,7 @@ function recover() {
 
 // A failed lookup or rename must never prevent saving links or finishing a turn.
 async function nameBranch(id) {
-  if (await naming.rename(id, jobs.isRunning).catch(() => false)) bus.broadcast("runs", { runs: store.listRunSummaries() });
+  if (await naming.rename(id, jobs.isRunning).catch(() => false)) bus.runsChanged();
 }
 
 let started = false;
@@ -2281,7 +2261,6 @@ module.exports = {
   fork,
   resume,
   dismissStuck,
-  declare,
   decide,
   tickOff,
   untick,

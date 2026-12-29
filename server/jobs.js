@@ -152,7 +152,7 @@ require("./status").use({ isRunning, isAwaiting });
 /** A turn started: the app's live chats, and their statuses (server/status.js) with them. */
 function announceStart() {
   bus.broadcast("jobs", { running: runningIds(), awaiting: awaitingIds() });
-  bus.broadcast("runs", { runs: store.listRunSummaries() });
+  bus.runsChanged();
 }
 /** Sessions only waiting on their background work or a /loop (wire's idle): no turn runs. */
 const waitingIds = () => [...running.entries()].filter(([, j]) => j.idle && j.idle()).map(([id]) => id);
@@ -2016,7 +2016,7 @@ function wire(child, runId, msgId, kind, gate = null) {
       summary: askSummary(ask),
     });
     bus.broadcast("jobs", { running: runningIds(), awaiting: awaitingIds() });
-    bus.broadcast("runs", { runs: store.listRunSummaries() });
+    bus.runsChanged();
     if (!NOT_PERMISSION.has(tool)) inboxChanged();
   }
 
@@ -2076,7 +2076,7 @@ function wire(child, runId, msgId, kind, gate = null) {
     if (shown) push({ blockAskState: { i, state, answer } });
     bus.broadcast("jobs", { running: runningIds(), awaiting: awaitingIds() });
     if (entry.auto) return;
-    bus.broadcast("runs", { runs: store.listRunSummaries() });
+    bus.runsChanged();
     if (!NOT_PERMISSION.has(entry.tool)) inboxChanged();
   }
 
@@ -2709,7 +2709,7 @@ function wire(child, runId, msgId, kind, gate = null) {
     if (liveSteps.get(runId) === addStep) liveSteps.delete(runId);
     bus.broadcast("jobs", { running: runningIds(), awaiting: awaitingIds() });
     bus.broadcast("run-updated", { runId });
-    bus.broadcast("runs", { runs: store.listRunSummaries() });
+    bus.runsChanged();
   };
 
   // A stop you asked for is "stopped", not a crash with SIGTERM's exit code.
@@ -2800,7 +2800,7 @@ function defer(runId, msgId, { planning = false } = {}) {
   run.pendingAsk = p;
   store.saveRun(run);
   bus.broadcast("run-updated", { runId });
-  bus.broadcast("runs", { runs: store.listRunSummaries() });
+  bus.runsChanged();
   // The app's notification and the browser Inbox: as a live ask's, marked `later`.
   bus.broadcast("ask", { runId, msgId, ask: { id: p.id, tool: p.tool, later: true }, who: run.who || "", channel: run.channel || "", summary: p.summary, later: true });
   return p;
@@ -2822,7 +2822,7 @@ function answerLater(runId, askId, decision, config = store.readConfig()) {
   const behavior = ["allow", "deny", "dismiss"].includes(decision.behavior) ? decision.behavior : "allow";
   const settled = () => {
     bus.broadcast("run-updated", { runId });
-    bus.broadcast("runs", { runs: store.listRunSummaries() });
+    bus.runsChanged();
   };
   if (behavior === "dismiss") {
     asks.close(g, "cancelled", "Dismissed");
@@ -2956,7 +2956,7 @@ function settleStopped(runId) {
   if (!changed) return false;
   store.saveRun(run);
   bus.broadcast("run-updated", { runId });
-  bus.broadcast("runs", { runs: store.listRunSummaries() });
+  bus.runsChanged();
   return true;
 }
 
