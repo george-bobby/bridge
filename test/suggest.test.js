@@ -19,6 +19,8 @@ Object.assign(process.env, {
   CLAUDE_CONFIG_DIR: path.join(tmp, "claude-home"),
   CLAUDE_BIN: STUB,
   CODEX_BIN: STUB,
+  CURSOR_AGENT_BIN: STUB,
+  DEVIN_BIN: STUB,
   STUB_LOG: path.join(tmp, "stub.log"),
   STUB_SUGGEST: "push it and open the PR",
   ANTHROPIC_BASE_URL: "http://127.0.0.1:9",
@@ -26,6 +28,7 @@ Object.assign(process.env, {
 const store = require("../server/store");
 const jobs = require("../server/jobs");
 const suggest = require("../server/suggest");
+const agents = require("../server/agents");
 const bus = require("../server/bus");
 test.after(() => process.env.KEEP || fs.rmSync(tmp, { recursive: true, force: true }));
 
@@ -96,13 +99,16 @@ test("another agent's turn gets one small-model suggestion, only on screen, with
   suggest.setFocus([id]);
   await until("suggested", () => lastReply(id).suggestion);
   assert.equal(lastReply(id).suggestion.text, "push it and open the PR");
-  assert.equal(lastReply(id).suggestion.by.agent, "claude");
-  assert.equal(lastReply(id).suggestion.by.model, "haiku");
+  assert.equal(lastReply(id).suggestion.by.agent, "codex");
+  assert.equal(lastReply(id).suggestion.by.model, "gpt-6-luna");
   const asked = oneShots();
   assert.equal(asked.length, 1);
-  assert.ok(asked[0].argv.includes("haiku") && asked[0].argv.includes("--tools"), "a small model with no tools");
+  const { argv } = asked[0];
+  assert.equal(argv[argv.indexOf("-m") + 1], "gpt-6-luna");
+  for (const flag of ["--ephemeral", "--ignore-user-config", "shell_tool", "apps", "plugins", "read-only", "--no-subagents"]) assert.ok(argv.includes(flag));
   const [ownPrompts, reply] = asked[0].oneshot.split("The agent's latest reply");
   assert.match(reply, /Pushed the branch\. Want a PR\?/, "from the reply's end");
+  assert.doesNotMatch(ownPrompts, /Added the retry/, "other chats stay out");
   assert.match(ownPrompts, /stub:say=Pushed with token/, "and your own prompts");
   assert.doesNotMatch(ownPrompts, /ghp_|hunter22/, "your prompts' secrets stay out");
   assert.doesNotMatch(reply, /demo-credential/, "and the reply's");
@@ -135,6 +141,72 @@ test("off in Settings: Claude isn't asked and no small model runs", async () => 
   assert.equal(oneShots().length, 2);
   store.writeConfig({ harness: { suggest: true } });
   suggest.setFocus([]);
+});
+
+for (const [agent, model] of [["cursor", "gpt-5.4-nano-none"], ["devin", "swe-2-flash-medium"]]) {
+  test(`${agent} uses its own listed variant once, with a tool veto and a disposable workspace`, async () => {
+    const id = chat({ agent });
+    const before = oneShots().length;
+    await turn(id, "stub:say=Ready");
+    suggest.setFocus([id]);
+    await until("suggestion saved", () => lastReply(id).suggestion);
+    const { text, by } = lastReply(id).suggestion;
+    assert.deepEqual([text, by.agent, by.model], [process.env.STUB_SUGGEST, agent, model]);
+    assert.equal(oneShots().length, before + 1);
+    const { argv, cwd, rules, oneshot } = oneShots().at(-1);
+    assert.equal(argv[argv.indexOf("--model") + 1], model);
+    assert.match(oneshot, /Use no tools/);
+    assert.equal(fs.existsSync(cwd), false);
+    if (agent === "cursor") {
+      assert.equal(argv[argv.indexOf("--mode") + 1], "ask");
+      const hook = rules.hooks.preToolUse[0];
+      assert.equal(hook.failClosed, true);
+      assert.equal(JSON.parse(require("child_process").execSync(hook.command)).permission, "deny");
+    } else {
+      assert.equal(rules.hooks.PreToolUse[0].hooks[0].command, "exit 2");
+      assert.ok(argv.includes("in-process"));
+      assert.ok(rules.disabled_tools.includes("mcp_call_tool"));
+      assert.equal(rules.subagents_enabled, false);
+    }
+    suggest.setFocus([]);
+  });
+}
+
+test("old settings are dropped and an expensive-only catalog makes no request", async (t) => {
+  store.writeConfig({ harness: { suggestAgent: "claude", suggestModel: "opus" } });
+  assert.deepEqual(Object.keys(store.readConfig().harness).filter((k) => k.startsWith("suggest")), ["suggest"]);
+  const id = chat({ agent: "codex" });
+  await turn(id, "stub:say=Ready");
+  const before = oneShots().length;
+  const launch = t.mock.method(agents.AGENTS.codex, "bin");
+  const models = t.mock.method(agents, "models", async () => [{ id: "auto" }, { id: "gpt-6-astra" }]);
+  suggest.setFocus([id]);
+  await new Promise(setImmediate);
+  assert.equal(models.mock.callCount(), 1);
+  assert.equal(launch.mock.callCount(), 0);
+  assert.equal(oneShots().length, before);
+  assert.equal(lastReply(id).suggestion, undefined);
+  suggest.setFocus([]);
+});
+
+test("losing focus or disabling during model lookup stops the request", async (t) => {
+  const models = t.mock.method(agents, "models", async () => [{ id: "gpt-6-luna" }]);
+  const before = oneShots().length;
+  for (const disable of [false, true]) {
+    const id = chat({ agent: "codex" });
+    await turn(id, "stub:say=Ready");
+    const launch = t.mock.method(agents.AGENTS.codex, "bin");
+    suggest.setFocus([id]);
+    if (disable) store.writeConfig({ harness: { suggest: false } });
+    else suggest.setFocus([]);
+    await new Promise(setImmediate);
+    assert.equal(launch.mock.callCount(), 0);
+    launch.mock.restore();
+    suggest.setFocus([]);
+    store.writeConfig({ harness: { suggest: true } });
+  }
+  assert.equal(models.mock.callCount(), 2);
+  assert.equal(oneShots().length, before);
 });
 
 test("a turn that ends while its chat's last ask is out gets its own ask after it", async () => {
