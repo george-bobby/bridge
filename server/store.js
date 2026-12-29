@@ -152,7 +152,7 @@ function jobOpts(config, run, { fresh = false } = {}) {
  * vercelHidden   Vercel teams the Vercel feed leaves out (team ids; all read by default)
  * awsHidden      AWS profiles the AWS feed leaves out (all read by default)
  * awsRegions     regions the AWS feed reads ([] = each profile's own)
- * artifactTeam   the Vercel team shared artifact pages go to ("" = your own)
+ * artifactTeam   the Vercel team an artifact's Share picks first ("" = your own)
  * agentUpdates   install the agents' updates without asking (server/upgrades.js)
  * suggest        the composer's next-prompt suggestions (server/suggest.js)
  */
@@ -194,7 +194,7 @@ function sanitizeHarness(patch, base) {
   if (Array.isArray(patch.vercelHidden)) out.vercelHidden = ids(patch.vercelHidden, /^[\w-]{1,64}$/, 50);
   if (Array.isArray(patch.awsHidden)) out.awsHidden = ids(patch.awsHidden, /^[\w.+@-]{1,64}$/, 50);
   if (Array.isArray(patch.awsRegions)) out.awsRegions = ids(patch.awsRegions, /^[a-z]{2}(-gov)?-[a-z]+-\d$/, 6);
-  // Where shared artifact pages go (Settings › Feeds › Vercel): a Vercel team's slug, "" for your own.
+  // The team Share picks first (Settings › Feeds › Vercel): a Vercel team's slug, "" for your own.
   if (patch.artifactTeam != null && /^([a-z0-9][a-z0-9-]{0,63})?$/.test(String(patch.artifactTeam))) out.artifactTeam = String(patch.artifactTeam);
   if (Number.isFinite(Number(patch.mcpWaitSec)) && patch.mcpWaitSec !== "") out.mcpWaitSec = int(patch.mcpWaitSec, 0, 120);
   // Settings › Agents › Update automatically (server/upgrades.js).

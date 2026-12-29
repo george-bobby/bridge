@@ -78,7 +78,7 @@ function step(run, { path: file, title } = {}) {
   if (!file || typeof file !== "string") throw new Error("artifact needs a file");
   const abs = realOr(path.resolve(file));
   const format = formatOf(abs);
-  if (!format) throw new Error(`can't show ${path.basename(abs)}: use .html (React too, from esm.sh), .svg, .mmd, .md, .png/.jpg/.gif/.webp or .pdf`);
+  if (!format) throw new Error(`can't show ${path.basename(abs)}: use .html (a page or a write-up; React too, from esm.sh), .svg, .mmd, .png/.jpg/.gif/.webp or .pdf`);
   if (path.basename(abs).startsWith(".")) throw new Error(`${path.basename(abs)} is a dotfile: write the artifact under a plain name`);
   let st;
   try {
@@ -92,8 +92,10 @@ function step(run, { path: file, title } = {}) {
   const rel = path.relative(realOr(env.dataDir), abs);
   const inData = rel && !rel.startsWith("..") && !path.isAbsolute(rel);
   if (inData && path.dirname(abs) !== realOr(dirOf(run.runId))) throw new Error(`${abs} is Bridge's own state: write the artifact in ${dirOf(run.runId)}`);
-  const text = TEXT.has(format) ? fs.readFileSync(abs, "utf8").slice(0, 65536) : "";
   const before = (run.messages || []).flatMap((m) => m.steps || []).filter((s) => s.kind === "artifact" && s.path === abs).pop();
+  // A write-up is one HTML page: a new Markdown file there is refused (one shown before still shows; a repo's own .md shows as it is).
+  if (inData && format === "markdown" && !before) throw new Error(`write ${path.basename(abs)} as one .html page instead (semantic headings, lists and tables), with no Markdown copy: a .md shows only from outside ${dirOf(run.runId)}, such as a repo's own doc`);
+  const text = TEXT.has(format) ? fs.readFileSync(abs, "utf8").slice(0, 65536) : "";
   const named = plain(title);
   return {
     kind: "artifact",

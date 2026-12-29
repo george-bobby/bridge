@@ -18,7 +18,7 @@
  *   bridge relaunch <id> [--note "<text>"|--file <f>]   resume a lost worker; a stuck one (Inbox › Stuck) has its turn stopped first
  *   bridge declare waiting|resumed|phase "<text>"   (task from $BRIDGE_TASK_ID, or --task <id>)
  *   bridge plan set "<item>" "<item>" … | plan add "<item>" | plan start|done|skip <n> | plan clear
- *   bridge artifact <file> [--title "<t>"]   (workers only) show a file rendered beside your chat (html, svg, mmd, md, image, pdf); it follows your edits
+ *   bridge artifact <file> [--title "<t>"]   (workers only) show a file rendered beside your chat (html for pages and write-ups, svg, mmd, image, pdf); it follows your edits
  *   bridge decide <decision-id> "<answer>"    | bridge dismiss <decision-id>
  *   bridge ask "<question>" ["<option>" …] [--why "<context>"]   (orchestrator only) a question in the user's Inbox; the answer comes back to your chat
  *   bridge todo "<text>"                      (orchestrator only) something only the user can do, as an Inbox to-do
@@ -146,7 +146,7 @@ const MODES = ["plan", "manual", "acceptEdits", "bypassPermissions"];
 
 /** What `bridge artifact` renders and the sandbox it renders in (the app's Sandbox.swift). */
 const ARTIFACT_RULES = [
-  "Formats: .html (one page; charts, diagrams and React through the CDNs below), .svg, .mmd (Mermaid), .md (Mermaid fences render), .png/.jpg/.gif/.webp, .pdf. One file, data inline.",
+  "Formats: .html, one standalone page: charts, diagrams and React through the CDNs below, and every write-up (a report, plan, explanation or table) in semantic HTML (headings, lists, <table> with <th>), never with a Markdown copy. Also .svg, .mmd (Mermaid), .png/.jpg/.gif/.webp, .pdf, and .md only for an existing Markdown file outside the artifacts folder. One file, data inline.",
   "Sandboxed: scripts, styles and fonts load only from cdn.jsdelivr.net, unpkg.com, cdnjs.cloudflare.com and esm.sh; fetch, XHR and WebSockets are blocked.",
   "Shown in Bridge, a page follows its light and dark through these: var(--bg) var(--surface) var(--text) var(--text-2) var(--text-3) var(--line) var(--accent) var(--green) var(--yellow) var(--orange) var(--red) var(--purple); fonts var(--font) var(--mono). Use them, not fixed colors; a light-only rule for published artifacts (Common rule 20) applies only when it's published outside Bridge.",
 ].join("\n");

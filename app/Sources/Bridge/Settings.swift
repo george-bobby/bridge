@@ -158,7 +158,7 @@ struct SettingEntry {
         .init(pane: .sources, title: "Linear", words: "linear issues api key linear_api_key team tickets", query: "linear"),
         .init(pane: .sources, title: "Slack", words: "slack token mentions threads create app manifest", query: "slack"),
         .init(pane: .sources, title: "Vercel", words: "vercel deployments cli login teams sso", query: "vercel"),
-        .init(pane: .sources, title: "Share artifact pages to", words: "share artifact publish vercel team page gist link", query: "share artifact"),
+        .init(pane: .sources, title: "Share artifacts to", words: "share artifact publish vercel team page link", query: "share artifact"),
         .init(pane: .sources, title: "incident.io", words: "incident.io incidents api key", query: "incidents"),
         .init(pane: .sources, title: "Granola", words: "granola meeting notes api key granola_api_key", query: "granola"),
         .init(pane: .sources, title: "Datadog", words: "datadog monitors errors error tracking api application key site", query: "datadog"),
@@ -807,8 +807,8 @@ struct NotificationSettings: View {
     }
 }
 
-/// Where Share publishes artifact pages (harness `artifactTeam`, server/share.js):
-/// a Vercel team the CLI's login sees; Markdown and Mermaid go to a gist.
+/// The Vercel team Share picks first (harness `artifactTeam`, server/share.js):
+/// one the CLI's login sees; Share's panel can pick another.
 struct ArtifactTeamRow: View {
     @Environment(AppModel.self) var model
     @StateObject private var hover = Box(false)
@@ -816,7 +816,7 @@ struct ArtifactTeamRow: View {
     var body: some View {
         let info = model.shareTargets[""] ?? .null, team = info["vercel"]["team"].string
         let name = info["vercel"]["teams"].array.first { $0["slug"].string == team }?["name"].string ?? team
-        SRow(title: "Share artifact pages to", detail: "Pages, images and PDFs go to this Vercel team, Markdown and Mermaid to a secret gist; anyone with the link can see them") {
+        SRow(title: "Share artifacts to", detail: "The Vercel team an artifact's Share picks first; anyone with a shared link can open it") {
             Menu {
                 ForEach(info["vercel"]["teams"].array, id: \.self) { t in
                     Button { pick(t["slug"].string) } label: { if t["slug"].string == team { Label(t["name"].string, systemImage: "checkmark") } else { Text(t["name"].string) } }
@@ -1022,7 +1022,7 @@ struct SourceSettings: View {
         (.github, "github pull requests gh cli login checks default account accounts"),
         (.linear, "linear issues api key linear_api_key team tickets"),
         (.slack, "slack token slack_user_token mentions threads create app manifest"),
-        (.vercel, "vercel deployments cli login teams sso share artifact publish page gist"),
+        (.vercel, "vercel deployments cli login teams sso share artifact publish page link"),
         (.incidents, "incident.io incidents api key incident_api_key"),
         (.granola, "granola meeting notes api key granola_api_key only my private shared public"),
         (.datadog, "datadog monitors errors error tracking api application key site dd_api_key dd_app_key dd_site"),

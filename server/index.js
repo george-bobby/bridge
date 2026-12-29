@@ -1117,9 +1117,9 @@ async function handle(req, res) {
     if (req.method === "POST" && verb === "share") {
       try {
         const body = JSON.parse((await readBody(req)) || "{}");
-        sendJson(res, 200, { ok: true, ...(await require("./share").publish(id, String(body.artifact || ""), { to: String(body.to || ""), team: typeof body.team === "string" ? body.team : null, file: String(body.file || "") })) });
+        sendJson(res, 200, { ok: true, ...(await require("./share").publish(id, String(body.artifact || ""), { team: String(body.team || ""), file: String(body.file || "") })) });
       } catch (e) {
-        sendJson(res, 400, { ok: false, error: String(e.message || e), ...(e.needsSso ? { needsSso: true } : {}), ...(e.team !== undefined ? { team: e.team } : {}) });
+        sendJson(res, 400, { ok: false, error: String(e.message || e), ...(e.needsSso ? { needsSso: true } : {}) });
       }
       return;
     }
