@@ -1991,7 +1991,7 @@ function wire(child, runId, msgId, kind, gate = null) {
         try {
           answerAsk(runId, askId, auto);
           // What relay decided for you goes in Activity (harness.log).
-          if (on && auto.log) events.emit("auto", { runId, text: auto.log });
+          if (on && auto.log) events.emit("auto", { runId, text: auto.log, tool });
         } catch {}
       });
       return;
@@ -2061,6 +2061,8 @@ function wire(child, runId, msgId, kind, gate = null) {
         step.ask.state = state;
         step.ask.answer = answer;
         step.ask.decidedAt = Math.floor(Date.now() / 1000);
+        // Only relay answers a question or plan for you (relay.live): its record says so.
+        if (entry.auto && NOT_PERMISSION.has(entry.tool)) step.ask.by = "relay";
       }
     });
     if (!entry.auto || mode) {

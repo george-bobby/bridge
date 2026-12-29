@@ -598,7 +598,7 @@ struct DecisionCard: View {
                 Button("Request changes") { edit { $0.changing = true }; focus = .note }
                     .buttonStyle(LButton(small: true))
                 primary("Approve and build", enabled: true) { Task { await go(["behavior": "allow"]) } }
-                    .help("Approve this plan: the chat leaves plan mode and builds it")
+                    .help(model.runOpt(d.run, "permissionMode").string == "plan" ? "Approve this plan: the chat leaves plan mode and builds it" : "Approve this plan: the chat builds it in the mode it's in")
             }
         }
     }
@@ -731,9 +731,13 @@ struct AskRecord: View {
     /// What became of it, in words.
     var outcome: (String, Color) {
         let answer = ask["answer"].string
+        // Relay settled it for you (server: a plan a turn ended on, a live question or plan).
+        let relay = ask["by"].string == "relay"
         switch state {
         case "pending": return waiting ? (isPlan ? "Waiting for your review" : "Waiting for your answer", T.orange) : ("Not answered", T.text3)
+        case "allowed" where relay: return (isPlan ? "Approved by relay" : "Answered by relay: \(answer)", T.green)
         case "allowed": return isPlan ? (answer.isEmpty ? "Approved" : "Approved: \(answer)", T.green) : ("Answered: \(answer)", T.green)
+        case "denied" where relay: return ("Left to the agent by relay", T.text3)
         case "denied": return (isPlan ? "Sent back: \(answer)" : "Declined\(answer.isEmpty ? "" : ": \(answer)")", T.red)
         case "asked": return isPlan ? ("Proposed", T.text3) : ("Skipped: it carried on without an answer", T.text3)
         // Settled without an answer: why, as the server says it (moved on, set aside, dismissed, the session ended).

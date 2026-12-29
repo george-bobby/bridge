@@ -106,23 +106,44 @@ function unanswered(step) {
   }
 }
 
+/** Calls that ask, plan or keep a list: after a plan they aren't work on it. */
+const QUIET = new Set(["askQuestion", "createPlan", "TodoWrite", "todo_write", "update_plan"]);
+
+/**
+ * The createPlan a turn ends on: its last plan, with no work after it (any
+ * call but a question, another plan or a to-do list; words are fine), still
+ * as Cursor left it. Whatever the mode: a turn on Bypass can stop on a plan
+ * too. null when it went on to build, or planned nothing.
+ */
+function endsOnPlan(m) {
+  const steps = (m && m.steps) || [];
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const s = steps[i];
+    if (!s || s.kind !== "tool") continue;
+    if (s.name === "createPlan") return s.ask && s.ask.state === "asked" ? s : null;
+    if (!QUIET.has(s.name)) return null;
+  }
+  return null;
+}
+
 /** The steps of a message `group` is made of: `[{step, i}]`. */
 const stepsOf = (m, id) => ((m && m.steps) || []).map((step, i) => ({ step, i })).filter(({ step }) => step && step.ask && step.ask.id === id);
 
 /**
  * Cursor's questions and plan from a finished turn, as one group waiting on
  * you: every askQuestion that came back unanswered, and the turn's last
- * createPlan when it planned (`planning`; any earlier plan of the turn is
- * cancelled as drafted over). Marks those steps pending under one id and
- * returns the run's `pendingAsk` for them, or null when nothing waits.
+ * createPlan when it planned (`planning`) or ended on it (`endsOnPlan`, in
+ * any mode); any earlier plan of the turn is cancelled as drafted over. A
+ * plan it went on to build stays as it was. Marks those steps pending under
+ * one id and returns the run's `pendingAsk` for them, or null when nothing waits.
  */
 function defer(m, { planning = false, at = Math.floor(Date.now() / 1000) } = {}) {
   if (!m || !Array.isArray(m.steps)) return null;
   const id = `${m.id}-later`;
   const qs = m.steps.filter((s) => s && s.kind === "tool" && s.name === "askQuestion" && s.ask && s.ask.state === "asked" && unanswered(s));
-  const plans = planning ? m.steps.filter((s) => s && s.kind === "tool" && s.name === "createPlan" && s.ask && s.ask.state === "asked") : [];
-  const plan = plans[plans.length - 1] || null;
-  for (const s of plans.slice(0, -1)) Object.assign(s.ask, { state: "cancelled", answer: "Drafted over by a later plan" });
+  const plans = m.steps.filter((s) => s && s.kind === "tool" && s.name === "createPlan" && s.ask && s.ask.state === "asked");
+  const plan = planning ? plans[plans.length - 1] || null : endsOnPlan(m);
+  if (plan) for (const s of plans.slice(0, plans.indexOf(plan))) Object.assign(s.ask, { state: "cancelled", answer: "Drafted over by a later plan" });
   const group = [...qs, ...(plan ? [plan] : [])];
   if (!group.length) return null;
   for (const s of group) Object.assign(s.ask, { id, state: "pending", later: true, askedAt: at });
@@ -209,4 +230,4 @@ function reply(g, { behavior = "allow", answers = null, message = "" } = {}, { p
   return { text: `Change the plan before I approve it:\n\n${note}\n\nPresent the revised plan when it's ready.`, label: "plan sent back", approve: false, steps: [[planStep.step, "denied", note]] };
 }
 
-module.exports = { LATER, MAX, isPlan, asked, questions, lift, planTitle, oneLine, unanswered, defer, group, close, reply };
+module.exports = { LATER, MAX, isPlan, asked, questions, lift, planTitle, oneLine, unanswered, endsOnPlan, defer, group, close, reply };
