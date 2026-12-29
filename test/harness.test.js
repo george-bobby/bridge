@@ -3572,7 +3572,7 @@ test("a session can't pass as the app: a Codex worker's writes to app-only route
     ["/api/inbox/bulk", { action: "approve", ids: [] }],
     ["/api/schedules", { name: "x", prompt: "x", when: { every: "day", at: "09:00" } }],
     ["/api/customize/config/codex", { text: "model = \"x\"\n" }],
-    [`/api/runs/${mine.taskId}/share`, { artifact: "a", to: "gist" }],
+    [`/api/runs/${mine.taskId}/share`, { artifact: "a", team: "acme" }],
   ];
   // Open routes that still say who sent them: an orchestrator's ask is yours to answer, and only the app forces a cleanup.
   const ask = (await api("POST", "/api/inbox/ask", { by: orch, question: "Keep the old route?" })).decision;

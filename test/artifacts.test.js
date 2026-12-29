@@ -101,7 +101,13 @@ test("what never shows: other formats, dotfiles, folders, missing or huge files,
   refuse({ path: big }, /under 10 MB/);
   // In data/, only the chat's own artifacts folder.
   for (const rel of ["data/runs/t-unit.md", "data/tasks/t-unit/report.md", "data/tasks/t-other/artifacts/x.html", "data/tasks/t-unit/artifacts/deep/x.html"]) refuse({ path: write(rel, "# x") }, /Bridge's own state/);
-  assert.equal(artifacts.step(run, { path: write("data/tasks/t-unit/artifacts/ok.md", "# Fine") }).title, "Fine");
+  assert.equal(artifacts.step(run, { path: write("data/tasks/t-unit/artifacts/ok.html", "<title>Fine</title>") }).title, "Fine");
+  // A write-up there is one HTML page: a new Markdown file is refused, saying so; one shown before still shows, and a repo's own .md as it is.
+  const md = write("data/tasks/t-unit/artifacts/notes.md", "# Notes");
+  refuse({ path: md }, /write notes\.md as one \.html page instead \(semantic headings, lists and tables\), with no Markdown copy/);
+  const old = { kind: "artifact", id: "0ld0ld00", path: fs.realpathSync(md), format: "markdown", title: "Notes" };
+  assert.deepEqual([artifacts.step({ runId: "t-unit", messages: [{ steps: [old] }] }, { path: md }).id], [old.id]);
+  assert.equal(artifacts.step(run, { path: write("repo/docs/guide.md", "# Guide") }).format, "markdown");
   // A link into data/ is where it leads.
   fs.symlinkSync(path.join(DATA, "tasks", "t-unit", "report.md"), path.join(tmp, "out", "report-link.md"));
   refuse({ path: path.join(tmp, "out", "report-link.md") }, /Bridge's own state/);
@@ -203,11 +209,11 @@ test("a worker shows a chart: the card lands in its reply, the same file keeps o
   // Edited during a turn that doesn't show it again: its end keeps the version (jobs' `end`, server/index.js).
   const t3 = await api("POST", "/api/tasks", { repo: REPO, title: "edits it", brief: "Edit it.\nstub:wait=2\nstub:noreport" });
   await waitFor(async () => (await api("GET", "/api/state")).jobs.running.includes(t3.taskId), 10000, "the editing turn");
-  const other = path.join(fs.realpathSync(DATA), "tasks", t3.taskId, "artifacts", "plan.md");
+  const other = path.join(fs.realpathSync(DATA), "tasks", t3.taskId, "artifacts", "plan.html");
   fs.mkdirSync(path.dirname(other), { recursive: true });
-  fs.writeFileSync(other, "# Plan\n");
+  fs.writeFileSync(other, "<title>Plan</title>\n");
   const shown = await api("POST", `/api/runs/${t3.taskId}/artifact`, { path: other });
-  fs.writeFileSync(other, "# Plan\n\nRevised before the turn ended.\n");
+  fs.writeFileSync(other, "<title>Plan</title>\n<p>Revised before the turn ended.</p>\n");
   const v3 = await waitFor(async () => {
     const x = await api("GET", `/api/runs/${t3.taskId}/artifacts/${shown.id}/versions`);
     return x.versions && x.versions.length === 2 && x;
@@ -240,68 +246,32 @@ test("a worker shows a chart: the card lands in its reply, the same file keeps o
   assert.match(theirs.error, /orchestrators don't make artifacts/);
 });
 
-/* Share (server/share.js), against a fake gh and a fake vercel that log what they're asked. */
+/* Share (server/share.js), against a fake vercel (and a fake gh, which nothing calls any more) that log what they're asked. */
 
 const fakeBin = (name, body) => {
   const f = path.join(tmp, "bin", name);
   fs.mkdirSync(path.dirname(f), { recursive: true });
-  fs.writeFileSync(f, `#!${process.execPath}\nconst fs = require("fs"), path = require("path");\nconst args = process.argv.slice(2), log = ${JSON.stringify(path.join(tmp, `${name}.log`))};\nfs.appendFileSync(log, JSON.stringify({ args, cwd: process.cwd(), token: !!process.env.GH_TOKEN || !!process.env.VERCEL_TOKEN }) + "\\n");\n${body}\n`);
+  fs.writeFileSync(f, `#!${process.execPath}\nconst fs = require("fs"), path = require("path");\nconst args = process.argv.slice(2), log = ${JSON.stringify(path.join(tmp, `${name}.log`))};\nfs.appendFileSync(log, JSON.stringify({ args, cwd: process.cwd(), token: !!process.env.VERCEL_TOKEN }) + "\\n");\n${body}\n`);
   fs.chmodSync(f, 0o755);
   return f;
 };
 const calls = (name) => (fs.existsSync(path.join(tmp, `${name}.log`)) ? fs.readFileSync(path.join(tmp, `${name}.log`), "utf8").trim().split("\n").map(JSON.parse) : []);
 
-test("Share: Markdown and Mermaid as a secret gist on gh's active account, again as a revision of the same gist", async () => {
-  process.env.BRIDGE_GH = fakeBin(
-    "gh",
-    `if (args[0] === "api" && args[1] === "user") { console.log(process.env.GH_TOKEN ? "token-account" : "ada"); process.exit(0); }
-if (args[0] === "gist" && args[1] === "create") { fs.copyFileSync(args[2], log + ".body"); console.log("https://gist.github.com/ada/0123456789abcdef0123456789abcdef"); process.exit(0); }
-if (args[0] === "gist" && args[1] === "edit") { fs.copyFileSync(args[5], log + ".body"); process.exit(0); }
-process.exit(1);`,
-  );
-  process.env.GH_TOKEN = "not-the-active-account";
-  const share = require("../server/share");
-  const run = "t-share";
-  const doc = write("data/tasks/t-share/artifacts/plan.md", "# Rollout plan\n\nShip it.\n");
-  const flow = write("data/tasks/t-share/artifacts/flow.mmd", "flowchart LR\n  a --> b\n");
-  fs.mkdirSync(path.join(DATA, "runs"), { recursive: true });
-  const steps = [artifacts.step({ runId: run, messages: [] }, { path: doc }), artifacts.step({ runId: run, messages: [] }, { path: flow })];
-  fs.writeFileSync(path.join(DATA, "runs", `${run}.json`), JSON.stringify({ runId: run, messages: [{ id: "m1", role: "assistant", steps }] }));
-
-  assert.deepEqual((await share.targets({ refresh: true })).gist, { account: "ada" }, "the account the gist goes up as, not a GH_TOKEN's");
-  const first = await share.publish(run, steps[0].id);
-  assert.deepEqual(first, { url: "https://gist.github.com/ada/0123456789abcdef0123456789abcdef", to: "gist", updated: false });
-  const create = calls("gh").find((c) => c.args[1] === "create");
-  assert.deepEqual([create.args[3], create.args[4], create.token], ["--desc", "Rollout plan", false], "secret (gh's default), described, as the active account");
-  assert.ok(!create.args.includes("--public"));
-  assert.equal(fs.readFileSync(path.join(tmp, "gh.log.body"), "utf8"), "# Rollout plan\n\nShip it.\n");
-  const again = await share.publish(run, steps[0].id);
-  assert.deepEqual([again.url, again.updated], [first.url, true], "the same link");
-  assert.deepEqual(calls("gh").filter((c) => c.args[1] === "edit").pop().args.slice(0, 5), ["gist", "edit", "0123456789abcdef0123456789abcdef", "--filename", "rollout-plan.md"]);
-
-  await share.publish(run, steps[1].id);
-  assert.equal(fs.readFileSync(path.join(tmp, "gh.log.body"), "utf8"), "```mermaid\nflowchart LR\n  a --> b\n```\n", "Mermaid in a block GitHub draws");
-  await assert.rejects(share.publish(run, steps[0].id, { to: "vercel:acme" }), /Markdown and Mermaid share as a gist/);
-  assert.deepEqual(Object.keys(share.shares(run)).sort(), steps.map((s) => s.id).sort());
-  delete process.env.GH_TOKEN;
-});
-
-test("Share: pages to the team's bridge-artifacts project on Vercel, opened to anyone, the same link again; SSO and a team that keeps its login", async () => {
+test("Share: every artifact to the team's bridge-artifacts project on Vercel, as the page the app renders (an image or PDF as it is), opened to anyone, the same link again", async () => {
   const state = path.join(tmp, "protection.json");
   fs.writeFileSync(state, JSON.stringify({ acme: { ssoProtection: { deploymentType: "all" } }, locked: { ssoProtection: { deploymentType: "all" } } }));
+  process.env.BRIDGE_GH = fakeBin("gh", "process.exit(1);");
   process.env.BRIDGE_VERCEL = fakeBin(
     "vercel",
     `const scope = args.includes("--scope") ? args[args.indexOf("--scope") + 1] : "";
 const st = JSON.parse(fs.readFileSync(${JSON.stringify(state)}, "utf8"));
 const say = (o) => { console.log(JSON.stringify(o)); process.exit(0); };
-if (args[0] === "api" && args[1] === "/v2/user") say({ user: { username: "ada", version: "northstar", defaultTeamId: "team_own" } });
 if (args[0] === "api" && args[1] === "/v2/teams" && st.teamsDown) { console.error("Error: the teams couldn't be read"); process.exit(1); }
-if (args[0] === "api" && args[1] === "/v2/user" && st.noTeams) say({ user: { username: "ada", version: "northstar" } });
-if (args[0] === "api" && args[1] === "/v2/teams" && st.noTeams) say({ teams: [] });
+if (args[0] === "api" && args[1] === "/v2/user") say({ user: { username: "ada", version: "northstar", defaultTeamId: "team_own" } });
 if (args[0] === "api" && args[1] === "/v2/teams") say({ teams: [{ id: "team_acme", slug: "acme", name: "Acme" }, { id: "team_own", slug: "adas-projects", name: "Ada's projects" }, { id: "team_sso", slug: "corp", name: "Corp", saml: { enforced: true } }, { id: "team_locked", slug: "locked", name: "Locked" }] });
 if (args[0] === "api" && args[1] === "/v9/projects" && scope === "corp") { console.error("Error: SAML re-authentication is required for corp scope, but … non-interactive"); process.exit(1); }
 if (args[0] === "api" && args[1] === "/v9/projects/bridge-artifacts") say({ targets: { production: { alias: ["bridge-artifacts-" + scope + "-git-main.vercel.app", "bridge-artifacts-" + scope + ".vercel.app"] } } });
-if (args[0] === "deploy") { if (scope === "corp") { console.error("SAML re-authentication is required for corp scope"); process.exit(1); } const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.relative(process.cwd(), path.join(d, e.name))])); fs.writeFileSync(log + ".files", JSON.stringify(walk(process.cwd()))); console.log("https://bridge-artifacts-abc.vercel.app"); process.exit(0); }
+if (args[0] === "deploy") { if (scope === "corp") { console.error("SAML re-authentication is required for corp scope"); process.exit(1); } const walk = (d) => fs.readdirSync(d, { withFileTypes: true }).flatMap((e) => (e.isDirectory() ? walk(path.join(d, e.name)) : [path.relative(process.cwd(), path.join(d, e.name))])); fs.writeFileSync(log + ".files", JSON.stringify(walk(process.cwd()).sort())); console.log("https://bridge-artifacts-abc.vercel.app"); process.exit(0); }
 if (args[0] === "project" && args[2] === "status") say({ ssoProtection: (st[scope] || {}).ssoProtection || null, passwordProtection: null });
 if (args[0] === "project" && args[2] === "disable") { if (scope !== "locked") st[scope] = {}; fs.writeFileSync(${JSON.stringify(state)}, JSON.stringify(st)); process.exit(0); }
 process.exit(1);`,
@@ -309,66 +279,103 @@ process.exit(1);`,
   process.env.VERCEL_TOKEN = "never-read";
   const share = require("../server/share");
   const t = await share.targets({ refresh: true });
-  assert.deepEqual(t.vercel, { teams: [{ slug: "acme", name: "Acme" }, { slug: "adas-projects", name: "Ada's projects" }, { slug: "corp", name: "Corp", needsSso: true }, { slug: "locked", name: "Locked" }], team: "adas-projects" }, "your own team by default; Corp needs SSO; none published to yet");
+  assert.deepEqual(t, { vercel: { teams: [{ slug: "acme", name: "Acme" }, { slug: "adas-projects", name: "Ada's projects" }, { slug: "corp", name: "Corp", needsSso: true }, { slug: "locked", name: "Locked" }], team: "adas-projects" } }, "Vercel alone; your own team first; Corp needs SSO; none published to yet");
 
   const run = "t-page";
-  const page = write("data/tasks/t-page/artifacts/latency.html", "<!doctype html><title>Latency</title><p>raw</p>");
-  // The app's copies live in ~/Library/Caches: a scratch home here.
+  const dir = "data/tasks/t-page/artifacts";
+  const files = { page: write(`${dir}/latency.html`, "<!doctype html><title>Latency</title><p>raw</p>"), doc: write(`${dir}/plan.md`, "# Rollout plan\n"), flow: write(`${dir}/flow.mmd`, "flowchart LR\n  a --> b\n"), pdf: write(`${dir}/scan.pdf`, "%PDF-1.4"), svg: write(`${dir}/bundle.svg`, "<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>") };
+  const steps = Object.fromEntries(["page", "flow", "pdf", "svg"].map((k) => [k, artifacts.step({ runId: run, messages: [] }, { path: files[k] })]));
+  // A Markdown write-up an agent showed before they were HTML.
+  steps.doc = { kind: "artifact", id: "d0c0d0c0", path: fs.realpathSync(files.doc), format: "markdown", title: "Rollout plan", ts: 1 };
+  fs.mkdirSync(path.join(DATA, "runs"), { recursive: true });
+  fs.writeFileSync(path.join(DATA, "runs", `${run}.json`), JSON.stringify({ runId: run, messages: [{ id: "m1", role: "assistant", steps: Object.values(steps) }] }));
+  // A gist shared before Share went Vercel-only: never listed, never touched.
+  const sharesFile = path.join(DATA, "tasks", run, "shares.json");
+  const gist = { url: "https://gist.github.com/ada/0123456789abcdef0123456789abcdef", to: "gist", at: 1, gist: { id: "0123456789abcdef0123456789abcdef", url: "https://gist.github.com/ada/0123456789abcdef0123456789abcdef", file: "notes.md" } };
+  // An SVG shared raw before it went up as its rendered page.
+  const legacy = { key: "0123456789abcdef01234567", url: "https://bridge-artifacts-acme.vercel.app/a/0123456789abcdef01234567/bundle.svg" };
+  fs.writeFileSync(sharesFile, JSON.stringify({ "0badc0de": gist, [steps.svg.id]: { url: legacy.url, to: "vercel:acme", at: 1, vercel: { acme: legacy } } }));
+  // The app's copies (ArtifactDocument.standalone) live in ~/Library/Caches: a scratch home here.
   const home = process.env.HOME;
   process.env.HOME = path.join(tmp, "home");
-  const copies = path.join(os.homedir(), "Library", "Caches", "Bridge", "artifacts", "test-share");
-  fs.mkdirSync(copies, { recursive: true });
-  const copy = path.join(copies, "Latency.html");
-  fs.writeFileSync(copy, "<!doctype html><meta name=color-scheme content='light dark'><title>Latency</title><p>with Bridge's colors</p>");
-  const step = artifacts.step({ runId: run, messages: [] }, { path: page });
-  fs.writeFileSync(path.join(DATA, "runs", `${run}.json`), JSON.stringify({ runId: run, messages: [{ id: "m1", role: "assistant", steps: [step] }] }));
+  const copyOf = (step, text) => {
+    const f = path.join(os.homedir(), "Library", "Caches", "Bridge", "artifacts", step.id, `${step.title}.html`);
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, text);
+    return f;
+  };
+  const copy = copyOf(steps.page, "<!doctype html><meta http-equiv='Content-Security-Policy' content=\"default-src 'none'\"><title>Latency</title><p>with Bridge's colors</p>");
+  const site = path.join(DATA, "shares", "acme");
+  const deploys = () => calls("vercel").filter((c) => c.args[0] === "deploy").length;
+  const deployed = () => JSON.parse(fs.readFileSync(path.join(tmp, "vercel.log.files"), "utf8"));
   try {
-    const out = await share.publish(run, step.id, { to: "vercel:acme", file: copy });
+    const out = await share.publish(run, steps.page.id, { team: "acme", file: copy });
     const deploy = calls("vercel").find((c) => c.args[0] === "deploy");
     assert.deepEqual(deploy.args, ["deploy", "--prod", "--yes", "--project", "bridge-artifacts", "--create-if-missing", "--scope", "acme"]);
-    assert.equal(deploy.cwd, fs.realpathSync(path.join(DATA, "shares", "acme")));
+    assert.equal(deploy.cwd, fs.realpathSync(site));
     assert.equal(deploy.token, false, "the CLI's own login, never VERCEL_TOKEN");
-    const [file] = JSON.parse(fs.readFileSync(path.join(tmp, "vercel.log.files"), "utf8"));
-    const key = file.split("/")[1];
-    assert.match(file, /^a\/[0-9a-f]{24}\/index\.html$/, "an unguessable path, the page as its index");
-    assert.match(fs.readFileSync(path.join(DATA, "shares", "acme", file), "utf8"), /with Bridge's colors/, "the app's copy, colors in");
-    assert.deepEqual(out, { url: `https://bridge-artifacts-acme.vercel.app/a/${key}/`, to: "vercel:acme", updated: false }, "the production domain, not a deployment's");
+    const key = deployed().find((f) => f.startsWith("a/") && f.split("/").length === 3).split("/")[1];
+    assert.match(key, /^[0-9a-f]{24}$/, "an unguessable path");
+    assert.deepEqual(deployed(), [`a/${key}/index.html`, "a/index.html", "index.html", "vercel.json"], "the page as its key's index, blank pages where a listing would name the keys, and the site's headers");
+    assert.match(fs.readFileSync(path.join(site, "a", key, "index.html"), "utf8"), /with Bridge's colors/, "the app's rendered copy, CSP and colors in");
+    for (const blank of ["index.html", "a/index.html"]) assert.doesNotMatch(fs.readFileSync(path.join(site, blank), "utf8"), new RegExp(key));
+    const headers = JSON.parse(fs.readFileSync(path.join(site, "vercel.json"), "utf8")).headers[0];
+    assert.deepEqual([headers.source, headers.headers.map((h) => `${h.key}: ${h.value}`)], ["/(.*)", ["X-Robots-Tag: noindex, nofollow", "Referrer-Policy: no-referrer", "X-Content-Type-Options: nosniff"]]);
+    assert.deepEqual(out, { url: `https://bridge-artifacts-acme.vercel.app/a/${key}/`, team: "acme", updated: false }, "the production domain, not a deployment's");
     assert.ok(calls("vercel").some((c) => c.args.join(" ") === "project protection disable bridge-artifacts --vercel-authentication --scope acme"), "Vercel Authentication off on Bridge's own project");
-    const again = await share.publish(run, step.id, { to: "vercel:acme" });
+    assert.equal((await share.targets()).vercel.teams.find((x) => x.slug === "acme").ready, true, "published to: Share says no first-time words, without a refresh");
+    const again = await share.publish(run, steps.page.id, { team: "acme", file: copy });
     assert.deepEqual([again.url, again.updated], [out.url, true], "the same link, redeployed");
-    assert.equal((await share.targets({ refresh: true })).vercel.teams.find((x) => x.slug === "acme").ready, true, "published to: no first-time question");
-    assert.match(fs.readFileSync(path.join(DATA, "shares", "acme", file), "utf8"), /raw/, "no copy from the app: the file itself");
 
-    // A copy from anywhere but the app's folder is ignored.
-    const stray = write("elsewhere/secret.html", "SECRET");
-    await share.publish(run, step.id, { to: "vercel:acme", file: stray });
-    assert.doesNotMatch(fs.readFileSync(path.join(DATA, "shares", "acme", file), "utf8"), /SECRET/);
+    // Markdown and Mermaid as the page the app renders, like any other; a PDF as it is.
+    const doc = await share.publish(run, steps.doc.id, { team: "acme", file: copyOf(steps.doc, "<!doctype html><title>Rollout plan</title><article class=md>rendered</article>") });
+    assert.match(doc.url, /^https:\/\/bridge-artifacts-acme\.vercel\.app\/a\/[0-9a-f]{24}\/$/);
+    assert.match(fs.readFileSync(path.join(site, "a", doc.url.split("/")[4], "index.html"), "utf8"), /rendered/);
+    await share.publish(run, steps.flow.id, { team: "acme", file: copyOf(steps.flow, "<!doctype html><title>flow</title><main class=diagram></main>") });
+    const pdf = await share.publish(run, steps.pdf.id, { team: "acme" });
+    assert.match(pdf.url, /\/a\/[0-9a-f]{24}\/scan\.pdf$/);
+    assert.equal(fs.readFileSync(path.join(site, "a", pdf.url.split("/")[4], "scan.pdf"), "utf8"), "%PDF-1.4");
+    assert.equal(calls("gh").length, 0, "no gist, no GitHub account");
+    // That SVG again: its rendered page under the same key, a new address, and the raw file (scripts and all) gone from the site.
+    fs.mkdirSync(path.join(site, "a", legacy.key));
+    fs.writeFileSync(path.join(site, "a", legacy.key, "bundle.svg"), fs.readFileSync(files.svg));
+    const svg = await share.publish(run, steps.svg.id, { team: "acme", file: copyOf(steps.svg, "<!doctype html><title>bundle</title><img class=media src='data:image/svg+xml;base64,'>") });
+    assert.deepEqual(svg, { url: `https://bridge-artifacts-acme.vercel.app/a/${legacy.key}/`, team: "acme", updated: false }, "a new link, said so");
+    assert.deepEqual(fs.readdirSync(path.join(site, "a", legacy.key)), ["index.html"]);
 
-    // Share checked one team, and the default has moved on since (an account switch, a team picked in Settings): nothing goes up, and the answer names where it would have.
-    const deploys = () => calls("vercel").filter((c) => c.args[0] === "deploy").length;
+    // Only this artifact's own rendered copy goes up: never its raw HTML, another artifact's copy or a file from elsewhere.
     const before = deploys();
-    await assert.rejects(share.publish(run, step.id, { to: "", team: "acme" }), (e) => e.team === "adas-projects" && /pages now share to adas-projects, not acme/.test(e.message));
-    await assert.rejects(share.publish(run, step.id, { to: "", team: "" }), (e) => e.team === "adas-projects", "nor when it knew no team yet");
+    const stray = write("elsewhere/secret.html", "SECRET");
+    for (const file of ["", stray, copyOf(steps.doc, "OTHER"), path.join(path.dirname(copy), "..", steps.doc.id, `${steps.doc.title}.html`)]) {
+      await assert.rejects(share.publish(run, steps.page.id, { team: "acme", file }), /rendered page of it is missing/);
+    }
+    fs.symlinkSync(stray, path.join(path.dirname(copy), "link.html"));
+    await assert.rejects(share.publish(run, steps.page.id, { team: "acme", file: path.join(path.dirname(copy), "link.html") }), /rendered page of it is missing/, "a link out of its folder is where it leads");
+    for (const team of ["", "Acme", "../acme"]) await assert.rejects(share.publish(run, steps.page.id, { team, file: copy }), /pick a Vercel team/);
     assert.equal(deploys(), before, "nothing deployed");
-    assert.equal((await share.publish(run, step.id, { to: "", team: "adas-projects" })).to, "vercel:adas-projects", "asked again about the new one: it goes there");
-    assert.equal((await share.publish(run, step.id, { to: "vercel:acme", team: "acme" })).to, "vercel:acme", "a team picked from the menu is the one checked");
-    // Vercel's teams that can't be read are that error, never a changed team to ask about.
+    assert.doesNotMatch(fs.readdirSync(path.join(site, "a"), { recursive: true }).map((f) => fs.statSync(path.join(site, "a", f)).isFile() && fs.readFileSync(path.join(site, "a", f), "utf8")).join("\n"), /SECRET|OTHER/);
+
+    // Its links, by team; the old gist is neither listed nor touched.
+    const listed = share.shares(run);
+    assert.deepEqual(Object.keys(listed).sort(), [steps.page.id, steps.doc.id, steps.flow.id, steps.pdf.id, steps.svg.id].sort());
+    assert.deepEqual(listed[steps.page.id], { team: "acme", at: listed[steps.page.id].at, links: { acme: out.url } });
+    assert.deepEqual(JSON.parse(fs.readFileSync(sharesFile, "utf8"))["0badc0de"], gist);
+
+    // A first share that fails leaves nothing behind for the next deploy to publish.
+    await assert.rejects(share.publish(run, steps.page.id, { team: "corp", file: copy }), (e) => e.needsSso && /corp needs SSO/.test(e.message));
+    await assert.rejects(share.publish(run, steps.page.id, { team: "locked", file: copy }), /locked keeps bridge-artifacts behind a Vercel login/);
+    // So does one that fails before the deploy, while the site is staged.
+    fs.mkdirSync(path.join(DATA, "shares", "staged", "vercel.json"), { recursive: true });
+    await assert.rejects(share.publish(run, steps.page.id, { team: "staged", file: copy }), /EISDIR/);
+    for (const team of ["corp", "locked", "staged"]) assert.deepEqual(fs.readdirSync(path.join(DATA, "shares", team, "a")), ["index.html"], `${team}: no artifact left in its site`);
+    assert.deepEqual((await share.targets()).vercel.teams.filter((x) => x.ready).map((x) => x.slug), ["acme"]);
+
+    // Vercel's teams that can't be read are that error.
     const st = JSON.parse(fs.readFileSync(state, "utf8"));
     fs.writeFileSync(state, JSON.stringify({ ...st, teamsDown: true }));
-    await share.targets({ refresh: true });
-    await assert.rejects(share.publish(run, step.id, { to: "", team: "adas-projects" }), (e) => e.team === undefined && /couldn't be read/.test(e.message));
-    assert.equal(deploys(), before + 2, "nothing more deployed");
-    // Read fine, but no team at all: no destination, and nothing to ask about either.
-    fs.writeFileSync(state, JSON.stringify({ ...st, noTeams: true }));
-    await share.targets({ refresh: true });
-    await assert.rejects(share.publish(run, step.id, { to: "", team: "adas-projects" }), (e) => e.team === undefined && /no Vercel team to share to/.test(e.message));
-    assert.equal(deploys(), before + 2, "nothing more deployed");
+    assert.deepEqual(await share.targets({ refresh: true }), { vercel: { error: "the teams couldn't be read" } });
     fs.writeFileSync(state, JSON.stringify(st));
     await share.targets({ refresh: true });
-
-    await assert.rejects(share.publish(run, step.id, { to: "vercel:corp" }), (e) => e.needsSso && /corp needs SSO/.test(e.message));
-    await assert.rejects(share.publish(run, step.id, { to: "vercel:locked" }), /locked keeps bridge-artifacts behind a Vercel login/);
-    await assert.rejects(share.publish(run, step.id, { to: "gist" }), /share on Vercel/);
   } finally {
     process.env.HOME = home;
     delete process.env.VERCEL_TOKEN;

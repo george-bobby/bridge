@@ -173,13 +173,23 @@ with room for each one's kind, file and age, filters like Sessions, and costs
 the sidebar one row. A chat's + menu keeps its own list, for the artifact you
 want while you're in that chat.
 
-Sharing picks the host by what GitHub renders: Markdown and Mermaid as a
-secret gist (a gist shows HTML as source), everything else as a static page on
-Vercel, where you can share any time. One project per team, `bridge-artifacts`,
+Write-ups are HTML pages, not Markdown: agents wrote a report as `.md` and
+then a page of it to share or open in a browser, two copies that drifted. One
+standalone page renders the same in the tab, a browser and a shared link, and
+holds real tables; a new `.md` in the chat's folder is refused, while old ones
+and a repo's own Markdown still render.
+
+Sharing goes to Vercel alone. Gists split it by format (Markdown and Mermaid
+there, everything else on Vercel), showed HTML as source and needed a second
+account; Vercel takes the page the app renders, the same file Open in
+Browser shows (CSP in), or an image or PDF as it is. One project per team, `bridge-artifacts`,
 holds every shared page under an unguessable path of its production domain,
 rather than a project per artifact cluttering a company team; the team's
 Vercel Authentication (an Enterprise team can protect every deployment) is
-turned off for that project alone. Nothing is published unless you click.
+turned off for that project alone, so its root and `a/` are blank pages and
+nothing is indexed: a link reaches only the page it names. Share's panel says
+where it goes and who can open it before anything goes up, and nothing is
+published until you click Publish.
 
 ## Schedules
 

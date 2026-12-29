@@ -120,7 +120,7 @@ final class JSONRef {
 
 struct APIError: LocalizedError {
     let message: String
-    /// The answer it came with: a refusal's details (Share's `team`), else null.
+    /// The answer it came with: a refusal's details (Share's `needsSso`), else null.
     var body: JSON = .null
     var errorDescription: String? { message }
 }
