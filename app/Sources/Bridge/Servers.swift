@@ -254,8 +254,11 @@ final class MCPStore: ObservableObject {
         for a in [s.agent] + s.sharedWith where !(await load(a, run: run)) {
             // Neither saved nor reread (the server's gone): the row as the server last had it, not checking.
             patch(Self.key(a, run), s.name) { row in
-                if saved == s.enabled, let b = before[a] ?? nil { row = b.object }
-                else {
+                // Only what the switch changed: an edit saved meanwhile keeps its fields.
+                if saved == s.enabled, let b = before[a] ?? nil {
+                    row["enabled"] = b["enabled"]
+                    row["status"] = b["status"]
+                } else {
                     row["enabled"] = .bool(saved)
                     row["status"] = .str(saved ? "unknown" : "disabled")
                 }
