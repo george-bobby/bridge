@@ -6,6 +6,7 @@
 // stub agent.
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { until } = require("./scratch");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -25,11 +26,6 @@ Object.assign(process.env, {
 const store = require("../server/store");
 const jobs = require("../server/jobs");
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
-
-async function until(what, ok) {
-  for (let i = 0; i < 400 && !ok(); i++) await new Promise((r) => setTimeout(r, 25));
-  assert.ok(ok(), what);
-}
 
 test("an agent's update holds only its own new turns, and lets them go after", async () => {
   const id = "1799000000.000100";

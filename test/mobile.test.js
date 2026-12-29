@@ -11,7 +11,8 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const http = require("http");
-const { spawn, execFileSync } = require("child_process");
+const { execFileSync } = require("child_process");
+const { waitFor, client, startServer, stopServer, initRepo } = require("./scratch");
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bridge-mobile-")));
 const DATA = path.join(tmp, "data");
@@ -21,42 +22,25 @@ const MOBILE = PORT + 700;
 const API = `http://127.0.0.1:${PORT}`;
 const UA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:128.0) Gecko/20100101 Firefox/128.0";
 let server;
+const api = client(API);
 
 const git = (args) => execFileSync("git", args, { cwd: REPO, stdio: ["ignore", "pipe", "pipe"] });
 
 test.before(async () => {
-  fs.mkdirSync(REPO, { recursive: true });
-  git(["init", "-q", "-b", "main"]);
+  initRepo(REPO);
   fs.writeFileSync(path.join(REPO, "README.md"), "scratch\n");
   git(["add", "."]);
-  git(["-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "init"]);
-  server = spawn(process.execPath, [path.join(__dirname, "..", "server")], {
-    env: { ...process.env, BRIDGE_DATA_DIR: DATA, BRIDGE_PORT: String(PORT), BRIDGE_MOBILE_PORT: String(MOBILE), BRIDGE_ENV_FILE: path.join(tmp, "none.env"), BRIDGE_MCP_HOME: path.join(tmp, "home"), CLAUDE_CONFIG_DIR: path.join(tmp, "claude-home"), CLAUDE_BIN: path.join(__dirname, "stub.js"), BRANCH_PREFIX: "test" },
-    stdio: "ignore",
-  });
-  await waitFor(() => fetch(`${API}/api/state`).then((r) => r.ok).catch(() => false), 10000, "server up");
+  git(["commit", "-q", "-m", "init"]);
+  server = await startServer({ ...process.env, BRIDGE_DATA_DIR: DATA, BRIDGE_PORT: String(PORT), BRIDGE_MOBILE_PORT: String(MOBILE), BRIDGE_ENV_FILE: path.join(tmp, "none.env"), BRIDGE_MCP_HOME: path.join(tmp, "home"), CLAUDE_CONFIG_DIR: path.join(tmp, "claude-home"), CLAUDE_BIN: path.join(__dirname, "stub.js"), BRANCH_PREFIX: "test" });
   await api("POST", "/api/projects", { path: REPO });
 });
 
-test.after(() => {
-  if (server) server.kill("SIGTERM"); // the exact PID this test started
+test.after(async () => {
+  await stopServer(server);
   fs.rmSync(tmp, { recursive: true, force: true });
 });
 
-async function waitFor(fn, ms = 15000, what = "condition") {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
-    const v = await fn();
-    if (v) return v;
-    await new Promise((r) => setTimeout(r, 150));
-  }
-  throw new Error(`timed out waiting for ${what}`);
-}
 
-async function api(method, p, body) {
-  const r = await fetch(API + p, { method, headers: body ? { "Content-Type": "application/json" } : {}, body: body ? JSON.stringify(body) : undefined });
-  return { status: r.status, ...(await r.json().catch(() => ({}))) };
-}
 
 /** A request to the browser Inbox as a browser on the network makes it. */
 function page(p, { method = "GET", form = null, cookie = "", headers = {} } = {}) {
@@ -188,18 +172,15 @@ for (const bad of ["70000", "0"]) test(`a port the listener can't take (${bad}) 
   fs.mkdirSync(data, { recursive: true });
   fs.writeFileSync(path.join(data, "mobile.json"), JSON.stringify({ enabled: true, devices: [] }));
   const port = PORT + 350 + Number(bad === "0");
-  const other = spawn(process.execPath, [path.join(__dirname, "..", "server")], {
-    env: { ...process.env, BRIDGE_DATA_DIR: data, BRIDGE_PORT: String(port), BRIDGE_MOBILE_PORT: bad, BRIDGE_ENV_FILE: path.join(tmp, "none.env"), BRIDGE_MCP_HOME: path.join(tmp, "home"), CLAUDE_CONFIG_DIR: path.join(tmp, "claude-home"), CLAUDE_BIN: path.join(__dirname, "stub.js") },
-    stdio: "ignore",
-  });
+  const other = await startServer({ ...process.env, BRIDGE_DATA_DIR: data, BRIDGE_PORT: String(port), BRIDGE_MOBILE_PORT: bad, BRIDGE_ENV_FILE: path.join(tmp, "none.env"), BRIDGE_MCP_HOME: path.join(tmp, "home"), CLAUDE_CONFIG_DIR: path.join(tmp, "claude-home"), CLAUDE_BIN: path.join(__dirname, "stub.js") });
   try {
-    const s = await waitFor(() => fetch(`http://127.0.0.1:${port}/api/mobile`).then((r) => r.json()).catch(() => null), 10000, "the server up with a bad port");
+    const s = await fetch(`http://127.0.0.1:${port}/api/mobile`).then((r) => r.json());
     await new Promise((r) => setTimeout(r, 500));
     assert.equal(other.exitCode, null, "still running");
     assert.deepEqual([s.enabled, s.listening], [true, false]);
     assert.match(s.error, /isn't a port/);
   } finally {
-    other.kill("SIGTERM"); // the exact PID this test started
+    await stopServer(other);
   }
 });
 

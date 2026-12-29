@@ -4,6 +4,7 @@
 // on the stub agent.
 const test = require("node:test");
 const assert = require("node:assert/strict");
+const { until } = require("./scratch");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
@@ -35,10 +36,6 @@ test.after(() => process.env.KEEP || fs.rmSync(tmp, { recursive: true, force: tr
 const sent = [];
 bus.listen((event, data) => event === "suggestion" && sent.push(data));
 
-async function until(what, ok) {
-  for (let i = 0; i < 400 && !ok(); i++) await new Promise((r) => setTimeout(r, 25));
-  assert.ok(ok(), what);
-}
 const log = () => (fs.existsSync(process.env.STUB_LOG) ? fs.readFileSync(process.env.STUB_LOG, "utf8").trim().split("\n").map((l) => JSON.parse(l)) : []);
 const logFor = (id) => log().filter((l) => (l.env || {}).BRIDGE_TASK_ID === id);
 const pauses = (id) => logFor(id).filter((l) => l.control && l.control.subtype === "set_prompt_suggestions_paused").map((l) => l.control.paused);
