@@ -931,6 +931,7 @@ test("a Codex chat streams over its app server, and its next turn resumes the th
   assert.equal(m.text, "Codex stub turn done.");
   assert.equal(m.usage.context, 10, "the last call's prompt");
   assert.equal(m.contextWindow, 258400);
+  assert.equal(m.session, (await api("GET", `/api/runs/${t.taskId}`)).run.agentSessions.codex, "the thread it ran in");
   assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "one more" })).ok, true);
   await waitFor(() => argvOf(t.taskId).length === 2, 10000, "the next turn");
   await waitFor(idle(t.taskId), 10000, "idle");
@@ -1008,6 +1009,7 @@ test("a Devin turn streams over ACP as it runs, and its next turn loads the same
   assert.deepEqual(m.steps.map((s) => `${s.kind}${s.name ? ` ${s.name}` : ""}`), ["thinking", "tool Bash", "text"]);
   assert.equal(m.usage.context, 1500, "the last model call's prompt, not the turn's sum");
   assert.equal(m.contextWindow, 262144, "Devin's own window for the model");
+  assert.equal(m.session, (await api("GET", `/api/runs/${t.taskId}`)).run.agentSessions.devin, "the session it ran in");
   assert.equal(m.acu, 0.5);
   const [first] = argvOf(t.taskId);
   assert.deepEqual(first, ["acp", "--process-model", "in-process"]);
@@ -1405,6 +1407,31 @@ test("every chat runs in its model's largest window (Claude's [1m], Codex's long
   assert.deepEqual(argvOf(codex.taskId)[0], ["app-server", "-c", "model_context_window=872000"]);
   assert.equal(flag(argvOf(devin.taskId)[0], "--model"), "glm-5-2-1m");
   for (const t of [big, small, codex, devin]) await api("POST", `/api/runs/${t.taskId}/archive`, {});
+});
+
+test("the meter's reading arrives mid-turn: each Cursor call's prompt in its listed window, Claude's window from the start", async () => {
+  await api("GET", "/api/agents"); // the catalog, as the app fetches it when it connects
+  const { deltas, stop } = await collectDeltas();
+  try {
+    const cu = await spawnTask("cursor calls", "stub:calls=3\nstub:report=ready-for-review", { opts: { agent: "cursor", agentModel: "claude-opus-5-5-medium", permissionMode: "bypassPermissions" } });
+    const cl = await spawnTask("claude standard", "stub:wait=2\nstub:report=ready-for-review", { opts: { window: "standard" } });
+    await waitFor(async () => ((await replies(cl.taskId)).at(-1) || {}).state === "running", 10000, "Claude's turn to start");
+    assert.equal((await replies(cl.taskId)).at(-1).contextWindow, 200000, "Claude's window before its result says it");
+    for (const t of [cu, cl]) await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, t.taskId);
+    await waitFor(idle(cu.taskId), 5000, "idle");
+    const m = (await replies(cu.taskId)).at(-1);
+    assert.equal(m.usage.context, 50010, "the last call's prompt");
+    assert.equal(m.usage.cacheRead, 120000, "the turn's sum is still what it cost");
+    assert.equal(m.contextWindow, 1000000, "Cursor's list calls it Claude Opus 5.5 1M, its stream Claude Opus 5.5");
+    assert.equal(m.session, (await api("GET", `/api/runs/${cu.taskId}`)).run.agentSessions.cursor, "the session it ran in");
+    const live = deltas.filter((d) => d.runId === cu.taskId && d.msgId === m.id && d.usage && !d.done);
+    assert.deepEqual(live.map((d) => [d.usage.context, d.contextWindow]), [[30010, 1000000], [40010, 1000000], [50010, 1000000]], "each call as it ends");
+    const c = (await replies(cl.taskId)).at(-1);
+    assert.equal(c.session, (await api("GET", `/api/runs/${cl.taskId}`)).run.sessionId);
+    for (const t of [cu, cl]) await api("POST", `/api/runs/${t.taskId}/archive`, {});
+  } finally {
+    await stop();
+  }
 });
 
 test("a stop you ask for ends the turn as stopped, not as an error", async () => {

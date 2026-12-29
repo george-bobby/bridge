@@ -1135,7 +1135,7 @@ struct Composer: View {
                 .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { fit.slot = $0; ChipFit.slots[runId == model.panelRun] = $0 }
                 .layoutPriority(1)
             Spacer(minLength: 0)
-            if barWidth.v == 0 || barWidth.v >= 250.z { ContextButton(runId: runId, run: model.runData(runId), agent: agent, live: live, compact: barWidth.v > 0 && barWidth.v < 360.z) }
+            ContextButton(runId: runId, run: model.runData(runId), agent: agent, live: live, compact: barWidth.v > 0 && barWidth.v < 360.z)
             if barWidth.v > 620.z && !(live && trimmedEmpty && items.isEmpty) { Text(keyHint).font(T.ui(11)).foregroundStyle(T.text3).fixedSize() }
             if live { stopButton }
             if !live || !trimmedEmpty || !items.isEmpty { sendButton.tourAnchor(Tour.chat("chat.send", run: runId, model)) }

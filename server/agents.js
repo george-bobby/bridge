@@ -48,7 +48,8 @@ function command(agent, { workdir, sessionId, permissionMode, model, window = 0 
     else if (permissionMode === "plan") args.push("--mode", "plan");
     if (sessionId) args.push("--resume", sessionId);
     if (model) args.push("--model", model);
-    return { bin, args };
+    // Its stream-json says each model call's usage only when asked: how full the window is mid-turn.
+    return { bin, args, env: { CURSOR_EMIT_MODEL_CALL_USAGE: "1" } };
   }
   // In-process, so stopping the process stops the turn.
   if (agent === "devin") return { bin, args: ["acp", "--process-model", "in-process", ...(model ? ["--model", model] : [])], rpc: true };
@@ -212,16 +213,19 @@ function lastWords(stderr) {
 function adapter(agent, opts = {}) {
   if (agent === "devin") return acp(opts);
   if (agent === "codex") return appServer(opts);
-  return cursor();
+  return cursor(opts);
 }
 
 /**
  * One Cursor turn: `cursor-agent -p --output-format stream-json
  * --stream-partial-output`. Text arrives as deltas (assistant events without
  * a model_call_id), then once whole (with one), which closes the block;
- * thinking as `thinking` deltas. Tool calls are started and completed.
+ * thinking as `thinking` deltas. Tool calls are started and completed. With
+ * CURSOR_EMIT_MODEL_CALL_USAGE (`command`) each model call ends with its
+ * usage (`usage`/`model_call`, input without the cached part): one
+ * message_delta, so the meter reads the last call's prompt, mid-turn too.
  */
-function cursor() {
+function cursor({ model: asked = "" } = {}) {
   const started = Date.now();
   const p = partial();
   let resulted = false;
@@ -229,6 +233,7 @@ function cursor() {
   let window = 0;
   let model = "";
   let tools = 0;
+  const calls = new Set(); // model calls whose usage came: then the result names no `context`
   const result = (extra = {}) => {
     resulted = true;
     return [...p.close(), { type: "result", subtype: "success", result: "", duration_ms: Date.now() - started, usage: {}, total_cost_usd: 0, ...(window ? { modelUsage: { [model || "cursor"]: { contextWindow: window } } } : {}), ...extra }];
@@ -236,7 +241,8 @@ function cursor() {
   const line = (ev) => {
     if (ev.type === "system" && ev.subtype === "init") {
       model = ev.model || "";
-      window = cursorWindow(model);
+      // Its model list names the id that ran ("Claude Opus 5.5 1M"); the init's name can leave the 1M out.
+      window = cursorWindow(cursorName(asked) || model);
       return [{ type: "system", subtype: "init", session_id: ev.session_id, bridgeAgent: "cursor", model: ev.model }];
     }
     if (ev.type === "thinking") {
@@ -282,12 +288,21 @@ function cursor() {
       }
       return [];
     }
+    if (ev.type === "usage" && ev.subtype === "model_call") {
+      const id = ev.model_call_id || `call-${calls.size}`;
+      // After its result the reply holds the turn's own sums: a late call can't overwrite them.
+      if (resulted || calls.has(id)) return [];
+      calls.add(id);
+      const u = ev.usage || {};
+      return p.usage({ input_tokens: u.inputTokens || 0, output_tokens: u.outputTokens || 0, cache_read_input_tokens: u.cacheReadTokens || 0, cache_creation_input_tokens: u.cacheWriteTokens || 0 }, window);
+    }
     if (ev.type === "result") {
       const u = ev.usage || {};
       const usage = { input_tokens: u.inputTokens || 0, output_tokens: u.outputTokens || 0, cache_read_input_tokens: u.cacheReadTokens || 0, cache_creation_input_tokens: u.cacheWriteTokens || 0 };
-      // Cursor reports the turn's sum only. A turn without tool calls is one
-      // model call, so that sum is what the window held; otherwise no one knows.
-      const context = tools ? 0 : usage.input_tokens + usage.cache_read_input_tokens + usage.cache_creation_input_tokens;
+      // Without its calls' usage (an older CLI) Cursor reports the turn's sum
+      // only. A turn without tool calls is one model call, so that sum is what
+      // the window held; otherwise no one knows.
+      const context = calls.size || tools ? 0 : usage.input_tokens + usage.cache_read_input_tokens + usage.cache_creation_input_tokens;
       return result({ subtype: ev.is_error ? "error" : "success", result: ev.result || "", duration_ms: ev.duration_ms || Date.now() - started, usage, ...(context ? { context } : {}) });
     }
     return [];
@@ -310,8 +325,19 @@ function cursor() {
 }
 
 /** Cursor's window for a model, by the label it runs under ("Claude Opus 5 1M
- *  Thinking"): the 1M variants say so; the rest run in Cursor's standard 200k. */
-const cursorWindow = (label) => (!label ? 0 : /\b1M\b/.test(label) ? 1_000_000 : 200_000);
+ *  Thinking"): the 1M variants say so; the rest run in Cursor's standard 200k.
+ *  Auto picks a model per request, so its window is anyone's guess: none. */
+const cursorWindow = (label) => (!label || /^auto$/i.test(label.trim()) ? 0 : /\b1M\b/.test(label) ? 1_000_000 : 200_000);
+/** What `cursor-agent --list-models` last called each model id. */
+let cursorNames = new Map();
+/** What Cursor's list calls a model id: its own line, else its row's name (the demo's catalog in the demo). */
+function cursorName(id) {
+  if (!id || cursorNames.has(id)) return cursorNames.get(id) || "";
+  const data = env.demo ? { agents: require("./demo").agents() } : catalogCache && catalogCache.data;
+  const rows = ((data && data.agents.find((a) => a.id === "cursor")) || {}).models || [];
+  const row = rows.find((m) => m.id === id || (m.variants || []).some((v) => v.id === id));
+  return row ? row.label : "";
+}
 
 /* ---------------------------------------------- Codex over its app server */
 
@@ -1587,6 +1613,7 @@ async function models(agent) {
       .map((l) => /^(\S+) - (.+?)(?:\s+\((.*)\))?$/.exec(l.trim()))
       .filter(Boolean)
       .map((m) => ({ id: m[1], label: m[2], notes: m[3] || "" }));
+    if (list.length) cursorNames = new Map(list.map((m) => [m.id, m.label]));
     return collapse(list).map(({ def, ...row }) => ({ id: def.id, label: def.plain, hint: [def.base, def.notes].filter(Boolean).join(" · "), isDefault: /default/.test(def.notes), effort: def.effort, ...row }));
   }
   if (agent === "devin") {
