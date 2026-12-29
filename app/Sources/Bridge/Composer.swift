@@ -1197,7 +1197,8 @@ final class ContextHints: ObservableObject {
 
 /// Beside Explain and Summary over the composer of an idle chat whose last turn
 /// re-read a large context: every call of a follow-up pays for all of it, so
-/// offer a compact or a new task. The text gives way first in a tight row.
+/// offer a compact or a new task. In a tight row it gives way in steps (the
+/// text, then the links, then all of it) so Explain and Summary keep their room.
 struct ContextHint: View {
     @Environment(AppModel.self) var model
     let runId: String
@@ -1209,26 +1210,32 @@ struct ContextHint: View {
         let used = size
         if used >= Self.threshold && !live && !hints.closed.contains(runId) {
             let tokens = Fmt.tokens(Int(used))
-            HStack(spacing: 8.z) {
-                HStack(spacing: 6.z) {
-                    Image(systemName: "gauge.with.dots.needle.67percent").font(T.ui(11, .medium)).foregroundStyle(T.orange)
-                    ViewThatFits(in: .horizontal) {
-                        Text(verbatim: "Re-reads \(tokens) tokens per call")
-                        Text(verbatim: "\(tokens) tokens")
-                        Color.clear.frame(width: 0, height: 0)
-                    }
-                    .font(T.ui(11.5)).foregroundStyle(T.text2).lineLimit(1)
-                }
-                .layoutPriority(-1)
-                .tooltip("Each call in this chat re-reads \(tokens) tokens. Compact it, or start a new task for unrelated work.")
-                Group {
-                    LinkButton("Compact") { Task { await model.compact(runId) } }
-                    if !model.isOrchestratorRun(runId) { LinkButton("New task") { model.compose(in: model.contextProject) } }
-                    IconButton(icon: "xmark", help: "Hide for this chat", size: B.small) { hints.closed.insert(runId) }
-                }
-                .fixedSize()
+            ViewThatFits(in: .horizontal) {
+                row("Re-reads \(tokens) tokens per call", links: true)
+                row("\(tokens) tokens", links: true)
+                row(nil, links: true)
+                row(nil, links: false)
+                Color.clear.frame(width: 0, height: 0)
             }
         }
+    }
+
+    func row(_ text: String?, links: Bool) -> some View {
+        HStack(spacing: 8.z) {
+            HStack(spacing: 6.z) {
+                Image(systemName: "gauge.with.dots.needle.67percent").font(T.ui(11, .medium)).foregroundStyle(T.orange)
+                if let text { Text(verbatim: text).font(T.ui(11.5)).foregroundStyle(T.text2).lineLimit(1) }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Each call in this chat re-reads \(Fmt.tokens(Int(size))) tokens")
+            .tooltip("Each call in this chat re-reads \(Fmt.tokens(Int(size))) tokens. Compact it, or start a new task for unrelated work.")
+            if links {
+                LinkButton("Compact") { Task { await model.compact(runId) } }
+                if !model.isOrchestratorRun(runId) { LinkButton("New task") { model.compose(in: model.contextProject) } }
+            }
+            IconButton(icon: "xmark", help: "Hide for this chat", size: B.small) { hints.closed.insert(runId) }
+        }
+        .fixedSize()
     }
 
     var live: Bool { model.inTurn(runId) }

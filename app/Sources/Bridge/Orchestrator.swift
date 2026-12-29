@@ -323,7 +323,7 @@ struct ChatAsks: View {
 
     var body: some View {
         HStack(spacing: 8.z) {
-            ContextHint(runId: runId)
+            ContextHint(runId: runId).layoutPriority(-1)
             Spacer(minLength: 0)
             HStack(spacing: 6.z) {
                 if orchestrator {
