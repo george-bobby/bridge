@@ -1621,4 +1621,4 @@ async function catalog({ refresh = false } = {}) {
   return catalogCache.data;
 }
 
-module.exports = { AGENTS, EFFORTS, command, tune, adapter, handoff, briefing, catalog, claudeProbe, devinCommands, forgetProbes, transient, answers, checkModel };
+module.exports = { AGENTS, EFFORTS, models, command, tune, adapter, handoff, briefing, catalog, claudeProbe, devinCommands, forgetProbes, transient, answers, checkModel };

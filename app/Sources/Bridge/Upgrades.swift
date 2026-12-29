@@ -228,7 +228,7 @@ struct AgentRestartBanner: View {
             AgentMark(agent: a, size: 20)
             VStack(alignment: .leading, spacing: 2.z) {
                 Text("\(a.label) needs a restart for its changed \(UpgradeLine.changed(r) ?? "setup")").font(T.ui(13, .medium)).foregroundStyle(T.text)
-                Text("\(UpgradeLine.before(r).prefix(1).uppercased())\(UpgradeLine.before(r).dropFirst()). A restart picks up its turns in the same session; other agents' chats carry on.").font(T.ui(12)).foregroundStyle(T.text2).fixedSize(horizontal: false, vertical: true)
+                Text("\(UpgradeLine.before(r).prefix(1).uppercased())\(UpgradeLine.before(r).dropFirst()). Turns resume in place. Other agents keep running.").font(T.ui(11)).foregroundStyle(T.text2).fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
             Button("Restart \(a.label)") { Task { await store.restart(a) } }.buttonStyle(LButton(.primary))
@@ -262,7 +262,7 @@ struct AutoUpdateRow: View {
     @Environment(AppModel.self) var model
 
     var body: some View {
-        SRow(title: "Update automatically", detail: "Puts updates in once the agent has no turn running. npm releases wait a week.") {
+        SRow(title: "Update automatically", detail: "Updates idle agents. npm releases wait a week.") {
             SToggle(on: Binding(get: { model.config["harness"]["agentUpdates"].isNull || model.config["harness"]["agentUpdates"].bool }, set: { v in Task { await model.saveConfig(["harness": ["agentUpdates": v]]) } }))
         }
     }

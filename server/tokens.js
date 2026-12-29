@@ -195,7 +195,7 @@ async function caveman() {
   return {
     id: "caveman",
     name: "Caveman",
-    blurb: "Makes the agent's replies terse: drops filler, keeps code, commands and exact errors. Starts with every session.",
+    blurb: "Shortens replies while keeping code, commands and exact errors.",
     url: "https://github.com/JuliusBrussee/caveman",
     installed: s.installed || hooked,
     enabled: agents.some((a) => a.on),
@@ -231,7 +231,7 @@ async function ponytail() {
   return {
     id: "ponytail",
     name: "Ponytail",
-    blurb: "Pushes the agent to the smallest change that works: reuse what exists, standard library first, no unrequested abstractions.",
+    blurb: "Favors small changes, existing code and the standard library.",
     url: "https://github.com/DietrichGebert/ponytail",
     installed: s.installed || agents.slice(1).some((a) => a.on),
     enabled: agents.some((a) => a.on),
@@ -262,7 +262,7 @@ function rtkSaver() {
   return {
     id: "rtk",
     name: "RTK",
-    blurb: "Compresses shell output (tests, git, builds, logs) before the agent reads it, with a hook that runs commands through rtk.",
+    blurb: "Runs shell commands through RTK to shorten their output.",
     url: "https://github.com/rtk-ai/rtk",
     installed: !!bin,
     enabled: agents.some((a) => a.on),

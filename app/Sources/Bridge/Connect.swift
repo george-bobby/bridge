@@ -161,7 +161,7 @@ struct ConnectSettings: View {
                 }
             }
             if Prefs.hit(q, "paseo app install download") {
-                SRow(title: "Paseo", detail: "The app on this Mac that Bridge's host runs in") { paseoStatus }
+                SRow(title: "Paseo", detail: "Runs Bridge’s host on this Mac") { paseoStatus }
             }
             if Prefs.hit(q, "bridge host paseo daemon set up start port") {
                 SRow(title: "Bridge's host", detail: "Bridge's own Paseo daemon, on port \(String(store.port == 0 ? 6768 : store.port))") { hostStatus }
@@ -170,13 +170,13 @@ struct ConnectSettings: View {
                 SRow(title: "Bridge plugin", detail: pluginDetail) { pluginStatus }
             }
             if Prefs.hit(q, "encrypted relay end-to-end connection remote network phone") {
-                SRow(title: "Encrypted relay", detail: "How your phone reaches this Mac: Paseo can't read your code or chats") { relayStatus }
+                SRow(title: "Encrypted relay", detail: "Paseo can’t read your code or chats.") { relayStatus }
             }
         }
     }
 
     var browser: some View {
-        SSection(title: "The Inbox in a browser", detail: "Needs you, To-dos, Activity, Memory and a message box, on your Wi-Fi") {
+        SSection(title: "The Inbox in a browser", detail: "Read and reply on your Wi-Fi.") {
             if Prefs.hit(q, "browser inbox approvals page web wifi network mobile port message") {
                 SRow(title: "Browser Inbox", detail: pageDetail) { pageSwitch }
             }

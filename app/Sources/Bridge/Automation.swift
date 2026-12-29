@@ -15,11 +15,11 @@ struct ProjectAutomation: View {
     @ObservedObject private var mcp = MCPStore.shared
 
     static let toggles: [(key: String, title: String, detail: String, on: Bool)] = [
-        ("merge", "Merge PRs when green", "Once CI passes and it's mergeable; never an admin merge", false),
+        ("merge", "Merge PRs when green", "Requires passing CI and a mergeable PR. No admin override.", false),
         ("review", "Review PRs", "The review flow (/review where installed) after opening one", false),
         ("resolve", "Resolve review comments", "Fix the real ones and reply to every thread", false),
         ("rebase", "Rebase before every push", "Onto origin/main; off, only for conflicts", true),
-        ("decide", "Take small decisions", "The recommended option instead of asking; costly calls still ask", false),
+        ("decide", "Take small decisions", "Ask only for costly decisions.", false),
     ]
 
     var project: Project? { model.projects.first { $0.id == picked.v } ?? model.projects.first }
@@ -59,7 +59,7 @@ struct ProjectAutomation: View {
     func automation(_ p: Project) -> some View {
         SSection(title: "Automation", detail: "What \(p.name)'s workers do without asking; Slack, Linear and new threads stay drafts") {
             if Prefs.hit(q, "relay orchestrator outcomes approvals activity workers automation") {
-                SRow(title: "Relay", detail: "The orchestrator handles workers' routine approvals, logged in Inbox › Activity; off, they wait for you") {
+                SRow(title: "Relay", detail: "The orchestrator handles routine approvals. See Inbox › Activity.") {
                     SToggle(on: Binding(get: { p.relay }, set: { v in Task { await model.setRelay(p.id, v) } }))
                 }
             }
@@ -78,7 +78,7 @@ struct ProjectAutomation: View {
     /// With relay on: whether a routine report (ready for review or a pushed follow-up, asking
     /// nothing) is an orchestrator turn. Off, it only notifies you; asks, blockers and errors still go.
     func reportsRow(_ p: Project) -> some View {
-        SRow(title: "Send completion reports to orchestrator", detail: "Each one is a paid orchestrator turn. Off, a finished worker that asks nothing only notifies you, and its PR waits for you unless Merge PRs when green is on; questions, blockers and errors still go") {
+        SRow(title: "Send completion reports to orchestrator", detail: "Each report costs a turn. When off, only questions, blockers and errors go through. You handle PRs unless auto-merge is on.") {
             SToggle(on: Binding(get: { pending.v["\(p.id).reports"] ?? p.reports }, set: { v in
                 pending.v["\(p.id).reports"] = v
                 Task { await model.updateProject(p.id, ["reports": v]) }
@@ -90,10 +90,10 @@ struct ProjectAutomation: View {
     /// (`agents`); a pick in its orchestrator's composer is the Orchestrator row's too.
     @ViewBuilder func agentRows(_ p: Project) -> some View {
         if Prefs.hit(q, "project settings orchestrator agent model default claude codex cursor devin") {
-            SRow(title: "Orchestrator", detail: "Its agent and model; a pick in its chat sets this too") { RolePicker(project: p, orchestrator: true) }
+            SRow(title: "Orchestrator", detail: "Also set in its chat") { RolePicker(project: p, orchestrator: true) }
         }
         if Prefs.hit(q, "project settings workers agent model default claude codex cursor devin") {
-            SRow(title: "Workers", detail: "New workers start on it; one picked for a worker wins") { RolePicker(project: p, orchestrator: false) }
+            SRow(title: "Workers", detail: "Default for new workers") { RolePicker(project: p, orchestrator: false) }
         }
     }
 
@@ -120,7 +120,7 @@ struct ProjectAutomation: View {
     /// GitHub account (commits, gh and pushes) and Linear team for the project.
     @ViewBuilder func identityRows(_ p: Project) -> some View {
         if Prefs.hit(q, "project settings github account commit push gh") {
-            SRow(title: "GitHub account", detail: "Workers commit, push and use gh as it; your active account stays") {
+            SRow(title: "GitHub account", detail: "For commits, pushes and gh. Your active account stays.") {
                 SSelect(value: p.j["github"]["login"].string, choices: githubChoices(p)) { v in
                     Task { await model.updateProject(p.id, ["github": v]) }
                 }
