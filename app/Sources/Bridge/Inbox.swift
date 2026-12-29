@@ -370,8 +370,19 @@ struct ActivityRow: View {
     @Environment(AppModel.self) var model
     let e: JSON
 
-    /// The event's text in words: a report's status as its label, code as code.
+    /// Who settled it, tagged when it happened (server/harness.js `handled`, `tickOff`): you, Bridge (the orchestrator) or Relay.
+    var tag: (String, String, Color)? {
+        switch e["handled"].string {
+        case "you": return ("Handled by you", "person.fill", T.accent)
+        case "bridge": return ("Handled by Bridge", "arrow.triangle.turn.up.right.diamond", T.purple)
+        case "relay": return ("Auto-handled by Relay", "arrow.triangle.swap", T.green)
+        default: return nil
+        }
+    }
+
+    /// The event's text in words: a report's status as its label, code as code; a handled one's summary, and the browser it came from.
     var text: String {
+        if tag != nil, let s = e["summary"].nonEmpty { return e["via"].nonEmpty.map { "\(s) · from \($0)" } ?? s }
         let t = e["text"].string
         guard let colon = t.range(of: ": "), let label = statusLabels[String(t[..<colon.lowerBound])] else { return t }
         return label + t[colon.lowerBound...]
@@ -403,7 +414,9 @@ struct ActivityRow: View {
         HoverRow(height: 34) {
             HStack(spacing: 10.z) {
                 Text(Fmt.clock(e["at"].double)).font(T.ui(11.5)).foregroundStyle(T.text3).frame(width: 90.z, alignment: .leading)
-                Chip(text: kind).frame(minWidth: 96.z, alignment: .leading)
+                // One column wide enough for the longest tag, so the chats line up under each other.
+                Group { if let tag { Chip(text: tag.0, icon: tag.1, tint: tag.2) } else { Chip(text: kind) } }
+                    .frame(minWidth: 150.z, alignment: .leading)
                 Text(line).font(T.ui(12.5)).lineLimit(1).help(e["text"].string)
                 Spacer()
             }

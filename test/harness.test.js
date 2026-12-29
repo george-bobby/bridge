@@ -2642,6 +2642,55 @@ test("a worktree another task holds isn't cleaned up through a chat whose meta n
   await waitFor(idle(w.taskId), 10000, "worker idle");
 });
 
+test("handled asks and to-dos are in Activity, tagged with who settled them as it happened; relay on, a PR's follow-through is the orchestrator's note, not your to-do", async (t0) => {
+  const project = await relay(true);
+  t0.after(() => relay(false));
+  const orch = `orchestrator-${project.id}`;
+  const events = async (id) => (await api("GET", "/api/catchup?since=1h")).events.filter((e) => e.taskId === id);
+  const bullets = "stub:you=Re-run the e2e check on the PR, then merge it once it's green\nstub:you=Add CACHE_TOKEN to .env";
+  const r = await spawnTask("handled relay", `stub:report=needs-input\nstub:keep\nstub:question=Cache per user or per key?\\nA) Per user\\nB) Per key (recommended)\n${bullets}`);
+  // Relay takes the recommended option, tagged as relay's; the follow-through goes to the orchestrator as a note; only the token is yours.
+  await waitFor(() => relayLines().some((e) => e.taskId === r.taskId && e.handled === "relay"), 15000, "relay's answer, tagged");
+  const line = relayLines().find((e) => e.taskId === r.taskId && e.handled === "relay");
+  assert.deepEqual([line.text, line.what, line.ask, line.answer], ['answered "Cache per user or per key?" with B) Per key', "question", "Cache per user or per key?", "B) Per key"]);
+  assert.deepEqual((await api("GET", "/api/inbox")).todos.filter((x) => x.taskId === r.taskId).map((x) => x.text), ["Add CACHE_TOKEN to .env"], "the follow-through is no to-do of yours");
+  await waitFor(async () => (await api("GET", `/api/runs/${orch}`)).run.messages.some((m) => m.role === "relay" && m.text.includes(r.taskId) && m.text.includes("notes:\n- Re-run the e2e check on the PR, then merge it once it's green")), 15000, "the orchestrator has it as a note");
+  await waitFor(idle(r.taskId), 10000, "the answer's turn done");
+
+  // You tick yours off: it stays yours, said in Activity. Undo takes it back and says so; the tick-off stays in history.
+  const key = (await api("GET", "/api/inbox")).todos.find((x) => x.taskId === r.taskId).key;
+  assert.equal((await api("POST", "/api/todos/done", { key })).todo.doneBy, "you");
+  assert.deepEqual((await events(r.taskId)).filter((e) => e.name === "ticked-off").map((e) => [e.handled, e.text, e.what]), [["you", 'ticked off "Add CACHE_TOKEN to .env"', "todo"]]);
+  assert.equal((await api("POST", "/api/todos/undo", { key })).todo.doneBy, undefined);
+  assert.ok((await events(r.taskId)).some((e) => e.name === "reopened" && e.text === 'took back "Add CACHE_TOKEN to .env"' && !e.handled), "Undo is said, and handled by no one");
+  assert.ok((await api("GET", "/api/inbox")).todos.some((x) => x.key === key), "open again");
+  // The orchestrator ticks it off: Bridge's.
+  assert.equal((await api("POST", "/api/todos/done", { key, by: orch })).todo.doneBy, "orchestrator");
+  assert.deepEqual((await events(r.taskId)).filter((e) => e.name === "ticked-off").map((e) => [e.handled, e.text]), [["you", 'ticked off "Add CACHE_TOKEN to .env"'], ["bridge", 'the orchestrator ticked off "Add CACHE_TOKEN to .env"']]);
+  await relay(false);
+
+  // Relay off: both bullets are yours, the follow-through too. Your answer is yours in Activity, with what was asked.
+  const off = await spawnTask("handled off", `stub:report=needs-input\nstub:keep\nstub:question=Which store?\n${bullets}`);
+  await waitFor(async () => (await api("GET", "/api/inbox")).todos.filter((x) => x.taskId === off.taskId).length === 2, 15000, "relay off: both yours");
+  const q = await waitFor(async () => (await api("GET", "/api/inbox")).decisions.find((d) => d.taskId === off.taskId), 5000, "its question");
+  assert.equal((await api("POST", `/api/decisions/${q.id}`, { answer: "Redis" })).ok, true);
+  assert.deepEqual((await events(off.taskId)).filter((e) => e.handled).map((e) => [e.name, e.handled, e.text, e.ask, e.answer]), [["decided", "you", 'answered "Which store?" with Redis', "Which store?", "Redis"]]);
+  await waitFor(idle(off.taskId), 10000, "the answer's turn done");
+  // Archived: what it left closes, settled by no one: no handled line, its to-dos dismissed and not done by anyone.
+  const before = (await events(off.taskId)).filter((e) => e.handled).length;
+  const left = await spawnTask("handled archived", "stub:report=needs-input\nstub:question=Keep the old route?");
+  const ask = await waitFor(async () => (await api("GET", "/api/inbox")).decisions.find((d) => d.taskId === left.taskId), 15000, "its question");
+  await waitFor(idle(left.taskId), 10000, "idle");
+  assert.equal((await api("POST", `/api/runs/${off.taskId}/archive`, {})).ok, true);
+  assert.equal((await api("POST", `/api/runs/${left.taskId}/archive`, {})).ok, true);
+  assert.equal((await events(off.taskId)).filter((e) => e.handled).length, before, "nothing tagged as handled");
+  assert.ok(!(await events(left.taskId)).some((e) => e.handled));
+  const closed = JSON.parse(fs.readFileSync(path.join(DATA, "tasks", "decisions.json"), "utf8")).find((d) => d.id === ask.id);
+  assert.deepEqual([closed.state, closed.by], ["dismissed", "archive"], "closed with its chat, by no one");
+  const gone = JSON.parse(fs.readFileSync(path.join(DATA, "tasks", "todos.json"), "utf8")).filter((x) => x.taskId === off.taskId);
+  assert.deepEqual(gone.map((x) => [x.dismissed, x.doneBy]), [[true, undefined], [true, undefined]]);
+});
+
 test("relay: one switch per project; Bridge takes the recommended option, the orchestrator runs the rest, both logged in Activity, never asked", async () => {
   // Outcomes go to the orchestrator of the task's project (the scratch repo's).
   const project = await relay(true);

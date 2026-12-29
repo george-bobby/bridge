@@ -155,7 +155,7 @@ const NEEDS_YOU = new Set(["needs-input", "blocked", "idle-without-report", "wor
 /** `info.retry`: Bridge is on it (agentFailed), so it says so in the chat and
  *  events.log and asks nothing: no Inbox item, notification or relay. */
 function outcome(taskId, name, info = {}) {
-  const parsed = info.parsed || null;
+  let parsed = info.parsed || null;
   // Written to meta.json: a report's own status, else the outcome's name.
   const status = name !== "report" ? (info.retry ? "retrying" : name) : parsed ? parsed.status : "unknown";
   const title = titleOf(taskId);
@@ -177,6 +177,12 @@ function outcome(taskId, name, info = {}) {
   // asks (answered or dismissed ones stay closed) and drops what it no longer does.
   const created = [];
   let todos = [];
+  // Relay on, a For-you bullet that is a PR's follow-through (CI, a re-run, a merge: tasks.delegated) is the
+  // orchestrator's: it goes as a note, never your to-do. Off, it's yours, as is anything only you can do.
+  if (on && parsed && parsed.yours.some(tasks.delegated)) {
+    info = { ...info, parsed: { ...parsed, yours: parsed.yours.filter((b) => !tasks.delegated(b)), notes: [...parsed.notes, ...parsed.yours.filter(tasks.delegated)] } };
+    parsed = info.parsed;
+  }
   if (name === "report" && parsed) {
     // Only what it asks you: a blocked or needs-input report with no open question files none for its TL;DR (a worker waiting on others isn't waiting on you).
     const asks = [...parsed.questions.map((t) => ["question", t]), ...parsed.actions.map((t) => ["action", t])];
@@ -233,11 +239,8 @@ function outcome(taskId, name, info = {}) {
   // Relay on, the outcome notifies nobody; a question only you answer is in Needs you now, so it's announced as new.
   const yoursNow = created.filter((d) => mine.has(d.id));
   if (on && yoursNow.length) announce(taskId, "question", yoursNow.map((d) => tasks.parseAsk(d.text).question));
-  for (const [id, answer] of auto) {
-    decide(id, { answer, by: "auto" })
-      .then(() => log(`answered "${one(tasks.parseAsk(created.find((d) => d.id === id).text).question, 100)}" with ${answer}`, { taskId }))
-      .catch((e) => tasks.appendEvent({ taskId, name: "auto-answer-failed", text: e.message }));
-  }
+  // Each logged as relay's when it's settled (decide → handled).
+  for (const [id, answer] of auto) decide(id, { answer, by: "auto" }).catch((e) => tasks.appendEvent({ taskId, name: "auto-answer-failed", text: e.message }));
   // `todos`: the new to-dos' text, which the app says in this outcome's notification, or on their own when it sends none (relay on).
   bus.broadcast("outcome", { taskId, name, status, text, title, needsYou, notify: (!on || skip) && !info.retry, todos: todos.map((t) => one(t.text, 300)) });
   bus.broadcast("inbox", inbox());
@@ -358,12 +361,54 @@ function send(orch, text) {
  * a `relay` event, shown in Inbox › Activity. Already handled, so it never
  * asks: no Inbox item, count, badge or notification.
  */
-function log(text, { taskId = "", by = "bridge", exact = false } = {}) {
+function log(text, { taskId = "", by = "bridge", exact = false, extra = {} } = {}) {
   // Long enough for a write's exact payload (relay.live: up to 2000 characters),
   // whose spacing relay.live keeps on one line: `exact` leaves it as it is.
   const t = exact ? String(text || "").trim().slice(0, 2400) : one(text, 2400);
   if (!t) throw new Error("a log line needs text");
-  return tasks.appendEvent({ taskId, name: "relay", text: by === "orchestrator" ? `the orchestrator ${t}` : t });
+  return tasks.appendEvent({ taskId, name: "relay", text: by === "orchestrator" ? `the orchestrator ${t}` : t, ...extra });
+}
+
+/* --------------------------------------------------------------- handled */
+
+/** Who settled an ask or ticked off a to-do, as Activity tags it: you, Bridge (the orchestrator, a session) or Relay (Bridge on relay's own rules). */
+const actor = (by) => (!by || by === "you" ? "you" : by === "auto" ? "relay" : "bridge");
+
+/**
+ * An ask settled (answered, approved, declined, dismissed, resumed): one
+ * Activity line, tagged at the moment it happens with who did it
+ * (`handled`), what was asked (`ask`, `what`) and what came of it
+ * (`summary`, `answer`), under the chat it came from (`taskId`); `via` the
+ * browser Inbox's device. Relay's go in its log as before. Nothing else
+ * is ever tagged: an ask superseded by a new report, closed with its archived
+ * chat or one that failed to go stays out.
+ */
+function handled(d, { by = "", action = "answer", answer = "", via = "" }) {
+  const question = one(tasks.parseAsk(d.text).question || d.text, 300);
+  const q = `"${one(question, 100)}"`;
+  const words = one(answer, 120);
+  const summary =
+    action === "dismiss" ? `${d.kind === "action" ? "declined" : "dismissed"} ${q}` : d.kind === "action" ? `approved ${q}${words && words !== "approved" ? `, adding ${words}` : ""}` : d.kind === "resume" ? `resumed it${words ? `: ${words}` : ""}` : `answered ${q} with ${words}`;
+  const tag = { handled: actor(by), what: d.kind, ask: question, summary, ...(words && action !== "dismiss" ? { answer: words } : {}), ...(via ? { via } : {}) };
+  if ((by === "auto" || by === "orchestrator") && covered(d.taskId)) return log(summary, { taskId: d.taskId, by, extra: tag });
+  return tasks.appendEvent({ taskId: d.taskId, name: action === "dismiss" ? "dismissed" : "decided", text: by === "orchestrator" ? `the orchestrator ${summary}` : summary, ...tag });
+}
+
+/** A to-do ticked off, by you (the app; the browser Inbox: `via` its device) or an orchestrator (`by`): who did it stays on it (`doneBy`) and in Activity. */
+function tickOff(key, { by = "", via = "" } = {}) {
+  const t = tasks.doneTodo(key, by ? "orchestrator" : "you");
+  const summary = `ticked off "${one(t.text, 160)}"`;
+  tasks.appendEvent({ taskId: t.taskId, name: "ticked-off", text: by ? `the orchestrator ${summary}` : summary, handled: actor(by ? "orchestrator" : ""), what: "todo", ask: one(t.text, 300), summary, ...(via ? { via } : {}) });
+  bus.broadcast("inbox", inbox());
+  return t;
+}
+
+/** Undo: a to-do you ticked off is open again; its tick-off stays in Activity, and this says it came back. */
+function untick(key) {
+  const t = tasks.reopenTodo(key);
+  tasks.appendEvent({ taskId: t.taskId, name: "reopened", text: `took back "${one(t.text, 160)}"`, what: "todo" });
+  bus.broadcast("inbox", inbox());
+  return t;
 }
 
 /* ----------------------------------------------------------------- merge */
@@ -1522,7 +1567,7 @@ function plan(taskId, op, args = []) {
  * from the app, whose `todo` (Move to To-dos) closes it into your to-dos;
  * `dismiss` only closes it.
  */
-async function decide(id, { answer = "", action = "answer", by = "" } = {}) {
+async function decide(id, { answer = "", action = "answer", by = "", via = "" } = {}) {
   const d = tasks.decisions().find((x) => x.id === id);
   if (!d) throw new Error(`no such decision: ${id}`);
   // The orchestrator's asks and a chat's own are yours: no session answers
@@ -1538,13 +1583,13 @@ async function decide(id, { answer = "", action = "answer", by = "" } = {}) {
   const rec = await settle(d, { answer, action, by });
   // Move to To-dos: the ask closes and waits in your to-dos, to tick off later. A plain dismiss just closes it.
   if (action === "todo") tasks.addTodo({ key: `dismissed:${d.id}`, text: d.text, taskId: d.taskId, kind: d.kind, decisionId: d.id });
-  // What the orchestrator settles goes in Activity: a relay line for a worker relay covers; else its
-  // answers are `decided` lines (settle), and a dismissal or deferral it makes for you is logged here.
-  if (by === "orchestrator") {
-    const q = `"${one(tasks.parseAsk(d.text).question, 100)}"`;
-    const did = action === "dismiss" ? `dismissed ${q}` : action === "defer" ? `deferred ${q} to ${answer}` : `answered ${q}${answer ? ` with ${one(answer, 120)}` : ""}`;
+  // What's settled goes in Activity, tagged with who settled it. Put off or moved to your to-dos, it isn't settled:
+  // only the orchestrator's putting off is logged, as before.
+  if (action === "answer" || action === "dismiss") handled(d, { by, action, answer: rec.answer || answer, via });
+  else if (action === "defer" && by === "orchestrator") {
+    const did = `deferred "${one(tasks.parseAsk(d.text).question, 100)}" to ${answer}`;
     if (covered(d.taskId)) log(did, { taskId: d.taskId, by });
-    else if (action === "dismiss" || action === "defer") tasks.appendEvent({ taskId: d.taskId, name: action === "dismiss" ? "dismissed" : "deferred", text: `the orchestrator ${did}` });
+    else tasks.appendEvent({ taskId: d.taskId, name: "deferred", text: `the orchestrator ${did}` });
   }
   return rec;
 }
@@ -1613,7 +1658,6 @@ async function settle(d, { answer, action, by }) {
   if (d.kind === "question" && !String(answer).trim()) throw new Error("an answer needs words");
   const out = jobs.startFollowup(d.taskId, msg, { config: store.readConfig(), role: "harness", label: d.kind === "action" ? "approved" : "answer", queue: true });
   const rec = tasks.updateDecision(id, { state: "answered", answer: answer || "approved", deliveredAs: out && out.queued ? "queued" : "started", ...(by ? { by } : {}) });
-  if (!relayed) tasks.appendEvent({ taskId: d.taskId, name: "decided", text: `${d.kind}: ${answer || "approved"}`.slice(0, 300) });
   bus.broadcast("inbox", inbox());
   return rec;
 }
@@ -1720,7 +1764,8 @@ async function cleanup(taskId, { force = false } = {}) {
 
 /** A cleaned-up or archived task has nothing left to ask: its open decisions and to-dos close. */
 function closeInbox(taskId) {
-  const decisions = tasks.closeTaskDecisions(taskId, null, "dismissed");
+  // Closed with the chat, not settled by anyone: `by` says so, and Activity tags none of them.
+  const decisions = tasks.closeTaskDecisions(taskId, null, "dismissed", undefined, { by: "archive" });
   const todos = tasks.closeTaskTodos(taskId);
   if (decisions || todos) bus.broadcast("inbox", inbox());
   return { decisions, todos };
@@ -2164,6 +2209,8 @@ module.exports = {
   dismissStuck,
   declare,
   decide,
+  tickOff,
+  untick,
   ask,
   todo,
   bulk,

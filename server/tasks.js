@@ -222,6 +222,19 @@ const FOR_OTHERS = /^(?:notes?|fyi)\b|^for (?:the )?(?:orchestrator|combining wo
 const forOthers = (b) => FOR_OTHERS.test(String(b || "").split("\n")[0].replace(/[*_`]/g, "").trim());
 
 /**
+ * A For-you bullet that is a PR's follow-through, which the orchestrator runs
+ * once relay covers the chat (harness.outcome hands it over as a note): it
+ * leads with re-running or watching CI, a retry, a rebase or a merge ("CI and
+ * merge: …", "Re-run the app check on #182, then merge it"), and asks nothing
+ * only a person can do. A bullet that also signs in, holds a token or key,
+ * installs or restarts, approves or asks someone stays yours, as does any
+ * bullet that leads with something else.
+ */
+const FOLLOW_THROUGH = /^(?:(?:ci|checks?|merge|pr|pull request)(?:\s+(?:and|&)\s+(?:ci|checks?|merge|rebase))?\s*:|(?:re-?run|retry|re-?trigger|rebase|merge|squash[- ]merge)\b|(?:watch|wait (?:for|on)|check|monitor|answer|resolve|address|reply to)\b[^.;:]{0,80}\b(?:ci|checks?|pipelines?|builds?|workflows?|bot threads?|review threads?|review comments?))/i;
+const ONLY_YOU = /\b(?:sign(?:ed|s)? ?in|log ?in|login|token|api key|secrets?|passwords?|credentials?|install|restart|npm run app|settings ›|approv|code[- ]owners?|ask (?:the|a|an|your)\b|permissions?|access|invite|billing|deploy|prod(?:uction)?|backfill)/i;
+const delegated = (b) => FOLLOW_THROUGH.test(String(b || "").split("\n")[0].replace(/[*_`]/g, "").trim()) && !ONLY_YOU.test(String(b || ""));
+
+/**
  * Parse the report contract.
  *
  *   ---
@@ -464,11 +477,12 @@ function releaseDecisions(by) {
 }
 
 /** Close every open decision of a task, e.g. once it reports again. */
-function closeTaskDecisions(taskId, kinds, state = "superseded", keep = () => false) {
+function closeTaskDecisions(taskId, kinds, state = "superseded", keep = () => false, extra = {}) {
   const all = decisions();
   let n = 0;
   for (const d of all) {
     if (d.taskId === taskId && openDecision(d) && (!kinds || kinds.includes(d.kind)) && !keep(d)) {
+      Object.assign(d, extra);
       d.state = state;
       d.updatedAt = now();
       n++;
@@ -501,12 +515,14 @@ function addTodo({ key, text, taskId = "", kind = "", decisionId = "" }) {
   return { todo: t, duplicate: false };
 }
 
-function doneTodo(key) {
+/** Tick a to-do off; `by` who did (`you`, `orchestrator`), kept on it as it happened. */
+function doneTodo(key, by = "you") {
   const all = todos();
   const t = all.find((x) => x.key === key && !x.done);
   if (!t) throw new Error(`no open to-do: ${key}`);
   t.done = true;
   t.doneAt = now();
+  t.doneBy = by;
   writeJson(FILES.todos, all);
   return t;
 }
@@ -518,6 +534,7 @@ function reopenTodo(key) {
   if (!t) throw new Error(`no ticked-off to-do: ${key}`);
   t.done = false;
   delete t.doneAt;
+  delete t.doneBy;
   writeJson(FILES.todos, all);
   return t;
 }
@@ -941,6 +958,7 @@ module.exports = {
   parseAsk,
   askText,
   asking,
+  delegated,
   nothing,
   decisions,
   addDecision,

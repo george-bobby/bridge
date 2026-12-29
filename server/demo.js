@@ -1133,6 +1133,19 @@ function seed(dataDir) {
       { ...ask("d-demo6", "orchestrator-storefront", "question", "Fix only the CSV export, or every export, in the CSV thread?\nWhy: the XLSX and PDF exports page their rows the same way, so they drop the last page too.\nA) Every export (recommended)\nB) Only CSV, as the thread asked", 600), from: "orchestrator" },
     ]),
   );
+  // Inbox › Activity: what was settled, tagged with who did it when it happened (harness.handled, tickOff).
+  const handled = (ago, taskId, name, text, tag) => ({ at: now() - ago, taskId, name, text, ...tag });
+  fs.writeFileSync(
+    path.join(tdir, "events.log"),
+    [
+      handled(4400, "t-241125-web-131-rate-limit", "decided", 'answered "Over the limit, answer 429 at once or queue the request for a second?" with A) 429 with Retry-After', { handled: "you", what: "question", ask: "Over the limit, answer 429 at once or queue the request for a second?", answer: "A) 429 with Retry-After", summary: 'answered "Over the limit, answer 429 at once or queue the request for a second?" with A) 429 with Retry-After' }),
+      handled(4300, "t-241125-web-131-rate-limit", "dismissed", 'dismissed "Count cached responses against the limit?"', { handled: "you", what: "question", ask: "Count cached responses against the limit?", summary: 'dismissed "Count cached responses against the limit?"' }),
+      handled(3000, "t-241127-react-native-079", "relay", 'answered "Upgrade react-native-maps in this PR or a follow-up?" with A) In this PR', { handled: "relay", what: "question", ask: "Upgrade react-native-maps in this PR or a follow-up?", answer: "A) In this PR", summary: 'answered "Upgrade react-native-maps in this PR or a follow-up?" with A) In this PR' }),
+      handled(2600, "t-241127-react-native-079", "ticked-off", 'the orchestrator ticked off "Re-run the iOS build check on #31 once the cache clears"', { handled: "bridge", what: "todo", ask: "Re-run the iOS build check on #31 once the cache clears", summary: 'ticked off "Re-run the iOS build check on #31 once the cache clears"' }),
+    ]
+      .map((e) => JSON.stringify(e))
+      .join("\n") + "\n",
+  );
   fs.writeFileSync(
     path.join(tdir, "todos.json"),
     JSON.stringify([
