@@ -656,8 +656,7 @@ struct RestartBanner: View {
             Button("Restart") { Task { await model.restartServer() } }.buttonStyle(LButton(.primary))
         }
         .padding(14.z)
-        .background(RoundedRectangle(cornerRadius: 10.z, style: .continuous).fill(T.orange.opacity(0.07)))
-        .overlay(RoundedRectangle(cornerRadius: 10.z, style: .continuous).stroke(T.orange.opacity(0.3), lineWidth: 1))
+        .warningBox()
         .transition(.opacity)
     }
 }

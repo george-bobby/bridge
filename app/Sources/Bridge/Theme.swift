@@ -696,6 +696,12 @@ extension View {
             .overlay(shape.stroke(T.line, lineWidth: 1))
     }
 
+    /// A warning's tinted box: a banner that asks for a restart or a reload.
+    func warningBox(radius: CGFloat = 10) -> some View {
+        let shape = RoundedRectangle(cornerRadius: radius.z, style: .continuous)
+        return background(shape.fill(T.orange.opacity(0.07))).overlay(shape.stroke(T.orange.opacity(0.3), lineWidth: 1))
+    }
+
     func floatingPanel(radius: CGFloat = 14) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius.z, style: .continuous)
         return self

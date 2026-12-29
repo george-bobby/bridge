@@ -207,8 +207,7 @@ struct RestartCard: View {
         }
         .padding(10.z)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 8.z, style: .continuous).fill(T.orange.opacity(0.07)))
-        .overlay(RoundedRectangle(cornerRadius: 8.z, style: .continuous).stroke(T.orange.opacity(0.3), lineWidth: 1))
+        .warningBox(radius: 8)
     }
 
     var detail: String {
