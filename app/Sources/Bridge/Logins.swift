@@ -33,6 +33,11 @@ extension AppModel {
         return CLILogin(kind: k, login: f["login"].string, command: f["loginCommand"].string, again: f["signedIn"].bool || f["expired"].bool)
     }
 
+    /// GitHub's: gh's own login, done once the feed reads an account.
+    var ghLogin: CLILogin {
+        CLILogin(kind: .github, login: "gh auth login", command: "gh auth login") { !$0["accounts"].array.isEmpty }
+    }
+
     /// An AWS profile's login: `aws sso login` signs in every profile on its SSO session.
     func awsLogin(_ p: JSON) -> CLILogin {
         let cmd = p["loginCommand"].string
@@ -57,6 +62,7 @@ extension AppModel {
         ConsoleStore.shared.run(l.command, name: l.login)
         watch(l.kind, l.command, until: l.done) { [weak self] in
             guard let self else { return }
+            if l.kind == .github { Task { await self.loadIdentity(refresh: true); await self.loadGithubAccounts(refresh: true) } }
             self.say("Signed in to " + (l.what.isEmpty ? "\(l.kind.label) as \(self.loginWho(l.kind))" : l.what))
         }
     }
@@ -88,6 +94,7 @@ extension AppModel {
         let f = feed(k)
         switch k {
         case .vercel: return f["user"].nonEmpty.map { "@\($0)" } ?? ""
+        case .github: return f["accounts"].array.first.map { "@\($0.string)" } ?? ""
         case .aws:
             let live = f["profiles"].array.filter { $0["watched"].bool && $0["signedIn"].bool }
             return live.count == 1 ? live[0]["session"].nonEmpty ?? live[0]["account"].string : live.isEmpty ? "" : "\(live.count) accounts"
@@ -206,19 +213,19 @@ struct LoginState: View {
 
 extension SourceSettings {
     var vercel: some View {
-        cliGroup(.vercel, "Deployments of the teams you pick, through the vercel CLI's login; a preview opens next to the session on its branch.") {
+        cliGroup(.vercel, "Deployments of the teams you pick, through the vercel CLI's login") {
             VercelTeams()
         }
     }
 
     var modal: some View {
-        cliGroup(.modal, "Apps per environment with their functions and web endpoints, live containers, GPU spend and this month's bill, through the modal CLI's login. Read-only.") {
+        cliGroup(.modal, "Apps, containers and GPU spend, read-only, through the modal CLI's login") {
             EmptyView()
         }
     }
 
     var aws: some View {
-        cliGroup(.aws, "What's running and what's alarming for the profiles and regions you pick, each profile on its own login (aws login or SSO). Read-only.") {
+        cliGroup(.aws, "What's running and alarming, read-only, for each profile in your ~/.aws/config on its own aws CLI login") {
             AWSRegionsRow()
         }
     }
@@ -231,9 +238,6 @@ extension SourceSettings {
             SourceHeader(kind: kind, title: kind.label, detail: detail, connected: f["signedIn"].bool, status: model.loginWho(kind), offText: off)
             SSection(title: "") {
                 if kind == .aws && f["configured"].bool { AWSProfiles() } else { LoginRow(kind: kind) }
-                if kind == .vercel, let token = env.entry("VERCEL_TOKEN"), token["set"].bool {
-                    EnvField(env: env, e: token)
-                }
                 if f["signedIn"].bool { extra() }
                 if kind == .vercel { ArtifactTeamRow() }
             }

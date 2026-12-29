@@ -18,7 +18,19 @@
  * and is removed from the environment sessions inherit.
  */
 
+const fs = require("fs");
+const path = require("path");
 const env = require("./env");
+
+/** Slack's own create-an-app page with Bridge's manifest filled in (its documented `manifest_json` link). */
+function createUrl() {
+  try {
+    const manifest = JSON.stringify(JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs", "manifest.json"), "utf8")));
+    return `https://api.slack.com/apps?new_app=1&manifest_json=${encodeURIComponent(manifest)}`;
+  } catch {
+    return "https://api.slack.com/apps?new_app=1";
+  }
+}
 
 const token = () => env.slackUserToken;
 const configured = () => /^xox[pe]-/.test(token() || "");
@@ -62,7 +74,7 @@ function named(map, id, look, fallback) {
 }
 
 async function status({ refresh = false } = {}) {
-  if (!configured()) return { configured: false };
+  if (!configured()) return { configured: false, create: createUrl() };
   if (refresh) {
     users.clear();
     channels.clear();

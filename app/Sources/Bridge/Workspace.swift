@@ -477,7 +477,7 @@ struct SlackView: View {
         VStack(spacing: 0) {
             PageHeader(title: "Slack", subtitle: model.slack["configured"].bool ? "\(model.slack["team"].string) · mentions of @\(model.slack["user"].string)" : "", icon: SourceKind.slack.icon)
             if !model.slack["configured"].bool {
-                SlackSetup()
+                SourceSetup(kind: .slack, how: "Bridge reads Slack as you, with a user token: nothing to invite or add to a channel. Create its small Slack app from Settings, install it to yourself and paste its User OAuth Token.")
             } else {
                 ErrorBar(id: "slack")
                 HStack(spacing: 0) {
@@ -597,36 +597,6 @@ struct MentionRow: View {
             Divider()
             Button { copyToPasteboard(mention.permalink) } label: { Label("Copy Link", systemImage: "link") }
         }
-    }
-}
-
-/// The user guide's Slack page, in Settings › Docs.
-struct SlackGuideButton: View {
-    @Environment(AppModel.self) var model
-
-    var body: some View {
-        Button { model.openDocs("slack.md") } label: { Label("Step-by-step guide", systemImage: "book") }
-            .buttonStyle(LButton())
-            .help("Setting up the Slack app, in Settings › Docs")
-    }
-}
-
-struct SlackSetup: View {
-    var body: some View {
-        VStack(alignment: .leading, spacing: 14.z) {
-            Image(systemName: "number").font(T.ui(26, .light)).foregroundStyle(T.text3)
-            Text("Connect Slack").font(T.ui(16, .semibold))
-            Text("Bridge reads Slack as you, with a user token: no bot to invite and nothing to add to any channel. Create a small Slack app from the manifest once, install it to yourself, and paste its User OAuth Token (xoxp-…) into Settings › Feeds › Slack.")
-                .font(T.ui(13)).foregroundStyle(T.text2).fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 8.z) {
-                Button { openURL("https://api.slack.com/apps?new_app=1") } label: { Label("Create the app", systemImage: "arrow.up.right") }.buttonStyle(LButton(.primary))
-                SlackGuideButton()
-                OpenSettingsButton(pane: .sources)
-            }
-        }
-        .frame(maxWidth: 520.z, alignment: .leading)
-        .padding(40.z)
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 }
 
