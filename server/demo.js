@@ -1980,11 +1980,12 @@ const CHANGED = {
 };
 
 const DEMO_COMMITS = [
+  ["3d7a0c4", ["a41c9e2"], [{ name: "main", kind: "branch", head: true }], "Tidy the cart drawer's empty state", "alex-rivera", 600],
   ["e91d2a7", ["b7c3f10", "4af8e21"], [{ name: "origin/main", kind: "remote" }], "Merge #482: Apple Pay in the payment step", "maya", 900],
   ["4af8e21", ["b7c3f10"], [{ name: "origin/alex/web-124-apple-pay", kind: "remote" }], "Apple Pay behind the wallets flag", "alex-rivera", 4200],
   ["b7c3f10", ["c55e0b9"], [], "Search: debounce the product query", "kai", 7000],
   ["c55e0b9", ["a41c9e2"], [{ name: "v2026.11.3", kind: "tag" }], "Release 2026.11.3", "maya", 9800],
-  ["a41c9e2", ["9d03b6e", "71fe0c4"], [{ name: "main", kind: "branch", head: true }], "Merge #479: faster product grid", "alex-rivera", 3 * 3600],
+  ["a41c9e2", ["9d03b6e", "71fe0c4"], [], "Merge #479: faster product grid", "alex-rivera", 3 * 3600],
   ["71fe0c4", ["6b2a9d1"], [], "Virtualize the product grid rows", "alex-rivera", 5 * 3600],
   ["9d03b6e", ["6b2a9d1"], [], "Fix VAT rounding on mixed carts", "maya", 6 * 3600],
   ["6b2a9d1", ["2e8f4c3"], [], "Bump the payments SDK to 4.12", "kai", 26 * 3600],
@@ -1995,6 +1996,57 @@ const DEMO_COMMITS = [
   ["5e4c3b2", ["1d9e8f7"], [], "Show VAT-inclusive prices in the cart", "maya", 3 * DAY + 4000],
   ["1d9e8f7", ["0000000"], [], "Checkout: remember the last wallet", "alex-rivera", 4 * DAY],
 ];
+
+// What a picked commit shows: its files ([path, kind, +, −, renamed from]),
+// message body and the PR GitHub ties it to (DEMO_PULLS, in the REST API's
+// shape), else what GitHub said: nothing, not there yet, or unreachable.
+const generated = Array.from({ length: 1448 }, (_, i) => [`src/generated/payments/${["models", "requests", "responses", "webhooks"][i % 4]}/${["Card", "Wallet", "Refund", "Dispute", "Payout", "Mandate"][Math.floor(i / 4) % 6]}${Math.floor(i / 24)}.ts`, "modified", 4, 4]);
+const DEMO_SHOWN = {
+  "3d7a0c4": { github: { state: "local" }, body: "The drawer showed an empty list and a disabled Checkout button.\nIt now says the cart is empty and links back to the catalog.", files: [["src/cart/Drawer.tsx", "modified", 14, 9], ["src/cart/EmptyState.tsx", "added", 32, 0], ["src/styles/cart.css", "modified", 6, 1]] },
+  e91d2a7: { pr: 482, files: CHANGED.worker },
+  "4af8e21": { pr: 482, body: "The button renders only with the wallets.applePay flag on, so it can\nship dark and roll out by percentage.", coAuthors: ["Maya Chen"], files: [["src/checkout/payment/wallets.ts", "modified", 9, 2], ["src/checkout/payment/PaymentStep.tsx", "modified", 22, 6], ["src/lib/flags.ts", "modified", 3, 0]] },
+  b7c3f10: { files: [["src/search/useProductQuery.ts", "modified", 18, 7], ["src/search/index.ts", "modified", 2, 1], ["test/search/index.test.ts", "modified", 24, 0]] },
+  c55e0b9: { files: [["CHANGELOG.md", "modified", 8, 0], ["package.json", "modified", 1, 1]] },
+  a41c9e2: { pr: 479, files: [["src/catalog/grid/index.ts", "modified", 12, 30], ["src/catalog/list/index.ts", "modified", 4, 4], ["src/catalog/grid/Row.tsx", "modified", 18, 11], ["src/catalog/grid/useVirtualRows.ts", "renamed", 41, 6, "src/catalog/useRows.ts"], ["test/catalog/grid/index.test.ts", "added", 66, 0]] },
+  "71fe0c4": { pr: 479, files: [["src/catalog/grid/index.ts", "modified", 12, 30], ["src/catalog/list/index.ts", "modified", 4, 4], ["src/catalog/grid/useVirtualRows.ts", "renamed", 41, 6, "src/catalog/useRows.ts"]] },
+  "9d03b6e": { pr: 477, body: "Rounding each line, then summing, drifted by a cent on carts that mix\nreduced and standard rates. Sum first and round once, as the invoice\nservice does.\n\nCloses WEB-127.", files: [["src/cart/vat.ts", "modified", 9, 6], ["test/cart/vat.test.ts", "modified", 31, 2]] },
+  "6b2a9d1": { body: "Regenerated the client from the 4.12 OpenAPI spec.", files: [["package.json", "modified", 1, 1], ["package-lock.json", "modified", 212, 188], ...generated] },
+  "2e8f4c3": { pr: 471, files: [["src/export/csv.ts", "added", 88, 0], ["src/export/paginate.ts", "added", 27, 0], ["src/api/orders.ts", "modified", 14, 3], ["test/export/csv.test.ts", "added", 52, 0]] },
+  f3a19d2: { pr: 471, files: [["src/export/paginate.ts", "modified", 9, 3], ["test/export/paginate.test.ts", "added", 40, 0]] },
+  "0c7b5e8": { files: [["CHANGELOG.md", "modified", 12, 0], ["package.json", "modified", 1, 1]] },
+  "8a6d2f1": { github: { state: "error", error: "Couldn't reach GitHub. Check the connection and retry." }, files: [["src/seo/sitemap.ts", "modified", 7, 7]] },
+  "5e4c3b2": { files: [["src/cart/Totals.tsx", "modified", 16, 5], ["src/lib/money.ts", "modified", 6, 1]] },
+  "1d9e8f7": { files: [["src/checkout/wallets/last.ts", "added", 23, 0]] },
+};
+const pull = (number, title, branch, author, ago, body) => ({ number, title, body, html_url: `${GH}/${number}`, state: "closed", merged_at: iso(ago), draft: false, user: { login: author }, head: { ref: branch }, base: { ref: "main" } });
+const DEMO_PULLS = {
+  482: pull(482, "Apple Pay in the payment step (WEB-124)", "alex/web-124-apple-pay", "alex-rivera", 900, [
+    "Adds Apple Pay to the payment step, behind the `wallets.applePay` flag.",
+    "",
+    "## What changes",
+    "- **Payment step**: an Apple Pay button above the card form when the browser can pay with it (`ApplePaySession.canMakePayments()`).",
+    "- **Wallets**: `usePaymentRequest` builds the sheet from the cart total, shipping and VAT, so it shows what checkout charges.",
+    "- **Domain association**: served from `public/.well-known/` for Apple's merchant check.",
+    "",
+    "## Rollout",
+    "| Step | Shoppers | Day |",
+    "| --- | --- | ---: |",
+    "| Staff only | Payments team | 1 |",
+    "| Safari, 10% | EU and US | 3 |",
+    "| Everyone | All | 7 |",
+    "",
+    "<!-- template: checkout -->",
+    "<details><summary>Tested</summary>",
+    "",
+    "Safari 18 on macOS and iOS with the sandbox card; Chrome hides the button.",
+    "</details>",
+    "",
+    "🤖 Generated with [Claude Code](https://claude.com/claude-code)",
+  ].join("\r\n")),
+  479: pull(479, "Faster product grid", "alex/web-129-grid", "alex-rivera", 3 * 3600, "Only the rows on screen render now: scrolling 2,000 products stays at 60 fps on a mid-range phone.\n\n- Rows are virtualized with `useVirtualRows`, shared by the grid and list views.\n- The list view keeps its own `index.ts` and only reads the new hook."),
+  477: pull(477, "Fix VAT rounding on mixed carts", "maya/vat-rounding", "maya", 6 * 3600, ""),
+  471: pull(471, "CSV export for orders (WEB-119)", "alex/web-119-csv-export", "alex-rivera", 30 * 3600, "Orders can be downloaded as CSV from the Orders page, 500 rows a page, streamed so a big shop's export doesn't time out."),
+};
 
 const demoDiff = (file, kind, add, del) => {
   const lines = [`diff --git a/${file} b/${file}`, kind === "added" ? "new file mode 100644" : "index 3f1c2aa..8e0b7d1 100644", `--- ${kind === "added" ? "/dev/null" : `a/${file}`}`, `+++ b/${file}`, `@@ -1,${del + 3} +1,${add + 3} @@`];
@@ -2010,7 +2062,7 @@ const changes = {
     const checkout = dir === REPO;
     const files = CHANGED[checkout ? "checkout" : "worker"].map(([p, kind, additions, deletions]) => ({ path: p, kind, staged: false, additions, deletions }));
     return checkout
-      ? { repo: true, dir, branch: "main", upstream: "origin/main", unpushed: 0, behind: 3, files, commits: DEMO_COMMITS.slice(4, 7).map((c) => ({ sha: c[0], subject: c[3], when: "3 hours ago" })) }
+      ? { repo: true, dir, branch: "main", upstream: "origin/main", unpushed: 1, behind: 3, files, commits: [DEMO_COMMITS[0], ...DEMO_COMMITS.slice(5, 7)].map((c) => ({ sha: c[0], subject: c[3], when: Math.round(c[5] / 3600) ? `${Math.round(c[5] / 3600)} hours ago` : "10 minutes ago" })) }
       : { repo: true, dir, branch: "alex/web-124-apple-pay", upstream: "origin/alex/web-124-apple-pay", unpushed: 2, behind: 0, files, commits: [{ sha: "4af8e21", subject: "Apple Pay behind the wallets flag", when: "1 hour ago" }] };
   },
   async diff(dir, file) {
@@ -2035,7 +2087,41 @@ const changes = {
   },
   async show(dir, sha) {
     const c = DEMO_COMMITS.find((x) => sha.startsWith(x[0]));
-    return c ? `commit ${sha}\nAuthor: ${c[4]}\n\n    ${c[3]}\n\n${demoDiff("src/checkout/payment/PaymentStep.tsx", "modified", 6, 2)}` : "";
+    if (!c) throw new Error(`This checkout has no commit ${sha}`);
+    const [short, parents, , subject, author, ago] = c;
+    const f = DEMO_SHOWN[short] || {};
+    const all = f.files || [];
+    const counted = all.length <= 1000;
+    const files = all.slice(0, 1000).map(([p, kind, additions, deletions, from]) => ({ path: p, ...(from ? { from } : {}), kind, ...(counted ? { additions, deletions } : {}) }));
+    const full = short.padEnd(40, "0");
+    const pull = DEMO_PULLS[f.pr];
+    const found = pull ? { state: "pr", pr: require("./changes").shapePull(pull) } : f.github || { state: "none" };
+    return {
+      sha: full,
+      short,
+      parents: parents.map((p) => p.padEnd(40, "0")),
+      subject,
+      body: require("./changes").readMessage(f.body),
+      author,
+      email: `${author}@users.noreply.github.com`,
+      at: now() - ago,
+      committer: parents.length > 1 ? "GitHub" : "",
+      committedAt: now() - ago,
+      coAuthors: f.coAuthors || [],
+      files,
+      filesTotal: all.length,
+      counted,
+      additions: counted ? all.reduce((n, x) => n + x[2], 0) : 0,
+      deletions: counted ? all.reduce((n, x) => n + x[3], 0) : 0,
+      remote: "github.com",
+      hasRemote: true,
+      github: { host: "github.com", repo: "acme/storefront", url: ["pr", "none"].includes(found.state) ? `https://github.com/acme/storefront/commit/${full}` : "", ...found },
+    };
+  },
+  async showFile(dir, sha, file) {
+    const c = DEMO_COMMITS.find((x) => sha.startsWith(x[0]));
+    const f = c && ((DEMO_SHOWN[c[0]] || {}).files || []).find((x) => x[0] === file);
+    return { diff: f ? demoDiff(f[0], f[1], f[2], f[3]) : "", cut: false };
   },
   // Nothing in the demo calls out: the actions answer as if they'd worked.
   commit: (dir) => changes.status(dir),

@@ -1360,7 +1360,11 @@ async function handle(req, res) {
         if (req.method === "GET" && verb === "changes") return sendJson(res, 200, { ok: true, ...(await changes.status(dir)) });
         if (req.method === "GET" && verb === "diff") return sendJson(res, 200, { ok: true, diff: await changes.diff(dir, url.searchParams.get("file")) });
         if (req.method === "GET" && verb === "graph") return sendJson(res, 200, { ok: true, ...(await changes.graph(dir, url.searchParams.get("limit"))) });
-        if (req.method === "GET" && verb === "show") return sendJson(res, 200, { ok: true, diff: await changes.show(dir, url.searchParams.get("sha")) });
+        if (req.method === "GET" && verb === "show") {
+          const sha = url.searchParams.get("sha");
+          if (url.searchParams.has("file")) return sendJson(res, 200, { ok: true, ...(await changes.showFile(dir, sha, url.searchParams.get("file"), url.searchParams.get("from") || "")) });
+          return sendJson(res, 200, { ok: true, ...(await changes.show(dir, sha, account, { refresh: url.searchParams.get("refresh") === "1" })) });
+        }
         if (req.method === "POST" && verb === "commit") return sendJson(res, 200, { ok: true, ...(await changes.commit(dir, body.message, account)) });
         if (req.method === "POST" && (verb === "push" || verb === "sync")) {
           const out = await (verb === "push" ? changes.push(dir, account) : changes.sync(dir, account));
