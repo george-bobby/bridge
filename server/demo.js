@@ -226,7 +226,7 @@ function stopServer(pid) {
 let seq = 0;
 const id = () => `d${(++seq).toString(36)}`;
 const user = (text, ago) => ({ id: id(), role: "user", text, ts: now() - ago });
-const event = (text, ago, phase = "phase") => ({ id: id(), role: "event", phase, text, ts: now() - ago });
+const event = (text, ago, phase) => ({ id: id(), role: "event", phase, text, ts: now() - ago });
 const claude = (ago, steps, o = {}) => ({
   id: id(),
   role: "assistant",
@@ -1060,7 +1060,7 @@ function sessions() {
 
 const tasks = [
   { id: "t-241125-web-124-apple-pay", title: "WEB-124 Apple Pay in the payment step", branch: "alex/web-124-apple-pay", worktree: `${WT}/web-124-apple-pay`, status: "ready-for-review", prUrl: `${GH}/482` },
-  { id: "t-241125-web-131-rate-limit", title: "WEB-131 Rate-limit the search API", branch: "alex/web-131-rate-limit-search", worktree: `${WT}/web-131-rate-limit-search`, status: "needs-input", prUrl: `${GH}/479`, phase: "waiting on a decision" },
+  { id: "t-241125-web-131-rate-limit", title: "WEB-131 Rate-limit the search API", branch: "alex/web-131-rate-limit-search", worktree: `${WT}/web-131-rate-limit-search`, status: "needs-input", prUrl: `${GH}/479` },
   { id: "t-241124-web-127-cdn", title: "WEB-127 Move product images to the new CDN", branch: "alex/web-127-cdn", worktree: `${WT}/web-127-cdn`, status: "new" },
   { id: "t-241125-web-135-export-dedupe", title: "WEB-135 Download each export file once", branch: "alex/web-135-export-dedupe", worktree: `${WT}/web-135-export-dedupe`, status: "needs-input" },
   { id: "t-241125-web-136-edge-images", title: "WEB-136 Cache product images at the edge", branch: "alex/web-136-edge-images", worktree: `${WT}/web-136-edge-images`, status: "needs-input" },
