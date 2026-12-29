@@ -27,7 +27,6 @@ struct Decision: Identifiable, Equatable {
     let clipped: Bool
     /// A later group's draft plan beside its questions: context, not for approval.
     let draft: String
-    let askedAt: Double
     /// A report decision's sender: "" its report, `orchestrator` (`bridge ask`), `chat` (a chat without a report ended asking).
     var origin = ""
 
@@ -37,17 +36,17 @@ struct Decision: Identifiable, Equatable {
         let plan = planTools.contains(a["tool"].string)
         return Decision(id: a["id"].string, run: run, kind: plan ? .plan : .questions, source: .live, title: a["title"].string,
                         questions: a["questions"].array.enumerated().map { AskQuestion.of($1, at: $0) },
-                        plan: a["plan"].string, clipped: a["clipped"].bool, draft: "", askedAt: a["askedAt"].double)
+                        plan: a["plan"].string, clipped: a["clipped"].bool, draft: "")
     }
 
     /// Cursor's group: every question it skipped, and the plan it drafted.
-    static func later(_ asks: [JSON], id: String, run: String, at: Double) -> Decision {
+    static func later(_ asks: [JSON], id: String, run: String) -> Decision {
         let qs = asks.filter { !planTools.contains($0["tool"].string) }.flatMap(\.["questions"].array)
         let plan = asks.last { planTools.contains($0["tool"].string) }
         let text = plan?["plan"].string ?? ""
         return Decision(id: id, run: run, kind: qs.isEmpty ? .plan : .questions, source: .later, title: asks.first?["title"].string ?? "",
                         questions: qs.enumerated().map { AskQuestion.of($1, at: $0) },
-                        plan: qs.isEmpty ? text : "", clipped: plan?["clipped"].bool ?? false, draft: qs.isEmpty ? "" : text, askedAt: at)
+                        plan: qs.isEmpty ? text : "", clipped: plan?["clipped"].bool ?? false, draft: qs.isEmpty ? "" : text)
     }
 
     /// A report's question or action request, as the Inbox has it (`shownAsk`).
@@ -55,7 +54,7 @@ struct Decision: Identifiable, Equatable {
         let action = d["kind"].string == "action"
         return Decision(id: d["id"].string, run: run, kind: action ? .action : .questions, source: .report, title: "",
                         questions: action ? [] : [AskQuestion.report(d)], plan: action ? (d["question"].nonEmpty ?? d["text"].string) : "",
-                        clipped: false, draft: "", askedAt: d["askedAt"].double > 0 ? d["askedAt"].double : d["createdAt"].double, origin: d["from"].string)
+                        clipped: false, draft: "", origin: d["from"].string)
     }
 }
 
@@ -148,7 +147,7 @@ extension AppModel {
         let p = r["pendingAsk"]
         if p["later"].bool, let m = msgs.last(where: { $0["id"].string == p["msgId"].string }) {
             let group = m["steps"].array.map(\.["ask"]).filter { $0["id"].string == p["id"].string && $0["state"].string == "pending" }
-            if !group.isEmpty { out.append(.later(group, id: p["id"].string, run: run, at: p["askedAt"].double)) }
+            if !group.isEmpty { out.append(.later(group, id: p["id"].string, run: run)) }
         }
         for d in asks where d["taskId"].string == run && ["question", "action"].contains(d["kind"].string) {
             out.append(.report(d, run: run))

@@ -54,7 +54,7 @@ struct LinearView: View {
             } else if !model.linear["configured"].bool {
                 SourceSetup(kind: .linear, how: "Create a personal API key in Linear (Settings › Security & access › Personal API keys) and paste it as LINEAR_API_KEY. Sessions never see the key.")
             } else if layout == "board" {
-                LinearBoard(groups: groups(board: true), showSubs: showSubs)
+                LinearBoard(groups: groups(board: true))
                     .transition(.opacity)
             } else {
                 list.transition(.opacity)
@@ -277,7 +277,6 @@ extension LinearView {
 
 struct LinearBoard: View {
     let groups: [IssueGroup]
-    let showSubs: Bool
 
     var body: some View {
         GeometryReader { g in
@@ -286,7 +285,7 @@ struct LinearBoard: View {
             ScrollView(.horizontal) {
                 HStack(alignment: .top, spacing: 12.z) {
                     ForEach(groups) { group in
-                        LinearColumn(group: group, showSubs: showSubs).frame(width: width)
+                        LinearColumn(group: group).frame(width: width)
                             .transition(.opacity)
                     }
                     if groups.isEmpty {
@@ -304,7 +303,6 @@ struct LinearBoard: View {
 struct LinearColumn: View {
     @Environment(AppModel.self) var model
     let group: IssueGroup
-    let showSubs: Bool
     @StateObject private var showAll = Box(false)
 
     var body: some View {
@@ -320,7 +318,7 @@ struct LinearColumn: View {
                 LazyVStack(spacing: 8.z) {
                     let shown = showAll.v ? group.issues : Array(group.issues.prefix(40))
                     ForEach(shown) { i in
-                        IssueCard(issue: i, showSubs: showSubs).transition(.opacity)
+                        IssueCard(issue: i).transition(.opacity)
                     }
                     if shown.count < group.issues.count {
                         LinkButton("Show \(group.issues.count - shown.count) more") { withAnimation(M.snappy) { showAll.v = true } }.padding(6.z)
@@ -338,7 +336,6 @@ struct LinearColumn: View {
 struct IssueCard: View {
     @Environment(AppModel.self) var model
     let issue: Issue
-    let showSubs: Bool
     @AppStorage("linear.props") private var propsRaw = LinearProps.defaults
     @StateObject private var hover = Box(false)
     @StateObject private var subsOpen = Box(false)

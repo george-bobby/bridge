@@ -12,10 +12,8 @@ struct Session: Identifiable, Hashable {
     var isTask: Bool { kind == "task" }
     var isOrchestrator: Bool { kind == "orchestrator" }
     var task: JSON { j["task"] }
-    var taskStatus: String { task["status"].string }
     var branch: String { task["branch"].string }
     var title: String { (isTask ? task["title"].nonEmpty : nil) ?? j["title"].nonEmpty ?? j["who"].nonEmpty ?? "Session" }
-    var who: String { j["who"].string }
     var channel: String { j["channel"].string }
     var text: String { j["text"].string }
     var lastText: String { j["lastText"].string }
@@ -44,7 +42,6 @@ struct Session: Identifiable, Hashable {
     var archivedAt: Double { j["archivedAt"].double }
     var project: String { j["project"].string }
     var updatedAt: Double { j["updatedAt"].double }
-    var createdAt: Double { j["createdAt"].double }
     var worked: Bool { j["worked"].bool }
     /// Done because its work ended, not just never started (server/status.js `finished`).
     var finished: Bool { j["finished"].bool }
@@ -205,7 +202,6 @@ struct ChildIssue: Identifiable, Hashable {
     var stateColor: String { j["stateColor"].string }
     var assignee: String { j["assignee"].string }
     var assigneeAvatar: String { j["assigneeAvatar"].string }
-    var mine: Bool { j["mine"].bool }
     var status: StatusKind { StatusKind.linear(type: stateType, name: state) }
 }
 
@@ -224,9 +220,6 @@ struct Issue: Identifiable, Hashable {
     var statePos: Double { j["statePos"].double }
     /// The Slack thread the issue came from (an attachment or a link in its description).
     var slackUrl: String { j["slackUrl"].string }
-    /// The GitHub PRs attached to the issue.
-    var prs: [String] { j["prs"].array.map(\.string) }
-    var team: String { j["team"].string }
     var project: String { j["project"].string }
     var cycle: Int? { j["cycle"].isNull ? nil : j["cycle"].int }
     var labels: [(String, String)] { j["labels"].array.map { ($0["name"].string, $0["color"].string) } }
@@ -311,33 +304,6 @@ enum Route: Hashable {
     case project(String)
     /// A project's Source Control (its checkout), beside its orchestrator.
     case git(String)
-
-    var title: String {
-        switch self {
-        case .home: return "Home"
-        case .inbox: return "Inbox"
-        case .slack: return "Slack"
-        case .usage: return "Usage"
-        case .board: return "Board"
-        case .sessions: return "Sessions"
-        case .artifacts: return "Artifacts"
-        case .pulls: return "GitHub"
-        case .linear: return "Linear"
-        case .vercel: return "Vercel"
-        case .incidents: return "incident.io"
-        case .granola: return "Granola"
-        case .datadog: return "Datadog"
-        case .modal: return "Modal"
-        case .aws: return "AWS"
-        case .memory: return "Memory"
-        case .schedules: return "Schedules"
-        case .settings: return "Settings"
-        case .compose: return "New task"
-        case .session: return "Session"
-        case .project: return "Project"
-        case .git: return "Source control"
-        }
-    }
 }
 
 // MARK: - App state
