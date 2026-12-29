@@ -320,7 +320,8 @@ const hostOf = (u) => {
 };
 
 // 30s, like Claude Code's own MCP startup timeout: uvx/npx servers can be slow to boot.
-function handshake(cfg, { timeout = 30000 } = {}) {
+function handshake(cfg) {
+  const timeout = 30000;
   if (cfg.type === "stdio") return cfg.command ? handshakeStdio(cfg, timeout) : Promise.resolve({ status: "failed", error: "no command" });
   return cfg.url ? handshakeHttp(cfg, timeout) : Promise.resolve({ status: "failed", error: "no URL" });
 }
