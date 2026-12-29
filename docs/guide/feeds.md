@@ -2,17 +2,17 @@
 
 Feeds are what Bridge reads from your other tools beside your sessions: GitHub, Linear, Slack, Vercel, incident.io, Granola, Datadog, Modal and AWS. Each one you connect gets a page in the sidebar's Feeds, cross-linked to the sessions working on it.
 
-Connect them in Settings › Feeds, connected ones first. Each has its status and an **In sidebar** switch, then only what it needs: a key, a login, and a picker where there's a choice. Bridge works out the rest itself: your GitHub login, your Slack and Linear identity, and each project's repository from its git remote.
+Connect them in Settings › Feeds, connected ones first. Each has its status (who you're signed in as, Signed out, Not connected or Not installed) and an **In sidebar** switch, then only what it needs: a **Log in** button or a key with a link to where you get one, and a picker where there's a choice. Bridge works out the rest itself: your GitHub login, your Slack and Linear identity, and each project's repository from its git remote.
 
 Feeds keep themselves current while a Bridge window is on screen, each on its own clock: dev servers every 15 seconds, GitHub, Vercel and incident.io every minute, Linear, Slack and Datadog every two, Modal every three, Granola and AWS every five. Nothing is read while Bridge is hidden or minimized, and coming back catches up at once. A feed that fails waits longer before each next try, up to 16 times its clock. `⌘R` reloads the page you're on, and `⇧⌘R` reads every feed again now, past its clock.
 
 A feed that can't be read, wholly or in part, says why in a bar at the top of its page. Its close button hides it; it shows again when the error changes, or when the feed fails again after a clean read.
 
-Vercel, Modal and AWS have no key: Bridge reads each one through its own command-line tool and the login you made there (CLI logins, below). Keys are saved in `.env` in Bridge's folder and apply when the server restarts (**Save & restart**). Settings never shows a saved key again, only that it's set. Keys are kept out of the environment sessions inherit, and Bridge's guard refuses a Claude Code session reading `.env`.
+GitHub, Vercel, Modal and AWS have no key: Bridge reads each one through its own command-line tool and the login you made there (CLI logins, below). Linear, Slack, incident.io, Granola and Datadog have no official command-line login Bridge can read through, so they take a key. Keys are saved in `.env` in Bridge's folder and apply when the server restarts (**Save & restart**). Settings never shows a saved key again, only that it's set. Keys are kept out of the environment sessions inherit, and Bridge's guard refuses a Claude Code session reading `.env`.
 
 ## GitHub
 
-Bridge uses the GitHub CLI's login: run `gh auth login`, then press ⇧⌘R (Reload Page Without Cache) in Settings › Feeds › GitHub.
+Bridge uses the GitHub CLI's login: **Log in** in Settings › Feeds › GitHub runs `gh auth login` in a terminal, and the page fills in once you're signed in.
 
 The GitHub page lists your open pull requests, the reviews requested from you and what merged in the last 14 days, with their checks and preview deployments.
 
@@ -24,7 +24,7 @@ The GitHub page lists your open pull requests, the reviews requested from you an
 
 ## Linear
 
-Create a personal API key in Linear (Settings › Security & access › Personal API keys) and paste it in Settings › Feeds › Linear.
+Create a personal API key in Linear (Settings › Security & access › Personal API keys; **Get a key** in Settings › Feeds › Linear opens it) and paste it there.
 
 - The Linear page shows the issues assigned to you, with sub-issues as a tree, as a list or a board, with filters and display options.
 - **Start** on an issue starts a session on it in its own worktree; right-click › Start Session With picks the agent. An issue with a session links to it.
@@ -34,11 +34,11 @@ Create a personal API key in Linear (Settings › Security & access › Personal
 
 ## Slack
 
-Bridge reads Slack as you, with a user token from a small Slack app you install to yourself once. See [Connecting Slack](slack.md).
+Bridge reads Slack as you, with a user token from a small Slack app you install to yourself once: **Create the Slack app** in Settings › Feeds › Slack opens Slack with Bridge's app filled in. See [Connecting Slack](slack.md).
 
 ## CLI logins
 
-Vercel, Modal and AWS use their command-line tool's own login: `vercel login`, `modal token new`, and `aws login` or `aws sso login` (IAM Identity Center) for AWS profiles. Bridge never sees a token. SSO works the way each tool does it: the sign-in page in your browser is your company's.
+GitHub, Vercel, Modal and AWS use their command-line tool's own login: `gh auth login`, `vercel login`, `modal token new`, and `aws login` or `aws sso login` (IAM Identity Center) for AWS profiles. Bridge never sees a token. SSO works the way each tool does it: the sign-in page in your browser is your company's.
 
 - **Log in**: the button in Settings › Feeds or on the feed's page runs that login in the terminal panel. The tool opens your browser, and anything it asks is answered right there. The page fills in once you're signed in; no restart.
 - **Signed out**: when a login expires or is revoked, the page and its sidebar row say **Signed out** instead of showing errors, and Bridge stops calling the tool until you log in again, here or in any terminal. When only part is signed out (one AWS profile, one Vercel team that needs SSO), that part says so with its own button and the rest keeps working.
@@ -76,7 +76,7 @@ The Modal page shows apps per environment with their functions and web endpoints
 
 ## AWS
 
-Bridge reads every AWS profile the `aws` CLI knows, each signed in its own way: an SSO profile with `aws sso login` (one login signs in every profile on that SSO session), a console login with `aws login`. Settings › Feeds › AWS lists the profiles with how each signs in, who it is, a **Log in** button and a switch (all are read until you turn one off), and picks the regions: each profile's own region by default. A profile whose login ended says so at the top of the page with its own **Log in again**, while the others keep showing.
+Bridge reads every AWS profile the `aws` CLI knows (`aws configure list-profiles`, from your `~/.aws/config`; Bridge adds none of its own), each signed in its own way: an SSO profile with `aws sso login` (one login signs in every profile on that SSO session), a console login with `aws login`. Settings › Feeds › AWS lists the profiles with how each signs in, who it is, a **Log in** button and a switch (all are read until you turn one off), and picks the regions: each profile's own region by default. A profile whose login ended says so at the top of the page with its own **Log in again**, while the others keep showing.
 
 The AWS page shows the accounts and your roles, counts for EC2, ECS, Lambda, RDS, EKS and S3, what's running (instances, ECS clusters with tasks, databases, Kubernetes clusters) and the CloudWatch alarms that are firing, which badge the sidebar. Its header narrows to one profile and one region, and everything opens in the AWS console. It's read-only; a service your role can't read says so and the rest still loads.
 

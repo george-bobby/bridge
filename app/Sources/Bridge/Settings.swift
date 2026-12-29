@@ -156,8 +156,8 @@ struct SettingEntry {
         .init(pane: .sources, title: "GitHub", words: "github pull requests gh login checks", query: "github"),
         .init(pane: .sources, title: "GitHub default account", words: "github default account accounts gh login", query: "github account"),
         .init(pane: .sources, title: "Linear", words: "linear issues api key linear_api_key team tickets", query: "linear"),
-        .init(pane: .sources, title: "Slack", words: "slack token mentions threads", query: "slack"),
-        .init(pane: .sources, title: "Vercel", words: "vercel deployments cli login token vercel_token teams", query: "vercel"),
+        .init(pane: .sources, title: "Slack", words: "slack token mentions threads create app manifest", query: "slack"),
+        .init(pane: .sources, title: "Vercel", words: "vercel deployments cli login teams sso", query: "vercel"),
         .init(pane: .sources, title: "Share artifact pages to", words: "share artifact publish vercel team page gist link", query: "share artifact"),
         .init(pane: .sources, title: "incident.io", words: "incident.io incidents api key", query: "incidents"),
         .init(pane: .sources, title: "Granola", words: "granola meeting notes api key granola_api_key", query: "granola"),
@@ -534,7 +534,7 @@ struct EnvField: View {
     @ObservedObject var env: EnvStore
     let e: JSON
     static let titles: [String: String] = [
-        "SLACK_USER_TOKEN": "User OAuth token", "VERCEL_TOKEN": "Vercel token",
+        "SLACK_USER_TOKEN": "User OAuth token",
         "LINEAR_API_KEY": "Personal API key",
         "INCIDENT_API_KEY": "API key", "GRANOLA_API_KEY": "API key",
         "DD_API_KEY": "API key", "DD_APP_KEY": "Application key", "DD_SITE": "Site",
@@ -543,7 +543,6 @@ struct EnvField: View {
 
     var key: String { e["key"].string }
     var detail: String {
-        if key == "VERCEL_TOKEN" { return "Saved in .env. Bridge uses the Vercel CLI login, not this token." }
         let d = e["hint"].string
         return d.prefix(1).uppercased() + d.dropFirst()
     }
@@ -1014,15 +1013,15 @@ struct SourceSettings: View {
 
     /// What finds each group in a search, in the page's order.
     static let groups: [(SourceKind, String)] = [
-        (.github, "github pull requests gh login checks default account accounts"),
+        (.github, "github pull requests gh cli login checks default account accounts"),
         (.linear, "linear issues api key linear_api_key team tickets"),
-        (.slack, "slack token slack_user_token mentions threads"),
-        (.vercel, "vercel deployments cli login token vercel_token teams share artifact publish page gist"),
+        (.slack, "slack token slack_user_token mentions threads create app manifest"),
+        (.vercel, "vercel deployments cli login teams sso share artifact publish page gist"),
         (.incidents, "incident.io incidents api key incident_api_key"),
         (.granola, "granola meeting notes api key granola_api_key only my private shared public"),
         (.datadog, "datadog monitors errors error tracking api application key site dd_api_key dd_app_key dd_site"),
         (.modal, "modal apps containers gpu inference billing spend cli login"),
-        (.aws, "aws amazon ec2 ecs lambda rds eks s3 cloudwatch alarms regions cli login"),
+        (.aws, "aws amazon ec2 ecs lambda rds eks s3 cloudwatch alarms profiles regions cli login sso"),
     ]
 
     var body: some View {
@@ -1061,7 +1060,7 @@ struct SourceSettings: View {
 
     /// Who the feed reads as (one account, or all of gh's) and who chats open PRs as (gh's active account, unless their project picks one).
     var githubDetail: String {
-        guard let active = githubLogin else { return "Run gh auth login in a terminal" }
+        guard let active = githubLogin else { return "Log in runs gh auth login in a terminal" }
         let n = model.githubAccounts.count
         let reads = model.pulls["login"].string.isEmpty && n > 1 ? (n == 2 ? "both gh accounts" : "all \(n) gh accounts") : "@\(model.pulls["login"].nonEmpty ?? active)"
         return "Bridge reads PRs as \(reads); chats open them as @\(active) unless their project picks an account."
@@ -1072,10 +1071,8 @@ struct SourceSettings: View {
         return VStack(alignment: .leading, spacing: 0) {
             SourceHeader(kind: .github, title: "GitHub", detail: "Your pull requests, checks and reviews, through gh's login", connected: login != nil, status: login.map { "@\($0)" } ?? "")
             SSection(title: "") {
-                SRow(title: login == nil ? "Not signed in" : "Signed in with gh", detail: githubDetail) {
-                    if login == nil {
-                        Button { ConsoleStore.shared.add(NSHomeDirectory()) } label: { Label("Open terminal", systemImage: "terminal") }.buttonStyle(LButton())
-                    }
+                SRow(title: login.map { "Signed in as @\($0)" } ?? "Signed out", detail: githubDetail) {
+                    if login == nil { LoginButton(login: model.ghLogin) }
                 }
                 defaultAccount
             }
@@ -1107,49 +1104,31 @@ struct SourceSettings: View {
     }
 
     var linear: some View {
-        let on = model.linear["configured"].bool
-        return VStack(alignment: .leading, spacing: 0) {
-            SourceHeader(kind: .linear, title: "Linear", detail: "Issues assigned to you, linked to the sessions working on them", connected: on, status: id["linear"]["org"].nonEmpty ?? model.linear["viewer"].nonEmpty ?? "")
-            SSection(title: "") {
-                if let field = env.entry("LINEAR_API_KEY") { EnvField(env: env, e: field) }
-            }
-        }
+        keyGroup(.linear, "Linear", "Issues assigned to you, linked to the sessions working on them", ["LINEAR_API_KEY"],
+                 on: model.linear["configured"].bool, status: id["linear"]["org"].nonEmpty ?? model.linear["viewer"].nonEmpty ?? "",
+                 link: ("A personal API key, under Settings › Security & access in Linear", "https://linear.app/settings/account/security"))
     }
 
+    /// Slack issues user tokens only to an app: the link opens Slack's own app creation with Bridge's manifest filled in (`create`, server/slack.js).
     var slack: some View {
-        let on = model.slack["configured"].bool
-        let me = id["slack"]
-        return VStack(alignment: .leading, spacing: 0) {
-            SourceHeader(kind: .slack, title: "Slack", detail: "Your mentions and their threads, read as you", connected: on, status: model.slack["team"].nonEmpty ?? "")
-            SSection(title: "") {
-                if let field = env.entry("SLACK_USER_TOKEN") { EnvField(env: env, e: field) }
-                if on, let name = me["name"].nonEmpty {
-                    SRow(title: "Signed in as \(name)", detail: [me["team"].string, me["userId"].string].filter { !$0.isEmpty }.joined(separator: " · ")) { EmptyView() }
-                }
-                if !on {
-                    SRow(title: "Set up the Slack app", detail: "Create it from the manifest once, install it to yourself, and paste its xoxp- token above") {
-                        HStack(spacing: 8.z) {
-                            Button { openURL("https://api.slack.com/apps?new_app=1") } label: { Label("Create the app", systemImage: "arrow.up.right") }.buttonStyle(LButton())
-                            SlackGuideButton()
-                        }
-                    }
-                }
-            }
-        }
+        let who = [id["slack"]["name"].string, model.slack["team"].string].filter { !$0.isEmpty }.joined(separator: " · ")
+        return keyGroup(.slack, "Slack", "Your mentions and their threads, read as you", ["SLACK_USER_TOKEN"], on: model.slack["configured"].bool, status: who,
+                        link: ("Creates Bridge's Slack app from its manifest; install it to yourself and paste its User OAuth Token (xoxp-)", model.slack["create"].nonEmpty ?? "https://api.slack.com/apps?new_app=1"),
+                        linkTitle: "Create the Slack app")
     }
 
-    func keyGroup(_ kind: SourceKind, _ title: String, _ detail: String, _ keys: [String], on: Bool, status: String = "", link: (String, String)?) -> some View {
-        keyGroup(kind, title, detail, keys, on: on, status: status, link: link) { EmptyView() }
+    func keyGroup(_ kind: SourceKind, _ title: String, _ detail: String, _ keys: [String], on: Bool, status: String = "", link: (String, String)?, linkTitle: String = "Get a key") -> some View {
+        keyGroup(kind, title, detail, keys, on: on, status: status, link: link, linkTitle: linkTitle) { EmptyView() }
     }
 
     /// A service connected by its .env keys: they, a way to get one, then `extra`, in one card.
-    func keyGroup<Extra: View>(_ kind: SourceKind, _ title: String, _ detail: String, _ keys: [String], on: Bool, status: String = "", link: (String, String)?, @ViewBuilder extra: () -> Extra) -> some View {
+    func keyGroup<Extra: View>(_ kind: SourceKind, _ title: String, _ detail: String, _ keys: [String], on: Bool, status: String = "", link: (String, String)?, linkTitle: String = "Get a key", @ViewBuilder extra: () -> Extra) -> some View {
         VStack(alignment: .leading, spacing: 0) {
             SourceHeader(kind: kind, title: title, detail: detail, connected: on, status: status)
             SSection(title: "") {
                 ForEach(keys.compactMap { env.entry($0) }, id: \.self) { EnvField(env: env, e: $0) }
                 if !on, let link {
-                    SRow(title: "Get a key", detail: link.0) {
+                    SRow(title: linkTitle, detail: link.0) {
                         Button { openURL(link.1) } label: { Label("Open", systemImage: "arrow.up.right") }.buttonStyle(LButton())
                     }
                 }

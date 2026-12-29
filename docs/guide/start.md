@@ -33,7 +33,7 @@ The server keeps running when the app is closed, and restarts if it stops. If th
 
 Bridge uses the logins already on your Mac and never asks for a password.
 
-- **GitHub**: run `gh auth login` in a terminal. Settings › Feeds › GitHub then says "Signed in with gh". Bridge reads and opens pull requests as that account.
+- **GitHub**: press **Log in** in Settings › Feeds › GitHub, which runs `gh auth login` in a terminal (or run it yourself). It then says "Signed in as @you". Bridge reads and opens pull requests as that account.
 - **Claude Code**: run `claude` once and log in.
 - **Other agents**: log in to each one's CLI.
 

@@ -6,8 +6,8 @@ Bridge reads Slack as you, with a user token. There's no bot: nothing to invite 
 
 Slack only issues tokens to an app, so you create a small one once and install it to yourself:
 
-1. Open [api.slack.com/apps](https://api.slack.com/apps) and choose **Create New App › From a manifest**.
-2. Pick your workspace and paste Bridge's manifest, [`docs/manifest.json`](../manifest.json) in Bridge's folder.
+1. In Settings › Feeds › Slack, press **Create the Slack app**. Slack's own Create an app page opens with Bridge's manifest ([`docs/manifest.json`](../manifest.json) in Bridge's folder) filled in.
+2. Pick your workspace and create it.
 3. Choose **Install to Workspace** and allow it. Some workspaces need an admin to approve new apps first; it's then approved once, for you.
 4. Copy the **User OAuth Token** (`xoxp-…`) from **OAuth & Permissions**.
 5. In Bridge, paste it in Settings › Feeds › Slack, then **Save & restart**.
