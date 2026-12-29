@@ -2590,6 +2590,8 @@ test("a worktree another task holds isn't cleaned up through a chat whose meta n
 
 test("relay: one switch per project; Bridge takes the recommended option, the orchestrator runs the rest, both logged in Activity, never asked", async () => {
   // Outcomes go to the orchestrator of the task's project (the scratch repo's).
+  // Earlier tests give the same orchestrator turns: count only this test's.
+  const logFrom = fs.existsSync(ENV.STUB_LOG) ? fs.readFileSync(ENV.STUB_LOG, "utf8").trim().split("\n").length : 0;
   const project = await relay(true);
   const orch = `orchestrator-${project.id}`;
   const relays = async () => ((await api("GET", `/api/runs/${orch}`)).run || { messages: [] }).messages.filter((m) => m.role === "relay").length;
@@ -2684,7 +2686,7 @@ test("relay: one switch per project; Bridge takes the recommended option, the or
     await waitFor(async () => (await api("GET", `/api/runs/${orch}`)).run.messages.some((m) => m.role === "relay" && m.text.startsWith("[harness] BRIEF")), 10000, "brief turn");
     await waitFor(idle(orch), 10000, "orchestrator idle");
     // Its next turn (here the relay turn queued before the switch) says so, once.
-    const turns = fs.readFileSync(ENV.STUB_LOG, "utf8").trim().split("\n").map(JSON.parse).filter((l) => l.prompt && l.env && l.env.BRIDGE_TASK_ID === orch);
+    const turns = fs.readFileSync(ENV.STUB_LOG, "utf8").trim().split("\n").slice(logFrom).map(JSON.parse).filter((l) => l.prompt && l.env && l.env.BRIDGE_TASK_ID === orch);
     assert.equal(turns.filter((l) => /\(Bridge: relay changed\. Relay is off: workers' outcomes go to Alex's Inbox, not to you\.\)/.test(l.prompt)).length, 1);
   } finally {
     await relay(false);
