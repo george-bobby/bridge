@@ -586,6 +586,8 @@ function launch(run, { prompt: ask, kind, config, label, sender }) {
     model: agent === "claude" ? model : tuned.model || "default",
     // The Claude session this turn runs in: a later retry or fork cuts a copy of it.
     ...(agent === "claude" ? { session: run.sessionId } : {}),
+    // The window Claude runs in, from the catalog, until its result says: the meter fills against it mid-turn.
+    ...(agent === "claude" && (tuned.compact || tuned.window) ? { contextWindow: tuned.compact || tuned.window } : {}),
     workdir,
     // Stamped so the turn footer can say what this particular job ran with —
     // the chat's settings may well have moved on by the time you read it back.
@@ -784,7 +786,7 @@ function launchAgent(run, { agent, opts, tuned, workdir, reply, prompt, kind, ro
   } catch {}
   const turn = { workdir, sessionId, permissionMode: opts.permissionMode, model: tuned.model, effort: agent === "codex" ? tuned.effort : "", tier: tuned.tier, window: agent === "codex" ? tuned.window : 0, memoryDir, taskDir: dir, compact: kind === "compact" };
   const cmd = agents.command(agent, turn);
-  const child = spawn(cmd.bin, cmd.args, { cwd: workdir, stdio: ["pipe", "pipe", "pipe"], env: sessionEnv(run, role) });
+  const child = spawn(cmd.bin, cmd.args, { cwd: workdir, stdio: ["pipe", "pipe", "pipe"], env: { ...sessionEnv(run, role), ...cmd.env } });
 
   // The translated stream wire() reads, and a `close` that waits for it: the
   // child can exit before the last translated line has been consumed.
@@ -2349,6 +2351,8 @@ function wire(child, runId, msgId, kind, gate = null) {
       if (owner) owner.session = ev.session_id;
       commit((m, run) => {
         run.agentSessions = { ...(run.agentSessions || {}), [ev.bridgeAgent]: ev.session_id };
+        // The session this reply ran in, as Claude's are stamped: the meter reads no reading across sessions.
+        m.session = ev.session_id;
       });
       return;
     }

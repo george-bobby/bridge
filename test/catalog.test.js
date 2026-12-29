@@ -172,6 +172,20 @@ test("a chat's effort and fast mode reach each agent its own way", async () => {
   assert.equal(devin[devin.indexOf("--model") + 1], "swe-2-1-medium-lightning");
 });
 
+test("a Cursor turn's window is what Cursor's model list calls the id that ran, not its stream's shorter name", async () => {
+  await catalog();
+  const window = (model, shown) => {
+    const ad = adapter("cursor", { model });
+    ad.line(JSON.stringify({ type: "system", subtype: "init", session_id: "c1", model: shown }));
+    const end = ad.line(JSON.stringify({ type: "result", subtype: "success", result: "", usage: {} })).at(-1);
+    return Object.values(end.modelUsage || {}).map((m) => m.contextWindow)[0] || 0;
+  };
+  assert.equal(window("claude-opus-5-5-max-fast", "Claude Opus 5.5"), 1000000, "listed as Claude Opus 5.5 1M Max Fast");
+  assert.equal(window("gpt-5.3-codex-low", "Codex 5.3"), 200000);
+  assert.equal(window("", "Claude Sonnet 4.6 1M Thinking"), 1000000, "Cursor's own default: the stream's name is all there is");
+  assert.equal(window("auto", "Auto"), 0, "Auto runs whichever model it picks: no window to claim");
+});
+
 test("a model a worker is pinned to must be one its agent lists: a model's id or a variant's, else refused with the ones it has", async () => {
   await catalog();
   assert.equal(await checkModel("devin", "swe-2.1"), "swe-2.1");

@@ -472,6 +472,27 @@ test("Cursor streams text and thinking as deltas; one model call's prompt is the
   const many = run("Composer 2.5", true).at(-1);
   assert.equal(many.context, undefined, "with tools the sum spans several calls");
   assert.deepEqual(Object.values(many.modelUsage), [{ contextWindow: 200000 }]);
+  assert.equal(Object.keys(run("Auto", false).at(-1).modelUsage || {}).length, 0, "Auto picks a model per request: no window to claim");
+});
+
+test("Cursor's own usage per model call is the meter's: each call's prompt mid-turn, never the turn's sum", () => {
+  assert.deepEqual(agents.command("cursor", { workdir: "/w" }).env, { CURSOR_EMIT_MODEL_CALL_USAGE: "1" }, "asked for, as cursor-agent only says it then");
+  const ad = agents.adapter("cursor", { model: "claude-opus-5-5-medium" });
+  const feed = (...evs) => evs.flatMap((e) => ad.line(JSON.stringify(e)));
+  const call = (id, prompt, cached) => ({ type: "usage", subtype: "model_call", model_call_id: id, usage: { inputTokens: prompt - cached, outputTokens: 40, cacheReadTokens: cached, cacheWriteTokens: 0 }, session_id: "c1" });
+  feed({ type: "system", subtype: "init", session_id: "c1", model: "Claude Opus 5 1M" });
+  const deltas = [];
+  for (const [i, prompt] of [41000, 52000, 63000].entries()) {
+    feed({ type: "tool_call", subtype: "started", call_id: `t${i}`, tool_call: { shellToolCall: { args: { command: "ls" } } }, model_call_id: `mc${i}` });
+    deltas.push(...streamed(feed(call(`mc${i}`, prompt, prompt - 1000)), "message_delta"));
+  }
+  assert.deepEqual(streamed(feed(call("mc1", 52000, 51000)), "message_delta"), [], "a call said twice counts once");
+  assert.deepEqual(deltas.map((e) => e.usage.input_tokens + e.usage.cache_read_input_tokens + e.usage.cache_creation_input_tokens), [41000, 52000, 63000]);
+  assert.deepEqual(deltas.map((e) => e.context_window), [1000000, 1000000, 1000000], "its window rides with each call, as Devin's does");
+  const result = feed({ type: "result", subtype: "success", result: "done", usage: { inputTokens: 3000, outputTokens: 120, cacheReadTokens: 153000, cacheWriteTokens: 0 } }).at(-1);
+  assert.equal(result.context, undefined, "the stream already said the last call's prompt");
+  assert.deepEqual(result.usage, { input_tokens: 3000, output_tokens: 120, cache_read_input_tokens: 153000, cache_creation_input_tokens: 0 }, "the turn's sum is still what it cost");
+  assert.deepEqual(feed(call("mc9", 70000, 69000)), [], "a call reported after the result changes nothing");
 });
 
 test("Cursor's to-dos (updateTodos, TODO_STATUS_*) reach the task list as TodoWrite's", () => {

@@ -820,12 +820,32 @@ function cursor() {
       process.exit(1);
     }
     const d = turnDirectives(prompt);
-    const model = process.argv.includes("--model") ? process.argv[process.argv.indexOf("--model") + 1] : "Auto";
-    out({ type: "system", subtype: "init", session_id: `cu-${process.pid}`, model });
+    const id = process.argv.includes("--model") ? process.argv[process.argv.indexOf("--model") + 1] : "auto";
+    // Its init names the model as its list does, less the "1M" (as the real one's can).
+    const line = MODELS.cursor.split("\n").find((l) => l.startsWith(`${id} - `));
+    const listed = line ? line.slice(id.length + 3).replace(/ \(default\)$/, "") : id;
+    // A session per process unless resumed, as the real one keeps its id on --resume.
+    const session_id = process.argv.includes("--resume") ? process.argv[process.argv.indexOf("--resume") + 1] : `cu-${process.pid}`;
+    out({ type: "system", subtype: "init", session_id, model: listed.replace(/ 1M\b/, "") });
     if (d.wait) await sleep(Number([].concat(d.wait)[0]) * 1000);
     if (d.report && process.env.BRIDGE_REPORT) writeReport([].concat(d.report)[0], d);
-    out({ type: "assistant", model_call_id: "mc1", message: { role: "assistant", content: [{ type: "text", text: "Cursor stub turn done." }] } });
-    out({ type: "result", subtype: "success", is_error: false, result: "Cursor stub turn done.", duration_ms: 5, usage: { inputTokens: 10, outputTokens: 5 } });
+    // stub:calls=<n>: n model calls, each but the last running a command; with
+    // CURSOR_EMIT_MODEL_CALL_USAGE each ends with its usage (input without the
+    // cached part), its prompt 10k bigger than the last; without, only the sum.
+    const n = Math.max(1, Number([].concat(d.calls || 1)[0]) || 1);
+    const sum = { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 };
+    for (let i = 1; i <= n; i++) {
+      const call = `mc${i}`;
+      if (i < n) {
+        const tool = { shellToolCall: { args: { command: `ls ${i}` } } };
+        out({ type: "tool_call", subtype: "started", call_id: `tc${i}`, tool_call: tool, model_call_id: call, session_id });
+        out({ type: "tool_call", subtype: "completed", call_id: `tc${i}`, tool_call: { shellToolCall: { ...tool.shellToolCall, result: { success: { stdout: "a.txt" } } } }, model_call_id: call, session_id });
+      } else out({ type: "assistant", model_call_id: call, message: { role: "assistant", content: [{ type: "text", text: "Cursor stub turn done." }] }, session_id });
+      const u = { inputTokens: 10, outputTokens: 5, cacheReadTokens: n > 1 ? 30000 + 10000 * (i - 1) : 0, cacheWriteTokens: 0 };
+      for (const k of Object.keys(sum)) sum[k] += u[k];
+      if (process.env.CURSOR_EMIT_MODEL_CALL_USAGE === "1") out({ type: "usage", subtype: "model_call", model_call_id: call, usage: u, session_id });
+    }
+    out({ type: "result", subtype: "success", is_error: false, result: "Cursor stub turn done.", duration_ms: 5, usage: sum });
   });
 }
 
@@ -859,7 +879,7 @@ const MODELS = {
     ],
   },
   codex: { models: ["gpt-5", "gpt-6-luna"].map((slug) => ({ slug, display_name: slug, supported_reasoning_levels: ["low", "medium", "high", "max", "ultra"].map((effort) => ({ effort })), service_tiers: [{ id: "priority", name: "Fast" }], context_window: 272000, max_context_window: 872000 })) },
-  cursor: "auto - Auto\nclaude-opus-5-5-medium - Claude Opus 5.5 (default)\nclaude-opus-5-5-max - Claude Opus 5.5 Max\n",
+  cursor: "auto - Auto\nclaude-opus-5-5-medium - Claude Opus 5.5 1M (default)\nclaude-opus-5-5-max - Claude Opus 5.5 1M Max\n",
 };
 
 if (process.env.STUB_SUGGEST) {
