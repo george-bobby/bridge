@@ -1750,7 +1750,6 @@ struct ComposePage: View {
     @StateObject private var fast = Box(false)
     @StateObject private var window = Box("")
     @StateObject private var mode = Box("bypassPermissions")
-    @StateObject private var projectOpen = Box(false)
     @StateObject private var git = Box<JSON>(.null)
     @StateObject private var workspace = Box("worktree")
     @StateObject private var base = Box("")
@@ -1876,18 +1875,9 @@ struct ComposePage: View {
 
     var header: some View {
         HStack(spacing: 8.z) {
-            Button { projectOpen.v.toggle() } label: {
-                PickerChip(text: model.project(project.v)?.name ?? "Project", open: projectOpen.v) {
-                    if let p = model.project(project.v) { ProjectBadge(project: p, size: 14) }
-                }
-            }
-            .buttonStyle(Pressable())
-            .help(model.project(project.v)?.path ?? "Project")
-            .tourAnchor("compose.project")
-            .popover(isPresented: $projectOpen.v, arrowEdge: .bottom) {
-                ProjectPanel(current: project.v) { id in projectOpen.v = false; project.v = id } add: { projectOpen.v = false; model.addProject() }
-                    .environment(model)
-            }
+            ProjectPicker(current: project.v) { project.v = $0 }
+                .help(model.project(project.v)?.path ?? "Project")
+                .tourAnchor("compose.project")
             Spacer()
             // Carry on a chat from Claude Code, Codex, Cursor or Devin in this project.
             Button { model.openImport(into: project.v) } label: {

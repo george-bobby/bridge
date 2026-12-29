@@ -43,7 +43,6 @@ struct ImportSheet: View {
     @StateObject private var preview = Box(JSON.null)
     /// Only chats that ran in the target project's checkout or its worktrees (opt-in).
     @StateObject private var scoped = Box(false)
-    @StateObject private var projectOpen = Box(false)
     @FocusState private var focused: Bool
 
     var target: Project? { model.project(model.importProject) }
@@ -98,15 +97,8 @@ struct ImportSheet: View {
                 Text("Import a chat").font(T.ui(15, .semibold))
                 Spacer()
                 Text("Into").font(T.ui(12)).foregroundStyle(T.text3)
-                Button { projectOpen.v.toggle() } label: {
-                    PickerChip(text: target?.name ?? "Default", open: projectOpen.v) { if let t = target { ProjectBadge(project: t, size: 14) } }
-                }
-                .buttonStyle(Pressable())
-                .help("The project to file it under")
-                .popover(isPresented: $projectOpen.v, arrowEdge: .bottom) {
-                    ProjectPanel(current: model.importProject) { id in projectOpen.v = false; model.importProject = id } add: { projectOpen.v = false; model.addProject() }
-                        .environment(model)
-                }
+                ProjectPicker(current: model.importProject, name: target?.name ?? "Default") { model.importProject = $0 }
+                    .help("The project to file it under")
                 IconButton(icon: "xmark", help: "Close (Esc)") { model.importOpen = false }
             }
             HStack(spacing: 10.z) {

@@ -206,6 +206,28 @@ struct ArchivedToggle: View {
 
 // MARK: - Popover pieces
 
+/// A project chip that opens the project list (Add project at its foot).
+struct ProjectPicker: View {
+    @Environment(AppModel.self) var model
+    let current: String
+    /// The chip's text; the project's name, else "Project".
+    var name: String? = nil
+    let pick: (String) -> Void
+    @StateObject private var open = Box(false)
+
+    var body: some View {
+        let p = model.project(current)
+        Button { open.v.toggle() } label: {
+            PickerChip(text: name ?? p?.name ?? "Project", open: open.v) { if let p { ProjectBadge(project: p, size: 14) } }
+        }
+        .buttonStyle(Pressable())
+        .popover(isPresented: $open.v, arrowEdge: .bottom) {
+            ProjectPanel(current: current) { id in open.v = false; pick(id) } add: { open.v = false; model.addProject() }
+                .environment(model)
+        }
+    }
+}
+
 struct PopLabel: View {
     let text: String
     init(_ text: String) { self.text = text }

@@ -99,13 +99,7 @@ struct MemoryView: View {
     }
 
     var projectPicker: some View {
-        Button { projectOpen.v.toggle() } label: {
-            PickerChip(text: model.project(model.memoryProject)?.name ?? "Project", open: projectOpen.v) {
-                if let p = model.project(model.memoryProject) { ProjectBadge(project: p, size: 14) }
-            }
-        }
-        .buttonStyle(Pressable())
-        .popover(isPresented: $projectOpen.v, arrowEdge: .bottom) { projectPanel }
+        ProjectPicker(current: model.memoryProject) { switchProject($0); model.memoryTab = "memories" }
     }
 
     /// A chat that reads this project's memory and proposes deletes, trims,
