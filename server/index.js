@@ -1343,7 +1343,8 @@ async function handle(req, res) {
     // The session's working folder: what changed, per-file diffs, and the
     // commit / push / PR actions you take on them from the app. An
     // orchestrator's is its project's checkout, with the graph, fetch, pull
-    // (fast-forward only) and sync of a Source Control view.
+    // (fast-forward only) and sync of a Source Control view. Whatever reaches
+    // Git or GitHub runs as the chat's project's GitHub account, if it has one.
     if (["changes", "diff", "commit", "push", "pr", "graph", "show", "fetch", "pull", "sync"].includes(verb)) {
       const changes = env.demo ? require("./demo").changes : require("./changes");
       try {
@@ -1353,24 +1354,24 @@ async function handle(req, res) {
         const project = run.kind === "orchestrator" ? projects.get(run.project) : null;
         const dir = env.demo ? (project ? require("./demo").REPO : meta.worktree) || "" : project && project.path && fs.existsSync(project.path) ? project.path : meta.worktree && fs.existsSync(meta.worktree) ? meta.worktree : jobs.resolveWorkdir(run);
         const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
+        const account = (projects.get(projects.of(run, meta)) || {}).github || null;
         if (req.method === "GET" && verb === "pr") {
-          const account = (projects.get(projects.of(run, meta)) || {}).github;
           return sendJson(res, 200, { ok: true, ...(await changes.activity(url.searchParams.get("url") || store.prLinks(run, meta)[0], { refresh: url.searchParams.get("refresh") === "1", account })) });
         }
         if (req.method === "GET" && verb === "changes") return sendJson(res, 200, { ok: true, ...(await changes.status(dir)) });
         if (req.method === "GET" && verb === "diff") return sendJson(res, 200, { ok: true, diff: await changes.diff(dir, url.searchParams.get("file")) });
         if (req.method === "GET" && verb === "graph") return sendJson(res, 200, { ok: true, ...(await changes.graph(dir, url.searchParams.get("limit"))) });
         if (req.method === "GET" && verb === "show") return sendJson(res, 200, { ok: true, diff: await changes.show(dir, url.searchParams.get("sha")) });
-        if (req.method === "POST" && verb === "commit") return sendJson(res, 200, { ok: true, ...(await changes.commit(dir, body.message)) });
+        if (req.method === "POST" && verb === "commit") return sendJson(res, 200, { ok: true, ...(await changes.commit(dir, body.message, account)) });
         if (req.method === "POST" && (verb === "push" || verb === "sync")) {
-          const out = await (verb === "push" ? changes.push(dir) : changes.sync(dir));
+          const out = await (verb === "push" ? changes.push(dir, account) : changes.sync(dir, account));
           sources.prChanged(store.prLinks(run, meta));
           return sendJson(res, 200, { ok: true, ...out });
         }
-        if (req.method === "POST" && verb === "fetch") return sendJson(res, 200, { ok: true, ...(await changes.fetchRemote(dir)) });
-        if (req.method === "POST" && verb === "pull") return sendJson(res, 200, { ok: true, ...(await changes.pull(dir)) });
+        if (req.method === "POST" && verb === "fetch") return sendJson(res, 200, { ok: true, ...(await changes.fetchRemote(dir, account)) });
+        if (req.method === "POST" && verb === "pull") return sendJson(res, 200, { ok: true, ...(await changes.pull(dir, account)) });
         if (req.method === "POST" && verb === "pr") {
-          const prUrl = await changes.openPr(dir, body);
+          const prUrl = await changes.openPr(dir, body, account);
           const fresh = store.loadRun(id);
           fresh.prUrl = prUrl;
           store.saveRun(fresh);

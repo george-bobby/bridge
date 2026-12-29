@@ -10,8 +10,8 @@ struct ProjectAutomation: View {
     @StateObject private var picked = Box("default")
     /// Switches flipped here, shown until the server's copy catches up.
     @StateObject private var pending = Box([String: Bool]())
-    /// The accounts `gh` is logged in to (`/api/github/accounts`).
-    @StateObject private var accounts = Box([JSON]())
+    /// The accounts `gh` is logged in to (`/api/github/accounts`), nil until read.
+    @StateObject private var accounts = Box<[JSON]?>(nil)
     @ObservedObject private var mcp = MCPStore.shared
 
     static let toggles: [(key: String, title: String, detail: String, on: Bool)] = [
@@ -119,10 +119,13 @@ struct ProjectAutomation: View {
 
     /// GitHub account (commits, gh and pushes) and Linear team for the project.
     @ViewBuilder func identityRows(_ p: Project) -> some View {
-        if Prefs.hit(q, "project settings github account commit push gh") {
-            SRow(title: "GitHub account", detail: "For commits, pushes and gh. Your active account stays.") {
-                SSelect(value: p.j["github"]["login"].string, choices: githubChoices(p)) { v in
-                    Task { await model.updateProject(p.id, ["github": v]) }
+        if Prefs.hit(q, "project settings github account commit push pull fetch gh default") {
+            SRow(title: "GitHub account", detail: githubDetail(p), tint: githubMissing(p) ? T.red : nil) {
+                SSelect(value: githubValue(p.j["github"]), choices: githubChoices(p)) { v in
+                    guard v != githubValue(p.j["github"]) else { return }
+                    let a = ghAccounts.first { githubValue($0) == v }
+                    let pick: Any = a.map { ["login": $0["login"].string, "host": $0["host"].string] as Any } ?? ""
+                    Task { await model.updateProject(p.id, ["github": pick]) }
                 }
             }
         }
@@ -135,11 +138,33 @@ struct ProjectAutomation: View {
         }
     }
 
+    /// An account as a choice: "login@host" (`""` is Default), shown as the login, with its host off github.com.
+    func githubValue(_ a: JSON) -> String {
+        a["login"].string.isEmpty ? "" : "\(a["login"].string)@\(a["host"].string.isEmpty ? "github.com" : a["host"].string)"
+    }
+    func githubName(_ a: JSON) -> String {
+        let host = a["host"].string
+        return host.isEmpty || host == "github.com" ? a["login"].string : "\(a["login"].string) · \(host)"
+    }
+    var ghAccounts: [JSON] { accounts.v ?? [] }
+    /// The project's account isn't one gh is signed in to: its Git and GitHub work stops (server/accounts.js).
+    func githubMissing(_ p: Project) -> Bool {
+        let cur = githubValue(p.j["github"])
+        return accounts.v != nil && !cur.isEmpty && !ghAccounts.contains { githubValue($0) == cur }
+    }
+
+    func githubDetail(_ p: Project) -> String {
+        let login = p.j["github"]["login"].string
+        if login.isEmpty { return "Default: gh's active account and your Git settings. Pick one to use it in this project only." }
+        if githubMissing(p) { return "gh isn't signed in to \(login): pushes, pulls and PRs here stop until you run gh auth login." }
+        return "Commits, pushes, pulls, PRs and gh here run as \(login) only. gh's active account stays."
+    }
+
     func githubChoices(_ p: Project) -> [(String, String)] {
-        var out: [(String, String)] = [("", "Default (gh's active account)")]
-        for a in accounts.v { out.append((a["login"].string, a["login"].string)) }
-        let cur = p.j["github"]["login"].string
-        if !cur.isEmpty && !out.contains(where: { $0.0 == cur }) { out.append((cur, cur)) }
+        let active = ghAccounts.first { $0["active"].bool && $0["host"].string == "github.com" }
+        var out: [(String, String)] = [("", active.map { "Default (gh's active account, \($0["login"].string))" } ?? "Default (gh's active account)")]
+        for a in ghAccounts { out.append((githubValue(a), githubName(a))) }
+        if githubMissing(p) { out.append((githubValue(p.j["github"]), "\(githubName(p.j["github"])) (not signed in)")) }
         return out
     }
 

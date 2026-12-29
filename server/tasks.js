@@ -20,6 +20,8 @@ const crypto = require("crypto");
 const { execFile } = require("child_process");
 
 const env = require("./env");
+const accounts = require("./accounts");
+const projects = require("./projects");
 const { safeId } = require("./store");
 const { readJson, writeAtomic, writeJson } = require("./text");
 const { marked } = require("./relay");
@@ -630,9 +632,9 @@ function parseSince(s) {
 
 /* -------------------------------------------------------------- worktrees */
 
-function git(args, cwd, timeout = 60000) {
+function git(args, cwd, timeout = 60000, extra = {}) {
   return new Promise((resolve, reject) => {
-    execFile("git", args, { cwd, timeout, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
+    execFile("git", args, { cwd, timeout, maxBuffer: 8 * 1024 * 1024, env: { ...process.env, ...extra } }, (err, stdout, stderr) => {
       if (err) reject(new Error(`git ${args.join(" ")}: ${String(stderr || err.message).trim().split("\n").slice(-2).join(" ")}`));
       else resolve(String(stdout).trim());
     });
@@ -709,11 +711,14 @@ async function createWorktree(where, checked = null) {
   const { base, via, picked } = checked || (await checkWorktree(where));
   const { repo, branch, unique = false } = where;
   let from = picked || base;
+  // As the repo's project's GitHub account: one gh can't sign in as stops
+  // here with the reason, rather than fetching as another or going stale.
+  const as = await accounts.gitEnv((projects.get(projects.of({}, { repo })) || {}).github, repo, [via]);
   // Fresh base: fetch it, and branch from the remote copy so a stale local
   // copy never leaks into the task. No remote (scratch repos) or a branch
   // that only exists here: branch from what was picked, if it's there.
   try {
-    await git(["fetch", "--quiet", "--", via, base], repo, 120000);
+    await git(["fetch", "--quiet", "--", via, base], repo, 120000, as);
     from = `${via}/${base}`;
   } catch {
     if (picked) await git(["rev-parse", "--verify", "--quiet", `${from}^{commit}`], repo).catch(() => {

@@ -34,6 +34,7 @@ const fs = require("fs");
 const path = require("path");
 
 const env = require("./env");
+const accounts = require("./accounts");
 const versions = require("./versions");
 const store = require("./store");
 const jobs = require("./jobs");
@@ -380,13 +381,15 @@ async function merge(taskId, { by = "", gh = ghJson } = {}) {
   const on = covered(taskId, meta);
   const early = (!on && relay.mergeRefusal(false)) || (!url && "the task has no PR");
   if (early) return refuse(early);
-  const pr = await gh(["pr", "view", url, "--json", "state,isDraft,mergeable,headRefName,isCrossRepository,statusCheckRollup,number"]);
+  // As the task's project's GitHub account, if it has one.
+  const as = await accounts.ghEnv((projects.get(projects.of(store.loadRun(taskId) || {}, meta)) || {}).github);
+  const pr = await gh(["pr", "view", url, "--json", "state,isDraft,mergeable,headRefName,isCrossRepository,statusCheckRollup,number"], { env: as });
   const why = relay.mergeRefusal(on, { pr }) || (await notOwnPr(meta, url, pr));
   if (why) return refuse(why);
   // A merge commit where the repo allows one, else squash, else rebase.
   const base = (url.match(/github\.com\/([^/]+\/[^/]+)\/pull\//) || [])[1];
-  const allows = base ? await gh(["repo", "view", base, "--json", "mergeCommitAllowed,squashMergeAllowed"]).catch(() => ({})) : {};
-  await gh(["pr", "merge", url, allows.mergeCommitAllowed === false ? (allows.squashMergeAllowed === false ? "--rebase" : "--squash") : "--merge"], { raw: true });
+  const allows = base ? await gh(["repo", "view", base, "--json", "mergeCommitAllowed,squashMergeAllowed"], { env: as }).catch(() => ({})) : {};
+  await gh(["pr", "merge", url, allows.mergeCommitAllowed === false ? (allows.squashMergeAllowed === false ? "--rebase" : "--squash") : "--merge"], { raw: true, env: as });
   require("./sources").prChanged([url]);
   tasks.writeMeta(taskId, { status: "merged", mergedAt: now() });
   log(`merged ${url}`, { taskId, by: by || "bridge" });
@@ -442,10 +445,10 @@ function repoKey(remote) {
   return host && m ? `${host === "ssh.github.com" ? "github.com" : host}/${m[1]}/${m[2]}`.toLowerCase() : "";
 }
 
-function ghJson(args, { raw = false } = {}) {
+function ghJson(args, { raw = false, env: extra = {} } = {}) {
   return new Promise((resolve, reject) =>
     // launchd's bare PATH has no gh: the login shell's PATH or EXTRA_PATH names where it lives.
-    require("child_process").execFile(env.ghBin(), args, { encoding: "utf8", timeout: 60000, env: env.childEnv() }, (err, out, errOut) => {
+    require("child_process").execFile(env.ghBin(), args, { encoding: "utf8", timeout: 60000, env: env.childEnv(extra) }, (err, out, errOut) => {
       if (err) return reject(new Error(String(errOut || err.message).trim().split("\n").pop()));
       if (raw) return resolve(out);
       try {

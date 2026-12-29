@@ -1,8 +1,9 @@
 /**
  * The GitHub accounts `gh` is logged in to, so a project can commit and push
  * as one of them (Settings › Projects). Tokens are only ever read into a
- * session's environment (GH_TOKEN); they are never returned or logged, and
- * gh's active account is never switched.
+ * child's environment (GH_TOKEN); they are never returned or logged, and
+ * gh's active account is never switched. A project with an account does all
+ * its Git and GitHub work as it, or stops and says why: never as another.
  *
  * `BRIDGE_GH` points at another gh binary (the tests' fake).
  */
@@ -87,8 +88,8 @@ async function tokenFor(login, host = "github.com") {
 
 /**
  * What a project stores for an account: login, host and the commit identity
- * (profile name, else the login; public email, else the noreply address).
- * Throws when gh isn't logged in to that account.
+ * (profile name, else the login; GitHub's noreply address, never the profile's
+ * email). Throws when gh isn't logged in to that account.
  */
 async function profile(login, host = "github.com") {
   const known = (await list({ refresh: true })).find((a) => a.login === login && a.host === host);
@@ -100,37 +101,108 @@ async function profile(login, host = "github.com") {
   try {
     u = JSON.parse(out || "{}") || {};
   } catch {}
-  const noreply = u.id ? `${u.id}+${login}@users.noreply.${host}` : `${login}@users.noreply.${host}`;
-  return { login, host, name: u.name || login, email: u.email || noreply };
+  return { login, host, name: u.name || login, email: u.id ? `${u.id}+${login}@users.noreply.${host}` : `${login}@users.noreply.${host}` };
+}
+
+/** An account's commit identity: its name and GitHub's noreply address, never a personal one. */
+function ident(account) {
+  const host = account.host || "github.com";
+  const name = account.name || account.login;
+  const email = String(account.email || "").toLowerCase().endsWith(`@users.noreply.${host}`) ? account.email : `${account.login}@users.noreply.${host}`;
+  return { GIT_AUTHOR_NAME: name, GIT_AUTHOR_EMAIL: email, GIT_COMMITTER_NAME: name, GIT_COMMITTER_EMAIL: email };
 }
 
 /**
+ * gh and git on one token, for its host only: gh reads GH_TOKEN (and
+ * GH_ENTERPRISE_TOKEN off github.com), git's https asks gh (that host's other
+ * helpers dropped, as `gh auth setup-git` writes it), and an ssh address in
+ * GitHub's default form (`git@host:`, `ssh://git@host/`), which signs in with
+ * whatever key ssh offers, is read as https. A longer insteadOf of your own
+ * (a certificate's `org-<id>@host:`) still wins: git takes the longest match.
+ */
+function signIn(t, host) {
+  const config = [
+    [`credential.https://${host}.helper`, ""],
+    [`credential.https://${host}.helper`, `!"${gh()}" auth git-credential`],
+    [`url.https://${host}/.insteadOf`, `git@${host}:`],
+    [`url.https://${host}/.insteadOf`, `ssh://git@${host}/`],
+  ];
+  return {
+    GH_TOKEN: t,
+    GH_HOST: host,
+    ...(host === "github.com" || host.endsWith(".ghe.com") ? {} : { GH_ENTERPRISE_TOKEN: t }),
+    GIT_TERMINAL_PROMPT: "0",
+    GIT_CONFIG_COUNT: String(config.length),
+    ...Object.fromEntries(config.flatMap(([k, v], i) => [[`GIT_CONFIG_KEY_${i}`, k], [`GIT_CONFIG_VALUE_${i}`, v]])),
+  };
+}
+
+// What gh and git get for an account gh is signed out of: a token GitHub refuses.
+const SIGNED_OUT = "signed-out";
+const unavailable = (a) => new Error(`This project's GitHub account, ${a.login}, isn't signed in to gh on ${a.host || "github.com"}, and Bridge won't use another one: run gh auth login, or pick an account in Settings › Projects.`);
+
+/**
  * Environment for a session in a project with an account: commits authored
- * and committed as it, gh and https git pushes on its token (git asks gh for
- * credentials, and gh prefers GH_TOKEN). An ssh remote still uses your keys.
+ * and committed as it, gh and git on its token. Without one (gh signed out of
+ * it), gh and git still get a token that GitHub refuses, so the session's
+ * GitHub work fails instead of running as gh's active account or your key.
  */
 function sessionEnv(account) {
   if (!account || !account.login) return {};
-  const out = {
-    GIT_AUTHOR_NAME: account.name || account.login,
-    GIT_AUTHOR_EMAIL: account.email || "",
-    GIT_COMMITTER_NAME: account.name || account.login,
-    GIT_COMMITTER_EMAIL: account.email || "",
-  };
-  const t = token(account.login, account.host || "github.com");
-  if (t) {
-    const host = account.host || "github.com";
-    Object.assign(out, {
-      GH_TOKEN: t,
-      GH_HOST: host,
-      GIT_CONFIG_COUNT: "2",
-      GIT_CONFIG_KEY_0: `credential.https://${host}.helper`,
-      GIT_CONFIG_VALUE_0: "",
-      GIT_CONFIG_KEY_1: `credential.https://${host}.helper`,
-      GIT_CONFIG_VALUE_1: `!"${gh()}" auth git-credential`,
-    });
+  const host = account.host || "github.com";
+  return { ...ident(account), ...signIn(token(account.login, host) || SIGNED_OUT, host) };
+}
+
+/** gh as a project's account (`{}` with none: gh's active one); throws when gh can't sign in as it. */
+async function ghEnv(account) {
+  if (!account || !account.login || env.demo) return {};
+  const host = account.host || "github.com";
+  const t = await tokenFor(account.login, host);
+  if (!t) throw unavailable(account);
+  return signIn(t, host);
+}
+
+/**
+ * Where a remote URL goes, for an account on `host`: "https" (its token signs
+ * in), "ssh" (git's default form: whatever key ssh offers) or "" (another
+ * host, or an SSH identity the remote names itself: a ~/.ssh/config alias or a
+ * certificate's `org-<id>@` user, kept as you set it up).
+ */
+function transport(url, host) {
+  const s = String(url || "").trim();
+  const web = /^https:\/\/(?:[^@/]+@)?([^/:]+)/i.exec(s);
+  if (web) return web[1].toLowerCase() === host.toLowerCase() ? "https" : "";
+  const ssh = /^ssh:\/\/(?:([^@/]+)@)?([^/:]+)/i.exec(s) || /^(?:([^@/:]+)@)?([^/:]+):(?!\/)/.exec(s);
+  return ssh && ssh[2].toLowerCase() === host.toLowerCase() && (!ssh[1] || ssh[1] === "git") ? "ssh" : "";
+}
+
+const urlsOf = (dir, remote, push, extra) =>
+  new Promise((resolve) =>
+    execFile("git", ["remote", "get-url", ...(push ? ["--push"] : []), "--all", remote], { cwd: dir, timeout: 10000, env: { ...process.env, ...extra } }, (err, out) =>
+      resolve(err ? [] : String(out).split("\n").filter(Boolean)),
+    ),
+  );
+
+/**
+ * Environment for a Git command Bridge runs in `dir` for a project with
+ * `account`: commits as it, and `remotes` (the ones the command reaches)
+ * signed in as it. Throws, saying what to change, when one of them is on the
+ * account's host and gh can't sign in as it, or still goes over ssh with your
+ * default key. No account (Default): `{}`, git's own identity and sign-in.
+ */
+async function gitEnv(account, dir, remotes = []) {
+  if (!account || !account.login || env.demo) return {};
+  const host = account.host || "github.com";
+  const t = remotes.length ? await tokenFor(account.login, host) : "";
+  const out = { ...ident(account), ...(t ? signIn(t, host) : {}) };
+  for (const r of remotes) {
+    for (const url of (await Promise.all([false, true].map((push) => urlsOf(dir, r, push, out)))).flat()) {
+      const how = transport(url, host);
+      if (how && !t) throw unavailable(account);
+      if (how === "ssh") throw new Error(`${r} reaches ${host} over SSH (${url}) with whatever key ssh offers, not as ${account.login}, this project's GitHub account: give it an https address, or pick Default in Settings › Projects.`);
+    }
   }
   return out;
 }
 
-module.exports = { list, token, tokenFor, profile, sessionEnv };
+module.exports = { list, token, tokenFor, profile, sessionEnv, ghEnv, gitEnv, transport };

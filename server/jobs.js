@@ -418,13 +418,16 @@ function automationBlock(project) {
 }
 
 /** One line for a project's GitHub account and Linear team, or "". A "none"
- *  pick adds the no-Linear line instead of the team clause. */
+ *  pick adds the no-Linear line instead of the team clause; an account gh is
+ *  signed out of says that its GitHub work fails (accounts.sessionEnv). */
 function identityLine(project) {
   const g = project && project.github;
   const li = project && project.linear;
   if (!g && !li) return "";
   const parts = [
-    g && `commits, \`gh\` and pushes already run as GitHub \`${g.login}\` (don't switch gh accounts or set git user)`,
+    g && (env.demo || accounts.token(g.login, g.host || "github.com")
+      ? `commits, \`gh\` and pushes already run as GitHub \`${g.login}\` (don't switch gh accounts or set git user)`
+      : `commits run as GitHub \`${g.login}\`, but gh isn't signed in to it, so gh and pushes fail until ${env.slackUserName} runs \`gh auth login\` (say so under For you; never use another account)`),
     li && li !== "none" && `its Linear team is \`${li}\` (issues, keys and branch names)`,
   ].filter(Boolean);
   return [

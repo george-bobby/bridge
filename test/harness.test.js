@@ -426,6 +426,53 @@ test("a project's GitHub account and Linear team reach its workers", async () =>
   assert.doesNotMatch(fs.readFileSync(l2.argv[l2.argv.indexOf("--append-system-prompt-file") + 1], "utf8"), /- This project:/);
 });
 
+test("Source Control and new worktrees run as the chat's project's GitHub account, never gh's active one or another project's", async () => {
+  // Two projects on accounts gh holds (alex is its active one), and one on an account gh has since been signed out of.
+  const make = (name, origin) => {
+    const dir = path.join(tmp, name);
+    fs.mkdirSync(dir, { recursive: true });
+    git(["init", "-q", "-b", "main"], dir);
+    git(["-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "init"], dir);
+    git(["remote", "add", "origin", origin], dir);
+    return dir;
+  };
+  const dirs = { work: make("as-work", ORIGIN), mine: make("as-mine", ORIGIN), ghost: make("as-ghost", "https://github.com/acme/ghost.git") };
+  const ids = {};
+  for (const [k, dir] of Object.entries(dirs)) ids[k] = (await api("POST", "/api/projects", { path: dir })).project.id;
+  assert.equal((await api("POST", `/api/projects/${ids.work}`, { github: "alex-work" })).ok, true);
+  assert.deepEqual((await api("POST", `/api/projects/${ids.mine}`, { github: { login: "alex", host: "github.com" } })).project.github, { login: "alex", host: "github.com", name: "Alex Rivera", email: "7+alex@users.noreply.github.com" }, "the noreply address, not the profile's email");
+  const file = path.join(DATA, "projects.json");
+  fs.writeFileSync(file, JSON.stringify(JSON.parse(fs.readFileSync(file, "utf8")).map((p) => (p.id === ids.ghost ? { ...p, github: { login: "ghost", host: "github.com", name: "ghost", email: "" } } : p))));
+
+  const orch = {};
+  for (const k of Object.keys(dirs)) {
+    orch[k] = (await api("POST", `/api/projects/${ids[k]}/orchestrator`, {})).runId;
+    fs.writeFileSync(path.join(dirs[k], `${k}.txt`), `${k}\n`);
+    const r = await api("POST", `/api/runs/${orch[k]}/commit`, { message: `as ${k}` });
+    assert.equal(r.ok, true, r.error);
+  }
+  assert.deepEqual(Object.values(dirs).map((d) => git(["log", "-1", "--format=%an <%ae>"], d)), ["alex-work <42+alex-work@users.noreply.github.com>", "Alex Rivera <7+alex@users.noreply.github.com>", "ghost <ghost@users.noreply.github.com>"]);
+
+  // The signed-out one: whatever reaches GitHub stops with the reason, rather than running as alex.
+  const signedOut = /^This project's GitHub account, ghost, isn't signed in to gh on github\.com, and Bridge won't use another one/;
+  for (const [method, verb] of [["POST", "push"], ["POST", "fetch"], ["POST", "sync"], ["GET", "pr?url=https://github.com/acme/web/pull/7"]]) {
+    const r = await api(method, `/api/runs/${orch.ghost}/${verb}`, method === "POST" ? {} : undefined);
+    assert.equal(r.ok, false, verb);
+    assert.match(r.error, signedOut, verb);
+  }
+  const w = await api("POST", "/api/tasks", { repo: dirs.ghost, title: "a worker in it", brief: "Fetch its base first." });
+  assert.equal(w.ok, false, "no worktree fetched as another account");
+  assert.match(w.error, signedOut);
+  // A worker in its checkout still runs, told why its GitHub work fails, with a token GitHub refuses rather than alex's.
+  const local = await spawnTask("in its checkout", "Local work.\nstub:report=ready-for-review", { repo: dirs.ghost, workspace: "local" });
+  await waitFor(idle(local.taskId), 15000, "idle");
+  const line = stubLines(local.taskId).filter((l) => l.argv).pop();
+  assert.deepEqual([line.env.GH_TOKEN, line.env.GIT_AUTHOR_EMAIL], ["signed-out", "ghost@users.noreply.github.com"]);
+  assert.match(fs.readFileSync(line.argv[line.argv.indexOf("--append-system-prompt-file") + 1], "utf8"), /^- This project: commits run as GitHub `ghost`, but gh isn't signed in to it, so gh and pushes fail until Alex runs `gh auth login`/m);
+  for (const id of [...Object.values(orch), local.taskId]) await api("POST", `/api/runs/${id}/archive`, {});
+  for (const id of Object.values(ids)) await api("DELETE", `/api/projects/${id}`);
+});
+
 test("a project's \"none\" Linear pick strips its workers' Linear steps", async () => {
   const project = (await api("GET", "/api/projects")).projects.find((p) => !p.root);
   const saved = (await api("POST", `/api/projects/${project.id}`, { linear: "NONE" })).project;

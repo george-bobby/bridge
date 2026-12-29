@@ -45,6 +45,7 @@ Changes to `.env` (keys and overrides) apply when the server restarts: use **Sav
 The Details panel reads a chat's PR as its project's GitHub account (Settings › Projects), or, when the project has none, as each of gh's accounts in turn until one can see it, and says why when GitHub refuses:
 
 - **Can't see it**: that account has no access to the repo. Give the project an account that does, or log in to one with `gh auth login`.
+- **Isn't signed in to gh**: gh no longer holds the project's account. Run `gh auth login` for it, or pick another account in Settings › Projects. The same message stops a push, pull, fetch, pull request or new worktree in that project: Bridge never uses another account instead.
 - **IP allow list**: the organization only accepts requests from addresses it lists. If your allowed route is a `gh` wrapper, put its folder first on your login shell's `PATH`, then restart the server.
 
 ## A worker stopped
