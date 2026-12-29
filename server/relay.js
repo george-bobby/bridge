@@ -263,8 +263,6 @@ function live(on, { tool, input = {}, verdict = null, bypass = false, requiresUs
   return on ? { behavior: "allow" } : null;
 }
 
-/** Text as one line, for the log. */
-
 /** A plan's first line, for the log: ` "Add the store"`, or "". */
 function planTitle(plan) {
   const first = String(plan || "").split("\n").map((l) => l.replace(/^[\s#>*\d.)-]+/, "").trim()).find(Boolean);
