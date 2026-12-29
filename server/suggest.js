@@ -93,7 +93,7 @@ function promptFor(run, reply) {
 // Exact CLI ids, including variants. Never let an unknown id run at the
 // agent's default price (Devin silently falls back). Ask only this agent.
 const LIGHT = {
-  codex: ["gpt-5.4-nano", "gpt-5.4-mini", "gpt-6-luna", "gpt-5.6-luna"],
+  codex: ["gpt-6-luna", "gpt-5.6-luna"],
   cursor: ["gpt-5.4-nano-none", "gpt-5.4-nano-low", "gpt-5.4-mini-none", "gemini-3.8-flash-low"],
   devin: ["swe-2-flash-medium", "gpt-6-luna-none", "claude-haiku-5-5-low"],
 };
