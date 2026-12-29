@@ -16,18 +16,18 @@ const facts = {
   linear: { workspace: "acme", teams: [{ key: "WEB", name: "Web" }, { key: "MOB", name: "Mobile" }] },
   path: "/Users/x/.nvm/bin:/usr/bin",
 };
-const fresh = (raw = {}) => ({ raw: { githubLogin: "", branchPrefix: "", slackUserName: "", extraPath: "", ...raw } });
+const fresh = (raw = {}) => ({ raw: { githubLogin: "", slackUserName: "", extraPath: "", ...raw } });
 
 test("facts fill what .env left empty", () => {
   const e = id.apply(fresh(), facts);
-  assert.deepEqual([e.githubLogin, e.branchPrefix, e.slackUserName], ["octo", "octo", "Octo Cat"]);
+  assert.deepEqual([e.githubLogin, e.slackUserName], ["octo", "Octo Cat"]);
   assert.ok(e.extraPath.split(":").includes("/Users/x/.nvm/bin"), "the login shell's PATH is added");
 });
 
-test("connected identities win over old names without changing the branch prefix or shell", () => {
+test("connected identities win over old names without changing the shell", () => {
   // env.js has already set extraPath from EXTRA_PATH; apply leaves it alone.
-  const e = id.apply({ ...fresh({ githubLogin: "me", slackUserName: "Saved", branchPrefix: "ar", extraPath: "/only" }), extraPath: "/only" }, facts);
-  assert.deepEqual([e.githubLogin, e.slackUserName, e.branchPrefix, e.extraPath], ["octo", "Octo Cat", "ar", "/only"]);
+  const e = id.apply({ ...fresh({ githubLogin: "me", slackUserName: "Saved", extraPath: "/only" }), extraPath: "/only" }, facts);
+  assert.deepEqual([e.githubLogin, e.slackUserName, e.extraPath], ["octo", "Octo Cat", "/only"]);
   id.apply(e, {});
   assert.deepEqual([e.githubLogin, e.slackUserName], ["", "Saved"]);
 });
@@ -70,7 +70,7 @@ test("gh is the one your login shell runs: its PATH order wins over EXTRA_PATH's
 
 test("gh giving no answer keeps the cached login; gh saying signed out clears it", async () => {
   const env = require("../server/env");
-  const was = { gh: process.env.BRIDGE_GH, shell: process.env.SHELL, login: env.githubLogin, prefix: env.branchPrefix, slack: env.slackUserName };
+  const was = { gh: process.env.BRIDGE_GH, shell: process.env.SHELL, login: env.githubLogin, slack: env.slackUserName };
   const script = (n, body) => {
     const f = path.join(tmp, n);
     fs.writeFileSync(f, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
@@ -90,13 +90,13 @@ test("gh giving no answer keeps the cached login; gh saying signed out clears it
     assert.equal(env.githubLogin, "");
   } finally {
     for (const [k, v] of [["BRIDGE_GH", was.gh], ["SHELL", was.shell]]) v === undefined ? delete process.env[k] : (process.env[k] = v);
-    Object.assign(env, { githubLogin: was.login, branchPrefix: was.prefix, slackUserName: was.slack });
+    Object.assign(env, { githubLogin: was.login, slackUserName: was.slack });
   }
 });
 
 test("nothing known: the old defaults", () => {
   const e = id.apply(fresh(), {});
-  assert.deepEqual([e.branchPrefix, e.slackUserName], ["task", "the user"]);
+  assert.equal(e.slackUserName, "the user");
 });
 
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));

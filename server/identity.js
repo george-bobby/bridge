@@ -112,7 +112,6 @@ function resolve() {
 
 /**
  * Use the connected accounts, independent of which PR feed is selected.
- * Keep explicit branch naming and shell configuration separate.
  */
 function apply(e = env, facts = cached()) {
   const raw = e.raw;
@@ -120,7 +119,6 @@ function apply(e = env, facts = cached()) {
     if (v) e[k] = v;
   };
   e.githubLogin = facts.github?.login || "";
-  set("branchPrefix", raw.branchPrefix || e.githubLogin || "task");
   set("slackUserName", facts.slack?.name || raw.slackUserName || "the user");
   // Your login shell's PATH as it is, in its order: which gh to run (env.ghBin).
   e.shellPath = String(facts.path || "");
@@ -144,7 +142,6 @@ function summary() {
     at: f.at || 0,
     derived: {
       GITHUB_LOGIN: env.githubLogin,
-      BRANCH_PREFIX: env.branchPrefix,
       SLACK_USER_NAME: env.slackUserName,
       EXTRA_PATH: home(env.extraPath),
       DEFAULT_DIR: home(require("./projects").rootDir()),

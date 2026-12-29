@@ -2756,6 +2756,63 @@ test("archiving a chat clears its Inbox items and hides it; unarchiving brings i
   assert.equal((await api("POST", "/api/runs/orchestrator/archive", {})).status, 409, "the orchestrator stays");
 });
 
+test("automatic branches use prompt words or one ticket anywhere in the brief, ignoring a stale BRANCH_PREFIX", async () => {
+  const make = (brief, title) => spawnTask(title, brief, { start: false });
+  assert.equal((await make("Fix search results on mobile")).branch, "fix-search-results-on-mobile");
+  assert.equal((await make("🛠")).branch, "task");
+  assert.equal((await make("Check WEB-701", "Repair export")).branch, "web-701-repair-export");
+  const url = "https://linear.app/acme/issue/WEB-702/export-csv";
+  assert.equal((await make(`Read this first.\n${"More context. ".repeat(40)}\n${url}`, "Repair export")).branch, "web-702-export-csv");
+  assert.equal((await make(`Compare ${url} with WEB-703`, "Compare exports")).branch, "compare-exports");
+  assert.equal((await make(`Compare ${url} with ${url.replace("acme", "other")}`, "Compare workspaces")).branch, "compare-workspaces");
+});
+
+test("a late Linear link renames only a private automatic branch, keeping the checkout in place", async () => {
+  const make = (name, opts) => spawnTask(name, "x", { start: false, ...opts });
+  const attach = async (t, n, expected = t.branch) => {
+    const linear = `https://linear.app/acme/issue/WEB-${n}/fix-export`;
+    const out = await api("POST", `/api/runs/${t.taskId}/links`, { linear });
+    assert.equal(out.links.linear, linear);
+    assert.equal(meta(t.taskId).branch, expected);
+    assert.equal(meta(t.taskId).worktree, t.worktree);
+    assert.equal(git(["branch", "--show-current"], t.worktree), expected);
+  };
+  const own = await make("Private checkout");
+  await attach(own, 705, "web-705-fix-export");
+  await attach(own, 706, "web-705-fix-export");
+  await attach(await make("Explicit name", { branch: "chosen" }), 707);
+  const titled = await make("Investigate exports");
+  await api("POST", `/api/runs/${titled.taskId}/title`, { title: "WEB-714 Export dialog" });
+  assert.equal(git(["branch", "--show-current"], titled.worktree), "web-714-export-dialog");
+  const published = await make("Already pushed");
+  git(["push", "origin", "HEAD"], published.worktree);
+  git(["branch", "-dr", `origin/${published.branch}`]);
+  await attach(published, 708);
+  const linked = await make("Linked PR");
+  await api("POST", `/api/runs/${linked.taskId}/links`, { linear: "https://linear.app/acme/issue/WEB-712", prs: ["https://github.com/o/r/pull/7"] });
+  assert.equal(git(["branch", "--show-current"], linked.worktree), linked.branch);
+  const shared = await make("Shared checkout");
+  await make("Borrow it", { workspace: shared.worktree });
+  await attach(shared, 709);
+  const collision = await make("Collision");
+  git(["branch", "web-713-fix-export"]);
+  await attach(collision, 713);
+  const changed = await make("Switched checkout");
+  git(["switch", "-c", "elsewhere"], changed.worktree);
+  await api("POST", `/api/runs/${changed.taskId}/links`, { linear: "https://linear.app/acme/issue/WEB-710" });
+  assert.equal(git(["branch", "--show-current"], changed.worktree), "elsewhere");
+  assert.equal(meta(changed.taskId).branch, changed.branch);
+});
+
+test("a Linear link attached mid-turn waits for the worker to finish", async () => {
+  const t = await spawnTask("In flight", "stub:wait=1\nstub:report=ready-for-review");
+  const linear = "https://linear.app/acme/issue/WEB-711/new-export";
+  await api("POST", `/api/runs/${t.taskId}/links`, { linear });
+  assert.equal(meta(t.taskId).branch, t.branch);
+  await waitFor(() => meta(t.taskId).branch === "web-711-new-export", 10000, "branch rename after turn");
+  assert.equal(git(["branch", "--show-current"], t.worktree), "web-711-new-export");
+});
+
 test("worktrees live at <repo>-worktrees/<branch minus user/>; a taken name moves on to -2", async () => {
   const WT = `${REPO}-worktrees`;
   const named = await spawnTask("named", "x", { branch: "alex/foo", start: false });
@@ -2768,11 +2825,15 @@ test("worktrees live at <repo>-worktrees/<branch minus user/>; a taken name move
   const other = await spawnTask("other user", "x", { branch: "someone/foo", start: false });
   assert.equal(other.worktree, path.join(WT, "foo-2"));
 
-  // Bridge's own names: `<prefix>/<slug>`, no random suffix; a repeat title takes -2 for both.
+  // Bridge's own names: `<slug>`, no random suffix; a repeat title takes -2 for both.
+  git(["branch", "repairs/sidebar"]);
+  assert.equal((await spawnTask("Repairs", "x", { start: false })).branch, "repairs-2");
+  git(["push", "origin", "HEAD:refs/heads/remote-only"]);
+  assert.equal((await spawnTask("Remote only", "x", { start: false })).branch, "remote-only-2");
   const a = await spawnTask("Same Title", "x", { start: false });
   const b = await spawnTask("Same Title", "x", { start: false });
-  assert.deepEqual([a.branch, a.worktree], ["test/same-title", path.join(WT, "same-title")]);
-  assert.deepEqual([b.branch, b.worktree], ["test/same-title-2", path.join(WT, "same-title-2")]);
+  assert.deepEqual([a.branch, a.worktree], ["same-title", path.join(WT, "same-title")]);
+  assert.deepEqual([b.branch, b.worktree], ["same-title-2", path.join(WT, "same-title-2")]);
 });
 
 test("archive can delete the worktree Bridge made: refuses on unpushed work unless forced, keeps the chat and branch", async () => {

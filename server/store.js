@@ -960,5 +960,6 @@ module.exports = {
   appendMessage,
   parseSlackLink,
   linkIn,
+  linearIssues: (text) => text.matchAll(new RegExp(LINEAR_ISSUE, "g")),
   createFromLink,
 };

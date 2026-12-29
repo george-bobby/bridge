@@ -8,7 +8,7 @@ const assert = require("node:assert");
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
-const { spawn } = require("child_process");
+const { spawn, execFileSync } = require("child_process");
 
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bridge-demo-")));
 const PORT = 28000 + Math.floor(Math.random() * 200);
@@ -241,6 +241,17 @@ test("the Details panel's PR: read from the fixture, or why it couldn't be, as a
   assert.doesNotMatch(walled.error, /GraphQL|Although you appear/, "gh's own words stay on the server");
   assert.match((await pr("https://github.com/acme/storefront/pull/999")).error, /^alex-rivera can't see #999 in acme\/storefront/);
   assert.match((await pr("https://example.com/pull/1")).error, /isn't a GitHub pull request link/);
+});
+
+test("ordinary tasks use Linear's suggested branch only in the linked workspace", async () => {
+  const repo = path.join(tmp, "example");
+  execFileSync("git", ["init", "-q", "-b", "main", repo]);
+  execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "initial", "--allow-empty"], { cwd: repo });
+  const start = (brief) => fetch(URL_ + "/api/tasks", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ repo, brief, start: false }) }).then((r) => r.json());
+  const issue = (await get("/api/sources/linear")).issues.find((i) => i.key === "WEB-127");
+  assert.equal((await start("Fix WEB-127")).branch, issue.branch);
+  assert.equal((await start(`Start here\n${issue.url}`)).branch, issue.branch + "-2");
+  assert.equal((await start("See https://linear.app/other/issue/WEB-127/rotate-keys")).branch, "web-127-rotate-keys");
 });
 
 test("New task's links with words: the connector's thread names its chat, Linear's issue its task", async () => {

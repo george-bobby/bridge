@@ -725,7 +725,10 @@ async function addWorktree(repo, branch, from, unique) {
     const tail = n > 1 ? `-${n}` : "";
     const b = unique ? `${branch}${tail}` : branch;
     const d = path.join(root, `${worktreeName(branch)}${tail}`);
-    if (fs.existsSync(d) || (unique && (await branchExists(repo, b)))) continue;
+    if (fs.existsSync(d)) continue;
+    // A short name like "fix" can also be a namespace (fix/sidebar).
+    // Avoid reusing a fetched branch even when there's no local copy.
+    if (unique && (await git(["for-each-ref", "--count=1", "--format=%(refname)", `refs/heads/${b}`, `refs/remotes/*/${b}`], repo))) continue;
     [dir, name] = [d, b];
   }
   if (!dir) throw new Error(`no free worktree folder for ${branch} in ${root}`);
