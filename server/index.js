@@ -630,7 +630,7 @@ async function handle(req, res) {
       const refresh = url.searchParams.get("refresh") === "1";
       const ok = (extra) => sendJson(res, 200, { ok: true, dir, ...extra });
       if (req.method === "GET" && p === "/api/mcp") return ok(await mcp.all({ dir, refresh }));
-      const m = p.match(/^\/api\/mcp\/(claude|codex|cursor|devin)(?:\/([^/]+)(?:\/(tools|enabled|login))?)?$/);
+      const m = p.match(/^\/api\/mcp\/(claude|codex|cursor|devin)(?:\/([^/]+)(?:\/(tools|enabled|login|test))?)?$/);
       if (!m) return sendJson(res, 404, { ok: false, error: "not found" });
       const [, agent, rawName, verb] = m;
       const name = rawName ? decodeURIComponent(rawName) : "";
@@ -639,6 +639,7 @@ async function handle(req, res) {
       if (req.method === "GET" && verb === "tools") return ok(await mcp.tools(agent, name, { dir, refresh }));
       if (req.method === "POST" && verb === "enabled") return ok(await mcp.setEnabled(agent, name, body.enabled !== false, { dir }));
       if (req.method === "POST" && verb === "login") return ok(await mcp.login(agent, name, { dir }));
+      if (req.method === "POST" && verb === "test") return ok(await mcp.test(agent, name, { dir }));
       if (req.method === "DELETE" && name && !verb) return ok(await mcp.remove(agent, name, { dir }));
       return sendJson(res, 405, { ok: false, error: "method not allowed" });
     } catch (e) {

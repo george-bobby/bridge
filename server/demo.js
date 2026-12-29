@@ -1280,7 +1280,7 @@ const mcpServer = (agent, name, o) => ({
   name, agent, type: o.url ? "http" : "stdio", command: o.command || "", args: o.args || [], envKeys: o.envKeys || [], cwd: "", url: o.url || "", headerKeys: o.headerKeys || [], bearerEnv: "",
   scope: o.scope || "user", source: o.source, enabled: o.enabled !== false, editable: o.editable !== false, removable: o.editable !== false, toggleable: o.toggleable !== false,
   sharedWith: o.sharedWith || [], note: o.note || "", status: o.enabled === false ? "disabled" : o.status || "connected", error: o.error || "", serverInfo: null,
-  toolCount: MCP_TOOLS[o.tools] ? MCP_TOOLS[o.tools].length : null, tools: MCP_TOOLS[o.tools] ? MCP_TOOLS[o.tools].map((t) => ({ name: t.name, readOnly: t.readOnly, destructive: t.destructive })) : null, disabledTools: [], checkedAt: Date.now(),
+  toolCount: MCP_TOOLS[o.tools] ? MCP_TOOLS[o.tools].length : null, tools: MCP_TOOLS[o.tools] ? MCP_TOOLS[o.tools].map((t) => ({ name: t.name, readOnly: t.readOnly, destructive: t.destructive })) : null, disabledTools: [], checkedAt: Date.now(), checking: false,
   tokens: agent === "claude" && MCP_TOOLS[o.tools] ? require("./mcp").toolTokens(name, MCP_TOOLS[o.tools]) : null,
 });
 const mcpState = {
@@ -1288,7 +1288,7 @@ const mcpState = {
     mcpServer("claude", "github", { command: "npx", args: ["-y", "@modelcontextprotocol/server-github"], envKeys: ["GITHUB_TOKEN"], source: "~/.claude.json", tools: "github" }),
     mcpServer("claude", "postgres", { command: "uvx", args: ["mcp-postgres", "--read-only"], envKeys: ["DATABASE_URL"], source: "~/.claude.json", tools: "postgres" }),
     mcpServer("claude", "playwright", { command: "npx", args: ["@playwright/mcp@latest"], source: "~/.claude.json · this project", scope: "local", tools: "playwright" }),
-    mcpServer("claude", "sentry", { url: "https://mcp.sentry.dev/mcp", source: "~/.claude.json", status: "needs-auth", error: "mcp.sentry.dev wants a sign-in (401)" }),
+    mcpServer("claude", "sentry", { url: "https://mcp.sentry.dev/mcp", source: "~/.claude.json", status: "needs-auth" }),
     mcpServer("claude", "claude.ai Linear", { url: "https://mcp.linear.app/mcp", scope: "claudeai", source: "claude.ai connector", editable: false, note: "Managed on claude.ai. On/off applies to this project", tools: "linear" }),
     mcpServer("claude", "claude.ai Docs", { url: "https://docs.acme.dev/mcp", scope: "claudeai", source: "claude.ai connector", editable: false, enabled: false, note: "Managed on claude.ai. On/off applies to this project" }),
   ],
@@ -1303,7 +1303,7 @@ const mcpState = {
     mcpServer("cursor", "sentry", { url: "https://mcp.sentry.dev/mcp", source: "~/.cursor/mcp.json", status: "failed", error: "couldn't reach mcp.sentry.dev (ENOTFOUND)", sharedWith: ["devin"] }),
   ],
   devin: [
-    mcpServer("devin", "linear", { url: "https://mcp.linear.app/mcp", scope: "shared", source: "~/.cursor/mcp.json", status: "oauth", error: "Signs in through Devin; Bridge can't see its login", tools: "linear", sharedWith: ["cursor"], note: "Devin loads this from Cursor's ~/.cursor/mcp.json: changes apply to Cursor too" }),
+    mcpServer("devin", "linear", { url: "https://mcp.linear.app/mcp", scope: "shared", source: "~/.cursor/mcp.json", status: "needs-auth", tools: "linear", sharedWith: ["cursor"], note: "Devin loads this from Cursor's ~/.cursor/mcp.json: changes apply to Cursor too" }),
     mcpServer("devin", "playwright", { command: "npx", args: ["@playwright/mcp@latest"], scope: "shared", source: "~/.cursor/mcp.json", tools: "playwright", sharedWith: ["cursor"], note: "Devin loads this from Cursor's ~/.cursor/mcp.json: changes apply to Cursor too" }),
     mcpServer("devin", "github", { url: "https://api.githubcopilot.com/mcp/", scope: "plugin", source: "Plugin github", editable: false, tools: "github", note: "From a Devin plugin. Disabling adds an override to ~/.config/devin/mcp_config.json" }),
   ],
@@ -1344,6 +1344,12 @@ const mcp = {
     return { name, enabled: on };
   },
   login: () => ({ started: true }),
+  test: async (agent, name) => {
+    const s = mcpFind(agent, name);
+    if (!s.enabled) throw new Error("Turn it on to test it");
+    await new Promise((r) => setTimeout(r, 900));
+    return { server: { ...s, checkedAt: Date.now() } };
+  },
 };
 
 /** New task's workspace pickers: the storefront repo's branches and worktrees. */
