@@ -1949,9 +1949,56 @@ function inbox() {
   };
 }
 
-function catchup(since) {
+/**
+ * What an orchestrator's Summary and Explain cover: its own project's chats,
+ * or every project's for Default's. An id that names no orchestrator of a
+ * project that exists is refused, never widened to every project.
+ */
+function scopeOf(orchestrator) {
+  const id = store.safeId(String(orchestrator || ""));
+  if (!id || !projects.isOrchestrator(id)) throw new Error("no such orchestrator");
+  const pid = id === projects.orchestratorId(projects.DEFAULT) ? projects.DEFAULT : id.slice("orchestrator-".length);
+  const p = projects.get(pid);
+  if (!p || projects.orchestratorId(pid) !== id) throw new Error("no such orchestrator");
+  const run = ensureOrchestrator(pid);
+  return pid === projects.DEFAULT ? { runId: run.runId, project: "", name: "every project" } : { runId: run.runId, project: pid, name: `the ${p.name} project` };
+}
+
+/** A filter for chat ids in `project`: an orchestrator by its id, any other chat by its summary; an unknown id is outside. */
+function inProject(project) {
+  const of = new Map(store.listRunSummaries().map((s) => [s.runId, s.project || projects.DEFAULT]));
+  return (id) => {
+    if (!id) return false;
+    if (projects.isOrchestrator(id)) return projects.orchestratorId(project) === id;
+    return of.get(id) === project;
+  };
+}
+
+/** The catch-up since `since`: every project's, or one project's (`project`), filtered before anyone counts or trims it. */
+function catchup(since, { project = "" } = {}) {
   const from = tasks.parseSince(since);
-  return { since: from, ...inbox(), tasks: status().filter((s) => s.status !== "cleaned"), events: tasks.readEvents({ since: from }) };
+  const all = { since: from, ...inbox(), tasks: status().filter((s) => s.status !== "cleaned"), events: tasks.readEvents({ since: from }) };
+  if (!project) return all;
+  const mine = inProject(project);
+  const decisions = all.decisions.filter((d) => mine(d.taskId));
+  const todos = all.todos.filter((t) => mine(t.taskId));
+  const permissions = all.permissions.filter((p) => mine(p.runId));
+  const memory = all.memory.filter((m) => m.project === project);
+  const stalled = all.stuck.filter((s) => mine(s.runId));
+  return {
+    since: from,
+    project,
+    decisions,
+    relaying: all.relaying.filter((d) => mine(d.taskId)),
+    todos,
+    permissions,
+    memory,
+    memoryRemovals: require("./memory").removals(memory),
+    stuck: stalled,
+    counts: { decisions: decisions.length, todos: todos.length, permissions: permissions.length, memory: memory.length, stuck: stalled.filter((s) => !s.relay).length },
+    tasks: all.tasks.filter((t) => mine(t.id)),
+    events: all.events.filter((e) => mine(e.taskId)),
+  };
 }
 
 /* ----------------------------------------------------------------- brief */
@@ -1973,63 +2020,87 @@ async function askChat(id, text) {
   return { runId: id, queued: !!out.queued };
 }
 
+/** A worker chat Summary or Explain asks about itself: never an orchestrator. */
+function ownChat(runId) {
+  const id = store.safeId(String(runId || ""));
+  if (!id || projects.isOrchestrator(id) || !store.loadRun(id)) throw new Error("no such chat");
+  return id;
+}
+
+/** Exactly one of a chat (`runId`) or an orchestrator, whose scope the answer covers. */
+function oneTarget(orchestrator, runId) {
+  if (orchestrator && runId) throw new Error("ask a chat or an orchestrator, not both");
+  if (!orchestrator && !runId) throw new Error("name the chat or the orchestrator to ask");
+}
+
+const section = (title, rows) => (rows.length ? [`## ${title}`, ...rows, ""] : [`## ${title}`, "none", ""]);
+const workerRow = (t) => `- ${t.id} [${t.status || "?"}${doing(t)}] ${one(t.title, 80)}${t.pr ? ` ${t.pr}` : ""}${t.tldr ? `: ${one(t.tldr)}` : ""}`;
+const waitingRow = (d) => `- ${d.id} (${d.kind}) ${one(d.title, 80)}: ${one(d.text)}`;
+
 /**
- * Summary (the app's button, `/brief`): the catch-up, gathered here and handed to the orchestrator in
- * one turn, so it summarises what's already in front of it instead of
- * querying the harness first. Returns its id, and whether the turn queued
- * behind one already running. A chat's own (`runId`) asks it where its work
- * stands: one chat has no stretch of time to catch up on.
+ * Summary (the app's button, `/brief`): the catch-up of the orchestrator's
+ * scope (its project, or every project for Default's), gathered here and
+ * handed to it in one turn, so it summarises what's already in front of it
+ * instead of querying the harness first. Returns its id, and whether the
+ * turn queued behind one already running. A chat's own (`runId`) asks it
+ * where its work stands: one chat has no stretch of time to catch up on.
  */
 async function brief({ since = "8h", orchestrator = "", runId = "", schedule = "" } = {}) {
-  if (runId) {
-    const id = store.safeId(runId);
-    if (!id || projects.isOrchestrator(id) || !store.loadRun(id)) throw new Error("no such chat");
-    return askChat(id, STANDING);
-  }
+  oneTarget(orchestrator, runId);
+  if (runId) return askChat(ownChat(runId), STANDING);
   if (!SINCE.test(since)) throw new Error("since is like 3h, 45m or 2d");
-  const orch = orchestrator && projects.isOrchestrator(orchestrator) && store.loadRun(orchestrator) ? orchestrator : ensureOrchestrator().runId;
-  const c = catchup(since);
-  const section = (title, rows) => (rows.length ? [`## ${title}`, ...rows, ""] : [`## ${title}`, "none", ""]);
+  const scope = scopeOf(orchestrator);
+  const c = catchup(since, { project: scope.project });
   const text = [
-    `[harness] BRIEF ${env.slackUserName} asked for a Summary of the last ${since}. This is the current state; answer from it.`,
+    `[harness] BRIEF ${env.slackUserName} asked for a Summary of ${scope.name} over the last ${since}. This is its current state, and only ${scope.name}'s; answer from it.`,
     "",
-    ...section("Waiting on you", c.decisions.map((d) => `- ${d.id} (${d.kind}) ${one(d.title, 80)}: ${one(d.text)}`)),
+    ...section("Waiting on you", c.decisions.map(waitingRow)),
     ...section("To-dos", c.todos.map((t) => `- ${t.key}: ${one(t.text)}`)),
-    ...section("Workers", c.tasks.map((t) => `- ${t.id} [${t.status || "?"}${doing(t)}] ${one(t.title, 80)}${t.pr ? ` ${t.pr}` : ""}${t.tldr ? `: ${one(t.tldr)}` : ""}`)),
+    ...section("Workers", c.tasks.map(workerRow)),
     ...section(`What happened (last ${since})`, c.events.slice(-40).map((e) => `- ${ago(e.at)} ago ${e.name} ${e.taskId}: ${one(e.text, 160)}`)),
-    `Brief ${env.slackUserName} in a few lines: what needs them first (name the Inbox item or chat), where each live worker stands, then what moved. Skip what they can't act on.`,
+    `Brief ${env.slackUserName} in a few lines on ${scope.name} only: what needs them first (name the Inbox item or chat), where each live worker stands, then what moved. Skip what they can't act on.`,
   ].join("\n");
-  const out = jobs.startFollowup(orch, text, { config: store.readConfig(), role: "relay", label: "brief", queue: true, schedule });
-  return { runId: orch, queued: !!(out && out.queued) };
+  const out = jobs.startFollowup(scope.runId, text, { config: store.readConfig(), role: "relay", label: "brief", queue: true, schedule });
+  return { runId: scope.runId, queued: !!(out && out.queued) };
 }
 
 /* --------------------------------------------------------------- explain */
 
 const EXPLAIN = `In this order: 1. What it is: 2-4 sentences a non-engineer follows (what's wrong or wanted, who hits it, why it matters). 2. Is there a PR: link, state, ready or not. 3. The fix: what changes in simple terms, then where in the code and any risk. 4. What users see change: each screen or state, before → after (or "nothing visible"). 5. Open questions, if any.`;
 
+/** At most this many workers in an orchestrator's Explain, most recently moved first; `bridge sessions` has the rest. */
+const EXPLAIN_MAX = 30;
+
 /**
- * Explain (the app's button): one chat explained in plain words, asked as
- * your message: by the orchestrator beside it, or with no orchestrator by the
- * chat itself. Your Claude `/explain` skill or command when the asked
- * session's folder loads one, else the same five parts built in.
+ * Explain (the app's button), asked as your message. A chat (`runId`)
+ * explains itself: your Claude `/explain` skill or command when its folder
+ * loads one, else the five parts built in. An orchestrator explains the work
+ * in its scope (its project, or every project for Default's) from the
+ * workers and asks gathered here, never a chat outside it.
  */
 async function explain({ orchestrator = "", runId = "" } = {}) {
-  const id = store.safeId(runId);
-  const run = id && !projects.isOrchestrator(id) && store.runSummary(id);
-  const orch = orchestrator && projects.isOrchestrator(orchestrator) && store.loadRun(orchestrator);
-  if (orchestrator && !orch) throw new Error("not an orchestrator");
-  if (!run) throw new Error("no chat to explain");
-  const link = run.linearUrl || run.permalink || (run.prUrls || [])[0] || "";
-  const config = store.readConfig();
-  const asked = orch || store.loadRun(id);
-  const skill = (store.jobOpts(config, asked).agent || "claude") === "claude" && require("./customize").hasClaudeCommand("explain", jobs.resolveWorkdir(asked));
-  if (!orch) return askChat(id, skill ? `/explain${link ? ` ${link}` : ""}` : `Explain this chat to me in plain language${link ? ` (${link})` : ""}. ${EXPLAIN}`);
-  const title = one(titleOf(id), 80);
-  const text = skill
-    ? `/explain ${[link, `(Bridge: chat ${id}, "${title}"; \`${jobs.BRIDGE} read ${id}\` has its transcript.)`].filter(Boolean).join("\n")}`
-    : `Explain chat ${id} ("${title}") to me in plain language; read it with \`${jobs.BRIDGE} read ${id}\`${link ? ` (${link})` : ""}. ${EXPLAIN}`;
-  const out = jobs.startFollowup(orchestrator, text, { config, role: "user", label: "explain", queue: true });
-  return { runId: orchestrator, queued: !!(out && out.queued) };
+  oneTarget(orchestrator, runId);
+  if (runId) {
+    const id = ownChat(runId);
+    const run = store.runSummary(id) || {};
+    const link = run.linearUrl || run.permalink || (run.prUrls || [])[0] || "";
+    const skill = (store.jobOpts(store.readConfig(), store.loadRun(id)).agent || "claude") === "claude" && require("./customize").hasClaudeCommand("explain", jobs.resolveWorkdir(store.loadRun(id)));
+    return askChat(id, skill ? `/explain${link ? ` ${link}` : ""}` : `Explain this chat to me in plain language${link ? ` (${link})` : ""}. ${EXPLAIN}`);
+  }
+  const scope = scopeOf(orchestrator);
+  const c = catchup("0m", { project: scope.project });
+  const workers = [...c.tasks].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  const more = workers.length > EXPLAIN_MAX ? [`(${workers.length - EXPLAIN_MAX} older not listed: \`${jobs.BRIDGE} sessions\`.)`, ""] : [];
+  const text = [
+    `[harness] EXPLAIN ${env.slackUserName} asked you to explain the work in ${scope.name} in plain language. This is its current state, and only ${scope.name}'s; answer from it, and read a chat with \`${jobs.BRIDGE} read <id>\` only where this isn't enough.`,
+    "",
+    ...section("Workers", workers.slice(0, EXPLAIN_MAX).map(workerRow)),
+    ...more,
+    ...section("Waiting on you", c.decisions.map(waitingRow)),
+    `Explain ${scope.name} to ${env.slackUserName} so a non-engineer follows: for each piece of work, what it is and why it matters, whether a PR is open and ready, and what users will see change; then what's open or waiting on them. Only the work listed here; say so plainly if there's none.`,
+  ].join("\n");
+  const out = jobs.startFollowup(scope.runId, text, { config: store.readConfig(), role: "relay", label: "explain", queue: true });
+  return { runId: scope.runId, queued: !!(out && out.queued) };
 }
 
 /* -------------------------------------------------------- memory cleanup */

@@ -2271,19 +2271,42 @@ final class AppModel {
         withAnimation(M.snappy) { sessions[i] = Session(j: .obj(o)) }
     }
 
-    /// The chat Explain reads: the chat page's focused worker, if one is open.
-    var explainTarget: String? {
+    /// The chat page's focused worker, if one is open.
+    var focusedWorker: String? {
         guard isChatRoute, !openId.isEmpty, !isOrchestratorRun(openId) else { return nil }
         return openId
     }
 
-    /// Explain: the orchestrator explains `chat` in plain words, through your
-    /// `/explain` skill when it has one (after its turn, if one runs).
-    func explain(orchestrator: String, chat: String) async {
+    /// Who Explain and Summary from a key, a menu or ⌘K ask: the chat whose
+    /// composer has the keys (a worker itself, an orchestrator for its own
+    /// scope), else the focused worker, else the page's project orchestrator.
+    enum AskTarget: Equatable { case chat(String), orchestrator(String) }
+    var askTarget: AskTarget {
+        if let c = composerFocus { return isOrchestratorRun(c) ? .orchestrator(c) : .chat(c) }
+        if let w = focusedWorker { return .chat(w) }
+        return .orchestrator(orchestratorId(contextProject ?? panelProject))
+    }
+
+    /// The project an orchestrator chat belongs to: Default's is "orchestrator".
+    func projectOf(orchestrator run: String) -> String {
+        run.hasPrefix("orchestrator-") ? String(run.dropFirst("orchestrator-".count)) : AppModel.rootId
+    }
+
+    /// What an orchestrator's Explain and Summary cover, in words: its
+    /// project's work, or every project's for Default's.
+    func askScope(_ orchestrator: String) -> String {
+        let pid = projectOf(orchestrator: orchestrator)
+        if pid == AppModel.rootId { return "every project" }
+        return project(pid).map { "the \($0.name) project" } ?? "this project"
+    }
+
+    /// Explain: the orchestrator explains the work in its own scope in plain
+    /// words (after its turn, if one runs).
+    func explain(orchestrator: String) async {
         await act {
-            let out = try await API.post("/api/explain", ["orchestrator": orchestrator, "runId": chat])
+            let out = try await API.post("/api/explain", ["orchestrator": orchestrator])
             self.open(out["runId"].nonEmpty ?? orchestrator)
-            if out["queued"].bool { self.say("Queued: the orchestrator explains it when its current turn ends") }
+            if out["queued"].bool { self.say("Queued: the orchestrator explains \(self.askScope(orchestrator)) when its current turn ends") }
             await self.refreshOpen()
         }
     }
@@ -2295,13 +2318,13 @@ final class AppModel {
         await refreshOpen()
     }
 
-    /// Summary: the server gathers where things stand and the catch-up of the
-    /// last `since`, and hands it to the orchestrator in one turn.
-    func brief(_ orchestrator: String = "orchestrator", since: String = "8h") async {
+    /// Summary: the server gathers where things stand in the orchestrator's
+    /// scope and the catch-up of the last `since`, and hands it to it in one turn.
+    func brief(_ orchestrator: String, since: String = "8h") async {
         await act {
             let out = try await API.post("/api/brief", ["since": since, "orchestrator": orchestrator])
             self.open(out["runId"].nonEmpty ?? orchestrator)
-            if out["queued"].bool { self.say("Queued: the orchestrator briefs you when its current turn ends") }
+            if out["queued"].bool { self.say("Queued: the orchestrator sums up \(self.askScope(orchestrator)) when its current turn ends") }
             await self.refreshOpen()
         }
     }
