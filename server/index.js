@@ -1558,7 +1558,6 @@ function proposalsChanged() {
 
 // The rules go into your home before any turn starts, so none carries them twice.
 rules.connect();
-projects.migrateAgents();
 
 // Every session died with the last process: settle what it left running
 // before the first render (and, on the first boot with seen times, seed

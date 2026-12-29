@@ -86,32 +86,6 @@ function checkAgents(agents) {
 }
 
 /**
- * Once, from before each role had its own: a project's one `agent` becomes
- * both roles', with the model its orchestrator's chat had picked for it.
- * Delete once no data/ has an `agent` left.
- */
-function migrateAgents() {
-  const store = require("./store");
-  const followup = store.readConfig().followup || {};
-  const move = (raw, id) => {
-    if (typeof raw.agent !== "string") return false;
-    const { agent } = raw;
-    delete raw.agent;
-    const run = agent && store.loadRun(orchestratorId(id));
-    // An agent picked with no model now runs its own default: Settings' model
-    // for the same agent goes along, as it did.
-    const kept = agent && agent !== "claude" && agent === (followup.agent || "claude") ? followup.agentModel || "" : "";
-    const role = (model) => (model ? { agent, model } : { agent });
-    if (agent) raw.agents = { orchestrator: role((run && run.opts && run.opts[agent === "claude" ? "model" : "agentModel"]) || kept), worker: role(kept) };
-    return true;
-  };
-  const all = readJson(FILE, []);
-  if (Array.isArray(all) && all.filter((p) => p && p.id && move(p, p.id)).length) write(all);
-  const root = rootPrefs();
-  if (move(root, DEFAULT)) writeJson(ROOT_FILE, root);
-}
-
-/**
  * The project's own MCP servers per role, over Settings › Servers' (`mcp`:
  * {orchestrator, worker}, each "all", "none" or server names), applied in
  * place: null or "" for a role goes back to Settings › Servers.
@@ -299,4 +273,4 @@ function of(run, meta = {}) {
 const orchestratorId = (projectId) => (!projectId || projectId === DEFAULT ? "orchestrator" : `orchestrator-${projectId}`);
 const isOrchestrator = (runId) => runId === "orchestrator" || String(runId || "").startsWith("orchestrator-");
 
-module.exports = { withRoot, get, add, update, remove, of, folders, rootDir, automation, DEFAULT, orchestratorId, isOrchestrator, FILE, checkMcp, checkAgents, migrateAgents };
+module.exports = { withRoot, get, add, update, remove, of, folders, rootDir, automation, DEFAULT, orchestratorId, isOrchestrator, FILE, checkMcp, checkAgents };
