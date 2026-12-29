@@ -22,14 +22,15 @@ const changes = require("../server/changes");
 const accounts = require("../server/accounts");
 
 const ID = ["-c", "user.email=t@t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main"];
-const git = (cwd, ...a) => execFileSync("git", [...ID, ...a], { cwd, stdio: ["ignore", "pipe", "ignore"] }).toString().trim();
+const git = (cwd, ...a) => execFileSync("git", [...ID, ...a], { cwd, stdio: ["ignore", "pipe", "pipe"] }).toString().trim();
 const commit = (cwd, file, text, msg) => {
   fs.writeFileSync(path.join(cwd, file), text);
   git(cwd, "add", ".");
   git(cwd, "commit", "-qm", msg);
 };
+// No auto maintenance: after a commit of many files git repacks in the background, and a commit racing it can't read HEAD.
 const configure = (dir) => {
-  for (const [k, v] of [["user.email", "t@t"], ["user.name", "t"], ["commit.gpgsign", "false"]]) git(dir, "config", k, v);
+  for (const [k, v] of [["user.email", "t@t"], ["user.name", "t"], ["commit.gpgsign", "false"], ["maintenance.auto", "false"], ["gc.auto", "0"]]) git(dir, "config", k, v);
 };
 
 test("graph, fetch, fast-forward pull, refusal on divergence, and sync", async () => {
@@ -403,8 +404,10 @@ if (a[0] === "auth" && a[1] === "status") {
   assert.deepStrictEqual(moved.files, [{ path: "src/a/main.ts", from: "src/a/index.ts", kind: "renamed", additions: 1, deletions: 0 }]);
   assert.strictEqual(moved.body, "A 72-column wrap broke this sentence.\n\n- a list\n- keeps its lines");
   assert.deepStrictEqual([moved.github.state, moved.github.late], ["error", true], "a slow GitHub doesn't hold the commit back");
-  await new Promise((r) => setTimeout(r, 1300));
+  // A look willing to wait joins the read still going (its gh answers in 1.2s); then a quick look finds it kept.
+  assert.strictEqual((await changes.show(repo, renamed, work, { wait: 60_000 })).github.state, "none");
   assert.strictEqual((await changes.show(repo, renamed, work, { wait: 200 })).github.state, "none", "its answer is kept for the next look");
+  assert.strictEqual(calls().filter((l) => l.includes(renamed)).length, 1, "read once for all three looks");
   const merged = await changes.show(repo, merge, work);
   assert.deepStrictEqual([merged.parents.length, merged.files.map((f) => f.path), merged.github.pr.number], [2, ["feature.txt"], 20]);
 

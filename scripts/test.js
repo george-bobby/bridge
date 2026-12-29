@@ -19,13 +19,19 @@ fs.writeFileSync(path.join(home, ".gitconfig"), `[user]\n\tname = ${git("user.na
 
 const env = { ...process.env, HOME: home };
 for (const k of ["BRIDGE_WRITE_HOME", "BRIDGE_MCP_HOME", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "GIT_CONFIG_GLOBAL"]) delete env[k];
+// `npm test -- test/queue.test.js …` runs only those files; other arguments go to node --test.
+const args = process.argv.slice(2);
+const picked = args.filter((a) => a.endsWith(".test.js"));
 const dir = path.join(__dirname, "..", "test");
-const files = fs.readdirSync(dir).filter((f) => f.endsWith(".test.js")).sort().map((f) => path.join(dir, f));
-// Two files at a time: harness.test.js alone takes over half the suite, mostly
-// waiting on its stub agent, and the rest run beside it. Each file that
-// starts a server takes ports from its own range (`grep -n "Math.random() \*"
-// test/` lists them), all between 20000 and 32000: below Linux's and macOS's
-// ephemeral ports, which a `listen(0)` or an outgoing connection takes.
-const r = spawnSync(process.execPath, ["--test", "--test-concurrency=2", ...process.argv.slice(2), ...files], { env, stdio: "inherit" });
+const files = picked.length ? picked.map((f) => path.resolve(f)) : fs.readdirSync(dir).filter((f) => f.endsWith(".test.js")).sort().map((f) => path.join(dir, f));
+// Files run side by side, one per core up to a cap: most of their time is
+// spent waiting on a stub agent, and above about eight the box's process
+// spawns (git, the stub) slow each file more than the extra lanes save. Each
+// file that starts a server takes ports from its own range (`grep -rn
+// "Math.random() \*" test/` lists them), all between 20000 and 32000: below
+// Linux's and macOS's ephemeral ports, which a `listen(0)` or an outgoing
+// connection takes.
+const lanes = Math.min(8, Math.max(2, os.availableParallelism()));
+const r = spawnSync(process.execPath, ["--test", `--test-concurrency=${lanes}`, ...args.filter((a) => !picked.includes(a)), ...files], { env, stdio: "inherit" });
 fs.rmSync(home, { recursive: true, force: true });
 process.exit(r.status == null ? 1 : r.status);

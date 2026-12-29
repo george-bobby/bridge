@@ -136,6 +136,8 @@ const running = async (id) => (await api("GET", "/api/state")).jobs.running.incl
 const idle = (id) => waitFor(async () => !(await running(id)), 20000, `${id} idle`);
 const schedule = async (id) => (await api("GET", "/api/schedules")).schedules.find((s) => s.id === id);
 /** The chat's messages a schedule sent. */
+/** Ends a chat's stub:wait now and every one after it (test/stub.js); `go` false makes them whole again. */
+const release = (id, go = true) => (go ? fs.writeFileSync(path.join(tmp, `go-${id}`), "") : fs.rmSync(path.join(tmp, `go-${id}`), { force: true }));
 const sent = async (chat, id) => (await api("GET", `/api/runs/${chat}`)).run.messages.filter((m) => m.schedule === id);
 const create = async (body) => {
   const r = await api("POST", "/api/schedules", body);
@@ -154,10 +156,11 @@ test.before(async () => {
   fs.mkdirSync(DATA, { recursive: true });
   await startServer();
   project = (await api("POST", "/api/projects", { path: REPO })).project.id;
-  // A chat you come back to: every turn of it takes three seconds.
-  const t = await api("POST", "/api/tasks", { repo: REPO, title: "daily chat", brief: "stub:wait=3\nstub:noreport" });
+  // A chat you come back to: each turn of it waits until the test lets it go (a test that needs one running holds it).
+  const t = await api("POST", "/api/tasks", { repo: REPO, title: "daily chat", brief: "stub:wait=30\nstub:noreport" });
   chat = t.taskId;
   await waitFor(() => running(chat), 5000, "first turn");
+  release(chat);
   await idle(chat);
 });
 test.after(async () => {
@@ -176,19 +179,23 @@ test("a one-off follows up its chat once, at its time, as the schedule's message
   assert.equal((await sent(chat, s.id)).length, 1);
 });
 
-test("a run still going is skipped, not stacked: Run now answers 409 and the timer logs a skip", async () => {
+test("a run still going is skipped, not stacked: Run now answers 409 and the timer logs a skip", async (t) => {
   const s = await create({ prompt: "slow one", target: { kind: "chat", runId: chat }, when: { kind: "daily", time: "09:00" } });
   assert.equal(s.name, "slow one", "named from its prompt");
+  release(chat, false);
+  t.after(() => release(chat));
   const r = await api("POST", `/api/schedules/${s.id}/run`);
   assert.deepEqual([r.ok, r.run.result], [true, "started"]);
   assert.equal((await api("POST", `/api/schedules/${s.id}/run`)).status, 409);
-  // Due again in a second, while the three-second turn still runs.
-  await api("POST", `/api/schedules/${s.id}`, { when: { kind: "once", at: Date.now() + 1000 } });
+  // Due again in a few seconds (a time that has passed by the time the server reads it is refused), while the turn still runs.
+  const again = await api("POST", `/api/schedules/${s.id}`, { when: { kind: "once", at: Date.now() + 3000 } });
+  assert.equal(again.ok, true, again.error);
   const skipped = await waitFor(async () => {
     const x = await schedule(s.id);
     return x.last && x.last.result === "skipped" && x;
-  }, 5000, "the skip");
+  }, 10000, "the skip");
   assert.match(skipped.last.note, /still going/);
+  release(chat);
   await idle(chat);
   assert.equal((await sent(chat, s.id)).length, 1, "one message, not two");
 });

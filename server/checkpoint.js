@@ -53,7 +53,11 @@ async function scratch(top, fn) {
   const tmp = path.join(os.tmpdir(), `bridge-index-${crypto.randomUUID()}`);
   try {
     try {
-      fs.copyFileSync(await git(top, ["rev-parse", "--path-format=absolute", "--git-path", "index"]), tmp);
+      const index = await git(top, ["rev-parse", "--path-format=absolute", "--git-path", "index"]);
+      fs.copyFileSync(index, tmp);
+      // Its own time too: git rereads a file changed in the same second as the index was written (racy git), which a newer copy hides.
+      const { atime, mtime } = fs.statSync(index);
+      fs.utimesSync(tmp, atime, mtime);
     } catch {}
     return await fn({ GIT_INDEX_FILE: tmp });
   } finally {
