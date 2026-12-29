@@ -1081,7 +1081,8 @@ struct ContextFill {
         var first = true
         for m in msgs.reversed() {
             if m["role"].string == "event" {
-                if Self.newSession.contains(m["phase"].string) { event = m["phase"].string; break }
+                // One after the latest reply ("-" before it): the next turn runs in a new session.
+                if Self.newSession.contains(m["phase"].string) { event = first ? m["phase"].string : "-"; break }
                 continue
             }
             guard m["role"].string == "assistant" else { continue }
@@ -1096,7 +1097,7 @@ struct ContextFill {
             if known == 0 { known = m["contextWindow"].double }
             if m["usage"]["context"].double > 0 { reading = m; break }
             // A compaction that didn't say what's left ends the readings before it.
-            if !m["compact"].isNull { compacted = true; break }
+            if !m["compact"].isNull { compacted = ago == 0; break }
         }
         if let reading {
             turn = reading
@@ -1109,13 +1110,15 @@ struct ContextFill {
         }
         let who = AgentKind.of(agent).label
         let pre = latest["compact"]["pre"].int
-        if !event.isEmpty && reading == nil {
-            compacted = event == "compact"
-            why = compacted ? "Compacted: the next turn starts a new session from a summary, and says how full it is" : "A new session: its first model call says how full its window is"
-        } else if compacted && !latest["compact"].isNull {
-            why = "Compacted\(pre > 0 ? " from \(Fmt.tokens(pre))" : ""): \(who) says how full its window is after its next turn"
+        if event == "compact" {
+            compacted = true
+            why = "Compacted: the next turn starts a new session from a summary, and says how full it is"
+        } else if !event.isEmpty && event != "-" {
+            why = "The next turn starts a new session, and says how full its window is"
         } else if latest["state"].string == "running" {
             why = "This turn says how full the window is when its first model call ends"
+        } else if compacted && !latest["compact"].isNull {
+            why = "Compacted\(pre > 0 ? " from \(Fmt.tokens(pre))" : ""): \(who) says how full its window is after its next turn"
         } else if agent == "cursor" && latest["steps"].array.contains(where: { $0["kind"].string == "tool" }) {
             why = "This Cursor turn reported only its total, which spans several calls"
         } else {
