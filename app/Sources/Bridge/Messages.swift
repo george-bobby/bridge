@@ -112,10 +112,29 @@ import SwiftUI
     func toEnd(_ proxy: ScrollViewProxy? = nil, count n: Int? = nil) {
         let n = n ?? count
         guard let p = proxy ?? self.proxy, n > 0 else { return }
-        let go = { p.scrollTo(n - 1, anchor: .bottom) }
+        // A long reply's last row, else the last message.
+        let end = window.endID.map { Self.message($0) == n - 1 ? $0 : n - 1 } ?? n - 1
+        let go = { p.scrollTo(end, anchor: .bottom) }
         go()
         DispatchQueue.main.async { go() }
     }
+
+    /// Rewrapped to a new width (Details, the panel, a split): every row
+    /// above the end changes height, which the bottom anchor alone doesn't
+    /// follow, so back to the end once the width is in, and again (a few
+    /// times at most) while nothing of the chat is on screen: the rows above
+    /// placed by guessed heights can leave the view past the last one.
+    func resized() {
+        guard following, pinned == nil, !userScrolling else { return }
+        retries = 3
+        DispatchQueue.main.async { [weak self] in self?.toEnd() }
+    }
+    func shownChanged(_ ids: [Int]) {
+        guard ids.isEmpty, retries > 0, following, pinned == nil, !userScrolling, count > 0 else { return }
+        retries -= 1
+        DispatchQueue.main.async { [weak self] in self?.toEnd() }
+    }
+    private var retries = 0
 
     func scrolledByHand() {
         if pinned != nil { pinned = nil }
@@ -245,6 +264,11 @@ import SwiftUI
         return text.count > limit ? String(text.prefix(limit - 1)) + "…" : text
     }
 
+    /// A long reply's later rows (`TranscriptWindow.rows`), apart from the
+    /// messages' own ids, and the message a row belongs to.
+    static func partID(_ i: Int, _ k: Int) -> Int { -(i * 1024 + k) - 1 }
+    static func message(_ id: Int) -> Int { id >= 0 ? id : (-id - 1) / 1024 }
+
     /// The end of a chat, cheap to read on every token: how many messages,
     /// and the last one's id, steps and text so far.
     struct Tail: Equatable {
@@ -351,6 +375,56 @@ struct WheelWatch: NSViewRepresentable {
         let f = box.from + Self.start(box.messages, before: box.messages.count, full: full)
         from = box.total == 0 ? nil : f
         return f
+    }
+
+    /// A row of the transcript's lazy stack: a message, or `steps`, a run of
+    /// a long reply's step rows (`AssistantMessage.part` each). A reply drawn
+    /// as a lazy stack of its own inside one row got a height the outer stack
+    /// could only guess, thousands of points off and changing with what it
+    /// had drawn, so the end landed past every row: the chat sat blank until
+    /// a click, after opening or a width change.
+    struct Row: Identifiable, Equatable {
+        let id: Int
+        let message: Int
+        var steps: Range<Int>? = nil
+        var first = true
+        var last = true
+    }
+
+    /// The row the chat ends with (`MessageNav.toEnd`).
+    private(set) var endID: Int?
+    private var parts: [String: (key: String, n: Int)] = [:]
+
+    /// The rows from message `from` on; `live` the reply still running.
+    func rows(_ box: RunBox, from: Int, full: Bool, live: String?) -> [Row] {
+        let msgs = box.messages, lo = box.from
+        var out: [Row] = []
+        for i in from..<box.total {
+            let m = msgs[i - lo]
+            let n = steps(m, full: full, live: m["id"].string == live)
+            guard n > AssistantMessage.part else { out.append(Row(id: i, message: i)); continue }
+            let k = (n + AssistantMessage.part - 1) / AssistantMessage.part
+            for j in 0..<k {
+                // The last open-ended: a count read a change late never drops a step row.
+                out.append(Row(id: j == 0 ? i : MessageNav.partID(i, j), message: i, steps: j * AssistantMessage.part..<(j == k - 1 ? Int.max : (j + 1) * AssistantMessage.part), first: j == 0, last: j == k - 1))
+            }
+        }
+        endID = out.last?.id
+        return out
+    }
+
+    /// How many step rows a reply draws (0 for anything else, and for a
+    /// reply with earlier versions, drawn whole); read once per change.
+    private func steps(_ m: JSON, full: Bool, live: Bool) -> Int {
+        guard m["role"].string == "assistant", m["versions"].array.isEmpty else { return 0 }
+        let steps = m["steps"].array, tasks = m["tasks"].array
+        let running = tasks.filter { $0["status"].string == "running" }.count
+        let key = "\(steps.count)|\(m["state"].string)|\(tasks.count)|\(running)|\(live)|\(full)|\(steps.last?["streaming"].bool ?? false)|\(steps.last?["result"].string.isEmpty ?? true)"
+        let id = m["id"].string
+        if let c = parts[id], c.key == key { return c.n }
+        let n = full ? steps.count : StepGroup.of(steps, tasks: tasks, live: live).count
+        parts[id] = (key, n)
+        return n
     }
 
     /// Lay out from message `i` on (loaded already); true when that changed
