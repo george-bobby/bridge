@@ -38,6 +38,9 @@ process.stdin.on("data", (c) => {
 const serverFile = path.join(tmp, "server.js");
 fs.writeFileSync(serverFile, SERVER);
 
+// This file's servers: ports no other test file uses.
+const PORT = 20000 + Math.floor(Math.random() * 400);
+
 const mcp = require("../server/mcp");
 
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
@@ -206,5 +209,220 @@ test("Devin's server list is read once a minute: again on ?refresh, after a writ
     assert.equal(reads(), 4, "so does a change to a file it reads");
   } finally {
     delete process.env.DEVIN_BIN;
+  }
+});
+
+test("one server's switch touches its row only: the others keep their status, nothing rechecks, and a repeat click writes nothing", async () => {
+  const starts = path.join(tmp, "starts.log");
+  const cursorLog = path.join(tmp, "cursor.log");
+  const counting = path.join(tmp, "counting.js");
+  fs.writeFileSync(counting, `require("fs").appendFileSync(${JSON.stringify(starts)}, process.argv[2] + "\\n");\n${SERVER}`);
+  const quiet = path.join(tmp, "cursor-quiet");
+  fs.writeFileSync(quiet, `#!/bin/sh\necho "$*" >> "${cursorLog}"\ncase "$1" in --version) echo 1.0;; mcp) echo "a: ready"; echo "b: ready";; esac\n`, { mode: 0o755 });
+  const before = process.env.CURSOR_AGENT_BIN;
+  process.env.CURSOR_AGENT_BIN = quiet;
+  const upgrades = require("../server/upgrades");
+  const changed = upgrades.changed;
+  const marked = [];
+  upgrades.changed = (...a) => marked.push(a);
+  const count = (f, re) => (fs.existsSync(f) ? fs.readFileSync(f, "utf8").split("\n").filter((l) => re.test(l)).length : 0);
+  const settle = async () => {
+    let l = await mcp.list("cursor", { dir: REPO });
+    const end = Date.now() + 10000;
+    while (l.checking && Date.now() < end) {
+      await new Promise((r) => setTimeout(r, 100));
+      l = await mcp.list("cursor", { dir: REPO });
+    }
+    return Object.fromEntries(l.servers.map((s) => [s.name, s]));
+  };
+  try {
+    fs.writeFileSync(path.join(HOME, ".cursor", "mcp.json"), JSON.stringify({ mcpServers: { a: { command: process.execPath, args: [counting, "a"] }, b: { command: process.execPath, args: [counting, "b"] } } }));
+    let rows = await settle();
+    assert.deepEqual([rows.a.status, rows.b.status], ["connected", "connected"]);
+    const started = count(starts, /./);
+    const listed = count(cursorLog, /^mcp list/);
+
+    await mcp.setEnabled("cursor", "a", false, { dir: REPO });
+    let l = await mcp.list("cursor", { dir: REPO });
+    rows = Object.fromEntries(l.servers.map((s) => [s.name, s]));
+    assert.deepEqual([rows.a.status, rows.b.status, rows.b.toolCount, rows.b.checking, l.checking], ["disabled", "connected", 2, false, false], "b answers at once with what it had");
+    assert.equal(count(starts, /./), started, "no server started again");
+    assert.equal(count(cursorLog, /^mcp list/), listed, "turning one off asks Cursor nothing");
+    assert.deepEqual(marked, [["cursor", "MCP servers"], ["devin", "MCP servers"]], "Cursor and Devin, which loads Cursor's file, from before are told");
+
+    marked.length = 0;
+    const stamp = fs.statSync(path.join(HOME, ".cursor", "mcp.json")).mtimeMs;
+    await mcp.setEnabled("cursor", "a", false, { dir: REPO });
+    assert.equal(fs.statSync(path.join(HOME, ".cursor", "mcp.json")).mtimeMs, stamp, "a repeat writes nothing");
+    assert.deepEqual(marked, [], "and marks nothing for a restart");
+
+    await mcp.setEnabled("cursor", "a", true, { dir: REPO });
+    rows = await settle();
+    assert.deepEqual([rows.a.status, rows.b.status], ["connected", "connected"]);
+    assert.equal(count(starts, /^b$/), 1, "b was never started again");
+  } finally {
+    upgrades.changed = changed;
+    process.env.CURSOR_AGENT_BIN = before;
+  }
+});
+
+test("sign-ins: Devin's file says signed in unread, a Test checks one row without a sign-in, and only a sign-in that worked marks its own agent", async () => {
+  const http = require("http");
+  const server = http.createServer((req, res) => {
+    req.resume();
+    res.writeHead(401, { "WWW-Authenticate": 'Bearer resource_metadata="x"' });
+    res.end();
+  });
+  await new Promise((r) => server.listen(PORT, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${PORT}/mcp`;
+  const fake = path.join(tmp, "devin-auth");
+  const logins = path.join(tmp, "logins.log");
+  const list = JSON.stringify([{ name: "remote", transport: "http", url, source: "~/.config/devin/mcp_config.json", enabled: true }]);
+  // `mcp login`: 0 after a moment when LOGIN_OK is set, else 1.
+  fs.writeFileSync(fake, `#!/bin/sh\ncase "$1 $2" in "--version ") echo 1.0;; "mcp list") echo '${list}';; "mcp login") echo "$3" >> "${logins}"; sleep 2; [ -n "$LOGIN_OK" ];; esac\n`, { mode: 0o755 });
+  process.env.DEVIN_BIN = fake;
+  const upgrades = require("../server/upgrades");
+  const changed = upgrades.changed;
+  const marked = [];
+  upgrades.changed = (...a) => marked.push(a);
+  const oauth = path.join(HOME, ".local", "share", "devin", "mcp", "oauth");
+  const file = path.join(oauth, `${require("crypto").createHash("sha256").update(`remote${url}`).digest("hex").slice(0, 16)}.json`);
+  try {
+    let t = await mcp.test("devin", "remote", { dir: REPO });
+    assert.equal(t.server.status, "needs-auth", "no sign-in stored");
+    assert.equal(t.server.error, "");
+    fs.mkdirSync(oauth, { recursive: true });
+    fs.writeFileSync(file, "{}", { mode: 0o200 });
+    t = await mcp.test("devin", "remote", { dir: REPO });
+    assert.equal(t.server.status, "signed-in", "the file's there: signed in, and never opened (it can't be read)");
+    assert.equal(fs.existsSync(logins), false, "a Test never starts a sign-in");
+    assert.deepEqual(marked, [], "nor marks anything for a restart");
+
+    await mcp.login("devin", "remote", { dir: REPO });
+    await new Promise((r) => setTimeout(r, 2500));
+    assert.deepEqual(marked, [], "a sign-in that failed changes nothing");
+    process.env.LOGIN_OK = "1";
+    await mcp.login("devin", "remote", { dir: REPO });
+    await new Promise((r) => setTimeout(r, 2500));
+    assert.deepEqual(marked, [["devin", "MCP sign-in"]], "one that worked marks Devin, no other agent");
+  } finally {
+    delete process.env.LOGIN_OK;
+    delete process.env.DEVIN_BIN;
+    upgrades.changed = changed;
+    fs.rmSync(oauth, { recursive: true, force: true });
+    server.close();
+  }
+});
+
+test("Claude: a connector switched on is the only row checking; one switched off asks Claude nothing", async () => {
+  fs.mkdirSync(process.env.CLAUDE_CONFIG_DIR, { recursive: true });
+  const cfg = path.join(process.env.CLAUDE_CONFIG_DIR, ".claude.json");
+  // What Claude's own mcp_toggle writes: the project's list of servers it has off.
+  const offHere = (names) => fs.writeFileSync(cfg, JSON.stringify({ mcpServers: { "stub-tools": { type: "stdio", command: "stub-mcp", args: [] } }, projects: { [REPO]: { disabledMcpServers: names } } }));
+  offHere(["claude.ai Docs"]);
+  const rows = (l) => Object.fromEntries(l.servers.map((s) => [s.name, s]));
+  let l = await mcp.list("claude", { dir: REPO, refresh: true });
+  const end = Date.now() + 15000;
+  while (l.checking && Date.now() < end) {
+    await new Promise((r) => setTimeout(r, 200));
+    l = await mcp.list("claude", { dir: REPO });
+  }
+  assert.deepEqual([rows(l)["stub-tools"].status, rows(l)["claude.ai Docs"].status], ["connected", "disabled"]);
+
+  await mcp.setEnabled("claude", "claude.ai Docs", true, { dir: REPO });
+  offHere([]);
+  l = await mcp.list("claude", { dir: REPO });
+  assert.equal(l.checking, true, "Claude is asked again");
+  assert.deepEqual([rows(l)["stub-tools"].status, rows(l)["stub-tools"].checking], ["connected", false], "the other row keeps its status");
+  assert.deepEqual([rows(l)["claude.ai Docs"].enabled, rows(l)["claude.ai Docs"].status, rows(l)["claude.ai Docs"].checking], [true, "unknown", true], "the one switched on is checking");
+  while (l.checking && Date.now() < end + 15000) {
+    await new Promise((r) => setTimeout(r, 200));
+    l = await mcp.list("claude", { dir: REPO });
+  }
+  assert.equal(rows(l)["claude.ai Docs"].status, "connected");
+  const upgrades = require("../server/upgrades");
+  const changed = upgrades.changed;
+  const marked = [];
+  upgrades.changed = (...a) => marked.push(a);
+  try {
+    await mcp.setEnabled("claude", "claude.ai Docs", true, { dir: REPO });
+    assert.deepEqual(marked, [], "a connector already on: nothing asked of Claude, nothing to restart");
+  } finally {
+    upgrades.changed = changed;
+  }
+
+  await mcp.setEnabled("claude", "claude.ai Docs", false, { dir: REPO });
+  offHere(["claude.ai Docs"]);
+  l = await mcp.list("claude", { dir: REPO });
+  assert.equal(l.checking, false, "off needs no check");
+  assert.deepEqual([rows(l)["stub-tools"].status, rows(l)["claude.ai Docs"].status], ["connected", "disabled"]);
+});
+
+test("recovery a sign-in needs: a provider with no client for Cursor says so, and Codex's own log outranks its stored login", async () => {
+  const http = require("http");
+  let dcr = false;
+  const server = http.createServer((req, res) => {
+    req.resume();
+    const base = `http://127.0.0.1:${server.address().port}`;
+    const json = (o) => res.writeHead(200, { "Content-Type": "application/json" }).end(JSON.stringify(o));
+    if (req.url === "/.well-known/oauth-protected-resource/mcp") return json({ resource: `${base}/mcp`, authorization_servers: [`${base}/`] });
+    if (req.url === "/.well-known/oauth-authorization-server") return json({ issuer: base, authorization_endpoint: `${base}/authorize`, token_endpoint: `${base}/token`, client_id_metadata_document_supported: true, ...(dcr ? { registration_endpoint: `${base}/register` } : {}) });
+    res.writeHead(401, { "WWW-Authenticate": `Bearer resource_metadata="${base}/.well-known/oauth-protected-resource/mcp"` }).end();
+  });
+  await new Promise((r) => server.listen(PORT + 1, "127.0.0.1", r));
+  const url = `http://127.0.0.1:${PORT + 1}/mcp`;
+  const file = path.join(HOME, ".cursor", "mcp.json");
+  const cursorBefore = process.env.CURSOR_AGENT_BIN;
+  const quiet = path.join(tmp, "cursor-auth");
+  fs.writeFileSync(quiet, `#!/bin/sh\ncase "$1" in --version) echo 1.0;; mcp) echo "remote: requires_authentication";; esac\n`, { mode: 0o755 });
+  process.env.CURSOR_AGENT_BIN = quiet;
+  try {
+    fs.writeFileSync(file, JSON.stringify({ mcpServers: { remote: { url } } }));
+    let row = (await mcp.test("cursor", "remote", { dir: REPO })).server;
+    assert.deepEqual([row.status, row.noClient], ["needs-auth", true], "no registration, and Cursor sends no metadata document");
+    assert.match(row.error, /no Cursor client/);
+    fs.writeFileSync(file, JSON.stringify({ mcpServers: { remote: { url, auth: { CLIENT_ID: "given" } } } }));
+    row = (await mcp.test("cursor", "remote", { dir: REPO })).server;
+    assert.deepEqual([row.status, row.noClient, row.error], ["needs-auth", false, ""], "a client ID of its own can sign in");
+    dcr = true;
+    fs.writeFileSync(file, JSON.stringify({ mcpServers: { remote: { url } } }));
+    row = (await mcp.test("cursor", "remote", { dir: REPO })).server;
+    assert.equal(row.noClient, false, "a provider that registers clients on the fly can too");
+
+    // Codex: a stored login, and its log of a turn that ran without the server.
+    const codexHome = path.join(tmp, "codex-home");
+    fs.mkdirSync(codexHome, { recursive: true });
+    process.env.CODEX_HOME = codexHome;
+    const fake = path.join(tmp, "codex-auth");
+    fs.writeFileSync(fake, `#!/bin/sh\ncase "$1 $2" in "--version ") echo 1.0;; "mcp list") echo '${JSON.stringify(["remote", "team_docs"].map((name) => ({ name, enabled: true, transport: { type: "streamable_http", url }, auth_status: "o_auth" })))}';; esac\n`, { mode: 0o755 });
+    process.env.CODEX_BIN = fake;
+    row = (await mcp.test("codex", "remote", { dir: REPO })).server;
+    assert.equal(row.status, "signed-in", "no log: its stored login stands");
+    let sqlite = true;
+    try {
+      require("child_process").execFileSync("sqlite3", ["-version"]);
+    } catch {
+      sqlite = false;
+    }
+    if (sqlite) {
+      const now = Math.floor(Date.now() / 1000);
+      require("child_process").execFileSync("sqlite3", [
+        path.join(codexHome, "logs_2.sqlite"),
+        `create table logs (id integer primary key, ts integer, feedback_log_body text);
+         insert into logs (ts, feedback_log_body) values (${now - 600}, 'mcp.request: MCP server startup failed server_name="remote" error=OAuth authorization server issuer changed for server remote; authorization required');
+         insert into logs (ts, feedback_log_body) values (${now - 60}, 'catalog_capture: omitting MCP server without an exact ready client server_name=remote');
+         insert into logs (ts, feedback_log_body) values (${now - 60}, 'catalog_capture: omitting MCP server without an exact ready client server_name=teamXdocs');`,
+      ]);
+      const l = await mcp.list("codex", { dir: REPO, refresh: true });
+      row = l.servers.find((s) => s.name === "remote");
+      assert.deepEqual([row.status, row.error], ["needs-auth", "Codex's sign-in is from an older sign-in server"], "its turns run without it: sign in again");
+      assert.equal(l.servers.find((s) => s.name === "team_docs").status, "signed-in", "another server's log line, which `_` would match as a wildcard, isn't its");
+    }
+  } finally {
+    process.env.CURSOR_AGENT_BIN = cursorBefore;
+    delete process.env.CODEX_HOME;
+    delete process.env.CODEX_BIN;
+    fs.writeFileSync(file, JSON.stringify({ mcpServers: {} }));
+    server.close();
   }
 });

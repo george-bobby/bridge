@@ -14,6 +14,8 @@
  *            servers are shared and edit through Cursor's file. Plugin
  *            servers are switched off by a disabled entry of the same name
  *            in ~/.config/devin/mcp_config.json, which is how Devin wants it.
+ *            Its OAuth sign-ins are files named for each server, which say
+ *            signed in by being there (never read).
  *
  * Claude and Cursor have no global off switch, so disabling there moves the
  * server's entry into Bridge's data/mcp-stash.json and enabling puts it back.
@@ -21,7 +23,9 @@
  * Status and tools for everything but Claude come from a short MCP handshake
  * Bridge runs itself (initialize + tools/list, over stdio or streamable
  * HTTP). Results are cached by the server's config, so a server four agents
- * share is started once. Env and header values never leave the server: the
+ * share is started once. A write touches only what it changed: the agent's
+ * own list, and the row's check when it's turned on; every other row keeps
+ * its status and tools. Env and header values never leave the server: the
  * app sees their names, and an edit that leaves one blank keeps it.
  */
 
@@ -266,7 +270,10 @@ async function handshakeHttp(cfg, timeout) {
   let sid = "";
   try {
     const r1 = await post({ id: 1, method: "initialize", params: INIT });
-    if (r1.status === 401 || r1.status === 403) return { status: "needs-auth", error: `${new URL(url).host} wants a sign-in (${r1.status})` };
+    if (r1.status === 401 || r1.status === 403) {
+      const meta = /resource_metadata="(https?:\/\/[^"]+)"/.exec(r1.headers.get("www-authenticate") || "");
+      return { status: "needs-auth", error: `${new URL(url).host} wants a sign-in (${r1.status})`, auth: await authInfo(meta ? meta[1] : "", url) };
+    }
     if (!r1.ok) return { status: "failed", error: `${new URL(url).host} answered ${r1.status}` };
     sid = r1.headers.get("mcp-session-id") || "";
     if (sid) headers["Mcp-Session-Id"] = sid;
@@ -293,6 +300,24 @@ async function handshakeHttp(cfg, timeout) {
     return { status: "failed", error: e.name === "TimeoutError" ? `no answer in ${Math.round(timeout / 1000)}s` : why ? `couldn't reach ${hostOf(url)} (${why})` : String(e.message || e) };
   } finally {
     if (sid) fetch(url, { method: "DELETE", headers, signal: AbortSignal.timeout(3000) }).catch(() => {});
+  }
+}
+
+/** How the server's sign-in provider lets a client in, from its public
+ *  metadata only (RFC 9728, then RFC 8414): dynamic registration, or a
+ *  client ID metadata document. Null when it doesn't say. */
+async function authInfo(prm, url) {
+  const get = (u) => fetch(u, { headers: { Accept: "application/json" }, signal: AbortSignal.timeout(5000) }).then((r) => (r.ok ? r.json() : null)).catch(() => null);
+  try {
+    const meta = await get(prm || new URL(`/.well-known/oauth-protected-resource${new URL(url).pathname}`, url).href);
+    const issuer = meta && Array.isArray(meta.authorization_servers) ? String(meta.authorization_servers[0] || "") : "";
+    if (!/^https?:\/\//.test(issuer)) return null;
+    const u = new URL(issuer);
+    const tail = u.pathname === "/" ? "" : u.pathname.replace(/\/$/, "");
+    const as = (await get(`${u.origin}/.well-known/oauth-authorization-server${tail}`)) || (await get(`${u.origin}/.well-known/openid-configuration${tail}`));
+    return as ? { issuer: u.host, dcr: !!as.registration_endpoint, cimd: as.client_id_metadata_document_supported === true } : null;
+  } catch {
+    return null;
   }
 }
 
@@ -376,11 +401,18 @@ const realDir = (d) => {
  *  and tools, claude.ai connectors and plugin servers included. Polls the
  *  `mcp_status` control request until nothing is pending (25s at most). */
 const claudeProbes = new Map();
+/** By folder: the last answer, kept while the next one runs so rows keep their status. */
+const claudeSeen = new Map();
+let probeSeq = 0;
+const PROBE_TTL = 3 * 60_000;
+/** Due again: expired, or started before a write it can't have seen. */
+const probeDue = (hit) => !hit || hit.due || (!hit.pending && Date.now() - hit.at >= PROBE_TTL);
 function claudeProbe(dir, { refresh = false } = {}) {
   const key = dir || "";
   const hit = claudeProbes.get(key);
-  if (hit && !refresh && (hit.pending || Date.now() - hit.at < 3 * 60_000)) return hit.promise;
-  const entry = { at: Date.now(), pending: true };
+  if (hit && !hit.due && (hit.pending || (!refresh && !probeDue(hit)))) return hit.promise;
+  // What this project had switched off when asked: a switch after that is newer than the answer.
+  const entry = { at: Date.now(), pending: true, seq: ++probeSeq, off: claudeEntries(key || home()).disabledHere };
   entry.promise = new Promise((resolve) => {
     const b = bin.claude();
     const args = ["-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--no-session-persistence"];
@@ -442,6 +474,9 @@ function claudeProbe(dir, { refresh = false } = {}) {
     entry.pending = false;
     entry.at = Date.now();
     if (!v && claudeProbes.get(key) === entry) claudeProbes.delete(key);
+    // A probe a later one replaced, ending after it, knows less: it never overwrites it.
+    if (v && entry.seq > ((claudeSeen.get(key) || {}).seq || 0)) claudeSeen.set(key, { at: entry.at, seq: entry.seq, servers: v, off: entry.off });
+    for (const [k, x] of claudeSeen) if (Date.now() - x.at >= 20 * PROBE_TTL) claudeSeen.delete(k);
     for (const s of v || []) {
       if (!s.config || !s.tools) continue;
       const cfg = normalize(s.config);
@@ -451,9 +486,14 @@ function claudeProbe(dir, { refresh = false } = {}) {
     bus.broadcast("mcp", { agent: "claude" });
   });
   // One entry per folder asked about (each worktree is one): the expired ones go.
-  for (const [k, v] of claudeProbes) if (!v.pending && Date.now() - v.at >= 3 * 60_000) claudeProbes.delete(k);
+  for (const [k, v] of claudeProbes) if (!v.pending && Date.now() - v.at >= PROBE_TTL) claudeProbes.delete(k);
   claudeProbes.set(key, entry);
   return entry.promise;
+}
+
+/** A server gone from Claude's config: no saved answer may bring it back as a plugin's. */
+function forgetSeen(name) {
+  for (const x of claudeSeen.values()) x.servers = x.servers.filter((s) => s.name !== name);
 }
 
 /** Toggle a server for one project, the way Claude's own /mcp menu does. */
@@ -515,6 +555,16 @@ function claudeToggle(dir, name, enabled) {
     });
     send("init", { subtype: "initialize", hooks: {} });
   });
+}
+
+/** Whether a server only Claude's session knows (a connector, a plugin's) is
+ *  on in this project, the way its row reads: off in the project's list, or
+ *  as the last answer had it unless switched since. */
+function claudeLiveOn(dir, name) {
+  const off = claudeEntries(dir).disabledHere;
+  const seen = claudeSeen.get(dir);
+  const s = seen && seen.servers.find((x) => x.name === name);
+  return !off.has(name) && (!s || off.has(name) !== seen.off.has(name) || s.status !== "disabled");
 }
 
 function claudeEntries(dir) {
@@ -725,6 +775,40 @@ function codexList(dir, { refresh = false } = {}) {
   });
 }
 
+/** What Codex's own log says of its last day with a remote server: a turn
+ *  that ran without it, though `codex mcp list` still reports a stored
+ *  login (one from an older sign-in server, say). Read-only, through
+ *  sqlite3; a missing log or a changed format says nothing. */
+const codexLog = () => path.join(process.env.CODEX_HOME || path.join(home(), ".codex"), "logs_2.sqlite");
+const codexMisses = new Map();
+/** By server name: when Bridge last signed Codex in to it. A miss from before doesn't count. */
+const codexLogins = new Map();
+async function codexMissed(names) {
+  if (!names.length || !fs.existsSync(codexLog())) return {};
+  const key = names.join("\n");
+  const hit = codexMisses.get(key);
+  if (hit && Date.now() - hit.at < LIST_TTL) return hit.data;
+  const lit = (x) => `'${String(x).replace(/'/g, "''")}'`;
+  // The name literally: `_` and `%` in it are LIKE wildcards otherwise.
+  const like = (pattern, n) => `feedback_log_body like ${lit(pattern.replace("{}", () => n.replace(/[\\%_]/g, "\\$&")))} escape '\\'`;
+  const sql = names
+    .map((n) => {
+      const missed = `select max(ts) from logs where ts > strftime('%s','now') - 86400 and (${like("%without an exact ready client server_name={}", n)} or ${like('%without an exact ready client server_name="{}"%', n)})`;
+      const why = `select substr(feedback_log_body, instr(feedback_log_body, 'error=') + 6, 240) from logs where ts > strftime('%s','now') - 3 * 86400 and ${like('%MCP server startup failed server_name="{}"%', n)} order by ts desc limit 1`;
+      return `select ${lit(n)}, (${missed}), (${why});`;
+    })
+    .join("\n");
+  const r = await sh("sqlite3", ["-readonly", "-separator", "\t", codexLog(), sql], { timeout: 5000 });
+  const data = {};
+  for (const line of r.ok ? r.out.split("\n") : []) {
+    const [n, at, why = ""] = line.split("\t");
+    if (!n || !Number(at) || Number(at) * 1000 <= (codexLogins.get(n) || 0)) continue;
+    data[n] = /issuer changed/i.test(why) ? "Codex's sign-in is from an older sign-in server" : /authori[sz]ation required/i.test(why) ? "Codex's sign-in no longer works" : "Codex's last turns ran without it";
+  }
+  codexMisses.set(key, { at: Date.now(), data });
+  return data;
+}
+
 async function codexEntries(dir, { refresh = false } = {}) {
   const list = await codexList(dir, { refresh });
   const text = fs.existsSync(codexFile()) ? fs.readFileSync(codexFile(), "utf8") : "";
@@ -778,25 +862,37 @@ function cursorEntries(dir) {
   return out;
 }
 
+/** By folder: `cursor-agent mcp list` (Cursor keeps sign-ins per folder).
+ *  The last answer stays while a new one runs. */
 const cursorStatuses = new Map();
-async function cursorStatus(dir, { refresh = false } = {}) {
+const cursorDue = (hit, refresh) => !hit || (!hit.pending && (refresh || hit.due || !hit.data || Date.now() - hit.at >= TTL));
+function cursorStatus(dir, { refresh = false } = {}) {
   const hit = cursorStatuses.get(dir);
-  if (hit && !refresh && Date.now() - hit.at < TTL) return hit.data;
-  const r = await sh(bin.cursor(), ["mcp", "list"], { cwd: dir, timeout: 45000 });
-  const data = {};
-  for (const line of r.out.split("\n")) {
-    const m = /^(\S[^:]*):\s*(.+)$/.exec(line.replace(/\x1b\[[0-9;]*m/g, "").trim());
-    if (m) data[m[1]] = m[2].trim();
-  }
-  for (const [k, v] of cursorStatuses) if (Date.now() - v.at >= TTL) cursorStatuses.delete(k);
-  cursorStatuses.set(dir, { at: Date.now(), data });
-  return data;
+  if (!cursorDue(hit, refresh)) return hit.pending || Promise.resolve(hit.data);
+  const entry = { at: hit ? hit.at : 0, data: hit ? hit.data : null };
+  entry.pending = sh(bin.cursor(), ["mcp", "list"], { cwd: dir, timeout: 45000 }).then((r) => {
+    const data = {};
+    for (const line of r.out.split("\n")) {
+      const m = /^(\S[^:]*):\s*(.+)$/.exec(line.replace(/\x1b\[[0-9;]*m/g, "").trim());
+      if (m) data[m[1]] = m[2].trim();
+    }
+    Object.assign(entry, { at: Date.now(), data, pending: null });
+    return data;
+  });
+  for (const [k, v] of cursorStatuses) if (!v.pending && Date.now() - v.at >= 12 * TTL) cursorStatuses.delete(k);
+  cursorStatuses.set(dir, entry);
+  return entry.pending;
 }
 
 /* ------------------------------------------------------------- Devin */
 
 const devinFile = () => path.join(home(), ".config", "devin", "mcp_config.json");
 const devinPluginsFile = () => path.join(home(), ".local", "share", "devin", "cli", "plugins_cache", "installed.json");
+
+/** Devin keeps a server's OAuth sign-in in mcp/oauth/<sha256(name + url), 16
+ *  hex>.json and deletes it on logout: there or not, never opened. */
+const devinOauthDir = () => path.join(home(), ".local", "share", "devin", "mcp", "oauth");
+const devinSignedIn = (name, url) => fs.existsSync(path.join(devinOauthDir(), `${crypto.createHash("sha256").update(`${name}${url}`).digest("hex").slice(0, 16)}.json`));
 
 const devinLists = new Map();
 /** Devin's own servers, its plugins' and Cursor's file's. */
@@ -857,7 +953,7 @@ async function devinEntries({ refresh = false } = {}) {
  *  characters a token, which is what such lists measured. */
 const toolTokens = (server, tools) => Math.round(tools.reduce((n, t) => n + `mcp__${String(server).replace(/[^A-Za-z0-9_-]/g, "_")}__${t.name}\n`.length, 0) / 1.9);
 
-function view(agent, e, status) {
+function view(agent, e, status, checking = false) {
   const key = keyOf(e.cfg);
   const tools = (status && status.tools && status.tools.length ? status.tools : toolsSeen.get(key)) || null;
   return {
@@ -880,18 +976,31 @@ function view(agent, e, status) {
     tools: tools ? tools.map((t) => ({ name: t.name, readOnly: t.readOnly, destructive: t.destructive })) : null,
     disabledTools: e.disabledTools || [],
     checkedAt: (status && status.at) || 0,
+    // This row is being checked now (the others keep what they showed).
+    checking: !!(e.enabled && checking),
+    // Its sign-in can't work until the provider gives this agent a client: don't offer a futile one.
+    noClient: !!(e.enabled && status && status.noClient),
   };
 }
 
 /** Why an HTTP handshake's 401 isn't the whole story: the agent signs in
- *  on its own and keeps the token to itself. */
-function authAware(agent, e, st, extra) {
+ *  on its own and keeps the token to itself. Signed in says it holds a
+ *  login, not that Bridge saw its tools through it. */
+function authAware(agent, e, st, extra, missed) {
   if (!st || st.status !== "needs-auth") return st;
-  if (agent === "codex" && /o_?auth|bearer/i.test(e.authStatus || "")) return { ...st, status: "signed-in", error: "" };
-  if (agent === "codex" && /not_logged_in/i.test(e.authStatus || "")) return st;
-  if (agent === "cursor" && extra && /^ready/.test(extra)) return { ...st, status: "signed-in", error: "" };
-  if (agent === "devin") return { ...st, status: "oauth", error: `Signs in through Devin; Bridge can't see its login` };
-  return st;
+  const signed = agent === "codex" ? /o_?auth|bearer/i.test(e.authStatus || "") : agent === "cursor" ? !!extra && /^ready/.test(extra) : agent === "devin" ? devinSignedIn(e.name, e.cfg.url) : false;
+  if (signed && !missed) return { ...st, status: "signed-in", error: "" };
+  if (missed) return { ...st, status: "needs-auth", error: missed };
+  return noClient(agent, e, st.auth) ? { ...st, status: "needs-auth", error: `Its sign-in provider has no ${LABEL[agent]} client: ask the provider for one`, noClient: true } : { ...st, status: "needs-auth", error: "" };
+}
+
+/** A sign-in that can't work yet: the provider registers no client on the
+ *  fly and takes no client metadata document from this agent (Cursor and
+ *  Devin don't send one), and the entry names no client ID of its own. */
+function noClient(agent, e, auth) {
+  if (!auth || auth.dcr || (agent !== "cursor" && agent !== "devin")) return false;
+  const raw = e.raw || {};
+  return !((raw.auth && raw.auth.CLIENT_ID) || raw.oauthClientId);
 }
 
 async function entriesFor(agent, dir, { refresh = false } = {}) {
@@ -931,52 +1040,62 @@ async function list(agent, { dir, refresh = false } = {}) {
   const files = { claude: [tilde(claudeFile())], codex: [tilde(codexFile())], cursor: [tilde(cursorFile())], devin: [tilde(devinFile()), tilde(cursorFile())] }[agent];
 
   if (agent === "claude") {
-    const hit = claudeProbes.get(dir);
-    if (refresh || !hit || (!hit.pending && Date.now() - hit.at > 3 * 60_000)) claudeProbe(dir, { refresh });
-    const live = hit && !hit.pending ? await hit.promise : null;
+    if (refresh || probeDue(claudeProbes.get(dir))) claudeProbe(dir, { refresh });
+    const probing = !!(claudeProbes.get(dir) || {}).pending;
+    // The last answer while the next one runs: a row it said nothing about is the one being checked.
+    const seen = claudeSeen.get(dir);
+    const live = seen ? seen.servers : null;
+    const off = claudeEntries(dir).disabledHere;
     const byName = new Map((live || []).map((s) => [s.name, s]));
     const servers = entries.map((e) => {
       const s = byName.get(e.name);
-      const st = s ? { status: s.status === "needs-auth" ? "needs-auth" : s.status, error: s.error || "", serverInfo: s.serverInfo, at: hit.at } : null;
-      return view(agent, e, st && st.status === "disabled" ? null : st);
+      const st = s && s.status !== "disabled" ? { status: s.status, error: s.error || "", serverInfo: s.serverInfo, at: seen.at } : null;
+      return view(agent, e, st, probing && !st);
     });
     for (const s of live || []) {
       if (entries.some((e) => e.name === s.name)) continue;
       const scope = s.scope === "claudeai" ? "claudeai" : s.scope === "dynamic" || /plugin/.test(String(s.source || s.scope)) ? "plugin" : String(s.scope || "plugin");
       const cfg = normalize(s.config || {});
+      // Off in this project now, or turned on since that answer (which knows nothing of it yet).
+      const flipped = off.has(s.name) !== seen.off.has(s.name);
+      const enabled = !off.has(s.name) && (flipped || s.status !== "disabled");
       const e = {
         name: s.name,
         cfg,
         scope,
         source: scope === "claudeai" ? "claude.ai connector" : `Plugin${s.source && s.source !== s.scope ? ` · ${s.source}` : ""}`,
-        enabled: s.status !== "disabled",
+        enabled,
         editable: false,
         removable: false,
         toggleable: true,
         note: scope === "claudeai" ? "Managed on claude.ai. On/off applies to this project" : "From a Claude Code plugin. On/off applies to this project",
       };
       if (s.config && s.config.type === "claudeai-proxy") e.cfg = { type: "http", url: s.config.url || "", headers: {} };
-      servers.push(view(agent, e, s.status === "disabled" ? null : { status: s.status, error: s.error || "", serverInfo: s.serverInfo, at: hit.at }));
+      const st = !enabled || flipped || s.status === "disabled" ? null : { status: s.status, error: s.error || "", serverInfo: s.serverInfo, at: seen.at };
+      servers.push(view(agent, e, st, probing && !st));
     }
-    return { agent, label: LABEL[agent], installed: true, servers: sortServers(servers), checking: !!(claudeProbes.get(dir) || {}).pending, files, dir };
+    return { agent, label: LABEL[agent], installed: true, servers: sortServers(servers), checking: probing, files, dir };
   }
 
   const extra = agent === "cursor" ? (cursorStatuses.get(dir) || {}).data || {} : {};
+  const missed = agent === "codex" ? await codexMissed(entries.filter((e) => e.enabled && e.cfg.type !== "stdio" && /o_?auth|bearer/i.test(e.authStatus || "")).map((e) => e.name)) : {};
   const stale = entries.filter((e) => e.enabled && !repoDefined(e) && (refresh || !checks.has(keyOf(e.cfg)) || Date.now() - checks.get(keyOf(e.cfg)).at > TTL));
   const flag = `${agent}:${dir}`;
-  if ((stale.length || (agent === "cursor" && (refresh || !cursorStatuses.has(dir)))) && !checking.has(flag)) {
+  const cursorNeeded = agent === "cursor" && cursorDue(cursorStatuses.get(dir), refresh);
+  if ((stale.length || cursorNeeded) && !checking.has(flag)) {
     checking.add(flag);
-    Promise.all([pool(stale.map((e) => () => check(e.cfg, { refresh }))), agent === "cursor" ? cursorStatus(dir, { refresh }) : null]).finally(() => {
+    Promise.all([pool(stale.map((e) => () => check(e.cfg, { refresh }))), cursorNeeded ? cursorStatus(dir, { refresh }) : null]).finally(() => {
       checking.delete(flag);
       bus.broadcast("mcp", { agent });
     });
   }
   const servers = entries.map((e) => {
     if (repoDefined(e)) return view(agent, e, { status: "unknown", error: "Defined by this repo: Bridge doesn't start it to check" });
-    const st = checks.get(keyOf(e.cfg));
-    let s = authAware(agent, e, st, extra[e.name]);
-    if (agent === "cursor" && extra[e.name] && /requires_authentication/.test(extra[e.name])) s = { ...(s || {}), status: "needs-auth", error: "Cursor needs you to sign in to this server" };
-    return view(agent, e, s);
+    const key = keyOf(e.cfg);
+    const st = checks.get(key);
+    let s = authAware(agent, e, st, extra[e.name], missed[e.name]);
+    if (agent === "cursor" && extra[e.name] && /requires_authentication/.test(extra[e.name]) && !(s && s.status === "needs-auth")) s = { ...(s || {}), status: "needs-auth", error: "" };
+    return view(agent, e, s, inflight.has(key) || (!s && checking.has(flag)));
   });
   return { agent, label: LABEL[agent], installed: true, servers: sortServers(servers), checking: checking.has(flag), files, dir };
 }
@@ -1071,15 +1190,22 @@ function toRaw(agent, cfg, prevRaw = {}) {
   return out;
 }
 
-const invalidate = (agent, why = "MCP servers") => {
-  codexLists.clear();
-  devinLists.clear();
-  cursorStatuses.clear();
-  if (agent === "claude") claudeProbes.clear();
+/**
+ * Bridge changed what `agent` loads: its own list is read again (no other
+ * agent's), and with `recheck` (a server turned on, added or edited, a
+ * sign-in) its status source runs again while every row keeps what it
+ * showed. `stale`: its processes from before run the old setup until they
+ * end or it restarts, which the app says.
+ */
+function invalidate(agent, why = "MCP servers", { recheck = true, stale = true } = {}) {
+  if (agent === "codex") codexLists.clear();
+  // Devin loads ~/.claude.json's servers as well as Cursor's file.
+  if (agent === "devin" || agent === "claude") devinLists.clear();
+  if (agent === "cursor" && recheck) for (const v of cursorStatuses.values()) v.due = true;
+  if (agent === "claude" && recheck) for (const v of claudeProbes.values()) v.due = true;
   bus.broadcast("mcp", { agent });
-  // Its processes from before this run the old setup until they end or it restarts.
-  require("./upgrades").changed(agent, why);
-};
+  if (stale) require("./upgrades").changed(agent, why);
+}
 
 async function claudeCli(args, dir) {
   const r = await sh(bin.claude(), ["mcp", ...args], { cwd: dir, timeout: 30000 });
@@ -1151,6 +1277,7 @@ async function save(agent, { name, original, form }, { dir } = {}) {
     j.mcpServers[name] = raw;
     writeJsonAtomic(file, j);
   }
+  if (agent === "claude" && prev && name !== original) forgetSeen(original);
   invalidate(agent);
   if (agent === "cursor" || agent === "devin") invalidate(agent === "cursor" ? "devin" : "cursor");
   return { name };
@@ -1178,8 +1305,9 @@ async function remove(agent, name, { dir } = {}) {
       writeJsonAtomic(file, j);
     }
   }
-  invalidate(agent);
-  if (agent !== "claude" && agent !== "codex") invalidate(agent === "cursor" ? "devin" : "cursor");
+  if (agent === "claude") forgetSeen(name);
+  invalidate(agent, "MCP servers", { recheck: false });
+  if (agent !== "claude" && agent !== "codex") invalidate(agent === "cursor" ? "devin" : "cursor", "MCP servers", { recheck: false });
   return { removed: name };
 }
 
@@ -1187,9 +1315,11 @@ async function setEnabled(agent, name, on, { dir } = {}) {
   dir = dir || require("./projects").rootDir() || home();
   const entries = (await entriesFor(agent, dir)) || [];
   let e = entries.find((x) => x.name === name);
-  if (!e && agent === "claude") e = { name, scope: "claudeai", toggleable: true, enabled: !on };
+  if (!e && agent === "claude") e = { name, scope: "claudeai", toggleable: true, enabled: claudeLiveOn(dir, name) };
   if (!e) throw new Error(`no MCP server called ${name}`);
   if (!e.toggleable) throw new Error(e.note || `${name} can't be switched from Bridge`);
+  // Already that way (a repeat click, a second window): nothing to write or restart.
+  if (e.enabled === on) return { name, enabled: on };
 
   if (agent === "claude") {
     if (e.scope === "user" || e.scope === "local") {
@@ -1256,8 +1386,9 @@ async function setEnabled(agent, name, on, { dir } = {}) {
     const r = await sh(bin.devin(), ["mcp", on ? "enable" : "disable", "-s", "user", name], { timeout: 30000 });
     if (!r.ok) throw new Error(r.err.split("\n").filter(Boolean)[0] || "devin mcp failed");
   }
-  invalidate(agent);
-  if (agent === "cursor" || e.scope === "shared") invalidate(agent === "cursor" ? "devin" : "cursor");
+  // Off needs no check: the row just says so. On rechecks the agent's status source.
+  invalidate(agent, "MCP servers", { recheck: on });
+  if (agent === "cursor" || e.scope === "shared") invalidate(agent === "cursor" ? "devin" : "cursor", "MCP servers", { recheck: on });
   return { name, enabled: on };
 }
 
@@ -1269,6 +1400,23 @@ async function login(agent, name, { dir } = {}) {
   let errOut = "";
   child.stderr.setEncoding("utf8");
   child.stderr.on("data", (c) => (errOut = (errOut + c).slice(-2000)));
+  const timer = setTimeout(() => {
+    try {
+      child.kill();
+    } catch {}
+  }, 5 * 60_000);
+  // Signed in: only this agent reads its sign-ins again, and only its sessions
+  // from before need a restart for it. A sign-in that failed or was given up
+  // changed nothing: no recheck, no restart.
+  child.on("close", (code) => {
+    clearTimeout(timer);
+    if (code === 0 && agent === "codex") {
+      codexLogins.set(name, Date.now());
+      codexMisses.clear();
+    }
+    if (code === 0) invalidate(agent, "MCP sign-in");
+    else bus.broadcast("mcp", { agent });
+  });
   // Started, or failed right away (not installed, unknown server): say which.
   await new Promise((resolve, reject) => {
     const early = setTimeout(resolve, 1500);
@@ -1282,17 +1430,28 @@ async function login(agent, name, { dir } = {}) {
       else resolve();
     });
   });
-  const timer = setTimeout(() => {
-    try {
-      child.kill();
-    } catch {}
-  }, 5 * 60_000);
-  child.on("close", () => {
-    clearTimeout(timer);
-    for (const a of AGENTS) invalidate(a);
-    checks.clear();
-  });
   return { started: true };
 }
 
-module.exports = { list, all, tools, save, remove, setEnabled, login, invalidate, handshake, normalize, codexEdit, tomlPath, fromForm, keyOf, toolTokens };
+/** Test one server now: a connection check (initialize and its tool list),
+ *  never a tool call or a sign-in. Claude's comes from its own status
+ *  request; the others' from Bridge's handshake plus the agent's sign-in.
+ *  Nothing changed, so nothing needs a restart. */
+async function test(agent, name, { dir } = {}) {
+  if (!AGENTS.includes(agent)) throw new Error(`unknown agent: ${agent}`);
+  dir = dir || require("./projects").rootDir() || home();
+  if (agent === "claude") await claudeProbe(dir, { refresh: true });
+  else {
+    const e = ((await entriesFor(agent, dir, { refresh: true })) || []).find((x) => x.name === name);
+    if (!e) throw new Error(`no MCP server called ${name}`);
+    if (!e.enabled) throw new Error("Turn it on to test it");
+    if (repoDefined(e)) throw new Error("Defined by this repo: Bridge doesn't start it");
+    await Promise.all([check(e.cfg, { refresh: true }), agent === "cursor" ? cursorStatus(dir, { refresh: true }) : null]);
+    bus.broadcast("mcp", { agent });
+  }
+  const row = (await list(agent, { dir })).servers.find((s) => s.name === name);
+  if (!row) throw new Error(`no MCP server called ${name}`);
+  return { server: row };
+}
+
+module.exports = { list, all, tools, save, remove, setEnabled, login, test, invalidate, handshake, normalize, codexEdit, tomlPath, fromForm, keyOf, toolTokens };

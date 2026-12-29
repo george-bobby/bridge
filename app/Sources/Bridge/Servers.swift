@@ -32,6 +32,12 @@ struct MCPServer: Identifiable, Hashable {
     var status: String { j["status"].string }
     var error: String { j["error"].string }
     var toolCount: Int? { j["toolCount"].isNull ? nil : j["toolCount"].int }
+    /// A check runs for this row now; every other row keeps what it showed.
+    var checking: Bool { j["checking"].bool }
+    /// Its sign-in can't work until the provider gives this agent a client ID.
+    var noClient: Bool { j["noClient"].bool }
+    /// Bridge can check it on its own: Claude's through Claude, a repo's own command or an SSE server not.
+    var testable: Bool { enabled && (agent == .claude || !((scope == "project" && !remote) || type == "sse")) }
     /// What its tool names cost a Claude session on every API call, roughly.
     var tokens: Int? { j["tokens"].isNull ? nil : j["tokens"].int }
     var toolNames: [String] { j["tools"].array.map { $0["name"].string } }
@@ -63,16 +69,29 @@ enum MCPStatus {
         }
     }
 
-    static func label(_ s: MCPServer, checking: Bool) -> String {
+    /// One wording for every agent. Connected: a live check saw its tools.
+    /// Signed in: the agent holds a sign-in, but Bridge can't list tools as it.
+    static func label(_ s: MCPServer, busy: Bool) -> String {
+        if busy { return "Checking…" }
         switch s.status {
         case "connected": return s.toolCount.map { $0 == 1 ? "Connected · 1 tool" : "Connected · \($0) tools" } ?? "Connected"
-        case "signed-in": return s.toolCount.map { "Signed in · \($0) tools" } ?? "Signed in"
-        case "needs-auth": return "Needs sign-in"
-        case "oauth": return s.toolCount.map { "Signs in through \(s.agent.label) · \($0) tools" } ?? "Signs in through \(s.agent.label)"
+        case "signed-in": return "Signed in · tools not verified"
+        default: return short(s, busy: false)
+        }
+    }
+
+    /// The same states in a word, for the Across agents grid.
+    static func short(_ s: MCPServer?, busy: Bool) -> String {
+        guard let s else { return "Not set up" }
+        if busy { return "Checking…" }
+        switch s.status {
+        case "connected": return "Connected"
+        case "signed-in": return "Signed in"
+        case "needs-auth": return s.noClient ? "Needs client ID" : "Needs sign-in"
         case "failed": return "Can't connect"
         case "disabled": return "Off"
-        case "pending": return "Starting…"
-        default: return checking ? "Checking…" : "Not checked"
+        case "pending": return "Checking…"
+        default: return "Not checked"
         }
     }
 }
@@ -86,6 +105,14 @@ final class MCPStore: ObservableObject {
     @Published var loading: Set<String> = []
     @Published var busy: Set<String> = []
     @Published var tools: [String: JSON] = [:]
+    /// Rows a Test is checking now.
+    @Published var testing: Set<String> = []
+    /// Switches on their way, by row: the state asked for last. One request
+    /// per row at a time; the last click wins and is what a reload shows.
+    private var wanted: [String: Bool] = [:]
+    private var sending: Set<String> = []
+    /// Clicks per row, so a Test that overlapped one can't put back what the row was before it.
+    private var switches: [String: Int] = [:]
     /// A save an agent refused, by its editor (`MCPSheet.draft`): that editor opens on it.
     var unsaved: [String: MCPForm] = [:]
     /// Loads that failed outright (the server's unreachable), by list key.
@@ -112,6 +139,40 @@ final class MCPStore: ObservableObject {
         list(agent, run: run, project: project)["checking"].bool || loading.contains(Self.key(agent, run, project: project))
     }
 
+    /// Show this row as Checking: a Test on it, or a check that hasn't answered yet.
+    func isChecking(_ s: MCPServer) -> Bool { testing.contains(s.id) || (s.enabled && s.checking && (s.status == "unknown" || s.status == "pending")) }
+
+    /// Change one row of a list in place; the others stay as they are.
+    private func patch(_ k: String, _ name: String, _ change: (inout [String: JSON]) -> Void) {
+        guard var o = lists[k]?.object, var arr = o["servers"]?.array, let i = arr.firstIndex(where: { $0["name"].string == name }) else { return }
+        var row = arr[i].object
+        change(&row)
+        arr[i] = .obj(row)
+        o["servers"] = .arr(arr)
+        lists[k] = .obj(o)
+    }
+
+    /// A switch not yet saved shows as asked, whatever an earlier read says,
+    /// in the agents that share its file too.
+    private func pending(_ out: JSON, _ agent: AgentKind) -> JSON {
+        guard !wanted.isEmpty else { return out }
+        func asked(_ r: JSON) -> Bool? {
+            let n = r["name"].string
+            return wanted["\(agent.rawValue)|\(n)"] ?? r["sharedWith"].array.lazy.compactMap { self.wanted["\($0.string)|\(n)"] }.first
+        }
+        var o = out.object
+        guard let arr = o["servers"]?.array, arr.contains(where: { asked($0) != nil }) else { return out }
+        o["servers"] = .arr(arr.map { r in
+            guard let on = asked(r), r["enabled"].bool != on else { return r }
+            var row = r.object
+            row["enabled"] = .bool(on)
+            row["status"] = .str(on ? "unknown" : "disabled")
+            row["checking"] = .bool(on)
+            return .obj(row)
+        })
+        return .obj(o)
+    }
+
     /// Why the agent's list couldn't be read, if it couldn't: no answer, or the agent's CLI failed.
     func error(_ agent: AgentKind, run: String? = nil) -> String? {
         errors[Self.key(agent, run)] ?? list(agent, run: run)["error"].nonEmpty
@@ -125,10 +186,10 @@ final class MCPStore: ObservableObject {
         if refresh { loading.insert(k) }
         defer { if refresh && seq[k] == mine { loading.remove(k) } }
         do {
-            let out = try await API.get("/api/mcp/\(agent.rawValue)\(Self.query(run, project: project, refresh: refresh))")
+            let out = pending(try await API.get("/api/mcp/\(agent.rawValue)\(Self.query(run, project: project, refresh: refresh))"), agent)
             guard seq[k] == mine else { return true }
             errors[k] = nil
-            if lists[k] != out { withAnimation(M.snappy) { lists[k] = out } }
+            if lists[k] != out { lists[k] = out }
             return true
         } catch {
             guard seq[k] == mine else { return false }
@@ -158,29 +219,59 @@ final class MCPStore: ObservableObject {
     /// Tools are per server and per folder: a repo can override a server.
     static func toolKey(_ s: MCPServer, _ run: String?) -> String { "\(s.id)|\(run ?? "")" }
 
+    /// The switch moves at once, on this row and on the same server in the
+    /// agents that load its file; only this row is sent, the latest click
+    /// last, and a refusal shows the row as the server has it.
     func setEnabled(_ s: MCPServer, _ on: Bool, run: String?, model: AppModel) async {
-        busy.insert(s.id)
-        defer { busy.remove(s.id) }
-        // Optimistic: the switch moves now; a refusal puts it back.
-        let k = Self.key(s.agent, run)
-        let before = lists[k]
-        if var o = lists[k]?.object, var arr = o["servers"]?.array, let i = arr.firstIndex(where: { $0["name"].string == s.name }) {
-            var row = arr[i].object
-            row["enabled"] = .bool(on)
-            row["status"] = .str(on ? "unknown" : "disabled")
-            arr[i] = .obj(row)
-            o["servers"] = .arr(arr)
-            withAnimation(M.snappy) { lists[k] = .obj(o) }
+        wanted[s.id] = on
+        switches[s.id, default: 0] += 1
+        for a in [s.agent] + s.sharedWith {
+            patch(Self.key(a, run), s.name) { row in
+                row["enabled"] = .bool(on)
+                row["status"] = .str(on ? "unknown" : "disabled")
+                row["checking"] = .bool(on)
+            }
         }
-        var ok = false
-        await model.act {
-            try await API.post("/api/mcp/\(s.agent.rawValue)/\(API.q(s.name))/enabled\(Self.query(run))", ["enabled": on])
-            ok = true
-            model.say(on ? "Turned on \(s.name) for \(s.agent.label)" : "Turned off \(s.name) for \(s.agent.label)")
+        // One on its way sends this click when it's back.
+        guard sending.insert(s.id).inserted else { return }
+        var saved = s.enabled
+        var refused: (on: Bool, why: String)? = nil
+        while let want = wanted[s.id], want != saved {
+            do {
+                try await API.post("/api/mcp/\(s.agent.rawValue)/\(API.q(s.name))/enabled\(Self.query(run))", ["enabled": want])
+                saved = want
+            } catch {
+                refused = (want, error.localizedDescription)
+                break
+            }
         }
-        // Refused and the list can't be reread: show the switch where it was.
-        if !(await load(s.agent, run: run)) && !ok { withAnimation(M.snappy) { lists[k] = before } }
+        wanted[s.id] = nil
+        sending.remove(s.id)
+        if let refused { model.say("Couldn't turn \(s.name) \(refused.on ? "on" : "off") for \(s.agent.label): \(refused.why)", bad: true) }
+        else if saved != s.enabled { model.say(saved ? "Turned on \(s.name) for \(s.agent.label)" : "Turned off \(s.name) for \(s.agent.label)") }
+        for a in [s.agent] + s.sharedWith where !(await load(a, run: run)) {
+            // Neither saved nor reread (the server's gone): the row as the server last had it, not checking.
+            patch(Self.key(a, run), s.name) { row in
+                row["enabled"] = .bool(saved)
+                row["status"] = .str(saved == s.enabled ? s.status : saved ? "unknown" : "disabled")
+                row["checking"] = .bool(false)
+            }
+        }
         if run != nil { await load(s.agent) }
+    }
+
+    /// Test one row: a connection check, never a tool call or a sign-in. Only that row shows Checking.
+    func test(_ s: MCPServer, run: String?, model: AppModel) async {
+        guard testing.insert(s.id).inserted else { return }
+        defer { testing.remove(s.id) }
+        let clicks = switches[s.id, default: 0], switching = wanted[s.id] != nil
+        do {
+            let row = try await API.post("/api/mcp/\(s.agent.rawValue)/\(API.q(s.name))/test\(Self.query(run))")["server"]
+            // A switch before it answered wins: its row is newer than this one.
+            if !switching, wanted[s.id] == nil, switches[s.id, default: 0] == clicks, !row.isNull { patch(Self.key(s.agent, run), s.name) { $0 = row.object } }
+        } catch {
+            model.say("Couldn't test \(s.name) for \(s.agent.label): \(error.localizedDescription)", bad: true)
+        }
     }
 
     func remove(_ s: MCPServer, model: AppModel) async {
@@ -240,11 +331,11 @@ enum MCPSheet: Equatable {
 /// The transport mark with a status dot on its corner.
 struct MCPMark: View {
     let server: MCPServer
-    var checking = false
+    var busy = false
     var size: CGFloat = 30
 
     var body: some View {
-        let tone = server.status == "unknown" && checking ? T.yellow : MCPStatus.tone(server.status)
+        let tone = busy ? T.yellow : MCPStatus.tone(server.status)
         RoundedRectangle(cornerRadius: size.z * 0.27, style: .continuous)
             .fill(T.raised)
             .overlay(RoundedRectangle(cornerRadius: size.z * 0.27, style: .continuous).stroke(T.line, lineWidth: 1))
@@ -253,26 +344,25 @@ struct MCPMark: View {
                 Circle().fill(tone).frame(width: size.z * 0.3, height: size.z * 0.3)
                     .overlay(Circle().stroke(T.panel, lineWidth: 2))
                     .offset(x: 2.z, y: 2.z)
-                    .opacity(server.status == "unknown" && !checking ? 0.6 : 1)
+                    .opacity(server.status == "unknown" && !busy ? 0.6 : 1)
             }
             .frame(width: size.z, height: size.z)
             .opacity(server.enabled ? 1 : 0.7)
     }
 }
 
-/// "Connected · 12 tools", tinted by health.
+/// "Connected · 12 tools", tinted by health; why, when it can't connect.
 struct MCPStatusLine: View {
     let server: MCPServer
-    var checking = false
+    var busy = false
 
     var body: some View {
         let s = server
-        let busy = s.status == "unknown" && checking
         HStack(spacing: 5.z) {
             Circle().fill(busy ? T.yellow : MCPStatus.tone(s.status)).frame(width: 6.z, height: 6.z)
-            Text(MCPStatus.label(s, checking: checking)).font(T.ui(11.5, .medium))
-                .foregroundStyle(s.status == "failed" ? T.red : s.status == "needs-auth" ? T.orange : T.text3)
-            if !s.error.isEmpty && s.enabled && s.status != "oauth" {
+            Text(MCPStatus.label(s, busy: busy)).font(T.ui(11.5, .medium))
+                .foregroundStyle(busy ? T.text3 : s.status == "failed" ? T.red : s.status == "needs-auth" ? T.orange : T.text3)
+            if !busy && !s.error.isEmpty && s.enabled {
                 Text(s.error).font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.tail).help(s.error)
             }
         }
@@ -308,15 +398,14 @@ struct MCPSettings: View {
             if q.isEmpty {
                 AgentCards(store: store)
                     .padding(.bottom, 24.z)
+                MCPAcross(store: store)
                 agentHeader
                 AgentServers(agent: agent, q: "")
                     .id(agent)
-                    .transition(.opacity)
             } else {
                 ForEach(AgentKind.allCases) { a in AgentServers(agent: a, q: q) }
             }
         }
-        .animation(M.snappy, value: store.selected)
         .task { await store.loadAll() }
         .onReload { await store.loadAll(refresh: $0) }
     }
@@ -434,11 +523,73 @@ struct AgentCard: View {
                 Capsule().fill(T.line).frame(height: 4.z)
             } else {
                 ForEach(enabled) { s in
-                    Capsule().fill(s.status == "unknown" && checking ? T.yellow.opacity(0.5) : MCPStatus.tone(s.status).opacity(s.status == "unknown" ? 0.4 : 0.9)).frame(height: 4.z)
+                    Capsule().fill(MCPStore.shared.isChecking(s) ? T.yellow.opacity(0.5) : MCPStatus.tone(s.status).opacity(s.status == "unknown" ? 0.4 : 0.9)).frame(height: 4.z)
                 }
             }
         }
-        .animation(M.snappy, value: enabled.map(\.status))
+    }
+}
+
+/// Each server set up in more than one agent, with what every agent makes
+/// of it: which connect, which hold a sign-in, which need one. A cell opens
+/// that agent's list below.
+struct MCPAcross: View {
+    @ObservedObject var store: MCPStore
+    static let cell: CGFloat = 118
+
+    var body: some View {
+        let agents = AgentKind.allCases
+        let rows = agents.flatMap { a in store.servers(a).filter { $0.scope != "claudeai" } }
+        let names = Dictionary(grouping: rows, by: \.name).filter { Set($0.value.map(\.agent)).count > 1 }.keys.sorted()
+        if !names.isEmpty {
+            SSection(title: "Across agents", detail: "Servers in more than one agent, and how each connects") {
+                header(agents)
+                ForEach(names, id: \.self) { n in line(n, agents) }
+            }
+        }
+    }
+
+    func header(_ agents: [AgentKind]) -> some View {
+        HStack(spacing: 8.z) {
+            Text("Server").frame(maxWidth: .infinity, alignment: .leading)
+            ForEach(agents) { a in
+                HStack(spacing: 5.z) {
+                    AgentMark(agent: a, size: 12)
+                    Text(a.label).lineLimit(1)
+                    Spacer(minLength: 0)
+                }
+                .frame(width: Self.cell.z)
+            }
+        }
+        .font(T.ui(11.5, .medium)).foregroundStyle(T.text3)
+        .padding(.horizontal, 16.z).padding(.vertical, 8.z)
+    }
+
+    func line(_ name: String, _ agents: [AgentKind]) -> some View {
+        HStack(spacing: 8.z) {
+            Text(name).font(T.ui(12.5, .medium)).foregroundStyle(T.text).lineLimit(1).truncationMode(.middle)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            ForEach(agents) { a in cell(a, name, store.servers(a).first { $0.name == name && $0.scope != "claudeai" }) }
+        }
+        .padding(.horizontal, 16.z).padding(.vertical, 9.z)
+    }
+
+    func cell(_ a: AgentKind, _ name: String, _ s: MCPServer?) -> some View {
+        let busy = s.map(store.isChecking) ?? false
+        let tone = s.map { busy ? T.yellow : MCPStatus.tone($0.status) } ?? T.line
+        let ink = s.map { busy ? T.text2 : $0.status == "needs-auth" ? T.orange : $0.status == "failed" ? T.red : T.text2 } ?? T.text3
+        let why = s.map { "\(a.label): \(MCPStatus.label($0, busy: busy))\($0.error.isEmpty ? "" : ". \($0.error)")" } ?? "\(a.label) doesn't load \(name)"
+        return Button { store.selected = a.rawValue } label: {
+            HStack(spacing: 5.z) {
+                Circle().fill(tone).frame(width: 6.z, height: 6.z)
+                Text(MCPStatus.short(s, busy: busy)).font(T.ui(11.5, .medium)).foregroundStyle(ink).lineLimit(1)
+                Spacer(minLength: 0)
+            }
+            .frame(width: Self.cell.z)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(Pressable())
+        .help(why)
     }
 }
 
@@ -466,7 +617,7 @@ struct AgentServers: View {
             ForEach(groups, id: \.self) { g in
                 let rows = servers.filter { $0.group == g }
                 SSection(title: q.isEmpty ? g : "\(agent.label) · \(g)", detail: q.isEmpty ? blurb(g) : "") {
-                    ForEach(rows) { s in MCPRow(server: s, checking: store.checking(agent)) }
+                    ForEach(rows) { s in MCPRow(server: s) }
                 }
             }
         }
@@ -504,25 +655,27 @@ struct AgentServers: View {
     }
 }
 
-/// One server: mark, name and command, status, tools, the switch and its menu.
+/// One server: mark, name and command, status, then the same slots on
+/// every row of every agent (its action, its tools, the switch, the menu),
+/// so they line up down the list.
 struct MCPRow: View {
     @Environment(AppModel.self) var model
     @ObservedObject var store = MCPStore.shared
     let server: MCPServer
-    let checking: Bool
     @StateObject private var hover = Box(false)
 
     var body: some View {
         let s = server
+        let busy = store.isChecking(s)
         HStack(alignment: .center, spacing: 12.z) {
-            MCPMark(server: s, checking: checking)
+            MCPMark(server: s, busy: busy)
             VStack(alignment: .leading, spacing: 4.z) {
                 HStack(spacing: 6.z) {
                     Text(s.name).font(T.ui(13, .medium)).foregroundStyle(s.enabled ? T.text : T.text2).lineLimit(1)
                     ScopeChips(server: s)
                 }
                 Text(s.line.isEmpty ? s.source : s.line).font(T.mono(11)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.middle).help(s.line)
-                MCPStatusLine(server: s, checking: checking)
+                MCPStatusLine(server: s, busy: busy)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             trailing
@@ -532,33 +685,47 @@ struct MCPRow: View {
         .contentShape(Rectangle())
         .hoverBox(hover)
         .contextMenu { menuItems }
-        .animation(M.snappy, value: s.status)
     }
 
-    @ViewBuilder var trailing: some View {
+    var trailing: some View {
         let s = server
-        HStack(spacing: 8.z) {
-            if s.status == "needs-auth" && s.enabled {
-                Button("Sign in") { Task { await store.login(s, model: model) } }.buttonStyle(LButton())
-            }
-            if let n = s.toolCount, s.enabled {
-                Button { model.mcpSheet = .tools(s, run: nil) } label: {
-                    HStack(spacing: 4.z) {
-                        Image(systemName: "wrench.and.screwdriver").font(T.ui(10, .medium))
-                        Text(verbatim: "\(n)").monospacedDigit()
-                    }
-                }
-                .buttonStyle(LButton())
-                .help("Show its tools")
-            }
-            if store.busy.contains(s.id) {
-                ProgressView().controlSize(.small.z).frame(width: 38.z)
-            } else {
-                SToggle(on: Binding(get: { s.enabled }, set: { v in Task { await store.setEnabled(s, v, run: nil, model: model) } }))
-                    .disabled(!s.toggleable)
-                    .help(s.toggleable ? (s.enabled ? "Turn off" : "Turn on") : s.note)
-            }
+        return HStack(spacing: 8.z) {
+            action.frame(width: 76.z, alignment: .trailing)
+            toolsButton.frame(width: 72.z, alignment: .trailing)
+            SToggle(on: Binding(get: { s.enabled }, set: { v in Task { await store.setEnabled(s, v, run: nil, model: model) } }))
+                .disabled(!s.toggleable || store.busy.contains(s.id))
+                .help(s.toggleable ? (s.enabled ? "Turn off" : "Turn on") : s.note)
             MoreMenu(size: B.small) { menuItems }
+        }
+    }
+
+    /// Sign in when it needs one, Retry when it can't connect, else Test.
+    @ViewBuilder var action: some View {
+        let s = server
+        if s.enabled && s.status == "needs-auth" && s.remote && !s.noClient {
+            Button("Sign in") { Task { await store.login(s, model: model) } }.buttonStyle(LButton(small: true))
+                .help("Opens \(s.agent.label)'s own sign-in in your browser")
+        } else if s.testable {
+            Button(s.status == "failed" ? "Retry" : "Test") { Task { await store.test(s, run: nil, model: model) } }
+                .buttonStyle(LButton(s.status == "failed" ? .secondary : .ghost, small: true))
+                .disabled(store.testing.contains(s.id))
+                .help("Check the connection now. Runs no tool and starts no sign-in")
+        }
+    }
+
+    /// Its tool count. Dimmed when only another agent's connection listed them.
+    @ViewBuilder var toolsButton: some View {
+        let s = server
+        if let n = s.toolCount, s.enabled {
+            Button { model.mcpSheet = .tools(s, run: nil) } label: {
+                HStack(spacing: 4.z) {
+                    Image(systemName: "wrench.and.screwdriver").font(T.ui(10, .medium))
+                    Text(verbatim: "\(n)").monospacedDigit()
+                }
+                .opacity(s.status == "connected" ? 1 : 0.55)
+            }
+            .buttonStyle(LButton(small: true))
+            .help(s.status == "connected" ? "Show its tools" : "Show its tools, as another connection listed them. Not verified for \(s.agent.label)")
         }
     }
 
@@ -566,7 +733,8 @@ struct MCPRow: View {
         let s = server
         Button { model.mcpSheet = .edit(s) } label: { Label("Edit…", systemImage: "pencil") }.disabled(!s.editable)
         Button { model.mcpSheet = .tools(s, run: nil) } label: { Label("Show Tools", systemImage: "wrench.and.screwdriver") }
-        if s.remote { Button { Task { await store.login(s, model: model) } } label: { Label("Sign In…", systemImage: "person.badge.key") } }
+        Button { Task { await store.test(s, run: nil, model: model) } } label: { Label("Test Connection", systemImage: "bolt.horizontal") }.disabled(!s.testable)
+        if s.remote && !s.noClient { Button { Task { await store.login(s, model: model) } } label: { Label("Sign In…", systemImage: "person.badge.key") } }
         Divider()
         if !s.line.isEmpty { Button { copyToPasteboard(s.line) } label: { Label(s.remote ? "Copy URL" : "Copy Command", systemImage: "doc.on.doc") } }
         if !s.note.isEmpty { Text(s.note) }
