@@ -136,7 +136,7 @@ struct SkillsSettings: View {
             if data.v.isNull {
                 ProgressView().controlSize(.small.z).frame(maxWidth: .infinity).padding(30.z)
             } else if shown.isEmpty {
-                SRow(title: skills.isEmpty ? "No skills yet" : "No skills match", detail: skills.isEmpty ? "Create one with New skill: it's a folder with a SKILL.md the agent reads." : "Try another agent or filter.") { EmptyView() }
+                SRow(title: skills.isEmpty ? "No skills yet" : "No skills match", detail: skills.isEmpty ? "Choose New skill to create a SKILL.md." : "Try another agent or filter.") { EmptyView() }
                     .card()
             } else {
                 let groups = Dictionary(grouping: shown) { $0.agent }
@@ -466,7 +466,7 @@ struct PluginsSettings: View {
     }
 
     var cursorSection: some View {
-        SSection(title: "Cursor", detail: "Read-only: Cursor manages its own") {
+        SSection(title: "Cursor", detail: "Managed by Cursor") {
             if q.isEmpty && data.v["cursor"]["plugins"].array.isEmpty { SRow(title: "No Cursor plugins", detail: "Cursor keeps them in ~/.cursor/plugins") { EmptyView() } }
             ForEach(hits(data.v["cursor"]["plugins"].array, "cursor"), id: \.self) { p in cursorRow(p) }
         }
@@ -474,7 +474,7 @@ struct PluginsSettings: View {
 
     var devinSection: some View {
         let j = data.v["devin"]
-        return SSection(title: "Devin", detail: "Add them with devin plugins install; your org's required ones come back if removed") {
+        return SSection(title: "Devin", detail: "Use devin plugins install. Required plugins reinstall automatically.") {
             if q.isEmpty && j["plugins"].array.isEmpty { SRow(title: j["error"].nonEmpty == nil ? "No Devin plugins" : "Couldn't list plugins", detail: j["error"].nonEmpty ?? "devin plugins list shows none") { EmptyView() } }
             ForEach(hits(j["plugins"].array, "devin"), id: \.self) { p in
                 agentRow(p, agent: "devin", chips: p["blocked"].bool ? ["Blocked"] : [])

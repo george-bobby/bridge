@@ -106,7 +106,7 @@
  * connected stdio server and one claude.ai connector; `mcp_toggle` and
  * `stop_task` succeed.
  *
- * Run as `claude -p --output-format json` it is a one-shot answer: the prompt on
+ * In print mode it is a one-shot answer: the prompt on
  * stdin (logged as `oneshot`), $STUB_SUGGEST (or a stock line) as the result,
  * $STUB_ONESHOT_MS later.
  *
@@ -827,15 +827,24 @@ function cursor() {
   });
 }
 
-/** `claude -p --output-format json`: one answer to the prompt on stdin. */
+/** Print mode: a single answer in the requested agent’s format. */
 function oneShot() {
   let prompt = "";
   process.stdin.setEncoding("utf8");
   process.stdin.on("data", (c) => (prompt += c));
   process.stdin.on("end", async () => {
-    rpcLog({ oneshot: prompt, argv });
+    const devin = argv.includes("--prompt-file");
+    if (devin) prompt = fs.readFileSync(argv[argv.indexOf("--prompt-file") + 1], "utf8");
+    const rules = devin ? argv[argv.indexOf("--config") + 1] : process.env.CURSOR_CONFIG_DIR && require("path").join(process.env.CURSOR_CONFIG_DIR, "hooks.json");
+    rpcLog({ oneshot: prompt, argv, cwd: process.cwd(), rules: rules && JSON.parse(fs.readFileSync(rules, "utf8")) });
     await sleep(Number(process.env.STUB_ONESHOT_MS) || 0);
-    out({ type: "result", subtype: "success", is_error: false, result: process.env.STUB_SUGGEST || "push it and open the PR", total_cost_usd: 0.0002, usage: { input_tokens: 2, output_tokens: 9, cache_creation_input_tokens: 800 } });
+    const result = process.env.STUB_SUGGEST || "push it and open the PR";
+    if (devin) return process.stdout.write(result);
+    if (argv[0] === "exec") {
+      out({ type: "item.completed", item: { type: "agent_message", text: result } });
+      return out({ type: "turn.completed", usage: { input_tokens: 2, output_tokens: 9 } });
+    }
+    out({ type: "result", subtype: "success", is_error: false, result, total_cost_usd: 0.0002, usage: { input_tokens: 2, output_tokens: 9, cache_creation_input_tokens: 800 } });
   });
 }
 
@@ -851,6 +860,11 @@ const MODELS = {
   cursor: "auto - Auto\nclaude-opus-5-5-medium - Claude Opus 5.5 (default)\nclaude-opus-5-5-max - Claude Opus 5.5 Max\n",
 };
 
+if (process.env.STUB_SUGGEST) {
+  MODELS.cursor += "gpt-5.4-nano-medium - GPT-5.4 Nano\ngpt-5.4-nano-none - GPT-5.4 Nano None\n";
+  MODELS.devin.families.push({ slug: "swe-2-flash", variants: [{ model_uid: "swe-2-flash-medium", label: "SWE-2 Flash Medium", cost_tier: "Low cost" }] });
+}
+
 const argv = process.argv.slice(2);
 if (argv[0] === "models" && argv[1] === "list") {
   if (down() !== null) {
@@ -862,6 +876,7 @@ if (argv[0] === "models" && argv[1] === "list") {
 else if (argv.includes("--list-models")) process.stdout.write(down() !== null ? "" : MODELS.cursor);
 else if (argv[0] === "app-server") codex();
 else if (argv[0] === "acp") devin();
-else if (argv.includes("--workspace")) cursor();
+else if (argv[0] === "exec" || argv.includes("--prompt-file")) oneShot();
 else if (argv[argv.indexOf("--output-format") + 1] === "json" && !argv.includes("--input-format")) oneShot();
+else if (argv.includes("--workspace")) cursor();
 else claude();

@@ -52,7 +52,7 @@ struct SaversSection: View {
     @Environment(AppModel.self) var model
 
     var body: some View {
-        SSection(title: "Token savers", detail: "Each switch shows the commands it runs first; new sessions pick up the change") {
+        SSection(title: "Token savers", detail: "Preview commands before applying. Changes affect new sessions.") {
             ForEach(store.list, id: \.self["id"].string) { s in
                 if Prefs.hit(q, "tokens savers reduce", s["name"].string, s["blurb"].string) { row(s) }
             }

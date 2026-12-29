@@ -386,13 +386,13 @@ struct SSection<Content: View, Trailing: View>: View {
             if !rows.isEmpty {
                 VStack(alignment: .leading, spacing: 10.z) {
                     if !title.isEmpty || !detail.isEmpty {
-                        HStack(alignment: .lastTextBaseline, spacing: 8.z) {
+                        HStack(alignment: .center, spacing: 8.z) {
                             VStack(alignment: .leading, spacing: 2.z) {
                                 Text(prefix.isEmpty ? title : "\(prefix) · \(title)").font(T.ui(13, .semibold)).foregroundStyle(T.text)
-                                if !detail.isEmpty { Text(detail).font(T.ui(12)).foregroundStyle(T.text3).fixedSize(horizontal: false, vertical: true) }
+                                if !detail.isEmpty { Text(detail).font(T.ui(11)).foregroundStyle(T.text3).fixedSize(horizontal: false, vertical: true) }
                             }
-                            Spacer()
-                            trailing()
+                            Spacer(minLength: 0)
+                            trailing().layoutPriority(1)
                         }
                         .padding(.horizontal, 2.z)
                     }
@@ -427,7 +427,7 @@ struct SRow<Control: View>: View {
     var icon: AnyView? = nil
     @ViewBuilder var control: () -> Control
 
-    var body: some View {
+    private var label: some View {
         HStack(alignment: .center, spacing: 16.z) {
             if let icon { icon }
             VStack(alignment: .leading, spacing: 3.z) {
@@ -436,12 +436,26 @@ struct SRow<Control: View>: View {
                     if modified { Circle().fill(T.accent).frame(width: 6.z, height: 6.z).help("Unsaved") }
                 }
                 if !detail.isEmpty {
-                    Text(detail).font(T.ui(12)).foregroundStyle(tint ?? T.text3).fixedSize(horizontal: false, vertical: true)
+                    Text(detail).font(T.ui(11)).foregroundStyle(tint ?? T.text3).fixedSize(horizontal: false, vertical: true)
                 }
                 if !key.isEmpty { Text(key).font(T.mono(10.5)).foregroundStyle(T.text3.opacity(0.85)).textSelection(.enabled) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            control()
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    var body: some View {
+        // Reserve enough space to read a sentence beside a group of controls.
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 16.z) {
+                label.frame(minWidth: 150.z, idealWidth: 150.z, maxWidth: .infinity, alignment: .leading)
+                control().layoutPriority(1)
+            }
+            VStack(alignment: .trailing, spacing: 10.z) {
+                label
+                control()
+            }
         }
         .padding(.horizontal, 16.z).padding(.vertical, 12.z)
         .frame(minHeight: 56.z)
@@ -629,7 +643,7 @@ struct RestartBanner: View {
                 .frame(width: 28.z, height: 28.z).background(Circle().fill(T.orange.opacity(0.14)))
             VStack(alignment: .leading, spacing: 2.z) {
                 Text("Restart the server to apply your changes").font(T.ui(13, .medium)).foregroundStyle(T.text)
-                Text("\(model.serverStale.joined(separator: " and ")) changed since the server started. It restarts once no chat is mid-turn, and new turns wait for it.").font(T.ui(12)).foregroundStyle(T.text2)
+                Text("\(model.serverStale.joined(separator: " and ")) changed. Current turns finish first. New turns wait.").font(T.ui(11)).foregroundStyle(T.text2).fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
             Button("Later") { withAnimation(M.snappy) { model.restartLater = model.serverStale } }.buttonStyle(LButton())
@@ -668,7 +682,7 @@ struct GeneralSettings: View {
 
     @ViewBuilder var help: some View {
         if Prefs.hit(q, Self.walkthroughWords) {
-            SRow(title: "Walkthroughs", detail: "A short tour the first time you open each page; Skip ends one for good") {
+            SRow(title: "Walkthroughs", detail: "Each page offers a tour on first visit.") {
                 Button("Restart walkthroughs") {
                     Walkthrough.shared.restart()
                     model.say("Each page shows its walkthrough again the next time you open it")
@@ -691,7 +705,7 @@ struct GeneralSettings: View {
         }
         if Prefs.hit(q, "appearance zoom in out actual size bigger smaller larger text font scale percent") {
             let k = KeyMap.shared
-            SRow(title: "Zoom", detail: "\(k.label("zoom-in")) and \(k.label("zoom-out")) step it, \(k.label("zoom-reset")) goes back to 100%") {
+            SRow(title: "Zoom", detail: "\(k.label("zoom-in")) and \(k.label("zoom-out")) to zoom, \(k.label("zoom-reset")) to reset") {
                 SSelect(value: "\(Zoom.shared.percent)", choices: Zoom.steps.map { ("\($0)", "\($0)%") }) { Zoom.shared.set(Int($0) ?? 100) }
             }
         }
@@ -699,7 +713,7 @@ struct GeneralSettings: View {
 
     @ViewBuilder var chats: some View {
         if Prefs.hit(q, Self.hideWords) {
-            SRow(title: "Hide Done chats", detail: "Finished ones leave the sidebar's projects: marked Done, done in Linear, PR merged, or a worker that ended with no PR. In Review, pinned and restored ones stay; Sessions and ⌘K still list them") {
+            SRow(title: "Hide Done chats", detail: "Hidden in the sidebar. Still in Sessions and ⌘K.") {
                 SToggle(on: Binding(get: { model.hideDone }, set: { v in withAnimation(M.snappy) { model.hideDone = v } }))
             }
         }
@@ -711,13 +725,13 @@ struct GeneralSettings: View {
     @ViewBuilder var archiving: some View {
         let h = model.config["harness"]
         let days = h["autoArchiveDays"].int
-        SRow(title: "Auto-archive Done chats", detail: "This long after a chat finished and went quiet. Archived keeps them, with Unarchive; one you unarchive stays. Open PRs, running and pinned chats never go") {
+        SRow(title: "Auto-archive Done chats", detail: "After inactivity. Skips running, pinned or restored chats and open PRs.") {
             SSelect(value: String(days), choices: Self.archiveChoices(days)) { v in
                 if let n = Int(v), n != days { Task { await model.saveConfig(["harness": ["autoArchiveDays": n]]) } }
             }
         }
         if days > 0, Prefs.hit(q, Self.cleanupWords) {
-            SRow(title: "Remove their worktrees when safe", detail: "Only a worktree Bridge made, clean, pushed, its PRs merged, nothing running in it and no ignored files of its own. The branch and the chat stay; any other worktree is left as it is") {
+            SRow(title: "Remove their worktrees when safe", detail: "Only idle, clean, pushed worktrees Bridge created, with all PRs merged and no ignored files of their own. Keeps branches and chats.") {
                 SToggle(on: Binding(get: { h["autoArchiveCleanup"].bool }, set: { v in Task { await model.saveConfig(["harness": ["autoArchiveCleanup": v]]) } }))
             }
         }
@@ -725,31 +739,23 @@ struct GeneralSettings: View {
 
     @ViewBuilder var reading: some View {
         if Prefs.hit(q, "jump latest message send scroll end follow chats transcript") {
-            SRow(title: "Jump to the latest message when I send", detail: "Off, sending keeps your place") {
+            SRow(title: "Jump to the latest message when I send", detail: "Turn off to keep your place.") {
                 SToggle(on: Binding(get: { model.jumpOnSend }, set: { v in model.jumpOnSend = v }))
             }
         }
         if Prefs.hit(q, Self.toolWords) {
-            SRow(title: "Show tool calls in full", detail: "Off, a run of tool calls folds into one line") {
+            SRow(title: "Show tool calls in full", detail: "Turn off to group consecutive calls.") {
                 SToggle(on: Binding(get: { model.toolsInFull }, set: { v in model.toolsInFull = v }))
             }
         }
         if Prefs.hit(q, Self.suggestWords) { suggestions }
     }
-    static let suggestWords = "prompt suggestions suggest next prompt autocomplete faded ghost text tab composer model predict"
+    static let suggestWords = "prompt suggestions suggest next prompt autocomplete faded ghost text tab composer predict"
 
-    /// Harness `suggest`, and the model Codex, Cursor and Devin chats' suggestions come from (server/suggest.js).
     @ViewBuilder var suggestions: some View {
         let h = model.config["harness"]
-        SRow(title: "Prompt suggestions", detail: "Your likely next prompt, faded in an empty composer; Tab takes it. Claude chats get Claude Code's own, on the chat's model") {
+        SRow(title: "Prompt suggestions", detail: "Tab accepts the agent’s suggestion. Uses plan quota.") {
             SToggle(on: Binding(get: { h["suggest"].bool }, set: { v in Task { await model.saveConfig(["harness": ["suggest": v]]) } }))
-        }
-        if h["suggest"].bool {
-            SRow(title: "Suggestions for Codex, Cursor and Devin", detail: "One short call after each of their turns, for the chat on screen") {
-                AgentModelPicker(agent: AgentKind.of(h["suggestAgent"].string), modelId: h["suggestModel"].string, effort: "", fast: false, window: "",
-                                 pick: { a, m, _ in Task { await model.saveConfig(["harness": ["suggestAgent": a.rawValue, "suggestModel": m]]) } },
-                                 tune: { _ in }, tuning: false)
-            }
         }
     }
     static let hideWords = "hide done chats finished pr pull request merged merges sidebar projects"
@@ -765,7 +771,7 @@ struct GeneralSettings: View {
 
     @ViewBuilder var mac: some View {
         if Prefs.hit(q, "keep mac awake sleep idle caffeinate power") {
-            SRow(title: "Keep the Mac awake", detail: "So sessions keep working while you're away; the display can still sleep") {
+            SRow(title: "Keep the Mac awake", detail: "The display can still sleep.") {
                 SToggle(on: Binding(get: { model.keepAwake }, set: { v in model.keepAwake = v }))
             }
         }
@@ -783,13 +789,13 @@ struct NotificationSettings: View {
         @Bindable var m = model
         SSection(title: "Notifications") {
             if Prefs.hit(q, Self.words, "notify session needs you question ask") {
-                SRow(title: "When a session needs you", detail: "A question, a plan to approve, a permission card or a to-do it left you") { SToggle(on: $m.notifyAsks) }
+                SRow(title: "When a session needs you", detail: "Questions, plans, permissions and to-dos") { SToggle(on: $m.notifyAsks) }
             }
             if Prefs.hit(q, Self.words, "notify worker outcome finished blocked review") {
                 SRow(title: "When a worker reports", detail: "Ready for review, blocked, gone or out of usage") { SToggle(on: $m.notifyOutcomes) }
             }
             if Prefs.hit(q, Self.words, "notify memory proposal approve") {
-                SRow(title: "When an agent proposes a memory", detail: "Once per proposal; it waits in Memory › Requests") { SToggle(on: $m.notifyMemory) }
+                SRow(title: "When an agent proposes a memory", detail: "Review in Memory › Requests") { SToggle(on: $m.notifyMemory) }
             }
             if Prefs.hit(q, Self.words, "dock badge count") {
                 SRow(title: "Dock badge", detail: "Counts what needs you") { SToggle(on: $m.showBadge) }
@@ -878,7 +884,7 @@ struct AgentSettings: View {
 
     var headerDetail: String {
         let at = upgrades.data["checkedAt"].double / 1000
-        return at > 0 ? "Found on this Mac's PATH · checked \(Fmt.since(at))" : "Found on this Mac's PATH"
+        return at > 0 ? "On this Mac’s PATH · checked \(Fmt.since(at))" : "On this Mac’s PATH"
     }
 
     func agentRow(_ a: AgentKind) -> some View {
@@ -925,7 +931,7 @@ struct DefaultsSettings: View {
     var agent: AgentKind { AgentKind.of(model.config["followup"]["agent"].nonEmpty ?? "claude") }
 
     var body: some View {
-        SSection(title: "New sessions start with", detail: "A project can pick its orchestrator's and workers' own in Projects") {
+        SSection(title: "New sessions start with", detail: "Override these defaults in Projects.") {
             if Prefs.hit(q, "default agent new sessions") {
                 SRow(title: "Agent") {
                     SSelect(value: agent.rawValue, choices: AgentKind.allCases.map { ($0.rawValue, $0.label) }) { save(["agent": $0]) }
@@ -938,17 +944,17 @@ struct DefaultsSettings: View {
                 }
             }
             if Prefs.hit(q, "default thinking effort reasoning") {
-                SRow(title: "Thinking", detail: "Reasoning effort, where the model supports it") {
+                SRow(title: "Thinking", detail: "Reasoning effort when supported") {
                     SSelect(value: model.config["followup"]["effort"].string, choices: ([""] + Effort.levels).map { ($0, Effort.label($0)) }) { save(["effort": $0]) }
                 }
             }
             if Prefs.hit(q, "default context window 1m long context") {
-                SRow(title: "Context window", detail: "The largest each model offers, or its standard one") {
+                SRow(title: "Context window", detail: "Standard or largest available") {
                     SSelect(value: model.config["followup"]["window"].string, choices: [("", "Largest"), ("standard", "Standard")]) { save(["window": $0]) }
                 }
             }
             if Prefs.hit(q, "default permissions permission mode access") {
-                SRow(title: "Permissions", detail: "How much a session may do unattended") {
+                SRow(title: "Permissions", detail: "What agents can do without asking") {
                     SSelect(value: model.config["followup"]["permissionMode"].string, choices: AccessMode.allCases.map { ($0.rawValue, $0.label) }) { save(["permissionMode": $0]) }
                 }
             }
