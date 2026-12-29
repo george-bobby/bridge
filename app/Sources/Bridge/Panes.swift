@@ -815,7 +815,6 @@ struct PaneContent: View {
                 PlanPill(runId: run)
                 TaskStrip(runId: run)
                 QueueStrip(runId: run)
-                ContextHint(runId: run)
                 ChatAsks(runId: run)
                 Composer(runId: run).tourAnchor(Tour.chat("chat.composer", run: run, model))
             }
