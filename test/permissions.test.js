@@ -67,6 +67,8 @@ test("relay decides every prompt its workers raise, the ones you start too; off,
   assert.match(entries[2].text, /^left "Which store\?" to the agent/);
   assert.equal(entries[3].text, 'approved the plan "Add the store."');
   assert.match(entries[4].text, /^refused Bash: rm -rf .* \(deletes data\)$/);
+  // Its questions and plans are tagged Auto-handled by Relay, and their records say relay settled them; its permissions aren't.
+  assert.deepEqual(entries.map((e) => [e.handled || "", e.what || ""]), [["", ""], ["", ""], ["relay", "question"], ["relay", "plan"], ["", ""]]);
   const activity = (await api("GET", "/api/catchup?since=1h")).events.filter((e) => e.name === "relay");
   assert.ok(activity.some((e) => e.text === 'allowed Bash (tickets): "gh issue create --title stub"'), "Activity shows the payload");
   assert.equal((await api("GET", "/api/inbox")).counts.decisions, asks, "what relay handled asks nothing of you");
@@ -181,6 +183,8 @@ test("relay on: workers start in accept-edits unless asked otherwise; a plan is 
   assert.match(JSON.stringify((await api("GET", `/api/runs/${id}`)).run.messages), /answer: allow mode: acceptEdits"/);
   assert.equal(await modeOf(id), "acceptEdits");
   assert.deepEqual(relayLines().slice(before).map((e) => e.text), ['approved the plan "Add the store."']);
+  const live = (await api("GET", `/api/runs/${id}`)).run.messages.find((m) => m.role === "assistant").steps.find((s) => s.ask && s.ask.tool === "ExitPlanMode").ask;
+  assert.deepEqual([live.state, live.by], ["allowed", "relay"]);
   assert.equal(cliAs({ BRIDGE_ROLE: "orchestrator" }, "spawn", "--repo", REPO, "--title", "x", "--brief", "x", "--mode", "yolo").code, 1, "an unknown mode is refused");
   // A mode `bridge spawn` names is kept even when it is your default; plan is kept when it is only your default.
   const full = cliAs({ BRIDGE_ROLE: "orchestrator" }, "spawn", "--repo", REPO, "--title", "relay full", "--brief", "stub:report=ready-for-review", "--mode", "bypassPermissions", "--no-start");
