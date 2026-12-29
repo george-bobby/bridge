@@ -319,62 +319,249 @@ struct DiffText: View {
 
 // MARK: - Inline edits and to-dos in the transcript
 
-/// An Edit / Write / MultiEdit step's change, as a selectable diff under the
-/// step: long ones fold to a few lines with a toggle for the rest.
+/// What an Edit / Write / MultiEdit step changed, read from its call: the
+/// agent's own diff when it sent one (Cursor's `diff`), else the old and new
+/// text (Claude's and Devin's), else the text it sent (Cursor's
+/// `streamContent`), shown as that and never as lines it added. A Cursor edit
+/// saved before its diff was kept has Cursor's answer as its result, cut at 900
+/// characters: its diff when that ended inside them, else the text it sent,
+/// whose call input may be cut mid-way too; a refusal (`failure`) in words.
+struct EditChange: Hashable {
+    enum Kind: Hashable { case removed, added, context, hunk, text }
+    struct Line: Hashable {
+        let kind: Kind
+        let text: String
+    }
+    var file = ""
+    var lines: [Line] = []
+    /// Says what the lines are when they aren't a diff, or that there are none.
+    var note = ""
+    /// Lines left out: a count, or -1 when only the start was kept.
+    var cut = 0
+    var added: Int? = nil
+    var removed: Int? = nil
+    /// What a refused or failed edit's result says, when it was saved as Cursor's answer.
+    var failure: String? = nil
+
+    var isEmpty: Bool { lines.isEmpty && note.isEmpty }
+
+    static func of(_ step: JSON, live: Bool) -> EditChange {
+        let text = step["raw"].string
+        let raw = JSON.parse(text: text)
+        var c = EditChange()
+        c.file = raw["file_path"].nonEmpty ?? step["detail"].string
+        c.cut = raw["cut"].int
+        if !raw["added"].isNull {
+            c.added = raw["added"].int
+            c.removed = raw["removed"].int
+        }
+        let result = step["result"].string
+        c.failure = refusal(result, file: c.file)
+        if !raw["diff"].isNull {
+            c.lines = diff(raw["diff"].string)
+            if c.lines.isEmpty && c.cut == 0 && (c.added ?? 0) + (c.removed ?? 0) == 0 { c.note = "No changes" }
+            return c
+        }
+        c.lines = edits(raw)
+        if !c.lines.isEmpty { return c }
+        if result.hasPrefix("{\"success\":") {
+            c.added = number("linesAdded", in: result)
+            c.removed = number("linesRemoved", in: result)
+            if let d = string("diffString", in: result), d.whole { c.lines = diff(d.text) }
+            if !c.lines.isEmpty { return c }
+            if c.added == 0 && c.removed == 0 && !result.contains("\"diffString\":") {
+                c.note = "No changes"
+                return c
+            }
+        }
+        var sent = (text: raw["streamContent"].string, whole: true)
+        if raw.isNull, let s = string("streamContent", in: text) { sent = s }
+        guard !sent.text.isEmpty else { return c }
+        c.lines = sent.text.split(separator: "\n", omittingEmptySubsequences: false).map { Line(kind: .text, text: String($0)) }
+        if !sent.whole { c.cut = -1 }
+        c.note = note(c.failure == nil ? step["ok"] : .bool(false), live: live)
+        return c
+    }
+
+    /// Cursor's answer for an edit that didn't go through, in its own words.
+    static func refusal(_ result: String, file: String) -> String? {
+        guard result.hasPrefix("{\""), !result.hasPrefix("{\"success\":") else { return nil }
+        let kind = String(result.dropFirst(2).prefix { $0 != "\"" })
+        let said = string("error", in: result)?.text ?? ""
+        switch kind {
+        case "rejected":
+            let why = string("reason", in: result)?.text ?? ""
+            return why.isEmpty ? "Rejected" : "Rejected: \(why)"
+        case "error": return said.isEmpty ? "Failed" : said
+        case "writePermissionDenied": return said.isEmpty ? "Permission denied writing \(file)" : said
+        case "readPermissionDenied": return "Permission denied reading \(file)"
+        case "fileNotFound": return "File not found: \(file)"
+        default: return nil
+        }
+    }
+
+    /// What the text an agent sent is, by how its call went.
+    static func note(_ ok: JSON, live: Bool) -> String {
+        if ok == .bool(false) { return "The text the agent sent" }
+        if !ok.isNull { return "The text the agent sent; its diff wasn't kept" }
+        return live ? "The text the agent is sending" : "The text the agent sent; the edit never finished"
+    }
+
+    /// Claude's Edit and MultiEdit (old and new text) and Write (content): every
+    /// line, signed; an empty side (a new file) adds nothing.
+    static func edits(_ raw: JSON) -> [Line] {
+        var pairs: [(String, String)] = []
+        if !raw["edits"].array.isEmpty {
+            pairs = raw["edits"].array.map { ($0["old_string"].string, $0["new_string"].string) }
+        } else if !raw["old_string"].isNull || !raw["new_string"].isNull {
+            pairs = [(raw["old_string"].string, raw["new_string"].string)]
+        } else if !raw["content"].isNull {
+            pairs = [("", raw["content"].string)]
+        }
+        func split(_ s: String) -> [String] { s.isEmpty ? [] : s.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) }
+        return pairs.flatMap { p -> [Line] in
+            split(p.0).map { Line(kind: .removed, text: $0) } + split(p.1).map { Line(kind: .added, text: $0) }
+        }
+    }
+
+    /// A unified diff's lines from its first hunk on (its file header is the
+    /// step's file); "\ No newline at end of file" left out.
+    static func diff(_ d: String) -> [Line] {
+        var all = d.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
+        if all.last == "" { all.removeLast() }
+        if let at = all.firstIndex(where: { $0.hasPrefix("@@") }) {
+            all = Array(all[at...])
+        } else if all.count >= 2, all[0].hasPrefix("--- "), all[1].hasPrefix("+++ ") {
+            all = Array(all.dropFirst(2))
+        }
+        return all.compactMap { l -> Line? in
+            let rest = String(l.dropFirst())
+            if l.hasPrefix("@@") { return Line(kind: .hunk, text: l) }
+            if l.hasPrefix("\\") { return nil }
+            if l.hasPrefix("+") { return Line(kind: .added, text: rest) }
+            if l.hasPrefix("-") { return Line(kind: .removed, text: rest) }
+            return Line(kind: .context, text: l.hasPrefix(" ") ? rest : l)
+        }
+    }
+
+    /// A whole number under `key` in JSON text cut anywhere.
+    static func number(_ key: String, in text: String) -> Int? {
+        guard let r = text.range(of: "\"\(key)\":") else { return nil }
+        return Int(text[r.upperBound...].prefix { $0.isASCII && $0.isNumber })
+    }
+
+    /// The string under `key` in JSON text cut anywhere: up to its closing
+    /// quote (`whole`), or as far as the text goes.
+    static func string(_ key: String, in text: String) -> (text: String, whole: Bool)? {
+        guard let start = text.range(of: "\"\(key)\":\"")?.upperBound else { return nil }
+        var out = String.UnicodeScalarView()
+        var it = text[start...].unicodeScalars.makeIterator()
+        var high: UInt32? = nil
+        while let c = it.next() {
+            if c == "\"" { return (String(out), true) }
+            if c != "\\" {
+                out.append(c)
+                continue
+            }
+            guard let e = it.next() else { break }
+            switch e {
+            case "n": out.append("\n")
+            case "t": out.append("\t")
+            case "r": out.append("\r")
+            case "b": out.append("\u{8}")
+            case "f": out.append("\u{C}")
+            case "u":
+                var digits = ""
+                while digits.unicodeScalars.count < 4, let h = it.next() { digits.unicodeScalars.append(h) }
+                guard digits.unicodeScalars.count == 4, let v = UInt32(digits, radix: 16) else { return (String(out), false) }
+                if let h = high, (0xDC00...0xDFFF).contains(v), let s = Unicode.Scalar(0x10000 + ((h - 0xD800) << 10) + (v - 0xDC00)) {
+                    out.append(s)
+                    high = nil
+                    continue
+                }
+                high = (0xD800...0xDBFF).contains(v) ? v : nil
+                if high == nil { out.append(Unicode.Scalar(v) ?? "\u{FFFD}") }
+            default: out.append(e)
+            }
+        }
+        return (String(out), false)
+    }
+}
+
+/// An edit step's change under its row: the file, then its lines, selectable;
+/// long ones fold to a few lines with a toggle for the rest.
 struct EditPreview: View {
-    let raw: JSON
+    let change: EditChange
     @StateObject private var all = Box(false)
     private let folded = 14
 
-    var edits: [(String, String)] {
-        if !raw["edits"].array.isEmpty { return raw["edits"].array.map { ($0["old_string"].string, $0["new_string"].string) } }
-        if !raw["old_string"].isNull || !raw["new_string"].isNull { return [(raw["old_string"].string, raw["new_string"].string)] }
-        if !raw["content"].isNull { return [("", raw["content"].string)] }
-        return []
-    }
-
-    /// Every line, signed; an empty side (a new file) adds nothing.
-    var lines: [(Character, String)] {
-        edits.flatMap { e -> [(Character, String)] in
-            func split(_ s: String) -> [String] { s.isEmpty ? [] : s.split(separator: "\n", omittingEmptySubsequences: false).map(String.init) }
-            return split(e.0).map { ("-", $0) } + split(e.1).map { ("+", $0) }
-        }
-    }
-
     var body: some View {
-        let lines = self.lines
-        if !lines.isEmpty {
-            let shown = all.v ? lines : Array(lines.prefix(folded))
-            VStack(alignment: .leading, spacing: 0) {
-                RichText(key: "diff|\(shown.count)|\(raw.hashValue)") { EditPreview.render(shown) }
+        let lines = change.lines
+        let shown = all.v ? lines : Array(lines.prefix(folded))
+        VStack(alignment: .leading, spacing: 0) {
+            if !change.file.isEmpty { file }
+            if !change.note.isEmpty { quiet(change.note).padding(.bottom, shown.isEmpty ? 6.z : 0) }
+            if !shown.isEmpty {
+                RichText(key: "edit|\(shown.count)|\(change.hashValue)") { EditPreview.render(shown) }
                     .padding(.vertical, 4.z)
-                if lines.count > folded {
-                    Button { withAnimation(M.snappy) { all.v.toggle() } } label: {
-                        HStack(spacing: 5.z) {
-                            Image(systemName: all.v ? "chevron.up" : "chevron.down").font(T.ui(8.5, .bold))
-                            Text(all.v ? "Show less" : "Show all \(lines.count) lines").font(T.ui(11, .medium))
-                        }
-                        .foregroundStyle(T.text3).padding(.horizontal, 10.z).frame(maxWidth: .infinity, alignment: .leading).frame(height: 24.z)
-                        .contentShape(Rectangle())
-                    }
-                    .buttonStyle(.plain)
-                    .overlay(alignment: .top) { Hairline() }
-                }
             }
-            .background(RoundedRectangle(cornerRadius: 6.z).fill(T.bg))
-            .clipShape(RoundedRectangle(cornerRadius: 6.z))
+            if lines.count > folded { toggle(lines.count) }
+            if change.cut != 0 { quiet(change.cut < 0 ? "The rest wasn't kept" : change.cut == 1 ? "1 more line wasn't kept" : "\(change.cut) more lines weren't kept").padding(.vertical, 5.z).overlay(alignment: .top) { Hairline() } }
         }
+        .background(RoundedRectangle(cornerRadius: 6.z).fill(T.bg))
+        .clipShape(RoundedRectangle(cornerRadius: 6.z))
     }
 
-    static func render(_ lines: [(Character, String)]) -> NSAttributedString {
+    /// The file: its name, then the folder it's in.
+    var file: some View {
+        let path = change.file as NSString
+        let folder = (path.deletingLastPathComponent as NSString).abbreviatingWithTildeInPath
+        return HStack(spacing: 6.z) {
+            FileGlyph(name: change.file, size: 14)
+            Text(path.lastPathComponent).font(T.ui(12, .medium)).foregroundStyle(T.text).lineLimit(1).layoutPriority(1)
+            Text(folder).font(T.ui(11)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.head)
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 10.z).frame(height: 26.z)
+        .help(change.file)
+    }
+
+    func quiet(_ text: String) -> some View {
+        Text(text).font(T.ui(11)).foregroundStyle(T.text3).padding(.horizontal, 10.z).frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    func toggle(_ count: Int) -> some View {
+        Button { withAnimation(M.snappy) { all.v.toggle() } } label: {
+            HStack(spacing: 5.z) {
+                Image(systemName: all.v ? "chevron.up" : "chevron.down").font(T.ui(8.5, .bold))
+                Text(all.v ? "Show less" : "Show all \(count) lines").font(T.ui(11, .medium))
+            }
+            .foregroundStyle(T.text3).padding(.horizontal, 10.z).frame(maxWidth: .infinity, alignment: .leading).frame(height: 24.z)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .overlay(alignment: .top) { Hairline() }
+    }
+
+    static func render(_ lines: [EditChange.Line]) -> NSAttributedString {
         let out = NSMutableAttributedString()
         let font = NSFont.monospacedSystemFont(ofSize: 11, weight: .regular)
-        let bands: [Character: RichBlock] = ["-": RichBlock(.band(NT.red.withAlphaComponent(0.08))), "+": RichBlock(.band(NT.green.withAlphaComponent(0.08)))]
+        let red = RichBlock(.band(NT.red.withAlphaComponent(0.08))), green = RichBlock(.band(NT.green.withAlphaComponent(0.08))), plain = RichBlock(.band(.clear))
         for (i, l) in lines.enumerated() {
             let p = NSMutableParagraphStyle()
-            p.textBlocks = [bands[l.0]!]
             p.lineBreakMode = .byCharWrapping
-            out.append(NSAttributedString(string: "\(l.0) \(l.1)\(i == lines.count - 1 ? "" : "\n")", attributes: [.font: font, .foregroundColor: l.0 == "-" ? NT.red : NT.green, .paragraphStyle: p]))
+            var sign = "  ", color = NT.text2, block = plain
+            switch l.kind {
+            case .removed: (sign, color, block) = ("- ", NT.red, red)
+            case .added: (sign, color, block) = ("+ ", NT.green, green)
+            case .context: break
+            case .hunk:
+                (sign, color) = ("", NT.text3)
+                if i > 0 { p.paragraphSpacingBefore = 6 }
+            case .text: sign = ""
+            }
+            p.textBlocks = [block]
+            out.append(NSAttributedString(string: "\(sign)\(l.text)\(i == lines.count - 1 ? "" : "\n")", attributes: [.font: font, .foregroundColor: color, .paragraphStyle: p]))
         }
         return out
     }

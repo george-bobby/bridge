@@ -2312,6 +2312,25 @@ test("a Cursor worker can't take a steer: bridge followup queues it, and says wh
   await waitFor(idle(t.taskId), 10000, "idle");
 });
 
+test("a Cursor worker's edits keep each one's own file and diff as JSON the app can draw, never the whole file", async () => {
+  const t = await spawnTask("cursor edits", "stub:cursoredits\nstub:report=ready-for-review", { opts: { agent: "cursor", permissionMode: "bypassPermissions" } });
+  await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "report");
+  await waitFor(idle(t.taskId), 10000, "idle");
+  const edits = (await replies(t.taskId))[0].steps.filter((s) => s.kind === "tool" && s.name === "Edit");
+  assert.equal(edits.length, 10);
+  for (const s of edits) assert.ok(s.raw.length <= 4000, `${s.id}: ${s.raw.length}`);
+  const raws = edits.map((s) => JSON.parse(s.raw));
+  assert.ok(!JSON.stringify(edits).includes("def test_case_"), "nor any of the file around them");
+  // Six in a row on one file: each its own diff and counts, the long one cut to whole lines.
+  assert.deepEqual(raws.slice(0, 6).map((r) => [r.added, r.removed, r.diff.split("\n")[2].slice(0, 2)]), [[4, 1, "@@"], [9, 0, "@@"], [10, 0, "@@"], [0, 4, "@@"], [126, 0, "@@"], [1, 1, "@@"]]);
+  assert.deepEqual(edits.slice(0, 6).map((s) => [s.ok, s.detail === raws[0].file_path]), Array(6).fill([true, true]));
+  assert.ok(raws[4].cut > 0 && raws[4].diff.endsWith(","), "the long one: whole lines, the rest counted");
+  // Refused and failed in Cursor's words, the text it sent still there; nothing changed; never finished.
+  assert.deepEqual(edits.slice(6, 8).map((s, i) => [s.ok, s.result, !!raws[6 + i].streamContent]), [[false, "Rejected: The user rejected this edit", true], [false, "The string to replace was not found in the file", true]]);
+  assert.deepEqual([raws[8].diff, edits[8].ok], ["", true]);
+  assert.deepEqual([edits[9].ok, raws[9].streamContent.split("\n").length], [undefined, 2]);
+});
+
 const running = (id) => async () => (await api("GET", "/api/state")).jobs.running.includes(id);
 const replies = async (id) => (await api("GET", `/api/runs/${id}`)).run.messages.filter((m) => m.role === "assistant");
 

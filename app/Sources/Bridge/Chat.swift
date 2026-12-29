@@ -778,10 +778,12 @@ struct ToolView: View {
 
     var body: some View {
         let name = step["name"].string
-        let result = step["result"].string
-        let failed = step["ok"] == .bool(false)
         let raw = JSON.parse(text: step["raw"].string)
-        let isEdit = ["Edit", "MultiEdit", "Write"].contains(name) && !raw.isNull
+        // An edit opens to its change only when it has one to show; else to its result, as any call.
+        let change = ["Edit", "MultiEdit", "Write"].contains(name) ? EditChange.of(step, live: live) : EditChange()
+        let result = change.failure ?? step["result"].string
+        let failed = step["ok"] == .bool(false) || change.failure != nil
+        let isEdit = !change.isEmpty
         let expandable = isEdit || !result.isEmpty
         let expanded = isEdit ? !folded.v : open.v
         if name == "TodoWrite" || name == "update_plan", !raw.isNull {
@@ -802,6 +804,7 @@ struct ToolView: View {
                         EmptyView()
                     } else {
                         if failed { Image(systemName: "xmark").font(T.ui(9, .bold)).foregroundStyle(T.red) }
+                        if isEdit, let added = change.added, let removed = change.removed { ToolView.stats(added, removed) }
                         if !isEdit && step["resultLines"].int > 0 { Text(verbatim: step["resultLines"].int == 1 ? "1 line" : "\(step["resultLines"].int) lines").font(T.ui(11)).foregroundStyle(T.text3).lineLimit(1) }
                         if expandable {
                             Image(systemName: "chevron.right").font(T.ui(8, .bold)).foregroundStyle(hover.v ? T.text2 : T.text3)
@@ -815,7 +818,7 @@ struct ToolView: View {
             .buttonStyle(.plain)
             .help(expandable ? (expanded ? "Collapse" : "Expand") : "")
             if isEdit && !folded.v {
-                EditPreview(raw: raw).padding(.horizontal, 8.z).padding(.bottom, 8.z)
+                EditPreview(change: change).padding(.horizontal, 8.z).padding(.bottom, 8.z)
                     .transition(.opacity)
             }
             if (!isEdit && open.v) || (isEdit && failed && !folded.v) {
@@ -833,6 +836,15 @@ struct ToolView: View {
         .overlay(RoundedRectangle(cornerRadius: 7.z).stroke(T.lineSoft, lineWidth: 1))
         .hoverBox(hover)
         }
+    }
+
+    /// Lines an edit added and removed, when the agent said.
+    static func stats(_ added: Int, _ removed: Int) -> some View {
+        HStack(spacing: 5.z) {
+            if added > 0 { Text(verbatim: "+\(added)").foregroundStyle(T.green) }
+            if removed > 0 { Text(verbatim: "−\(removed)").foregroundStyle(T.red) }
+        }
+        .font(T.mono(10.5)).lineLimit(1).fixedSize()
     }
 
     static func display(_ name: String) -> String {
