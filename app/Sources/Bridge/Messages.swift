@@ -8,12 +8,21 @@ import SwiftUI
 // ⌥⇧ for every message) scrolls the target to the top and flashes it. Each
 // transcript has its own `MessageNav`, so panes navigate independently. The
 // current message comes from the scroll position, so "3 / 20" follows the
-// reader rather than the last click.
+// reader rather than the last click. Under it, at the bottom right, two
+// buttons jump to the chat's first message and to its end.
 
 @MainActor final class MessageNav: ObservableObject {
     /// The topmost visible message, from the scroll view.
     @Published var top: Int?
     @Published var atBottom = true
+    /// The chat's first message is laid out with its top in view: nothing above.
+    @Published private(set) var atTop = false
+    /// Off the end: you scrolled up or jumped to a message (`following` off).
+    @Published private(set) var away = false
+    /// Output came in at the end while you were away; the end in view clears it.
+    @Published private(set) var unread = false
+    /// Tall enough for the jumps under the stepper.
+    @Published private(set) var roomy = true
     /// The chat's prompts (your messages and the Slack thread's), loaded or not.
     @Published private(set) var promptRefs: [PromptRef] = []
     /// Their indices in the chat.
@@ -34,12 +43,16 @@ import SwiftUI
     @Published var pinned: Int?
     /// Stuck to the end: content that streams in keeps the end in view, until
     /// you scroll up by hand (or step to a message); back at the end, it sticks again.
-    var following = true
+    var following = true { didSet { if away == following { away = !following } } }
     var userScrolling = false
     /// The messages the transcript lays out (below).
     let window = TranscriptWindow()
     /// Within a screen or so of the top of what's laid out.
     private var nearTop = false
+    /// The top of what's laid out is in view (`atTop` once that's the first message).
+    private var topEdge = true
+    /// The end of the chat as last seen by `tailChanged`.
+    private var tail = Tail()
 
     static func isPrompt(_ m: JSON) -> Bool {
         !["assistant", "event", "relay", "harness"].contains(m["role"].string)
@@ -60,6 +73,7 @@ import SwiftUI
         // A cleared chat: nothing stepped to survives it.
         if let t = pinned, t >= count { pinned = nil }
         if let t = top, t >= count { top = nil }
+        syncTop()
         let refs = box.prompts
         guard refs != promptRefs else { return }
         promptRefs = refs
@@ -105,6 +119,8 @@ import SwiftUI
 
     func scrolledByHand() {
         if pinned != nil { pinned = nil }
+        // Leaving the end by hand: what it showed was seen.
+        if atBottom, unread { unread = false }
         if !following { window.ensureAbove() }
         widenIfReading()
     }
@@ -112,6 +128,28 @@ import SwiftUI
     func topChanged(_ near: Bool) {
         nearTop = near
         widenIfReading()
+    }
+
+    /// The top of what's laid out came into view or left it.
+    func topEdgeChanged(_ edge: Bool) {
+        topEdge = edge
+        syncTop()
+    }
+
+    /// At the top only when what's laid out starts at the chat's first message
+    /// (none yet counts: there's nothing above).
+    private func syncTop() {
+        let v = topEdge && (window.from ?? 0) == 0
+        if atTop != v { atTop = v }
+    }
+
+    func roomChanged(_ tall: Bool) { if roomy != tall { roomy = tall } }
+
+    /// The end of the chat changed: new output while away from it is unread.
+    /// Older pages loading, a resize or a fold opening leave it as it was.
+    func tailChanged(_ t: Tail) {
+        if !following, t.grew(from: tail) { unread = true }
+        tail = t
     }
 
     /// Reading up past the top of what's laid out, by hand: lay out more.
@@ -123,7 +161,10 @@ import SwiftUI
     /// The scroll view's bottom edge moved: only a hand scroll changes whether we follow.
     func bottomChanged(_ bottom: Bool) {
         if atBottom != bottom { atBottom = bottom }
-        if bottom { following = true } else if userScrolling || wheeled.timeIntervalSinceNow > -0.3 { following = false }
+        if bottom {
+            following = true
+            if unread { unread = false }
+        } else if userScrolling || wheeled.timeIntervalSinceNow > -0.3 { following = false }
     }
 
     /// A wheel or trackpad scroll toward the top, seen as the event itself:
@@ -143,7 +184,7 @@ import SwiftUI
     }
 
     /// Scroll message `t` to the top and flash it (nil: the end of the chat).
-    func go(_ t: Int?) {
+    func go(_ t: Int?, flash lit: Bool = true) {
         guard let proxy else { return }
         // Not loaded yet: its page first (off the main thread), then here again.
         if let i = t, let lo = window.box?.from, i < lo {
@@ -153,7 +194,7 @@ import SwiftUI
                 await self?.window.load?(i)
                 guard let self else { return }
                 self.jumping = false
-                if let lo = self.window.box?.from, i >= lo { self.go(t) } else { NSSound.beep() }
+                if let lo = self.window.box?.from, i >= lo { self.go(t, flash: lit) } else { NSSound.beep() }
             }
             return
         }
@@ -167,7 +208,7 @@ import SwiftUI
         // scroll once those rows are there, unless a newer jump has pinned
         // its own target since: two must not trade the layout back and forth.
         if t.map({ window.layOut(from: $0) }) ?? window.toTail() {
-            DispatchQueue.main.async { [weak self] in if self?.pinned == t { self?.go(t) } }
+            DispatchQueue.main.async { [weak self] in if self?.pinned == t { self?.go(t, flash: lit) } }
             return
         }
         guard let i = t else { return toEnd(proxy) }
@@ -182,7 +223,9 @@ import SwiftUI
             guard let self, self.pinned == i else { return }
             proxy.scrollTo(i, anchor: .top)
             self.top = i
+            self.syncTop()
         }
+        guard lit else { return }
         flashGen += 1
         let gen = flashGen
         flash.v = i
@@ -200,6 +243,33 @@ import SwiftUI
     static func excerpt(_ raw: String, limit: Int) -> String {
         let text = Session.plain(raw).replacingOccurrences(of: "\n", with: " ")
         return text.count > limit ? String(text.prefix(limit - 1)) + "…" : text
+    }
+
+    /// The end of a chat, cheap to read on every token: how many messages,
+    /// and the last one's id, steps and text so far.
+    struct Tail: Equatable {
+        var total = 0, id = "", steps = 0, text = 0
+        /// The last message is a prompt you sent: no output of the agent's.
+        var mine = false
+
+        init() {}
+        @MainActor init(_ box: RunBox) {
+            total = box.total
+            guard let m = box.messages.last else { return }
+            let s = m["steps"].array
+            id = m["id"].string
+            steps = s.count
+            text = m["text"].string.utf8.count + (s.last?["text"].string.utf8.count ?? 0)
+            mine = m["role"].string == "user"
+        }
+
+        /// A new message, or the last one went on (a step, more text); not
+        /// one taken away (a retry) or your own prompt.
+        func grew(from old: Tail) -> Bool {
+            guard !mine else { return false }
+            if total != old.total { return total > old.total }
+            return id == old.id && (steps > old.steps || text > old.text)
+        }
     }
 }
 
@@ -395,13 +465,60 @@ struct MessageStepper: View {
             IconButton(icon: "chevron.down", help: next == .some(nil) ? "Jump to the latest" : "Next prompt (⌥↓, ⌥⇧↓ for any message)" + (next.flatMap { $0 }.map { ": " + nav.excerpt($0) } ?? ""), size: B.small) { nav.step(1) }
                 .disabled(next == nil)
         }
-        .padding(3.z)
-        .background(RoundedRectangle(cornerRadius: 10.z, style: .continuous).fill(T.raised.opacity(0.92)))
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 10.z, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 10.z, style: .continuous).stroke(T.line, lineWidth: 1))
-        .shadow(color: T.shade.opacity(0.35), radius: 10, y: 4)
-        .opacity(hover.v || list.open ? 1 : 0.82)
-        .hoverBox(hover)
+        .navPill(hover, open: list.open)
+    }
+}
+
+/// The first message and the end of the chat, at the transcript's bottom
+/// right under the stepper, while there's somewhere to go. Away from the
+/// end, a dot on the second: filled for output you haven't seen, a ring
+/// while a reply runs with nothing new yet.
+struct MessageJumps: View {
+    @Environment(AppModel.self) var model
+    @ObservedObject var nav: MessageNav
+    let runId: String
+    @StateObject private var hover = Box(false)
+
+    var body: some View {
+        if nav.roomy, !(nav.atTop && nav.atBottom) {
+            let away = nav.away && !nav.atBottom
+            let unread = away && nav.unread
+            let live = away && !unread && model.inTurn(runId)
+            VStack(spacing: 0) {
+                IconButton(icon: "chevron.up.2", help: "Jump to the first message", size: B.small) { nav.go(0, flash: false) }
+                    .disabled(nav.atTop)
+                    .accessibilityLabel("Jump to the first message")
+                IconButton(icon: "chevron.down.2", help: "Jump to the latest" + (unread ? ": new output below" : live ? ": a reply is running" : ""), size: B.small) { nav.go(nil) }
+                    .disabled(nav.atBottom)
+                    .overlay(alignment: .topTrailing) {
+                        if unread || live {
+                            Circle().fill(unread ? T.accent : .clear)
+                                .overlay(Circle().strokeBorder(T.accent, lineWidth: 1.5))
+                                .frame(width: 6.z, height: 6.z)
+                                .padding(4.z)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .accessibilityLabel("Jump to the latest")
+                    .accessibilityValue(unread ? "New output" : live ? "A reply is running" : "")
+            }
+            .navPill(hover)
+        }
+    }
+}
+
+extension View {
+    /// The stepper's and the jumps' look: a raised pill over the transcript,
+    /// fainter until hovered.
+    fileprivate func navPill(_ hover: Box<Bool>, open: Bool = false) -> some View {
+        let shape = RoundedRectangle(cornerRadius: 10.z, style: .continuous)
+        return padding(3.z)
+            .background(shape.fill(T.raised.opacity(0.92)))
+            .background(.regularMaterial, in: shape)
+            .overlay(shape.stroke(T.line, lineWidth: 1))
+            .shadow(color: T.shade.opacity(0.35), radius: 10, y: 4)
+            .opacity(hover.v || open ? 1 : 0.82)
+            .hoverBox(hover)
     }
 }
 

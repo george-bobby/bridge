@@ -338,6 +338,8 @@ private struct TranscriptScroll: View {
         let total = lo + messages.count
         let full = model.toolsInFull
         let from = window.start(box, full: full)
+        // The stepper and the jumps under it, apart.
+        let room = 190.z
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 26.z) {
@@ -386,6 +388,14 @@ private struct TranscriptScroll: View {
             .onScrollGeometryChange(for: Bool.self) { $0.contentOffset.y < 600 } action: { _, near in
                 nav.topChanged(near)
             }
+            .onScrollGeometryChange(for: Bool.self) { g in
+                g.visibleRect.minY <= 24 - g.contentInsets.top
+            } action: { _, edge in
+                nav.topEdgeChanged(edge)
+            }
+            .onScrollGeometryChange(for: Bool.self) { $0.containerSize.height >= room } action: { _, tall in
+                nav.roomChanged(tall)
+            }
             // Streaming text, a new step or an ask card: stay at the end if you were there.
             // Shrinking too: rows measured shorter than guessed must not leave the view past the end.
             // The selection chip moves with its text.
@@ -404,6 +414,11 @@ private struct TranscriptScroll: View {
                 MessageStepper(nav: nav, list: nav.list)
                     .padding(.top, 14.z).padding(.trailing, 10.z).padding(.leading, 16.z)
             }
+            // In the bottom margin at the end, clear of the last message.
+            .overlay(alignment: .bottomTrailing) {
+                MessageJumps(nav: nav, runId: runId)
+                    .padding(.bottom, 8.z).padding(.trailing, 10.z)
+            }
             .onAppear {
                 nav.proxy = proxy
                 selection.runId = runId
@@ -420,6 +435,7 @@ private struct TranscriptScroll: View {
                 model.dropOlder(runId)
             }
             .onChange(of: "\(total)|\(lo)|\(box.index.prompts.count)", initial: true) { nav.update(box, jumpOnSend: model.jumpOnSend) }
+            .onChange(of: MessageNav.Tail(box), initial: true) { _, t in nav.tailChanged(t) }
         }
     }
 }

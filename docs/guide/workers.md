@@ -43,7 +43,7 @@ The transcript streams as the agent works, on every agent: its replies and think
 - **Task progress**: the agent's to-do list as a pill over the message box (`3/10 tasks`); click it for the list.
 - **Subagents and background commands**: a strip over the message box shows what's still running; open one in its own tab, or stop it. When one finishes after the agent's reply, Claude Code carries on by itself in a reply of its own, and an approval it needs then is a card like any other. A Codex command left running in a background terminal keeps its session too, for Codex to check in a later turn.
 - **Loops**: `/loop` (or asking Claude Code to check back later) schedules prompts in its session; Bridge keeps the session for them, and each run is a reply of its own until you stop the chat.
-- **Moving around**: the stepper at the top right jumps from prompt to prompt and lists them all; `⌥↑` and `⌥↓` do the same (add `⇧` for every message).
+- **Moving around**: the stepper at the top right jumps from prompt to prompt and lists them all; `⌥↑` and `⌥↓` do the same (add `⇧` for every message). The two double arrows at the bottom right jump to the first message and to the latest, which follows new text again; away from the end, a dot on the latest says new output came in (a ring: a reply is still running).
 
 ### Retry, fork and resume
 
