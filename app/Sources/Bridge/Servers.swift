@@ -225,6 +225,8 @@ final class MCPStore: ObservableObject {
     func setEnabled(_ s: MCPServer, _ on: Bool, run: String?, model: AppModel) async {
         wanted[s.id] = on
         switches[s.id, default: 0] += 1
+        // Each agent's own row before this click (shared rows can differ): a failed save and reread puts it back.
+        let before = Dictionary(uniqueKeysWithValues: ([s.agent] + s.sharedWith).map { a in (a, list(a, run: run)["servers"].array.first { $0["name"].string == s.name }) })
         for a in [s.agent] + s.sharedWith {
             patch(Self.key(a, run), s.name) { row in
                 row["enabled"] = .bool(on)
@@ -252,8 +254,11 @@ final class MCPStore: ObservableObject {
         for a in [s.agent] + s.sharedWith where !(await load(a, run: run)) {
             // Neither saved nor reread (the server's gone): the row as the server last had it, not checking.
             patch(Self.key(a, run), s.name) { row in
-                row["enabled"] = .bool(saved)
-                row["status"] = .str(saved == s.enabled ? s.status : saved ? "unknown" : "disabled")
+                if saved == s.enabled, let b = before[a] ?? nil { row = b.object }
+                else {
+                    row["enabled"] = .bool(saved)
+                    row["status"] = .str(saved ? "unknown" : "disabled")
+                }
                 row["checking"] = .bool(false)
             }
         }
