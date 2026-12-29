@@ -98,6 +98,9 @@ function readBody(req) {
   });
 }
 
+/** A request's JSON body, {} when it has none. */
+const jsonBody = async (req) => JSON.parse((await readBody(req)) || "{}");
+
 /**
  * Who may talk to this server: programs on this machine, never a web page.
  *
@@ -325,7 +328,7 @@ async function handle(req, res) {
   // What bin/bridge and the Inbox talk to. Same origin rules as every other route.
   if (p === "/api/tasks" || p.startsWith("/api/tasks/") || p === "/api/inbox" || p.startsWith("/api/inbox/") || p === "/api/catchup" || p.startsWith("/api/decisions/") || p.startsWith("/api/todos") || p === "/api/brief" || p === "/api/explain") {
     try {
-      const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
+      const body = req.method === "POST" ? await jsonBody(req) : {};
       const ok = (extra) => sendJson(res, 200, { ok: true, ...extra });
       const forbid = (why) => sendJson(res, 403, { ok: false, error: why });
       const by = byOf(body, req);
@@ -528,14 +531,14 @@ async function handle(req, res) {
     try {
       if (req.method === "GET" && p === "/api/agents/upgrades") return sendJson(res, 200, { ok: true, ...upgrades.view() });
       if (req.method === "POST" && (p === "/api/agents/upgrades/check" || p === "/api/agents/upgrades/install")) {
-        const body = JSON.parse((await readBody(req)) || "{}");
+        const body = await jsonBody(req);
         const agent = String(body.agent || "");
         if (agent && !["claude", "codex", "cursor", "devin"].includes(agent)) return sendJson(res, 404, { ok: false, error: `no agent "${agent.slice(0, 40)}"` });
         return sendJson(res, 200, { ok: true, ...(p.endsWith("/check") ? await upgrades.check(agent) : upgrades.request(agent)) });
       }
       // One agent's chats load what it reads at start again; the others' are left alone.
       if (req.method === "POST" && p === "/api/agents/upgrades/restart") {
-        const agent = String(JSON.parse((await readBody(req)) || "{}").agent || "");
+        const agent = String(await jsonBody(req).agent || "");
         if (!["claude", "codex", "cursor", "devin"].includes(agent)) return sendJson(res, 404, { ok: false, error: `no agent "${agent.slice(0, 40)}"` });
         return sendJson(res, 200, { ok: true, ...(await upgrades.restart(agent)) });
       }
@@ -563,11 +566,11 @@ async function handle(req, res) {
       }
       if (req.method === "GET" && p === "/api/tokens/savers") return sendJson(res, 200, { ok: true, savers: await tokens.savers() });
       if (req.method === "POST" && p === "/api/tokens/savers") {
-        const body = JSON.parse((await readBody(req)) || "{}");
+        const body = await jsonBody(req);
         return sendJson(res, 200, { ok: true, ...(await tokens.toggle(String(body.id || ""), body.on === true)) });
       }
       if (req.method === "POST" && p === "/api/tokens/savers/option") {
-        const body = JSON.parse((await readBody(req)) || "{}");
+        const body = await jsonBody(req);
         return sendJson(res, 200, { ok: true, ...(await tokens.setOption(String(body.id || ""), String(body.key || ""), body.value)) });
       }
       return sendJson(res, 404, { ok: false, error: `no tokens route for ${req.method} ${p}` });
@@ -589,7 +592,7 @@ async function handle(req, res) {
         return sendJson(res, 200, { ok: true, ...out });
       }
       if (req.method === "POST" && p === "/api/history/import") {
-        const body = JSON.parse((await readBody(req)) || "{}");
+        const body = await jsonBody(req);
         const out = await harness.importChat({ agent: String(body.agent || ""), id: String(body.id || ""), project: String(body.project || ""), history });
         return sendJson(res, 200, { ok: true, ...out });
       }
@@ -619,7 +622,7 @@ async function handle(req, res) {
   if (p === "/api/mcp" || p.startsWith("/api/mcp/")) {
     try {
       const mcp = env.demo ? require("./demo").mcp : require("./mcp");
-      const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
+      const body = req.method === "POST" ? await jsonBody(req) : {};
       // Which folder's view: a session's (its worktree), a project's, or the default repo.
       const runId = url.searchParams.get("run") || body.run || "";
       const proj = projects.get(String(url.searchParams.get("project") || body.project || ""));
@@ -651,7 +654,7 @@ async function handle(req, res) {
     try {
       if (req.method === "GET" && p === "/api/env") return sendJson(res, 200, { ok: true, ...dotenv.describe() });
       if (req.method === "POST" && p === "/api/env") {
-        const body = JSON.parse((await readBody(req)) || "{}");
+        const body = await jsonBody(req);
         return sendJson(res, 200, { ok: true, ...dotenv.save(body.values) });
       }
       // Once no turn runs (server/restart.js): `now` forces it, `hold` is
@@ -661,7 +664,7 @@ async function handle(req, res) {
         if (req.method === "GET") return sendJson(res, 200, { ok: true, ...restart.view() });
         if (req.method === "DELETE") return sendJson(res, 200, { ok: true, cancelled: restart.cancel() });
         if (req.method === "POST") {
-          const body = JSON.parse((await readBody(req)) || "{}");
+          const body = await jsonBody(req);
           return sendJson(res, 200, { ok: true, plan: restart.request({ now: !!body.now, hold: !!body.hold, renew: !!body.renew, except: String(body.except || ""), wait: body.wait == null ? null : Number(body.wait) }) });
         }
       }
@@ -673,7 +676,7 @@ async function handle(req, res) {
   // --- the native Slack connector (a user token; no bot, no channel installs) ---
   if (p.startsWith("/api/slack/")) {
     try {
-      const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
+      const body = req.method === "POST" ? await jsonBody(req) : {};
       const link = (u) => store.parseSlackLink(u);
       if (req.method === "GET" && p === "/api/slack/status") return sendJson(res, 200, { ok: true, ...(await slack.status({ refresh: url.searchParams.get("refresh") === "1" })) });
       if (req.method === "GET" && p === "/api/slack/mentions") return sendFeed(res, url, { mentions: await slack.mentions() });
@@ -696,7 +699,7 @@ async function handle(req, res) {
   if (p === "/api/schedules" || p.startsWith("/api/schedules/")) {
     const schedules = require("./schedules");
     try {
-      const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
+      const body = req.method === "POST" ? await jsonBody(req) : {};
       if (req.method === "GET" && p === "/api/schedules") return sendJson(res, 200, { ok: true, schedules: schedules.list() });
       if (req.method === "POST" && p === "/api/schedules") return sendJson(res, 200, { ok: true, schedule: schedules.create(body) });
       if (req.method === "POST" && p === "/api/schedules/preview") return sendJson(res, 200, { ok: true, next: schedules.preview(body.when) });
@@ -714,7 +717,7 @@ async function handle(req, res) {
   if (p === "/api/paseo" || p.startsWith("/api/paseo/")) {
     const paseo = require("./paseo");
     try {
-      const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
+      const body = req.method === "POST" ? await jsonBody(req) : {};
       if (req.method === "GET" && p === "/api/paseo") return sendJson(res, 200, { ok: true, ...(await paseo.status()) });
       if (req.method === "POST" && p === "/api/paseo/setup") return sendJson(res, 200, { ok: true, ...(await paseo.setup()) });
       if (req.method === "POST" && p === "/api/paseo/pair") return sendJson(res, 200, { ok: true, ...(await paseo.pair({ relay: body.relay === true })) });
@@ -729,7 +732,7 @@ async function handle(req, res) {
   if (p === "/api/mobile" || p.startsWith("/api/mobile/")) {
     const mobile = require("./mobile");
     try {
-      const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
+      const body = req.method === "POST" ? await jsonBody(req) : {};
       if (req.method === "GET" && p === "/api/mobile") return sendJson(res, 200, { ok: true, ...mobile.status() });
       if (req.method === "POST" && p === "/api/mobile") return sendJson(res, 200, { ok: true, ...(await mobile.setEnabled(body.enabled === true)) });
       if (req.method === "POST" && p === "/api/mobile/code") return sendJson(res, 200, { ok: true, ...mobile.newCode() });
@@ -744,7 +747,7 @@ async function handle(req, res) {
   if (p === "/api/customize/skills" || p.startsWith("/api/customize/")) {
     const customize = require("./customize");
     try {
-      const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : Object.fromEntries(url.searchParams);
+      const body = req.method === "POST" ? await jsonBody(req) : Object.fromEntries(url.searchParams);
       const proj = body.project ? projects.get(String(body.project)) : null;
       const repo = proj && !proj.root ? proj.path : "";
       const ok = (extra) => sendJson(res, 200, { ok: true, ...extra });
@@ -778,7 +781,7 @@ async function handle(req, res) {
   // --- projects: the repos in the sidebar, each with its own orchestrator ---
   if (p === "/api/projects" || p.startsWith("/api/projects/")) {
     try {
-      const body = req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : {};
+      const body = req.method === "POST" ? await jsonBody(req) : {};
       const m = p.match(/^\/api\/projects\/([a-z0-9-]+)(?:\/(orchestrator))?$/);
       const all = () => projects.withRoot();
       let out;
@@ -851,7 +854,7 @@ async function handle(req, res) {
   if (p === "/api/memory" || p.startsWith("/api/memory/")) {
     try {
       const body =
-        req.method === "POST" ? JSON.parse((await readBody(req)) || "{}") : Object.fromEntries(url.searchParams);
+        req.method === "POST" ? await jsonBody(req) : Object.fromEntries(url.searchParams);
       const project = String(body.project || projects.DEFAULT);
       const verb = p.slice("/api/memory".length);
       const ok = (extra) => sendJson(res, 200, { ok: true, ...extra });
@@ -907,7 +910,7 @@ async function handle(req, res) {
   // --- a worker from a Slack thread or Linear issue link (startFromText) ----
   if (req.method === "POST" && p === "/api/runs") {
     try {
-      const body = JSON.parse((await readBody(req)) || "{}");
+      const body = await jsonBody(req);
       // An orchestrator's Slack or Linear worker starts in its own project.
       const by = byOf(body, req);
       const scope = by ? roster.slackScope(by, body.project) : { project: body.project };
@@ -983,7 +986,7 @@ async function handle(req, res) {
     try {
       if (req.method === "DELETE" && !queueMatch[3]) return sendJson(res, 200, { ok: jobs.editQueued(id, qid, null) });
       if (req.method !== "POST") return sendJson(res, 405, { ok: false, error: "method not allowed" });
-      const body = JSON.parse((await readBody(req)) || "{}");
+      const body = await jsonBody(req);
       if (queueMatch[3] === "/steer") return sendJson(res, 200, { ok: true, ...jobs.steerItem(id, qid, String(body.turn || "")) });
       if (queueMatch[3]) {
         const item = jobs.queueOf(id).find((m) => m.id === qid);
@@ -1053,7 +1056,7 @@ async function handle(req, res) {
     // the Settings defaults.
     if (req.method === "POST" && verb === "opts") {
       try {
-        const body = JSON.parse((await readBody(req)) || "{}");
+        const body = await jsonBody(req);
         const run = store.loadRun(id);
         if (!run) throw new Error("unknown run");
         const clean = store.sanitizeJobOpts(body.opts);
@@ -1072,7 +1075,7 @@ async function handle(req, res) {
 
     if (req.method === "POST" && verb === "followup") {
       try {
-        const body = JSON.parse((await readBody(req)) || "{}");
+        const body = await jsonBody(req);
         const why = outOfScope(body);
         if (why) return sendJson(res, 403, { ok: false, error: why });
         // A replacement's text comes as `replacement`, never `text`: a server without corrections refuses it as empty rather than sending it as new.
@@ -1096,7 +1099,7 @@ async function handle(req, res) {
     // by its `by`), so a picture it wants is a worker's to draw.
     if (req.method === "POST" && verb === "artifact") {
       try {
-        const body = JSON.parse((await readBody(req)) || "{}");
+        const body = await jsonBody(req);
         if (projects.isOrchestrator(id) || projects.isOrchestrator(byOf(body, req))) return sendJson(res, 403, { ok: false, error: "orchestrators don't make artifacts: answer in text, or ask a worker to make one (followup, or spawn)" });
         jobs.flushLive(id);
         const run = store.loadRun(id);
@@ -1115,7 +1118,7 @@ async function handle(req, res) {
     // publishes anything (not in policy.js BRIDGE_WRITES).
     if (req.method === "POST" && verb === "share") {
       try {
-        const body = JSON.parse((await readBody(req)) || "{}");
+        const body = await jsonBody(req);
         sendJson(res, 200, { ok: true, ...(await require("./share").publish(id, String(body.artifact || ""), { team: String(body.team || ""), file: String(body.file || "") })) });
       } catch (e) {
         sendJson(res, 400, { ok: false, error: String(e.message || e), ...(e.needsSso ? { needsSso: true } : {}) });
@@ -1125,7 +1128,7 @@ async function handle(req, res) {
 
     if (req.method === "POST" && verb === "agent") {
       try {
-        const body = JSON.parse((await readBody(req)) || "{}");
+        const body = await jsonBody(req);
         const why = outOfScope(body, { self: true });
         if (why) return sendJson(res, 403, { ok: false, error: why });
         const clean = store.sanitizeJobOpts({ agent: body.agent });
@@ -1162,7 +1165,7 @@ async function handle(req, res) {
     // Spawn a worker on a chat that hasn't had one yet (a Slack thread).
     if (req.method === "POST" && verb === "start") {
       try {
-        const body = JSON.parse((await readBody(req)) || "{}");
+        const body = await jsonBody(req);
         applyOpts(id, body.opts);
         const out = await harness.spawnSlack(id);
         bus.broadcast("runs", { runs: store.listRunSummaries() });
@@ -1179,7 +1182,7 @@ async function handle(req, res) {
     // straight into a live child process rather than going through the run file.
     if (req.method === "POST" && verb === "answer") {
       try {
-        const body = JSON.parse((await readBody(req)) || "{}");
+        const body = await jsonBody(req);
         const askId = String(body.askId || "");
         if (!askId) throw new Error("which question?");
         const out = jobs.answerAsk(id, askId, {
@@ -1237,7 +1240,7 @@ async function handle(req, res) {
     }
     if (req.method === "POST" && (verb === "retry" || verb === "fork" || verb === "resume")) {
       try {
-        const body = JSON.parse((await readBody(req)) || "{}");
+        const body = await jsonBody(req);
         const out =
           verb === "retry"
             ? await harness.retry(id, { message: String(body.message || ""), revert: body.revert === true })
@@ -1254,7 +1257,7 @@ async function handle(req, res) {
     // Free up context: /compact for Claude, a self-handoff for the others.
     if (req.method === "POST" && verb === "compact") {
       try {
-        const body = JSON.parse((await readBody(req)) || "{}");
+        const body = await jsonBody(req);
         const out = jobs.compact(id, { config: store.readConfig(), instructions: body.instructions });
         return sendJson(res, 200, { ok: true, native: out.native });
       } catch (e) {
@@ -1293,7 +1296,7 @@ async function handle(req, res) {
     if (req.method === "POST" && verb === "stop") {
       let body = {};
       try {
-        body = JSON.parse((await readBody(req)) || "{}");
+        body = await jsonBody(req);
       } catch {}
       const why = outOfScope(body);
       if (why) return sendJson(res, 403, { ok: false, error: why });
@@ -1308,7 +1311,7 @@ async function handle(req, res) {
     // other's on the run; an orchestrator goes by its project's name.
     if (req.method === "POST" && verb === "title") {
       try {
-        const body = JSON.parse((await readBody(req)) || "{}");
+        const body = await jsonBody(req);
         const why = outOfScope(body);
         if (why) return sendJson(res, 403, { ok: false, error: why });
         const title = String(body.title || "").replace(/\s+/g, " ").trim().slice(0, 80);
@@ -1387,7 +1390,7 @@ async function handle(req, res) {
     // Pinned: the sidebar's Pinned and the board's first column.
     if (req.method === "POST" && (verb === "pin" || verb === "project")) {
       try {
-        const body = JSON.parse((await readBody(req)) || "{}");
+        const body = await jsonBody(req);
         const why = outOfScope(body);
         if (why) return sendJson(res, 403, { ok: false, error: why });
         const out = verb === "pin" ? { pinned: store.setPinned(id, !!body.pinned) } : { project: store.setProject(id, String(body.project || "")) };
@@ -1402,7 +1405,7 @@ async function handle(req, res) {
     // The PR and Linear links you set by hand in the Details panel.
     if (req.method === "POST" && verb === "links") {
       try {
-        const links = store.setLinks(id, JSON.parse((await readBody(req)) || "{}"));
+        const links = store.setLinks(id, await jsonBody(req));
         if (links.linear) await harness.nameBranch(id);
         bus.broadcast("runs", { runs: store.listRunSummaries() });
         sendJson(res, 200, { ok: true, links });
@@ -1417,7 +1420,7 @@ async function handle(req, res) {
     // `pinned: false` unpins it in the same write.
     if (req.method === "POST" && verb === "status") {
       try {
-        const body = JSON.parse((await readBody(req)) || "{}");
+        const body = await jsonBody(req);
         const why = outOfScope(body);
         if (why) return sendJson(res, 403, { ok: false, error: why });
         const pick = store.setStatus(id, body.status);
@@ -1452,7 +1455,7 @@ async function handle(req, res) {
     // or unpushed work unless `force`.
     if (req.method === "POST" && verb === "archive") {
       try {
-        const body = JSON.parse((await readBody(req)) || "{}");
+        const body = await jsonBody(req);
         const on = body.archived !== false;
         const why = outOfScope(body);
         if (why) return sendJson(res, 403, { ok: false, error: why });
@@ -1477,7 +1480,7 @@ async function handle(req, res) {
   if (p === "/api/rules" && (req.method === "GET" || req.method === "POST")) {
     try {
       if (req.method === "GET") return sendJson(res, 200, { ok: true, ...rules.get() });
-      const body = JSON.parse((await readBody(req)) || "{}");
+      const body = await jsonBody(req);
       sendJson(res, 200, { ok: true, ...(body.reset ? rules.reset() : rules.save(body.text)) });
     } catch (e) {
       sendJson(res, 400, { ok: false, error: String(e.message || e) });
@@ -1488,7 +1491,7 @@ async function handle(req, res) {
   // The chats on screen with an empty composer: where prompt suggestions are made (server/suggest.js).
   if (req.method === "POST" && p === "/api/suggest/focus") {
     try {
-      const body = JSON.parse((await readBody(req)) || "{}");
+      const body = await jsonBody(req);
       sendJson(res, 200, { ok: true, ...require("./suggest").setFocus(body.runs) });
     } catch (e) {
       sendJson(res, 400, { ok: false, error: String(e.message || e) });
@@ -1498,7 +1501,7 @@ async function handle(req, res) {
 
   if (req.method === "POST" && p === "/api/config") {
     try {
-      const incoming = JSON.parse((await readBody(req)) || "{}");
+      const incoming = await jsonBody(req);
       // The GitHub feed's default account: one gh is logged in to, or "" for gh's active one.
       const gha = incoming.harness && incoming.harness.githubAccount;
       if (gha && !(await accounts.list({ refresh: true })).some((a) => a.host === "github.com" && a.login === String(gha))) throw new Error(`gh isn't logged in to ${gha} on github.com (gh auth login)`);
