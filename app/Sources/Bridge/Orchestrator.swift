@@ -299,10 +299,11 @@ struct GitPage: View {
 /// Explain and Summary over a chat's composer, at its right edge, with the
 /// large-context note on the same line. A chat asks itself, as your message
 /// (queued behind a running turn): Explain has it explain itself in plain
-/// words, Summary say where its work stands. The orchestrator's Explain is
-/// about the chat open beside it (`/api/explain`), and its Summary is the
-/// server's catch-up (`/api/brief`) of the last 8 hours, or of the window its
-/// chevron picks.
+/// words, Summary say where its work stands. An orchestrator's pair covers
+/// its own scope, its project or every project for Default's, never the chat
+/// open beside it: Explain (`/api/explain`) the work there in plain words,
+/// Summary the server's catch-up (`/api/brief`) of the last 8 hours, or of
+/// the window its chevron picks.
 struct ChatAsks: View {
     @Environment(AppModel.self) var model
     @Environment(\.paneNarrow) var narrow
@@ -311,12 +312,11 @@ struct ChatAsks: View {
     static let windows = [("3h", "Summary of the Last 3 Hours"), ("8h", "Summary of the Last 8 Hours"), ("24h", "Summary of the Last 24 Hours"), ("3d", "Summary of the Last 3 Days")]
     static let summaryIcon = "text.alignleft"
     static let parts = "what it is, whether a PR is open, the fix and what changes for users, in plain words. Runs your /explain skill when there is one"
-    static func explainHelp(_ title: String) -> String {
-        let t = title.count > 40 ? String(title.prefix(39)) + "…" : title
-        return "Explain “\(t)”: \(parts) (\(KeyMap.shared.label("explain")))"
+    static func explainHelp(_ scope: String) -> String {
+        "Explain \(scope): what each piece of work is, whether its PR is ready and what users see change, in plain words (\(KeyMap.shared.label("explain")))"
     }
-    static var summaryHelp: String {
-        "Summary: where things stand right now and a catch-up on the last 8 hours. Bridge gathers what's waiting on you, to-dos, what each worker is doing and what moved, and the orchestrator sums them up in a few lines (\(KeyMap.shared.label("brief")))"
+    static func summaryHelp(_ scope: String) -> String {
+        "Summary of \(scope): where things stand right now and a catch-up on the last 8 hours. Bridge gathers what's waiting on you, to-dos, what each worker is doing and what moved there, and the orchestrator sums them up in a few lines (\(KeyMap.shared.label("brief")))"
     }
 
     var orchestrator: Bool { model.isOrchestratorRun(runId) }
@@ -327,7 +327,7 @@ struct ChatAsks: View {
             Spacer(minLength: 0)
             HStack(spacing: 6.z) {
                 if orchestrator {
-                    aboutChat
+                    scopeExplain
                     catchUp
                 } else {
                     ownExplain
@@ -345,7 +345,7 @@ struct ChatAsks: View {
 
     /// A narrow pane shows the icon alone; the tooltip says the rest.
     @ViewBuilder func label(_ title: String, _ icon: String) -> some View {
-        if narrow { Image(systemName: icon) } else { Label(title, systemImage: icon) }
+        if narrow { Image(systemName: icon).accessibilityLabel(title) } else { Label(title, systemImage: icon) }
     }
 
     /// The chat explains itself.
@@ -364,23 +364,21 @@ struct ChatAsks: View {
             .tooltip(worked ? "Summary: where this chat's work stands: what's done, what's in flight, what's waiting on you and its links (\(KeyMap.shared.label("brief")))" : "Nothing to sum up before its first turn")
     }
 
-    /// The orchestrator explains the chat open beside the panel; off on a project's page.
-    var aboutChat: some View {
-        let chat = model.explainTarget
-        return Button { if let chat { Task { await model.explain(orchestrator: runId, chat: chat) } } } label: { label("Explain", "text.magnifyingglass") }
+    /// The orchestrator explains the work in its own scope.
+    var scopeExplain: some View {
+        Button { Task { await model.explain(orchestrator: runId) } } label: { label("Explain", "text.magnifyingglass") }
             .buttonStyle(LButton(small: true, square: narrow))
-            .disabled(chat == nil)
-            .tooltip(chat.map { Self.explainHelp(model.sessionTitle($0)) } ?? "Open a chat to explain it")
+            .tooltip(Self.explainHelp(model.askScope(runId)))
     }
 
-    /// The project's catch-up and its window, one split button: the chevron
+    /// The scope's catch-up and its window, one split button: the chevron
     /// only ever changes how far back the summary goes.
     var catchUp: some View {
         let shape = RoundedRectangle(cornerRadius: B.radius(B.small).z, style: .continuous)
         return HStack(spacing: 0) {
             Button { Task { await model.brief(runId) } } label: { label("Summary", Self.summaryIcon) }
                 .buttonStyle(LButton(.ghost, small: true, square: narrow))
-                .tooltip(Self.summaryHelp)
+                .tooltip(Self.summaryHelp(model.askScope(runId)))
             Rectangle().fill(T.line).frame(width: 1, height: 14.z)
             MoreMenu(help: "", size: B.small, icon: "chevron.down") {
                 ForEach(Self.windows, id: \.0) { w in

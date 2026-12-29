@@ -160,3 +160,71 @@ test("PR activity reads as the project's account, and a refusal comes back as on
   await assert.rejects(changes.activity("https://github.com/acme/web/pull/8"), /Bridge can't find gh\. Install it or add its folder to your login shell's PATH, then restart the server\./);
   await assert.rejects(changes.activity("https://example.com/acme/web/pull/8"), /isn't a GitHub pull request link/);
 });
+
+test("Source Control commits, syncs and opens PRs as each project's account, and stops when gh can't sign in as it", async (t) => {
+  // The fake gh's accounts (test/gh.js), as BRIDGE_GH and on EXTRA_PATH: alex is gh's active one. A `git`
+  // first on PATH logs whose token each network command carries, then sends github.com/acme/web to a local bare repo.
+  const fakes = path.join(tmp, "gh-accounts");
+  const gh = path.join(fakes, "gh");
+  fs.mkdirSync(fakes);
+  fs.writeFileSync(gh, `#!/bin/sh\nexec "${process.execPath}" "${path.join(__dirname, "gh.js")}" "$@"\n`, { mode: 0o755 });
+  const bin = path.join(tmp, "net");
+  const log = path.join(tmp, "net.log");
+  const bare = path.join(tmp, "web.git");
+  git(tmp, "init", "-q", "--bare", "-b", "main", bare);
+  const real = execFileSync("sh", ["-c", "command -v git"], { encoding: "utf8" }).trim();
+  fs.mkdirSync(bin);
+  fs.writeFileSync(
+    path.join(bin, "git"),
+    [
+      "#!/bin/sh",
+      'case "$GH_TOKEN" in tok-work) who=alex-work ;; tok-alex) who=alex ;; signed-out) who=signed-out ;; "") who=none ;; *) who=other ;; esac',
+      `case "$1" in fetch|push|ls-remote) echo "$who $1" >> '${log}'; exec '${real}' -c 'url.${bare}.insteadOf=https://github.com/acme/web.git' "$@" ;; esac`,
+      `exec '${real}' "$@"`,
+    ].join("\n") + "\n",
+    { mode: 0o755 },
+  );
+  const saved = [process.env.PATH, process.env.BRIDGE_GH, process.env.FAKE_GH_LOG, env.extraPath, env.shellPath];
+  t.after(() => ([process.env.PATH, process.env.BRIDGE_GH, process.env.FAKE_GH_LOG, env.extraPath, env.shellPath] = saved));
+  Object.assign(process.env, { PATH: `${bin}:${process.env.PATH}`, BRIDGE_GH: gh, FAKE_GH_LOG: path.join(tmp, "gh-accounts.log") });
+  [env.extraPath, env.shellPath] = [fakes, ""];
+  const ran = () => fs.readFileSync(log, "utf8").trim().split("\n").filter(Boolean);
+  const clone = (name) => {
+    const dir = path.join(tmp, name);
+    git(tmp, "clone", "-q", bare, dir);
+    configure(dir);
+    git(dir, "remote", "set-url", "origin", "https://github.com/acme/web.git");
+    return dir;
+  };
+
+  const work = { login: "alex-work", host: "github.com", name: "Alex Work", email: "42+alex-work@users.noreply.github.com" };
+  const mine = { login: "alex", host: "github.com", name: "Alex Rivera", email: "alex@example.com" };
+  const a = clone("project-work");
+  fs.writeFileSync(path.join(a, "a.txt"), "a\n");
+  await changes.commit(a, "from work", work);
+  assert.equal(git(a, "log", "-1", "--format=%an <%ae> / %cn <%ce>"), "Alex Work <42+alex-work@users.noreply.github.com> / Alex Work <42+alex-work@users.noreply.github.com>");
+  await changes.push(a, work);
+  const b = clone("project-mine");
+  fs.writeFileSync(path.join(b, "b.txt"), "b\n");
+  await changes.commit(b, "from mine", mine);
+  assert.equal(git(b, "log", "-1", "--format=%ae"), "alex@users.noreply.github.com", "noreply, never the profile's email");
+  await changes.sync(b, mine);
+  await changes.fetchRemote(a, work);
+  await changes.pull(a, work);
+  assert.ok(fs.existsSync(path.join(a, "b.txt")), "pulled through the fake network");
+  assert.deepEqual(ran(), ["alex-work push", "alex fetch", "alex push", "alex-work fetch", "alex-work fetch"], "each project's own account, never the other's or gh's active one");
+  assert.equal(await changes.openPr(a, { title: "T", body: "B" }, work), "https://github.com/acme/web/pull/99");
+  assert.match(fs.readFileSync(process.env.FAKE_GH_LOG, "utf8"), /"as":"alex-work","kind":"pr create"/);
+
+  // gh signed out of the project's account: commits still run, anything that reaches GitHub stops and says why.
+  const ghost = { login: "ghost", host: "github.com", name: "Ghost", email: "" };
+  fs.writeFileSync(path.join(a, "c.txt"), "c\n");
+  await changes.commit(a, "as ghost", ghost);
+  assert.equal(git(a, "log", "-1", "--format=%ae"), "ghost@users.noreply.github.com");
+  fs.writeFileSync(log, "");
+  for (const step of [changes.push, changes.fetchRemote, changes.pull, changes.sync, (d, g) => changes.openPr(d, { title: "T" }, g), (d, g) => changes.activity("https://github.com/acme/web/pull/7", { account: g })]) {
+    await assert.rejects(step(a, ghost), /This project's GitHub account, ghost, isn't signed in to gh on github\.com, and Bridge won't use another one/);
+  }
+  assert.deepEqual(ran(), [], "nothing reached the network as anyone else");
+  assert.doesNotMatch(fs.readFileSync(process.env.FAKE_GH_LOG, "utf8"), /"as":"alex"/);
+});

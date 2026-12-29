@@ -448,6 +448,9 @@ struct HomeView: View {
                         ForEach(model.asks.prefix(4), id: \.self) { d in
                             AskRow(icon: ["action": "hand.raised", "resume": "arrow.clockwise"][d["kind"].string] ?? "questionmark.bubble", title: d["title"].nonEmpty ?? d["taskId"].string, text: d["question"].nonEmpty ?? d["text"].string)
                         }
+                        ForEach(model.chatAsks.prefix(4)) { s in
+                            AskRow(icon: Decision.planTools.contains(s.j["ask"]["tool"].string) ? "list.bullet.clipboard" : "questionmark.bubble", title: s.title, text: s.askedFor, run: s.id, ask: s.j["ask"]["id"].string)
+                        }
                         ForEach(model.stuckForYou.prefix(4), id: \.self) { s in
                             AskRow(icon: "pause.circle", title: s["title"].nonEmpty ?? s["runId"].string, text: s["text"].string, tab: .stuck)
                         }
@@ -507,13 +510,16 @@ struct HomeView: View {
 }
 
 /// One Inbox ask on Home: what it is, whose it is, and a line of it; a click
-/// opens Needs you to answer it (a stuck turn: Stuck).
+/// opens Needs you to answer it (a stuck turn: Stuck), or a chat's question
+/// or plan in its chat (`run`, `ask`).
 private struct AskRow: View {
     @Environment(AppModel.self) var model
     let icon: String
     let title: String
     let text: String
     var tab = InboxTab.asks
+    var run = ""
+    var ask = ""
 
     var body: some View {
         HoverRow {
@@ -524,7 +530,7 @@ private struct AskRow: View {
                 Spacer()
             }
         }
-        .onTapGesture { model.openInbox(tab.rawValue) }
+        .onTapGesture { if run.isEmpty { model.openInbox(tab.rawValue) } else { model.openAsk(run, ask) } }
     }
 }
 

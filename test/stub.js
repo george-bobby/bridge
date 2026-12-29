@@ -36,6 +36,12 @@
  *   stub:ask=own              Claude Code's own prompt for a plain command (accept-edits asks)
  *   stub:ask=question         a live AskUserQuestion with no recommended option
  *   stub:ask=plan             an ExitPlanMode plan approval
+ *   stub:cursorask[=plain]    (Cursor) ask as Cursor headless does: two questions
+ *                             (askQuestion, each with a recommended option; =plain:
+ *                             none, the second a multi-select) skipped at once, then a
+ *                             plan longer than a step's raw input keeps (createPlan,
+ *                             ending END-OF-PLAN); answers bring a revised plan, a
+ *                             plan sent back another, an approval the report
  *   stub:approve              (in an action request's text) once you approve the
  *                             request, make the ticket write, which may ask again
  *   stub:stream=<n>           stream a reply as partial messages: n text deltas,
@@ -91,7 +97,11 @@
  * its plan, building on (and reporting) only once that's allowed.
  * Run as `cursor-agent -p … --workspace` (CURSOR_AGENT_BIN) it is Cursor: the
  * prompt on stdin (logged as `prompt`), one stream-json turn that honours
- * stub:report. Each answers its model list (`devin models list --format json`,
+ * stub:report; its stub:cursoredits makes six edits to one file in a row (the
+ * fifth long), then one rejected, one failed, one that changed nothing and one
+ * the turn ends in the middle of: editToolCall started, then (but the last)
+ * completed with the whole file before and after, as Cursor's are.
+ * Each answers its model list (`devin models list --format json`,
  * `codex debug models`, `cursor-agent --list-models`) with a small catalog.
  *
  * While the file $STUB_DOWN exists, the agent's service is down, failing the
@@ -808,6 +818,44 @@ function devin() {
   });
 }
 
+/** stub:cursoredits: Cursor's edit calls, as `cursor-agent` streams them. */
+function cursorEdits() {
+  const file = `${process.cwd()}/tests/test_invoice_export.py`;
+  const body = Array.from({ length: 60 }, (_, i) => `def test_case_${i}():\n    assert export_row(${i}).total == ${i * 3}\n`).join("\n");
+  // A hunk at `at` in the old file: ` ` context, `-` removed, `+` added.
+  const diffOf = (at, lines) => {
+    const old = lines.filter((l) => !l.startsWith("+")).length;
+    const neu = lines.filter((l) => !l.startsWith("-")).length;
+    return [`--- a/tests/test_invoice_export.py`, `+++ b/tests/test_invoice_export.py`, `@@ -${at},${old} +${at},${neu} @@`, ...lines].join("\n");
+  };
+  const count = (lines, c) => lines.filter((l) => l.startsWith(c)).length;
+  const edit = (stream, at, lines) => ({ stream, success: { path: file, linesAdded: count(lines, "+"), linesRemoved: count(lines, "-"), diffString: diffOf(at, lines), beforeFullFileContent: body, afterFullFileContent: `${body}\n${stream}\n`, message: `Wrote ${lines.length} lines to ${file}` } });
+  const bucket = [
+    "@dataclass",
+    "class FakeBucket:",
+    '    """Content-addressed: one object per digest, however often it is uploaded."""',
+    "    objects: dict[str, bytes] = field(default_factory=dict)",
+    "    uploads: int = 0",
+    "    def put(self, data: bytes) -> str:",
+    "        self.uploads += 1; key = hashlib.sha256(data).hexdigest(); self.objects.setdefault(key, data); return key",
+  ];
+  const digests = ["class DigestStore:", "    def __init__(self):", "        self.seen = {}", "", "    def remember(self, name, digest):", "        self.seen[name] = digest", "", "    def known(self, digest):", "        return digest in self.seen.values()"];
+  const cases = Array.from({ length: 120 }, (_, i) => `    ("invoice_${String(i).padStart(3, "0")}.csv", ${i * 7}, "EUR" if ${i} % 2 else "USD"),`);
+  const long = ["CASES = [", ...cases, "]", "", "@pytest.mark.parametrize(\"name,size,currency\", CASES)", "def test_bundle_rows(name, size, currency):", "    assert ExportBundle(name, size, currency).rows() == size"];
+  return [
+    edit(["import hashlib", "from dataclasses import dataclass, field", "", "import pytest", "", "from billing.export import ExportBundle, write_bundle"].join("\n"), 1, ["+import hashlib", "+from dataclasses import dataclass, field", "+", " import pytest", " ", "-from billing.export import write_bundle", "+from billing.export import ExportBundle, write_bundle"]),
+    edit(bucket.join("\n"), 8, [" ", " ", ...bucket.map((l) => `+${l}`), "+", "+", " def test_export_writes_bundle(tmp_path):", "     bundle = write_bundle(tmp_path, rows=[])", "     assert bundle.exists()", "     assert bundle.manifest()[\"rows\"] == 0", " ", " ", " def test_export_names_bundle_by_date(tmp_path):", "     bundle = write_bundle(tmp_path, rows=[], day=\"2026-01-31\")", "     assert bundle.name == \"invoices-2026-01-31.zip\""]),
+    edit(digests.join("\n"), 18, [" ", ...digests.map((l) => `+${l}`), "+", " "]),
+    edit("", 30, [" ", "-def test_old_upload_counts():", "-    bucket = FakeBucket()", "-    assert bucket.uploads == 0", "-", " "]),
+    edit(long.join("\n"), 40, [" ", ...long.map((l) => `+${l}`), " "]),
+    edit("    assert bucket.uploads == 1", 52, ["     write_bundle(bucket, rows)", "-    assert bucket.uploads == 2", "+    assert bucket.uploads == 1"]),
+    { stream: "def test_mismatch():\n    pass", rejected: { path: file, reason: "The user rejected this edit" } },
+    { stream: "    assert digest == other", error: { path: file, error: "The string to replace was not found in the file" } },
+    { stream: "import pytest", success: { path: file, linesAdded: 0, linesRemoved: 0, afterFullFileContent: body, message: "No changes" } },
+    { stream: "def test_identical_output(tmp_path):\n    first = write_bundle(tmp_path, rows=ROWS)" },
+  ];
+}
+
 /** `cursor-agent -p --output-format stream-json …`: the prompt on stdin, one turn. */
 function cursor() {
   let prompt = "";
@@ -827,7 +875,27 @@ function cursor() {
     // A session per process unless resumed, as the real one keeps its id on --resume.
     const session_id = process.argv.includes("--resume") ? process.argv[process.argv.indexOf("--resume") + 1] : `cu-${process.pid}`;
     out({ type: "system", subtype: "init", session_id, model: listed.replace(/ 1M\b/, "") });
+    if (d.cursorask) {
+      const said = message(prompt);
+      if (/^I approved your plan/m.test(said)) writeReport("ready-for-review", {});
+      else if (/^(Answers to your questions|Change the plan before I approve it)/m.test(said)) cursorPlan(/^Answers/m.test(said) ? 2 : 3);
+      else {
+        cursorQuestions([].concat(d.cursorask)[0] === "plain");
+        cursorPlan(1);
+      }
+    }
     if (d.wait) await sleep(Number([].concat(d.wait)[0]) * 1000);
+    if (d.cursoredits) {
+      const said = (text, n) => out({ type: "assistant", model_call_id: `mc-say-${n}`, message: { role: "assistant", content: [{ type: "text", text }] } });
+      said("Now the export tests: a content-addressed fake bucket and a digest store, then dedupe, fallback and identical output.", 0);
+      cursorEdits().forEach((e, i) => {
+        if (i === 6) said("Now the edits that don't go through.", 1);
+        const call = { args: { path: `${process.cwd()}/tests/test_invoice_export.py`, streamContent: e.stream } };
+        out({ type: "tool_call", subtype: "started", call_id: `edit-${i}`, model_call_id: `mc-${i}`, tool_call: { editToolCall: call } });
+        const result = e.success ? { success: e.success } : e.rejected ? { rejected: e.rejected } : e.error ? { error: e.error } : null;
+        if (result) out({ type: "tool_call", subtype: "completed", call_id: `edit-${i}`, model_call_id: `mc-${i}`, tool_call: { editToolCall: { ...call, result } } });
+      });
+    }
     if (d.report && process.env.BRIDGE_REPORT) writeReport([].concat(d.report)[0], d);
     // stub:calls=<n>: n model calls, each but the last running a command; with
     // CURSOR_EMIT_MODEL_CALL_USAGE each ends with its usage (input without the
@@ -847,6 +915,33 @@ function cursor() {
     }
     out({ type: "result", subtype: "success", is_error: false, result: "Cursor stub turn done.", duration_ms: 5, usage: sum });
   });
+}
+
+/** Cursor's askQuestion, as it streams headless: two questions, skipped at once. */
+function cursorQuestions(plain) {
+  const rec = plain ? "" : " (Recommended)";
+  const args = {
+    title: "Export cache choices",
+    questions: [
+      { id: "storage", prompt: "Where should each exported file's checksum live?", promptMarkdown: "Where should each exported file's **checksum** live?", options: [{ id: "table", label: `A new table, filled as exports run${rec}` }, { id: "bucket", label: "The storage bucket's own object checksum" }], allowMultiple: false },
+      { id: "backfill", prompt: "How should files that already exist get theirs?", options: plain ? [{ id: "job", label: "A one-off backfill job" }, { id: "lazy", label: "On their next export" }, { id: "upload", label: "On their next upload" }] : [{ id: "job", label: `A one-off backfill job${rec}` }, { id: "lazy", label: "On their next export" }], allowMultiple: plain },
+    ],
+    runAsync: false,
+  };
+  const call = { type: "tool_call", call_id: "tu-cursor-ask" };
+  out({ ...call, subtype: "started", tool_call: { askQuestionToolCall: { args } } });
+  out({ ...call, subtype: "completed", tool_call: { askQuestionToolCall: { args, result: { rejected: { reason: "Questions skipped by the user, continue with the information you already have" } } } } });
+  out({ type: "assistant", model_call_id: "mc0", message: { role: "assistant", content: [{ type: "text", text: "You skipped the questions, so I'll draft the plan with the recommended options." }] } });
+}
+
+/** Cursor's createPlan: a plan well past the 4,000 characters a step's raw input keeps. */
+function cursorPlan(version) {
+  const section = (n) => `## Step ${n}\n\nRead each file's key, look its checksum up, and download it only when no earlier task in the export has. Keep a note of the key it was linked under, so every task still finds its copy where it expects it.\n\n\`\`\`ts\nconst seen = new Map<string, string>(); // checksum -> stored path\n\`\`\`\n`;
+  const plan = `# Download each file once per export (v${version})\n\nToday every task's spec links its own copy of a shared file, so a ten-task export downloads it ten times.\n\n${Array.from({ length: 30 }, (_, i) => section(i + 1)).join("\n")}\nEND-OF-PLAN`;
+  const args = { name: `Download each file once per export (v${version})`, overview: "Dedupe downloads by checksum.", plan, todos: [] };
+  const call = { type: "tool_call", call_id: `tu-cursor-plan-${version}` };
+  out({ ...call, subtype: "started", tool_call: { createPlanToolCall: { args } } });
+  out({ ...call, subtype: "completed", tool_call: { createPlanToolCall: { args, result: { success: {}, planUri: "" } } } });
 }
 
 /** Print mode: a single answer in the requested agent’s format. */

@@ -1,5 +1,6 @@
 /** Automatic names only. A branch supplied by the caller never comes through here. */
 const fs = require("fs");
+const accounts = require("./accounts");
 const projects = require("./projects");
 const tasks = require("./tasks");
 const store = require("./store");
@@ -59,9 +60,9 @@ function lateTicket(run, meta) {
   return ticket(project, `${brief}\n${text}`);
 }
 
-// A push without -u can leave no upstream. Check each remote too, failing
-// closed if Git can't tell us or if pushes go somewhere else.
-async function unpublished(dir, old, next, from) {
+// A push without -u can leave no upstream. Check each remote too (as the
+// project's GitHub account), failing closed if Git can't tell us or if pushes go somewhere else.
+async function unpublished(dir, old, next, from, account) {
   const git = (...args) => tasks.git(args, dir, 5000);
   const refs = [old, next].map((b) => `refs/heads/${b}`);
   // Worktree creation from origin/main can set that base as the upstream.
@@ -70,7 +71,7 @@ async function unpublished(dir, old, next, from) {
   if (await git("for-each-ref", "--format=%(refname)", `refs/remotes/*/${old}`, `refs/remotes/*/${next}`)) return false;
   for (const remote of (await git("remote")).split("\n").filter(Boolean)) {
     if (await git("remote", "get-url", "--push", "--all", remote) !== await git("remote", "get-url", remote)) return false;
-    if (await git("ls-remote", "--heads", "--", remote, ...refs)) return false;
+    if (await tasks.git(["ls-remote", "--heads", "--", remote, ...refs], dir, 5000, await accounts.gitEnv(account, dir, [remote]))) return false;
   }
   return (await git("symbolic-ref", "HEAD")) === refs[0];
 }
@@ -91,7 +92,8 @@ async function rename(id, running) {
   if (!link) return false;
   const { worktree, branch } = meta;
   const next = suggested(link, await lookup(link), meta.title);
-  if (next === branch || !(await tasks.linkedWorktree(worktree)) || !(await unpublished(worktree, branch, next, meta.from))) return false;
+  const account = (projects.get(projects.of(run, meta)) || {}).github;
+  if (next === branch || !(await tasks.linkedWorktree(worktree)) || !(await unpublished(worktree, branch, next, meta.from, account))) return false;
   // Either lookup may have taken seconds. Recheck ownership and the request
   // before renaming the exact old ref, without force or moving a live folder.
   const current = candidate(id, running);

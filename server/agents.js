@@ -76,6 +76,58 @@ const TOOL = {
 /** Cursor's to-dos as TodoWrite's: its `TODO_STATUS_IN_PROGRESS` is `in_progress`. */
 const cursorTodos = (args) => ({ ...args, todos: (Array.isArray(args.todos) ? args.todos : []).map((t) => ({ ...t, status: String((t && t.status) || "").replace(/^TODO_STATUS_/, "").toLowerCase() })) });
 
+/**
+ * jobs.js keeps a call's input as at most 4000 characters of JSON (rawInput),
+ * cut wherever that falls. An edit's text or diff is cut here instead, to the
+ * whole lines that fit, so its input stays JSON the app can draw; `cut`
+ * counts the lines left out.
+ */
+const RAW_MAX = 4000;
+function fitLines(input, key, text) {
+  const lines = String(text).split("\n");
+  let room = RAW_MAX - JSON.stringify({ ...input, [key]: "", cut: lines.length }).length;
+  let n = 0;
+  // A line costs its JSON escape without the quotes, plus the `\n` before it.
+  for (; n < lines.length; n++) {
+    const cost = JSON.stringify(lines[n]).length - (n ? 0 : 2);
+    if (cost > room) break;
+    room -= cost;
+  }
+  return { ...input, [key]: lines.slice(0, n).join("\n"), ...(n < lines.length ? { cut: lines.length - n } : {}) };
+}
+
+/** A Cursor edit as it starts: its file and the text it sends (`streamContent`). */
+const cursorEdit = (args) => (args.streamContent ? fitLines({ file_path: args.path || "" }, "streamContent", args.streamContent) : { file_path: args.path || "" });
+
+/** What a Cursor file call that didn't go through says, in its own words. */
+function cursorRefusal(r, file) {
+  const [kind, v] = Object.entries(r)[0] || [];
+  const o = v || {};
+  const why = { fileNotFound: `File not found: ${file}`, notFile: `Not a file: ${file}`, readPermissionDenied: `Permission denied reading ${file}`, writePermissionDenied: o.error || `Permission denied writing ${file}`, permissionDenied: o.clientVisibleError || `Permission denied: ${file}`, fileBusy: `File busy: ${file}`, rejected: `Rejected${o.reason ? `: ${o.reason}` : ""}`, error: o.modelVisibleError || o.error }[kind];
+  return why || o.message || o.error || "Failed";
+}
+
+/**
+ * A finished Cursor edit, as the call's input again (`input`) and its result.
+ * Done, the input is its diff (`success.diffString`, cut to fit) and lines
+ * added and removed; the whole file before and after, which the result also
+ * carries, is never kept. A diff Cursor didn't send leaves the text it sent.
+ */
+function cursorEdited(args, r) {
+  const s = r.success;
+  const file = (s && s.path) || args.path || "";
+  if (!s) return { result: cursorRefusal(r, file), failed: true };
+  const diff = s.diffString || "";
+  const body = diff.split("\n");
+  const hunks = body.slice(Math.max(0, body.findIndex((l) => l.startsWith("@@"))));
+  const count = (c) => hunks.filter((l) => l.startsWith(c)).length;
+  const added = s.linesAdded ?? count("+");
+  const removed = s.linesRemoved ?? count("-");
+  const base = { file_path: file, added, removed };
+  const input = !diff && (added || removed) && args.streamContent ? fitLines(base, "streamContent", args.streamContent) : fitLines(base, "diff", diff);
+  return { input, result: added || removed ? `Edited ${file}: +${added} -${removed}` : `No changes to ${file}` };
+}
+
 const toolUse = (id, name, input) => ({ type: "assistant", message: { content: [{ type: "tool_use", id, name, input }] } });
 const toolResult = (id, content, isError) => ({ type: "user", message: { content: [{ type: "tool_result", tool_use_id: id, content: String(content || "").slice(0, 20000), is_error: !!isError }] } });
 
@@ -213,7 +265,7 @@ function cursor({ model: asked = "" } = {}) {
       const [key, call] = Object.entries(ev.tool_call || {})[0] || ["tool", {}];
       const name = TOOL[key] || key.replace(/ToolCall$/, "");
       const args = call.args || {};
-      const input = name === "Bash" ? { command: args.command } : name === "TodoWrite" ? cursorTodos(args) : args.path ? { file_path: args.path, ...args } : args;
+      const input = name === "Bash" ? { command: args.command } : name === "TodoWrite" ? cursorTodos(args) : key === "editToolCall" ? cursorEdit(args) : args.path ? { file_path: args.path, ...args } : args;
       if (ev.subtype === "started") {
         tools++;
         streamed = "";
@@ -221,9 +273,18 @@ function cursor({ model: asked = "" } = {}) {
       }
       if (ev.subtype === "completed") {
         const r = call.result || {};
+        if (key === "editToolCall") {
+          const done = cursorEdited(args, r);
+          return [...(done.input ? [toolUse(ev.call_id, name, done.input)] : []), toolResult(ev.call_id, done.result, done.failed)];
+        }
+        // A deleted file's result carries all it held: only what happened.
+        if (key === "deleteToolCall") return [toolResult(ev.call_id, r.success ? `Deleted ${r.success.path || args.path || ""}` : cursorRefusal(r, args.path || ""), !r.success)];
         const ok = r.success || (!r.error && !r.failure);
         const body = (r.success && (r.success.stdout || r.success.content || r.success.output)) || (r.error && (r.error.message || r.error.stderr)) || JSON.stringify(r).slice(0, 4000);
-        return [toolResult(ev.call_id, typeof body === "string" ? body : JSON.stringify(body), !ok)];
+        // A question or plan says itself again whole as it completes: what the
+        // step lifts its questions and plan from (jobs.js, server/asks.js).
+        const again = (name === "askQuestion" || name === "createPlan") && Object.keys(args).length ? [toolUse(ev.call_id, name, input)] : [];
+        return [...again, toolResult(ev.call_id, typeof body === "string" ? body : JSON.stringify(body), !ok)];
       }
       return [];
     }

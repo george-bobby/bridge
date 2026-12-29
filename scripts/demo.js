@@ -20,6 +20,10 @@ Object.assign(process.env, {
   BRIDGE_PORT: process.env.BRIDGE_PORT || "4420",
   BRIDGE_ENV_FILE: path.join(dataDir, "none.env"),
   CLAUDE_BIN: path.join(__dirname, "..", "test", "stub.js"),
+  // Every agent a demo chat runs on is the stub: answering its Cursor chats' questions costs nothing either.
+  CODEX_BIN: path.join(__dirname, "..", "test", "stub.js"),
+  CURSOR_AGENT_BIN: path.join(__dirname, "..", "test", "stub.js"),
+  DEVIN_BIN: path.join(__dirname, "..", "test", "stub.js"),
   // The fictional team's, never yours from the environment it starts in.
   SLACK_USER_NAME: "Alex Rivera",
 });

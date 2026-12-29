@@ -114,6 +114,29 @@ test("an origin's SSH and HTTPS forms are the same repo", async () => {
   execFileSync("git", ["remote", "set-url", "origin", "git@github.com:acme/web.git"], { cwd: repo });
 });
 
+test("merges as the task's project's GitHub account, and not at all when gh is signed out of it", async (t) => {
+  // test/gh.js holds alex (its active account) and alex-work.
+  const fake = path.join(tmp, "gh-accounts");
+  fs.writeFileSync(fake, `#!/bin/sh\nexec "${process.execPath}" "${path.join(__dirname, "gh.js")}" "$@"\n`, { mode: 0o755 });
+  process.env.BRIDGE_GH = fake;
+  t.after(() => {
+    delete process.env.BRIDGE_GH;
+    projects.update("default", { github: "" });
+  });
+  projects.update("default", { relay: true, github: { login: "alex-work", host: "github.com", name: "alex-work", email: "42+alex-work@users.noreply.github.com" } });
+  const as = [];
+  const recorded = (inner) => async (args, o = {}) => (as.push(o.env && o.env.GH_TOKEN), inner(args, o));
+  task("t-as-work", "https://github.com/acme/web/pull/7");
+  assert.strictEqual((await harness.merge("t-as-work", { gh: recorded(gh()) })).merged, true);
+  assert.deepStrictEqual(as, ["tok-work", "tok-work", "tok-work"], "view, repo and merge as alex-work");
+
+  projects.update("default", { github: { login: "ghost", host: "github.com", name: "ghost", email: "" } });
+  merged.length = 0;
+  task("t-as-ghost", "https://github.com/acme/web/pull/7");
+  await assert.rejects(harness.merge("t-as-ghost", { gh: gh() }), /ghost, isn't signed in to gh on github\.com, and Bridge won't use another one/);
+  assert.deepStrictEqual(merged, []);
+});
+
 test("the real gh is found through EXTRA_PATH when the server's PATH lacks it", async (t) => {
   projects.update("default", { relay: true });
   const log = path.join(tmp, "gh.log");
