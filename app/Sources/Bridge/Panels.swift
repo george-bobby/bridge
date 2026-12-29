@@ -750,11 +750,15 @@ struct CommandPalette: View {
             PaletteItem(id: "reload", icon: sym("arrow.clockwise"), title: "Reload page", hint: k("reload"), words: "refresh") { Task { await model.reload(fresh: false) } },
             PaletteItem(id: "reload-fresh", icon: sym("arrow.triangle.2.circlepath"), title: "Reload page without cache", hint: k("reload-fresh"), words: "refresh hard force cache") { Task { await model.reload(fresh: true) } },
             PaletteItem(id: "orchestrator", icon: sym("point.3.connected.trianglepath.dotted", T.purple), title: "Ask the orchestrator", hint: k("orchestrator"), group: "Suggestions", words: "panel composer") { model.showOrchestrator() },
-            PaletteItem(id: "brief", icon: sym(ChatAsks.summaryIcon), title: "Ask for a summary", hint: k("brief"), group: "Suggestions", words: "orchestrator summary brief digest status where it stands now catch up last 8 hours") { model.quickAsk() },
         ]
-        if model.explainTarget != nil {
-            all.append(PaletteItem(id: "explain", icon: sym("text.magnifyingglass"), title: "Explain this chat", hint: k("explain"), words: "orchestrator explain plain words what is it pr fix") { model.quickAsk(explain: true) })
-        }
+        let about: String = {
+            switch model.askTarget {
+            case .chat: return "this chat"
+            case .orchestrator(let run): return model.askScope(run)
+            }
+        }()
+        all.append(PaletteItem(id: "brief", icon: sym(ChatAsks.summaryIcon), title: "Ask for a summary of \(about)", hint: k("brief"), group: "Suggestions", words: "orchestrator summary brief digest status where it stands now catch up last 8 hours") { model.quickAsk() })
+        all.append(PaletteItem(id: "explain", icon: sym("text.magnifyingglass"), title: "Explain \(about)", hint: k("explain"), words: "orchestrator explain plain words what is it pr fix project") { model.quickAsk(explain: true) })
         all.append(PaletteItem(id: "term-toggle", icon: sym("terminal"), title: "Toggle terminal", hint: k("terminal"), group: "Suggestions") { ConsoleStore.shared.toggle() })
         all.append(PaletteItem(id: "term-new", icon: sym("plus.rectangle"), title: "New terminal", hint: k("new-terminal")) { ConsoleStore.shared.add(model.contextFolder) })
         all.append(PaletteItem(id: "panel", icon: sym("rectangle.bottomthird.inset.filled"), title: "Toggle panel", hint: k("terminal-panel")) { ConsoleStore.shared.togglePanel() })

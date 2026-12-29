@@ -156,7 +156,7 @@ const NEEDS_YOU = new Set(["needs-input", "blocked", "idle-without-report", "wor
 /** `info.retry`: Bridge is on it (agentFailed), so it says so in the chat and
  *  events.log and asks nothing: no Inbox item, notification or relay. */
 function outcome(taskId, name, info = {}) {
-  const parsed = info.parsed || null;
+  let parsed = info.parsed || null;
   // Written to meta.json: a report's own status, else the outcome's name.
   const status = name !== "report" ? (info.retry ? "retrying" : name) : parsed ? parsed.status : "unknown";
   const title = titleOf(taskId);
@@ -178,6 +178,12 @@ function outcome(taskId, name, info = {}) {
   // asks (answered or dismissed ones stay closed) and drops what it no longer does.
   const created = [];
   let todos = [];
+  // Relay on, a For-you bullet that is a PR's follow-through (CI, a re-run, a merge: tasks.delegated) is the
+  // orchestrator's: it goes as a note, never your to-do. Off, it's yours, as is anything only you can do.
+  if (on && parsed && parsed.yours.some(tasks.delegated)) {
+    info = { ...info, parsed: { ...parsed, yours: parsed.yours.filter((b) => !tasks.delegated(b)), notes: [...parsed.notes, ...parsed.yours.filter(tasks.delegated)] } };
+    parsed = info.parsed;
+  }
   if (name === "report" && parsed) {
     // Only what it asks you: a blocked or needs-input report with no open question files none for its TL;DR (a worker waiting on others isn't waiting on you).
     const asks = [...parsed.questions.map((t) => ["question", t]), ...parsed.actions.map((t) => ["action", t])];
@@ -234,11 +240,8 @@ function outcome(taskId, name, info = {}) {
   // Relay on, the outcome notifies nobody; a question only you answer is in Needs you now, so it's announced as new.
   const yoursNow = created.filter((d) => mine.has(d.id));
   if (on && yoursNow.length) announce(taskId, "question", yoursNow.map((d) => tasks.parseAsk(d.text).question));
-  for (const [id, answer] of auto) {
-    decide(id, { answer, by: "auto" })
-      .then(() => log(`answered "${one(tasks.parseAsk(created.find((d) => d.id === id).text).question, 100)}" with ${answer}`, { taskId }))
-      .catch((e) => tasks.appendEvent({ taskId, name: "auto-answer-failed", text: e.message }));
-  }
+  // Each logged as relay's when it's settled (decide → handled).
+  for (const [id, answer] of auto) decide(id, { answer, by: "auto" }).catch((e) => tasks.appendEvent({ taskId, name: "auto-answer-failed", text: e.message }));
   // `todos`: the new to-dos' text, which the app says in this outcome's notification, or on their own when it sends none (relay on).
   bus.broadcast("outcome", { taskId, name, status, text, title, needsYou, notify: (!on || skip) && !info.retry, todos: todos.map((t) => one(t.text, 300)) });
   bus.broadcast("inbox", inbox());
@@ -359,12 +362,54 @@ function send(orch, text) {
  * a `relay` event, shown in Inbox › Activity. Already handled, so it never
  * asks: no Inbox item, count, badge or notification.
  */
-function log(text, { taskId = "", by = "bridge", exact = false } = {}) {
+function log(text, { taskId = "", by = "bridge", exact = false, extra = {} } = {}) {
   // Long enough for a write's exact payload (relay.live: up to 2000 characters),
   // whose spacing relay.live keeps on one line: `exact` leaves it as it is.
   const t = exact ? String(text || "").trim().slice(0, 2400) : one(text, 2400);
   if (!t) throw new Error("a log line needs text");
-  return tasks.appendEvent({ taskId, name: "relay", text: by === "orchestrator" ? `the orchestrator ${t}` : t });
+  return tasks.appendEvent({ taskId, name: "relay", text: by === "orchestrator" ? `the orchestrator ${t}` : t, ...extra });
+}
+
+/* --------------------------------------------------------------- handled */
+
+/** Who settled an ask or ticked off a to-do, as Activity tags it: you, Bridge (the orchestrator, a session) or Relay (Bridge on relay's own rules). */
+const actor = (by) => (!by || by === "you" ? "you" : by === "auto" ? "relay" : "bridge");
+
+/**
+ * An ask settled (answered, approved, declined, dismissed, resumed): one
+ * Activity line, tagged at the moment it happens with who did it
+ * (`handled`), what was asked (`ask`, `what`) and what came of it
+ * (`summary`, `answer`), under the chat it came from (`taskId`); `via` the
+ * browser Inbox's device. Relay's go in its log as before. Nothing else
+ * is ever tagged: an ask superseded by a new report, closed with its archived
+ * chat or one that failed to go stays out.
+ */
+function handled(d, { by = "", action = "answer", answer = "", via = "" }) {
+  const question = one(tasks.parseAsk(d.text).question || d.text, 300);
+  const q = `"${one(question, 100)}"`;
+  const words = one(answer, 120);
+  const summary =
+    action === "dismiss" ? `${d.kind === "action" ? "declined" : "dismissed"} ${q}` : d.kind === "action" ? `approved ${q}${words && words !== "approved" ? `, adding ${words}` : ""}` : d.kind === "resume" ? `resumed it${words ? `: ${words}` : ""}` : `answered ${q} with ${words}`;
+  const tag = { handled: actor(by), what: d.kind, ask: question, summary, ...(words && action !== "dismiss" ? { answer: words } : {}), ...(via ? { via } : {}) };
+  if ((by === "auto" || by === "orchestrator") && covered(d.taskId)) return log(summary, { taskId: d.taskId, by, extra: tag });
+  return tasks.appendEvent({ taskId: d.taskId, name: action === "dismiss" ? "dismissed" : "decided", text: by === "orchestrator" ? `the orchestrator ${summary}` : summary, ...tag });
+}
+
+/** A to-do ticked off, by you (the app; the browser Inbox: `via` its device) or an orchestrator (`by`): who did it stays on it (`doneBy`) and in Activity. */
+function tickOff(key, { by = "", via = "" } = {}) {
+  const t = tasks.doneTodo(key, by ? "orchestrator" : "you");
+  const summary = `ticked off "${one(t.text, 160)}"`;
+  tasks.appendEvent({ taskId: t.taskId, name: "ticked-off", text: by ? `the orchestrator ${summary}` : summary, handled: actor(by ? "orchestrator" : ""), what: "todo", ask: one(t.text, 300), summary, ...(via ? { via } : {}) });
+  bus.broadcast("inbox", inbox());
+  return t;
+}
+
+/** Undo: a to-do you ticked off is open again; its tick-off stays in Activity, and this says it came back. */
+function untick(key) {
+  const t = tasks.reopenTodo(key);
+  tasks.appendEvent({ taskId: t.taskId, name: "reopened", text: `took back "${one(t.text, 160)}"`, what: "todo" });
+  bus.broadcast("inbox", inbox());
+  return t;
 }
 
 /* ----------------------------------------------------------------- merge */
@@ -468,7 +513,7 @@ const LIMIT = /(usage limit|session limit|limit reached|quota exceeded|credit ba
 const RATE = /rate[ -]?limit|too many requests/i;
 
 async function onJobEnd(e) {
-  const { runId, role, why, result, stderr, reportHashBefore, mode } = e;
+  const { runId, msgId, role, why, result, stderr, reportHashBefore, mode } = e;
   if (stuck.ended(runId)) bus.broadcast("inbox", inbox());
   // Stopped to restart its agent: server/upgrades.js resumes it in its own session.
   if (e.restarting) return;
@@ -481,7 +526,11 @@ async function onJobEnd(e) {
     // Its failed turn goes again once its agent answers, ahead of what's queued.
     if (role === "orchestrator" && passes) return agentFailed(runId, result, { retry: true });
     // Nothing queued behind it, so every relay turn has run: what relay held for it and it left is yours.
-    if (!jobs.drain(runId) && role === "orchestrator") release(runId);
+    if (!jobs.drain(runId) && role === "orchestrator") {
+      release(runId);
+      // Cursor's questions and plan wait for you (an orchestrator's chat is yours, relay or not).
+      if (result && !failed) jobs.defer(runId, msgId, { planning: mode === "plan" });
+    }
     return;
   }
   const meta = tasks.readMeta(runId) || {};
@@ -512,11 +561,17 @@ async function onJobEnd(e) {
   // to get another turn, and it will report at the end of that one.
   if (jobs.drain(runId)) return;
   if (mode === "plan" && result && !failed && approvePlan(runId)) return;
+  // Cursor's questions and plan, which nobody could answer mid-turn, wait for
+  // you; relay on, Cursor carried on deciding for itself and its plan was approved above.
+  const later = !!(result && !failed && !covered(runId) && jobs.defer(runId, msgId, { planning: mode === "plan" }));
 
   const changedThisTurn = r && r.hash !== reportHashBefore;
   if (r && r.hash !== meta.reportHash) {
     tasks.writeMeta(runId, { reportHash: r.hash, nudged: false });
     outcome(runId, "report", { parsed: r.parsed });
+  } else if (later) {
+    // It waits on your answer: no nudge (a turn of its own would move past it).
+    tasks.writeMeta(runId, { status: "needs-input" });
   } else if (!changedThisTurn) {
     const crashed = !result && why !== "closed";
     const work = !crashed && !failed && !meta.imported && !r && (await hasWork(meta));
@@ -1515,7 +1570,7 @@ function plan(taskId, op, args = []) {
  * from the app, whose `todo` (Move to To-dos) closes it into your to-dos;
  * `dismiss` only closes it.
  */
-async function decide(id, { answer = "", action = "answer", by = "" } = {}) {
+async function decide(id, { answer = "", action = "answer", by = "", via = "" } = {}) {
   const d = tasks.decisions().find((x) => x.id === id);
   if (!d) throw new Error(`no such decision: ${id}`);
   // The orchestrator's asks and a chat's own are yours: no session answers
@@ -1531,13 +1586,13 @@ async function decide(id, { answer = "", action = "answer", by = "" } = {}) {
   const rec = await settle(d, { answer, action, by });
   // Move to To-dos: the ask closes and waits in your to-dos, to tick off later. A plain dismiss just closes it.
   if (action === "todo") tasks.addTodo({ key: `dismissed:${d.id}`, text: d.text, taskId: d.taskId, kind: d.kind, decisionId: d.id });
-  // What the orchestrator settles goes in Activity: a relay line for a worker relay covers; else its
-  // answers are `decided` lines (settle), and a dismissal or deferral it makes for you is logged here.
-  if (by === "orchestrator") {
-    const q = `"${one(tasks.parseAsk(d.text).question, 100)}"`;
-    const did = action === "dismiss" ? `dismissed ${q}` : action === "defer" ? `deferred ${q} to ${answer}` : `answered ${q}${answer ? ` with ${one(answer, 120)}` : ""}`;
+  // What's settled goes in Activity, tagged with who settled it. Put off or moved to your to-dos, it isn't settled:
+  // only the orchestrator's putting off is logged, as before.
+  if (action === "answer" || action === "dismiss") handled(d, { by, action, answer: rec.answer || answer, via });
+  else if (action === "defer" && by === "orchestrator") {
+    const did = `deferred "${one(tasks.parseAsk(d.text).question, 100)}" to ${answer}`;
     if (covered(d.taskId)) log(did, { taskId: d.taskId, by });
-    else if (action === "dismiss" || action === "defer") tasks.appendEvent({ taskId: d.taskId, name: action === "dismiss" ? "dismissed" : "deferred", text: `the orchestrator ${did}` });
+    else tasks.appendEvent({ taskId: d.taskId, name: "deferred", text: `the orchestrator ${did}` });
   }
   return rec;
 }
@@ -1606,7 +1661,6 @@ async function settle(d, { answer, action, by }) {
   if (d.kind === "question" && !String(answer).trim()) throw new Error("an answer needs words");
   const out = jobs.startFollowup(d.taskId, msg, { config: store.readConfig(), role: "harness", label: d.kind === "action" ? "approved" : "answer", queue: true });
   const rec = tasks.updateDecision(id, { state: "answered", answer: answer || "approved", deliveredAs: out && out.queued ? "queued" : "started", ...(by ? { by } : {}) });
-  if (!relayed) tasks.appendEvent({ taskId: d.taskId, name: "decided", text: `${d.kind}: ${answer || "approved"}`.slice(0, 300) });
   bus.broadcast("inbox", inbox());
   return rec;
 }
@@ -1713,7 +1767,8 @@ async function cleanup(taskId, { force = false } = {}) {
 
 /** A cleaned-up or archived task has nothing left to ask: its open decisions and to-dos close. */
 function closeInbox(taskId) {
-  const decisions = tasks.closeTaskDecisions(taskId, null, "dismissed");
+  // Closed with the chat, not settled by anyone: `by` says so, and Activity tags none of them.
+  const decisions = tasks.closeTaskDecisions(taskId, null, "dismissed", undefined, { by: "archive" });
   const todos = tasks.closeTaskTodos(taskId);
   if (decisions || todos) bus.broadcast("inbox", inbox());
   return { decisions, todos };
@@ -1949,9 +2004,56 @@ function inbox() {
   };
 }
 
-function catchup(since) {
+/**
+ * What an orchestrator's Summary and Explain cover: its own project's chats,
+ * or every project's for Default's. An id that names no orchestrator of a
+ * project that exists is refused, never widened to every project.
+ */
+function scopeOf(orchestrator) {
+  const id = store.safeId(String(orchestrator || ""));
+  if (!id || !projects.isOrchestrator(id)) throw new Error("no such orchestrator");
+  const pid = id === projects.orchestratorId(projects.DEFAULT) ? projects.DEFAULT : id.slice("orchestrator-".length);
+  const p = projects.get(pid);
+  if (!p || projects.orchestratorId(pid) !== id) throw new Error("no such orchestrator");
+  const run = ensureOrchestrator(pid);
+  return pid === projects.DEFAULT ? { runId: run.runId, project: "", name: "every project" } : { runId: run.runId, project: pid, name: `the ${p.name} project` };
+}
+
+/** A filter for chat ids in `project`: an orchestrator by its id, any other chat by its summary; an unknown id is outside. */
+function inProject(project) {
+  const of = new Map(store.listRunSummaries().map((s) => [s.runId, s.project || projects.DEFAULT]));
+  return (id) => {
+    if (!id) return false;
+    if (projects.isOrchestrator(id)) return projects.orchestratorId(project) === id;
+    return of.get(id) === project;
+  };
+}
+
+/** The catch-up since `since`: every project's, or one project's (`project`), filtered before anyone counts or trims it. */
+function catchup(since, { project = "" } = {}) {
   const from = tasks.parseSince(since);
-  return { since: from, ...inbox(), tasks: status().filter((s) => s.status !== "cleaned"), events: tasks.readEvents({ since: from }) };
+  const all = { since: from, ...inbox(), tasks: status().filter((s) => s.status !== "cleaned"), events: tasks.readEvents({ since: from }) };
+  if (!project) return all;
+  const mine = inProject(project);
+  const decisions = all.decisions.filter((d) => mine(d.taskId));
+  const todos = all.todos.filter((t) => mine(t.taskId));
+  const permissions = all.permissions.filter((p) => mine(p.runId));
+  const memory = all.memory.filter((m) => m.project === project);
+  const stalled = all.stuck.filter((s) => mine(s.runId));
+  return {
+    since: from,
+    project,
+    decisions,
+    relaying: all.relaying.filter((d) => mine(d.taskId)),
+    todos,
+    permissions,
+    memory,
+    memoryRemovals: require("./memory").removals(memory),
+    stuck: stalled,
+    counts: { decisions: decisions.length, todos: todos.length, permissions: permissions.length, memory: memory.length, stuck: stalled.filter((s) => !s.relay).length },
+    tasks: all.tasks.filter((t) => mine(t.id)),
+    events: all.events.filter((e) => mine(e.taskId)),
+  };
 }
 
 /* ----------------------------------------------------------------- brief */
@@ -1973,63 +2075,87 @@ async function askChat(id, text) {
   return { runId: id, queued: !!out.queued };
 }
 
+/** A worker chat Summary or Explain asks about itself: never an orchestrator. */
+function ownChat(runId) {
+  const id = store.safeId(String(runId || ""));
+  if (!id || projects.isOrchestrator(id) || !store.loadRun(id)) throw new Error("no such chat");
+  return id;
+}
+
+/** Exactly one of a chat (`runId`) or an orchestrator, whose scope the answer covers. */
+function oneTarget(orchestrator, runId) {
+  if (orchestrator && runId) throw new Error("ask a chat or an orchestrator, not both");
+  if (!orchestrator && !runId) throw new Error("name the chat or the orchestrator to ask");
+}
+
+const section = (title, rows) => (rows.length ? [`## ${title}`, ...rows, ""] : [`## ${title}`, "none", ""]);
+const workerRow = (t) => `- ${t.id} [${t.status || "?"}${doing(t)}] ${one(t.title, 80)}${t.pr ? ` ${t.pr}` : ""}${t.tldr ? `: ${one(t.tldr)}` : ""}`;
+const waitingRow = (d) => `- ${d.id} (${d.kind}) ${one(d.title, 80)}: ${one(d.text)}`;
+
 /**
- * Summary (the app's button, `/brief`): the catch-up, gathered here and handed to the orchestrator in
- * one turn, so it summarises what's already in front of it instead of
- * querying the harness first. Returns its id, and whether the turn queued
- * behind one already running. A chat's own (`runId`) asks it where its work
- * stands: one chat has no stretch of time to catch up on.
+ * Summary (the app's button, `/brief`): the catch-up of the orchestrator's
+ * scope (its project, or every project for Default's), gathered here and
+ * handed to it in one turn, so it summarises what's already in front of it
+ * instead of querying the harness first. Returns its id, and whether the
+ * turn queued behind one already running. A chat's own (`runId`) asks it
+ * where its work stands: one chat has no stretch of time to catch up on.
  */
 async function brief({ since = "8h", orchestrator = "", runId = "", schedule = "" } = {}) {
-  if (runId) {
-    const id = store.safeId(runId);
-    if (!id || projects.isOrchestrator(id) || !store.loadRun(id)) throw new Error("no such chat");
-    return askChat(id, STANDING);
-  }
+  oneTarget(orchestrator, runId);
+  if (runId) return askChat(ownChat(runId), STANDING);
   if (!SINCE.test(since)) throw new Error("since is like 3h, 45m or 2d");
-  const orch = orchestrator && projects.isOrchestrator(orchestrator) && store.loadRun(orchestrator) ? orchestrator : ensureOrchestrator().runId;
-  const c = catchup(since);
-  const section = (title, rows) => (rows.length ? [`## ${title}`, ...rows, ""] : [`## ${title}`, "none", ""]);
+  const scope = scopeOf(orchestrator);
+  const c = catchup(since, { project: scope.project });
   const text = [
-    `[harness] BRIEF ${env.slackUserName} asked for a Summary of the last ${since}. This is the current state; answer from it.`,
+    `[harness] BRIEF ${env.slackUserName} asked for a Summary of ${scope.name} over the last ${since}. This is its current state, and only ${scope.name}'s; answer from it.`,
     "",
-    ...section("Waiting on you", c.decisions.map((d) => `- ${d.id} (${d.kind}) ${one(d.title, 80)}: ${one(d.text)}`)),
+    ...section("Waiting on you", c.decisions.map(waitingRow)),
     ...section("To-dos", c.todos.map((t) => `- ${t.key}: ${one(t.text)}`)),
-    ...section("Workers", c.tasks.map((t) => `- ${t.id} [${t.status || "?"}${doing(t)}] ${one(t.title, 80)}${t.pr ? ` ${t.pr}` : ""}${t.tldr ? `: ${one(t.tldr)}` : ""}`)),
+    ...section("Workers", c.tasks.map(workerRow)),
     ...section(`What happened (last ${since})`, c.events.slice(-40).map((e) => `- ${ago(e.at)} ago ${e.name} ${e.taskId}: ${one(e.text, 160)}`)),
-    `Brief ${env.slackUserName} in a few lines: what needs them first (name the Inbox item or chat), where each live worker stands, then what moved. Skip what they can't act on.`,
+    `Brief ${env.slackUserName} in a few lines on ${scope.name} only: what needs them first (name the Inbox item or chat), where each live worker stands, then what moved. Skip what they can't act on.`,
   ].join("\n");
-  const out = jobs.startFollowup(orch, text, { config: store.readConfig(), role: "relay", label: "brief", queue: true, schedule });
-  return { runId: orch, queued: !!(out && out.queued) };
+  const out = jobs.startFollowup(scope.runId, text, { config: store.readConfig(), role: "relay", label: "brief", queue: true, schedule });
+  return { runId: scope.runId, queued: !!(out && out.queued) };
 }
 
 /* --------------------------------------------------------------- explain */
 
 const EXPLAIN = `In this order: 1. What it is: 2-4 sentences a non-engineer follows (what's wrong or wanted, who hits it, why it matters). 2. Is there a PR: link, state, ready or not. 3. The fix: what changes in simple terms, then where in the code and any risk. 4. What users see change: each screen or state, before → after (or "nothing visible"). 5. Open questions, if any.`;
 
+/** At most this many workers in an orchestrator's Explain, most recently moved first; `bridge sessions` has the rest. */
+const EXPLAIN_MAX = 30;
+
 /**
- * Explain (the app's button): one chat explained in plain words, asked as
- * your message: by the orchestrator beside it, or with no orchestrator by the
- * chat itself. Your Claude `/explain` skill or command when the asked
- * session's folder loads one, else the same five parts built in.
+ * Explain (the app's button), asked as your message. A chat (`runId`)
+ * explains itself: your Claude `/explain` skill or command when its folder
+ * loads one, else the five parts built in. An orchestrator explains the work
+ * in its scope (its project, or every project for Default's) from the
+ * workers and asks gathered here, never a chat outside it.
  */
 async function explain({ orchestrator = "", runId = "" } = {}) {
-  const id = store.safeId(runId);
-  const run = id && !projects.isOrchestrator(id) && store.runSummary(id);
-  const orch = orchestrator && projects.isOrchestrator(orchestrator) && store.loadRun(orchestrator);
-  if (orchestrator && !orch) throw new Error("not an orchestrator");
-  if (!run) throw new Error("no chat to explain");
-  const link = run.linearUrl || run.permalink || (run.prUrls || [])[0] || "";
-  const config = store.readConfig();
-  const asked = orch || store.loadRun(id);
-  const skill = (store.jobOpts(config, asked).agent || "claude") === "claude" && require("./customize").hasClaudeCommand("explain", jobs.resolveWorkdir(asked));
-  if (!orch) return askChat(id, skill ? `/explain${link ? ` ${link}` : ""}` : `Explain this chat to me in plain language${link ? ` (${link})` : ""}. ${EXPLAIN}`);
-  const title = one(titleOf(id), 80);
-  const text = skill
-    ? `/explain ${[link, `(Bridge: chat ${id}, "${title}"; \`${jobs.BRIDGE} read ${id}\` has its transcript.)`].filter(Boolean).join("\n")}`
-    : `Explain chat ${id} ("${title}") to me in plain language; read it with \`${jobs.BRIDGE} read ${id}\`${link ? ` (${link})` : ""}. ${EXPLAIN}`;
-  const out = jobs.startFollowup(orchestrator, text, { config, role: "user", label: "explain", queue: true });
-  return { runId: orchestrator, queued: !!(out && out.queued) };
+  oneTarget(orchestrator, runId);
+  if (runId) {
+    const id = ownChat(runId);
+    const run = store.runSummary(id) || {};
+    const link = run.linearUrl || run.permalink || (run.prUrls || [])[0] || "";
+    const skill = (store.jobOpts(store.readConfig(), store.loadRun(id)).agent || "claude") === "claude" && require("./customize").hasClaudeCommand("explain", jobs.resolveWorkdir(store.loadRun(id)));
+    return askChat(id, skill ? `/explain${link ? ` ${link}` : ""}` : `Explain this chat to me in plain language${link ? ` (${link})` : ""}. ${EXPLAIN}`);
+  }
+  const scope = scopeOf(orchestrator);
+  const c = catchup("0m", { project: scope.project });
+  const workers = [...c.tasks].sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+  const more = workers.length > EXPLAIN_MAX ? [`(${workers.length - EXPLAIN_MAX} older not listed: \`${jobs.BRIDGE} sessions\`.)`, ""] : [];
+  const text = [
+    `[harness] EXPLAIN ${env.slackUserName} asked you to explain the work in ${scope.name} in plain language. This is its current state, and only ${scope.name}'s; answer from it, and read a chat with \`${jobs.BRIDGE} read <id>\` only where this isn't enough.`,
+    "",
+    ...section("Workers", workers.slice(0, EXPLAIN_MAX).map(workerRow)),
+    ...more,
+    ...section("Waiting on you", c.decisions.map(waitingRow)),
+    `Explain ${scope.name} to ${env.slackUserName} so a non-engineer follows: for each piece of work, what it is and why it matters, whether a PR is open and ready, and what users will see change; then what's open or waiting on them. Only the work listed here; say so plainly if there's none.`,
+  ].join("\n");
+  const out = jobs.startFollowup(scope.runId, text, { config: store.readConfig(), role: "relay", label: "explain", queue: true });
+  return { runId: scope.runId, queued: !!(out && out.queued) };
 }
 
 /* -------------------------------------------------------- memory cleanup */
@@ -2157,6 +2283,8 @@ module.exports = {
   dismissStuck,
   declare,
   decide,
+  tickOff,
+  untick,
   ask,
   todo,
   bulk,

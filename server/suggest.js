@@ -135,7 +135,7 @@ async function oneShot(agent, model, prompt) {
         disabled_tools: ["read", "write", "edit", "apply_patch", "grep", "glob", "exec", "webfetch", "web_search", "skill", "mcp_list_servers", "mcp_list_tools", "mcp_call_tool", "mcp_read_resource"],
         hooks: { PreToolUse: [{ hooks: [{ type: "command", command: "exit 2" }] }] },
       }));
-      args = ["-p", "--prompt-file", file, "--config", config, "--process-model", "in-process", "--permission-mode", "normal", "--model", model];
+      args = ["-p", "--prompt-file", file, "--config", config, "--process-model", "in-process", "--permission-mode", "normal", "--respect-workspace-trust", "false", "--model", model];
     } else throw new Error("Unsupported suggestion agent");
     const command = bin.endsWith(".js") ? [process.execPath, bin, ...args] : [bin, ...args];
     if (agent !== "codex") {

@@ -357,9 +357,8 @@ async function handle(req, res) {
         const t = done && by && tasks.todos().find((x) => x.key === key && !x.done);
         const why = t && roster.refuse(by, t.taskId, { self: true });
         if (why) return forbid(why);
-        const out = (done ? tasks.doneTodo : tasks.reopenTodo)(key);
-        if (done && by) tasks.appendEvent({ taskId: out.taskId, name: "ticked-off", text: `the orchestrator ticked off "${String(out.text).replace(/\s+/g, " ").trim().slice(0, 160)}"` });
-        bus.broadcast("inbox", harness.inbox());
+        // Who ticked it off is kept on it and said in Activity (harness.tickOff); Undo is the app's alone.
+        const out = done ? harness.tickOff(key, { by: by ? "orchestrator" : "" }) : harness.untick(key);
         return ok({ todo: out });
       }
       const dm = p.match(/^\/api\/decisions\/([A-Za-z0-9-]+)$/);

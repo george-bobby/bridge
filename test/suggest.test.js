@@ -165,6 +165,7 @@ for (const [agent, model] of [["cursor", "gpt-5.4-nano-none"], ["devin", "swe-2-
     } else {
       assert.equal(rules.hooks.PreToolUse[0].hooks[0].command, "exit 2");
       assert.ok(argv.includes("in-process"));
+      assert.equal(argv[argv.indexOf("--respect-workspace-trust") + 1], "false", "Devin runs in a disposable cwd");
       assert.ok(rules.disabled_tools.includes("mcp_call_tool"));
       assert.equal(rules.subagents_enabled, false);
     }
