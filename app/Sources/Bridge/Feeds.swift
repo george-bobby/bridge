@@ -54,6 +54,7 @@ enum SourceKind: String, CaseIterable, Identifiable {
     /// The .env key that connects it, for the ones that need one.
     var key: String? {
         switch self {
+        case .slack: return "SLACK_USER_TOKEN"
         case .linear: return "LINEAR_API_KEY"
         case .incidents: return "INCIDENT_API_KEY"
         case .granola: return "GRANOLA_API_KEY"

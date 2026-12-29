@@ -52,7 +52,7 @@
  * meanwhile goes into the same process as a turn of its own.
  */
 
-const { spawn, execFile, execFileSync } = require("child_process");
+const { spawn, execFileSync } = require("child_process");
 const crypto = require("crypto");
 const path = require("path");
 const fs = require("fs");
@@ -508,7 +508,14 @@ const routingLine = (role, sender) =>
     ? `(Bridge: Handle quick questions and decisions here. Code edits, tests, long jobs: ${BRIDGE} spawn, never subagents. Use followup for existing owners.)`
     : "";
 
+/** A worker whose worktree is still being made, or couldn't be (harness.spawnTask), runs nothing. */
+function ready(run) {
+  if (run.setup === "pending") throw new Error("its worktree is still being set up");
+  if (run.setup) throw new Error("its worktree couldn't be set up: start the task again");
+}
+
 function launch(run, { prompt: ask, kind, config, label, sender }) {
+  ready(run);
   const role = roleOf(run);
   const opts = store.jobOpts(config, run);
   const workdir = resolveWorkdir(run);
@@ -935,6 +942,7 @@ function startFollowup(runId, text, { config, label = "follow-up", role = "user"
   }
   const run = store.loadRun(runId);
   if (!run) throw new Error("unknown run");
+  ready(run);
 
   const userMsg = store.appendMessage(run, { role, text, ...(schedule ? { schedule } : {}) });
   bus.broadcast("message", { runId, message: userMsg });
@@ -1362,6 +1370,7 @@ function startTask(runId, { config, note = "" }) {
   retrying.delete(runId);
   const run = store.loadRun(runId);
   if (!run) throw new Error("unknown run");
+  ready(run);
   if (waits(runId, config)) {
     if (!heldStarts.has(runId)) {
       const agent = holding ? "" : agentOf(runId, config);

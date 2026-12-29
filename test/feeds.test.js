@@ -283,3 +283,13 @@ test("AWS: profiles and regions Settings picks, a service a role can't read, old
   assert.deepStrictEqual([out.signedIn, out.expired], [false, true], "every profile signed out: the page is Signed out");
   assert.strictEqual(profile(out, "default").reason, "Your session has expired. Please reauthenticate using 'aws login'.");
 });
+
+test("Slack: without a token, status links to Slack's own app creation with Bridge's manifest filled in", async () => {
+  delete process.env.SLACK_USER_TOKEN;
+  const s = await require("../server/slack").status();
+  assert.strictEqual(s.configured, false);
+  const u = new URL(s.create);
+  assert.strictEqual(u.origin + u.pathname, "https://api.slack.com/apps");
+  assert.strictEqual(u.searchParams.get("new_app"), "1");
+  assert.deepStrictEqual(JSON.parse(u.searchParams.get("manifest_json")), JSON.parse(fs.readFileSync(path.join(__dirname, "..", "docs", "manifest.json"), "utf8")));
+});

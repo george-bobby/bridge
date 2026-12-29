@@ -267,4 +267,4 @@ function signedIn(name, data) {
   return { configured: true, signedIn: true, ...login(name), ...data };
 }
 
-module.exports = { CLIS, run, json, stamp, hasLogin, answer, signedIn, login, words, awsConfig, awsProfile, awsKind, awsLogin, bin };
+module.exports = { CLIS, run, json, stamp, hasLogin, answer, signedIn, login, words, awsConfig, awsKind, awsLogin, bin };

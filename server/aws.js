@@ -241,4 +241,4 @@ async function load({ hidden = [], regions: pick = [] } = {}) {
   };
 }
 
-module.exports = { load, who, REGION };
+module.exports = { load, who };

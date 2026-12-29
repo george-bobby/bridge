@@ -87,7 +87,7 @@ test("relay never answers a question that deletes, rewrites or publishes your da
   assert.equal(relay.autoAnswer(true, "question", del, user), null);
   assert.equal(relay.pick("question", del, user), null, "nor Answer All with Recommended");
   // A recommended pick that deletes, rewrites or publishes data is enough on its own.
-  for (const opt of ["Delete the 31 leftover `alex/*` branches on origin", "Rewrite the trace lines in the 24 PR titles and bodies", "Publish the report as a public gist", "Post the summary in #general", "Drop the `pedagym_golden` databases"]) {
+  for (const opt of ["Delete the 31 leftover `alex/*` branches on origin", "Rewrite the trace lines in the 24 PR titles and bodies", "Publish the report as a public gist", "Post the summary in #general", "Drop the `storefront_test` databases"]) {
     assert.equal(relay.autoAnswer(true, "question", parseAsk(`What now?\nA) ${opt} (recommended)\nB) Leave it`), user), null, opt);
   }
   // With none recommended, any such option makes it yours: the orchestrator doesn't settle it either.

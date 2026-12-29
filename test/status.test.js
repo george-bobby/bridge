@@ -51,7 +51,7 @@ test("the issue a chat is about: a hand-set link, its own link, its branch, its 
   assert.equal(key({ task: { branch: "alex/web-31-rate-limit" } }), "WEB-31");
   assert.equal(key({ task: { branch: "fix-header-2" } }), "", "a branch that names none");
   assert.equal(key({ task: { title: "WEB-7 Checkout" } }), "WEB-7");
-  assert.equal(key({ text: "/fetch https://linear.app/acme/issue/DEEP-4149/speed-up-rls please" }), "DEEP-4149", "the first message's Linear link");
+  assert.equal(key({ text: `/fetch ${LINEAR}/WEB-131/fix-checkout please` }), "WEB-131", "the first message's Linear link");
   assert.equal(key({ links: { linear: "" }, task: { title: "WEB-7 Checkout" } }), "", "removed by hand: nothing else counts");
   assert.equal(key({ links: { linear: `${LINEAR}/WEB-9` }, task: { title: "WEB-7 Checkout" } }), "WEB-9", "set by hand wins");
   projects.update(projects.DEFAULT, { linear: "none" });
@@ -181,4 +181,12 @@ test("a feed that moves a chat's status tells the app; one that moves nothing st
   assert.ok(heard.includes("runs"), "merged: the runs go out again");
   assert.equal(store.runSummary("moves").status, "done");
   off();
+});
+
+test("a worker whose worktree is being made is In Progress; one whose worktree couldn't be made needs you", () => {
+  feeds();
+  const setting = chat("t-setup-pending", { action: "pending", messages: [{ id: "m1", role: "user", text: "go" }], setup: "pending", meta: { status: "new" } });
+  assert.equal(setting().status, "progress");
+  const failed = chat("t-setup-failed", { action: "error", messages: [{ id: "m1", role: "user", text: "go" }], setup: "failed", meta: { status: "new" } });
+  assert.equal(failed().status, "needs");
 });

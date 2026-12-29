@@ -920,6 +920,8 @@ final class AppModel {
     /// Each `compose` call, and the mode it asked for (nil keeps the page's):
     /// an open New task page takes its project and mode too.
     var composeAsk: (n: Int, direct: Bool?) = (0, nil)
+    /// Starts in flight, by their text or issue key: a second click or ↩ on the same one does nothing.
+    var starting: Set<String> = []
     var toast: String? = nil
     var toastBad = false
     var toastAction: ToastAction? = nil
@@ -1331,13 +1333,18 @@ final class AppModel {
     /// ran as your next message (server/index.js `startFromText`).
     @discardableResult
     func startLink(_ text: String, project: String? = nil, opts: [String: Any] = [:]) async -> Bool {
+        let key = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !starting.contains(key) else { return false }
+        starting.insert(key)
+        defer { starting.remove(key) }
         var ok = false
         await act {
-            var body: [String: Any] = ["text": text]
+            // Answered once the chat is there: reading the thread or issue and its worktree follow in it.
+            var body: [String: Any] = ["text": text, "wait": false]
             if let project { body["project"] = project }
             if !opts.isEmpty { body["opts"] = opts }
             let out = try await API.post("/api/runs", body)
-            if out["kind"].string == "linear" { self.say("Worker started on \(out["branch"].string)") }
+            if out["kind"].string == "linear" { if !out["branch"].string.isEmpty { self.say("Worker started on \(out["branch"].string)") } }
             else if out["sent"].bool { self.say("Sent to the thread's chat") }
             else if !out["started"].bool { self.say("This thread already has a chat") }
             self.open(out["runId"].string)
@@ -2415,24 +2422,31 @@ final class AppModel {
         }
     }
 
-    func startIssue(_ issue: Issue, branch: String? = nil, agent: AgentKind? = nil) async {
+    func startIssue(_ issue: Issue, agent: AgentKind? = nil) async {
+        guard !starting.contains(issue.key) else { return }
+        starting.insert(issue.key)
+        defer { starting.remove(issue.key) }
+        await postIssue(issue, agent: agent)
+    }
+
+    private func postIssue(_ issue: Issue, branch: String? = nil, agent: AgentKind? = nil) async {
         let brief = [
             "Linear issue \(issue.key): \(issue.title)", issue.url, "",
             issue.description.isEmpty ? "(no description)" : issue.description, "",
             "Read the issue and its comments through the Linear connector before starting. Build it, verify it, and open a PR that references the issue key.",
         ].joined(separator: "\n")
-        var body: [String: Any] = ["title": "\(issue.key) \(issue.title)", "brief": brief]
+        var body: [String: Any] = ["title": "\(issue.key) \(issue.title)", "brief": brief, "wait": false]
         let br = branch ?? issue.branch
         if !br.isEmpty { body["branch"] = br }
         if let agent { body["opts"] = ["agent": agent.rawValue] }
         do {
             let out = try await API.post("/api/tasks", body)
-            say("Worker started on \(out["branch"].string)")
+            if !out["branch"].string.isEmpty { say("Worker started on \(out["branch"].string)") }
             open(out["taskId"].string)
         } catch {
             // Linear's branch already exists here: let the server name one.
             if error.localizedDescription.contains("already exists"), branch == nil, !issue.branch.isEmpty {
-                await startIssue(issue, branch: "", agent: agent)
+                await postIssue(issue, branch: "", agent: agent)
             } else {
                 say(error.localizedDescription, bad: true)
             }

@@ -191,4 +191,4 @@ function versions(run, id) {
   return { versions: list, changed: !!(last && now && now !== last.hash), dropped: list.length ? list[0].n - 1 : 0 };
 }
 
-module.exports = { FORMATS, MAX_BYTES, MAX_VERSION_BYTES, dirOf, formatOf, titleOf, step, keep, keepAll, versions, versionsDir };
+module.exports = { MAX_BYTES, MAX_VERSION_BYTES, dirOf, titleOf, step, keep, keepAll, versions, versionsDir };

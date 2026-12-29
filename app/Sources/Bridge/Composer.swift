@@ -1193,8 +1193,10 @@ final class ContextHints: ObservableObject {
     @Published var closed: Set<String> = []
 }
 
-/// Over the composer of an idle chat whose last turn re-read a large context:
-/// every call of a follow-up pays for all of it, so offer a compact or a new task.
+/// Beside Explain and Summary over the composer of an idle chat whose last turn
+/// re-read a large context: every call of a follow-up pays for all of it, so
+/// offer a compact or a new task. In a tight row it gives way in steps (the
+/// text, then the links, then all of it) so Explain and Summary keep their room.
 struct ContextHint: View {
     @Environment(AppModel.self) var model
     let runId: String
@@ -1205,23 +1207,33 @@ struct ContextHint: View {
     var body: some View {
         let used = size
         if used >= Self.threshold && !live && !hints.closed.contains(runId) {
-            HStack(spacing: 8.z) {
+            let tokens = Fmt.tokens(Int(used))
+            ViewThatFits(in: .horizontal) {
+                row("Re-reads \(tokens) tokens per call", links: true)
+                row("\(tokens) tokens", links: true)
+                row(nil, links: true)
+                row(nil, links: false)
+                Color.clear.frame(width: 0, height: 0)
+            }
+        }
+    }
+
+    func row(_ text: String?, links: Bool) -> some View {
+        HStack(spacing: 8.z) {
+            HStack(spacing: 6.z) {
                 Image(systemName: "gauge.with.dots.needle.67percent").font(T.ui(11, .medium)).foregroundStyle(T.orange)
-                Text(verbatim: "Each call in this chat re-reads \(Fmt.tokens(Int(used))) tokens. For unrelated work, start a new task.")
-                    .font(T.ui(11.5)).foregroundStyle(T.text2).lineLimit(3)
-                Spacer(minLength: 0)
+                if let text { Text(verbatim: text).font(T.ui(11.5)).foregroundStyle(T.text2).lineLimit(1) }
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Each call in this chat re-reads \(Fmt.tokens(Int(size))) tokens")
+            .tooltip("Each call in this chat re-reads \(Fmt.tokens(Int(size))) tokens. Compact it, or start a new task for unrelated work.")
+            if links {
                 LinkButton("Compact") { Task { await model.compact(runId) } }
                 if !model.isOrchestratorRun(runId) { LinkButton("New task") { model.compose(in: model.contextProject) } }
-                IconButton(icon: "xmark", help: "Hide for this chat", size: B.small) { hints.closed.insert(runId) }
             }
-            .padding(.horizontal, 12.z).padding(.vertical, 6.z)
-            .background(RoundedRectangle(cornerRadius: 9.z, style: .continuous).fill(T.raised.opacity(0.85)))
-            .overlay(RoundedRectangle(cornerRadius: 9.z, style: .continuous).stroke(T.line, lineWidth: 1))
-            .padding(.horizontal, 44.z).padding(.top, 4.z)
-            .frame(maxWidth: 920.z)
-            .frame(maxWidth: .infinity)
-            .transition(.opacity)
+            IconButton(icon: "xmark", help: "Hide for this chat", size: B.small) { hints.closed.insert(runId) }
         }
+        .fixedSize()
     }
 
     var live: Bool { model.inTurn(runId) }
@@ -1699,11 +1711,12 @@ extension AppModel {
         var ok = false
         await act {
             if direct {
-                var body: [String: Any] = ["brief": t, "opts": opts]
+                // Answered before its new worktree is made: the chat says when it's ready.
+                var body: [String: Any] = ["brief": t, "opts": opts, "wait": false]
                 if !repo.isEmpty { body["repo"] = repo }
                 body.merge(workspace) { $1 }
                 let out = try await API.post("/api/tasks", body)
-                self.say("Worker started on \(out["branch"].string)")
+                if !out["branch"].string.isEmpty { self.say("Worker started on \(out["branch"].string)") }
                 self.open(out["taskId"].string)
             } else {
                 var orch = self.orchestratorId(project)
@@ -1838,7 +1851,7 @@ struct ComposePage: View {
             }
             PromptEditor(text: $text.v, placeholder: "Describe what you want built, or paste a Slack or Linear link…  @ files · # sessions · / skills",
                          source: .project(project.v), fontSize: 15, minHeight: 96, maxHeight: 280, menuAbove: false,
-                         focused: $focused) { a in withAnimation(M.snappy) { items.v.append(a) } }
+                         focused: $focused, onReturn: { _ in submit() }) { a in withAnimation(M.snappy) { items.v.append(a) } }
                 .tourAnchor("compose.editor")
                 .padding(.horizontal, 14.z).padding(.top, 4.z)
             if !items.v.isEmpty {
@@ -1926,7 +1939,7 @@ struct ComposePage: View {
                 .transition(.opacity)
             }
             Spacer()
-            Text("⌘↩").font(T.ui(11)).foregroundStyle(T.text3).padding(.trailing, 4.z)
+            Text("↩").font(T.ui(11)).foregroundStyle(T.text3).padding(.trailing, 4.z)
             Button { submit() } label: {
                 HStack(spacing: 6.z) {
                     if busy.v { ProgressView().controlSize(.mini.z) }
@@ -1960,7 +1973,7 @@ struct ComposePage: View {
 
     func submit() {
         let full = Attachment.compose(text.v, items.v)
-        guard !full.isEmpty else { return }
+        guard !busy.v, !full.isEmpty else { return }
         busy.v = true
         let isClaude = agent.v == "claude"
         var opts: [String: Any] = ["agent": agent.v, "permissionMode": mode.v, "effort": effort.v, "fast": fast.v, "window": window.v]
@@ -1972,10 +1985,13 @@ struct ComposePage: View {
             let b = branchName.v.trimmingCharacters(in: .whitespaces)
             if !b.isEmpty { ws["branch"] = b }
         }
+        let sent = text.v
         Task {
             if await model.createTask(full, direct: direct.v, project: project.v.isEmpty ? nil : project.v, opts: opts, workspace: ws) {
                 text.v = ""
                 items.v = []
+                // Closed while it went: the draft it kept is the one just sent.
+                if model.composeText == sent { model.composeText = "" }
                 model.composeOpen = false
             }
             busy.v = false

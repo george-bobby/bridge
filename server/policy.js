@@ -1021,4 +1021,4 @@ function check(toolName, toolInput = {}, { policy = loadPolicy(), project = sess
  */
 const guard = (toolName, toolInput = {}) => check(toolName, toolInput, { policy: DEFAULT_POLICY, project: null, relay: false, protect: true });
 
-module.exports = { check, guard, loadPolicy, pushBranch, sessionRefusal, DEFAULT_POLICY, BRIDGE_WRITES, ORCHESTRATOR_WRITES };
+module.exports = { check, guard, pushBranch, sessionRefusal, DEFAULT_POLICY, BRIDGE_WRITES, ORCHESTRATOR_WRITES };

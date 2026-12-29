@@ -92,9 +92,9 @@ function automatic(s, issue, pendingOwnPr = false) {
   const st = (s.task && s.task.status) || "";
   const pr = s.prUrl ? prs.get(norm(s.prUrl)) : null;
   const unfinished = pendingOwnPr || (s.kind === "task" && unfinishedPlan(s.task));
-  if (s.awaiting || jobs.isAwaiting(s.runId)) return { status: "needs", from: "" };
+  if (s.awaiting || jobs.isAwaiting(s.runId) || s.setup === "failed") return { status: "needs", from: "" };
   // Retrying: Bridge runs its failed turn again once the agent answers.
-  if (s.live || jobs.isRunning(s.runId) || st === "working" || st === "retrying") return { status: "progress", from: "" };
+  if (s.live || jobs.isRunning(s.runId) || st === "working" || st === "retrying" || s.setup === "pending") return { status: "progress", from: "" };
   // Landed: a report that asked you something is out of date once the work is in.
   if (!unfinished && (issue ? fromLinear(issue) === "done" : pr && pr.state !== "OPEN")) return { status: "done", from: issue ? "linear" : "" };
   const relaying = NEEDS.has(st) && withRelay(s);

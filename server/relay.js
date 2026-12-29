@@ -307,4 +307,4 @@ function line(on, { user = "the user" } = {}) {
     : `Relay is off: workers' outcomes go to ${user}'s Inbox, not to you.`;
 }
 
-module.exports = { covers, working, gate, denyReason, marked, yours, pick, autoAnswer, autoQuestions, live, routine, deletesData, ciGreen, mergeRefusal, line };
+module.exports = { covers, working, gate, denyReason, marked, yours, pick, autoAnswer, autoQuestions, live, routine, ciGreen, mergeRefusal, line };

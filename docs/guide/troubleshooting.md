@@ -31,7 +31,7 @@ Changes to `.env` (keys and overrides) apply when the server restarts: use **Sav
 
 ## GitHub shows nothing
 
-- Run `gh auth login`, then press ⇧⌘R (Reload Page Without Cache) in Settings › Feeds › GitHub.
+- Press **Log in** in Settings › Feeds › GitHub, which runs `gh auth login` in a terminal; the page fills in once you're signed in.
 - With several `gh` accounts, check what the GitHub page reads (All accounts, or one account, in its header) and the default in Settings › Feeds › GitHub. A project's workers use the account set in Settings › Projects.
 - An organization with an IP allow list drops out of GitHub's search without an error when `gh` reaches GitHub from an address it doesn't allow. Bridge runs the `gh` your login shell runs, in its `PATH`'s order: if your allowed route is a `gh` wrapper, put its folder first on your shell's `PATH` (as you would for a terminal), then restart the server.
 

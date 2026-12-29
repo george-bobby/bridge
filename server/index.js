@@ -142,11 +142,11 @@ const byOf = (body, req) => (req.session ? (projects.isOrchestrator(req.session)
  * a job already ran there, and what you wrote beside the link goes in the
  * brief, or to a chat that already ran as your next message.
  */
-async function startFromText(text, { project, opts, by = "" } = {}) {
+async function startFromText(text, { project, opts, by = "", wait = true } = {}) {
   const link = store.linkIn(text);
   if (!link) throw new Error("no Slack thread or Linear issue link in that: copy a Slack message's link, or a Linear issue's");
   if (link.kind === "linear") {
-    const out = await harness.spawnLinear(link, { project, opts });
+    const out = await harness.spawnLinear(link, { project, opts, wait });
     return { kind: "linear", runId: out.taskId, created: true, started: true, state: out.state, branch: out.branch };
   }
   const { run, created } = store.createFromLink(link.url);
@@ -155,20 +155,25 @@ async function startFromText(text, { project, opts, by = "" } = {}) {
   if (why) throw Object.assign(new Error(why), { status: 403 });
   if (created && project) store.setProject(run.runId, String(project));
   // With the Slack connector on, the chat starts knowing who asked and what.
-  if (created && slack.configured()) {
+  const describe = async () => {
+    if (!created || !slack.configured()) return;
     const about = await slack.describeThread(store.parseSlackLink(link.url)).catch(() => null);
     const fresh0 = about && store.loadRun(run.runId);
     if (fresh0) {
       Object.assign(fresh0, { who: about.who, channel: about.channel, text: about.text, userId: about.userId || "" });
       store.saveRun(fresh0);
+      bus.broadcast("runs", { runs: store.listRunSummaries() });
     }
-  }
-  // One that already ran opens as it is (spawnSlack would refuse it), your words its next message.
+  };
+  // One that already ran, or is being set up, opens as it is (spawnSlack would refuse it), your words its next message.
   const fresh = store.loadRun(run.runId);
-  const started = !jobs.isRunning(run.runId) && !store.hasSession(fresh) && fresh.action !== "running";
+  const started = fresh.setup !== "pending" && !jobs.isRunning(run.runId) && !store.hasSession(fresh) && fresh.action !== "running";
   if (started) {
     applyOpts(run.runId, opts);
-    await harness.spawnSlack(run.runId, { words: link.words, title: link.title });
+    if (wait) {
+      await describe();
+      await harness.spawnSlack(run.runId, { words: link.words, title: link.title });
+    } else harness.startSlack(run.runId, { words: link.words, title: link.title, before: describe });
   } else if (link.words) await harness.followup(run.runId, link.words);
   return { kind: "slack", runId: run.runId, created, started, sent: !started && !!link.words };
 }
@@ -330,7 +335,7 @@ async function handle(req, res) {
         // An orchestrator's worker starts in its own project (its checkout when no repo is named).
         const scope = by ? roster.spawnScope(by, body.repo) : { repo: body.repo };
         if (scope.why) return forbid(scope.why);
-        return ok(await harness.spawnTask({ repo: scope.repo, title: body.title, brief: body.brief, branch: body.branch, base: body.base, workspace: body.workspace, opts: body.opts, model: body.model, mode: body.mode, start: body.start !== false }));
+        return ok(await harness.spawnTask({ repo: scope.repo, title: body.title, brief: body.brief, branch: body.branch, base: body.base, workspace: body.workspace, opts: body.opts, model: body.model, mode: body.mode, start: body.start !== false, wait: body.wait !== false }));
       }
       if (req.method === "GET" && p === "/api/inbox") return ok(harness.inbox());
       if (req.method === "POST" && p === "/api/inbox/bulk") return ok(await harness.bulk(String(body.action || ""), Array.isArray(body.ids) ? body.ids.slice(0, 500) : []));
@@ -907,7 +912,7 @@ async function handle(req, res) {
       const by = byOf(body, req);
       const scope = by ? roster.slackScope(by, body.project) : { project: body.project };
       if (scope.why) return sendJson(res, 403, { ok: false, error: scope.why });
-      const out = await startFromText(body.text, { project: scope.project, opts: body.opts, by });
+      const out = await startFromText(body.text, { project: scope.project, opts: body.opts, by, wait: body.wait !== false });
       bus.broadcast("runs", { runs: store.listRunSummaries() });
       sendJson(res, 200, { ok: true, ...out });
     } catch (e) {

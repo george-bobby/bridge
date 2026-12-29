@@ -62,4 +62,5 @@ The arrow beside the send button lists the ways to send with their keys; hover t
 ## Editing
 
 - `⌘S`: save a memory note, a skill or the rules
-- `⌘↩`: send or start, on the New task page, in Import a chat and in dialogs
+- `↩`: send or start on the New task page (`⇧↩` for a new line)
+- `⌘↩`: send or start, in Import a chat and in dialogs

@@ -123,7 +123,7 @@ struct Tour {
             TourStep(anchor: "compose.project", title: "Project", text: "The repository the work happens in."),
             TourStep(anchor: "compose.modes", title: "Plan or start", text: "Plan with the orchestrator: it writes the brief and picks the agent. Start it now: a session starts on your text as it is."),
             TourStep(anchor: "compose.import", title: "Import a chat", text: "Carry on a chat you began with one of your agents."),
-            TourStep(anchor: "compose.send", title: "Send", text: "⌘↩ sends it: to the orchestrator to plan, or straight to a new session."),
+            TourStep(anchor: "compose.send", title: "Send", text: "↩ sends it: to the orchestrator to plan, or straight to a new session. ⇧↩ is a new line."),
             TourStep(anchor: nil, title: "Try one", text: "Try it puts a starter task in the box. Read it, change it if you like, then send it yourself."),
         ]) { _ in Walkthrough.shared.fill = composePrompt }
     }
