@@ -433,6 +433,28 @@ struct PageHeader<Actions: View>: View {
     }
 }
 
+/// A sheet's top: its icon in a tinted tile, title and one line under it, and Close.
+struct SheetHeader: View {
+    let icon: String
+    let title: String
+    let detail: String
+    let close: () -> Void
+
+    var body: some View {
+        HStack(spacing: 10.z) {
+            Image(systemName: icon).font(T.ui(13, .medium)).foregroundStyle(T.accent)
+                .frame(width: 28.z, height: 28.z).background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(T.accentSoft))
+            VStack(alignment: .leading, spacing: 1) {
+                Text(title).font(T.ui(14, .semibold)).foregroundStyle(T.text)
+                Text(detail).font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1)
+            }
+            Spacer()
+            IconButton(icon: "xmark", help: "Close (Esc)", action: close)
+        }
+        .padding(.horizontal, 16.z).padding(.vertical, 12.z)
+    }
+}
+
 extension PageHeader where Actions == EmptyView {
     init(title: String, subtitle: String = "", icon: String? = nil) {
         self.init(title: title, subtitle: subtitle, icon: icon) { EmptyView() }

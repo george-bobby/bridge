@@ -327,17 +327,7 @@ struct PairSheet: View {
     }
 
     var header: some View {
-        HStack(spacing: 10.z) {
-            Image(systemName: "iphone").font(T.ui(13, .medium)).foregroundStyle(T.accent)
-                .frame(width: 28.z, height: 28.z).background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(T.accentSoft))
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Connect your phone").font(T.ui(14, .semibold)).foregroundStyle(T.text)
-                Text("Bridge's chats in the Paseo app, end-to-end encrypted").font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1)
-            }
-            Spacer()
-            IconButton(icon: "xmark", help: "Close (Esc)") { model.pairAsk = nil }
-        }
-        .padding(.horizontal, 16.z).padding(.vertical, 12.z)
+        SheetHeader(icon: "iphone", title: "Connect your phone", detail: "Bridge's chats in the Paseo app, end-to-end encrypted") { model.pairAsk = nil }
     }
 
     @ViewBuilder var code: some View {

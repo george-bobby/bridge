@@ -873,17 +873,8 @@ struct MCPEditor: View {
     }
 
     var header: some View {
-        HStack(spacing: 10.z) {
-            Image(systemName: "puzzlepiece.extension").font(T.ui(13, .medium)).foregroundStyle(T.accent)
-                .frame(width: 28.z, height: 28.z).background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(T.accentSoft))
-            VStack(alignment: .leading, spacing: 1) {
-                Text(editing == nil ? "Add an MCP server" : "Edit \(editing!.name)").font(T.ui(14, .semibold)).foregroundStyle(T.text)
-                Text(editing?.source ?? "Written to each agent's own config").font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1)
-            }
-            Spacer()
-            IconButton(icon: "xmark", help: "Close (Esc)") { model.mcpSheet = nil }
-        }
-        .padding(.horizontal, 16.z).padding(.vertical, 12.z)
+        SheetHeader(icon: "puzzlepiece.extension", title: editing.map { "Edit \($0.name)" } ?? "Add an MCP server",
+                    detail: editing?.source ?? "Written to each agent's own config") { model.mcpSheet = nil }
     }
 
     var fields: some View {
