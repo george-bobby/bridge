@@ -57,9 +57,15 @@ struct AWSView: View {
             PageHeader(title: "AWS", subtitle: subtitle, icon: SourceKind.aws.icon) { actions }
             ErrorBar(id: "aws")
             ErrorBar(id: "aws.services")
-            if feed["signedIn"].bool { ForEach(signedOut, id: \.self) { AWSSignedOutBar(profile: $0) } }
+            if feed["signedIn"].bool { ForEach(signedOut, id: \.self) { signedOutBar($0) } }
             content
         }
+    }
+
+    /// A watched profile whose login ended, above the profiles that still read.
+    func signedOutBar(_ p: JSON) -> some View {
+        SignInBar(icon: "person.crop.circle.badge.exclamationmark", title: "\(p["name"].string) is signed out",
+                  detail: p["kind"].string == "sso" ? "SSO\(p["sso"].nonEmpty.map { " · \($0)" } ?? "")" : p["login"].string, login: model.awsLogin(p))
     }
 
     var subtitle: String {
@@ -71,8 +77,14 @@ struct AWSView: View {
 
     @ViewBuilder var actions: some View {
         if feed["signedIn"].bool {
-            if live.count > 1 { AWSProfilePicker(profiles: live, profile: $profile) }
-            if regions.count > 1 { AWSRegionPicker(regions: regions, region: $region) }
+            if live.count > 1 {
+                FeedPicker(title: "AWS Profile", all: "Profiles", icon: "person.crop.circle", selection: $profile, help: "Show one profile's account", query: "aws",
+                           choices: live.map { FeedPicker.Choice(id: $0["name"].string, label: "\($0["name"].string) · \($0["alias"].nonEmpty ?? $0["account"].string)", chip: $0["name"].string) })
+            }
+            if regions.count > 1 {
+                FeedPicker(title: "AWS Region", all: "Regions", icon: "globe", selection: $region, help: "Show one region", query: "aws",
+                           choices: regions.map { FeedPicker.Choice(id: $0, label: $0, chip: $0) })
+            }
             SlidingTabs(tabs: [
                 .init(id: "running", label: "Running"),
                 .init(id: "alarms", label: "Alarms", count: items("alarms").count, hot: true),
@@ -108,76 +120,6 @@ struct AWSView: View {
     func chip(_ j: JSON) -> String {
         let p = live.first { $0["name"] == j["profile"] }
         return [profiles.count > 1 ? p?["alias"].nonEmpty ?? j["profile"].string : "", shown.count > 1 ? j["region"].string : ""].filter { !$0.isEmpty }.joined(separator: " · ")
-    }
-}
-
-/// A watched profile whose login ended, above the profiles that still read.
-struct AWSSignedOutBar: View {
-    @Environment(AppModel.self) var model
-    let profile: JSON
-
-    var body: some View {
-        HStack(spacing: 10.z) {
-            Image(systemName: "person.crop.circle.badge.exclamationmark").font(T.ui(12)).foregroundStyle(T.text3)
-            Text("\(profile["name"].string) is signed out").font(T.ui(12, .medium)).foregroundStyle(T.text2)
-            Text(profile["kind"].string == "sso" ? "SSO\(profile["sso"].nonEmpty.map { " · \($0)" } ?? "")" : profile["login"].string).font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1)
-            Spacer()
-            LoginButton(login: model.awsLogin(profile), small: true)
-        }
-        .padding(.horizontal, 20.z).frame(height: 40.z)
-        .background(T.raised.opacity(0.55))
-        .overlay(alignment: .bottom) { Rectangle().fill(T.line).frame(height: 1) }
-    }
-}
-
-/// Which of the signed-in profiles the AWS page shows; Settings picks the profiles.
-struct AWSProfilePicker: View {
-    @Environment(AppModel.self) var model
-    let profiles: [JSON]
-    @Binding var profile: String
-
-    var body: some View {
-        let current = profiles.first { $0["name"].string == profile }
-        Menu {
-            Section("AWS Profile") {
-                Button { profile = "" } label: { if current == nil { Label("All Profiles", systemImage: "checkmark") } else { Text("All Profiles") } }
-                ForEach(profiles, id: \.self) { p in
-                    Button { profile = p["name"].string } label: {
-                        let name = "\(p["name"].string) · \(p["alias"].nonEmpty ?? p["account"].string)"
-                        if p["name"].string == profile { Label(name, systemImage: "checkmark") } else { Text(name) }
-                    }
-                }
-            }
-            Button { model.openSettings(.sources, query: "aws") } label: { Label("Profiles in Settings…", systemImage: "gearshape") }
-        } label: {
-            PickerChip(text: current?["name"].string ?? "All profiles") { Image(systemName: "person.crop.circle").font(T.ui(11, .medium)) }
-        }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-        .help("Show one profile's account")
-    }
-}
-
-/// Which of the watched regions the AWS page shows; Settings picks the regions.
-struct AWSRegionPicker: View {
-    @Environment(AppModel.self) var model
-    let regions: [String]
-    @Binding var region: String
-
-    var body: some View {
-        let current = regions.contains(region) ? region : ""
-        Menu {
-            Section("AWS Region") {
-                Button { region = "" } label: { if current.isEmpty { Label("All Regions", systemImage: "checkmark") } else { Text("All Regions") } }
-                ForEach(regions, id: \.self) { r in
-                    Button { region = r } label: { if r == current { Label(r, systemImage: "checkmark") } else { Text(r) } }
-                }
-            }
-            Button { model.openSettings(.sources, query: "aws") } label: { Label("Regions in Settings…", systemImage: "gearshape") }
-        } label: {
-            PickerChip(text: current.isEmpty ? "All regions" : current) { Image(systemName: "globe").font(T.ui(11, .medium)) }
-        }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-        .help("Show one region")
     }
 }
 

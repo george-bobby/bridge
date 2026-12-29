@@ -12,10 +12,8 @@ struct Session: Identifiable, Hashable {
     var isTask: Bool { kind == "task" }
     var isOrchestrator: Bool { kind == "orchestrator" }
     var task: JSON { j["task"] }
-    var taskStatus: String { task["status"].string }
     var branch: String { task["branch"].string }
     var title: String { (isTask ? task["title"].nonEmpty : nil) ?? j["title"].nonEmpty ?? j["who"].nonEmpty ?? "Session" }
-    var who: String { j["who"].string }
     var channel: String { j["channel"].string }
     var text: String { j["text"].string }
     var lastText: String { j["lastText"].string }
@@ -44,7 +42,6 @@ struct Session: Identifiable, Hashable {
     var archivedAt: Double { j["archivedAt"].double }
     var project: String { j["project"].string }
     var updatedAt: Double { j["updatedAt"].double }
-    var createdAt: Double { j["createdAt"].double }
     var worked: Bool { j["worked"].bool }
     /// Done because its work ended, not just never started (server/status.js `finished`).
     var finished: Bool { j["finished"].bool }
@@ -205,7 +202,6 @@ struct ChildIssue: Identifiable, Hashable {
     var stateColor: String { j["stateColor"].string }
     var assignee: String { j["assignee"].string }
     var assigneeAvatar: String { j["assigneeAvatar"].string }
-    var mine: Bool { j["mine"].bool }
     var status: StatusKind { StatusKind.linear(type: stateType, name: state) }
 }
 
@@ -224,9 +220,6 @@ struct Issue: Identifiable, Hashable {
     var statePos: Double { j["statePos"].double }
     /// The Slack thread the issue came from (an attachment or a link in its description).
     var slackUrl: String { j["slackUrl"].string }
-    /// The GitHub PRs attached to the issue.
-    var prs: [String] { j["prs"].array.map(\.string) }
-    var team: String { j["team"].string }
     var project: String { j["project"].string }
     var cycle: Int? { j["cycle"].isNull ? nil : j["cycle"].int }
     var labels: [(String, String)] { j["labels"].array.map { ($0["name"].string, $0["color"].string) } }
@@ -311,33 +304,6 @@ enum Route: Hashable {
     case project(String)
     /// A project's Source Control (its checkout), beside its orchestrator.
     case git(String)
-
-    var title: String {
-        switch self {
-        case .home: return "Home"
-        case .inbox: return "Inbox"
-        case .slack: return "Slack"
-        case .usage: return "Usage"
-        case .board: return "Board"
-        case .sessions: return "Sessions"
-        case .artifacts: return "Artifacts"
-        case .pulls: return "GitHub"
-        case .linear: return "Linear"
-        case .vercel: return "Vercel"
-        case .incidents: return "incident.io"
-        case .granola: return "Granola"
-        case .datadog: return "Datadog"
-        case .modal: return "Modal"
-        case .aws: return "AWS"
-        case .memory: return "Memory"
-        case .schedules: return "Schedules"
-        case .settings: return "Settings"
-        case .compose: return "New task"
-        case .session: return "Session"
-        case .project: return "Project"
-        case .git: return "Source control"
-        }
-    }
 }
 
 // MARK: - App state
@@ -1200,12 +1166,7 @@ final class AppModel {
     }
 
     func confirmRemoveProject(_ p: Project) {
-        let a = NSAlert()
-        a.messageText = "Remove \(p.name) from Bridge?"
-        a.informativeText = "Its sessions and files stay; it just leaves the sidebar."
-        a.addButton(withTitle: "Remove")
-        a.addButton(withTitle: "Cancel")
-        if a.runModal() == .alertFirstButtonReturn { Task { await removeProject(p.id) } }
+        if confirm("Remove \(p.name) from Bridge?", "Its sessions and files stay; it just leaves the sidebar.", button: "Remove") { Task { await removeProject(p.id) } }
     }
 
     func removeProject(_ id: String) async {
@@ -1489,13 +1450,9 @@ final class AppModel {
         } else {
             lines.append(serverStale.isEmpty ? "The server keeps running." : "The server keeps running; \(serverStale.joined(separator: " and ")) changed since it started, which a restart applies.")
         }
-        let a = NSAlert()
         let newer = plan["newer"].bool
-        a.messageText = newer ? "Update to v\(plan["latest"].string)?" : "Restart Bridge's server?"
-        a.informativeText = (newer ? "You're on v\(AppModel.version). " : "You're on the latest release, v\(AppModel.version), but the server needs a restart. ") + lines.joined(separator: " ") + accessLine(plan)
-        a.addButton(withTitle: newer ? "Update and relaunch" : "Restart and relaunch")
-        a.addButton(withTitle: "Cancel")
-        if a.runModal() == .alertFirstButtonReturn { update(plan) }
+        let info = (newer ? "You're on v\(AppModel.version). " : "You're on the latest release, v\(AppModel.version), but the server needs a restart. ") + lines.joined(separator: " ") + accessLine(plan)
+        if confirm(newer ? "Update to v\(plan["latest"].string)?" : "Restart Bridge's server?", info, button: newer ? "Update and relaunch" : "Restart and relaunch") { update(plan) }
     }
 
     /// Move the clone and the app to the release, restart the server if what
@@ -1590,13 +1547,7 @@ final class AppModel {
     func stopServer(_ sv: DevServer) async {
         guard !stoppingServers.contains(sv.id) else { return }
         let label = sv.ports.first.map { ":\($0)" } ?? sv.command
-        let a = NSAlert()
-        a.messageText = sv.ports.isEmpty ? "Stop \(sv.command)?" : "Stop the dev server on \(sv.ports.map { ":\($0)" }.joined(separator: ", "))?"
-        a.informativeText = "\(sv.command) (pid \(sv.id)) in \(sv.folder) gets SIGTERM, then SIGKILL if it's still running after 4 seconds."
-        a.addButton(withTitle: "Stop server")
-        a.addButton(withTitle: "Cancel")
-        a.buttons.first?.hasDestructiveAction = true
-        guard a.runModal() == .alertFirstButtonReturn else { return }
+        guard confirm(sv.ports.isEmpty ? "Stop \(sv.command)?" : "Stop the dev server on \(sv.ports.map { ":\($0)" }.joined(separator: ", "))?", "\(sv.command) (pid \(sv.id)) in \(sv.folder) gets SIGTERM, then SIGKILL if it's still running after 4 seconds.", button: "Stop server", destructive: true) else { return }
         stoppingServers.insert(sv.id)
         defer { stoppingServers.remove(sv.id) }
         do {
@@ -2156,6 +2107,9 @@ final class AppModel {
         openTask = taskCache[id] ?? .null
         Task {
             await refreshOpen()
+            // Passed on the way to another chat: leaving it marked it seen
+            // (`route`), and its neighbours aren't the next ones any more.
+            guard openId == id else { return }
             _ = try? await API.post("/api/runs/\(API.q(id))/seen")
             // ⌥⌘↑/↓ step to these: loaded before they're asked for.
             let order = chatOrder
@@ -2348,13 +2302,7 @@ final class AppModel {
     /// old session closes with it.
     @discardableResult
     func clearChat(_ id: String) async -> Bool {
-        let a = NSAlert()
-        a.messageText = "Clear the orchestrator's chat?"
-        a.informativeText = "Every message goes and its next turn starts a fresh session. Workers and their tasks aren't touched."
-        a.addButton(withTitle: "Clear chat")
-        a.addButton(withTitle: "Cancel")
-        a.buttons.first?.hasDestructiveAction = true
-        guard a.runModal() == .alertFirstButtonReturn else { return false }
+        guard confirm("Clear the orchestrator's chat?", "Every message goes and its next turn starts a fresh session. Workers and their tasks aren't touched.", button: "Clear chat", destructive: true) else { return false }
         var ok = false
         await act {
             try await API.post("/api/runs/\(API.q(id))/clear")
@@ -2395,12 +2343,7 @@ final class AppModel {
                 guard r != .alertThirdButtonReturn else { return }
                 revert = r == .alertFirstButtonReturn
             } else if later > 0 {
-                let a = NSAlert()
-                a.messageText = "Retry from here?"
-                a.informativeText = String(drops.dropFirst())
-                a.addButton(withTitle: "Retry")
-                a.addButton(withTitle: "Cancel")
-                guard a.runModal() == .alertFirstButtonReturn else { return }
+                guard confirm("Retry from here?", String(drops.dropFirst()), button: "Retry") else { return }
             }
             let out = try await API.post("/api/runs/\(API.q(runId))/retry", ["message": message, "revert": revert])
             if out["queued"].bool { self.say("Queued: it retries once Bridge's server has restarted") }

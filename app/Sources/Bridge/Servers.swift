@@ -40,7 +40,6 @@ struct MCPServer: Identifiable, Hashable {
     var testable: Bool { enabled && (agent == .claude || !((scope == "project" && !remote) || type == "sse")) }
     /// What its tool names cost a Claude session on every API call, roughly.
     var tokens: Int? { j["tokens"].isNull ? nil : j["tokens"].int }
-    var toolNames: [String] { j["tools"].array.map { $0["name"].string } }
 
     /// The command line or URL, the way you'd type it.
     var line: String {
@@ -225,6 +224,8 @@ final class MCPStore: ObservableObject {
     func setEnabled(_ s: MCPServer, _ on: Bool, run: String?, model: AppModel) async {
         wanted[s.id] = on
         switches[s.id, default: 0] += 1
+        // Each agent's own row before this click (shared rows can differ): a failed save and reread puts it back.
+        let before = Dictionary(uniqueKeysWithValues: ([s.agent] + s.sharedWith).map { a in (a, list(a, run: run)["servers"].array.first { $0["name"].string == s.name }) })
         for a in [s.agent] + s.sharedWith {
             patch(Self.key(a, run), s.name) { row in
                 row["enabled"] = .bool(on)
@@ -252,8 +253,14 @@ final class MCPStore: ObservableObject {
         for a in [s.agent] + s.sharedWith where !(await load(a, run: run)) {
             // Neither saved nor reread (the server's gone): the row as the server last had it, not checking.
             patch(Self.key(a, run), s.name) { row in
-                row["enabled"] = .bool(saved)
-                row["status"] = .str(saved == s.enabled ? s.status : saved ? "unknown" : "disabled")
+                // Only what the switch changed: an edit saved meanwhile keeps its fields.
+                if saved == s.enabled, let b = before[a] ?? nil {
+                    row["enabled"] = b["enabled"]
+                    row["status"] = b["status"]
+                } else {
+                    row["enabled"] = .bool(saved)
+                    row["status"] = .str(saved ? "unknown" : "disabled")
+                }
                 row["checking"] = .bool(false)
             }
         }
@@ -275,13 +282,7 @@ final class MCPStore: ObservableObject {
     }
 
     func remove(_ s: MCPServer, model: AppModel) async {
-        let a = NSAlert()
-        a.messageText = "Remove \(s.name) from \(s.agent.label)?"
-        a.informativeText = s.sharedWith.isEmpty ? "It's deleted from \(s.source)." : "It's deleted from \(s.source), which \(s.sharedWith.map(\.label).joined(separator: " and ")) loads too."
-        a.addButton(withTitle: "Remove")
-        a.addButton(withTitle: "Cancel")
-        a.buttons.first?.hasDestructiveAction = true
-        guard a.runModal() == .alertFirstButtonReturn else { return }
+        guard confirm("Remove \(s.name) from \(s.agent.label)?", s.sharedWith.isEmpty ? "It's deleted from \(s.source)." : "It's deleted from \(s.source), which \(s.sharedWith.map(\.label).joined(separator: " and ")) loads too.", button: "Remove", destructive: true) else { return }
         busy.insert(s.id)
         defer { busy.remove(s.id) }
         await model.act {
@@ -872,17 +873,8 @@ struct MCPEditor: View {
     }
 
     var header: some View {
-        HStack(spacing: 10.z) {
-            Image(systemName: "puzzlepiece.extension").font(T.ui(13, .medium)).foregroundStyle(T.accent)
-                .frame(width: 28.z, height: 28.z).background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(T.accentSoft))
-            VStack(alignment: .leading, spacing: 1) {
-                Text(editing == nil ? "Add an MCP server" : "Edit \(editing!.name)").font(T.ui(14, .semibold)).foregroundStyle(T.text)
-                Text(editing?.source ?? "Written to each agent's own config").font(T.ui(11.5)).foregroundStyle(T.text3).lineLimit(1)
-            }
-            Spacer()
-            IconButton(icon: "xmark", help: "Close (Esc)") { model.mcpSheet = nil }
-        }
-        .padding(.horizontal, 16.z).padding(.vertical, 12.z)
+        SheetHeader(icon: "puzzlepiece.extension", title: editing.map { "Edit \($0.name)" } ?? "Add an MCP server",
+                    detail: editing?.source ?? "Written to each agent's own config") { model.mcpSheet = nil }
     }
 
     var fields: some View {

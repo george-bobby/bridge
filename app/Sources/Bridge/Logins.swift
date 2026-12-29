@@ -148,6 +148,59 @@ extension JSON {
 }
 
 /// Log in, or Log in again once there was a login: runs the CLI's own login in a terminal.
+/// A login a feed lost, over the rest of the page that still reads: what's out, and Log in.
+struct SignInBar: View {
+    let icon: String
+    let title: String
+    let detail: String
+    let login: CLILogin
+    var label = ""
+
+    var body: some View {
+        HStack(spacing: 10.z) {
+            Image(systemName: icon).font(T.ui(12)).foregroundStyle(T.text3)
+            Text(title).font(T.ui(12, .medium)).foregroundStyle(T.text2)
+            Text(detail).font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1)
+            Spacer()
+            LoginButton(login: login, label: label, small: true)
+        }
+        .padding(.horizontal, 20.z).frame(height: 40.z)
+        .background(T.raised.opacity(0.55))
+        .overlay(alignment: .bottom) { Rectangle().fill(T.line).frame(height: 1) }
+    }
+}
+
+/// Which of a feed's watched profiles, regions or teams its page shows (all, or one); Settings picks the list.
+struct FeedPicker: View {
+    struct Choice { let id: String, label: String, chip: String }
+    @Environment(AppModel.self) var model
+    let title: String
+    /// The kind in Title Case ("Profiles"): the menu's All item, and its own Settings item.
+    let all: String
+    let icon: String
+    @Binding var selection: String
+    let help: String
+    let query: String
+    let choices: [Choice]
+
+    var body: some View {
+        let current = choices.first { $0.id == selection }
+        Menu {
+            Section(title) {
+                Button { selection = "" } label: { if current == nil { Label("All \(all)", systemImage: "checkmark") } else { Text("All \(all)") } }
+                ForEach(choices, id: \.id) { c in
+                    Button { selection = c.id } label: { if c.id == current?.id { Label(c.label, systemImage: "checkmark") } else { Text(c.label) } }
+                }
+            }
+            Button { model.openSettings(.sources, query: query) } label: { Label("\(all) in Settings…", systemImage: "gearshape") }
+        } label: {
+            PickerChip(text: current?.chip ?? "All \(all.lowercased())") { Image(systemName: icon).font(T.ui(11, .medium)) }
+        }
+        .chipMenu()
+        .help(help)
+    }
+}
+
 struct LoginButton: View {
     @Environment(AppModel.self) var model
     let login: CLILogin
@@ -364,7 +417,7 @@ struct AWSRegionsRow: View {
             } label: {
                 SelectFace(text: watched.count > 2 ? "\(watched.count) regions" : watched.joined(separator: ", "), hover: hover.v) { Image(systemName: "globe").font(T.ui(11, .medium)) }
             }
-            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().hoverBox(hover)
+            .chipMenu().hoverBox(hover)
         }
     }
 

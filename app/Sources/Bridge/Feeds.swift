@@ -194,14 +194,23 @@ struct VercelView: View {
             PageHeader(title: "Vercel", subtitle: feed["signedIn"].bool ? feed["user"].nonEmpty.map { "@\($0)" } ?? "" : "", icon: SourceKind.vercel.icon) { actions }
             ErrorBar(id: "vercel")
             ErrorBar(id: "vercel.blocked")
-            if feed["signedIn"].bool { ForEach(teams.filter { $0["needsSso"].bool }, id: \.self) { VercelSSOBar(team: $0) } }
+            // A watched team that enforces SAML SSO the CLI's login hasn't signed in to; the other teams keep reading.
+            if feed["signedIn"].bool {
+                ForEach(teams.filter { $0["needsSso"].bool }, id: \.self) { t in
+                    SignInBar(icon: "lock", title: "\(t["name"].string) needs SSO", detail: "It enforces SAML, and this login hasn't signed in to it",
+                              login: model.ssoLogin(t), label: "Log in with SSO")
+                }
+            }
             content
         }
     }
 
     @ViewBuilder var actions: some View {
         if feed["signedIn"].bool {
-            if teams.count > 1 { VercelTeamPicker(teams: teams, team: $team) }
+            if teams.count > 1 {
+                FeedPicker(title: "Vercel Team", all: "Teams", icon: "person.2", selection: $team, help: "Show one team's deployments", query: "vercel",
+                           choices: teams.map { FeedPicker.Choice(id: $0["slug"].string, label: $0["name"].string, chip: $0["name"].string) })
+            }
             SlidingTabs(tabs: [
                 .init(id: "all", label: "All"),
                 .init(id: "preview", label: "Preview"),
@@ -237,51 +246,6 @@ struct VercelView: View {
                 }
             }
         }
-    }
-}
-
-/// A watched team that enforces SAML SSO the CLI's login hasn't signed in to; the other teams keep reading.
-struct VercelSSOBar: View {
-    @Environment(AppModel.self) var model
-    let team: JSON
-
-    var body: some View {
-        HStack(spacing: 10.z) {
-            Image(systemName: "lock").font(T.ui(11.5)).foregroundStyle(T.text3)
-            Text("\(team["name"].string) needs SSO").font(T.ui(12, .medium)).foregroundStyle(T.text2)
-            Text("It enforces SAML, and this login hasn't signed in to it").font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1)
-            Spacer()
-            LoginButton(login: model.ssoLogin(team), label: "Log in with SSO", small: true)
-        }
-        .padding(.horizontal, 20.z).frame(height: 40.z)
-        .background(T.raised.opacity(0.55))
-        .overlay(alignment: .bottom) { Rectangle().fill(T.line).frame(height: 1) }
-    }
-}
-
-/// Which of the watched teams the Vercel page shows, like the GitHub page's account menu; Settings picks the teams.
-struct VercelTeamPicker: View {
-    @Environment(AppModel.self) var model
-    let teams: [JSON]
-    @Binding var team: String
-
-    var body: some View {
-        let current = teams.first { $0["slug"].string == team }
-        Menu {
-            Section("Vercel Team") {
-                Button { team = "" } label: { if current == nil { Label("All Teams", systemImage: "checkmark") } else { Text("All Teams") } }
-                ForEach(teams, id: \.self) { t in
-                    Button { team = t["slug"].string } label: {
-                        if t["slug"].string == team { Label(t["name"].string, systemImage: "checkmark") } else { Text(t["name"].string) }
-                    }
-                }
-            }
-            Button { model.openSettings(.sources, query: "vercel") } label: { Label("Teams in Settings…", systemImage: "gearshape") }
-        } label: {
-            PickerChip(text: current?["name"].string ?? "All teams") { Image(systemName: "person.2").font(T.ui(11, .medium)) }
-        }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
-        .help("Show one team's deployments")
     }
 }
 

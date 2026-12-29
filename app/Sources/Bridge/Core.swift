@@ -120,7 +120,7 @@ final class JSONRef {
 
 struct APIError: LocalizedError {
     let message: String
-    /// The answer it came with: a refusal's details (Share's `team`), else null.
+    /// The answer it came with: a refusal's details (Share's `needsSso`), else null.
     var body: JSON = .null
     var errorDescription: String? { message }
 }
@@ -189,10 +189,8 @@ enum API {
 /// Every frame the server writes is a single `event:` line then a single
 /// `data:` line, so a data line completes a frame.
 final class EventStream {
-    private var task: Task<Void, Never>?
-
     func start(_ onEvent: @escaping @MainActor (String, JSON) -> Void, onConnect: @escaping @MainActor (Bool) -> Void) {
-        task = Task.detached {
+        Task.detached {
             while !Task.isCancelled {
                 do {
                     var req = URLRequest(url: API.url("/api/events"))
@@ -243,12 +241,6 @@ enum Fmt {
     static func since(_ seconds: Double) -> String {
         let a = ago(seconds)
         return a.isEmpty ? "" : a == "now" ? "just now" : a.contains(" ") ? a : "\(a) ago"
-    }
-
-    /// "Checked just now" / "Checked 5m ago".
-    static func checked(_ seconds: Double) -> String {
-        let s = since(seconds)
-        return s.isEmpty ? "" : "Checked \(s)"
     }
 
     // Formatters are costly to make (each loads locale data) and these run
@@ -327,11 +319,7 @@ func showFolder(_ path: String) {
 
 /// Asks before unsaved edits to `name` are thrown away; true to discard them.
 @MainActor func confirmDiscard(_ name: String) -> Bool {
-    let a = NSAlert()
-    a.messageText = "Discard your changes to \(name)?"
-    a.addButton(withTitle: "Discard")
-    a.addButton(withTitle: "Keep editing")
-    return a.runModal() == .alertFirstButtonReturn
+    confirm("Discard your changes to \(name)?", button: "Discard", cancel: "Keep editing")
 }
 
 /// Selects a file or folder in its enclosing Finder window.

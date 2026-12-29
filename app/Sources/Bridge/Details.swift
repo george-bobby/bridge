@@ -169,11 +169,11 @@ struct PropertyRows: View {
                 .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
             }
             if !s.branch.isEmpty {
-                PropRow(label: "Branch") { CopyValue(text: s.branch, what: "Branch name") }
+                PropRow(label: "Branch") { CopyValue(text: s.branch) }
             }
             if let wt = task["meta"]["worktree"].nonEmpty {
                 PropRow(label: "Worktree") {
-                    CopyValue(text: wt, shown: (wt as NSString).lastPathComponent, what: "Worktree path", reveal: true)
+                    CopyValue(text: wt, shown: (wt as NSString).lastPathComponent, reveal: true)
                 }
                 let w = task["worktree"]
                 if !w.isNull && (w["dirty"].bool || w["unpushed"].int > 0) {
@@ -233,7 +233,6 @@ struct CopyValue: View {
     @Environment(AppModel.self) var model
     let text: String
     var shown: String? = nil
-    let what: String
     var reveal = false
     @StateObject private var hover = Box(false)
     @StateObject private var copied = Box(false)

@@ -206,6 +206,42 @@ struct ArchivedToggle: View {
 
 // MARK: - Popover pieces
 
+extension View {
+    /// A short picker's keys once it opens: ↑↓ move `hi` round the list, ↩ picks, esc closes.
+    func pickerKeys(_ hi: Box<Int>, count: Int, start: Int, focused: FocusState<Bool>.Binding, pick: @escaping (Int) -> Void, close: @escaping () -> Void) -> some View {
+        focusable()
+            .focusEffectDisabled()
+            .focused(focused)
+            .onKeyPress(.upArrow) { hi.v = (hi.v + count - 1) % count; return .handled }
+            .onKeyPress(.downArrow) { hi.v = (hi.v + 1) % count; return .handled }
+            .onKeyPress(.return) { pick(hi.v); return .handled }
+            .onKeyPress(.escape) { close(); return .handled }
+            .onAppear { hi.v = start; DispatchQueue.main.async { focused.wrappedValue = true } }
+    }
+}
+
+/// A project chip that opens the project list (Add project at its foot).
+struct ProjectPicker: View {
+    @Environment(AppModel.self) var model
+    let current: String
+    /// The chip's text; the project's name, else "Project".
+    var name: String? = nil
+    let pick: (String) -> Void
+    @StateObject private var open = Box(false)
+
+    var body: some View {
+        let p = model.project(current)
+        Button { open.v.toggle() } label: {
+            PickerChip(text: name ?? p?.name ?? "Project", open: open.v) { if let p { ProjectBadge(project: p, size: 14) } }
+        }
+        .buttonStyle(Pressable())
+        .popover(isPresented: $open.v, arrowEdge: .bottom) {
+            ProjectPanel(current: current) { id in open.v = false; pick(id) } add: { open.v = false; model.addProject() }
+                .environment(model)
+        }
+    }
+}
+
 struct PopLabel: View {
     let text: String
     init(_ text: String) { self.text = text }
@@ -316,7 +352,7 @@ struct ValueMenu: View {
             .overlay(RoundedRectangle(cornerRadius: 6.z).stroke(T.line, lineWidth: 1))
             .contentShape(Rectangle())
         }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        .chipMenu()
     }
 }
 

@@ -41,7 +41,6 @@ struct SkillsSettings: View {
     @StateObject private var agent = Box("")
     @StateObject private var query = Box("")
     @StateObject private var project = Box("")
-    @StateObject private var projectOpen = Box(false)
     @StateObject private var newOpen = Box(false)
     @StateObject private var editing = Box<SkillItem?>(nil)
 
@@ -106,17 +105,8 @@ struct SkillsSettings: View {
 
     /// Whose skills (yours, plus a project's), read again, and New skill.
     @ViewBuilder var actions: some View {
-        Button { projectOpen.v.toggle() } label: {
-            PickerChip(text: model.project(project.v).map { $0.root ? "Your skills" : $0.name } ?? "Your skills", open: projectOpen.v) {
-                if let p = model.project(project.v) { ProjectBadge(project: p, size: 14) }
-            }
-        }
-        .buttonStyle(Pressable())
-        .help("Your own skills, plus a project's skills when you pick one")
-        .popover(isPresented: $projectOpen.v, arrowEdge: .bottom) {
-            ProjectPanel(current: project.v) { id in projectOpen.v = false; project.v = id } add: { projectOpen.v = false; model.addProject() }
-                .environment(model)
-        }
+        ProjectPicker(current: project.v, name: model.project(project.v).map { $0.root ? "Your skills" : $0.name } ?? "Your skills") { project.v = $0 }
+            .help("Your own skills, plus a project's skills when you pick one")
         Button { newOpen.v = true } label: { Label("New skill", systemImage: "plus") }
             .buttonStyle(LButton(.primary, small: true))
             .popover(isPresented: $newOpen.v, arrowEdge: .bottom) {
@@ -198,12 +188,7 @@ struct SkillsSettings: View {
     }
 
     func delete(_ s: SkillItem) {
-        let a = NSAlert()
-        a.messageText = s.link.isEmpty ? "Delete the \(s.name) skill?" : "Remove the link to \(s.name)?"
-        a.informativeText = s.link.isEmpty ? "Its folder (\(s.shown)) moves to the Trash, so you can put it back from Finder." : "Only the link in \(s.shown) goes; the skill itself stays in \(s.link)."
-        a.addButton(withTitle: s.link.isEmpty ? "Move to Trash" : "Remove link")
-        a.addButton(withTitle: "Cancel")
-        guard a.runModal() == .alertFirstButtonReturn else { return }
+        guard confirm(s.link.isEmpty ? "Delete the \(s.name) skill?" : "Remove the link to \(s.name)?", s.link.isEmpty ? "Its folder (\(s.shown)) moves to the Trash, so you can put it back from Finder." : "Only the link in \(s.shown) goes; the skill itself stays in \(s.link).", button: s.link.isEmpty ? "Move to Trash" : "Remove link") else { return }
         Task {
             await model.act {
                 try await API.post("/api/customize/skills/delete", ["path": s.dir, "project": project.v])
@@ -563,12 +548,7 @@ struct PluginsSettings: View {
 
     func confirmRemove(_ p: JSON, agent: String, action: String) {
         let who = ["claude": "Claude Code", "codex": "Codex", "devin": "Devin"][agent] ?? agent
-        let a = NSAlert()
-        a.messageText = "\(action == "uninstall" ? "Uninstall" : "Remove") \(p["name"].string)?"
-        a.informativeText = "\(who) removes the plugin and what it adds: its skills, commands, hooks and MCP servers."
-        a.addButton(withTitle: action == "uninstall" ? "Uninstall" : "Remove")
-        a.addButton(withTitle: "Cancel")
-        guard a.runModal() == .alertFirstButtonReturn else { return }
+        guard confirm("\(action == "uninstall" ? "Uninstall" : "Remove") \(p["name"].string)?", "\(who) removes the plugin and what it adds: its skills, commands, hooks and MCP servers.", button: action == "uninstall" ? "Uninstall" : "Remove") else { return }
         // Devin removes by name (`remove`); the id only keeps same-named installs apart in the list.
         act(agent, action, p["remove"].nonEmpty ?? p["id"].string, key: p["id"].string, name: p["name"].string)
     }

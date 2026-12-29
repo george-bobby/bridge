@@ -158,7 +158,7 @@ struct SettingEntry {
         .init(pane: .sources, title: "Linear", words: "linear issues api key linear_api_key team tickets", query: "linear"),
         .init(pane: .sources, title: "Slack", words: "slack token mentions threads create app manifest", query: "slack"),
         .init(pane: .sources, title: "Vercel", words: "vercel deployments cli login teams sso", query: "vercel"),
-        .init(pane: .sources, title: "Share artifact pages to", words: "share artifact publish vercel team page gist link", query: "share artifact"),
+        .init(pane: .sources, title: "Share artifacts to", words: "share artifact publish vercel team page link", query: "share artifact"),
         .init(pane: .sources, title: "incident.io", words: "incident.io incidents api key", query: "incidents"),
         .init(pane: .sources, title: "Granola", words: "granola meeting notes api key granola_api_key", query: "granola"),
         .init(pane: .sources, title: "Datadog", words: "datadog monitors errors error tracking api application key site", query: "datadog"),
@@ -462,6 +462,13 @@ struct SRow<Control: View>: View {
     }
 }
 
+extension AppModel {
+    /// A harness switch in config.json: its saved value, saved again when flipped.
+    func harnessFlag(_ key: String) -> Binding<Bool> {
+        Binding(get: { self.config["harness"][key].bool }, set: { v in Task { await self.saveConfig(["harness": [key: v]]) } })
+    }
+}
+
 struct SToggle: View {
     @Binding var on: Bool
     var body: some View {
@@ -649,8 +656,7 @@ struct RestartBanner: View {
             Button("Restart") { Task { await model.restartServer() } }.buttonStyle(LButton(.primary))
         }
         .padding(14.z)
-        .background(RoundedRectangle(cornerRadius: 10.z, style: .continuous).fill(T.orange.opacity(0.07)))
-        .overlay(RoundedRectangle(cornerRadius: 10.z, style: .continuous).stroke(T.orange.opacity(0.3), lineWidth: 1))
+        .warningBox()
         .transition(.opacity)
     }
 }
@@ -693,13 +699,14 @@ struct GeneralSettings: View {
     static let walkthroughWords = "walkthroughs tour tips onboarding guide restart help first run"
 
     @ViewBuilder var theme: some View {
+        @Bindable var m = model
         if Prefs.hit(q, "appearance theme light dark mode system color") {
             SRow(title: "Theme") {
                 SlidingTabs(tabs: [
                     .init(id: "system", label: "System", icon: "circle.lefthalf.filled"),
                     .init(id: "light", label: "Light", icon: "sun.max"),
                     .init(id: "dark", label: "Dark", icon: "moon"),
-                ], selection: Binding(get: { model.appearance }, set: { v in model.appearance = v }))
+                ], selection: $m.appearance)
             }
         }
         if Prefs.hit(q, "appearance zoom in out actual size bigger smaller larger text font scale percent") {
@@ -731,20 +738,21 @@ struct GeneralSettings: View {
         }
         if days > 0, Prefs.hit(q, Self.cleanupWords) {
             SRow(title: "Remove their worktrees when safe", detail: "Only idle, clean, pushed worktrees Bridge created, with all PRs merged and no ignored files of their own. Keeps branches and chats.") {
-                SToggle(on: Binding(get: { h["autoArchiveCleanup"].bool }, set: { v in Task { await model.saveConfig(["harness": ["autoArchiveCleanup": v]]) } }))
+                SToggle(on: model.harnessFlag("autoArchiveCleanup"))
             }
         }
     }
 
     @ViewBuilder var reading: some View {
+        @Bindable var m = model
         if Prefs.hit(q, "jump latest message send scroll end follow chats transcript") {
             SRow(title: "Jump to the latest message when I send", detail: "Turn off to keep your place.") {
-                SToggle(on: Binding(get: { model.jumpOnSend }, set: { v in model.jumpOnSend = v }))
+                SToggle(on: $m.jumpOnSend)
             }
         }
         if Prefs.hit(q, Self.toolWords) {
             SRow(title: "Show tool calls in full", detail: "Turn off to group consecutive calls.") {
-                SToggle(on: Binding(get: { model.toolsInFull }, set: { v in model.toolsInFull = v }))
+                SToggle(on: $m.toolsInFull)
             }
         }
         if Prefs.hit(q, Self.suggestWords) { suggestions }
@@ -752,9 +760,8 @@ struct GeneralSettings: View {
     static let suggestWords = "prompt suggestions suggest next prompt autocomplete faded ghost text tab composer predict"
 
     @ViewBuilder var suggestions: some View {
-        let h = model.config["harness"]
         SRow(title: "Prompt suggestions", detail: "Tab accepts the agent’s suggestion. Uses plan quota.") {
-            SToggle(on: Binding(get: { h["suggest"].bool }, set: { v in Task { await model.saveConfig(["harness": ["suggest": v]]) } }))
+            SToggle(on: model.harnessFlag("suggest"))
         }
     }
     static let hideWords = "hide done chats finished pr pull request merged merges sidebar projects"
@@ -769,9 +776,10 @@ struct GeneralSettings: View {
     }
 
     @ViewBuilder var mac: some View {
+        @Bindable var m = model
         if Prefs.hit(q, "keep mac awake sleep idle caffeinate power") {
             SRow(title: "Keep the Mac awake", detail: "The display can still sleep.") {
-                SToggle(on: Binding(get: { model.keepAwake }, set: { v in model.keepAwake = v }))
+                SToggle(on: $m.keepAwake)
             }
         }
     }
@@ -807,8 +815,8 @@ struct NotificationSettings: View {
     }
 }
 
-/// Where Share publishes artifact pages (harness `artifactTeam`, server/share.js):
-/// a Vercel team the CLI's login sees; Markdown and Mermaid go to a gist.
+/// The Vercel team Share starts on for an artifact not shared yet (harness
+/// `artifactTeam`, server/share.js): one the CLI's login sees; Share's panel can pick another.
 struct ArtifactTeamRow: View {
     @Environment(AppModel.self) var model
     @StateObject private var hover = Box(false)
@@ -816,7 +824,7 @@ struct ArtifactTeamRow: View {
     var body: some View {
         let info = model.shareTargets[""] ?? .null, team = info["vercel"]["team"].string
         let name = info["vercel"]["teams"].array.first { $0["slug"].string == team }?["name"].string ?? team
-        SRow(title: "Share artifact pages to", detail: "Pages, images and PDFs go to this Vercel team, Markdown and Mermaid to a secret gist; anyone with the link can see them") {
+        SRow(title: "Share artifacts to", detail: "The Vercel team Share starts on for an artifact not shared yet; anyone with a shared link can open it") {
             Menu {
                 ForEach(info["vercel"]["teams"].array, id: \.self) { t in
                     Button { pick(t["slug"].string) } label: { if t["slug"].string == team { Label(t["name"].string, systemImage: "checkmark") } else { Text(t["name"].string) } }
@@ -1022,7 +1030,7 @@ struct SourceSettings: View {
         (.github, "github pull requests gh cli login checks default account accounts"),
         (.linear, "linear issues api key linear_api_key team tickets"),
         (.slack, "slack token slack_user_token mentions threads create app manifest"),
-        (.vercel, "vercel deployments cli login teams sso share artifact publish page gist"),
+        (.vercel, "vercel deployments cli login teams sso share artifact publish page link"),
         (.incidents, "incident.io incidents api key incident_api_key"),
         (.granola, "granola meeting notes api key granola_api_key only my private shared public"),
         (.datadog, "datadog monitors errors error tracking api application key site dd_api_key dd_app_key dd_site"),
@@ -1176,7 +1184,7 @@ struct GranolaMine: View {
         SRow(title: "Only my notes", detail: me.isEmpty
              ? "Hides notes others shared with you or posted to the workspace. Bridge matches note owners to git's user.email, which isn't set"
              : "Hides notes others shared with you or posted to the workspace: \(mine) of the last \(notes.count) are yours (\(me))") {
-            SToggle(on: Binding(get: { model.config["harness"]["granolaMine"].bool }, set: { v in Task { await model.saveConfig(["harness": ["granolaMine": v]]) } }))
+            SToggle(on: model.harnessFlag("granolaMine"))
         }
     }
 }

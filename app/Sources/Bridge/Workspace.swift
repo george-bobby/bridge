@@ -207,8 +207,7 @@ struct RestartCard: View {
         }
         .padding(10.z)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(RoundedRectangle(cornerRadius: 8.z, style: .continuous).fill(T.orange.opacity(0.07)))
-        .overlay(RoundedRectangle(cornerRadius: 8.z, style: .continuous).stroke(T.orange.opacity(0.3), lineWidth: 1))
+        .warningBox(radius: 8)
     }
 
     var detail: String {
@@ -451,7 +450,7 @@ struct ProjectFilterMenu: View {
             } label: {
                 HeaderPill(icon: "folder", text: model.projectFilter.flatMap { model.project($0)?.name } ?? "All projects", active: model.projectFilter != nil, chevron: true)
             }
-            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+            .chipMenu()
         }
     }
 }

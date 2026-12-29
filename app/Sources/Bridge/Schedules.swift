@@ -84,13 +84,7 @@ final class ScheduleStore: ObservableObject {
 
     /// Asks first; there's no undo.
     func delete(_ s: Schedule, model: AppModel) async -> Bool {
-        let a = NSAlert()
-        a.messageText = "Delete \u{201C}\(s.name)\u{201D}?"
-        a.informativeText = "It stops running. Chats and tasks it started stay."
-        a.addButton(withTitle: "Delete")
-        a.addButton(withTitle: "Cancel")
-        a.buttons.first?.hasDestructiveAction = true
-        guard a.runModal() == .alertFirstButtonReturn else { return false }
+        guard confirm("Delete \u{201C}\(s.name)\u{201D}?", "It stops running. Chats and tasks it started stay.", button: "Delete", destructive: true) else { return false }
         var ok = false
         await model.act {
             try await API.delete("/api/schedules/\(s.id)")
@@ -467,7 +461,6 @@ struct ScheduleSheet: View {
     @StateObject private var next = Box<[Double]>([])
     @StateObject private var problem = Box("")
     @StateObject private var busy = Box(false)
-    @StateObject private var projectOpen = Box(false)
     @FocusState private var promptFocused: Bool
 
     init(start: ScheduleDraft) { _d = StateObject(wrappedValue: Box(start)) }
@@ -549,16 +542,7 @@ struct ScheduleSheet: View {
     }
 
     var projectPicker: some View {
-        Button { projectOpen.v.toggle() } label: {
-            PickerChip(text: model.project(d.v.project)?.name ?? "Project", open: projectOpen.v) {
-                if let p = model.project(d.v.project) { ProjectBadge(project: p, size: 14) }
-            }
-        }
-        .buttonStyle(Pressable())
-        .popover(isPresented: $projectOpen.v, arrowEdge: .bottom) {
-            ProjectPanel(current: d.v.project) { id in projectOpen.v = false; d.v.project = id } add: { projectOpen.v = false; model.addProject() }
-                .environment(model)
-        }
+        ProjectPicker(current: d.v.project) { d.v.project = $0 }
     }
 
     var agentPicker: some View {

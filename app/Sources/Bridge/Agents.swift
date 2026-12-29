@@ -42,7 +42,6 @@ struct UsageWindow: Identifiable, Hashable {
     let j: JSON
     var id: String { j["id"].string }
     var label: String { j["label"].string }
-    var short: String { j["short"].string }
     var used: Double? { j["usedPct"].isNull ? nil : j["usedPct"].double }
     var resetsAt: Double? { j["resetsAt"].isNull ? nil : j["resetsAt"].double / 1000 }
     var duration: Double? { j["duration"].isNull ? nil : j["duration"].double }

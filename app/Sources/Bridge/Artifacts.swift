@@ -182,31 +182,33 @@ extension AppModel {
         return true
     }
 
-    /// Publishes it (a gist, or a page on Vercel; `to` nil for its kind's
-    /// default) and puts the link on the clipboard. `team` is the Vercel team
-    /// checked and asked about: true when the server's default has moved on
-    /// from it (nothing went up; the targets are read again to ask anew).
-    func shareArtifact(_ runId: String, _ a: Artifact, to: String? = nil, team: String? = nil) async -> Bool {
-        var body: [String: Any] = ["artifact": a.id, "to": to ?? ""]
-        if let team { body["team"] = team }
-        if a.format == "html", let copy = ArtifactDocument.standalone(a) { body["file"] = copy.path }
-        do {
-            let out = try await API.post("/api/runs/\(API.q(runId))/share", body)
-            let url = out["url"].string
-            copyToPasteboard(url)
-            say(out["updated"].bool ? "Updated, link copied: \(url)" : "Shared, link copied: \(url)")
-            await loadShareTargets(runId)
-        } catch let e as APIError where !e.body["team"].isNull {
-            // Asked again only about a team read just now: a failed read would only offer the refused one again.
-            guard await loadShareTargets(runId) else {
-                say("Couldn't read your Vercel teams again, so nothing was shared: \(e.localizedDescription)", bad: true)
-                return false
-            }
-            return true
-        } catch {
-            say(error.localizedDescription, bad: true)
+    /// Publishes it to Vercel team `team` (server/share.js): the page Open in
+    /// Browser shows (`ArtifactDocument.standalone`), an image or PDF as it
+    /// is. The link goes on the clipboard; answers it and whether it was the
+    /// artifact's link there already (updated in place).
+    func shareArtifact(_ runId: String, _ a: Artifact, team: String) async throws -> (url: String, updated: Bool) {
+        var body: [String: Any] = ["artifact": a.id, "team": team]
+        if ArtifactDocument.textual.contains(a.format) {
+            guard let copy = ArtifactDocument.standalone(a) else { throw APIError(message: "The file is gone") }
+            body["file"] = copy.path
         }
-        return false
+        let out = try await API.post("/api/runs/\(API.q(runId))/share", body)
+        let url = out["url"].string
+        copyToPasteboard(url)
+        sharedHere(runId, a.id, team: team, url: url)
+        await loadShareTargets(runId)
+        return (url, out["updated"].bool)
+    }
+
+    /// The link just published, in this chat's targets at once (the team now
+    /// `ready`), so the panel has it even when the read after it fails.
+    private func sharedHere(_ runId: String, _ id: String, team: String, url: String) {
+        guard let info = shareTargets[runId], !info.isNull else { return }
+        let mine = info["shares"][id]
+        let links = mine["links"].with(team, .str(url))
+        let shares = info["shares"].with(id, mine.with("team", .str(team)).with("links", links))
+        let teams = info["vercel"]["teams"].array.map { $0["slug"].string == team ? $0.with("ready", .bool(true)) : $0 }
+        shareTargets[runId] = info.with("shares", shares).with("vercel", info["vercel"].with("teams", .arr(teams)))
     }
 
     func closeArtifact(_ runId: String, _ id: String) {
@@ -464,6 +466,7 @@ struct ArtifactPane: View {
             IconButton(icon: "doc.on.doc", help: a.format == "image" ? "Copy image" : a.format == "pdf" ? "Copy PDF" : "Copy source") { copy(page.shownArtifact) }
                 .disabled(page.missing)
             ArtifactShareButton(artifact: a, runId: model.artifactSource(runId, a.id))
+                .id(a.id)
                 .disabled(page.missing)
             IconButton(icon: "safari", help: "Open in default browser") { model.openArtifactInBrowser(runId, a.id) }
                 .disabled(page.missing)
@@ -515,88 +518,238 @@ struct VersionPicker: View {
     }
 }
 
-/// Share: a click publishes to the artifact's default place (a secret gist
-/// for Markdown and Mermaid, Vercel for the rest) and copies the link; the
-/// menu picks another Vercel team, copies or opens the last link. Nothing
-/// leaves the Mac until then.
+/// Share: the button opens a panel (`ArtifactSharePanel`) that says where
+/// the artifact goes and who can open the link before anything leaves the
+/// Mac; only its Publish sends it. A publish runs on with the panel closed,
+/// its outcome then a toast.
 struct ArtifactShareButton: View {
     @Environment(AppModel.self) var model
     let artifact: Artifact
     let runId: String
-    @StateObject private var busy = Box(false)
-
-    var gist: Bool { ["markdown", "mermaid"].contains(artifact.format) }
-    var info: JSON { model.shareTargets[runId] ?? .null }
-    var link: String { info["shares"][artifact.id]["url"].string }
+    @StateObject private var open = Box(false)
+    @StateObject private var flow = ShareFlow()
 
     var body: some View {
-        let account = info["gist"]["account"].string, team = info["vercel"]["team"].string
-        Menu { items } label: { IconFace(icon: "square.and.arrow.up", spinning: busy.v) } primaryAction: { share(nil) }
-            .menuStyle(.borderlessButton).menuIndicator(.visible).fixedSize()
-            .help(gist ? "Share as a secret gist\(account.isEmpty ? "" : " on \(account)"): anyone with the link can see it" : "Share on Vercel\(team.isEmpty ? "" : " (\(teamName(team)))"): anyone with the link can see it")
+        IconButton(icon: "square.and.arrow.up", help: "Share on Vercel", spinning: flow.phase == .publishing, on: open.v) { open.v.toggle() }
+            .popover(isPresented: $open.v, arrowEdge: .bottom) {
+                ArtifactSharePanel(artifact: artifact, runId: runId, flow: flow, publish: publish) { open.v = false }
+                    .environment(model)
+            }
             .task(id: runId) { await model.loadShareTargets(runId) }
+            // Opened again: where things stand now, not how the last publish went.
+            .onChange(of: open.v) { if open.v, flow.phase != .publishing { flow.phase = .idle } }
     }
 
-    @ViewBuilder var items: some View {
-        Section("Anyone with the link can see it") {
-            if gist {
-                let account = info["gist"]["account"].string
-                Button { share("gist") } label: { Text(account.isEmpty ? "Secret Gist" : "Secret Gist on \(account)") }
-                    .disabled(!info["gist"]["error"].string.isEmpty)
-            } else {
-                ForEach(info["vercel"]["teams"].array, id: \.self) { t in
-                    let slug = t["slug"].string, sso = t["needsSso"].bool
-                    let title = sso ? "Vercel: \(t["name"].string), Needs SSO" : "Vercel: \(t["name"].string)"
-                    Button { share("vercel:\(slug)") } label: { if slug == info["vercel"]["team"].string { Label(title, systemImage: "checkmark") } else { Text(title) } }
-                        .disabled(sso)
-                }
-                if !info["vercel"]["error"].string.isEmpty { Text(info["vercel"]["error"].string) }
-            }
-        }
-        if !link.isEmpty {
-            Section {
-                Button { copyToPasteboard(link); model.say("Link copied") } label: { Label("Copy Link", systemImage: "link") }
-                Button { openURL(link) } label: { Label("Open Link", systemImage: "arrow.up.right") }
-            }
-        }
-    }
-
-    /// The Vercel team a share goes to: the one picked, else the default as
-    /// this tab last read it; nil for a gist. The server takes it only if it
-    /// is still where the share would go.
-    func team(_ to: String?) -> String? {
-        guard !gist, to != "gist" else { return nil }
-        return to.map { String($0.dropFirst(7)) } ?? info["vercel"]["team"].string
-    }
-
-    /// Asked before anything leaves: the first share to a team (it creates
-    /// Bridge's project there and opens it to anyone), and again when the
-    /// default moved on since this tab read it (`moved`).
-    func confirm(_ slug: String?, moved: Bool) -> Bool {
-        guard let slug else { return true }
-        let first = !(info["vercel"]["teams"].array.first { $0["slug"].string == slug }?["ready"].bool ?? false)
-        guard first || moved else { return true }
-        let a = NSAlert()
-        a.messageText = "Share to \(teamName(slug)) on Vercel?"
-        a.informativeText = [
-            moved ? "Pages now go to \(teamName(slug)): the default team changed since this tab loaded." : "",
-            first ? "This creates the project bridge-artifacts in \(teamName(slug)) and turns off its Vercel login, so anyone with the link can open this page and any other you share there." : "",
-        ].filter { !$0.isEmpty }.joined(separator: " ")
-        a.addButton(withTitle: "Share")
-        a.addButton(withTitle: "Cancel")
-        return a.runModal() == .alertFirstButtonReturn
-    }
-
-    func teamName(_ slug: String) -> String { info["vercel"]["teams"].array.first { $0["slug"].string == slug }?["name"].string ?? slug }
-
-    func share(_ to: String?, moved: Bool = false) {
-        let slug = team(to)
-        guard !busy.v, confirm(slug, moved: moved) else { return }
-        busy.v = true
+    func publish() {
+        let team = flow.team, a = artifact, run = runId
+        guard flow.phase != .publishing, !team.isEmpty else { return }
+        flow.phase = .publishing
         Task {
-            let changed = await model.shareArtifact(runId, artifact, to: to, team: slug)
-            busy.v = false
-            if changed { share(to, moved: true) }
+            do {
+                let out = try await model.shareArtifact(run, a, team: team)
+                flow.phase = .published(updated: out.updated)
+                if !open.v { model.say(out.updated ? "Updated, link copied: \(out.url)" : "Shared, link copied: \(out.url)") }
+            } catch {
+                flow.phase = .failed(error.localizedDescription, sso: (error as? APIError)?.body["needsSso"].bool ?? false)
+                if !open.v { model.say(error.localizedDescription, bad: true) }
+            }
+        }
+    }
+}
+
+/// One artifact's Share, kept while its tab shows it: the team picked and how the last publish went.
+@MainActor
+final class ShareFlow: ObservableObject {
+    enum Phase: Equatable {
+        case idle, publishing
+        case failed(String, sso: Bool)
+        case published(updated: Bool)
+    }
+
+    @Published var team = ""
+    @Published var phase = Phase.idle
+}
+
+/// Share's panel: the Vercel team (where this artifact went last, else
+/// Settings' default), who can open the link, what a first share to a team
+/// does, then Publish, its progress or error, and the link with Copy and Open.
+/// Publishing again updates the same link.
+struct ArtifactSharePanel: View {
+    @Environment(AppModel.self) var model
+    let artifact: Artifact
+    let runId: String
+    @ObservedObject var flow: ShareFlow
+    let publish: () -> Void
+    let close: () -> Void
+    @StateObject private var hover = Box(false)
+    /// A read of the targets in flight: with none and no targets, the read failed.
+    @StateObject private var reading = Box(true)
+
+    var info: JSON { model.shareTargets[runId] ?? .null }
+    var teams: [JSON] { info["vercel"]["teams"].array }
+    var picked: JSON? { teams.first { $0["slug"].string == flow.team } }
+    var name: String { picked?["name"].string ?? flow.team }
+    var link: String { info["shares"][artifact.id]["links"][flow.team].string }
+    var busy: Bool { flow.phase == .publishing }
+    var done: Bool { if case .published = flow.phase { return true } else { return false } }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14.z) {
+            HStack(spacing: 8.z) {
+                NavIcon(icon: SourceKind.vercel.icon, size: 13).foregroundStyle(T.text)
+                Text("Share on Vercel").font(T.ui(13.5, .semibold)).foregroundStyle(T.text)
+            }
+            if info.isNull && reading.v {
+                HStack(spacing: 8.z) {
+                    ProgressView().controlSize(.small.z)
+                    Text("Reading your Vercel teams…").font(T.ui(12.5)).foregroundStyle(T.text2)
+                }
+            } else if info.isNull {
+                retry("Couldn't read your Vercel teams from Bridge's server.")
+            } else if teams.isEmpty {
+                unavailable
+            } else {
+                form
+            }
+        }
+        .padding(16.z)
+        .frame(width: 400.z, alignment: .leading)
+        .background(T.raised)
+        .onChange(of: teams.map { $0["slug"].string }, initial: true) { pickDefault() }
+        .task { await read() }
+    }
+
+    func read(refresh: Bool = false) async {
+        reading.v = true
+        await model.loadShareTargets(runId, refresh: refresh)
+        reading.v = false
+    }
+
+    func retry(_ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 10.z) {
+            Text(text).font(T.ui(12.5)).foregroundStyle(T.text2).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("Try again") { Task { await read(refresh: true) } }.buttonStyle(LButton())
+            }
+        }
+    }
+
+    /// Where it goes first: the team this artifact went to last, else Settings' default.
+    func pickDefault() {
+        let slugs = teams.map { $0["slug"].string }
+        guard !slugs.contains(flow.team) else { return }
+        let last = info["shares"][artifact.id]["team"].string
+        flow.team = slugs.contains(last) ? last : info["vercel"]["team"].string
+    }
+
+    /// Vercel not signed in, its teams unreadable, or none at all.
+    var unavailable: some View {
+        let error = info["vercel"]["error"].string
+        return VStack(alignment: .leading, spacing: 10.z) {
+            Text(error.isEmpty ? "Your Vercel login has no team to share to." : error)
+                .font(T.ui(12.5)).foregroundStyle(T.text2).fixedSize(horizontal: false, vertical: true)
+            HStack(spacing: 8.z) {
+                Spacer()
+                Button("Try again") { Task { await read(refresh: true) } }.buttonStyle(LButton())
+                Button("Vercel settings") { close(); model.openSettings(.sources, query: "vercel") }.buttonStyle(LButton(.primary))
+            }
+        }
+    }
+
+    var form: some View {
+        VStack(alignment: .leading, spacing: 14.z) {
+            field("Team") { teamMenu }
+            field("Who can open it") {
+                VStack(alignment: .leading, spacing: 2.z) {
+                    Label("Anyone with the link", systemImage: "globe").font(T.ui(12.5, .medium)).foregroundStyle(T.text).labelStyle(ButtonLabel())
+                    Text("Its address can't be guessed, and it isn't listed or indexed.").font(T.ui(11.5)).foregroundStyle(T.text3).fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            if !link.isEmpty { field("Link") { linkBox } }
+            notice
+            status
+            HStack(spacing: 8.z) {
+                Spacer()
+                Button(done ? "Done" : "Cancel") { close() }.buttonStyle(LButton())
+                Button(link.isEmpty ? "Publish" : "Update link") { publish() }
+                    .buttonStyle(LButton(.primary))
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(busy || picked == nil || picked?["needsSso"].bool == true)
+            }
+        }
+    }
+
+    func field<V: View>(_ label: String, @ViewBuilder value: () -> V) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 12.z) {
+            Text(label).font(T.ui(12)).foregroundStyle(T.text3).frame(width: 96.z, alignment: .leading)
+            value().frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    var teamMenu: some View {
+        let fallback = info["vercel"]["team"].string
+        return Menu {
+            ForEach(teams, id: \.self) { t in
+                let slug = t["slug"].string, sso = t["needsSso"].bool
+                Button { flow.team = slug; flow.phase = .idle } label: {
+                    if slug == flow.team { Label(t["name"].string, systemImage: "checkmark") } else { Text(t["name"].string) }
+                    if sso { Text("Needs SSO") } else if slug == fallback { Text("Default") }
+                }
+                .disabled(sso)
+            }
+        } label: { SelectFace(text: name, hover: hover.v) }
+            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().hoverBox(hover)
+            .disabled(busy)
+    }
+
+    var linkBox: some View {
+        HStack(spacing: 4.z) {
+            Text(verbatim: link).font(T.mono(11.5)).foregroundStyle(T.text2).lineLimit(1).truncationMode(.middle).textSelection(.enabled)
+                .padding(.horizontal, 8.z).frame(maxWidth: .infinity, minHeight: 26.z, alignment: .leading)
+                .background(RoundedRectangle(cornerRadius: 6.z, style: .continuous).fill(T.panel))
+                .overlay(RoundedRectangle(cornerRadius: 6.z, style: .continuous).stroke(T.line, lineWidth: 1))
+            IconButton(icon: "doc.on.doc", help: "Copy link", size: B.small) { copyToPasteboard(link); model.say("Link copied") }
+            IconButton(icon: "arrow.up.right", help: "Open link", size: B.small) { openURL(link) }
+        }
+    }
+
+    /// What publishing does here: the first share to a team, a team that needs SSO, or the same link updated.
+    @ViewBuilder var notice: some View {
+        if picked?["needsSso"].bool == true {
+            note("\(name) needs SSO: log in to it in Settings › Feeds › Vercel before sharing there.", settings: true)
+        } else if picked?["ready"].bool != true {
+            note("First share to \(name): Bridge creates its bridge-artifacts project there and turns off its Vercel login, so this link and every other one shared to \(name) open for anyone who has them.")
+        } else if !link.isEmpty, flow.phase == .idle, artifact.format == "svg", !link.hasSuffix("/") {
+            note("Publishing again gives it a new link: an SVG now goes up as the page Bridge renders, so no script in it runs, and this link stops working.")
+        } else if !link.isEmpty, flow.phase == .idle {
+            note("Publishing again updates this link with the artifact as it is now.")
+        }
+    }
+
+    func note(_ text: String, settings: Bool = false) -> some View {
+        VStack(alignment: .leading, spacing: 6.z) {
+            Text(text).font(T.ui(12)).foregroundStyle(T.text2).fixedSize(horizontal: false, vertical: true)
+            if settings { LinkButton("Vercel settings") { close(); model.openSettings(.sources, query: "vercel") } }
+        }
+    }
+
+    @ViewBuilder var status: some View {
+        switch flow.phase {
+        case .idle: EmptyView()
+        case .publishing:
+            HStack(spacing: 6.z) {
+                ProgressView().controlSize(.mini.z)
+                Text("Publishing to \(name)…").font(T.ui(12)).foregroundStyle(T.text2)
+            }
+        case .published(let updated):
+            Label(updated ? "Updated, link copied" : "Published, link copied", systemImage: "checkmark.circle.fill")
+                .font(T.ui(12, .medium)).foregroundStyle(T.green).labelStyle(ButtonLabel())
+        case .failed(let message, let sso):
+            VStack(alignment: .leading, spacing: 4.z) {
+                Text(message).font(T.ui(12)).foregroundStyle(T.red).fixedSize(horizontal: false, vertical: true).textSelection(.enabled)
+                if sso { LinkButton("Vercel settings") { close(); model.openSettings(.sources, query: "vercel") } }
+            }
         }
     }
 }

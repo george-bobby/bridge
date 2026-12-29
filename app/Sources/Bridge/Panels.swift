@@ -99,13 +99,7 @@ struct MemoryView: View {
     }
 
     var projectPicker: some View {
-        Button { projectOpen.v.toggle() } label: {
-            PickerChip(text: model.project(model.memoryProject)?.name ?? "Project", open: projectOpen.v) {
-                if let p = model.project(model.memoryProject) { ProjectBadge(project: p, size: 14) }
-            }
-        }
-        .buttonStyle(Pressable())
-        .popover(isPresented: $projectOpen.v, arrowEdge: .bottom) { projectPanel }
+        ProjectPicker(current: model.memoryProject) { switchProject($0); model.memoryTab = "memories" }
     }
 
     /// A chat that reads this project's memory and proposes deletes, trims,
@@ -310,12 +304,7 @@ struct MemoryView: View {
     func discard() { post("discard", done: "Discarded") }
 
     func delete() {
-        let a = NSAlert()
-        a.messageText = "Delete \(name)?"
-        a.informativeText = "Every agent stops seeing it. This can't be undone."
-        a.addButton(withTitle: "Delete")
-        a.addButton(withTitle: "Cancel")
-        if a.runModal() == .alertFirstButtonReturn { post("delete", done: "Deleted") }
+        if confirm("Delete \(name)?", "Every agent stops seeing it. This can't be undone.", button: "Delete") { post("delete", done: "Deleted") }
     }
 }
 
@@ -337,10 +326,7 @@ struct MemoryProposalRow: View {
             summary
             controls
         }
-        .padding(18.z)
-        .background(RoundedRectangle(cornerRadius: 12.z, style: .continuous).fill(T.raised.opacity(0.45)))
-        .overlay(RoundedRectangle(cornerRadius: 12.z, style: .continuous).stroke(T.line, lineWidth: 1))
-        .padding(.horizontal, 20.z).padding(.top, 14.z)
+        .inboxCard()
         .disabled(busy.v)
     }
 
@@ -491,14 +477,7 @@ struct MemoryTypePanel: View {
         .padding(5.z)
         .frame(width: 420.z)
         .background(T.raised)
-        .focusable()
-        .focusEffectDisabled()
-        .focused($focused)
-        .onKeyPress(.upArrow) { hi.v = (hi.v + all.count - 1) % all.count; return .handled }
-        .onKeyPress(.downArrow) { hi.v = (hi.v + 1) % all.count; return .handled }
-        .onKeyPress(.return) { pick(all[hi.v]); return .handled }
-        .onKeyPress(.escape) { close(); return .handled }
-        .onAppear { hi.v = current.flatMap { all.firstIndex(of: $0) } ?? 0; DispatchQueue.main.async { focused = true } }
+        .pickerKeys(hi, count: all.count, start: current.flatMap { all.firstIndex(of: $0) } ?? 0, focused: $focused, pick: { pick(all[$0]) }, close: close)
     }
 }
 

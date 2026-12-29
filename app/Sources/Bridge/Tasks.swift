@@ -11,7 +11,6 @@ import SwiftUI
 struct AgentTask: Identifiable, Hashable {
     let j: JSON
     var id: String { j["id"].string }
-    var toolUseId: String { j["toolUseId"].string }
     /// The server keeps Claude's own kind: `bash` (a background command or a
     /// Monitor), `agent` (a subagent), or another it names (a workflow).
     var isAgent: Bool { j["type"].string.contains("agent") }

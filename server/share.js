@@ -1,23 +1,24 @@
 /**
- * Sharing an artifact: the tab's Share, and only on a click there. The route is
- * the app's (not in policy.js BRIDGE_WRITES), so no session publishes anything:
- * an artifact stays on this Mac until you share it.
+ * Sharing an artifact: the tab's Share panel, and only on a click of its
+ * Publish. The route is the app's (not in policy.js BRIDGE_WRITES), so no
+ * session publishes anything: an artifact stays on this Mac until you share it.
  *
- * Markdown and Mermaid go up as a secret gist on gh's active account (GitHub
- * renders both; Mermaid inside a ```mermaid block). Pages, SVG, images and PDFs
- * go to Vercel through the vercel CLI's own login: one project per team,
- * `bridge-artifacts`, each artifact under an unguessable path of its production
- * domain. Vercel Authentication on that project would keep the link to the
- * team, so a share turns it off for that project (and says so when the team
- * won't allow it). Sharing again updates the same link: a new revision of the
- * gist, a redeploy behind the same domain.
+ * Every artifact goes to Vercel through the vercel CLI's own login: one project
+ * per team, `bridge-artifacts`, each artifact under an unguessable path of its
+ * production domain. What goes up is what Open in Browser shows: the app's
+ * rendered page (ArtifactDocument.standalone, its CSP and colors in) for HTML,
+ * SVG, Mermaid and Markdown, an image or PDF as it is. The site's root and
+ * `a/` are blank pages, so no listing names the other artifacts shared there,
+ * and every response asks not to be indexed or sent as a referrer. Vercel
+ * Authentication on that project would keep the link to the team, so a share
+ * turns it off for that project (and says so when the team won't allow it).
+ * Sharing again updates the same link: a redeploy behind the same domain.
  */
 
 const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const crypto = require("crypto");
-const { execFile } = require("child_process");
 
 const env = require("./env");
 const store = require("./store");
@@ -25,13 +26,14 @@ const tasks = require("./tasks");
 const logins = require("./logins");
 
 const PROJECT = "bridge-artifacts";
-const GIST = new Set(["markdown", "mermaid"]);
+/** Shared as the app's rendered page; images and PDFs go up as they are. */
+const RENDERED = new Set(["html", "svg", "mermaid", "markdown"]);
 const SLUG = /^[a-z0-9][a-z0-9-]{0,63}$/;
 
 const sharesFile = (runId) => path.join(tasks.paths(runId).dir, "shares.json");
 /** What a team's project deploys: every artifact shared to it, `a/<key>/<file>`. Bridge's own, outside every chat's folder. */
 const siteDir = (team) => path.join(env.dataDir, "shares", team);
-/** The Open in Browser / Share copy the app writes (ArtifactDocument.standalone): HTML with Bridge's colors and CSP in. */
+/** The Open in Browser copies the app writes (ArtifactDocument.standalone), one folder per artifact id. */
 const appCopies = () => path.join(os.homedir(), "Library", "Caches", "Bridge", "artifacts");
 
 const read = (f, fallback) => {
@@ -42,39 +44,6 @@ const read = (f, fallback) => {
   }
 };
 
-/** A CLI's error in one line, without its boxes and colors. */
-const words = (text) =>
-  String(text || "")
-    .replace(/\x1b\[[0-9;]*[A-Za-z]/g, "")
-    .split("\n")
-    .map((l) => l.replace(/[│╭╮╰╯─▲]/g, "").trim())
-    .filter((l) => l && !/^Error:?$/.test(l))
-    .join(" ")
-    .replace(/^Error:\s*/i, "")
-    .slice(0, 300);
-
-function run(bin, args, { cwd = os.homedir(), strip = [], timeout = 60_000 } = {}) {
-  const e = env.childEnv();
-  for (const k of strip) delete e[k];
-  return new Promise((resolve, reject) =>
-    execFile(bin, args, { cwd, env: e, timeout, maxBuffer: 20e6 }, (err, stdout, stderr) => {
-      if (!err) return resolve(String(stdout));
-      if (err.code === "ENOENT") return reject(new Error(`${path.basename(bin)} isn't installed`));
-      reject(new Error(words(stderr) || words(stdout) || (err.killed ? `${path.basename(bin)} took too long` : `${path.basename(bin)} failed`)));
-    }),
-  );
-}
-
-/* --------------------------------------------------------------- gh */
-
-/** gh as its active account: no token from the environment stands in for it. */
-const gh = (args) => run(process.env.BRIDGE_GH || env.ghBin(), args, { strip: ["GH_TOKEN", "GITHUB_TOKEN"] });
-
-/** The account the gist goes up as: asked of gh the way the gist is made (a GH_TOKEN in the server's environment would name another). */
-const ghLogin = () => gh(["api", "user", "--jq", ".login"]).then((s) => s.trim(), () => "");
-
-/* ----------------------------------------------------------- vercel */
-
 /** The vercel CLI on its own login (logins.js: never VERCEL_TOKEN, CI so a team needing SAML SSO fails instead of opening a browser). */
 const vc = (args, opts) => logins.run("vercel", args, opts);
 const vcJson = async (args, opts) => JSON.parse(await vc(args, opts));
@@ -82,25 +51,33 @@ const ssoError = (e) => /saml|re-?authenticat/i.test(String(e.message || e));
 
 /* ---------------------------------------------------------- targets */
 
-const DEMO_TARGETS = { gist: { account: "alex-rivera" }, vercel: { teams: [{ slug: "alex-rivera", name: "Alex Rivera" }, { slug: "acme", name: "Acme" }], team: "alex-rivera" } };
+/** The demo's Vercel teams (server/demo.js `VERCEL_TEAMS`), your own first by default. */
+const DEMO_TEAMS = { teams: [{ slug: "acme", name: "Acme" }, { slug: "acme-labs", name: "Acme Labs" }, { slug: "alex-riveras-projects", name: "alex-rivera's projects", own: true }] };
 
 let memo = { at: 0, value: null };
 
+/** `ready`: an artifact went up to the team before (its project exists and is open); Share says what a first one does. */
+const ready = (slug) => {
+  try {
+    return fs.readdirSync(path.join(siteDir(slug), "a"), { withFileTypes: true }).some((e) => e.isDirectory());
+  } catch {
+    return false;
+  }
+};
+
 /**
- * Where a share can go: gh's active account for gists, and the Vercel teams
- * the CLI's login sees (a team that enforces SAML SSO the login hasn't signed
- * in to is `needsSso`), with the one pages go to by default: Settings'
- * (harness `artifactTeam`), else your own.
+ * Where a share can go: the Vercel teams the CLI's login sees (a team that
+ * enforces SAML SSO the login hasn't signed in to is `needsSso`), with the
+ * one Share starts on for an artifact not shared yet: Settings' (harness
+ * `artifactTeam`), else your own.
  */
 async function targets({ refresh = false } = {}) {
-  if (env.demo) return DEMO_TARGETS;
-  if (!refresh && memo.value && Date.now() - memo.at < 5 * 60_000) return memo.value;
-  const [gist, vercel] = await Promise.all([
-    ghLogin().then((account) => (account ? { account } : { error: "gh isn't signed in" })),
-    vercelTeams().catch((e) => ({ error: e.message })),
-  ]);
-  memo = { at: Date.now(), value: { gist, vercel } };
-  return memo.value;
+  if (!env.demo && (refresh || !memo.value || Date.now() - memo.at >= 5 * 60_000)) memo = { at: Date.now(), value: await vercelTeams().catch((e) => ({ error: e.message })) };
+  const found = env.demo ? DEMO_TEAMS : memo.value;
+  if (found.error) return { vercel: { error: found.error } };
+  const chosen = store.readConfig().harness.artifactTeam;
+  const team = (found.teams.find((t) => t.slug === chosen) || found.teams.find((t) => t.own) || found.teams[0] || {}).slug || "";
+  return { vercel: { teams: found.teams.map(({ slug, name, needsSso }) => ({ slug, name, ...(needsSso ? { needsSso: true } : {}), ...(ready(slug) ? { ready: true } : {}) })), team } };
 }
 
 async function vercelTeams() {
@@ -116,112 +93,117 @@ async function vercelTeams() {
       ),
     ),
   );
-  const chosen = store.readConfig().harness.artifactTeam;
-  const team = (teams.find((t) => t.slug === chosen) || teams.find((t) => t.own) || teams[0] || {}).slug || "";
-  // `ready`: Bridge has published to it before (its project exists and is open); the app asks once before the first.
-  const ready = (slug) => fs.existsSync(siteDir(slug));
-  return { teams: teams.map(({ slug, name, needsSso }) => ({ slug, name, ...(needsSso ? { needsSso: true } : {}), ...(ready(slug) ? { ready: true } : {}) })), team };
+  return { teams };
 }
 
 /* ---------------------------------------------------------- publish */
 
 const chain = new Map(); // team -> the deploy in flight: one at a time per site
-const slugOf = (s) => String(s || "artifact").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 60) || "artifact";
 
-/** A chat's shared links, by artifact id: { url, to, at }. */
-const shares = (runId) => {
-  const all = read(sharesFile(runId), {});
-  return Object.fromEntries(Object.entries(all).map(([id, s]) => [id, { url: s.url, to: s.to, at: s.at }]));
-};
-
-/**
- * Publishes artifact `id` of chat `runId` to `to` ("gist", "vercel:<team>",
- * or "" for its kind's default) and answers { url, to, updated }. `file` is
- * the app's standalone copy of an HTML page (its colors and CSP in); else the
- * artifact's own file goes up. `team` is the Vercel team the app checked (and
- * asked about, before its first share; "" when it knew none): when a page
- * would go elsewhere, nothing goes up and the error's `team` names where.
- */
-async function publish(runId, id, { to = "", team = null, file = "" } = {}) {
-  const run = store.loadRun(runId);
-  const step = run && (run.messages || []).flatMap((m) => m.steps || []).filter((s) => s.kind === "artifact" && s.id === id).pop();
-  if (!step) throw new Error("no such artifact");
-  if (!fs.existsSync(step.path)) throw new Error("the artifact's file is gone");
-  const gist = GIST.has(step.format);
-  // Vercel's teams that couldn't be read are that error, never a "changed" team to ask about.
-  const found = to || gist ? null : (await targets()).vercel || {};
-  if (found && found.error) throw new Error(found.error);
-  if (found && !found.team) throw new Error("there's no Vercel team to share to: pick one in Settings › Feeds › Vercel");
-  const dest = to || (gist ? "gist" : `vercel:${found.team || ""}`);
-  if (dest === "gist" ? !gist : !/^vercel:/.test(dest) || gist) throw new Error(gist ? "Markdown and Mermaid share as a gist" : "pages, SVG, images and PDFs share on Vercel");
-  if (team !== null && dest.startsWith("vercel:") && dest !== `vercel:${team}`) throw Object.assign(new Error(`pages now share to ${dest.slice(7) || "no team"}${team ? `, not ${team}` : ""}`), { team: dest.slice(7) });
-  // The app's copy only from its own folder; anything else is the artifact itself.
-  const source = file && path.resolve(file).startsWith(appCopies() + path.sep) && fs.existsSync(file) ? file : step.path;
-  const all = read(sharesFile(runId), {});
-  const mine = all[id] || {};
-  const before = dest === "gist" ? mine.gist : (mine.vercel || {})[dest.slice(7)];
-  const url = env.demo ? demoUrl(dest, id) : dest === "gist" ? await toGist(step, mine) : await toVercel(dest.slice(7), source, step, mine);
-  Object.assign(mine, { url, to: dest, at: Math.floor(Date.now() / 1000) });
-  all[id] = mine;
-  fs.mkdirSync(path.dirname(sharesFile(runId)), { recursive: true });
-  fs.writeFileSync(sharesFile(runId), JSON.stringify(all, null, 1));
-  return { url, to: dest, updated: !!before };
+/** A chat's shared links, by artifact id: each team's link and the team it went to last. */
+function shares(runId) {
+  const out = {};
+  for (const [id, s] of Object.entries(read(sharesFile(runId), {}))) {
+    const links = Object.fromEntries(Object.entries((s && s.vercel) || {}).filter(([, v]) => v && v.url).map(([team, v]) => [team, v.url]));
+    if (!Object.keys(links).length) continue;
+    const last = String(s.to || "").replace(/^vercel:/, "");
+    out[id] = { team: links[last] ? last : Object.keys(links)[0], at: s.at || 0, links };
+  }
+  return out;
 }
 
-const demoUrl = (dest, id) => (dest === "gist" ? `https://gist.github.com/alex-rivera/${crypto.createHash("sha1").update(id).digest("hex")}` : `https://bridge-artifacts-${dest.slice(7)}.vercel.app/a/${id}/`);
-
-/** A secret gist on gh's active account: Markdown as it is, Mermaid in a ```mermaid block; again, a new revision of it. */
-async function toGist(step, mine) {
-  const name = `${slugOf(step.title)}.md`;
-  const text = fs.readFileSync(step.path, "utf8");
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-gist-"));
-  const file = path.join(dir, name);
-  fs.writeFileSync(file, step.format === "mermaid" ? `\`\`\`mermaid\n${text.trim()}\n\`\`\`\n` : text);
+/** The app's rendered copy of artifact `id`: an .html file in that artifact's own folder of the app's copies, else "". */
+function appCopy(id, file) {
+  if (!file || path.extname(file).toLowerCase() !== ".html") return "";
   try {
-    if (mine.gist && mine.gist.id) {
-      const ok = await gh(["gist", "edit", mine.gist.id, "--filename", mine.gist.file, file]).then(() => true, () => false);
-      if (ok) return mine.gist.url;
-    }
-    const url = (await gh(["gist", "create", file, "--desc", step.title])).trim().split("\n").pop();
-    mine.gist = { id: url.split("/").pop(), url, file: name };
-    return url;
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+    const real = fs.realpathSync(file);
+    return real.startsWith(fs.realpathSync(path.join(appCopies(), id)) + path.sep) && fs.statSync(real).isFile() ? real : "";
+  } catch {
+    return "";
   }
 }
 
 /**
+ * Publishes artifact `id` of chat `runId` to Vercel team `team` and answers
+ * { url, team, updated }. `file` is the app's rendered page of it (HTML, SVG,
+ * Mermaid, Markdown: the page Open in Browser shows), the only file taken
+ * from outside the chat; an image or PDF goes up as it is.
+ */
+async function publish(runId, id, { team = "", file = "" } = {}) {
+  const run = store.loadRun(runId);
+  const step = run && (run.messages || []).flatMap((m) => m.steps || []).filter((s) => s.kind === "artifact" && s.id === id).pop();
+  if (!step) throw new Error("no such artifact");
+  if (!fs.existsSync(step.path)) throw new Error("the artifact's file is gone");
+  if (!SLUG.test(team)) throw new Error("pick a Vercel team to share to");
+  const source = RENDERED.has(step.format) ? appCopy(id, file) : step.path;
+  if (!source) throw new Error("Bridge's rendered page of it is missing: share it from its tab in the app");
+  const all = read(sharesFile(runId), {});
+  const mine = all[id] || {};
+  const before = ((mine.vercel || {})[team] || {}).url;
+  const url = await toVercel(team, source, step, mine);
+  Object.assign(mine, { url, to: `vercel:${team}`, at: Math.floor(Date.now() / 1000) });
+  all[id] = mine;
+  fs.mkdirSync(path.dirname(sharesFile(runId)), { recursive: true });
+  fs.writeFileSync(sharesFile(runId), JSON.stringify(all, null, 1));
+  return { url, team, updated: before === url };
+}
+
+/** The site's root and `a/`: blank, so neither lists the keys under it. */
+const BLANK = "<!doctype html><meta charset=\"utf-8\"><meta name=\"robots\" content=\"noindex\"><title>Bridge</title>\n";
+/** Every response: kept out of search engines, and a link clicked in a page doesn't carry its address. */
+const CONFIG = { headers: [{ source: "/(.*)", headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }, { key: "Referrer-Policy", value: "no-referrer" }, { key: "X-Content-Type-Options", value: "nosniff" }] }] };
+
+/**
  * The team's bridge-artifacts project, redeployed with this artifact under
- * `a/<key>/` (a key kept per artifact, so its link stays). Vercel
+ * `a/<key>/` (a key kept per artifact, so its link stays; an SVG shared
+ * raw before moves from `a/<key>/<file>.svg` to the rendered page at
+ * `a/<key>/`, so its scripts never run on the site). Vercel
  * Authentication on the project is turned off, so the link opens for anyone.
+ * A first share that fails leaves nothing for the next deploy to publish.
+ * The demo builds the site and skips the CLI.
  */
 function toVercel(team, source, step, mine) {
-  if (!SLUG.test(team)) return Promise.reject(new Error("pick a Vercel team"));
   const job = (chain.get(team) || Promise.resolve()).catch(() => {}).then(async () => {
     const site = siteDir(team);
     mine.vercel = mine.vercel || {};
-    const key = (mine.vercel[team] || {}).key || crypto.randomBytes(12).toString("hex");
+    const known = (mine.vercel[team] || {}).key;
+    const key = known || crypto.randomBytes(12).toString("hex");
     const dir = path.join(site, "a", key);
-    fs.rmSync(dir, { recursive: true, force: true });
-    fs.mkdirSync(dir, { recursive: true });
-    const name = step.format === "html" ? "index.html" : path.basename(step.path);
-    fs.copyFileSync(source, path.join(dir, name));
-    const scope = ["--scope", team];
+    const name = RENDERED.has(step.format) ? "index.html" : path.basename(step.path);
+    const tail = name === "index.html" ? "" : encodeURIComponent(name);
     try {
-      await vc(["deploy", "--prod", "--yes", "--project", PROJECT, "--create-if-missing", ...scope], { cwd: site, timeout: 300_000 });
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.mkdirSync(dir, { recursive: true });
+      fs.copyFileSync(source, path.join(dir, name));
+      fs.writeFileSync(path.join(site, "index.html"), BLANK);
+      fs.writeFileSync(path.join(site, "a", "index.html"), BLANK);
+      fs.writeFileSync(path.join(site, "vercel.json"), `${JSON.stringify(CONFIG, null, 1)}\n`);
+      const host = env.demo ? await new Promise((r) => setTimeout(() => r(`${PROJECT}-${team}.vercel.app`), 1200)) : await deploy(team);
+      const url = `https://${host}/a/${key}/${tail}`;
+      mine.vercel[team] = { key, url };
+      return url;
     } catch (e) {
-      throw ssoError(e) ? Object.assign(new Error(`${team} needs SSO: sign in to it in Settings › Feeds › Vercel`), { needsSso: true }) : e;
+      if (!known) fs.rmSync(dir, { recursive: true, force: true });
+      throw e;
     }
-    await open(team);
-    const project = await vcJson(["api", `/v9/projects/${PROJECT}`, "--raw", ...scope]);
-    const aliases = (((project.targets || {}).production || {}).alias || []).filter((a) => a.endsWith(".vercel.app")).sort((a, b) => a.length - b.length);
-    if (!aliases.length) throw new Error(`deployed, but ${PROJECT} in ${team} has no production domain yet`);
-    const url = `https://${aliases[0]}/a/${key}/${name === "index.html" ? "" : encodeURIComponent(name)}`;
-    mine.vercel[team] = { key, url };
-    return url;
   });
   chain.set(team, job);
   return job;
+}
+
+/** Deploys the team's site to production, opens it to anyone, and answers its shortest .vercel.app domain. */
+async function deploy(team) {
+  const scope = ["--scope", team];
+  try {
+    await vc(["deploy", "--prod", "--yes", "--project", PROJECT, "--create-if-missing", ...scope], { cwd: siteDir(team), timeout: 300_000 });
+  } catch (e) {
+    throw ssoError(e) ? Object.assign(new Error(`${team} needs SSO: log in to it in Settings › Feeds › Vercel`), { needsSso: true }) : e;
+  }
+  await open(team);
+  const project = await vcJson(["api", `/v9/projects/${PROJECT}`, "--raw", ...scope]);
+  const aliases = (((project.targets || {}).production || {}).alias || []).filter((a) => a.endsWith(".vercel.app")).sort((a, b) => a.length - b.length);
+  if (!aliases.length) throw new Error(`deployed, but ${PROJECT} in ${team} has no production domain yet`);
+  return aliases[0];
 }
 
 /** Vercel Authentication or a password on the project keeps a link to the team: off, and checked. */

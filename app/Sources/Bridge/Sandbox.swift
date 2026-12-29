@@ -317,12 +317,15 @@ enum ArtifactDocument {
         s.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;").replacingOccurrences(of: ">", with: "&gt;").replacingOccurrences(of: "\"", with: "&quot;")
     }
 
-    /// The file Share and Open in Browser hand out: SVG, images and PDFs as
-    /// they are; HTML, Mermaid and Markdown as the page Bridge renders (its
-    /// colors and CSP in), written beside Bridge's caches. nil if the file is gone.
+    /// The file Share and Open in Browser hand out: images and PDFs as they
+    /// are; HTML, SVG, Mermaid and Markdown as the page Bridge renders (its
+    /// colors and CSP in, an SVG as an image, so no script in it runs),
+    /// written beside Bridge's caches in a folder of the artifact's own
+    /// (server/share.js takes no other). nil if the file is gone or unreadable.
     static func standalone(_ a: Artifact) -> URL? {
         guard FileManager.default.fileExists(atPath: a.path) else { return nil }
-        guard ["html", "mermaid", "markdown"].contains(a.format), let doc = build(a) else { return URL(fileURLWithPath: a.path) }
+        guard textual.contains(a.format) else { return URL(fileURLWithPath: a.path) }
+        guard let doc = build(a) else { return nil }
         let dir = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0].appendingPathComponent("Bridge/artifacts/\(a.id)", isDirectory: true)
         try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         let title = a.title.replacingOccurrences(of: "/", with: "-").trimmingCharacters(in: .whitespaces)
