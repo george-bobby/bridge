@@ -332,7 +332,25 @@ private struct TranscriptScroll: View {
     let selection: TranscriptSelection
     @ObservedObject var window: TranscriptWindow
 
+    // No scroll view until the chat is here, so it opens at its end (below).
     var body: some View {
+        if box.run.isNull {
+            Group {
+                if box.failed.isEmpty {
+                    ProgressView().controlSize(.small.z).frame(maxWidth: .infinity).padding(40.z)
+                } else {
+                    LoadError(title: "Couldn't load this chat", message: box.failed) { Task { await model.reloadRun(runId, hard: false) } }
+                        .frame(maxWidth: 460.z).padding(40.z).frame(maxWidth: .infinity)
+                }
+            }
+            .padding(.top, 28.z)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        } else {
+            transcript
+        }
+    }
+
+    @ViewBuilder var transcript: some View {
         let run = box.run, lo = box.from
         let messages = run["messages"].array
         let total = lo + messages.count
@@ -343,12 +361,7 @@ private struct TranscriptScroll: View {
         ScrollViewReader { proxy in
             ScrollView {
                 LazyVStack(alignment: .leading, spacing: 26.z) {
-                    if run.isNull && !box.failed.isEmpty {
-                        LoadError(title: "Couldn't load this chat", message: box.failed) { Task { await model.reloadRun(runId, hard: false) } }
-                            .frame(maxWidth: 460.z).padding(40.z).frame(maxWidth: .infinity)
-                    } else if run.isNull {
-                        ProgressView().controlSize(.small.z).frame(maxWidth: .infinity).padding(40.z)
-                    } else if messages.isEmpty {
+                    if messages.isEmpty {
                         let orchestrator = model.sessions.first { $0.id == runId }?.isOrchestrator ?? false
                         EmptyState(icon: orchestrator ? "point.3.connected.trianglepath.dotted" : "bubble.left", title: "No messages yet")
                     }
@@ -375,6 +388,12 @@ private struct TranscriptScroll: View {
             // stack never drew counted a guessed height of hundreds of points.
             .contentMargins(.top, 28.z, for: .scrollContent)
             .contentMargins(.bottom, 62.z, for: .scrollContent)
+            // Opens at the end, laying out the last rows first. Opened at the
+            // top and then scrolled down, it placed the end by its guess at
+            // every row above, thousands of points off with a long reply
+            // among them: the view sat past the last row, blank until a
+            // click, with `atBottom` true all the same.
+            .defaultScrollAnchor(.bottom, for: .initialOffset)
             .environment(\.transcriptSelection, selection)
             .background(SelectionAnchor(selection: selection))
             .background(WheelWatch(nav: nav))
