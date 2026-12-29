@@ -203,3 +203,27 @@ test("a bullet that only says there's nothing files nothing: in Open questions, 
   assert.equal(asking("Done.\n\nOpen questions: none.\n\nWant me to merge?"), "Want me to merge?");
   assert.equal(asking("## Open questions\n- None left.\n- Ship it?"), "Open questions\n- None left.\n- Ship it?");
 });
+
+test("a For-you bullet that is only a PR's follow-through is delegated; anything only you can do stays yours", () => {
+  const { delegated } = require("../server/tasks");
+  const theirs = [
+    "Re-run the `e2e` check on #212: it was cancelled with no runner, then merge #212 when it's green.",
+    "CI and merge: CI is running on `abc1234`; merge #88 with `--squash` once it's green.",
+    "Watch CI on 9f8e7d6 and merge #77 with --squash.",
+    "Rebase onto origin/main once #90 lands, then merge it.",
+    "Answer the bot threads on #64, then merge it.",
+  ];
+  const yours = [
+    "Merge #61 (squash), then run `npm run app` and `npm restart` to pick it up.",
+    "Once #181 merges: `npm run app` and `npm restart` to pick it up.",
+    "Sign the agent in to the docs server again: Settings › Servers › Sign in.",
+    "Get a code-owner approval on #300 (requested from the platform team).",
+    "Ask the team that runs the sign-in provider for a public client ID.",
+    "Add CACHE_TOKEN to .env.",
+    "Drag the sidebar's edge once in this build, then double-click it.",
+    "Merge #180 if you want it: CI is green. A server restart picks it up.",
+    "After deploy, run the backfill in production.",
+  ];
+  assert.deepEqual(theirs.filter(delegated), theirs);
+  assert.deepEqual(yours.filter(delegated), []);
+});

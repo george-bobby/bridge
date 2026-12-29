@@ -813,6 +813,14 @@ final class AppModel {
     }
 
     var drafts: [String: String] = [:]
+    /// What you've picked or written for each decision a chat waits on (Decide.swift), by `Decision.key`: kept across chat switches until it's sent.
+    var askDrafts: [String: AskDraft] = [:]
+    /// A decision to bring into view in its chat's composer (an Inbox row, a notification); the panel opens on it and clears this.
+    var askFocus: AskFocus? = nil
+    /// Chats whose decision panel is folded to its one-line head.
+    var askFolded: Set<String> = []
+    /// The decision each chat's panel is on, by run, when it waits on more than one.
+    var askShown: [String: String] = [:]
     /// Prompt suggestions as they arrive, by chat (Suggest.swift).
     var suggestions: [String: Suggestion] = [:]
     /// Replies whose suggestion was taken or waved off.
@@ -962,12 +970,18 @@ final class AppModel {
     /// Sessions waiting on you that no Inbox ask already stands for, so one
     /// wait is counted once; one relay is answering for you waits on relay.
     var needsSessions: [Session] {
-        let asked = Set((asks + relaying).map { $0["taskId"].string } + permissions.map { $0["runId"].string })
+        let asked = Set((asks + relaying).map { $0["taskId"].string } + permissions.map { $0["runId"].string } + chatAsks.map(\.id))
         return boardSessions.filter { $0.status == .needs && !asked.contains($0.id) }
+    }
+    /// Chats waiting on your answer to their questions or your review of their
+    /// plan, asked live or (Cursor's) left after the turn: Needs you's chat rows, newest first.
+    var chatAsks: [Session] {
+        sessions.filter { !$0.archived && Decision.tools.contains($0.j["ask"]["tool"].string) }
+            .sorted { $0.j["ask"]["askedAt"].double > $1.j["ask"]["askedAt"].double }
     }
     /// What needs you: Home's card, the Dock badge, the menu-bar dot. To-dos aren't blockers: they count on their own tab.
     /// A stuck turn no orchestrator has is: its chat goes nowhere until someone resumes it.
-    var needsCount: Int { needsSessions.count + asks.count + permissions.count + stuckForYou.count }
+    var needsCount: Int { needsSessions.count + asks.count + permissions.count + chatAsks.count + stuckForYou.count }
 
     /// Working right now: live and not waiting on you.
     var runningSessions: [Session] { boardSessions.filter { isLive($0) && $0.status != .needs } }
@@ -1887,7 +1901,7 @@ final class AppModel {
             if id == openId || paneRuns.contains(id) { scheduleRefresh(id, task: true) }
         // Relay marks what its orchestrator handles `notify: false`.
         case "ask" where notifyAsks && (d["notify"].isNull || d["notify"].bool):
-            notify(title: "\(d["who"].nonEmpty ?? "A session") needs you", body: d["summary"].nonEmpty ?? "Waiting on your answer", runId: d["runId"].string)
+            notify(title: "\(d["who"].nonEmpty ?? "A session") needs you", body: d["summary"].nonEmpty ?? "Waiting on your answer", runId: d["runId"].string, ask: d["ask"]["id"].string)
         case "outcome":
             let st = d["status"].string, todos = d["todos"].array.map(\.string)
             // A report's new to-dos ride on its notification, or go alone when it sends none (relay on): relay can't do them.
@@ -2540,14 +2554,15 @@ final class AppModel {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
     }
 
-    private func notify(title: String, body: String, runId: String, page: String = "", id: String = "") {
+    /// `ask`: the ask a click brings into view in its chat's composer (`openAsk`).
+    private func notify(title: String, body: String, runId: String, page: String = "", id: String = "", ask: String = "") {
         guard canNotify else { return }
         if NSApp.isActive, !runId.isEmpty, openId == runId { return }
         let c = UNMutableNotificationContent()
         c.title = title
         c.body = body
         c.sound = .default
-        c.userInfo = ["runId": runId, "page": page]
+        c.userInfo = ["runId": runId, "page": page, "askId": ask]
         UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id.isEmpty ? "ask-\(runId)" : id, content: c, trigger: nil))
     }
 

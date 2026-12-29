@@ -816,6 +816,7 @@ struct PaneContent: View {
                 TaskStrip(runId: run)
                 QueueStrip(runId: run)
                 ChatAsks(runId: run)
+                DecisionPanel(runId: run)
                 Composer(runId: run).tourAnchor(Tour.chat("chat.composer", run: run, model))
             }
             // A cached pane may have missed the result while another project was open.

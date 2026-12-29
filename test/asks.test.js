@@ -1,0 +1,112 @@
+/**
+ * server/asks.js: questions and plans in one shape whichever agent asks, and
+ * what an answer to Cursor's (after its turn) sends back.
+ *
+ *   node --test test/asks.test.js
+ */
+
+const test = require("node:test");
+const assert = require("node:assert");
+const asks = require("../server/asks");
+
+const cursorArgs = {
+  title: "Export cache choices",
+  questions: [
+    { id: "storage", prompt: "Where should checksums live?", promptMarkdown: "Where should **checksums** live?", options: [{ id: "table", label: "A new table (Recommended)" }, { id: "bucket", label: "The bucket's own checksum" }], allowMultiple: false },
+    { id: "backfill", prompt: "And existing files?", options: [{ id: "job", label: "A backfill job" }, { id: "lazy", label: "On next export" }], allowMultiple: true },
+  ],
+  runAsync: false,
+};
+
+test("Cursor's and Claude's questions read the same; only an option the agent marked is recommended", () => {
+  const [a, b] = asks.questions(cursorArgs);
+  assert.deepEqual(a, { id: "storage", question: "Where should **checksums** live?", header: "", multiSelect: false, options: [{ id: "table", label: "A new table (Recommended)", plain: "A new table", recommended: true }, { id: "bucket", label: "The bucket's own checksum" }] });
+  assert.equal(b.multiSelect, true);
+  assert.ok(b.options.every((o) => !o.recommended), "none marked, none recommended");
+  const [c] = asks.questions({ questions: [{ question: "Scope?", header: "Scope", multiSelect: false, options: [{ label: "CSV only", description: "Smallest" }, { label: "Every export", recommended: true }] }] });
+  assert.deepEqual(c, { id: "1", question: "Scope?", header: "Scope", multiSelect: false, options: [{ id: "1", label: "CSV only", description: "Smallest" }, { id: "2", label: "Every export", recommended: true }] });
+  assert.deepEqual(asks.questions({ questions: "nope" }), []);
+  assert.deepEqual(asks.questions(null), []);
+});
+
+test("a plan is lifted whole from the call's input, its title its name or first line", () => {
+  const plan = `# Cache the exports\n\n${"x".repeat(9000)}\nEND`;
+  const lifted = asks.lift("createPlan", { plan, todos: [] });
+  assert.equal(lifted.plan, plan);
+  assert.equal(lifted.title, "Cache the exports");
+  assert.equal(asks.lift("createPlan", { name: "Named", plan }).title, "Named");
+  const huge = asks.lift("ExitPlanMode", { plan: "y".repeat(asks.MAX.plan + 10) });
+  assert.equal(huge.plan.length, asks.MAX.plan);
+  assert.equal(huge.clipped, true);
+  assert.equal(asks.lift("Bash", { command: "ls" }), null);
+  assert.equal(asks.lift("askQuestion", cursorArgs).title, "Export cache choices");
+});
+
+test("a skipped question is unanswered; one Cursor got answers for isn't", () => {
+  assert.equal(asks.unanswered({ ok: true, result: '{"rejected":{"reason":"Questions skipped by the user"}}' }), true);
+  assert.equal(asks.unanswered({ ok: true, result: '{"success":{"answers":[]}}' }), false);
+  assert.equal(asks.unanswered({ ok: false, result: "boom" }), true);
+  assert.equal(asks.unanswered({ ok: true, result: "" }), true);
+});
+
+/** A finished Cursor reply: two questions skipped, a draft plan, a second plan. */
+function reply() {
+  const ask = (name, input) => ({ id: `m1-${name}`, tool: name, ...asks.lift(name, input), state: "asked" });
+  return {
+    id: "m1",
+    role: "assistant",
+    state: "done",
+    steps: [
+      { kind: "tool", name: "askQuestion", result: '{"rejected":{}}', ok: true, ask: ask("askQuestion", cursorArgs) },
+      { kind: "tool", name: "createPlan", result: '{"success":{}}', ok: true, ask: ask("createPlan", { plan: "# First draft" }) },
+      { kind: "tool", name: "createPlan", result: '{"success":{}}', ok: true, ask: ask("createPlan", { plan: "# Second draft\n\nDo it." }) },
+    ],
+  };
+}
+
+test("defer: one group of the skipped questions and the turn's last plan; an earlier plan is drafted over", () => {
+  const m = reply();
+  const p = asks.defer(m, { planning: true, at: 100 });
+  assert.deepEqual(p, { id: "m1-later", msgId: "m1", tool: "askQuestion", later: true, questions: 2, plan: true, summary: "Where should checksums live?", askedAt: 100 });
+  assert.deepEqual(m.steps.map((s) => [s.ask.id, s.ask.state]), [["m1-later", "pending"], ["m1-createPlan", "cancelled"], ["m1-later", "pending"]]);
+  // Not planning: the questions alone.
+  const n = reply();
+  assert.equal(asks.defer(n, { planning: false }).plan, false);
+  assert.equal(n.steps[2].ask.state, "asked");
+  // Nothing skipped, nothing planned: nothing waits.
+  const done = reply();
+  done.steps[0].result = '{"success":{}}';
+  assert.equal(asks.defer(done, { planning: false }), null);
+});
+
+test("reply: every question answered or nothing goes; answering a draft isn't approving it; a plan sent back needs words", () => {
+  const run = { messages: [reply()], pendingAsk: null };
+  run.pendingAsk = asks.defer(run.messages[0], { planning: true });
+  const g = asks.group(run);
+  assert.equal(g.steps.length, 2);
+  assert.throws(() => asks.reply(g, { behavior: "allow", answers: { storage: "A new table" } }, { planning: true }), /answer question 2 too: "And existing files\?"/);
+  assert.throws(() => asks.reply(g, { behavior: "deny" }), /answer the questions/);
+  const r = asks.reply(g, { behavior: "allow", answers: { "Where should **checksums** live?": "A new table", backfill: ["A backfill job", "On next export"] }, message: "Keep it small" }, { planning: true });
+  assert.equal(r.approve, false);
+  assert.equal(r.label, "answer");
+  assert.equal(
+    r.text,
+    "Answers to your questions (Export cache choices):\n\n1. Where should checksums live? [storage]\n   Answer: A new table\n2. And existing files? [backfill]\n   Answer: A backfill job; On next export\n\nAlso: Keep it small\n\nUpdate your plan with these answers and present it again. Don't build anything until I approve the plan.",
+  );
+  assert.deepEqual(r.steps.map(([s, state]) => [s.name, state]), [["askQuestion", "allowed"], ["createPlan", "cancelled"]]);
+
+  // The plan alone.
+  const only = { messages: [reply()] };
+  only.messages[0].steps[0].result = '{"success":{}}';
+  only.pendingAsk = asks.defer(only.messages[0], { planning: true });
+  const gp = asks.group(only);
+  assert.match(asks.reply(gp, { behavior: "allow" }).text, /^I approved your plan "Second draft"\. Build it now\.$/);
+  assert.equal(asks.reply(gp, { behavior: "allow" }).approve, true);
+  assert.throws(() => asks.reply(gp, { behavior: "deny", message: "  " }), /say what to change/);
+  assert.equal(asks.reply(gp, { behavior: "deny", message: "Smaller" }).text, "Change the plan before I approve it:\n\nSmaller\n\nPresent the revised plan when it's ready.");
+
+  // Closing settles only what's still pending.
+  asks.close(gp, "cancelled", "moved on");
+  assert.deepEqual(only.messages[0].steps.map((s) => s.ask.state), ["asked", "cancelled", "cancelled"]);
+  assert.equal(asks.group({ messages: only.messages, pendingAsk: { id: "x", later: true, msgId: "m1" } }), null, "an id with no steps is no group");
+});

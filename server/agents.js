@@ -275,7 +275,10 @@ function cursor() {
         if (key === "deleteToolCall") return [toolResult(ev.call_id, r.success ? `Deleted ${r.success.path || args.path || ""}` : cursorRefusal(r, args.path || ""), !r.success)];
         const ok = r.success || (!r.error && !r.failure);
         const body = (r.success && (r.success.stdout || r.success.content || r.success.output)) || (r.error && (r.error.message || r.error.stderr)) || JSON.stringify(r).slice(0, 4000);
-        return [toolResult(ev.call_id, typeof body === "string" ? body : JSON.stringify(body), !ok)];
+        // A question or plan says itself again whole as it completes: what the
+        // step lifts its questions and plan from (jobs.js, server/asks.js).
+        const again = (name === "askQuestion" || name === "createPlan") && Object.keys(args).length ? [toolUse(ev.call_id, name, input)] : [];
+        return [...again, toolResult(ev.call_id, typeof body === "string" ? body : JSON.stringify(body), !ok)];
       }
       return [];
     }
