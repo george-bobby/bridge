@@ -6,7 +6,9 @@
  *
  * An orchestrator's tab is Source Control for its project's checkout: the same
  * status plus the commit graph, fetch, pull and sync. Pull only fast-forwards
- * and push never forces, so none of these can drop anyone's work.
+ * and push never forces, so none of these can drop anyone's work. With the
+ * project's GitHub account (`account`), commits, remotes and gh run as it
+ * (accounts.gitEnv), never as another.
  */
 
 const fs = require("fs");
@@ -16,15 +18,15 @@ const env = require("./env");
 const accounts = require("./accounts");
 const { previews } = require("./previews");
 
-function git(args, cwd, timeout = 60000) {
+function git(args, cwd, timeout = 60000, extra = {}) {
   return new Promise((resolve, reject) =>
-    execFile("git", args, { cwd, timeout, maxBuffer: 32e6 }, (err, out, errOut) => (err ? reject(new Error(String(errOut || err.message).trim().split("\n").slice(-2).join(" "))) : resolve(String(out)))),
+    execFile("git", args, { cwd, timeout, maxBuffer: 32e6, env: { ...process.env, ...extra } }, (err, out, errOut) => (err ? reject(new Error(String(errOut || err.message).trim().split("\n").slice(-2).join(" "))) : resolve(String(out)))),
   );
 }
 
 const gh = (args, cwd, extra = {}) =>
   new Promise((resolve, reject) =>
-    execFile(env.ghBin(), args, { cwd, timeout: 60000, env: env.childEnv(extra) }, (err, out, errOut) =>
+    execFile(process.env.BRIDGE_GH || env.ghBin(), args, { cwd, timeout: 60000, env: env.childEnv(extra) }, (err, out, errOut) =>
       err ? reject(new Error(String(errOut || err.message).trim().split("\n").slice(-2).join(" "))) : resolve(String(out).trim()),
     ),
   );
@@ -104,33 +106,40 @@ async function diff(dir, file) {
   }
 }
 
-async function commit(dir, message) {
+async function commit(dir, message, account = null) {
   const msg = String(message || "").trim();
   if (!msg) throw new Error("a commit needs a message");
+  const as = await accounts.gitEnv(account, dir);
   await git(["add", "-A"], dir);
-  await git(["commit", "-m", msg], dir);
+  await git(["commit", "-m", msg], dir, 60000, as);
   return status(dir);
 }
 
-async function push(dir) {
+async function push(dir, account = null) {
   const branch = (await git(["rev-parse", "--abbrev-ref", "HEAD"], dir)).trim();
   if (!branch || branch === "HEAD") throw new Error("not on a branch");
-  await git(["push", "-u", "origin", branch], dir, 120000);
+  await git(["push", "-u", "origin", branch], dir, 120000, await accounts.gitEnv(account, dir, ["origin"]));
   return status(dir);
+}
+
+/** The remote a plain `git fetch` reads: the branch's upstream's, else origin. */
+async function upstreamRemote(dir) {
+  const branch = (await git(["symbolic-ref", "--quiet", "--short", "HEAD"], dir).catch(() => "")).trim();
+  return (branch && (await git(["config", "--get", `branch.${branch}.remote`], dir).catch(() => "")).trim()) || "origin";
 }
 
 /** Update the remote-tracking branches; touches no local branch or file. */
-async function fetchRemote(dir) {
-  await git(["fetch", "--quiet"], dir, 120000);
+async function fetchRemote(dir, account = null) {
+  await git(["fetch", "--quiet"], dir, 120000, await accounts.gitEnv(account, dir, [await upstreamRemote(dir)]));
   return status(dir);
 }
 
 /** Fast-forward to the upstream, never a merge commit or a rebase; git
  * refuses (and says why) when local changes or a diverged branch are in the way. */
-async function pull(dir) {
+async function pull(dir, account = null) {
   const upstream = (await git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], dir).catch(() => "")).trim();
   if (!upstream) throw new Error("this branch has no upstream to pull from");
-  await git(["fetch", "--quiet"], dir, 120000);
+  await git(["fetch", "--quiet"], dir, 120000, await accounts.gitEnv(account, dir, [await upstreamRemote(dir)]));
   await git(["merge", "--ff-only", "@{u}"], dir).catch((e) => {
     throw new Error(/Not possible to fast-forward|diverg/i.test(e.message) ? `can't fast-forward: ${upstream} and this branch have diverged` : e.message);
   });
@@ -138,10 +147,10 @@ async function pull(dir) {
 }
 
 /** VS Code's Sync: pull (fast-forward only), then push what's left. */
-async function sync(dir) {
+async function sync(dir, account = null) {
   let st = await status(dir);
-  if (st.upstream) st = await pull(dir);
-  if (st.unpushed > 0 || !st.upstream) st = await push(dir);
+  if (st.upstream) st = await pull(dir, account);
+  if (st.unpushed > 0 || !st.upstream) st = await push(dir, account);
   return st;
 }
 
@@ -189,15 +198,15 @@ async function show(dir, sha) {
   return (await git(["show", "--stat", "--patch", "--format=commit %H%nAuthor: %an <%ae>%nDate:   %ad%n%n%w(0,4,4)%B", sha], dir)).slice(0, 400_000);
 }
 
-/** `gh pr create` for the folder's branch; returns the PR URL. */
-async function openPr(dir, { title, body, draft }) {
+/** `gh pr create` for the folder's branch, as `account` when the project has one; returns the PR URL. */
+async function openPr(dir, { title, body, draft }, account = null) {
   // Non-interactive gh needs a title and a body; --fill supplies whichever is missing.
   const args = ["pr", "create"];
   if (!title || !body) args.push("--fill");
   if (title) args.push("--title", String(title));
   if (body) args.push("--body", String(body));
   if (draft) args.push("--draft");
-  const out = await gh(args, dir);
+  const out = await gh(args, dir, { ...(await accounts.gitEnv(account, dir, ["origin"])), ...(await accounts.ghEnv(account)) });
   const url = (out.match(/https:\/\/github\.com\/\S+\/pull\/\d+/) || [])[0];
   if (!url) throw new Error(out || "gh didn't return a PR link");
   return url;
@@ -291,8 +300,9 @@ function ghProblem(message, [, owner, repo, number], as) {
 
 /**
  * A PR's review state, checks and comments, by URL, read as `account` (the
- * chat's project's); with none, as gh's accounts in turn, its active one
- * first, as the GitHub page reads them all: the first that can see it.
+ * chat's project's) and no other, even when gh can't sign in as it; with
+ * none, as gh's accounts in turn, its active one first, as the GitHub page
+ * reads them all: the first that can see it.
  */
 async function activity(prUrl, { refresh = false, account = null } = {}) {
   const m = String(prUrl || "").match(PR_KEY);
@@ -307,17 +317,18 @@ async function activity(prUrl, { refresh = false, account = null } = {}) {
       throw new Error(ghProblem(e.message, m, login || (await others())[0] || "gh's active account"));
     }
   }
+  const pinned = login ? await accounts.ghEnv(account) : null;
   const key = m[0];
   const hit = activityCache.get(key);
-  if (!refresh && hit && Date.now() - hit.at < ACTIVITY_TTL) return hit.data;
+  if (!refresh && hit && hit.as === login && Date.now() - hit.at < ACTIVITY_TTL) return hit.data;
   const logins = login ? [login] : await others();
   const tries = logins.length ? logins : [""];
   let view = null;
   let extra = {};
   let failure = null; // [error, the account it came as]
   for (const l of tries) {
-    const token = l ? await accounts.tokenFor(l, host) : "";
-    extra = token ? { GH_TOKEN: token, GH_HOST: host } : {};
+    const token = !pinned && l ? await accounts.tokenFor(l, host) : "";
+    extra = pinned || (token ? { GH_TOKEN: token, GH_HOST: host } : {});
     try {
       view = await gh(["pr", "view", key, "--json", PR_JSON], undefined, extra);
       break;
@@ -345,7 +356,7 @@ async function activity(prUrl, { refresh = false, account = null } = {}) {
   ]);
   const data = { pr: shapeActivity(JSON.parse(view), Array.isArray(inline) ? inline : [], head) };
   for (const [k, v] of activityCache) if (Date.now() - v.at >= ACTIVITY_TTL) activityCache.delete(k);
-  activityCache.set(key, { at: Date.now(), data });
+  activityCache.set(key, { at: Date.now(), as: login, data });
   return data;
 }
 
