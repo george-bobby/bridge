@@ -193,9 +193,22 @@ extension AppModel {
             body["file"] = copy.path
         }
         let out = try await API.post("/api/runs/\(API.q(runId))/share", body)
-        copyToPasteboard(out["url"].string)
+        let url = out["url"].string
+        copyToPasteboard(url)
+        sharedHere(runId, a.id, team: team, url: url)
         await loadShareTargets(runId)
-        return (out["url"].string, out["updated"].bool)
+        return (url, out["updated"].bool)
+    }
+
+    /// The link just published, in this chat's targets at once (the team now
+    /// `ready`), so the panel has it even when the read after it fails.
+    private func sharedHere(_ runId: String, _ id: String, team: String, url: String) {
+        guard let info = shareTargets[runId], !info.isNull else { return }
+        let mine = info["shares"][id]
+        let links = mine["links"].with(team, .str(url))
+        let shares = info["shares"].with(id, mine.with("team", .str(team)).with("links", links))
+        let teams = info["vercel"]["teams"].array.map { $0["slug"].string == team ? $0.with("ready", .bool(true)) : $0 }
+        shareTargets[runId] = info.with("shares", shares).with("vercel", info["vercel"].with("teams", .arr(teams)))
     }
 
     func closeArtifact(_ runId: String, _ id: String) {
@@ -569,6 +582,8 @@ struct ArtifactSharePanel: View {
     let publish: () -> Void
     let close: () -> Void
     @StateObject private var hover = Box(false)
+    /// A read of the targets in flight: with none and no targets, the read failed.
+    @StateObject private var reading = Box(true)
 
     var info: JSON { model.shareTargets[runId] ?? .null }
     var teams: [JSON] { info["vercel"]["teams"].array }
@@ -584,11 +599,13 @@ struct ArtifactSharePanel: View {
                 NavIcon(icon: SourceKind.vercel.icon, size: 13).foregroundStyle(T.text)
                 Text("Share on Vercel").font(T.ui(13.5, .semibold)).foregroundStyle(T.text)
             }
-            if info.isNull {
+            if info.isNull && reading.v {
                 HStack(spacing: 8.z) {
                     ProgressView().controlSize(.small.z)
                     Text("Reading your Vercel teams…").font(T.ui(12.5)).foregroundStyle(T.text2)
                 }
+            } else if info.isNull {
+                retry("Couldn't read your Vercel teams from Bridge's server.")
             } else if teams.isEmpty {
                 unavailable
             } else {
@@ -599,7 +616,23 @@ struct ArtifactSharePanel: View {
         .frame(width: 400.z, alignment: .leading)
         .background(T.raised)
         .onChange(of: teams.map { $0["slug"].string }, initial: true) { pickDefault() }
-        .task { await model.loadShareTargets(runId) }
+        .task { await read() }
+    }
+
+    func read(refresh: Bool = false) async {
+        reading.v = true
+        await model.loadShareTargets(runId, refresh: refresh)
+        reading.v = false
+    }
+
+    func retry(_ text: String) -> some View {
+        VStack(alignment: .leading, spacing: 10.z) {
+            Text(text).font(T.ui(12.5)).foregroundStyle(T.text2).fixedSize(horizontal: false, vertical: true)
+            HStack {
+                Spacer()
+                Button("Try again") { Task { await read(refresh: true) } }.buttonStyle(LButton())
+            }
+        }
     }
 
     /// Where it goes first: the team this artifact went to last, else Settings' default.
@@ -618,7 +651,7 @@ struct ArtifactSharePanel: View {
                 .font(T.ui(12.5)).foregroundStyle(T.text2).fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 8.z) {
                 Spacer()
-                Button("Try again") { Task { await model.loadShareTargets(runId, refresh: true) } }.buttonStyle(LButton())
+                Button("Try again") { Task { await read(refresh: true) } }.buttonStyle(LButton())
                 Button("Vercel settings") { close(); model.openSettings(.sources, query: "vercel") }.buttonStyle(LButton(.primary))
             }
         }
@@ -687,6 +720,8 @@ struct ArtifactSharePanel: View {
             note("\(name) needs SSO: log in to it in Settings › Feeds › Vercel before sharing there.", settings: true)
         } else if picked?["ready"].bool != true {
             note("First share to \(name): Bridge creates its bridge-artifacts project there and turns off its Vercel login, so this link and every other one shared to \(name) open for anyone who has them.")
+        } else if !link.isEmpty, flow.phase == .idle, artifact.format == "svg", !link.hasSuffix("/") {
+            note("Publishing again gives it a new link: an SVG now goes up as the page Bridge renders, so no script in it runs, and this link stops working.")
         } else if !link.isEmpty, flow.phase == .idle {
             note("Publishing again updates this link with the artifact as it is now.")
         }

@@ -283,8 +283,8 @@ process.exit(1);`,
 
   const run = "t-page";
   const dir = "data/tasks/t-page/artifacts";
-  const files = { page: write(`${dir}/latency.html`, "<!doctype html><title>Latency</title><p>raw</p>"), doc: write(`${dir}/plan.md`, "# Rollout plan\n"), flow: write(`${dir}/flow.mmd`, "flowchart LR\n  a --> b\n"), pdf: write(`${dir}/scan.pdf`, "%PDF-1.4") };
-  const steps = Object.fromEntries(["page", "flow", "pdf"].map((k) => [k, artifacts.step({ runId: run, messages: [] }, { path: files[k] })]));
+  const files = { page: write(`${dir}/latency.html`, "<!doctype html><title>Latency</title><p>raw</p>"), doc: write(`${dir}/plan.md`, "# Rollout plan\n"), flow: write(`${dir}/flow.mmd`, "flowchart LR\n  a --> b\n"), pdf: write(`${dir}/scan.pdf`, "%PDF-1.4"), svg: write(`${dir}/bundle.svg`, "<svg xmlns='http://www.w3.org/2000/svg'><script>alert(1)</script></svg>") };
+  const steps = Object.fromEntries(["page", "flow", "pdf", "svg"].map((k) => [k, artifacts.step({ runId: run, messages: [] }, { path: files[k] })]));
   // A Markdown write-up an agent showed before they were HTML.
   steps.doc = { kind: "artifact", id: "d0c0d0c0", path: fs.realpathSync(files.doc), format: "markdown", title: "Rollout plan", ts: 1 };
   fs.mkdirSync(path.join(DATA, "runs"), { recursive: true });
@@ -292,7 +292,9 @@ process.exit(1);`,
   // A gist shared before Share went Vercel-only: never listed, never touched.
   const sharesFile = path.join(DATA, "tasks", run, "shares.json");
   const gist = { url: "https://gist.github.com/ada/0123456789abcdef0123456789abcdef", to: "gist", at: 1, gist: { id: "0123456789abcdef0123456789abcdef", url: "https://gist.github.com/ada/0123456789abcdef0123456789abcdef", file: "notes.md" } };
-  fs.writeFileSync(sharesFile, JSON.stringify({ "0badc0de": gist }));
+  // An SVG shared raw before it went up as its rendered page.
+  const legacy = { key: "0123456789abcdef01234567", url: "https://bridge-artifacts-acme.vercel.app/a/0123456789abcdef01234567/bundle.svg" };
+  fs.writeFileSync(sharesFile, JSON.stringify({ "0badc0de": gist, [steps.svg.id]: { url: legacy.url, to: "vercel:acme", at: 1, vercel: { acme: legacy } } }));
   // The app's copies (ArtifactDocument.standalone) live in ~/Library/Caches: a scratch home here.
   const home = process.env.HOME;
   process.env.HOME = path.join(tmp, "home");
@@ -334,6 +336,12 @@ process.exit(1);`,
     assert.match(pdf.url, /\/a\/[0-9a-f]{24}\/scan\.pdf$/);
     assert.equal(fs.readFileSync(path.join(site, "a", pdf.url.split("/")[4], "scan.pdf"), "utf8"), "%PDF-1.4");
     assert.equal(calls("gh").length, 0, "no gist, no GitHub account");
+    // That SVG again: its rendered page under the same key, a new address, and the raw file (scripts and all) gone from the site.
+    fs.mkdirSync(path.join(site, "a", legacy.key));
+    fs.writeFileSync(path.join(site, "a", legacy.key, "bundle.svg"), fs.readFileSync(files.svg));
+    const svg = await share.publish(run, steps.svg.id, { team: "acme", file: copyOf(steps.svg, "<!doctype html><title>bundle</title><img class=media src='data:image/svg+xml;base64,'>") });
+    assert.deepEqual(svg, { url: `https://bridge-artifacts-acme.vercel.app/a/${legacy.key}/`, team: "acme", updated: false }, "a new link, said so");
+    assert.deepEqual(fs.readdirSync(path.join(site, "a", legacy.key)), ["index.html"]);
 
     // Only this artifact's own rendered copy goes up: never its raw HTML, another artifact's copy or a file from elsewhere.
     const before = deploys();
@@ -349,14 +357,17 @@ process.exit(1);`,
 
     // Its links, by team; the old gist is neither listed nor touched.
     const listed = share.shares(run);
-    assert.deepEqual(Object.keys(listed).sort(), [steps.page.id, steps.doc.id, steps.flow.id, steps.pdf.id].sort());
+    assert.deepEqual(Object.keys(listed).sort(), [steps.page.id, steps.doc.id, steps.flow.id, steps.pdf.id, steps.svg.id].sort());
     assert.deepEqual(listed[steps.page.id], { team: "acme", at: listed[steps.page.id].at, links: { acme: out.url } });
     assert.deepEqual(JSON.parse(fs.readFileSync(sharesFile, "utf8"))["0badc0de"], gist);
 
     // A first share that fails leaves nothing behind for the next deploy to publish.
     await assert.rejects(share.publish(run, steps.page.id, { team: "corp", file: copy }), (e) => e.needsSso && /corp needs SSO/.test(e.message));
     await assert.rejects(share.publish(run, steps.page.id, { team: "locked", file: copy }), /locked keeps bridge-artifacts behind a Vercel login/);
-    for (const team of ["corp", "locked"]) assert.deepEqual(fs.readdirSync(path.join(DATA, "shares", team, "a")), ["index.html"], `${team}: no artifact left in its site`);
+    // So does one that fails before the deploy, while the site is staged.
+    fs.mkdirSync(path.join(DATA, "shares", "staged", "vercel.json"), { recursive: true });
+    await assert.rejects(share.publish(run, steps.page.id, { team: "staged", file: copy }), /EISDIR/);
+    for (const team of ["corp", "locked", "staged"]) assert.deepEqual(fs.readdirSync(path.join(DATA, "shares", team, "a")), ["index.html"], `${team}: no artifact left in its site`);
     assert.deepEqual((await share.targets()).vercel.teams.filter((x) => x.ready).map((x) => x.slug), ["acme"]);
 
     // Vercel's teams that can't be read are that error.

@@ -68,7 +68,8 @@ const ready = (slug) => {
 /**
  * Where a share can go: the Vercel teams the CLI's login sees (a team that
  * enforces SAML SSO the login hasn't signed in to is `needsSso`), with the
- * one Share picks first: Settings' (harness `artifactTeam`), else your own.
+ * one Share starts on for an artifact not shared yet: Settings' (harness
+ * `artifactTeam`), else your own.
  */
 async function targets({ refresh = false } = {}) {
   if (!env.demo && (refresh || !memo.value || Date.now() - memo.at >= 5 * 60_000)) memo = { at: Date.now(), value: await vercelTeams().catch((e) => ({ error: e.message })) };
@@ -154,7 +155,9 @@ const CONFIG = { headers: [{ source: "/(.*)", headers: [{ key: "X-Robots-Tag", v
 
 /**
  * The team's bridge-artifacts project, redeployed with this artifact under
- * `a/<key>/` (a key kept per artifact, so its link stays). Vercel
+ * `a/<key>/` (a key kept per artifact, so its link stays; an SVG shared
+ * raw before moves from `a/<key>/<file>.svg` to the rendered page at
+ * `a/<key>/`, so its scripts never run on the site). Vercel
  * Authentication on the project is turned off, so the link opens for anyone.
  * A first share that fails leaves nothing for the next deploy to publish.
  * The demo builds the site and skips the CLI.
@@ -166,15 +169,15 @@ function toVercel(team, source, step, mine) {
     const known = (mine.vercel[team] || {}).key;
     const key = known || crypto.randomBytes(12).toString("hex");
     const dir = path.join(site, "a", key);
-    fs.rmSync(dir, { recursive: true, force: true });
-    fs.mkdirSync(dir, { recursive: true });
     const name = RENDERED.has(step.format) ? "index.html" : path.basename(step.path);
-    fs.copyFileSync(source, path.join(dir, name));
-    fs.writeFileSync(path.join(site, "index.html"), BLANK);
-    fs.writeFileSync(path.join(site, "a", "index.html"), BLANK);
-    fs.writeFileSync(path.join(site, "vercel.json"), `${JSON.stringify(CONFIG, null, 1)}\n`);
     const tail = name === "index.html" ? "" : encodeURIComponent(name);
     try {
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.mkdirSync(dir, { recursive: true });
+      fs.copyFileSync(source, path.join(dir, name));
+      fs.writeFileSync(path.join(site, "index.html"), BLANK);
+      fs.writeFileSync(path.join(site, "a", "index.html"), BLANK);
+      fs.writeFileSync(path.join(site, "vercel.json"), `${JSON.stringify(CONFIG, null, 1)}\n`);
       const host = env.demo ? await new Promise((r) => setTimeout(() => r(`${PROJECT}-${team}.vercel.app`), 1200)) : await deploy(team);
       const url = `https://${host}/a/${key}/${tail}`;
       mine.vercel[team] = { key, url };

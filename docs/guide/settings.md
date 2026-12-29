@@ -64,7 +64,7 @@ The token savers (RTK, Caveman, Ponytail): switch each on for your agents, and s
 
 Manage your Linear and Granola API keys here. Saved secrets can be replaced or removed, never revealed. If `.env` contains an old Vercel token, manage it under Vercel. It does not sign you in. Bridge gets your GitHub login from the active `gh` account and your name from the connected Slack profile.
 
-GitHub, Linear, Slack, Vercel, incident.io, Granola, Datadog, Modal and AWS, connected ones first: connect each one and choose which show in the sidebar. Vercel, Modal and AWS log in through their command-line tool (Log in, Log in again); Vercel picks its teams and **Share artifacts to**, the team an artifact's Share picks first (its panel can pick another; see [Artifacts](artifacts.md)); AWS picks its profiles and regions; a Vercel team that needs SSO and each AWS profile have their own Log in. See [Feeds](feeds.md) and [Connecting Slack](slack.md).
+GitHub, Linear, Slack, Vercel, incident.io, Granola, Datadog, Modal and AWS, connected ones first: connect each one and choose which show in the sidebar. Vercel, Modal and AWS log in through their command-line tool (Log in, Log in again); Vercel picks its teams and **Share artifacts to**, the team Share's panel starts on for an artifact not shared before (one shared before starts on the team it went to last, and the panel can pick another; see [Artifacts](artifacts.md)); AWS picks its profiles and regions; a Vercel team that needs SSO and each AWS profile have their own Log in. See [Feeds](feeds.md) and [Connecting Slack](slack.md).
 
 ## Mobile
 

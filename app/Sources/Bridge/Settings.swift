@@ -807,8 +807,8 @@ struct NotificationSettings: View {
     }
 }
 
-/// The Vercel team Share picks first (harness `artifactTeam`, server/share.js):
-/// one the CLI's login sees; Share's panel can pick another.
+/// The Vercel team Share starts on for an artifact not shared yet (harness
+/// `artifactTeam`, server/share.js): one the CLI's login sees; Share's panel can pick another.
 struct ArtifactTeamRow: View {
     @Environment(AppModel.self) var model
     @StateObject private var hover = Box(false)
@@ -816,7 +816,7 @@ struct ArtifactTeamRow: View {
     var body: some View {
         let info = model.shareTargets[""] ?? .null, team = info["vercel"]["team"].string
         let name = info["vercel"]["teams"].array.first { $0["slug"].string == team }?["name"].string ?? team
-        SRow(title: "Share artifacts to", detail: "The Vercel team an artifact's Share picks first; anyone with a shared link can open it") {
+        SRow(title: "Share artifacts to", detail: "The Vercel team Share starts on for an artifact not shared yet; anyone with a shared link can open it") {
             Menu {
                 ForEach(info["vercel"]["teams"].array, id: \.self) { t in
                     Button { pick(t["slug"].string) } label: { if t["slug"].string == team { Label(t["name"].string, systemImage: "checkmark") } else { Text(t["name"].string) } }
