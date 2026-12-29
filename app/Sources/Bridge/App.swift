@@ -360,24 +360,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         model.composeText = compose
     }
 
+    /// The main window's first text view that passes `test`, depth first.
+    private func firstText(_ test: (RichTextView) -> Bool) -> RichTextView? {
+        func find(_ v: NSView) -> RichTextView? {
+            if let t = v as? RichTextView, test(t) { return t }
+            for sub in v.subviews { if let t = find(sub) { return t } }
+            return nil
+        }
+        return NSApp.windows.first(where: { $0.isVisible && $0.frame.width > 800 })?.contentView.flatMap(find)
+    }
+
     /// The first table in the window, scrolled into view and hovered.
     private func hoverTable() {
-        func find(_ v: NSView) -> RichTextView? {
-            if let t = v as? RichTextView, !t.tableRanges.isEmpty { return t }
-            return v.subviews.lazy.compactMap(find).first
-        }
-        guard let root = NSApp.windows.first(where: { $0.isVisible && $0.frame.width > 800 })?.contentView, let t = find(root) else { return }
+        guard let t = firstText({ !$0.tableRanges.isEmpty }) else { return }
         t.scrollToVisible(t.bounds)
         t.hoveredTable = 0
     }
 
     /// A few words of the first reply fully in view, selected as a drag would.
     private func selectInTranscript() {
-        func find(_ v: NSView) -> RichTextView? {
-            if let t = v as? RichTextView, t.transcript != nil, t.string.count > 120, t.visibleRect.height >= t.bounds.height - 1 { return t }
-            return v.subviews.lazy.compactMap(find).first
-        }
-        guard let root = NSApp.windows.first(where: { $0.isVisible && $0.frame.width > 800 })?.contentView, let t = find(root) else { return }
+        guard let t = firstText({ $0.transcript != nil && $0.string.count > 120 && $0.visibleRect.height >= $0.bounds.height - 1 }) else { return }
         t.window?.makeFirstResponder(t)
         t.setSelectedRange(t.selectionRange(forProposedRange: NSRange(location: 12, length: 60), granularity: .selectByWord))
     }

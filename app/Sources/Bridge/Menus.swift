@@ -316,7 +316,7 @@ struct ValueMenu: View {
             .overlay(RoundedRectangle(cornerRadius: 6.z).stroke(T.line, lineWidth: 1))
             .contentShape(Rectangle())
         }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        .chipMenu()
     }
 }
 

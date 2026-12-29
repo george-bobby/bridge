@@ -13,7 +13,6 @@ struct PreviewDeploy: Identifiable, Hashable {
     var url: String { j["url"].string }
     var provider: String { j["provider"].string }
     var state: String { j["state"].string }
-    var env: String { j["env"].string }
     var ready: Bool { state == "ready" || state.isEmpty }
     var building: Bool { state == "building" }
     var failed: Bool { state == "failed" }

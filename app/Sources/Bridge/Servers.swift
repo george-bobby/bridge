@@ -40,7 +40,6 @@ struct MCPServer: Identifiable, Hashable {
     var testable: Bool { enabled && (agent == .claude || !((scope == "project" && !remote) || type == "sse")) }
     /// What its tool names cost a Claude session on every API call, roughly.
     var tokens: Int? { j["tokens"].isNull ? nil : j["tokens"].int }
-    var toolNames: [String] { j["tools"].array.map { $0["name"].string } }
 
     /// The command line or URL, the way you'd type it.
     var line: String {
@@ -283,13 +282,7 @@ final class MCPStore: ObservableObject {
     }
 
     func remove(_ s: MCPServer, model: AppModel) async {
-        let a = NSAlert()
-        a.messageText = "Remove \(s.name) from \(s.agent.label)?"
-        a.informativeText = s.sharedWith.isEmpty ? "It's deleted from \(s.source)." : "It's deleted from \(s.source), which \(s.sharedWith.map(\.label).joined(separator: " and ")) loads too."
-        a.addButton(withTitle: "Remove")
-        a.addButton(withTitle: "Cancel")
-        a.buttons.first?.hasDestructiveAction = true
-        guard a.runModal() == .alertFirstButtonReturn else { return }
+        guard confirm("Remove \(s.name) from \(s.agent.label)?", s.sharedWith.isEmpty ? "It's deleted from \(s.source)." : "It's deleted from \(s.source), which \(s.sharedWith.map(\.label).joined(separator: " and ")) loads too.", button: "Remove", destructive: true) else { return }
         busy.insert(s.id)
         defer { busy.remove(s.id) }
         await model.act {

@@ -637,6 +637,30 @@ struct CompactIssue: View {
 
 // MARK: - Board
 
+/// The Sessions page's header tools, on the board and the list alike.
+struct SessionsTools: View {
+    @Environment(AppModel.self) var model
+    @Binding var query: String
+
+    var body: some View {
+        LayoutPicker()
+        ArchivedToggle()
+        ProjectFilterMenu()
+        SearchField(text: $query).frame(width: 200.z)
+            .tourAnchor("sessions.search")
+        IconButton(icon: "plus", help: "New task (\(KeyMap.shared.label("new-task")))") { model.compose(in: model.contextProject) }
+            .tourAnchor("sessions.new")
+    }
+}
+
+extension AppModel {
+    /// Sessions in the project filter whose title, text, channel, issue or branch has `query`.
+    func searched(_ list: [Session], _ query: String) -> [Session] {
+        let q = query.lowercased()
+        return list.filter { inFilter($0) && (q.isEmpty || "\($0.title) \($0.text) \($0.channel) \($0.issueKey) \($0.branch)".lowercased().contains(q)) }
+    }
+}
+
 struct BoardView: View {
     @Environment(AppModel.self) var model
     @StateObject private var query = Box("")
@@ -644,13 +668,7 @@ struct BoardView: View {
     var body: some View {
         VStack(spacing: 0) {
             PageHeader(title: "Sessions", subtitle: "\(shown.count)", icon: "rectangle.stack") {
-                LayoutPicker()
-                ArchivedToggle()
-                ProjectFilterMenu()
-                SearchField(text: $query.v).frame(width: 200.z)
-                    .tourAnchor("sessions.search")
-                IconButton(icon: "plus", help: "New task (\(KeyMap.shared.label("new-task")))") { model.compose(in: model.contextProject) }
-                    .tourAnchor("sessions.new")
+                SessionsTools(query: $query.v)
             }
             GeometryReader { g in
                 // Columns share the width, down to 220pt each; below that the board scrolls.
@@ -670,12 +688,7 @@ struct BoardView: View {
         }
     }
 
-    var shown: [Session] {
-        let q = query.v.lowercased()
-        return model.boardSessions
-            .filter { model.inFilter($0) && (q.isEmpty || "\($0.title) \($0.text) \($0.channel) \($0.issueKey)".lowercased().contains(q)) }
-            .sorted { $0.updatedAt > $1.updatedAt }
-    }
+    var shown: [Session] { model.searched(model.boardSessions, query.v).sorted { $0.updatedAt > $1.updatedAt } }
 
     var columns: [Lane: [Session]] { Dictionary(grouping: shown) { model.lane(of: $0) } }
 }
@@ -830,13 +843,7 @@ struct SessionsView: View {
     var body: some View {
         VStack(spacing: 0) {
             PageHeader(title: model.showArchived ? "Archived" : "Sessions", subtitle: "\(model.showArchived ? archived.count : filtered.count)", icon: model.showArchived ? "archivebox" : "rectangle.stack") {
-                LayoutPicker()
-                ArchivedToggle()
-                ProjectFilterMenu()
-                SearchField(text: $query.v).frame(width: 200.z)
-                    .tourAnchor("sessions.search")
-                IconButton(icon: "plus", help: "New task (\(KeyMap.shared.label("new-task")))") { model.compose(in: model.contextProject) }
-                    .tourAnchor("sessions.new")
+                SessionsTools(query: $query.v)
             }
             if model.showArchived { archivedList } else { liveList }
         }
@@ -855,10 +862,7 @@ struct SessionsView: View {
         }
     }
 
-    var archived: [Session] {
-        let q = query.v.lowercased()
-        return model.archivedSessions.filter { model.inFilter($0) && (q.isEmpty || "\($0.title) \($0.text) \($0.channel) \($0.issueKey) \($0.branch)".lowercased().contains(q)) }
-    }
+    var archived: [Session] { model.searched(model.archivedSessions, query.v) }
 
     var liveList: some View {
         let all = filtered
@@ -889,11 +893,7 @@ struct SessionsView: View {
         }
     }
 
-    var filtered: [Session] {
-        let q = query.v.lowercased()
-        return model.boardSessions.filter { model.inFilter($0) && (q.isEmpty || "\($0.title) \($0.text) \($0.channel) \($0.issueKey) \($0.branch)".lowercased().contains(q)) }
-            .sorted { $0.updatedAt > $1.updatedAt }
-    }
+    var filtered: [Session] { model.searched(model.boardSessions, query.v).sorted { $0.updatedAt > $1.updatedAt } }
 }
 
 // MARK: - GitHub
@@ -1043,7 +1043,7 @@ struct GithubAccountPicker: View {
         } label: {
             PickerChip(text: "") { Image(systemName: "person.crop.circle").font(T.ui(12, .medium)) }
         }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        .chipMenu()
         .help("Read GitHub as all accounts or one")
     }
 

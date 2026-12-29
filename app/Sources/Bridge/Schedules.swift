@@ -84,13 +84,7 @@ final class ScheduleStore: ObservableObject {
 
     /// Asks first; there's no undo.
     func delete(_ s: Schedule, model: AppModel) async -> Bool {
-        let a = NSAlert()
-        a.messageText = "Delete \u{201C}\(s.name)\u{201D}?"
-        a.informativeText = "It stops running. Chats and tasks it started stay."
-        a.addButton(withTitle: "Delete")
-        a.addButton(withTitle: "Cancel")
-        a.buttons.first?.hasDestructiveAction = true
-        guard a.runModal() == .alertFirstButtonReturn else { return false }
+        guard confirm("Delete \u{201C}\(s.name)\u{201D}?", "It stops running. Chats and tasks it started stay.", button: "Delete", destructive: true) else { return false }
         var ok = false
         await model.act {
             try await API.delete("/api/schedules/\(s.id)")

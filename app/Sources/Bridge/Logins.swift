@@ -364,7 +364,7 @@ struct AWSRegionsRow: View {
             } label: {
                 SelectFace(text: watched.count > 2 ? "\(watched.count) regions" : watched.joined(separator: ", "), hover: hover.v) { Image(systemName: "globe").font(T.ui(11, .medium)) }
             }
-            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize().hoverBox(hover)
+            .chipMenu().hoverBox(hover)
         }
     }
 

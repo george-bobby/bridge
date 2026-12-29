@@ -451,7 +451,7 @@ struct ProjectFilterMenu: View {
             } label: {
                 HeaderPill(icon: "folder", text: model.projectFilter.flatMap { model.project($0)?.name } ?? "All projects", active: model.projectFilter != nil, chevron: true)
             }
-            .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+            .chipMenu()
         }
     }
 }

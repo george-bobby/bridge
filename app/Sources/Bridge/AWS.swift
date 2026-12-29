@@ -152,7 +152,7 @@ struct AWSProfilePicker: View {
         } label: {
             PickerChip(text: current?["name"].string ?? "All profiles") { Image(systemName: "person.crop.circle").font(T.ui(11, .medium)) }
         }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        .chipMenu()
         .help("Show one profile's account")
     }
 }
@@ -176,7 +176,7 @@ struct AWSRegionPicker: View {
         } label: {
             PickerChip(text: current.isEmpty ? "All regions" : current) { Image(systemName: "globe").font(T.ui(11, .medium)) }
         }
-        .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+        .chipMenu()
         .help("Show one region")
     }
 }

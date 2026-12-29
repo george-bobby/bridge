@@ -37,10 +37,7 @@ struct StuckRow: View {
             summary
             controls
         }
-        .padding(18.z)
-        .background(RoundedRectangle(cornerRadius: 12.z, style: .continuous).fill(T.raised.opacity(0.45)))
-        .overlay(RoundedRectangle(cornerRadius: 12.z, style: .continuous).stroke(T.line, lineWidth: 1))
-        .padding(.horizontal, 20.z).padding(.top, 14.z)
+        .inboxCard()
         .disabled(busy.v)
     }
 

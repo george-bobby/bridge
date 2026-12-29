@@ -660,6 +660,11 @@ extension View {
         onHover { h in if box.v != h { box.v = h } }
     }
 
+    /// A Menu drawn only by its label (a PickerChip or SelectFace), at its own size.
+    func chipMenu() -> some View {
+        menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden).fixedSize()
+    }
+
     /// The grouped-card surface shared by Settings and Usage.
     func card(radius: CGFloat = 12) -> some View {
         let shape = RoundedRectangle(cornerRadius: radius.z, style: .continuous)
@@ -681,6 +686,17 @@ extension View {
 }
 
 // MARK: - Native pieces
+
+/// Asks before an action: true when its button (the first, beside Cancel) is clicked.
+@MainActor func confirm(_ title: String, _ info: String = "", button: String, destructive: Bool = false) -> Bool {
+    let a = NSAlert()
+    a.messageText = title
+    a.informativeText = info
+    a.addButton(withTitle: button)
+    a.addButton(withTitle: "Cancel")
+    a.buttons.first?.hasDestructiveAction = destructive
+    return a.runModal() == .alertFirstButtonReturn
+}
 
 /// AppKit's own tooltip (`NSView.toolTip`) on a view behind the control, so
 /// clicks never reach it. SwiftUI's `.help` never showed on the composer's

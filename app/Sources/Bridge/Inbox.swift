@@ -100,6 +100,17 @@ struct InboxView: View {
     }
 }
 
+extension View {
+    /// An Inbox card: an ask, a chat's decision, a memory request or a stuck turn.
+    func inboxCard() -> some View {
+        let shape = RoundedRectangle(cornerRadius: 12.z, style: .continuous)
+        return padding(18.z)
+            .background(shape.fill(T.raised.opacity(0.45)))
+            .overlay(shape.stroke(T.line, lineWidth: 1))
+            .padding(.horizontal, 20.z).padding(.top, 14.z)
+    }
+}
+
 /// How each kind of ask reads: its name, its button and what that does.
 private struct AskStyle {
     let label: String, icon: String, tint: Color, verb: String, help: String, placeholder: String
@@ -141,10 +152,7 @@ struct InboxAskRow: View {
             if !options.isEmpty { choices }
             controls
         }
-        .padding(18.z)
-        .background(RoundedRectangle(cornerRadius: 12.z, style: .continuous).fill(T.raised.opacity(0.45)))
-        .overlay(RoundedRectangle(cornerRadius: 12.z, style: .continuous).stroke(T.line, lineWidth: 1))
-        .padding(.horizontal, 20.z).padding(.top, 14.z)
+        .inboxCard()
     }
 
     var summary: some View {
@@ -271,10 +279,7 @@ struct ChatAskRow: View {
                 Spacer()
             }
         }
-        .padding(18.z)
-        .background(RoundedRectangle(cornerRadius: 12.z, style: .continuous).fill(T.raised.opacity(0.45)))
-        .overlay(RoundedRectangle(cornerRadius: 12.z, style: .continuous).stroke(T.line, lineWidth: 1))
-        .padding(.horizontal, 20.z).padding(.top, 14.z)
+        .inboxCard()
     }
 }
 
@@ -503,13 +508,7 @@ extension AppModel {
     func bulk(_ action: InboxAction) {
         let items = action == .approve ? routinePrompts : action == .deny ? deniable : recommendable
         guard !items.isEmpty else { return }
-        let a = NSAlert()
-        a.messageText = bulkTitle(action, items)
-        a.informativeText = bulkDetail(action, items)
-        a.addButton(withTitle: action == .approve ? "Approve all" : action == .deny ? "Deny all" : "Answer all")
-        a.addButton(withTitle: "Cancel")
-        a.buttons.first?.hasDestructiveAction = action == .deny
-        guard a.runModal() == .alertFirstButtonReturn else { return }
+        guard confirm(bulkTitle(action, items), bulkDetail(action, items), button: action == .approve ? "Approve all" : action == .deny ? "Deny all" : "Answer all", destructive: action == .deny) else { return }
         let held = heldApprovals.count
         Task {
             await act {

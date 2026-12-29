@@ -152,7 +152,7 @@ struct AgentConfigEditor: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12.z) {
             header
-            if let j = store.changed { changedBanner(j) }
+            if store.changed != nil { changedBanner }
             CodeEditor(text: $store.text, enabled: !store.loading)
                 .background(T.codeBg, in: RoundedRectangle(cornerRadius: 12.z, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 12.z, style: .continuous).stroke(T.line, lineWidth: 1))
@@ -192,7 +192,7 @@ struct AgentConfigEditor: View {
         }
     }
 
-    func changedBanner(_ j: JSON) -> some View {
+    var changedBanner: some View {
         HStack(spacing: 12.z) {
             Image(systemName: "exclamationmark.triangle.fill").font(T.ui(12)).foregroundStyle(T.orange)
             VStack(alignment: .leading, spacing: 2.z) {

@@ -310,12 +310,7 @@ struct MemoryView: View {
     func discard() { post("discard", done: "Discarded") }
 
     func delete() {
-        let a = NSAlert()
-        a.messageText = "Delete \(name)?"
-        a.informativeText = "Every agent stops seeing it. This can't be undone."
-        a.addButton(withTitle: "Delete")
-        a.addButton(withTitle: "Cancel")
-        if a.runModal() == .alertFirstButtonReturn { post("delete", done: "Deleted") }
+        if confirm("Delete \(name)?", "Every agent stops seeing it. This can't be undone.", button: "Delete") { post("delete", done: "Deleted") }
     }
 }
 
@@ -337,10 +332,7 @@ struct MemoryProposalRow: View {
             summary
             controls
         }
-        .padding(18.z)
-        .background(RoundedRectangle(cornerRadius: 12.z, style: .continuous).fill(T.raised.opacity(0.45)))
-        .overlay(RoundedRectangle(cornerRadius: 12.z, style: .continuous).stroke(T.line, lineWidth: 1))
-        .padding(.horizontal, 20.z).padding(.top, 14.z)
+        .inboxCard()
         .disabled(busy.v)
     }
 

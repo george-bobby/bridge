@@ -81,12 +81,7 @@ struct SaversSection: View {
     /// Shows the exact commands and what they touch, then runs them.
     func flip(_ s: JSON, _ on: Bool) {
         let cmds = s[on ? "enable" : "disable"].array.map { $0.array.map(\.string).joined(separator: " ") }
-        let a = NSAlert()
-        a.messageText = "\(on ? "Turn on" : "Turn off") \(s["name"].string)?"
-        a.informativeText = "Bridge will run:\n\n" + cmds.joined(separator: "\n") + "\n\n" + s["changes"].string
-        a.addButton(withTitle: on ? "Turn on" : "Turn off")
-        a.addButton(withTitle: "Cancel")
-        guard a.runModal() == .alertFirstButtonReturn else { return }
+        guard confirm("\(on ? "Turn on" : "Turn off") \(s["name"].string)?", "Bridge will run:\n\n" + cmds.joined(separator: "\n") + "\n\n" + s["changes"].string, button: on ? "Turn on" : "Turn off") else { return }
         let id = s["id"].string
         store.busy = id
         Task {
@@ -182,12 +177,7 @@ struct SaverOptionRow: View {
 
     /// Says what the change writes and runs, then applies it.
     func save(_ value: Any, _ label: String) {
-        let a = NSAlert()
-        a.messageText = "Set \(saver["name"].string) \(o["title"].string.lowercased()) to \(label)?"
-        a.informativeText = "Bridge \(o["how"].string)."
-        a.addButton(withTitle: "Set")
-        a.addButton(withTitle: "Cancel")
-        guard a.runModal() == .alertFirstButtonReturn else {
+        guard confirm("Set \(saver["name"].string) \(o["title"].string.lowercased()) to \(label)?", "Bridge \(o["how"].string).", button: "Set") else {
             draft.v = type == "secret" ? "" : shown
             return
         }
