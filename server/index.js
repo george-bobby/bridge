@@ -62,6 +62,9 @@ function sendJson(res, status, body) {
   res.end(json(body));
 }
 
+/** An error's message as a JSON answer. */
+const fail = (res, status, e) => sendJson(res, status, { ok: false, error: String(e.message || e) });
+
 // A poll still reads the source (including status updates and forced refreshes).
 // Ignore only its fetch time. Errors, login state and row order all matter.
 // A cached answer keeps its digest for exactly as long as sources holds it.
@@ -244,7 +247,7 @@ const server = http.createServer((req, res) => {
     // A bad id (a malformed %-escape) or a bug in one route must cost that
     // request, never the server and every worker it is watching.
     console.error(`${req.method} ${req.url}:`, e);
-    if (!res.headersSent) sendJson(res, 500, { ok: false, error: String(e.message || e) });
+    if (!res.headersSent) fail(res, 500, e);
     else res.end();
   });
 });
@@ -417,7 +420,7 @@ async function handle(req, res) {
       }
       return sendJson(res, 404, { ok: false, error: `no harness route for ${req.method} ${p}` });
     } catch (e) {
-      return sendJson(res, e.refused ? 409 : e.forbidden ? 403 : 400, { ok: false, error: String(e.message || e) });
+      return fail(res, e.refused ? 409 : e.forbidden ? 403 : 400, e);
     }
   }
 
@@ -514,7 +517,7 @@ async function handle(req, res) {
       const dir = proj && proj.path ? proj.path : jobs.resolveWorkdir();
       return sendJson(res, 200, { ok: true, ...(await require("./files").list(dir)) });
     } catch (e) {
-      return sendJson(res, 400, { ok: false, error: String(e.message || e) });
+      return fail(res, 400, e);
     }
   }
 
@@ -543,7 +546,7 @@ async function handle(req, res) {
       }
       return sendJson(res, 404, { ok: false, error: `no upgrades route for ${req.method} ${p}` });
     } catch (e) {
-      return sendJson(res, 400, { ok: false, error: String(e.message || e) });
+      return fail(res, 400, e);
     }
   }
 
@@ -552,7 +555,7 @@ async function handle(req, res) {
     try {
       return sendJson(res, 200, { ok: true, ...(await require("./usage").all({ refresh: url.searchParams.get("refresh") === "1" })) });
     } catch (e) {
-      return sendJson(res, 500, { ok: false, error: String(e.message || e) });
+      return fail(res, 500, e);
     }
   }
 
@@ -574,7 +577,7 @@ async function handle(req, res) {
       }
       return sendJson(res, 404, { ok: false, error: `no tokens route for ${req.method} ${p}` });
     } catch (e) {
-      return sendJson(res, 400, { ok: false, error: String(e.message || e) });
+      return fail(res, 400, e);
     }
   }
 
@@ -602,7 +605,7 @@ async function handle(req, res) {
       }
       return sendJson(res, 404, { ok: false, error: "not found" });
     } catch (e) {
-      return sendJson(res, 400, { ok: false, error: String(e.message || e) });
+      return fail(res, 400, e);
     }
   }
 
@@ -613,7 +616,7 @@ async function handle(req, res) {
       const repo = proj && proj.path ? proj.path : jobs.resolveWorkdir();
       return sendJson(res, 200, { ok: true, ...(env.demo ? require("./demo").git() : await tasks.branches(repo)) });
     } catch (e) {
-      return sendJson(res, 400, { ok: false, error: String(e.message || e) });
+      return fail(res, 400, e);
     }
   }
 
@@ -644,7 +647,7 @@ async function handle(req, res) {
       if (req.method === "DELETE" && name && !verb) return ok(await mcp.remove(agent, name, { dir }));
       return sendJson(res, 405, { ok: false, error: "method not allowed" });
     } catch (e) {
-      return sendJson(res, 400, { ok: false, error: String(e.message || e) });
+      return fail(res, 400, e);
     }
   }
 
@@ -668,7 +671,7 @@ async function handle(req, res) {
         }
       }
     } catch (e) {
-      return sendJson(res, 400, { ok: false, error: String(e.message || e) });
+      return fail(res, 400, e);
     }
   }
 
@@ -683,7 +686,7 @@ async function handle(req, res) {
       if (req.method === "POST" && p === "/api/slack/reply") return sendJson(res, 200, { ok: true, ...(await slack.reply({ ...link(body.url), text: body.text })) });
       return sendJson(res, 404, { ok: false, error: `no slack route for ${req.method} ${p}` });
     } catch (e) {
-      return sendJson(res, 400, { ok: false, error: String(e.message || e) });
+      return fail(res, 400, e);
     }
   }
 
@@ -708,7 +711,7 @@ async function handle(req, res) {
       if (m && req.method === "DELETE" && !m[2]) return sendJson(res, 200, { ok: true, deleted: schedules.remove(m[1]) });
       return sendJson(res, 404, { ok: false, error: `no schedules route for ${req.method} ${p}` });
     } catch (e) {
-      return sendJson(res, e.missing ? 404 : e.busy ? 409 : 400, { ok: false, error: String(e.message || e) });
+      return fail(res, e.missing ? 404 : e.busy ? 409 : 400, e);
     }
   }
 
@@ -722,7 +725,7 @@ async function handle(req, res) {
       if (req.method === "POST" && p === "/api/paseo/pair") return sendJson(res, 200, { ok: true, ...(await paseo.pair({ relay: body.relay === true })) });
       return sendJson(res, 404, { ok: false, error: "not found" });
     } catch (e) {
-      return sendJson(res, 400, { ok: false, error: String(e.message || e) });
+      return fail(res, 400, e);
     }
   }
 
@@ -738,7 +741,7 @@ async function handle(req, res) {
       if (req.method === "POST" && p === "/api/mobile/revoke") return sendJson(res, 200, { ok: true, ...mobile.revoke(String(body.id || "")) });
       return sendJson(res, 404, { ok: false, error: "not found" });
     } catch (e) {
-      return sendJson(res, 400, { ok: false, error: String(e.message || e) });
+      return fail(res, 400, e);
     }
   }
 
@@ -768,7 +771,7 @@ async function handle(req, res) {
       if (config && req.method === "POST") return ok(customize.writeConfig(config[1], { text: body.text, version: String(body.version || "") }));
       return sendJson(res, 404, { ok: false, error: `no customize route for ${req.method} ${p}` });
     } catch (e) {
-      return sendJson(res, 400, { ok: false, error: String(e.message || e) });
+      return fail(res, 400, e);
     }
   }
 
@@ -801,7 +804,7 @@ async function handle(req, res) {
       }
       return sendJson(res, 200, { ok: true, ...out });
     } catch (e) {
-      return sendJson(res, 400, { ok: false, error: String(e.message || e) });
+      return fail(res, 400, e);
     }
   }
 
@@ -811,7 +814,7 @@ async function handle(req, res) {
     try {
       return sendJson(res, 200, { ok: true, note: await sources.granolaNote(decodeURIComponent(note[1]), { refresh: url.searchParams.get("refresh") === "1" }) });
     } catch (e) {
-      return sendJson(res, 502, { ok: false, error: String(e.message || e) });
+      return fail(res, 502, e);
     }
   }
   const mapp = req.method === "GET" && p.match(/^\/api\/sources\/modal\/(ap-[A-Za-z0-9]+)$/);
@@ -819,7 +822,7 @@ async function handle(req, res) {
     try {
       return sendJson(res, 200, { ok: true, app: await sources.modalApp(mapp[1], url.searchParams.get("env") || "", { refresh: url.searchParams.get("refresh") === "1" }) });
     } catch (e) {
-      return sendJson(res, 502, { ok: false, error: String(e.message || e) });
+      return fail(res, 502, e);
     }
   }
   // Stop a listed dev server. The app's own action: deliberately not in policy.js
@@ -834,7 +837,7 @@ async function handle(req, res) {
     try {
       return sendJson(res, 200, { ok: true, ...(await sources.changelog({ refresh: url.searchParams.get("refresh") === "1" })) });
     } catch (e) {
-      return sendJson(res, e.status || 502, { ok: false, error: String(e.message || e) });
+      return fail(res, e.status || 502, e);
     }
   }
   const src = req.method === "GET" && p.match(/^\/api\/sources\/(pulls|linear|ports|vercel|incidents|granola|datadog|modal|aws)$/);
@@ -844,7 +847,7 @@ async function handle(req, res) {
       const data = await sources[src[1]]({ refresh: url.searchParams.get("refresh") === "1", account: url.searchParams.get("account") || "" });
       sendFeed(res, url, data);
     } catch (e) {
-      sendJson(res, e.status || 502, { ok: false, error: String(e.message || e) });
+      fail(res, e.status || 502, e);
     }
     return;
   }
@@ -881,7 +884,7 @@ async function handle(req, res) {
       else if (req.method === "POST" && verb === "/cleanup") ok(await harness.cleanMemory(project));
       else sendJson(res, 404, { ok: false, error: `no memory route for ${req.method} ${p}` });
     } catch (e) {
-      sendJson(res, 400, { ok: false, error: String(e.message || e) });
+      fail(res, 400, e);
     }
     return;
   }
@@ -918,7 +921,7 @@ async function handle(req, res) {
       bus.broadcast("runs", { runs: store.listRunSummaries() });
       sendJson(res, 200, { ok: true, ...out });
     } catch (e) {
-      sendJson(res, e.status || 400, { ok: false, error: String(e.message || e) });
+      fail(res, e.status || 400, e);
     }
     return;
   }
@@ -997,7 +1000,7 @@ async function handle(req, res) {
       if (text.length > 20000) throw new Error("message too long");
       return sendJson(res, 200, { ok: jobs.editQueued(id, qid, text) });
     } catch (e) {
-      return sendJson(res, 409, { ok: false, error: String(e.message || e) });
+      return fail(res, 409, e);
     }
   }
 
@@ -1067,7 +1070,7 @@ async function handle(req, res) {
         bus.broadcast("run-updated", { runId: id });
         sendJson(res, 200, { ok: true, opts: run.opts, effective: store.jobOpts(store.readConfig(), run) });
       } catch (e) {
-        sendJson(res, 400, { ok: false, error: String(e.message || e) });
+        fail(res, 400, e);
       }
       return;
     }
@@ -1087,7 +1090,7 @@ async function handle(req, res) {
         if (!fix.replace && !fix.withdraw) applyOpts(id, body.opts);
         sendJson(res, 200, { ok: true, ...(await harness.followup(id, text, { mode: String(body.mode || ""), by: byOf(body, req), ...fix })) });
       } catch (e) {
-        sendJson(res, 409, { ok: false, error: String(e.message || e) });
+        fail(res, 409, e);
       }
       return;
     }
@@ -1108,7 +1111,7 @@ async function handle(req, res) {
         artifacts.keep(id, step);
         sendJson(res, 200, { ok: true, ...step });
       } catch (e) {
-        sendJson(res, 400, { ok: false, error: String(e.message || e) });
+        fail(res, 400, e);
       }
       return;
     }
@@ -1157,7 +1160,7 @@ async function handle(req, res) {
         bus.broadcast("run-updated", { runId: id });
         return sendJson(res, 200, { ok: true, agent: clean.agent, model: clean.agent === "claude" ? run.opts.model || "" : run.opts.agentModel || "", queued: jobs.isRunning(id) });
       } catch (e) {
-        return sendJson(res, 400, { ok: false, error: String(e.message || e) });
+        return fail(res, 400, e);
       }
     }
 
@@ -1170,7 +1173,7 @@ async function handle(req, res) {
         bus.broadcast("runs", { runs: store.listRunSummaries() });
         sendJson(res, 200, { ok: true, ...out });
       } catch (e) {
-        sendJson(res, 409, { ok: false, error: String(e.message || e) });
+        fail(res, 409, e);
       }
       return;
     }
@@ -1194,7 +1197,7 @@ async function handle(req, res) {
       } catch (e) {
         // 409, not 400: the usual cause is another window (or a stale one) having
         // answered it already, which is a race rather than a bad request.
-        sendJson(res, 409, { ok: false, error: String(e.message || e) });
+        fail(res, 409, e);
       }
       return;
     }
@@ -1208,7 +1211,7 @@ async function handle(req, res) {
         const dir = meta.worktree && fs.existsSync(meta.worktree) ? meta.worktree : jobs.resolveWorkdir(run);
         return sendJson(res, 200, { ok: true, ...(await require("./files").list(dir)) });
       } catch (e) {
-        return sendJson(res, 400, { ok: false, error: String(e.message || e) });
+        return fail(res, 400, e);
       }
     }
 
@@ -1220,7 +1223,7 @@ async function handle(req, res) {
         bus.broadcast("runs", { runs: store.listRunSummaries() });
         return sendJson(res, 200, { ok: true });
       } catch (e) {
-        return sendJson(res, 409, { ok: false, error: String(e.message || e) });
+        return fail(res, 409, e);
       }
     }
 
@@ -1234,7 +1237,7 @@ async function handle(req, res) {
       try {
         return sendJson(res, 200, { ok: true, ...(await harness.rewind(id, { message: String(url.searchParams.get("message") || ""), mode: url.searchParams.get("mode") === "fork" ? "fork" : "retry" })) });
       } catch (e) {
-        return sendJson(res, 409, { ok: false, error: String(e.message || e) });
+        return fail(res, 409, e);
       }
     }
     if (req.method === "POST" && (verb === "retry" || verb === "fork" || verb === "resume")) {
@@ -1249,7 +1252,7 @@ async function handle(req, res) {
         bus.broadcast("runs", { runs: store.listRunSummaries() });
         return sendJson(res, 200, { ok: true, ...out, message: undefined });
       } catch (e) {
-        return sendJson(res, 409, { ok: false, error: String(e.message || e) });
+        return fail(res, 409, e);
       }
     }
 
@@ -1260,7 +1263,7 @@ async function handle(req, res) {
         const out = jobs.compact(id, { config: store.readConfig(), instructions: body.instructions });
         return sendJson(res, 200, { ok: true, native: out.native });
       } catch (e) {
-        return sendJson(res, 409, { ok: false, error: String(e.message || e) });
+        return fail(res, 409, e);
       }
     }
 
@@ -1288,7 +1291,7 @@ async function handle(req, res) {
         fs.writeFileSync(file, text);
         return sendJson(res, 200, { ok: true, path: file, transcript, title, worktree: meta.worktree || "" });
       } catch (e) {
-        return sendJson(res, 400, { ok: false, error: String(e.message || e) });
+        return fail(res, 400, e);
       }
     }
 
@@ -1325,7 +1328,7 @@ async function handle(req, res) {
         bus.broadcast("runs", { runs: store.listRunSummaries() });
         sendJson(res, 200, { ok: true, title });
       } catch (e) {
-        sendJson(res, 400, { ok: false, error: String(e.message || e) });
+        fail(res, 400, e);
       }
       return;
     }
@@ -1336,7 +1339,7 @@ async function handle(req, res) {
         if (env.demo && !store.loadRun(id)) throw new Error("unknown run");
         sendJson(res, 200, { ok: true, ...(env.demo ? require("./demo").terminal(id) : jobs.terminalInfo(id, { config: store.readConfig() })) });
       } catch (e) {
-        sendJson(res, 404, { ok: false, error: String(e.message || e) });
+        fail(res, 404, e);
       }
       return;
     }
@@ -1396,7 +1399,7 @@ async function handle(req, res) {
         bus.broadcast("runs", { runs: store.listRunSummaries() });
         sendJson(res, 200, { ok: true, ...out });
       } catch (e) {
-        sendJson(res, 400, { ok: false, error: String(e.message || e) });
+        fail(res, 400, e);
       }
       return;
     }
@@ -1409,7 +1412,7 @@ async function handle(req, res) {
         bus.broadcast("runs", { runs: store.listRunSummaries() });
         sendJson(res, 200, { ok: true, links });
       } catch (e) {
-        sendJson(res, 400, { ok: false, error: String(e.message || e) });
+        fail(res, 400, e);
       }
       return;
     }
@@ -1427,7 +1430,7 @@ async function handle(req, res) {
         bus.broadcast("runs", { runs: store.listRunSummaries() });
         sendJson(res, 200, { ok: true, pick, status: (store.runSummary(id) || {}).status || "" });
       } catch (e) {
-        sendJson(res, 400, { ok: false, error: String(e.message || e) });
+        fail(res, 400, e);
       }
       return;
     }
@@ -1444,7 +1447,7 @@ async function handle(req, res) {
       try {
         sendJson(res, 200, { ok: true, worktree: env.demo ? require("./demo").archive(id) : await harness.worktreeState(id) });
       } catch (e) {
-        sendJson(res, 400, { ok: false, error: String(e.message || e) });
+        fail(res, 400, e);
       }
       return;
     }
@@ -1482,7 +1485,7 @@ async function handle(req, res) {
       const body = await jsonBody(req);
       sendJson(res, 200, { ok: true, ...(body.reset ? rules.reset() : rules.save(body.text)) });
     } catch (e) {
-      sendJson(res, 400, { ok: false, error: String(e.message || e) });
+      fail(res, 400, e);
     }
     return;
   }
@@ -1493,7 +1496,7 @@ async function handle(req, res) {
       const body = await jsonBody(req);
       sendJson(res, 200, { ok: true, ...require("./suggest").setFocus(body.runs) });
     } catch (e) {
-      sendJson(res, 400, { ok: false, error: String(e.message || e) });
+      fail(res, 400, e);
     }
     return;
   }
@@ -1510,7 +1513,7 @@ async function handle(req, res) {
       bus.broadcast("state", snapshot());
       sendJson(res, 200, { ok: true, config });
     } catch (e) {
-      sendJson(res, 400, { ok: false, error: String(e.message || e) });
+      fail(res, 400, e);
     }
     return;
   }
