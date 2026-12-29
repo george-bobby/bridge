@@ -11,6 +11,7 @@
  *   stub:note=<text>          (with report) add a line to the summary (same status and asks)
  *   stub:tldr=<text>          (with report) the TL;DR says that instead
  *   stub:pr=<url>             (with report) the report links that PR
+ *   stub:notes=<text>         (with report) add a Notes bullet, for the orchestrator
  *   stub:keep                 (with report) an answer or approval leaves the report as it
  *                             was, its asks listed (else it reports ready-for-review)
  *   stub:noreport             end the turn without a report
@@ -181,6 +182,7 @@ function writeReport(status, d = {}) {
   const q = [].concat(d.question || []).filter((x) => x !== true).map((x) => x.replace(/\\n/g, "\n  "));
   const a = [].concat(d.action || []).filter((x) => x !== true);
   const y = [].concat(d.you || []).filter((x) => x !== true);
+  const notes = [].concat(d.notes || []).filter((x) => x !== true);
   const text = `---
 status: ${status}
 branch: stub-branch${d.pr ? `\npr: ${[].concat(d.pr)[0]}` : ""}
@@ -205,7 +207,7 @@ ${a.length ? a.map((x) => `- ${x}`).join("\n") : "None"}
 
 ## For you
 ${y.length ? y.map((x) => `- ${x}`).join("\n") : "None"}
-
+${notes.length ? `\n## Notes\n${notes.map((x) => `- ${x}`).join("\n")}\n` : ""}
 ## Proposed commit/PR text
 stub
 `;

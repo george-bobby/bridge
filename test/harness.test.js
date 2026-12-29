@@ -2637,6 +2637,36 @@ test("a report rewritten with nothing new isn't relayed again; a new status is",
   await waitFor(async () => (await relays()) === 3, 15000, "new status relayed");
 });
 
+test("a report that only drops a note rides along; a new or reworded note wakes the orchestrator", async (t0) => {
+  await relay(true);
+  t0.after(() => relay(false));
+  const t = await spawnTask("notes", "stub:report=ready-for-review");
+  const orch = `orchestrator-${(await api("GET", "/api/projects")).projects.find((p) => !p.root).id}`;
+  const relays = async () => (((await api("GET", `/api/runs/${orch}`)).run || {}).messages || []).filter((m) => m.role === "relay" && m.text.includes(t.taskId));
+  const quiets = () => eventsOf(t.taskId).filter((e) => e.name === "relay-quiet").length;
+  const step = async (text, n, label) => {
+    assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text })).ok, true);
+    await waitFor(async () => (await relays()).length === n, 15000, label);
+    await waitFor(idle(t.taskId), 15000, "worker idle");
+    await waitFor(idle(orch), 15000, "orchestrator idle");
+  };
+  await waitFor(async () => (await relays()).length === 1, 15000, "first relay");
+  await waitFor(idle(orch), 15000, "orchestrator idle");
+
+  await step("stub:tldr=Pushed.\nstub:notes=Rebase the docs branch after this merges.\nstub:notes=Touches the queue too.", 2, "new notes relayed");
+  assert.match((await relays())[1].text, /notes:\n- Rebase the docs branch[\s\S]*- Touches the queue too\./);
+
+  const before = quiets();
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "stub:tldr=Rebased.\nstub:notes=Touches the queue too." })).ok, true);
+  await waitFor(() => quiets() === before + 1, 15000, "a dropped note rides along");
+  await new Promise((r) => setTimeout(r, 800));
+  assert.equal((await relays()).length, 2, "no orchestrator turn for a dropped note");
+
+  await step("stub:tldr=Rebased again.\nstub:notes=Touches the queue and the stub too.", 3, "a reworded note relayed");
+  assert.match((await relays())[2].text, /Rebased\.[\s\S]*---[\s\S]*Touches the queue and the stub too\./, "the quiet one rode along with it");
+  assert.equal(quiets(), before + 1);
+});
+
 test("completion reports off: a routine report wakes no orchestrator and rides with none, an ask still does; another project's still go", async (t0) => {
   const quiet = await relay(true);
   // A second project with relay on and reports left on.

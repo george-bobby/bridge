@@ -297,12 +297,15 @@ function relayOutcome(taskId, name, info) {
   const key = relayKey(name, info);
   const meta = tasks.readMeta(taskId) || {};
   if (meta.lastRelay === key) return false;
-  // One with a new TL;DR but the same status, PR and notes, and no new ask or
-  // to-do, has nothing to act on: it starts no turn, and rides with the
-  // orchestrator's next one instead (the latest per task).
-  const facts = relayKey(name, { status: info.status, text: "", parsed: info.parsed && { ...info.parsed, questions: [], actions: [], yours: [] } });
-  const quiet = name === "report" && meta.lastRelayFacts === facts && !(info.decisions || []).length && !(info.todos || []).length;
-  tasks.writeMeta(taskId, { lastRelay: key, lastRelayFacts: facts });
+  // One with a new TL;DR but the same status and PR, no note the orchestrator
+  // hasn't had (one dropped is nothing to act on), and no new ask or to-do,
+  // starts no turn: it rides with the orchestrator's next one instead (the
+  // latest per task).
+  const facts = relayKey(name, { status: info.status, text: "", parsed: info.parsed && { ...info.parsed, questions: [], actions: [], yours: [], notes: [] } });
+  const notes = ((info.parsed && info.parsed.notes) || []).map((n) => crypto.createHash("sha1").update(n).digest("hex").slice(0, 12));
+  const known = new Set(meta.lastRelayNotes || []);
+  const quiet = name === "report" && meta.lastRelayFacts === facts && notes.every((n) => known.has(n)) && !(info.decisions || []).length && !(info.todos || []).length;
+  tasks.writeMeta(taskId, { lastRelay: key, lastRelayFacts: facts, lastRelayNotes: notes });
   if (!quiet) return send(orchestratorFor(taskId), relayText(taskId, name, info));
   jobs.ride(orchestratorFor(taskId), relayText(taskId, name, info), `report:${taskId}`);
   tasks.appendEvent({ taskId, name: "relay-quiet", text: "a report with nothing new: no orchestrator turn of its own" });
