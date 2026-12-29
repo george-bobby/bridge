@@ -1005,14 +1005,7 @@ struct AccessPanel: View {
         }
         .frame(width: 400.z)
         .background(T.raised)
-        .focusable()
-        .focusEffectDisabled()
-        .focused($focused)
-        .onKeyPress(.upArrow) { hi.v = (hi.v + all.count - 1) % all.count; return .handled }
-        .onKeyPress(.downArrow) { hi.v = (hi.v + 1) % all.count; return .handled }
-        .onKeyPress(.return) { pick(all[hi.v]); return .handled }
-        .onKeyPress(.escape) { close(); return .handled }
-        .onAppear { hi.v = all.firstIndex(of: mode) ?? 0; DispatchQueue.main.async { focused = true } }
+        .pickerKeys(hi, count: all.count, start: all.firstIndex(of: mode) ?? 0, focused: $focused, pick: { pick(all[$0]) }, close: close)
     }
 
     func row(_ m: AccessMode, highlighted: Bool) -> some View {

@@ -206,6 +206,20 @@ struct ArchivedToggle: View {
 
 // MARK: - Popover pieces
 
+extension View {
+    /// A short picker's keys once it opens: ↑↓ move `hi` round the list, ↩ picks, esc closes.
+    func pickerKeys(_ hi: Box<Int>, count: Int, start: Int, focused: FocusState<Bool>.Binding, pick: @escaping (Int) -> Void, close: @escaping () -> Void) -> some View {
+        focusable()
+            .focusEffectDisabled()
+            .focused(focused)
+            .onKeyPress(.upArrow) { hi.v = (hi.v + count - 1) % count; return .handled }
+            .onKeyPress(.downArrow) { hi.v = (hi.v + 1) % count; return .handled }
+            .onKeyPress(.return) { pick(hi.v); return .handled }
+            .onKeyPress(.escape) { close(); return .handled }
+            .onAppear { hi.v = start; DispatchQueue.main.async { focused.wrappedValue = true } }
+    }
+}
+
 /// A project chip that opens the project list (Add project at its foot).
 struct ProjectPicker: View {
     @Environment(AppModel.self) var model
