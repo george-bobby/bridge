@@ -717,9 +717,9 @@ test("a chat without a report that ends its turn asking you shows as needing you
 });
 
 test("Summary hands the orchestrator the catch-up in one turn", async () => {
-  assert.equal((await api("POST", "/api/brief", { since: "soon" })).status, 400);
+  assert.equal((await api("POST", "/api/brief", { since: "soon", orchestrator: "orchestrator" })).status, 400);
   await waitFor(idle("orchestrator"), 15000, "orchestrator idle");
-  const out = await api("POST", "/api/brief", { since: "1h" });
+  const out = await api("POST", "/api/brief", { since: "1h", orchestrator: "orchestrator" });
   assert.equal(out.runId, "orchestrator");
   const msg = await waitFor(async () => (await api("GET", "/api/runs/orchestrator")).run.messages.find((m) => m.role === "relay" && m.text.startsWith("[harness] BRIEF")), 10000, "brief turn");
   for (const h of ["## Waiting on you", "## To-dos", "## Workers", "## What happened (last 1h)"]) assert.ok(msg.text.includes(h), h);
@@ -730,7 +730,7 @@ test("Summary hands the orchestrator the catch-up in one turn", async () => {
 test("Summary marks what each live worker is doing", async () => {
   const t = await spawnTask("busy worker", "stub:wait=5\nstub:report=ready-for-review");
   await waitFor(async () => (await api("GET", "/api/tasks")).tasks.some((x) => x.id === t.taskId && x.tool === "Bash"), 10000, "worker in a Bash call");
-  await api("POST", "/api/brief", { since: "1h" });
+  await api("POST", "/api/brief", { since: "1h", orchestrator: "orchestrator" });
   const msg = await waitFor(async () => (await api("GET", "/api/runs/orchestrator")).run.messages.findLast((m) => m.role === "relay" && m.text.includes(t.taskId)), 15000, "brief turn");
   assert.ok(msg.text.includes(`- ${t.taskId} [working, live: Bash] busy worker`), msg.text);
   assert.match(msg.text, /where each live worker stands/);
@@ -739,30 +739,82 @@ test("Summary marks what each live worker is doing", async () => {
   await api("POST", `/api/runs/${t.taskId}/archive`, {});
 });
 
-test("Explain asks the orchestrator about one chat: your /explain skill when it loads one, else the built-in five parts", async () => {
-  const t = await spawnTask("explain me", "x", { start: false });
-  const linear = "https://linear.app/o/issue/WEB-7/x";
-  assert.equal((await api("POST", `/api/runs/${t.taskId}/links`, { linear, prs: ["https://github.com/o/r/pull/7"] })).ok, true);
-  assert.equal((await api("POST", "/api/explain", { orchestrator: "orchestrator", runId: "orchestrator" })).status, 400, "an orchestrator isn't explained");
-  assert.equal((await api("POST", "/api/explain", { orchestrator: "orchestrator", runId: "nope" })).status, 400, "no such chat");
-  assert.equal((await api("POST", "/api/explain", { orchestrator: t.taskId, runId: t.taskId })).status, 400, "only an orchestrator explains");
-  const said = (re) => waitFor(async () => (await api("GET", "/api/runs/orchestrator")).run.messages.find((m) => m.role === "user" && re.test(m.text)), 10000, "explain message");
-  assert.equal((await api("POST", "/api/explain", { orchestrator: "orchestrator", runId: t.taskId })).runId, "orchestrator");
-  const plain = await said(new RegExp(`^Explain chat ${t.taskId} \\("explain me"\\) to me in plain language`));
-  assert.ok(plain.text.includes(`bridge read ${t.taskId}\` (${linear})`) && plain.text.includes("5. Open questions"), plain.text);
-  const skill = path.join(ENV.BRIDGE_MCP_HOME, ".claude", "skills", "explain");
-  fs.mkdirSync(skill, { recursive: true });
-  fs.writeFileSync(path.join(skill, "SKILL.md"), "---\nname: explain\n---\nExplain $ARGUMENTS.\n");
-  try {
-    await api("POST", "/api/explain", { orchestrator: "orchestrator", runId: t.taskId });
-    const slash = await said(/^\/explain /);
-    assert.equal(slash.text.split("\n")[0], `/explain ${linear}`, "a slash command stays first");
-    assert.ok(slash.text.includes(`(Bridge: chat ${t.taskId}, "explain me"; \``), slash.text);
-  } finally {
-    fs.rmSync(skill, { recursive: true, force: true });
+test("an orchestrator's Summary and Explain cover only its scope: its project, or every project for Default's", async () => {
+  const repoAt = (name) => {
+    const dir = path.join(tmp, name);
+    fs.mkdirSync(dir, { recursive: true });
+    for (const args of [["init", "-q", "-b", "main"], ["config", "user.email", "t@example.com"], ["config", "user.name", "t"], ["config", "commit.gpgsign", "false"]]) git(args, dir);
+    fs.writeFileSync(path.join(dir, "README.md"), `${name}\n`);
+    git(["add", "."], dir);
+    git(["commit", "-q", "-m", "init"], dir);
+    return dir;
+  };
+  const projA = (await api("GET", "/api/projects")).projects.find((p) => p.path === REPO);
+  const projB = (await api("POST", "/api/projects", { path: repoAt("scope-b") })).project;
+  const loose = repoAt("scope-loose");
+  const orchA = (await api("POST", `/api/projects/${projA.id}/orchestrator`, {})).runId;
+  const orchB = (await api("POST", `/api/projects/${projB.id}/orchestrator`, {})).runId;
+  const task = async (repo, title) => {
+    const r = await api("POST", "/api/tasks", { repo, title, brief: "x", start: false });
+    assert.equal(r.ok, true, r.error);
+    return r.taskId;
+  };
+  const a1 = await task(REPO, "SCOPE-A1 first in A");
+  const a2 = await task(REPO, "SCOPE-A2 sibling in A");
+  const b1 = await task(projB.path, "SCOPE-B1 in B");
+  const d1 = await task(loose, "SCOPE-D1 in Default");
+  for (const [by, text] of [[orchA, "SCOPE-TODO-A"], [orchB, "SCOPE-TODO-B"], ["orchestrator", "SCOPE-TODO-D"]]) assert.equal((await api("POST", "/api/inbox/todo", { by, text })).ok, true);
+  const projectOf = async (id) => (await api("GET", "/api/runs")).runs.find((r) => r.runId === id).project;
+  assert.deepEqual([await projectOf(a1), await projectOf(b1), await projectOf(d1)], [projA.id, projB.id, "default"]);
+
+  // Refused, never widened to every project: unknown or malformed orchestrators, both or neither target.
+  for (const body of [{ orchestrator: "orchestrator-nope" }, { orchestrator: "orchestrator-default" }, { orchestrator: "nope" }, { orchestrator: a1 }, { orchestrator: orchA, runId: a1 }, {}, { runId: orchA }, { runId: "nope" }]) {
+    for (const route of ["/api/brief", "/api/explain"]) assert.equal((await api("POST", route, { since: "1h", ...body })).status, 400, `${route} ${JSON.stringify(body)}`);
   }
-  await waitFor(idle("orchestrator"), 15000, "orchestrator idle");
-  await api("POST", `/api/runs/${t.taskId}/archive`, {});
+
+  const marks = ["SCOPE-A1", "SCOPE-A2", "SCOPE-B1", "SCOPE-D1", "SCOPE-TODO-A", "SCOPE-TODO-B", "SCOPE-TODO-D"];
+  const sees = (text) => marks.filter((m) => text.includes(m));
+  const asked = async (orch, route, head, since) => {
+    await waitFor(idle(orch), 20000, `${orch} idle`);
+    const before = (await api("GET", `/api/runs/${orch}`)).run.messages.length;
+    const out = await api("POST", route, { orchestrator: orch, since });
+    assert.equal(out.runId, orch, out.error);
+    const msg = await waitFor(async () => (await api("GET", `/api/runs/${orch}`)).run.messages.slice(before).find((m) => m.role === "relay" && m.text.startsWith(head)), 10000, `${route} turn in ${orch}`);
+    return msg.text;
+  };
+  const briefA = await asked(orchA, "/api/brief", "[harness] BRIEF", "61m");
+  assert.deepEqual(sees(briefA), ["SCOPE-A1", "SCOPE-A2", "SCOPE-TODO-A"], briefA);
+  assert.match(briefA, new RegExp(`Summary of the ${projA.name} project over the last 61m`));
+  assert.ok(!briefA.includes(b1) && !briefA.includes(d1), "no other project's chat ids");
+  const briefB = await asked(orchB, "/api/brief", "[harness] BRIEF", "62m");
+  assert.deepEqual(sees(briefB), ["SCOPE-B1", "SCOPE-TODO-B"], briefB);
+  const briefD = await asked("orchestrator", "/api/brief", "[harness] BRIEF", "63m");
+  assert.deepEqual(sees(briefD), marks, "Default's covers every project");
+  assert.match(briefD, /Summary of every project over the last 63m/);
+
+  const explainA = await asked(orchA, "/api/explain", "[harness] EXPLAIN");
+  assert.deepEqual(sees(explainA), ["SCOPE-A1", "SCOPE-A2"], explainA);
+  assert.match(explainA, new RegExp(`explain the work in the ${projA.name} project in plain language`));
+  const explainB = await asked(orchB, "/api/explain", "[harness] EXPLAIN");
+  assert.deepEqual(sees(explainB), ["SCOPE-B1"], explainB);
+  const explainD = await asked("orchestrator", "/api/explain", "[harness] EXPLAIN");
+  assert.deepEqual(sees(explainD), ["SCOPE-A1", "SCOPE-A2", "SCOPE-B1", "SCOPE-D1"]);
+
+  // A Default-project worker's own pair asks only itself; no orchestrator hears of it.
+  const before = (await api("GET", "/api/runs/orchestrator")).run.messages.length;
+  assert.equal((await api("POST", "/api/brief", { runId: d1 })).runId, d1);
+  assert.equal((await api("POST", "/api/explain", { runId: d1 })).runId, d1);
+  await waitFor(async () => {
+    const m = (await api("GET", `/api/runs/${d1}`)).run.messages.filter((x) => x.role === "user").map((x) => x.text);
+    return m.some((t) => /^Where does your work stand\?/.test(t)) && m.some((t) => /^Explain this chat to me in plain language/.test(t));
+  }, 10000, "the worker's own Summary and Explain");
+  assert.equal((await api("GET", "/api/runs/orchestrator")).run.messages.length, before, "Default's orchestrator isn't asked");
+
+  // `bridge catchup` (`GET /api/catchup`) is unchanged: every project's.
+  const todos = JSON.stringify((await api("GET", "/api/catchup?since=1h")).todos);
+  assert.ok(["SCOPE-TODO-A", "SCOPE-TODO-B", "SCOPE-TODO-D"].every((m) => todos.includes(m)), todos);
+  for (const id of [a1, a2, b1, d1]) await api("POST", `/api/runs/${id}/archive`, {});
+  for (const orch of [orchA, orchB, "orchestrator"]) await waitFor(idle(orch), 20000, `${orch} idle`);
 });
 
 test("in a chat, Explain and Summary ask that chat itself, as your message", async () => {
