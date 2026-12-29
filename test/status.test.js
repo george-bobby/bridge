@@ -182,3 +182,11 @@ test("a feed that moves a chat's status tells the app; one that moves nothing st
   assert.equal(store.runSummary("moves").status, "done");
   off();
 });
+
+test("a worker whose worktree is being made is In Progress; one whose worktree couldn't be made needs you", () => {
+  feeds();
+  const setting = chat("t-setup-pending", { action: "pending", messages: [{ id: "m1", role: "user", text: "go" }], setup: "pending", meta: { status: "new" } });
+  assert.equal(setting().status, "progress");
+  const failed = chat("t-setup-failed", { action: "error", messages: [{ id: "m1", role: "user", text: "go" }], setup: "failed", meta: { status: "new" } });
+  assert.equal(failed().status, "needs");
+});

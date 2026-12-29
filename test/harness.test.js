@@ -1356,6 +1356,19 @@ test("bridge spawn --repo resolves a relative path from where it's run", async (
   assert.equal(meta(r.stdout.split(/\s/)[0]).repo, REPO);
 });
 
+test("bridge spawn --brief - reads the brief from stdin, every line of it, and refuses an empty one", async () => {
+  const run = (input) => spawnSync(process.execPath, [path.join(ROOT, "bin", "bridge"), "spawn", "--repo", REPO, "--title", "from stdin", "--brief", "-", "--no-start"], { env: ENV, input, encoding: "utf8" });
+  const r = run("First line.\n\n- second\n- third\n");
+  assert.equal(r.status, 0, r.stderr);
+  const id = r.stdout.split(/\s/)[0];
+  assert.equal(fs.readFileSync(path.join(DATA, "tasks", id, "brief.md"), "utf8"), "# from stdin\n\nFirst line.\n\n- second\n- third\n");
+  for (const input of ["", "  \n\n"]) {
+    const e = run(input);
+    assert.equal(e.status, 1);
+    assert.match(e.stderr, /no brief given/);
+  }
+});
+
 test("a permission ask reaches the dashboard and the answer reaches the worker", async () => {
   const t = await spawnTask("asky", "stub:ask\nstub:report=ready-for-review", { mode: "acceptEdits" });
   const ask = await waitFor(async () => {
@@ -2032,6 +2045,40 @@ test("workspaces: a worktree from any branch, or the main checkout, which cleanu
   assert.equal(c.ok, true, c.error);
   assert.ok(fs.existsSync(path.join(REPO, "README.md")), "the main checkout stays");
   git(["branch", "-D", "feature"]);
+});
+
+test("New task's start answers before its worktree is made; one that can't be made leaves the chat failed, running nothing", async () => {
+  const t = await spawnTask("quick start", "stub:report=ready-for-review", { wait: false });
+  assert.equal(t.state, "setting-up");
+  assert.equal(t.branch, "");
+  const first = (await api("GET", "/api/runs")).runs.find((r) => r.runId === t.taskId);
+  assert.ok(first, "the chat is there at once");
+  if (first.setup === "pending") assert.equal(first.status, "progress");
+  await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "report");
+  const m = meta(t.taskId);
+  assert.ok(m.worktree && m.worktree !== REPO && fs.existsSync(m.worktree), m.worktree);
+  const run = (await api("GET", `/api/runs/${t.taskId}`)).run;
+  assert.equal(run.setup, undefined);
+  assert.equal(run.opts.workdir, m.worktree);
+  assert.ok(run.messages.some((x) => x.phase === "setup" && x.text === "Setting up its worktree"));
+
+  // A named branch that's taken is refused before any chat is made.
+  const taken = await api("POST", "/api/tasks", { repo: REPO, title: "taken", brief: "x", branch: m.branch, wait: false });
+  assert.equal(taken.ok, false);
+  assert.match(taken.error, /already exists/);
+
+  const bad = await spawnTask("no such base", "stub:report=ready-for-review", { base: "nope", wait: false });
+  assert.equal(bad.state, "setting-up");
+  const failed = await waitFor(async () => {
+    const r = (await api("GET", `/api/runs/${bad.taskId}`)).run;
+    return r.setup === "failed" && r;
+  }, 15000, "setup failed");
+  assert.ok(failed.messages.some((x) => x.phase === "setup" && /no branch called nope/.test(x.text)));
+  assert.equal((await api("GET", "/api/runs")).runs.find((r) => r.runId === bad.taskId).status, "needs", "a failed setup waits on you");
+  const f = await api("POST", `/api/runs/${bad.taskId}/followup`, { text: "go on", mode: "queue" });
+  assert.equal(f.ok, false);
+  assert.match(f.error, /couldn't be set up/);
+  assert.ok(!stubLines(bad.taskId).some((l) => l.argv), "no agent ran");
 });
 
 test("no cap: every task starts at once", async () => {

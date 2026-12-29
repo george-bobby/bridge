@@ -853,9 +853,12 @@ const workingCount = () => jobs.runningIds().filter((id) => !projects.isOrchestr
 
 /**
  * A worker from a brief: validate, worktree, chat, task folder, then start.
- * Returns the task id.
+ * Returns the task id. `wait: false` (the New task page) answers once the
+ * chat is there and makes a new worktree after: the chat says so meanwhile
+ * (`run.setup`, what you send waits in its queue), and a worktree that can't
+ * be made leaves it failed with the reason.
  */
-async function spawnTask({ repo, title, brief, branch, unique = false, base = "", workspace = "", opts = {}, model = "", mode = "", start = true, schedule = "", message = "", meta = {} }) {
+async function spawnTask({ repo, title, brief, branch, unique = false, base = "", workspace = "", opts = {}, model = "", mode = "", start = true, wait = true, schedule = "", message = "", meta = {} }) {
   const text = String(brief || "").trim();
   if (!text) throw new Error("a task needs a brief");
   if (text.length > 60000) throw new Error("brief too long");
@@ -875,14 +878,19 @@ async function spawnTask({ repo, title, brief, branch, unique = false, base = ""
   // ("local"), or an existing worktree of this repo (its path). Bridge never
   // removes a checkout it didn't create.
   let wt;
+  let make = null;
   const ws = String(workspace || "").trim();
   // Not a git checkout (Default's root folder): the session just runs there.
   const plain = !fs.existsSync(path.join(repoPath, ".git"));
   if (plain) wt = { worktree: repoPath, branch: "", base: "", from: "", copied: 0, adopted: "folder" };
   else if (!ws || ws === "worktree") {
-    wt = branch
-      ? await tasks.createWorktree({ repo: repoPath, branch, from: base, unique })
-      : await naming.automatic({ repo: repoPath, title: t, text, from: base });
+    // A branch you named and the base are checked before anything is made;
+    // an automatic name (naming.js, maybe a Linear lookup) is always free.
+    const where = { repo: repoPath, branch: branch || "task", from: base, unique: unique || !branch };
+    const checked = await tasks.checkWorktree(where);
+    make = () => (branch ? tasks.createWorktree(where, checked) : naming.automatic({ repo: repoPath, title: t, text, from: base }));
+    wt = wait ? await make() : { worktree: "", branch: "", base: checked.base, from: "", copied: 0 };
+    if (wait) make = null;
   } else {
     const info = await tasks.branches(repoPath);
     const dir = ws === "local" ? info.worktrees.find((w) => w.main) : info.worktrees.find((w) => path.resolve(w.path) === path.resolve(ws));
@@ -891,8 +899,9 @@ async function spawnTask({ repo, title, brief, branch, unique = false, base = ""
   }
 
   const p = tasks.paths(id);
+  const place = (wt) => tasks.writeMeta(id, { kind: "task", title: t, repo: repoPath, worktree: wt.worktree, branch: wt.branch, base: wt.base, from: wt.from, status: "new", autoBranch: wt.autoBranch, ...(wt.adopted ? { adopted: wt.adopted } : {}), ...(schedule ? { schedule } : {}), ...meta });
   tasks.writeBrief(id, `# ${t}\n\n${text}\n`);
-  tasks.writeMeta(id, { kind: "task", title: t, repo: repoPath, worktree: wt.worktree, branch: wt.branch, base: wt.base, from: wt.from, status: "new", autoBranch: wt.autoBranch, ...(wt.adopted ? { adopted: wt.adopted } : {}), ...(schedule ? { schedule } : {}), ...meta });
+  place(wt);
 
   const run = store.blankRun(id, { who: t, text: text.slice(0, 400), action: "pending" });
   run.kind = "task";
@@ -903,15 +912,49 @@ async function spawnTask({ repo, title, brief, branch, unique = false, base = ""
   const chosen = named || jobs.startMode(run, store.readConfig());
   if (chosen) run.opts.permissionMode = chosen;
   store.appendMessage(run, { role: "user", text: message || text, ...(schedule ? { schedule } : {}) });
+  if (make) {
+    run.setup = "pending";
+    store.appendMessage(run, { role: "event", phase: "setup", text: "Setting up its worktree" });
+  }
   store.saveRun(run);
-  tasks.appendEvent({ taskId: id, name: "spawned", text: `${t} · ${wt.branch} in ${wt.worktree}${wt.copied ? ` · ${wt.copied} file(s) from .worktreeinclude` : ""}` });
 
   // Held: a restart is waiting for the running turns, and the next server starts it.
   // One waiting seconds for its agent's update to be in place counts as started.
-  const state = !start ? "created" : jobs.startTask(id, { config: store.readConfig() }) || !jobs.held() ? "started" : "held";
+  const begin = (wt) => {
+    tasks.appendEvent({ taskId: id, name: "spawned", text: `${t} · ${wt.branch} in ${wt.worktree}${wt.copied ? ` · ${wt.copied} file(s) from .worktreeinclude` : ""}` });
+    const state = !start ? "created" : jobs.startTask(id, { config: store.readConfig() }) || !jobs.held() ? "started" : "held";
+    bus.broadcast("runs", { runs: store.listRunSummaries() });
+    bus.broadcast("inbox", inbox());
+    return state;
+  };
+  if (!make) return { taskId: id, state: begin(wt), worktree: wt.worktree, branch: wt.branch, brief: p.brief };
+  const release = jobs.reserve(id);
   bus.broadcast("runs", { runs: store.listRunSummaries() });
-  bus.broadcast("inbox", inbox());
-  return { taskId: id, state, worktree: wt.worktree, branch: wt.branch, brief: p.brief };
+  make().then(
+    (made) => {
+      release();
+      place(made);
+      const r = store.loadRun(id);
+      if (!r) return;
+      r.opts = { ...r.opts, workdir: made.worktree };
+      delete r.setup;
+      store.saveRun(r);
+      begin(made);
+    },
+    (e) => {
+      release();
+      tasks.appendEvent({ taskId: id, name: "setup-failed", text: e.message });
+      const r = store.loadRun(id);
+      if (!r) return;
+      r.setup = "failed";
+      r.action = "error";
+      const msg = store.appendMessage(r, { role: "event", phase: "setup", text: `Couldn't set up its worktree: ${e.message}` });
+      store.saveRun(r);
+      bus.broadcast("message", { runId: id, message: msg });
+      bus.broadcast("runs", { runs: store.listRunSummaries() });
+    },
+  ).catch((e) => tasks.appendEvent({ taskId: id, name: "start-failed", text: e.message }));
+  return { taskId: id, state: "setting-up", worktree: "", branch: "", brief: p.brief };
 }
 
 /**

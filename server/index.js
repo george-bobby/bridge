@@ -330,7 +330,7 @@ async function handle(req, res) {
         // An orchestrator's worker starts in its own project (its checkout when no repo is named).
         const scope = by ? roster.spawnScope(by, body.repo) : { repo: body.repo };
         if (scope.why) return forbid(scope.why);
-        return ok(await harness.spawnTask({ repo: scope.repo, title: body.title, brief: body.brief, branch: body.branch, base: body.base, workspace: body.workspace, opts: body.opts, model: body.model, mode: body.mode, start: body.start !== false }));
+        return ok(await harness.spawnTask({ repo: scope.repo, title: body.title, brief: body.brief, branch: body.branch, base: body.base, workspace: body.workspace, opts: body.opts, model: body.model, mode: body.mode, start: body.start !== false, wait: body.wait !== false }));
       }
       if (req.method === "GET" && p === "/api/inbox") return ok(harness.inbox());
       if (req.method === "POST" && p === "/api/inbox/bulk") return ok(await harness.bulk(String(body.action || ""), Array.isArray(body.ids) ? body.ids.slice(0, 500) : []));

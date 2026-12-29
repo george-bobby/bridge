@@ -883,7 +883,7 @@ struct EventLine: View {
     var icon: String {
         switch m["phase"].string {
         case "outcome": return "flag"
-        case "spawned": return "arrow.triangle.branch"
+        case "spawned", "setup": return "arrow.triangle.branch"
         case "waiting": return "hourglass"
         case "restart": return "arrow.triangle.2.circlepath"
         case "compacted": return "arrow.down.right.and.arrow.up.left"
