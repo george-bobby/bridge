@@ -34,7 +34,6 @@ function list({ project = "", all = false, self = "", isRunning = () => false } 
         status: t.status || s.action || "",
         // Where it stands on the Sessions board (server/status.js), what `bridge move` sets.
         sessionStatus: (s.kind !== "orchestrator" && LABELS[s.status]) || "",
-        phase: t.phase || "",
         live: isRunning(s.runId) || !!s.live,
         awaiting: !!s.awaiting,
         agent: s.agent || "claude",

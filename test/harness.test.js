@@ -3430,7 +3430,6 @@ test("an orchestrator writes only in its own project: every bin/bridge write ref
     [`/api/runs/${t.taskId}/followup`, { text: "from afar", mode: "steer" }],
     [`/api/runs/${t.taskId}/agent`, { agent: "codex" }],
     [`/api/tasks/${t.taskId}/relaunch`, {}],
-    [`/api/tasks/${t.taskId}/declare`, { state: "phase", text: "x" }],
     [`/api/tasks/${t.taskId}/plan`, { op: "set", args: ["x"] }],
     [`/api/tasks/${t.taskId}/merge`, {}],
     [`/api/decisions/${d.id}`, { action: "dismiss" }],
@@ -3485,7 +3484,7 @@ test("an orchestrator writes only in its own project: every bin/bridge write ref
   assert.ok(fs.existsSync(t.worktree));
 
   // bin/bridge sends the orchestrator's id on every write, so the same holds there.
-  for (const args of [["spawn", "--repo", REPO, "--title", "x", "--brief", "x", "--no-start"], ["followup", t.taskId, "hi"], ["agent", t.taskId, "codex"], ["relaunch", t.taskId], ["declare", "--task", t.taskId, "phase", "x"], ["plan", "--task", t.taskId, "set", "x"], ["decide", d.id, "Redis"], ["defer", d.id, "2099-01-01"], ["dismiss", d.id], ["todo", "--done", todoKey], ["cleanup", t.taskId], ["merge", t.taskId]]) {
+  for (const args of [["spawn", "--repo", REPO, "--title", "x", "--brief", "x", "--no-start"], ["followup", t.taskId, "hi"], ["agent", t.taskId, "codex"], ["relaunch", t.taskId], ["plan", "--task", t.taskId, "set", "x"], ["decide", d.id, "Redis"], ["defer", d.id, "2099-01-01"], ["dismiss", d.id], ["todo", "--done", todoKey], ["cleanup", t.taskId], ["merge", t.taskId]]) {
     const r = await as(far, otherProj.id, ...args);
     assert.equal(r.code, 1, `${args[0]}: ${r.out}`);
     assert.match(r.err, /outside this orchestrator's/, args[0]);

@@ -405,7 +405,6 @@ async function handle(req, res) {
             live: jobs.isRunning(id),
           });
         }
-        if (req.method === "POST" && verb === "declare") return ok({ meta: harness.declare(id, String(body.state || ""), String(body.text || "").slice(0, 300)) });
         if (req.method === "POST" && verb === "plan") return ok({ plan: harness.plan(id, String(body.op || ""), Array.isArray(body.args) ? body.args : []) });
         if (req.method === "POST" && verb === "relaunch") {
           // A stuck worker's running turn is stopped and resumed (harness.unstick).

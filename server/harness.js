@@ -908,8 +908,8 @@ function dismissStuck(runId, turn = "") {
 
 /* -------------------------------------------------------------- capacity */
 
-// No cap on parallel workers: every task starts right away. A declared wait doesn't count.
-const workingCount = () => jobs.runningIds().filter((id) => !projects.isOrchestrator(id) && ((tasks.readMeta(id) || {}).declared || {}).state !== "waiting").length;
+// No cap on parallel workers: every task starts right away.
+const workingCount = () => jobs.runningIds().filter((id) => !projects.isOrchestrator(id)).length;
 
 /* ----------------------------------------------------------------- spawn */
 
@@ -1506,24 +1506,6 @@ async function resume(runId, { note = "", turn = "" } = {}) {
   return { message: jobs.startFollowup(runId, `[harness] Your last turn stopped before it finished. Pick up where you left off.${note ? ` (${note})` : ""}`, { config: store.readConfig(), role: "harness", label: "resume", queue: true }) };
 }
 
-/* --------------------------------------------------------------- declare */
-
-function declare(taskId, state, text = "") {
-  if (!tasks.exists(taskId)) throw new Error(`no such task: ${taskId}`);
-  if (!["waiting", "resumed", "phase"].includes(state)) throw new Error("declare waiting | resumed | phase");
-  const patch = { declared: { state: state === "phase" ? (tasks.readMeta(taskId).declared || {}).state || "working" : state === "resumed" ? "working" : state, text, at: now() } };
-  if (state === "phase") patch.phase = text;
-  tasks.writeMeta(taskId, patch);
-  const run = store.loadRun(taskId);
-  if (run) {
-    const msg = store.appendMessage(run, { role: "event", phase: state === "phase" ? "phase" : state, text: text || state });
-    store.saveRun(run);
-    bus.broadcast("message", { runId: taskId, message: msg });
-  }
-  bus.broadcast("runs", { runs: store.listRunSummaries() });
-  return tasks.readMeta(taskId);
-}
-
 /* --------------------------------------------------------------- answers */
 
 /**
@@ -1923,8 +1905,6 @@ function status() {
       awaiting: !!(act && act.awaiting),
       idleSec: act ? Math.round((Date.now() - act.lastEventAt) / 1000) : null,
       tool: act ? act.tool : "",
-      phase: m.phase || "",
-      declared: m.declared || null,
       reportStatus: r ? r.parsed.status : "",
       tldr: r ? r.parsed.tldr.slice(0, 300) : "",
       pr: [r && r.parsed.fields.pr, m.prUrl].find((u) => /^https?:\/\//.test(u || "")) || "",
@@ -2281,7 +2261,6 @@ module.exports = {
   fork,
   resume,
   dismissStuck,
-  declare,
   decide,
   tickOff,
   untick,
