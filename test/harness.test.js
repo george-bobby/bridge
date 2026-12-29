@@ -1356,6 +1356,73 @@ test("bridge spawn --repo resolves a relative path from where it's run", async (
   assert.equal(meta(r.stdout.split(/\s/)[0]).repo, REPO);
 });
 
+test("a Slack or Linear link start answers before the slow part; one that fails needs you; a thread's chat is never made twice", async () => {
+  // A scratch repo whose fetch takes 2s, and one whose worktrees can't be made.
+  const slow = path.join(tmp, "slow");
+  const broken = path.join(tmp, "broken");
+  for (const dir of [slow, broken]) {
+    fs.mkdirSync(dir, { recursive: true });
+    git(["init", "-q", "-b", "main"], dir);
+    git(["-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init"], dir);
+  }
+  git(["remote", "add", "origin", "ssh://slow.invalid/x.git"], slow);
+  git(["config", "core.sshCommand", "sh -c 'sleep 2; exit 1'"], slow);
+  fs.writeFileSync(`${broken}-worktrees`, "a file where the worktrees go\n");
+  const [ps, pb] = [(await api("POST", "/api/projects", { path: slow })).project.id, (await api("POST", "/api/projects", { path: broken })).project.id];
+  const start = async (text, project) => {
+    const at = Date.now();
+    const r = await api("POST", "/api/runs", { text, project, wait: false });
+    assert.equal(r.ok, true, r.error);
+    assert.ok(Date.now() - at < 1500, `answered in ${Date.now() - at}ms, before the 2s fetch`);
+    return r;
+  };
+  const run = async (id) => (await api("GET", `/api/runs/${id}`)).run;
+  const status = async (id) => (await api("GET", "/api/runs")).runs.find((r) => r.runId === id).status;
+
+  // Linear: the chat is there at once, named from the link; its issue's branch and worktree follow.
+  const lin = await start("https://linear.app/acme/issue/WEB-801/slow-export stub:report=ready-for-review", ps);
+  assert.equal(lin.kind, "linear");
+  assert.equal(lin.branch, "");
+  assert.equal((await run(lin.runId)).setup, "pending");
+  assert.equal(await status(lin.runId), "progress");
+  await waitFor(statusIs(lin.runId, "ready-for-review"), 20000, "the Linear worker's report");
+  assert.equal(meta(lin.runId).branch, "web-801-slow-export");
+  assert.equal(meta(lin.runId).title, "WEB-801 Slow export");
+  assert.ok(fs.existsSync(meta(lin.runId).worktree));
+
+  // Slack: the thread's chat at once, your words in it; pasting it again while it sets up opens the same chat.
+  const thread = "https://acme.slack.com/archives/C0SLOW001/p1798100000000100";
+  const first = await start(`${thread} stub:report=ready-for-review`, ps);
+  assert.equal(first.kind, "slack");
+  assert.equal(first.started, true);
+  const again = await start(`${thread} also this`, ps);
+  assert.equal(again.runId, first.runId);
+  assert.equal(again.started, false);
+  assert.equal(again.sent, true);
+  assert.ok((await run(first.runId)).messages.some((m) => m.role === "user" && /stub:report/.test(m.text)), "your words are in the chat at once");
+  await waitFor(statusIs(first.runId, "ready-for-review"), 20000, "the Slack worker's report");
+  await waitFor(async () => (await run(first.runId)).messages.some((m) => m.role === "user" && /also this$/.test(m.text)) && !(await api("GET", "/api/state")).jobs.running.includes(first.runId), 20000, "the queued words ran");
+  assert.equal((await api("GET", "/api/runs")).runs.filter((r) => r.permalink === thread || r.runId === first.runId).length, 1, "one chat for the thread");
+  // Once it has run, the link opens it again with your words as its next message.
+  const later = await start(`${thread} one more`, ps);
+  assert.deepEqual([later.runId, later.started, later.sent], [first.runId, false, true]);
+
+  // Failures: the chat stays with the reason and needs you; the thread's link tries it again.
+  const failedLinear = await start("https://linear.app/acme/issue/WEB-802/broken", pb);
+  const failedThread = "https://acme.slack.com/archives/C0SLOW001/p1798100000000200";
+  const failedSlack = await start(failedThread, pb);
+  for (const id of [failedLinear.runId, failedSlack.runId]) {
+    const r = await waitFor(async () => ((await run(id)).setup === "failed" ? run(id) : null), 10000, `${id} fails`);
+    assert.ok(r.messages.some((m) => m.phase === "setup" && /^Couldn't set up its worktree/.test(m.text)), id);
+    assert.equal(await status(id), "needs");
+    assert.ok(!stubLines(id).some((l) => l.argv), "no agent ran");
+  }
+  fs.rmSync(`${broken}-worktrees`);
+  const retry = await start(failedThread, pb);
+  assert.deepEqual([retry.runId, retry.started], [failedSlack.runId, true]);
+  await waitFor(async () => !(await run(retry.runId)).setup && meta(retry.runId).worktree, 10000, "the retried thread's worktree");
+});
+
 test("bridge spawn --brief - reads the brief from stdin, every line of it, and refuses an empty one", async () => {
   const run = (input) => spawnSync(process.execPath, [path.join(ROOT, "bin", "bridge"), "spawn", "--repo", REPO, "--title", "from stdin", "--brief", "-", "--no-start"], { env: ENV, input, encoding: "utf8" });
   const r = run("First line.\n\n- second\n- third\n");

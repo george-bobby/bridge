@@ -14,7 +14,7 @@ Paste a Slack thread or Linear issue link instead, alone or with instructions be
 - **A Linear issue**: the worker is named after the issue and works on Linear's branch name. With a Slack thread in the text too, it starts on the issue and reads the thread as well.
 - **A Slack thread**: a message's link, top-level or a reply in the thread. A thread that already has a chat opens that chat, and your instructions become its next message; once you archive that chat, the link starts a new one. A channel's link is no thread, so it starts a task like any other text. See [Connecting Slack](slack.md).
 
-Press `↩` to send or start (`⇧↩` adds a new line). A worker's chat opens at once and says when its new worktree is ready; what you send meanwhile waits for its first turn. Closing the page keeps your draft.
+Press `↩` to send or start (`⇧↩` adds a new line). A worker's chat opens at once, for a pasted link too, and says when its new worktree is ready; what you send meanwhile waits for its first turn. Closing the page keeps your draft.
 
 Other ways to start a worker:
 
