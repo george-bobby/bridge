@@ -402,7 +402,7 @@ private struct TranscriptScroll: View {
             .background(WheelWatch(nav: nav))
             // Following the end, no row to hold in place: the bottom anchor
             // above keeps the end.
-            .scrollPosition(id: Binding(get: { nav.following ? nil : nav.top }, set: { v in let t = v.map(MessageNav.message); if nav.top != t { nav.top = t } }), anchor: .top)
+            .scrollPosition(id: Binding(get: { nav.following ? nil : nav.topRow }, set: { v in if nav.topRow != v { nav.topRow = v } }), anchor: .top)
             .onScrollGeometryChange(for: Bool.self) { g in
                 g.visibleRect.maxY >= g.contentSize.height + g.contentInsets.bottom - 24
             } action: { _, bottom in
