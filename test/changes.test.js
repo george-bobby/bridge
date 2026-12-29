@@ -326,7 +326,7 @@ if (a[0] === "auth" && a[1] === "token") {
   // The project's account can't see the repo: said so, and no other account is tried.
   fs.writeFileSync(log, "");
   const blind = await changes.show(repo, rows, { login: "alex", host: "github.com" });
-  assert.deepStrictEqual([blind.github.state, blind.github.error, blind.github.url], ["error", "alex can't see acme/shop on github.com.", ""]);
+  assert.deepStrictEqual([blind.github.state, blind.github.error, blind.github.url], ["error", "alex can't see acme/shop on github.com. In Settings › Projects, pick a GitHub account that can.", ""]);
   assert.deepStrictEqual(calls().map((l) => l.split("|")[0]), ["tok-alex"]);
   // No account: gh's active one, with no token of Bridge's.
   assert.strictEqual((await changes.show(repo, rows, null)).github.pr.number, 12);
