@@ -1713,11 +1713,12 @@ extension AppModel {
         var ok = false
         await act {
             if direct {
-                var body: [String: Any] = ["brief": t, "opts": opts]
+                // Answered before its new worktree is made: the chat says when it's ready.
+                var body: [String: Any] = ["brief": t, "opts": opts, "wait": false]
                 if !repo.isEmpty { body["repo"] = repo }
                 body.merge(workspace) { $1 }
                 let out = try await API.post("/api/tasks", body)
-                self.say("Worker started on \(out["branch"].string)")
+                if !out["branch"].string.isEmpty { self.say("Worker started on \(out["branch"].string)") }
                 self.open(out["taskId"].string)
             } else {
                 var orch = self.orchestratorId(project)
@@ -1852,7 +1853,7 @@ struct ComposePage: View {
             }
             PromptEditor(text: $text.v, placeholder: "Describe what you want built, or paste a Slack or Linear link…  @ files · # sessions · / skills",
                          source: .project(project.v), fontSize: 15, minHeight: 96, maxHeight: 280, menuAbove: false,
-                         focused: $focused) { a in withAnimation(M.snappy) { items.v.append(a) } }
+                         focused: $focused, onReturn: { _ in submit() }) { a in withAnimation(M.snappy) { items.v.append(a) } }
                 .tourAnchor("compose.editor")
                 .padding(.horizontal, 14.z).padding(.top, 4.z)
             if !items.v.isEmpty {
@@ -1940,7 +1941,7 @@ struct ComposePage: View {
                 .transition(.opacity)
             }
             Spacer()
-            Text("⌘↩").font(T.ui(11)).foregroundStyle(T.text3).padding(.trailing, 4.z)
+            Text("↩").font(T.ui(11)).foregroundStyle(T.text3).padding(.trailing, 4.z)
             Button { submit() } label: {
                 HStack(spacing: 6.z) {
                     if busy.v { ProgressView().controlSize(.mini.z) }
@@ -1974,7 +1975,7 @@ struct ComposePage: View {
 
     func submit() {
         let full = Attachment.compose(text.v, items.v)
-        guard !full.isEmpty else { return }
+        guard !busy.v, !full.isEmpty else { return }
         busy.v = true
         let isClaude = agent.v == "claude"
         var opts: [String: Any] = ["agent": agent.v, "permissionMode": mode.v, "effort": effort.v, "fast": fast.v, "window": window.v]
@@ -1986,10 +1987,13 @@ struct ComposePage: View {
             let b = branchName.v.trimmingCharacters(in: .whitespaces)
             if !b.isEmpty { ws["branch"] = b }
         }
+        let sent = text.v
         Task {
             if await model.createTask(full, direct: direct.v, project: project.v.isEmpty ? nil : project.v, opts: opts, workspace: ws) {
                 text.v = ""
                 items.v = []
+                // Closed while it went: the draft it kept is the one just sent.
+                if model.composeText == sent { model.composeText = "" }
                 model.composeOpen = false
             }
             busy.v = false

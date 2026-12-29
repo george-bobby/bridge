@@ -5,7 +5,7 @@
  * here is meant for a person. Every command is a call to the local dashboard,
  * which owns the state; this script holds none.
  *
- *   bridge spawn --repo <path> --title "<t>" (--brief "<text>" | --brief-file <f>) [--branch b] [--agent a] [--agent-model m] [--mode plan|manual|acceptEdits|bypassPermissions] [--no-start]
+ *   bridge spawn --repo <path> --title "<t>" (--brief "<text>" | --brief - | --brief-file <f>) [--branch b] [--agent a] [--agent-model m] [--mode plan|manual|acceptEdits|bypassPermissions] [--no-start]
  *                                            --agent-model: that agent's model from the first turn on (an id it doesn't list is refused with the ones it does)
  *   bridge usage                              compact plan usage for every agent
  *   bridge agent <id> <agent> [--model m]     switch that chat on its next turn
@@ -170,9 +170,8 @@ async function main() {
 
   switch (cmd) {
     case "spawn": {
-      let brief = flags.brief;
-      if (flags["brief-file"]) brief = fs.readFileSync(String(flags["brief-file"]), "utf8");
-      if (!brief || brief === true) die("spawn needs --brief <text> or --brief-file <file>");
+      const brief = flags["brief-file"] ? fs.readFileSync(String(flags["brief-file"]), "utf8") : flags.brief === "-" ? fs.readFileSync(0, "utf8") : flags.brief;
+      if (typeof brief !== "string" || !brief.trim()) die("spawn needs --brief <text>, --brief - (stdin) or --brief-file <file>: no brief given");
       const opts = {};
       if (flags.agent) {
         if (!AGENTS.includes(String(flags.agent))) die("--agent is claude, codex, cursor or devin");

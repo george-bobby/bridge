@@ -675,9 +675,10 @@ const branchExists = (repo, branch) => git(["rev-parse", "--verify", "--quiet", 
  * Validation first so a bad spawn fails before it leaves a half-made branch
  * behind. `unique` (a branch Bridge named): a taken branch or folder moves
  * both on to `-2`, `-3`…; a branch the caller named must be free, and only
- * its folder gets the suffix.
+ * its folder gets the suffix. checkWorktree is the validation alone, for a
+ * caller that answers before the fetch and `git worktree add`.
  */
-async function createWorktree({ repo, branch, from: pick = "", unique = false }) {
+async function checkWorktree({ repo, branch, from: pick = "", unique = false }) {
   if (!repo || !path.isAbsolute(repo) || !fs.existsSync(path.join(repo, ".git"))) {
     throw new Error(`not a git checkout: ${repo}`);
   }
@@ -700,7 +701,13 @@ async function createWorktree({ repo, branch, from: pick = "", unique = false })
   const remote = remotes.find((r) => picked.startsWith(`${r}/`)) || "";
   const base = picked ? (remote ? picked.slice(remote.length + 1) : picked) : await defaultBranch(repo);
   if (!base || base.startsWith("-")) throw new Error(`bad base branch: ${picked || base}`);
-  const via = remote || "origin";
+  return { base, via: remote || "origin", picked };
+}
+
+// `checked`: checkWorktree's answer, when the caller ran it first.
+async function createWorktree(where, checked = null) {
+  const { base, via, picked } = checked || (await checkWorktree(where));
+  const { repo, branch, unique = false } = where;
   let from = picked || base;
   // Fresh base: fetch it, and branch from the remote copy so a stale local
   // copy never leaks into the task. No remote (scratch repos) or a branch
@@ -953,6 +960,7 @@ module.exports = {
   readEvents,
   parseSince,
   git,
+  checkWorktree,
   createWorktree,
   worktreeRootFor,
   branches,

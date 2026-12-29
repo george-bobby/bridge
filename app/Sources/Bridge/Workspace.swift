@@ -513,6 +513,8 @@ struct SlackView: View {
                     Button { openURL(model.slackSelected) } label: { Label("Open in Slack", systemImage: "arrow.up.right") }.buttonStyle(LButton())
                     if let s = model.session(forPermalink: model.slackSelected) {
                         Button { model.open(s.id) } label: { Label("Open session", systemImage: "bubble.left.and.text.bubble.right") }.buttonStyle(LButton())
+                    } else if model.starting.contains(model.slackSelected) {
+                        Button {} label: { Label("Starting…", systemImage: "play") }.buttonStyle(LButton(.primary)).disabled(true)
                     } else {
                         Menu {
                             ForEach(model.projects) { p in Button(p.name) { Task { await model.startLink(model.slackSelected, project: p.id) } } }

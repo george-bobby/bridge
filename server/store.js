@@ -588,6 +588,13 @@ function settleInterrupted() {
       run.action = "error";
       dirty = true;
     }
+    // The server went down while it made the worker's worktree (harness.spawnTask).
+    if (run.setup === "pending") {
+      run.setup = "failed";
+      run.action = "error";
+      appendMessage(run, { role: "event", phase: "setup", text: "Couldn't set up its worktree: Bridge's server restarted meanwhile" });
+      dirty = true;
+    }
     for (const m of Array.isArray(run.messages) ? run.messages : []) {
       const cut = m.role === "assistant" && m.state === "running";
       if (cut) {
@@ -740,6 +747,8 @@ function summariseRun(run) {
     channelId: run.channelId,
     text: run.text,
     action: run.action,
+    // Its worktree still being made, or failed to be (harness.spawnTask).
+    setup: run.setup || "",
     // Has a job actually *run* against this thread? Drives the sidebar's Start
     // button.
     worked: hasWorked(run),
