@@ -718,9 +718,14 @@ struct StepView: View, Equatable {
         case "artifact":
             ArtifactCard(artifact: Artifact(step), runId: runId)
         case "tool":
-            VStack(alignment: .leading, spacing: 8.z) {
-                if let t = task { TaskCard(task: t, runId: runId) } else { ToolView(step: step, live: live, closed: closedEdits && step["ask"]["state"].string != "pending") }
-                if !step["ask"].isNull { AskCard(ask: step["ask"], runId: runId) }
+            // A question or plan reads as one record; its controls are over the composer (Decide.swift).
+            if Decision.tools.contains(step["ask"]["tool"].string) {
+                AskRecord(ask: step["ask"], runId: runId)
+            } else {
+                VStack(alignment: .leading, spacing: 8.z) {
+                    if let t = task { TaskCard(task: t, runId: runId) } else { ToolView(step: step, live: live, closed: closedEdits && step["ask"]["state"].string != "pending") }
+                    if !step["ask"].isNull { AskCard(ask: step["ask"], runId: runId) }
+                }
             }
         default:
             EmptyView()
@@ -852,8 +857,8 @@ struct ToolView: View {
         case "Task", "Agent": return "person.2"
         case "WebFetch", "WebSearch": return "globe"
         case "TodoWrite": return "checklist"
-        case "AskUserQuestion": return "questionmark.bubble"
-        case "ExitPlanMode": return "list.bullet.clipboard"
+        case "AskUserQuestion", "askQuestion": return "questionmark.bubble"
+        case "ExitPlanMode", "createPlan": return "list.bullet.clipboard"
         default: return name.hasPrefix("mcp__") ? "puzzlepiece.extension" : "wrench.and.screwdriver"
         }
     }
@@ -917,12 +922,13 @@ struct HarnessMessage: View {
 
 // MARK: - Asks
 
+/// A permission prompt on the call it's about: Allow or Deny, with what to do
+/// instead. Questions and plans are `AskRecord`s, answered over the composer.
 struct AskCard: View {
     @Environment(AppModel.self) var model
     let ask: JSON
     let runId: String
     @StateObject private var note = Box("")
-    @StateObject private var picked = Box([String: Set<String>]())
     @StateObject private var busy = Box(false)
 
     var body: some View {
@@ -936,14 +942,6 @@ struct AskCard: View {
             }
             if !pending {
                 Text(ask["state"].string == "allowed" ? "Allowed\(answerSuffix)" : "Denied\(answerSuffix)").font(T.ui(12.5)).foregroundStyle(T.text2)
-            } else if ask["tool"].string == "AskUserQuestion" {
-                questions
-            } else if ask["tool"].string == "ExitPlanMode" {
-                ScrollView { MarkdownText(text: ask["plan"].string).padding(12.z) }
-                    .frame(maxHeight: 360.z)
-                    .background(RoundedRectangle(cornerRadius: 7.z).fill(T.panel))
-                    .overlay(RoundedRectangle(cornerRadius: 7.z).stroke(T.line, lineWidth: 1))
-                decision(yes: "Approve and build", no: "Send back", why: "What to change about the plan (optional)")
             } else {
                 if !ask["detail"].string.isEmpty {
                     RichText(plain: ask["detail"].string, font: .monospacedSystemFont(ofSize: 11.5, weight: .regular), color: NT.text)
@@ -964,13 +962,7 @@ struct AskCard: View {
 
     var answerSuffix: String { ask["answer"].nonEmpty.map { ": \($0)" } ?? "" }
 
-    var title: String {
-        switch ask["tool"].string {
-        case "AskUserQuestion": return "Claude has a question"
-        case "ExitPlanMode": return "Plan ready for review"
-        default: return "Allow \(ask["display"].nonEmpty ?? ask["tool"].string)?"
-        }
-    }
+    var title: String { "Allow \(ask["display"].nonEmpty ?? ask["tool"].string)?" }
 
     func decision(yes: String, no: String, why: String) -> some View {
         HStack(spacing: 8.z) {
@@ -978,79 +970,6 @@ struct AskCard: View {
             Button(no) { reply("deny") }.buttonStyle(LButton(.danger))
             Button(yes) { reply("allow") }.buttonStyle(LButton(.primary)).keyboardShortcut(.return, modifiers: [.command, .shift])
         }
-    }
-
-    var questions: some View {
-        let qs = ask["questions"].array
-        return VStack(alignment: .leading, spacing: 14.z) {
-            ForEach(Array(qs.enumerated()), id: \.offset) { _, q in
-                let question = q["question"].string
-                let multi = q["multiSelect"].bool
-                // With several questions, every pick is held until Send, so one
-                // click can't submit half the answers.
-                let hold = multi || qs.count > 1
-                VStack(alignment: .leading, spacing: 8.z) {
-                    HStack(spacing: 8.z) {
-                        if !q["header"].string.isEmpty { Chip(text: q["header"].string, tint: T.accent) }
-                        Text(question).font(T.ui(13, .medium)).foregroundStyle(T.text)
-                    }
-                    ForEach(Array(q["options"].array.enumerated()), id: \.offset) { _, o in
-                        let label = o["label"].string
-                        let on = picked.v[question]?.contains(label) ?? false
-                        Button {
-                            if multi {
-                                var set = picked.v[question] ?? []
-                                if set.contains(label) { set.remove(label) } else { set.insert(label) }
-                                picked.v[question] = set
-                            } else if hold {
-                                picked.v[question] = [label]
-                            } else {
-                                send([question: label])
-                            }
-                        } label: {
-                            HStack(alignment: .top, spacing: 10.z) {
-                                Image(systemName: multi ? (on ? "checkmark.square.fill" : "square") : (on ? "largecircle.fill.circle" : "circle"))
-                                    .font(T.ui(12)).foregroundStyle(on ? T.accent : T.text3).padding(.top, 1)
-                                VStack(alignment: .leading, spacing: 2.z) {
-                                    Text(label).font(T.ui(12.5, .medium)).foregroundStyle(T.text)
-                                    if !o["description"].string.isEmpty { Text(o["description"].string).font(T.ui(12)).foregroundStyle(T.text2) }
-                                }
-                                Spacer()
-                            }
-                            .padding(10.z)
-                            .background(RoundedRectangle(cornerRadius: 7.z).fill(on ? T.accentSoft : T.panel))
-                            .overlay(RoundedRectangle(cornerRadius: 7.z).stroke(on ? T.accent.opacity(0.5) : T.line, lineWidth: 1))
-                            .contentShape(Rectangle())
-                        }
-                        .buttonStyle(.plain)
-                    }
-                }
-            }
-            HStack(spacing: 8.z) {
-                LField(placeholder: "Or answer in your own words…", text: $note.v) { sendTyped(qs) }
-                Button("Send") { sendTyped(qs) }.buttonStyle(LButton(.primary))
-            }
-        }
-    }
-
-    func sendTyped(_ qs: [JSON]) {
-        if qs.count > 1, let missing = qs.first(where: { (picked.v[$0["question"].string] ?? []).isEmpty }), note.v.trimmingCharacters(in: .whitespaces).isEmpty {
-            return model.say("Answer \"\(missing["question"].string.prefix(60))\" too", bad: true)
-        }
-        var answers: [String: String] = [:]
-        for q in qs {
-            let question = q["question"].string
-            let set = picked.v[question] ?? []
-            let value = set.isEmpty ? note.v.trimmingCharacters(in: .whitespaces) : set.sorted().joined(separator: ", ")
-            if !value.isEmpty { answers[question] = value }
-        }
-        guard !answers.isEmpty else { return model.say("Pick an option or type an answer", bad: true) }
-        send(answers)
-    }
-
-    func send(_ answers: [String: String]) {
-        busy.v = true
-        Task { await model.answer(run: runId, askId: ask["id"].string, behavior: "allow", answers: answers); busy.v = false }
     }
 
     func reply(_ behavior: String) {

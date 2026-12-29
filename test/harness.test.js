@@ -1653,6 +1653,112 @@ test("relay off: a plan you approve builds in your default mode, this turn and t
   assert.equal(await modeOf(back.taskId), "plan", "nothing approved, nothing switched");
 });
 
+test("Cursor's questions and plan, skipped headless, wait for you after its turn: answered once into its own session, approved, built", async () => {
+  const t = await spawnTask("cursor plan", "Plan the export cache.\nstub:cursorask", { opts: { agent: "cursor", permissionMode: "plan" } });
+  const runOf = async () => (await api("GET", `/api/runs/${t.taskId}`)).run;
+  const summary = async () => (await api("GET", "/api/runs")).runs.find((r) => r.runId === t.taskId);
+  const p = await waitFor(async () => (await runOf()).pendingAsk, 15000, "Cursor's questions wait for you");
+  await waitFor(idle(t.taskId), 10000, "turn over");
+  assert.deepEqual([p.later, p.tool, p.questions, p.plan], [true, "askQuestion", 2, true]);
+  const reply = (await runOf()).messages.filter((m) => m.role === "assistant").pop();
+  const q = reply.steps.find((s) => s.name === "askQuestion");
+  const plan = reply.steps.find((s) => s.name === "createPlan");
+  assert.deepEqual([q.ask.id, q.ask.state, plan.ask.id, plan.ask.state], [p.id, "pending", p.id, "pending"], "one group, waiting on you");
+  assert.deepEqual(q.ask.questions.map((x) => [x.id, x.multiSelect, x.options.map((o) => !!o.recommended)]), [["storage", false, [true, false]], ["backfill", false, [true, false]]]);
+  assert.equal(q.ask.questions[0].options[0].plain, "A new table, filled as exports run");
+  assert.equal(q.ask.questions[0].question, "Where should each exported file's **checksum** live?", "Cursor's Markdown prompt");
+  assert.ok(plan.ask.plan.length > 4000 && plan.ask.plan.endsWith("END-OF-PLAN"), "the whole plan, past the 4,000 characters raw keeps");
+  assert.ok(plan.raw.length <= 4000, "the tool's own input stays clipped");
+  assert.equal(plan.ask.title, "Download each file once per export (v1)");
+  const s1 = await summary();
+  assert.deepEqual([s1.status, s1.awaiting, s1.ask.later, s1.ask.questions, s1.ask.plan], ["needs", true, true, 2, true]);
+  assert.match(s1.askedFor, /checksum/);
+  assert.equal(meta(t.taskId).status, "needs-input");
+  assert.equal(argvOf(t.taskId).length, 1, "no nudge, no turn of its own");
+
+  // Nothing is answered for you: every question needs its answer, recommended or not, and approving isn't answering.
+  const half = await api("POST", `/api/runs/${t.taskId}/answer`, { askId: p.id, behavior: "allow", answers: { storage: "A new table, filled as exports run (Recommended)" } });
+  assert.equal(half.status, 409);
+  assert.match(half.error, /answer question 2 too/);
+  assert.equal((await runOf()).pendingAsk.id, p.id, "still waiting");
+  // A restart keeps it: it waits on you, not on a process.
+  await stopServer();
+  await startServer();
+  assert.equal((await runOf()).pendingAsk.id, p.id, "kept over a restart");
+  assert.equal((await runOf()).messages.filter((m) => m.role === "assistant").pop().steps.find((x) => x.name === "askQuestion").ask.state, "pending");
+
+  // Two clicks, one answer: the second finds it answered.
+  const answers = { storage: "A new table, filled as exports run (Recommended)", backfill: ["On their next export", "and log the misses"] };
+  const [a, b] = await Promise.all([api("POST", `/api/runs/${t.taskId}/answer`, { askId: p.id, behavior: "allow", answers }), api("POST", `/api/runs/${t.taskId}/answer`, { askId: p.id, behavior: "allow", answers })]);
+  assert.deepEqual([a.ok, b.ok].sort(), [false, true], JSON.stringify([a, b]));
+  assert.equal([a, b].find((x) => !x.ok).status, 409);
+  const p2 = await waitFor(async () => (await runOf()).pendingAsk, 15000, "the revised plan");
+  await waitFor(idle(t.taskId), 10000, "turn over");
+  const turns = argvOf(t.taskId);
+  assert.equal(turns.length, 2, "one resume, once");
+  assert.ok(!turns[0].includes("--resume"));
+  assert.equal(turns[1][turns[1].indexOf("--resume") + 1], `cu-${stubLines(t.taskId).find((l) => l.argv).pid}`, "its own session");
+  assert.equal(turns[1][turns[1].indexOf("--mode") + 1], "plan", "answering isn't approving: it still plans");
+  const said = stubLines(t.taskId).filter((l) => l.prompt != null).pop().prompt;
+  assert.match(said, /Answers to your questions \(Export cache choices\):/);
+  assert.match(said, /1\. Where should each exported file's checksum live\? \[storage\]\n {3}Answer: A new table, filled as exports run \(Recommended\)/);
+  assert.match(said, /Answer: On their next export; and log the misses/);
+  assert.match(said, /Don't build anything until I approve the plan/);
+  const settled = (await runOf()).messages.filter((m) => m.role === "assistant").slice(-2)[0].steps;
+  assert.deepEqual(settled.filter((x) => x.ask).map((x) => [x.name, x.ask.state]), [["askQuestion", "allowed"], ["createPlan", "cancelled"]], "the draft is set aside, not approved");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/answer`, { askId: p.id, behavior: "allow", answers })).status, 409, "an old id finds nothing");
+
+  // The revised plan alone: sent back needs words, then approval builds it in your working mode.
+  assert.deepEqual([p2.tool, p2.questions, p2.plan], ["createPlan", 0, true]);
+  assert.match((await api("POST", `/api/runs/${t.taskId}/answer`, { askId: p2.id, behavior: "deny" })).error, /say what to change/);
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/answer`, { askId: p2.id, behavior: "deny", message: "Keep the backfill out of it" })).ok, true);
+  const p3 = await waitFor(async () => {
+    const r = await runOf();
+    return r.pendingAsk && r.pendingAsk.id !== p2.id && r.pendingAsk;
+  }, 15000, "the plan once more");
+  await waitFor(idle(t.taskId), 10000, "turn over");
+  assert.match(stubLines(t.taskId).filter((l) => l.prompt != null).pop().prompt, /Change the plan before I approve it:\n\nKeep the backfill out of it/);
+  assert.equal(await modeOf(t.taskId), "plan", "sent back, still planning");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/answer`, { askId: p3.id, behavior: "allow" })).mode, "bypassPermissions");
+  await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "built");
+  const last = argvOf(t.taskId).pop();
+  assert.ok(last.includes("--force") && !last.includes("--mode"), "built in full access");
+  assert.match(stubLines(t.taskId).filter((l) => l.prompt != null).pop().prompt, /I approved your plan "Download each file once per export \(v3\)"\. Build it now\./);
+  assert.equal((await runOf()).pendingAsk, undefined);
+  assert.equal((await summary()).ask, null);
+});
+
+test("Cursor's questions: none recommended, a multi-select; a message you send instead moves the chat on; relay on, Cursor decides", async (t0) => {
+  const t = await spawnTask("cursor plain", "stub:cursorask=plain", { opts: { agent: "cursor", permissionMode: "plan" } });
+  const runOf = async () => (await api("GET", `/api/runs/${t.taskId}`)).run;
+  const p = await waitFor(async () => (await runOf()).pendingAsk, 15000, "waiting on you");
+  await waitFor(idle(t.taskId), 10000, "turn over");
+  const q = (await runOf()).messages.filter((m) => m.role === "assistant").pop().steps.find((s) => s.name === "askQuestion");
+  assert.deepEqual(q.ask.questions.map((x) => [x.multiSelect, x.options.some((o) => o.recommended)]), [[false, false], [true, false]]);
+  // You write your own message instead: the group is settled as moved on, never answered for you.
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/followup`, { text: "Go with the table and a backfill job." })).ok, true);
+  await waitFor(async () => argvOf(t.taskId).length === 2, 10000, "your message's turn");
+  await waitFor(idle(t.taskId), 10000, "turn over");
+  const before = (await runOf()).messages.filter((m) => m.role === "assistant").slice(-2)[0];
+  assert.deepEqual(before.steps.filter((s) => s.ask).map((s) => [s.ask.state, s.ask.answer]), [["cancelled", "Moved on: the chat carried on before an answer"], ["cancelled", "Moved on: the chat carried on before an answer"]]);
+  const again = (await runOf()).pendingAsk;
+  assert.ok(again && again.id !== p.id, "its new turn asked again: a new group");
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/answer`, { askId: p.id, behavior: "allow", answers: { storage: "x", backfill: "y" } })).status, 409, "the old one can't be answered");
+  // Dismissed: settled with nothing sent.
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/answer`, { askId: again.id, behavior: "dismiss" })).ok, true);
+  assert.equal((await runOf()).pendingAsk, undefined);
+  assert.equal(argvOf(t.taskId).length, 2, "nothing sent");
+
+  // Relay on: Cursor went on deciding for itself and Bridge approves the plan, as it does every plan relay covers.
+  await relay(true);
+  t0.after(() => relay(false));
+  const r = await spawnTask("cursor relay", "stub:cursorask", { opts: { agent: "cursor", permissionMode: "plan" } });
+  await waitFor(statusIs(r.taskId, "ready-for-review"), 20000, "approved and built");
+  const rr = (await api("GET", `/api/runs/${r.taskId}`)).run;
+  assert.equal(rr.pendingAsk, undefined, "nothing waits on you");
+  assert.equal(rr.messages.find((m) => m.role === "assistant").steps.find((s) => s.name === "askQuestion").ask.state, "asked", "left as Cursor left it");
+});
+
 test("Codex under relay: full access to build in; plan is its own plan mode, approved as it proposes and built on in full access in the same process; a steer goes in through turn/steer; an agent switch moves the mode", async (t0) => {
   await relay(true);
   t0.after(() => relay(false));

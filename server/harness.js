@@ -465,7 +465,7 @@ const LIMIT = /(usage limit|session limit|limit reached|quota exceeded|credit ba
 const RATE = /rate[ -]?limit|too many requests/i;
 
 async function onJobEnd(e) {
-  const { runId, role, why, result, stderr, reportHashBefore, mode } = e;
+  const { runId, msgId, role, why, result, stderr, reportHashBefore, mode } = e;
   if (stuck.ended(runId)) bus.broadcast("inbox", inbox());
   // Stopped to restart its agent: server/upgrades.js resumes it in its own session.
   if (e.restarting) return;
@@ -478,7 +478,11 @@ async function onJobEnd(e) {
     // Its failed turn goes again once its agent answers, ahead of what's queued.
     if (role === "orchestrator" && passes) return agentFailed(runId, result, { retry: true });
     // Nothing queued behind it, so every relay turn has run: what relay held for it and it left is yours.
-    if (!jobs.drain(runId) && role === "orchestrator") release(runId);
+    if (!jobs.drain(runId) && role === "orchestrator") {
+      release(runId);
+      // Cursor's questions and plan wait for you (an orchestrator's chat is yours, relay or not).
+      if (result && !failed) jobs.defer(runId, msgId, { planning: mode === "plan" });
+    }
     return;
   }
   const meta = tasks.readMeta(runId) || {};
@@ -509,11 +513,17 @@ async function onJobEnd(e) {
   // to get another turn, and it will report at the end of that one.
   if (jobs.drain(runId)) return;
   if (mode === "plan" && result && !failed && approvePlan(runId)) return;
+  // Cursor's questions and plan, which nobody could answer mid-turn, wait for
+  // you; relay on, Cursor carried on deciding for itself and its plan was approved above.
+  const later = !!(result && !failed && !covered(runId) && jobs.defer(runId, msgId, { planning: mode === "plan" }));
 
   const changedThisTurn = r && r.hash !== reportHashBefore;
   if (r && r.hash !== meta.reportHash) {
     tasks.writeMeta(runId, { reportHash: r.hash, nudged: false });
     outcome(runId, "report", { parsed: r.parsed });
+  } else if (later) {
+    // It waits on your answer: no nudge (a turn of its own would move past it).
+    tasks.writeMeta(runId, { status: "needs-input" });
   } else if (!changedThisTurn) {
     const crashed = !result && why !== "closed";
     const work = !crashed && !failed && !meta.imported && !r && (await hasWork(meta));

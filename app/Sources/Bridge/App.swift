@@ -22,6 +22,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         if let dir = ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_DIR"] { snapshots(to: dir) }
     }
 
+    /// The decision panel's snapshot pages: picks and the review filled in, folded, narrow, the plan open.
+    @MainActor private func snapshotDecide(_ name: String, _ id: String) async {
+        model.panes = [Pane(run: id)]
+        model.focusedPane = 0
+        model.open(id)
+        if name == "decide-narrow" { model.splitRight(); model.splitRight(); model.focusPane(0) }
+        model.askFolded = name == "decide-folded" ? [id] : []
+        for _ in 0..<20 where model.decisions(id).isEmpty { try? await Task.sleep(nanoseconds: 250_000_000) }
+        guard let d = model.decisions(id).first else { return }
+        var draft = AskDraft()
+        if name == "decide-review" {
+            for q in d.questions {
+                if let r = q.recommended { draft.picks[q.id] = [r.id] } else { draft.picks[q.id] = Array(q.options.prefix(2).map(\.id)) }
+            }
+            draft.step = d.questions.count
+        }
+        draft.planOpen = name == "decide-plan"
+        model.askDrafts[d.key] = draft
+    }
+
     /// Dev aid: render every page of the window to PNGs, for checking the UI
     /// without screen-recording permission. `BRIDGE_SNAPSHOT_DIR=/tmp/x Bridge`.
     private func snapshots(to dir: String) {
@@ -54,6 +74,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             // Tool calls folded: the rate-limit chat's long run, one of its folds opened, every step in full; the VAT chat's call still running.
             if let s = model.sessions.first(where: { $0.id.contains("web-131") }) { pages += ["tools", "tools-open", "tools-full"].map { ($0, .session(s.id)) } }
             if let s = model.sessions.first(where: { $0.id.contains("1732530002") }) { pages.append(("tools-live", .session(s.id))) }
+            // Decisions over the composer (Decide.swift): Cursor's questions left after its turn, then picked and
+            // reviewed, folded, and in the first of three panes; its plan alone, open; the rate-limit report's question.
+            if let s = model.sessions.first(where: { $0.id.contains("web-135") }) { pages += ["decide", "decide-review", "decide-folded", "decide-narrow"].map { ($0, .session(s.id)) } }
+            if let s = model.sessions.first(where: { $0.id.contains("web-136") }) { pages.append(("decide-plan", .session(s.id))) }
+            if let s = model.sessions.first(where: { $0.id.contains("web-131") }) { pages.append(("decide-report", .session(s.id))) }
             // The demo search chat's artifacts (or BRIDGE_SNAPSHOT_CHAT's): its cards, each format in its tab, one beside the chat,
             // one edited while open; `artifact-<format>` (svg, image, pdf), `artifact-code` (its source), `artifact-version` (its first version), `artifact-explain` (the panel orchestrator's latest,
             // opened from its card into this chat), `artifacts-open` (each of its rows on the Artifacts page clicked in turn, back on
@@ -186,6 +211,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     if name == "messages-list" { model.messageNavs[long.id]?.list.show() }
                     wait = 500_000_000
                 }
+                if name.hasPrefix("decide"), case .session(let id) = route { await snapshotDecide(name, id) }
                 if name == "table" {
                     try? await Task.sleep(nanoseconds: 2_500_000_000)
                     hoverTable()
@@ -386,11 +412,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse, withCompletionHandler done: @escaping () -> Void) {
         let info = response.notification.request.content.userInfo
-        let id = info["runId"] as? String ?? "", page = info["page"] as? String ?? ""
+        let id = info["runId"] as? String ?? "", page = info["page"] as? String ?? "", ask = info["askId"] as? String ?? ""
         Task { @MainActor in
             NSApp.activate(ignoringOtherApps: true)
             NSApp.windows.first { $0.canBecomeMain }?.makeKeyAndOrderFront(nil)
-            if page == "memory" { self.model.navigate(.memory); self.model.memoryTab = "requests" } else if !id.isEmpty { self.model.open(id) }
+            if page == "memory" { self.model.navigate(.memory); self.model.memoryTab = "requests" } else if !id.isEmpty { self.model.openAsk(id, ask) }
         }
         done()
     }

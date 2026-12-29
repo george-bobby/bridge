@@ -36,6 +36,12 @@
  *   stub:ask=own              Claude Code's own prompt for a plain command (accept-edits asks)
  *   stub:ask=question         a live AskUserQuestion with no recommended option
  *   stub:ask=plan             an ExitPlanMode plan approval
+ *   stub:cursorask[=plain]    (Cursor) ask as Cursor headless does: two questions
+ *                             (askQuestion, each with a recommended option; =plain:
+ *                             none, the second a multi-select) skipped at once, then a
+ *                             plan longer than a step's raw input keeps (createPlan,
+ *                             ending END-OF-PLAN); answers bring a revised plan, a
+ *                             plan sent back another, an approval the report
  *   stub:approve              (in an action request's text) once you approve the
  *                             request, make the ticket write, which may ask again
  *   stub:stream=<n>           stream a reply as partial messages: n text deltas,
@@ -822,11 +828,47 @@ function cursor() {
     const d = turnDirectives(prompt);
     const model = process.argv.includes("--model") ? process.argv[process.argv.indexOf("--model") + 1] : "Auto";
     out({ type: "system", subtype: "init", session_id: `cu-${process.pid}`, model });
+    if (d.cursorask) {
+      const said = message(prompt);
+      if (/^I approved your plan/m.test(said)) writeReport("ready-for-review", {});
+      else if (/^(Answers to your questions|Change the plan before I approve it)/m.test(said)) cursorPlan(/^Answers/m.test(said) ? 2 : 3);
+      else {
+        cursorQuestions([].concat(d.cursorask)[0] === "plain");
+        cursorPlan(1);
+      }
+    }
     if (d.wait) await sleep(Number([].concat(d.wait)[0]) * 1000);
     if (d.report && process.env.BRIDGE_REPORT) writeReport([].concat(d.report)[0], d);
     out({ type: "assistant", model_call_id: "mc1", message: { role: "assistant", content: [{ type: "text", text: "Cursor stub turn done." }] } });
     out({ type: "result", subtype: "success", is_error: false, result: "Cursor stub turn done.", duration_ms: 5, usage: { inputTokens: 10, outputTokens: 5 } });
   });
+}
+
+/** Cursor's askQuestion, as it streams headless: two questions, skipped at once. */
+function cursorQuestions(plain) {
+  const rec = plain ? "" : " (Recommended)";
+  const args = {
+    title: "Export cache choices",
+    questions: [
+      { id: "storage", prompt: "Where should each exported file's checksum live?", promptMarkdown: "Where should each exported file's **checksum** live?", options: [{ id: "table", label: `A new table, filled as exports run${rec}` }, { id: "bucket", label: "The storage bucket's own object checksum" }], allowMultiple: false },
+      { id: "backfill", prompt: "How should files that already exist get theirs?", options: plain ? [{ id: "job", label: "A one-off backfill job" }, { id: "lazy", label: "On their next export" }, { id: "upload", label: "On their next upload" }] : [{ id: "job", label: `A one-off backfill job${rec}` }, { id: "lazy", label: "On their next export" }], allowMultiple: plain },
+    ],
+    runAsync: false,
+  };
+  const call = { type: "tool_call", call_id: "tu-cursor-ask" };
+  out({ ...call, subtype: "started", tool_call: { askQuestionToolCall: { args } } });
+  out({ ...call, subtype: "completed", tool_call: { askQuestionToolCall: { args, result: { rejected: { reason: "Questions skipped by the user, continue with the information you already have" } } } } });
+  out({ type: "assistant", model_call_id: "mc0", message: { role: "assistant", content: [{ type: "text", text: "You skipped the questions, so I'll draft the plan with the recommended options." }] } });
+}
+
+/** Cursor's createPlan: a plan well past the 4,000 characters a step's raw input keeps. */
+function cursorPlan(version) {
+  const section = (n) => `## Step ${n}\n\nRead each file's key, look its checksum up, and download it only when no earlier task in the export has. Keep a note of the key it was linked under, so every task still finds its copy where it expects it.\n\n\`\`\`ts\nconst seen = new Map<string, string>(); // checksum -> stored path\n\`\`\`\n`;
+  const plan = `# Download each file once per export (v${version})\n\nToday every task's spec links its own copy of a shared file, so a ten-task export downloads it ten times.\n\n${Array.from({ length: 30 }, (_, i) => section(i + 1)).join("\n")}\nEND-OF-PLAN`;
+  const args = { name: `Download each file once per export (v${version})`, overview: "Dedupe downloads by checksum.", plan, todos: [] };
+  const call = { type: "tool_call", call_id: `tu-cursor-plan-${version}` };
+  out({ ...call, subtype: "started", tool_call: { createPlanToolCall: { args } } });
+  out({ ...call, subtype: "completed", tool_call: { createPlanToolCall: { args, result: { success: {}, planUri: "" } } } });
 }
 
 /** Print mode: a single answer in the requested agent’s format. */

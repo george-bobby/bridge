@@ -27,7 +27,7 @@ enum InboxTab: String, CaseIterable {
     /// Its header tab: the count it shows, hot when what it counts needs you.
     @MainActor func tab(_ model: AppModel) -> SlidingTabs.Tab {
         switch self {
-        case .asks: return .init(id: rawValue, label: title, count: model.asks.count + model.permissions.count, hot: true)
+        case .asks: return .init(id: rawValue, label: title, count: model.asks.count + model.permissions.count + model.chatAsks.count, hot: true)
         case .todos: return .init(id: rawValue, label: title, count: model.todos.count)
         case .stuck: return .init(id: rawValue, label: title, count: model.stuckForYou.count, hot: true)
         case .activity: return .init(id: rawValue, label: title)
@@ -75,8 +75,9 @@ struct InboxView: View {
     @ViewBuilder var content: some View {
         switch model.inboxTab {
         case "asks":
-            if model.asks.isEmpty && model.permissions.isEmpty { EmptyState(icon: "checkmark.circle", title: "Nothing needs you") }
+            if model.asks.isEmpty && model.permissions.isEmpty && model.chatAsks.isEmpty { EmptyState(icon: "checkmark.circle", title: "Nothing needs you") }
             ForEach(model.permissions, id: \.self) { PermissionRow(p: $0).transition(.opacity) }
+            ForEach(model.chatAsks) { ChatAskRow(s: $0).transition(.opacity) }
             ForEach(model.asks, id: \.self) { InboxAskRow(d: $0).transition(.opacity).tourAnchor("inbox.ask") }
         case "todos":
             if model.todos.isEmpty { EmptyState(icon: "checklist", title: "Nothing to do") }
@@ -163,7 +164,7 @@ struct InboxAskRow: View {
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .contentShape(Rectangle())
-        .onTapGesture { model.open(d["taskId"].string) }
+        .onTapGesture { model.openAsk(d["taskId"].string, d["id"].string) }
         .help("Open the session")
     }
 
@@ -192,7 +193,7 @@ struct InboxAskRow: View {
                 if kind == "action" { Button("Decline") { submit("dismiss") }.buttonStyle(LButton()).help("Don't make this write") }
                 Button(style.verb) { submit("answer", typed) }.buttonStyle(LButton(.primary)).help(style.help)
             }
-            Button { model.open(d["taskId"].string) } label: { Label("Open session", systemImage: "arrow.up.right") }.buttonStyle(LButton())
+            Button { model.openAsk(d["taskId"].string, d["id"].string) } label: { Label("Open session", systemImage: "arrow.up.right") }.buttonStyle(LButton())
             MoreMenu(help: kind == "resume" ? "Later" : "Later, or move it to To-dos") {
                 Button("Remind Me Tomorrow") { submit("defer", tomorrow()) }
                 if kind != "resume" { Button("Move to To-dos") { submit("todo") } }
@@ -219,6 +220,61 @@ struct InboxAskRow: View {
 
     func submit(_ action: String, _ value: String = "") {
         Task { await model.decide(d["id"].string, action: action, answer: value) }
+    }
+}
+
+/// A chat waiting on your answer to its questions or your review of its plan,
+/// asked live in its turn or (Cursor's, which can't wait mid-turn) left for
+/// after it: where it is, what it asks and how much. Answer opens the chat
+/// with the decision over its composer (`openAsk`); nothing is answered here.
+struct ChatAskRow: View {
+    @Environment(AppModel.self) var model
+    let s: Session
+
+    var ask: JSON { s.j["ask"] }
+    var questions: Int { ask["questions"].int }
+    var plan: Bool { Decision.planTools.contains(ask["tool"].string) }
+    var where_: String {
+        let p = model.projects.count > 1 ? model.project(s.project)?.name : nil
+        return [p, s.title].compactMap { $0 }.joined(separator: " › ")
+    }
+    /// How much waits, and whether its turn does.
+    var what: String {
+        var parts: [String] = []
+        if questions > 0 || !plan { parts.append(questions > 1 ? "\(questions) questions" : "a question") }
+        if ask["plan"].bool || plan { parts.append(questions > 0 ? "a draft plan" : "a plan to review") }
+        parts.append(ask["later"].bool ? "left after its turn: your answer starts its next one" : "its turn waits for you")
+        return parts.joined(separator: " · ")
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 12.z) {
+            VStack(alignment: .leading, spacing: 8.z) {
+                HStack(spacing: 8.z) {
+                    Chip(text: plan ? "Plan" : "Question", icon: plan ? "list.bullet.clipboard" : "questionmark.bubble", tint: T.accent)
+                    AgentMark(agent: AgentKind.of(s.j["agent"].string), size: 13)
+                    Text(where_).font(T.ui(12.5, .medium)).foregroundStyle(T.text2).lineLimit(1)
+                    Spacer()
+                    Text(Fmt.ago(ask["askedAt"].double)).font(T.ui(11.5)).foregroundStyle(T.text3)
+                }
+                Text(inline(s.askedFor.isEmpty ? (plan ? "Review the plan" : "A question for you") : s.askedFor.prefix(1).uppercased() + String(s.askedFor.dropFirst())))
+                    .font(T.ui(14, .semibold)).foregroundStyle(T.text).lineLimit(3)
+                Text(what).font(T.ui(12.5)).foregroundStyle(T.text2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture { model.openAsk(s.id, ask["id"].string) }
+            .help("Open the chat")
+            HStack(spacing: 8.z) {
+                Button(plan ? "Review in chat" : "Answer in chat") { model.openAsk(s.id, ask["id"].string) }
+                    .buttonStyle(LButton(.primary))
+                Spacer()
+            }
+        }
+        .padding(18.z)
+        .background(RoundedRectangle(cornerRadius: 12.z, style: .continuous).fill(T.raised.opacity(0.45)))
+        .overlay(RoundedRectangle(cornerRadius: 12.z, style: .continuous).stroke(T.line, lineWidth: 1))
+        .padding(.horizontal, 20.z).padding(.top, 14.z)
     }
 }
 
@@ -407,7 +463,7 @@ extension AppModel {
     }
 
     /// Asks and prompts that came in since you last looked at Needs you or marked them read: the sidebar's badge.
-    var inboxUnread: [JSON] { (permissions + asks).filter { arrived($0) > inboxSeen } }
+    var inboxUnread: [JSON] { (permissions + asks + chatAsks.map { s in JSON.obj(s.j["ask"].object.merging(["runId": .str(s.id)]) { a, _ in a }) }).filter { arrived($0) > inboxSeen } }
     /// What Approve All allows: routine prompts, no outward or destructive write (the server's `routine`).
     var routinePrompts: [JSON] { permissions.filter { $0["routine"].bool } }
     /// What Approve All leaves for you, one by one: outward and destructive writes, deletions, every action request.

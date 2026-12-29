@@ -564,6 +564,115 @@ function run(runId, o) {
   };
 }
 
+/** Cursor's questions and plan, as its headless turn leaves them (askQuestion skipped, createPlan proposed), waiting on you as one group. */
+const EXPORT_PLAN = [
+  "# Download each shared file once per export",
+  "",
+  "## Why exports are slow",
+  "Each task in an export links its own copy of the shared product files, under its own storage key. A ten-task export downloads the same image ten times, and every download signs a new URL and makes two HEAD requests first.",
+  "",
+  "## What changes",
+  "1. **Record a checksum per file.** A `file_digests` table (bucket, key, size, SHA-256), filled as exports download files and by uploads from the catalog.",
+  "2. **Download by checksum.** `collectFiles()` looks each key up first: a checksum it has seen in this export links the copy it already has.",
+  "3. **Verify on write.** Each download is hashed again and compared before it is stored; a mismatch fails the export with the key named.",
+  "",
+  "| Step | Where | Risk |",
+  "| --- | --- | --- |",
+  "| Digest table and migration | `db/migrations/0042_file_digests.sql` | Low: new table only |",
+  "| Lookup before download | `src/export/collectFiles.ts` | Medium: every export goes through it |",
+  "| Hash on write | `src/export/store.ts` | Low |",
+  "",
+  "```ts",
+  "const seen = new Map<string, string>(); // sha256 -> stored path",
+  "for (const file of task.files) {",
+  "  const digest = await digests.lookup(file.bucket, file.key);",
+  "  if (digest && seen.has(digest)) { link(seen.get(digest)!, file.name); continue; }",
+  "  const stored = await download(file);",
+  "  seen.set(await sha256(stored), stored);",
+  "}",
+  "```",
+  "",
+  "## Tests",
+  "- A ten-task export of one shared image downloads it once (a counting fake for the storage client).",
+  "- A key whose bytes changed since its digest was recorded fails with that key named.",
+  "- Exports without digests behave as today.",
+  "",
+  "## Not in this change",
+  "- Backfilling digests for files no export has touched yet: they get one on their next export.",
+].join("\n");
+
+function cursorAsks() {
+  const cursor = (ago, steps, o = {}) => ({ ...claude(ago, steps, { kind: "task", ...o }), agent: "cursor", model: "claude-opus-5-5-medium", permissionMode: "plan" });
+  const lift = (name, input) => require("./asks").lift(name, input);
+  const later = (msgId, name, input, ago) => ({ id: `${msgId}-later`, tool: name, ...lift(name, input), state: "pending", later: true, askedAt: now() - ago });
+  const skipped = '{"rejected":{"reason":"Questions skipped by the user, continue with the information you already have"}}';
+  const qArgs = {
+    title: "Export download choices",
+    questions: [
+      { id: "storage", prompt: "Where should each file's checksum live?", promptMarkdown: "Where should each file's **checksum** live? A table of our own works for every bucket today; the bucket's own checksum needs the uploader changed first.", options: [{ id: "table", label: "A `file_digests` table, filled as exports run (Recommended)" }, { id: "bucket", label: "The storage bucket's own object checksum" }], allowMultiple: false },
+      { id: "first", prompt: "Which files should get a checksum straight away?", options: [{ id: "images", label: "Product images" }, { id: "invoices", label: "Invoices (PDF)" }, { id: "csv", label: "Order exports (CSV)" }], allowMultiple: true },
+    ],
+  };
+  const qa = cursor(1800, [], { ms: 214000, turns: 1, out: 9100 });
+  qa.steps = [
+    tool("Read", "src/export/collectFiles.ts", "export async function collectFiles(task: Task) {\n  for (const f of task.files) await download(f);\n}"),
+    tool("Grep", "download( src/export", "src/export/collectFiles.ts:2\nsrc/export/store.ts:18"),
+    { ...tool("askQuestion", "Export download choices", skipped), id: "tu-demo-cursor-ask", ask: later(qa.id, "askQuestion", qArgs, 1700) },
+    say("You skipped the questions, so I drafted the plan with the recommended options. Answer them and I'll plan again before anything is built."),
+    { ...tool("createPlan", "Download each shared file once per export", '{"success":{},"planUri":""}'), id: "tu-demo-cursor-plan", ask: later(qa.id, "createPlan", { plan: EXPORT_PLAN }, 1700) },
+  ];
+  qa.text = qa.steps.filter((x) => x.kind === "text").map((x) => x.text).join("\n\n");
+  const cachePlan = [
+    "# Cache product images at the edge",
+    "",
+    "## Why first loads are slow",
+    "Every product image is resized on request by the image service, so a cold product page waits on up to 24 resizes before it paints.",
+    "",
+    "## What changes",
+    "1. **Cache resized images at the CDN** for 30 days, keyed by image key, width and format (`Cache-Control: public, max-age=2592000, immutable`).",
+    "2. **Purge on upload.** A new image under the same key purges its cached sizes (`purgeImage(key)` in the catalog's upload handler).",
+    "3. **Warm the top 500.** A nightly job requests the widths the product grid uses for the 500 most-viewed products.",
+    "",
+    "## Tests",
+    "- A second request for the same size is served by the CDN (`x-cache: HIT`).",
+    "- Uploading a new image purges every cached width of its key.",
+  ].join("\n");
+  const pl = cursor(900, [], { ms: 96000, turns: 1, out: 4200 });
+  pl.steps = [
+    tool("Read", "src/components/ProductImage.tsx", "<img src={cdn(image.key)} />"),
+    say("Here's the plan. I'll build it once you approve it."),
+    { ...tool("createPlan", "Cache product images at the edge", '{"success":{},"planUri":""}'), id: "tu-demo-cursor-plan2", ask: later(pl.id, "createPlan", { plan: cachePlan }, 850) },
+  ];
+  pl.text = pl.steps.filter((x) => x.kind === "text").map((x) => x.text).join("\n\n");
+  const pending = (m, o) => ({ id: `${m.id}-later`, msgId: m.id, later: true, askedAt: now() - o.ago, ...o.p });
+  return [
+    run("t-241125-web-135-export-dedupe", {
+      kind: "task",
+      who: "WEB-135 Download each export file once",
+      age: 2000,
+      updated: 1700,
+      text: "Exports download the same shared file once per task. Plan how to download each one once.",
+      linearUrl: `${LINEAR}/WEB-135`,
+      action: "acted",
+      opts: { agent: "cursor", agentModel: "claude-opus-5-5-medium", permissionMode: "plan" },
+      pendingAsk: pending(qa, { ago: 1700, p: { tool: "askQuestion", questions: 2, plan: true, summary: "Where should each file's checksum live?" } }),
+      messages: [user("Exports download the same shared file once per task (WEB-135). Plan how to download each one once; don't build anything yet.", 2000), qa],
+    }),
+    run("t-241125-web-136-edge-images", {
+      kind: "task",
+      who: "WEB-136 Cache product images at the edge",
+      age: 1000,
+      updated: 850,
+      text: "Product images are slow on first load. Plan an edge cache for them.",
+      linearUrl: `${LINEAR}/WEB-136`,
+      action: "acted",
+      opts: { agent: "cursor", agentModel: "claude-opus-5-5-medium", permissionMode: "plan" },
+      pendingAsk: pending(pl, { ago: 850, p: { tool: "createPlan", questions: 0, plan: true, summary: "review the plan: Cache product images at the edge" } }),
+      messages: [user("Product images are slow on first load (WEB-136). Plan an edge cache for them.", 1000), pl],
+    }),
+  ];
+}
+
 function sessions() {
   const csvAsk = {
     id: "ask-csv-1",
@@ -610,7 +719,7 @@ function sessions() {
       text: "CSV export drops the last row whenever a filter is applied. Repro: Orders, filter status = paid, export. 41 rows on screen, 40 in the file.",
       permalink: "https://acme.slack.com/archives/C01/p1732530001000100",
       action: "running",
-      pendingAsk: { id: csvAsk.id, msgId: "x", tool: "AskUserQuestion", summary: "Scope: fix only CSV, or every export?", askedAt: csvAsk.askedAt },
+      pendingAsk: { id: csvAsk.id, msgId: "x", tool: "AskUserQuestion", questions: 1, summary: "Scope: fix only CSV, or every export?", askedAt: csvAsk.askedAt },
       messages: [
         { id: id(), role: "slack", who: "Jordan Lee", text: "CSV export drops the last row whenever a filter is applied. Repro: Orders, filter status = paid, export. 41 rows on screen, 40 in the file.", ts: now() - 2400 },
         claude(
@@ -751,6 +860,8 @@ function sessions() {
         event("Stopped by a server restart (the session didn't crash)", 2 * DAY - 300, "restart"),
       ],
     }),
+    // Cursor can't ask mid-turn headless: what it asked waits over the composer after its turn (server/asks.js).
+    ...cursorAsks(),
     run("1732530003.000300", {
       kind: "task",
       who: "Priya Raman",
@@ -951,6 +1062,8 @@ const tasks = [
   { id: "t-241125-web-124-apple-pay", title: "WEB-124 Apple Pay in the payment step", branch: "alex/web-124-apple-pay", worktree: `${WT}/web-124-apple-pay`, status: "ready-for-review", prUrl: `${GH}/482` },
   { id: "t-241125-web-131-rate-limit", title: "WEB-131 Rate-limit the search API", branch: "alex/web-131-rate-limit-search", worktree: `${WT}/web-131-rate-limit-search`, status: "needs-input", prUrl: `${GH}/479`, phase: "waiting on a decision" },
   { id: "t-241124-web-127-cdn", title: "WEB-127 Move product images to the new CDN", branch: "alex/web-127-cdn", worktree: `${WT}/web-127-cdn`, status: "new" },
+  { id: "t-241125-web-135-export-dedupe", title: "WEB-135 Download each export file once", branch: "alex/web-135-export-dedupe", worktree: `${WT}/web-135-export-dedupe`, status: "needs-input" },
+  { id: "t-241125-web-136-edge-images", title: "WEB-136 Cache product images at the edge", branch: "alex/web-136-edge-images", worktree: `${WT}/web-136-edge-images`, status: "needs-input" },
 ];
 
 /** Write the demo team into `dataDir`, replacing whatever was there. */
