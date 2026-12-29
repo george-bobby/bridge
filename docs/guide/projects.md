@@ -31,7 +31,7 @@ The orchestrator lives in a panel on the right of the window, beside whatever yo
 Its header has:
 
 - **Project picker**: switch to another project's orchestrator.
-- **Git**: Source Control for the project's own checkout: uncommitted changes, commit, sync with its upstream (fast-forward, then push; never a force-push) and the commit graph.
+- **Git**: Source Control for the project's own checkout: uncommitted changes, commit, sync with its upstream (fast-forward, then push; never a force-push) and the commit graph. Click a commit to read it: its pull request's description first (read as the project's GitHub account), else its commit message, then the files it changed, each one's diff a click away. View changes on GitHub opens the pull request's Files page; a commit GitHub doesn't have yet says so and links nowhere.
 - **Relay**: whether the project's workers run on their own (Bridge decides what they ask except Slack posts, the orchestrator handles their outcomes) or wait for you. See [Inbox and relay](inbox.md).
 
 A project with no chats yet opens on an empty page with Ask the orchestrator: the panel beside it is where you start.

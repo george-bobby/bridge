@@ -13,7 +13,7 @@
 
 const fs = require("fs");
 const path = require("path");
-const { execFile } = require("child_process");
+const { execFile, spawn } = require("child_process");
 const env = require("./env");
 const accounts = require("./accounts");
 const { previews } = require("./previews");
@@ -192,10 +192,263 @@ function shapeCommit(line) {
   };
 }
 
-/** One commit's patch (stat + diff), for clicking a row in the graph. */
-async function show(dir, sha) {
-  if (!/^[0-9a-f]{4,40}$/i.test(String(sha || ""))) throw new Error("not a commit id");
-  return (await git(["show", "--stat", "--patch", "--format=commit %H%nAuthor: %an <%ae>%nDate:   %ad%n%n%w(0,4,4)%B", sha], dir)).slice(0, 400_000);
+/* ---------------------------------------------------------- a commit */
+
+// A commit picked in Source Control, description first: its message, author
+// and files from git, and the pull request GitHub ties it to, read as the
+// project's account. No patch: a file's diff is read when its row opens
+// (showFile), and a commit with more than SHOW_FILES files lists only those.
+const SHOW_FILES = 1000;
+const SHOW_WAIT = 6000;
+const PATCH_MAX = 200_000;
+const KIND = { A: "added", C: "added", D: "deleted", R: "renamed" };
+const lookups = new Map(); // `${host}/${repo}@${sha} as ${login}@${its host}` -> { at, ttl, promise }
+
+function commitId(sha) {
+  const s = String(sha || "");
+  if (!/^[0-9a-f]{4,64}$/i.test(s)) throw new Error("not a commit id");
+  return s;
+}
+
+/** The host and owner/name of a remote URL (https, ssh or scp-style), else null. */
+function remoteRepo(url) {
+  const m = String(url || "").trim().match(/^(?:[a-z+]+:\/\/)?(?:[^@/\s]+@)?([^/:\s]+)(?::\d+)?[:/]([A-Za-z0-9-]+)\/([A-Za-z0-9_.-]+?)(?:\.git)?\/?$/);
+  return m && !/^\.+$/.test(m[3]) ? { host: m[1].toLowerCase(), repo: `${m[2]}/${m[3]}` } : null;
+}
+
+/** The remote HEAD's upstream is on (else origin): its host, and its repo when that host is GitHub's or the account's. */
+async function remoteOf(dir, account) {
+  const [upstream, urls] = await Promise.all([
+    git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], dir).catch(() => ""),
+    git(["config", "--get-regexp", "^remote\\..*\\.url$"], dir).catch(() => ""),
+  ]);
+  const remotes = new Map();
+  for (const l of urls.split("\n")) {
+    const m = l.match(/^remote\.(.+)\.url\s+(.+)$/);
+    if (m) remotes.set(m[1], m[2]);
+  }
+  const u = upstream.trim();
+  const name = [...remotes.keys()].filter((r) => u.startsWith(`${r}/`)).sort((a, b) => b.length - a.length)[0] || "origin";
+  const r = remoteRepo(remotes.get(name));
+  if (!r) return { host: "", github: null };
+  return { host: r.host, github: r.host === "github.com" || r.host === String((account && account.host) || "") ? r : null };
+}
+
+/** A description for reading: no HTML comments, <details> wrappers or agent sign-offs, task boxes as ☐/☑, and bounded. */
+function prose(text) {
+  const t = String(text || "")
+    .replace(/\r\n?/g, "\n")
+    .replace(/<!--[\s\S]*?(?:-->|$)/g, "")
+    .replace(/<summary[^>]*>([\s\S]*?)<\/summary>/gi, (_, s) => `**${s.trim()}**`)
+    .replace(/<\/?details[^>]*>/gi, "")
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/^(\s*[-*+]\s+)\[([ xX])\]\s/gm, (_, lead, x) => `${lead}${x === " " ? "☐" : "☑"} `)
+    .split("\n")
+    .filter((l) => !/^\s*(?:🤖\s*)?Generated with \[/i.test(l) && !/^\s*(?:Co-authored-by|Signed-off-by):/i.test(l))
+    .join("\n")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  return t.length > 20_000 ? `${t.slice(0, 19_999)}…` : t;
+}
+
+/** A commit message for reading: lines a 72-column wrap broke are joined back into their paragraph; lists, quotes, headings, tables and code keep theirs. */
+function unwrap(text) {
+  const plain = (l) => !!l.trim() && !/^(?:\s{4}|\t)/.test(l) && !/^\s*(?:[-*+>#|]|\d+[.)]\s|```|~~~)/.test(l);
+  const out = [];
+  let fence = false;
+  for (const line of String(text || "").split("\n")) {
+    if (/^\s*(?:```|~~~)/.test(line)) fence = !fence;
+    if (!fence && out.length && plain(line) && plain(out[out.length - 1])) out[out.length - 1] = `${out[out.length - 1].trimEnd()} ${line.trim()}`;
+    else out.push(line);
+  }
+  return out.join("\n");
+}
+
+/** A commit's message without its subject, for reading. */
+const readMessage = (body) => unwrap(prose(body));
+
+const coAuthorsOf = (body) => [...new Set([...String(body || "").matchAll(/^\s*Co-authored-by:\s*([^<\n]+?)\s*(?:<[^>\n]*>)?\s*$/gim)].map((m) => m[1]))];
+
+function shapePull(p) {
+  const url = p.html_url || "";
+  return {
+    number: p.number,
+    title: p.title || "",
+    body: prose(p.body),
+    url,
+    files: url ? `${url}/files` : "",
+    state: p.merged_at ? "merged" : p.state === "open" ? "open" : "closed",
+    draft: !!p.draft,
+    author: (p.user && p.user.login) || "",
+    branch: (p.head && p.head.ref) || "",
+    base: (p.base && p.base.ref) || "",
+  };
+}
+
+/** The PR that brought `sha` in (its merge or squash commit first), else an open one that carries it. */
+function pickPull(list, sha) {
+  const rank = (p) => (p.merge_commit_sha === sha ? 0 : p.merged_at ? 1 : p.state === "open" ? 2 : 3);
+  return [...list].sort((a, b) => rank(a) - rank(b))[0] || null;
+}
+
+function lookupProblem(message, { host, repo }, as, login) {
+  const m = String(message || "");
+  if (/IP allow list/i.test(m)) return `${repo.split("/")[0]} allows only listed IP addresses, and this Mac's isn't one.`;
+  if (/ENOENT/.test(m)) return "Bridge can't find gh. Install it or add its folder to your login shell's PATH, then restart the server.";
+  if (/HTTP 401|gh auth login/i.test(m)) return `gh isn't logged in as ${as}: run gh auth login.`;
+  if (/HTTP 404|Not Found/i.test(m)) return `${as} can't see ${repo} on ${host}.${login ? "" : " In Settings › Projects, give this project a GitHub account that can."}`;
+  if (/error connecting|no such host|i\/o timeout|network is unreachable|connection refused|TLS handshake/i.test(m)) return "Couldn't reach GitHub. Check the connection and retry.";
+  const line = m.split("\n")[0].trim();
+  return line.length > 200 ? `${line.slice(0, 199)}…` : line || "gh failed without saying why";
+}
+
+/**
+ * The pull request GitHub ties `sha` to, read as the project's account
+ * only (no account: gh's active one): { state: "pr", pr } | "none" (GitHub
+ * has the commit, no PR) | "local" (GitHub doesn't have it) | "error".
+ * One read per commit and account at a time; kept a minute (a merged PR ten).
+ */
+function pullsOf(hub, sha, account, refresh) {
+  const login = (account && account.login) || "";
+  const key = `${hub.host}/${hub.repo}@${sha} as ${login}@${(account && account.host) || "github.com"}`;
+  const hit = lookups.get(key);
+  if (!refresh && hit && (!hit.at || Date.now() - hit.at < hit.ttl)) return hit.promise;
+  const as = login || "gh's active account";
+  const promise = (async () => {
+    if (login && (account.host || "github.com") !== hub.host) return { state: "error", error: `This project's GitHub account, ${login}, is on ${account.host || "github.com"}, and this checkout's remote is on ${hub.host}.` };
+    let pinned;
+    try {
+      pinned = await accounts.ghEnv(account);
+    } catch (e) {
+      return { state: "error", error: e.message };
+    }
+    try {
+      const list = JSON.parse((await gh(["api", `repos/${hub.repo}/commits/${sha}/pulls`, "--hostname", hub.host], undefined, pinned)) || "[]");
+      const p = Array.isArray(list) ? pickPull(list, sha) : null;
+      return p ? { state: "pr", pr: shapePull(p) } : { state: "none" };
+    } catch (e) {
+      if (/No commit found for SHA|HTTP 422/i.test(e.message)) return { state: "local" };
+      return { state: "error", error: lookupProblem(e.message, hub, as, login) };
+    }
+  })();
+  const entry = { at: 0, ttl: 0, promise };
+  lookups.set(key, entry);
+  promise.then((r) => {
+    if (lookups.get(key) !== entry) return;
+    if (r.state === "error") lookups.delete(key);
+    else Object.assign(entry, { at: Date.now(), ttl: r.state === "pr" && r.pr.state === "merged" ? 600_000 : 60_000 });
+  });
+  for (const [k, v] of lookups) if ((v.at && Date.now() - v.at >= v.ttl) || lookups.size > 300) lookups.delete(k);
+  return promise;
+}
+
+/** At most `wait` for GitHub: a slower answer lands in the cache for the next look. */
+function inTime(promise, wait) {
+  let timer;
+  const late = new Promise((resolve) => {
+    timer = setTimeout(resolve, wait, { state: "error", error: "GitHub hasn't answered yet.", late: true });
+    timer.unref();
+  });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+
+/** The files a commit changed against its first parent: the first SHOW_FILES, with line counts when they're all listed. */
+async function filesOf(dir, sha, parent) {
+  const range = parent ? [parent, sha] : ["--root", sha];
+  const names = (await git(["diff-tree", "-r", "-z", "-M", "--no-commit-id", "--name-status", ...range], dir, 20000)).split("\0");
+  const files = [];
+  let total = 0;
+  for (let i = 0; i < names.length; ) {
+    const code = names[i++];
+    if (!code) continue;
+    const from = /^[RC]/.test(code) ? names[i++] : "";
+    const file = names[i++];
+    total++;
+    if (files.length < SHOW_FILES) files.push({ path: file, ...(from ? { from } : {}), kind: KIND[code[0]] || "modified" });
+  }
+  let additions = 0;
+  let deletions = 0;
+  const ns = total <= SHOW_FILES ? await git(["diff-tree", "-r", "-z", "-M", "--no-commit-id", "--numstat", ...range], dir, 8000).catch(() => null) : null;
+  if (ns != null) {
+    const counts = new Map();
+    const parts = ns.split("\0");
+    for (let i = 0; i < parts.length; i++) {
+      if (!parts[i]) continue;
+      const t1 = parts[i].indexOf("\t");
+      const t2 = parts[i].indexOf("\t", t1 + 1);
+      const [a, d, f] = [parts[i].slice(0, t1), parts[i].slice(t1 + 1, t2), parts[i].slice(t2 + 1)];
+      // A rename is "a\td\t" then the old and the new path as their own fields.
+      const file = f === "" ? parts[(i += 2)] : f;
+      counts.set(file, a === "-" ? { binary: true } : { additions: Number(a) || 0, deletions: Number(d) || 0 });
+    }
+    for (const f of files) {
+      Object.assign(f, counts.get(f.path) || { additions: 0, deletions: 0 });
+      additions += f.additions || 0;
+      deletions += f.deletions || 0;
+    }
+  }
+  return { files, filesTotal: total, counted: ns != null, additions, deletions };
+}
+
+/**
+ * One commit for Source Control: subject, message (trailers out), author,
+ * its files, and on a GitHub remote the pull request it belongs to (`github`:
+ * null off GitHub). `account` is the project's GitHub account; no other is tried.
+ */
+async function show(dir, sha, account = null, { refresh = false, wait = SHOW_WAIT } = {}) {
+  const id = commitId(sha);
+  const [head, remote] = await Promise.all([
+    git(["log", "-1", "--no-color", "--format=%H%x00%h%x00%P%x00%aN%x00%aE%x00%at%x00%cN%x00%ct%x00%s%x00%b", `${id}^{commit}`, "--"], dir).catch(() => {
+      throw new Error(`This checkout has no commit ${id}`);
+    }),
+    remoteOf(dir, account),
+  ]);
+  const [full, short, parents, author, email, at, committer, committedAt, subject, raw] = head.split("\0");
+  const parentList = parents.split(" ").filter(Boolean);
+  const [changed, found] = await Promise.all([filesOf(dir, full, parentList[0]), remote.github ? inTime(pullsOf(remote.github, full, account, refresh), wait) : null]);
+  const github = remote.github && { host: remote.github.host, repo: remote.github.repo, url: ["pr", "none"].includes(found.state) ? `https://${remote.github.host}/${remote.github.repo}/commit/${full}` : "", ...found };
+  return {
+    sha: full,
+    short,
+    parents: parentList,
+    subject,
+    body: readMessage(raw),
+    author,
+    email,
+    at: Number(at) || 0,
+    committer: committer !== author ? committer : "",
+    committedAt: Number(committedAt) || 0,
+    coAuthors: coAuthorsOf(raw),
+    ...changed,
+    remote: remote.host,
+    github,
+  };
+}
+
+/** git's output up to `limit` characters: a huge patch is cut, never buffered whole. */
+function gitHead(args, cwd, limit) {
+  return new Promise((resolve, reject) => {
+    const child = spawn("git", args, { cwd, timeout: 30000 });
+    let out = "";
+    let err = "";
+    child.stdout.setEncoding("utf8").on("data", (d) => {
+      out += d;
+      if (out.length > limit) child.kill();
+    });
+    child.stderr.on("data", (d) => (err += d));
+    child.on("error", reject);
+    child.on("close", (code) => (code === 0 || out.length > limit ? resolve(out) : reject(new Error(err.trim().split("\n").slice(-2).join(" ") || `git exited ${code}`))));
+  });
+}
+
+/** One file's patch in a commit, against its first parent (a rename's old path with it), cut at PATCH_MAX. */
+async function showFile(dir, sha, file, from = "") {
+  const id = commitId(sha);
+  if (!file) throw new Error("which file?");
+  const parents = (await git(["log", "-1", "--format=%P", `${id}^{commit}`, "--"], dir)).trim().split(" ").filter(Boolean);
+  const args = parents.length ? ["diff", "--no-color", "--no-ext-diff", "-M", parents[0], id] : ["show", "--no-color", "--no-ext-diff", "--format=", id];
+  const out = await gitHead(["--literal-pathspecs", ...args, "--", ...new Set([from, file].filter(Boolean).map(String))], dir, PATCH_MAX);
+  return { diff: out.slice(0, PATCH_MAX), cut: out.length > PATCH_MAX };
 }
 
 /** `gh pr create` for the folder's branch, as `account` when the project has one; returns the PR URL. */
@@ -360,4 +613,4 @@ async function activity(prUrl, { refresh = false, account = null } = {}) {
   return data;
 }
 
-module.exports = { status, diff, commit, push, fetchRemote, pull, sync, graph, shapeCommit, show, openPr, activity, forget, shapeActivity };
+module.exports = { status, diff, commit, push, fetchRemote, pull, sync, graph, shapeCommit, show, showFile, shapePull, readMessage, openPr, activity, forget, shapeActivity };

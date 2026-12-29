@@ -229,6 +229,21 @@ test("demo serves a worker's Changes and the orchestrator's Source Control witho
   const wt = await get(`/api/runs/${worker.runId}/changes`);
   assert.ok(wt.files.some((f) => f.path.includes("/")), "nested paths for the folder tree");
   assert.match((await get(`/api/runs/${worker.runId}/diff?file=${encodeURIComponent(wt.files[0].path)}`)).diff, /^\+\+\+ b\//m);
+  // A picked commit: its PR's description first, or why there's none; one file's patch only when asked.
+  const show = (c, q = "") => get(`/api/runs/${orch.runId}/show?sha=${c.sha}${q}`);
+  const shown = await Promise.all(graph.commits.map((c) => show(c)));
+  const pr = shown.find((c) => c.github.state === "pr" && c.github.pr.body);
+  assert.match(pr.github.pr.files, /^https:\/\/github\.com\/acme\/storefront\/pull\/\d+\/files$/);
+  assert.doesNotMatch(pr.github.pr.body, /<!--|Generated with/);
+  assert.ok(["local", "none", "error"].every((s) => shown.some((c) => c.github.state === s && !c.github.pr)), "every state the view handles");
+  assert.ok(shown.every((c) => c.github.url === "" || c.github.state === "pr" || c.github.state === "none"), "no link for a commit GitHub doesn't have");
+  const big = shown.find((c) => c.filesTotal > c.files.length);
+  assert.deepStrictEqual([big.files.length, big.counted], [1000, false]);
+  const twins = shown.find((c) => c.files.filter((f) => f.path.endsWith("/index.ts")).length > 1);
+  assert.ok(twins, "files that share a name");
+  assert.ok(shown.every((c) => !("diff" in c)));
+  const file = await show(pr, `&file=${encodeURIComponent(pr.files[0].path)}`);
+  assert.match(file.diff, /^\+\+\+ b\//m);
 });
 
 test("the Details panel's PR: read from the fixture, or why it couldn't be, as an error the app shows", async () => {
