@@ -112,7 +112,7 @@ if (words.length) {
   errors.push(...hits.slice(0, MOST));
   if (hits.length > MOST) errors.push(`…and ${hits.length - MOST} more lines with a private word`);
   const branch = spawnSync("git", ["rev-parse", "--abbrev-ref", "HEAD"], { cwd: ROOT, encoding: "utf8" }).stdout.trim();
-  if (branch && branch !== "HEAD" && found.test(branch)) errors.push(`the branch name holds a private word (${blank(branch)}): its merge commit and pull request would keep it`);
+  if (branch && branch !== "HEAD" && found.test(branch)) errors.push(`the branch name holds a private word (${blank(branch)}): its merge commit and pull request would carry it`);
 }
 
 if (errors.length) {

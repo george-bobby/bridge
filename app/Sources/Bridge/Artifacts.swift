@@ -132,6 +132,9 @@ extension AppModel {
     /// An orchestrator's opens in the chat in front, its project's latest
     /// from off the chat page.
     func showArtifact(_ runId: String, _ id: String) {
+        // Another project's artifact takes the page to that project first, so
+        // its tab lands in that project's panes (Layouts.swift).
+        if !isOrchestratorRun(runId), let p = projectOf(runId) { enterProject(p) }
         if !isOrchestratorRun(runId), !isChatRoute, panes.indices.contains(focusedPane), !panes[focusedPane].run.isEmpty { open(panes[focusedPane].run) }
         if isOrchestratorRun(runId) {
             if !isChatRoute { selectProject(project(ofOrchestrator: runId)) }

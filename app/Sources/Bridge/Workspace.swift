@@ -277,11 +277,11 @@ struct OpenSettingsButton: View {
 }
 
 
-/// One repo in the sidebar: its chats under a header that opens it (its
-/// latest chat, or its page, with its orchestrator in the panel); the chevron
-/// folds it, the book opens its Memory. Drop a session (from Pinned, the
-/// sidebar or the Board) anywhere on it to move it here, or another project
-/// to put that one in this one's place.
+/// One repo in the sidebar: its chats under a header that opens it, with its
+/// panes and orchestrator as you left them (Layouts.swift), or its latest chat
+/// or its page the first time; the chevron folds it, the book opens its
+/// Memory. Drop a session (from Pinned, the sidebar or the Board) anywhere on
+/// it to move it here, or another project to put that one in this one's place.
 struct ProjectSection: View {
     @Environment(AppModel.self) var model
     let project: Project
@@ -298,13 +298,16 @@ struct ProjectSection: View {
     var body: some View {
         let sessions = model.sidebarSessions(in: project.id)
         let on = model.route == .project(project.id) || model.route == .git(project.id)
+        // The project the chat page is on: its chats are in the panes and its
+        // orchestrator in the panel, so its name reads as the current one.
+        let current = on || (model.onChatPage && model.panelProject == project.id)
         VStack(alignment: .leading, spacing: 1) {
             // The badge and name sit on the icon and label columns of every
             // other row; the chevron follows the name.
             HStack(spacing: 10.z) {
                 ProjectBadge(project: project)
                 HStack(spacing: 3.z) {
-                    Text(project.name).font(T.ui(13.5, .medium)).foregroundStyle(on || model.projectFilter == project.id ? T.text : T.text2).lineLimit(1)
+                    Text(project.name).font(T.ui(13.5, .medium)).foregroundStyle(current || model.projectFilter == project.id ? T.text : T.text2).lineLimit(1)
                     chevron
                 }
                 Spacer(minLength: 4.z)
@@ -322,7 +325,7 @@ struct ProjectSection: View {
             .contentShape(Rectangle())
             .hoverBox(hover)
             .onTapGesture { model.selectProject(project.id) }
-            .help(sessions.isEmpty ? "Open \(project.name) with its orchestrator" : "Open \(project.name)'s latest chat, with its orchestrator")
+            .help(sessions.isEmpty ? "Open \(project.name) with its orchestrator" : "Open \(project.name) where you left it")
             // Drag a project header onto another to reorder the sidebar (Default stays first).
             .onDrag { NSItemProvider(object: (project.root ? "" : ProjectSection.dragPrefix + project.id) as NSString) }
             .contextMenu { ProjectMenu(project: project) }
