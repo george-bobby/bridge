@@ -138,6 +138,11 @@ test("a worker whose project merges is woken once when a PR's checks finish and 
     return /^Couldn't read GitHub/.test(w.error) && w.lookedAt > looked;
   }, 10000, "the failed look shown");
   assert.equal((await watched()).length, 2, "what it last saw stays");
+  // A PR you hide meanwhile goes from it, though GitHub still can't be read.
+  await api("POST", `/api/runs/${t.taskId}/links`, { hidden: [other] });
+  await waitFor(async () => (await watched()).length === 1, 10000, "the hidden PR gone");
+  assert.equal((await watched())[0].number, 3);
+  await api("POST", `/api/runs/${t.taskId}/links`, { hidden: [] });
 
   state({ head: "h1", checks: "SUCCESS", counts: { pass: 3 } });
   await refresh();

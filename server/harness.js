@@ -694,12 +694,13 @@ function checkRetries() {
     return asked.get(agent);
   };
   for (const [runId, r] of retries) {
-    // A turn running here ends it or sets the next (onJobEnd).
-    if (r.checking || Date.now() < r.next || jobs.isRunning(runId)) continue;
+    // Gone or archived: no retry, nor a watch shown for one, waits out its backoff.
     if (!store.loadRun(runId) || (tasks.readMeta(runId) || {}).archived) {
       forget(runId);
       continue;
     }
+    // A turn running here ends it or sets the next (onJobEnd).
+    if (r.checking || Date.now() < r.next || jobs.isRunning(runId)) continue;
     r.checking = true;
     ask(r.agent)
       .then(async (up) => {
@@ -876,9 +877,9 @@ async function checkPrs() {
     return void publishWatches();
   }
   prsLooking = true;
+  const norm = (u) => String(u || "").split(/[?#]/)[0].replace(/\/+$/, "").toLowerCase();
   try {
     const feed = await require("./sources").pulls();
-    const norm = (u) => String(u || "").split(/[?#]/)[0].replace(/\/+$/, "").toLowerCase();
     const byUrl = new Map([...(feed.mine || []), ...(feed.review || [])].map((p) => [norm(p.url), p]));
     const runs = {};
     for (const m of watched) {
@@ -903,9 +904,14 @@ async function checkPrs() {
     }
     prWatch = { at: Date.now(), error: feed.stale ? UNREAD : "", runs };
   } catch {
-    // No gh login or offline: the next tick looks again.
-    const ids = new Set(watched.map((m) => m.id));
-    prWatch = { at: Date.now(), error: UNREAD, runs: Object.fromEntries(Object.entries(prWatch.runs).filter(([id]) => ids.has(id))) };
+    // No gh login or offline: the next tick looks again. What it last saw stays, for the PRs each chat still links.
+    const runs = {};
+    for (const m of watched) {
+      const linked = new Set(prsOf(m).map(norm));
+      const kept = (prWatch.runs[m.id] || []).filter((p) => linked.has(norm(p.url)));
+      if (kept.length) runs[m.id] = kept;
+    }
+    prWatch = { at: Date.now(), error: UNREAD, runs };
   } finally {
     prsLooking = false;
     publishWatches();
