@@ -154,13 +154,14 @@ function formatUsage(out) {
   const window = (w) => `${w.short || w.label} ${w.usedPct == null ? "—" : `${Math.round(w.usedPct)}%`}`;
   return (out.providers || []).map((p) => {
     if (p.status !== "ok") return `${p.label || p.id}: ${p.reason || p.status || "unavailable"}`;
-    const stale = p.stale ? ` · stale (last read ${ago(Math.floor((p.fetchedAt || 0) / 1000))} ago)` : "";
+    const stale = p.stale ? (p.fetchedAt ? ` · stale (last read ${ago(Math.floor(p.fetchedAt / 1000))} ago)` : " · stale") : "";
     if (p.id === "cursor") {
       const facts = (p.details || []).filter((d) => /spend|promo credit/i.test(d.label || "")).map((d) => `${String(d.label).toLowerCase()} ${d.value}`);
       return `Cursor: ${facts.length ? facts.join(" · ") : (p.windows || []).map(window).join(" · ") || "no published usage"}${stale}`;
     }
     const windows = (p.windows || []).filter((w) => p.id !== "claude" || ["session", "weekly", "spend"].includes(w.id));
-    return `${p.label || p.id}: ${windows.map(window).join(" · ") || "no published usage"}${stale}`;
+    const detail = p.id === "devin" && !windows.length ? (p.details || []).find((d) => d.info && d.value) : null;
+    return `${p.label || p.id}: ${windows.map(window).join(" · ") || (detail && detail.value) || "no published usage"}${stale}`;
   });
 }
 

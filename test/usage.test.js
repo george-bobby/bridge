@@ -142,6 +142,11 @@ test("bridge usage prints every agent's plan windows and labels cached failures 
     "Devin: mo 90% · stale (last read 5m ago)",
   ]);
   assert.deepEqual(formatUsage({ providers: [{ id: "devin", label: "Devin", status: "ok", windows: [{ short: "mo", usedPct: null }] }] }), ["Devin: mo —"]);
+  assert.deepEqual(
+    formatUsage({ providers: [{ id: "devin", label: "Devin", status: "ok", windows: [], details: [{ label: "Plan usage", value: "12.50 ACUs this cycle, no limit", info: true }] }] }),
+    ["Devin: 12.50 ACUs this cycle, no limit"],
+  );
+  assert.deepEqual(formatUsage({ providers: [{ id: "devin", label: "Devin", status: "ok", windows: [], stale: "request failed" }] }), ["Devin: no published usage · stale"]);
 });
 
 /* ---------------------------------------------------------------- Devin */
