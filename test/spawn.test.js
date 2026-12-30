@@ -17,7 +17,7 @@ test("spawn pins a worker to the model named for its agent, every turn on, and r
   // All four started at once, each checked once it has reported.
   const devin = cliAs({ BRIDGE_ROLE: "orchestrator" }, "spawn", "--repo", REPO, "--title", "on swe max", "--brief", "stub:report=ready-for-review", "--agent", "devin", "--agent-model", "swe-2-1-max", "--mode", "bypassPermissions");
   assert.equal(devin.code, 0, devin.err);
-  const codex = cliAs({ BRIDGE_ROLE: "orchestrator" }, "spawn", "--repo", REPO, "--title", "on luna", "--brief", "stub:report=ready-for-review", "--agent", "codex", "--agent-model", "gpt-6-luna");
+  const codex = cliAs({ BRIDGE_ROLE: "orchestrator" }, "spawn", "--repo", REPO, "--title", "on luna", "--brief", "stub:report=ready-for-review", "--agent", "codex", "--agent-model", "gpt-6-luna", "--effort", "max");
   assert.equal(codex.code, 0, codex.err);
   const cursor = cliAs({ BRIDGE_ROLE: "orchestrator" }, "spawn", "--repo", REPO, "--title", "on opus max", "--brief", "stub:report=ready-for-review", "--agent", "cursor", "--agent-model", "claude-opus-5-5-max");
   assert.equal(cursor.code, 0, cursor.err);
@@ -34,7 +34,9 @@ test("spawn pins a worker to the model named for its agent, every turn on, and r
   for (const a of argvOf(dv)) assert.equal(a[a.indexOf("--model") + 1], "swe-2-1-max");
 
   await waitFor(statusIs(cx, "ready-for-review"), 15000, "report");
-  assert.deepEqual(stubLines(cx).filter((l) => l.rpc === "thread/start" || l.rpc === "turn/start").map((l) => l.params.model), ["gpt-6-luna", "gpt-6-luna"]);
+  const codexStarts = stubLines(cx).filter((l) => l.rpc === "thread/start" || l.rpc === "turn/start");
+  assert.deepEqual(codexStarts.map((l) => l.params.model), ["gpt-6-luna", "gpt-6-luna"]);
+  assert.equal(codexStarts.find((l) => l.rpc === "turn/start").params.effort, "max", "--effort is pinned from the first turn");
 
   await waitFor(statusIs(cu, "ready-for-review"), 15000, "report");
   const [cuArgv] = argvOf(cu);
@@ -155,15 +157,19 @@ test("a Slack or Linear link start answers before the slow part; one that fails 
   const status = async (id) => (await api("GET", "/api/runs")).runs.find((r) => r.runId === id).status;
 
   // Linear: the chat is there at once, named from the link; its issue's branch and worktree follow.
+  await api("GET", "/api/agents");
+  await api("POST", `/api/projects/${ps}`, { agents: { worker: { mode: "adaptive-model", agent: "codex" } } });
   const lin = await start("https://linear.app/acme/issue/WEB-801/slow-export stub:report=ready-for-review", ps);
   assert.equal(lin.kind, "linear");
   assert.equal(lin.branch, "");
   assert.equal((await run(lin.runId)).setup, "pending");
   assert.equal(await status(lin.runId), "progress");
+  assert.equal((await api("POST", `/api/runs/${lin.runId}/opts`, { opts: { agent: "devin", agentModel: "glm-5.2", effort: "high" } })).ok, true);
   await waitFor(statusIs(lin.runId, "ready-for-review"), 20000, "the Linear worker's report");
   assert.equal(meta(lin.runId).branch, "web-801-slow-export");
   assert.equal(meta(lin.runId).title, "WEB-801 Slow export");
   assert.ok(fs.existsSync(meta(lin.runId).worktree));
+  assert.deepEqual([(await run(lin.runId)).opts.agent, (await run(lin.runId)).opts.agentModel, (await run(lin.runId)).opts.effort], ["devin", "glm-5.2", "high"], "a choice made while setup loads wins over delayed adaptation");
 
   // Slack: the thread's chat at once, your words in it; pasting it again while it sets up opens the same chat.
   const thread = "https://acme.slack.com/archives/C0SLOW001/p1798100000000100";

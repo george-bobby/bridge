@@ -188,10 +188,12 @@ struct RolePicker: View {
     @ObservedObject private var data = ComposerData.shared
 
     var role: String { orchestrator ? "orchestrator" : "worker" }
-    var follows: Bool { project.j["agents"][role]["agent"].string.isEmpty }
+    var roleJSON: JSON { project.j["agents"][role] }
+    var adaptive: String { roleJSON["mode"].string }
+    var follows: Bool { adaptive.isEmpty && roleJSON["agent"].string.isEmpty }
 
     /// "Claude · Opus", "Devin · Claude Opus 5.5", or "Cursor" on its own default.
-    func name(_ pick: (agent: AgentKind, model: String)) -> String {
+    func name(_ pick: (agent: AgentKind, model: String, mode: String, allowFast: Bool)) -> String {
         let m = model.modelLabel(pick.agent, pick.model)
         return m == pick.agent.label ? m : "\(pick.agent.label) · \(m)"
     }
@@ -200,18 +202,19 @@ struct RolePicker: View {
         let pick = model.projectPick(project.id, orchestrator: orchestrator)
         // The agent's mark and the model, as the composer's chip shows them.
         let m = model.modelLabel(pick.agent, pick.model)
+        let face = adaptive == "adaptive-agent" ? "Adaptive agent" : adaptive == "adaptive-model" ? "\(pick.agent.label) · Adaptive model" : follows ? "Default (\(m))" : m
         Button { open.v.toggle() } label: {
-            SelectFace(text: follows ? "Default (\(m))" : m, hover: hover.v, open: open.v) { AgentMark(agent: pick.agent, size: 14) }
+            SelectFace(text: face, hover: hover.v, open: open.v) { AgentMark(agent: pick.agent, size: 14) }
         }
         .buttonStyle(Pressable())
         .hoverBox(hover)
-        .help(name(pick))
+        .help(adaptive.isEmpty ? name(pick) : "\(face). Bridge picks for each task")
         .popover(isPresented: $open.v, arrowEdge: .bottom) { panel(pick) }
         .onChange(of: data.snapshotOpen) { open.v = data.snapshotOpen == "role-\(role)" }
         .task { if data.snapshotOpen == "role-\(role)" { try? await Task.sleep(nanoseconds: 600_000_000); open.v = true } }
     }
 
-    func panel(_ pick: (agent: AgentKind, model: String)) -> some View {
+    func panel(_ pick: (agent: AgentKind, model: String, mode: String, allowFast: Bool)) -> some View {
         VStack(spacing: 0) {
             Button { save(nil) } label: {
                 PickRow(title: "Same as Settings › Agents", subtitle: name(model.projectPick(nil)), checked: follows) {
@@ -220,6 +223,40 @@ struct RolePicker: View {
             }
             .buttonStyle(.plain)
             .padding(6.z)
+            Hairline()
+            VStack(spacing: 1) {
+                Button { saveAdaptive("adaptive-agent") } label: {
+                    PickRow(title: "Adaptive agent", subtitle: "Bridge picks the agent, model and thinking for each task", checked: adaptive == "adaptive-agent") {
+                        Image(systemName: "wand.and.stars").font(T.ui(13)).foregroundStyle(T.accent)
+                    } trail: { EmptyView() }
+                }
+                .buttonStyle(.plain)
+                Menu {
+                    ForEach(AgentKind.allCases.filter { model.installed($0) }) { a in
+                        Button(a.label) { saveAdaptive("adaptive-model", agent: a) }
+                    }
+                } label: {
+                    PickRow(title: "Adaptive model", subtitle: "Pick the agent; Bridge picks its model and thinking", checked: adaptive == "adaptive-model") {
+                        AgentMark(agent: pick.agent, size: 16)
+                    } trail: {
+                        Text(pick.agent.label).font(T.ui(11.5, .medium)).foregroundStyle(T.text2)
+                    }
+                }
+                .menuStyle(.button).buttonStyle(.plain).menuIndicator(.hidden)
+            }
+            .padding(6.z)
+            if !adaptive.isEmpty {
+                Hairline()
+                HStack(spacing: 10.z) {
+                    VStack(alignment: .leading, spacing: 2.z) {
+                        Text("Allow fast variants").font(T.ui(12.5, .medium)).foregroundStyle(T.text)
+                        Text("Off by default; adaptive choices otherwise use standard speed").font(T.ui(11)).foregroundStyle(T.text3)
+                    }
+                    Spacer()
+                    SToggle(on: Binding(get: { roleJSON["allowFast"].bool }, set: { saveFast($0) }))
+                }
+                .padding(.horizontal, 12.z).frame(height: 52.z)
+            }
             Hairline()
             ModelPanel(agent: pick.agent, modelId: pick.model, effort: "", fast: false, window: "", pick: { a, m, _ in save((a, m)) }, tune: { _ in }, close: { open.v = false }, tuning: false, checks: !follows)
         }
@@ -232,5 +269,19 @@ struct RolePicker: View {
         open.v = false
         let v: Any = pick.map { ["agent": $0.0.rawValue, "model": $0.1] } ?? NSNull()
         Task { await model.updateProject(project.id, ["agents": [role: v]]) }
+    }
+
+    func saveAdaptive(_ mode: String, agent: AgentKind? = nil) {
+        open.v = false
+        var value: [String: Any] = ["mode": mode]
+        if mode == "adaptive-model" { value["agent"] = (agent ?? model.projectPick(project.id, orchestrator: orchestrator).agent).rawValue }
+        if roleJSON["allowFast"].bool { value["allowFast"] = true }
+        Task { await model.updateProject(project.id, ["agents": [role: value]]) }
+    }
+
+    func saveFast(_ on: Bool) {
+        var value: [String: Any] = ["mode": adaptive, "allowFast": on]
+        if adaptive == "adaptive-model" { value["agent"] = model.projectPick(project.id, orchestrator: orchestrator).agent.rawValue }
+        Task { await model.updateProject(project.id, ["agents": [role: value]]) }
     }
 }

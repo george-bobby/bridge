@@ -167,6 +167,8 @@ struct AgentModelPicker: View {
     var compact = false
     /// The narrowest: the agent's mark alone, the model in the tooltip.
     var bare = false
+    /// A project's adaptive role, shown until picking a concrete model exits it.
+    var adaptive = ""
     @StateObject private var open = Box(false)
     @ObservedObject private var data = ComposerData.shared
 
@@ -192,12 +194,14 @@ struct AgentModelPicker: View {
 
     var body: some View {
         let (label, detail) = Self.labels(model, agent, modelId, effort: effort, fast: fast, window: window)
+        let shown = adaptive.isEmpty ? label : adaptive
+        let shownDetail = adaptive.isEmpty ? detail : ""
         Button { open.v.toggle() } label: {
-            Self.chip(agent, label: bare ? "" : label, detail: compact ? "" : detail, open: open.v)
+            Self.chip(agent, label: bare ? "" : shown, detail: compact ? "" : shownDetail, open: open.v)
         }
         .buttonStyle(Pressable())
-        .accessibilityLabel("\(agent.label) · \(label)\(detail.isEmpty ? "" : " · \(detail)")")
-        .help("\(agent.label) · \(label)\(detail.isEmpty ? "" : " · \(detail)"). \(agent.hint)")
+        .accessibilityLabel("\(agent.label) · \(shown)\(shownDetail.isEmpty ? "" : " · \(shownDetail)")")
+        .help(adaptive.isEmpty ? "\(agent.label) · \(label)\(detail.isEmpty ? "" : " · \(detail)"). \(agent.hint)" : "\(shown). Pick a fixed model to override it")
         .popover(isPresented: $open.v, arrowEdge: .top) {
             ModelPanel(agent: agent, modelId: modelId, effort: effort, fast: fast, window: window, pick: { a, m, o in open.v = false; pick(a, m, o) }, tune: tune, close: { open.v = false })
                 .environment(model)

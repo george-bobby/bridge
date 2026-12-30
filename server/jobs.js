@@ -74,6 +74,7 @@ const asks = require("./asks");
 const suggest = require("./suggest");
 const { readJson, writeJson } = require("./text");
 const versions = require("./versions");
+const adaptive = require("./adaptive");
 const { events, pending, running, isRunning, reserved, retrying, awaitAgent, reserve, runningIds, activeTurns, sessionPids, activity, turns, awaitingIds, announceStart, waitingIds, pendingPermissions, liveAsks, pendingCount, briefingImport } = require("./live");
 const { ROOT, BRIDGE, workingMode, startMode, agentMode, resolveWorkdir, permissionArgs, tuneOf, modeLine, roleOf, mcpPolicy, sessionSettings, fill, projectOf, systemPrompt, relayLine, relayOf, orchestratorRoster, rosterRows, lead, MCP_OFF, mcpLabel, routingLine, mcpWaitMs, sessionEnv, terminalCommand } = require("./session");
 const { wire, writeLine, addLiveStep, flushLive } = require("./stream");
@@ -96,7 +97,10 @@ function launch(run, { prompt: ask, kind, config, label, sender }) {
     delete run.pendingAsk;
   }
   const role = roleOf(run);
-  const opts = store.jobOpts(config, run);
+  let opts = store.jobOpts(config, run);
+  const adaptiveChoice = role === "orchestrator" && kind !== "compact" ? adaptive.choose(run, ask, { permissionMode: opts.permissionMode, fallback: opts }) : null;
+  if (adaptiveChoice) opts = { ...opts, ...adaptive.opts(adaptiveChoice) };
+  const turnPrompt = kind === "followup" ? lead(ask, modeLine(run, opts)) : ask;
   const workdir = resolveWorkdir(run);
   const model = opts.model || "opus";
 
@@ -121,8 +125,9 @@ function launch(run, { prompt: ask, kind, config, label, sender }) {
   if (compacted) delete run.compactBrief;
   const report = role === "orchestrator" ? null : tasks.readReport(run.runId);
   const brief = kind === "compact" ? "" : compacted || agents.handoff(run, agent, { meta: tasks.readMeta(run.runId) || {}, report });
+  if (adaptiveChoice) store.appendMessage(run, { role: "event", phase: "agent", text: adaptive.event(adaptiveChoice) });
   if (brief && !compacted) store.appendMessage(run, { role: "event", phase: "handoff", text: `Handed over to **${agents.AGENTS[agent].label}** with a briefing of the session so far` });
-  let prompt = lead(lead(ask, brief), fork && kind !== "compact" ? fork.note : "");
+  let prompt = lead(lead(turnPrompt, brief), fork && kind !== "compact" ? fork.note : "");
   // A chat imported from an agent's own history resumes a session Bridge
   // never set up, and a resumed session keeps the system prompt it started
   // with: its first turn here carries Bridge's instructions inline.
@@ -485,7 +490,7 @@ function startFollowup(runId, text, { config, label = "follow-up", role = "user"
 
   // The mode can change between turns of the same chat, and a resumed session
   // carries the previous turn's instructions (modeLine).
-  const reply = launch(run, { kind: "followup", label, config, sender: role, prompt: lead(text, modeLine(run, store.jobOpts(config, run))) });
+  const reply = launch(run, { kind: "followup", label, config, sender: role, prompt: text });
   if (schedule && running.has(runId)) running.get(runId).schedule = schedule;
   return reply;
 }
@@ -618,7 +623,11 @@ function drain(runId, config = store.readConfig()) {
   // A turn runs: its end drains next. A process only waiting on its background
   // work (jobs.wire, idle) takes the next message as a turn of its own.
   const job = running.get(runId);
-  if (job && !(job.canTake && job.canTake(config))) return true;
+  const nextText = ((pending.get(runId) || []).find((m) => !m.quiet) || {}).text || "";
+  if (job && !(job.canTake && job.canTake(config, nextText))) {
+    if (job.retireFor) job.retireFor(config, nextText);
+    return true;
+  }
   if (reserved.has(runId) || retrying.has(runId)) return pending.has(runId);
   // Held for a restart or its agent's update: the queue's next turn runs after it.
   if (waits(runId, config)) return pending.has(runId);
@@ -877,10 +886,11 @@ function interrupt(runId, text, { config, id = "", role = "user", label = "follo
   pending.set(runId, q);
   queueChanged(runId);
   // Only waiting on its background work: nothing to interrupt.
-  if (job.canTake && job.canTake(config)) {
+  if (job.canTake && job.canTake(config, text)) {
     drain(runId, config);
     return { interrupted: false, started: true };
   }
+  if (job.retireFor && job.retireFor(config, text)) return { interrupted: false, started: true };
   // Claude's `interrupt` and Codex's turn/interrupt end the turn and leave its
   // background work running; its result sends this in (jobs.wire). A session
   // that doesn't answer within 10s is stopped as before.

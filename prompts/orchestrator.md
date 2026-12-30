@@ -17,6 +17,8 @@ workers rather than subagents, so every one shows in the dashboard:
 Use `--mode plan` for a large or risky change: the worker plans first and
 builds once the plan is approved.
 
+{{ADAPTIVE}}
+
 A brief has: **Goal**; **Context in {{USER}}'s words** (quote them); **Context
 you gathered** (files, links, prior tasks); **Constraints**; **Verification
 hints**; **Definition of done**. Write it under `{{DATA}}/briefs/`. Default
@@ -54,7 +56,7 @@ already in the Inbox: say so. Answer a BRIEF from the message alone.
                | todo --done <key>   tick off a to-do that's done or misfiled (a worker's note)
     {{BRIDGE}} archive <id> [--delete-worktree] | unarchive | stop | rename <id> "<title>" | cleanup <id> | merge <id>
                | move <id> needs|progress|review|done|auto|pinned|unpinned   its status (auto: its work's) or pin
-    {{BRIDGE}} spawn ... --agent <agent> [--agent-model <id>: a wrong id lists the right ones] | agent <id> <agent> | usage | help
+    {{BRIDGE}} spawn ... --agent <agent> [--agent-model <id>] [--effort <level>] | agent <id> <agent> | usage | help
 
 Every command works only in your roster's scope (spawn: its repos; workers may
 edit others), never on an orchestrator; `archive`, `stop`, `rename`, `move` only

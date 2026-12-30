@@ -18,6 +18,7 @@ const relay = require("./relay");
 const asks = require("./asks");
 const suggest = require("./suggest");
 const versions = require("./versions");
+const adaptive = require("./adaptive");
 const { json, clip } = require("./text");
 const { events, pending, running, runningIds, awaitingIds, announceStart, NOT_PERMISSION, inboxChanged, pendingCount, askSummary, briefingImport } = require("./live");
 const { policyVerdict, covered, workingMode, tuneOf, modeLine, lead, routingLine } = require("./session");
@@ -821,6 +822,22 @@ function wire(child, runId, msgId, kind, gate = null) {
       /* already gone; `close` is on its way */
     }
   };
+  /** Retire an idle process whose next adaptive turn picked other tuning.
+   * Its background work and loops belong to that process and end with it. */
+  const retireInput = () => {
+    background.clear();
+    unread.clear();
+    crons.clear();
+    wakeAt = 0;
+    keptOpen = false;
+    if (owner) {
+      clearTimeout(owner.linger);
+      owner.live = false;
+    }
+    try {
+      child.stdin.end();
+    } catch {}
+  };
   const noteSchedule = (tool, r = {}, input = {}) => {
     if (tool === "CronCreate" && r.id) crons.set(String(r.id), { recurring: !!r.recurring, at: Number(r.nextFireAt) || Date.now() });
     else if (tool === "CronDelete") crons.delete(String(r.id || input.id || ""));
@@ -876,24 +893,43 @@ function wire(child, runId, msgId, kind, gate = null) {
   let woke = ""; // why Claude's next turn of its own starts
   if (owner) {
     owner.idle = () => keptOpen && !inTurn && !owner.stopped && !child.stdin.writableEnded;
+    const turnOpts = (run, config, text) => {
+      let opts = store.jobOpts(config || store.readConfig(), run);
+      const choice = owner.role === "orchestrator" ? adaptive.choose(run, text, { permissionMode: opts.permissionMode, fallback: opts }) : null;
+      if (choice) opts = { ...opts, ...adaptive.opts(choice) };
+      return { opts, choice };
+    };
     /** Idle, and the chat still runs as this process started: another agent, mode, model, effort, speed or window needs a new one. */
-    owner.canTake = (config) => {
+    owner.canTake = (config, text = "") => {
       if (!owner.idle() || !owner.sendTurn || !live) return false;
       const run = current();
-      const opts = run ? store.jobOpts(config || store.readConfig(), run) : {};
+      const opts = run ? turnOpts(run, config, text).opts : {};
       return !!run && (opts.agent || "claude") === (owner.agent || "claude") && opts.permissionMode === owner.permissionMode && JSON.stringify(tuneOf(owner.agent || "claude", opts)) === owner.tuning;
+    };
+    /** Close only an idle adaptive process whose next turn selected different
+     * tuning. A false canTake during an active turn merely means queue it. */
+    owner.retireFor = (config, text = "") => {
+      if (!owner.idle() || owner.canTake(config, text)) return false;
+      retireInput();
+      return true;
     };
     /** A message into this idle process, as a turn of its own: null when it can't take it. */
     owner.deliver = ({ text, role = "user", label = "follow-up", schedule = "", config }) => {
-      if (!owner.canTake(config)) return null;
+      if (!owner.canTake(config, text)) {
+        // An adaptive turn picked another process: close this idle one now so
+        // the queued message launches there, rather than waiting on its linger.
+        owner.retireFor(config, text);
+        return null;
+      }
       // Taken now, not at its init: the next message queues behind it, a
       // restart waits for it, and no linger ends stdin before it's sent.
       inTurn = true;
       clearTimeout(owner.linger);
       flush();
       const run = current();
-      const opts = store.jobOpts(config || store.readConfig(), run);
+      const { opts, choice } = turnOpts(run, config, text);
       const userMsg = store.appendMessage(run, { role, text, ...(schedule ? { schedule } : {}) });
+      if (choice) store.appendMessage(run, { role: "event", phase: "agent", text: adaptive.event(choice) });
       const reply = newReply(run, label);
       const rule = modeLine(run, opts);
       save(run);

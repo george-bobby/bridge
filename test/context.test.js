@@ -91,6 +91,18 @@ test("every chat, the orchestrator too, runs in its model's largest window; one 
   assert.equal(store.readConfig().followup.window, "", "the largest by default");
 });
 
+test("only an orchestrator with adaptive workers gets their terse delegation rule", () => {
+  const projects = require("../server/projects");
+  const config = store.readConfig();
+  const orch = { runId: "orchestrator", kind: "orchestrator", project: "default" };
+  assert.doesNotMatch(jobs.systemPrompt(orch, config), /workers are adaptive/i);
+  projects.update("default", { agents: { worker: { mode: "adaptive-model", agent: "codex" } } });
+  const prompt = jobs.systemPrompt(orch, config);
+  assert.match(prompt, /workers are adaptive: omit agent\/model\/effort flags/i);
+  assert.match(prompt, /Codex's model and effort/);
+  projects.update("default", { agents: { worker: null } });
+});
+
 test("only a resumed turn that loads MCP servers waits for them", () => {
   const config = store.readConfig();
   assert.equal(config.harness.mcpWaitSec, 30);

@@ -700,11 +700,12 @@ final class AppModel {
     /// The agent and model a project's new workers, or its orchestrator, run on
     /// (store.js `jobOpts`): its own pick, else Settings'. A model "" is the agent's own default:
     /// an agent picked with no model runs that, except Claude (no Default), which takes Settings'.
-    func projectPick(_ id: String?, orchestrator: Bool = false) -> (agent: AgentKind, model: String) {
+    func projectPick(_ id: String?, orchestrator: Bool = false) -> (agent: AgentKind, model: String, mode: String, allowFast: Bool) {
         let d = config["followup"], global = d["agent"].nonEmpty ?? "claude"
         let own = id.flatMap { project($0)?.j["agents"][orchestrator ? "orchestrator" : "worker"] } ?? .null
         let agent = own["agent"].nonEmpty ?? global
-        return (AgentKind.of(agent), own["model"].nonEmpty ?? (agent == "claude" ? d["model"].string : own["agent"].nonEmpty == nil && agent == global ? d["agentModel"].string : ""))
+        let value = own["model"].nonEmpty ?? (agent == "claude" ? d["model"].string : own["agent"].nonEmpty == nil && agent == global ? d["agentModel"].string : "")
+        return (AgentKind.of(agent), value, own["mode"].string, own["allowFast"].bool)
     }
 
     func defaultAgent(project id: String?, orchestrator: Bool = false) -> AgentKind { projectPick(id, orchestrator: orchestrator).agent }

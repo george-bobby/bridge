@@ -14,18 +14,24 @@ const tasks = require("./tasks");
 const bus = require("./bus");
 const projects = require("./projects");
 const agents = require("./agents");
+const adaptive = require("./adaptive");
 const naming = require("./naming");
 
 // Required late: server/harness.js requires this module.
 const harness = () => require("./harness");
 const now = () => Math.floor(Date.now() / 1000);
 
-/** A new worker's agent and model as its project's workers run now (store.jobOpts), pinned: changing those later moves new workers, never one mid-task. */
-function pinWorker(run) {
+/** A new worker's concrete agent, model and adaptive effort, pinned: changing
+ * the project later moves new workers, never one mid-task. */
+function pinWorker(run, { text = "", mode = "", adapt = true } = {}) {
   const on = store.jobOpts(store.readConfig(), run, { fresh: true });
+  const own = store.sanitizeJobOpts(run.opts);
+  const tuned = ["agent", "model", "agentModel", "effort", "fast"].some((key) => own[key] !== undefined);
+  const chosen = adapt && !tuned ? adaptive.choose(run, text, { permissionMode: mode || own.permissionMode || on.permissionMode, fallback: on }) : null;
+  if (chosen) return { opts: adaptive.opts(chosen, own), adaptive: chosen };
   const agent = on.agent || "claude";
   const key = agent === "claude" ? "model" : "agentModel";
-  return { agent, [key]: on[key] || "" };
+  return { opts: { agent, [key]: on[key] || "" }, adaptive: null };
 }
 
 /**
@@ -86,7 +92,12 @@ async function spawnTask({ repo, title, brief, branch, unique = false, base = ""
   // in `opts` for that agent) is checked first: one the agent doesn't list is
   // refused, never swapped for its default on the first turn.
   const own = store.sanitizeJobOpts(opts);
-  const pin = pinWorker({ opts: { ...own, workdir: repoPath } });
+  // A non-blocking Linear start gets the issue after this function returns.
+  // Delay adaptation until that description has replaced the URL-only brief.
+  const tuned = ["agent", "model", "agentModel", "effort", "fast"].some((key) => own[key] !== undefined);
+  const delayedAdaptive = !!resolve && !wait && !model && !tuned;
+  const pinned = delayedAdaptive ? { opts: {}, adaptive: null } : pinWorker({ opts: { ...own, workdir: repoPath } }, { text, mode, adapt: !model });
+  const pin = pinned.opts;
   const key = pin.agent === "claude" ? "model" : "agentModel";
   const asked = String(model || own[key] || "").trim();
   if (asked) pin[key] = await agents.checkModel(pin.agent, asked);
@@ -148,6 +159,7 @@ async function spawnTask({ repo, title, brief, branch, unique = false, base = ""
   const chosen = named || jobs.startMode(run, store.readConfig());
   if (chosen) run.opts.permissionMode = chosen;
   store.appendMessage(run, { role: "user", text: message || text, ...(schedule ? { schedule } : {}) });
+  if (pinned.adaptive) store.appendMessage(run, { role: "event", phase: "agent", text: adaptive.event(pinned.adaptive) });
   store.saveRun(run);
 
   // Held: a restart is waiting for the running turns, and the next server starts it.
@@ -164,7 +176,21 @@ async function spawnTask({ repo, title, brief, branch, unique = false, base = ""
     const made = await make();
     place(made);
     const r = store.loadRun(id);
-    if (r) store.saveRun(Object.assign(r, { opts: { ...r.opts, workdir: made.worktree } }));
+    if (r) {
+      if (delayedAdaptive) {
+        const current = store.sanitizeJobOpts(r.opts);
+        const repinned = pinWorker({ ...r, opts: { ...current, workdir: made.worktree } }, { text, mode, adapt: !model });
+        r.opts = { ...current, ...repinned.opts, workdir: made.worktree };
+        const modeRun = { ...r, opts: { ...r.opts } };
+        delete modeRun.opts.permissionMode;
+        const pickedMode = named || (current.permissionMode === chosen ? jobs.startMode(modeRun, store.readConfig()) : current.permissionMode);
+        if (pickedMode) r.opts.permissionMode = pickedMode;
+        if (repinned.adaptive) store.appendMessage(r, { role: "event", phase: "agent", text: adaptive.event(repinned.adaptive) });
+      } else {
+        r.opts = { ...r.opts, workdir: made.worktree };
+      }
+      store.saveRun(r);
+    }
     return made;
   }, begin);
   return { taskId: id, state: "setting-up", worktree: "", branch: "", brief: p.brief };
@@ -310,7 +336,9 @@ async function prepareSlack(runId, { title: hint = "", words = "" } = {}) {
   run.opts = { ...store.sanitizeJobOpts(run.opts), workdir: wt.worktree };
   // Its project's workers' agent and model, pinned — same as spawnTask: a
   // model too when only its agent was given.
-  run.opts = { ...run.opts, ...pinWorker(run) };
+  const pinned = pinWorker(run, { text: `${said}\n${words}` });
+  run.opts = { ...run.opts, ...pinned.opts };
+  if (pinned.adaptive) store.appendMessage(run, { role: "event", phase: "agent", text: adaptive.event(pinned.adaptive) });
   const chosen = jobs.startMode(run, store.readConfig());
   if (chosen) run.opts.permissionMode = chosen;
   store.saveRun(run);

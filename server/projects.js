@@ -14,9 +14,11 @@
  * `relay` is each project's one switch for its orchestrator (server/relay.js):
  * always in what the API returns, stored only when on. `reports` (on by
  * default, stored only when off) says whether relay sends its workers'
- * routine reports to the orchestrator too (harness.js `routine`). `agents` is the agent
- * and model its orchestrator and its new workers run on, per role (an agent ""
- * = Settings' default, a model "" = that agent's own; store.jobOpts).
+ * routine reports to the orchestrator too (harness.js `routine`). `agents` is
+ * the agent and model its orchestrator and its new workers run on, per role;
+ * a role can instead adapt its model, or its agent and model, to each task.
+ * An agent "" = Settings' default, a model "" = that agent's own
+ * (store.jobOpts).
  */
 
 const fs = require("fs");
@@ -51,14 +53,22 @@ const rootProject = () => {
 
 const AGENTS = ["claude", "codex", "cursor", "devin"];
 const ROLES = ["orchestrator", "worker"];
+const ADAPTIVE = ["adaptive-model", "adaptive-agent"];
 
-/** Each role's {agent, model}, "" where it follows Settings. */
-const agentsOf = (raw) => Object.fromEntries(ROLES.map((r) => [r, { agent: ((raw || {})[r] || {}).agent || "", model: ((raw || {})[r] || {}).model || "" }]));
+/** Each role's fixed or adaptive pick, {agent:"", model:""} where it follows Settings. */
+const agentsOf = (raw) =>
+  Object.fromEntries(
+    ROLES.map((r) => {
+      const pick = ((raw || {})[r] || {});
+      const mode = ADAPTIVE.includes(pick.mode) ? pick.mode : "";
+      return [r, { agent: pick.agent || "", model: pick.model || "", ...(mode ? { mode, allowFast: pick.allowFast === true } : {}) }];
+    })
+  );
 
 /**
- * The agent and model its orchestrator and its new workers run on (`agents`:
- * {orchestrator, worker}, each {agent, model}), applied in place: a role's pick
- * replaces its last, and null or no agent goes back to Settings' default.
+ * The fixed or adaptive choice its orchestrator and its new workers use
+ * (`agents: {orchestrator, worker}`), applied in place: a role's pick replaces
+ * its last, and null or no fixed agent goes back to Settings' default.
  */
 function applyAgents(target, patch) {
   if (patch.agents === undefined) return;
@@ -74,13 +84,22 @@ function checkAgents(agents) {
   const out = {};
   for (const role of ROLES) {
     if (!(role in agents)) continue;
-    const agent = String((agents[role] || {}).agent || "");
-    const model = String((agents[role] || {}).model || "");
+    const raw = agents[role] || {};
+    const agent = String(raw.agent || "");
+    const model = String(raw.model || "");
+    const mode = String(raw.mode || "");
+    if (mode && !ADAPTIVE.includes(mode)) throw new Error("mode is adaptive-model or adaptive-agent");
+    if (mode === "adaptive-model" && !agent) throw new Error("adaptive-model needs its agent");
+    if (mode === "adaptive-agent" && agent) throw new Error("adaptive-agent chooses its agent");
+    if (mode && model) throw new Error("an adaptive role chooses its model");
+    if (!mode && raw.allowFast !== undefined) throw new Error("allowFast is for an adaptive role");
+    if (raw.allowFast !== undefined && typeof raw.allowFast !== "boolean") throw new Error("allowFast is true or false");
     if (!agent && model) throw new Error("a model goes with its agent");
     if (agent && !AGENTS.includes(agent)) throw new Error("agent is claude, codex, cursor, devin or \"\" for the default");
     const key = agent === "claude" ? "model" : "agentModel";
     if (model && require("./store").sanitizeJobOpts({ [key]: model })[key] !== model) throw new Error(`not a model id: ${model}`);
-    out[role] = !agent ? null : model ? { agent, model } : { agent };
+    if (mode) out[role] = { mode, ...(agent ? { agent } : {}), ...(raw.allowFast === true ? { allowFast: true } : {}) };
+    else out[role] = !agent ? null : model ? { agent, model } : { agent };
   }
   return out;
 }
