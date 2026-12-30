@@ -123,6 +123,12 @@ test("a worker whose project merges is woken once when a PR's checks finish and 
   await waitFor(() => meta(t.taskId).prSeen, 10000, "the first look, recorded");
   await quiet();
   assert.deepEqual(await wakes(), [], "pending wakes nothing");
+  // The app's background strip hears what's watched: each open PR, its checks, why.
+  const watched = async () => (await api("GET", "/api/state")).watches.pr.filter((w) => w.runId === t.taskId);
+  const shown = await watched();
+  assert.deepEqual(shown.map((w) => [w.number, w.checks]).sort(), [[1, "PENDING"], [3, "PENDING"]]);
+  assert.deepEqual(shown[0].auto, ["merge"]);
+  assert.ok((await api("GET", "/api/state")).watches.lookedAt > 0, "when it last looked");
 
   state({ head: "h1", checks: "SUCCESS", counts: { pass: 3 } });
   await refresh();
@@ -162,6 +168,7 @@ test("a worker whose project merges is woken once when a PR's checks finish and 
   state({ head: "h3", checks: "SUCCESS", counts: { pass: 3 }, reviews: [review("a-reviewer", "2026-12-27T13:00:00Z")] });
   await quiet();
   assert.equal((await wakes()).length, 4, "no wake without the automation");
+  assert.deepEqual(await watched(), [], "nor a watch shown");
 });
 
 test("a project's agents: new workers start on the workers' pick, its orchestrator on its own, and its composer sets that one", async () => {

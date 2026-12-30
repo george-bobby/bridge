@@ -231,14 +231,16 @@ const setOrchestrator = (run, agent, model) => {
 
 /* ---------------------------------------------------------------- payload */
 
-/** GET /api/state and the `state` event: settings, live jobs, the folder a
- *  new chat runs in (Default's), Bridge's checkout and commit, projects, and
- *  a pending restart with what one would apply (server/restart.js). */
+/** GET /api/state and the `state` event: settings, live jobs, what Bridge
+ *  watches for chats (harness.watching), the folder a new chat runs in
+ *  (Default's), Bridge's checkout and commit, projects, and a pending
+ *  restart with what one would apply (server/restart.js). */
 function snapshot() {
   const config = store.readConfig();
   return {
     config,
     jobs: { running: jobs.runningIds(), awaiting: jobs.awaitingIds(), turns: jobs.activeTurns() },
+    watches: harness.watching(),
     meta: { workdir: jobs.resolveWorkdir(), root: ROOT, head: HEAD, projects: projects.withRoot(), demo: !!env.demo },
     restart: restart.view(),
   };
