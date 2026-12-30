@@ -2221,7 +2221,7 @@ function stuck() {
  * asked for changes) and a Codex turn waiting to run again. Demo has no tick.
  */
 function watches(every) {
-  const at = Date.now() - 12_000;
+  const at = Date.now() - (Date.now() % every);
   const auto = ["review", "resolve", "merge"];
   return {
     every,

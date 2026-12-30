@@ -255,6 +255,7 @@ extension AppModel {
         config = s["config"]
         running = Set(s["jobs"]["running"].array.map(\.string))
         awaiting = Set(s["jobs"]["awaiting"].array.map(\.string))
+        if s["watches"] != watchFeed { watchFeed = s["watches"] }
         defaultWorkdir = s["meta"]["workdir"].string
         bridgeRoot = s["meta"]["root"].string
         demoServer = s["meta"]["demo"].bool
@@ -287,6 +288,7 @@ extension AppModel {
         case "jobs":
             let r = Set(d["running"].array.map(\.string)), a = Set(d["awaiting"].array.map(\.string))
             if r != running || a != awaiting { running = r; awaiting = a }
+        case "watches": if d != watchFeed { watchFeed = d }
         case "inbox":
             let was = Self.askKeys(inbox)
             withAnimation(M.snappy) { inbox = d }
