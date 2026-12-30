@@ -38,6 +38,30 @@ process.stdin.on("data", (c) => {
 const serverFile = path.join(tmp, "server.js");
 fs.writeFileSync(serverFile, SERVER);
 
+// A devin that lists what the real one (3000.18) loads: its own file wins over
+// Cursor's in any folder but home, where it reads Cursor's file as the folder's own.
+const devinEmu = path.join(tmp, "devin-emu.js");
+fs.writeFileSync(
+  devinEmu,
+  `const fs = require("fs"), path = require("path");
+const HOME = ${JSON.stringify(HOME)};
+const read = (f) => { try { return JSON.parse(fs.readFileSync(f, "utf8")).mcpServers || {}; } catch { return {}; } };
+const [cmd, sub] = process.argv.slice(2);
+if (cmd === "--version") console.log("1.0");
+else if (cmd === "mcp" && sub === "list") {
+  fs.appendFileSync(${JSON.stringify(path.join(tmp, "devin-cwd.log"))}, process.cwd() + "\\n");
+  const own = [read(path.join(HOME, ".config", "devin", "mcp_config.json")), "~/.config/devin/mcp_config.json"];
+  const cursor = [read(path.join(HOME, ".cursor", "mcp.json")), "~/.cursor/mcp.json"];
+  const out = new Map();
+  for (const [servers, source] of fs.realpathSync(process.cwd()) === HOME ? [own, cursor] : [cursor, own])
+    for (const [name, s] of Object.entries(servers)) out.set(name, { name, enabled: !s.disabled, transport: s.url ? "http" : "stdio", url: s.url || null, command: s.command || null, args: s.args || [], disabled_tools: [], source });
+  console.log(JSON.stringify([...out.values()]));
+} else process.exit(1);
+`,
+);
+const devinBin = path.join(tmp, "devin-emu");
+fs.writeFileSync(devinBin, `#!/bin/sh\nexec "${process.execPath}" "${devinEmu}" "$@"\n`, { mode: 0o755 });
+
 // This file's servers: ports no other test file uses.
 const PORT = 20000 + Math.floor(Math.random() * 400);
 
@@ -248,7 +272,7 @@ test("one server's switch touches its row only: the others keep their status, no
     assert.deepEqual([rows.a.status, rows.b.status, rows.b.toolCount, rows.b.checking, l.checking], ["disabled", "connected", 2, false, false], "b answers at once with what it had");
     assert.equal(count(starts, /./), started, "no server started again");
     assert.equal(count(cursorLog, /^mcp list/), listed, "turning one off asks Cursor nothing");
-    assert.deepEqual(marked, [["cursor", "MCP servers"], ["devin", "MCP servers"]], "Cursor and Devin, which loads Cursor's file, from before are told");
+    assert.deepEqual(marked, [["cursor", "MCP servers"]], "only Cursor: Devin's last list here took nothing from Cursor's file");
 
     marked.length = 0;
     const stamp = fs.statSync(path.join(HOME, ".cursor", "mcp.json")).mtimeMs;
@@ -384,6 +408,13 @@ test("recovery a sign-in needs: a provider with no client for Cursor says so, an
     fs.writeFileSync(file, JSON.stringify({ mcpServers: { remote: { url, auth: { CLIENT_ID: "given" } } } }));
     row = (await mcp.test("cursor", "remote", { dir: REPO })).server;
     assert.deepEqual([row.status, row.noClient, row.error], ["needs-auth", false, ""], "a client ID of its own can sign in");
+    process.env.DEVIN_BIN = devinBin;
+    row = (await mcp.test("devin", "remote", { dir: REPO })).server;
+    assert.deepEqual([row.scope, row.noClient], ["imported", true], "Devin, importing Cursor's entry, has no client: Cursor's key isn't Devin's");
+    delete process.env.DEVIN_BIN;
+    fs.writeFileSync(file, JSON.stringify({ mcpServers: { remote: { url, headers: { Authorization: "Bearer stale" } } } }));
+    row = (await mcp.test("cursor", "remote", { dir: REPO })).server;
+    assert.deepEqual([row.status, row.noClient, row.error], ["failed", false, "It refused the key in its Authorization header"], "a key it refuses: no sign-in to offer, and Cursor's requires_authentication doesn't say otherwise");
     dcr = true;
     fs.writeFileSync(file, JSON.stringify({ mcpServers: { remote: { url } } }));
     row = (await mcp.test("cursor", "remote", { dir: REPO })).server;
@@ -424,5 +455,81 @@ test("recovery a sign-in needs: a provider with no client for Cursor says so, an
     delete process.env.CODEX_BIN;
     fs.writeFileSync(file, JSON.stringify({ mcpServers: {} }));
     server.close();
+  }
+});
+
+test("Devin: a server it imports from Cursor's file is Devin's to switch and edit, in its own file only; Cursor's switch tells Devin only when Devin took it from there", async () => {
+  const cursorFile = path.join(HOME, ".cursor", "mcp.json");
+  const devinFile = path.join(HOME, ".config", "devin", "mcp_config.json");
+  const cwdLog = path.join(tmp, "devin-cwd.log");
+  const read = (f) => JSON.parse(fs.readFileSync(f, "utf8")).mcpServers;
+  const upgrades = require("../server/upgrades");
+  const changed = upgrades.changed;
+  const marked = [];
+  upgrades.changed = (...a) => marked.push(a);
+  process.env.DEVIN_BIN = devinBin;
+  const row = async (dir = REPO) => (await mcp.list("devin", { dir })).servers.find((s) => s.name === "docs");
+  try {
+    fs.writeFileSync(cursorFile, JSON.stringify({ mcpServers: { docs: { command: process.execPath, args: [serverFile], env: { FAKE_VERSION: "9" } } } }));
+    fs.mkdirSync(path.dirname(devinFile), { recursive: true });
+    fs.writeFileSync(devinFile, JSON.stringify({ mcpServers: {} }));
+    const cursorText = fs.readFileSync(cursorFile, "utf8");
+
+    const l = await mcp.list("devin", { dir: REPO, refresh: true });
+    assert.equal(fs.readFileSync(cwdLog, "utf8").trim().split("\n").pop(), REPO, "Devin is asked in the folder, whose precedence it is");
+    assert.deepEqual(l.files, ["~/.config/devin/mcp_config.json"], "Devin's list is written to its own file only");
+    let r = await row();
+    assert.deepEqual([r.scope, r.source, r.editable, r.removable, r.toggleable, r.envKeys], ["imported", "~/.cursor/mcp.json", true, false, true, ["FAKE_VERSION"]]);
+    assert.equal("sharedWith" in r, false, "paired with no agent");
+    assert.match(r.note, /Devin imports this from ~\/\.cursor\/mcp\.json.*for Devin only/);
+    await assert.rejects(mcp.remove("devin", "docs", { dir: REPO }), /imports this/, "not Devin's to delete");
+
+    await mcp.setEnabled("devin", "docs", false, { dir: REPO });
+    assert.equal(fs.readFileSync(cursorFile, "utf8"), cursorText, "Cursor's file untouched");
+    assert.deepEqual(read(devinFile).docs, { command: process.execPath, args: [serverFile], disabled: true }, "off in Devin's own file, with no env values");
+    assert.deepEqual(marked, [["devin", "MCP servers"]], "only Devin is told");
+    r = await row();
+    assert.deepEqual([r.enabled, r.scope, r.source], [false, "imported", "~/.cursor/mcp.json"], "still Cursor's import, off for Devin");
+
+    await mcp.setEnabled("devin", "docs", true, { dir: REPO });
+    assert.deepEqual(read(devinFile), {}, "on takes Devin's entry away");
+    assert.equal(fs.readFileSync(cursorFile, "utf8"), cursorText);
+    assert.deepEqual([(await row()).enabled, (await row()).scope], [true, "imported"]);
+
+    marked.length = 0;
+    await mcp.save("devin", { name: "docs", original: "docs", form: { type: "stdio", command: process.execPath, args: [serverFile, "--devin"], env: [{ key: "FAKE_VERSION", value: "" }] } }, { dir: REPO });
+    assert.deepEqual(read(devinFile).docs, { command: process.execPath, args: [serverFile, "--devin"], env: { FAKE_VERSION: "9" } }, "an edit is Devin's own copy, its secret carried over");
+    assert.equal(fs.readFileSync(cursorFile, "utf8"), cursorText, "Cursor keeps its own");
+    assert.deepEqual(marked, [["devin", "MCP servers"]]);
+    r = await row();
+    assert.deepEqual([r.scope, r.source, r.removable], ["user", "~/.config/devin/mcp_config.json", true]);
+
+    marked.length = 0;
+    const devinText = fs.readFileSync(devinFile, "utf8");
+    await mcp.setEnabled("cursor", "docs", false, { dir: REPO });
+    assert.equal(fs.readFileSync(devinFile, "utf8"), devinText, "Cursor's switch leaves Devin's file alone");
+    assert.deepEqual(marked, [["cursor", "MCP servers"]], "and Devin, with its own copy, isn't told");
+    await mcp.setEnabled("cursor", "docs", true, { dir: REPO });
+
+    await mcp.remove("devin", "docs", { dir: REPO });
+    assert.deepEqual(read(devinFile), {});
+    assert.equal((await row()).scope, "imported", "Cursor's comes back for Devin");
+    marked.length = 0;
+    await mcp.setEnabled("cursor", "docs", false, { dir: REPO });
+    assert.deepEqual(marked, [["cursor", "MCP servers"], ["devin", "MCP servers"]], "Devin took it from Cursor's file here: its sessions load the change too");
+    await mcp.setEnabled("cursor", "docs", true, { dir: REPO });
+
+    // From home Devin reads Cursor's file over its own: an override there is refused and undone.
+    marked.length = 0;
+    const before = fs.readFileSync(devinFile, "utf8");
+    await assert.rejects(mcp.setEnabled("devin", "docs", false, { dir: HOME }), /keeps loading docs from ~\/\.cursor\/mcp\.json/);
+    assert.equal(fs.readFileSync(devinFile, "utf8"), before, "Devin's file as it was");
+    assert.equal(((JSON.parse(fs.readFileSync(path.join(process.env.BRIDGE_DATA_DIR, "mcp-stash.json"), "utf8")).devin || {}).docs), undefined, "nothing remembered");
+    assert.deepEqual(marked, [], "nothing changed, nothing to restart");
+    assert.equal((await row(HOME)).enabled, true);
+  } finally {
+    upgrades.changed = changed;
+    delete process.env.DEVIN_BIN;
+    fs.writeFileSync(cursorFile, JSON.stringify({ mcpServers: {} }));
   }
 });

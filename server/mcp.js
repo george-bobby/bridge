@@ -10,10 +10,12 @@
  *   Codex    `codex mcp list --json`; writes edit ~/.codex/config.toml in
  *            place (`enabled = false` is Codex's own switch).
  *   Cursor   ~/.cursor/mcp.json; status from `cursor-agent mcp list`.
- *   Devin    `devin mcp list --json`; it also loads Cursor's file, so those
- *            servers are shared and edit through Cursor's file. Plugin
- *            servers are switched off by a disabled entry of the same name
- *            in ~/.config/devin/mcp_config.json, which is how Devin wants it.
+ *   Devin    `devin mcp list --json`, run in the folder. Devin also imports
+ *            other tools' servers (Cursor's and Claude's files); those rows
+ *            say so, and every Devin change goes to its own
+ *            ~/.config/devin/mcp_config.json, never theirs: an edit there is
+ *            Devin's own copy, and a disabled entry of the same name switches
+ *            an imported or plugin server off, which is how Devin wants it.
  *            Its OAuth sign-ins are files named for each server, which say
  *            signed in by being there (never read).
  *
@@ -821,7 +823,7 @@ const cursorFile = () => path.join(home(), ".cursor", "mcp.json");
 function cursorEntries(dir) {
   const out = [];
   const j = readJson(cursorFile(), {}) || {};
-  for (const [n, raw] of Object.entries(j.mcpServers || {})) out.push({ name: n, raw, cfg: normalize(raw), scope: "user", source: tilde(cursorFile()), enabled: true, editable: true, removable: true, toggleable: true, sharedWith: ["devin"] });
+  for (const [n, raw] of Object.entries(j.mcpServers || {})) out.push({ name: n, raw, cfg: normalize(raw), scope: "user", source: tilde(cursorFile()), enabled: true, editable: true, removable: true, toggleable: true });
   const repoFile = dir ? path.join(dir, ".cursor", "mcp.json") : "";
   const pj = repoFile && realDir(repoFile) !== realDir(cursorFile()) ? readJson(repoFile, {}) || {} : {};
   for (const [n, raw] of Object.entries(pj.mcpServers || {})) {
@@ -833,7 +835,7 @@ function cursorEntries(dir) {
   }
   for (const [n, s] of Object.entries(readStash().cursor || {})) {
     if (out.some((e) => e.name === n)) continue;
-    out.push({ name: n, raw: s.raw, cfg: normalize(s.raw), scope: "user", source: "Disabled by Bridge", enabled: false, editable: true, removable: true, toggleable: true, sharedWith: ["devin"] });
+    out.push({ name: n, raw: s.raw, cfg: normalize(s.raw), scope: "user", source: "Disabled by Bridge", enabled: false, editable: true, removable: true, toggleable: true });
   }
   return out;
 }
@@ -871,10 +873,13 @@ const devinOauthDir = () => path.join(home(), ".local", "share", "devin", "mcp",
 const devinSignedIn = (name, url) => fs.existsSync(path.join(devinOauthDir(), `${crypto.createHash("sha256").update(`${name}${url}`).digest("hex").slice(0, 16)}.json`));
 
 const devinLists = new Map();
-/** Devin's own servers, its plugins' and Cursor's file's. */
-function devinList({ refresh = false } = {}) {
-  return listed(devinLists, "devin", [devinFile(), cursorFile(), devinPluginsFile()], refresh, async () => {
-    const r = await sh(bin.devin(), ["mcp", "list", "--json"], { timeout: 30000 });
+/** What Devin loads in `dir`: its own servers, its plugins', the folder's
+ *  and what it imports from other tools' files. By folder, since which
+ *  entry wins depends on where Devin runs. */
+function devinList(dir, { refresh = false } = {}) {
+  const files = [devinFile(), cursorFile(), claudeFile(), devinPluginsFile(), path.join(dir, ".devin", "mcp_config.json")];
+  return listed(devinLists, dir, files, refresh, async () => {
+    const r = await sh(bin.devin(), ["mcp", "list", "--json"], { cwd: dir, timeout: 30000 });
     let list = null;
     try {
       list = JSON.parse(r.out);
@@ -884,42 +889,80 @@ function devinList({ refresh = false } = {}) {
   });
 }
 
-async function devinEntries({ refresh = false } = {}) {
-  const list = await devinList({ refresh });
-  const stash = readStash();
-  const overrides = stash.devin || {};
-  const cursorServers = (readJson(cursorFile(), {}) || {}).mcpServers || {};
+/** An imported server's whole entry (env and headers too), from the file Devin names. */
+function importedRaw(src, name, dir) {
+  if (src === tilde(cursorFile())) return ((readJson(cursorFile(), {}) || {}).mcpServers || {})[name];
+  if (src !== tilde(claudeFile())) return null;
+  const j = readJson(claudeFile(), {}) || {};
+  return (j.mcpServers || {})[name] || (((j.projects || {})[realDir(dir)] || {}).mcpServers || {})[name];
+}
+
+async function devinEntries(dir, { refresh = false } = {}) {
+  const list = await devinList(dir, { refresh });
+  const overrides = readStash().devin || {};
+  const own = tilde(devinFile());
   const devinServers = (readJson(devinFile(), {}) || {}).mcpServers || {};
-  const out = list.map((s) => {
-    const raw = s.transport === "stdio" ? { command: s.command, args: s.args } : { url: s.url, type: s.transport };
+  // The folder's own files (.devin/, .mcp.json, .cursor/mcp.json); at home every file is under it, so none is.
+  const here = realDir(dir) === realDir(home()) ? [] : [...new Set([tilde(dir), tilde(realDir(dir))])];
+  return list.map((s) => {
+    const listedRaw = s.transport === "stdio" ? { command: s.command, args: s.args } : { url: s.url, type: s.transport };
     const src = String(s.source || "");
-    const fromCursor = /\.cursor\/mcp\.json/.test(src) && !/^\./.test(src);
-    const plugin = /^plugin /.test(src) || !!overrides[s.name];
-    const project = /^\.devin|project/.test(src) && !fromCursor;
-    const scope = fromCursor ? "shared" : plugin ? "plugin" : project ? "project" : "user";
-    const cursorRaw = fromCursor ? cursorServers[s.name] : null;
-    const userRaw = scope === "user" ? devinServers[s.name] : null;
-    const full = cursorRaw || userRaw || raw;
+    // Bridge's disabled entry over a plugin's or an imported server: still theirs.
+    const over = overrides[s.name];
+    const rel = here.map((d) => (src.startsWith(`${d}/`) ? src.slice(d.length + 1) : "")).find(Boolean);
+    const scope = over ? over.scope || "plugin" : /^plugin /.test(src) ? "plugin" : !src || src === own ? "user" : rel ? "project" : "imported";
+    const from = over ? over.source : src;
+    const full = (scope === "user" && devinServers[s.name]) || (scope === "imported" && importedRaw(from, s.name, dir)) || listedRaw;
     return {
       name: s.name,
       raw: full,
       cfg: normalize(full),
       scope,
-      source: plugin && overrides[s.name] ? overrides[s.name].source || "A Devin plugin" : src.replace(/^plugin /, "Plugin ") || tilde(devinFile()),
+      source: scope === "plugin" ? (over ? over.source || "A Devin plugin" : src.replace(/^plugin /, "Plugin ")) : scope === "user" ? own : from,
       enabled: s.enabled !== false,
-      editable: scope === "user" || scope === "shared",
-      removable: scope === "user" || scope === "shared",
+      editable: scope === "user" || scope === "imported",
+      removable: scope === "user",
       toggleable: scope !== "project",
-      sharedWith: fromCursor ? ["cursor"] : undefined,
       disabledTools: s.disabled_tools || [],
-      note: fromCursor ? "Devin loads this from Cursor's ~/.cursor/mcp.json: changes apply to Cursor too" : plugin ? "From a Devin plugin. Disabling adds an override to ~/.config/devin/mcp_config.json" : project ? "From this project's .devin config" : "",
+      note:
+        scope === "imported"
+          ? `Devin imports this from ${from}. Turning it off or editing it writes Devin's own entry in ${own}, for Devin only`
+          : scope === "plugin"
+            ? `From a Devin plugin. Disabling adds an override to ${own}`
+            : scope === "project"
+              ? `From this folder's ${rel}`
+              : "",
     };
   });
-  for (const [n, s] of Object.entries(stash.cursor || {})) {
-    if (out.some((e) => e.name === n)) continue;
-    out.push({ name: n, raw: s.raw, cfg: normalize(s.raw), scope: "shared", source: "Disabled by Bridge (Cursor's file)", enabled: false, editable: true, removable: true, toggleable: true, sharedWith: ["cursor"], note: "Devin loads this from Cursor's ~/.cursor/mcp.json: changes apply to Cursor too" });
-  }
-  return out;
+}
+
+/** Write Devin's own file, then, with `holds`, ask Devin what it loads now:
+ *  an entry meant to win over an import or a plugin that Devin ignores in
+ *  this folder is undone, with the reason. */
+async function devinWrite(dir, name, edit, holds) {
+  const file = devinFile();
+  const before = fs.existsSync(file) ? fs.readFileSync(file, "utf8") : null;
+  const j = readJsonStrict(file);
+  j.mcpServers = j.mcpServers || {};
+  edit(j.mcpServers);
+  writeJsonAtomic(file, j);
+  if (!holds) return;
+  const row = ((await devinList(dir, { refresh: true }).catch(() => null)) || []).find((s) => s.name === name);
+  if (!row || holds(row)) return;
+  if (before == null) fs.rmSync(file, { force: true });
+  else writeTextAtomic(file, before);
+  devinLists.delete(dir);
+  throw new Error(`Devin keeps loading ${name} from ${row.source} in ${tilde(dir)}, over its own ${tilde(file)}`);
+}
+
+/** Devin imports Cursor's and Claude's files: a change to one of their
+ *  servers reaches Devin's sessions only when its last list in this folder
+ *  took that server from there. */
+async function devinTook(dir, agent, name) {
+  const file = agent === "cursor" ? cursorFile() : agent === "claude" ? claudeFile() : "";
+  const hit = file && devinLists.get(dir);
+  const list = hit ? await hit.promise.catch(() => null) : null;
+  return !!list && list.some((s) => s.name === name && s.source === tilde(file));
 }
 
 /* -------------------------------------------------------------- views */
@@ -942,7 +985,6 @@ function view(agent, e, status, checking = false) {
     editable: !!e.editable,
     removable: !!e.removable,
     toggleable: !!e.toggleable,
-    sharedWith: e.sharedWith || [],
     note: e.note || "",
     status: !e.enabled ? "disabled" : (status && status.status) || "unknown",
     error: (e.enabled && status && status.error) || "",
@@ -959,31 +1001,37 @@ function view(agent, e, status, checking = false) {
   };
 }
 
+/** The entry sends its own key, so a 401 means the key, not a missing sign-in. */
+const keyed = (e) => Object.keys(e.cfg.headers || {}).some((k) => /^authorization$/i.test(k));
+
 /** Why an HTTP handshake's 401 isn't the whole story: the agent signs in
  *  on its own and keeps the token to itself. Signed in says it holds a
  *  login, not that Bridge saw its tools through it. */
 function authAware(agent, e, st, extra, missed) {
   if (!st || st.status !== "needs-auth") return st;
+  // A key it was given and refused: no sign-in would help.
+  if (keyed(e)) return { ...st, status: "failed", error: "It refused the key in its Authorization header" };
   const signed = agent === "codex" ? /o_?auth|bearer/i.test(e.authStatus || "") : agent === "cursor" ? !!extra && /^ready/.test(extra) : agent === "devin" ? devinSignedIn(e.name, e.cfg.url) : false;
   if (signed && !missed) return { ...st, status: "signed-in", error: "" };
   if (missed) return { ...st, status: "needs-auth", error: missed };
-  return noClient(agent, e, st.auth) ? { ...st, status: "needs-auth", error: `Its sign-in provider has no ${LABEL[agent]} client: ask the provider for one`, noClient: true } : { ...st, status: "needs-auth", error: "" };
+  return noClient(agent, e, st.auth) ? { ...st, status: "needs-auth", error: `Its sign-in provider has no ${LABEL[agent]} client: ask the provider for one, or add a key it accepts as a header`, noClient: true } : { ...st, status: "needs-auth", error: "" };
 }
 
 /** A sign-in that can't work yet: the provider registers no client on the
  *  fly and takes no client metadata document from this agent (Cursor and
- *  Devin don't send one), and the entry names no client ID of its own. */
+ *  Devin don't send one), and the entry names no client ID in this agent's
+ *  own key (another agent's, on a server Devin imports, isn't its). */
 function noClient(agent, e, auth) {
   if (!auth || auth.dcr || (agent !== "cursor" && agent !== "devin")) return false;
   const raw = e.raw || {};
-  return !((raw.auth && raw.auth.CLIENT_ID) || raw.oauthClientId);
+  return !(agent === "cursor" ? raw.auth && raw.auth.CLIENT_ID : raw.oauthClientId);
 }
 
 async function entriesFor(agent, dir, { refresh = false } = {}) {
   if (agent === "claude") return claudeEntries(dir).entries;
   if (agent === "codex") return codexEntries(dir, { refresh });
   if (agent === "cursor") return cursorEntries(dir);
-  return devinEntries({ refresh });
+  return devinEntries(dir, { refresh });
 }
 
 const installedCache = new Map();
@@ -1013,7 +1061,7 @@ async function list(agent, { dir, refresh = false } = {}) {
   } catch (e) {
     return { agent, label: LABEL[agent], installed: true, servers: [], checking: false, files: [], dir, error: String(e.message || e) };
   }
-  const files = { claude: [tilde(claudeFile())], codex: [tilde(codexFile())], cursor: [tilde(cursorFile())], devin: [tilde(devinFile()), tilde(cursorFile())] }[agent];
+  const files = { claude: [tilde(claudeFile())], codex: [tilde(codexFile())], cursor: [tilde(cursorFile())], devin: [tilde(devinFile())] }[agent];
 
   if (agent === "claude") {
     if (refresh || probeDue(claudeProbes.get(dir))) claudeProbe(dir, { refresh });
@@ -1070,13 +1118,13 @@ async function list(agent, { dir, refresh = false } = {}) {
     const key = keyOf(e.cfg);
     const st = checks.get(key);
     let s = authAware(agent, e, st, extra[e.name], missed[e.name]);
-    if (agent === "cursor" && extra[e.name] && /requires_authentication/.test(extra[e.name]) && !(s && s.status === "needs-auth")) s = { ...(s || {}), status: "needs-auth", error: "" };
+    if (agent === "cursor" && !keyed(e) && extra[e.name] && /requires_authentication/.test(extra[e.name]) && !(s && s.status === "needs-auth")) s = { ...(s || {}), status: "needs-auth", error: "" };
     return view(agent, e, s, inflight.has(key) || (!s && checking.has(flag)));
   });
   return { agent, label: LABEL[agent], installed: true, servers: sortServers(servers), checking: checking.has(flag), files, dir };
 }
 
-const SCOPE_ORDER = { user: 0, shared: 1, local: 2, project: 3, plugin: 4, claudeai: 5 };
+const SCOPE_ORDER = { user: 0, imported: 1, local: 2, project: 3, plugin: 4, claudeai: 5 };
 const sortServers = (l) => l.sort((a, b) => (SCOPE_ORDER[a.scope] ?? 9) - (SCOPE_ORDER[b.scope] ?? 9) || a.name.localeCompare(b.name));
 
 /** Every agent at once, for Settings' overview. */
@@ -1175,8 +1223,7 @@ function toRaw(agent, cfg, prevRaw = {}) {
  */
 function invalidate(agent, why = "MCP servers", { recheck = true, stale = true } = {}) {
   if (agent === "codex") codexLists.clear();
-  // Devin loads ~/.claude.json's servers as well as Cursor's file.
-  if (agent === "devin" || agent === "claude") devinLists.clear();
+  if (agent === "devin") devinLists.clear();
   if (agent === "cursor" && recheck) for (const v of cursorStatuses.values()) v.due = true;
   if (agent === "claude" && recheck) for (const v of claudeProbes.values()) v.due = true;
   bus.broadcast("mcp", { agent });
@@ -1200,6 +1247,7 @@ async function save(agent, { name, original, form }, { dir } = {}) {
   if ((!prev || name !== original) && entries.some((e) => e.name === name)) throw new Error(`${LABEL[agent]} already has a server called ${name}`);
   const cfg = fromForm(form || {}, prev && prev.cfg);
   const stashed = prev && !prev.enabled && prev.source.startsWith("Disabled by Bridge");
+  const devin = await devinTook(dir, agent, original || name);
 
   if (agent === "claude") {
     const scope = prev ? prev.scope : "user";
@@ -1226,36 +1274,38 @@ async function save(agent, { name, original, form }, { dir } = {}) {
       text = codexEdit(text, name, { cfg, enabled: prev.enabled });
     } else text = codexEdit(text, name, { cfg });
     writeTextAtomic(file, text);
-  } else if (agent === "cursor" || (agent === "devin" && (!prev || prev.scope === "shared"))) {
-    // Devin's new servers land in its own file; shared ones stay in Cursor's.
-    const useCursor = agent === "cursor" || (prev && prev.scope === "shared");
-    const file = useCursor ? cursorFile() : devinFile();
-    const flavour = useCursor ? "cursor" : "devin";
+  } else if (agent === "cursor") {
     if (stashed) {
       editStash((s) => {
         delete (s.cursor || {})[original];
-        (s.cursor = s.cursor || {})[name] = { raw: toRaw(flavour, cfg, prev.raw) };
+        (s.cursor = s.cursor || {})[name] = { raw: toRaw("cursor", cfg, prev.raw) };
       });
     } else {
-      const j = readJsonStrict(file);
+      const j = readJsonStrict(cursorFile());
       j.mcpServers = j.mcpServers || {};
-      const raw = toRaw(flavour, cfg, prev && j.mcpServers[original]);
+      const raw = toRaw("cursor", cfg, prev && j.mcpServers[original]);
       if (prev && name !== original) delete j.mcpServers[original];
       j.mcpServers[name] = raw;
-      writeJsonAtomic(file, j);
+      writeJsonAtomic(cursorFile(), j);
     }
   } else {
-    const file = devinFile();
-    const j = readJsonStrict(file);
-    j.mcpServers = j.mcpServers || {};
-    const raw = toRaw("devin", cfg, j.mcpServers[original]);
-    if (name !== original) delete j.mcpServers[original];
-    j.mcpServers[name] = raw;
-    writeJsonAtomic(file, j);
+    // Devin's own file, always: an imported server edited here is Devin's own copy, over the import.
+    const imported = prev && prev.scope === "imported";
+    await devinWrite(
+      dir,
+      name,
+      (servers) => {
+        const raw = toRaw("devin", cfg, servers[original]);
+        if (prev && name !== original) delete servers[original];
+        servers[name] = raw;
+      },
+      imported ? (row) => row.source === tilde(devinFile()) : null,
+    );
+    if (imported && (readStash().devin || {})[original]) editStash((s) => delete s.devin[original]);
   }
   if (agent === "claude" && prev && name !== original) forgetSeen(original);
   invalidate(agent);
-  if (agent === "cursor" || agent === "devin") invalidate(agent === "cursor" ? "devin" : "cursor");
+  if (devin) invalidate("devin");
   return { name };
 }
 
@@ -1266,24 +1316,23 @@ async function remove(agent, name, { dir } = {}) {
   if (!e) throw new Error(`no MCP server called ${name}`);
   if (!e.removable) throw new Error(e.note || `${name} can't be removed from Bridge`);
   const stashed = !e.enabled && e.source.startsWith("Disabled by Bridge");
+  const devin = await devinTook(dir, agent, name);
   if (agent === "claude") {
     if (stashed) editStash((s) => delete (s.claude || {})[e.stashKey || name]);
     else await claudeCli(["remove", "-s", e.scope, name], dir);
   } else if (agent === "codex") {
     writeTextAtomic(codexFile(), codexEdit(fs.readFileSync(codexFile(), "utf8"), name, { remove: true }));
-  } else {
-    const useCursor = agent === "cursor" || e.scope === "shared";
+  } else if (agent === "cursor") {
     if (stashed) editStash((s) => delete (s.cursor || {})[name]);
     else {
-      const file = useCursor ? cursorFile() : devinFile();
-      const j = readJsonStrict(file);
+      const j = readJsonStrict(cursorFile());
       delete (j.mcpServers || {})[name];
-      writeJsonAtomic(file, j);
+      writeJsonAtomic(cursorFile(), j);
     }
-  }
+  } else await devinWrite(dir, name, (servers) => delete servers[name]);
   if (agent === "claude") forgetSeen(name);
   invalidate(agent, "MCP servers", { recheck: false });
-  if (agent !== "claude" && agent !== "codex") invalidate(agent === "cursor" ? "devin" : "cursor", "MCP servers", { recheck: false });
+  if (devin) invalidate("devin", "MCP servers", { recheck: false });
   return { removed: name };
 }
 
@@ -1296,6 +1345,7 @@ async function setEnabled(agent, name, on, { dir } = {}) {
   if (!e.toggleable) throw new Error(e.note || `${name} can't be switched from Bridge`);
   // Already that way (a repeat click, a second window): nothing to write or restart.
   if (e.enabled === on) return { name, enabled: on };
+  const devin = await devinTook(dir, agent, name);
 
   if (agent === "claude") {
     if (e.scope === "user" || e.scope === "local") {
@@ -1329,7 +1379,7 @@ async function setEnabled(agent, name, on, { dir } = {}) {
     }
   } else if (agent === "codex") {
     writeTextAtomic(codexFile(), codexEdit(fs.readFileSync(codexFile(), "utf8"), name, { enabled: on }));
-  } else if (agent === "cursor" || e.scope === "shared") {
+  } else if (agent === "cursor") {
     if (!on && e.enabled) {
       const j = readJsonStrict(cursorFile());
       const raw = (j.mcpServers || {})[name];
@@ -1346,25 +1396,23 @@ async function setEnabled(agent, name, on, { dir } = {}) {
         editStash((x) => delete x.cursor[name]);
       }
     }
-  } else if (e.scope === "plugin") {
-    // Devin's documented override: a disabled entry of the same name.
-    const j = readJsonStrict(devinFile());
-    j.mcpServers = j.mcpServers || {};
+  } else if (e.scope === "plugin" || e.scope === "imported") {
+    // Devin's documented override: a disabled entry of the same name in its own
+    // file, with no env or header values (it only says off). On takes it away.
     if (!on) {
-      j.mcpServers[name] = { ...toRaw("devin", e.cfg), disabled: true };
-      editStash((s) => ((s.devin = s.devin || {})[name] = { source: e.source }));
+      await devinWrite(dir, name, (servers) => (servers[name] = { ...toRaw("devin", { ...e.cfg, env: {}, headers: {} }), disabled: true }), (row) => row.enabled === false);
+      editStash((s) => ((s.devin = s.devin || {})[name] = { source: e.source, scope: e.scope }));
     } else {
-      if (j.mcpServers[name] && j.mcpServers[name].disabled) delete j.mcpServers[name];
+      await devinWrite(dir, name, (servers) => servers[name] && servers[name].disabled && delete servers[name]);
       editStash((s) => delete (s.devin || {})[name]);
     }
-    writeJsonAtomic(devinFile(), j);
   } else {
     const r = await sh(bin.devin(), ["mcp", on ? "enable" : "disable", "-s", "user", name], { timeout: 30000 });
     if (!r.ok) throw new Error(r.err.split("\n").filter(Boolean)[0] || "devin mcp failed");
   }
   // Off needs no check: the row just says so. On rechecks the agent's status source.
   invalidate(agent, "MCP servers", { recheck: on });
-  if (agent === "cursor" || e.scope === "shared") invalidate(agent === "cursor" ? "devin" : "cursor", "MCP servers", { recheck: on });
+  if (devin) invalidate("devin", "MCP servers", { recheck: on });
   return { name, enabled: on };
 }
 
