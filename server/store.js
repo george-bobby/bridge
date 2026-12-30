@@ -155,13 +155,15 @@ function jobOpts(config, run, { fresh = false } = {}) {
  * artifactTeam   the Vercel team Share starts on for an artifact not shared yet ("" = your own)
  * agentUpdates   install the agents' updates without asking (server/upgrades.js)
  * suggest        the composer's next-prompt suggestions (server/suggest.js)
+ * paseoEnabled   the phone remote (Settings › Remote, server/paseo.js): off stops
+ *                Bridge's Paseo daemon and plugin, and keeps them stopped across restarts
  */
 const DEFAULT_HARNESS = {
   autoArchiveDays: 1, autoArchiveCleanup: false, policy: {},
   mcp: { orchestrator: "none", worker: "all" }, mcpWaitSec: 30,
   githubAccount: "", vercelHidden: [], awsHidden: [], awsRegions: [],
   artifactTeam: "", agentUpdates: true,
-  suggest: true,
+  suggest: true, paseoEnabled: true,
 };
 const MCP_ROLES = ["orchestrator", "worker"];
 
@@ -201,6 +203,8 @@ function sanitizeHarness(patch, base) {
   if (patch.agentUpdates != null) out.agentUpdates = Boolean(patch.agentUpdates);
   // Settings › General › Prompt suggestions.
   if (patch.suggest != null) out.suggest = Boolean(patch.suggest);
+  // Settings › Remote: the phone remote (Paseo), off like the browser remote can be.
+  if (patch.paseoEnabled != null) out.paseoEnabled = Boolean(patch.paseoEnabled);
   if (patch.policy && typeof patch.policy === "object") {
     for (const k of POLICY_KEYS) if (patch.policy[k] === "ask" || patch.policy[k] === "allow") out.policy[k] = patch.policy[k];
   }

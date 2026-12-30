@@ -188,7 +188,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 // Settings › Skills with a skill open in its editor.
                 if name == "skill-edit" { model.settingsPane = "skills"; model.editSkill = "" }
                 model.mcpSheet = name == "mcp-add" ? .add(.claude) : nil
-                // Settings › Mobile with the pairing dialog open on its QR code.
+                // Settings › Remote with the pairing dialog open on its QR code.
                 if name == "connect-qr" { model.settingsPane = "connect"; model.openPairing() } else { model.pairAsk = nil }
                 // The archive dialog: a clean worktree (box on), then one with work that isn't pushed (box off, warning).
                 if name.hasPrefix("archive-"), let s = model.sessions.first(where: { $0.id.contains(name == "archive-dirty" ? "web-131" : "web-124") }) { model.confirmArchive(s.id) } else { model.archiveAsk = nil }

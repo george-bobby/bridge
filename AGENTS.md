@@ -50,7 +50,7 @@ Read the one your task touches before you start:
 
 - `docs/dev/app.md`: UI outside the chat: sidebar, ⌘K palette, key bindings, Sessions page, Settings, theme/menu/motion details, snapshot pages, README screenshots
 - `docs/dev/chat.md`: the chat page: transcript, tabs, artifacts, split panes, the orchestrator panel, Details panel, terminals, composer, send modes, selectable text
-- `docs/dev/server.md`: `server/` internals: projects and Default, stop/restart/archive/clear/compact, streaming, JSON, changes and Source Control, files, worktrees, the Paseo plugin (`paseo/`) and Settings › Mobile
+- `docs/dev/server.md`: `server/` internals: projects and Default, stop/restart/archive/clear/compact, streaming, JSON, changes and Source Control, files, worktrees, the Paseo plugin (`paseo/`) and Settings › Remote
 - `docs/dev/harness.md`: what a session is told and what comes back: `prompts/`, context budget, Common rules, worker openings, memory, roster, `bin/bridge`, Inbox, relay
 - `docs/dev/sources.md`: feeds and connections: Vercel, incident.io, Granola, Datadog, Modal, AWS, CLI logins, previews, the Slack connector, the changelog, dev servers, identity
 - `docs/dev/adapters.md`: per-agent pieces: adapters, Claude's models and subagents, plan usage, MCP servers, skills, plugins, token savers, config files, updates and restarts, import, task list, Open in

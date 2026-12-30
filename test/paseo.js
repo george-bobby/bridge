@@ -44,6 +44,10 @@ if (has("daemon", "config", "set")) {
   state.running = true;
   save();
   out({ action: "started" });
+} else if (has("daemon", "stop", "--json")) {
+  state.running = false;
+  save();
+  out({ action: "stopped" });
 } else if (has("daemon", "status", "--json")) {
   out({ localDaemon: state.running ? "running" : "stopped", daemonVersion: "0.17.5", relay: { enabled: state.relay } });
 } else if (has("plugin", "ls", "--json")) {
