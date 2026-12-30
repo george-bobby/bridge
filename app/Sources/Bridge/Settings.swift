@@ -1,4 +1,5 @@
 import AppKit
+import IOKit.pwr_mgt
 import SwiftUI
 
 // The Settings page: a section sub-nav on the left, grouped cards on the
@@ -779,7 +780,7 @@ struct GeneralSettings: View {
     @ViewBuilder var mac: some View {
         @Bindable var m = model
         if Prefs.hit(q, "keep mac awake sleep idle caffeinate power") {
-            SRow(title: "Keep the Mac awake", detail: "The display can still sleep.") {
+            SRow(title: "Keep the Mac awake", detail: "The display stays on while a turn is running.") {
                 SToggle(on: $m.keepAwake)
             }
         }
@@ -845,16 +846,44 @@ struct ArtifactTeamRow: View {
 }
 
 /// Keep the Mac awake: a user-initiated activity holds off idle sleep (and
-/// App Nap) while it's on; macOS lets go when Bridge quits.
+/// App Nap) the whole time it's on, and while a turn is running a power
+/// assertion holds the display on too, so work you walk back to is still on
+/// screen. Idle sleep is what macOS does after your Lock Screen "Turn display
+/// off when inactive" time with nobody at the keyboard; an app can only hold
+/// it off, never change the setting, so the moment the last turn ends the
+/// display goes back to sleeping on the Mac's own schedule (macOS lets go of
+/// both when Bridge quits).
 @MainActor enum Awake {
     private static var activity: NSObjectProtocol?
+    private static var display: IOPMAssertionID = 0
+    private static var on = false
+    private static var busy = false
 
     static func set(_ on: Bool) {
+        self.on = on
         if on, activity == nil {
             activity = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Settings › General › Keep the Mac awake")
         } else if !on, let a = activity {
             ProcessInfo.processInfo.endActivity(a)
             activity = nil
+        }
+        screen(on && busy)
+    }
+
+    /// A turn started or the last one ended.
+    static func working(_ busy: Bool) {
+        self.busy = busy
+        screen(on && busy)
+    }
+
+    private static func screen(_ keep: Bool) {
+        if keep, display == 0 {
+            var id: IOPMAssertionID = 0
+            let ok = IOPMAssertionCreateWithName(kIOPMAssertionTypePreventUserIdleDisplaySleep as CFString, IOPMAssertionLevel(kIOPMAssertionLevelOn), "Bridge is running a turn" as CFString, &id)
+            if ok == kIOReturnSuccess { display = id }
+        } else if !keep, display != 0 {
+            IOPMAssertionRelease(display)
+            display = 0
         }
     }
 }

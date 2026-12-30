@@ -129,7 +129,10 @@ final class AppModel {
     var everConnected = false
 
     var config: JSON = .null
-    var running: Set<String> = []
+    var running: Set<String> = [] {
+        // Keep the Mac awake holds the display on only while a turn runs.
+        didSet { if running.isEmpty != oldValue.isEmpty { Awake.working(!running.isEmpty) } }
+    }
     /// Running replies, including offscreen chats. A process can wait between
     /// turns, and a cached transcript can still show the previous reply.
     var turns: [String: JSON] = [:]
@@ -1267,6 +1270,10 @@ final class AppModel {
 
     @ObservationIgnored var readAt: [String: Date] = [:]
     @ObservationIgnored var failures: [String: Int] = [:]
+    /// Since when no Bridge window has been on screen: what's held for chats
+    /// nobody can see is let go after a while (Polling.swift).
+    @ObservationIgnored var hiddenSince: Date?
+    @ObservationIgnored var memoryPressure: DispatchSourceMemoryPressure?
 
     /// Deltas received per run since its last snapshot, for replay over a
     /// snapshot fetched mid-stream (one taken before them doesn't hold them).

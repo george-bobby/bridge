@@ -73,10 +73,12 @@ extension AppModel {
     /// Chats opened earlier stay loaded so switching back is instant, up to
     /// a budget of the bytes they came as (a decoded transcript is several
     /// times that); the least recently opened go first, never one on screen.
-    private func trimRunCache() {
+    /// A Mac on battery or in Low Power Mode keeps a quarter as much
+    /// (`Power.cacheBytes`), and `all` keeps none.
+    private func trimRunCache(all: Bool = false) {
         let keep = paneRuns.union([openId])
         var total = runOrder.reduce(0) { $0 + (boxes[$1]?.bytes ?? 0) }
-        for k in runOrder where !keep.contains(k) && (total > 64_000_000 || runOrder.count > 40) {
+        for k in runOrder where !keep.contains(k) && (all || total > Power.cacheBytes || runOrder.count > Power.cacheChats) {
             guard let b = boxes[k] else { continue }
             total -= b.bytes
             // Freed off the main thread: a big transcript is a lot of nodes.
@@ -89,6 +91,21 @@ extension AppModel {
             taskCache[k] = nil
             runOrder.removeAll { $0 == k }
         }
+    }
+
+    /// Everything held for a chat that isn't on screen, let go: the Mac is
+    /// short of memory, or no window has been on screen for a while.
+    func dropCachedRuns() {
+        guard runOrder.contains(where: { $0 != openId && !paneRuns.contains($0) }) else { return }
+        trimRunCache(all: true)
+    }
+
+    /// macOS says memory is tight: give back the chats nobody is reading.
+    func watchMemory() {
+        let source = DispatchSource.makeMemoryPressureSource(eventMask: [.warning, .critical], queue: .main)
+        source.setEventHandler { MainActor.assumeIsolated { self.dropCachedRuns() } }
+        source.activate()
+        memoryPressure = source
     }
 
     func scheduleRefresh(_ id: String, task: Bool) {
