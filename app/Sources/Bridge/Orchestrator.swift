@@ -296,8 +296,8 @@ struct GitPage: View {
 
 // MARK: - Explain and Summary over the composer
 
-/// Explain and Summary over a chat's composer, at its right edge, with the
-/// large-context note on the same line. A chat asks itself, as your message
+/// The task list and large-context note over a chat's composer, with Explain
+/// and Summary at the line's right edge. A chat asks itself, as your message
 /// (queued behind a running turn): Explain has it explain itself in plain
 /// words, Summary say where its work stands. An orchestrator's pair covers
 /// its own scope, its project or every project for Default's, never the chat
@@ -323,6 +323,7 @@ struct ChatAsks: View {
 
     var body: some View {
         HStack(spacing: 8.z) {
+            PlanPill(runId: runId).layoutPriority(-1)
             ContextHint(runId: runId).layoutPriority(-1)
             Spacer(minLength: 0)
             HStack(spacing: 6.z) {

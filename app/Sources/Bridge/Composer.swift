@@ -707,7 +707,7 @@ enum ComposerSnapshots {
             data.snapshotOpen = "none"
             try? await Task.sleep(nanoseconds: 600_000_000)
             setText("")
-            for name in ["model", "model-all", "model-claude", "model-codex", "model-cursor", "model-devin", "access", "context", "tasks"] {
+            for name in ["model", "model-all", "model-claude", "model-codex", "model-cursor", "model-devin", "access", "context", "plan", "tasks"] {
                 data.snapshotOpen = name
                 try? await Task.sleep(nanoseconds: 1_800_000_000)
                 shoot(dir, name)

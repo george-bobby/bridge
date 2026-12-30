@@ -113,6 +113,23 @@ test("diff: an untracked file shows as added, but a linked folder can't lead out
   await assert.rejects(changes.diff(dir, "../outside-secrets/token.txt"), /outside the working folder/);
 });
 
+test("PR activity strips HTML comments and hides entries left empty", () => {
+  const pr = changes.shapeActivity({
+    number: 7,
+    title: "Seven",
+    url: "https://github.com/acme/web/pull/7",
+    state: "OPEN",
+    comments: [
+      { author: { login: "coderabbitai" }, body: "<!-- coderabbit-ai-generated:v1 -->\nUseful summary", createdAt: "2026-12-30T08:00:00Z" },
+      { author: { login: "coderabbitai" }, body: "<!-- This is an auto-generated comment: summarize by coderabbit.ai -->", createdAt: "2026-12-30T08:01:00Z" },
+    ],
+    reviews: [{ author: { login: "coderabbitai" }, state: "COMMENTED", body: "<!-- review metadata -->", submittedAt: "2026-12-30T08:02:00Z" }],
+    statusCheckRollup: [],
+  }, [{ user: { login: "reviewer" }, body: "Keep this\n<!-- hidden marker -->", created_at: "2026-12-30T08:03:00Z" }]);
+  assert.deepEqual(pr.conversation.map((c) => c.body), ["Useful summary", "Keep this"]);
+  assert.equal(pr.reviewers[0].author, "coderabbitai", "an empty review body still contributes its verdict");
+});
+
 test("PR activity reads as the project's account, and a refusal comes back as one sentence with its fix", async (t) => {
   const bin = path.join(tmp, "fake-gh");
   const log = path.join(tmp, "fake-gh.log");

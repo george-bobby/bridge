@@ -523,16 +523,16 @@ function shapeActivity(pr, inline, head = null) {
   const checks = (pr.statusCheckRollup || []).map(checkOf);
   const reviews = (pr.reviews || [])
     .filter((r) => r.state !== "PENDING")
-    .map((r) => ({ author: login(r.author), state: r.state, body: String(r.body || "").trim(), at: r.submittedAt || "" }));
+    .map((r) => ({ author: login(r.author), state: r.state, body: prose(r.body), at: r.submittedAt || "" }));
   // Latest verdict per reviewer, for the header row; comments-only reviews
   // with a body still show up in the conversation.
   const verdicts = new Map();
   for (const r of reviews) if (r.state !== "COMMENTED" || !verdicts.has(r.author)) verdicts.set(r.author, r.state);
   const conversation = [
-    ...(pr.comments || []).map((c) => ({ kind: "comment", author: login(c.author), body: String(c.body || "").trim(), at: c.createdAt || "", url: c.url || "" })),
+    ...(pr.comments || []).map((c) => ({ kind: "comment", author: login(c.author), body: prose(c.body), at: c.createdAt || "", url: c.url || "" })),
     ...reviews.filter((r) => r.body).map((r) => ({ kind: "review", state: r.state, author: r.author, body: r.body, at: r.at, url: "" })),
-    ...inline.map((c) => ({ kind: "inline", author: login(c.user), body: String(c.body || "").trim(), at: c.created_at || "", url: c.html_url || "", path: c.path || "", line: c.line || c.original_line || 0 })),
-  ].sort((a, b) => String(a.at).localeCompare(String(b.at)));
+    ...inline.map((c) => ({ kind: "inline", author: login(c.user), body: prose(c.body), at: c.created_at || "", url: c.html_url || "", path: c.path || "", line: c.line || c.original_line || 0 })),
+  ].filter((c) => c.body).sort((a, b) => String(a.at).localeCompare(String(b.at)));
   return {
     url: pr.url,
     number: pr.number,

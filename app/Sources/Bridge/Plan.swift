@@ -5,8 +5,7 @@ import SwiftUI
 // What the agent said it would do and how far it got: the latest to-do list
 // it wrote (Claude's TodoWrite, Devin's todo_write, Cursor's todo tool, Codex's
 // update_plan), replayed in order so Cursor's merges land. Ticks itself as the
-// agent marks items done. Shown as a pill over the composer and as a section
-// in the details panel.
+// agent marks items done. Shown as a chip over the composer.
 
 struct PlanItem: Identifiable, Hashable {
     let id: String
@@ -92,7 +91,6 @@ struct PlanRing: View {
 
 struct PlanRow: View {
     let item: PlanItem
-    var compact = false
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 9.z) {
             Group {
@@ -101,13 +99,12 @@ struct PlanRow: View {
                 else if item.active { Image(systemName: "circle.dotted.circle").foregroundStyle(T.accent) }
                 else { Image(systemName: "circle").foregroundStyle(T.text3) }
             }
-            .font(T.ui(compact ? 11.5 : 12.5))
+            .font(T.ui(12.5))
             Text(item.text)
-                .font(T.ui(compact ? 12 : 12.5, item.active ? .medium : .regular))
+                .font(T.ui(12.5, item.active ? .medium : .regular))
                 .foregroundStyle(item.done || item.cancelled ? T.text3 : T.text)
                 .strikethrough(item.done || item.cancelled, color: T.text3)
                 .fixedSize(horizontal: false, vertical: true)
-                .lineLimit(compact ? 2 : nil)
             Spacer(minLength: 0)
         }
         .animation(M.snappy, value: item.status)
@@ -119,38 +116,28 @@ struct PlanPill: View {
     @Environment(AppModel.self) var model
     let runId: String
     @StateObject private var open = Box(false)
-    @StateObject private var hover = Box(false)
+    @ObservedObject private var data = ComposerData.shared
 
     var body: some View {
         let plan = model.plan(runId)
         if plan.total > 0 {
-            HStack {
-                Button { open.v.toggle() } label: {
-                    HStack(spacing: 8.z) {
-                        PlanRing(progress: plan.progress)
-                        Text(verbatim: "\(plan.done)/\(plan.total) tasks").font(T.ui(12, .semibold)).foregroundStyle(T.text).monospacedDigit()
-                        if let a = plan.active, !plan.finished {
-                            Text(a.text).font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.tail).frame(maxWidth: 360.z, alignment: .leading).fixedSize(horizontal: true, vertical: false)
-                        }
-                        Image(systemName: "chevron.up").font(T.ui(8.5, .bold)).foregroundStyle(T.text3)
-                            .rotationEffect(.degrees(open.v ? 180 : 0))
-                    }
-                    .padding(.horizontal, 11.z).frame(height: 28.z)
-                    .background(Capsule().fill(hover.v ? T.hover : T.raised))
-                    .overlay(Capsule().stroke(T.line, lineWidth: 1))
-                    .contentShape(Capsule())
+            Button { open.v.toggle() } label: {
+                HStack(spacing: 6.z) {
+                    PlanRing(progress: plan.progress, size: 12)
+                    Text(verbatim: "\(plan.done)/\(plan.total) tasks").monospacedDigit()
+                    Image(systemName: "chevron.up").font(T.ui(8.5, .bold)).foregroundStyle(T.text3)
+                        .rotationEffect(.degrees(open.v ? 180 : 0))
                 }
-                .buttonStyle(Pressable())
-                .hoverBox(hover)
-                .help("The agent's task list: ticks itself as it works")
-                .popover(isPresented: $open.v, arrowEdge: .top) { PlanPanel(plan: plan).frame(width: 440.z) }
-                Spacer()
             }
-            .padding(.horizontal, 44.z).padding(.top, 4.z)
-            .frame(maxWidth: 920.z)
-            .frame(maxWidth: .infinity)
+            .buttonStyle(LButton(small: true))
+            .help("The agent's task list: ticks itself as it works")
+            .popover(isPresented: $open.v, arrowEdge: .top) { PlanPanel(plan: plan).frame(width: 440.z) }
             .animation(M.snappy, value: plan)
             .transition(.opacity)
+            .onChange(of: data.snapshotOpen) {
+                if data.snapshotOpen == "plan" { open.v = true }
+                else if open.v && !data.snapshotOpen.isEmpty { open.v = false }
+            }
         }
     }
 }
@@ -175,41 +162,6 @@ struct PlanPanel: View {
             }
             .frame(maxHeight: 380.z)
             .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-}
-
-/// The details panel's section: a bar and the list.
-struct PlanSection: View {
-    @Environment(AppModel.self) var model
-    let runId: String
-    @StateObject private var all = Box(false)
-
-    var body: some View {
-        let plan = model.plan(runId)
-        if plan.total > 0 {
-            PropSection(title: "Tasks") {
-                VStack(alignment: .leading, spacing: 10.z) {
-                    HStack(spacing: 8.z) {
-                        GeometryReader { g in
-                            ZStack(alignment: .leading) {
-                                Capsule().fill(T.line)
-                                Capsule().fill(plan.finished ? T.green : T.accent).frame(width: max(4.z, g.size.width * plan.progress))
-                            }
-                        }
-                        .frame(height: 5.z)
-                        Text(verbatim: "\(plan.done)/\(plan.total)").font(T.ui(11.5, .medium)).foregroundStyle(T.text2).monospacedDigit()
-                    }
-                    .animation(M.snappy, value: plan.progress)
-                    let shown = all.v || plan.total <= 8 ? plan.items : Array(plan.items.prefix(8))
-                    VStack(alignment: .leading, spacing: 7.z) {
-                        ForEach(shown) { PlanRow(item: $0, compact: true) }
-                    }
-                    if plan.total > 8 {
-                        LinkButton(all.v ? "Show less" : "Show all \(plan.total)") { withAnimation(M.snappy) { all.v.toggle() } }
-                    }
-                }
-            }
         }
     }
 }

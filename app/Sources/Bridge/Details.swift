@@ -140,7 +140,6 @@ struct DetailsPanel: View {
             PropSection(title: "Links", accessory: AnyView(LinksMenu(session: s))) { LinkRows(session: s) }
             if !s.prUrls.isEmpty { PRActivitySection(runId: id, urls: s.prUrls) }
         }
-        PlanSection(runId: id)
         let task = model.taskData(id), parsed = task["parsed"]
         if !parsed.isNull && (!parsed["tldr"].string.isEmpty || !parsed["questions"].array.isEmpty || !parsed["actions"].array.isEmpty) {
             PropSection(title: "Report") { ReportView(parsed: parsed, asks: task["asks"]) }

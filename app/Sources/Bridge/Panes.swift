@@ -814,7 +814,6 @@ struct PaneContent: View {
             // ideal height first, which makes the lazy stack size its rows.
             ChatColumn {
                 Transcript(box: model.box(run), runId: run)
-                PlanPill(runId: run)
                 TaskStrip(runId: run)
                 QueueStrip(runId: run)
                 ChatAsks(runId: run)
