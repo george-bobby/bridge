@@ -65,7 +65,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 pages.append(("collapsed", last.1))
                 if browser != nil { pages.append(("browser", last.1)) }
                 pages.append(("preview", last.1))
-                pages += [("split", last.1), ("split-details", last.1), ("split-wide", last.1), ("split4", last.1), ("messages", last.1), ("messages-split", last.1), ("messages-list", last.1), ("quote", last.1), ("drop", last.1), ("terminal", last.1), ("console", last.1), ("task", last.1), ("task-live", last.1), ("task-bash", last.1), ("tasks", last.1), ("panel-collapsed", last.1), ("panel-narrow", last.1), ("split-props", last.1)]
+                pages += [("split", last.1), ("split-details", last.1), ("split-wide", last.1), ("split4", last.1), ("project-layout", last.1), ("project-other", last.1), ("messages", last.1), ("messages-split", last.1), ("messages-list", last.1), ("quote", last.1), ("drop", last.1), ("terminal", last.1), ("console", last.1), ("task", last.1), ("task-live", last.1), ("task-bash", last.1), ("tasks", last.1), ("panel-collapsed", last.1), ("panel-narrow", last.1), ("split-props", last.1)]
             }
             // A worker's Changes tree; a project's page with no chat open and its Source Control (the panel's Git).
             if let last = pages.first(where: { $0.0 == "chat" }) { pages.append(("changes", last.1)) }
@@ -115,7 +115,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 if name == "preview", case .session(let id) = route, let s = model.sessions.first(where: { $0.id == id }), let p = model.previews(for: s).first {
                     model.openPreview(p.url, run: id); model.openPreview(p.url, run: id)   // twice: the second reuses the tab
                 }
-                if name.hasPrefix("split") || name.hasPrefix("messages") || name.hasPrefix("panel") || name.hasPrefix("artifact") || name.hasPrefix("tools") || name == "tasks", case .session(let id) = route { model.panes = [Pane(run: id)]; model.focusedPane = 0 }
+                if name.hasPrefix("split") || name.hasPrefix("messages") || name.hasPrefix("panel") || name.hasPrefix("artifact") || name.hasPrefix("tools") || name == "tasks" || name.hasPrefix("project-"), case .session(let id) = route { model.panes = [Pane(run: id)]; model.focusedPane = 0 }
                 let full = name == "tools-full" ? true : name.hasPrefix("tools") ? false : inFull
                 if model.toolsInFull != full { model.toolsInFull = full }
                 // A fresh transcript, so the first fold to appear opens.
@@ -144,6 +144,20 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                     model.collapsePane(model.panes[1].id)
                     model.toggleDetails(model.panes[0].id)
                     model.focusPane(2)
+                }
+                // Panes are one project's: a split built in one is left behind
+                // when another project's chat is opened (`project-other`, as
+                // ⌘K or the Inbox opens one) and comes back when that project
+                // is picked again (`project-layout`); Layouts.swift.
+                if name == "project-layout" || name == "project-other" {
+                    model.splitRight()
+                    let mine = model.panelProject
+                    let other = model.projects.filter { $0.id != mine }.compactMap { model.sidebarSessions(in: $0.id).first?.id }.first
+                    if let other {
+                        model.open(other)
+                        try? await Task.sleep(nanoseconds: 1_200_000_000)
+                        if name == "project-layout" { model.selectProject(mine) }
+                    }
                 }
                 // A drag in flight over the last pane's middle, to check the drop highlight.
                 if name == "drop" { model.paneDragActive = true; model.dropZone = model.panes.last.map { DropZone(pane: $0.id, edge: model.isSplit ? .center : .trailing) } }
@@ -407,6 +421,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+
+    /// The layout is written a beat after it changes (Layouts.swift): a quit
+    /// inside that beat takes the last change with it otherwise.
+    func applicationWillTerminate(_ notification: Notification) { model.writeLayouts() }
 
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, willPresent notification: UNNotification, withCompletionHandler done: @escaping (UNNotificationPresentationOptions) -> Void) {
         done([.banner, .sound])

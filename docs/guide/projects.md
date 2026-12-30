@@ -12,7 +12,18 @@ A project is a git checkout you've added to Bridge. Each has its own orchestrato
 - **Show more**: a project lists its first eight chats in the sidebar; **Show N more** under them lists the rest, and **Show less** goes back to eight.
 - **Remove from Bridge** only takes the project out of the sidebar: its sessions and files stay.
 
-A chat belongs to the project it was started in. Move it with Move to Project in its right-click menu, or drag it onto the project you want: from Pinned, from another project or from the Sessions board. A chat you move is unpinned, so it shows up under its new project.
+A chat belongs to the project it was started in. Move it with Move to Project in its right-click menu, or drag it onto the project you want: from Pinned, from another project or from the Sessions board. A chat you move is unpinned, so it shows up under its new project. It leaves the layout of the project it came from, and if it's the chat you're looking at, the page goes with it.
+
+## Switching projects
+
+The chat page is on one project at a time: the chats open in it are that project's, and the orchestrator beside them is its own.
+
+- **Where you left it**: click a project in the sidebar (or pick one in the panel's project picker) and its page comes back as you left it: the same chats in the same panes, their tabs, widths, details and folded strips, or its Source Control if that's where you were. The project you leave is kept the same way, so switching back and forth costs you nothing.
+- **First time**: a project you haven't opened yet starts on its latest chat, or on its own empty page with Ask the orchestrator when it has none.
+- **Opening another project's chat** (from search, `⌘K`, the Inbox, a notification, the Sessions page or a link) switches the page to that project: you get its layout with that chat in the pane you were in, and its orchestrator in the panel.
+- **Inside the project**: `⌘\` and `⌥⌘↑`/`⌥⌘↓` step through that project's chats only, and a chat from another project can't be dropped into a pane; open it instead and Bridge switches for you.
+- **A chat that leaves** (archived, or moved to another project) leaves the panes and the saved layout it was in. A project you remove from Bridge takes its layout with it.
+- Layouts are kept between launches: Bridge still starts on Home, with the orchestrator of the project you were last on in the panel, and that project's panes are there when you open a chat. Terminals, browser tabs, subagent tabs and artifacts aren't reopened, so those panes come back on the chat.
 
 ## The orchestrator
 
@@ -27,7 +38,7 @@ Each project's orchestrator is a chat that runs the project's work. Tell it what
 
 ### The panel
 
-The orchestrator lives in a panel on the right of the window, beside whatever you're looking at. It follows the project of the chat you're in. Collapse it to a strip when you need the room, and expand it again (`⌥⌘O`).
+The orchestrator lives in a panel on the right of the window, beside whatever you're looking at. It's always the orchestrator of the project the chat page is on, so it changes with the project, never with a single chat. Collapse it to a strip when you need the room, and expand it again (`⌥⌘O`).
 
 Its header has:
 

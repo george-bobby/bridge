@@ -285,8 +285,10 @@ extension AppModel {
 
     /// "Open to the Side" / ⌥-click: the session's chat beside the focused
     /// pane (or focus it, when it's already on screen). Off the chat page,
-    /// this is just open.
+    /// this is just open; another project's chat opens beside its own
+    /// project's panes, never beside this project's (Layouts.swift).
     func openToSide(_ run: String) {
+        if let p = projectOf(run) { enterProject(p, keepRoute: true) }
         guard isChatRoute, panes.indices.contains(focusedPane), !panes[focusedPane].run.isEmpty else { return open(run) }
         if let j = panes.firstIndex(where: { $0.run == run && $0.tab == "chat" }) { return focusPane(j) }
         if panes.count >= Self.maxPanes, let last = panes.last {
@@ -307,7 +309,7 @@ extension AppModel {
             return dropInPane(run: cur.run, tab: want, at: cur.id, edge: .trailing)
         }
         let shown = Set(panes.filter { $0.tab == "chat" }.map(\.run))
-        let order = chatOrder
+        let order = projectChats
         let start = order.firstIndex(of: cur.run) ?? -1
         let next = (order[(start + 1)...] + order[..<max(0, start)]).first { !shown.contains($0) }
         if let next { dropInPane(run: next, tab: "chat", at: cur.id, edge: .trailing) }
@@ -646,6 +648,8 @@ struct PaneView: View {
             if model.paneDragActive {
                 DropCatcher(
                     split: model.isSplit,
+                    allows: { raw in model.canDrop(raw) },
+                    refuse: { raw in model.refuseDrop(raw) },
                     update: { edge in model.hintDrop(pane.id, edge) },
                     perform: { raw, edge in
                         model.landDrop(raw, at: pane.id, edge: edge)
@@ -878,6 +882,12 @@ struct DropCatcher: NSViewRepresentable {
     let split: Bool
     /// Every point is this edge (the details column: "beside the chat").
     var fixed: PaneEdge? = nil
+    /// Whether this drag can land here at all: another project's chat can't,
+    /// so the pane never highlights for it and the cursor says no (Layouts.swift).
+    var allows: (String) -> Bool = { _ in true }
+    /// Why it can't, said once for the drag: AppKit skips `perform` for a drag
+    /// this view refuses, so nothing downstream gets to explain it.
+    var refuse: (String) -> Void = { _ in }
     let update: (PaneEdge?) -> Void
     let perform: (String, PaneEdge) -> Bool
 
@@ -890,6 +900,8 @@ struct DropCatcher: NSViewRepresentable {
     func updateNSView(_ v: CatcherView, context: Context) {
         v.update = update
         v.perform = perform
+        v.allows = allows
+        v.refuse = refuse
         v.split = split
         v.fixed = fixed
     }
@@ -897,9 +909,14 @@ struct DropCatcher: NSViewRepresentable {
     final class CatcherView: NSView {
         var update: (PaneEdge?) -> Void = { _ in }
         var perform: (String, PaneEdge) -> Bool = { _, _ in false }
+        var allows: (String) -> Bool = { _ in true }
+        var refuse: (String) -> Void = { _ in }
         var split = false
         var fixed: PaneEdge?
         private var edge: PaneEdge = .center
+        /// The drag this view has already turned away, so crossing its panes
+        /// says it once.
+        private var turnedAway = 0
 
         /// One pane: either half splits. Split: the outer bands split, the
         /// middle replaces that pane.
@@ -913,6 +930,15 @@ struct DropCatcher: NSViewRepresentable {
 
         override func draggingEntered(_ sender: NSDraggingInfo) -> NSDragOperation { draggingUpdated(sender) }
         override func draggingUpdated(_ sender: NSDraggingInfo) -> NSDragOperation {
+            let raw = sender.draggingPasteboard.string(forType: .string) ?? ""
+            guard allows(raw) else {
+                update(nil)
+                if turnedAway != sender.draggingSequenceNumber {
+                    turnedAway = sender.draggingSequenceNumber
+                    refuse(raw)
+                }
+                return []
+            }
             edge = zone(sender)
             update(edge)
             return .move
@@ -967,9 +993,29 @@ extension AppModel {
         if dropZone != z { dropZone = z }
     }
 
+    /// A drag names a pane of this project's page, so only this project's
+    /// chats can land in one (Layouts.swift).
+    func canDrop(_ raw: String) -> Bool {
+        guard let (run, _) = PanePayload.parse(raw, in: self) else { return false }
+        return projectOf(run).map { $0 == panelProject } ?? true
+    }
+
+    /// Why a drag was turned away, said as it crosses a pane: the catcher
+    /// refuses it before AppKit would ever offer it to `landDrop`.
+    func refuseDrop(_ raw: String) {
+        guard let (run, _) = PanePayload.parse(raw, in: self), !canDrop(raw) else { return }
+        let name = projectOf(run).flatMap { project($0)?.name } ?? "another project"
+        say("\(sessionTitle(run)) is in \(name): open it to switch", bad: true)
+    }
+
     @discardableResult func landDrop(_ raw: String, at pane: String, edge: PaneEdge) -> Bool {
         dropZone = nil
         guard let (run, tab) = PanePayload.parse(raw, in: self) else { return false }
+        guard canDrop(raw) else {
+            refuseDrop(raw)
+            paneDragActive = false
+            return false
+        }
         dropInPane(run: run, tab: tab, at: pane, edge: edge)
         paneDragActive = false
         return true

@@ -183,14 +183,33 @@ final class AppModel {
     var agentCatalogError = ""
     var commands: [JSON] = []
     /// The chat page's side-by-side panes (Panes.swift). One pane is the plain
-    /// chat; the focused one is the route's session and `chatTab`.
-    var panes: [Pane] = [Pane(run: "")]
-    var focusedPane = 0
-    /// The project the chat page is on (the open chat's, or the one picked in
-    /// the sidebar): its orchestrator is the panel on the right (`ChatPage` in
-    /// Panes.swift). The panel's share of the page's width and whether it's
-    /// folded to a strip are kept across launches.
-    var panelProject = AppModel.rootId
+    /// chat; the focused one is the route's session and `chatTab`. They hold
+    /// `panelProject`'s chats and no other project's (Layouts.swift).
+    var panes: [Pane] = [Pane(run: "")] {
+        didSet { syncLayout() }
+    }
+    var focusedPane = 0 {
+        didSet { syncLayout() }
+    }
+    /// The project the chat page is on: its chats in the panes, its
+    /// orchestrator in the panel on the right (`ChatPage` in Panes.swift).
+    /// Switching keeps the page you leave and puts back the one you open
+    /// (Layouts.swift); the panel's share of the page's width and whether it's
+    /// folded to a strip are the window's, not a project's.
+    var panelProject = AppModel.lastProject {
+        didSet { layoutStore?.set(panelProject, forKey: AppModel.projectKey) }
+    }
+    /// Each project's chat page, kept as you leave it (Layouts.swift). No view
+    /// reads it: the live page is `panes`.
+    @ObservationIgnored var layouts: [String: SavedLayout] = AppModel.loadLayouts(AppModel.keepsLayouts ? .standard : nil)
+    /// A project switch is putting its panes back: what it changes on the way
+    /// isn't kept, and nothing follows the route until it's done.
+    @ObservationIgnored var switching = false
+    /// Whether `panes` is `panelProject`'s layout: false until one is put up,
+    /// so the first chat page of a launch gets the kept one, not an empty row.
+    @ObservationIgnored var layoutLive = false
+    @ObservationIgnored var layoutSave: Task<Void, Never>? = nil
+    @ObservationIgnored var layoutsAdopted = false
     var panelShare: CGFloat = {
         let v = UserDefaults.standard.double(forKey: "panel.share")
         return v > 0 ? min(max(CGFloat(v), panelShareRange.lowerBound), panelShareRange.upperBound) : 0.35
@@ -466,8 +485,10 @@ final class AppModel {
         return ids
     }
 
+    /// ⌥⌘↑/↓: the chat page's project alone, so stepping never swaps the page
+    /// for another project's.
     func stepChat(_ delta: Int) {
-        let order = chatOrder
+        let order = projectChats
         guard !order.isEmpty else { return }
         guard case .session(let id) = route, let i = order.firstIndex(of: id) else { return open(order[0]) }
         let j = i + delta
@@ -737,24 +758,37 @@ final class AppModel {
         run.hasPrefix("orchestrator-") ? String(run.dropFirst(13)) : AppModel.rootId
     }
 
-    /// The chat page's project follows what it shows: the open chat's project,
-    /// or the project page's.
+    /// Keeps the chat page and its project in step, on every route change and
+    /// every `runs` payload: a chat of another project takes the page to that
+    /// project's layout, a chat archived or moved away leaves the panes, and
+    /// the page as it stands is kept under its project (Layouts.swift).
     func followRoute() {
-        let p: String?
+        guard !switching else { return }
         switch route {
-        case .session(let id): p = sessions.first { $0.id == id }?.project
-        case .project(let id), .git(let id): p = id
-        default: p = nil
+        case .session(let id):
+            if let p = projectOf(id) {
+                enterProject(p, keepRoute: true)
+                placeInPanes(id)
+            }
+        case .project(let id), .git(let id):
+            if project(id) != nil { enterProject(id, keepRoute: true) }
+        default: return
         }
-        if let p, project(p) != nil, p != panelProject { panelProject = p }
+        prunePanes()
+        syncLayout()
     }
 
-    /// A project picked in the sidebar or the panel: its latest chat, or its
-    /// empty page when it has none, with its orchestrator beside it.
-    func selectProject(_ pid: String) {
-        if let s = sidebarSessions(in: pid).max(by: { $0.updatedAt < $1.updatedAt }) { return open(s.id) }
-        route = .project(pid)
+    /// Panes whose chat left the project (archived elsewhere, moved, removed)
+    /// go; the focused one stays, since the page is on it.
+    private func prunePanes() {
+        guard isSplit, !sessions.isEmpty else { return }
+        let keep = panes.indices.contains(focusedPane) ? panes[focusedPane].id : ""
+        for p in panes where p.id != keep && leftProject(p.run) { closePane(p.id) }
     }
+
+    /// A project picked in the sidebar, the panel or Settings: its page as you
+    /// left it, else its latest chat or its empty page, with its orchestrator.
+    func selectProject(_ pid: String) { enterProject(pid) }
 
     /// A project's orchestrator, in the panel: on the chat page of that
     /// project (as `selectProject`, unless it's already showing), unfolded,
@@ -873,12 +907,14 @@ final class AppModel {
     func removeProject(_ id: String) async {
         await act { try await API.delete("/api/projects/\(API.q(id))") }
         if projectFilter == id { projectFilter = nil }
-        if route == .project(id) || route == .git(id) { selectProject(AppModel.rootId) }
+        forgetLayout(id)
+        if panelProject == id || route == .project(id) || route == .git(id) { selectProject(AppModel.rootId) }
     }
 
-    /// Move a chat to another project. It leaves Pinned in the same call: the
-    /// sidebar lists a pinned chat only under Pinned, so a move that kept the
-    /// pin would leave it where it was.
+    /// Move a chat to another project: the page follows it when it's the one
+    /// open, and it leaves the layout of the project it came from. It leaves
+    /// Pinned in the same call: the sidebar lists a pinned chat only under
+    /// Pinned, so a move that kept the pin would leave it where it was.
     func setProject(_ sessionId: String, _ projectId: String) async {
         if let i = sessions.firstIndex(where: { $0.id == sessionId }) {
             var o = sessions[i].j.object
@@ -886,6 +922,8 @@ final class AppModel {
             o["pinned"] = .bool(false)
             withAnimation(M.snappy) { sessions[i] = Session(j: .obj(o)) }
         }
+        dropFromLayouts(sessionId)
+        followRoute()
         await act { try await API.post("/api/runs/\(API.q(sessionId))/project", ["project": projectId, "pinned": false]) }
     }
 
@@ -1280,8 +1318,11 @@ final class AppModel {
     // MARK: sessions
 
     /// A worker's chat in the focused pane; an orchestrator opens in the panel.
+    /// A chat of another project takes the page there first, so it opens in its
+    /// own project's panes (Layouts.swift).
     func open(_ id: String) {
         if isOrchestratorRun(id) { return showOrchestrator(project(ofOrchestrator: id), focus: false) }
+        if let p = projectOf(id) { enterProject(p, keepRoute: true) }
         placeInPanes(id)
         route = .session(id)
         guard openId != id else { return }
@@ -1294,7 +1335,7 @@ final class AppModel {
             guard openId == id else { return }
             _ = try? await API.post("/api/runs/\(API.q(id))/seen")
             // ⌥⌘↑/↓ step to these: loaded before they're asked for.
-            let order = chatOrder
+            let order = projectChats
             if let i = order.firstIndex(of: id) {
                 for j in [i - 1, i + 1] where order.indices.contains(j) { prefetch(order[j]) }
             }
@@ -1401,6 +1442,7 @@ final class AppModel {
             if case .session(let r) = route, r == id { navigate(.sessions) }
             if openId == id { openId = "" }
             forgetPanes(of: id)
+            dropFromLayouts(id)
             say("Archived \(short)\(deleteWorktree ? "; deleting its worktree" : ""). Find it under Sessions › Archived")
         } else {
             say("Unarchived \(short)")

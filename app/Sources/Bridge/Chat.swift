@@ -56,6 +56,8 @@ struct ChatView: View {
     var inspectorCatcher: some View {
         let target = model.panes.indices.contains(model.focusedPane) ? model.panes[model.focusedPane].id : ""
         return DropCatcher(split: false, fixed: .trailing,
+                           allows: { raw in model.canDrop(raw) },
+                           refuse: { raw in model.refuseDrop(raw) },
                            update: { edge in model.hintDrop(target, edge) },
                            perform: { raw, _ in model.landDrop(raw, at: target, edge: .trailing) })
     }
@@ -67,9 +69,14 @@ struct ChatView: View {
         let n = model.panes.count
         let even = Set(model.panes.filter { !$0.collapsed }.map(\.weight)).count <= 1
         return HStack(spacing: 10.z) {
+            // Panes are one project's, so the row says whose (Layouts.swift).
             HStack(spacing: 6.z) {
                 Image(systemName: n >= 3 ? "rectangle.split.3x1" : "rectangle.split.2x1").font(T.ui(12, .medium))
-                Text(verbatim: "\(n) panes").font(T.ui(13, .medium))
+                if let p = model.project(model.panelProject), model.projects.count > 1 {
+                    Text(verbatim: "\(p.name) · \(n) panes").font(T.ui(13, .medium)).lineLimit(1)
+                } else {
+                    Text(verbatim: "\(n) panes").font(T.ui(13, .medium))
+                }
             }
             .foregroundStyle(T.text2)
             Spacer(minLength: 12.z)
