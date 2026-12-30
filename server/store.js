@@ -568,8 +568,9 @@ function saveRun(run) {
  * subagent or background command still marked running is stopped and every
  * ask cancelled (kept, since it did happen); a run still marked running is
  * interrupted; an imported transcript is made what an import makes now
- * (history.tidy). Written without saveRun's updatedAt bump, so a restart
- * marks nothing unread.
+ * (history.tidy); a file left in its artifacts folder without a card gets one
+ * (artifacts.adopt: a turn the restart cut never ended to find it). Written
+ * without saveRun's updatedAt bump, so a restart marks nothing unread.
  */
 function settleInterrupted() {
   ensureRunsDir();
@@ -622,6 +623,7 @@ function settleInterrupted() {
       }
     }
     if (stopped) appendMessage(run, { role: "event", phase: "restart", text: "Stopped by a server restart (the session didn't crash)" });
+    if (require("./artifacts").adopt(run)) dirty = true;
     if (dirty) writeRun(run);
   }
   if (seed) {

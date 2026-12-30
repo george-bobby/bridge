@@ -19,6 +19,7 @@ const asks = require("./asks");
 const suggest = require("./suggest");
 const versions = require("./versions");
 const adaptive = require("./adaptive");
+const artifacts = require("./artifacts");
 const { json, clip } = require("./text");
 const { events, pending, running, runningIds, awaitingIds, announceStart, NOT_PERMISSION, inboxChanged, pendingCount, askSummary, briefingImport } = require("./live");
 const { policyVerdict, covered, workingMode, tuneOf, modeLine, lead, routingLine } = require("./session");
@@ -253,6 +254,13 @@ function wire(child, runId, msgId, kind, gate = null) {
     return i;
   };
   liveSteps.set(runId, addStep);
+
+  /** Files the turn left in its chat's artifacts folder without `bridge artifact`: a card each at the end of its reply (server/artifacts.js `found`). */
+  const findArtifacts = () => {
+    if (!live || kind === "compact") return;
+    const run = current();
+    for (const step of artifacts.found({ runId, messages: [...((run && run.messages) || []), live] })) addStep(step);
+  };
 
   /* -- subagents and background tasks ---------------------------------------
    *
@@ -1235,6 +1243,7 @@ function wire(child, runId, msgId, kind, gate = null) {
       // A chat on Claude's standard window compacts before it: that's how far it can fill.
       const contextWindow = Math.min(windows.length ? Math.max(...windows) : 0, (jr && jr.compact) || Infinity) || (jr && jr.compact) || 0;
 
+      findArtifacts();
       commit((m, run) => {
         // `result` is the final text. Prefer it over the accumulated stream:
         // it is the model's actual answer, not every intermediate thought.
@@ -1342,6 +1351,8 @@ function wire(child, runId, msgId, kind, gate = null) {
       });
       push({ blockAskState: { i: entry.stepIndex, state: "cancelled", answer: "" } });
     }
+    // A turn that died without its result finds its files here.
+    findArtifacts();
     // A clean exit already wrote the terminal state from the `result` event;
     // this only catches the ways a session can die without one — killed,
     // crashed, `claude` not on PATH.
