@@ -28,7 +28,8 @@ test("a private word in a tracked file or the branch name fails lint, and the wo
 });
 
 test("words that are nowhere pass, and lint says how many it checked", () => {
-  const r = lint("qzjvx-nowhere, qzjvx-nor-here");
+  // Joined, never written out: a literal would make this file a tracked one holding the word.
+  const r = lint(["qzjvx" + "-nowhere", "qzjvx" + "-nor-here"].join(", "));
   assert.strictEqual(r.status, 0, r.stdout + r.stderr);
   assert.match(r.stdout, /2 private words checked/);
 });
