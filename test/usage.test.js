@@ -141,6 +141,7 @@ test("bridge usage prints every agent's plan windows and labels cached failures 
     "Cursor: mo 16%",
     "Devin: mo 90% · stale (last read 5m ago)",
   ]);
+  assert.deepEqual(formatUsage({ providers: [{ id: "devin", label: "Devin", status: "ok", windows: [{ short: "mo", usedPct: null }] }] }), ["Devin: mo —"]);
 });
 
 /* ---------------------------------------------------------------- Devin */
