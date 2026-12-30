@@ -5,11 +5,11 @@ const os = require("os");
 const path = require("path");
 
 // A fake mise ahead of any real one, answering `bin-paths` with the node and
-// pnpm folders a config would pin.
+// pnpm folders a config would pin, only when told to skip the global config.
 const tmp = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "bridge-mise-")));
 const bin = path.join(tmp, "bin");
 fs.mkdirSync(bin);
-fs.writeFileSync(path.join(bin, "mise"), `#!/bin/sh\n[ "$1" = bin-paths ] || exit 1\necho /mise/installs/pnpm/10.2.0\necho /mise/installs/node/22.14.0/bin\n`, { mode: 0o755 });
+fs.writeFileSync(path.join(bin, "mise"), `#!/bin/sh\n[ "$1" = bin-paths ] && [ "$MISE_GLOBAL_CONFIG_FILE" = /dev/null/mise.toml ] || exit 1\necho /mise/installs/pnpm/10.2.0\necho /mise/installs/node/22.14.0/bin\n`, { mode: 0o755 });
 process.env.EXTRA_PATH = bin;
 process.env.BRIDGE_DATA_DIR = path.join(tmp, "data");
 process.env.BRIDGE_ENV_FILE = path.join(tmp, "none.env");

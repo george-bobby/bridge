@@ -364,6 +364,9 @@ function mcpWaitMs(role, config, project = "") {
 }
 
 const MISE_FILES = ["mise.toml", ".mise.toml", "mise.local.toml", ".mise.local.toml", "mise/config.toml", ".mise/config.toml", ".config/mise.toml", ".config/mise/config.toml", ".tool-versions"];
+// Only the repo's own pins: a global one would replace nvm's node in a repo
+// whose mise config never named node.
+const MISE_NO_FILE = path.join(os.devNull, "mise.toml");
 
 /** The folders of the node, pnpm and yarn a mise config pins for `dir`, or []
  *  where no mise config sits between it and your home. Ahead of PATH, they beat
@@ -374,7 +377,7 @@ function misePaths(dir) {
   for (let d = path.resolve(dir); d !== home && d !== path.dirname(d); d = path.dirname(d)) {
     if (!MISE_FILES.some((f) => fs.existsSync(path.join(d, f)))) continue;
     try {
-      const out = execFileSync("mise", ["bin-paths", "node", "pnpm", "yarn"], { cwd: dir, env: env.childEnv(), encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] });
+      const out = execFileSync("mise", ["bin-paths", "node", "pnpm", "yarn"], { cwd: dir, env: env.childEnv({ MISE_GLOBAL_CONFIG_FILE: MISE_NO_FILE, MISE_SYSTEM_CONFIG_FILE: MISE_NO_FILE }), encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] });
       return out.split("\n").filter((p) => path.isAbsolute(p));
     } catch {
       return [];
