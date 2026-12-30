@@ -334,7 +334,7 @@ func copyToPasteboard(_ s: String) {
 
 // MARK: - Streamed deltas
 
-/// Applies one `delta` event (server/jobs.js `push`) to a run held in memory:
+/// Applies one `delta` event (server/stream.js `push`) to a run held in memory:
 /// the same patch vocabulary the stream writes to disk, so a streaming chat
 /// updates per token without re-fetching its transcript. nil means "can't
 /// apply here" (an ask, the turn's end, a step not seen yet): the caller
@@ -360,7 +360,7 @@ enum Delta {
             let text = (b["text"] ?? .null).string
             let ok = edit((b["i"] ?? .null).int) { st in
                 let cur = (st["text"] ?? .null).string
-                // The server's caps (jobs.js CAP): past them it stops appending.
+                // The server's caps (stream.js CAP): past them it stops appending.
                 if cur.utf16.count < ((st["kind"] ?? .null).string == "thinking" ? 40000 : 80000) { st["text"] = .str(cur + text) }
             }
             if !ok { return nil }

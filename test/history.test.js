@@ -152,7 +152,7 @@ test("an import keeps a live chat's preview of each tool result; the whole of it
   );
   try {
     const step = history.read("claude", id).messages[1].steps[0];
-    assert.strictEqual(step.result.length, 900, "what jobs.js keeps of a live chat's result");
+    assert.strictEqual(step.result.length, 900, "what stream.js keeps of a live chat's result");
     assert.ok(step.result.startsWith("row 0: ") && step.result.endsWith("…"));
     assert.strictEqual(step.resultLines, 300, "the line count is the whole result's");
   } finally {

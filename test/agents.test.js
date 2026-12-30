@@ -533,7 +533,7 @@ test("Cursor's edits reach the transcript as their file and diff, never the whol
   assert.equal(other[1].input.diff.split("\n").at(-1), "+    pass", "the next edit to the same file has its own diff");
   assert.ok(![use, done, result, ...other].some((b) => JSON.stringify(b).includes("def test_case_")), "the whole file is never kept");
 
-  // A long new edit: its text and its diff cut to the whole lines that fit jobs.js's 4000.
+  // A long new edit: its text and its diff cut to the whole lines that fit stream.js's 4000.
   const rows = Array.from({ length: 160 }, (_, i) => `    ("invoice_${i}.csv", ${i * 7}, "EUR"),`);
   const long = ["CASES = [", ...rows, "]"].join("\n");
   const longDiff = `${header}@@ -40,0 +40,162 @@\n${long.split("\n").map((l) => `+${l}`).join("\n")}`;

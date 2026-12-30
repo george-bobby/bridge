@@ -228,7 +228,7 @@ test("live prompts: relay decides every one, bypass allows whatever Claude Code 
   const rec = [{ question: "Which store?", options: [{ label: "Redis (Recommended)" }, { label: "Postgres" }] }];
   assert.deepEqual(live(true, { tool: "AskUserQuestion", input: { questions: rec } }).answers, { "Which store?": "Redis (Recommended)" });
   assert.equal(live(false, { tool: "AskUserQuestion", input: { questions: rec } }), null);
-  // A plan is approved with relay on (jobs.js switches the session to its working mode); off, it waits for you.
+  // A plan is approved with relay on (stream.js switches the session to its working mode); off, it waits for you.
   assert.deepEqual(live(true, { tool: "ExitPlanMode", input: { plan: "## Plan\n1. Add the store\n2. Wire it" }, requiresUser: true }), { behavior: "allow", log: 'approved the plan "Plan"' });
   assert.deepEqual(live(true, { tool: "ExitPlanMode", input: {} }), { behavior: "allow", log: "approved the plan" });
   assert.equal(live(false, { tool: "ExitPlanMode", input: { plan: "1. x" }, bypass: true }), null);

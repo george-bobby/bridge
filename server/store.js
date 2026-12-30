@@ -773,7 +773,7 @@ function summariseRun(run) {
     // A job blocked on you, rather than merely working. Deliberately louder
     // than `unread` in the sidebar: an unread chat is something to read when
     // you get to it, an awaiting one is a session sitting idle burning nothing
-    // until you answer. Cleared by server/jobs.js the moment it is answered, and
+    // until you answer. Cleared by server/stream.js the moment it is answered, and
     // at boot by settleInterrupted().
     awaiting: !!(run.pendingAsk && run.pendingAsk.id),
     askedFor: (run.pendingAsk && run.pendingAsk.summary) || "",

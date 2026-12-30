@@ -230,7 +230,7 @@ function routine({ tool, input = {}, verdict = null, requiresUser = false, reaso
  * Otherwise relay off waits for you. Relay on decides everything but a
  * Slack write, which waits for you on its card: routine calls and Linear and
  * doc writes are allowed (the writes logged with their exact payload), a plan
- * is approved (jobs.js then switches the session to its working mode), hard
+ * is approved (stream.js then switches the session to its working mode), hard
  * limits are refused with the reason, and a question with no recommended
  * option goes back to the agent to settle and report.
  */

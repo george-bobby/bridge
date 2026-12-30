@@ -234,7 +234,7 @@ running on Saturday or yesterday's landing just before today's.
   `item/fileChange/requestApproval`, `item/tool/requestUserInput`) once its
   approvals aren't `never`, and Devin's ACP sends `session/request_permission`
   (leaving plan mode too, with `plan_bypass` / `plan_accept_edits` options);
-  the adapters hand each to jobs.js as a `can_use_tool` control request and
+  the adapters hand each to stream.js as a `can_use_tool` control request and
   answer in the agent's protocol. Codex's plan mode is its `plan`
   collaboration mode (experimental API); its app asks "Implement this plan?"
   itself, so Bridge does at the plan turn's end. Devin's ACP lists no Normal

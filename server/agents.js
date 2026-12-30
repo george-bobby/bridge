@@ -77,7 +77,7 @@ const TOOL = {
 const cursorTodos = (args) => ({ ...args, todos: (Array.isArray(args.todos) ? args.todos : []).map((t) => ({ ...t, status: String((t && t.status) || "").replace(/^TODO_STATUS_/, "").toLowerCase() })) });
 
 /**
- * jobs.js keeps a call's input as at most 4000 characters of JSON (rawInput),
+ * stream.js keeps a call's input as at most 4000 characters of JSON (rawInput),
  * cut wherever that falls. An edit's text or diff is cut here instead, to the
  * whole lines that fit, so its input stays JSON the app can draw; `cut`
  * counts the lines left out.
@@ -282,7 +282,7 @@ function cursor({ model: asked = "" } = {}) {
         const ok = r.success || (!r.error && !r.failure);
         const body = (r.success && (r.success.stdout || r.success.content || r.success.output)) || (r.error && (r.error.message || r.error.stderr)) || JSON.stringify(r).slice(0, 4000);
         // A question or plan says itself again whole as it completes: what the
-        // step lifts its questions and plan from (jobs.js, server/asks.js).
+        // step lifts its questions and plan from (stream.js, server/asks.js).
         const again = (name === "askQuestion" || name === "createPlan") && Object.keys(args).length ? [toolUse(ev.call_id, name, input)] : [];
         return [...again, toolResult(ev.call_id, typeof body === "string" ? body : JSON.stringify(body), !ok)];
       }
@@ -380,7 +380,7 @@ const canUse = (id, tool, input, { toolUseId = "", reason = "", user = false } =
  *
  * A command still running when its turn completes is a background terminal:
  * Codex keeps it in the thread for later turns to poll, and reports its end
- * as a late item/completed. It goes to jobs.js as Claude's background command
+ * as a late item/completed. It goes to stream.js as Claude's background command
  * (task_started, background_tasks_changed, task_notification), so the process
  * is kept for it and a message goes into it as the next turn (`prompt` again).
  * `steer` is turn/steer into the running turn, echoed back once taken;

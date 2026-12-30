@@ -785,7 +785,7 @@ async function hasWork(meta) {
  * A turn of a worker relay covers ended on a plan nobody approved: still in
  * plan mode (its plan in its last reply: a Claude, Codex or Devin turn may
  * end without proposing one, and a proposed plan comes as ExitPlanMode,
- * approved mid-turn in jobs.js), or on Cursor's createPlan in any mode
+ * approved mid-turn in stream.js), or on Cursor's createPlan in any mode
  * (asks.endsOnPlan: Cursor asks nobody headless, Bypass included). Relay
  * approves plans, so Bridge does: a plan-mode chat goes to its working mode,
  * the plan's record says relay approved it, Activity tags it Auto-handled by

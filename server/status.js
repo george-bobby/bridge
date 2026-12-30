@@ -6,7 +6,7 @@
  * acts on a chat's status reads them there: the app, `bridge sessions`, the
  * browser Inbox, auto-archive. Pinned isn't a status: it's `run.pinned`.
  *
- * Its inputs are the summary, the live jobs (jobs.js registers them) and the
+ * Its inputs are the summary, the live jobs (live.js registers them) and the
  * last pulls and Linear feeds the server read (sources.js hands each one
  * here). It never fetches anything itself.
  */
@@ -23,7 +23,7 @@ const ENDED = new Set(["ready-for-review", "pushed-follow-up", "idle", "stopped"
 const norm = (u) => String(u || "").split(/[?#]/)[0].replace(/\/+$/, "").toLowerCase();
 
 let jobs = { isRunning: () => false, isAwaiting: () => false };
-/** jobs.js hands over who's running and who's asking. */
+/** live.js hands over who's running and who's asking. */
 const use = (j) => (jobs = j);
 
 // The pulls feed's PRs by URL, latest state first seen; yours (Mine and
