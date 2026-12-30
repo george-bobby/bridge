@@ -149,7 +149,7 @@ extension AppModel {
         openArtifact(runId, id)
     }
 
-    /// A reply just showed a new one (a live delta, Model.swift `onDelta`) and
+    /// A reply just showed a new one (a live delta, Streaming.swift `onDelta`) and
     /// its chat is on screen: beside the chat, in the pane already showing one
     /// of its artifacts or a new one, never over another pane, the focus left
     /// where it was. Off screen or out of panes, its card and the sidebar have it.

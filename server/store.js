@@ -120,7 +120,7 @@ function jobOpts(config, run, { fresh = false } = {}) {
   const keyOf = (agent) => ((agent || "claude") === "claude" ? "model" : "agentModel");
   // A chat that names its agent but no model for it (a worker from before
   // projects picked models) keeps what it ran, never its project's model; one
-  // being made now (`fresh`: `harness.pinWorker`) takes it. An agent picked
+  // being made now (`fresh`: `spawn.pinWorker`) takes it. An agent picked
   // with no model runs its own default, as its Default row says; Claude has
   // none, so Settings'.
   const legacy = !fresh && own.agent && own[keyOf(own.agent)] === undefined;
@@ -773,7 +773,7 @@ function summariseRun(run) {
     // A job blocked on you, rather than merely working. Deliberately louder
     // than `unread` in the sidebar: an unread chat is something to read when
     // you get to it, an awaiting one is a session sitting idle burning nothing
-    // until you answer. Cleared by server/jobs.js the moment it is answered, and
+    // until you answer. Cleared by server/stream.js the moment it is answered, and
     // at boot by settleInterrupted().
     awaiting: !!(run.pendingAsk && run.pendingAsk.id),
     askedFor: (run.pendingAsk && run.pendingAsk.summary) || "",

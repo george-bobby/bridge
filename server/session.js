@@ -1,0 +1,468 @@
+/**
+ * What a session starts with, whichever agent runs it: its permission mode
+ * as command line and as the line its turn carries, the appended system
+ * prompt (worker contract or orchestrator, with its roster), its MCP servers
+ * and inline settings, its environment, and the command that reopens it in a
+ * terminal. Read by server/jobs.js at launch and server/stream.js mid-turn.
+ */
+
+const { execFileSync } = require("child_process");
+const path = require("path");
+const fs = require("fs");
+const projects = require("./projects");
+const accounts = require("./accounts");
+const agents = require("./agents");
+const env = require("./env");
+const store = require("./store");
+const tasks = require("./tasks");
+const memory = require("./memory");
+const roster = require("./roster");
+const commonRules = require("./rules");
+const relay = require("./relay");
+const { isRunning } = require("./live");
+
+const ROOT = path.join(__dirname, "..");
+const BRIDGE = path.join(ROOT, "bin", "bridge");
+
+/**
+ * The policy's verdict on a prompted call (policy.check): a protection's
+ * deny, or the outward or destructive category relay and Approve All go by,
+ * with the session's role, project (auto-merge), folder (the branch a push
+ * reaches), relay and full access. null for a routine call.
+ */
+function policyVerdict(runId, job, tool, input, { project, on, bypass }) {
+  const dir = job.workdir || "";
+  return require("./policy").check(tool, input, {
+    task: runId,
+    role: job.role || "",
+    project,
+    relay: on,
+    bypass,
+    branchAt: (d, how) => require("./policy").pushBranch((...args) => gitOut(d ? path.resolve(dir, d) : dir, args), how),
+  });
+}
+
+/** Whether relay covers a chat now (server/relay.js covers): a worker in a project with relay on. */
+const covered = (runId, projectId) => !!store.safeId(runId) && relay.covers(tasks.readMeta(runId), projects.get(projectId));
+
+/**
+ * The mode a chat builds in once a plan is approved, and a new worker starts
+ * in: its agent's working mode where relay covers it (relay.working: Claude's
+ * accept-edits, the others' full access), else your default (Claude Code's
+ * own "default" when that is plan).
+ */
+function workingMode(runId, projectId, agent = "claude", config = store.readConfig()) {
+  if (covered(runId, projectId)) return relay.working(agent);
+  const mode = store.jobOpts(config, null).permissionMode;
+  return mode === "plan" ? "manual" : mode;
+}
+
+/**
+ * A new worker's mode from its options: the one they ask for, unless that is
+ * only your default (the app's New task page always sends it), which relay
+ * replaces with its agent's working mode. Plan is always kept: relay approves
+ * the plan.
+ */
+function startMode(run, config) {
+  const opts = store.jobOpts(config, run);
+  const asked = (run.opts || {}).permissionMode;
+  if (asked === "plan" || (asked && asked !== store.jobOpts(config, null).permissionMode)) return asked;
+  return covered(run.runId, projectOf(run)) ? relay.working(opts.agent) : asked;
+}
+
+/** A relay worker handed to another agent moves to that agent's working mode when it was on the old one's; else null. */
+function agentMode(run, from, to) {
+  const mode = (run.opts || {}).permissionMode;
+  return mode && mode === relay.working(from) && mode !== relay.working(to) && covered(run.runId, projectOf(run)) ? relay.working(to) : null;
+}
+
+/** A git command's trimmed output in a folder, or "". */
+function gitOut(dir, args) {
+  if (!dir) return "";
+  try {
+    return execFileSync("git", args, { cwd: dir, encoding: "utf8", timeout: 3000, stdio: ["ignore", "pipe", "ignore"] }).trim();
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Where a job is rooted: the chat's own pick, else Default's folder. `run` is
+ * optional: omit it for the global default, which is Default's folder, never
+ * a project.
+ *
+ * The candidate is checked for existence rather than trusted, because a job
+ * rooted at a path that isn't there is a session rooted at `/`.
+ */
+function resolveWorkdir(run) {
+  const own = run && run.opts && run.opts.workdir;
+  if (own && path.isAbsolute(own) && fs.existsSync(own)) return own;
+  return projects.rootDir();
+}
+
+/**
+ * The permission modes, as command line.
+ *
+ * `--dangerously-skip-permissions` is not a peer of the other modes, it
+ * outranks them: passing it alongside `--permission-mode plan` produces a
+ * session that happily edits files. So full access is the *absence* of
+ * `--permission-mode`, and the narrower modes are the absence of the skip
+ * flag. Never both.
+ *
+ *   plan        reads and reasons, writes nothing — and ends by asking you to
+ *               approve a plan, which switches the session to its working
+ *               mode (workingMode) to build the thing it just described; one
+ *               approved into full access needs that on offer from the start
+ *   manual      asks you before every tool call it isn't already allowed
+ *   acceptEdits edits files freely; Bash still asks
+ *   bypass...   full access, the default: the guard holds no write back, only
+ *               its rails and Bridge's own API and data folder still refuse
+ *
+ * Every prompt the narrower modes raise reaches you through
+ * --permission-prompt-tool (see launch() in server/jobs.js).
+ */
+function permissionArgs(mode, after = "") {
+  if (mode === "plan" && after === "bypassPermissions") return ["--permission-mode", mode, "--allow-dangerously-skip-permissions"];
+  if (["plan", "manual", "acceptEdits"].includes(mode)) return ["--permission-mode", mode];
+  return ["--dangerously-skip-permissions"];
+}
+
+/** Claude's model, effort, fast mode and window for a chat's options
+ *  (agents.tune): its 1M window is a suffix on the model id, `opus[1m]`. Both
+ *  the spawned job and the "open in terminal" command go through here, or the
+ *  terminal you hand the session to is a different session. */
+const claudeTune = (opts) => agents.tune("claude", { model: opts.model || "opus", effort: opts.effort, fast: opts.fast, window: opts.window });
+/** The model, effort, fast mode and window `agent` runs for a chat's options (agents.tune). */
+const tuneOf = (agent, opts) => (agent === "claude" ? claudeTune(opts) : agents.tune(agent, { model: opts.agentModel || "", effort: opts.effort, fast: opts.fast, window: opts.window }));
+
+/** Who answers the session, in the second person: whatever its agent's own
+ *  mode asks goes to you at the dashboard. It adds no rule of its own: the
+ *  mode itself (agents.command, permissionArgs) decides what runs. With relay
+ *  on (`on`) Bridge decides every prompt as it comes: nothing to wait for, so
+ *  only plan mode and Bypass are said (the Common rules' drafts step aside on
+ *  Bypass). Cursor asks nobody headless, so its narrower modes say nothing. */
+function permissionRule(mode, on = false, agent = "claude") {
+  if (mode === "bypassPermissions") return `You are on BYPASS PERMISSIONS: nothing waits for ${env.slackUserName}'s OK, outward writes included; your own judgment decides.`;
+  if (mode === "plan") {
+    return `You are in PLAN MODE: read and investigate, but change nothing (no edits, nothing with effects) until a plan is approved. Present a concrete plan (ExitPlanMode where you have it, else your final message). ${on ? "Relay is on, so Bridge approves it" : `${env.slackUserName} approves or rejects it at the dashboard`}: once approved you build it straight away, so write the plan as something you are about to do.`;
+  }
+  if (on || agent === "cursor") return "";
+  if (mode === "manual") return `You are in MANUAL MODE: whatever your mode doesn't already allow is put to ${env.slackUserName} at the dashboard before it runs. Expect to wait between steps; a denial's message usually says what to do instead.`;
+  if (mode === "acceptEdits") return `You are in EDIT MODE: file edits are pre-approved; whatever else your mode doesn't already allow is put to ${env.slackUserName} at the dashboard before it runs.`;
+  return "";
+}
+
+/** A chat's permission rule (relay covers it or not, its agent). */
+const ruleFor = (run, opts) => permissionRule(opts.permissionMode, covered(run.runId, projectOf(run)), opts.agent || "claude");
+
+/**
+ * The mode line a turn carries: the narrower modes' rules every turn (a
+ * resumed session keeps the last turn's), Bypass's when the session hasn't
+ * heard it: a new session (first turn, cleared, rewound, compacted), a change
+ * of mode or agent (`run.modeSaid`, which compact() also drops).
+ */
+function modeLine(run, opts) {
+  const agent = opts.agent || "claude";
+  const now = `${agent} ${opts.permissionMode}`;
+  const said = run.modeSaid;
+  run.modeSaid = now;
+  const session = agent === "claude" ? run.sessionId : (run.agentSessions || {})[agent];
+  return opts.permissionMode === "bypassPermissions" && said === now && session ? "" : ruleFor(run, opts);
+}
+
+/* ------------------------------------------------------------------- roles */
+
+/** The harness settings a call was handed, else config.json's. */
+const harnessOf = (config) => (config && config.harness) || store.readConfig().harness || {};
+
+/**
+ * What a chat is, for the harness:
+ *   orchestrator  the pinned chat you talk to; delegates, never builds
+ *   task          a worker — spawned from a brief, or a Slack thread started
+ *                 from the dashboard: the same machine, in its own worktree
+ */
+const roleOf = (run) => (run && run.kind === "orchestrator" ? "orchestrator" : "task");
+
+/** Which of your MCP servers a role's sessions load (harness `mcp`, Settings ›
+ *  MCP servers): "all", "none" or a list of names. Workers are task and Slack chats. */
+/** A role's MCP servers: its project's own pick (Settings › Projects), else Settings › Servers'. */
+function mcpPolicy(role, config, project = "") {
+  const key = role === "orchestrator" ? "orchestrator" : "worker";
+  const own = ((project && projects.get(project)) || {}).mcp || {};
+  return own[key] || (harnessOf(config).mcp || {})[key] || "all";
+}
+
+/** A policy as Claude settings: "all" leaves your own config alone; anything
+ *  else is an allowlist, which also covers claude.ai connectors, and stops
+ *  Claude fetching those when none is listed. */
+function mcpSettings(policy) {
+  if (policy === "all" || !Array.isArray(policy) && policy !== "none") return {};
+  const names = policy === "none" ? [] : policy;
+  return { allowedMcpServers: names.map((serverName) => ({ serverName })), ...(names.some((n) => /^claude\.ai /.test(n)) ? {} : { disableClaudeAiConnectors: true }) };
+}
+
+/**
+ * A session's inline settings for `--settings`: its role's MCP servers, where
+ * a chat on its standard window compacts (`compact`, agents.tune), fast mode
+ * and the guard hook. Loaded per session so it never touches
+ * ~/.claude/settings.json, and so a session the harness didn't start is never
+ * affected by it. See server/policy.js for what the guard decides.
+ */
+function sessionSettings(role, config, project = "", { fast = false, compact = 0 } = {}) {
+  const cmd = `${shellQuote(process.execPath)} ${shellQuote(path.join(ROOT, "hooks", "guard.js"))}`;
+  // Fast mode: headless Claude turns it on only when the settings passed in ask for it.
+  return JSON.stringify({ ...mcpSettings(mcpPolicy(role, config, project)), ...(compact ? { autoCompactWindow: compact } : {}), ...(fast ? { fastMode: true } : {}), hooks: { PreToolUse: [{ matcher: "*", hooks: [{ type: "command", command: cmd, timeout: 10 }] }] } });
+}
+
+function fill(text, values) {
+  return text.replace(/\{\{([A-Z_]+)\}\}/g, (w, k) => (values[k] != null ? String(values[k]) : w));
+}
+
+/** The project a session belongs to (its pin, else its folder). */
+function projectOf(run) {
+  try {
+    return projects.of(run, tasks.readMeta(run.runId) || {});
+  } catch {
+    return projects.DEFAULT;
+  }
+}
+
+/**
+ * A project's automation settings as a few lines for the worker prompt: only
+ * what differs from the house rules, nothing at all when everything is default.
+ */
+function automationBlock(project) {
+  const a = projects.automation(project && project.auto);
+  const lines = [
+    a.review && "- Review: after opening the PR, run the repo's review flow (the `/review` skill where installed, else a careful self-review of the diff), fix what it finds and push.",
+    a.resolve && "- Resolve: work every review thread on your PR: fix the real ones, reply briefly to all (like the `/resolve` skill).",
+    a.merge && "- Merge: when CI on the PR's latest head is green and it is mergeable, merge it yourself with `gh pr merge <n>` and a method the repo allows. Never `--admin`, never with a red or pending check.",
+    a.decide && "- Small decisions: take your recommended option and list it under Open questions instead of asking; still ask for anything costly to reverse.",
+    !a.rebase && "- Rebase: optional in this project; rebase onto `origin/main` only to resolve conflicts.",
+    (a.review || a.resolve || a.merge) && "- Waiting: never sleep or poll for CI or a review. After pushing, update your report and end the turn: Bridge starts your next one when the PR's checks finish or a review lands.",
+    project && project.relay === true && "- Relay: what's left of your PR's follow-through (CI to watch or re-run, a rebase, a merge) is the orchestrator's: list it under Notes, never For you.",
+  ].filter(Boolean);
+  if (!lines.length) return "";
+  const outward = project && project.linear === "none" ? "Slack or new threads" : "Slack, Linear or new threads";
+  return `## This project's automation\n\n${lines.join("\n")}\n- Outside Bypass, none of this extends to ${outward} anywhere: those stay drafts for {{USER}}.\n`;
+}
+
+/** One line for a project's GitHub account and Linear team, or "". A "none"
+ *  pick adds the no-Linear line instead of the team clause; an account gh is
+ *  signed out of says that its GitHub work fails (accounts.sessionEnv). */
+function identityLine(project) {
+  const g = project && project.github;
+  const li = project && project.linear;
+  if (!g && !li) return "";
+  const parts = [
+    g && (env.demo || accounts.token(g.login, g.host || "github.com")
+      ? `commits, \`gh\` and pushes already run as GitHub \`${g.login}\` (don't switch gh accounts or set git user)`
+      : `commits run as GitHub \`${g.login}\`, but gh isn't signed in to it, so gh and pushes fail until ${env.slackUserName} runs \`gh auth login\` (say so under For you; never use another account)`),
+    li && li !== "none" && `its Linear team is \`${li}\` (issues, keys and branch names)`,
+  ].filter(Boolean);
+  return [
+    parts.length ? `- This project: ${parts.join("; ")}.` : "",
+    li === "none" ? "- This project has no Linear tickets: skip every Linear step (no issue, key or branch name)." : "",
+  ].filter(Boolean).join("\n");
+}
+
+/** The appended system prompt for a session: worker contract or orchestrator. */
+function systemPrompt(run, config) {
+  const USER = env.slackUserName;
+  const role = roleOf(run);
+  const read = (f) => fs.readFileSync(path.join(ROOT, "prompts", f), "utf8");
+  const house = commonRules.inHome() ? "" : fill(commonRules.block(), { USER, BRIDGE });
+  if (role === "orchestrator") {
+    const project = run.project && projects.get(run.project);
+    const base = fill(read("orchestrator.md"), {
+      USER,
+      BRIDGE,
+      DATA: env.dataDir,
+      REPO: project ? project.path : resolveWorkdir(),
+    });
+    const mcp = mcpPolicy("orchestrator", config, run.project) === "none" ? `${MCP_OFF}\n\n` : "";
+    const ident = project && project.linear === "none" ? `${identityLine(project)}\n\n` : "";
+    return `${base}\n\n${ident}${relayLine(relayOf(run))}\n\n${mcp}${house}${orchestratorRoster(run)}\n`;
+  }
+  const p = tasks.paths(run.runId);
+  const meta = tasks.readMeta(run.runId) || {};
+  const project = projects.get(projectOf(run));
+  const ident = identityLine(project);
+  const where = [
+    `- Main checkout (read-only for you): ${meta.repo || "(unknown)"}`,
+    `- Your worktree (you're in it): ${meta.worktree || "(none)"}, branch ${meta.branch || "(none)"} from ${meta.from || "the default branch"}`,
+    "- A fresh worktree may need setup (dependencies, env files): follow the repo's AGENTS.md or CLAUDE.md; copy env files by name, never print them.",
+    ...(ident ? [ident] : []),
+    "",
+    memory.block(projects.of(run, meta)),
+  ].join("\n");
+  const auto = fill(automationBlock(project), { USER });
+  return `${fill(read("worker.md"), { USER, BRIDGE, TASK_ID: run.runId, REPORT: p.report, BRIEF: p.brief, ARTIFACTS: path.join(p.dir, "artifacts"), WHERE: where }).trimEnd()}\n\n${auto ? `${auto}\n` : ""}${house}`;
+}
+
+/** The orchestrator's relay line (server/relay.js) and its project's switch. */
+const relayLine = (on) => relay.line(on, { user: env.slackUserName });
+const relayOf = (run) => !!(projects.get(run.project || projects.DEFAULT) || {}).relay;
+
+/* ------------------------------------------------------- orchestrator roster */
+
+/** The sessions an orchestrator sees, compact, for its system prompt; the
+ *  full list (TL;DRs too) goes next to it, `data/tasks/<id>.sessions.md`. */
+function orchestratorRoster(run) {
+  const { sessions, scope } = roster.forOrchestrator(run, { isRunning });
+  try {
+    fs.mkdirSync(tasks.DIR, { recursive: true });
+    fs.writeFileSync(rosterFile(run.runId), roster.markdown(sessions, { scope, bridge: BRIDGE }) + "\n");
+  } catch {}
+  return roster.markdown(sessions, { scope, bridge: BRIDGE, compact: true });
+}
+const rosterFile = (runId) => path.join(tasks.DIR, `${runId}.sessions.md`);
+
+/** The prompt rows of every session the orchestrator sees, to diff turn to turn. */
+function rosterRows(run) {
+  const { sessions, scope } = roster.forOrchestrator(run, { isRunning });
+  return roster.rows(sessions, { scope });
+}
+
+/** A note Bridge adds to a message: before it, or after a slash command,
+ *  which only runs when it opens the message. */
+const lead = (prompt, note) => (!note ? prompt : /^\/[\w:.-]+/.test(prompt) ? `${prompt}\n\n${note}` : `${note}\n\n${prompt}`);
+
+/** The orchestrator's line for MCP servers it doesn't load. */
+const MCP_OFF = "MCP tools are off in this chat (Settings › Servers): hand anything that needs one (Slack, Linear, Datadog, a browser) to a worker.";
+const mcpLabel = (p) => (p === "none" ? "none" : p === "all" || !Array.isArray(p) ? "all of yours" : p.join(", ") || "none");
+
+
+// Compaction can drop the opening instructions. Remind the orchestrator on
+// user turns only, including those delivered to an already open process.
+const routingLine = (role, sender) =>
+  role === "orchestrator" && sender === "user"
+    ? `(Bridge: Handle quick questions and decisions here. Code edits, tests, long jobs: ${BRIDGE} spawn, never subagents. Use followup for existing owners.)`
+    : "";
+
+/**
+ * How long a resumed Claude turn waits for its MCP servers before its first
+ * request (CLAUDE_CODE_MCP_STARTUP_WAIT_MS; harness `mcpWaitSec`). A headless
+ * stream-json session otherwise sends it before they connect: their tools are
+ * dropped, then re-added with their schemas and instructions, and both notices
+ * stay in the context for good, every turn. Fresh sessions have nothing to drop.
+ */
+function mcpWaitMs(role, config, project = "") {
+  const policy = mcpPolicy(role, config, project);
+  if (policy === "none" || (Array.isArray(policy) && !policy.length)) return 0;
+  return Math.max(0, Math.round(Number(harnessOf(config).mcpWaitSec) || 0)) * 1000;
+}
+
+/** The environment every session runs in, whichever agent it is. */
+function sessionEnv(run, role) {
+  const project = projects.get(projectOf(run));
+  // `claude` and uvx (which some MCP servers are spawned through) live outside
+  // launchd's default PATH: see EXTRA_PATH in .env.
+  return env.childEnv({
+    // The project's GitHub account: commit identity, gh and https pushes on its token.
+    ...accounts.sessionEnv(project && project.github),
+    // What bin/bridge and the guard hook key on. BRIDGE_GUARD marks the
+    // session as one Bridge launched, under its guard.
+    BRIDGE_ROLE: role,
+    BRIDGE_TASK_ID: run.runId,
+    BRIDGE_PROJECT: projectOf(run),
+    BRIDGE_REPORT: role === "orchestrator" ? "" : tasks.paths(run.runId).report,
+    BRIDGE_GUARD: "1",
+    BRIDGE_URL: `http://127.0.0.1:${env.port}`,
+    BRIDGE_DATA_DIR: env.dataDir,
+  });
+}
+
+/** POSIX single-quoting, so a path with a space (or worse) in it survives the
+ *  trip through `cd`. */
+function shellQuote(s) {
+  const str = String(s);
+  return /^[A-Za-z0-9_@%+=:,./-]+$/.test(str) ? str : `'${str.replace(/'/g, `'\\''`)}'`;
+}
+
+/**
+ * Where this chat's session actually lives on disk.
+ *
+ * Claude Code files a session under the directory it was started in, so
+ * `--resume` only finds it again from that same cwd. The chat's *current*
+ * repo pick is the wrong answer whenever you changed it after the first job
+ * ran — what matters is where the session was minted. Every job stamps its
+ * workdir onto the message it wrote, so take the first one and fall back to
+ * the current pick for a chat that has never run anything.
+ */
+function sessionWorkdir(run) {
+  const first = (run.messages || []).find((m) => m.role === "assistant" && m.workdir);
+  if (first && fs.existsSync(first.workdir)) return first.workdir;
+  return resolveWorkdir(run);
+}
+
+/**
+ * The command that reopens this chat where it left off — as a string you can
+ * paste, which is also what gets handed to the terminal.
+ *
+ * Deliberately *not* `--dangerously-skip-permissions`, even though that is how
+ * the chat's own jobs run: in a terminal you are sitting there to answer the
+ * prompts, and silently inheriting the skip flag would make a button labelled
+ * "open in terminal" more dangerous than it reads. Model, effort, fast mode,
+ * context window and the role's MCP servers do carry over — those are what
+ * the chat is, rather than what it is allowed to do. The other agents resume
+ * their own session as it is.
+ */
+function terminalCommand(run, config) {
+  const opts = store.jobOpts(config, run);
+  const agent = opts.agent || "claude";
+  if (agent !== "claude") {
+    const workdir = resolveWorkdir(run);
+    const id = (run.agentSessions || {})[agent] || "";
+    const argv = { codex: ["codex", ...(id ? ["resume", id] : [])], cursor: ["cursor-agent", ...(id ? ["--resume", id] : [])], devin: ["devin", "-c"] }[agent];
+    return { workdir, resumed: !!id || agent === "devin", command: `cd ${shellQuote(workdir)} && ${argv.map(shellQuote).join(" ")}` };
+  }
+  const tuned = claudeTune(opts);
+  const argv = ["claude", "--model", tuned.model, "--settings", sessionSettings(roleOf(run), config, projectOf(run), { fast: tuned.fast, compact: tuned.compact })];
+  if (tuned.effort) argv.push("--effort", tuned.effort);
+  // No session yet means no job has ever run here — open a fresh one in the
+  // right repo rather than failing on a `--resume` of nothing. A retry or
+  // fork whose cut copy hasn't run yet has none either.
+  const sid = run.resumeAt ? "" : run.sessionId;
+  if (sid) argv.push("--resume", sid);
+
+  const workdir = sessionWorkdir(run);
+  // What the guard tells this task's own report from the rest of the data folder by.
+  const vars = `BRIDGE_TASK_ID=${shellQuote(run.runId)} BRIDGE_DATA_DIR=${shellQuote(env.dataDir)}`;
+  return {
+    workdir,
+    resumed: !!sid,
+    command: `cd ${shellQuote(workdir)} && ${vars} ${argv.map(shellQuote).join(" ")}`,
+  };
+}
+
+module.exports = {
+  ROOT,
+  BRIDGE,
+  policyVerdict,
+  covered,
+  workingMode,
+  startMode,
+  agentMode,
+  resolveWorkdir,
+  permissionArgs,
+  tuneOf,
+  modeLine,
+  roleOf,
+  mcpPolicy,
+  sessionSettings,
+  fill,
+  projectOf,
+  systemPrompt,
+  relayLine,
+  relayOf,
+  orchestratorRoster,
+  rosterRows,
+  lead,
+  MCP_OFF,
+  mcpLabel,
+  routingLine,
+  mcpWaitMs,
+  sessionEnv,
+  terminalCommand,
+};

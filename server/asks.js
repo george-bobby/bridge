@@ -3,7 +3,7 @@
  * Claude Code's AskUserQuestion and ExitPlanMode (Codex's and Devin's arrive
  * as those, server/agents.js) and Cursor's askQuestion and createPlan.
  *
- * Lifted from a call's whole input as it arrives (jobs.js), never from the
+ * Lifted from a call's whole input as it arrives (stream.js), never from the
  * `raw` a step keeps, which stops at 4,000 characters: a plan runs to tens of
  * thousands, and a cut one no longer parses.
  *
@@ -15,7 +15,7 @@
  * that starts first (a message you typed, a relaunch) settles the group as
  * moved on: an old plan never comes back.
  *
- * Pure: jobs.js reads and writes the run around it.
+ * Pure: jobs.js and stream.js read and write the run around it.
  */
 
 const relay = require("./relay");

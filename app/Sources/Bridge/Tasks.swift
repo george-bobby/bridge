@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-// A session's subagents and background commands (server/jobs.js folds
+// A session's subagents and background commands (server/stream.js folds
 // Claude's task_* events into each message's `tasks`): the strip over the
 // composer, its list, a card in the transcript where each one started, and
 // a tab per task with the subagent's own steps or the command's live output.

@@ -5,7 +5,7 @@ import AppKit
 // local session logs and prices them). Which MCP servers Bridge's sessions
 // load (harness `mcp`) is the top of Settings › Servers, drawn from here. The
 // token savers are Settings › Tokens (Savers.swift).
-// Server: server/tokens.js, server/jobs.js.
+// Server: server/tokens.js, server/stream.js.
 
 struct TokensSettings: View {
     let q: String
