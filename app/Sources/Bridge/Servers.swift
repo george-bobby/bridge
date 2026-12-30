@@ -27,7 +27,6 @@ struct MCPServer: Identifiable, Hashable {
     var editable: Bool { j["editable"].bool }
     var removable: Bool { j["removable"].bool }
     var toggleable: Bool { j["toggleable"].bool }
-    var sharedWith: [AgentKind] { j["sharedWith"].array.map { AgentKind.of($0.string) } }
     var note: String { j["note"].string }
     var status: String { j["status"].string }
     var error: String { j["error"].string }
@@ -50,6 +49,7 @@ struct MCPServer: Identifiable, Hashable {
     var group: String {
         switch scope {
         case "project": return "In this project"
+        case "imported": return "From other tools"
         case "plugin": return "From plugins"
         case "claudeai": return "claude.ai connectors"
         default: return "Yours"
@@ -151,14 +151,10 @@ final class MCPStore: ObservableObject {
         lists[k] = .obj(o)
     }
 
-    /// A switch not yet saved shows as asked, whatever an earlier read says,
-    /// in the agents that share its file too.
+    /// A switch not yet saved shows as asked, whatever an earlier read says.
     private func pending(_ out: JSON, _ agent: AgentKind) -> JSON {
         guard !wanted.isEmpty else { return out }
-        func asked(_ r: JSON) -> Bool? {
-            let n = r["name"].string
-            return wanted["\(agent.rawValue)|\(n)"] ?? r["sharedWith"].array.lazy.compactMap { self.wanted["\($0.string)|\(n)"] }.first
-        }
+        func asked(_ r: JSON) -> Bool? { wanted["\(agent.rawValue)|\(r["name"].string)"] }
         var o = out.object
         guard let arr = o["servers"]?.array, arr.contains(where: { asked($0) != nil }) else { return out }
         o["servers"] = .arr(arr.map { r in
@@ -218,20 +214,17 @@ final class MCPStore: ObservableObject {
     /// Tools are per server and per folder: a repo can override a server.
     static func toolKey(_ s: MCPServer, _ run: String?) -> String { "\(s.id)|\(run ?? "")" }
 
-    /// The switch moves at once, on this row and on the same server in the
-    /// agents that load its file; only this row is sent, the latest click
-    /// last, and a refusal shows the row as the server has it.
+    /// The switch moves its own row at once; only this row is sent, the
+    /// latest click last, and a refusal shows the row as the server has it.
     func setEnabled(_ s: MCPServer, _ on: Bool, run: String?, model: AppModel) async {
         wanted[s.id] = on
         switches[s.id, default: 0] += 1
-        // Each agent's own row before this click (shared rows can differ): a failed save and reread puts it back.
-        let before = Dictionary(uniqueKeysWithValues: ([s.agent] + s.sharedWith).map { a in (a, list(a, run: run)["servers"].array.first { $0["name"].string == s.name }) })
-        for a in [s.agent] + s.sharedWith {
-            patch(Self.key(a, run), s.name) { row in
-                row["enabled"] = .bool(on)
-                row["status"] = .str(on ? "unknown" : "disabled")
-                row["checking"] = .bool(on)
-            }
+        // The row before this click: a failed save and reread puts it back.
+        let before = list(s.agent, run: run)["servers"].array.first { $0["name"].string == s.name }
+        patch(Self.key(s.agent, run), s.name) { row in
+            row["enabled"] = .bool(on)
+            row["status"] = .str(on ? "unknown" : "disabled")
+            row["checking"] = .bool(on)
         }
         // One on its way sends this click when it's back.
         guard sending.insert(s.id).inserted else { return }
@@ -250,11 +243,11 @@ final class MCPStore: ObservableObject {
         sending.remove(s.id)
         if let refused { model.say("Couldn't turn \(s.name) \(refused.on ? "on" : "off") for \(s.agent.label): \(refused.why)", bad: true) }
         else if saved != s.enabled { model.say(saved ? "Turned on \(s.name) for \(s.agent.label)" : "Turned off \(s.name) for \(s.agent.label)") }
-        for a in [s.agent] + s.sharedWith where !(await load(a, run: run)) {
+        if !(await load(s.agent, run: run)) {
             // Neither saved nor reread (the server's gone): the row as the server last had it, not checking.
-            patch(Self.key(a, run), s.name) { row in
+            patch(Self.key(s.agent, run), s.name) { row in
                 // Only what the switch changed: an edit saved meanwhile keeps its fields.
-                if saved == s.enabled, let b = before[a] ?? nil {
+                if saved == s.enabled, let b = before {
                     row["enabled"] = b["enabled"]
                     row["status"] = b["status"]
                 } else {
@@ -282,7 +275,7 @@ final class MCPStore: ObservableObject {
     }
 
     func remove(_ s: MCPServer, model: AppModel) async {
-        guard confirm("Remove \(s.name) from \(s.agent.label)?", s.sharedWith.isEmpty ? "It's deleted from \(s.source)." : "It's deleted from \(s.source), which \(s.sharedWith.map(\.label).joined(separator: " and ")) loads too.", button: "Remove", destructive: true) else { return }
+        guard confirm("Remove \(s.name) from \(s.agent.label)?", "It's deleted from \(s.source).", button: "Remove", destructive: true) else { return }
         busy.insert(s.id)
         defer { busy.remove(s.id) }
         await model.act {
@@ -376,8 +369,8 @@ struct ScopeChips: View {
         HStack(spacing: 4.z) {
             if server.scope == "local" { Chip(text: "This project") }
             if server.scope == "project" { Chip(text: "Repo file") }
-            if !server.sharedWith.isEmpty {
-                Chip(text: "Shared with \(server.sharedWith.map(\.label).joined(separator: ", "))", icon: "link")
+            if server.scope == "imported" {
+                Chip(text: server.source, icon: "arrow.down.left")
                     .help(server.note)
             }
         }
@@ -604,7 +597,7 @@ struct AgentServers: View {
     var body: some View {
         let l = store.list(agent)
         let servers = store.servers(agent).filter { Prefs.hit(q, $0.name, $0.line, $0.source, agent.label, "mcp server tools") }
-        let groups = ["Yours", "In this project", "From plugins", "claude.ai connectors"]
+        let groups = ["Yours", "In this project", "From other tools", "From plugins", "claude.ai connectors"]
         VStack(alignment: .leading, spacing: 0) {
             if q.isEmpty, let err = store.error(agent) {
                 LoadError(title: "Couldn't load the servers", message: err) { Task { await store.load(agent, refresh: true) } }.padding(.bottom, 28.z)
@@ -627,6 +620,7 @@ struct AgentServers: View {
     func blurb(_ g: String) -> String {
         switch g {
         case "In this project": return "Checked into the repo; edit the file to change them"
+        case "From other tools": return "\(agent.label) also loads these from other tools' configs. Turning one off or editing it writes \(agent.label)'s own entry, so the change is \(agent.label)'s alone"
         case "From plugins": return agent == .devin ? "Installed with Devin plugins. Turning one off adds an override to ~/.config/devin/mcp_config.json" : "Installed with \(agent.label) plugins"
         case "claude.ai connectors": return "Connected on claude.ai. On/off applies to this project"
         default: return agent == .claude || agent == .cursor ? "Turning one off moves it out of \(agent.label)'s config until you turn it back on" : ""
@@ -874,7 +868,7 @@ struct MCPEditor: View {
 
     var header: some View {
         SheetHeader(icon: "puzzlepiece.extension", title: editing.map { "Edit \($0.name)" } ?? "Add an MCP server",
-                    detail: editing?.source ?? "Written to each agent's own config") { model.mcpSheet = nil }
+                    detail: editing.map { $0.scope == "imported" ? "Saved as \($0.agent.label)'s own copy, over \($0.source)" : $0.source } ?? "Written to each agent's own config") { model.mcpSheet = nil }
     }
 
     var fields: some View {

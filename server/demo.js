@@ -1404,8 +1404,8 @@ const MCP_TOOLS = {
 };
 const mcpServer = (agent, name, o) => ({
   name, agent, type: o.url ? "http" : "stdio", command: o.command || "", args: o.args || [], envKeys: o.envKeys || [], cwd: "", url: o.url || "", headerKeys: o.headerKeys || [], bearerEnv: "",
-  scope: o.scope || "user", source: o.source, enabled: o.enabled !== false, editable: o.editable !== false, removable: o.editable !== false, toggleable: o.toggleable !== false,
-  sharedWith: o.sharedWith || [], note: o.note || "", status: o.enabled === false ? "disabled" : o.status || "connected", error: o.error || "", serverInfo: null,
+  scope: o.scope || "user", source: o.source, enabled: o.enabled !== false, editable: o.editable !== false, removable: o.removable ?? o.editable !== false, toggleable: o.toggleable !== false,
+  note: o.note || "", status: o.enabled === false ? "disabled" : o.status || "connected", error: o.error || "", serverInfo: null,
   toolCount: MCP_TOOLS[o.tools] ? MCP_TOOLS[o.tools].length : null, tools: MCP_TOOLS[o.tools] ? MCP_TOOLS[o.tools].map((t) => ({ name: t.name, readOnly: t.readOnly, destructive: t.destructive })) : null, disabledTools: [], checkedAt: Date.now(), checking: false,
   tokens: agent === "claude" && MCP_TOOLS[o.tools] ? require("./mcp").toolTokens(name, MCP_TOOLS[o.tools]) : null,
 });
@@ -1424,17 +1424,17 @@ const mcpState = {
     mcpServer("codex", "postgres", { command: "uvx", args: ["mcp-postgres", "--read-only"], envKeys: ["DATABASE_URL"], source: "~/.codex/config.toml", enabled: false }),
   ],
   cursor: [
-    mcpServer("cursor", "linear", { url: "https://mcp.linear.app/mcp", source: "~/.cursor/mcp.json", status: "signed-in", tools: "linear", sharedWith: ["devin"] }),
-    mcpServer("cursor", "playwright", { command: "npx", args: ["@playwright/mcp@latest"], source: "~/.cursor/mcp.json", tools: "playwright", sharedWith: ["devin"] }),
-    mcpServer("cursor", "sentry", { url: "https://mcp.sentry.dev/mcp", source: "~/.cursor/mcp.json", status: "failed", error: "couldn't reach mcp.sentry.dev (ENOTFOUND)", sharedWith: ["devin"] }),
+    mcpServer("cursor", "linear", { url: "https://mcp.linear.app/mcp", source: "~/.cursor/mcp.json", status: "signed-in", tools: "linear" }),
+    mcpServer("cursor", "playwright", { command: "npx", args: ["@playwright/mcp@latest"], source: "~/.cursor/mcp.json", tools: "playwright" }),
+    mcpServer("cursor", "sentry", { url: "https://mcp.sentry.dev/mcp", source: "~/.cursor/mcp.json", status: "failed", error: "couldn't reach mcp.sentry.dev (ENOTFOUND)" }),
   ],
   devin: [
-    mcpServer("devin", "linear", { url: "https://mcp.linear.app/mcp", scope: "shared", source: "~/.cursor/mcp.json", status: "needs-auth", tools: "linear", sharedWith: ["cursor"], note: "Devin loads this from Cursor's ~/.cursor/mcp.json: changes apply to Cursor too" }),
-    mcpServer("devin", "playwright", { command: "npx", args: ["@playwright/mcp@latest"], scope: "shared", source: "~/.cursor/mcp.json", tools: "playwright", sharedWith: ["cursor"], note: "Devin loads this from Cursor's ~/.cursor/mcp.json: changes apply to Cursor too" }),
+    mcpServer("devin", "linear", { url: "https://mcp.linear.app/mcp", scope: "imported", source: "~/.cursor/mcp.json", status: "needs-auth", tools: "linear", removable: false, note: "Devin imports this from ~/.cursor/mcp.json. Turning it off or editing it writes Devin's own entry in ~/.config/devin/mcp_config.json, for Devin only" }),
+    mcpServer("devin", "playwright", { command: "npx", args: ["@playwright/mcp@latest"], scope: "imported", source: "~/.cursor/mcp.json", tools: "playwright", removable: false, note: "Devin imports this from ~/.cursor/mcp.json. Turning it off or editing it writes Devin's own entry in ~/.config/devin/mcp_config.json, for Devin only" }),
     mcpServer("devin", "github", { url: "https://api.githubcopilot.com/mcp/", scope: "plugin", source: "Plugin github", editable: false, tools: "github", note: "From a Devin plugin. Disabling adds an override to ~/.config/devin/mcp_config.json" }),
   ],
 };
-const MCP_FILES = { claude: ["~/.claude.json"], codex: ["~/.codex/config.toml"], cursor: ["~/.cursor/mcp.json"], devin: ["~/.config/devin/mcp_config.json", "~/.cursor/mcp.json"] };
+const MCP_FILES = { claude: ["~/.claude.json"], codex: ["~/.codex/config.toml"], cursor: ["~/.cursor/mcp.json"], devin: ["~/.config/devin/mcp_config.json"] };
 const MCP_LABEL = { claude: "Claude", codex: "Codex", cursor: "Cursor", devin: "Devin" };
 const mcpFind = (agent, name) => {
   const s = (mcpState[agent] || []).find((x) => x.name === name);
