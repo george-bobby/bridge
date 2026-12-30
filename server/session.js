@@ -9,6 +9,7 @@
 const { execFileSync } = require("child_process");
 const path = require("path");
 const fs = require("fs");
+const os = require("os");
 const projects = require("./projects");
 const accounts = require("./accounts");
 const agents = require("./agents");
@@ -362,12 +363,36 @@ function mcpWaitMs(role, config, project = "") {
   return Math.max(0, Math.round(Number(harnessOf(config).mcpWaitSec) || 0)) * 1000;
 }
 
+const MISE_FILES = ["mise.toml", ".mise.toml", "mise.local.toml", ".mise.local.toml", "mise/config.toml", ".mise/config.toml", ".config/mise.toml", ".config/mise/config.toml", ".tool-versions"];
+// Only the repo's own pins: a global one would replace nvm's node in a repo
+// whose mise config never named node.
+const MISE_NO_FILE = path.join(os.devNull, "mise.toml");
+
+/** The folders of the node, pnpm and yarn a mise config pins for `dir`, or []
+ *  where no mise config sits between it and your home. Ahead of PATH, they beat
+ *  nvm's node, whose corepack shims fetch a pnpm of their own (a shell that
+ *  never runs mise's activate hook, like Claude Code's, keeps nvm's). */
+function misePaths(dir) {
+  const home = os.homedir();
+  for (let d = path.resolve(dir); d !== home && d !== path.dirname(d); d = path.dirname(d)) {
+    if (!MISE_FILES.some((f) => fs.existsSync(path.join(d, f)))) continue;
+    try {
+      const out = execFileSync("mise", ["bin-paths", "node", "pnpm", "yarn"], { cwd: dir, env: env.childEnv({ MISE_GLOBAL_CONFIG_FILE: MISE_NO_FILE, MISE_SYSTEM_CONFIG_FILE: MISE_NO_FILE }), encoding: "utf8", timeout: 5000, stdio: ["ignore", "pipe", "ignore"] });
+      return out.split("\n").filter((p) => path.isAbsolute(p));
+    } catch {
+      return [];
+    }
+  }
+  return [];
+}
+
 /** The environment every session runs in, whichever agent it is. */
-function sessionEnv(run, role) {
+function sessionEnv(run, role, workdir = resolveWorkdir(run)) {
   const project = projects.get(projectOf(run));
   // `claude` and uvx (which some MCP servers are spawned through) live outside
   // launchd's default PATH: see EXTRA_PATH in .env.
   return env.childEnv({
+    PATH: [...misePaths(workdir), env.childPath()].join(":"),
     // The project's GitHub account: commit identity, gh and https pushes on its token.
     ...accounts.sessionEnv(project && project.github),
     // What bin/bridge and the guard hook key on. BRIDGE_GUARD marks the
