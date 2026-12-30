@@ -21,7 +21,7 @@ struct ChangesView: View {
     @StateObject private var busy = Box("")
     @StateObject private var collapsed = Box(Set<String>())
     @StateObject private var failed = Box("")
-    /// Snapshots (App.swift `changes-<kind>`): the written file with this extension opens first.
+    /// Snapshots (App.swift `changes-<ext>`): the written file with this extension opens first.
     @MainActor static var snapshotPick: String?
 
     var body: some View {

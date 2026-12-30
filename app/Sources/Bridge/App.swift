@@ -170,7 +170,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 if name == "terminal", case .session(let id) = route { model.openTerminalTab(id) }
                 if name == "changes", case .session(let id) = route { model.panes = [Pane(run: id)]; model.focusedPane = 0; model.open(id); model.showTab("changes", of: id) }
                 if name.hasPrefix("changes-"), case .session(let id) = route {
-                    // A fresh Changes tab, which previews the written file of that kind first.
+                    // A fresh Changes tab, which previews the written file with that extension first.
                     model.route = .home
                     try? await Task.sleep(nanoseconds: 300_000_000)
                     ChangesView.snapshotPick = String(name.dropFirst(8))
