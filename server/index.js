@@ -1592,8 +1592,26 @@ jobs.resumeHeld();
 harness.start();
 require("./schedules").start();
 require("./upgrades").start();
-setInterval(pollFiles, 1500).unref();
-pollFiles();
+// What only the files say (the config changed, a memory proposal arrived, a
+// restart is pending) is noticed by looking. With no app stream open and no
+// turn running there is nobody to tell, so the look goes to once every ten
+// seconds; an app connecting or a turn starting puts it back to every 1.5s
+// at once.
+const FILES_FAST = 1500, FILES_SLOW = 10000;
+let filesTimer = null;
+function pollFilesLoop() {
+  pollFiles();
+  const busy = bus.watching() || jobs.runningIds().length > 0;
+  filesTimer = setTimeout(pollFilesLoop, busy ? FILES_FAST : FILES_SLOW);
+  filesTimer.unref();
+}
+const pollFilesNow = () => {
+  clearTimeout(filesTimer);
+  pollFilesLoop();
+};
+bus.onLive(pollFilesNow);
+jobs.events.on("start", pollFilesNow);
+pollFilesLoop();
 
 // Almost always means a dashboard from an earlier terminal is still alive —
 // it survives the shell that started it. Say so instead of dumping a stack.

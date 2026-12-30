@@ -15,6 +15,9 @@ extension AppModel {
         events.start({ [weak self] name, data in self?.handle(name, data) }, onConnect: { [weak self] up in
             guard let self else { return }
             self.connected = up
+            // A lost server leaves `running` as it was, so let the display
+            // sleep again until the next state says a turn is really running.
+            if !up { Awake.working(false) }
             if up {
                 self.everConnected = true
                 self.startedServer = false
@@ -30,13 +33,19 @@ extension AppModel {
         })
         Task {
             while true {
-                try? await Task.sleep(for: .seconds(5))
+                try? await Task.sleep(for: .seconds(Power.beat))
                 pollDue()
             }
         }
-        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.pollDue() }
+        // Coming back catches up without waiting for the next beat: the app
+        // came to the front, a window came back on screen, or the Mac left
+        // Low Power Mode, cooled down or went back on mains.
+        for name in [NSApplication.didBecomeActiveNotification, NSApplication.didChangeOcclusionStateNotification, .NSProcessInfoPowerStateDidChange, ProcessInfo.thermalStateDidChangeNotification] {
+            NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
+                Task { @MainActor in self?.pollDue() }
+            }
         }
+        watchMemory()
     }
 
     // MARK: polling
@@ -54,14 +63,24 @@ extension AppModel {
     }
 
     /// Reads every feed that's due, never while no Bridge window is on screen.
-    /// A failing feed waits twice as long per failure (up to 16×). Runs every
-    /// few seconds and when Bridge comes to the front, so coming back catches
-    /// up on whatever went stale.
+    /// A failing feed waits twice as long per failure (up to 16×), and a Mac
+    /// on battery, hot or left alone waits longer still (`Power.factor`).
+    /// Runs every few seconds and when Bridge comes to the front, a window
+    /// comes back or the Mac's power changes, so coming back catches up on
+    /// whatever went stale.
     func pollDue() {
-        guard NSApp.occlusionState.contains(.visible) else { return }
-        let now = Date()
+        guard Power.onScreen else {
+            // Hidden for five minutes: the chats held for switching back to
+            // are worth nothing until a window returns, and a long transcript
+            // is tens of megabytes. Opening one reads it again.
+            if hiddenSince == nil { hiddenSince = Date() }
+            if Date().timeIntervalSince(hiddenSince ?? Date()) > 300 { dropCachedRuns() }
+            return
+        }
+        hiddenSince = nil
+        let now = Date(), slower = Power.factor
         for (feed, every) in Self.pollEvery where polled(feed) {
-            let wait = every * Double(1 << min(failures[feed] ?? 0, 4))
+            let wait = every * slower * Double(1 << min(failures[feed] ?? 0, 4))
             guard now.timeIntervalSince(readAt[feed] ?? .distantPast) >= wait else { continue }
             readAt[feed] = now
             Task {
