@@ -487,7 +487,7 @@ struct TaskHeader: View {
 
     func stat(_ label: String, _ value: String) -> some View {
         VStack(alignment: .leading, spacing: 3.z) {
-            Text(label.uppercased()).font(T.ui(10, .semibold)).tracking(0.4).foregroundStyle(T.text3)
+            Text(label.uppercased()).font(T.ui(10.5, .semibold)).tracking(0.4).foregroundStyle(T.text3)
             Text(value).font(T.ui(13, .medium)).foregroundStyle(T.text).monospacedDigit().lineLimit(1).minimumScaleFactor(0.85)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -662,7 +662,7 @@ struct SectionTitle: View {
     var count: Int? = nil
     var body: some View {
         HStack(spacing: 6.z) {
-            Text(text.uppercased()).font(T.ui(10.5, .semibold)).tracking(0.5).foregroundStyle(T.text3)
+            Text(text.uppercased()).font(T.ui(10.5, .semibold)).tracking(0.4).foregroundStyle(T.text3)
             if let count, count > 0 { Text(verbatim: "\(count)").font(T.ui(10.5)).foregroundStyle(T.text3.opacity(0.8)).monospacedDigit() }
         }
     }

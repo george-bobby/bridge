@@ -503,7 +503,7 @@ struct VersionPicker: View {
         Menu {
             ForEach(page.versions.reversed(), id: \.n) { v in
                 Button { page.pick(v.n) } label: {
-                    if v.n == n { Label("Version \(v.n)", systemImage: "checkmark") } else { Text("Version \(v.n)") }
+                    if v.n == n { Label("Version \(String(v.n))", systemImage: "checkmark") } else { Text(verbatim: "Version \(v.n)") }
                     Text(v.n == latest ? (v.editing ? "Latest, being edited" : "Latest") : "Kept \(ArtifactPage.Version.since(v.ts))")
                 }
             }

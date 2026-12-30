@@ -86,8 +86,7 @@ struct ArchiveSheet: View {
                             .font(T.ui(12)).foregroundStyle(T.text2).fixedSize(horizontal: false, vertical: true)
                     }
                     .padding(10.z)
-                    .background(RoundedRectangle(cornerRadius: 8.z, style: .continuous).fill(T.orange.opacity(0.1)))
-                    .overlay(RoundedRectangle(cornerRadius: 8.z, style: .continuous).stroke(T.orange.opacity(0.3), lineWidth: 1))
+                    .warningBox(radius: 8)
                 } else {
                     Text(verbatim: "The branch\(ask.branch.isEmpty ? "" : " \(ask.branch)") stays.").font(T.ui(12)).foregroundStyle(T.text3).padding(.leading, 22.z)
                 }
