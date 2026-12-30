@@ -859,8 +859,8 @@ function watchesPr(m) {
 /**
  * What the last look at the watched PRs found, for the app's background
  * strip (`watching`): runId -> [{ url, number, title, checks, counts, review,
- * auto }], one per open PR (`missing`: not in the feed), when (`at`, ms),
- * and why it couldn't read the feed (`error`).
+ * auto }], one per PR the feed has open (the ones a look can wake it on),
+ * when (`at`, ms), and why it couldn't read the feed (`error`).
  */
 let prWatch = { at: 0, error: "", runs: {} };
 
@@ -887,7 +887,6 @@ async function checkPrs() {
       const auto = wakesOn(m);
       for (const url of prsOf(m)) {
         const pr = byUrl.get(norm(url));
-        if (!pr) (runs[m.id] = runs[m.id] || []).push({ url, number: Number((/\/pull\/(\d+)/.exec(url) || [])[1]) || 0, title: "", checks: "", counts: {}, review: null, auto, missing: true });
         if (!pr || pr.state !== "OPEN") continue;
         (runs[m.id] = runs[m.id] || []).push({ url, number: pr.number, title: pr.title || "", checks: pr.checks || "", counts: pr.checkCounts || {}, review: pr.lastReview || null, auto });
         const r = wake.look(pr, prior[norm(url)]);

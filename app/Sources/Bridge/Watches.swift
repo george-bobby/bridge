@@ -89,7 +89,6 @@ extension Watch {
     }
 
     static func prStatus(_ j: JSON) -> String {
-        if j["missing"].bool { return "Not in your GitHub feed yet" }
         let c = j["counts"]
         let total = c["pass"].int + c["fail"].int + c["pending"].int + c["skipped"].int
         let checks: String

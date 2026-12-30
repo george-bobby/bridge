@@ -336,7 +336,7 @@ struct TaskListPanel: View {
     @ViewBuilder func watching(_ watches: [Watch]) -> some View {
         if !watches.isEmpty { SectionLabel(text: "Bridge is watching", count: watches.count) }
         ForEach(watches) { w in WatchRow(watch: w, scope: runId, dismiss: dismiss) }
-        if model.running.contains(runId) && !watches.contains(where: { $0.kind == .stuck && $0.runId == runId }) {
+        if model.inTurn(runId) && !watches.contains(where: { $0.kind == .stuck && $0.runId == runId }) {
             Label("While a turn runs, Bridge flags it after 20 min without output (60 while a tool runs) or 3 hours in all.", systemImage: "eye")
                 .font(T.ui(11.5)).foregroundStyle(T.text3)
                 .fixedSize(horizontal: false, vertical: true)
