@@ -80,7 +80,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             if let s = model.sessions.first(where: { $0.id.contains("web-131") }) { pages += ["tools", "tools-open", "tools-full"].map { ($0, .session(s.id)) } }
             if let s = model.sessions.first(where: { $0.id.contains("1732530002") }) { pages.append(("tools-live", .session(s.id))) }
             // What Bridge watches (Watches.swift): the Apple Pay chat's PR, its strip's list open; then its orchestrator's, the project's.
-            if let s = model.sessions.first(where: { $0.id == chat }) ?? model.sessions.first(where: { $0.id.contains("web-124") }) { pages += [("watches", .session(s.id)), ("watches-panel", .session(s.id))] }
+            let watched: Session? = model.sessions.first { $0.id == chat } ?? model.sessions.first { $0.id.contains("web-124") }
+            if let id = watched?.id {
+                let route: Route = .session(id)
+                pages += [("watches", route), ("watches-panel", route)]
+            }
             // Decisions over the composer (Decide.swift): Cursor's questions left after its turn, then picked and
             // reviewed, folded, and in the first of three panes; its plan alone, open; the rate-limit report's question.
             if let s = model.sessions.first(where: { $0.id.contains("web-135") }) { pages += ["decide", "decide-review", "decide-folded", "decide-narrow"].map { ($0, .session(s.id)) } }
@@ -122,7 +126,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 if name == "preview", case .session(let id) = route, let s = model.sessions.first(where: { $0.id == id }), let p = model.previews(for: s).first {
                     model.openPreview(p.url, run: id); model.openPreview(p.url, run: id)   // twice: the second reuses the tab
                 }
-                if name.hasPrefix("split") || name.hasPrefix("messages") || name.hasPrefix("panel") || name.hasPrefix("artifact") || name.hasPrefix("tools") || name == "tasks" || name.hasPrefix("watches") || name.hasPrefix("project-"), case .session(let id) = route { model.panes = [Pane(run: id)]; model.focusedPane = 0 }
+                let onePane: Bool = name == "tasks" || ["split", "messages", "panel", "artifact", "tools", "watches", "project-"].contains { (p: String) -> Bool in name.hasPrefix(p) }
+                if onePane, case .session(let id) = route { model.panes = [Pane(run: id)]; model.focusedPane = 0 }
                 let full = name == "tools-full" ? true : name.hasPrefix("tools") ? false : inFull
                 if model.toolsInFull != full { model.toolsInFull = full }
                 // A fresh transcript, so the first fold to appear opens.
