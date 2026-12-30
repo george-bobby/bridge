@@ -18,7 +18,7 @@ The GitHub page lists your open pull requests, the reviews requested from you an
 
 - **Several accounts**: when `gh` is signed in to more than one account, the page lists the pull requests of all of them, each once, and your own show the avatar of the account that wrote them. The account menu in its header narrows it to one account for as long as the app is open; Settings › Feeds › GitHub sets the default (All accounts, or one). An account that can't be read says so in the bar above the list, and the others' pull requests still show.
 - Choose **All repos** in the header to select one or more repositories. Each repo shows its total across open PRs, reviews and merges. All five tabs and their counts follow your selection. Bridge remembers it across launches. Choose **All repos** again to clear it.
-- **Per project**: Settings › Projects sets the account a project's workers commit, push and use `gh` as, without switching your active account.
+- **Per project**: Overview › Projects sets the account a project's workers commit, push and use `gh` as, without switching your active account.
 - **Narrow window**: in a narrow window or at a high zoom, a row drops its dev server, preview and issue chips first, then shows its review as an icon; hover it for the word.
 - **Right-click a PR**: Open in GitHub, Open Session, open its preview or local dev server, or copy its link, branch or reference. On your own open PR, Ask the Orchestrator to Fix CI, Resolve Comments or Fix Conflicts; on someone else's, to Review it.
 
@@ -29,7 +29,7 @@ Create a personal API key in Linear (Settings › Security & access › Personal
 - The Linear page shows the issues assigned to you, with sub-issues as a tree, as a list or a board, with filters and display options.
 - **Start** on an issue starts a session on it in its own worktree; right-click › Start Session With picks the agent. An issue with a session links to it.
 - Pasting an issue's link on the New task page starts one too, with your instructions beside it (see [Workers and sessions](workers.md)).
-- A project can file its issues under another team, or none at all (Settings › Projects).
+- A project can file its issues under another team, or none at all (Overview › Projects).
 - A session linked to an issue shows the issue's status.
 
 ## Slack

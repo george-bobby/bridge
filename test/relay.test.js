@@ -61,7 +61,7 @@ test("relay on: hard limits are refused outright, with a reason the worker can a
 
 test("a policy relaxed to allow stays allowed with relay on", () => {
   assert.equal(check("mcp__slack__slack_send_message", {}, { ...opts(true), policy: { ...DEFAULT_POLICY, chat: "allow" } }), null);
-  // A project with auto-merge on (Settings › Projects) merges itself either way.
+  // A project with auto-merge on (Overview › Projects) merges itself either way.
   assert.equal(check("Bash", { command: "gh pr merge 5 --merge" }, { ...opts(true), auto: { merge: true } }), null);
 });
 

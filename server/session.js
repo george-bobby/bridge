@@ -185,7 +185,7 @@ const roleOf = (run) => (run && run.kind === "orchestrator" ? "orchestrator" : "
 
 /** Which of your MCP servers a role's sessions load (harness `mcp`, Settings ›
  *  MCP servers): "all", "none" or a list of names. Workers are task and Slack chats. */
-/** A role's MCP servers: its project's own pick (Settings › Projects), else Settings › Servers'. */
+/** A role's MCP servers: its project's own pick (Overview › Projects), else Settings › Servers'. */
 function mcpPolicy(role, config, project = "") {
   const key = role === "orchestrator" ? "orchestrator" : "worker";
   const own = ((project && projects.get(project)) || {}).mcp || {};

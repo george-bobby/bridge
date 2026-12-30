@@ -1,12 +1,60 @@
 import SwiftUI
 
-/// Settings › Projects, below the list: one project's settings (picked in the
-/// first section's header), then its Automation, how far its workers go on
+/// Overview › Projects: every project (its ⋯ is the sidebar's `ProjectMenu`),
+/// then one project's own settings below the list.
+struct ProjectsView: View {
+    @Environment(AppModel.self) var model
+
+    /// What finds the page in ⌘K by what's on it.
+    static let entries: [(title: String, words: String)] = [
+        ("Project settings", "project settings agent model orchestrator workers github account linear team mcp servers"),
+        ("Relay", "relay orchestrator outcomes approvals activity workers automation"),
+        ("Send completion reports to orchestrator", "send completion reports to orchestrator relay tokens cost ready for review workers"),
+        ("Automation", "automation auto merge review resolve rebase decide workers"),
+    ]
+
+    var body: some View {
+        VStack(spacing: 0) {
+            PageHeader(title: "Projects", subtitle: "\(model.projects.count)", icon: "folder") {
+                IconButton(icon: "plus", help: "Add a project") { model.addProject() }
+            }
+            ScrollView {
+                VStack(alignment: .leading, spacing: 0) {
+                    list
+                    ProjectAutomation()
+                }
+                .padding(.horizontal, 32.z).padding(.top, 28.z).padding(.bottom, 8.z)
+                .frame(maxWidth: SettingsView.column.z, alignment: .leading)
+                .frame(maxWidth: .infinity)
+            }
+            .scrollIndicators(.never)
+        }
+    }
+
+    var list: some View {
+        SSection(title: "All projects", detail: "Default holds sessions outside any repo") {
+            ForEach(model.projects) { p in row(p) }
+        }
+    }
+
+    func row(_ p: Project) -> some View {
+        SRow(title: p.name, detail: p.path, icon: AnyView(ProjectBadge(project: p, size: 24))) {
+            HStack(spacing: 6.z) {
+                Button("Open") { model.selectProject(p.id) }.buttonStyle(LButton(small: true))
+                    .help("Its latest chat, or its page, with its orchestrator")
+                MoreMenu(size: B.small) { ProjectMenu(project: p) }
+            }
+        }
+        .contextMenu { ProjectMenu(project: p) }
+    }
+}
+
+/// Projects, below the list: one project's settings (picked in the first
+/// section's header), then its Automation, how far its workers go on
 /// their own (`agents`, `auto` on /api/projects). The server renders the enabled ones into
 /// each worker's prompt; auto-merge also makes a merge routine to relay.
 struct ProjectAutomation: View {
     @Environment(AppModel.self) var model
-    let q: String
     @StateObject private var picked = Box("default")
     /// Switches flipped here, shown until the server's copy catches up.
     @StateObject private var pending = Box([String: Bool]())
@@ -58,13 +106,11 @@ struct ProjectAutomation: View {
     /// Relay (also the orchestrator panel's switch), then what workers do without asking.
     func automation(_ p: Project) -> some View {
         SSection(title: "Automation", detail: "What \(p.name)'s workers do without asking; Slack, Linear and new threads stay drafts") {
-            if Prefs.hit(q, "relay orchestrator outcomes approvals activity workers automation") {
-                SRow(title: "Relay", detail: "The orchestrator handles routine approvals. See Inbox › Activity.") {
-                    SToggle(on: Binding(get: { p.relay }, set: { v in Task { await model.setRelay(p.id, v) } }))
-                }
+            SRow(title: "Relay", detail: "The orchestrator handles routine approvals. See Inbox › Activity.") {
+                SToggle(on: Binding(get: { p.relay }, set: { v in Task { await model.setRelay(p.id, v) } }))
             }
-            if p.relay, Prefs.hit(q, "send completion reports to orchestrator relay tokens cost ready for review workers") { reportsRow(p) }
-            ForEach(Self.toggles.filter { Prefs.hit(q, $0.title, $0.detail, "automation auto merge review resolve rebase decide workers") }, id: \.key) { t in
+            if p.relay { reportsRow(p) }
+            ForEach(Self.toggles, id: \.key) { t in
                 SRow(title: t.title, detail: t.detail) {
                     SToggle(on: Binding(get: { value(p, t) }, set: { v in
                         pending.v["\(p.id).\(t.key)"] = v
@@ -89,19 +135,13 @@ struct ProjectAutomation: View {
     /// The agent and model its orchestrator and its new workers run on, each picked on its own
     /// (`agents`); a pick in its orchestrator's composer is the Orchestrator row's too.
     @ViewBuilder func agentRows(_ p: Project) -> some View {
-        if Prefs.hit(q, "project settings orchestrator agent model default claude codex cursor devin") {
-            SRow(title: "Orchestrator", detail: "Also set in its chat") { RolePicker(project: p, orchestrator: true) }
-        }
-        if Prefs.hit(q, "project settings workers agent model default claude codex cursor devin") {
-            SRow(title: "Workers", detail: "Default for new workers") { RolePicker(project: p, orchestrator: false) }
-        }
+        SRow(title: "Orchestrator", detail: "Also set in its chat") { RolePicker(project: p, orchestrator: true) }
+        SRow(title: "Workers", detail: "Default for new workers") { RolePicker(project: p, orchestrator: false) }
     }
 
     /// The MCP servers its orchestrator and workers load (Claude sessions), over Settings › Servers'.
     @ViewBuilder func mcpRows(_ p: Project) -> some View {
-        if Prefs.hit(q, "project settings mcp servers tools tokens orchestrator workers") {
-            ForEach(MCPRolesSection.roles, id: \.id) { r in mcpRow(p, r.id, title: r.id == "orchestrator" ? "Orchestrator's MCP servers" : "Workers' MCP servers") }
-        }
+        ForEach(MCPRolesSection.roles, id: \.id) { r in mcpRow(p, r.id, title: r.id == "orchestrator" ? "Orchestrator's MCP servers" : "Workers' MCP servers") }
     }
 
     func mcpRow(_ p: Project, _ role: String, title: String) -> some View {
@@ -119,21 +159,17 @@ struct ProjectAutomation: View {
 
     /// GitHub account (commits, gh and pushes) and Linear team for the project.
     @ViewBuilder func identityRows(_ p: Project) -> some View {
-        if Prefs.hit(q, "project settings github account commit push pull fetch gh default") {
-            SRow(title: "GitHub account", detail: githubDetail(p), tint: githubMissing(p) ? T.red : nil) {
-                SSelect(value: githubValue(p.j["github"]), choices: githubChoices(p)) { v in
-                    guard v != githubValue(p.j["github"]) else { return }
-                    let a = ghAccounts.first { githubValue($0) == v }
-                    let pick: Any = a.map { ["login": $0["login"].string, "host": $0["host"].string] as Any } ?? ""
-                    Task { await model.updateProject(p.id, ["github": pick]) }
-                }
+        SRow(title: "GitHub account", detail: githubDetail(p), tint: githubMissing(p) ? T.red : nil) {
+            SSelect(value: githubValue(p.j["github"]), choices: githubChoices(p)) { v in
+                guard v != githubValue(p.j["github"]) else { return }
+                let a = ghAccounts.first { githubValue($0) == v }
+                let pick: Any = a.map { ["login": $0["login"].string, "host": $0["host"].string] as Any } ?? ""
+                Task { await model.updateProject(p.id, ["github": pick]) }
             }
         }
-        if Prefs.hit(q, "project settings linear team key issues branches") {
-            SRow(title: "Linear team", detail: "Issues and branch names; None takes the project off Linear") {
-                SSelect(value: p.j["linear"].string, choices: linearChoices(p)) { v in
-                    Task { await model.updateProject(p.id, ["linear": v]) }
-                }
+        SRow(title: "Linear team", detail: "Issues and branch names; None takes the project off Linear") {
+            SSelect(value: p.j["linear"].string, choices: linearChoices(p)) { v in
+                Task { await model.updateProject(p.id, ["linear": v]) }
             }
         }
     }

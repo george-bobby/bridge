@@ -75,7 +75,7 @@ Each project has one memory, shared by every agent: short notes on how the proje
 
 ## Per-project settings
 
-Settings › Projects lists every project. Pick one in the Project settings header to set:
+Projects, in the sidebar's Overview, lists every project (Open, its menu, and **+** to add one). Pick one in the Project settings header to set:
 
 - **Orchestrator** (Default: Settings › Agents › New sessions start with): the agent and model the project's orchestrator runs on, picked from the same list as the chat's model picker. **Adaptive model** keeps the agent you pick and chooses its model and thinking for each turn; **Adaptive agent** chooses all three. Picking a fixed agent or model in the orchestrator's own composer changes this setting back to that fixed choice; on another agent the orchestrator switches with a handoff briefing.
 - **Workers** (Default: the same): the agent and model the project's new workers start on. Adaptive model keeps the agent you pick; Adaptive agent also picks the agent. Bridge weighs the task, each plan's remaining capacity and when it resets, then pins the concrete agent, model and thinking so the worker never chooses or changes mid-task. A worker started with its own fixed pick (New task's picker, or the orchestrator's `--agent`, `--agent-model` and `--effort`) keeps that instead.

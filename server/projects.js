@@ -167,7 +167,7 @@ function applyIdentity(target, patch) {
 }
 
 /**
- * How autonomous workers are in a project (Settings › Projects › Automation). Only
+ * How autonomous workers are in a project (Overview › Projects › Automation). Only
  * "rebase" is on by default: it is already a house rule. Hard limits (no
  * Slack, Linear or new threads; no admin merge) hold whatever these say.
  */
