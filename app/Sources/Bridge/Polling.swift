@@ -15,6 +15,9 @@ extension AppModel {
         events.start({ [weak self] name, data in self?.handle(name, data) }, onConnect: { [weak self] up in
             guard let self else { return }
             self.connected = up
+            // A lost server leaves `running` as it was, so let the display
+            // sleep again until the next state says a turn is really running.
+            if !up { Awake.working(false) }
             if up {
                 self.everConnected = true
                 self.startedServer = false
