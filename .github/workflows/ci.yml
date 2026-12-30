@@ -35,6 +35,9 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The private-word check reads the commits a branch adds, so it needs main to measure from.
+          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version: 22
@@ -88,6 +91,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+        with:
+          # test/lint.test.js plants a word in the commits this branch adds, which a shallow clone doesn't have.
+          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version: 22

@@ -66,9 +66,10 @@ for (const rel of tracked) if (RULES.test(path.basename(rel)) && rel !== "AGENTS
  * worktree shares through the main one. Neither: nothing is checked, and a
  * fresh clone lints as it always did.
  *
- * The branch name counts: a squash merge keeps it in main's commit message,
- * and the pull request wears it forever. A match is reported as its line with
- * the word blanked out, so no terminal or CI log repeats the word itself.
+ * The branch name counts, and so does every commit message the branch adds: a
+ * squash merge keeps both in main's, and the pull request wears the branch
+ * name forever. A match is reported as its line with the word blanked out, so
+ * no terminal or CI log repeats the word itself.
  */
 const common = spawnSync("git", ["rev-parse", "--git-common-dir"], { cwd: ROOT, encoding: "utf8" }).stdout.trim();
 const wordsFile = path.join(common ? path.resolve(ROOT, path.dirname(common)) : ROOT, "data", "private.txt");
@@ -82,6 +83,17 @@ if (words.length) {
   const blank = (s) => s.replace(new RegExp(pattern, "gi"), "***").trim().slice(0, 120);
   const found = new RegExp(pattern, "i");
   const hits = [];
+  // The commits this branch adds, ahead of the files because they are the ones
+  // nothing can take back: on main, only a history rewrite reaches them.
+  // Nothing to compare against (a shallow clone, no main yet) reads none.
+  const base = ["origin/main", "main"].find((r) => !spawnSync("git", ["rev-parse", "--verify", "--quiet", r], { cwd: ROOT }).status);
+  const added = base ? spawnSync("git", ["log", `${base}..HEAD`, "--format=%H"], { cwd: ROOT, encoding: "utf8" }).stdout.split("\n").filter(Boolean) : [];
+  for (const sha of added) {
+    const message = spawnSync("git", ["log", "-1", "--format=%B", sha], { cwd: ROOT, encoding: "utf8" }).stdout;
+    for (const line of message.split("\n")) {
+      if (found.test(line)) hits.push(`commit ${sha.slice(0, 8)}: a private word (${source}), in: ${blank(line)}`);
+    }
+  }
   for (const rel of tracked) {
     let buf;
     try {

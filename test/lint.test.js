@@ -27,6 +27,21 @@ test("a private word in a tracked file or the branch name fails lint, and the wo
   assert.ok(!new RegExp(["storefront", word].filter(Boolean).join("|"), "i").test(r.stderr + r.stdout), "every match is blanked out, so no terminal or CI log repeats the word");
 });
 
+test("a private word in a commit this branch adds fails lint too", () => {
+  // A squash merge keeps these messages in main's, where only a rewrite reaches them.
+  // The plant is a word out of the branch's own commits, so there is always one to find.
+  const subjects = execFileSync("git", ["log", "origin/main..HEAD", "--format=%s"], { cwd: ROOT, encoding: "utf8" }).trim();
+  assert.ok(subjects, "this branch is ahead of origin/main, and the checkout has the history to see it");
+  // Not a word the report's own wording uses, or "never printed" would catch that instead.
+  const wording = "commit: a private word (BRIDGE_PRIVATE_WORDS), in:";
+  const word = subjects.split(/[^A-Za-z0-9]+/).find((w) => w.length >= 4 && !new RegExp(w, "i").test(wording));
+  assert.ok(word, `a word to plant, from: ${subjects}`);
+  const r = lint(word);
+  assert.strictEqual(r.status, 1, r.stdout + r.stderr);
+  assert.match(r.stderr, /^commit [0-9a-f]{8}: a private word \(BRIDGE_PRIVATE_WORDS\), in: /m);
+  assert.ok(!new RegExp(word, "i").test(r.stderr + r.stdout), "the message is blanked out like a file's line");
+});
+
 test("words that are nowhere pass, and lint says how many it checked", () => {
   // Joined, never written out: a literal would make this file a tracked one holding the word.
   const r = lint(["qzjvx" + "-nowhere", "qzjvx" + "-nor-here"].join(", "));
