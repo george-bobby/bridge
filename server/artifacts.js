@@ -126,7 +126,8 @@ function found(run) {
   } catch {
     return [];
   }
-  const shown = new Set(run.messages.flatMap((m) => (m && m.steps) || []).filter((s) => s && s.kind === "artifact").map((s) => s.path));
+  // By real path: a card may name the file through a link (a data folder under /tmp).
+  const shown = new Set(run.messages.flatMap((m) => (m && m.steps) || []).filter((s) => s && s.kind === "artifact" && s.path).map((s) => realOr(s.path)));
   const out = [];
   for (const e of entries) {
     const file = path.join(dir, e.name);

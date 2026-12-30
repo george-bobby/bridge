@@ -162,7 +162,9 @@ test("found at boot: a file left in the chat's artifacts folder without `bridge 
   at(".draft.html", "<p>", 1500);
   at("deck-src/page.html", "<title>Source</title>", 1500);
   fs.symlinkSync(write("elsewhere/secret.png", "png"), path.join(path.dirname(guide), "link.png"));
-  const card = { kind: "artifact", id: "5eed5eed", path: shown, format: "html", title: "Shown", ts: 1200 };
+  // Shown under another path to the same file (a link in the data folder's path): still the one shown.
+  fs.symlinkSync(DATA, path.join(tmp, "alias"));
+  const card = { kind: "artifact", id: "5eed5eed", path: path.join(tmp, "alias", path.relative(DATA, shown)), format: "html", title: "Shown", ts: 1200 };
   const runFile = (run) => path.join(DATA, "runs", `${run}.json`);
   fs.mkdirSync(path.join(DATA, "runs"), { recursive: true });
   fs.writeFileSync(runFile(id), JSON.stringify({ runId: id, messages: [{ id: "a", role: "assistant", ts: 1000, steps: [card] }, { id: "u", role: "user", ts: 2000 }, { id: "b", role: "assistant", ts: 2000 }] }));
@@ -174,7 +176,7 @@ test("found at boot: a file left in the chat's artifacts folder without `bridge 
   store.settleInterrupted();
   const run = JSON.parse(fs.readFileSync(runFile(id), "utf8"));
   const cards = (m) => (run.messages.find((x) => x.id === m).steps || []).map((s) => [s.path, s.title, s.format, s.ts, !!s.found]);
-  assert.deepEqual(cards("a"), [[shown, "Shown", "html", 1200, false], [guide, "Session guide", "html", 1500, true]]);
+  assert.deepEqual(cards("a"), [[card.path, "Shown", "html", 1200, false], [guide, "Session guide", "html", 1500, true]]);
   assert.deepEqual(cards("b"), [[shot, "shot", "image", 2500, true]]);
   assert.deepEqual(artifacts.versions(run, run.messages[0].steps[1].id).versions.map((v) => v.n), [1], "its first version kept");
   assert.equal(JSON.parse(fs.readFileSync(runFile("orchestrator-x"), "utf8")).messages[0].steps, undefined);
