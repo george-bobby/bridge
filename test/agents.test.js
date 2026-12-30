@@ -76,6 +76,17 @@ test("a new Devin session streams its reply and steps as they come, one model ca
   assert.deepEqual(d.ad.end(), [], "nothing more once the turn has its result");
 });
 
+test("Devin's todo_write reaches the task list as TodoWrite", () => {
+  const d = devin({ permissionMode: "acceptEdits" });
+  d.ad.prompt("Do the work.");
+  d.reply({ protocolVersion: 1 });
+  d.reply({ sessionId: "s1", modes: modes("accept-edits"), configOptions: [] });
+  // Recorded ACP shape: the inference tool name identifies todo_write and rawInput is its whole list.
+  const todos = [{ content: "Inspect the adapter", status: "completed" }, { content: "Run the checks", status: "in_progress" }];
+  const evs = d.feed(d.update({ sessionUpdate: "tool_call", toolCallId: "todo-1", title: "Updated task list", rawInput: { todos } }, { "cognition.ai/inferenceToolName": "todo_write" }));
+  assert.deepEqual(evs[0].message.content[0], { type: "tool_use", id: "todo-1", name: "TodoWrite", input: { todos } });
+});
+
 test("a Devin steer is a further prompt mid-turn: the turn's result waits for its answer, which echoes it read, and keeps a stop reason it brings", () => {
   const open = () => {
     const d = devin({ permissionMode: "bypassPermissions" });
