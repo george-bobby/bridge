@@ -3,308 +3,6 @@ import Observation
 import SwiftUI
 import UserNotifications
 
-// MARK: - Typed views over the payloads
-
-struct Session: Identifiable, Hashable {
-    let j: JSON
-    var id: String { j["runId"].string }
-    var kind: String { j["kind"].string }
-    var isTask: Bool { kind == "task" }
-    var isOrchestrator: Bool { kind == "orchestrator" }
-    var task: JSON { j["task"] }
-    var branch: String { task["branch"].string }
-    var title: String { (isTask ? task["title"].nonEmpty : nil) ?? j["title"].nonEmpty ?? j["who"].nonEmpty ?? "Session" }
-    var channel: String { j["channel"].string }
-    var text: String { j["text"].string }
-    var lastText: String { j["lastText"].string }
-    var action: String { j["action"].string }
-    var prUrl: String { j["prUrl"].string }
-    var linearUrl: String { j["linearUrl"].string }
-    /// Every PR it links, its own first, then its Linear issue's (server/status.js), less the ones you removed.
-    var prUrls: [String] { j["prUrls"].array.map(\.string) }
-    /// The links you set by hand: `prs`, `hidden`, and `linear` ("" removed; absent follows the work).
-    var links: JSON { j["links"] }
-    var linearSet: Bool { !links["linear"].isNull }
-    var permalink: String { j["permalink"].string }
-    /// Where it stands, decided once by the server (server/status.js) and
-    /// read everywhere: the sidebar, the board, the list, Home, ⌘K, Properties.
-    var status: ChatStatus { ChatStatus(rawValue: j["status"].string) ?? .done }
-    /// The status you picked by hand; nil follows its work.
-    var pick: ChatStatus? { ChatStatus(rawValue: j["pick"].string) }
-    /// What Automatic (or Follow Linear) would give.
-    var statusAuto: ChatStatus { ChatStatus(rawValue: j["statusAuto"].string) ?? status }
-    /// Its status came from its Linear issue.
-    var fromLinear: Bool { j["statusFrom"].string == "linear" }
-    /// Linear's own name for its issue's state ("In Review", "Code Review"), when the feed has the issue.
-    var linearState: String { j["linearState"].string }
-    var pinned: Bool { j["pinned"].bool }
-    var archived: Bool { j["archived"].bool }
-    var archivedAt: Double { j["archivedAt"].double }
-    var project: String { j["project"].string }
-    var updatedAt: Double { j["updatedAt"].double }
-    var worked: Bool { j["worked"].bool }
-    /// Done because its work ended, not just never started (server/status.js `finished`).
-    var finished: Bool { j["finished"].bool }
-    /// Brought back from the archive by hand: Hide Done chats and auto-archive leave it alone.
-    var restored: Bool { j["restored"].bool }
-    var unread: Bool { j["unread"].bool }
-    var askedFor: String { j["askedFor"].string }
-    var worktree: String { task["worktree"].nonEmpty ?? j["workdir"].string }
-    var prNumber: String {
-        guard let r = prUrl.range(of: #"/pull/(\d+)"#, options: .regularExpression) else { return "" }
-        return String(prUrl[r].dropFirst(6))
-    }
-    var snippet: String {
-        let s = isTask ? (lastText.isEmpty ? text : lastText) : text
-        return Session.plain(Session.preview(s))
-    }
-
-    /// Text without the attachment lines the composer adds, a pasted file path
-    /// on its own line or a Markdown heading (a brief's repeats its title): a
-    /// preview shows the words, never a saved file's path.
-    static func preview(_ s: String) -> String {
-        guard s.contains("/") || s.contains("#") else { return s }
-        return Memo.string(Memo.plain, "preview:" + s) {
-            s.split(separator: "\n", omittingEmptySubsequences: false).filter { line in
-                let t = line.trimmingCharacters(in: .whitespaces)
-                if t.hasPrefix("[Attached ") || t.hasPrefix("[Referenced session ") { return false }
-                if t.range(of: #"^#{1,6} "#, options: .regularExpression) != nil { return false }
-                return t.range(of: #"^["']?(file://|~/|/)\S.*\.[A-Za-z0-9]{1,5}["']?$"#, options: .regularExpression) == nil
-            }.joined(separator: "\n")
-        }
-    }
-
-    /// The Linear key this session is about (server/status.js: a link you set,
-    /// its own link, its branch, title or first message); "" in a project off Linear.
-    var issueKey: String { j["issueKey"].string }
-
-    /// Slack mrkdwn to plain text: `<url|label>` to label, `<@U123>` dropped.
-    /// Five regex passes, memoised: every sidebar row and card calls it per render.
-    static func plain(_ s: String) -> String {
-        Memo.string(Memo.plain, s) {
-            var t = s.replacingOccurrences(of: #"<([^|>]+)\|([^>]+)>"#, with: "$2", options: .regularExpression)
-            t = t.replacingOccurrences(of: #"<[@#!][^>]+>"#, with: "", options: .regularExpression)
-            t = t.replacingOccurrences(of: #"<(https?://[^>]+)>"#, with: "$1", options: .regularExpression)
-            t = t.replacingOccurrences(of: #"(\*\*|__|`)"#, with: "", options: .regularExpression)
-            return t.replacingOccurrences(of: #"\s+"#, with: " ", options: .regularExpression).trimmingCharacters(in: .whitespaces)
-        }
-    }
-}
-
-/// Small string-to-string caches for derived text that's pure in its input.
-enum Memo {
-    static let plain = make()
-    static let urls = make()
-
-    private static func make() -> NSCache<NSString, NSString> {
-        let c = NSCache<NSString, NSString>()
-        c.countLimit = 5000
-        return c
-    }
-
-    static func string(_ cache: NSCache<NSString, NSString>, _ key: String, _ make: () -> String) -> String {
-        let k = key as NSString
-        if let hit = cache.object(forKey: k) { return hit as String }
-        let v = make()
-        cache.setObject(v as NSString, forKey: k)
-        return v
-    }
-}
-
-struct Project: Identifiable, Hashable {
-    let j: JSON
-    var id: String { j["id"].string }
-    var name: String { j["name"].nonEmpty ?? id }
-    var path: String { j["path"].string }
-    /// Default: not a repo, the root folder general sessions run in.
-    var root: Bool { j["root"].bool }
-    /// Its workers' outcomes go to its orchestrator (`AppModel.setRelay`).
-    var relay: Bool { j["relay"].bool }
-    /// With relay on, its workers' routine reports go to its orchestrator too (on unless set off).
-    var reports: Bool { j["reports"].isNull || j["reports"].bool }
-    /// Its Linear team set to None: no tickets, no issue affordances on its sessions.
-    var noLinear: Bool { j["linear"].string == "none" }
-    var shortPath: String { path.hasPrefix(NSHomeDirectory()) ? "~" + path.dropFirst(NSHomeDirectory().count) : path }
-}
-
-struct Mention: Identifiable, Hashable {
-    let j: JSON
-    var id: String { j["ts"].string + j["channelId"].string }
-    var who: String { j["who"].string }
-    var avatar: String { j["avatar"].string }
-    var channel: String { j["channel"].string }
-    var text: String { j["text"].string }
-    var permalink: String { j["permalink"].string }
-    var user: String { j["user"].string }
-    var ts: Double { j["ts"].double }
-}
-
-struct PullRequest: Identifiable, Hashable {
-    let j: JSON
-    var id: String { url }
-    var url: String { j["url"].string }
-    var number: Int { j["number"].int }
-    var title: String { j["title"].string }
-    var repo: String { j["repo"].string }
-    var repoName: String { repo.split(separator: "/").last.map(String.init) ?? repo }
-    var author: String { j["author"].string }
-    var avatar: String { j["avatar"].string }
-    var draft: Bool { j["draft"].bool }
-    var state: String { j["state"].string }
-    var review: String { j["review"].string }
-    var checks: String { j["checks"].string }
-    var mergeable: String { j["mergeable"].string }
-    var branch: String { j["branch"].string }
-    var additions: Int { j["additions"].int }
-    var deletions: Int { j["deletions"].int }
-    var comments: Int { j["comments"].int }
-    var updatedAt: Double { Fmt.iso(j["mergedAt"].nonEmpty ?? j["updatedAt"].string) }
-    var issueKey: String { j["issueKey"].string }
-    var open: Bool { state == "OPEN" }
-    var failing: Bool { checks == "FAILURE" || checks == "ERROR" }
-    var running: Bool { checks == "PENDING" || checks == "EXPECTED" }
-    var passCount: Int { j["checkCounts"]["pass"].int }
-    var failCount: Int { j["checkCounts"]["fail"].int }
-    var pendingCount: Int { j["checkCounts"]["pending"].int }
-    var skippedCount: Int { j["checkCounts"]["skipped"].int }
-    var stateLabel: String { state == "MERGED" ? "Merged" : state == "CLOSED" ? "Closed" : draft ? "Draft" : "Open" }
-    var needsAttention: Bool { open && (failing || review == "CHANGES_REQUESTED" || mergeable == "CONFLICTING") }
-}
-
-struct PullList {
-    let selected: Set<String>
-    let open, attention, other, reviews, merged: [PullRequest]
-    var total: Int { open.count + reviews.count + merged.count }
-
-    init(selected: Set<String> = [], mine: [PullRequest] = [], reviews: [PullRequest] = [], merged: [PullRequest] = []) {
-        func matching(_ rows: [PullRequest]) -> [PullRequest] {
-            selected.isEmpty ? rows : rows.filter { selected.contains($0.repo) }
-        }
-        self.selected = selected
-        open = matching(mine)
-        self.reviews = matching(reviews)
-        self.merged = matching(merged)
-        attention = open.filter(\.needsAttention)
-        other = open.filter { !$0.needsAttention }
-    }
-}
-
-struct ChildIssue: Identifiable, Hashable {
-    let j: JSON
-    var id: String { key }
-    var key: String { j["key"].string }
-    var title: String { j["title"].string }
-    var url: String { j["url"].string }
-    var priority: Int { j["priority"].int }
-    var state: String { j["state"].string }
-    var stateType: String { j["stateType"].string }
-    var stateColor: String { j["stateColor"].string }
-    var assignee: String { j["assignee"].string }
-    var assigneeAvatar: String { j["assigneeAvatar"].string }
-    var status: StatusKind { StatusKind.linear(type: stateType, name: state) }
-}
-
-struct Issue: Identifiable, Hashable {
-    let j: JSON
-    var id: String { key }
-    var key: String { j["key"].string }
-    var title: String { j["title"].string }
-    var url: String { j["url"].string }
-    var priority: Int { j["priority"].int }
-    var priorityLabel: String { j["priorityLabel"].string }
-    var branch: String { j["branch"].string }
-    var state: String { j["state"].string }
-    var stateType: String { j["stateType"].string }
-    var stateColor: String { j["stateColor"].string }
-    var statePos: Double { j["statePos"].double }
-    /// The Slack thread the issue came from (an attachment or a link in its description).
-    var slackUrl: String { j["slackUrl"].string }
-    var project: String { j["project"].string }
-    var cycle: Int? { j["cycle"].isNull ? nil : j["cycle"].int }
-    var labels: [(String, String)] { j["labels"].array.map { ($0["name"].string, $0["color"].string) } }
-    var description: String { j["description"].string }
-    var updatedAt: Double { Fmt.iso(j["updatedAt"].string) }
-    var assignee: String { j["assignee"].string }
-    var assigneeAvatar: String { j["assigneeAvatar"].string }
-    var parentKey: String { j["parent"]["key"].string }
-    var parentTitle: String { j["parent"]["title"].string }
-    var children: [ChildIssue] { j["children"].array.map(ChildIssue.init) }
-    var childrenDone: Int { children.filter { $0.stateType == "completed" || $0.stateType == "canceled" }.count }
-    var status: StatusKind { StatusKind.linear(type: stateType, name: state) }
-    var active: Bool { stateType != "completed" && stateType != "canceled" }
-}
-
-struct DevServer: Identifiable, Hashable {
-    let j: JSON
-    var id: Int { j["pid"].int }
-    var command: String { j["command"].string }
-    var cwd: String { j["cwd"].string }
-    var ports: [Int] { j["ports"].array.map(\.int) }
-    var folder: String { cwd.split(separator: "/").suffix(3).joined(separator: "/") }
-}
-
-// MARK: - Statuses
-
-/// Where a chat stands, in Linear's words (Needs you is Bridge's own), in the
-/// order the board, the list and the sidebar show them after Pinned. The
-/// server decides it (server/status.js `STATUSES`); this only names it.
-enum ChatStatus: String, CaseIterable, Identifiable {
-    case needs, progress, review, done
-    var id: String { rawValue }
-    var label: String {
-        switch self {
-        case .needs: return "Needs you"
-        case .progress: return "In Progress"
-        case .review: return "In Review"
-        case .done: return "Done"
-        }
-    }
-    /// In a menu (Set Status, the Details panel's Status), Title Case.
-    var menuLabel: String { self == .needs ? "Needs You" : label }
-    var kind: StatusKind {
-        switch self {
-        case .needs: return .attention
-        case .progress: return .progress
-        case .review: return .review
-        case .done: return .done
-        }
-    }
-}
-
-/// The board's columns and the list's groups: your pinned chats (the
-/// sidebar's Pinned), then each status for the rest.
-enum Lane: Hashable, Identifiable {
-    case pinned
-    case status(ChatStatus)
-    static let all: [Lane] = [.pinned] + ChatStatus.allCases.map { .status($0) }
-    var id: String { label }
-    var label: String {
-        switch self {
-        case .pinned: return "Pinned"
-        case .status(let c): return c.label
-        }
-    }
-}
-
-let statusLabels: [String: String] = [
-    "ready-for-review": "Ready", "needs-input": "Needs input", "blocked": "Blocked", "pushed-follow-up": "Pushed",
-    "idle-without-report": "No report", "worker-gone": "Lost", "usage-limit": "Usage limit", "agent-error": "Agent error",
-    "working": "Working", "retrying": "Retrying", "cleaned": "Cleaned up", "stopped": "Stopped", "idle": "Replied",
-]
-
-// MARK: - Routes
-
-enum Route: Hashable {
-    case home, inbox, slack, board, sessions, artifacts, pulls, linear, vercel, incidents, granola, datadog, modal, aws, memory, schedules, usage, settings
-    /// New task: the composer as its own page, like a fresh chat.
-    case compose
-    case session(String)
-    /// A project with no chat open: its empty page beside its orchestrator.
-    case project(String)
-    /// A project's Source Control (its checkout), beside its orchestrator.
-    case git(String)
-}
-
 // MARK: - App state
 
 /// One chat's loaded run, observed on its own: a token streaming into one
@@ -434,7 +132,7 @@ final class AppModel {
     var running: Set<String> = []
     /// Running replies, including offscreen chats. A process can wait between
     /// turns, and a cached transcript can still show the previous reply.
-    private(set) var turns: [String: JSON] = [:]
+    var turns: [String: JSON] = [:]
     func inTurn(_ id: String) -> Bool { turns[id] != nil }
     var awaiting: Set<String> = []
     var defaultWorkdir = ""
@@ -529,7 +227,7 @@ final class AppModel {
     }
     var mentions: [Mention] = []
     @ObservationIgnored private var newestMention = 0.0
-    @ObservationIgnored private var feedStamps: [String: String] = [:]
+    @ObservationIgnored var feedStamps: [String: String] = [:]
     /// The newest mention shown on the Slack page; persists so a relaunch doesn't relight them.
     var slackSeen = UserDefaults.standard.double(forKey: "slack.seen") {
         didSet { UserDefaults.standard.set(slackSeen, forKey: "slack.seen") }
@@ -624,7 +322,7 @@ final class AppModel {
     /// (harness `githubAccount`, else every account).
     var pullsAccount = ""
     /// Bumped when the feed's account changes: an answer asked for before it is dropped.
-    @ObservationIgnored private var pullsGen = 0
+    @ObservationIgnored var pullsGen = 0
     var ports: JSON = .null
     /// Vercel deployments, incident.io incidents, Granola notes, Datadog monitors and errors (Feeds.swift).
     var vercel: JSON = .null
@@ -646,7 +344,7 @@ final class AppModel {
     var closedErrors: [String: String] = [:]
 
     /// Every chat's run by id, each observed on its own (`RunBox`).
-    @ObservationIgnored private var boxes: [String: RunBox] = [:]
+    @ObservationIgnored var boxes: [String: RunBox] = [:]
     func box(_ id: String) -> RunBox {
         if let b = boxes[id] { return b }
         let b = RunBox()
@@ -901,10 +599,10 @@ final class AppModel {
     /// Each `say`, so a toast's timer clears only its own toast, not a newer one with the same words.
     @ObservationIgnored private var toastN = 0
 
-    private let events = EventStream()
-    private var refreshPending = false
-    private var startedServer = false
-    private var lastStartAttempt = Date.distantPast
+    let events = EventStream()
+    var refreshPending = false
+    var startedServer = false
+    var lastStartAttempt = Date.distantPast
     var serverError = ""
     /// No checkout known to start the server from (a downloaded app on first run).
     var needsRoot = API.root.isEmpty
@@ -1513,7 +1211,6 @@ final class AppModel {
         }
     }
 
-
     func session(forPR p: PullRequest) -> Session? {
         let n = norm(p.url)
         return boardSessions.first { !$0.prUrl.isEmpty && norm($0.prUrl) == n } ?? boardSessions.first { !$0.branch.isEmpty && $0.branch == p.branch }
@@ -1558,541 +1255,19 @@ final class AppModel {
         await load("ports")
     }
 
-    // MARK: lifecycle
+    // MARK: polling and streaming (Polling.swift, Streaming.swift)
 
-    func boot() {
-        requestNotifications()
-        Awake.set(keepAwake)
-        events.start({ [weak self] name, data in self?.handle(name, data) }, onConnect: { [weak self] up in
-            guard let self else { return }
-            self.connected = up
-            if up {
-                self.everConnected = true
-                self.startedServer = false
-                self.serverError = ""
-                Task { await self.loadAll() }
-                // A restart sends no `mobile` event: Settings › Mobile reads the browser Inbox again.
-                Task { await ConnectStore.shared.load() }
-            } else if !self.startedServer && Date().timeIntervalSince(self.lastStartAttempt) > 15 {
-                self.startedServer = true
-                self.lastStartAttempt = Date()
-                self.startServer()
-            }
-        })
-        Task {
-            while true {
-                try? await Task.sleep(for: .seconds(5))
-                pollDue()
-            }
-        }
-        NotificationCenter.default.addObserver(forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
-            Task { @MainActor in self?.pollDue() }
-        }
-    }
-
-    // MARK: polling
-
-    /// Seconds between reads of each feed while Bridge is on screen: about each
-    /// one's server cache, longer for what changes slowly or costs CLI runs.
-    static let pollEvery: [String: Double] = ["ports": 15, "pulls": 60, "linear": 120, "vercel": 60, "incidents": 60, "datadog": 120, "granola": 300, "modal": 180, "aws": 300, "slack": 120, "usage": 240]
-    @ObservationIgnored private var readAt: [String: Date] = [:]
-    @ObservationIgnored private var failures: [String: Int] = [:]
-
-    /// GitHub and Linear always (every session's column reads them), the other sources while they're in the sidebar.
-    private func polled(_ feed: String) -> Bool {
-        switch feed {
-        case "ports", "pulls", "linear", "usage": return true
-        default: return SourceKind(rawValue: feed).map(sourceShown) ?? false
-        }
-    }
-
-    /// Reads every feed that's due, never while no Bridge window is on screen.
-    /// A failing feed waits twice as long per failure (up to 16×). Runs every
-    /// few seconds and when Bridge comes to the front, so coming back catches
-    /// up on whatever went stale.
-    func pollDue() {
-        guard NSApp.occlusionState.contains(.visible) else { return }
-        let now = Date()
-        for (feed, every) in Self.pollEvery where polled(feed) {
-            let wait = every * Double(1 << min(failures[feed] ?? 0, 4))
-            guard now.timeIntervalSince(readAt[feed] ?? .distantPast) >= wait else { continue }
-            readAt[feed] = now
-            Task {
-                switch feed {
-                case "slack": await loadSlack(quiet: true)
-                case "usage": await loadUsage()
-                default: await load(feed)
-                }
-            }
-        }
-    }
-
-    /// When `feed` is next due: a read resets its clock, a failure backs it off.
-    func feedRead(_ feed: String, ok: Bool) {
-        readAt[feed] = Date()
-        failures[feed] = ok ? 0 : (failures[feed] ?? 0) + 1
-        reopenErrors(feed)
-    }
-
-    /// Point a downloaded app at the Bridge clone it runs the server from,
-    /// then start it there (a fresh clone gets .env from .env.example).
-    func chooseRoot() {
-        let panel = NSOpenPanel()
-        panel.canChooseDirectories = true
-        panel.canChooseFiles = false
-        panel.message = "Choose the folder you cloned Bridge into"
-        panel.prompt = "Choose"
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        let fm = FileManager.default
-        guard fm.isExecutableFile(atPath: url.appendingPathComponent("scripts/install.sh").path) else {
-            serverError = "\(url.path) isn't a Bridge clone (no scripts/install.sh)."
-            return
-        }
-        let env = url.appendingPathComponent(".env")
-        if !fm.fileExists(atPath: env.path) {
-            try? fm.copyItem(at: url.appendingPathComponent(".env.example"), to: env)
-        }
-        UserDefaults.standard.set(url.path, forKey: "bridge.root")
-        needsRoot = false
-        serverError = ""
-        startedServer = true
-        lastStartAttempt = Date()
-        startServer()
-    }
-
-    /// Same path as `npm start`: launchd owns the server, so it outlives the app.
-    /// It runs under this app's BridgeServer, so macOS asks for its privacy access as Bridge.
-    private func startServer() {
-        guard !API.root.isEmpty else { return }
-        let p = Process()
-        p.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        p.arguments = ["-lc", "cd \"$BRIDGE_ROOT\" && ./scripts/install.sh start"]
-        p.environment = ProcessInfo.processInfo.environment.merging(["BRIDGE_ROOT": API.root, "BRIDGE_APP": API.appPath]) { $1 }
-        p.standardOutput = FileHandle.nullDevice
-        p.standardError = FileHandle.nullDevice
-        // A failed start allows another attempt (after a pause) instead of
-        // leaving the app on "Starting Bridge…" for good.
-        p.terminationHandler = { proc in
-            let status = proc.terminationStatus
-            Task { @MainActor in
-                if status != 0 {
-                    self.startedServer = false
-                    self.serverError = "npm start failed (exit \(status)). See \(API.root)/logs/dashboard.err.log"
-                }
-            }
-        }
-        do { try p.run() } catch {
-            startedServer = false
-            serverError = "Couldn't run npm start: \(error.localizedDescription)"
-        }
-    }
-
-    /// On connecting: what the live stream doesn't carry (it opens with the
-    /// state, the sessions and the Inbox). ⌘R and ⇧⌘R are `reload` (Reload.swift).
-    func loadAll() async {
-        Task { await loadSlack() }
-        Task { await loadUsage() }
-        Task { await loadAgents() }
-        await loadSources(refresh: false)
-        if !openId.isEmpty { await refreshOpen() }
-        await refreshPanes(all: true)
-        updateBadge()
-    }
-
-    func loadAgents(refresh: Bool = false) async {
-        do {
-            agentCatalog = try await API.get(refresh ? "/api/agents?refresh=1" : "/api/agents")
-            agentCatalogError = ""
-        } catch {
-            agentCatalogError = error.localizedDescription
-        }
-    }
-
-    func loadSources(refresh: Bool) async {
-        await withTaskGroup(of: Void.self) { g in
-            for feed in Self.pollEvery.keys where polled(feed) && feed != "slack" && feed != "usage" {
-                g.addTask { await self.load(feed, refresh: refresh) }
-            }
-        }
-    }
-
-    func load(_ name: String, refresh: Bool = false) async {
-        if loading.contains(name) { return }
-        loading.insert(name)
-        defer { loading.remove(name) }
-        let account = name == "pulls" ? pullsAccount : "", gen = pullsGen
-        let have = feedStamps[name] ?? ""
-        let query = ["have=\(API.q(have))", refresh ? "refresh=1" : "", account.isEmpty ? "" : "account=\(API.q(account))"].filter { !$0.isEmpty }.joined(separator: "&")
-        // The account changed while this feed was on its way: read the new one instead.
-        let switched = { name == "pulls" && gen != self.pullsGen }
-        do {
-            // A CLI-login source runs its CLI a dozen times a load: a big Modal workspace takes over 30 seconds.
-            let out = try await API.request("GET", "/api/sources/\(name)?\(query)", timeout: SourceKind(rawValue: name)?.cli == nil ? 30 : 120)
-            if switched() { Task { await self.load(name) }; return }
-            if out["same"].bool {
-                // Mutating even a missing key invalidates every page observing errors.
-                if errors[name] != nil { errors[name] = nil }
-                feedRead(name, ok: true)
-                return
-            }
-            // A stale answer must keep reporting the error until a good read.
-            feedStamps[name] = out["stale"].nonEmpty == nil ? out["stamp"].nonEmpty : nil
-            switch name {
-            case "pulls": pulls = out
-            case "linear": linear = out
-            case "vercel": vercel = out
-            case "incidents": incidents = out
-            case "granola": granola = out
-            case "datadog": datadog = out
-            case "modal": modal = out
-            case "aws": aws = out
-            default: ports = out
-            }
-            errors[name] = out["stale"].nonEmpty
-            feedRead(name, ok: errors[name] == nil)
-        } catch {
-            if switched() { Task { await self.load(name) }; return }
-            errors[name] = error.localizedDescription
-            feedRead(name, ok: false)
-        }
-    }
-
-    func loadGithubAccounts(refresh: Bool = false) async {
-        guard let out = try? await API.get("/api/github/accounts\(refresh ? "?refresh=1" : "")") else { return }
-        let logins = out["accounts"].array.filter { $0["host"].string == "github.com" }.map { $0["login"].string }
-        if logins != githubAccounts { githubAccounts = logins }
-    }
-
-    /// The GitHub page (and the PRs every chat links to) as one of gh's accounts, or `*` all of them, for this app session.
-    func readPulls(as login: String) {
-        guard login != pullsAccount else { return }
-        pullsAccount = login
-        pullsGen += 1
-        Task { await load("pulls") }
-    }
-
-    /// Settings › Feeds › GitHub's default account ("" is every account); once
-    /// saved, the GitHub page goes back to it (a refused pick leaves the page as it was).
-    func setDefaultGithubAccount(_ login: String) async {
-        guard await saveConfig(["harness": ["githubAccount": login]]) else { return }
-        pullsAccount = ""
-        pullsGen += 1
-        await load("pulls")
-    }
-
-    private func applyState(_ s: JSON) {
-        config = s["config"]
-        running = Set(s["jobs"]["running"].array.map(\.string))
-        awaiting = Set(s["jobs"]["awaiting"].array.map(\.string))
-        defaultWorkdir = s["meta"]["workdir"].string
-        bridgeRoot = s["meta"]["root"].string
-        demoServer = s["meta"]["demo"].bool
-        if !bridgeRoot.isEmpty {
-            UserDefaults.standard.set(bridgeRoot, forKey: "bridge.root")
-            needsRoot = false
-        }
-        projects = s["meta"]["projects"].array.map(Project.init)
-        restart = s["restart"]
-    }
-
-    func handle(_ name: String, _ d: JSON) {
-        switch name {
-        case "state":
-            applyState(d)
-            turns = d["jobs"]["turns"].object
-            postSuggestFocus()
-        case "restart": restart = d
-        case "runs":
-            // Animate only when a row arrives, so the list makes room for it;
-            // updates, moves and removals land at once, never sliding rows around.
-            let next = d["runs"].array.map(Session.init)
-            guard next != sessions else { break }
-            let known = Set(sessions.map(\.id))
-            if next.allSatisfy({ known.contains($0.id) }) { sessions = next } else { withAnimation(M.snappy) { sessions = next } }
-            followRoute()
-        case "jobs":
-            let r = Set(d["running"].array.map(\.string)), a = Set(d["awaiting"].array.map(\.string))
-            if r != running || a != awaiting { running = r; awaiting = a }
-        case "inbox":
-            let was = Self.askKeys(inbox)
-            withAnimation(M.snappy) { inbox = d }
-            // A chat on screen whose report asks moved (settled, released, dismissed) reads its cards again.
-            for id in Set(was.symmetricDifference(Self.askKeys(d)).map { String($0.split(separator: " ")[0]) }) {
-                if id == openId { scheduleRefresh(id, task: true) } else if paneRuns.contains(id) { Task { await loadTask(id) } }
-            }
-        case "projects": projects = d["projects"].array.map(Project.init)
-        // A feed the server read again after its own write (a PR it opened, pushed to or merged).
-        case "feed":
-            let f = d["name"].string
-            if Self.pollEvery[f] != nil, f != "slack", f != "usage" { Task { await load(f) } }
-        case "mcp": MCPStore.shared.changed(d["agent"].string, live: paneRuns.union([openId]))
-        case "upgrades": if UpgradeStore.shared.changed(d) { Task { await loadAgents(refresh: true) } }
-        case "identity": identity = d
-        case "mobile": ConnectStore.shared.changed(d)
-        case "schedules": ScheduleStore.shared.changed(d)
-        case "queue": withAnimation(M.snappy) { queues[d["runId"].string] = d["queue"].array }
-        case "suggestion": suggestions[d["runId"].string] = Suggestion(msgId: d["msgId"].string, text: d["text"].string)
-        case "delta":
-            // Tokens stream at dozens a second: patched into the chat held
-            // here, never a re-fetch, and no badge recount.
-            onDelta(d)
-            return
-        case "message":
-            let id = d["runId"].string, msg = d["message"]
-            if msg["role"].string == "assistant", msg["state"].string == "running" {
-                turns[id] = .obj(["id": msg["id"], "agent": msg["agent"]])
-            }
-            if id == openId || paneRuns.contains(id) {
-                appendLocally(id, msg)
-                scheduleRefresh(id, task: true)
-            }
-        case "run-updated":
-            let id = d["runId"].string
-            if id == openId || paneRuns.contains(id) { scheduleRefresh(id, task: true) }
-        // Relay marks what its orchestrator handles `notify: false`.
-        case "ask" where notifyAsks && (d["notify"].isNull || d["notify"].bool):
-            notify(title: "\(d["who"].nonEmpty ?? "A session") needs you", body: d["summary"].nonEmpty ?? "Waiting on your answer", runId: d["runId"].string, ask: d["ask"]["id"].string)
-        case "outcome":
-            let st = d["status"].string, todos = d["todos"].array.map(\.string)
-            // A report's new to-dos ride on its notification, or go alone when it sends none (relay on): relay can't do them.
-            if notifyOutcomes, d["notify"].isNull || d["notify"].bool, ["needs-input", "blocked", "ready-for-review", "worker-gone", "usage-limit"].contains(st) || d["name"].string != "report" {
-                let label = statusLabels[st] ?? d["name"].string.replacingOccurrences(of: "-", with: " ")
-                notify(title: d["title"].nonEmpty ?? d["taskId"].string, body: todos.isEmpty ? label : "\(label) · \(Fmt.plural(todos.count, "to-do")) for you: \(todos.joined(separator: "; "))", runId: d["taskId"].string)
-            } else if notifyAsks, !todos.isEmpty {
-                notifyItem(kind: "todo", taskId: d["taskId"].string, title: d["title"].string, texts: todos)
-            }
-            if d["taskId"].string == openId { Task { await refreshOpen() } }
-        // A turn that stopped moving, once; relay's goes to its orchestrator instead.
-        case "stuck" where notifyAsks && (d["notify"].isNull || d["notify"].bool):
-            notify(title: "\(d["title"].nonEmpty ?? "A session") is stuck", body: d["text"].string, runId: d["taskId"].string, id: "stuck-\(d["taskId"].string)")
-        // A new Inbox item no outcome announced: the orchestrator's ask or to-do, a chat's question.
-        case "item" where notifyAsks:
-            notifyItem(kind: d["kind"].string, taskId: d["taskId"].string, title: d["title"].string, texts: d["texts"].array.map(\.string))
-        case "memory" where notifyMemory:
-            notify(title: "Memory to review in \(d["projectName"].nonEmpty ?? d["project"].string)", body: d["desc"].nonEmpty ?? d["title"].string, runId: "", page: "memory", id: "memory-\(d["project"].string)/\(d["name"].string)")
-        default: break
-        }
-        // Only these change what the badge counts.
-        if ["state", "runs", "jobs", "inbox"].contains(name) { updateBadge() }
-    }
-
-    // MARK: streaming
+    @ObservationIgnored var readAt: [String: Date] = [:]
+    @ObservationIgnored var failures: [String: Int] = [:]
 
     /// Deltas received per run since its last snapshot, for replay over a
     /// snapshot fetched mid-stream (one taken before them doesn't hold them).
-    @ObservationIgnored private var deltaLog: [String: [JSON]] = [:]
+    @ObservationIgnored var deltaLog: [String: [JSON]] = [:]
     /// Runs to re-fetch on the next refresh, and whether their task too.
-    @ObservationIgnored private var staleRuns: [String: Bool] = [:]
-
-    private func onDelta(_ d: JSON) {
-        let id = d["runId"].string
-        if d["done"].bool, turns[id]?["id"].string == d["msgId"].string { turns[id] = nil }
-        guard id == openId || paneRuns.contains(id) else { return }
-        var log = deltaLog[id] ?? []
-        log.append(d)
-        if log.count > 6000 { log.removeFirst(log.count - 6000) }
-        deltaLog[id] = log
-        let cur = runData(id)
-        // Not loaded yet: the fetch in flight answers with it, replayed.
-        guard !cur.isNull else { return }
-        let shown = d["blockStart"]["step"], new = shown["kind"].string == "artifact" && artifact(id, shown["id"].string) == nil
-        if let next = Delta.apply(d, to: cur) { setRun(id, next) } else { scheduleRefresh(id, task: false) }
-        if new { artifactArrived(id, shown["id"].string) }
-    }
-
-    /// A message the server just added (yours, or the reply starting): shown
-    /// now rather than after the re-fetch it also triggers.
-    private func appendLocally(_ id: String, _ msg: JSON) {
-        let cur = runData(id)
-        guard case .obj(var r) = cur, !msg["id"].string.isEmpty else { return }
-        var msgs = r["messages"]?.array ?? []
-        guard !msgs.contains(where: { $0["id"].string == msg["id"].string }) else { return }
-        msgs.append(msg)
-        r["messages"] = .arr(msgs)
-        setRun(id, .obj(r))
-    }
-
-    private func setRun(_ id: String, _ run: JSON) { box(id).set(run) }
-
-    /// A fetched run (`{run, stamp, seq}`, merged off the main thread), with
-    /// the deltas that came after it replayed; `same` keeps the one held.
-    private func adopt(_ id: String, _ r: JSON) {
-        let b = box(id)
-        let seq = r["seq"].int
-        if r["same"].bool {
-            // Dropped from the cache while the answer was on its way: read it whole.
-            guard !b.run.isNull else {
-                Task { await fetchRun(id) }
-                return
-            }
-            // Every delta up to `seq` is in the run held (it was on screen
-            // for them, or the file would have changed).
-            deltaLog[id]?.removeAll { $0["seq"].int <= seq }
-        } else {
-            var run = r["run"]
-            if var log = deltaLog[id] {
-                log.removeAll { $0["seq"].int <= seq }
-                for d in log { if let next = Delta.apply(d, to: run) { run = next } }
-                deltaLog[id] = log.isEmpty ? nil : log
-            }
-            b.stamp = r["stamp"].string
-            b.bytes = r["bytes"].int
-            b.set(run, from: r["from"].int, index: RunIndex(r))
-        }
-        queues[id] = r["queue"].array
-        runOrder.removeAll { $0 == id }
-        runOrder.append(id)
-        trimRunCache()
-    }
-
-    /// Chats opened earlier stay loaded so switching back is instant, up to
-    /// a budget of the bytes they came as (a decoded transcript is several
-    /// times that); the least recently opened go first, never one on screen.
-    private func trimRunCache() {
-        let keep = paneRuns.union([openId])
-        var total = runOrder.reduce(0) { $0 + (boxes[$1]?.bytes ?? 0) }
-        for k in runOrder where !keep.contains(k) && (total > 64_000_000 || runOrder.count > 40) {
-            guard let b = boxes[k] else { continue }
-            total -= b.bytes
-            // Freed off the main thread: a big transcript is a lot of nodes.
-            let old = b.run
-            DispatchQueue.global(qos: .utility).async { withExtendedLifetime(old) {} }
-            b.set(.null, from: 0, index: RunIndex())
-            b.stamp = ""
-            b.bytes = 0
-            deltaLog[k] = nil
-            taskCache[k] = nil
-            runOrder.removeAll { $0 == k }
-        }
-    }
-    @ObservationIgnored private var runOrder: [String] = []
-
-    private func scheduleRefresh(_ id: String, task: Bool) {
-        staleRuns[id] = (staleRuns[id] ?? false) || task
-        guard !refreshPending else { return }
-        refreshPending = true
-        Task {
-            try? await Task.sleep(nanoseconds: 150_000_000)
-            refreshPending = false
-            let ids = staleRuns
-            staleRuns = [:]
-            if let task = ids[openId] { await refreshOpen(task: task) }
-            for id in ids.keys where id != openId && paneRuns.contains(id) { await fetchRun(id) }
-        }
-    }
-
-    func fetchRun(_ id: String) async {
-        if let r = await read(id) { adopt(id, r) }
-    }
-
-    /// `load`, keeping why it failed on the box (cleared by the next read that works).
-    private func read(_ id: String) async -> JSON? {
-        let b = box(id)
-        do {
-            let r = try await Self.load(id, b)
-            if !b.failed.isEmpty { b.failed = "" }
-            return r
-        } catch {
-            let why = error.localizedDescription
-            if b.failed != why { b.failed = why }
-            return nil
-        }
-    }
-
-    /// Read a chat's run again (⌘R, ⇧⌘R). `hard` first drops what's held
-    /// (its messages, the pages loaded above them, its index and stamp) and
-    /// fetches the end fresh, without `have`; otherwise only a run whose file
-    /// changed comes back.
-    func reloadRun(_ id: String, hard: Bool) async {
-        if hard, let b = boxes[id] {
-            let old = b.run
-            DispatchQueue.global(qos: .utility).async { withExtendedLifetime(old) {} }
-            b.set(.null, from: 0, index: RunIndex())
-            b.stamp = ""
-            b.bytes = 0
-        }
-        if id == openId { await refreshOpen() } else { await fetchRun(id) }
-    }
-
-    /// The end of the chat (`GET /api/runs/:id?rows=`), fetched and merged off
-    /// the main thread with what the box holds: `have` its stamp, which comes
-    /// back `same` when the file hasn't changed. A changed one keeps the
-    /// older messages loaded when the chat only grew, and the held copy of
-    /// every message that didn't change, so the views comparing them stop at
-    /// the first pointer and the duplicates are freed here.
-    static func load(_ id: String, _ b: RunBox) async throws -> JSON {
-        let held = b.run, heldFrom = b.from, heldBytes = b.bytes
-        let have = held.isNull ? "" : "&have=\(API.q(b.stamp))"
-        let answer = try await API.fetch("/api/runs/\(API.q(id))?rows=\(TranscriptWindow.budget)\(have)")
-        return await merged(answer, held: held, heldFrom: heldFrom, heldBytes: heldBytes)
-    }
-
-    nonisolated private static func merged(_ answer: (JSON, Int), held: JSON, heldFrom: Int, heldBytes: Int) async -> JSON {
-        let (r, bytes) = answer
-        guard case .obj(var out) = r, !r["same"].bool, case .obj(var run) = r["run"], case .arr(var msgs)? = run["messages"] else { return r }
-        var from = r["from"].int, size = bytes
-        let old = held["messages"].array
-        if heldFrom < from, let first = msgs.first, let p = old.firstIndex(where: { $0["id"].string == first["id"].string }), heldFrom + p == from {
-            msgs = Array(old[..<p]) + msgs
-            from = heldFrom
-            size += heldBytes
-        }
-        for k in msgs.indices {
-            let j = from + k - heldFrom
-            if j >= 0, j < old.count, msgs[k] == old[j] { msgs[k] = old[j] }
-        }
-        run["messages"] = .arr(msgs)
-        out["run"] = .obj(run)
-        out["from"] = .num(Double(from))
-        out["bytes"] = .num(Double(size))
-        return .obj(out)
-    }
-
-    /// Older messages, off the main thread: up to message `target` (a jump),
-    /// else about a window's worth before the first one loaded. A chat that
-    /// lost that message (a rewind, a clear) is read again from its end.
-    func loadOlder(_ id: String, to target: Int? = nil) async {
-        let b = box(id)
-        guard b.from > 0, let first = b.messages.first?["id"].nonEmpty, !loadingOlder.contains(id) else { return }
-        loadingOlder.insert(id)
-        defer { loadingOlder.remove(id) }
-        let page = target.map { "count=\(max(1, b.from - $0))" } ?? "rows=\(TranscriptWindow.budget)"
-        guard let answer = try? await API.fetch("/api/runs/\(API.q(id))?before=\(API.q(first))&\(page)") else { return }
-        let (r, bytes) = answer
-        if r["gone"].bool { return await fetchRun(id) }
-        guard b.messages.first?["id"].string == first, case .obj(var run) = b.run else { return }
-        run["messages"] = .arr(r["messages"].array + b.messages)
-        b.bytes += bytes
-        b.set(.obj(run), from: r["from"].int)
-    }
-    @ObservationIgnored private var loadingOlder: Set<String> = []
-
-    /// Back to the end of the chat alone, once the transcript no longer shows
-    /// what's above it (it left, or jumped to the end): what was loaded for
-    /// reading up is freed, off the main thread.
-    func dropOlder(_ id: String) {
-        guard let b = boxes[id], case .obj(var run) = b.run else { return }
-        let msgs = b.messages
-        let k = TranscriptWindow.start(msgs, before: msgs.count, full: toolsInFull)
-        guard k > 0 else { return }
-        let old = Array(msgs[..<k])
-        DispatchQueue.global(qos: .utility).async { withExtendedLifetime(old) {} }
-        run["messages"] = .arr(Array(msgs[k...]))
-        b.bytes = b.bytes * (msgs.count - k) / max(1, msgs.count)
-        b.set(.obj(run), from: b.from + k)
-    }
-
-    /// Hovering a chat in the sidebar loads it, so the click opens it already
-    /// drawn (the cache is refreshed again on open).
-    func prefetch(_ id: String) {
-        guard !id.isEmpty, id != openId, !isLoaded(id), !prefetching.contains(id) else { return }
-        prefetching.insert(id)
-        Task {
-            await fetchRun(id)
-            prefetching.remove(id)
-        }
-    }
-    @ObservationIgnored private var prefetching: Set<String> = []
+    @ObservationIgnored var staleRuns: [String: Bool] = [:]
+    @ObservationIgnored var runOrder: [String] = []
+    @ObservationIgnored var loadingOlder: Set<String> = []
+    @ObservationIgnored var prefetching: Set<String> = []
 
     // MARK: sessions
 
@@ -2434,11 +1609,6 @@ final class AppModel {
 
     // MARK: inbox + settings
 
-    /// Each open ask as "<chat> <id> <who has it>", to see which chats' asks moved.
-    private static func askKeys(_ inbox: JSON) -> Set<String> {
-        Set(inbox["decisions"].array.map { "\($0["taskId"].string) \($0["id"].string) you" } + inbox["relaying"].array.map { "\($0["taskId"].string) \($0["id"].string) relay" })
-    }
-
     func decide(_ id: String, action: String, answer: String = "") async {
         await act { try await API.post("/api/decisions/\(API.q(id))", ["action": action, "answer": answer]) }
     }
@@ -2455,7 +1625,6 @@ final class AppModel {
             say(error.localizedDescription, bad: true)
         }
     }
-
 
     /// False when the server refused it (said in a toast).
     @discardableResult func saveConfig(_ patch: [String: Any]) async -> Bool {
@@ -2491,13 +1660,13 @@ final class AppModel {
 
     var canNotify: Bool { Bundle.main.bundleIdentifier != nil && Bundle.main.bundlePath.hasSuffix(".app") }
 
-    private func requestNotifications() {
+    func requestNotifications() {
         guard canNotify else { return }
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { _, _ in }
     }
 
     /// `ask`: the ask a click brings into view in its chat's composer (`openAsk`).
-    private func notify(title: String, body: String, runId: String, page: String = "", id: String = "", ask: String = "") {
+    func notify(title: String, body: String, runId: String, page: String = "", id: String = "", ask: String = "") {
         guard canNotify else { return }
         if NSApp.isActive, !runId.isEmpty, openId == runId { return }
         let c = UNMutableNotificationContent()
@@ -2510,7 +1679,7 @@ final class AppModel {
 
     /// One notification for new Inbox items: a question under `ask-<chat>`, which
     /// Mark All as Read takes back with the rest, or a chat's to-dos.
-    private func notifyItem(kind: String, taskId: String, title: String, texts: [String]) {
+    func notifyItem(kind: String, taskId: String, title: String, texts: [String]) {
         guard let first = texts.first else { return }
         let from = title.isEmpty ? "A session" : title
         let head = kind == "todo" ? (texts.count == 1 ? "To-do from \(from)" : "\(texts.count) to-dos from \(from)") : "\(from) asks you"

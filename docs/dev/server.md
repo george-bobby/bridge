@@ -96,7 +96,7 @@ Every cache has a lifetime and the events that drop it. A lifetime that spares a
 | --- | --- | --- | --- |
 | `RunBox`es, `deltaLog`, `taskCache` (Model.swift) | each chat opened: its end and the pages read above it, its stamp; deltas since its last read; task records | 64 MB of answers or 40 chats; never one on screen | re-read with `?have=<stamp>` on open, `message` and `run-updated`, ⌘R; ⇧⌘R `forgetRun` (`reloadRun(hard:)`: stamp and pages dropped, the end read whole) |
 | `sessions`, `inbox`, the state | what the live stream carries | while the stream runs | every event; ⌘R and ⇧⌘R read `/api/state`, `/api/runs` and `/api/inbox` again |
-| feeds (`pulls`, `linear`, …, `usage`, Slack) | each source | `pollEvery` (Model.swift) | ⌘R, ⇧⌘R, the `feed` event |
+| feeds (`pulls`, `linear`, …, `usage`, Slack) | each source | `pollEvery` (Polling.swift) | ⌘R, ⇧⌘R, the `feed` event |
 | `prActivity` | a PR's activity by URL | the app session | re-read whenever a Details panel shows it, ⌘R, ⇧⌘R |
 | `ComposerData` (Composer.swift) | the `@` file index (8 folders), New task's `/` commands | 30 s | ⇧⌘R |
 | `agentCatalog`, `commands` | the composers' agents and models; a chat's `/` commands | read on connect; on a chat switch | ⌘R, ⇧⌘R |
