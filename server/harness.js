@@ -640,10 +640,12 @@ const retries = new Map(); // runId -> { agent, checks, next, why }
 function arm(runId, r) {
   retries.set(runId, r);
   jobs.awaitAgent(runId, true);
+  publishWatches();
 }
 function forget(runId) {
   retries.delete(runId);
   jobs.awaitAgent(runId, false);
+  publishWatches();
 }
 
 /** The agent and label of a chat's last reply: the one that failed. */
@@ -692,12 +694,13 @@ function checkRetries() {
     return asked.get(agent);
   };
   for (const [runId, r] of retries) {
-    // A turn running here ends it or sets the next (onJobEnd).
-    if (r.checking || Date.now() < r.next || jobs.isRunning(runId)) continue;
+    // Gone or archived: no retry, nor a watch shown for one, waits out its backoff.
     if (!store.loadRun(runId) || (tasks.readMeta(runId) || {}).archived) {
       forget(runId);
       continue;
     }
+    // A turn running here ends it or sets the next (onJobEnd).
+    if (r.checking || Date.now() < r.next || jobs.isRunning(runId)) continue;
     r.checking = true;
     ask(r.agent)
       .then(async (up) => {
@@ -707,6 +710,7 @@ function checkRetries() {
         if (r.checks >= RETRY_CHECKS) return agentFailed(runId, { text: r.why }, { retry: false });
         r.next = Date.now() + TICK * RETRY_TICKS[Math.min(r.checks, RETRY_TICKS.length - 1)];
         r.checks++;
+        publishWatches();
       })
       .catch((e) => {
         // It couldn't go again (busy, or cut since): it's yours, and what waited for it goes now.
@@ -738,6 +742,7 @@ async function again(runId, r) {
   }
   if (asWas) await retry(runId, { message: reply.id, note });
   else await resume(runId, { note });
+  publishWatches();
 }
 
 /** A chat Bridge briefed with the report contract: not one imported from an agent's own history, nor a plain chat. */
@@ -841,31 +846,52 @@ const devinSeen = (t) => (t.agent === "devin" && t.session ? require("./history"
 /** A worker's PRs (every one it links: its report's, the chat's, ones added in the app), as store.prLinks gives them. */
 const prsOf = (m) => store.prLinks(store.runSummary(m.id) || {}, m);
 
-/** A worker Bridge wakes on its PRs (server/wake.js): one whose project has it review, resolve or merge, with a PR. */
+/** The automation that has Bridge wake a worker on its PRs (server/wake.js), as its project has it on: review, resolve, merge. */
+function wakesOn(m) {
+  const a = projects.automation((projects.get(projectOf(m.id)) || {}).auto);
+  return ["review", "resolve", "merge"].filter((k) => a[k]);
+}
+
+/** A worker Bridge wakes on its PRs: one whose project has it review, resolve or merge, with a PR. */
 function watchesPr(m) {
   if (!m || m.archived || projects.isOrchestrator(m.id) || !prsOf(m).length) return false;
-  const a = projects.automation((projects.get(projectOf(m.id)) || {}).auto);
-  return a.review || a.resolve || a.merge;
+  return wakesOn(m).length > 0;
 }
+
+/**
+ * What the last look at the watched PRs found, for the app's background
+ * strip (`watching`): runId -> [{ url, number, title, checks, counts, review,
+ * auto }], one per PR the feed has open (the ones a look can wake it on),
+ * when (`at`, ms), and why it couldn't read the feed (`error`).
+ */
+let prWatch = { at: 0, error: "", runs: {} };
+const UNREAD = "Couldn't read GitHub (gh signed out or offline)";
 
 let prsLooking = false;
 /** The tick's look at the watched workers' PRs, off the pulls feed's cache (the GitHub page's, refreshed a minute at most): one wake per event. */
 async function checkPrs() {
   const watched = tasks.list().filter(watchesPr);
-  if (!watched.length || prsLooking) return;
+  if (prsLooking) return;
+  if (!watched.length) {
+    prWatch = { at: 0, error: "", runs: {} };
+    return void publishWatches();
+  }
   prsLooking = true;
+  const norm = (u) => String(u || "").split(/[?#]/)[0].replace(/\/+$/, "").toLowerCase();
   try {
     const feed = await require("./sources").pulls();
-    const norm = (u) => String(u || "").split(/[?#]/)[0].replace(/\/+$/, "").toLowerCase();
     const byUrl = new Map([...(feed.mine || []), ...(feed.review || [])].map((p) => [norm(p.url), p]));
+    const runs = {};
     for (const m of watched) {
       // Each open PR it links, watched on its own (`prSeen` per PR); a merged or closed one drops out.
       const prior = (tasks.readMeta(m.id) || {}).prSeen || {};
       const seen = {};
       const woke = [];
+      const auto = wakesOn(m);
       for (const url of prsOf(m)) {
         const pr = byUrl.get(norm(url));
         if (!pr || pr.state !== "OPEN") continue;
+        (runs[m.id] = runs[m.id] || []).push({ url, number: pr.number, title: pr.title || "", checks: pr.checks || "", counts: pr.checkCounts || {}, review: pr.lastReview || null, auto });
         const r = wake.look(pr, prior[norm(url)]);
         seen[norm(url)] = r.seen;
         if (r.news.length) woke.push({ pr, news: r.news });
@@ -876,11 +902,45 @@ async function checkPrs() {
       // One message for all its PRs. Mid-turn it waits for the turn's end, with whatever else is queued; idle, it starts one now.
       jobs.startFollowup(m.id, wake.text(woke), { config: store.readConfig(), role: "harness", label: "pr", queue: true });
     }
+    prWatch = { at: Date.now(), error: feed.stale ? UNREAD : "", runs };
   } catch {
-    // No gh login or offline: the next tick looks again.
+    // No gh login or offline: the next tick looks again. What it last saw stays, for the PRs each chat still links.
+    const runs = {};
+    for (const m of watched) {
+      const linked = new Set(prsOf(m).map(norm));
+      const kept = (prWatch.runs[m.id] || []).filter((p) => linked.has(norm(p.url)));
+      if (kept.length) runs[m.id] = kept;
+    }
+    prWatch = { at: Date.now(), error: UNREAD, runs };
   } finally {
     prsLooking = false;
+    publishWatches();
   }
+}
+
+/**
+ * What Bridge is watching for chats in the background (the app's strip over
+ * the composer, docs/dev/chat.md): each watched open PR (`pr`, the last
+ * look's, with `lookedAt`) and each failed turn waiting for its agent to
+ * answer again (`retry`: `next` check in ms, `checks` of `max`). `every`: the
+ * tick. Stuck turns and schedules the app has already (the Inbox, schedules).
+ */
+function watching() {
+  if (env.demo) return require("./demo").watches(TICK);
+  const pr = Object.entries(prWatch.runs).flatMap(([runId, list]) => list.map((p) => ({ runId, ...p })));
+  // A retry whose turn is running again is that turn now, not a wait.
+  const retry = [...retries].filter(([runId]) => !jobs.isRunning(runId)).map(([runId, r]) => ({ runId, agent: (agents.AGENTS[r.agent] || {}).label || r.agent, why: r.why || "", checks: r.checks, max: RETRY_CHECKS, next: r.next }));
+  return { every: TICK, lookedAt: prWatch.at, error: prWatch.error, pr, retry };
+}
+
+let watchStamp = "";
+/** The app hears `watches` when they change (each look moves `lookedAt` while a PR is watched). */
+function publishWatches() {
+  const w = watching();
+  const s = JSON.stringify(w);
+  if (s === watchStamp) return;
+  watchStamp = s;
+  bus.broadcast("watches", w);
 }
 
 /** The tick's look for turns that stopped moving (server/stuck.js). */
@@ -1585,6 +1645,7 @@ module.exports = {
   autoArchive,
   safeCleanup,
   checkPrs,
+  watching,
   worktreeState,
   status,
   inbox,

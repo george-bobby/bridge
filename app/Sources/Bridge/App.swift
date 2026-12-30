@@ -79,6 +79,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             // Tool calls folded: the rate-limit chat's long run, one of its folds opened, every step in full; the VAT chat's call still running.
             if let s = model.sessions.first(where: { $0.id.contains("web-131") }) { pages += ["tools", "tools-open", "tools-full"].map { ($0, .session(s.id)) } }
             if let s = model.sessions.first(where: { $0.id.contains("1732530002") }) { pages.append(("tools-live", .session(s.id))) }
+            // What Bridge watches (Watches.swift): the Apple Pay chat's PR, its strip's list open; then its orchestrator's, the project's.
+            let watched: Session? = model.sessions.first { $0.id == chat } ?? model.sessions.first { $0.id.contains("web-124") }
+            if let id = watched?.id {
+                let route: Route = .session(id)
+                pages += [("watches", route), ("watches-panel", route)]
+            }
             // Decisions over the composer (Decide.swift): Cursor's questions left after its turn, then picked and
             // reviewed, folded, and in the first of three panes; its plan alone, open; the rate-limit report's question.
             if let s = model.sessions.first(where: { $0.id.contains("web-135") }) { pages += ["decide", "decide-review", "decide-folded", "decide-narrow"].map { ($0, .session(s.id)) } }
@@ -120,7 +126,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 if name == "preview", case .session(let id) = route, let s = model.sessions.first(where: { $0.id == id }), let p = model.previews(for: s).first {
                     model.openPreview(p.url, run: id); model.openPreview(p.url, run: id)   // twice: the second reuses the tab
                 }
-                if name.hasPrefix("split") || name.hasPrefix("messages") || name.hasPrefix("panel") || name.hasPrefix("artifact") || name.hasPrefix("tools") || name == "tasks" || name.hasPrefix("project-"), case .session(let id) = route { model.panes = [Pane(run: id)]; model.focusedPane = 0 }
+                let onePane: Bool = name == "tasks" || ["split", "messages", "panel", "artifact", "tools", "watches", "project-"].contains { (p: String) -> Bool in name.hasPrefix(p) }
+                if onePane, case .session(let id) = route { model.panes = [Pane(run: id)]; model.focusedPane = 0 }
                 let full = name == "tools-full" ? true : name.hasPrefix("tools") ? false : inFull
                 if model.toolsInFull != full { model.toolsInFull = full }
                 // A fresh transcript, so the first fold to appear opens.
@@ -218,11 +225,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 // The archive dialog: a clean worktree (box on), then one with work that isn't pushed (box off, warning).
                 if name.hasPrefix("archive-"), let s = model.sessions.first(where: { $0.id.contains(name == "archive-dirty" ? "web-131" : "web-124") }) { model.confirmArchive(s.id) } else { model.archiveAsk = nil }
                 if name == "mcp-tools", let s = MCPStore.shared.servers(.claude).first(where: { $0.toolCount != nil }) { model.mcpSheet = .tools(s, run: nil) }
-                // The task strip's list, open over the chat (a popover: tasks-pop.png).
-                if name == "tasks" {
+                // The background strip's list, open over the chat (a popover: tasks-pop.png, watches-pop.png).
+                if name == "tasks" || name.hasPrefix("watches") {
                     try? await Task.sleep(nanoseconds: 1_500_000_000)
-                    ComposerData.shared.snapshotOpen = "tasks"
-                } else if ComposerData.shared.snapshotOpen == "tasks" { ComposerData.shared.snapshotOpen = "none" }
+                    ComposerData.shared.snapshotOpen = name
+                } else if ComposerData.shared.snapshotOpen == "tasks" || ComposerData.shared.snapshotOpen.hasPrefix("watches") { ComposerData.shared.snapshotOpen = "none" }
                 if name == "walkthrough" { await walkthroughShots(dir, chat: chatRoute); continue }
                 var wait: UInt64 = 2_500_000_000
                 // A long chat stepped back six prompts, caught mid-flash;
@@ -304,7 +311,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 }
                 if let rep { try? rep.representation(using: .png, properties: [:])?.write(to: URL(fileURLWithPath: "\(dir)/\(name).png")) }
                 // A popover is a window of its own.
-                if name == "servers-mcp" || name == "tasks" || name == "memory-type" || name == "projects-agents" {
+                if name == "servers-mcp" || name == "tasks" || name.hasPrefix("watches") || name == "memory-type" || name == "projects-agents" {
                     for w in NSApp.windows where w.isVisible && w.frame.width <= 800 {
                         guard let v = w.contentView?.superview ?? w.contentView, v.bounds.width > 200, let r = v.bitmapImageRepForCachingDisplay(in: v.bounds) else { continue }
                         v.cacheDisplay(in: v.bounds, to: r)

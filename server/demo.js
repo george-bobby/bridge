@@ -2215,6 +2215,26 @@ function stuck() {
   ];
 }
 
+/**
+ * What Bridge watches, in harness.watching's shape: the storefront's two PRs
+ * (#482 green and waiting for payments' review, #479 red after a review
+ * asked for changes) and a Codex turn waiting to run again. Demo has no tick.
+ */
+function watches(every) {
+  const at = Date.now() - (Date.now() % every);
+  const auto = ["review", "resolve", "merge"];
+  return {
+    every,
+    lookedAt: at,
+    error: "",
+    pr: [
+      { runId: "t-241125-web-124-apple-pay", url: `${GH}/482`, number: 482, title: "feat(checkout): Apple Pay in the payment step (WEB-124)", checks: "SUCCESS", counts: { pass: 7, fail: 0, pending: 0, skipped: 1 }, review: null, auto },
+      { runId: "t-241125-web-131-rate-limit", url: `${GH}/479`, number: 479, title: "feat(api): rate-limit the search endpoint per API key (WEB-131)", checks: "FAILURE", counts: { pass: 5, fail: 2, pending: 0, skipped: 1 }, review: { by: "jordan-payments", at: iso(5000), state: "CHANGES_REQUESTED" }, auto },
+    ],
+    retry: [{ runId: "t-241125-web-136-edge-images", agent: "Codex", why: "stream disconnected before completion: Connection refused", checks: 3, max: 30, next: Date.now() + 100_000 }],
+  };
+}
+
 /** The Terminal tab: a real chat resumes its agent there; the demo only says
  *  so, rather than starting the real Claude Code in your home folder. */
 function terminal(id) {
@@ -2251,4 +2271,4 @@ function changelog() {
 const TOURS = ["home", "sessions", "schedules", "inbox", "memory", "compose", "chat"];
 const appArgs = ["-walkthroughs.seen", `'(${TOURS.join(",")})'`];
 
-module.exports = { TOURS, appArgs, REPO, terminal, changes, written, archive, seed, writeSessions, seedHome, plugins, pulls, linear, ports, stopServer, slack, usage, changelog, agents, upgrades, prActivity, mcp, git, history, vercel, incidents, granola, granolaNote, datadog, tokens, modal, modalApp, aws, permissions, stuck };
+module.exports = { TOURS, appArgs, REPO, terminal, changes, written, archive, seed, writeSessions, seedHome, plugins, pulls, linear, ports, stopServer, slack, usage, changelog, agents, upgrades, prActivity, mcp, git, history, vercel, incidents, granola, granolaNote, datadog, tokens, modal, modalApp, aws, permissions, stuck, watches };

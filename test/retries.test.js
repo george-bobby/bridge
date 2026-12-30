@@ -25,9 +25,16 @@ test("a turn Devin fails shows its words, gets no nudge, and runs again on its o
   assert.ok(!stubLines(t.taskId).some((l) => l.prompt && l.prompt.includes("haven't written")));
   assert.ok(!(await api("GET", "/api/inbox")).decisions.some((d) => d.taskId === t.taskId), "nothing for you while Bridge is on it");
   assert.ok(!run.agentSessions.devin, "no session to resume: Devin never opened one");
+  // The app's background strip shows the wait: which agent, why, and when it checks next.
+  const retry = async () => (await api("GET", "/api/state")).watches.retry.filter((w) => w.runId === t.taskId);
+  const [w] = await retry();
+  assert.equal(w.agent, "Devin");
+  assert.match(w.why, /^Authentication failed/);
+  assert.ok(w.next > 0 && w.max > w.checks, "its next check, of how many");
 
   up();
   await waitFor(statusIs(t.taskId, "ready-for-review"), 15000, "the turn again, once Devin answers");
+  assert.deepEqual(await retry(), [], "no watch once it ran again");
   const after = (await api("GET", `/api/runs/${t.taskId}`)).run;
   assert.deepEqual(after.messages.filter((m) => m.role === "assistant").map((m) => m.state), ["done"], "the failed try is gone with its prompt");
   assert.ok(after.messages.some((m) => /^Retried automatically: Devin answers again \(it had failed: Authentication failed/.test(m.text || "")));

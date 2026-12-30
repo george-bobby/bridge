@@ -123,6 +123,26 @@ test("a worker whose project merges is woken once when a PR's checks finish and 
   await waitFor(() => meta(t.taskId).prSeen, 10000, "the first look, recorded");
   await quiet();
   assert.deepEqual(await wakes(), [], "pending wakes nothing");
+  // The app's background strip hears what's watched: each open PR, its checks, why.
+  const watched = async () => (await api("GET", "/api/state")).watches.pr.filter((w) => w.runId === t.taskId);
+  const shown = await watched();
+  assert.deepEqual(shown.map((w) => [w.number, w.checks]).sort(), [[1, "PENDING"], [3, "PENDING"]]);
+  assert.deepEqual(shown[0].auto, ["merge"]);
+  const looked = (await api("GET", "/api/state")).watches.lookedAt;
+  assert.ok(looked > 0, "when it last looked");
+  // GitHub unreadable: the strip keeps what it last saw, says it couldn't read it, and still counts to the next look.
+  fs.writeFileSync(ENV.FAKE_GH_STATE, JSON.stringify({ fail: true }));
+  await refresh();
+  await waitFor(async () => {
+    const w = (await api("GET", "/api/state")).watches;
+    return /^Couldn't read GitHub/.test(w.error) && w.lookedAt > looked;
+  }, 10000, "the failed look shown");
+  assert.equal((await watched()).length, 2, "what it last saw stays");
+  // A PR you hide meanwhile goes from it, though GitHub still can't be read.
+  await api("POST", `/api/runs/${t.taskId}/links`, { hidden: [other] });
+  await waitFor(async () => (await watched()).length === 1, 10000, "the hidden PR gone");
+  assert.equal((await watched())[0].number, 3);
+  await api("POST", `/api/runs/${t.taskId}/links`, { hidden: [] });
 
   state({ head: "h1", checks: "SUCCESS", counts: { pass: 3 } });
   await refresh();
@@ -162,6 +182,7 @@ test("a worker whose project merges is woken once when a PR's checks finish and 
   state({ head: "h3", checks: "SUCCESS", counts: { pass: 3 }, reviews: [review("a-reviewer", "2026-12-27T13:00:00Z")] });
   await quiet();
   assert.equal((await wakes()).length, 4, "no wake without the automation");
+  assert.deepEqual(await watched(), [], "nor a watch shown");
 });
 
 test("a project's agents: new workers start on the workers' pick, its orchestrator on its own, and its composer sets that one", async () => {

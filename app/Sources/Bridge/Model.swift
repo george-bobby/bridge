@@ -138,6 +138,8 @@ final class AppModel {
     var turns: [String: JSON] = [:]
     func inTurn(_ id: String) -> Bool { turns[id] != nil }
     var awaiting: Set<String> = []
+    /// What the server watches for chats (harness.watching: PR wakes, retries); Watches.swift.
+    var watchFeed: JSON = .null
     var defaultWorkdir = ""
     var bridgeRoot = ""
     /// The server is the demo (`npm run demo`): snapshot pages that act (an update, a restart) act only on it.

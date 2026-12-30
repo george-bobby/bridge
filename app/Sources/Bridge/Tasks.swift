@@ -171,29 +171,39 @@ struct TaskMetrics: View {
 
 // MARK: - Strip over the composer
 
-/// What's running beside the chat, one click from the list. Subagents lead;
-/// a background command counts only while it runs.
+/// What's running beside the chat and what Bridge watches for it (Watches.swift),
+/// one click from the list. Subagents lead; a background command counts only
+/// while it runs.
 struct TaskStrip: View {
     @Environment(AppModel.self) var model
     let runId: String
     @StateObject private var open = Box(false)
     @StateObject private var hover = Box(false)
     @ObservedObject private var data = ComposerData.shared
+    @ObservedObject private var schedules = ScheduleStore.shared
 
     var body: some View {
         let shown = TaskStrip.counted(model.agentTasks(runId))
+        let watches = model.watches(runId)
         let lastTurn = model.runData(runId)["messages"].array.last { $0["role"].string == "assistant" }?["tasks"].array.map(AgentTask.init) ?? []
-        if !shown.commands.isEmpty || shown.agents.contains(where: \.running) || lastTurn.contains(where: \.isAgent) {
-            Button { open.v.toggle() } label: { bar(agents: shown.agents, commands: shown.commands) }
+        if !watches.isEmpty || !shown.commands.isEmpty || shown.agents.contains(where: \.running) || lastTurn.contains(where: \.isAgent) {
+            Button { open.v.toggle() } label: { bar(agents: shown.agents, commands: shown.commands, watches: watches) }
                 .buttonStyle(Pressable())
                 .hoverBox(hover)
+                .help("What runs beside this chat and what Bridge watches for it")
                 .popover(isPresented: $open.v, arrowEdge: .top) { TaskListPanel(runId: runId) { open.v = false }.environment(model) }
                 .padding(.horizontal, 44.z)
                 .frame(maxWidth: 920.z)
                 .frame(maxWidth: .infinity)
                 .transition(.opacity)
-                .onChange(of: data.snapshotOpen) { if data.snapshotOpen == "tasks" { open.v = true } else if open.v && !data.snapshotOpen.isEmpty { open.v = false } }
+                .onChange(of: data.snapshotOpen) { snapshot() }
         }
+    }
+
+    /// The `tasks` and `watches` snapshot pages open a chat's list, `watches-panel` the orchestrator panel's.
+    func snapshot() {
+        let page = data.snapshotOpen, orch = model.isOrchestratorRun(runId)
+        if (page == "tasks" || page == "watches") && !orch || page == "watches-panel" && orch { open.v = true } else if open.v && !page.isEmpty { open.v = false }
     }
 
     /// What the strip counts, subagents first: the running ones, else every
@@ -216,47 +226,78 @@ struct TaskStrip: View {
         return [a, c].filter { !$0.isEmpty }.joined(separator: " · ") + " running"
     }
 
-    func bar(agents: [AgentTask], commands: [AgentTask]) -> some View {
+    /// The tasks' line, then what Bridge watches: "1 subagent running · watching PR #482";
+    /// watches alone lead: "Watching PR #482".
+    static func summary(agents: [AgentTask], commands: [AgentTask], watches: [Watch]) -> String {
+        let w = Watch.summary(watches)
+        if agents.isEmpty && commands.isEmpty { return String(w.prefix(1)).uppercased() + String(w.dropFirst()) }
+        let t = summary(agents: agents, commands: commands)
+        return w.isEmpty ? t : "\(t) · \(w)"
+    }
+
+    func bar(agents: [AgentTask], commands: [AgentTask], watches: [Watch]) -> some View {
         let shown = agents + commands
         let live = shown.filter(\.running)
         return HStack(spacing: 10.z) {
-            HStack(spacing: -6.z) {
-                ForEach(Array(shown.prefix(3))) { t in TaskMark(task: t, size: 20) }
-            }
-            Text(TaskStrip.summary(agents: agents, commands: commands)).font(T.ui(12, .medium)).foregroundStyle(live.isEmpty ? T.text2 : T.text).lineLimit(1).layoutPriority(1)
-            if let t = live.first {
-                Text(t.activity.isEmpty ? t.title : t.activity).font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.tail)
-            }
+            marks(shown, watches)
+            Text(TaskStrip.summary(agents: agents, commands: commands, watches: watches)).font(T.ui(12, .medium)).foregroundStyle(live.isEmpty && watches.isEmpty ? T.text2 : T.text).lineLimit(1).layoutPriority(1)
+            detail(live: live, watches: watches)
             Spacer(minLength: 8.z)
-            Text(open.v ? "Hide" : "View").font(T.ui(11.5, .medium)).foregroundStyle(T.text3)
+            Text(open.v ? "Hide" : "View").font(T.ui(11.5, .medium)).foregroundStyle(T.text3).fixedSize()
             Image(systemName: "chevron.up").font(T.ui(9, .bold)).foregroundStyle(T.text3)
                 .rotationEffect(.degrees(open.v ? 180 : 0))
         }
         .padding(.horizontal, 12.z).frame(height: 34.z)
         .background(RoundedRectangle(cornerRadius: 9.z, style: .continuous).fill(hover.v || open.v ? T.hover : T.raised.opacity(0.85)))
-        .overlay(RoundedRectangle(cornerRadius: 9.z, style: .continuous).stroke(live.isEmpty ? T.line : T.yellow.opacity(0.25), lineWidth: 1))
+        .overlay(RoundedRectangle(cornerRadius: 9.z, style: .continuous).stroke(edge(live: live, watches: watches), lineWidth: 1))
         .contentShape(Rectangle())
         .animation(M.snappy, value: live.count)
     }
+
+    /// Up to three marks: the tasks', then the watches'.
+    func marks(_ shown: [AgentTask], _ watches: [Watch]) -> some View {
+        HStack(spacing: -6.z) {
+            ForEach(Array(shown.prefix(3))) { t in TaskMark(task: t, size: 20) }
+            ForEach(Array(watches.prefix(max(0, 3 - shown.count)))) { w in WatchMark(watch: w, size: 20) }
+        }
+    }
+
+    /// What the first running task is doing, else what a lone watch reads.
+    @ViewBuilder func detail(live: [AgentTask], watches: [Watch]) -> some View {
+        if let t = live.first {
+            Text(t.activity.isEmpty ? t.title : t.activity).font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.tail)
+        } else if watches.count == 1, let w = watches.first {
+            Text(w.status).font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1).truncationMode(.tail)
+        }
+    }
+
+    /// Yellow while a task runs, orange for a stuck turn, else the plain line: a watch is quiet.
+    func edge(live: [AgentTask], watches: [Watch]) -> Color {
+        if !live.isEmpty { return T.yellow.opacity(0.25) }
+        return watches.contains { $0.kind == .stuck } ? T.orange.opacity(0.3) : T.line
+    }
 }
 
-/// The strip's list, newest first: what's running (subagents first), then
-/// the finished subagents; finished background commands wait behind a link.
+/// The strip's list, newest first: what's running (subagents first), what
+/// Bridge watches, then the finished subagents; finished background commands
+/// wait behind a link.
 struct TaskListPanel: View {
     @Environment(AppModel.self) var model
     let runId: String
     let dismiss: () -> Void
     @StateObject private var showCommands = Box(false)
+    @ObservedObject private var schedules = ScheduleStore.shared
 
     var body: some View {
         let all = Array(model.agentTasks(runId).reversed())
         let running = all.filter { $0.running && $0.isAgent } + all.filter { $0.running && !$0.isAgent }
         let folded = all.filter(\.finishedCommand)
         let done = all.filter { !$0.isCommand && !$0.running } + (showCommands.v ? folded : [])
+        let watches = model.watches(runId)
         VStack(spacing: 0) {
-            header(count: running.count + done.count)
+            header(count: running.count + watches.count + done.count)
             Hairline()
-            ScrollView { list(running: running, done: done, folded: showCommands.v ? 0 : folded.count) }
+            ScrollView { list(running: running, watches: watches, done: done, folded: showCommands.v ? 0 : folded.count) }
                 .scrollIndicators(.never)
                 .frame(maxHeight: 420.z)
         }
@@ -267,7 +308,7 @@ struct TaskListPanel: View {
     func header(count: Int) -> some View {
         HStack(spacing: 8.z) {
             Image(systemName: "square.stack.3d.down.right").font(T.ui(12, .medium)).foregroundStyle(T.text2)
-            Text("Tasks").font(T.ui(13, .semibold))
+            Text("Background").font(T.ui(13, .semibold))
             Text(verbatim: "\(count)").font(T.ui(12)).foregroundStyle(T.text3).monospacedDigit()
             Spacer()
         }
@@ -275,10 +316,11 @@ struct TaskListPanel: View {
     }
 
     /// `folded`: the finished commands still behind "Show N finished commands".
-    func list(running: [AgentTask], done: [AgentTask], folded: Int) -> some View {
+    func list(running: [AgentTask], watches: [Watch], done: [AgentTask], folded: Int) -> some View {
         VStack(spacing: 1) {
             if !running.isEmpty { SectionLabel(text: "Running", count: running.count) }
             ForEach(running) { t in row(t) }
+            watching(watches)
             if !done.isEmpty { SectionLabel(text: "Finished", count: done.count) }
             ForEach(done) { t in row(t) }
             if folded > 0 {
@@ -288,6 +330,19 @@ struct TaskListPanel: View {
             }
         }
         .padding(5.z)
+    }
+
+    /// What Bridge watches, and while this chat's turn runs, the stuck check every turn gets.
+    @ViewBuilder func watching(_ watches: [Watch]) -> some View {
+        if !watches.isEmpty { SectionLabel(text: "Bridge is watching", count: watches.count) }
+        ForEach(watches) { w in WatchRow(watch: w, scope: runId, dismiss: dismiss) }
+        if model.inTurn(runId) && !watches.contains(where: { $0.kind == .stuck && $0.runId == runId }) {
+            Label("While a turn runs, Bridge flags it after 20 min without output (60 while a tool runs) or 3 hours in all.", systemImage: "eye")
+                .font(T.ui(11.5)).foregroundStyle(T.text3)
+                .fixedSize(horizontal: false, vertical: true)
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 10.z).padding(.vertical, 8.z)
+        }
     }
 
     func row(_ t: AgentTask) -> some View {
