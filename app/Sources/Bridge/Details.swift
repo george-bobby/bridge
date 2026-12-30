@@ -359,15 +359,8 @@ struct LinkRow<Trailing: View>: View {
             trailing()
             if let edit { hoverButton("pencil", help: "Edit link", action: edit) }
             if let remove { hoverButton("xmark", help: "Remove link", action: remove) }
-            Button { copy() } label: {
-                Image(systemName: copied.v ? "checkmark" : "link").font(T.ui(10.5, .medium))
-                    .foregroundStyle(copied.v ? T.green : T.text2)
-                    .frame(width: 22.z, height: 22.z)
-                    .background(RoundedRectangle(cornerRadius: 5.z, style: .continuous).fill(T.selected.opacity(hover.v ? 1 : 0)))
-            }
-            .buttonStyle(Pressable())
-            .opacity(hover.v || copied.v ? 1 : 0)
-            .help("Copy link")
+            IconButton(icon: copied.v ? "checkmark" : "link", help: "Copy link", size: 22, tint: copied.v ? T.green : nil) { copy() }
+                .opacity(hover.v || copied.v ? 1 : 0)
         }
         .padding(.leading, 8.z).padding(.trailing, 4.z).frame(height: 30.z)
         .background(RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(hover.v ? T.hover : .clear))
@@ -821,7 +814,7 @@ struct Callout: View {
     var buttons: some View {
         HStack(spacing: 6.z) {
             if state == .open || state == .loose {
-                Button { model.quoteIntoComposer(text) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left").font(T.ui(11.5, .medium)) }
+                Button { model.quoteIntoComposer(text) } label: { Label("Reply", systemImage: "arrowshape.turn.up.left") }
                     .buttonStyle(LButton())
                     .help("Quote this in the composer to answer it")
             }
@@ -829,7 +822,7 @@ struct Callout: View {
                 .buttonStyle(LButton(square: true))
                 .help("Copy")
             if state == .open || state == .relaying {
-                Button { Task { await model.decide(ask["id"].string, action: "dismiss") } } label: { Label(approval ? "Decline" : "Dismiss", systemImage: "xmark").font(T.ui(11.5, .medium)) }
+                Button { Task { await model.decide(ask["id"].string, action: "dismiss") } } label: { Label(approval ? "Decline" : "Dismiss", systemImage: "xmark") }
                     .buttonStyle(LButton())
                     .help(approval ? "Don't make this write" : "Close it: it leaves your Inbox, and the session isn't told")
             }

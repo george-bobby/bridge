@@ -876,17 +876,8 @@ final class AppModel {
         await updateProject(id, ["index": to - first])
     }
     func renameProject(_ p: Project) {
-        let a = NSAlert()
-        a.messageText = "Rename \(p.name)"
-        if p.root { a.informativeText = "Default is where sessions that aren't in a project run. Leave the name empty to go back to “Default”." }
-        let f = NSTextField(string: p.name)
-        f.frame = NSRect(x: 0, y: 0, width: 260, height: 24)
-        a.accessoryView = f
-        a.addButton(withTitle: "Rename")
-        a.addButton(withTitle: "Cancel")
-        a.window.initialFirstResponder = f
-        guard a.runModal() == .alertFirstButtonReturn else { return }
-        let name = f.stringValue.trimmingCharacters(in: .whitespaces)
+        let info = p.root ? "Default is where sessions that aren't in a project run. Leave the name empty to go back to “Default”." : ""
+        guard let name = askText("Rename \(p.name)", info: info, value: p.name, button: "Rename") else { return }
         guard p.root || !name.isEmpty else { return }
         Task { await updateProject(p.id, ["name": name]) }
     }

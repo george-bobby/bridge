@@ -264,7 +264,7 @@ struct ConsolePanel: View {
 
     var header: some View {
         HStack(spacing: 6.z) {
-            Text("TERMINAL").font(T.ui(10.5, .semibold)).tracking(0.6).foregroundStyle(T.text2)
+            Text("TERMINAL").font(T.ui(10.5, .semibold)).tracking(0.4).foregroundStyle(T.text2)
                 .padding(.trailing, 6.z)
             ScrollView(.horizontal) {
                 HStack(spacing: 2.z) {

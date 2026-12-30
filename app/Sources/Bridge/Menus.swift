@@ -362,7 +362,7 @@ struct PropChips: View {
     @Binding var selected: Set<String>
 
     var body: some View {
-        FlowRows(spacing: 6.z) {
+        FlowRows(spacing: 6) {
             ForEach(options, id: \.id) { o in
                 let on = selected.contains(o.id)
                 Button {

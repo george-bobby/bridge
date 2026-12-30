@@ -206,8 +206,7 @@ struct PlanSection: View {
                         ForEach(shown) { PlanRow(item: $0, compact: true) }
                     }
                     if plan.total > 8 {
-                        Button(all.v ? "Show less" : "Show all \(plan.total)") { withAnimation(M.snappy) { all.v.toggle() } }
-                            .buttonStyle(.plain).font(T.ui(11.5, .medium)).foregroundStyle(T.accent)
+                        LinkButton(all.v ? "Show less" : "Show all \(plan.total)") { withAnimation(M.snappy) { all.v.toggle() } }
                     }
                 }
             }

@@ -367,7 +367,7 @@ struct IssueCard: View {
                 }
                 Text(issue.title).font(T.ui(13, .medium)).foregroundStyle(T.text).lineLimit(3).multilineTextAlignment(.leading)
             }
-            FlowRows(spacing: 5.z) {
+            FlowRows(spacing: 5) {
                 if props.contains("priority") {
                     PriorityIcon(priority: issue.priority)
                         .frame(width: 22.z, height: 22.z)
