@@ -128,7 +128,16 @@ test("a worker whose project merges is woken once when a PR's checks finish and 
   const shown = await watched();
   assert.deepEqual(shown.map((w) => [w.number, w.checks]).sort(), [[1, "PENDING"], [3, "PENDING"]]);
   assert.deepEqual(shown[0].auto, ["merge"]);
-  assert.ok((await api("GET", "/api/state")).watches.lookedAt > 0, "when it last looked");
+  const looked = (await api("GET", "/api/state")).watches.lookedAt;
+  assert.ok(looked > 0, "when it last looked");
+  // GitHub unreadable: the strip keeps what it last saw, says it couldn't read it, and still counts to the next look.
+  fs.writeFileSync(ENV.FAKE_GH_STATE, JSON.stringify({ fail: true }));
+  await refresh();
+  await waitFor(async () => {
+    const w = (await api("GET", "/api/state")).watches;
+    return /^Couldn't read GitHub/.test(w.error) && w.lookedAt > looked;
+  }, 10000, "the failed look shown");
+  assert.equal((await watched()).length, 2, "what it last saw stays");
 
   state({ head: "h1", checks: "SUCCESS", counts: { pass: 3 } });
   await refresh();

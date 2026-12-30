@@ -44,7 +44,7 @@ struct Watch: Identifiable, Hashable {
     /// The strip's words for it alone: "watching PR #482".
     var phrase: String {
         switch kind {
-        case .pr: return "watching PR #\(key)"
+        case .pr: return "watching " + (title.split(separator: ":").first.map(String.init) ?? title)
         case .retry: return String(title.prefix(1)).lowercased() + String(title.dropFirst())
         case .stuck: return "turn looks stuck"
         case .schedule: return "scheduled: \(title)"
@@ -77,7 +77,7 @@ extension Watch {
         let n = j["number"].int
         let auto = j["auto"].array.map(\.string)
         return Watch(
-            kind: .pr, runId: j["runId"].string, key: "\(n)",
+            kind: .pr, runId: j["runId"].string, key: j["url"].string.isEmpty ? "\(n)" : j["url"].string,
             title: "PR #\(n)" + (j["title"].string.isEmpty ? "" : ": \(j["title"].string)"),
             status: error.isEmpty ? prStatus(j) : error,
             does: "Wakes this chat when its checks finish or someone else reviews it",

@@ -741,6 +741,7 @@ async function again(runId, r) {
   }
   if (asWas) await retry(runId, { message: reply.id, note });
   else await resume(runId, { note });
+  publishWatches();
 }
 
 /** A chat Bridge briefed with the report contract: not one imported from an agent's own history, nor a plain chat. */
@@ -863,6 +864,7 @@ function watchesPr(m) {
  * when (`at`, ms), and why it couldn't read the feed (`error`).
  */
 let prWatch = { at: 0, error: "", runs: {} };
+const UNREAD = "Couldn't read GitHub (gh signed out or offline)";
 
 let prsLooking = false;
 /** The tick's look at the watched workers' PRs, off the pulls feed's cache (the GitHub page's, refreshed a minute at most): one wake per event. */
@@ -899,11 +901,11 @@ async function checkPrs() {
       // One message for all its PRs. Mid-turn it waits for the turn's end, with whatever else is queued; idle, it starts one now.
       jobs.startFollowup(m.id, wake.text(woke), { config: store.readConfig(), role: "harness", label: "pr", queue: true });
     }
-    prWatch = { at: Date.now(), error: "", runs };
+    prWatch = { at: Date.now(), error: feed.stale ? UNREAD : "", runs };
   } catch {
     // No gh login or offline: the next tick looks again.
     const ids = new Set(watched.map((m) => m.id));
-    prWatch = { ...prWatch, error: "Couldn't read GitHub (gh signed out or offline)", runs: Object.fromEntries(Object.entries(prWatch.runs).filter(([id]) => ids.has(id))) };
+    prWatch = { at: Date.now(), error: UNREAD, runs: Object.fromEntries(Object.entries(prWatch.runs).filter(([id]) => ids.has(id))) };
   } finally {
     prsLooking = false;
     publishWatches();
@@ -920,7 +922,8 @@ async function checkPrs() {
 function watching() {
   if (env.demo) return require("./demo").watches(TICK);
   const pr = Object.entries(prWatch.runs).flatMap(([runId, list]) => list.map((p) => ({ runId, ...p })));
-  const retry = [...retries].map(([runId, r]) => ({ runId, agent: (agents.AGENTS[r.agent] || {}).label || r.agent, why: r.why || "", checks: r.checks, max: RETRY_CHECKS, next: r.next }));
+  // A retry whose turn is running again is that turn now, not a wait.
+  const retry = [...retries].filter(([runId]) => !jobs.isRunning(runId)).map(([runId, r]) => ({ runId, agent: (agents.AGENTS[r.agent] || {}).label || r.agent, why: r.why || "", checks: r.checks, max: RETRY_CHECKS, next: r.next }));
   return { every: TICK, lookedAt: prWatch.at, error: prWatch.error, pr, retry };
 }
 

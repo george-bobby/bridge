@@ -10,7 +10,7 @@
  * accounts it lists, and `api repos/<slug>` says whether that account can
  * see it (a 404 when not). $FAKE_GH_STATE, a JSON file when it exists, gives a
  * listed PR its checks and reviews: { <url>: { head, checks, counts: { pass,
- * fail, pending }, reviews: [{ by, at, state }] } }. `pr create` opens #99 in acme/web as that account.
+ * fail, pending }, reviews: [{ by, at, state }] } }, and `fail: true` fails the feed's searches (offline). `pr create` opens #99 in acme/web as that account.
  * No GH_TOKEN is the active account, alex. Every graphql, `pr list` and `pr create` call is appended to $FAKE_GH_LOG.
  */
 const ACCOUNTS = { alex: { id: 7, name: "Alex Rivera", email: "alex@example.com", token: "tok-alex" }, "alex-work": { id: 42, name: "", email: null, token: "tok-work" } };
@@ -126,6 +126,10 @@ if (has("auth", "status")) {
     try {
       live = JSON.parse(require("fs").readFileSync(process.env.FAKE_GH_STATE, "utf8"));
     } catch {}
+    if (live.fail) {
+      process.stderr.write("error connecting to api.github.com\n");
+      process.exit(1);
+    }
     const withState = (n) => {
       const s = live[n.url];
       if (!s) return n;
