@@ -13,7 +13,8 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "bridge-usage-"));
 process.env.BRIDGE_DATA_DIR = tmp;
 process.env.BRIDGE_ENV_FILE = path.join(tmp, "none.env");
 process.env.HOME = tmp;
-const { claudeResult, devin, devinResult } = require("../server/usage");
+const { claudeResult, cursorResult, devin, devinResult } = require("../server/usage");
+const { formatUsage } = require("../bin/bridge");
 test.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
 
 const creds = { subscriptionType: "enterprise", rateLimitTier: "tier_5x" };
@@ -93,6 +94,59 @@ test("rate windows still parse, and no spend means no Spend line", () => {
   );
   assert.equal(r.windows[0].resetsAt, Date.parse(resets));
   assert.deepEqual(r.details, [{ label: "Extra usage", value: "Disabled" }]);
+});
+
+/* ---------------------------------------------------------------- Cursor */
+
+const cursorMe = { userId: "user-1", email: "alex@acme.dev", teamName: "Acme", isEnterpriseUser: true };
+const cursorPeriod = { json: { billingCycleStart: 1000, billingCycleEnd: 2000 } };
+const cursorPlan = { json: {} };
+const cursorGrants = { json: {} };
+
+test("Cursor: pooled plans use total cycle usage, not the on-demand subtotal", () => {
+  const team = {
+    json: {
+      subscriptionCycleStart: "1796083200000",
+      nextCycleStart: "1798761600000",
+      teamMemberSpend: [{ userId: "user-1", spendCents: 14567, overallSpendCents: 31263, effectivePerUserLimitDollars: 2000 }],
+    },
+  };
+  const r = cursorResult(cursorMe, cursorPeriod, cursorPlan, team, cursorGrants);
+  assert.equal(r.windows.length, 1);
+  assert.equal(r.windows[0].amount, "$312.63 of $2,000.00");
+  assert.equal(r.windows[0].usedPct, 15.6315);
+});
+
+test("Cursor: per-member plans add included and on-demand usage when no total is published", () => {
+  const team = {
+    json: {
+      teamMemberSpend: [{ email: "alex@acme.dev", includedSpendCents: 10000, spendCents: 2500, effectivePerUserLimitDollars: 500 }],
+    },
+  };
+  const r = cursorResult(cursorMe, cursorPeriod, cursorPlan, team, cursorGrants);
+  assert.equal(r.windows[0].amount, "$125.00 of $500.00");
+  assert.equal(r.windows[0].usedPct, 25);
+});
+
+test("bridge usage prints every agent's plan windows and labels cached failures stale", () => {
+  const providers = [
+    { id: "claude", label: "Claude", status: "ok", windows: [{ id: "spend", short: "mo", usedPct: 87 }] },
+    { id: "codex", label: "Codex", status: "ok", windows: [{ short: "5h", usedPct: 6 }, { short: "wk", usedPct: 47 }] },
+    { id: "cursor", label: "Cursor", status: "ok", windows: [{ short: "mo", usedPct: 16 }] },
+    { id: "devin", label: "Devin", status: "ok", windows: [{ short: "mo", usedPct: 90 }], stale: "request failed", fetchedAt: Date.now() - 5 * 60_000 },
+  ];
+  assert.deepEqual(formatUsage({ providers }), [
+    "Claude: mo 87%",
+    "Codex: 5h 6% · wk 47%",
+    "Cursor: mo 16%",
+    "Devin: mo 90% · stale (last read 5m ago)",
+  ]);
+  assert.deepEqual(formatUsage({ providers: [{ id: "devin", label: "Devin", status: "ok", windows: [{ short: "mo", usedPct: null }] }] }), ["Devin: mo —"]);
+  assert.deepEqual(
+    formatUsage({ providers: [{ id: "devin", label: "Devin", status: "ok", windows: [], details: [{ label: "Plan usage", value: "12.50 ACUs this cycle, no limit", info: true }] }] }),
+    ["Devin: 12.50 ACUs this cycle, no limit"],
+  );
+  assert.deepEqual(formatUsage({ providers: [{ id: "devin", label: "Devin", status: "ok", windows: [], stale: "request failed" }] }), ["Devin: no published usage · stale"]);
 });
 
 /* ---------------------------------------------------------------- Devin */

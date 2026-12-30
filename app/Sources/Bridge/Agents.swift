@@ -373,7 +373,8 @@ struct ProviderCard: View {
         if !provider.ok {
             Chip(text: provider.j["status"].string == "error" ? "Error" : "Unavailable", dot: provider.problemTone == T.text3 ? T.text3 : provider.problemTone)
         } else if let stale = provider.j["stale"].nonEmpty {
-            Chip(text: "Stale", dot: T.orange).help(stale)
+            let read = provider.j["fetchedAt"].double
+            Chip(text: read > 0 ? "Stale · \(Fmt.since(read / 1000))" : "Stale", dot: T.orange).help(stale)
         }
     }
 

@@ -264,6 +264,10 @@ async function cursor() {
     teamId && me.email ? call("GetTeamSpend", { teamId, searchTerm: me.email }) : null,
     call("GetUsageLimitStatusAndActiveGrants"),
   ]);
+  return cursorResult(me, period, plan, team, grants);
+}
+
+function cursorResult(me, period, plan, team, grants) {
   const j = period.json || {};
   const p = j.planUsage || {};
   const t = (team && team.json) || {};
@@ -280,7 +284,13 @@ async function cursor() {
   // Team and enterprise plans: no planUsage; the member's own spend vs its per-user limit.
   const mine = (t.teamMemberSpend || []).find((m) => (me.userId && m.userId === me.userId) || (me.email && m.email === me.email));
   if (mine) {
-    const spent = Number(mine.spendCents ?? mine.overallSpendCents) || 0;
+    // spendCents is now only on-demand/overage spend. Pooled plans publish
+    // the cycle total as overallSpendCents; per-member plans publish included
+    // usage separately.
+    const spent =
+      mine.overallSpendCents != null
+        ? Number(mine.overallSpendCents) || 0
+        : (Number(mine.includedSpendCents) || 0) + (Number(mine.spendCents) || 0);
     const limit = Number(mine.effectivePerUserLimitDollars ?? mine.monthlyLimitDollars ?? mine.hardLimitOverrideDollars) || 0;
     if (limit > 0) {
       windows.push({ id: "spend", label: "Monthly spend", short: "mo", usedPct: pct((spent / (limit * 100)) * 100), resetsAt: end, duration, amount: `${dollars(spent)} of ${dollars(limit * 100)}` });
@@ -410,4 +420,4 @@ async function all({ refresh = false } = {}) {
   return { providers: providers.map((p) => ({ ...p, local: counts[p.id] || null })), at: Date.now() };
 }
 
-module.exports = { all, claudeCreds, claudeResult, devin, devinResult };
+module.exports = { all, claudeCreds, claudeResult, cursorResult, devin, devinResult };
