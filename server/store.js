@@ -120,7 +120,7 @@ function jobOpts(config, run, { fresh = false } = {}) {
   const keyOf = (agent) => ((agent || "claude") === "claude" ? "model" : "agentModel");
   // A chat that names its agent but no model for it (a worker from before
   // projects picked models) keeps what it ran, never its project's model; one
-  // being made now (`fresh`: `harness.pinWorker`) takes it. An agent picked
+  // being made now (`fresh`: `spawn.pinWorker`) takes it. An agent picked
   // with no model runs its own default, as its Default row says; Claude has
   // none, so Settings'.
   const legacy = !fresh && own.agent && own[keyOf(own.agent)] === undefined;
