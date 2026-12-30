@@ -16,6 +16,10 @@ on:
         description: Called from Release, which builds and smoke-tests the DMG itself (no macOS app job)
         type: boolean
         default: false
+    secrets:
+      PRIVATE_WORDS:
+        description: Words this public repo must never carry (scripts/lint.js)
+        required: false
   workflow_dispatch:
 
 permissions:
@@ -31,10 +35,16 @@ jobs:
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@v7
+        with:
+          # The private-word check reads the commits a branch adds, so it needs main to measure from.
+          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version: 22
       - run: npm run lint
+        env:
+          # Words this public repo must never carry (scripts/lint.js). Unset, that check does nothing.
+          BRIDGE_PRIVATE_WORDS: ${{ secrets.PRIVATE_WORDS }}
       - name: shellcheck
         run: shellcheck --severity=warning scripts/*.sh
       - name: actionlint
@@ -81,6 +91,9 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+        with:
+          # test/lint.test.js plants a word in the commits this branch adds, which a shallow clone doesn't have.
+          fetch-depth: 0
       - uses: actions/setup-node@v7
         with:
           node-version: 22

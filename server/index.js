@@ -116,9 +116,14 @@ const jsonBody = async (req) => JSON.parse((await readBody(req)) || "{}");
  *
  *   - Host must be loopback (rebinding);
  *   - an Origin, when sent, must be this server's own: same host set, same port;
- *   - without one, a browser's Sec-Fetch-Site must say same-origin (or none).
+ *   - without one, a browser's Sec-Fetch-Site must say same-origin.
  *
- * The app's URLSession, curl and bin/bridge send none of these.
+ * The app's URLSession, curl and bin/bridge send none of these. `none` is
+ * refused with the rest: it means a browser opening an address of its own (a
+ * bookmark, a typed URL, a link handed to it by another app), which nothing
+ * in Bridge does and any page, chat message or artifact can offer as a link.
+ * A GET that refreshes a feed runs a CLI and spends a token, so one click
+ * must not reach it.
  */
 function loopbackHost(req) {
   return /^(127\.0\.0\.1|\[::1\]|localhost)(:\d+)?$/i.test(String(req.headers.host || ""));
@@ -129,7 +134,7 @@ function sameOrigin(req) {
   const origin = req.headers.origin;
   if (origin) return new RegExp(`^https?://(127\\.0\\.0\\.1|\\[::1\\]|localhost):${PORT}$`, "i").test(origin);
   const site = req.headers["sec-fetch-site"];
-  return !site || site === "same-origin" || site === "none";
+  return !site || site === "same-origin";
 }
 
 /**

@@ -7,8 +7,8 @@ import WebKit
 // (wrapped per format) under a CSP; a content-rule list blocks every loopback
 // host and file: URL before a request leaves, so not even an <img> reaches
 // Bridge's API; there is no script message handler, so nothing in the page
-// reaches the app; and navigation never leaves the document (a clicked link
-// opens in the default browser).
+// reaches the app; and navigation never leaves the document (a clicked web
+// link opens in the default browser, unless it points back at this machine).
 
 enum Sandbox {
     static let scheme = "bridge-artifact"
@@ -38,6 +38,16 @@ enum Sandbox {
         let list = filters.map { ["trigger": ["url-filter": $0], "action": ["type": "block"]] }
         return String(decoding: (try? JSONSerialization.data(withJSONObject: list)) ?? Data("[]".utf8), as: UTF8.self)
     }()
+
+    /// A link an artifact offers that the default browser may open: a web
+    /// link, never one aimed at this machine. The rule list blocks every
+    /// loopback resource the page loads itself; a click must not get around
+    /// it by handing Bridge's API, or a dev server, to a browser instead.
+    static func opensOutside(_ u: URL) -> Bool {
+        guard isWebLink(u) else { return false }
+        let h = (u.host ?? "").lowercased()
+        return !(h == "localhost" || h.hasSuffix(".localhost") || h.hasPrefix("127.") || h == "0.0.0.0" || h == "0" || h == "::1" || h == "[::1]")
+    }
 
     /// Artifacts' own website data: apart from browser tabs' cookies and
     /// storage, and persistent, so a CDN library is fetched once.
@@ -497,12 +507,12 @@ final class ArtifactPage: NSObject, ObservableObject, WKNavigationDelegate, WKUI
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction, decisionHandler: @escaping @MainActor @Sendable (WKNavigationActionPolicy) -> Void) {
         guard let url = action.request.url else { return decisionHandler(.cancel) }
         if url.scheme == Sandbox.scheme, url.host == host, action.targetFrame?.isMainFrame != false { return decisionHandler(.allow) }
-        if action.navigationType == .linkActivated, isWebLink(url) { NSWorkspace.shared.open(url) }
+        if action.navigationType == .linkActivated, Sandbox.opensOutside(url) { NSWorkspace.shared.open(url) }
         decisionHandler(.cancel)
     }
 
     func webView(_ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration, for action: WKNavigationAction, windowFeatures: WKWindowFeatures) -> WKWebView? {
-        if action.navigationType == .linkActivated, let url = action.request.url, isWebLink(url) { NSWorkspace.shared.open(url) }
+        if action.navigationType == .linkActivated, let url = action.request.url, Sandbox.opensOutside(url) { NSWorkspace.shared.open(url) }
         return nil
     }
 
