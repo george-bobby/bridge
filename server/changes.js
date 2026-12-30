@@ -33,7 +33,7 @@ const gh = (args, cwd, extra = {}) =>
   );
 
 async function status(dir) {
-  if (!dir || !fs.existsSync(path.join(dir, ".git"))) return { repo: false, files: [] };
+  if (!dir || !fs.existsSync(path.join(dir, ".git"))) return { repo: false, dir: dir || "", files: [] };
   const counted = (args) => git(["rev-list", "--count", ...args], dir).then((n) => Number(n.trim()) || 0);
   const upstreamOf = git(["rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}"], dir).catch(() => "");
   // At once: in a big checkout `status` alone takes over a second, and the rest waited on it.

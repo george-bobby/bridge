@@ -4,48 +4,48 @@ import SwiftUI
 // MARK: - Changes (diff, commit, push, PR)
 
 /// What the session's working folder changed, file by file, with the actions
-/// you take on it: commit, push, open a PR.
+/// you take on it: commit, push, open a PR; and the files it wrote outside
+/// that checkout (server/written.js), each previewed (Viewer.swift).
 struct ChangesView: View {
     @Environment(AppModel.self) var model
     let runId: String
     @StateObject private var status = Box(JSON.null)
+    /// The git file shown (relative to the checkout), or "".
     @StateObject private var selected = Box("")
+    /// The written file shown (absolute), or "".
+    @StateObject private var picked = Box("")
+    /// A git file as its diff or as the file (`preview`).
+    @StateObject private var mode = Box("diff")
     @StateObject private var diff = Box("")
     @StateObject private var message = Box("")
     @StateObject private var busy = Box("")
     @StateObject private var collapsed = Box(Set<String>())
     @StateObject private var failed = Box("")
+    /// Snapshots (App.swift `changes-<kind>`): the written file with this extension opens first.
+    @MainActor static var snapshotPick: String?
 
     var body: some View {
         let s = status.v
         VStack(spacing: 0) {
-            HStack(spacing: 8.z) {
-                Image(systemName: "arrow.triangle.branch").foregroundStyle(T.text3)
-                Text(s["branch"].nonEmpty ?? "—").font(T.mono(12)).foregroundStyle(T.text2).lineLimit(1).truncationMode(.middle).layoutPriority(1).help(s["branch"].string)
-                if s["unpushed"].int > 0 { Chip(text: "\(s["unpushed"].int) unpushed", icon: "arrow.up", tint: T.orange).fixedSize() }
-                if s["behind"].int > 0 { Chip(text: "\(s["behind"].int) behind", icon: "arrow.down", tint: T.accent).fixedSize() }
-                if !s.isNull { Text(verbatim: "\(s["files"].array.count) changed").font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1) }
-                Spacer()
-            }
-            .padding(.horizontal, 16.z).frame(height: 40.z)
+            topBar
             Hairline()
             if s.isNull && !failed.v.isEmpty {
                 LoadError(title: "Couldn't read the changes", message: failed.v) { load() }
                     .frame(maxWidth: 460.z).padding(24.z).frame(maxWidth: .infinity, maxHeight: .infinity)
-            } else if !s["repo"].bool && !s.isNull {
-                EmptyState(icon: "folder.badge.questionmark", title: "Not a git checkout", detail: s["dir"].string)
+            } else if !s["repo"].bool && !s.isNull && s["written"].array.isEmpty {
+                EmptyState(icon: "folder.badge.questionmark", title: "Not a git checkout", detail: "Files the session writes show here.")
             } else {
                 // Side by side when there's room; stacked in a narrow split pane.
                 GeometryReader { g in
                     if g.size.width >= 620.z {
                         HSplitView {
                             files.frame(minWidth: 240.z, idealWidth: 300.z, maxWidth: 380.z)
-                            diffView.frame(minWidth: 300.z, maxWidth: .infinity, maxHeight: .infinity)
+                            detail.frame(minWidth: 300.z, maxWidth: .infinity, maxHeight: .infinity)
                         }
                     } else {
                         VSplitView {
                             files.frame(width: g.size.width).frame(minHeight: 200.z, idealHeight: min(g.size.height * 0.45, 380.z), maxHeight: .infinity)
-                            diffView.frame(width: g.size.width).frame(minHeight: 160.z, maxHeight: .infinity)
+                            detail.frame(width: g.size.width).frame(minHeight: 160.z, maxHeight: .infinity)
                         }
                     }
                 }
@@ -55,16 +55,77 @@ struct ChangesView: View {
         .onReload { _ in load() }
     }
 
+    /// The branch and its counts; a plain folder's name and how many files it wrote.
+    @ViewBuilder var topBar: some View {
+        let s = status.v
+        HStack(spacing: 8.z) {
+            if s["repo"].bool || s.isNull {
+                Image(systemName: "arrow.triangle.branch").foregroundStyle(T.text3)
+                Text(s["branch"].nonEmpty ?? "—").font(T.mono(12)).foregroundStyle(T.text2).lineLimit(1).truncationMode(.middle).layoutPriority(1).help(s["branch"].string)
+                if s["unpushed"].int > 0 { Chip(text: "\(s["unpushed"].int) unpushed", icon: "arrow.up", tint: T.orange).fixedSize() }
+                if s["behind"].int > 0 { Chip(text: "\(s["behind"].int) behind", icon: "arrow.down", tint: T.accent).fixedSize() }
+                if !s.isNull { Text(verbatim: "\(s["files"].array.count) changed").font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1) }
+            } else {
+                Image(systemName: "folder").foregroundStyle(T.text3)
+                Text(Viewer.short(s["dir"].string, home: s["home"].string)).font(T.mono(12)).foregroundStyle(T.text2).lineLimit(1).truncationMode(.middle).layoutPriority(1).help(s["dir"].string)
+                Text(verbatim: "\(s["written"].array.count) written").font(T.ui(12)).foregroundStyle(T.text3).lineLimit(1)
+            }
+            Spacer()
+        }
+        .padding(.horizontal, 16.z).frame(height: 40.z)
+    }
+
     var files: some View {
         let s = status.v
         return VStack(spacing: 0) {
             ScrollView {
-                if s["files"].array.isEmpty { Text("Nothing uncommitted").font(T.ui(12)).foregroundStyle(T.text3).padding(14.z).frame(maxWidth: .infinity, alignment: .leading) }
-                ChangeList(files: s["files"].array, selected: selected.v, collapsed: collapsed, root: s["dir"].string) { open($0) }
-                    .padding(.vertical, 4.z)
+                if s["repo"].bool {
+                    if s["files"].array.isEmpty { Text("Nothing uncommitted").font(T.ui(12)).foregroundStyle(T.text3).padding(14.z).frame(maxWidth: .infinity, alignment: .leading) }
+                    ChangeList(files: s["files"].array, selected: selected.v, collapsed: collapsed, root: s["dir"].string) { open($0) }
+                        .padding(.vertical, 4.z)
+                }
+                if !s["written"].array.isEmpty { writtenList }
             }
-            Hairline()
-            actions
+            if s["repo"].bool {
+                Hairline()
+                actions
+            }
+        }
+    }
+
+    /// What it wrote elsewhere, as a tree from `~`.
+    var writtenList: some View {
+        let s = status.v
+        let home = s["home"].string
+        let items = s["written"].array.map { f in JSON(any: ["path": Viewer.short(f["path"].string, home: home), "kind": f["kind"].string]) }
+        return VStack(alignment: .leading, spacing: 0) {
+            if s["repo"].bool {
+                Text("Outside the checkout").font(T.ui(11, .semibold)).foregroundStyle(T.text3)
+                    .padding(.horizontal, 14.z).padding(.top, 12.z).padding(.bottom, 4.z)
+            }
+            ChangeList(files: items, selected: Viewer.short(picked.v, home: home), collapsed: collapsed, home: home) { pick(Viewer.full($0, home: home)) }
+                .padding(.vertical, 4.z)
+        }
+    }
+
+    /// The written file's preview, or the git file's diff or preview.
+    @ViewBuilder var detail: some View {
+        if !picked.v.isEmpty {
+            FileViewer(path: picked.v, home: status.v["home"].string)
+        } else if !selected.v.isEmpty {
+            VStack(spacing: 0) {
+                HStack(spacing: 8.z) {
+                    FileGlyph(name: selected.v, size: 16)
+                    Text(selected.v).font(T.mono(11.5)).foregroundStyle(T.text2).lineLimit(1).truncationMode(.head)
+                    Spacer(minLength: 8.z)
+                    IconTabs(items: [.init(id: "diff", icon: "plusminus", help: "Diff"), .init(id: "preview", icon: "eye", help: "Preview")], selection: $mode.v)
+                }
+                .padding(.horizontal, 12.z).frame(height: 36.z)
+                Hairline()
+                if mode.v == "preview" { FileViewer(path: (status.v["dir"].string as NSString).appendingPathComponent(selected.v), header: false) } else { diffView }
+            }
+        } else {
+            diffView
         }
     }
 
@@ -127,12 +188,20 @@ struct ChangesView: View {
             } catch {
                 failed.v = error.localizedDescription
             }
-            if selected.v.isEmpty, let first = status.v["files"].array.first?["path"].string { open(first) }
+            guard selected.v.isEmpty, picked.v.isEmpty else { return }
+            if let ext = Self.snapshotPick, let f = status.v["written"].array.first(where: { $0["path"].string.hasSuffix(".\(ext)") }) { return pick(f["path"].string) }
+            if let first = status.v["files"].array.first?["path"].string { open(first) } else if let first = status.v["written"].array.first?["path"].string { pick(first) }
         }
+    }
+
+    func pick(_ path: String) {
+        picked.v = path
+        selected.v = ""
     }
 
     func open(_ path: String) {
         selected.v = path
+        picked.v = ""
         diff.v = ""
         Task {
             let out = try? await API.get("/api/runs/\(API.q(runId))/diff?file=\(API.q(path))")
@@ -221,6 +290,8 @@ struct ChangeList: View {
     @ObservedObject var collapsed: Box<Set<String>>
     /// The checkout the paths are relative to, for each row's file menu.
     var root = ""
+    /// The home `~` stands for, when the paths start with it instead.
+    var home = ""
     let open: (String) -> Void
 
     var body: some View {
@@ -231,7 +302,9 @@ struct ChangeList: View {
                     .onTapGesture {
                         if r.node.file != nil { open(r.node.path) } else { withAnimation(M.snappy) { collapsed.v.formSymmetricDifference([r.node.path]) } }
                     }
-                    .contextMenu { if !root.isEmpty { FileMenu(path: (root as NSString).appendingPathComponent(r.node.path)) } }
+                    .contextMenu {
+                        if !home.isEmpty { FileMenu(path: Viewer.full(r.node.path, home: home)) } else if !root.isEmpty { FileMenu(path: (root as NSString).appendingPathComponent(r.node.path)) }
+                    }
             }
         }
     }

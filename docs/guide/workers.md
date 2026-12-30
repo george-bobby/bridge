@@ -72,7 +72,7 @@ The pickers under the message box set the chat's agent, model, thinking, fast mo
 ## Tabs
 
 - **Chat**: the transcript.
-- **Changes** (`⇧⌘G`): the files the worker changed, as a tree, with their diffs; Commit all, Push and Create PR, or a link to the PR once there is one.
+- **Changes** (`⇧⌘G`): the files the worker changed, as a tree, with their diffs; Commit all, Push and Create PR, or a link to the PR once there is one. Files it wrote outside its git checkout (a notebook saved to Documents, a deck, or anything in a folder that isn't a repo) are listed under Outside the checkout. Click any file to preview it: notebooks, Markdown, web pages and code render formatted, and Keynote, PowerPoint, Excel, PDFs and images show as Quick Look shows them.
 - **Terminal**: a shell that resumes the agent's own session, for when you want its CLI.
 - **Browser** (`⌘T`): web pages beside the chat; preview deployments open here.
 - **Task tabs**: a subagent's or background command's output.

@@ -127,6 +127,9 @@ enum ArtifactDocument {
         case "html": return (Data(inject(text).utf8), "text/html; charset=utf-8")
         case "mermaid": return (page(a.title, body: mermaidBody(text)), "text/html; charset=utf-8")
         case "markdown": return (page(a.title, body: markdownBody(text)), "text/html; charset=utf-8")
+        // A file Changes previews (Viewer.swift), not an artifact format.
+        case "code": return (page(a.title, body: codeBody(text, format: a.format, language: language(a.path) ?? "plaintext")), "text/html; charset=utf-8")
+        case "notebook": return (page(a.title, body: notebookBody(text)), "text/html; charset=utf-8")
         default: return nil
         }
     }
@@ -215,6 +218,18 @@ enum ArtifactDocument {
     .hljs-attr, .hljs-attribute, .hljs-variable, .hljs-template-variable, .hljs-type, .hljs-property { color: var(--yellow); }
     .hljs-deletion { color: var(--red); }
     .hljs-emphasis { font-style: italic; } .hljs-strong { font-weight: 600; }
+    .nb { max-width: 920px; margin: 0 auto; padding: 28px 32px 80px; }
+    .nb .nb-md { max-width: none; margin: 0 0 14px; padding: 2px 0 2px 52px; font-size: 15.5px; }
+    .nb-cell { display: grid; grid-template-columns: 44px minmax(0, 1fr); column-gap: 8px; margin: 0 0 18px; }
+    .nb-count { grid-column: 1; padding-top: 11px; text-align: right; color: var(--text-3); font: 11.5px/1.6 var(--mono); }
+    .nb-in { grid-column: 2; margin: 0; padding: 10px 14px; overflow-x: auto; font: 12.5px/1.6 var(--mono); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; }
+    .nb-in code { font: inherit; background: none; }
+    .nb-out { grid-column: 2; padding: 8px 14px 0; overflow-x: auto; }
+    .nb-out pre { margin: 0; font: 12px/1.55 var(--mono); white-space: pre; color: var(--text); }
+    .nb-out pre.nb-err { color: var(--red); }
+    .nb-out img { max-width: 100%; }
+    .nb-html table { border-collapse: collapse; font: 12.5px/1.5 var(--font); font-variant-numeric: tabular-nums; }
+    .nb-html th, .nb-html td { border-bottom: 1px solid var(--line); padding: 4px 12px; text-align: right; }
     .bridge-error { margin: 24px 40px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--red); font: 12px/1.5 var(--mono); white-space: pre-wrap; }
     .bridge-note { margin: 24px 40px 0; color: var(--text-3); font-size: 12px; }
     .bridge-source { margin: 12px 40px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); font: 12px/1.5 var(--mono); white-space: pre-wrap; }
@@ -306,14 +321,90 @@ enum ArtifactDocument {
 
     /// Code: the file's source with line numbers, colored by highlight.js in
     /// Bridge's palette once it loads (plain text without it, or past 2 MB).
-    static func codeBody(_ text: String, format: String) -> String {
-        let lang = ["html": "xml", "svg": "xml", "markdown": "markdown"][format] ?? "plaintext"
+    static func codeBody(_ text: String, format: String, language: String? = nil) -> String {
+        let lang = language ?? ["html": "xml", "svg": "xml", "markdown": "markdown"][format] ?? "plaintext"
         let lines = max(1, text.split(separator: "\n", omittingEmptySubsequences: false).count - (text.hasSuffix("\n") ? 1 : 0))
         let gutter = (1...lines).map(String.init).joined(separator: "\n")
         let light = text.utf8.count <= 2_000_000 && lang != "plaintext"
         return """
         <main class="code"><pre class="gutter" aria-hidden="true">\(gutter)</pre><pre class="src"><code id="src" class="language-\(lang)">\(escape(text))</code></pre></main>
         \(light ? "<script src=\"\(highlight.src)\" integrity=\"\(highlight.sri)\" crossorigin=\"anonymous\"></script><script>window.hljs && hljs.highlightElement(document.getElementById(\"src\"));</script>" : "")
+        """
+    }
+
+    /// highlight.js's name for a source file's language, from its name or
+    /// extension: only languages its default build carries. nil: not code it knows.
+    static func language(_ path: String) -> String? {
+        let name = (path as NSString).lastPathComponent.lowercased()
+        if let l = ["dockerfile": "bash", "makefile": "makefile", "gemfile": "ruby", "rakefile": "ruby"][name] { return l }
+        let map: [String: String] = [
+            "js": "javascript", "mjs": "javascript", "cjs": "javascript", "jsx": "javascript", "ts": "typescript", "tsx": "typescript", "mts": "typescript",
+            "py": "python", "pyi": "python", "swift": "swift", "sh": "bash", "bash": "bash", "zsh": "bash", "fish": "bash", "rb": "ruby", "go": "go", "rs": "rust",
+            "java": "java", "kt": "kotlin", "kts": "kotlin", "c": "c", "h": "c", "cc": "cpp", "cpp": "cpp", "cxx": "cpp", "hpp": "cpp", "m": "objectivec", "mm": "objectivec",
+            "cs": "csharp", "php": "php", "pl": "perl", "lua": "lua", "r": "r", "sql": "sql", "graphql": "graphql", "gql": "graphql",
+            "json": "json", "jsonl": "json", "yaml": "yaml", "yml": "yaml", "toml": "ini", "ini": "ini", "cfg": "ini", "conf": "ini",
+            "css": "css", "scss": "scss", "less": "less", "xml": "xml", "plist": "xml", "vue": "xml", "diff": "diff", "patch": "diff", "applescript": "plaintext",
+            "txt": "plaintext", "log": "plaintext", "text": "plaintext", "env": "plaintext",
+        ]
+        return map[(path as NSString).pathExtension.lowercased()]
+    }
+
+    /// A Jupyter notebook: Markdown cells through marked, code through
+    /// highlight.js, and each cell's outputs (text, images, HTML, errors), in
+    /// the sandbox like any page. Without the libraries, its source.
+    static func notebookBody(_ text: String) -> String {
+        """
+        <article id="out" class="nb"></article>
+        <script src="\(marked.src)" integrity="\(marked.sri)" crossorigin="anonymous"></script>
+        <script src="\(highlight.src)" integrity="\(highlight.sri)" crossorigin="anonymous"></script>
+        <script>
+        \(diagramJS)
+        const src = \(js(text));
+        const join = (s) => Array.isArray(s) ? s.join("") : String(s ?? "");
+        const plain = (s) => s.replace(/\\x1b\\[[0-9;]*[A-Za-z]/g, "");
+        const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+        function output(o) {
+          const box = el("div", "nb-out"), d = o.data || {};
+          if (o.output_type === "stream") box.append(el("pre", o.name === "stderr" ? "nb-err" : "", plain(join(o.text))));
+          else if (o.output_type === "error") box.append(el("pre", "nb-err", plain((o.traceback || []).join("\\n")) || `${o.ename}: ${o.evalue}`));
+          else {
+            const img = ["image/png", "image/jpeg", "image/gif"].find((k) => d[k]);
+            if (img) { const i = el("img"); i.src = `data:${img};base64,${join(d[img]).replace(/\\s/g, "")}`; box.append(i); }
+            else if (d["image/svg+xml"]) { const i = el("img"); i.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(join(d["image/svg+xml"])); box.append(i); }
+            else if (d["text/html"]) { const h = el("div", "nb-html"); h.innerHTML = join(d["text/html"]); box.append(h); }
+            else if (d["text/markdown"] && window.marked) { const m = el("div", "md"); m.innerHTML = marked.parse(join(d["text/markdown"]), { gfm: true }); box.append(m); }
+            else if (d["text/plain"]) box.append(el("pre", "", plain(join(d["text/plain"]))));
+          }
+          return box;
+        }
+        function render() {
+          const out = document.getElementById("out");
+          let nb;
+          try { nb = JSON.parse(src); } catch (e) { out.replaceChildren(note("Not a notebook Bridge can read: its source."), source(src)); return; }
+          const meta = nb.metadata || {};
+          const lang = String((meta.language_info || {}).name || (meta.kernelspec || {}).language || "python").toLowerCase();
+          out.replaceChildren();
+          for (const c of nb.cells || []) {
+            const text = join(c.source);
+            if (c.cell_type === "markdown") {
+              const m = el("div", "md nb-md");
+              if (window.marked) m.innerHTML = marked.parse(text, { gfm: true }); else m.append(source(text));
+              out.append(m);
+              continue;
+            }
+            const cell = el("div", "nb-cell");
+            const code = el("code", "language-" + lang, text);
+            const pre = el("pre", "nb-in");
+            pre.append(code);
+            if (c.cell_type === "code" && window.hljs && hljs.getLanguage(lang)) hljs.highlightElement(code);
+            cell.append(el("div", "nb-count", c.cell_type === "code" ? `[${c.execution_count ?? " "}]` : ""), pre);
+            for (const o of c.outputs || []) cell.append(output(o));
+            out.append(cell);
+          }
+          if (!out.children.length) out.append(note("This notebook has no cells."));
+        }
+        render();
+        </script>
         """
     }
 

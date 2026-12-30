@@ -69,6 +69,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             }
             // A worker's Changes tree; a project's page with no chat open and its Source Control (the panel's Git).
             if let last = pages.first(where: { $0.0 == "chat" }) { pages.append(("changes", last.1)) }
+            // The Apple Pay chat's (or BRIDGE_SNAPSHOT_CHAT's) files outside its checkout, `changes-<ext>` previewing the first with that extension, when BRIDGE_SNAPSHOT_PAGES asks.
+            if let s = model.sessions.first(where: { $0.id == chat }) ?? model.sessions.first(where: { $0.id.contains("web-124") }) {
+                let asked = (ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_PAGES"] ?? "").split(separator: ",").map(String.init).filter { $0.hasPrefix("changes-") }
+                pages += asked.map { ($0, .session(s.id)) }
+            }
             // The CSV chat's table, hovered: Copy table and Copy as image.
             if let csv = model.sessions.first(where: { $0.id.contains("1732530001") }) { pages.append(("table", .session(csv.id))) }
             // Tool calls folded: the rate-limit chat's long run, one of its folds opened, every step in full; the VAT chat's call still running.
@@ -164,6 +169,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                 else if model.paneDragActive { model.paneDragActive = false; model.dropZone = nil }
                 if name == "terminal", case .session(let id) = route { model.openTerminalTab(id) }
                 if name == "changes", case .session(let id) = route { model.panes = [Pane(run: id)]; model.focusedPane = 0; model.open(id); model.showTab("changes", of: id) }
+                if name.hasPrefix("changes-"), case .session(let id) = route {
+                    // A fresh Changes tab, which previews the written file of that kind first.
+                    model.route = .home
+                    try? await Task.sleep(nanoseconds: 300_000_000)
+                    ChangesView.snapshotPick = String(name.dropFirst(8))
+                    model.panes = [Pane(run: id)]; model.focusedPane = 0; model.open(id); model.showTab("changes", of: id)
+                }
                 // The VS Code-style panel under the chat, with two shells.
                 if name == "console" {
                     if ConsoleStore.shared.shells.isEmpty { ConsoleStore.shared.add(model.contextFolder); ConsoleStore.shared.add(NSHomeDirectory()) }
