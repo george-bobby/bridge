@@ -71,6 +71,12 @@
  *                             show it with `bridge artifact`, twice, as a Bash call
  *   stub:artifact=quiet       write guide.html there and never show it, beside what
  *                             never shows (a new .md, a .py, a dotfile, a subfolder's page)
+ *   stub:child=<seconds>      a Bash call running a real idle child process that
+ *                             long (no CPU: a hung command); it comes back when
+ *                             the child ends, failed when it was killed
+ *   stub:leftover=<seconds>[,listen]  leave a detached idle child that outlives
+ *                             the turn (`listen`: listening on a port, its pid in
+ *                             listening-<task id> beside $STUB_LOG)
  *   stub:orphan=<seconds>     leave a `sleep` holding stdout open that long
  *                             after the stub itself exits
  *   stub:post=<path> [json]   POST to Bridge's API from a child process, as a
@@ -287,6 +293,22 @@ async function turn(said) {
   }
   if (d.exit) process.exit(1);
   if (d.orphan) require("child_process").spawn("sleep", [String([].concat(d.orphan)[0])], { stdio: ["ignore", "inherit", "ignore"], detached: true }).unref();
+  const idler = (s) => [process.execPath, ["-e", `setTimeout(() => {}, ${Number(s) * 1000})`]];
+  for (const v of [].concat(d.leftover || [])) {
+    const [s, listen] = String(v).split(",");
+    // `,listen`: one listening on a port, as a dev server does; its pid goes in listening-<task id> beside $STUB_LOG.
+    const file = require("path").join(require("path").dirname(process.env.STUB_LOG || "/tmp/x"), `listening-${process.env.BRIDGE_TASK_ID}`);
+    const code = listen ? `require("net").createServer().listen(0, "127.0.0.1", () => require("fs").writeFileSync(${JSON.stringify(file)}, String(process.pid))); setTimeout(() => process.exit(), ${Number(s) * 1000})` : idler(s)[1][1];
+    require("child_process").spawn(process.execPath, ["-e", code], { stdio: "ignore", detached: true }).unref();
+  }
+  if (d.child) {
+    const [bin, args] = idler([].concat(d.child)[0]);
+    out({ type: "assistant", message: { role: "assistant", content: [{ type: "tool_use", id: "tc1", name: "Bash", input: { command: `node -e "setTimeout(() => {}, ${Number([].concat(d.child)[0]) * 1000})"` } }] } });
+    const kid = require("child_process").spawn(bin, args, { stdio: "ignore" });
+    const code = await Promise.race([new Promise((r) => kid.on("exit", (c, sig) => r(sig || c))), new Promise((r) => (abortWait = () => (kid.kill(), r("interrupted"))))]);
+    abortWait = null;
+    out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tc1", is_error: code !== 0, content: code === 0 ? "done" : `Exit ${code}` }] } });
+  }
   const bg = (/stub:background=(\S+)/.exec(prompt) || [])[1] || (/Read \S+brief\.md/.test(prompt) && d.background && String([].concat(d.background)[0]));
   if (bg) backgroundTask(Number(bg.split(",")[0]) || 1, bg.split(",")[1] || "bg2", d.after && String([].concat(d.after)[0]));
   if (d.wait) {

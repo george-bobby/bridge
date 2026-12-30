@@ -361,8 +361,9 @@ async function handle(req, res) {
         return ok(harness.ask({ by, question: String(body.question || ""), why: String(body.why || ""), options }));
       }
       if (req.method === "POST" && p === "/api/inbox/todo") return ok(harness.todo({ by, text: String(body.text || "") }));
-      // Inbox › Stuck's Dismiss (the app's; Resume is the chat's resume route, Stop its stop).
+      // Inbox › Stuck's Dismiss and a hung turn's Stop command (the app's; Resume is the chat's resume route, Stop its stop).
       if (req.method === "POST" && p === "/api/inbox/stuck" && body.action === "dismiss") return ok(harness.dismissStuck(store.safeId(String(body.runId || "")) || "-", String(body.turn || "")));
+      if (req.method === "POST" && p === "/api/inbox/stuck" && body.action === "stop-command") return ok(await harness.stopCommand(store.safeId(String(body.runId || "")) || "-", String(body.turn || "")));
       if (req.method === "GET" && p === "/api/catchup") return ok(harness.catchup(url.searchParams.get("since") || "8h"));
       if (req.method === "POST" && p === "/api/brief") return ok(await harness.brief({ since: String(body.since || "8h"), orchestrator: String(body.orchestrator || ""), runId: String(body.runId || "") }));
       if (req.method === "POST" && p === "/api/explain") return ok(await harness.explain({ orchestrator: String(body.orchestrator || ""), runId: String(body.runId || "") }));

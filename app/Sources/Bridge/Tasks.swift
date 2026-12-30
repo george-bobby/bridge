@@ -271,10 +271,10 @@ struct TaskStrip: View {
         }
     }
 
-    /// Yellow while a task runs, orange for a stuck turn, else the plain line: a watch is quiet.
+    /// Yellow while a task runs, orange for a stuck turn or a heavy one on a busy Mac, else the plain line: a watch is quiet.
     func edge(live: [AgentTask], watches: [Watch]) -> Color {
         if !live.isEmpty { return T.yellow.opacity(0.25) }
-        return watches.contains { $0.kind == .stuck } ? T.orange.opacity(0.3) : T.line
+        return watches.contains { $0.kind == .stuck || $0.kind == .load } ? T.orange.opacity(0.3) : T.line
     }
 }
 
@@ -337,7 +337,7 @@ struct TaskListPanel: View {
         if !watches.isEmpty { SectionLabel(text: "Bridge is watching", count: watches.count) }
         ForEach(watches) { w in WatchRow(watch: w, scope: runId, dismiss: dismiss) }
         if model.inTurn(runId) && !watches.contains(where: { $0.kind == .stuck && $0.runId == runId }) {
-            Label("While a turn runs, Bridge flags it after 20 min without output (60 while a tool runs) or 3 hours in all.", systemImage: "eye")
+            Label("While a turn runs, Bridge flags it after 20 min without output (60 while a tool runs, 15 when the tool's processes use no CPU) or 3 hours in all.", systemImage: "eye")
                 .font(T.ui(11.5)).foregroundStyle(T.text3)
                 .fixedSize(horizontal: false, vertical: true)
                 .frame(maxWidth: .infinity, alignment: .leading)

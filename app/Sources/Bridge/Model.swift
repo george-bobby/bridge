@@ -1617,6 +1617,12 @@ final class AppModel {
         await act { try await API.post("/api/inbox/stuck", ["runId": runId, "action": "dismiss", "turn": turn]) }
     }
 
+    /// A hung turn's command (Inbox › Stuck, the strip): its own processes
+    /// stop, the call fails and the turn goes on.
+    func stopCommand(_ runId: String, turn: String) async {
+        await act { try await API.post("/api/inbox/stuck", ["runId": runId, "action": "stop-command", "turn": turn]) }
+    }
+
     // MARK: creating work
 
     func askOrchestrator(_ text: String) async {

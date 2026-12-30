@@ -9,6 +9,7 @@ private struct StuckStyle {
     init(_ kind: String) {
         switch kind {
         case "long": (label, icon) = ("Running long", "hourglass")
+        case "hung": (label, icon) = ("No CPU", "cpu")
         default: (label, icon) = ("No output", "pause.circle.fill")
         }
     }
@@ -17,7 +18,9 @@ private struct StuckStyle {
 /// A turn still running that stopped moving (the server's `inbox.stuck`):
 /// what it last did, then Resume (stop it and carry on in the same session,
 /// with an optional note), Stop and Open session; × dismisses it (the turn
-/// runs on). One its orchestrator was told of (relay on) reads With relay, as
+/// runs on). A hung one (its command's processes idle) has Stop command
+/// first: only that command ends, and the turn carries on. One its
+/// orchestrator was told of (relay on) reads With relay, as
 /// a report's ask relay settles does, and is still yours to act on. Click the
 /// card's top to open the chat.
 struct StuckRow: View {
@@ -63,10 +66,15 @@ struct StuckRow: View {
         .help("Open the session")
     }
 
+    var hung: Bool { s["kind"].string == "hung" }
+
     var controls: some View {
         HStack(spacing: 8.z) {
             LField(placeholder: "Note for the session (optional)", text: $note.v) { resume() }
-            Button("Resume") { resume() }.buttonStyle(LButton(relay ? .secondary : .primary)).help("Stop this turn and carry on in the same session")
+            if hung {
+                Button("Stop command") { run { await model.stopCommand(id, turn: turn) } }.buttonStyle(LButton(relay ? .secondary : .primary)).help("End only the command; the turn carries on")
+            }
+            Button("Resume") { resume() }.buttonStyle(LButton(relay || hung ? .secondary : .primary)).help("Stop this turn and carry on in the same session")
             Button("Stop") { run { await model.stop(id, turn: turn) } }.buttonStyle(LButton()).help("Stop the turn")
             Button { model.open(id) } label: { Label("Open session", systemImage: "arrow.up.right") }.buttonStyle(LButton())
         }

@@ -3,13 +3,14 @@ import SwiftUI
 // What Bridge watches for a chat in the background: its PRs (a worker it
 // wakes when checks finish or a review lands) and a failed turn waiting for
 // its agent to answer again (both harness.watching, `model.watchFeed`), a
-// turn Bridge found stuck (the Inbox's), and schedules aimed at it. The
+// turn Bridge found stuck (the Inbox's), a chat among the heaviest on an
+// overloaded Mac (the feed's `load`), and schedules aimed at it. The
 // background strip over the composer (Tasks.swift) lists them beside the
 // subagents and background commands; an orchestrator's covers its scope.
 // A watch is quiet status: a still mark, never a live one.
 
 struct Watch: Identifiable, Hashable {
-    enum Kind: String { case pr, retry, stuck, schedule }
+    enum Kind: String { case pr, retry, stuck, load, schedule }
     let kind: Kind
     let runId: String
     let key: String
@@ -29,24 +30,28 @@ struct Watch: Identifiable, Hashable {
     var turn = ""
     var schedule: Schedule? = nil
     var help = ""
+    /// A stuck turn whose command's processes are idle: Stop command ends just that.
+    var hung = false
 
     var icon: String {
         switch kind {
         case .pr: return "arrow.triangle.pull"
         case .retry: return "arrow.clockwise"
-        case .stuck: return "pause.circle"
+        case .stuck: return hung ? "cpu" : "pause.circle"
+        case .load: return "gauge.with.dots.needle.67percent"
         case .schedule: return "clock"
         }
     }
 
-    var tone: Color { kind == .stuck ? T.orange : T.accent }
+    var tone: Color { kind == .stuck || kind == .load ? T.orange : T.accent }
 
     /// The strip's words for it alone: "watching PR #482".
     var phrase: String {
         switch kind {
         case .pr: return "watching " + (title.split(separator: ":").first.map(String.init) ?? title)
         case .retry: return String(title.prefix(1)).lowercased() + String(title.dropFirst())
-        case .stuck: return "turn looks stuck"
+        case .stuck: return hung ? "command looks hung" : "turn looks stuck"
+        case .load: return "heavy on a busy Mac"
         case .schedule: return "scheduled: \(title)"
         }
     }
@@ -62,7 +67,7 @@ struct Watch: Identifiable, Hashable {
     /// "watching PR #482", "watching 2 PRs", "watching 2 PRs and 3 more".
     static func summary(_ all: [Watch]) -> String {
         if all.count == 1, let w = all.first { return w.phrase }
-        let names: [(Kind, String, String)] = [(.stuck, "stuck turn", "stuck turns"), (.pr, "PR", "PRs"), (.retry, "retry", "retries"), (.schedule, "schedule", "schedules")]
+        let names: [(Kind, String, String)] = [(.stuck, "stuck turn", "stuck turns"), (.load, "heavy session", "heavy sessions"), (.pr, "PR", "PRs"), (.retry, "retry", "retries"), (.schedule, "schedule", "schedules")]
         guard let (k, one, many) = names.first(where: { k, _, _ in all.contains { $0.kind == k } }) else { return "" }
         let n = all.filter { $0.kind == k }.count, rest = all.count - n
         return "watching \(n == 1 ? "1 \(one)" : "\(n) \(many)")" + (rest > 0 ? " and \(rest) more" : "")
@@ -123,12 +128,27 @@ extension Watch {
 
     /// A turn the stuck watch flagged (the Inbox's `stuck`).
     static func stuck(_ j: JSON) -> Watch {
-        Watch(
+        let hung = j["kind"].string == "hung"
+        return Watch(
             kind: .stuck, runId: j["runId"].string, key: j["turn"].string,
-            title: "Turn looks stuck",
+            title: hung ? "Command looks hung" : "Turn looks stuck",
             status: j["text"].string,
-            does: "It still runs. Resume stops it and carries on in the same session",
-            turn: j["turn"].string
+            does: hung ? "Stop command ends just the command; the turn carries on" : "It still runs. Resume stops it and carries on in the same session",
+            turn: j["turn"].string,
+            hung: hung
+        )
+    }
+
+    /// A chat among the heaviest while the Mac is overloaded (`v`: the feed's `load`).
+    static func load(_ s: JSON, _ v: JSON) -> Watch {
+        let top = s["top"].string
+        let zombies = s["zombies"].int
+        return Watch(
+            kind: .load, runId: s["runId"].string, key: "load",
+            title: "Heavy on a busy Mac",
+            status: "\(Fmt.cores(s["cores"].double)), \(Fmt.gb(s["memory"].double))" + (top.isEmpty ? "" : ": \(top)"),
+            does: "Bridge told it to ease off, and its orchestrator to hold off heavy work",
+            extra: "Load \(v["load"].int) on \(v["cores"].int) cores" + (zombies > 0 ? " · \(zombies) unreaped" : "")
         )
     }
 
@@ -150,7 +170,7 @@ extension Watch {
 extension AppModel {
     /// What Bridge watches for a chat, or for an orchestrator's scope (its
     /// project's chats, every project's for Default's, and its own): stuck
-    /// turns first, then retries, PRs and schedules.
+    /// turns first, then heavy sessions, retries, PRs and schedules.
     func watches(_ runId: String) -> [Watch] {
         let orch = isOrchestratorRun(runId)
         let pid = orch ? projectOf(orchestrator: runId) : ""
@@ -162,6 +182,7 @@ extension AppModel {
         let f = watchFeed
         let every = f["every"].double, looked = f["lookedAt"].double, error = f["error"].string
         var out = stuck.filter { covers($0["runId"].string) }.map(Watch.stuck)
+        out += f["load"]["sessions"].array.filter { $0["heavy"].bool && covers($0["runId"].string) }.map { Watch.load($0, f["load"]) }
         out += f["retry"].array.filter { covers($0["runId"].string) }.map(Watch.retry)
         out += f["pr"].array.filter { covers($0["runId"].string) }.map { Watch.pr($0, lookedAt: looked, every: every, error: error) }
         out += ScheduleStore.shared.list.filter { $0.isChat && !$0.paused && $0.nextAt > 0 && covers($0.chat) }.map(Watch.schedule)
@@ -236,7 +257,7 @@ struct WatchRow: View {
                 Text(model.sessions.first { $0.id == watch.runId }?.title ?? "Session").font(T.ui(11, .medium)).foregroundStyle(T.text3).lineLimit(1)
             }
             Text(watch.title).font(T.ui(12.5, .medium)).foregroundStyle(T.text).lineLimit(1).truncationMode(.tail)
-            Text(watch.status).font(T.ui(11.5)).foregroundStyle(watch.kind == .stuck ? T.orange : T.text2).lineLimit(2)
+            Text(watch.status).font(T.ui(11.5)).foregroundStyle(watch.kind == .stuck || watch.kind == .load ? T.orange : T.text2).lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
             Text(watch.does).font(T.ui(11)).foregroundStyle(T.text3).lineLimit(2)
                 .fixedSize(horizontal: false, vertical: true)
@@ -257,6 +278,10 @@ struct WatchRow: View {
 
     var stuckActions: some View {
         HStack(spacing: 6.z) {
+            if watch.hung {
+                Button("Stop command") { run { await model.stopCommand(watch.runId, turn: watch.turn) } }
+                    .buttonStyle(LButton(small: true)).help("End only the command; the turn carries on")
+            }
             Button("Resume") { run { await model.resume(watch.runId, turn: watch.turn) } }
                 .buttonStyle(LButton(small: true)).help("Stop this turn and carry on in the same session")
             Button("Dismiss") { run { await model.dismissStuck(watch.runId, turn: watch.turn) } }

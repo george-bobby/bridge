@@ -81,6 +81,8 @@ function tick() {
     clearInterval(timer);
     console.log(`restarting${s.waiting.length ? `, cutting off ${s.waiting.map((w) => w.title).join(", ")}` : ""}`);
     setTimeout(() => {
+      // What the sessions ran, so the next server stops what outlives them (server/load.js).
+      require("./load").save();
       jobs.killAll();
       process.exit(0);
     }, 250);

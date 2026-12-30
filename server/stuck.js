@@ -7,12 +7,19 @@
  *           between a tool's result and the model's next word was 7 min, and
  *           the longest tool call 45 min (a test run or CI wait ends sooner)
  *   long    the turn has run 3 h (the longest healthy one ran 2.7 h)
+ *   hung    a tool call open whose own processes (the ones it started,
+ *           server/load.js `tool`) have used no CPU for 15 min: a test run
+ *           or a push that deadlocked. A wait (`sleep`, a `--watch`, `tail
+ *           -f`) is left to `quiet`, and so is a call with no process
+ *
+ * Only time awake counts: each tick adds at most two ticks, so a Mac that
+ * slept overnight wakes up to no stuck turns, and a hung call's quiet adds
+ * up only over looks that are fresh.
  *
  * Messages waiting behind a turn don't make it stuck: they were queued to go
  * after it (an orchestrator's follow-up steers by default, read at the turn's next step).
  *
- * Only time awake counts: each tick adds at most two ticks, so a Mac that
- * slept overnight wakes up to no stuck turns. A turn waiting on you (a card),
+ * A turn waiting on you (a card),
  * a process only waiting on its background work and a stop under way are not
  * stuck. Activity is read from the agent's live events (jobs `lastEventAt`:
  * any line Claude Code, or Codex's, Cursor's or Devin's adapter, emits); a
@@ -31,6 +38,9 @@ const MIN = TICK * 2;
 const QUIET = 20 * MIN;
 const QUIET_TOOL = 60 * MIN;
 const LONG = 180 * MIN;
+const HUNG = 15 * MIN;
+// Commands that wait on purpose: no CPU is what they're meant to use.
+const WAITS = /(^|[\s;&|(])(sleep|wait|watch|tail\s+-[fF])\b|\s--watch\b|\bgh\s+run\s+watch\b/;
 
 const watch = new Map(); // runId -> what this turn has done since it was first seen
 let lastTick = 0;
@@ -47,6 +57,7 @@ const clock = (ms) => new Date(ms).toTimeString().slice(0, 5);
 /** Why a turn is stuck, or null. */
 function judge(t, w) {
   if (t.awaiting || t.idle || t.stopping) return null;
+  if (t.calls && w.idle >= HUNG) return { kind: "hung", ms: w.idle };
   if (w.quiet >= (t.calls ? QUIET_TOOL : QUIET)) return { kind: "quiet", ms: w.quiet };
   if (w.turn >= LONG) return { kind: "long", ms: w.turn };
   return null;
@@ -72,7 +83,7 @@ function step(turns, now = Date.now(), witness = () => 0) {
     let w = watch.get(t.runId);
     if (!w || w.msgId !== t.msgId) {
       changed = changed || (!!w && shown(w));
-      watch.set(t.runId, (w = { msgId: t.msgId, event: t.lastEventAt, quiet: 0, turn: 0, startedAt: now, why: null }));
+      watch.set(t.runId, (w = { msgId: t.msgId, event: t.lastEventAt, quiet: 0, turn: 0, idle: 0, cpu: 0, procs: 0, toolAt: 0, startedAt: now, why: null }));
     }
     const busy = t.awaiting || t.idle || t.stopping;
     if (t.lastEventAt !== w.event) {
@@ -80,6 +91,7 @@ function step(turns, now = Date.now(), witness = () => 0) {
       w.quiet = Math.max(0, Math.min(dt, now - t.lastEventAt));
     } else if (!busy) w.quiet += dt;
     if (!busy) w.turn += dt;
+    idleness(w, t, busy, dt, now);
     w.tool = t.tool;
     w.last = t.last;
     w.calls = t.calls;
@@ -108,6 +120,26 @@ function step(turns, now = Date.now(), witness = () => 0) {
   return { raised, changed };
 }
 
+// A look older than two of the load watch's own is stale: no quiet adds up on it.
+const FRESH = 2 * Math.max(TICK, 1000) + 1000;
+
+/**
+ * How long the open call's own processes have used no CPU (`w.idle`):
+ * `t.toolCpu` is the latest look's { at, procs, cpu (s), pids }. Starts over
+ * when the call changes, a process comes or goes, or they used half a second.
+ */
+function idleness(w, t, busy, dt, now) {
+  const c = t.toolCpu;
+  const waits = !!t.last && WAITS.test(String(t.last.detail || ""));
+  if (busy || !t.calls || !c || waits || t.toolAt !== w.toolAt || c.procs !== w.procs || c.cpu - w.cpu >= 0.5 || c.cpu < w.cpu) {
+    w.idle = 0;
+    w.toolAt = t.toolAt;
+    w.procs = c ? c.procs : 0;
+    w.cpu = c ? c.cpu : 0;
+  } else if (now - c.at <= FRESH) w.idle += dt;
+  w.pids = c && t.calls ? c.pids : [];
+}
+
 const shown = (w) => !!w.why && !w.dismissed && !w.resumed;
 
 /** What a stuck turn is doing, in words: "No output for 25 min since Bash came back". */
@@ -116,6 +148,7 @@ function words(w) {
   const detail = w.last && String(w.last.detail || "").replace(/\s+/g, " ").trim();
   const last = w.last ? `${w.last.name}${detail ? ` (${detail.length > 60 ? `${detail.slice(0, 59)}…` : detail})` : ""}` : "";
   if (kind === "long") return `Running for ${span(ms)}${last ? `, ${w.calls ? "now in" : "last"} ${last}` : ""}`;
+  if (kind === "hung") return `${last || "A tool call"} has used no CPU for ${span(ms)}`;
   const lead = `No output for ${span(ms)}`;
   const where = w.calls && last ? `, ${last} still running` : last ? ` since ${last} came back` : " since the turn started";
   return `${lead}${where}${w.agent === "devin" && w.devinAt ? `; Devin's own session last moved at ${clock(w.devinAt)}` : ""}`;
@@ -123,7 +156,7 @@ function words(w) {
 
 /** When it stopped moving, as a wall-clock time (ms). */
 function since(w) {
-  return w.why.kind === "quiet" ? w.event : w.startedAt;
+  return w.why.kind === "quiet" ? w.event : w.why.kind === "hung" ? lastTick - w.idle : w.startedAt;
 }
 
 /** The stuck turns to show: `relay` once its orchestrator has been told. */
@@ -162,6 +195,21 @@ function resumed(runId) {
   if (w) w.resumed = true;
 }
 
+/** A hung call's own processes ([{ pid, start }]), for Stop command; null when the turn (`turn`, when named) isn't hung. */
+function hungProcs(runId, turn = "") {
+  const w = watch.get(runId);
+  return w && shown(w) && w.why.kind === "hung" && (!turn || w.msgId === turn) && w.pids.length ? w.pids : null;
+}
+
+/** Its hung command was stopped: off the list now; the turn goes on. */
+function commandStopped(runId) {
+  const w = watch.get(runId);
+  if (!w) return;
+  w.idle = 0;
+  w.why = null;
+  w.said = "";
+}
+
 /** The turn ended: true when it was listed. */
 function ended(runId) {
   const w = watch.get(runId);
@@ -169,4 +217,4 @@ function ended(runId) {
   return !!w && shown(w);
 }
 
-module.exports = { step, list, get, relayed, dismiss, resumed, ended, span, MIN };
+module.exports = { step, list, get, relayed, dismiss, resumed, hungProcs, commandStopped, ended, span, MIN };

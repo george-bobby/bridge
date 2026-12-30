@@ -130,6 +130,37 @@ test("dismissed or resumed: off the list until the turn ends", () => {
   assert.equal(shown("d1"), undefined);
 });
 
+test("hung: an open call whose own processes used no CPU for 15 min; CPU moving, a wait, no process or a stale look never", () => {
+  fresh();
+  const t0 = clock;
+  const procs = [{ pid: 42, start: t0 }];
+  const cpu = (c, o = {}) => ({ at: clock, procs: 1, cpu: c, pids: procs, ...o });
+  const open = (runId, o) => turn({ runId, calls: 1, toolAt: t0, lastEventAt: t0, last: { name: "Bash", detail: "pytest -n 8 tests" }, ...o });
+  let moving = 0;
+  const all = () => [
+    open("h", { toolCpu: cpu(3) }),
+    open("m", { toolCpu: cpu((moving += 1)) }),
+    open("w", { toolCpu: cpu(0), last: { name: "Bash", detail: "sleep 600 && gh pr checks 1" } }),
+    open("n", { toolCpu: null }),
+    open("s", { toolCpu: cpu(0, { at: t0 - 10 * MIN }) }),
+  ];
+  // Counted from the first look that saw it open.
+  assert.deepEqual(run(15 * MIN, all), []);
+  assert.deepEqual(run(MIN / 2, all), ["h"]);
+  const s = shown("h");
+  assert.deepEqual([s.kind, s.text], ["hung", "Bash (pytest -n 8 tests) has used no CPU for 15 min"]);
+  assert.deepEqual(stuck.hungProcs("h"), procs);
+  assert.equal(stuck.hungProcs("h", "m-other"), null, "another turn's card stops nothing");
+  assert.equal(stuck.hungProcs("m"), null);
+  // A process coming starts the count over; its command stopped takes it off the list.
+  assert.deepEqual(run(MIN, () => open("h", { toolCpu: cpu(3, { procs: 2 }) })), []);
+  assert.equal(shown("h"), undefined);
+  run(15 * MIN, () => open("h", { toolCpu: cpu(3, { procs: 2 }) }));
+  assert.equal(shown("h").kind, "hung");
+  stuck.commandStopped("h");
+  assert.equal(shown("h"), undefined);
+});
+
 /* ---------------------------------------------------- against a server */
 
 const ENV = {
@@ -227,6 +258,44 @@ test("a quiet Devin turn reads Devin's own store; Stop ends it", async () => {
   await waitFor(async () => !(await listed(id)()), 10000, "Stop to take it off the list");
 });
 
+test("a command whose process is idle shows as hung; Stop command ends just that command and the turn goes on", async () => {
+  const id = await task("hung", "stub:child=60\nstub:report=ready-for-review");
+  const s = await waitFor(async () => {
+    const x = await listed(id)();
+    return x && x.kind === "hung" && x;
+  }, 20000, "the turn to show as hung");
+  assert.match(s.text, /^Bash \(node -e .+\) has used no CPU for \d+ min$/);
+  assert.equal((await api("POST", "/api/inbox/stuck", { runId: id, action: "stop-command", turn: "m-older" })).status, 400, "a card acts on its own turn");
+  const r = await api("POST", "/api/inbox/stuck", { runId: id, action: "stop-command", turn: s.turn });
+  assert.equal(r.ok, true, r.error);
+  assert.equal(r.stopped.length, 1);
+  assert.equal(await listed(id)(), undefined, "off the list at once");
+  await waitFor(idle(id), 15000, "the turn to carry on and end");
+  const step = (await messages(id)).filter((m) => m.role === "assistant").pop().steps.find((x) => x.name === "Bash");
+  assert.deepEqual([step.ok, step.result], [false, "Exit SIGTERM"], "the command failed; the turn wasn't stopped");
+  assert.deepEqual(events(id).filter((e) => e.name === "command-stopped").map((e) => e.text), [`Alex stopped its hung command (pids ${r.stopped[0]})`]);
+});
+
+test("a process a turn left running is stopped once its agent has gone; one listening on a port stays", async () => {
+  const id = await task("leaves two", "stub:leftover=60\nstub:leftover=60,listen\nstub:wait=3\nstub:report=ready-for-review");
+  await waitFor(idle(id), 20000, "the turn to end");
+  const ev = await waitFor(() => events(id).find((e) => e.name === "leftovers"), 15000, "the leftover stopped");
+  assert.match(ev.text, /^stopped 1 process left running after the turn ended: node \(pids \d+\)$/);
+  const gone = Number(/pids (\d+)/.exec(ev.text)[1]);
+  const alive = (pid) => {
+    try {
+      process.kill(pid, 0);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  await waitFor(() => !alive(gone), 10000, "the leftover to exit");
+  const listener = Number(fs.readFileSync(path.join(tmp, `listening-${id}`), "utf8"));
+  assert.ok(listener && listener !== gone && alive(listener), "the listening one kept running");
+  process.kill(listener, "SIGTERM");
+});
+
 test("a message waiting behind a polling turn doesn't make it stuck, and yours is never steered in; Dismiss leaves a stuck turn running", async () => {
   const id = await task("poller", "stub:poll=30");
   await waitFor(async () => (await messages(id)).some((m) => (m.steps || []).some((x) => x.name === "Bash")), 10000, "the poll to start");
@@ -234,7 +303,10 @@ test("a message waiting behind a polling turn doesn't make it stuck, and yours i
   await new Promise((r) => setTimeout(r, 4000));
   assert.equal(await listed(id)(), undefined, "a turn still moving isn't stuck");
   assert.deepEqual((await api("GET", `/api/runs/${id}`)).queue.map((q) => q.text), ["Stop polling and report."], "still queued");
-  assert.ok(!(await messages(id)).filter((m) => m.role === "assistant").pop().steps.some((x) => x.kind === "steer"), "not steered");
+  // Its `sleep 590` calls get the harness's word once (server/nudge.js); yours stays queued.
+  const steers = (await messages(id)).filter((m) => m.role === "assistant").pop().steps.filter((x) => x.kind === "steer").map((x) => x.text);
+  assert.deepEqual(steers, [require("../server/nudge").sleepText(false)], "only the harness's sleep nudge, once");
+  assert.deepEqual(events(id).filter((e) => e.name === "nudged").map((e) => e.text), ["waiting in sleep 590: told to end the turn instead"]);
   await api("POST", `/api/runs/${id}/stop`, {});
   await waitFor(idle(id), 10000, "the stop");
 

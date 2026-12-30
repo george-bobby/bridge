@@ -459,6 +459,7 @@ struct HomeView: View {
                     if !live.isEmpty {
                         Card(title: "Running", count: live.count, icon: AnyView(LiveIcon(size: 13))) { ForEach(live) { SessionRow(session: $0) } }
                     }
+                    if !model.watchFeed["load"].isNull { MacCard(load: model.watchFeed["load"]) }
                     HStack(alignment: .top, spacing: 18.z) {
                         let prs = model.openPulls.filter(\.needsAttention) + model.reviewPulls
                         Card(title: "Pull requests", count: prs.count, icon: AnyView(NavIcon(icon: SourceKind.github.icon, size: 12).foregroundStyle(T.text2)), more: ("All", { model.route = .pulls })) {
@@ -506,6 +507,68 @@ struct HomeView: View {
         .fixedSize(horizontal: false, vertical: true)
         .card()
         .tourAnchor("home.stats")
+    }
+}
+
+/// Home's This Mac, only while the Mac is overloaded (the watches feed's
+/// `load`, server/load.js): how busy it is, the sessions using the most
+/// (a click opens one) and what outside Bridge burns CPU, with a one-time
+/// hint for the known ones (Spotlight, backup).
+private struct MacCard: View {
+    @Environment(AppModel.self) var model
+    let load: JSON
+
+    var body: some View {
+        Card(title: "This Mac", count: nil, icon: AnyView(Image(systemName: "gauge.with.dots.needle.67percent").font(T.ui(11)).foregroundStyle(T.orange))) {
+            summary
+            ForEach(load["sessions"].array, id: \.["runId"].string) { session($0) }
+            ForEach(load["outside"].array, id: \.self) { outside($0) }
+        }
+    }
+
+    var summary: some View {
+        let memory = load["why"].array.contains { $0.string == "memory" }
+        let pressure = load["pressure"].string
+        let text = "Load \(load["load"].int) on \(load["cores"].int) cores" + (memory && !pressure.isEmpty ? ", memory pressure \(pressure)" : "") + ", since \(Fmt.time(load["since"].double)). Heavy sessions were told to ease off."
+        return Text(text).font(T.ui(12.5)).foregroundStyle(T.text2)
+            .fixedSize(horizontal: false, vertical: true)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 20.z).padding(.vertical, 12.z)
+    }
+
+    func session(_ s: JSON) -> some View {
+        let id = s["runId"].string
+        let zombies = s["zombies"].int
+        return HoverRow {
+            HStack(spacing: 10.z) {
+                Image(systemName: s["heavy"].bool ? "flame" : "cpu").foregroundStyle(s["heavy"].bool ? T.orange : T.text3).frame(width: 14.z)
+                Text(model.sessionTitle(id)).font(T.ui(13, .medium)).lineLimit(1)
+                Text(s["top"].string).font(T.mono(11.5)).foregroundStyle(T.text3).lineLimit(1)
+                Spacer()
+                if zombies > 0 { Text(verbatim: "\(zombies) unreaped").font(T.ui(11.5)).foregroundStyle(T.orange).help("Finished processes its parent never collected") }
+                usage(s)
+            }
+        }
+        .onTapGesture { model.open(id) }
+        .help("Open the session")
+    }
+
+    func outside(_ p: JSON) -> some View {
+        HoverRow {
+            HStack(spacing: 10.z) {
+                Image(systemName: "macwindow").foregroundStyle(T.text3).frame(width: 14.z)
+                Text(p["name"].string).font(T.ui(13, .medium)).lineLimit(1).help(p["what"].string)
+                Text(p["hint"].nonEmpty ?? "Outside Bridge").font(T.ui(12.5)).foregroundStyle(T.text3).lineLimit(1)
+                Spacer()
+                usage(p)
+            }
+        }
+    }
+
+    func usage(_ j: JSON) -> some View {
+        let memory = j["memory"].double
+        return Text(Fmt.cores(j["cores"].double) + (memory > 0 ? " · \(Fmt.gb(memory))" : ""))
+            .font(T.ui(11.5)).foregroundStyle(T.text2).monospacedDigit()
     }
 }
 
