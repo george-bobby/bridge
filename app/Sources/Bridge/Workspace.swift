@@ -278,8 +278,9 @@ struct OpenSettingsButton: View {
 
 /// One repo in the sidebar: its chats under a header that opens it (its
 /// latest chat, or its page, with its orchestrator in the panel); the chevron
-/// folds it, the book opens its Memory. Drop a session (from the sidebar or
-/// the Board) on the header to move it here.
+/// folds it, the book opens its Memory. Drop a session (from Pinned, the
+/// sidebar or the Board) anywhere on it to move it here, or another project
+/// to put that one in this one's place.
 struct ProjectSection: View {
     @Environment(AppModel.self) var model
     let project: Project
@@ -316,10 +317,7 @@ struct ProjectSection: View {
             }
             .padding(.leading, 10.z).padding(.trailing, 3.z)
             .frame(height: 32.z)
-            .background {
-                if targeted.v { RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(T.accentSoft) } else { NavHighlight(on: on, hover: hover.v) }
-            }
-            .overlay(RoundedRectangle(cornerRadius: 7.z, style: .continuous).stroke(targeted.v ? T.accent.opacity(0.6) : .clear, lineWidth: 1))
+            .background(NavHighlight(on: on, hover: hover.v))
             .contentShape(Rectangle())
             .hoverBox(hover)
             .onTapGesture { model.selectProject(project.id) }
@@ -327,18 +325,6 @@ struct ProjectSection: View {
             // Drag a project header onto another to reorder the sidebar (Default stays first).
             .onDrag { NSItemProvider(object: (project.root ? "" : ProjectSection.dragPrefix + project.id) as NSString) }
             .contextMenu { ProjectMenu(project: project) }
-            .dropDestination(for: String.self) { ids, _ in
-                guard let id = ids.first else { return false }
-                if id.hasPrefix(ProjectSection.dragPrefix) {
-                    let moved = String(id.dropFirst(ProjectSection.dragPrefix.count))
-                    guard moved != project.id, !project.root, let to = model.projects.firstIndex(where: { $0.id == project.id }) else { return false }
-                    Task { await model.moveProject(moved, to: to) }
-                    return true
-                }
-                guard model.sessions.contains(where: { $0.id == id }) else { return false }
-                Task { await model.setProject(id, project.id) }
-                return true
-            } isTargeted: { targeted.v = $0 }
 
             if !collapsed {
                 VStack(alignment: .leading, spacing: 1) {
@@ -353,6 +339,26 @@ struct ProjectSection: View {
                 .transition(.opacity)
             }
         }
+        // The whole block takes the drop, not just its header: a project lands
+        // wherever you let go over it, and a chat joins the project it's over.
+        .background { if targeted.v { RoundedRectangle(cornerRadius: 7.z, style: .continuous).fill(T.accentSoft) } }
+        .overlay(RoundedRectangle(cornerRadius: 7.z, style: .continuous).stroke(targeted.v ? T.accent.opacity(0.6) : .clear, lineWidth: 1))
+        .dropDestination(for: String.self) { ids, _ in drop(ids.first) } isTargeted: { targeted.v = $0 }
+    }
+
+    /// What a drop here means: another project takes this one's place in the
+    /// sidebar (on Default, the top), or a chat moves into this project.
+    func drop(_ id: String?) -> Bool {
+        guard let id else { return false }
+        if id.hasPrefix(Self.dragPrefix) {
+            let moved = String(id.dropFirst(Self.dragPrefix.count))
+            guard moved != project.id, let to = model.projects.firstIndex(where: { $0.id == project.id }) else { return false }
+            Task { await model.moveProject(moved, to: to) }
+            return true
+        }
+        guard model.sessions.contains(where: { $0.id == id }) else { return false }
+        Task { await model.setProject(id, project.id) }
+        return true
     }
 
     /// Folds the project's chats; shown on hover, and while folded.
@@ -402,10 +408,15 @@ struct ProjectMenu: View {
             Section {
                 let i = model.projects.firstIndex(where: { $0.id == project.id }) ?? 0
                 let first = model.projects.first?.root == true ? 1 : 0
+                let last = model.projects.count - 1
                 Button { Task { await model.moveProject(project.id, to: i - 1) } } label: { Label("Move Up", systemImage: "arrow.up") }
                     .disabled(i <= first)
                 Button { Task { await model.moveProject(project.id, to: i + 1) } } label: { Label("Move Down", systemImage: "arrow.down") }
-                    .disabled(i >= model.projects.count - 1)
+                    .disabled(i >= last)
+                Button { Task { await model.moveProject(project.id, to: first) } } label: { Label("Move to Top", systemImage: "arrow.up.to.line") }
+                    .disabled(i <= first)
+                Button { Task { await model.moveProject(project.id, to: last) } } label: { Label("Move to Bottom", systemImage: "arrow.down.to.line") }
+                    .disabled(i >= last)
             }
         }
         Section {

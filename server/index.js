@@ -1399,7 +1399,11 @@ async function handle(req, res) {
         const body = await jsonBody(req);
         const why = outOfScope(body);
         if (why) return sendJson(res, 403, { ok: false, error: why });
+        // Moving a chat into a project takes it out of Pinned when the caller
+        // asks (`pinned: false`): the sidebar lists a pinned chat only under
+        // Pinned, so a move that kept the pin would look like nothing happened.
         const out = verb === "pin" ? { pinned: store.setPinned(id, !!body.pinned) } : { project: store.setProject(id, String(body.project || "")) };
+        if (verb === "project" && body.pinned === false) out.pinned = store.setPinned(id, false);
         bus.runsChanged();
         sendJson(res, 200, { ok: true, ...out });
       } catch (e) {

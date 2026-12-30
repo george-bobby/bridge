@@ -825,14 +825,17 @@ final class AppModel {
 
     func updateProject(_ id: String, _ patch: [String: Any]) async { await act { try await API.post("/api/projects/\(API.q(id))", patch) } }
     /// Move a project to `index` in the sidebar; shown at once, then saved.
-    /// Default stays first: indexes here count it, the server's don't.
+    /// Default stays first: indexes here count it, the server's don't, and an
+    /// index past either end (a drop on Default) lands at the end it names.
     func moveProject(_ id: String, to index: Int) async {
         let first = projects.first?.root == true ? 1 : 0
-        guard let from = projects.firstIndex(where: { $0.id == id }), !projects[from].root, index >= first, index < projects.count, index != from else { return }
+        guard let from = projects.firstIndex(where: { $0.id == id }), !projects[from].root else { return }
+        let to = min(max(index, first), projects.count - 1)
+        guard to != from else { return }
         var next = projects
-        next.insert(next.remove(at: from), at: index)
+        next.insert(next.remove(at: from), at: to)
         withAnimation(M.snappy) { projects = next }
-        await updateProject(id, ["index": index - first])
+        await updateProject(id, ["index": to - first])
     }
     func renameProject(_ p: Project) {
         let a = NSAlert()
@@ -872,13 +875,17 @@ final class AppModel {
         if route == .project(id) || route == .git(id) { selectProject(AppModel.rootId) }
     }
 
+    /// Move a chat to another project. It leaves Pinned in the same call: the
+    /// sidebar lists a pinned chat only under Pinned, so a move that kept the
+    /// pin would leave it where it was.
     func setProject(_ sessionId: String, _ projectId: String) async {
         if let i = sessions.firstIndex(where: { $0.id == sessionId }) {
             var o = sessions[i].j.object
             o["project"] = .str(projectId)
+            o["pinned"] = .bool(false)
             withAnimation(M.snappy) { sessions[i] = Session(j: .obj(o)) }
         }
-        await act { try await API.post("/api/runs/\(API.q(sessionId))/project", ["project": projectId]) }
+        await act { try await API.post("/api/runs/\(API.q(sessionId))/project", ["project": projectId, "pinned": false]) }
     }
 
     func setPinned(_ id: String, _ on: Bool) async {
