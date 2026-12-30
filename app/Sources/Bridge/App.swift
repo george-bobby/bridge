@@ -81,7 +81,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
             if let s = model.sessions.first(where: { $0.id.contains("web-131") }) { pages.append(("decide-report", .session(s.id))) }
             // The demo search chat's artifacts (or BRIDGE_SNAPSHOT_CHAT's): its cards, each format in its tab, one beside the chat,
             // one edited while open; `artifact-<format>` (svg, image, pdf), `artifact-code` (its source), `artifact-version` (its first version), `artifact-explain` (the panel orchestrator's latest,
-            // opened from its card into this chat), `artifacts-open` (each of its rows on the Artifacts page clicked in turn, back on
+            // opened from its card into this chat), `artifacts-open` (each of its cards on the Artifacts page clicked in turn, back on
             // the page each time, another chat in front and this one beside it) and `artifact-arrives` (a real stub turn shows a new one while the chat is open) when BRIDGE_SNAPSHOT_PAGES asks.
             if let s = model.sessions.first(where: { $0.id == chat }) ?? model.sessions.first(where: { $0.id.contains("1732530004") }) {
                 let asked = (ProcessInfo.processInfo.environment["BRIDGE_SNAPSHOT_PAGES"] ?? "").split(separator: ",").map(String.init).filter { ["artifact-svg", "artifact-image", "artifact-pdf", "artifact-explain", "artifacts-open", "artifact-arrives", "artifact-code", "artifact-version"].contains($0) }

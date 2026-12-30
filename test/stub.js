@@ -69,6 +69,8 @@
  *                             Claude does
  *   stub:artifact             write chart.html in the chat's artifacts folder (once) and
  *                             show it with `bridge artifact`, twice, as a Bash call
+ *   stub:artifact=quiet       write guide.html there and never show it, beside what
+ *                             never shows (a new .md, a .py, a dotfile, a subfolder's page)
  *   stub:orphan=<seconds>     leave a `sleep` holding stdout open that long
  *                             after the stub itself exits
  *   stub:post=<path> [json]   POST to Bridge's API from a child process, as a
@@ -343,7 +345,7 @@ async function turn(said) {
   if (d.ask) await ask(d.ask);
   if (d.tasks) await tasks();
   if (d.loop) scheduleOnce(Number([].concat(d.loop)[0]) || 1);
-  if (d.artifact) artifact();
+  if (d.artifact) [].concat(d.artifact).includes("quiet") ? leave() : artifact();
   posts(d);
   if (d.stream) await stream(Number(d.stream) || 20);
   if (d.edit) fs.writeFileSync("stub-edit.txt", "edited\n");
@@ -431,6 +433,14 @@ function artifact() {
   };
   const said = run(file) + run(file, "--title", "Latency by region");
   out({ type: "user", message: { role: "user", content: [{ type: "tool_result", tool_use_id: "tu-artifact", content: said }] } });
+}
+
+/** stub:artifact=quiet: what an agent that never runs `bridge artifact` leaves in the folder. */
+function leave() {
+  const dir = require("path").join(process.env.BRIDGE_DATA_DIR, "tasks", process.env.BRIDGE_TASK_ID, "artifacts");
+  fs.mkdirSync(require("path").join(dir, "src"), { recursive: true });
+  const files = { "guide.html": "<!doctype html><title>Session guide</title><p>Run of show.</p>", "notes.md": "# Notes", "build.py": "print('guide')", ".draft.html": "<p>draft</p>", "src/page.html": "<title>Source</title>" };
+  for (const [name, text] of Object.entries(files)) fs.writeFileSync(require("path").join(dir, name), `${text}\n`);
 }
 
 /** stub:post: each write from a child process of the session, the way a shell tool's curl reaches the API; status and body logged. */

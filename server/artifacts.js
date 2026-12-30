@@ -7,6 +7,8 @@
  * `artifact` step that puts a card in the reply that made it, and keeps its
  * versions: a copy each time it's shown and each time a turn ends with it
  * changed (`keep`), so a reply's edits are one version, as Claude counts them.
+ * A file the session leaves in that folder without showing it is `found` at
+ * its turn's end (and at boot, `adopt`), so every artifact it wrote is listed.
  */
 
 const fs = require("fs");
@@ -14,6 +16,7 @@ const path = require("path");
 const crypto = require("crypto");
 
 const env = require("./env");
+const projects = require("./projects");
 const tasks = require("./tasks");
 
 /** Extension -> what the app renders it as. */
@@ -107,6 +110,54 @@ function step(run, { path: file, title } = {}) {
   };
 }
 
+/**
+ * The files directly in the chat's artifacts folder that no card shows yet: a
+ * step each, as `step` makes it (the same formats; a new .md there is still
+ * refused), dated by the file and marked `found` (the app opens none by
+ * itself). Subfolders are the session's sources, never artifacts; an
+ * orchestrator's chat takes none.
+ */
+function found(run) {
+  if (!run || !run.runId || !Array.isArray(run.messages) || projects.isOrchestrator(run.runId)) return [];
+  let dir, entries;
+  try {
+    dir = realOr(dirOf(run.runId));
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return [];
+  }
+  // By real path: a card may name the file through a link (a data folder under /tmp).
+  const shown = new Set(run.messages.flatMap((m) => (m && m.steps) || []).filter((s) => s && s.kind === "artifact" && s.path).map((s) => realOr(s.path)));
+  const out = [];
+  for (const e of entries) {
+    const file = path.join(dir, e.name);
+    if (!e.isFile() || !formatOf(e.name) || shown.has(file)) continue;
+    try {
+      out.push({ ...step(run, { path: file }), ts: Math.floor(fs.statSync(file).mtimeMs / 1000), found: true });
+    } catch {
+      /* not one it can show: left alone */
+    }
+  }
+  return out.sort((a, b) => a.ts - b.ts);
+}
+
+/** At boot: what `found` finds, each in the reply that was running when its file was last written (a turn a restart cut never ended to find it), a version kept. True when the run changed. */
+function adopt(run) {
+  const replies = (Array.isArray(run && run.messages) ? run.messages : []).filter((m) => m && m.role === "assistant");
+  if (!replies.length) return false;
+  const steps = found(run);
+  for (const st of steps) {
+    const at = replies.filter((m) => (m.ts || 0) <= st.ts).pop() || replies[0];
+    at.steps = [...(Array.isArray(at.steps) ? at.steps : []), st];
+    try {
+      keep(run.runId, st);
+    } catch (e) {
+      console.error(`artifacts: keeping a version of ${st.id} failed: ${e.message}`);
+    }
+  }
+  return steps.length > 0;
+}
+
 /* ---------------------------------------------------------------- versions */
 
 /** The most an artifact's copies take together: past it the oldest go, the
@@ -193,4 +244,4 @@ function versions(run, id) {
   return { versions: list, changed: !!(last && now && now !== last.hash), dropped: list.length ? list[0].n - 1 : 0 };
 }
 
-module.exports = { MAX_BYTES, MAX_VERSION_BYTES, dirOf, titleOf, step, keep, keepAll, versions, versionsDir };
+module.exports = { MAX_BYTES, MAX_VERSION_BYTES, dirOf, titleOf, step, found, adopt, keep, keepAll, versions, versionsDir };

@@ -302,7 +302,7 @@ let seenIds = new Set();
 const SEARCH = "1732530004.000400";
 const artifactPath = (name, run = SEARCH) => path.join(demoDir, "tasks", run, "artifacts", name);
 const art = (id, name, format, title, ago, run) => ({ kind: "artifact", id, path: artifactPath(name, run), format, title, ts: now() - ago });
-const showArt = (name, title, format, run) => tool("Bash", `bridge artifact artifacts/${name}`, `showing "${title}" (${format}): its card in your reply and its row on the Artifacts page open it as a tab of this chat (it opens beside the chat now if the chat is on screen); edits to ${artifactPath(name, run)} show live`);
+const showArt = (name, title, format, run) => tool("Bash", `bridge artifact artifacts/${name}`, `showing "${title}" (${format}): its card in your reply and on the Artifacts page opens it as a tab of this chat (it opens beside the chat now if the chat is on screen); edits to ${artifactPath(name, run)} show live`);
 /** A worker writing a file, showing it, and its card. */
 const shows = (run, id, name, format, title, ago) => [tool("Write", `artifacts/${name}`), showArt(name, title, format, run), art(id, name, format, title, ago, run)];
 const BARS = [["1–10", 92], ["11–20", 118], ["21–40", 151], ["41–60", 176], ["61+", 183]];

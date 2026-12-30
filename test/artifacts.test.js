@@ -146,6 +146,45 @@ test("versions: an artifact's copies stay under MAX_VERSION_BYTES, the oldest go
   assert.deepEqual([artifacts.versions(run, "def456").versions.map((x) => x.n), artifacts.versions(run, "def456").dropped], [[4, 5, 6], 3]);
 });
 
+test("found at boot: a file left in the chat's artifacts folder without `bridge artifact` gets a card in the reply that was running when it was written, once", () => {
+  const id = "t-found";
+  const at = (rel, text, secs, run = id) => {
+    const f = write(`data/tasks/${run}/artifacts/${rel}`, text);
+    fs.utimesSync(f, secs, secs);
+    return fs.realpathSync(f);
+  };
+  const shown = at("shown.html", "<title>Shown</title>", 1200);
+  const guide = at("guide.html", "<!doctype html><title>Session guide</title>", 1500);
+  const shot = at("shot.png", "png", 2500);
+  // Never found: a new .md (refused there as when shown), a format it can't show, a dotfile, a subfolder's sources, a link.
+  at("notes.md", "# Notes", 1500);
+  at("build.py", "print()", 1500);
+  at(".draft.html", "<p>", 1500);
+  at("deck-src/page.html", "<title>Source</title>", 1500);
+  fs.symlinkSync(write("elsewhere/secret.png", "png"), path.join(path.dirname(guide), "link.png"));
+  // Shown under another path to the same file (a link in the data folder's path): still the one shown.
+  fs.symlinkSync(DATA, path.join(tmp, "alias"));
+  const card = { kind: "artifact", id: "5eed5eed", path: path.join(tmp, "alias", path.relative(DATA, shown)), format: "html", title: "Shown", ts: 1200 };
+  const runFile = (run) => path.join(DATA, "runs", `${run}.json`);
+  fs.mkdirSync(path.join(DATA, "runs"), { recursive: true });
+  fs.writeFileSync(runFile(id), JSON.stringify({ runId: id, messages: [{ id: "a", role: "assistant", ts: 1000, steps: [card] }, { id: "u", role: "user", ts: 2000 }, { id: "b", role: "assistant", ts: 2000 }] }));
+  // An orchestrator's chat takes none.
+  at("plan.html", "<title>Plan</title>", 1500, "orchestrator-x");
+  fs.writeFileSync(runFile("orchestrator-x"), JSON.stringify({ runId: "orchestrator-x", messages: [{ id: "o", role: "assistant", ts: 1000 }] }));
+
+  const store = require("../server/store");
+  store.settleInterrupted();
+  const run = JSON.parse(fs.readFileSync(runFile(id), "utf8"));
+  const cards = (m) => (run.messages.find((x) => x.id === m).steps || []).map((s) => [s.path, s.title, s.format, s.ts, !!s.found]);
+  assert.deepEqual(cards("a"), [[card.path, "Shown", "html", 1200, false], [guide, "Session guide", "html", 1500, true]]);
+  assert.deepEqual(cards("b"), [[shot, "shot", "image", 2500, true]]);
+  assert.deepEqual(artifacts.versions(run, run.messages[0].steps[1].id).versions.map((v) => v.n), [1], "its first version kept");
+  assert.equal(JSON.parse(fs.readFileSync(runFile("orchestrator-x"), "utf8")).messages[0].steps, undefined);
+  // The next boot finds nothing new.
+  store.settleInterrupted();
+  assert.deepEqual(JSON.parse(fs.readFileSync(runFile(id), "utf8")).messages, run.messages);
+});
+
 test("a worker shows a chart: the card lands in its reply, the same file keeps one id, and only a running turn takes one; an orchestrator makes none", async () => {
   initRepo(REPO);
   fs.writeFileSync(path.join(REPO, "README.md"), "scratch\n");
@@ -168,7 +207,7 @@ test("a worker shows a chart: the card lands in its reply, the same file keeps o
   assert.equal(cards[0].id, cards[1].id, "one artifact, two cards");
   const tool = reply.steps.findIndex((s) => s.kind === "tool" && s.name === "Bash");
   assert.ok(tool >= 0 && tool < reply.steps.indexOf(reply.steps.find((s) => s.kind === "artifact")), "the card follows the call that showed it");
-  assert.match(reply.steps[tool].result || "", /showing "Checkout latency" \(html\): its card in your reply and its row on the Artifacts page open it as a tab of this chat/);
+  assert.match(reply.steps[tool].result || "", /showing "Checkout latency" \(html\): its card in your reply and on the Artifacts page opens it as a tab of this chat/);
   // The Artifacts page: each one once, with its latest card's title.
   const listed = (await api("GET", "/api/runs")).runs.find((r) => r.runId === t.taskId).artifacts;
   assert.deepEqual(listed.map((a) => [a.id, a.path, a.format, a.title]), [[cards[0].id, file, "html", "Latency by region"]]);
@@ -231,6 +270,28 @@ test("a worker shows a chart: the card lands in its reply, the same file keeps o
   const theirs = await api("POST", `/api/runs/${t2.taskId}/artifact`, { path: file, by: "orchestrator" });
   assert.deepEqual([theirs.status, theirs.ok], [403, false]);
   assert.match(theirs.error, /orchestrators don't make artifacts/);
+});
+
+test("a worker that writes a page and never shows it: a card at the end of the turn's reply, listed and kept like a shown one, never found twice", async () => {
+  const t = await api("POST", "/api/tasks", { repo: REPO, title: "session guide", brief: "Write it.\nstub:artifact=quiet\nstub:noreport" });
+  assert.equal(t.status, 200, JSON.stringify(t));
+  const ended = (n) =>
+    waitFor(async () => {
+      const replies = ((await api("GET", `/api/runs/${t.taskId}`)).run?.messages || []).filter((x) => x.role === "assistant");
+      return replies.length === n && replies[n - 1].state !== "running" && replies[n - 1];
+    }, 20000, `reply ${n} to end`);
+  const reply = await ended(1);
+  const file = path.join(fs.realpathSync(DATA), "tasks", t.taskId, "artifacts", "guide.html");
+  const cards = reply.steps.filter((s) => s.kind === "artifact");
+  assert.deepEqual(cards.map((c) => [c.path, c.title, c.format, c.found]), [[file, "Session guide", "html", true]], "the page alone: no .md, .py, dotfile or subfolder's page");
+  assert.equal(reply.steps.at(-1), reply.steps.find((s) => s.kind === "artifact"), "at the end of its reply");
+  const listed = (await api("GET", "/api/runs")).runs.find((r) => r.runId === t.taskId).artifacts;
+  assert.deepEqual(listed.map((a) => [a.id, a.title]), [[cards[0].id, "Session guide"]]);
+  await waitFor(async () => !(await api("GET", "/api/state")).jobs.running.includes(t.taskId), 15000, "the process to end");
+  assert.deepEqual((await api("GET", `/api/runs/${t.taskId}/artifacts/${cards[0].id}/versions`)).versions.map((v) => v.n), [1]);
+  // The next turn finds it shown already.
+  await api("POST", `/api/runs/${t.taskId}/followup`, { text: "Thanks.\nstub:noreport" });
+  assert.deepEqual((await ended(2)).steps.filter((s) => s.kind === "artifact"), []);
 });
 
 /* Share (server/share.js), against a fake vercel (and a fake gh, which nothing calls any more) that log what they're asked. */

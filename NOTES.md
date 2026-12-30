@@ -156,6 +156,15 @@ opens beside its chat by itself when that chat is on screen, which is what
 `bridge artifact` tells the agent; otherwise its card and the Artifacts page
 hold it, so it never covers a pane you're using.
 
+Agents forget to show what they make: a Cursor worker wrote its session
+guide into the folder, said where it was, and never ran `bridge artifact`,
+so the app had no trace of it. So a file left directly in the folder is
+found when its turn ends (and at boot, for a turn a restart cut) and gets a
+card like a shown one, with the same formats and refusals. It doesn't open
+beside the chat by itself: nobody asked for it to, and workers leave PR
+screenshots there too. Subfolders are left alone, because agents keep the
+sources an artifact is built from in them.
+
 A version is a reply's edits, not every write: the agent edits a file many
 times a turn, and a copy per save would number half-written states. Bridge
 copies it when it's shown and when a turn ends with it changed, as Claude
@@ -168,9 +177,13 @@ disk 50 copies at a time.
 
 They live on a page of their own under Overview, not in the sidebar: a
 sidebar group of every artifact grew with each chat, pushed Projects down and
-had to start folded to stay out of the way, while a page groups them by chat
-with room for each one's kind, file and age, filters like Sessions, and costs
-the sidebar one row. A chat's + menu keeps its own list, for the artifact you
+had to start folded to stay out of the way, while a page has room for each
+one's kind, file, chat and age, filters like Sessions, and costs the sidebar
+one row. It is a grid of cards, newest first, as Claude's gallery is, rather
+than a list grouped by chat: most chats make one artifact, so the groups were
+a header for every row. A card draws the artifact's kind, not the artifact:
+a thumbnail would mean rendering every page outside its tab's sandbox, or a
+web view per card. A chat's + menu keeps its own list, for the artifact you
 want while you're in that chat.
 
 Write-ups are HTML pages, not Markdown: agents wrote a report as `.md` and

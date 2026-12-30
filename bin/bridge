@@ -310,7 +310,7 @@ async function main() {
       if (!task) die("artifact needs $BRIDGE_TASK_ID (set in harness sessions) or --task <id>");
       if (!pos[0]) die(`artifact <file> [--title "<t>"]\n${ARTIFACT_RULES}`);
       const out = await call("POST", `/api/runs/${encodeURIComponent(task)}/artifact`, { path: path.resolve(pos[0]), title: typeof flags.title === "string" ? flags.title : "", by: BY });
-      console.log(`showing "${out.title}" (${out.format}): its card in your reply and its row on the Artifacts page open it as a tab of this chat (it opens beside the chat now if the chat is on screen); edits to ${out.path} show live`);
+      console.log(`showing "${out.title}" (${out.format}): its card in your reply and on the Artifacts page opens it as a tab of this chat (it opens beside the chat now if the chat is on screen); edits to ${out.path} show live`);
       if (out.format === "html") console.log(ARTIFACT_RULES.split("\n").slice(1).join("\n"));
       return;
     }
