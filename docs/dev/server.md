@@ -62,7 +62,7 @@
 ## Config
 
 - `data/config.json` (Settings, `store.writeConfig`): the harness block keeps only what differs from `DEFAULT_HARNESS` (`packHarness`), so a default changed later reaches everyone who never picked that setting; reading merges the defaults back (`store.readConfig`). The toggles and the job defaults are stored as set
-- Files Bridge keeps (config, run files, task meta, decisions, memory, rules, `.env`, the agents' MCP configs) are replaced in one rename (`text.writeAtomic`/`writeJson`, read with `readJson`), so no reader sees half of one. Child processes run on `env.childEnv()`: EXTRA_PATH ahead of launchd's bare PATH, and no `ACP_BACKEND` (Devin says "Not logged in" under it)
+- Files Bridge keeps (config, run files, task meta, decisions, memory, rules, `.env`, the agents' MCP configs) are replaced in one rename (`text.writeAtomic`/`writeJson`, read with `readJson`), so no reader sees half of one. Child processes run on `env.childEnv()`: EXTRA_PATH ahead of launchd's bare PATH, and no `ACP_BACKEND` (Devin says "Not logged in" under it). A session (`sessionEnv`) whose folder has a mise config between it and your home also gets the node, pnpm and yarn it pins (`mise bin-paths`) ahead of that, so nvm's node and its corepack shims never win there; Claude Code's shell never runs mise's activate hook
 - `server/dotenv.js`: `.env` read/write for Settings, schema from `.env.example`; secrets are write-only. `server/env.js` reads `.env` (a real environment variable wins) and strips the secrets (AGENTS.md › Security); what Bridge works out fills the keys `.env` leaves empty (docs/dev/sources.md › Identity)
 
 ## Caches
