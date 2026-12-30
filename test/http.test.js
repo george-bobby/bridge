@@ -80,9 +80,11 @@ test("only this server's own Origin may call it", async () => {
   assert.strictEqual((await request("/api/state", { headers: { Origin: `http://127.0.0.1:${PORT}` } })).status, 200);
 });
 
-test("without an Origin, a browser's Sec-Fetch-Site must be same-origin or none", async () => {
-  for (const site of ["cross-site", "same-site"]) assert.strictEqual((await request("/api/sources/ports", { headers: { "Sec-Fetch-Site": site } })).status, 403, site);
-  for (const site of ["same-origin", "none"]) assert.strictEqual((await request("/api/state", { headers: { "Sec-Fetch-Site": site } })).status, 200, site);
+test("without an Origin, a browser's Sec-Fetch-Site must be same-origin", async () => {
+  // `none` is a browser opening an address of its own: a link to a refreshing GET, clicked anywhere.
+  for (const site of ["cross-site", "same-site", "none"]) assert.strictEqual((await request("/api/sources/ports", { headers: { "Sec-Fetch-Site": site } })).status, 403, site);
+  assert.strictEqual((await request("/api/state", { headers: { "Sec-Fetch-Site": "same-origin" } })).status, 200);
+  assert.strictEqual((await request("/api/state")).status, 200, "a program sends no Sec-Fetch headers at all");
 });
 
 test("a body over the cap is refused and the server stays up", async () => {

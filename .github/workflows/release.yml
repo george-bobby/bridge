@@ -67,6 +67,8 @@ jobs:
     uses: ./.github/workflows/ci.yml
     with:
       release: true
+    secrets:
+      PRIVATE_WORDS: ${{ secrets.PRIVATE_WORDS }}
 
   release:
     needs: [version, ci]

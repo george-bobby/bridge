@@ -16,6 +16,10 @@ on:
         description: Called from Release, which builds and smoke-tests the DMG itself (no macOS app job)
         type: boolean
         default: false
+    secrets:
+      PRIVATE_WORDS:
+        description: Words this public repo must never carry (scripts/lint.js)
+        required: false
   workflow_dispatch:
 
 permissions:
@@ -35,6 +39,9 @@ jobs:
         with:
           node-version: 22
       - run: npm run lint
+        env:
+          # Words this public repo must never carry (scripts/lint.js). Unset, that check does nothing.
+          BRIDGE_PRIVATE_WORDS: ${{ secrets.PRIVATE_WORDS }}
       - name: shellcheck
         run: shellcheck --severity=warning scripts/*.sh
       - name: actionlint

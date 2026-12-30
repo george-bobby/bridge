@@ -33,6 +33,7 @@
  */
 
 const fs = require("fs");
+const os = require("os");
 const path = require("path");
 
 const env = require("./env");
@@ -352,6 +353,14 @@ function checkBash(cmd, policy, branchAt = NO_BRANCH) {
       }
     }
 
+    // A file this segment writes with no tool of its own: `> f`, `>>f`, `2> f`,
+    // `tee f`. The same question Write and Edit answer, so Bridge's own state
+    // isn't rewritten by a shell instead. An interpreter (`node -e`) still isn't read.
+    for (const target of writeTargets(seg, t, base)) {
+      const v = checkStateWrite(path.resolve(home(cdDir) || ".", home(expand(target, vars))));
+      if (v) return v;
+    }
+
     if (base === "cd" && t[1]) cdDir = expand(t[1], vars);
     if (base === "git") {
       const v = checkGit(t.map((x) => expand(x, vars)), policy, (dir, how) => branchAt(dir ? (cdDir && !path.isAbsolute(dir) ? path.join(cdDir, dir) : dir) : cdDir, how));
@@ -371,6 +380,22 @@ function checkBash(cmd, policy, branchAt = NO_BRANCH) {
 }
 
 const HTTP_TOOLS = ["curl", "wget", "http", "https", "xh"];
+
+/** `~` and `$HOME`, which the shell expands and `expand` (assignments only) doesn't. */
+const home = (p) => String(p).replace(/^(~|\$\{?HOME\}?)(?=\/|$)/, os.homedir());
+
+/**
+ * The files a segment writes by itself: a redirect's target (`> f`, `>>f`,
+ * `2> f`; `2>&1` and a process substitution name no file) and tee's
+ * arguments. Each names a file, never a folder, so checkStateWrite can judge
+ * it as it judges a Write.
+ */
+function writeTargets(seg, t, base) {
+  // Anything but `-`, `=` or another `>` may sit in front: `echo x>f` redirects too, while `a->b` and `x >= 1` don't.
+  const out = [...String(seg).matchAll(/(?:^|[^-=>])\d*>>?\s*([^\s;&|<>()"']+)/g)].map((m) => m[1]);
+  if (base === "tee") out.push(...t.slice(1).filter((a) => !a.startsWith("-")));
+  return out;
+}
 
 /** `$NAME`/`${NAME}` replaced from assignments seen earlier on the line; unknown ones stay. */
 function expand(s, vars) {
@@ -644,8 +669,9 @@ function sessionRefusal(p, role) {
   if (ORCHESTRATOR_WRITES.some((re) => re.test(p))) return role === "orchestrator" ? "" : `${p} is the orchestrator's: ask ${env.slackUserName} to do it from the app`;
   return `${p} is the app's: a session writes only through bin/bridge, and ${env.slackUserName} does the rest in the app`;
 }
-/** The calling session's role (`BRIDGE_ROLE`), set per check(). */
+/** The calling session's role (`BRIDGE_ROLE`) and task (`BRIDGE_TASK_ID`), set per check(). */
 let role = "";
+let taskId = "";
 
 const LOOP_HOST = String.raw`(?:127(?:\.\d{1,3}){0,3}|localhost|[\w.-]+\.localhost|\[::1?\]|\[::ffff:127(?:\.\d{1,3}){3}\]|\[::ffff:7f[0-9a-f]{2}:[0-9a-f]{1,4}\]|0\.0\.0\.0|0)`;
 const LOOP_URL = new RegExp(String.raw`^(?:(https?):\/\/)?(?:[^@\/\s]*@)?${LOOP_HOST}(?=[:/]|$)(?::(\d+))?(\/[^\s?#]*)?`, "i");
@@ -935,16 +961,19 @@ function real(p, hops = 0) {
  * meta this guard reads, every chat, and the rules and memory every session is
  * given: one Write there would relax every gate. A session writes only its own
  * report, artifacts and memory proposals; the rest is the app's (and bin/bridge's).
+ *
+ * Asked of a Write's path and of a Bash redirect's or `tee`'s target alike,
+ * against the calling session's task (`taskId`, kept per check()).
  */
-function checkStateWrite(p, task) {
+function checkStateWrite(p) {
   if (!p) return null;
   const to = real(path.resolve(String(p)));
   const rel = to && path.relative(real(DATA) || DATA, to);
   // Outside the folder, or the folder itself; links that never end count as inside.
   if (to && (!rel || rel === ".." || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel))) return null;
-  if (rel && ((task && rel === path.join("tasks", task, "report.md")) || /^memory\/[^/]+\/\.proposed\/[^/]+$/.test(rel))) return null;
+  if (rel && ((taskId && rel === path.join("tasks", taskId, "report.md")) || /^memory\/[^/]+\/\.proposed\/[^/]+$/.test(rel))) return null;
   // Its artifacts (`bridge artifact`): files directly in its own folder, never a dotfile.
-  if (rel && task && path.dirname(rel) === path.join("tasks", task, "artifacts") && !path.basename(rel).startsWith(".")) return null;
+  if (rel && taskId && path.dirname(rel) === path.join("tasks", taskId, "artifacts") && !path.basename(rel).startsWith(".")) return null;
   return deny(`${p} is Bridge's own state (settings, projects, chats, rules, memory). A session writes only its report, artifacts and memory proposals there; anything else goes through bin/bridge or ${env.slackUserName}.`);
 }
 
@@ -996,6 +1025,7 @@ function sessionRelay(project, task) {
  */
 function check(toolName, toolInput = {}, { policy = loadPolicy(), project = sessionProject(), auto = (project && project.auto) || {}, role: who = process.env.BRIDGE_ROLE || "", task = process.env.BRIDGE_TASK_ID || "", relay: on = sessionRelay(project, task), branchAt = NO_BRANCH, bypass = false, protect = false } = {}) {
   role = who;
+  taskId = task;
   policy = { ...policy, autoMerge: !!(auto && auto.merge), relay: !!on, bypass: !!bypass, protect: !!protect };
   const name = String(toolName || "");
   const input = toolInput || {};
@@ -1008,7 +1038,7 @@ function check(toolName, toolInput = {}, { policy = loadPolicy(), project = sess
     return null;
   }
   if (name.startsWith("mcp__")) return checkMcp(name, input, policy);
-  if (["Write", "Edit", "MultiEdit", "NotebookEdit"].includes(name)) return checkStateWrite(input.file_path || input.notebook_path, task);
+  if (["Write", "Edit", "MultiEdit", "NotebookEdit"].includes(name)) return checkStateWrite(input.file_path || input.notebook_path);
   return null;
 }
 

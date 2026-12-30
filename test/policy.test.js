@@ -571,6 +571,15 @@ test("Bridge's own state: a session writes only its report, artifacts and memory
   // Only its own artifacts, directly in the folder, under a plain name.
   for (const rel of ["tasks/t-2/artifacts/latency.html", "tasks/t-1/artifacts/deep/x.html", "tasks/t-1/artifacts/.env", "tasks/t-1/artifacts", "tasks/t-1/artifacts.html", "tasks/t-1/versions/abc123/1.html", "tasks/t-1/versions/abc123/index.json"]) assert.equal(v("Write", path.join(data, rel)), "deny", rel);
   assert.equal(v("Write", path.join(data, "runs/plans/1790000000.000100.md")), "deny", "no other file in Bridge's state is a session's");
+  // A shell writes the same files: a redirect's target and tee's, judged as a Write is.
+  const b = (cmd) => (check("Bash", { command: cmd }, o) || { decision: "pass" }).decision;
+  for (const cmd of [`echo '{}' > ${data}/config.json`, `echo x>${data}/config.json`, `echo x >>${data}/rules.md`, `cat /tmp/x 2> ${data}/projects.json`, `echo x | tee ${data}/tasks/t-2/report.md`, `cd ${data} && echo x > config.json`]) {
+    assert.equal(b(cmd), "deny", cmd);
+  }
+  assert.equal(b(`echo x > ~/${path.relative(require("os").homedir(), data)}/config.json`), "deny", "through ~, which the shell expands");
+  for (const cmd of [`echo x > ${data}/tasks/t-1/report.md`, `echo x > ${data}/tasks/t-1/artifacts/flow.mmd`, `echo x > /tmp/config.json`, `git log --format='%h > %s' > /tmp/out`, `echo "a -> b" > /tmp/out`, `node server 2>&1 | tee /tmp/log`]) {
+    assert.equal(b(cmd), "pass", cmd);
+  }
   for (const p of ["/tmp/config.json", path.join(path.dirname(data), "data-notes.md")]) assert.equal(v("Write", p), "pass", p);
   // Through a link it is the same file.
   const link = path.join(fs.mkdtempSync(path.join(require("os").tmpdir(), "bridge-link-")), "cfg.json");
