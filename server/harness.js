@@ -101,6 +101,7 @@ const LABELS = { claude: "Claude", codex: "Codex", cursor: "Cursor", devin: "Dev
  */
 function updateProject(projectId, patch) {
   const run = store.loadRun(projects.orchestratorId(projectId));
+  const before = projects.get(projectId);
   const on = () => {
     const o = store.jobOpts(store.readConfig(), run);
     return [o.agent || "claude", o.model, o.agentModel];
@@ -108,6 +109,19 @@ function updateProject(projectId, patch) {
   const was = run && run.kind === "orchestrator" ? on() : null;
   const project = projects.update(projectId, patch);
   if (!was) return project;
+  const adaptiveBefore = before && before.agents && before.agents.orchestrator.mode;
+  if (adaptiveBefore) {
+    const last = (run.messages || []).filter((m) => m.role === "assistant" && m.agent).at(-1);
+    if (last) {
+      was[0] = last.agent;
+      was[1] = last.agent === "claude" ? last.model : "";
+      was[2] = last.agent === "claude" ? "" : last.model;
+    }
+  }
+  if (project.agents.orchestrator.mode) {
+    bus.broadcast("run-updated", { runId: run.runId });
+    return project;
+  }
   const now = on();
   if (now.join() === was.join()) return project;
   if (now[0] !== was[0]) {

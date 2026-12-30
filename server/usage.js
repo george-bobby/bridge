@@ -420,4 +420,11 @@ async function all({ refresh = false } = {}) {
   return { providers: providers.map((p) => ({ ...p, local: counts[p.id] || null })), at: Date.now() };
 }
 
-module.exports = { all, claudeCreds, claudeResult, cursorResult, devin, devinResult };
+/** The last normalized provider readings, without making a request. */
+const cached = () => {
+  if (env.demo) return require("./demo").usage();
+  const providers = Object.keys(PROVIDERS).map((id) => cache.get(id) && cache.get(id).data).filter(Boolean);
+  return providers.length ? { providers, at: Math.max(...providers.map((p) => p.fetchedAt || 0)) } : null;
+};
+
+module.exports = { all, cached, claudeCreds, claudeResult, cursorResult, devin, devinResult };

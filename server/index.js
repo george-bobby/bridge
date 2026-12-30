@@ -27,6 +27,7 @@ const versions = require("./versions");
 const tasks = require("./tasks");
 const sources = require("./sources");
 const projects = require("./projects");
+const adaptive = require("./adaptive");
 const roster = require("./roster");
 const caller = require("./caller");
 const policy = require("./policy");
@@ -210,8 +211,10 @@ function orchestratorPick(run, clean) {
   const key = agent === "claude" ? "model" : "agentModel";
   // Another agent without a model named: that agent's own default.
   const model = clean[key] !== undefined ? clean[key] : agent === (now.agent || "claude") ? now[key] || "" : "";
+  const project = projects.get(run.project || projects.of(run));
+  const wasAdaptive = !!(project && project.agents && project.agents.orchestrator.mode);
   for (const k of keys) delete clean[k];
-  if (agent === (now.agent || "claude") && model === (now[key] || "")) return false;
+  if (!wasAdaptive && agent === (now.agent || "claude") && model === (now[key] || "")) return false;
   setOrchestrator(run, agent, model);
   return true;
 }
@@ -793,6 +796,7 @@ async function handle(req, res) {
       else if (m && req.method === "POST") {
         // Through the one path that also moves its orchestrator to the agent picked for it.
         out = { project: harness.updateProject(m[1], await projectIdentity(body)) };
+        if (Object.values(out.project.agents || {}).some((pick) => pick.mode)) void adaptive.warm();
         // Relay off: what it held for the project's orchestrator is yours now.
         if (body.relay === false) harness.release(projects.orchestratorId(m[1]));
       } else if (m && req.method === "DELETE") out = (projects.remove(m[1]), {});
@@ -1567,6 +1571,7 @@ function proposalsChanged() {
 
 // The rules go into your home before any turn starts, so none carries them twice.
 rules.connect();
+if (projects.withRoot().some((project) => Object.values(project.agents || {}).some((pick) => pick.mode))) void adaptive.warm();
 
 // Every session died with the last process: settle what it left running
 // before the first render (and, on the first boot with seen times, seed

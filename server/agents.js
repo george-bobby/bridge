@@ -1709,4 +1709,6 @@ async function catalog({ refresh = false } = {}) {
   return catalogCache.data;
 }
 
-module.exports = { AGENTS, EFFORTS, models, command, tune, adapter, handoff, briefing, catalog, claudeProbe, devinCommands, forgetProbes, transient, answers, checkModel };
+const cachedCatalog = () => (catalogCache ? catalogCache.data : null);
+
+module.exports = { AGENTS, EFFORTS, models, command, tune, adapter, handoff, briefing, catalog, cachedCatalog, claudeProbe, devinCommands, forgetProbes, transient, answers, checkModel };

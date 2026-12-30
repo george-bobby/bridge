@@ -1181,7 +1181,16 @@ struct Composer: View {
     /// The labels the chips show, which are all their widths depend on.
     func chipLabels(_ agent: AgentKind) -> ChipLabels {
         let m = AgentModelPicker.labels(model, agent, value(agent == .claude ? "model" : "agentModel").string, effort: value("effort").string, fast: value("fast").bool, window: value("window").string)
-        return ChipLabels(agent: agent, model: m.label, detail: m.detail, access: AccessMode.of(value("permissionMode").string), zoom: Zoom.shared.factor)
+        let adaptive = adaptiveLabel
+        return ChipLabels(agent: agent, model: adaptive.isEmpty ? m.label : adaptive, detail: adaptive.isEmpty ? m.detail : "", access: AccessMode.of(value("permissionMode").string), zoom: Zoom.shared.factor)
+    }
+
+    var adaptiveLabel: String {
+        guard model.isOrchestratorRun(runId) else { return "" }
+        let pick = model.projectPick(model.project(ofOrchestrator: runId), orchestrator: true)
+        if pick.mode == "adaptive-agent" { return "Adaptive agent" }
+        if pick.mode == "adaptive-model" { return "\(pick.agent.label) · Adaptive model" }
+        return ""
     }
 
     /// The first of the chips' forms that fits, as `ViewThatFits` picks it.
@@ -1225,7 +1234,7 @@ struct Composer: View {
             Button { Attachment.pick().forEach { add($0) } } label: { ComposerChip(icon: "paperclip", text: "") }
                 .buttonStyle(.plain).help("Attach images or files (or paste / drop them here)")
             AgentModelPicker(agent: agent, modelId: value(agent == .claude ? "model" : "agentModel").string, effort: value("effort").string, fast: value("fast").bool, window: value("window").string,
-                             pick: { a, m, o in pickModel(a, m, was: agent, with: o) }, tune: { o in Task { await model.setOpts(runId, o) } }, compact: compact, bare: bare)
+                             pick: { a, m, o in pickModel(a, m, was: agent, with: o) }, tune: { o in Task { await model.setOpts(runId, o) } }, compact: compact, bare: bare, adaptive: adaptiveLabel)
                 .tourAnchor(Tour.chat("chat.model", run: runId, model))
             AccessPicker(agent: agent, mode: value("permissionMode").string, compact: access ?? compact) { m in Task { await model.setOpts(runId, ["permissionMode": m]) } }
                 .tourAnchor(Tour.chat("chat.access", run: runId, model))

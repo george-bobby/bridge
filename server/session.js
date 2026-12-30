@@ -266,6 +266,14 @@ function identityLine(project) {
   ].filter(Boolean).join("\n");
 }
 
+/** How this orchestrator delegates when its project's worker role is adaptive. */
+function adaptiveLine(project) {
+  const pick = project && project.agents && project.agents.worker;
+  if (!pick || !pick.mode) return "";
+  const scope = pick.mode === "adaptive-model" ? `${agents.AGENTS[pick.agent].label}'s model and effort` : "the agent, model and effort";
+  return `This project's workers are adaptive: omit agent/model/effort flags to let Bridge pick ${scope} from the brief and plan usage. Override with \`--agent\`, \`--agent-model\` and \`--effort\` only when the task needs it; \`bridge usage\` shows the limits.`;
+}
+
 /** The appended system prompt for a session: worker contract or orchestrator. */
 function systemPrompt(run, config) {
   const USER = env.slackUserName;
@@ -279,6 +287,7 @@ function systemPrompt(run, config) {
       BRIDGE,
       DATA: env.dataDir,
       REPO: project ? project.path : resolveWorkdir(),
+      ADAPTIVE: adaptiveLine(project),
     });
     const mcp = mcpPolicy("orchestrator", config, run.project) === "none" ? `${MCP_OFF}\n\n` : "";
     const ident = project && project.linear === "none" ? `${identityLine(project)}\n\n` : "";

@@ -9,7 +9,7 @@ const fs = require("fs");
 const path = require("path");
 
 const PORT = 25000 + Math.floor(Math.random() * 198);
-const { tmp, DATA, REPO, ORIGIN, ENV, git, api, waitFor, meta, statusIs, idle, relay, spawnTask, stubLines, eventsOf, worker, messagesOf, ticks } = require("./rig")(PORT, { tick: 100 });
+const { tmp, DATA, REPO, ORIGIN, ENV, git, api, waitFor, meta, statusIs, idle, relay, spawnTask, stubLines, eventsOf, worker, messagesOf, ticks, release } = require("./rig")(PORT, { tick: 100 });
 
 test("spawn → worker in its own worktree → report → relayed, main checkout untouched", async (t0) => {
   await relay(true);
@@ -171,6 +171,10 @@ test("a project's agents: new workers start on the workers' pick, its orchestrat
   const set = (agents) => api("POST", `/api/projects/${project.id}`, { agents });
   assert.equal((await set({ worker: { agent: "gpt" } })).status, 400);
   assert.equal((await set({ worker: { model: "gpt-5" } })).status, 400, "a model goes with its agent");
+  assert.equal((await set({ worker: { mode: "adaptive-model" } })).status, 400, "adaptive model needs an agent");
+  assert.equal((await set({ worker: { mode: "adaptive-agent", agent: "codex" } })).status, 400, "adaptive agent chooses the agent too");
+  assert.equal((await set({ worker: { mode: "adaptive-agent", model: "gpt-5" } })).status, 400, "adaptive roles never pin a model");
+  assert.equal((await set({ worker: { agent: "codex", allowFast: true } })).status, 400, "fast opt-in belongs to an adaptive role");
   assert.match((await set({ worker: { agent: "codex", model: "gpt-9" } })).error, /Codex has no model "gpt-9"/);
   assert.deepEqual((await set({ worker: { agent: "codex", model: "gpt-5" } })).project.agents, { orchestrator: none, worker: { agent: "codex", model: "gpt-5" } });
   const stored = () => JSON.parse(fs.readFileSync(path.join(DATA, "projects.json"), "utf8")).find((p) => p.id === project.id).agents;
@@ -216,11 +220,51 @@ test("a project's agents: new workers start on the workers' pick, its orchestrat
   assert.equal(orch.opts.agent, undefined);
   assert.equal((await opts(t.taskId)).agent, "codex", "a worker never moves mid-task");
 
+  // Adaptive model keeps its agent, picks and pins a concrete model and effort,
+  // and explains the choice. Fast variants still need enough headroom.
+  await api("GET", "/api/agents");
+  const adaptive = await set({ worker: { mode: "adaptive-model", agent: "codex", allowFast: true } });
+  assert.deepEqual(adaptive.project.agents.worker, { agent: "codex", model: "", mode: "adaptive-model", allowFast: true });
+  assert.deepEqual(stored().worker, { mode: "adaptive-model", agent: "codex", allowFast: true });
+  const pickedWorker = await spawnTask("adaptive worker", "Refactor the architecture.\nstub:report=ready-for-review", { start: false, mode: "plan" });
+  const pickedOpts = await opts(pickedWorker.taskId);
+  assert.deepEqual([pickedOpts.agent, pickedOpts.agentModel, pickedOpts.effort, pickedOpts.fast], ["codex", "gpt-5", "high", false]);
+  const pickedRun = (await api("GET", `/api/runs/${pickedWorker.taskId}`)).run;
+  assert.ok(pickedRun.messages.some((m) => m.phase === "agent" && /^Adaptive:/.test(m.text) && /Complex task/.test(m.text)), "the pinned choice and why are in its chat");
+  const manual = await spawnTask("manual effort", "Refactor the architecture.\nstub:report=ready-for-review", { start: false, opts: { effort: "max" } });
+  const manualRun = (await api("GET", `/api/runs/${manual.taskId}`)).run;
+  assert.deepEqual([manualRun.opts.agent, manualRun.opts.agentModel, manualRun.opts.effort], ["codex", "", "max"], "an explicit tuning choice bypasses adaptation");
+  assert.ok(!manualRun.messages.some((m) => m.phase === "agent" && /^Adaptive:/.test(m.text)));
+
+  // Its orchestrator resolves afresh for a turn but keeps the project adaptive.
+  const beforeAdaptive = (await api("GET", `/api/runs/${orchId}`)).run.messages.length;
+  await set({ orchestrator: { mode: "adaptive-agent" } });
+  assert.equal((await api("GET", `/api/runs/${orchId}`)).run.messages.length, beforeAdaptive, "enabling adaptive selection never announces a false concrete switch");
+  await set({ orchestrator: { mode: "adaptive-model", agent: "codex" } });
+  await api("POST", `/api/runs/${orchId}/followup`, { text: "Where is the project picker?" });
+  await waitFor(idle(orchId), 10000, "adaptive orchestrator turn");
+  orch = (await api("GET", `/api/runs/${orchId}`)).run;
+  const answer = orch.messages.filter((m) => m.role === "assistant").at(-1);
+  assert.deepEqual([answer.agent, answer.model, answer.effort], ["codex", "gpt-6-luna", "low"]);
+  assert.equal(stored().orchestrator.mode, "adaptive-model", "a turn's concrete choice never replaces the setting");
+  assert.ok(orch.messages.some((m) => m.phase === "agent" && /^Adaptive:/.test(m.text) && /Simple task/.test(m.text)));
+
+  await api("POST", `/api/runs/${orchId}/followup`, { text: "Where is it?\nstub:wait=30" });
+  await waitFor(async () => (await api("GET", "/api/state")).jobs.running.includes(orchId), 10000, "adaptive orchestrator running");
+  assert.equal((await api("POST", `/api/runs/${orchId}/followup`, { text: "Where is the other file?", mode: "queue" })).queued, true);
+  assert.ok((await api("GET", "/api/state")).jobs.running.includes(orchId), "queueing during its turn never retires the active process");
+  release(orchId);
+  await waitFor(idle(orchId), 10000, "queued adaptive turn");
+
+  const fixedAgain = await api("POST", `/api/runs/${orchId}/opts`, { opts: { agent: "codex", agentModel: "" } });
+  assert.equal(fixedAgain.effective.agent, "codex");
+  assert.deepEqual(stored().orchestrator, { agent: "codex" }, "picking the displayed default explicitly exits adaptive mode too");
+
   assert.deepEqual((await set({ orchestrator: null, worker: { agent: "" } })).project.agents, { orchestrator: none, worker: none });
   assert.equal(stored(), undefined, "back to Settings' default");
   assert.equal((await effective()).agent || "claude", "claude");
   assert.equal((await opts(t.taskId)).agentModel, "gpt-5", "its pinned model stays");
-  for (const id of [t.taskId, luna.taskId, named.taskId, devin.taskId]) await api("POST", `/api/runs/${id}/archive`, {});
+  for (const id of [t.taskId, luna.taskId, named.taskId, devin.taskId, pickedWorker.taskId, manual.taskId]) await api("POST", `/api/runs/${id}/archive`, {});
 });
 
 test("a project's GitHub account and Linear team reach its workers", async () => {

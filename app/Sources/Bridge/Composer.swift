@@ -309,6 +309,7 @@ struct ComposePage: View {
     /// You picked the agent yourself: a project change no longer resets it.
     @StateObject private var agentPicked = Box(false)
     @StateObject private var modelId = Box("")
+    @StateObject private var adaptiveMode = Box("")
     @StateObject private var effort = Box("")
     @StateObject private var fast = Box(false)
     @StateObject private var window = Box("")
@@ -333,6 +334,7 @@ struct ComposePage: View {
         let p = model.projectPick(project.v)
         agent.v = p.agent.rawValue
         modelId.v = p.model
+        adaptiveMode.v = p.mode
     }
     var empty: Bool { text.v.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && items.v.isEmpty }
 
@@ -480,7 +482,8 @@ struct ComposePage: View {
             if starts {
                 let a = AgentKind.of(agent.v)
                 AgentModelPicker(agent: a, modelId: modelId.v, effort: effort.v, fast: fast.v, window: window.v,
-                                 pick: { na, m, o in agent.v = na.rawValue; modelId.v = m; agentPicked.v = true; tune(o) }, tune: tune)
+                                 pick: { na, m, o in agent.v = na.rawValue; modelId.v = m; adaptiveMode.v = ""; agentPicked.v = true; tune(o) }, tune: tune,
+                                 adaptive: !agentPicked.v && adaptiveMode.v == "adaptive-agent" ? "Adaptive agent" : !agentPicked.v && adaptiveMode.v == "adaptive-model" ? "\(a.label) · Adaptive model" : "")
                 AccessPicker(agent: a, mode: mode.v) { mode.v = $0 }
                     .transition(.opacity)
             } else {
@@ -512,6 +515,10 @@ struct ComposePage: View {
 
     /// The picker's effort and fast mode (and the model, when it left a variant's own id).
     func tune(_ o: [String: Any]) {
+        if o["effort"] != nil || o["fast"] != nil || o["model"] != nil || o["agentModel"] != nil {
+            adaptiveMode.v = ""
+            agentPicked.v = true
+        }
         if let e = o["effort"] as? String { effort.v = e }
         if let f = o["fast"] as? Bool { fast.v = f }
         if let w = o["window"] as? String { window.v = w }
@@ -529,9 +536,12 @@ struct ComposePage: View {
         guard !busy.v, !full.isEmpty else { return }
         busy.v = true
         let isClaude = agent.v == "claude"
-        var opts: [String: Any] = ["agent": agent.v, "permissionMode": mode.v, "effort": effort.v, "fast": fast.v, "window": window.v]
-        opts[isClaude ? "model" : "agentModel"] = modelId.v
-        if isClaude && modelId.v.isEmpty { opts.removeValue(forKey: "model") }
+        var opts: [String: Any] = ["permissionMode": mode.v, "window": window.v]
+        if adaptiveMode.v.isEmpty || agentPicked.v {
+            opts.merge(["agent": agent.v, "effort": effort.v, "fast": fast.v]) { $1 }
+            opts[isClaude ? "model" : "agentModel"] = modelId.v
+            if isClaude && modelId.v.isEmpty { opts.removeValue(forKey: "model") }
+        }
         var ws: [String: Any] = ["workspace": workspace.v]
         if workspace.v == "worktree" {
             if !base.v.isEmpty { ws["base"] = base.v }
