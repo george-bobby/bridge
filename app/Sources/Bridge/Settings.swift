@@ -10,13 +10,12 @@ import SwiftUI
 /// In the sub-nav's order (most used first, related ones together), which is
 /// also a search's: the settings, then the guide's pages that mention it.
 enum SettingsPane: String, CaseIterable, Identifiable {
-    case general, agents, projects, rules, skills, servers, plugins, tokens, savers, sources, connect, shortcuts, docs, changelog
+    case general, agents, rules, skills, servers, plugins, tokens, savers, sources, connect, shortcuts, docs, changelog
     var id: String { rawValue }
     var label: String {
         switch self {
         case .general: return "General"
         case .agents: return "Agents"
-        case .projects: return "Projects"
         case .rules: return "Rules"
         case .skills: return "Skills"
         case .servers: return "Servers"
@@ -34,7 +33,6 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         switch self {
         case .general: return "switch.2"
         case .agents: return "cpu"
-        case .projects: return "folder"
         case .rules: return "text.book.closed"
         case .skills: return "graduationcap"
         case .servers: return "server.rack"
@@ -53,7 +51,6 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         switch self {
         case .general: return "appearance theme zoom size bigger smaller sidebar chats notifications alerts banner sound dock mac"
         case .agents: return "installed agents default model permissions thinking new sessions"
-        case .projects: return "repositories orchestrator automation relay"
         case .rules: return "house rules common rules instructions every repo"
         case .skills: return "agent skills skill.md folders"
         case .servers: return "mcp servers tools status config bridge sessions orchestrator workers"
@@ -144,10 +141,6 @@ struct SettingEntry {
         .init(pane: .agents, title: "Default model", words: "default model new sessions", query: "default model"),
         .init(pane: .agents, title: "Default thinking", words: "default thinking effort reasoning", query: "default thinking"),
         .init(pane: .agents, title: "Default permissions", words: "default permissions permission mode access", query: "default permissions"),
-        .init(pane: .projects, title: "Project settings", words: "project settings agent model orchestrator workers github account linear team mcp servers", query: "project"),
-        .init(pane: .projects, title: "Relay", words: "relay orchestrator outcomes approvals activity workers automation", query: "relay"),
-        .init(pane: .projects, title: "Send completion reports to orchestrator", words: "send completion reports to orchestrator relay tokens cost ready for review workers", query: "completion reports"),
-        .init(pane: .projects, title: "Automation", words: "automation auto merge review resolve rebase decide workers", query: "automation"),
         .init(pane: .rules, title: "Common rules", words: "common rules house rules instructions prompt worktree rebase branch pr ticket linear capture markdown edit", query: "common rules"),
         .init(pane: .servers, title: "MCP servers in Bridge sessions", words: "mcp servers tools tokens bridge sessions orchestrator workers", query: "mcp servers"),
         .init(pane: .savers, title: "Token savers", words: "token savers reduce rtk caveman ponytail", query: "token savers"),
@@ -305,7 +298,6 @@ struct SettingsView: View {
         switch p {
         case .general: GeneralSettings(q: q)
         case .agents: AgentSettings(q: q)
-        case .projects: ProjectSettings(q: q)
         case .rules: RulesSettings(q: q)
         case .skills: SkillsSettings(q: q)
         case .servers: MCPSettings(q: q)
@@ -1215,36 +1207,6 @@ struct GranolaMine: View {
              ? "Hides notes others shared with you or posted to the workspace. Bridge matches note owners to git's user.email, which isn't set"
              : "Hides notes others shared with you or posted to the workspace: \(mine) of the last \(notes.count) are yours (\(me))") {
             SToggle(on: model.harnessFlag("granolaMine"))
-        }
-    }
-}
-
-// MARK: - Projects
-
-/// One row per project (its ⋯ is the sidebar's `ProjectMenu`), then each
-/// project's own settings below the list.
-struct ProjectSettings: View {
-    @Environment(AppModel.self) var model
-    let q: String
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            SSection(title: "All projects", detail: "Default holds sessions outside any repo") {
-                ForEach(model.projects.filter { Prefs.hit(q, $0.name, $0.path, "project projects repository default orchestrator") }) { p in
-                    SRow(title: p.name, detail: p.path, icon: AnyView(ProjectBadge(project: p, size: 24))) {
-                        HStack(spacing: 6.z) {
-                            Button("Open") { model.selectProject(p.id) }.buttonStyle(LButton(small: true))
-                                .help("Its latest chat, or its page, with its orchestrator")
-                            MoreMenu(size: B.small) { ProjectMenu(project: p) }
-                        }
-                    }
-                    .contextMenu { ProjectMenu(project: p) }
-                }
-            } trailing: {
-                if q.isEmpty { Button { model.addProject() } label: { Label("Add project", systemImage: "plus") }.buttonStyle(LButton(small: true)) }
-            }
-            // Per-project settings: pick the project in the section's header.
-            ProjectAutomation(q: q)
         }
     }
 }

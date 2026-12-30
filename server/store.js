@@ -107,7 +107,7 @@ function sanitizeJobOpts(patch) {
 /** What a job in this chat actually runs with: chat picks over its project's
  *  agent and model for its role (orchestrator or worker) over Settings
  *  defaults over the built-ins. An orchestrator's agent and model are always
- *  its project's, so its composer and Settings › Projects show one pick. */
+ *  its project's, so its composer and Overview › Projects show one pick. */
 function jobOpts(config, run, { fresh = false } = {}) {
   const base = { ...DEFAULT_JOB_OPTS, ...((config && config.followup) || {}) };
   if (!run) return base;

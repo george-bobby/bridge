@@ -36,6 +36,7 @@ struct Sidebar: View {
                     NavItem(icon: "book.closed", label: "Memory", route: .memory, count: model.memoryProposals.count)
                         .contextMenu { MemoryMenu() }
                         .tourAnchor("side.memory")
+                    NavItem(icon: "folder", label: "Projects", route: .projects)
 
                     sourcesGroup
                     pinnedGroup

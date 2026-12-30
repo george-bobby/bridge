@@ -220,7 +220,7 @@ struct ModelPanel: View {
     let pick: (AgentKind, String, [String: Any]) -> Void
     let tune: ([String: Any]) -> Void
     let close: () -> Void
-    /// Off in Settings › Projects: the agent and model alone (thinking, fast mode
+    /// Off in Overview › Projects: the agent and model alone (thinking, fast mode
     /// and the window are each chat's), no row checked while it follows Settings.
     var tuning = true
     var checks = true

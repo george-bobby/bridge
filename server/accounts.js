@@ -1,6 +1,6 @@
 /**
  * The GitHub accounts `gh` is logged in to, so a project can commit and push
- * as one of them (Settings › Projects). Tokens are only ever read into a
+ * as one of them (Overview › Projects). Tokens are only ever read into a
  * child's environment (GH_TOKEN); they are never returned or logged, and
  * gh's active account is never switched. A project with an account does all
  * its Git and GitHub work as it, or stops and says why: never as another.
@@ -139,7 +139,7 @@ function signIn(t, host) {
 
 // What gh and git get for an account gh is signed out of: a token GitHub refuses.
 const SIGNED_OUT = "signed-out";
-const unavailable = (a) => new Error(`This project's GitHub account, ${a.login}, isn't signed in to gh on ${a.host || "github.com"}, and Bridge won't use another one: run gh auth login, or pick an account in Settings › Projects.`);
+const unavailable = (a) => new Error(`This project's GitHub account, ${a.login}, isn't signed in to gh on ${a.host || "github.com"}, and Bridge won't use another one: run gh auth login, or pick an account in Overview › Projects.`);
 
 /**
  * Environment for a session in a project with an account: commits authored
@@ -199,7 +199,7 @@ async function gitEnv(account, dir, remotes = []) {
     for (const url of (await Promise.all([false, true].map((push) => urlsOf(dir, r, push, out)))).flat()) {
       const how = transport(url, host);
       if (how && !t) throw unavailable(account);
-      if (how === "ssh") throw new Error(`${r} reaches ${host} over SSH (${url}) with whatever key ssh offers, not as ${account.login}, this project's GitHub account: give it an https address, or pick Default in Settings › Projects.`);
+      if (how === "ssh") throw new Error(`${r} reaches ${host} over SSH (${url}) with whatever key ssh offers, not as ${account.login}, this project's GitHub account: give it an https address, or pick Default in Overview › Projects.`);
     }
   }
   return out;

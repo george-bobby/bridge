@@ -306,7 +306,7 @@ function lookupProblem(message, { host, repo }, as, login) {
   if (/IP allow list/i.test(m)) return `${repo.split("/")[0]} allows only listed IP addresses, and this Mac's isn't one.`;
   if (/ENOENT/.test(m)) return "Bridge can't find gh. Install it or add its folder to your login shell's PATH, then restart the server.";
   if (/HTTP 401|gh auth login/i.test(m)) return `gh isn't logged in as ${as}: run gh auth login.`;
-  if (/HTTP 404|Not Found/i.test(m)) return `${as} can't see ${repo} on ${host}. In Settings › Projects, ${login ? "pick" : "give this project"} a GitHub account that can.`;
+  if (/HTTP 404|Not Found/i.test(m)) return `${as} can't see ${repo} on ${host}. In Overview › Projects, ${login ? "pick" : "give this project"} a GitHub account that can.`;
   if (/error connecting|no such host|i\/o timeout|network is unreachable|connection refused|TLS handshake/i.test(m)) return "Couldn't reach GitHub. Check the connection and retry.";
   const line = m.split("\n")[0].trim();
   return line.length > 200 ? `${line.slice(0, 199)}…` : line || "gh failed without saying why";
@@ -575,7 +575,7 @@ function ghProblem(message, [, owner, repo, number], as) {
   const m = String(message || "");
   if (/IP allow list/i.test(m)) return `${owner} allows only listed IP addresses, and this Mac's isn't one. Put a gh wrapper that goes through an allowed network first on your login shell's PATH, then restart the server.`;
   if (UNSEEN.test(m) && Array.isArray(as)) return `None of gh's accounts (${as.join(", ")}) can see #${number} in ${owner}/${repo}, or it doesn't exist. Log in to one that can with gh auth login.`;
-  if (UNSEEN.test(m)) return `${as} can't see #${number} in ${owner}/${repo}, or it doesn't exist. In Settings › Projects, give this chat's project a GitHub account that can.`;
+  if (UNSEEN.test(m)) return `${as} can't see #${number} in ${owner}/${repo}, or it doesn't exist. In Overview › Projects, give this chat's project a GitHub account that can.`;
   if (/ENOENT/.test(m)) return "Bridge can't find gh. Install it or add its folder to your login shell's PATH, then restart the server.";
   if (/gh auth login|HTTP 401/i.test(m)) return `gh isn't logged in as ${as}: run gh auth login.`;
   const line = m.split("\n")[0].trim();

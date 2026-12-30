@@ -160,7 +160,7 @@ test("PR activity reads as the project's account, and a refusal comes back as on
     assert.match(e.message, /^globex allows only listed IP addresses, and this Mac's isn't one\. Put a gh wrapper .* first on your login shell's PATH, then restart the server\.$/);
     return true;
   });
-  await assert.rejects(changes.activity("https://github.com/acme/web/pull/7", { account: { login: "alex", host: "github.com" } }), /^Error: alex can't see #7 in acme\/web, or it doesn't exist\. In Settings › Projects/);
+  await assert.rejects(changes.activity("https://github.com/acme/web/pull/7", { account: { login: "alex", host: "github.com" } }), /^Error: alex can't see #7 in acme\/web, or it doesn't exist\. In Overview › Projects/);
   const { pr } = await changes.activity("https://github.com/acme/web/pull/7", { account: { login: "alex-work", host: "github.com" } });
   assert.deepStrictEqual([pr.number, pr.title], [7, "Seven"]);
   const calls = fs.readFileSync(log, "utf8");
@@ -373,7 +373,7 @@ if (a[0] === "auth" && a[1] === "status") {
   // The project's account can't see the repo: said so, and no other account is tried.
   fs.writeFileSync(log, "");
   const blind = await changes.show(repo, rows, { login: "alex", host: "github.com" });
-  assert.deepStrictEqual([blind.github.state, blind.github.error, blind.github.url], ["error", "alex can't see acme/shop on github.com. In Settings › Projects, pick a GitHub account that can.", ""]);
+  assert.deepStrictEqual([blind.github.state, blind.github.error, blind.github.url], ["error", "alex can't see acme/shop on github.com. In Overview › Projects, pick a GitHub account that can.", ""]);
   assert.deepStrictEqual(calls().map((l) => l.split("|")[0]), ["tok-alex"]);
   // No account: gh's active account, pinned for the read too, and its answer is kept as that account's.
   fs.writeFileSync(log, "");
@@ -384,7 +384,7 @@ if (a[0] === "auth" && a[1] === "status") {
   assert.deepStrictEqual(calls().map((l) => l.split("|")[0]), ["tok-work"], "read once, as the active account");
   answer({ active: "alex" });
   await accounts.list({ refresh: true });
-  assert.strictEqual((await changes.show(repo, rows, null)).github.error, "alex can't see acme/shop on github.com. In Settings › Projects, give this project a GitHub account that can.");
+  assert.strictEqual((await changes.show(repo, rows, null)).github.error, "alex can't see acme/shop on github.com. In Overview › Projects, give this project a GitHub account that can.");
   assert.deepStrictEqual(calls().map((l) => l.split("|")[0]), ["tok-work", "tok-alex"], "another active account reads it again, as itself");
   // gh signed out of the project's account: said so, and nothing is read as another.
   fs.writeFileSync(log, "");

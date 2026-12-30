@@ -805,6 +805,9 @@ struct CommandPalette: View {
         for pr in model.openPulls + model.reviewPulls where model.sourceLive(.github) {
             all.append(PaletteItem(id: "p-\(pr.url)", icon: AnyView(PRStateIcon(pr: pr)), title: pr.title, detail: "\(pr.repoName)#\(pr.number)", group: "Pull requests") { openURL(pr.url) })
         }
+        for e in ProjectsView.entries {
+            all.append(PaletteItem(id: "projects-\(e.title)", icon: sym("folder"), title: e.title, words: "\(e.words) projects") { model.navigate(.projects) })
+        }
         for e in SettingEntry.all {
             all.append(PaletteItem(id: "set-\(e.pane.rawValue)-\(e.title)", icon: sym(e.pane.icon), title: e.title, group: "Settings", words: "\(e.words) \(e.pane.label.lowercased())") { model.openSettings(e.pane, query: e.query) })
         }
