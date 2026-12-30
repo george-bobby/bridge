@@ -113,7 +113,8 @@ struct Sidebar: View {
     func sourceHot(_ k: SourceKind) -> Bool {
         switch k {
         case .slack: return model.slackUnread > 0
-        case .github: return model.openPulls.contains(where: \.needsAttention)
+        // Not GitHub: most PRs need attention most of the time, so the dot would never go quiet.
+        case .github: return false
         case .vercel: return model.vercelDeployments.prefix(10).contains { $0["state"].string == "failed" }
         case .incidents: return !model.liveIncidents.isEmpty
         case .datadog: return !model.alertingMonitors.isEmpty
@@ -128,7 +129,7 @@ struct Sidebar: View {
         case .slack:
             NavItem(icon: k.icon, label: k.label, route: k.route, badge: model.slackUnread, count: model.mentionsWithoutSession, hot: hot)
         case .github:
-            NavItem(icon: k.icon, label: k.label, route: k.route, count: model.openPulls.count, hot: hot)
+            NavItem(icon: k.icon, label: k.label, route: k.route, count: model.openPulls.count)
         case .linear:
             NavItem(icon: k.icon, label: k.label, route: k.route, count: model.issues.filter(\.active).count)
         case .vercel:

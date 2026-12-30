@@ -718,7 +718,7 @@ async function handle(req, res) {
     }
   }
 
-  // --- Settings › Mobile: Bridge on your phone through Paseo (server/paseo.js) ---
+  // --- Settings › Remote: Bridge on your phone through Paseo (server/paseo.js) ---
   if (p === "/api/paseo" || p.startsWith("/api/paseo/")) {
     const paseo = require("./paseo");
     try {
@@ -726,13 +726,14 @@ async function handle(req, res) {
       if (req.method === "GET" && p === "/api/paseo") return sendJson(res, 200, { ok: true, ...(await paseo.status()) });
       if (req.method === "POST" && p === "/api/paseo/setup") return sendJson(res, 200, { ok: true, ...(await paseo.setup()) });
       if (req.method === "POST" && p === "/api/paseo/pair") return sendJson(res, 200, { ok: true, ...(await paseo.pair({ relay: body.relay === true })) });
+      if (req.method === "POST" && p === "/api/paseo/enabled") return sendJson(res, 200, { ok: true, ...(await paseo.setEnabled(body.enabled === true)) });
       return sendJson(res, 404, { ok: false, error: "not found" });
     } catch (e) {
       return fail(res, 400, e);
     }
   }
 
-  // --- Settings › Mobile: the browser Inbox on your network (server/mobile.js) ---
+  // --- Settings › Remote: the browser Inbox on your network (server/mobile.js) ---
   // Its code comes only from a POST, which sessions can't send (policy.js).
   if (p === "/api/mobile" || p.startsWith("/api/mobile/")) {
     const mobile = require("./mobile");

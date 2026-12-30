@@ -908,7 +908,8 @@ struct PullsView: View {
                 GithubRepoPicker()
                 SlidingTabs(tabs: [
                     .init(id: "all", label: "All", count: list.total),
-                    .init(id: "attention", label: "Needs attention", count: list.attention.count, hot: true),
+                    // No orange badge: most PRs need attention most of the time, so it's noise. The tab still filters.
+                    .init(id: "attention", label: "Needs attention", count: list.attention.count),
                     .init(id: "review", label: "Reviews", count: list.reviews.count),
                     .init(id: "open", label: "Open", count: list.open.count),
                     .init(id: "merged", label: "Merged", count: list.merged.count),
@@ -921,7 +922,7 @@ struct PullsView: View {
             } else {
                 ScrollView {
                     LazyVStack(spacing: 0, pinnedViews: [.sectionHeaders]) {
-                        if tab == "all" || tab == "attention" { group("Needs attention", list.attention, icon: AnyView(StatusIcon(kind: .attention, size: 13)), mine: true) }
+                        if tab == "all" || tab == "attention" { group("Needs attention", list.attention, icon: AnyView(Image(systemName: "exclamationmark.circle").font(T.ui(11)).foregroundStyle(T.text2)), mine: true) }
                         if tab == "all" || tab == "review" { group("Review requested", list.reviews, icon: AnyView(Image(systemName: "eye").font(T.ui(11)).foregroundStyle(T.yellow)), mine: false) }
                         if tab == "all" { group("Open", list.other, icon: AnyView(StatusIcon(kind: .review, size: 13)), mine: true) }
                         if tab == "open" { group("Open", list.open, icon: AnyView(StatusIcon(kind: .review, size: 13)), mine: true) }

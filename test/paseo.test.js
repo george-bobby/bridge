@@ -1,5 +1,5 @@
 /**
- * Settings › Mobile (server/paseo.js) through the fake paseo (test/paseo.js,
+ * Settings › Remote (server/paseo.js) through the fake paseo (test/paseo.js,
  * BRIDGE_PASEO): Bridge's own host set up in data/paseo with the plugin from
  * this checkout, the plugin moved out of your own Paseo with its agents, a
  * second setup only reloading, and pairing against Bridge's host.
@@ -83,6 +83,31 @@ test("pairing goes through Bridge's host", async () => {
   fs.writeFileSync(process.env.FAKE_PASEO_LOG, "");
   assert.deepEqual(await paseo.pair(), { relay: true, url: "https://app.paseo.sh/#offer=fake" });
   assert.deepEqual(calls().map((c) => c.home), ["bridge"]);
+});
+
+test("the phone remote is on by default; turning it off stops the daemon and persists across a restart", async () => {
+  const store = require("../server/store");
+  assert.equal((await paseo.status()).enabled, true);
+  fs.writeFileSync(process.env.FAKE_PASEO_LOG, "");
+  const s = await paseo.setEnabled(false);
+  assert.deepEqual([s.enabled, s.host.running], [false, false]);
+  assert.deepEqual(calls().map((c) => `${c.home}: ${c.args.join(" ")}`), ["bridge: daemon stop --json"]);
+  assert.equal(store.readConfig().harness.paseoEnabled, false, "persisted, so a restart leaves it off");
+  // Off: boot() doesn't start it again.
+  fs.writeFileSync(process.env.FAKE_PASEO_LOG, "");
+  paseo.boot();
+  await new Promise((r) => setTimeout(r, 50));
+  assert.deepEqual(fs.readFileSync(process.env.FAKE_PASEO_LOG, "utf8"), "", "boot leaves it off");
+  assert.equal((await paseo.status()).host.running, false);
+});
+
+test("turning the phone remote back on starts the daemon and reloads the plugin", async () => {
+  const store = require("../server/store");
+  fs.writeFileSync(process.env.FAKE_PASEO_LOG, "");
+  const s = await paseo.setEnabled(true);
+  assert.deepEqual([s.enabled, s.host.running, s.plugin.state], [true, true, "running"]);
+  assert.deepEqual(calls().map((c) => `${c.home}: ${c.args.join(" ")}`), ["bridge: daemon start --json", "bridge: plugin reload bridge"]);
+  assert.equal(store.readConfig().harness.paseoEnabled, true, "back to the default");
 });
 
 test("without Paseo it says so and refuses to set up", async () => {

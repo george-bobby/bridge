@@ -397,9 +397,9 @@ struct MCPSettings: View {
         VStack(alignment: .leading, spacing: 0) {
             MCPRolesSection(q: q)
             if q.isEmpty {
+                MCPAcross(store: store)
                 AgentCards(store: store)
                     .padding(.bottom, 24.z)
-                MCPAcross(store: store)
                 agentHeader
                 AgentServers(agent: agent, q: "")
                     .id(agent)

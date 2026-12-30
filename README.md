@@ -44,7 +44,7 @@ watch and steer all of it.
 - **Lean on tokens**: plan usage at a glance, spend by agent and model, the MCP servers each role and project loads with their cost per call, and token savers.
 - **You set the leash**: each permission mode is the agent's own, from Bypass permissions (the default), where its judgment decides, outward writes included, to Plan mode; whatever the agent asks comes to you as a card.
 - **Yours to tune**: light or dark, zoom from 75% to 200% (⌘+ ⌘− ⌘0), keyboard shortcuts you can change, and the user guide and changelog in the app (Settings › Docs and Changelog).
-- **On your phone**: every orchestrator and worker as a chat in the [Paseo](https://paseo.sh) app, paired with a QR code from Settings › Mobile, or the Inbox and a message box in any browser on your Wi-Fi.
+- **On your phone**: every orchestrator and worker as a chat in the [Paseo](https://paseo.sh) app, paired with a QR code from Settings › Remote, or the Inbox and a message box in any browser on your Wi-Fi.
 - **Local**: a zero-dependency Node server on `127.0.0.1`, plain files for state. No account, no cloud.
 
 ## Screens

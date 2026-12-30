@@ -66,9 +66,9 @@ Manage your Linear and Granola API keys here. Saved secrets can be replaced or r
 
 GitHub, Linear, Slack, Vercel, incident.io, Granola, Datadog, Modal and AWS, connected ones first: connect each one and choose which show in the sidebar. Vercel, Modal and AWS log in through their command-line tool (Log in, Log in again); Vercel picks its teams and **Share artifacts to**, the team Share's panel starts on for an artifact not shared before (one shared before starts on the team it went to last, and the panel can pick another; see [Artifacts](artifacts.md)); AWS picks its profiles and regions; a Vercel team that needs SSO and each AWS profile have their own Log in. See [Feeds](feeds.md) and [Connecting Slack](slack.md).
 
-## Mobile
+## Remote
 
-Bridge on your phone through Paseo: pair a phone with a QR code (the pairing dialog links the Paseo app), and set up Bridge's own Paseo host on this Mac, with its plugin and its encrypted relay. See [Bridge on your phone](phone.md).
+Bridge on your phone through Paseo: a switch to turn the phone remote off (it stops Bridge's own Paseo daemon and plugin, and stays off until you turn it back on), pair a phone with a QR code (the pairing dialog links the Paseo app), and set up Bridge's own Paseo host on this Mac, with its plugin and its encrypted relay. See [Bridge on your phone](phone.md).
 
 Below it, the browser Inbox for any browser on your Wi-Fi: turn it on, see its address, show a pairing code, and revoke a paired browser. See [The Inbox in a browser](mobile.md).
 

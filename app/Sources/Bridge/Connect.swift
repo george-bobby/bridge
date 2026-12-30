@@ -3,12 +3,14 @@ import CoreImage
 import CoreImage.CIFilterBuiltins
 import SwiftUI
 
-// Settings › Mobile: Bridge on your phone through Paseo. Bridge runs a Paseo
+// Settings › Remote: Bridge on your phone through Paseo. Bridge runs a Paseo
 // daemon of its own (its host), whose plugin (paseo/) shows every chat as a
 // Paseo chat; a phone pairs with it over Paseo's end-to-end encrypted relay by
-// scanning the QR code in `PairSheet`. The server side is server/paseo.js.
-// Below it, the browser Inbox (server/mobile.js): a small web page on your
-// Wi-Fi for any browser, paired with a one-time code.
+// scanning the QR code in `PairSheet`. The phone remote has its own switch
+// (`ConnectStore.phoneOn`, `/api/paseo/enabled`): off stops the daemon (and
+// the plugin with it) and stays off across restarts. The server side is
+// server/paseo.js. Below it, the browser Inbox (server/mobile.js): a small
+// web page on your Wi-Fi for any browser, paired with a one-time code.
 
 enum PaseoLinks {
     static let appStore = "https://apps.apple.com/app/paseo-pocket-engineer/id6758887924"
@@ -34,6 +36,9 @@ final class ConnectStore: ObservableObject {
     var pluginError: String { status["plugin"]["error"].string }
     /// Bridge's host runs and shows its chats: a phone that pairs sees them.
     var ready: Bool { running && plugin == "running" }
+    /// The phone remote's own switch: off stops the daemon and the plugin with it.
+    var phoneOn: Bool { status["enabled"].bool }
+    @Published var togglingPhone = false
 
     /// The browser Inbox, from `GET /api/mobile`; its code only from the POST that made it.
     @Published var mobile: JSON = .null
@@ -94,6 +99,19 @@ final class ConnectStore: ObservableObject {
         if d["code"].isNull { code = "" }
     }
 
+    /// Turns the phone remote on or off: off really stops Bridge's daemon
+    /// (and its plugin's polling, listeners and timers with it), and stays
+    /// off across restarts; on brings it back, as `setup` does.
+    func setPhone(_ on: Bool, _ model: AppModel) async {
+        togglingPhone = true
+        do {
+            status = try await API.post("/api/paseo/enabled", ["enabled": on])
+        } catch {
+            model.say(error.localizedDescription, bad: true)
+        }
+        togglingPhone = false
+    }
+
     /// Sets up Bridge's host, or repairs it: daemon, relay and plugin.
     func setup(_ model: AppModel) async {
         settingUp = true
@@ -150,28 +168,46 @@ struct ConnectSettings: View {
         }
     }
 
-    /// Pairing first, then what it runs on here: Paseo, Bridge's host in it, the plugin and the relay.
+    /// The phone remote's own switch, then (while it's on) pairing and what
+    /// it runs on here: Paseo, Bridge's host in it, the plugin and the relay.
     var phone: some View {
         SSection(title: "Your phone", detail: "Every chat in the Paseo app, from anywhere") {
-            if Prefs.hit(q, "pair phone connect qr code scan paseo mobile iphone ipad android host download app store google play") {
-                SRow(title: "Pair a phone", detail: store.ready || !store.loaded ? "Scan a code with Paseo on your phone" : "Set up Bridge's host first") {
-                    Button { model.openPairing() } label: { Label("Show QR code", systemImage: "qrcode") }
-                        .buttonStyle(LButton(.primary))
-                        .disabled(!store.ready)
+            if Prefs.hit(q, "phone remote off on switch turn off power paseo mobile") {
+                SRow(title: "Phone remote", detail: phoneDetail) { phoneSwitch }
+            }
+            if !store.loaded || store.phoneOn {
+                if Prefs.hit(q, "pair phone connect qr code scan paseo mobile iphone ipad android host download app store google play") {
+                    SRow(title: "Pair a phone", detail: store.ready || !store.loaded ? "Scan a code with Paseo on your phone" : "Set up Bridge's host first") {
+                        Button { model.openPairing() } label: { Label("Show QR code", systemImage: "qrcode") }
+                            .buttonStyle(LButton(.primary))
+                            .disabled(!store.ready)
+                    }
+                }
+                if Prefs.hit(q, "paseo app install download") {
+                    SRow(title: "Paseo", detail: "Runs Bridge’s host on this Mac") { paseoStatus }
+                }
+                if Prefs.hit(q, "bridge host paseo daemon set up start port") {
+                    SRow(title: "Bridge's host", detail: "Bridge's own Paseo daemon, on port \(String(store.port == 0 ? 6768 : store.port))") { hostStatus }
+                }
+                if Prefs.hit(q, "bridge plugin paseo install reload chats mirror") {
+                    SRow(title: "Bridge plugin", detail: pluginDetail) { pluginStatus }
+                }
+                if Prefs.hit(q, "encrypted relay end-to-end connection remote network phone") {
+                    SRow(title: "Encrypted relay", detail: "Paseo can’t read your code or chats.") { relayStatus }
                 }
             }
-            if Prefs.hit(q, "paseo app install download") {
-                SRow(title: "Paseo", detail: "Runs Bridge’s host on this Mac") { paseoStatus }
-            }
-            if Prefs.hit(q, "bridge host paseo daemon set up start port") {
-                SRow(title: "Bridge's host", detail: "Bridge's own Paseo daemon, on port \(String(store.port == 0 ? 6768 : store.port))") { hostStatus }
-            }
-            if Prefs.hit(q, "bridge plugin paseo install reload chats mirror") {
-                SRow(title: "Bridge plugin", detail: pluginDetail) { pluginStatus }
-            }
-            if Prefs.hit(q, "encrypted relay end-to-end connection remote network phone") {
-                SRow(title: "Encrypted relay", detail: "Paseo can’t read your code or chats.") { relayStatus }
-            }
+        }
+    }
+
+    var phoneDetail: String {
+        !store.loaded ? "" : store.phoneOn ? "Runs Bridge’s own Paseo daemon and plugin on this Mac" : "Off: Bridge’s Paseo daemon and plugin aren’t running"
+    }
+
+    @ViewBuilder var phoneSwitch: some View {
+        if !store.loaded || store.togglingPhone {
+            ProgressView().controlSize(.small.z)
+        } else {
+            SToggle(on: Binding(get: { store.phoneOn }, set: { v in Task { await store.setPhone(v, model) } }))
         }
     }
 

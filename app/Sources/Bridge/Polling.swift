@@ -20,7 +20,7 @@ extension AppModel {
                 self.startedServer = false
                 self.serverError = ""
                 Task { await self.loadAll() }
-                // A restart sends no `mobile` event: Settings › Mobile reads the browser Inbox again.
+                // A restart sends no `mobile` event: Settings › Remote reads the browser Inbox again.
                 Task { await ConnectStore.shared.load() }
             } else if !self.startedServer && Date().timeIntervalSince(self.lastStartAttempt) > 15 {
                 self.startedServer = true

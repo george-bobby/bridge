@@ -1,10 +1,15 @@
 /**
- * Settings › Mobile: Bridge on your phone through Paseo. Bridge runs a Paseo
- * daemon of its own (home `data/paseo`, port 6768), so the Paseo app lists
- * Bridge as a host beside your own Paseo; its plugin (paseo/) shows every
- * chat there, and phones pair with it over Paseo's end-to-end encrypted
- * relay. Everything goes through Paseo's CLI (Paseo Desktop's copy first, so
- * the daemon keeps the desktop app's version).
+ * Settings › Remote (the phone remote): Bridge on your phone through Paseo.
+ * Bridge runs a Paseo daemon of its own (home `data/paseo`, port 6768), so
+ * the Paseo app lists Bridge as a host beside your own Paseo; its plugin
+ * (paseo/) shows every chat there, and phones pair with it over Paseo's
+ * end-to-end encrypted relay. Everything goes through Paseo's CLI (Paseo
+ * Desktop's copy first, so the daemon keeps the desktop app's version).
+ *
+ * The phone remote can be switched off (harness `paseoEnabled`, default on):
+ * `setEnabled(false)` stops Bridge's daemon (and with it the plugin's
+ * polling, listeners and timers), persists the flag, and `boot()` leaves it
+ * stopped at every server start until it's switched back on.
  *
  * The pairing link is a single-use invitation to this Mac: it is only ever
  * returned to a POST (which sessions can't send, see hooks/guard.js) and
@@ -17,6 +22,7 @@ const os = require("os");
 const path = require("path");
 
 const env = require("./env");
+const store = require("./store");
 const { readJson } = require("./text");
 
 const ID = "bridge";
@@ -76,10 +82,15 @@ const DEMO = {
   plugin: { state: "running", error: "", here: true },
 };
 
+/** The phone remote's own switch (Settings › Remote), on by default; off until turned back on, across restarts. */
+function enabled() {
+  return store.readConfig().harness.paseoEnabled !== false;
+}
+
 /** What the Connect page shows: Paseo, Bridge's host and its relay, and the plugin in it. */
 async function status() {
-  const base = { download: "https://paseo.sh/download" };
-  if (env.demo) return { ...base, ...DEMO };
+  const base = { download: "https://paseo.sh/download", enabled: enabled() };
+  if (env.demo) return { ...base, ...DEMO, host: { ...DEMO.host, running: base.enabled }, plugin: { ...DEMO.plugin, state: base.enabled ? DEMO.plugin.state : "disabled" } };
   const off = { setUp: configured(), running: false, version: "", port: PORT };
   if (!cli()) return { ...base, cli: false, host: off, relay: false, plugin: { state: "missing", error: "", here: false } };
   if (!off.setUp) return { ...base, cli: true, host: off, relay: false, plugin: { state: "missing", error: "", here: false } };
@@ -161,9 +172,25 @@ async function pair({ relay = false } = {}) {
   return { relay: !!offer.relayEnabled, url: String(offer.url || "") };
 }
 
-/** At server start: bring Bridge's host up once it's set up. */
+/**
+ * Turns the phone remote on or off (Settings › Remote): off stops Bridge's
+ * daemon, which stops the plugin's polling, listeners and timers with it;
+ * on brings it back the same way `setup` does. Persists either way, so a
+ * restart leaves it as you left it (`boot`).
+ */
+async function setEnabled(on) {
+  store.writeConfig({ harness: { paseoEnabled: !!on } });
+  if (env.demo) return status();
+  if (!on) {
+    if (cli() && configured()) await run(["daemon", "stop", "--json"], { timeout: 30000 });
+    return status();
+  }
+  return cli() ? setup() : status();
+}
+
+/** At server start: bring Bridge's host up once it's set up, unless the phone remote is off. */
 function boot() {
-  if (env.demo || !configured() || !cli()) return;
+  if (env.demo || !configured() || !cli() || !enabled()) return;
   shareModels()
     // Not fatal at boot: the host still starts, on its own models folder.
     .catch((e) => console.error(`paseo: ${e.message}`))
@@ -173,4 +200,4 @@ function boot() {
     });
 }
 
-module.exports = { status, setup, pair, boot, PLUGIN, PORT };
+module.exports = { status, setup, pair, setEnabled, boot, PLUGIN, PORT };

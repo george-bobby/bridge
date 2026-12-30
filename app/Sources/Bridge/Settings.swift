@@ -23,7 +23,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .tokens: return "Spend"
         case .savers: return "Tokens"
         case .sources: return "Feeds"
-        case .connect: return "Mobile"
+        case .connect: return "Remote"
         case .shortcuts: return "Shortcuts"
         case .docs: return "Docs"
         case .changelog: return "Changelog"
@@ -60,7 +60,7 @@ enum SettingsPane: String, CaseIterable, Identifiable {
         case .tokens: return "spend tokens cost usage codeburn"
         case .savers: return "token savers rtk caveman ponytail options"
         case .sources: return "feeds sources integrations connections github linear slack vercel incident.io granola datadog modal aws keys sidebar"
-        case .connect: return "mobile phone connect paseo pair qr browser inbox wifi"
+        case .connect: return "remote mobile phone connect paseo pair qr browser inbox wifi"
         case .shortcuts: return "keyboard shortcuts keys hotkeys"
         case .docs: return "user guide help"
         case .changelog: return "changelog release notes what changed pull requests merged version history"
@@ -165,6 +165,7 @@ struct SettingEntry {
         .init(pane: .sources, title: "Modal", words: "modal apps containers gpu inference billing spend cli login", query: "modal"),
         .init(pane: .sources, title: "AWS", words: "aws amazon ec2 ecs lambda rds eks s3 cloudwatch alarms regions cli login", query: "aws"),
         .init(pane: .sources, title: "Only my Granola notes", words: "granola only my notes private shared public hide", query: "granola"),
+        .init(pane: .connect, title: "Phone remote", words: "phone remote off on switch turn off paseo mobile power", query: "phone remote"),
         .init(pane: .connect, title: "Pair a phone", words: "pair phone connect qr code scan paseo mobile iphone ipad android download app store google play", query: "pair phone"),
         .init(pane: .connect, title: "Bridge plugin for Paseo", words: "bridge plugin paseo install reload chats mirror", query: "bridge plugin"),
         .init(pane: .connect, title: "Bridge's host", words: "bridge host paseo daemon set up start port", query: "bridge host"),

@@ -1,5 +1,5 @@
 /**
- * The browser Inbox: a listener of its own, off until Settings › Mobile
+ * The browser Inbox: a listener of its own, off until Settings › Remote
  * turns it on, serving a few small pages to any browser on your network, as a simple
  * browser interface. It is the Inbox in five tabs: Needs you (permission
  * cards, live questions and plans, the Inbox's asks), To-dos, Activity,
@@ -13,7 +13,7 @@
  *
  *   - Host must be an IP address or a local name (DNS rebinding), and a
  *     POST's Origin, when sent, the page's own;
- *   - a 6-digit code from Settings › Mobile (POST /api/mobile/code, which
+ *   - a 6-digit code from Settings › Remote (POST /api/mobile/code, which
  *     sessions can't send; held in memory, never logged) works once, for 10
  *     minutes, and 5 wrong tries void it;
  *   - pairing sets a random cookie (HttpOnly; no SameSite, which some WebKit
@@ -157,7 +157,7 @@ function addresses() {
   return out;
 }
 
-/** Settings › Mobile: the switch, where to open it, the paired browsers. Never the code or a token. */
+/** Settings › Remote: the switch, where to open it, the paired browsers. Never the code or a token. */
 function status() {
   const s = read();
   return {
@@ -387,7 +387,7 @@ function pair(req, res, form) {
   const typed = String(form.get("code") || "").replace(/\D/g, "");
   if (!code || code.expiresAt <= now()) {
     code = null;
-    return pairPage(res, "No code is waiting. On your Mac, open Settings › Mobile and click Show code.", 401);
+    return pairPage(res, "No code is waiting. On your Mac, open Settings › Remote and click Show code.", 401);
   }
   if (!(typed.length === 6 && crypto.timingSafeEqual(Buffer.from(typed), Buffer.from(code.value)))) {
     const left = CODE_TRIES - ++code.misses;
@@ -395,7 +395,7 @@ function pair(req, res, form) {
       code = null;
       bus.broadcast("mobile", status());
     }
-    return pairPage(res, left > 0 ? `That code doesn't match: ${left} ${left === 1 ? "try" : "tries"} left.` : "That code doesn't match, and it no longer works. Make a new one in Settings › Mobile.", 401);
+    return pairPage(res, left > 0 ? `That code doesn't match: ${left} ${left === 1 ? "try" : "tries"} left.` : "That code doesn't match, and it no longer works. Make a new one in Settings › Remote.", 401);
   }
   code = null;
   const token = crypto.randomBytes(32).toString("base64url");
@@ -886,7 +886,7 @@ function page(res, { title, body, who, ib, tab = "", url = null, attrs = {}, sel
 }
 
 function pairPage(res, err = "", status = 200) {
-  const body = `<h1>Bridge</h1><p>Type the pairing code from Settings › Mobile on your Mac. It works once, for 10 minutes.</p>
+  const body = `<h1>Bridge</h1><p>Type the pairing code from Settings › Remote on your Mac. It works once, for 10 minutes.</p>
 ${err ? `<div class="flash err">${esc(err)}</div>` : ""}<form method="post" action="/m/pair"><input type="tel" name="code" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="one-time-code" placeholder="6-digit code" autofocus><div class="row">${button("Pair this browser", { tone: "primary" })}</div></form>`;
   page(res, { title: "Pair", body, status });
 }
