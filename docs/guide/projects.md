@@ -6,12 +6,13 @@ A project is a git checkout you've added to Bridge. Each has its own orchestrato
 
 - **Add one**: click **+** next to Projects in the sidebar (or Go › Add Project…) and choose a git checkout.
 - **Default** is always first. It holds work outside any repository and runs in your home folder; right-click it to pick another folder (Change Folder…) or rename it.
-- **Right-click a project** for New Task, Import Chat, Memory, its archived sessions, Show Only (filters the Sessions page), Move Up and Move Down, Rename, Reveal in Finder, Copy Path and Remove from Bridge.
+- **Right-click a project** for New Task, Import Chat, Memory, its archived sessions, Show Only (filters the Sessions page), Move Up, Move Down, Move to Top and Move to Bottom, Rename, Reveal in Finder, Copy Path and Remove from Bridge.
+- **Reorder them**: drag a project onto another one and it takes that one's place; drop it on Default to send it to the top. The order is saved and comes back next time.
 - **New task button** on a project's row: opens the New task page on that project with Start it now chosen, so a worker starts as soon as you describe the task (see [Workers](workers.md)).
 - **Show more**: a project lists its first eight chats in the sidebar; **Show N more** under them lists the rest, and **Show less** goes back to eight.
 - **Remove from Bridge** only takes the project out of the sidebar: its sessions and files stay.
 
-A chat belongs to the project it was started in. Move it with Move to Project in its right-click menu.
+A chat belongs to the project it was started in. Move it with Move to Project in its right-click menu, or drag it onto the project you want: from Pinned, from another project or from the Sessions board. A chat you move is unpinned, so it shows up under its new project.
 
 ## The orchestrator
 

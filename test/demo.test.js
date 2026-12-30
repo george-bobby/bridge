@@ -156,6 +156,12 @@ test("pin and move a session between projects; each project gets its own orchest
   let r = (await get("/api/runs")).runs.find((x) => x.runId === id);
   assert.deepStrictEqual([r.pinned, r.project], [true, "mobile"]);
   assert.strictEqual((await post(`/api/runs/${id}/project`, { project: "nope" })).status, 400);
+  // The app's move (a drop on a project, Move to Project) unpins in the same
+  // call: the sidebar lists a pinned chat only under Pinned.
+  const moved = await post(`/api/runs/${id}/project`, { project: "storefront", pinned: false });
+  assert.deepStrictEqual([moved.project, moved.pinned], ["storefront", false]);
+  r = (await get("/api/runs")).runs.find((x) => x.runId === id);
+  assert.deepStrictEqual([!!r.pinned, r.project], [false, "storefront"]);
   const orch = await post("/api/projects/mobile/orchestrator");
   assert.strictEqual(orch.runId, "orchestrator-mobile");
   r = (await get("/api/runs")).runs.find((x) => x.runId === "orchestrator-mobile");
@@ -176,6 +182,9 @@ test("Default is first and fixed; real projects reorder behind it", async () => 
   await post(`/api/projects/${last}`, { index: 0 });
   const after = await ids();
   assert.deepStrictEqual(after.slice(0, 2), ["default", last]);
+  // An index past the end lands at the end (Move to Bottom, a drop on the last project).
+  await post(`/api/projects/${last}`, { index: real.length + 5 });
+  assert.strictEqual((await ids()).at(-1), last);
   assert.strictEqual((await post("/api/projects/default", { index: 1 })).status, 400, "Default can't move");
   // …but it can be renamed and pointed at another folder (any folder, not only a repo).
   const renamed = await post("/api/projects/default", { name: "General", path: tmp });
