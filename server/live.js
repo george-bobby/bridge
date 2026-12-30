@@ -56,9 +56,10 @@ function activity(runId) {
     awaiting: !!(j.asks && j.asks.size),
   };
 }
-/** Every turn running now, as the stuck watch reads it (server/stuck.js): its
- *  last event, open tool calls and last one, whether it waits on you or only
- *  on its background work, and what's queued behind it. */
+/** Every turn running now, as the stuck and load watches read it
+ *  (server/stuck.js, server/load.js): its agent's pid and start, last event, open tool
+ *  calls (since when) and last one, whether it waits on you or only on its
+ *  background work, and what's queued behind it. */
 const turns = () =>
   [...running].map(([runId, j]) => ({
     runId,
@@ -66,8 +67,11 @@ const turns = () =>
     role: j.role,
     agent: j.agent || "claude",
     session: j.session || "",
+    pid: (j.child && j.child.pid) || 0,
+    startedAt: j.startedAt || 0,
     lastEventAt: j.lastEventAt,
     calls: j.calls ? j.calls.size : 0,
+    toolAt: j.calls && j.calls.size ? j.toolAt || 0 : 0,
     tool: j.openTool || "",
     last: j.lastTool ? j.lastTool() : null,
     awaiting: !!(j.asks && j.asks.size),

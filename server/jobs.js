@@ -847,6 +847,18 @@ function steer(runId, text, { config, by = "" }) {
 
 /** A turn that takes a steer now. */
 const steerable = (job) => !!(job && job.live && job.steer && !job.stopped && !job.interrupting && !(job.idle && job.idle()));
+
+/**
+ * The harness's word into a running turn (server/nudge.js): steered in when
+ * the turn takes a steer, else nothing (no turn of its own). One the session
+ * never reads is dropped, not queued. True when it went in.
+ */
+function nudge(runId, text) {
+  const job = running.get(runId);
+  if (!steerable(job)) return false;
+  job.steer(text, []);
+  return true;
+}
 const GATHER = 500;
 const gathering = new Map(); // runId -> steers waiting to go in together
 
@@ -1173,6 +1185,7 @@ module.exports = {
   editQueued,
   steerItem,
   steer,
+  nudge,
   interrupt,
   systemPrompt,
   fill,

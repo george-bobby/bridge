@@ -51,6 +51,12 @@ const CAP = { thinking: 40000, text: 80000, toolResult: 900, steps: 800, taskSte
 /** A tool_result's content as text: its text blocks, the rest named. */
 const resultText = (content) => (Array.isArray(content) ? content.map((c) => (c && c.type === "text" ? c.text : `[${(c || {}).type || "block"}]`)).join("\n") : String(content == null ? "" : content));
 
+/** A tool call opened in a job (`calls`, until its result); `toolAt` is when the first of those open began. */
+const opened = (j, id) => {
+  if (!j.calls.size) j.toolAt = Date.now();
+  j.calls.add(id);
+};
+
 /**
  * Split one API call's output tokens across the blocks it produced.
  *
@@ -447,7 +453,7 @@ function wire(child, runId, msgId, kind, gate = null) {
         step = { kind: "tool", name: cb.name || "tool", detail: "", id: cb.id || "" };
         const j = running.get(runId);
         if (j) j.openTool = cb.name || "tool";
-        if (j && j.calls && cb.id) j.calls.add(cb.id);
+        if (j && j.calls && cb.id) opened(j, cb.id);
       }
       if (!step) return;
       const i = addStep(step);
@@ -1105,7 +1111,7 @@ function wire(child, runId, msgId, kind, gate = null) {
             if (i >= 0 && block.id) toolStep.set(block.id, i);
             const j = running.get(runId);
             if (j) j.openTool = block.name || "tool";
-            if (j && j.calls && block.id) j.calls.add(block.id);
+            if (j && j.calls && block.id) opened(j, block.id);
           }
           continue;
         }

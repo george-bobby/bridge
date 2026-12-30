@@ -237,6 +237,15 @@ enum Fmt {
     /// "1 turn", "3 turns".
     static func plural(_ n: Int, _ word: String) -> String { "\(n) \(word)\(n == 1 ? "" : "s")" }
 
+    /// "1 core", "6 cores", "2.5 cores" (the server rounds to halves).
+    static func cores(_ n: Double) -> String {
+        let s = n == n.rounded() ? "\(Int(n))" : String(format: "%.1f", n)
+        return "\(s) core\(n == 1 ? "" : "s")"
+    }
+
+    /// "3.2 GB" (the server rounds to tenths).
+    static func gb(_ n: Double) -> String { String(format: "%.1f GB", n) }
+
     /// "just now", "5m ago", or the date ("Nov 24") past a month.
     static func since(_ seconds: Double) -> String {
         let a = ago(seconds)

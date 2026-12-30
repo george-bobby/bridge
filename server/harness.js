@@ -19,6 +19,13 @@
  *   stuck                a turn stopped moving (server/stuck.js): still running, so
  *                        only an event, Inbox › Stuck and a notification or relay
  *
+ * What slows workers without stopping them is no outcome (checkLoad,
+ * checkSleeps, noteSnags, checkPrs): an overloaded Mac (server/load.js) shows
+ * on Home and the background strip, nudges the heaviest sessions and rides
+ * with the orchestrators' next turn; a sleep loop is nudged; processes a
+ * turn left running are stopped; a setup failure in several chats goes to
+ * the orchestrator or a to-do; CI jobs no runner picked up are re-run.
+ *
  * Each outcome goes to events.log, the task's chat, the Inbox (decisions and
  * to-dos), a notification when it needs you, and, for a worker relay covers
  * (server/relay.js: any worker in a project with relay on), a relay turn in
@@ -44,6 +51,10 @@ const relay = require("./relay");
 const asks = require("./asks");
 const agents = require("./agents");
 const stuck = require("./stuck");
+const load = require("./load");
+const nudge = require("./nudge");
+const snags = require("./snags");
+const rerun = require("./rerun");
 const wake = require("./wake");
 const chatStatus = require("./status");
 const naming = require("./naming");
@@ -524,6 +535,9 @@ const RATE = /rate[ -]?limit|too many requests/i;
 async function onJobEnd(e) {
   const { runId, msgId, role, why, result, stderr, reportHashBefore, mode } = e;
   if (stuck.ended(runId)) bus.broadcast("inbox", inbox());
+  load.ended(runId);
+  nudge.ended(runId);
+  if (role !== "orchestrator") noteSnags(runId, e.startedAt);
   // Stopped to restart its agent: server/upgrades.js resumes it in its own session.
   if (e.restarting) return;
   const failed = !!(result && result.failed);
@@ -893,6 +907,7 @@ async function checkPrs() {
         if (!pr || pr.state !== "OPEN") continue;
         (runs[m.id] = runs[m.id] || []).push({ url, number: pr.number, title: pr.title || "", checks: pr.checks || "", counts: pr.checkCounts || {}, review: pr.lastReview || null, auto });
         const r = wake.look(pr, prior[norm(url)]);
+        if (r.news.some((n) => n.startsWith("checks failed"))) await rerunStarved(m, pr, prior[norm(url)], r);
         seen[norm(url)] = r.seen;
         if (r.news.length) woke.push({ pr, news: r.news });
       }
@@ -919,18 +934,38 @@ async function checkPrs() {
 }
 
 /**
+ * A PR whose failed checks are all CI jobs no runner picked up
+ * (server/rerun.js): re-run, its "checks failed" dropped from the wake
+ * (`r`, wake.look's, changed in place), and what was seen of its checks
+ * kept, so the re-run's result is news.
+ */
+async function rerunStarved(m, pr, was, r) {
+  const as = await accounts.ghEnv((projects.get(projectOf(m.id)) || {}).github).catch(() => ({}));
+  const re = await rerun.retry(pr, was, as);
+  if (!re) return;
+  r.seen.final = (was && was.final) || "";
+  r.news = r.news.filter((n) => !n.startsWith("checks failed"));
+  if (re.pending) return;
+  r.seen.reran = { head: pr.head, n: re.n, at: re.at };
+  const names = [...new Set(re.jobs.map((j) => j.name))].join(", ");
+  tasks.appendEvent({ taskId: m.id, name: "pr-rerun", text: `PR #${pr.number}: ${names} never got a runner; Bridge re-ran ${re.jobs.length === 1 ? "it" : "them"} (${re.n} of ${rerun.MAX} for this commit)` });
+}
+
+/**
  * What Bridge is watching for chats in the background (the app's strip over
  * the composer, docs/dev/chat.md): each watched open PR (`pr`, the last
  * look's, with `lookedAt`) and each failed turn waiting for its agent to
- * answer again (`retry`: `next` check in ms, `checks` of `max`). `every`: the
- * tick. Stuck turns and schedules the app has already (the Inbox, schedules).
+ * answer again (`retry`: `next` check in ms, `checks` of `max`), and an
+ * overloaded Mac (`load`, server/load.js view: null while there's none).
+ * `every`: the tick. Stuck turns and schedules the app has already (the
+ * Inbox, schedules).
  */
 function watching() {
   if (env.demo) return require("./demo").watches(TICK);
   const pr = Object.entries(prWatch.runs).flatMap(([runId, list]) => list.map((p) => ({ runId, ...p })));
   // A retry whose turn is running again is that turn now, not a wait.
   const retry = [...retries].filter(([runId]) => !jobs.isRunning(runId)).map(([runId, r]) => ({ runId, agent: (agents.AGENTS[r.agent] || {}).label || r.agent, why: r.why || "", checks: r.checks, max: RETRY_CHECKS, next: r.next }));
-  return { every: TICK, lookedAt: prWatch.at, error: prWatch.error, pr, retry };
+  return { every: TICK, lookedAt: prWatch.at, error: prWatch.error, pr, retry, load: load.view() };
 }
 
 let watchStamp = "";
@@ -943,11 +978,124 @@ function publishWatches() {
   bus.broadcast("watches", w);
 }
 
-/** The tick's look for turns that stopped moving (server/stuck.js). */
+/** The tick's look for turns that stopped moving (server/stuck.js), with each open call's own CPU from the load watch. */
 function checkStuck() {
-  const { raised, changed } = stuck.step(jobs.turns(), Date.now(), devinSeen);
+  const turns = jobs.turns().map((t) => ({ ...t, toolCpu: load.tool(t.runId) }));
+  const { raised, changed } = stuck.step(turns, Date.now(), devinSeen);
   for (const runId of raised) raiseStuck(runId);
   if (changed || raised.length) bus.broadcast("inbox", inbox());
+  checkSleeps(turns);
+}
+
+/** A worker waiting in a long `sleep`: told once a turn to end it instead (server/nudge.js). */
+function checkSleeps(turns) {
+  for (const { t, seconds } of nudge.sleeps(turns.filter((x) => x.role !== "orchestrator"))) {
+    nudge.mark(t, "sleep");
+    const m = tasks.list().find((x) => x.id === t.runId);
+    if (jobs.nudge(t.runId, nudge.sleepText(watchesPr(m)))) tasks.appendEvent({ taskId: t.runId, name: "nudged", text: `waiting in sleep ${seconds}: told to end the turn instead` });
+  }
+}
+
+/* ----------------------------------------------------------------- load */
+
+let loadLooking = false;
+let loadAt = 0;
+let loadTold = new Set(); // orchestrators told of the strain now on
+/**
+ * The tick's look at the Mac (server/load.js), at most every load.EVERY, and
+ * only while a turn runs or a turn's leftovers wait. A strain that starts
+ * with Bridge's own sessions among the heaviest rides with their
+ * orchestrators' next turn and nudges each heavy session once a turn; its
+ * end rides too. Leftovers are stopped.
+ */
+async function checkLoad() {
+  const turns = jobs.turns();
+  if (!turns.length && !load.waiting()) {
+    if (load.reset()) publishWatches();
+    return;
+  }
+  if (loadLooking || Date.now() - loadAt < load.EVERY - 25) return;
+  loadLooking = true;
+  loadAt = Date.now();
+  try {
+    const r = await load.look(turns.map((t) => ({ ...t, dir: (tasks.readMeta(t.runId) || {}).worktree || "" })));
+    const v = load.view();
+    if (r.cleared) {
+      const s = load.stats();
+      for (const orch of loadTold) jobs.ride(orch, nudge.clearedText(s), "load");
+      loadTold = new Set();
+    }
+    if (v) {
+      const heavy = load.heavies().filter((h) => !projects.isOrchestrator(h.runId));
+      if (r.started && heavy.length) {
+        const text = nudge.strainedText(v, heavy.slice(0, 4).map((h) => ({ ...h, title: titleOf(h.runId) })));
+        const orchs = new Set(turns.filter((t) => t.role !== "orchestrator").map((t) => projects.orchestratorId(projectOf(t.runId))).filter((id) => store.loadRun(id)));
+        for (const orch of orchs) jobs.ride(orch, text, "load");
+        loadTold = orchs;
+      }
+      const byRun = new Map(turns.map((t) => [t.runId, t]));
+      for (const h of heavy) {
+        const t = byRun.get(h.runId);
+        if (!t || !nudge.due(t, "load")) continue;
+        nudge.mark(t, "load");
+        if (jobs.nudge(t.runId, nudge.loadText(v, h))) tasks.appendEvent({ taskId: t.runId, name: "nudged", text: `the Mac is overloaded and this session uses ${h.cores} cores: told to run less at once` });
+      }
+    }
+    for (const o of r.orphans) {
+      const hit = await load.stop(o.procs);
+      if (!hit.length) continue;
+      const names = [...o.procs.filter((p) => hit.includes(p.pid)).reduce((m, p) => m.set(p.comm, (m.get(p.comm) || 0) + 1), new Map())].map(([n, c]) => (c > 1 ? `${n} ×${c}` : n)).join(", ");
+      tasks.appendEvent({ taskId: o.runId, name: "leftovers", text: `stopped ${hit.length} process${hit.length === 1 ? "" : "es"} left running after the turn ended: ${names} (pids ${hit.join(", ")})` });
+    }
+    publishWatches();
+  } catch (e) {
+    console.error("harness: load look failed:", e.message);
+  } finally {
+    loadLooking = false;
+  }
+}
+
+/**
+ * Stop a hung turn's command (Inbox › Stuck's Stop command): its own
+ * processes, exact PIDs, so the call fails and the turn goes on.
+ */
+async function stopCommand(runId, turn = "") {
+  const procs = stuck.hungProcs(runId, turn);
+  if (!procs || !jobs.isRunning(runId)) throw new Error("that chat has no hung command");
+  const hit = await load.stop(procs);
+  if (!hit.length) throw new Error("its command has already ended");
+  stuck.commandStopped(runId);
+  tasks.appendEvent({ taskId: runId, name: "command-stopped", text: `${env.slackUserName} stopped its hung command (pids ${hit.join(", ")})` });
+  bus.broadcast("inbox", inbox());
+  return { stopped: hit };
+}
+
+/* ---------------------------------------------------------------- snags */
+
+/** A worker's turn ended: its failed setup commands, against the other chats' (server/snags.js). */
+function noteSnags(runId, startedAt = 0) {
+  try {
+    const run = store.loadRun(runId);
+    if (!run) return;
+    const since = Math.floor((startedAt || 0) / 1000) - 1;
+    const steps = (run.messages || []).filter((m) => m.role === "assistant" && (m.ts || 0) >= since).flatMap((m) => m.steps || []);
+    const project = projectOf(runId);
+    const raised = snags.record({ project, runId, at: Date.now(), hits: snags.hits(steps) });
+    for (const r of raised) {
+      tasks.appendEvent({ taskId: runId, name: "snag", text: `${r.fp} failed in ${r.chats.length} chats` });
+      if (covered(runId)) jobs.ride(orchestratorFor(runId), snags.text(r, { orchestrator: true }), `snag:${r.fp}`);
+      else {
+        const t = snags.text(r, { orchestrator: false });
+        const added = tasks.addTodo({ key: tasks.todoKey(runId, t), text: t, taskId: runId, kind: "todo" });
+        if (!added.duplicate) {
+          announce(runId, "todo", [t]);
+          bus.broadcast("inbox", inbox());
+        }
+      }
+    }
+  } catch (e) {
+    console.error("harness: snags failed:", e.message);
+  }
 }
 
 /**
@@ -1597,11 +1745,13 @@ function start() {
       log(e.text, { taskId: e.runId, exact: true, extra: tag });
     } catch {}
   });
+  load.restore();
   recover();
   let archivedAt = 0;
   setInterval(() => {
     checkRetries();
     checkStuck();
+    checkLoad();
     checkPrs();
     // Every ten minutes, after a read of the pulls feed (its cache) so PR states are current; with no gh login or offline, PR chats wait.
     if (cfg().autoArchiveDays && Date.now() - archivedAt > 600_000) {
@@ -1634,6 +1784,7 @@ module.exports = {
   fork,
   resume,
   dismissStuck,
+  stopCommand,
   decide,
   tickOff,
   untick,

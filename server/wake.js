@@ -11,6 +11,9 @@
  *            the worker's own replies to its threads are the author's, so
  *            they never wake it (no loop)
  *
+ * Failed checks that are all CI jobs no runner picked up are re-run instead
+ * (server/rerun.js), and the re-run's result wakes it.
+ *
  * Pending never wakes. The first look at a PR only records it, so a restart
  * or a newly linked PR wakes nothing that happened before Bridge watched.
  * What it has seen is kept in the task's meta (`prSeen`, per PR: a worker
@@ -38,6 +41,8 @@ function look(pr, was) {
   const final = FINAL[pr.checks] && pr.head ? `${pr.head}:${pr.checks}` : "";
   const reviewAt = (pr.lastReview && pr.lastReview.at) || "";
   const seen = { final: final || (was && was.final) || "", reviewAt: [reviewAt, (was && was.reviewAt) || ""].sort().pop() };
+  // Re-runs of jobs that never got a runner (server/rerun.js), counted per head.
+  if (was && was.reran && was.reran.head === pr.head) seen.reran = was.reran;
   if (!was) return { seen, news: [] };
   const news = [];
   if (final && final !== was.final) {

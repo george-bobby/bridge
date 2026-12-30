@@ -77,6 +77,19 @@ The bar at the top of its page says why; its close button hides it until the err
 
 A long chat sends its whole context with every call. Compact it from its context meter, check which MCP servers its sessions load (Settings › Servers), and start a new task for unrelated work. See [Tokens and usage](tokens.md).
 
+## Workers are slow
+
+Bridge watches for what slows workers down besides thinking, and fixes what is safe to fix on its own:
+
+- **Your Mac is overloaded**: once the load passes one and a half times the number of cores, or memory pressure turns high, and until both settle (the load back under the core count), Home shows a This Mac card with the sessions using the most CPU and memory and what outside Bridge is busy. Bridge tells a heavy session once per turn to run only the tests its change touches with less parallelism, and its orchestrator to hold off starting heavy work. When it clears, the orchestrator is told it can go on. If Spotlight or your backup is on the card, it says which folders to exclude; Bridge never changes those settings.
+- **A command hangs**: a command whose processes use no CPU for 15 minutes is listed in Inbox › Stuck as No CPU, where Stop command ends just that command. Bridge never stops a running turn's processes on its own.
+- **A worker waits in `sleep`**: Bridge tells it once per turn to end the turn instead, since each wake re-reads its whole context. A worker Bridge wakes on its PRs is told its next turn starts when checks finish or a review lands.
+- **Processes left behind**: a process a turn started that keeps running after the turn ended, isn't listening on a port and no running session owns is stopped a minute later, and Activity says which. A dev server a worker left running stays up.
+- **Tool setup keeps failing**: when the same setup error (a missing command, a pnpm or corepack failure, a missing Python module, Xcode's tools) hits two chats in a project within three days, Bridge tells the orchestrator once, or adds a to-do for you without relay.
+- **CI never got a runner**: when every failed check on a worker's PR is a GitHub Actions job that never ran a step, Bridge re-runs those jobs (twice per commit at most) instead of waking the worker for a failure it can't fix.
+
+A server restart that cuts a turn off resumes it with relay on (see A worker stopped above), and the processes that turn left behind are cleaned up after the restart.
+
 ## Reporting a bug
 
 Open an issue on GitHub with what you did, what you expected and what happened, plus the relevant lines of `logs/dashboard.err.log`. Check first that nothing you paste contains a token.

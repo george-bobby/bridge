@@ -2204,13 +2204,15 @@ function permissions() {
 }
 
 /**
- * Two stuck turns for Inbox › Stuck, in stuck.list's shape: one gone quiet
- * after a tool came back, and one in mobile (relay on) polling for hours,
- * which its orchestrator has. Demo has no running jobs, so harness.inbox reads these.
+ * Three stuck turns for Inbox › Stuck, in stuck.list's shape: one gone quiet
+ * after a tool came back, one whose command sits idle (hung), and one in
+ * mobile (relay on) polling for hours, which its orchestrator has. Demo has
+ * no running jobs, so harness.inbox reads these.
  */
 function stuck() {
   return [
     { runId: "t-241124-web-127-cdn", kind: "quiet", text: "No output for 34 min since Bash (npm run migrate:images -- --dry-run) came back", since: now() - 2040, at: now() - 840, agent: "devin", queued: 1, relay: false },
+    { runId: "t-241125-web-135-export-dedupe", kind: "hung", text: "Bash (pnpm exec playwright test --project=webkit) has used no CPU for 17 min", since: now() - 1020, at: now() - 120, agent: "claude", queued: 0, relay: false },
     { runId: "1732530007.000700", kind: "long", text: "Running for 3 h 12 min, now in Bash (sleep 590; gh pr checks 512)", since: now() - 11520, at: now() - 720, agent: "claude", queued: 0, relay: true },
   ];
 }
@@ -2218,7 +2220,9 @@ function stuck() {
 /**
  * What Bridge watches, in harness.watching's shape: the storefront's two PRs
  * (#482 green and waiting for payments' review, #479 red after a review
- * asked for changes) and a Codex turn waiting to run again. Demo has no tick.
+ * asked for changes), a Codex turn waiting to run again, and the Mac
+ * overloaded (load.view's shape): the rate-limit worker's test run is the
+ * heavy one, and Spotlight indexes beside it. Demo has no tick.
  */
 function watches(every) {
   const at = Date.now() - (Date.now() % every);
@@ -2232,6 +2236,18 @@ function watches(every) {
       { runId: "t-241125-web-131-rate-limit", url: `${GH}/479`, number: 479, title: "feat(api): rate-limit the search endpoint per API key (WEB-131)", checks: "FAILURE", counts: { pass: 5, fail: 2, pending: 0, skipped: 1 }, review: { by: "jordan-payments", at: iso(5000), state: "CHANGES_REQUESTED" }, auto },
     ],
     retry: [{ runId: "t-241125-web-136-edge-images", agent: "Codex", why: "stream disconnected before completion: Connection refused", checks: 3, max: 30, next: Date.now() + 100_000 }],
+    load: {
+      since: now() - 360,
+      load: 31,
+      cores: 12,
+      pressure: "high",
+      why: ["cpu", "memory"],
+      sessions: [
+        { runId: "t-241125-web-131-rate-limit", cores: 7.5, memory: 5.8, procs: 23, zombies: 0, top: "vitest ×9, node", heavy: true },
+        { runId: "t-241125-web-124-apple-pay", cores: 1.5, memory: 2.1, procs: 6, zombies: 3, top: "tsc, node", heavy: false },
+      ],
+      outside: [{ name: "Spotlight", what: "mds_stores", cores: 2, hint: "Exclude your code folders from Spotlight (System Settings › Spotlight › Search Privacy)" }],
+    },
   };
 }
 

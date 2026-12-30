@@ -55,6 +55,7 @@ Each menu item shows how many asks it acts on. One with nothing to act on is gre
 Bridge checks every running turn every 30 seconds and lists one in Stuck when:
 
 - **No output**: its agent has said nothing for 20 minutes with no command running, or for an hour with one still running.
+- **No CPU**: a command has run for 15 minutes while its processes used no CPU at all, so it is most likely waiting on something that will never come (a prompt, a lock, a dead server). Waits that mean to wait, like `sleep` or `gh run watch`, don't count.
 - **Running long**: the turn has run for 3 hours.
 
 Messages waiting behind a turn don't make it stuck: they were queued to go after it. The orchestrator's messages to a worker are steered into its running turn by default, read at its next step, so they don't wait at all.
@@ -62,6 +63,7 @@ Messages waiting behind a turn don't make it stuck: they were queued to go after
 A test run or a CI wait that finishes within the hour isn't stuck, and time your Mac spends asleep doesn't count. For a Devin session, Bridge also checks Devin's own record of the session before calling it stuck. Each stuck turn notifies you once, and Activity keeps a line for it.
 
 - **Open**: go to its chat.
+- **Stop command** (No CPU only): end just that command's processes. The agent sees the command fail and carries on in the same turn. The chat's background strip has the same button.
 - **Resume**: stop the turn and carry on in the same session, with an optional note. The session is told its last turn was stuck; messages that waited behind it go with that note.
 - **Stop**: stop the turn, as the chat's stop button does.
 - **×** dismisses it: the turn keeps running, and Bridge doesn't list that turn again.
