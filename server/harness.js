@@ -56,7 +56,6 @@ const nudge = require("./nudge");
 const snags = require("./snags");
 const rerun = require("./rerun");
 const wake = require("./wake");
-const chatStatus = require("./status");
 const naming = require("./naming");
 const whatStarted = require("./started");
 const plan = require("./plan");
@@ -67,7 +66,6 @@ const { spawnTask, importChat, spawnSlack, startSlack, prepareSlack, spawnLinear
 const { retryPlan, rewind, retry, fork, resume } = require("./rewind");
 const { cleanup, worktreeState, archive, autoArchive, safeCleanup } = require("./archive");
 const { oneLine } = require("./text");
-const { unfinishedPlan } = chatStatus;
 
 const ROOT = path.join(__dirname, "..");
 const ORCH = "orchestrator";
@@ -444,20 +442,20 @@ function untick(key) {
 /* ----------------------------------------------------------------- merge */
 
 /**
- * `bridge merge <task>`: merge its PR, only for work relay covers and only on
- * green CI, then archive the chat. `gh` is injectable for the tests.
+ * `bridge merge <task>`: merge its open PR, only for work relay covers and
+ * only on green CI, and mark the task merged. The chat stays: it's Done once
+ * the feed reads the merge, and auto-archive takes it when Settings says.
+ * `gh` is injectable for the tests.
  */
 async function merge(taskId, { by = "", gh = ghJson } = {}) {
   const meta = tasks.readMeta(taskId);
   if (!meta) throw new Error(`no such task: ${taskId}`);
-  const r = tasks.readReport(taskId);
-  const url = [meta.prUrl, r && r.parsed.fields.pr].find((u) => /^https?:\/\//.test(u || ""));
   const on = covered(taskId, meta);
-  const early = (!on && relay.mergeRefusal(false)) || (!url && "the task has no PR");
-  if (early) return refuse(early);
+  if (!on) return refuse(relay.mergeRefusal(false));
   // As the task's project's GitHub account, if it has one.
   const as = await accounts.ghEnv((projects.get(projects.of(store.loadRun(taskId) || {}, meta)) || {}).github);
-  const pr = await gh(["pr", "view", url, "--json", "state,isDraft,mergeable,headRefName,isCrossRepository,statusCheckRollup,number"], { env: as });
+  const { url, pr, seen } = await openPr(taskId, meta, (args) => gh(args, { env: as }));
+  if (!url) return refuse(seen.length ? `none of its PRs is open (${seen.join(", ")})` : "the task has no PR");
   const why = relay.mergeRefusal(on, { pr }) || (await notOwnPr(meta, url, pr));
   if (why) return refuse(why);
   // A merge commit where the repo allows one, else squash, else rebase.
@@ -465,24 +463,40 @@ async function merge(taskId, { by = "", gh = ghJson } = {}) {
   const allows = base ? await gh(["repo", "view", base, "--json", "mergeCommitAllowed,squashMergeAllowed"], { env: as }).catch(() => ({})) : {};
   await gh(["pr", "merge", url, allows.mergeCommitAllowed === false ? (allows.squashMergeAllowed === false ? "--rebase" : "--squash") : "--merge"], { raw: true, env: as });
   require("./sources").prChanged([url]);
-  tasks.writeMeta(taskId, { status: "merged", mergedAt: now() });
+  tasks.writeMeta(taskId, { status: "merged", mergedAt: now(), prUrls: [...new Set([...(meta.prUrls || []), url])] });
   log(`merged ${url}`, { taskId, by: by || "bridge" });
-  let archived = false;
-  // A single merge says nothing about other PRs or outstanding plan items.
-  const links = store.prLinks(store.loadRun(taskId) || {}, meta);
-  const single = links.every((link) => link === url) && (r?.parsed.prUrls.length || 0) <= 1;
-  if (single && !jobs.isRunning(taskId) && !unfinishedPlan(plan.view(taskId))) {
-    try {
-      archived = (await archive(taskId, true)).archived;
-    } catch {}
-  }
-  return { merged: true, url, archived };
+  return { merged: true, url };
 
   function refuse(reason) {
     const err = new Error(`refusing to merge: ${reason}`);
     err.refused = true;
     throw err;
   }
+}
+
+const PR_FIELDS = "state,isDraft,mergeable,headRefName,isCrossRepository,statusCheckRollup,number,url";
+
+/**
+ * The task's first open PR from its own branch: its report's, primary first,
+ * then the others it linked, then the newest open one on its branch (a second
+ * PR it never reported); else the first open one it names, which notOwnPr
+ * refuses. `seen` is each PR looked at that isn't open, with its state.
+ */
+async function openPr(taskId, meta, gh) {
+  const r = tasks.readReport(taskId);
+  const known = [...new Set([...store.prLinks({}, { prUrls: r?.parsed.prUrls }), ...store.prLinks(store.loadRun(taskId) || {}, meta)])].filter((u) => /^https?:\/\//.test(u));
+  const seen = [];
+  let other = null;
+  for (const url of known) {
+    const pr = await gh(["pr", "view", url, "--json", PR_FIELDS]);
+    if (pr.state !== "OPEN") seen.push(`${url} ${String(pr.state || "unknown").toLowerCase()}`);
+    else if (!pr.isCrossRepository && pr.headRefName === meta.branch) return { url, pr, seen };
+    else other = other || { url, pr };
+  }
+  const repo = meta.worktree && meta.branch ? repoKey(await tasks.git(["remote", "get-url", "origin"], meta.worktree).catch(() => "")) : "";
+  const [found] = repo ? await gh(["pr", "list", "--repo", repo, "--head", meta.branch, "--state", "open", "--json", "url", "--limit", "1"]).catch(() => []) : [];
+  if (found?.url) return { url: found.url, pr: await gh(["pr", "view", found.url, "--json", PR_FIELDS]), seen };
+  return { ...(other || { url: "", pr: null }), seen };
 }
 
 /**
