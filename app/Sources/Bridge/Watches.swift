@@ -17,7 +17,7 @@ struct Watch: Identifiable, Hashable {
     var id: String { "\(kind.rawValue)|\(runId)|\(key)" }
     /// "PR #482: feat(checkout): …", "Retrying once Codex answers".
     let title: String
-    /// What it reads now: "Checks passed · waiting for a review".
+    /// What it reads now: "Checks passed · waiting for a review" (where one is required).
     let status: String
     /// What Bridge does about it, in a sentence.
     let does: String
@@ -104,8 +104,9 @@ extension Watch {
         default: checks = "No checks yet"
         }
         let r = j["review"], by = r["by"].string
-        let review = by.isEmpty ? "waiting for a review"
-            : r["state"].string == "CHANGES_REQUESTED" ? "\(by) asked for changes"
+        // No review yet: waiting for one only where GitHub requires it.
+        if by.isEmpty { return j["decision"].string == "REVIEW_REQUIRED" ? "\(checks) · waiting for a review" : checks }
+        let review = r["state"].string == "CHANGES_REQUESTED" ? "\(by) asked for changes"
             : r["state"].string == "APPROVED" ? "approved by \(by)"
             : "\(by) reviewed it"
         return "\(checks) · \(review)"

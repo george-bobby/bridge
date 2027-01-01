@@ -77,7 +77,7 @@ const versions = require("./versions");
 const adaptive = require("./adaptive");
 const failover = require("./failover");
 const { events, pending, running, isRunning, reserved, retrying, awaitAgent, reserve, runningIds, activeTurns, sessionPids, activity, turns, awaitingIds, announceStart, waitingIds, pendingPermissions, liveAsks, pendingCount, briefingImport } = require("./live");
-const { BRIDGE, WORKTREES, workingMode, startMode, agentMode, resolveWorkdir, permissionArgs, tuneOf, modeLine, roleOf, mcpPolicy, codexMcpOff, sessionSettings, guardCommand, fill, projectOf, systemPrompt, relayLine, relayOf, orchestratorRoster, rosterRows, lead, MCP_OFF, mcpLabel, routingLine, asksLine, mcpWaitMs, sessionEnv, terminalCommand } = require("./session");
+const { BRIDGE, WORKTREES, workingMode, startMode, agentMode, resolveWorkdir, permissionArgs, tuneOf, modeLine, roleOf, mcpPolicy, codexMcpOff, sessionSettings, guardCommand, fill, projectOf, systemPrompt, relayLine, relayOf, orchestratorRoster, rosterRows, lead, MCP_OFF, mcpLabel, routingLine, asksLine, FROM_ORCHESTRATOR, fromOrchestrator, mcpWaitMs, sessionEnv, terminalCommand } = require("./session");
 const { wire, writeLine, addLiveStep, flushLive } = require("./stream");
 
 /* ------------------------------------------------------------------ launch */
@@ -88,7 +88,8 @@ function ready(run) {
   if (run.setup) throw new Error("its worktree couldn't be set up: start the task again");
 }
 
-function launch(run, { prompt: ask, kind, config, label, sender }) {
+function launch(run, { prompt: text, kind, config, label, sender, by = "" }) {
+  const ask = fromOrchestrator(text, by);
   ready(run);
   // A turn that starts before Cursor's questions or plan are answered moves
   // the chat on: they're settled, never brought back (asks.js).
@@ -516,7 +517,7 @@ function startFollowup(runId, text, { config, label = "follow-up", role = "user"
 
   // The mode can change between turns of the same chat, and a resumed session
   // carries the previous turn's instructions (modeLine).
-  const reply = launch(run, { kind: "followup", label, config, sender: role, prompt: text });
+  const reply = launch(run, { kind: "followup", label, config, sender: role, prompt: text, by });
   if (schedule && running.has(runId)) running.get(runId).schedule = schedule;
   return reply;
 }
@@ -611,7 +612,7 @@ function clear(runId) {
  *  only as a turn's first words) or a schedule's run (scheduleBusy tracks one per turn). */
 const alone = (m) => m.label === "retry" || !!m.schedule || /^\/[\w:.-]+/.test(m.text);
 /** Who a queued part is from, said only when a turn carries several: the harness's own start with `[harness]`. */
-const fromLine = (m) => (m.role !== "user" ? "" : m.by ? "[from the orchestrator]\n" : `[from ${env.slackUserName}]\n`);
+const fromLine = (m) => (m.role !== "user" ? "" : m.by ? FROM_ORCHESTRATOR : `[from ${env.slackUserName}]\n`);
 
 /** Take what's queued for a chat as its next turn: everything, in order, as
  *  Claude Code and Codex send input queued mid-turn, each part saying who
@@ -1041,11 +1042,14 @@ function startTask(runId, { config, note = "" }) {
   bus.broadcast("message", { runId, message: msg });
   // The mode line rides on the first message; later turns restate it (modeLine).
   const rule = modeLine(run, store.jobOpts(config, run));
+  // An orchestrator's brief says "I" for the orchestrator, not for you.
+  const by = (tasks.readMeta(runId) || {}).spawnedBy;
+  const whose = by && projects.isOrchestrator(by) ? " (the orchestrator wrote it)" : "";
   return launch(run, {
     kind: "task",
     label: "worker",
     config,
-    prompt: `Read ${p.brief} and begin.${rule ? `\n\n## Bridge\n- ${rule}` : ""}`,
+    prompt: `Read ${p.brief}${whose} and begin.${rule ? `\n\n## Bridge\n- ${rule}` : ""}`,
   });
 }
 

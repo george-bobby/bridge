@@ -1035,21 +1035,29 @@ async function checkPrs() {
       const prior = (tasks.readMeta(m.id) || {}).prSeen || {};
       const seen = {};
       const woke = [];
+      const green = [];
       const auto = wakesOn(m);
+      const relayed = covered(m.id, m);
+      // Relay on and its report ready: passing checks are the orchestrator's cue to merge, not a turn for the worker.
+      const merges = relayed && ["ready-for-review", "pushed-follow-up"].includes(m.status);
       for (const url of prsOf(m)) {
         const pr = byUrl.get(norm(url));
         if (!pr || pr.state !== "OPEN") continue;
-        (runs[m.id] = runs[m.id] || []).push({ url, number: pr.number, title: pr.title || "", checks: pr.checks || "", counts: pr.checkCounts || {}, review: pr.lastReview || null, auto });
+        (runs[m.id] = runs[m.id] || []).push({ url, number: pr.number, title: pr.title || "", checks: pr.checks || "", counts: pr.checkCounts || {}, review: pr.lastReview || null, decision: pr.review || "", auto });
         const r = wake.look(pr, prior[norm(url)]);
         if (r.news.some((n) => n.startsWith("checks failed"))) await rerunStarved(m, pr, prior[norm(url)], r);
         seen[norm(url)] = r.seen;
-        if (r.news.length) woke.push({ pr, news: r.news });
+        if (r.news.length) (merges && r.news.every((n) => n.startsWith("checks passed")) ? green : woke).push({ pr, news: r.news });
       }
       if (JSON.stringify(seen) !== JSON.stringify(prior)) tasks.writeMeta(m.id, { prSeen: seen });
+      if (green.length) {
+        for (const w of green) tasks.appendEvent({ taskId: m.id, name: "pr-ready", text: `PR #${w.pr.number}: ${w.news.join("; ")}; told the orchestrator` });
+        send(orchestratorFor(m.id), wake.ready(m.id, titleOf(m.id), green), { key: `checks:${m.id}` });
+      }
       if (!woke.length) continue;
       for (const w of woke) tasks.appendEvent({ taskId: m.id, name: "pr-wake", text: `PR #${w.pr.number}: ${w.news.join("; ")}` });
       // One message for all its PRs. Mid-turn it waits for the turn's end, with whatever else is queued; idle, it starts one now.
-      jobs.startFollowup(m.id, wake.text(woke), { config: store.readConfig(), role: "harness", label: "pr", queue: true });
+      jobs.startFollowup(m.id, wake.text(woke, { merge: auto.includes("merge") && !relayed }), { config: store.readConfig(), role: "harness", label: "pr", queue: true });
     }
     prWatch = { at: Date.now(), error: feed.stale ? UNREAD : "", runs };
   } catch {

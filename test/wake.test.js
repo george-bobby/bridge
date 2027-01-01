@@ -56,7 +56,10 @@ test("checks and a review landing together are one wake, one message", () => {
   const r1 = { by: "coderabbitai", at: "2026-12-27T10:00:00Z", state: "COMMENTED" };
   const [, news] = run(pr(), pr({ checks: "SUCCESS", checkCounts: { pass: 3 }, lastReview: r1 }));
   assert.deepEqual(news, ["checks passed (3)", "coderabbitai reviewed it (commented)"]);
-  assert.equal(wake.text([{ pr: pr(), news }]), "[harness] PR #3: checks passed (3); coderabbitai reviewed it (commented). Carry on toward your definition of done in this turn (fix, answer, merge, the next step you named); end it only when nothing is left or you wait on someone.");
+  assert.equal(wake.text([{ pr: pr(), news }], { merge: true }), "[harness] PR #3: checks passed (3); coderabbitai reviewed it (commented). Carry on toward your definition of done in this turn (fix, answer, merge, the next step you named); end it only when nothing is left or you wait on someone.");
+  assert.doesNotMatch(wake.text([{ pr: pr(), news }]), /merge/, "merging is named only for a worker that merges its own PR");
+  // Relay on, green checks on a ready report are the orchestrator's merge.
+  assert.equal(wake.ready("t-1", "Fix it", [{ pr: pr(), news: ["checks passed (3)"] }]), '[harness] CHECKS · task t-1 · "Fix it"\nPR #3: checks passed (3), and its report is ready: merge it (`merge t-1`) unless the report leaves something open.');
   // A worker with several PRs gets one message for all of them.
   assert.match(wake.text([{ pr: pr(), news: ["checks passed (3)"] }, { pr: pr({ number: 1 }), news: ["checks failed (1 of 2)"] }]), /^\[harness\] PR #3: checks passed \(3\); PR #1: checks failed \(1 of 2\)\. Carry on/);
 });

@@ -2272,8 +2272,8 @@ function watches(every) {
     lookedAt: at,
     error: "",
     pr: [
-      { runId: "t-241125-web-124-apple-pay", url: `${GH}/482`, number: 482, title: "feat(checkout): Apple Pay in the payment step (WEB-124)", checks: "SUCCESS", counts: { pass: 7, fail: 0, pending: 0, skipped: 1 }, review: null, auto },
-      { runId: "t-241125-web-131-rate-limit", url: `${GH}/479`, number: 479, title: "feat(api): rate-limit the search endpoint per API key (WEB-131)", checks: "FAILURE", counts: { pass: 5, fail: 2, pending: 0, skipped: 1 }, review: { by: "jordan-payments", at: iso(5000), state: "CHANGES_REQUESTED" }, auto },
+      { runId: "t-241125-web-124-apple-pay", url: `${GH}/482`, number: 482, title: "feat(checkout): Apple Pay in the payment step (WEB-124)", checks: "SUCCESS", counts: { pass: 7, fail: 0, pending: 0, skipped: 1 }, review: null, decision: "REVIEW_REQUIRED", auto },
+      { runId: "t-241125-web-131-rate-limit", url: `${GH}/479`, number: 479, title: "feat(api): rate-limit the search endpoint per API key (WEB-131)", checks: "FAILURE", counts: { pass: 5, fail: 2, pending: 0, skipped: 1 }, review: { by: "jordan-payments", at: iso(5000), state: "CHANGES_REQUESTED" }, decision: "CHANGES_REQUESTED", auto },
     ],
     retry: [{ runId: "t-241125-web-136-edge-images", agent: "Codex", why: "stream disconnected before completion: Connection refused", checks: 3, max: 30, next: Date.now() + 100_000 }],
     load: {

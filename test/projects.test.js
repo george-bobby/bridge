@@ -185,6 +185,49 @@ test("a worker whose project merges is woken once when a PR's checks finish and 
   assert.deepEqual(await watched(), [], "nor a watch shown");
 });
 
+test("relay on: the worker hears the orchestrator merges, green checks on its ready report go to the orchestrator, red ones wake it without a merge", async (t0) => {
+  const project = await relay(true);
+  await api("POST", `/api/projects/${project.id}`, { auto: { merge: true } });
+  t0.after(async () => {
+    await relay(false);
+    await api("POST", `/api/projects/${project.id}`, { auto: { merge: false } });
+    fs.rmSync(ENV.FAKE_GH_STATE, { force: true });
+  });
+  // The fake feed lists acme/tools#3; the wake test's worker links it too, and its news stays its own.
+  const url = "https://github.com/acme/tools/pull/3";
+  const state = (s) => fs.writeFileSync(ENV.FAKE_GH_STATE, JSON.stringify({ [url]: s }));
+  const refresh = () => api("GET", "/api/sources/pulls?refresh=1");
+  state({ head: "r1", checks: "PENDING", counts: { pending: 3 } });
+  await refresh();
+  const t = await spawnTask("relay merge owner", `stub:report=ready-for-review\nstub:pr=${url}`);
+  await waitFor(idle(t.taskId), 15000, "the first turn");
+  await waitFor(() => meta(t.taskId).prSeen, 10000, "the first look, recorded");
+
+  const line = fs.readFileSync(ENV.STUB_LOG, "utf8").trim().split("\n").map(JSON.parse).filter((l) => l.argv && l.env.BRIDGE_TASK_ID === t.taskId).pop();
+  const sys = fs.readFileSync(line.argv[line.argv.indexOf("--append-system-prompt-file") + 1], "utf8");
+  assert.doesNotMatch(sys, /merge it yourself/, "relay's orchestrator merges, not the worker");
+  assert.match(sys, /- Relay: your report goes to the orchestrator, which merges your PR once CI is green: never merge it or tell Alex to\./);
+
+  const orchId = `orchestrator-${project.id}`;
+  const told = async () => ((await api("GET", `/api/runs/${orchId}`)).run.messages || []).filter((m) => m.role === "relay" && m.text.startsWith(`[harness] CHECKS · task ${t.taskId}`));
+  const wakes = async () => (await messagesOf(t.taskId)).filter((m) => m.role === "harness" && /^\[harness\] PR #\d+:/.test(m.text));
+  state({ head: "r1", checks: "SUCCESS", counts: { pass: 3 } });
+  await refresh();
+  await waitFor(async () => (await told()).length === 1, 10000, "the orchestrator told");
+  assert.match((await told())[0].text, /\nPR #3: checks passed \(3\), and its report is ready: merge it \(`merge t-/);
+  await ticks(3);
+  assert.deepEqual(await wakes(), [], "no turn for the worker: nothing is left for it");
+  assert.deepEqual(eventsOf(t.taskId).filter((e) => e.name === "pr-ready").map((e) => e.text), ["PR #3: checks passed (3); told the orchestrator"]);
+
+  // A new push finishing red is the worker's to fix, and its wake says nothing of merging.
+  state({ head: "r2", checks: "FAILURE", counts: { pass: 2, fail: 1 } });
+  await refresh();
+  await waitFor(async () => (await wakes()).length === 1, 10000, "the red checks' wake");
+  assert.match((await wakes())[0].text, /^\[harness\] PR #3: checks failed \(1 of 3\)\. Carry on toward your definition of done in this turn \(fix, answer, the next step you named\)/);
+  await waitFor(idle(t.taskId), 15000, "its turn");
+  assert.equal((await told()).length, 1);
+});
+
 test("a project's agents: new workers start on the workers' pick, its orchestrator on its own, and its composer sets that one", async () => {
   const project = (await api("GET", "/api/projects")).projects.find((p) => !p.root);
   const none = { agent: "", model: "" };
