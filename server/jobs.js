@@ -699,7 +699,11 @@ function editQueued(runId, id, text, { by = "" } = {}) {
   const i = q.findIndex((m) => m.id === id && m.role === "user" && (!by || m.by === by));
   if (i < 0) return false;
   if (text == null) q.splice(i, 1);
-  else q[i].text = text;
+  // An edited retry is your text alone: the parts it carried are gone with the old one.
+  else {
+    q[i].text = text;
+    delete q[i].parts;
+  }
   if (!q.length) pending.delete(runId);
   queueChanged(runId);
   return true;

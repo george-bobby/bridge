@@ -559,12 +559,12 @@ struct UserMessage: View {
     }
 
     func messageHead(name: String, role: String, fromSlack: Bool, raw: String) -> some View {
-                MessageHead(name: name, detail: fromSlack ? (channel.isEmpty ? "Slack" : "in \(channel)") : m["schedule"].isNull ? "" : "Scheduled", ts: m["ts"].double)
-                    .frame(maxWidth: .infinity, minHeight: 18.z, maxHeight: 18.z, alignment: .leading)
-                    .overlay(alignment: .trailing) {
-                        // A compaction's prompt has nothing to redo.
-                        if hover.v && role == "user" && !m["queued"].bool && !runId.isEmpty && !raw.hasPrefix("/compact") { RewindButtons(runId: runId, message: m["id"].string, retry: true).transition(.opacity) }
-                    }
+        MessageHead(name: name, detail: fromSlack ? (channel.isEmpty ? "Slack" : "in \(channel)") : m["schedule"].isNull ? "" : "Scheduled", ts: m["ts"].double)
+            .frame(maxWidth: .infinity, minHeight: 18.z, maxHeight: 18.z, alignment: .leading)
+            .overlay(alignment: .trailing) {
+                // A compaction's prompt has nothing to redo.
+                if hover.v && role == "user" && !m["queued"].bool && !runId.isEmpty && !raw.hasPrefix("/compact") { RewindButtons(runId: runId, message: m["id"].string, retry: true).transition(.opacity) }
+            }
     }
 }
 
