@@ -321,3 +321,32 @@ test("a model's answer: JSON with its list, or plain text alone", () => {
   assert.deepEqual(suggest.parse("rebase and push"), { next: null, text: "rebase and push" });
   assert.deepEqual(suggest.parse('{"next": [], "message": "NONE"}'), { next: [], text: "" });
 });
+
+test("the small model sees the chat's task list and running background tasks; a done item is never offered", () => {
+  const plan = require("../server/plan");
+  const id = "t-suggest-work";
+  plan.op(id, "set", ["Fix the header", "Open the PR", "Write the changelog"]);
+  plan.op(id, "done", ["1"]);
+  plan.op(id, "start", ["2"]);
+  const run = { runId: id, messages: [{ role: "assistant", id: "m1", text: "Fixed it.", tasks: [{ id: "bg1", type: "bash", command: "npm test", status: "running", startedAt: Date.now() - 3 * 60000 }, { id: "bg0", type: "bash", command: "npm run build", status: "completed" }] }] };
+  const p = suggest.promptFor(run, run.messages[0]);
+  assert.match(p, /The chat's task list \(1\/3 done\)\. Still open:\n- \[in progress\] Open the PR\n- Write the changelog\nDone \(never suggest these\):\n- Fix the header/);
+  assert.match(p, /Background tasks still running:\n- bash npm test \(running 3m\)$/m);
+  assert.doesNotMatch(p, /npm run build/, "only what still runs");
+  assert.equal(suggest.stale(run, "fix the header please"), true);
+  assert.equal(suggest.stale(run, "open the PR"), false);
+  assert.equal(suggest.stale(run, "check the header"), false, "one word of it isn't the item");
+  assert.doesNotMatch(suggest.promptFor({ runId: "t-no-list", messages: [] }, { text: "x" }), /The chat.s task list|Background tasks still running/, "nothing to say, nothing said");
+});
+
+test("Claude's suggestion of an item its task list has done is dropped", async () => {
+  const id = chat();
+  require("../server/plan").fold(id, { todos: [{ content: "Rename the export button", status: "completed" }] });
+  suggest.setFocus([id]);
+  await turn(id, "stub:say=Renamed.\nstub:suggest=rename the export button");
+  const done = lastReply(id).id;
+  await turn(id, "stub:say=Tests pass.\nstub:suggest=open the PR");
+  await until("the next one kept", () => lastReply(id).suggestion);
+  assert.equal(store.loadRun(id).messages.find((m) => m.id === done).suggestion, undefined);
+  suggest.setFocus([]);
+});
