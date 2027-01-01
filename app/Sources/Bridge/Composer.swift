@@ -486,7 +486,7 @@ struct ComposePage: View {
                 let a = AgentKind.of(agent.v)
                 AgentModelPicker(agent: a, modelId: modelId.v, effort: effort.v, fast: fast.v, window: window.v,
                                  pick: { na, m, o in agent.v = na.rawValue; modelId.v = m; adaptiveMode.v = ""; agentPicked.v = true; tune(o) }, tune: tune,
-                                 adaptive: !agentPicked.v && adaptiveMode.v == "adaptive-agent" ? "Adaptive agent" : !agentPicked.v && adaptiveMode.v == "adaptive-model" ? "\(a.label) · Adaptive model" : "")
+                                 adaptive: !agentPicked.v && adaptiveMode.v == "adaptive-agent" ? "Adaptive agent" : !agentPicked.v && adaptiveMode.v == "adaptive-model" ? "\(a.label) · Adaptive model" : "", autoPicks: true)
                 AccessPicker(agent: a, mode: mode.v) { mode.v = $0 }
                     .transition(.opacity)
             } else {
@@ -522,7 +522,8 @@ struct ComposePage: View {
             adaptiveMode.v = ""
             agentPicked.v = true
         }
-        if let e = o["effort"] as? String { effort.v = e; effortPicked.v = true }
+        // Auto: Bridge picks it from the task again.
+        if let e = o["effort"] as? String { effort.v = e; effortPicked.v = !e.isEmpty }
         if let f = o["fast"] as? Bool { fast.v = f }
         if let w = o["window"] as? String { window.v = w }
         if let m = (o["model"] ?? o["agentModel"]) as? String { modelId.v = m }

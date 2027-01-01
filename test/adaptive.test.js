@@ -120,7 +120,10 @@ test("a fixed agent and model's effort follows the task on every agent, among th
   assert.equal(at("codex", "gpt-5.3-codex", "Refactor the architecture.", "", { providers: [provider("codex", 10)] }), "max");
   assert.equal(at("codex", "", "Where is it?"), "low", "Codex's default: what all its models offer");
   assert.equal(at("cursor", "composer", "Where is it?"), "medium", "a model's only level");
-  assert.equal(at("devin", "swe-2-1-max", "Implement it."), "medium", "a variant's id finds its model");
+  assert.equal(at("devin", "swe-2-1", "Implement it."), "medium");
+  assert.equal(adaptive.effortPick({ text: "Implement it.", agent: "devin", model: "swe-2-1-max", catalog: more, now }), null, "a variant's id keeps the effort it encodes");
+  const bare = { agents: [{ id: "claude", installed: true, models: [{ id: "opus", label: "Opus" }] }] };
+  assert.equal(adaptive.effortPick({ text: "Implement it.", agent: "claude", model: "opus", catalog: bare, now }).effort, "medium", "a Claude alias without levels takes --effort's");
   assert.equal(adaptive.effortPick({ text: "Implement it.", agent: "cursor", model: "unknown", catalog: more, now }), null, "no level known, none picked");
   const out = adaptive.effortPick({ text: "Implement it.", agent: "codex", model: "gpt-5.3-codex", catalog: more, now });
   assert.equal(adaptive.event(out), "Adaptive: **Codex · GPT-5.3 Codex · Medium** — Standard task; capacity unknown");

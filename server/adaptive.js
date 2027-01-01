@@ -165,12 +165,15 @@ function effortPick({ text = "", permissionMode = "", agent = "claude", model = 
   const provider = (((usageData || {}).providers) || []).find((p) => p.id === agent);
   const cap = capacityOf(provider, agent, model, now);
   const rows = ((((catalog || {}).agents) || []).find((a) => a.id === agent) || {}).models || [];
-  const row = model ? rows.find((m) => m.id === model) || rows.find((m) => (m.variants || []).some((v) => v.id === model)) : null;
+  // A variant named by its own id (`swe-2-1-max`) runs at the effort it encodes.
+  if (model && !rows.some((m) => m.id === model) && rows.some((m) => (m.variants || []).some((v) => v.id === model))) return null;
+  const row = model ? rows.find((m) => m.id === model) : null;
   // No row: Claude's `--effort` levels; for Codex's default, what all its models
   // offer (the levels every one has before the catalog is in). Cursor and Devin
   // name effort in the model id, so a model they don't list gets none.
   const shared = rows.length ? LEVELS.filter((e) => rows.every((m) => (m.efforts || []).includes(e))) : ["low", "medium", "high"];
-  const efforts = row ? row.efforts : agent === "claude" ? agents.CLAUDE_EFFORTS : agent === "codex" ? shared : [];
+  // A Claude alias listed without levels (the probe failed): what `--effort` takes.
+  const efforts = row ? row.efforts || (agent === "claude" ? agents.CLAUDE_EFFORTS : []) : agent === "claude" ? agents.CLAUDE_EFFORTS : agent === "codex" ? shared : [];
   const effort = effortFor(targetFor(difficulty, cap), { efforts }, cap);
   if (!effort) return null;
   const why = `${["Simple", "Standard", "Complex"][difficulty]} task; ${capacityWords(cap, now)}`;
