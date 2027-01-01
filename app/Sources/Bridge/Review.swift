@@ -20,8 +20,8 @@ struct ChangesView: View {
     @StateObject private var message = Box("")
     @StateObject private var busy = Box("")
     @StateObject private var collapsed = Box(Set<String>())
-    /// Folders folded in the written files' trees (`~/…`, or relative to another worktree).
-    @StateObject private var outsideFolds = Box(Set<String>())
+    /// Folders folded in the written files' trees, a set per section: two worktrees can each hold `src`.
+    @StateObject private var outsideFolds = FoldSets()
     @AppStorage("changes.folds") private var foldsRaw = ""
     @StateObject private var failed = Box("")
     /// Snapshots (App.swift `changes-<ext>`): the written file with this extension opens first.
@@ -113,16 +113,16 @@ struct ChangesView: View {
         if !folded { writtenTree(g) }
     }
 
-    /// Outside any worktree: a tree from `~`; in one: from its root.
+    /// Outside any worktree: a tree from `~`; in one: from its root (the
+    /// server sends both real, so each file is under it; else shown whole).
     func writtenTree(_ g: WrittenGroup) -> some View {
         let home = status.v["home"].string
         let root = g.tree["path"].string
-        let shown: (String) -> String = { root.isEmpty ? Viewer.short($0, home: home) : $0.hasPrefix(root + "/") ? String($0.dropFirst(root.count + 1)) : Viewer.short($0, home: home) }
+        let shown: (String) -> String = { root.isEmpty ? Viewer.short($0, home: home) : $0.hasPrefix(root + "/") ? String($0.dropFirst(root.count + 1)) : $0 }
+        let full: (String) -> String = { root.isEmpty ? Viewer.full($0, home: home) : $0.hasPrefix("/") ? $0 : (root as NSString).appendingPathComponent($0) }
         let items = g.files.map { f in JSON(any: ["path": shown(f["path"].string), "kind": f["kind"].string]) }
-        return ChangeList(files: items, selected: shown(picked.v), collapsed: outsideFolds, root: root, home: root.isEmpty ? home : "") { p in
-            pick(root.isEmpty || p.hasPrefix("~") ? Viewer.full(p, home: home) : (root as NSString).appendingPathComponent(p))
-        }
-        .padding(.vertical, 4.z)
+        return ChangeList(files: items, selected: shown(picked.v), collapsed: outsideFolds.box(g.key), full: full) { pick(full($0)) }
+            .padding(.vertical, 4.z)
     }
 
     /// The sections you folded or unfolded, per chat ("<run>\t<section>\t1" for folded); the rest follow `isFolded`'s default.
@@ -309,6 +309,18 @@ struct WrittenGroup {
     }
 }
 
+/// One folded-folders set per key, made on first use; each set is what its tree observes.
+final class FoldSets: ObservableObject {
+    private var sets: [String: Box<Set<String>>] = [:]
+
+    func box(_ key: String) -> Box<Set<String>> {
+        if let b = sets[key] { return b }
+        let b = Box(Set<String>())
+        sets[key] = b
+        return b
+    }
+}
+
 /// A folding section of the Changes list, VS Code's way: chevron, title and count.
 struct FoldHeader: View {
     let title: String
@@ -399,6 +411,8 @@ struct ChangeList: View {
     var root = ""
     /// The home `~` stands for, when the paths start with it instead.
     var home = ""
+    /// A row's path as the file's own, when neither of those says it.
+    var full: ((String) -> String)? = nil
     let open: (String) -> Void
 
     var body: some View {
@@ -410,7 +424,7 @@ struct ChangeList: View {
                         if r.node.file != nil { open(r.node.path) } else { withAnimation(M.snappy) { collapsed.v.formSymmetricDifference([r.node.path]) } }
                     }
                     .contextMenu {
-                        if !home.isEmpty { FileMenu(path: Viewer.full(r.node.path, home: home)) } else if !root.isEmpty { FileMenu(path: (root as NSString).appendingPathComponent(r.node.path)) }
+                        if let full { FileMenu(path: full(r.node.path)) } else if !home.isEmpty { FileMenu(path: Viewer.full(r.node.path, home: home)) } else if !root.isEmpty { FileMenu(path: (root as NSString).appendingPathComponent(r.node.path)) }
                     }
             }
         }

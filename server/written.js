@@ -191,13 +191,14 @@ function list(run, { dir = "", id = "", worktrees = [] } = {}) {
     if (!edited && !(own && inside(at, own)) && tracked(at, top, memo)) continue;
     if (files.some((f) => f.real === at)) continue;
     const tree = trees.find((w) => inside(at, w.real));
+    // In a worktree, both real: the app shows the file from the worktree's root, whatever link it was named through.
     files.push({
-      path: p,
+      path: tree ? at : p,
       real: at,
       kind: st.birthtimeMs >= since ? "added" : "modified",
       size: st.size,
       mtime: Math.floor(st.mtimeMs / 1000),
-      ...(tree ? { worktree: { path: tree.path, branch: tree.branch || "", main: !!tree.main } } : {}),
+      ...(tree ? { worktree: { path: tree.real, branch: tree.branch || "", main: !!tree.main } } : {}),
     });
   }
   return files

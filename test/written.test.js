@@ -109,8 +109,12 @@ test("another worktree of the chat's repo is labelled with its branch; scratch a
   const before = process.env.TMPDIR;
   process.env.TMPDIR = tmpdir;
   try {
+    // A link to the sibling worktree: its file is still shown from that worktree's root.
+    fs.symlinkSync(sibling, path.join(home, "alias"));
+    put(path.join(sibling, "linked.md"));
     const r = run(
       [
+        edit(path.join(home, "alias", "linked.md")),
         edit(put(path.join(sibling, "worldgen", "generator.py"))),
         edit(put(path.join(nested, "ci.yml"))),
         edit(put(path.join(main, "docs", "note.md"))),
@@ -126,12 +130,13 @@ test("another worktree of the chat's repo is labelled with its branch; scratch a
     const got = written.list(r, { dir: mine, id: ID, worktrees: await require("../server/tasks").worktreeList(mine) });
     const by = Object.fromEntries(got.map((f) => [path.relative(home, f.path), f.worktree ? `${f.worktree.branch || "detached"}${f.worktree.main ? " (main)" : ""}` : ""]));
     assert.deepStrictEqual(by, {
+      "trees/proj/core-v2/linked.md": "core-v2",
       "trees/proj/core-v2/worldgen/generator.py": "core-v2",
       "trees/proj/core-v2/local/check/ci.yml": "detached",
       "proj/docs/note.md": "main (main)",
       "Documents/deck.md": "",
     });
-    assert.ok(got.every((f) => !f.worktree || fs.realpathSync(f.path).startsWith(fs.realpathSync(f.worktree.path) + path.sep)), "each file sits in the worktree it's labelled with");
+    assert.ok(got.every((f) => !f.worktree || f.path.startsWith(f.worktree.path + path.sep)), "each file's path is under the worktree it's labelled with, as sent");
   } finally {
     if (before === undefined) delete process.env.TMPDIR;
     else process.env.TMPDIR = before;
