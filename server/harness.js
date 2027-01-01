@@ -138,7 +138,7 @@ function updateProject(projectId, patch) {
   if (now[0] !== was[0]) {
     const mode = jobs.agentMode(run, was[0], now[0]);
     if (mode) run.opts = { ...run.opts, permissionMode: mode };
-    const text = `Agent changed from ${LABELS[was[0]]} to ${LABELS[now[0]]}; the current turn will finish and the next turn will use ${LABELS[now[0]]}`;
+    const text = `Agent changed from ${LABELS[was[0]]} to ${LABELS[now[0]]}; ${jobs.isRunning(run.runId) ? "the current turn will finish and " : ""}the next turn will use ${LABELS[now[0]]}`;
     bus.broadcast("message", { runId: run.runId, message: store.appendMessage(run, { role: "event", phase: "agent", text }) });
     store.saveRun(run);
   }

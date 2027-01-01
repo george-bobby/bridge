@@ -1109,7 +1109,10 @@ function unwrapShell(cmd) {
  * everything since it last worked here (or all of it, if it never has).
  * Returns "" when no handoff is needed.
  */
-function handoff(run, agent, { meta = {}, report = null } = {}) {
+function handoff(run, agent, { meta = {}, report = null, ask = "" } = {}) {
+  // The message this turn sends goes under "Now", not in the conversation too.
+  const last = (run.messages || []).at(-1);
+  if (ask && last && last.role === "user" && last.text === ask) run = { ...run, messages: run.messages.slice(0, -1) };
   const msgs = run.messages || [];
   const assistants = msgs.filter(worked);
   if (!assistants.length) return "";
@@ -1147,8 +1150,8 @@ function briefing(run, { meta = {}, report = null, since = 0, title = "", intro 
     if (m.role === "assistant") {
       if (m.kind === "compact") continue;
       const tools = (m.steps || []).filter((s) => s.kind === "tool").map((s) => `${s.name}${s.detail ? ` ${clip(s.detail, 80)}` : ""}`);
-      // Messages steered into the turn were the user's too.
-      for (const s of (m.steps || []).filter((x) => x.kind === "steer")) lines.push(`- User (mid-turn): ${clip(s.text, 1500)}`);
+      // Messages steered into the turn were the user's too; one it never read goes again as a message of its own.
+      for (const s of (m.steps || []).filter((x) => x.kind === "steer" && x.state !== "unread")) lines.push(`- User (mid-turn): ${clip(s.text, 1500)}`);
       lines.push(`- ${(AGENTS[m.agent] || { label: m.agent }).label}${tools.length ? ` (used: ${tools.slice(-8).join("; ")})` : ""}: ${clip(m.text, 1200) || "(no reply)"}`);
     } else if (m.role === "user" || m.role === "slack") {
       lines.push(`- ${m.role === "user" ? "User" : m.who || "Slack"}: ${clip(m.text, 1500)}`);

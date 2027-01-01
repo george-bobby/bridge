@@ -124,7 +124,7 @@ function launch(run, { prompt: ask, kind, config, label, sender }) {
   const compacted = kind !== "compact" && run.compactBrief && run.compactBrief.agent === agent ? run.compactBrief.text : "";
   if (compacted) delete run.compactBrief;
   const report = role === "orchestrator" ? null : tasks.readReport(run.runId);
-  const brief = kind === "compact" ? "" : compacted || agents.handoff(run, agent, { meta: tasks.readMeta(run.runId) || {}, report });
+  const brief = kind === "compact" ? "" : compacted || agents.handoff(run, agent, { meta: tasks.readMeta(run.runId) || {}, report, ask: kind === "followup" ? ask : "" });
   if (adaptiveChoice) store.appendMessage(run, { role: "event", phase: "agent", text: adaptive.event(adaptiveChoice) });
   if (brief && !compacted) store.appendMessage(run, { role: "event", phase: "handoff", text: `Handed over to **${agents.AGENTS[agent].label}** with a briefing of the session so far` });
   let prompt = lead(lead(turnPrompt, brief), fork && kind !== "compact" ? fork.note : "");
