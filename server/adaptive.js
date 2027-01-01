@@ -1,7 +1,9 @@
 /**
- * Adaptive agent, model and effort choices. The pure `pick` takes normalized
- * catalog and usage data; `choose` uses their last cached snapshots and warms
- * the next one without making a task wait on provider APIs.
+ * Adaptive agent, model and effort choices. The pure `pick` (an adaptive
+ * role's agent, model and effort) and `effortPick` (every other new worker's
+ * effort) take normalized catalog and usage data; `choose` and `effort` use
+ * their last cached snapshots, never making a task wait on provider APIs
+ * (`choose` warms the next one).
  */
 
 const agents = require("./agents");
@@ -153,6 +155,31 @@ function pick({ text = "", permissionMode = "", role, fallback = {}, catalog = n
   return { ...chosen, difficulty, why };
 }
 
+/**
+ * A fixed agent and model's effort for this task, from injected snapshots: the
+ * level its difficulty and the agent's plan usage call for, among those the
+ * model offers. Null when the model offers none Bridge knows.
+ */
+function effortPick({ text = "", permissionMode = "", agent = "claude", model = "", catalog = null, usage: usageData = null, now = Date.now() }) {
+  const difficulty = difficultyOf(text, permissionMode);
+  const provider = (((usageData || {}).providers) || []).find((p) => p.id === agent);
+  const cap = capacityOf(provider, agent, model, now);
+  const rows = ((((catalog || {}).agents) || []).find((a) => a.id === agent) || {}).models || [];
+  // A variant named by its own id (`swe-2-1-max`) runs at the effort it encodes.
+  if (model && !rows.some((m) => m.id === model) && rows.some((m) => (m.variants || []).some((v) => v.id === model))) return null;
+  const row = model ? rows.find((m) => m.id === model) : null;
+  // No row: Claude's `--effort` levels; for Codex's default, what all its models
+  // offer (the levels every one has before the catalog is in). Cursor and Devin
+  // name effort in the model id, so a model they don't list gets none.
+  const shared = rows.length ? LEVELS.filter((e) => rows.every((m) => (m.efforts || []).includes(e))) : ["low", "medium", "high"];
+  // A Claude alias listed without levels (the probe failed): what `--effort` takes.
+  const efforts = row ? row.efforts || (agent === "claude" ? agents.CLAUDE_EFFORTS : []) : agent === "claude" ? agents.CLAUDE_EFFORTS : agent === "codex" ? shared : [];
+  const effort = effortFor(targetFor(difficulty, cap), { efforts }, cap);
+  if (!effort) return null;
+  const why = `${["Simple", "Standard", "Complex"][difficulty]} task; ${capacityWords(cap, now)}`;
+  return { agent, model, effort, label: agents.AGENTS[agent].label, modelLabel: (row && row.label) || model || "Default", capacity: cap, difficulty, why };
+}
+
 function setting(run) {
   const projects = require("./projects");
   const project = projects.get(projects.of(run));
@@ -169,6 +196,14 @@ function choose(run, text, { permissionMode = "", fallback = {} } = {}) {
   return pick({ text, permissionMode, role, fallback, catalog, usage: usageData });
 }
 
+/** A new worker's effort on its fixed agent and model, from the snapshots the
+ *  app's model picker and plan usage already fetched (none: neutral). */
+function effort(text, { permissionMode = "", agent = "claude", model = "" } = {}) {
+  const catalog = agents.cachedCatalog() || snapshots.catalog;
+  const usageData = usage.cached() || snapshots.usage;
+  return effortPick({ text, permissionMode, agent, model, catalog, usage: usageData });
+}
+
 function opts(chosen, own = {}) {
   if (!chosen) return {};
   const key = chosen.agent === "claude" ? "model" : "agentModel";
@@ -176,7 +211,7 @@ function opts(chosen, own = {}) {
     agent: chosen.agent,
     [key]: chosen.model,
     ...(own.effort === undefined ? { effort: chosen.effort } : {}),
-    ...(own.fast === undefined ? { fast: chosen.fast } : {}),
+    ...(own.fast === undefined && chosen.fast !== undefined ? { fast: chosen.fast } : {}),
   };
 }
 
@@ -200,4 +235,4 @@ async function warm() {
   return warming;
 }
 
-module.exports = { MODES, difficultyOf, pick, choose, opts, event, setting, warm };
+module.exports = { MODES, difficultyOf, pick, effortPick, choose, effort, opts, event, setting, warm };

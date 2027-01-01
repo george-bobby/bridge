@@ -102,3 +102,30 @@ test("unknown usage is neutral and an empty catalog safely uses Settings", () =>
   assert.deepEqual([out.agent, out.model, out.effort, out.fast], ["codex", "gpt-5", "medium", false]);
   assert.equal(out.why, "Standard task; capacity unknown");
 });
+
+test("a fixed agent and model's effort follows the task on every agent, among the levels its model offers", () => {
+  const more = {
+    agents: [
+      ...catalog.agents,
+      { id: "devin", label: "Devin", installed: true, models: [{ id: "swe-2-1", label: "SWE 2.1", efforts: ["low", "medium", "high", "max"], variants: [{ id: "swe-2-1-max", effort: "max" }] }] },
+    ],
+  };
+  const at = (agent, model, text, mode = "", usage = null) => (adaptive.effortPick({ text, permissionMode: mode, agent, model, catalog: more, usage, now }) || {}).effort;
+  assert.equal(at("claude", "opus", "Where is the project picker?"), "low");
+  assert.equal(at("claude", "opus", "Implement the project picker."), "medium");
+  assert.equal(at("claude", "opus", "Refactor the architecture."), "high", "capacity unknown: high, not max");
+  assert.equal(at("claude", "opus", "Refactor the architecture.", "", { providers: [provider("claude", 10)] }), "xhigh", "plenty left: the heaviest opus offers");
+  assert.equal(at("claude", "opus", "Refactor the architecture.", "", { providers: [provider("claude", 90)] }), "low", "nearly spent: lighter");
+  assert.equal(at("claude", "", "Fix it.", "plan"), "high", "Claude's default model takes --effort's levels");
+  assert.equal(at("codex", "gpt-5.3-codex", "Refactor the architecture.", "", { providers: [provider("codex", 10)] }), "max");
+  assert.equal(at("codex", "", "Where is it?"), "low", "Codex's default: what all its models offer");
+  assert.equal(at("cursor", "composer", "Where is it?"), "medium", "a model's only level");
+  assert.equal(at("devin", "swe-2-1", "Implement it."), "medium");
+  assert.equal(adaptive.effortPick({ text: "Implement it.", agent: "devin", model: "swe-2-1-max", catalog: more, now }), null, "a variant's id keeps the effort it encodes");
+  const bare = { agents: [{ id: "claude", installed: true, models: [{ id: "opus", label: "Opus" }] }] };
+  assert.equal(adaptive.effortPick({ text: "Implement it.", agent: "claude", model: "opus", catalog: bare, now }).effort, "medium", "a Claude alias without levels takes --effort's");
+  assert.equal(adaptive.effortPick({ text: "Implement it.", agent: "cursor", model: "unknown", catalog: more, now }), null, "no level known, none picked");
+  const out = adaptive.effortPick({ text: "Implement it.", agent: "codex", model: "gpt-5.3-codex", catalog: more, now });
+  assert.equal(adaptive.event(out), "Adaptive: **Codex · GPT-5.3 Codex · Medium** — Standard task; capacity unknown");
+  assert.deepEqual(adaptive.opts(out, {}), { agent: "codex", agentModel: "gpt-5.3-codex", effort: "medium" }, "fast stays Settings'");
+});

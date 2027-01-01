@@ -169,6 +169,8 @@ struct AgentModelPicker: View {
     var bare = false
     /// A project's adaptive role, shown until picking a concrete model exits it.
     var adaptive = ""
+    /// New task: Auto has Bridge pick the thinking (`ModelPanel.autoPicks`).
+    var autoPicks = false
     @StateObject private var open = Box(false)
     @ObservedObject private var data = ComposerData.shared
 
@@ -203,7 +205,7 @@ struct AgentModelPicker: View {
         .accessibilityLabel("\(agent.label) · \(shown)\(shownDetail.isEmpty ? "" : " · \(shownDetail)")")
         .help(adaptive.isEmpty ? "\(agent.label) · \(label)\(detail.isEmpty ? "" : " · \(detail)"). \(agent.hint)" : "\(shown). Pick a fixed model to override it")
         .popover(isPresented: $open.v, arrowEdge: .top) {
-            ModelPanel(agent: agent, modelId: modelId, effort: effort, fast: fast, window: window, pick: { a, m, o in open.v = false; pick(a, m, o) }, tune: tune, close: { open.v = false })
+            ModelPanel(agent: agent, modelId: modelId, effort: effort, fast: fast, window: window, pick: { a, m, o in open.v = false; pick(a, m, o) }, tune: tune, close: { open.v = false }, autoPicks: autoPicks)
                 .environment(model)
         }
         .onChange(of: data.snapshotOpen) { if data.snapshotOpen.hasPrefix("model") { open.v = true } else if open.v && !data.snapshotOpen.isEmpty { open.v = false } }
@@ -224,6 +226,8 @@ struct ModelPanel: View {
     /// and the window are each chat's), no row checked while it follows Settings.
     var tuning = true
     var checks = true
+    /// New task: Auto has Bridge pick the new worker's thinking from its task.
+    var autoPicks = false
     @StateObject private var query = Box("")
     @StateObject private var tab = Box("")
     @StateObject private var hi = Box(0)
@@ -315,7 +319,7 @@ struct ModelPanel: View {
             list(entries, items)
             Hairline()
             if tuning {
-                ModelTuning(item: model.modelItem(agent, modelId), agent: agent, modelId: modelId, effort: effort, fast: fast, window: window, tune: tune)
+                ModelTuning(item: model.modelItem(agent, modelId), agent: agent, modelId: modelId, effort: effort, fast: fast, window: window, tune: tune, autoPicks: autoPicks)
                 Hairline()
             }
             KeyHints(hints: [("↑↓", "model"), ("←→", "agent"), ("↩", "select"), ("esc", "close")])
@@ -443,6 +447,8 @@ struct ModelTuning: View {
     let fast: Bool
     let window: String
     let tune: ([String: Any]) -> Void
+    /// New task: Auto has Bridge pick the thinking (`ModelPanel.autoPicks`).
+    var autoPicks = false
 
     /// On one of its variants by that variant's own id: a change moves the chat to the model's row.
     var pinned: Bool { item.map { $0.modelId != modelId } ?? false }
@@ -502,6 +508,7 @@ struct ModelTuning: View {
     }
 
     var autoTip: String {
+        if autoPicks { return "Bridge picks it from the task and plan usage" }
         guard let item, !item.effort.isEmpty else { return "The model's own default" }
         return "\(name)'s default, \(Effort.label(item.effort))"
     }

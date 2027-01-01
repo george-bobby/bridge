@@ -311,6 +311,8 @@ struct ComposePage: View {
     @StateObject private var modelId = Box("")
     @StateObject private var adaptiveMode = Box("")
     @StateObject private var effort = Box("")
+    /// You picked the thinking yourself; else Bridge picks it from the task.
+    @StateObject private var effortPicked = Box(false)
     @StateObject private var fast = Box(false)
     @StateObject private var window = Box("")
     @StateObject private var mode = Box("bypassPermissions")
@@ -370,7 +372,8 @@ struct ComposePage: View {
             let d = model.config["followup"]
             agentPicked.v = false
             projectAgent()
-            effort.v = d["effort"].string
+            effort.v = ""
+            effortPicked.v = false
             fast.v = d["fast"].bool
             window.v = d["window"].string
             mode.v = d["permissionMode"].nonEmpty ?? "bypassPermissions"
@@ -483,7 +486,7 @@ struct ComposePage: View {
                 let a = AgentKind.of(agent.v)
                 AgentModelPicker(agent: a, modelId: modelId.v, effort: effort.v, fast: fast.v, window: window.v,
                                  pick: { na, m, o in agent.v = na.rawValue; modelId.v = m; adaptiveMode.v = ""; agentPicked.v = true; tune(o) }, tune: tune,
-                                 adaptive: !agentPicked.v && adaptiveMode.v == "adaptive-agent" ? "Adaptive agent" : !agentPicked.v && adaptiveMode.v == "adaptive-model" ? "\(a.label) · Adaptive model" : "")
+                                 adaptive: !agentPicked.v && adaptiveMode.v == "adaptive-agent" ? "Adaptive agent" : !agentPicked.v && adaptiveMode.v == "adaptive-model" ? "\(a.label) · Adaptive model" : "", autoPicks: true)
                 AccessPicker(agent: a, mode: mode.v) { mode.v = $0 }
                     .transition(.opacity)
             } else {
@@ -519,7 +522,8 @@ struct ComposePage: View {
             adaptiveMode.v = ""
             agentPicked.v = true
         }
-        if let e = o["effort"] as? String { effort.v = e }
+        // Auto: Bridge picks it from the task again.
+        if let e = o["effort"] as? String { effort.v = e; effortPicked.v = !e.isEmpty }
         if let f = o["fast"] as? Bool { fast.v = f }
         if let w = o["window"] as? String { window.v = w }
         if let m = (o["model"] ?? o["agentModel"]) as? String { modelId.v = m }
@@ -538,7 +542,8 @@ struct ComposePage: View {
         let isClaude = agent.v == "claude"
         var opts: [String: Any] = ["permissionMode": mode.v, "window": window.v]
         if adaptiveMode.v.isEmpty || agentPicked.v {
-            opts.merge(["agent": agent.v, "effort": effort.v, "fast": fast.v]) { $1 }
+            opts.merge(["agent": agent.v, "fast": fast.v]) { $1 }
+            if effortPicked.v { opts["effort"] = effort.v }
             opts[isClaude ? "model" : "agentModel"] = modelId.v
             if isClaude && modelId.v.isEmpty { opts.removeValue(forKey: "model") }
         }

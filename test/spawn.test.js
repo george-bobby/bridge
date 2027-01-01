@@ -59,6 +59,27 @@ test("spawn pins a worker to the model named for its agent, every turn on, and r
   for (const id of [dv, cx, cu, cl]) await api("POST", `/api/runs/${id}/archive`, {});
 });
 
+test("a worker on a fixed agent and model gets its effort from the task on every agent; --effort wins", async () => {
+  await api("GET", "/api/agents");
+  const spawn = (agent, model, ...more) => {
+    const r = cliAs({ BRIDGE_ROLE: "orchestrator" }, "spawn", "--repo", REPO, "--title", `effort on ${agent}`, "--brief", "Refactor the architecture.", "--agent", agent, "--agent-model", model, "--no-start", ...more);
+    assert.equal(r.code, 0, r.err);
+    return r.out.split(/\s+/)[0];
+  };
+  // A complex task with capacity unknown asks for high: the nearest lighter level where the model stops short of it.
+  const picked = [["claude", "opus", "high"], ["codex", "gpt-6-luna", "high"], ["cursor", "claude-opus-5-5-medium", "medium"], ["devin", "swe-2.1", "medium"]];
+  for (const [agent, model, effort] of picked) {
+    const run = (await api("GET", `/api/runs/${spawn(agent, model)}`)).run;
+    assert.equal(run.opts.agent, agent);
+    assert.equal(run.opts[agent === "claude" ? "model" : "agentModel"], model, `${agent} keeps its model`);
+    assert.equal(run.opts.effort, effort, agent);
+    assert.ok(run.messages.some((m) => m.phase === "agent" && m.text.startsWith("Adaptive: ") && m.text.includes(` · ${effort[0].toUpperCase()}${effort.slice(1)}** — Complex task`)), `${agent} says why`);
+  }
+  const manual = (await api("GET", `/api/runs/${spawn("codex", "gpt-6-luna", "--effort", "low")}`)).run;
+  assert.equal(manual.opts.effort, "low", "an explicit --effort is kept");
+  assert.ok(!manual.messages.some((m) => m.phase === "agent" && /^Adaptive:/.test(m.text)));
+});
+
 test("every chat runs in its model's largest window (Claude's [1m], Codex's long context, Devin's 1M variant) unless it picks the standard one", async () => {
   await api("GET", "/api/agents"); // the catalog, as the app fetches it when it connects
   const big = await spawnTask("claude in 1M", "stub:report=ready-for-review");
