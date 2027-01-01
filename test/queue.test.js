@@ -31,6 +31,28 @@ test("queued messages: listed, edited, removed, then all go as one turn", async 
   assert.equal(stubLines(t.taskId).filter((l) => typeof l.prompt === "string").pop().prompt, "[from Alex]\nsecond, edited\n\n---\n\n[from Alex]\nthird queued");
 });
 
+test("queued messages reorder from the app, and the next turn takes them in the new order", async () => {
+  const t = await spawnTask("reorder", "stub:wait=30\nstub:report=ready-for-review");
+  await waitFor(running(t.taskId), 5000, "running");
+  const ids = [];
+  for (const text of ["one", "two", "three"]) ids.push((await api("POST", `/api/runs/${t.taskId}/followup`, { text, mode: "queue" })).id);
+  const texts = async () => (await api("GET", `/api/runs/${t.taskId}`)).queue.map((q) => q.text);
+  let r = await api("POST", `/api/runs/${t.taskId}/queue`, { order: [ids[2], ids[0], ids[1]] });
+  assert.equal(r.moved, true);
+  assert.deepEqual(r.queue.map((q) => q.text), ["three", "one", "two"]);
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/queue`, { order: [ids[2], ids[0], ids[1]] })).moved, false, "already in that order");
+  // One the app hadn't seen yet (queued since) keeps its place behind the ones it moved.
+  await api("POST", `/api/runs/${t.taskId}/followup`, { text: "four", mode: "queue" });
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/queue`, { order: [ids[1], ids[2], ids[0], "gone"] })).moved, true);
+  assert.deepEqual(await texts(), ["two", "three", "one", "four"]);
+  assert.equal((await api("POST", `/api/runs/${t.taskId}/queue`, { order: "nope" })).status, 400);
+  release(t.taskId);
+  await waitFor(async () => (await api("GET", `/api/runs/${t.taskId}`)).run.messages.filter((m) => m.role === "user").length > 1, 30000, "delivered");
+  await waitFor(idle(t.taskId), 15000, "idle");
+  const prompt = stubLines(t.taskId).filter((l) => l.prompt != null).pop().prompt;
+  assert.equal(prompt, ["two", "three", "one", "four"].map((x) => `[from Alex]\n${x}`).join("\n\n---\n\n"));
+});
+
 test("three queued follow-ups start one turn, once the turn before has ended; yours and the orchestrator's each say who sent them", async () => {
   const t = await spawnTask("queue order", "stub:wait=30\nstub:report=ready-for-review");
   const orch = (await api("POST", `/api/projects/${(await api("GET", "/api/projects")).projects.find((p) => p.path === REPO).id}/orchestrator`, {})).runId;
