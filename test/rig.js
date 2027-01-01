@@ -163,7 +163,7 @@ module.exports = function rig(PORT, { tick = 300 } = {}) {
   test.after(async () => {
     await stopServer();
     await scratch.stopServer(anthropic);
-    if (!process.env.BRIDGE_TEST_KEEP) fs.rmSync(tmp, { recursive: true, force: true });
+    if (!process.env.BRIDGE_TEST_KEEP) for (const d of [tmp, `${tmp}-worktrees`]) fs.rmSync(d, { recursive: true, force: true });
   });
 
   /** The dashboard's broadcasts from now on (what the app hears and notifies from), as { name, data }. */

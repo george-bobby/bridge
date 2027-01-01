@@ -69,7 +69,7 @@ test.before(async () => {
 });
 test.after(async () => {
   await stopServer(server);
-  if (!process.env.BRIDGE_TEST_KEEP) fs.rmSync(tmp, { recursive: true, force: true });
+  if (!process.env.BRIDGE_TEST_KEEP) for (const d of [tmp, `${tmp}-worktrees`]) fs.rmSync(d, { recursive: true, force: true });
 });
 
 test("checkpoint: take, changes, restore, apply and drop leave the checkout's own state alone", async () => {

@@ -51,7 +51,7 @@ struct ImportSheet: View {
 
     func inTarget(_ c: HistoryChat) -> Bool {
         guard let p = target, !p.root, !c.cwd.isEmpty else { return true }
-        return [p.path, p.path + "-worktrees"].contains { c.cwd == $0 || c.cwd.hasPrefix($0 + "/") }
+        return [p.path, p.worktrees].contains { !$0.isEmpty && (c.cwd == $0 || c.cwd.hasPrefix($0 + "/")) }
     }
 
     var shown: [HistoryChat] {

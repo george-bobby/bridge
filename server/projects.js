@@ -3,7 +3,11 @@
  *
  * A project is a name and a git checkout. Every session belongs to one: the
  * one you dragged it to, else the one whose checkout (or worktree folder) it
- * runs in. Anything else is "Default": not a repo, just a folder (set in the
+ * runs in. Every worktree Bridge makes lives in one folder beside Bridge's
+ * own checkout, a subfolder per project: `<bridge>-worktrees/<project id>/<branch>`.
+ * Beside it, not inside: Claude Code and Cursor read every AGENTS.md in a
+ * folder's parents, so a worktree inside the checkout would carry Bridge's.
+ * Anything else is "Default": not a repo, just a folder (set in the
  * app, else DEFAULT_DIR, else your home) for general questions and one-off
  * work. Default is listed first; it can be renamed and pointed at another
  * folder but not moved or removed, and its orchestrator keeps the original
@@ -35,6 +39,11 @@ const DEFAULT = "default";
 // the folder falls back to DEFAULT_DIR in .env, then your home folder.
 const ROOT_FILE = path.join(env.dataDir, "default.json");
 const rootPrefs = () => readJson(ROOT_FILE, {}) || {};
+
+/** Where worktrees go: beside the folder that holds the data folder, so a scratch data dir gets scratch worktrees. */
+const WORKTREES = `${path.dirname(env.dataDir)}-worktrees`;
+/** A project's worktree folder (`repo`: a checkout that is no project goes by its folder name). */
+const worktrees = (p) => path.join(WORKTREES, p.id || path.basename(String(p.path || p)));
 
 const expand = (d) => path.resolve(String(d).replace(/^~(?=$|\/)/, os.homedir()));
 
@@ -220,7 +229,7 @@ const write = (all) => writeJson(FILE, all);
 
 const folders = () => read().map((p) => `${p.id}\t${p.path}\t${p.linear === "none" ? "off" : ""}`).join("\n");
 
-const withAuto = (p) => ({ ...p, auto: automation(p.auto), relay: p.relay === true, reports: p.reports !== false, agents: agentsOf(p.agents), mcp: p.mcp || {} });
+const withAuto = (p) => ({ ...p, worktrees: worktrees(p), auto: automation(p.auto), relay: p.relay === true, reports: p.reports !== false, agents: agentsOf(p.agents), mcp: p.mcp || {} });
 
 /** Default first, then every project: what the sidebar and pickers show. */
 const withRoot = () => [rootProject(), ...read().map(withAuto)];
@@ -281,8 +290,10 @@ function of(run, meta = {}) {
   const all = read();
   if (run.project === DEFAULT || (run.project && all.some((p) => p.id === run.project))) return run.project;
   const dirs = [meta.repo, meta.worktree, run.opts && run.opts.workdir, ...(run.messages || []).filter((m) => m.workdir).slice(0, 1).map((m) => m.workdir)].filter(Boolean);
+  // Worktree folders first: one may sit inside another project's path.
   for (const dir of dirs) {
-    const hit = all.find((p) => inside(path.resolve(dir), p.path) || inside(path.resolve(dir), require("./tasks").worktreeRootFor(p.path)));
+    const at = path.resolve(dir);
+    const hit = all.find((p) => inside(at, worktrees(p))) || all.find((p) => inside(at, p.path));
     if (hit) return hit.id;
   }
   return DEFAULT;
@@ -292,4 +303,4 @@ function of(run, meta = {}) {
 const orchestratorId = (projectId) => (!projectId || projectId === DEFAULT ? "orchestrator" : `orchestrator-${projectId}`);
 const isOrchestrator = (runId) => runId === "orchestrator" || String(runId || "").startsWith("orchestrator-");
 
-module.exports = { withRoot, get, add, update, remove, of, folders, rootDir, automation, DEFAULT, orchestratorId, isOrchestrator, FILE, checkMcp, checkAgents };
+module.exports = { WORKTREES, worktrees, withRoot, get, add, update, remove, of, folders, rootDir, automation, DEFAULT, orchestratorId, isOrchestrator, FILE, checkMcp, checkAgents };

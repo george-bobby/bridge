@@ -24,6 +24,7 @@ const { isRunning } = require("./live");
 
 const ROOT = path.join(__dirname, "..");
 const BRIDGE = path.join(ROOT, "bin", "bridge");
+const WORKTREES = projects.WORKTREES;
 
 /**
  * The policy's verdict on a prompted call (policy.check): a protection's
@@ -284,7 +285,7 @@ function systemPrompt(run, config) {
   const USER = env.slackUserName;
   const role = roleOf(run);
   const read = (f) => fs.readFileSync(path.join(ROOT, "prompts", f), "utf8");
-  const house = commonRules.inHome() ? "" : fill(commonRules.block(), { USER, BRIDGE });
+  const house = commonRules.inHome() ? "" : fill(commonRules.block(), { USER, BRIDGE, WORKTREES });
   if (role === "orchestrator") {
     const project = run.project && projects.get(run.project);
     const base = fill(read("orchestrator.md"), {
@@ -488,6 +489,7 @@ function terminalCommand(run, config) {
 module.exports = {
   ROOT,
   BRIDGE,
+  WORKTREES,
   policyVerdict,
   covered,
   workingMode,

@@ -156,6 +156,7 @@ test("what Bridge adds to every call stays small", () => {
   // /tmp), the checkout wherever it was cloned, HOME wherever the test set it.
   const real = (s) =>
     [
+      [`${path.dirname(process.env.BRIDGE_DATA_DIR)}-worktrees`, "/Users/someone/Development/bridge-worktrees"],
       [process.env.BRIDGE_DATA_DIR, "/Users/someone/Development/bridge/data"],
       [path.resolve(__dirname, ".."), "/Users/someone/Development/bridge"],
       [os.homedir(), "/Users/someone"],
@@ -164,7 +165,7 @@ test("what Bridge adds to every call stays small", () => {
   const orch = real(jobs.systemPrompt({ runId: "orchestrator", kind: "orchestrator" }, config));
   assert.ok(!/bridge-context-/.test(worker + orch), "no scratch path left in what's measured");
   assert.ok(worker.length < 7000, `worker system prompt: ${worker.length} chars`);
-  assert.ok(orch.length < 8800, `orchestrator system prompt (no sessions yet): ${orch.length} chars`);
+  assert.ok(orch.length < 8850, `orchestrator system prompt (no sessions yet): ${orch.length} chars`);
   // The memory index is delivered once: Bridge's prompt says it's already here.
   assert.match(worker, /## This project's memory\nIts MEMORY\.md, shared by every agent, is below: no need to read it\./);
 });

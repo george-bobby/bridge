@@ -275,7 +275,7 @@ test("a session can't pass as the app: a Codex worker's writes to app-only route
   const mine = await spawnTask("caller target", "x", { start: false });
   const title = async (id) => (await api("GET", "/api/runs")).runs.find((r) => r.runId === id).task.title;
   const said = (id) => Object.fromEntries(stubLines(id).filter((l) => l.post).map((l) => [l.post, l.said]));
-  const tasksIn = async (repo) => (await api("GET", "/api/tasks")).tasks.filter((x) => x.worktree && x.worktree.startsWith(repo)).length;
+  const tasksIn = async (repo) => (await api("GET", "/api/tasks")).tasks.filter((x) => x.repo === repo && x.worktree).length;
 
   // A Codex worker (no guard hook) writes to the app's routes from a tool call, as it could under relay's full access.
   const appOnly = [

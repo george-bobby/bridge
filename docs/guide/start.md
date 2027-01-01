@@ -86,4 +86,4 @@ In a terminal, `npm restart` prints the chats it waits on, `npm restart -- --now
 - `.env`: your keys and overrides, with connection keys managed in Settings › Feeds
 - `data/`: chats, tasks, reports, memories and settings
 - `logs/`: the server's logs
-- Worktrees: beside each repository, in `<repo>-worktrees/<branch>`
+- Worktrees: every worker's, in one folder beside Bridge's (`bridge-worktrees/<project>/<branch>` for a `bridge` folder). If you move the Bridge folder, move that one with it and run `git worktree repair` in each project's checkout

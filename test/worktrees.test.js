@@ -324,8 +324,9 @@ test("a Linear link attached mid-turn waits for the worker to finish", async () 
   assert.equal(git(["branch", "--show-current"], t.worktree), "web-711-new-export");
 });
 
-test("worktrees live at <repo>-worktrees/<branch minus user/>; a taken name moves on to -2", async () => {
-  const WT = `${REPO}-worktrees`;
+test("worktrees live at worktrees/<project>/<branch minus user/>; a taken name moves on to -2", async () => {
+  const WT = (await api("GET", "/api/projects")).projects.find((p) => p.path === REPO).worktrees;
+  assert.equal(WT, path.join(`${path.dirname(DATA)}-worktrees`, path.basename(WT)), "beside the folder holding the data folder");
   const named = await spawnTask("named", "x", { branch: "alex/foo", start: false });
   assert.equal(named.worktree, path.join(WT, "foo"));
   assert.equal(named.branch, "alex/foo");
